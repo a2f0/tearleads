@@ -105,6 +105,7 @@ function sanitizeTrigramToken(term: ParsedSearchTerm): string {
 }
 
 interface QueryBuckets {
+  hasUnrepresentableWordTerm: boolean;
   readonly highlightTerms: string[];
   readonly seenHighlight: Set<string>;
   readonly shortTerms: string[];
@@ -117,12 +118,16 @@ function appendTermToBuckets(
   buckets: QueryBuckets,
 ): void {
   const wordText = sanitizeWordToken(term);
+  const trigramText = sanitizeTrigramToken(term);
   if (wordText.length > 0) {
     const quoted = escapeFtsDoubleQuoted(wordText);
     buckets.wordParts.push(term.phrase ? quoted : `${quoted}*`);
+  } else if (trigramText.length > 0) {
+    // A punctuation-only token cannot be represented in unicode61; disable the
+    // word branch so AND-semantics stay intact via trigram + shortTerms.
+    buckets.hasUnrepresentableWordTerm = true;
   }
 
-  const trigramText = sanitizeTrigramToken(term);
   if (trigramText.length >= MIN_TRIGRAM_TERM_LENGTH) {
     buckets.trigramParts.push(escapeFtsDoubleQuoted(trigramText));
   } else if (trigramText.length > 0) {
@@ -160,6 +165,7 @@ export function parseHybridSearchQuery(
   }
 
   const buckets: QueryBuckets = {
+    hasUnrepresentableWordTerm: false,
     highlightTerms: [],
     seenHighlight: new Set<string>(),
     shortTerms: [],
@@ -171,15 +177,19 @@ export function parseHybridSearchQuery(
     appendTermToBuckets(term, buckets);
   }
 
+  const wordMatchExpr =
+    !buckets.hasUnrepresentableWordTerm && buckets.wordParts.length > 0
+      ? buckets.wordParts.join(" ")
+      : null;
+  const trigramMatchExpr =
+    buckets.trigramParts.length > 0 ? buckets.trigramParts.join(" ") : null;
+
   return {
     highlightTerms: buckets.highlightTerms,
-    isEmpty:
-      buckets.wordParts.length === 0 && buckets.trigramParts.length === 0,
+    isEmpty: wordMatchExpr === null && trigramMatchExpr === null,
     shortTerms: buckets.shortTerms,
     terms,
-    trigramMatchExpr:
-      buckets.trigramParts.length > 0 ? buckets.trigramParts.join(" ") : null,
-    wordMatchExpr:
-      buckets.wordParts.length > 0 ? buckets.wordParts.join(" ") : null,
+    trigramMatchExpr,
+    wordMatchExpr,
   };
 }

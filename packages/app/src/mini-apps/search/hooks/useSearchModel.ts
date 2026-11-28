@@ -188,7 +188,9 @@ function useSearchQueryExecution(
   useEffect(() => {
     const scopeReady =
       appData.infra.dbStatus === "ready" &&
-      (params.searchScope.kind === "folder" || params.containersReady);
+      (params.containersReady ||
+        (params.searchScope.kind === "folder" &&
+          params.searchScope.includeSubfolders === false));
     if (!scopeReady) {
       requestIdRef.current += 1;
       dispatchQuery({ type: "clear", unhydratedDocumentCount: 0 });

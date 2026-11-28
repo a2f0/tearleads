@@ -66,25 +66,47 @@ function buildFolderScopedContainersCte(
   readonly cteSql: string;
 } {
   const trashIds = Array.from(new Set(scope.trashContainerIds ?? []));
-  const explicitTrashRootIds = trashIds.includes(scope.containerId)
-    ? [scope.containerId]
-    : [];
-  const rootSlotFilter = buildContainerSystemSlotFilter(
-    "c",
+  // Verify the entire ancestor chain of scope.containerId is hydrated and
+  // visible so direct folder routes into a subfolder of a hidden built-in
+  // system container or an unhydrated parent cannot bypass visibility gating.
+  const ancestorSlotFilter = buildContainerSystemSlotFilter(
+    "a",
     visibility,
-    explicitTrashRootIds,
+    trashIds,
   );
+  const ancestorCheckCte = `
+    target_ancestors(id, parent_id) AS (
+      SELECT c.id, c.parent_id
+      FROM containers c
+      WHERE c.id = ?
+      UNION
+      SELECT p.id, p.parent_id
+      FROM containers p
+      INNER JOIN target_ancestors child ON p.id = child.parent_id
+    )
+  `;
+  const ancestorVisibleGuard = `
+    NOT EXISTS (
+      SELECT 1
+      FROM target_ancestors a_id
+      INNER JOIN containers a ON a.id = a_id.id
+      WHERE NOT (
+        ${hydratedProjectionSql("a.id", "container-metadata")}
+        AND ${ancestorSlotFilter.sql}
+      )
+    )
+  `;
   const includeSubfolders = scope.includeSubfolders !== false;
   if (!includeSubfolders) {
     return {
-      bind: [scope.containerId, ...rootSlotFilter.bind],
+      bind: [scope.containerId, scope.containerId, ...ancestorSlotFilter.bind],
       cteSql: `
+        ${ancestorCheckCte},
         scoped_containers(id) AS (
           SELECT c.id
           FROM containers c
           WHERE c.id = ?
-            AND ${hydratedProjectionSql("c.id", "container-metadata")}
-            AND ${rootSlotFilter.sql}
+            AND ${ancestorVisibleGuard}
         )
       `,
     };
@@ -102,17 +124,18 @@ function buildFolderScopedContainersCte(
   return {
     bind: [
       scope.containerId,
-      ...rootSlotFilter.bind,
+      scope.containerId,
+      ...ancestorSlotFilter.bind,
       ...childSlotFilter.bind,
       ...excludedChildTrashIds,
     ],
     cteSql: `
+      ${ancestorCheckCte},
       scoped_containers(id) AS (
         SELECT c.id
         FROM containers c
         WHERE c.id = ?
-          AND ${hydratedProjectionSql("c.id", "container-metadata")}
-          AND ${rootSlotFilter.sql}
+          AND ${ancestorVisibleGuard}
         UNION
         SELECT child.id
         FROM containers child

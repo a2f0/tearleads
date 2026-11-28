@@ -350,20 +350,36 @@ describe("hybrid FTS5 index lifecycle & lazy backfill", () => {
       expect(preAbortedProgress).toEqual([]);
 
       // Two concurrent callers share one single-flight run; aborting only one
-      // lets the active caller complete cleanly.
+      // lets the active caller complete cleanly, and a pre-aborted caller
+      // joining the active run returns aborted: true immediately with 0 progress.
       const caller1Abort = new AbortController();
       const caller2Abort = new AbortController();
+      const latePreAborted = new AbortController();
+      latePreAborted.abort();
+      const lateAbortedProgress: Array<{
+        indexedCount: number;
+        totalCount: number;
+      }> = [];
       const run1 = backfillDocumentSearchIndex(execSql, {
         signal: caller1Abort.signal,
       });
       const run2 = backfillDocumentSearchIndex(execSql, {
         signal: caller2Abort.signal,
       });
+      const runNullSignal = backfillDocumentSearchIndex(execSql);
+      const runLatePreAborted = backfillDocumentSearchIndex(execSql, {
+        onProgress: (progress) => lateAbortedProgress.push(progress),
+        signal: latePreAborted.signal,
+      });
       caller1Abort.abort();
-      const [status1, status2] = await Promise.all([run1, run2]);
+      const [status1, status2, statusNull, statusLateAborted] =
+        await Promise.all([run1, run2, runNullSignal, runLatePreAborted]);
       expect(status1).toEqual(status2);
+      expect(statusNull).toEqual(status2);
       expect(status1.aborted).toBe(false);
       expect(status1.indexedCount).toBe(2);
+      expect(statusLateAborted.aborted).toBe(true);
+      expect(lateAbortedProgress).toEqual([]);
 
       // A document already at current index_version via authoritative save is
       // never overwritten by backfill.

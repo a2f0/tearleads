@@ -1,7 +1,12 @@
 import { AddressBookIcon } from "@phosphor-icons/react/dist/csr/AddressBook";
 import { UserIcon } from "@phosphor-icons/react/dist/csr/User";
 import {
+  DOCUMENT_SEARCH_MAX_ATTACHMENT_CHARS,
+  DOCUMENT_SEARCH_MAX_STRUCTURED_CHARS,
   type DocumentFieldValidationIssue,
+  type DocumentSearchProjection,
+  type DocumentSearchProjectionInput,
+  joinDocumentSearchParts,
   readStringDocumentField,
   type StoredDocumentKind,
   type ValidatedDocumentFields,
@@ -64,11 +69,37 @@ export function readContactFieldsFromRecord(
   };
 }
 
+function extractContactSearchText(
+  input: DocumentSearchProjectionInput,
+): DocumentSearchProjection {
+  const { fields } = readContactFieldsFromRecord(input.structuredFields);
+  // Exclude internal cryptographic and identity metadata (`encapsulationPublicKey`,
+  // `userId`, `isSelf`) so snippets stay human-readable and avoid noisy key text.
+  const rowValues = (input.rows ?? []).flatMap((row) =>
+    Object.entries(row.fields).flatMap(([key, value]) =>
+      key === "recordType" ? [] : [value],
+    ),
+  );
+  return {
+    attachmentText: joinDocumentSearchParts(
+      input.attachments.map((attachment) => attachment.name),
+      DOCUMENT_SEARCH_MAX_ATTACHMENT_CHARS,
+    ),
+    bodyText: input.text,
+    structuredText: joinDocumentSearchParts(
+      [fields.firstName, fields.lastName, fields.nickname, ...rowValues],
+      DOCUMENT_SEARCH_MAX_STRUCTURED_CHARS,
+    ),
+    title: input.title,
+  };
+}
+
 export const contactDocumentProjectorDefinition: AppDocumentProjectorDefinition =
   {
     photos: CONTACT_PHOTOS,
     createIcon: AddressBookIcon,
     createLabel: "Contact",
+    extractSearchText: extractContactSearchText,
     kind: CONTACT_DOCUMENT_KIND,
     label: "contact",
     project: structuredFieldsProjector(

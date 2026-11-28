@@ -135,4 +135,40 @@ describe("app document search projectors exclude sensitive fields", () => {
       doc.free();
     }
   });
+
+  test("contact indexes display fields and rows while excluding internal key and identity metadata", async () => {
+    const doc = await createDocument("projector-test-peer");
+    try {
+      initializeStoredDocumentKind(doc, "contact");
+      writeStoredDocumentFields(doc, "contact", {
+        encapsulationPublicKey: "mlkem768_raw_public_key_blob_xyz",
+        firstName: "Grace",
+        isSelf: "true",
+        lastName: "Hopper",
+        nickname: "Admiral",
+        userId: "usr_internal_998877",
+      });
+      appendRow(doc, {
+        label: "Work",
+        recordType: "email",
+        value: "grace@navy.example",
+      });
+      doc.commit();
+
+      const projection = extractStoredDocumentSearchProjection(
+        doc,
+        APP_DOCUMENT_PROJECTOR_DEFINITIONS,
+      );
+      expect(projection).not.toBeNull();
+      const combined = `${projection?.title} ${projection?.structuredText} ${projection?.bodyText}`;
+      expect(combined).toContain("Grace");
+      expect(combined).toContain("Hopper");
+      expect(combined).toContain("Admiral");
+      expect(combined).toContain("grace@navy.example");
+      expect(combined).not.toContain("mlkem768_raw_public_key_blob_xyz");
+      expect(combined).not.toContain("usr_internal_998877");
+    } finally {
+      doc.free();
+    }
+  });
 });

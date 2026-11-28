@@ -21,6 +21,12 @@ export type SearchScopeState =
     };
 
 export type SearchScopeEvent =
+  | {
+      readonly activeExplorerContainerId: string | null;
+      readonly route: SearchRoute;
+      readonly type: "reset";
+    }
+  | { readonly type: "reconcile-missing-folder" }
   | { readonly route: SearchRoute; readonly type: "sync-route" }
   | {
       readonly scope: SearchScopeMessageTarget;
@@ -67,6 +73,18 @@ export function transitionSearchScopeState(
   event: SearchScopeEvent,
 ): SearchScopeState {
   switch (event.type) {
+    case "reset":
+      return createInitialSearchScopeState({
+        activeExplorerContainerId: event.activeExplorerContainerId,
+        route: event.route,
+      });
+    case "reconcile-missing-folder":
+      return {
+        includeSubfolders: state.includeSubfolders,
+        includeTrash: state.includeTrash,
+        lastFolderId: null,
+        status: "global",
+      };
     case "sync-route":
       return event.route.kind === "folder"
         ? {

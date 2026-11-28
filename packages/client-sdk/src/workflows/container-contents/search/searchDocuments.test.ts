@@ -136,6 +136,14 @@ describe("searchLocalDocuments & hybrid FTS5 index", () => {
       });
       expect(operatorResult.totalCount).toBe(0);
 
+      // Mixing a word token with a punctuation-only >=3-char token preserves AND semantics.
+      const mixedPunctuation = await searchLocalDocuments({
+        execSql,
+        query: "budget ---",
+        scope: { kind: "global" },
+      });
+      expect(mixedPunctuation.rows).toEqual([]);
+
       await assertFtsIntegrity(execSql);
     } finally {
       close();

@@ -7,6 +7,7 @@ import {
 const DEFAULT_EXCLUDED_STRUCTURED_FIELDS: Readonly<
   Record<string, ReadonlySet<string>>
 > = {
+  contact: new Set(["encapsulationPublicKey", "isSelf", "userId"]),
   credit_card: new Set(["cardNumber", "cvvCode"]),
   passcode: new Set(["otp", "password"]),
 };
@@ -151,7 +152,7 @@ export function extractDefaultDocumentSearchProjection(
       input.attachments.map((attachment) => attachment.name),
       DOCUMENT_SEARCH_MAX_ATTACHMENT_CHARS,
     ),
-    bodyText: input.text,
+    bodyText: input.documentKind === ENV_FILE_DOCUMENT_KIND ? "" : input.text,
     structuredText: joinDocumentSearchParts(
       structuredParts,
       DOCUMENT_SEARCH_MAX_STRUCTURED_CHARS,

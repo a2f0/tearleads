@@ -252,6 +252,14 @@ describe("searchLocalDocuments filters, sorting, pagination, attachments, and Un
       });
       await saveTestContainer({
         execSql,
+        id: "roster-child",
+        name: "Roster Nested",
+        organizationId: "org-1",
+        parentId: "roster-folder",
+        timestamp: "2026-01-01T00:00:00.000Z",
+      });
+      await saveTestContainer({
+        execSql,
         id: "trash-folder",
         name: "Trash",
         organizationId: "org-1",
@@ -284,6 +292,7 @@ describe("searchLocalDocuments filters, sorting, pagination, attachments, and Un
       for (const [localId, containerId, title] of [
         ["doc-contact", "contacts-folder", "Alice Directory"],
         ["doc-roster", "roster-folder", "Alice Roster Profile"],
+        ["doc-roster-child", "roster-child", "Alice Nested Roster"],
         ["doc-trash", "trash-folder", "Alice Trashed Note"],
         ["doc-cycle", "cycle-b", "Alice Cycle Note"],
       ] as const) {
@@ -311,7 +320,7 @@ describe("searchLocalDocuments filters, sorting, pagination, attachments, and Un
       });
       expect(globalResult.rows.map((r) => r.localId)).toEqual(["doc-contact"]);
 
-      // Direct folder search against a hidden system container returns nothing.
+      // Direct folder search against a hidden system container or its subfolder returns nothing.
       const directHidden = await searchLocalDocuments({
         execSql,
         query: "Alice",
@@ -323,6 +332,18 @@ describe("searchLocalDocuments filters, sorting, pagination, attachments, and Un
         visibleSystemSlots: ["contacts-slot", "trash-slot"],
       });
       expect(directHidden.rows).toEqual([]);
+
+      const directHiddenSubfolder = await searchLocalDocuments({
+        execSql,
+        query: "Alice",
+        scope: {
+          containerId: "roster-child",
+          includeSubfolders: false,
+          kind: "folder",
+        },
+        visibleSystemSlots: ["contacts-slot", "trash-slot"],
+      });
+      expect(directHiddenSubfolder.rows).toEqual([]);
 
       // Recursive folder search from root excludes both hidden system slots and Trash.
       const rootResult = await searchLocalDocuments({

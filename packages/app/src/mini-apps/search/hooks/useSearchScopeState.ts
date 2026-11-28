@@ -5,7 +5,6 @@ import type {
   DocumentSearchSortKey,
   StoredDocumentKind,
 } from "@tearleads/client-sdk";
-import type { ContainerSystemSlot } from "@tearleads/validators/containerSystemSlot";
 import { useMiniAppRouteSegments } from "@tearleads/windowing";
 import {
   type Dispatch,
@@ -16,21 +15,9 @@ import {
   useRef,
   useState,
 } from "react";
-import {
-  useTearleads,
-  useTearleadsRuntime,
-} from "../../../providers/sdk/TearleadsProvider";
-import { useTearleadsExternalStoreSnapshot } from "../../../providers/sdk/useTearleadsSubscription";
-import { getVisibleExplorerNodes } from "../../../stores/explorer/ExplorerSystemContainers";
-import { useExplorerSystemProvisioning } from "../../../stores/explorer/useExplorerSystemProvisioning";
-import {
-  CONTACTS_CONTAINER_NAME,
-  EXPLORER_TRASH_CONTAINER_ICON,
-  isTrashSystemContainerNode,
-} from "../../../stores/systemContainers";
+import { CONTACTS_CONTAINER_NAME } from "../../../stores/systemContainers";
 import { useMiniAppMessage } from "../../bus";
 import { useActiveExplorerContainerId } from "../../shared/containers/activeExplorerContainer";
-import { buildSortedContainerSelectOptions } from "../../shared/containers/containerTreeModel";
 import type { MiniAppId } from "../../types";
 import type { SearchMiniAppMessage } from "../messages";
 import {
@@ -46,32 +33,12 @@ import {
   parseSearchRouteSegments,
   type SearchRoute,
 } from "../routes";
+import { useVisibleSearchFolders } from "./useVisibleSearchFolders";
 
 const SEARCH_DEBOUNCE_MS = 130;
 const VISIBLE_FOREIGN_SYSTEM_CONTAINER_NAMES: ReadonlyArray<string> = [
   CONTACTS_CONTAINER_NAME,
 ];
-
-function collectTrashContainerIds(
-  nodes: ReadonlyArray<ContainerNode>,
-  currentOrganizationId: string | null | undefined,
-  trashSystemSlot: ContainerSystemSlot | null,
-): string[] {
-  const ids: string[] = [];
-  for (const node of nodes) {
-    if (
-      isTrashSystemContainerNode(node, {
-        currentOrganizationId,
-        trashSystemSlot,
-      }) ||
-      (node.systemSlot !== null &&
-        node.icon?.trim() === EXPLORER_TRASH_CONTAINER_ICON)
-    ) {
-      ids.push(node.id);
-    }
-  }
-  return ids;
-}
 
 function getRouteKey(route: SearchRoute): string {
   return route.kind === "folder" ? `folder:${route.containerId}` : "global";
@@ -98,64 +65,6 @@ function useDebouncedSearchQuery() {
   }, []);
 
   return { effectiveQuery, query, setImmediateQuery, setQuery };
-}
-
-function useVisibleSearchFolders() {
-  const appData = useTearleadsRuntime();
-  const tearleads = useTearleads();
-  const scopeKey = appData.state.domainScope;
-  const containerStore = useMemo(
-    () => tearleads.deviceFirst.open().containerStore,
-    [scopeKey, tearleads],
-  );
-  const containerSnapshot = useTearleadsExternalStoreSnapshot(containerStore);
-  const { trashSystemSlot, visibleSystemSlots } = useExplorerSystemProvisioning(
-    {
-      logError: appData.util.logError,
-      organizationId: appData.auth.organizationId,
-      showBuiltInSystemContainers: false,
-    },
-  );
-
-  const visibleNodes = useMemo(
-    () =>
-      getVisibleExplorerNodes(
-        containerSnapshot.nodes,
-        visibleSystemSlots,
-        appData.auth.organizationId,
-      ),
-    [appData.auth.organizationId, containerSnapshot.nodes, visibleSystemSlots],
-  );
-  const nodesById = useMemo(
-    () => new Map(visibleNodes.map((node) => [node.id, node])),
-    [visibleNodes],
-  );
-  const folderOptions = useMemo(
-    () => buildSortedContainerSelectOptions(visibleNodes, nodesById),
-    [nodesById, visibleNodes],
-  );
-  const trashContainerIds = useMemo(
-    () =>
-      collectTrashContainerIds(
-        visibleNodes,
-        appData.auth.organizationId,
-        trashSystemSlot,
-      ),
-    [appData.auth.organizationId, trashSystemSlot, visibleNodes],
-  );
-  const visibleSystemSlotList = useMemo(
-    () => Array.from(visibleSystemSlots).sort(),
-    [visibleSystemSlots],
-  );
-
-  return {
-    containersReady: containerSnapshot.ready,
-    currentOrganizationId: appData.auth.organizationId,
-    folderOptions,
-    nodesById,
-    trashContainerIds,
-    visibleSystemSlotList,
-  };
 }
 
 function useSearchRouteAndBusSync(params: {
@@ -386,6 +295,52 @@ function useSearchScopeActions(params: {
   };
 }
 
+function useSearchScopeLifecycleSync(params: {
+  readonly activeExplorerContainerId: string | null;
+  readonly containersReady: boolean;
+  readonly dispatchScope: Dispatch<SearchScopeEvent>;
+  readonly domainScope: unknown;
+  readonly nodesById: ReadonlyMap<string, ContainerNode>;
+  readonly parsedRoute: SearchRoute;
+  readonly scopeState: SearchScopeState;
+  readonly syncRoute: (nextRoute: SearchRoute) => void;
+}) {
+  const {
+    activeExplorerContainerId,
+    containersReady,
+    dispatchScope,
+    domainScope,
+    nodesById,
+    parsedRoute,
+    scopeState,
+    syncRoute,
+  } = params;
+  const lastDomainScopeRef = useRef(domainScope);
+
+  useEffect(() => {
+    if (lastDomainScopeRef.current === domainScope) {
+      return;
+    }
+    lastDomainScopeRef.current = domainScope;
+    dispatchScope({
+      activeExplorerContainerId,
+      route: parsedRoute,
+      type: "reset",
+    });
+  }, [activeExplorerContainerId, dispatchScope, domainScope, parsedRoute]);
+
+  useEffect(() => {
+    if (
+      containersReady &&
+      scopeState.status === "folder" &&
+      !nodesById.has(scopeState.containerId)
+    ) {
+      dispatchScope({ type: "reconcile-missing-folder" });
+      syncRoute({ kind: "global" });
+    }
+  }, [containersReady, dispatchScope, nodesById, scopeState, syncRoute]);
+}
+
 export function useSearchScopeState() {
   const { isRouted, pathSegments, setPathSegments } = useMiniAppRouteSegments(
     "search" satisfies MiniAppId,
@@ -417,6 +372,17 @@ export function useSearchScopeState() {
     parsedRoute,
     setImmediateQuery,
     setPathSegments,
+  });
+
+  useSearchScopeLifecycleSync({
+    activeExplorerContainerId,
+    containersReady: folders.containersReady,
+    dispatchScope,
+    domainScope: folders.domainScope,
+    nodesById: folders.nodesById,
+    parsedRoute,
+    scopeState,
+    syncRoute,
   });
 
   const derived = useDerivedSearchScope({

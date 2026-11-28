@@ -238,17 +238,16 @@ describe("useSearchModel, useSearchScopeState, and useSearchIndexBackfill", () =
       "/app/search/containers/folder-work",
     );
 
-    await waitFor(() => {
-      expect(calls.length).toBeGreaterThanOrEqual(1);
-    });
-
     const probe = view.getByTestId("probe");
+    // Before containerStore hydrates, folder scope stays pinned (never downgrades
+    // to global) and recursive search waits for containersReady so Trash is known.
     expect(JSON.parse(probe.getAttribute("data-scope") ?? "{}")).toEqual({
       containerId: "folder-work",
       includeSubfolders: true,
       kind: "folder",
       trashContainerIds: [],
     });
+    expect(calls).toEqual([]);
     // Clicking the already-active folder scope button must not jump folders.
     fireEvent.click(view.getByRole("button", { name: "Reclick Folder Scope" }));
     expect(JSON.parse(probe.getAttribute("data-scope") ?? "{}")).toEqual({
@@ -259,16 +258,61 @@ describe("useSearchModel, useSearchScopeState, and useSearchIndexBackfill", () =
     });
     // Roster Profiles and child-of-unhydrated must never appear in folderOptions.
     expect(probe.getAttribute("data-folder-ids")).toBe("contacts,root");
-    expect(calls[0]?.scope).toEqual({
-      containerId: "folder-work",
-      includeSubfolders: true,
-      kind: "folder",
-      trashContainerIds: [],
+  });
+
+  test("reconciles missing selected folder back to global once containersReady is true", async () => {
+    const calls: DocumentSearchInput[] = [];
+    setupSearchMocks({
+      containersReady: true,
+      nodes: [
+        makeContainerNode({ id: "root", name: "Home", parentId: null }),
+        makeContainerNode({
+          id: "trash",
+          name: "Trash",
+          parentId: "root",
+          systemSlot: "trash-slot",
+        }),
+      ],
+      searchDocuments: async (input) => {
+        calls.push(input);
+        return { rows: [], totalCount: 0, unhydratedDocumentCount: 0 };
+      },
     });
-    expect(calls[0]?.visibleSystemSlots).toEqual([
-      "contacts-slot",
-      "trash-slot",
-    ]);
+
+    function Probe() {
+      const scope = useSearchScopeState();
+      useSearchModel({ limit: 50, offset: 0, scope });
+      return (
+        <div
+          data-scope={JSON.stringify(scope.searchScope)}
+          data-testid="probe"
+        />
+      );
+    }
+
+    const view = renderWithSearchProviders(
+      <Probe />,
+      "/app/search/containers/deleted-folder",
+    );
+
+    await waitFor(() => {
+      expect(
+        JSON.parse(
+          view.getByTestId("probe").getAttribute("data-scope") ?? "{}",
+        ),
+      ).toEqual({
+        includeTrash: false,
+        kind: "global",
+        trashContainerIds: ["trash"],
+      });
+    });
+    expect(
+      calls.some(
+        (call) =>
+          call.scope.kind === "global" &&
+          call.visibleSystemSlots?.includes("contacts-slot"),
+      ),
+    ).toBe(true);
   });
 
   test("synchronously clears on empty query so superseded in-flight searches and post-unmount callbacks cannot overwrite state", async () => {

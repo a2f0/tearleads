@@ -187,10 +187,20 @@ async function indexOnePersistedDocument(input: {
   );
 }
 
+interface BackfillCallerEntry {
+  readonly onProgress?:
+    | ((progress: DocumentSearchBackfillProgress) => void)
+    | undefined;
+  readonly signal: AbortSignal | null;
+}
+
+interface ActiveBackfillRun {
+  readonly callers: Set<BackfillCallerEntry>;
+  readonly promise: Promise<DocumentSearchBackfillStatus>;
+}
+
 interface ScopedSearchIndexer {
-  activeRun: Promise<DocumentSearchBackfillStatus> | null;
-  callerSignals: Set<AbortSignal | null>;
-  listeners: Set<(progress: DocumentSearchBackfillProgress) => void>;
+  activeRun: ActiveBackfillRun | null;
 }
 
 const searchIndexersByDatabase = new WeakMap<ExecSql, ScopedSearchIndexer>();
@@ -201,22 +211,20 @@ function getOrCreateDocumentSearchIndexer(
   const database = resolveCanonicalExecSql(execSql);
   let indexer = searchIndexersByDatabase.get(database);
   if (!indexer) {
-    indexer = {
-      activeRun: null,
-      callerSignals: new Set(),
-      listeners: new Set(),
-    };
+    indexer = { activeRun: null };
     searchIndexersByDatabase.set(database, indexer);
   }
   return indexer;
 }
 
-function areAllCallersAborted(indexer: ScopedSearchIndexer): boolean {
-  if (indexer.callerSignals.size === 0) {
+function areAllCallersAborted(
+  callers: ReadonlySet<BackfillCallerEntry>,
+): boolean {
+  if (callers.size === 0) {
     return false;
   }
-  for (const signal of indexer.callerSignals) {
-    if (!signal?.aborted) {
+  for (const caller of callers) {
+    if (!caller.signal?.aborted) {
       return false;
     }
   }
@@ -331,40 +339,52 @@ export async function backfillDocumentSearchIndex(
   execSql: ExecSql,
   options: DocumentSearchBackfillOptions = {},
 ): Promise<DocumentSearchBackfillStatus> {
-  const indexer = getOrCreateDocumentSearchIndexer(execSql);
-  const callerSignal = options.signal ?? null;
-  indexer.callerSignals.add(callerSignal);
-  if (options.onProgress) {
-    indexer.listeners.add(options.onProgress);
+  if (options.signal?.aborted) {
+    return { aborted: true, indexedCount: 0, indexedThisRun: 0, totalCount: 0 };
   }
-  const emitProgress = (progress: DocumentSearchBackfillProgress) => {
-    for (const listener of indexer.listeners) {
-      listener(progress);
-    }
+
+  const indexer = getOrCreateDocumentSearchIndexer(execSql);
+  const caller: BackfillCallerEntry = {
+    onProgress: options.onProgress,
+    signal: options.signal ?? null,
   };
-  try {
-    if (!indexer.activeRun) {
-      const documentProjectors = resolveDocumentProjectorRegistry(
-        options.documentProjectors ?? defaultDocumentProjectorRegistry,
-      );
-      const run = runBackfillLoop({
+
+  let runHandle = indexer.activeRun;
+  if (!runHandle) {
+    const callers = new Set<BackfillCallerEntry>([caller]);
+    const emitProgress = (progress: DocumentSearchBackfillProgress) => {
+      for (const entry of callers) {
+        if (!entry.signal?.aborted) {
+          entry.onProgress?.(progress);
+        }
+      }
+    };
+    const documentProjectors = resolveDocumentProjectorRegistry(
+      options.documentProjectors ?? defaultDocumentProjectorRegistry,
+    );
+    const createdHandle: ActiveBackfillRun = {
+      callers,
+      promise: runBackfillLoop({
         documentProjectors,
         emitProgress,
         execSql,
-        shouldAbort: () => areAllCallersAborted(indexer),
+        shouldAbort: () => areAllCallersAborted(callers),
       }).finally(() => {
-        if (indexer.activeRun === run) {
+        if (indexer.activeRun === createdHandle) {
           indexer.activeRun = null;
         }
-      });
-      indexer.activeRun = run;
-    }
-    return await indexer.activeRun;
+      }),
+    };
+    indexer.activeRun = createdHandle;
+    runHandle = createdHandle;
+  } else {
+    runHandle.callers.add(caller);
+  }
+
+  try {
+    return await runHandle.promise;
   } finally {
-    indexer.callerSignals.delete(callerSignal);
-    if (options.onProgress) {
-      indexer.listeners.delete(options.onProgress);
-    }
+    runHandle.callers.delete(caller);
   }
 }
 

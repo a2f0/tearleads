@@ -64,5 +64,12 @@ describe("parseHybridSearchQuery", () => {
     expect(parsed.isEmpty).toBe(false);
     expect(parsed.wordMatchExpr).toBeNull();
     expect(parsed.trigramMatchExpr).toBe('"___"');
+
+    // Mixed word + punctuation-only token disables wordMatchExpr so AND-semantics
+    // are not bypassed by matching only the word term.
+    const mixed = parseHybridSearchQuery("foo ---");
+    expect(mixed.isEmpty).toBe(false);
+    expect(mixed.wordMatchExpr).toBeNull();
+    expect(mixed.trigramMatchExpr).toBe('"foo" "---"');
   });
 });
