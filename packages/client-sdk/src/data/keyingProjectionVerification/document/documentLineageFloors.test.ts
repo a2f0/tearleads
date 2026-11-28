@@ -14,6 +14,10 @@ import {
 } from "../../../../test/helpers/data/ancestorCitationScenario";
 import { documentWriteAuthorizationForHeader } from "../../documents/shared/sync/syncResponseAuthorization";
 import { openPrincipalPolicyBundleReader } from "../../persistence/principalPolicy/principalPolicyBundleRepository";
+import {
+  assertContainerHeadsDescendFromFloors,
+  collectDocumentManifestFloorHashes,
+} from "./documentDependencyPaths";
 import { verifyDocumentWriterProjectionAuthorization } from "./documentProjectionVerification";
 
 test("rejects document link transition that regresses an ancestor container head below a prior manifest citation", async () => {
@@ -285,4 +289,82 @@ test("rejects content WriteHeader that regresses an ancestor container head belo
   } finally {
     database.close();
   }
+});
+
+test("floor verification fails closed when a floor container manifest or document predecessor is missing", async () => {
+  const { alice, child1, root1, root2 } = await createScenario();
+  const organizationId = root1.state.organizationId;
+  const documentId = "doc-lineage-fail-closed";
+
+  const d1Event = await createVerifiedDocumentAccessEvent({
+    body: {
+      blobRewraps: [],
+      containerId: child1.state.containerId,
+      containerManifestHash: child1.manifestHash,
+      eventType: "document.link",
+    },
+    dependencyManifestHashes: [root2.manifestHash, child1.manifestHash].sort(),
+    objectId: documentId,
+    organizationId,
+    previousManifestHash: null,
+    signer: alice.keyPair,
+    signerUserId: alice.userId,
+  });
+  const d1 = await createDocumentLinkSetManifestFixture({
+    documentId,
+    epoch: 1,
+    event: d1Event,
+    linkedContainerIds: [child1.state.containerId],
+    organizationId,
+    previousManifestHash: null,
+  });
+  const d2Event = await createVerifiedDocumentAccessEvent({
+    body: {
+      blobRewraps: [],
+      containerId: child1.state.containerId,
+      containerManifestHash: child1.manifestHash,
+      eventType: "document.link",
+    },
+    dependencyManifestHashes: [root2.manifestHash, child1.manifestHash].sort(),
+    objectId: documentId,
+    organizationId,
+    previousManifestHash: d1.manifestHash,
+    signer: alice.keyPair,
+    signerUserId: alice.userId,
+  });
+  const d2 = await createDocumentLinkSetManifestFixture({
+    documentId,
+    epoch: 2,
+    event: d2Event,
+    linkedContainerIds: [child1.state.containerId],
+    organizationId,
+    previousManifestHash: d1.manifestHash,
+  });
+
+  // Missing non-checkpoint document predecessor must throw missing_dependency, not stop early.
+  expect(() =>
+    collectDocumentManifestFloorHashes({
+      headManifest: d2,
+      verifiedByHash: new Map([[d2.manifestHash, d2]]),
+    }),
+  ).toThrow("missing predecessor");
+
+  // Pinned checkpoint predecessor stops cleanly.
+  expect(
+    collectDocumentManifestFloorHashes({
+      headManifest: d2,
+      trustedPredecessorByHash: new Map([[d1.manifestHash, d1]]),
+      verifiedByHash: new Map([[d2.manifestHash, d2]]),
+    }),
+  ).toEqual([root2.manifestHash, child1.manifestHash].sort());
+
+  // Omitted floor container manifest in evidence map must throw missing_dependency, not skip.
+  expect(() =>
+    assertContainerHeadsDescendFromFloors({
+      citedByContainerId: new Map([[root1.state.containerId, root1]]),
+      floorManifestHashes: [root2.manifestHash],
+      label: "Document event",
+      manifestsByHash: new Map([[root1.manifestHash, root1]]),
+    }),
+  ).toThrow("missing container manifest");
 });

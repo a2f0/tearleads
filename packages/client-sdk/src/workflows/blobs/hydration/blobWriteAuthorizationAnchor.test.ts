@@ -7,16 +7,20 @@ import {
   computeContentRecordNonceDomainHash,
   generateKemSeedAndKeyPair,
   generateSigningSeedAndKeyPair,
+  makeVerifiedBlobKekTargets,
   signWriteHeader,
   toFingerprint,
   wrapContentKey,
 } from "@tearleads/crypto";
+import { createVerifiedDocumentAccessEvent } from "@tearleads/crypto/access-event-test-fixtures";
+import { createDocumentLinkSetManifestFixture } from "@tearleads/crypto/document-link-set-manifest-test-fixtures";
 import { bytesToBase64 } from "@tearleads/encoding";
 import {
   createContainerWriterProjectionFixture,
   createTestExecSql,
 } from "@tearleads/test-utils";
 import type { DocumentWriterProjectionResponse } from "@tearleads/validators/response";
+import { createScenario } from "../../../../test/helpers/data/ancestorCitationScenario";
 import {
   checkedDocumentVersion,
   createBlobAttachmentBindResponse,
@@ -32,6 +36,7 @@ import { unwrapContainerKekPath } from "../../../data/documents/shared/container
 import { containerWriterProjectionFromSharePlan } from "../../containers/child/rekey/rekeyProjection";
 import { buildMaterializedContainerSharePlan } from "../../containers/child/share/shareMaterialization";
 import { buildMaterializedDocumentCreatePlan } from "../../documents/create";
+import { resolveAnchoredBlobWriteContainerPaths } from "./blobWriteAuthorizationAnchor";
 
 const closers: Array<() => void> = [];
 afterEach(() => {
@@ -96,44 +101,41 @@ test("rejects blob write authorization citing an unrelated same-org container", 
     signerPrivateKey: alice.signing.signingPrivateKey,
     userId: alice.userId,
   });
-  const shareBob = await buildMaterializedContainerSharePlan({
-    accessLevel: "read",
-    author: aliceAuthor,
-    eventId: "share-bob-read",
-    execSql: aliceDb.execSql,
-    previousProjection: containerA0,
-    recipient: {
-      recipientEncapsulationPublicKey: bob.kem.publicKey,
-      subjectId: bob.userId,
-      subjectType: "user",
-    },
-    resolveProjectionUserKey,
-    signedAt: "2026-04-27T00:00:01.000Z",
-    targetSecretKey: alice.kem.secretKey,
-  });
-  const containerA1 = await containerWriterProjectionFromSharePlan({
-    plan: shareBob.plan,
-    previousProjection: containerA0,
-  });
-  const shareMallory = await buildMaterializedContainerSharePlan({
-    accessLevel: "read",
-    author: aliceAuthor,
-    eventId: "share-mallory-read",
-    execSql: aliceDb.execSql,
-    previousProjection: containerA1,
-    recipient: {
-      recipientEncapsulationPublicKey: mallory.kem.publicKey,
-      subjectId: mallory.userId,
-      subjectType: "user",
-    },
-    resolveProjectionUserKey,
-    signedAt: "2026-04-27T00:00:02.000Z",
-    targetSecretKey: alice.kem.secretKey,
-  });
-  const containerA = await containerWriterProjectionFromSharePlan({
-    plan: shareMallory.plan,
-    previousProjection: containerA1,
-  });
+  async function shareRead(
+    previousProjection: typeof containerA0,
+    eventId: string,
+    recipient: Awaited<ReturnType<typeof makeUser>>,
+    signedAt: string,
+  ) {
+    const { plan } = await buildMaterializedContainerSharePlan({
+      accessLevel: "read",
+      author: aliceAuthor,
+      eventId,
+      execSql: aliceDb.execSql,
+      previousProjection,
+      recipient: {
+        recipientEncapsulationPublicKey: recipient.kem.publicKey,
+        subjectId: recipient.userId,
+        subjectType: "user",
+      },
+      resolveProjectionUserKey,
+      signedAt,
+      targetSecretKey: alice.kem.secretKey,
+    });
+    return containerWriterProjectionFromSharePlan({ plan, previousProjection });
+  }
+  const containerA1 = await shareRead(
+    containerA0,
+    "share-bob-read",
+    bob,
+    "2026-04-27T00:00:01.000Z",
+  );
+  const containerA = await shareRead(
+    containerA1,
+    "share-mallory-read",
+    mallory,
+    "2026-04-27T00:00:02.000Z",
+  );
   const containerM = await createContainerWriterProjectionFixture({
     containerId: containerMId,
     encapsulationPublicKey: mallory.kem.publicKey,
@@ -292,143 +294,206 @@ test("rejects blob write authorization citing an unrelated same-org container", 
     encapsulationSecretKey: bob.kem.secretKey,
     execSql: bobDb.execSql,
   });
+  const authenticEncryptedBytes = multipartApi.getAssembledBytes();
+  if (!authenticEncryptedBytes) {
+    throw new Error("Expected authentic multipart upload bytes");
+  }
+
+  // Case 0: honest attachment decrypt with anchored write authorization succeeds.
+  const honestDecrypted = await bobBlobs.decryptDocumentAttachmentBlob({
+    binding: authenticBinding,
+    encryptedBytes: authenticEncryptedBytes,
+    expectedDocumentId: documentId,
+    expectedSlotId: slotId,
+    resolveProjectionUserKey,
+    writerProjection: honestWriterProjection,
+  });
+  expect(new TextDecoder().decode(honestDecrypted)).toBe("authentic-bytes");
+
+  async function decryptForgedCase(input: {
+    readonly activeBindingIds: readonly string[];
+    readonly dependencyManifestHashes: readonly string[];
+    readonly documentManifestHashes: readonly string[];
+    readonly targets: readonly (typeof targetA)[];
+  }) {
+    const targetHash = await computeBlobContentKeyTargetHash(input.targets);
+    const linkedContainerKeyEpochIds = input.targets.map(
+      (target) => target.containerKeyEpochId,
+    );
+    const linkedContainerManifestHashes = input.targets.map(
+      (target) => target.containerManifestHash,
+    );
+    const blobAccessManifestHash = await computeBlobAccessManifestHash({
+      activeBindingIds: [...input.activeBindingIds],
+      blobId,
+      blobKeyTargetHash: targetHash,
+      documentManifestHashes: [...input.documentManifestHashes],
+      linkedContainerKeyEpochIds,
+      linkedContainerManifestHashes,
+      organizationId,
+      version: 1,
+    });
+    const header = await signWriteHeader(
+      {
+        accessManifestHash: blobAccessManifestHash,
+        ciphertextHash: plan.sha256,
+        contentKeyEpoch: 1,
+        contentRecordId: blobId,
+        dependencyManifestHashes: [...input.dependencyManifestHashes],
+        encryptionSuite: CONTENT_RECORD_ENCRYPTION_SUITE,
+        metadataHash: plan.metadataHash,
+        nonceDomainHash,
+        objectId: blobId,
+        objectKind: "blob",
+        organizationId,
+        signedAt: "2026-04-27T00:00:05.000Z",
+        targetHash,
+        version: 1,
+        writerDeviceId: "mallory-device",
+        writerKeyFingerprint: mallory.signingKeyFingerprint,
+        writerUserId: mallory.userId,
+      },
+      mallory.signing.signingPrivateKey,
+    );
+    return bobBlobs.decryptDocumentAttachmentBlob({
+      binding: {
+        ...authenticBinding,
+        contentKeyBundle: forgedBundle,
+        writeAuthorization: {
+          activeBindingIds: [...input.activeBindingIds],
+          blobAccessManifestHash,
+          blobId,
+          blobKeyTargetHash: targetHash,
+          documentManifestHashes: [...input.documentManifestHashes],
+          linkedContainerKeyEpochIds,
+          linkedContainerManifestHashes,
+          organizationId,
+          targets: [...input.targets],
+        },
+        writeHeader: { ...header },
+      },
+      encryptedBytes: forgedEncryptedBytes,
+      expectedDocumentId: documentId,
+      expectedSlotId: slotId,
+      resolveProjectionUserKey,
+      writerProjection: tamperedProjection,
+    });
+  }
 
   // Case 1: unanchored documentManifestHashes citing Container M.
-  const writeTargetHash1 = await computeBlobContentKeyTargetHash([
-    forgedTargetM,
-  ]);
-  const writeManifestHash1 = await computeBlobAccessManifestHash({
-    activeBindingIds: [forgedTargetM.bindingId],
-    blobId,
-    blobKeyTargetHash: writeTargetHash1,
-    documentManifestHashes: ["0".repeat(64)],
-    linkedContainerKeyEpochIds: [forgedTargetM.containerKeyEpochId],
-    linkedContainerManifestHashes: [forgedTargetM.containerManifestHash],
-    organizationId,
-    version: 1,
-  });
-  const forgedHeader1 = await signWriteHeader(
-    {
-      accessManifestHash: writeManifestHash1,
-      ciphertextHash: plan.sha256,
-      contentKeyEpoch: 1,
-      contentRecordId: blobId,
-      dependencyManifestHashes: [leafM.manifestHash],
-      encryptionSuite: CONTENT_RECORD_ENCRYPTION_SUITE,
-      metadataHash: plan.metadataHash,
-      nonceDomainHash,
-      objectId: blobId,
-      objectKind: "blob",
-      organizationId,
-      signedAt: "2026-04-27T00:00:05.000Z",
-      targetHash: writeTargetHash1,
-      version: 1,
-      writerDeviceId: "mallory-device",
-      writerKeyFingerprint: mallory.signingKeyFingerprint,
-      writerUserId: mallory.userId,
-    },
-    mallory.signing.signingPrivateKey,
-  );
   await expect(
-    bobBlobs.decryptDocumentAttachmentBlob({
-      binding: {
-        ...authenticBinding,
-        contentKeyBundle: forgedBundle,
-        writeAuthorization: {
-          activeBindingIds: [forgedTargetM.bindingId],
-          blobAccessManifestHash: writeManifestHash1,
-          blobId,
-          blobKeyTargetHash: writeTargetHash1,
-          documentManifestHashes: ["0".repeat(64)],
-          linkedContainerKeyEpochIds: [forgedTargetM.containerKeyEpochId],
-          linkedContainerManifestHashes: [forgedTargetM.containerManifestHash],
-          organizationId,
-          targets: [forgedTargetM],
-        },
-        writeHeader: { ...forgedHeader1 },
-      },
-      encryptedBytes: forgedEncryptedBytes,
-      expectedDocumentId: documentId,
-      expectedSlotId: slotId,
-      resolveProjectionUserKey,
-      writerProjection: tamperedProjection,
+    decryptForgedCase({
+      activeBindingIds: [forgedTargetM.bindingId],
+      dependencyManifestHashes: [leafM.manifestHash],
+      documentManifestHashes: ["0".repeat(64)],
+      targets: [forgedTargetM],
     }),
-  ).rejects.toMatchObject({ code: "object_mismatch" });
+  ).rejects.toMatchObject({
+    code: "object_mismatch",
+    message: expect.stringContaining(
+      "not anchored to a verified document manifest",
+    ),
+  });
 
-  // Case 2: real documentManifestHashes + smuggled Container M target alongside A.
+  // Case 2: real documentManifestHashes + write header citing only Container M.
   const mixedTargets = [targetA, forgedTargetM];
-  const writeTargetHash2 = await computeBlobContentKeyTargetHash(mixedTargets);
-  const writeManifestHash2 = await computeBlobAccessManifestHash({
-    activeBindingIds: [bindingId, forgedTargetM.bindingId],
-    blobId,
-    blobKeyTargetHash: writeTargetHash2,
-    documentManifestHashes: [
-      honestWriterProjection.documentManifest.manifestHash,
-    ],
-    linkedContainerKeyEpochIds: [
-      targetA.containerKeyEpochId,
-      forgedTargetM.containerKeyEpochId,
-    ],
-    linkedContainerManifestHashes: [
-      targetA.containerManifestHash,
-      forgedTargetM.containerManifestHash,
-    ],
-    organizationId,
-    version: 1,
-  });
-  const forgedHeader2 = await signWriteHeader(
-    {
-      accessManifestHash: writeManifestHash2,
-      ciphertextHash: plan.sha256,
-      contentKeyEpoch: 1,
-      contentRecordId: blobId,
-      dependencyManifestHashes: [leafM.manifestHash],
-      encryptionSuite: CONTENT_RECORD_ENCRYPTION_SUITE,
-      metadataHash: plan.metadataHash,
-      nonceDomainHash,
-      objectId: blobId,
-      objectKind: "blob",
-      organizationId,
-      signedAt: "2026-04-27T00:00:05.000Z",
-      targetHash: writeTargetHash2,
-      version: 1,
-      writerDeviceId: "mallory-device",
-      writerKeyFingerprint: mallory.signingKeyFingerprint,
-      writerUserId: mallory.userId,
-    },
-    mallory.signing.signingPrivateKey,
-  );
+  const docHash = honestWriterProjection.documentManifest.manifestHash;
   await expect(
-    bobBlobs.decryptDocumentAttachmentBlob({
-      binding: {
-        ...authenticBinding,
-        contentKeyBundle: forgedBundle,
-        writeAuthorization: {
-          activeBindingIds: [bindingId, forgedTargetM.bindingId],
-          blobAccessManifestHash: writeManifestHash2,
-          blobId,
-          blobKeyTargetHash: writeTargetHash2,
-          documentManifestHashes: [
-            honestWriterProjection.documentManifest.manifestHash,
-          ],
-          linkedContainerKeyEpochIds: [
-            targetA.containerKeyEpochId,
-            forgedTargetM.containerKeyEpochId,
-          ],
-          linkedContainerManifestHashes: [
-            targetA.containerManifestHash,
-            forgedTargetM.containerManifestHash,
-          ],
-          organizationId,
-          targets: mixedTargets,
-        },
-        writeHeader: { ...forgedHeader2 },
-      },
-      encryptedBytes: forgedEncryptedBytes,
-      expectedDocumentId: documentId,
-      expectedSlotId: slotId,
-      resolveProjectionUserKey,
-      writerProjection: tamperedProjection,
+    decryptForgedCase({
+      activeBindingIds: [bindingId, forgedTargetM.bindingId],
+      dependencyManifestHashes: [leafM.manifestHash],
+      documentManifestHashes: [docHash],
+      targets: mixedTargets,
     }),
-  ).rejects.toMatchObject({ code: "object_mismatch" });
+  ).rejects.toMatchObject({
+    code: "object_mismatch",
+    message: expect.stringContaining(
+      "does not cite a target linked to this document",
+    ),
+  });
+
+  // Case 3: smuggling unrelated Container M alongside anchored Container A.
+  await expect(
+    decryptForgedCase({
+      activeBindingIds: [bindingId, forgedTargetM.bindingId],
+      dependencyManifestHashes: [leafA.manifestHash, leafM.manifestHash].sort(),
+      documentManifestHashes: [docHash],
+      targets: mixedTargets,
+    }),
+  ).rejects.toMatchObject({
+    code: "object_mismatch",
+    message: expect.stringContaining(
+      "cites a container not linked to this document",
+    ),
+  });
+});
+
+test("resolveAnchoredBlobWriteContainerPaths rejects a blob header regressing an ancestor head below document floors", async () => {
+  const { alice, child1, root1, root2 } = await createScenario();
+  const organizationId = root1.state.organizationId;
+  const documentId = "blob-floor-document";
+  const d1Event = await createVerifiedDocumentAccessEvent({
+    body: {
+      blobRewraps: [],
+      containerId: child1.state.containerId,
+      containerManifestHash: child1.manifestHash,
+      eventType: "document.link",
+    },
+    dependencyManifestHashes: [root2.manifestHash, child1.manifestHash].sort(),
+    objectId: documentId,
+    organizationId,
+    previousManifestHash: null,
+    signer: alice.keyPair,
+    signerUserId: alice.userId,
+  });
+  const d1 = await createDocumentLinkSetManifestFixture({
+    documentId,
+    epoch: 1,
+    event: d1Event,
+    linkedContainerIds: [child1.state.containerId],
+    organizationId,
+    previousManifestHash: null,
+  });
+
+  const childKeyEpochId = child1.state.containerKeyEpochId;
+  if (!childKeyEpochId) throw new Error("Expected child containerKeyEpochId");
+  expect(() =>
+    resolveAnchoredBlobWriteContainerPaths({
+      authorization: {
+        containerPathByManifestHash: new Map([
+          [root1.manifestHash, [root1]],
+          [root2.manifestHash, [root2]],
+          [child1.manifestHash, [root2, child1]],
+        ]),
+        documentManifestByHash: new Map([[d1.manifestHash, d1]]),
+        principalPolicies: [],
+      },
+      blobKekTargets: makeVerifiedBlobKekTargets({
+        activeBindingIds: ["binding-1"],
+        blobAccessManifestHash: "a".repeat(64),
+        blobId: "blob-1",
+        blobKeyTargetHash: "b".repeat(64),
+        documentManifestHashes: [d1.manifestHash],
+        linkedContainerKeyEpochIds: [childKeyEpochId],
+        linkedContainerManifestHashes: [child1.manifestHash],
+        organizationId,
+        targets: [
+          {
+            bindingId: "binding-1",
+            containerId: child1.state.containerId,
+            containerKeyEpoch: child1.state.epoch,
+            containerKeyEpochId: childKeyEpochId,
+            containerManifestHash: child1.manifestHash,
+            documentId,
+          },
+        ],
+      }),
+      dependencyManifestHashes: [
+        root1.manifestHash,
+        child1.manifestHash,
+      ].sort(),
+      documentId,
+      organizationId,
+    }),
+  ).toThrow("does not descend");
 });

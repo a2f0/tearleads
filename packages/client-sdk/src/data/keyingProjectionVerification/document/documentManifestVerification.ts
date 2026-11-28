@@ -133,9 +133,12 @@ function recordDocumentManifestFloors(input: {
 }): void {
   if (!input.floorsByDocumentHash) return;
   const nextFloors = new Map(input.previousFloors);
+  // Each cited dependency hash produces one path ending at that cited head,
+  // matching the exact directly-cited set walked by collectDocumentManifestFloorHashes.
   for (const path of input.dependencyContainerPaths) {
-    for (const head of path) {
-      nextFloors.set(head.state.containerId, head);
+    const leaf = path.at(-1);
+    if (leaf) {
+      nextFloors.set(leaf.state.containerId, leaf);
     }
   }
   input.floorsByDocumentHash.set(input.manifestHash, nextFloors);
@@ -159,6 +162,7 @@ function resolveDocumentEventContainerPaths(input: {
     !previousFloors && verifiedPrevious
       ? collectDocumentManifestFloorHashes({
           headManifest: verifiedPrevious,
+          trustedPredecessorByHash: input.bundleInput.trustedPredecessorByHash,
           verifiedByHash: input.bundleInput.verifiedByHash,
         })
       : undefined;

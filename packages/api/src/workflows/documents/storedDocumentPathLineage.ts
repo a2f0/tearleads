@@ -1,6 +1,7 @@
 import {
   KeyingVerificationError,
   type VerifiedContainerAccessManifest,
+  type VerifiedDocumentLinkSetManifest,
 } from "@tearleads/crypto";
 
 import {
@@ -9,6 +10,101 @@ import {
 } from "../containers/writerProjection/storedManifestLineage";
 
 type LoadManifest = (hash: string) => Promise<VerifiedContainerAccessManifest>;
+
+export type DocumentFloorsByHash = Map<
+  string,
+  Map<string, VerifiedContainerAccessManifest>
+>;
+
+/**
+ * Records container head floors for a verified document manifest using the
+ * unified directly-cited leaf rule shared with the client SDK.
+ */
+export function recordStoredDocumentFloors(input: {
+  readonly containerPaths: readonly (readonly VerifiedContainerAccessManifest[])[];
+  readonly floorsByDocumentHash: DocumentFloorsByHash;
+  readonly manifestHash: string;
+  readonly previousFloors: ReadonlyMap<string, VerifiedContainerAccessManifest>;
+}): Map<string, VerifiedContainerAccessManifest> {
+  const nextFloors = new Map(input.previousFloors);
+  for (const path of input.containerPaths) {
+    const leaf = path.at(-1);
+    if (leaf) {
+      nextFloors.set(leaf.state.containerId, leaf);
+    }
+  }
+  input.floorsByDocumentHash.set(input.manifestHash, nextFloors);
+  return nextFloors;
+}
+
+/**
+ * Resolves the cumulative container head floor map for `previousManifest`.
+ * On a cold chain walk `floorsByDocumentHash` hits in O(1); when `previousManifest`
+ * bypassed predecessor walks via a verification marker, this walks the document's
+ * retained history once from a single bulk query back to the nearest cached
+ * floor or genesis so floors for previously unlinked containers are preserved.
+ */
+export async function resolveStoredDocumentPreviousFloors(input: {
+  readonly floorsByDocumentHash: DocumentFloorsByHash;
+  readonly loadContainerManifest: LoadManifest;
+  readonly loadDocumentHistory: (
+    documentId: string,
+  ) => Promise<ReadonlyMap<string, VerifiedDocumentLinkSetManifest>>;
+  readonly previousManifest: VerifiedDocumentLinkSetManifest | null;
+}): Promise<Map<string, VerifiedContainerAccessManifest>> {
+  const previous = input.previousManifest;
+  if (!previous) return new Map();
+  const cached = input.floorsByDocumentHash.get(previous.manifestHash);
+  if (cached) return cached;
+
+  const historyByHash = await input.loadDocumentHistory(
+    previous.state.documentId,
+  );
+  const chain: VerifiedDocumentLinkSetManifest[] = [];
+  const visited = new Set<string>();
+  let current: VerifiedDocumentLinkSetManifest | undefined = previous;
+  let baseFloors: ReadonlyMap<string, VerifiedContainerAccessManifest> =
+    new Map();
+
+  while (current) {
+    const existing = input.floorsByDocumentHash.get(current.manifestHash);
+    if (existing) {
+      baseFloors = existing;
+      break;
+    }
+    if (visited.has(current.manifestHash)) {
+      throw new KeyingVerificationError(
+        "object_mismatch",
+        "stored document manifest history contains a cycle",
+      );
+    }
+    visited.add(current.manifestHash);
+    chain.push(current);
+    const parentHash: string | null = current.state.previousManifestHash;
+    if (parentHash === null) break;
+    const parent = historyByHash.get(parentHash);
+    if (!parent) {
+      throw new KeyingVerificationError(
+        "missing_dependency",
+        "stored document manifest predecessor is missing",
+      );
+    }
+    current = parent;
+  }
+
+  chain.reverse();
+  let runningFloors = new Map(baseFloors);
+  for (const manifest of chain) {
+    const nextFloors = new Map(runningFloors);
+    for (const hash of manifest.event.event.dependencyManifestHashes) {
+      const containerHead = await input.loadContainerManifest(hash);
+      nextFloors.set(containerHead.state.containerId, containerHead);
+    }
+    input.floorsByDocumentHash.set(manifest.manifestHash, nextFloors);
+    runningFloors = nextFloors;
+  }
+  return runningFloors;
+}
 
 /** A selected ancestor cannot precede or fork from a head the child proves. */
 export async function assertStoredDocumentPathLineage(input: {

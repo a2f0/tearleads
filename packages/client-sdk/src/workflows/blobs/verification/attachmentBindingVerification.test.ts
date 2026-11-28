@@ -92,3 +92,81 @@ test("a historical binding cannot borrow an uncited ancestor from verified histo
     "does not cite ancestor",
   );
 });
+
+test("an attachment binding cannot regress an ancestor head below the document manifest floor", async () => {
+  const scenario = await createScenario();
+  const { alice, root1, root2, child1, mallory } = scenario;
+  // Document manifest was committed under root2 (after Mallory was revoked).
+  const documentEvent = await createVerifiedDocumentAccessEvent({
+    body: {
+      blobRewraps: [],
+      eventType: "document.link",
+      containerId: child1.state.containerId,
+      containerManifestHash: child1.manifestHash,
+    },
+    dependencyManifestHashes: [root2.manifestHash, child1.manifestHash].sort(),
+    objectId: "floor-protected-attachment-document",
+    organizationId: root1.state.organizationId,
+    previousManifestHash: null,
+    signer: alice.keyPair,
+    signerUserId: alice.userId,
+  });
+  const documentManifest = await createDocumentLinkSetManifestFixture({
+    documentId: documentEvent.event.objectId,
+    event: documentEvent,
+    linkedContainerIds: [child1.state.containerId],
+    organizationId: root1.state.organizationId,
+  });
+  const body = {
+    eventType: "attachment.bind" as const,
+    bindingId: "forged-binding",
+    blobId: "forged-blob",
+    documentId: documentManifest.state.documentId,
+    documentManifestHash: documentManifest.manifestHash,
+    slotId: "preview",
+    expectedBindingId: null,
+  };
+  // Mallory tries to cite stale root1 (before revocation) against that document manifest.
+  const event = await createSignedAttachmentEvent({
+    body,
+    dependencyManifestHashes: [
+      documentManifest.manifestHash,
+      child1.manifestHash,
+      root1.manifestHash,
+    ].sort(),
+    objectId: body.blobId,
+    organizationId: root1.state.organizationId,
+    signer: mallory.keyPair,
+    signerUserId: mallory.userId,
+  });
+  await expect(
+    assertAttachmentBindingVerified({
+      authorization: {
+        containerPathByManifestHash: new Map(
+          [root1, root2, child1].map((head) => [head.manifestHash, [head]]),
+        ),
+        documentManifestByHash: new Map([
+          [documentManifest.manifestHash, documentManifest],
+        ]),
+        principalPolicies: [],
+      },
+      binding: {
+        bindingId: body.bindingId,
+        blobId: body.blobId,
+        bindingEvent: {
+          body,
+          event: { ...event },
+          eventHash: await computeAccessEventHash(event),
+        },
+        documentManifestHash: documentManifest.manifestHash,
+        previousBindingId: null,
+      },
+      expectedDocumentId: body.documentId,
+      expectedSlotId: body.slotId,
+      resolveProjectionUserKey: scenario.resolveUserKey,
+    }),
+  ).rejects.toMatchObject({
+    code: "rollback",
+    message: expect.stringContaining("does not descend"),
+  });
+});

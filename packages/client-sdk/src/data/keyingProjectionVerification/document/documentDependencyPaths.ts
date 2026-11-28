@@ -21,6 +21,7 @@ export function collectDocumentManifestFloorHashes(input: {
     VerifiedDocumentLinkSetManifest,
     "manifestHash" | "state" | "event"
   >;
+  readonly trustedPredecessorByHash?: ReadonlyMap<string, unknown> | undefined;
   readonly verifiedByHash: ReadonlyMap<string, VerifiedDocumentLinkSetManifest>;
 }): string[] {
   const floors = new Set<string>();
@@ -34,10 +35,20 @@ export function collectDocumentManifestFloorHashes(input: {
       floors.add(hash);
     }
     const previousHash: string | null = current.state.previousManifestHash;
-    current =
-      previousHash === null
-        ? undefined
-        : input.verifiedByHash.get(previousHash);
+    if (previousHash === null) {
+      break;
+    }
+    const previous = input.verifiedByHash.get(previousHash);
+    if (!previous) {
+      if (input.trustedPredecessorByHash?.has(previousHash)) {
+        break;
+      }
+      throw new KeyingVerificationError(
+        "missing_dependency",
+        `Document manifest history is missing predecessor ${previousHash} required to verify lineage floors`,
+      );
+    }
+    current = previous;
   }
   return [...floors];
 }
@@ -88,10 +99,14 @@ export function assertContainerHeadsDescendFromFloors(input: {
   }
   for (const floorHash of input.floorManifestHashes ?? []) {
     const floor = input.manifestsByHash.get(floorHash);
+    if (!floor) {
+      throw new KeyingVerificationError(
+        "missing_dependency",
+        `${input.label} is missing container manifest ${floorHash} required to verify lineage floors`,
+      );
+    }
     assertHeadDescendsFromFloor({
-      citedHead: floor
-        ? input.citedByContainerId.get(floor.state.containerId)
-        : undefined,
+      citedHead: input.citedByContainerId.get(floor.state.containerId),
       floor,
       label: input.label,
       manifestsByHash: input.manifestsByHash,

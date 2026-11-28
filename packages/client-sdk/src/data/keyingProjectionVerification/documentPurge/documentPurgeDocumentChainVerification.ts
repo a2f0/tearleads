@@ -128,6 +128,10 @@ async function verifyPurgeChainEndpoint(
       string,
       AccessManifestBundleWireResponse
     >;
+    readonly floorsByDocumentHash: Map<
+      string,
+      Map<string, VerifiedContainerAccessManifest>
+    >;
     readonly verifiedByHash: Map<string, VerifiedDocumentLinkSetManifest>;
   },
 ): Promise<VerifiedDocumentLinkSetSnapshot | null> {
@@ -158,6 +162,25 @@ async function verifyPurgeChainEndpoint(
   });
 }
 
+function indexPurgeManifestBundles(
+  proof: DocumentPurgeProofResponse,
+): Map<string, AccessManifestBundleWireResponse> {
+  const bundlesByHash = new Map<string, AccessManifestBundleWireResponse>();
+  addBundleByHash(
+    bundlesByHash,
+    proof.documentManifest,
+    "Document purge manifest",
+  );
+  for (const [index, bundle] of proof.documentManifestPredecessors.entries()) {
+    addBundleByHash(
+      bundlesByHash,
+      bundle,
+      `Document purge predecessor[${index}]`,
+    );
+  }
+  return bundlesByHash;
+}
+
 async function verifySignedPurgeDocumentManifestChain(input: {
   readonly authorizationEvidence: readonly PrincipalPolicyAuthorization[];
   readonly checkpointContext: ProjectionCheckpointContext;
@@ -176,27 +199,16 @@ async function verifySignedPurgeDocumentManifestChain(input: {
   readonly documentManifest: VerifiedDocumentLinkSetManifest;
   readonly floorManifestHashes: string[];
 }> {
-  const bundlesByHash = new Map<string, AccessManifestBundleWireResponse>();
-  addBundleByHash(
-    bundlesByHash,
-    input.proof.documentManifest,
-    "Document purge manifest",
-  );
-  for (const [
-    index,
-    bundle,
-  ] of input.proof.documentManifestPredecessors.entries()) {
-    addBundleByHash(
-      bundlesByHash,
-      bundle,
-      `Document purge predecessor[${index}]`,
-    );
-  }
+  const bundlesByHash = indexPurgeManifestBundles(input.proof);
 
   const endpoint =
     input.proof.documentManifestPredecessors.at(-1) ??
     input.proof.documentManifest;
   const verifiedByHash = new Map<string, VerifiedDocumentLinkSetManifest>();
+  const floorsByDocumentHash = new Map<
+    string,
+    Map<string, VerifiedContainerAccessManifest>
+  >();
   const trustedPredecessorByHash = new Map<
     string,
     VerifiedDocumentLinkSetSnapshot
@@ -205,6 +217,7 @@ async function verifySignedPurgeDocumentManifestChain(input: {
     ...input,
     endpoint,
     bundlesByHash,
+    floorsByDocumentHash,
     verifiedByHash,
   });
   if (verifiedEndpoint) {
@@ -218,6 +231,7 @@ async function verifySignedPurgeDocumentManifestChain(input: {
     ...input,
     authorizationMembership: "referenced" as const,
     bundlesByHash,
+    floorsByDocumentHash,
     requireAuthorizationEvidence: true,
     trustedPredecessorByHash,
     verifiedByHash,
@@ -251,12 +265,16 @@ async function verifySignedPurgeDocumentManifestChain(input: {
     verifiedHeads: [head],
     verifiedManifests: [...verifiedByHash.values()],
   });
+  const headFloors = floorsByDocumentHash.get(head.manifestHash);
   return {
     documentManifest: head,
-    floorManifestHashes: collectDocumentManifestFloorHashes({
-      headManifest: head,
-      verifiedByHash,
-    }),
+    floorManifestHashes: headFloors
+      ? [...headFloors.values()].map((manifest) => manifest.manifestHash)
+      : collectDocumentManifestFloorHashes({
+          headManifest: head,
+          trustedPredecessorByHash,
+          verifiedByHash,
+        }),
   };
 }
 

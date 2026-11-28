@@ -68,6 +68,7 @@ export function createContainerWriterProjectionContext(
     signerByUserId: new Map(),
     prefetchedHistoryContainerIds: new Set(),
     manifestLineageByHash: new Map(),
+    documentFloorsByHash: new Map(),
   };
 }
 

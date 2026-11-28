@@ -98,6 +98,11 @@ export interface ContainerWriterProjectionContext {
   /** Containers whose retained lineage this request already loaded in bulk. */
   readonly prefetchedHistoryContainerIds: Set<string>;
   readonly manifestLineageByHash: StoredManifestLineage;
+  /** Document manifest hash -> verified container head floor per containerId. */
+  readonly documentFloorsByHash: Map<
+    string,
+    Map<string, VerifiedContainerAccessManifest>
+  >;
 }
 
 export interface ContainerKekManifestHistory {
