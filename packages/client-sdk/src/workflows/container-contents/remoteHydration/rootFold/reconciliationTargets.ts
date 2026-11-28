@@ -103,23 +103,43 @@ export function isSessionRootState(
   );
 }
 
+type ReconciliationEvaluation =
+  | { readonly status: "verified" }
+  | { readonly status: "uncached" }
+  | {
+      readonly error?: KeyingVerificationError | undefined;
+      readonly status: "rejected";
+    };
+
+function evaluateLocalRootReconciliationTarget(input: {
+  remoteRootState: ContainerState;
+  state: LocalReconciliationState;
+}): ReconciliationEvaluation {
+  const { remoteRootState, state } = input;
+  const { container } = remoteRootState;
+  const runtime = state.runtime;
+  if (!isSessionRootState(remoteRootState, state)) {
+    return { status: "rejected" };
+  }
+  const role = cachedDestinationRole(runtime.infra.execSql, container);
+  if (!role) return { status: "uncached" };
+  try {
+    assertVerifiedSessionRootRole(role, runtime.auth.userId);
+    return { status: "verified" };
+  } catch (error) {
+    return {
+      error: error instanceof KeyingVerificationError ? error : undefined,
+      status: "rejected",
+    };
+  }
+}
+
 /** Synchronous live-role check for local root reconciliation (no incident I/O). */
 export function checkLocalRootReconciliationTargetSync(input: {
   remoteRootState: ContainerState;
   state: LocalReconciliationState;
 }): LocalRootReconciliationVerification {
-  const { remoteRootState, state } = input;
-  const { container } = remoteRootState;
-  const runtime = state.runtime;
-  if (!isSessionRootState(remoteRootState, state)) return "rejected";
-  const role = cachedDestinationRole(runtime.infra.execSql, container);
-  if (!role) return "uncached";
-  try {
-    assertVerifiedSessionRootRole(role, runtime.auth.userId);
-    return "verified";
-  } catch {
-    return "rejected";
-  }
+  return evaluateLocalRootReconciliationTarget(input).status;
 }
 
 /**
@@ -132,24 +152,16 @@ export async function verifyLocalRootReconciliationTarget(input: {
   remoteRootState: ContainerState;
   state: LocalReconciliationState;
 }): Promise<LocalRootReconciliationVerification> {
-  const { remoteRootState, state } = input;
-  const { container } = remoteRootState;
-  const runtime = state.runtime;
-  if (!isSessionRootState(remoteRootState, state)) return "rejected";
-  const role = cachedDestinationRole(runtime.infra.execSql, container);
-  if (!role) return "uncached";
-  try {
-    assertVerifiedSessionRootRole(role, runtime.auth.userId);
-    return "verified";
-  } catch (error) {
+  const evaluation = evaluateLocalRootReconciliationTarget(input);
+  if (evaluation.status === "rejected" && evaluation.error) {
     await reportReconcileMismatch({
-      container,
-      error,
+      container: input.remoteRootState.container,
+      error: evaluation.error,
       operation: "container.root.reconcile",
-      runtime,
+      runtime: input.state.runtime,
     });
-    return "rejected";
   }
+  return evaluation.status;
 }
 
 export async function isVerifiedLocalRootReconciliationTarget(input: {
@@ -183,89 +195,73 @@ function assertSystemReconciliationRole(input: {
   }
 }
 
+function evaluateLocalSystemReconciliationTarget(input: {
+  remoteSystemState: ContainerState;
+  state: LocalReconciliationState;
+}): ReconciliationEvaluation {
+  const { remoteSystemState, state } = input;
+  const { container } = remoteSystemState;
+  const runtime = state.runtime;
+  const expectedSlot = container.systemSlot ?? null;
+  if (
+    expectedSlot === null ||
+    !runtime.auth.organizationId ||
+    !runtime.auth.rootContainerId ||
+    container.organizationId !== runtime.auth.organizationId
+  ) {
+    return { status: "rejected" };
+  }
+  const role = cachedDestinationRole(runtime.infra.execSql, container);
+  if (!role) return { status: "uncached" };
+  if (
+    role.rootContainerId !== runtime.auth.rootContainerId ||
+    role.parentId !== role.rootContainerId
+  ) {
+    return { status: "rejected" };
+  }
+  try {
+    assertSystemReconciliationRole({
+      expectedSlot,
+      role,
+      userId: runtime.auth.userId,
+    });
+    return { status: "verified" };
+  } catch (error) {
+    return {
+      error: error instanceof KeyingVerificationError ? error : undefined,
+      status: "rejected",
+    };
+  }
+}
+
 /** Synchronous live-role check for pre-login system container reconciliation. */
 export function checkLocalSystemReconciliationTargetSync(input: {
   remoteSystemState: ContainerState;
   state: LocalReconciliationState;
 }): LocalRootReconciliationVerification {
-  const { remoteSystemState, state } = input;
-  const { container } = remoteSystemState;
-  const runtime = state.runtime;
-  const expectedSlot = container.systemSlot ?? null;
-  if (
-    expectedSlot === null ||
-    !runtime.auth.organizationId ||
-    !runtime.auth.rootContainerId ||
-    container.organizationId !== runtime.auth.organizationId
-  ) {
-    return "rejected";
-  }
-  const role = cachedDestinationRole(runtime.infra.execSql, container);
-  if (!role) return "uncached";
-  if (
-    role.rootContainerId !== runtime.auth.rootContainerId ||
-    role.parentId !== role.rootContainerId
-  ) {
-    return "rejected";
-  }
-  try {
-    assertSystemReconciliationRole({
-      expectedSlot,
-      role,
-      userId: runtime.auth.userId,
-    });
-    return "verified";
-  } catch {
-    return "rejected";
-  }
+  return evaluateLocalSystemReconciliationTarget(input).status;
 }
 
 /**
  * Whether a remote system container may absorb pre-login (`organizationId=""`)
- * local system containers. The unsigned login response names the home
- * organization and root, so both the system container and its ancestor root
- * must have been created by the session user under the acknowledged root.
+ * or session-root local system containers. The unsigned login response names
+ * the home organization and root, so both the system container and its ancestor
+ * root must have been created by the session user under the acknowledged root.
  */
 export async function isVerifiedLocalSystemReconciliationTarget(input: {
   remoteSystemState: ContainerState;
   state: LocalReconciliationState;
 }): Promise<boolean> {
-  const { remoteSystemState, state } = input;
-  const { container } = remoteSystemState;
-  const runtime = state.runtime;
-  const expectedSlot = container.systemSlot ?? null;
-  if (
-    expectedSlot === null ||
-    !runtime.auth.organizationId ||
-    !runtime.auth.rootContainerId ||
-    container.organizationId !== runtime.auth.organizationId
-  ) {
-    return false;
-  }
-  const role = cachedDestinationRole(runtime.infra.execSql, container);
-  if (
-    !role ||
-    role.rootContainerId !== runtime.auth.rootContainerId ||
-    role.parentId !== role.rootContainerId
-  ) {
-    return false;
-  }
-  try {
-    assertSystemReconciliationRole({
-      expectedSlot,
-      role,
-      userId: runtime.auth.userId,
-    });
-    return true;
-  } catch (error) {
+  const evaluation = evaluateLocalSystemReconciliationTarget(input);
+  if (evaluation.status === "rejected" && evaluation.error) {
     await reportReconcileMismatch({
-      container,
-      error,
+      container: input.remoteSystemState.container,
+      error: evaluation.error,
       operation: "container.system.reconcile",
-      runtime,
+      runtime: input.state.runtime,
     });
-    return false;
   }
+  return evaluation.status === "verified";
 }
 
 interface VerificationCheckEntry {
@@ -275,6 +271,12 @@ interface VerificationCheckEntry {
     readonly parentId: string | null;
     readonly systemSlot?: string | null | undefined;
   };
+  readonly record?:
+    | {
+        readonly accessStateHash?: string | null | undefined;
+        readonly documentId?: string | null | undefined;
+      }
+    | undefined;
 }
 
 interface VerificationCheckState {
@@ -291,6 +293,17 @@ interface VerificationCheckState {
   };
 }
 
+function hasRemoteMetadataState(entry: VerificationCheckEntry): boolean {
+  if (entry.record) {
+    return Boolean(
+      entry.container.metadataDocumentId ||
+        entry.record.documentId ||
+        entry.record.accessStateHash,
+    );
+  }
+  return Boolean(entry.container.metadataDocumentId);
+}
+
 function isRemoteNonSystemRoot(
   entry: VerificationCheckEntry | undefined,
   organizationId: string,
@@ -299,7 +312,7 @@ function isRemoteNonSystemRoot(
     entry !== undefined &&
     entry.container.parentId === null &&
     !entry.container.systemSlot &&
-    Boolean(entry.container.metadataDocumentId) &&
+    hasRemoteMetadataState(entry) &&
     entry.container.organizationId === organizationId
   );
 }

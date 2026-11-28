@@ -400,22 +400,27 @@ export async function reconcileLocalOnlySystemContainers(input: {
     remoteSystemState,
     state,
   });
-  // Org-scoped local candidates already share the remote system container's
-  // verified parent root and organization (`sharesRemoteLocation`). Pre-auth
-  // candidates (`organizationId === ""`) are matched only via the unsigned
-  // login response, so they must prove the target and its root were created by
-  // the session user under `auth.rootContainerId`.
-  const hasPreAuthCandidates = candidates.some(
-    (candidate) => candidate.container.organizationId === "",
-  );
-  const canFoldPreAuth =
-    hasPreAuthCandidates &&
+  // Require a live verified creator role whenever folding pre-auth candidates
+  // (`organizationId === ""`) or folding under the acknowledged session root
+  // (matching `systemContainerPostCreate.ts`).
+  const isUnderSessionRoot =
+    remoteSystemState.container.parentId === state.runtime.auth.rootContainerId;
+  const requiresCreatorGate =
+    candidates.length > 0 &&
+    (isUnderSessionRoot ||
+      candidates.some(
+        (candidate) => candidate.container.organizationId === "",
+      ));
+  const verifiedTarget =
+    requiresCreatorGate &&
     (await isVerifiedLocalSystemReconciliationTarget({
       remoteSystemState,
       state,
     }));
   const localSystemStates = candidates.filter(
-    (candidate) => candidate.container.organizationId !== "" || canFoldPreAuth,
+    (candidate) =>
+      (!isUnderSessionRoot && candidate.container.organizationId !== "") ||
+      verifiedTarget,
   );
 
   let reconciledSystemContainerCount = 0;

@@ -404,13 +404,23 @@ test("local refresh reconciles roots and system children loaded after remote sta
   // admits it as the merge target for the late-loaded local root.
   rememberDestinationRole(state.runtime.infra.execSql, remoteRoot.container, {
     createSignerUserId: "user-1",
-    rootContainerId: "fixture-root",
+    rootContainerId: "remote-root",
     rootCreateManifestHash: "fixture-root-genesis",
     rootCreateSignerUserId: "user-1",
     rootMetadataDocumentId: "fixture-root-metadata",
     metadataDocumentId: "remote-root-metadata",
     parentId: null,
     systemSlot: null,
+  });
+  rememberDestinationRole(state.runtime.infra.execSql, remoteSystem.container, {
+    createSignerUserId: "user-1",
+    rootContainerId: "remote-root",
+    rootCreateManifestHash: "fixture-root-genesis",
+    rootCreateSignerUserId: "user-1",
+    rootMetadataDocumentId: "fixture-root-metadata",
+    metadataDocumentId: "remote-contacts-metadata",
+    parentId: "remote-root",
+    systemSlot,
   });
 
   await refreshLocalContainerStates({

@@ -1,5 +1,6 @@
 import { createContainerChildIndex } from "./lanes/childIndex";
 import { createContainerParentHydrationQueue } from "./lanes/parentLaneQueue";
+import { loadPausedContainerFilter } from "./remoteContainers/organizationSyncPauseFilter";
 import {
   canHydrateRemoteContainers,
   hydrateContainerParentLanes,
@@ -72,10 +73,23 @@ export async function hydrateRemoteContainers(input: {
   const seenContainerObservations = new Map<string, string>();
   const containerIdsBeforeHydration = new Set(state.containersById.keys());
   const childIdsByParentId = createContainerChildIndex(state.containersById);
+  const organizationId = state.runtime.auth.organizationId;
+  const isPaused = organizationId
+    ? await loadPausedContainerFilter(state)
+    : null;
+  if (input.isCurrent?.() === false) return 0;
+  const forceFullRootListing =
+    Boolean(organizationId) &&
+    !isPaused?.({
+      organizationId: organizationId ?? "",
+      parentId: null,
+      systemSlot: null,
+    }) &&
+    acknowledgedRootNeedsVerification(state);
   const { lanes, queueParentLane, unmarkSkippedParentLane } =
     createContainerParentHydrationQueue({
       containerIds: state.containersById.keys(),
-      forceFullRootListing: acknowledgedRootNeedsVerification(state),
+      forceFullRootListing,
       parentIds: input.parentIds,
       resetAllLaneWatermarks: input.resetAllLaneWatermarks,
       resetRootLaneWatermark: input.resetRootLaneWatermark,
