@@ -92,17 +92,11 @@ function handleDocumentTypeSearchKeyDown(params: {
   }
 }
 
-export function ExplorerNewStructuredDocumentPanel(params: Props) {
-  const { onCreateDocument, selectedNode } = params;
-  const [query, setQuery] = useState("");
-  const [gridNode, setGridNode] = useState<HTMLDivElement | null>(null);
+function useMeasuredGridColumns(
+  gridNode: HTMLDivElement | null,
+  matchCount: number,
+): number {
   const [columns, setColumns] = useState(1);
-  const normalizedQuery = query.trim().toLowerCase();
-  const documentTypes = normalizedQuery
-    ? CREATABLE_DOCUMENT_TYPE_DEFINITIONS.filter((definition) =>
-        definition.createLabel.toLowerCase().includes(normalizedQuery),
-      )
-    : CREATABLE_DOCUMENT_TYPE_DEFINITIONS;
 
   useEffect(() => {
     if (!gridNode) {
@@ -114,6 +108,28 @@ export function ExplorerNewStructuredDocumentPanel(params: Props) {
     observer.observe(gridNode);
     return () => observer.disconnect();
   }, [gridNode]);
+
+  useEffect(() => {
+    if (!gridNode || matchCount === 0) {
+      return;
+    }
+    setColumns(measureGridColumns(gridNode));
+  }, [gridNode, matchCount]);
+
+  return columns;
+}
+
+export function ExplorerNewStructuredDocumentPanel(params: Props) {
+  const { onCreateDocument, selectedNode } = params;
+  const [query, setQuery] = useState("");
+  const [gridNode, setGridNode] = useState<HTMLDivElement | null>(null);
+  const normalizedQuery = query.trim().toLowerCase();
+  const documentTypes = normalizedQuery
+    ? CREATABLE_DOCUMENT_TYPE_DEFINITIONS.filter((definition) =>
+        definition.createLabel.toLowerCase().includes(normalizedQuery),
+      )
+    : CREATABLE_DOCUMENT_TYPE_DEFINITIONS;
+  const columns = useMeasuredGridColumns(gridNode, documentTypes.length);
 
   const keyboard = useKeyboardGridNavigation({
     columns,

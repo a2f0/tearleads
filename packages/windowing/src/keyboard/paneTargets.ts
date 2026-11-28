@@ -102,10 +102,15 @@ export function isCompositeHeaderChrome(element: HTMLElement): boolean {
 export function findActiveRovingItem(
   container: HTMLElement,
 ): HTMLElement | null {
-  const active = container.querySelector<HTMLElement>(
+  const candidates = container.querySelectorAll<HTMLElement>(
     `[${KEYBOARD_ITEM_ATTR}][tabindex="0"]:not(:disabled)`,
   );
-  return active && !isHiddenOrInert(active) ? active : null;
+  for (const candidate of candidates) {
+    if (!isHiddenOrInert(candidate)) {
+      return candidate;
+    }
+  }
+  return null;
 }
 
 /**
@@ -207,9 +212,14 @@ export function focusSiblingPane(
   from: HTMLElement | null,
   target: KeyboardPaneKind,
 ): boolean {
-  const host = from?.closest<HTMLElement>(
-    `[${KEYBOARD_PANE_HOST_ATTR}="true"]`,
-  );
+  if (
+    !from ||
+    isModalOrMenuTarget(from) ||
+    from.closest(`[${KEYBOARD_PANE_ATTR}]`) === null
+  ) {
+    return false;
+  }
+  const host = from.closest<HTMLElement>(`[${KEYBOARD_PANE_HOST_ATTR}="true"]`);
   if (!host) {
     return false;
   }

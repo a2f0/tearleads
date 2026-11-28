@@ -5,6 +5,7 @@ import {
   createIdleCompositeFocusState,
   transitionKeyboardCompositeFocus,
 } from "./keyboardCompositeMachine";
+import { resolvePendingFocusFallback } from "./keyboardNavigation";
 import { useKeyboardListNavigation } from "./useKeyboardListNavigation";
 
 afterEach(cleanup);
@@ -197,4 +198,28 @@ test("useKeyboardListNavigation still handles ArrowDown when target is a non-con
   firstRow.focus();
   fireEvent.keyDown(firstSpan, { key: "ArrowDown" });
   expect(document.activeElement).toBe(secondRow);
+});
+
+test("resolvePendingFocusFallback clamps downward End jump when virtualized list shrinks", () => {
+  const host = document.createElement("div");
+  const btn0 = document.createElement("button");
+  btn0.setAttribute("data-keyboard-item-index", "0");
+  const btn1 = document.createElement("button");
+  btn1.setAttribute("data-keyboard-item-index", "1");
+  host.append(btn0, btn1);
+
+  const items = [
+    { disabled: false, id: "0" },
+    { disabled: false, id: "1" },
+    { disabled: true, id: "2" },
+  ];
+  const fallback = resolvePendingFocusFallback({
+    canFocusItem: (item) => !item.disabled,
+    host,
+    items,
+    offset: 0,
+    pendingFocus: { direction: -1, index: 19, key: null },
+    totalCount: items.length,
+  });
+  expect(fallback).toEqual({ direction: -1, index: 1, reversed: false });
 });

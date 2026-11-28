@@ -190,7 +190,7 @@ function SessionTableRow({
   visibleColumnIds,
 }: {
   compact: boolean;
-  keyboardProps?: KeyboardRovingItemProps | undefined;
+  keyboardProps: KeyboardRovingItemProps;
   mutatingSessionId: string | null;
   onOpenSessionDetail: (sessionId: string) => void;
   openSessionContextMenu: (
@@ -211,7 +211,6 @@ function SessionTableRow({
       onClick={openSessionDetail}
       onContextMenu={(event) => openSessionContextMenu(event, session.id)}
       selected={selected}
-      tabIndex={keyboardProps?.tabIndex ?? 0}
     >
       {compact ? (
         <MiniAppCompactTableCell
@@ -254,9 +253,10 @@ export function SessionTableBody({
   visibleColumnIds,
 }: {
   compact: boolean;
-  getKeyboardProps?:
-    | ((session: UserSession, index: number) => KeyboardRovingItemProps)
-    | undefined;
+  getKeyboardProps: (
+    session: UserSession,
+    index: number,
+  ) => KeyboardRovingItemProps;
   loadingSessions: boolean;
   mutatingSessionId: string | null;
   onOpenSessionDetail: (sessionId: string) => void;
@@ -282,7 +282,7 @@ export function SessionTableBody({
         <SessionTableRow
           compact={compact}
           key={session.id}
-          keyboardProps={getKeyboardProps?.(session, index)}
+          keyboardProps={getKeyboardProps(session, index)}
           mutatingSessionId={mutatingSessionId}
           onOpenSessionDetail={onOpenSessionDetail}
           openSessionContextMenu={openSessionContextMenu}

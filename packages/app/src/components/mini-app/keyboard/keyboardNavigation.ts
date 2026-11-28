@@ -295,6 +295,13 @@ export function resolvePendingFocusFallback<TItem>(params: {
 }): { direction: -1 | 1; index: number; reversed: boolean } | null {
   const { canFocusItem, host, items, offset, pendingFocus, totalCount } =
     params;
+  if (totalCount <= 0) {
+    return null;
+  }
+  const forwardStart =
+    pendingFocus.index >= totalCount && pendingFocus.direction === -1
+      ? totalCount - 1
+      : pendingFocus.index + pendingFocus.direction;
   const forward = findNextFocusableIndex({
     canFocusItem,
     direction: pendingFocus.direction,
@@ -302,7 +309,7 @@ export function resolvePendingFocusFallback<TItem>(params: {
     items,
     offset,
     requireMountedInWindow: true,
-    startIndex: pendingFocus.index + pendingFocus.direction,
+    startIndex: forwardStart,
     totalCount,
   });
   if (forward !== null) {
