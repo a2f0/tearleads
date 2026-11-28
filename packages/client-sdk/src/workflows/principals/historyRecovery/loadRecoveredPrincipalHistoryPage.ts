@@ -139,6 +139,7 @@ async function assertDisplayCheckpointCurrent(
   ).loadPrincipalPolicyCheckpoint(
     options.expectedHead.principalType,
     options.expectedHead.principalId,
+    { fresh: true },
   );
   if (
     latest?.version !== checkpoint?.version ||

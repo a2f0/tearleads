@@ -5,6 +5,7 @@ import {
   restorePrincipalPolicyHistoryVerifier,
 } from "@tearleads/crypto";
 import type { PrincipalPolicyPageCurrent } from "@tearleads/validators/response";
+import type { StoredPrincipalHistoryPrefix } from "../../../data/persistence/principalHistory/principalHistoryPrefixPersistence";
 import { PrincipalHistoryRepository } from "../../../data/persistence/principalHistory/principalHistoryRepository";
 import type { PrincipalHistoryStage } from "../../../data/persistence/principalHistory/principalHistoryStagePersistence";
 import { principalHistoryEvidenceScopeId } from "../../../data/principals/principalHistoryPrefixProtection";
@@ -22,6 +23,7 @@ export interface PrincipalHistoryRecoveryStage {
   readonly verifier: PrincipalPolicyHistoryVerifier;
   readonly initialAfterVersion: number;
   readonly fromCache: boolean;
+  readonly reusedPrefix: StoredPrincipalHistoryPrefix | null;
   complete: boolean;
   current: PrincipalPolicyPageCurrent | null;
   saved: PrincipalHistoryStage | null;
@@ -67,6 +69,7 @@ export async function restorePrincipalHistoryRecoveryStage(
           complete: saved.complete,
           initialAfterVersion: saved.afterVersion,
           fromCache: true,
+          reusedPrefix: null,
         };
     }
     // Saved bytes are a disposable hint. Only a locally authenticated restore
@@ -92,6 +95,7 @@ export async function restorePrincipalHistoryRecoveryStage(
       complete,
       initialAfterVersion: prefix.version - (complete ? 1 : 0),
       fromCache: true,
+      reusedPrefix: complete ? prefix.stored : null,
     };
   }
   return {
@@ -103,5 +107,6 @@ export async function restorePrincipalHistoryRecoveryStage(
     complete: false,
     initialAfterVersion: 0,
     fromCache: false,
+    reusedPrefix: null,
   };
 }

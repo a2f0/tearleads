@@ -39,7 +39,9 @@ export async function recoverDocumentPurgePolicyCurrency(input: {
     assertProjectionVerificationCurrent(projectionLifetimeGuard(input.context));
     const checkpoint = await new KeyingCheckpointRepository(
       input.context.execSql,
-    ).loadPrincipalPolicyCheckpoint(policy.principalType, policy.principalId);
+    ).loadPrincipalPolicyCheckpoint(policy.principalType, policy.principalId, {
+      fresh: true,
+    });
     if (!checkpoint || checkpoint.version <= policy.version) {
       policies.push(policy);
       continue;

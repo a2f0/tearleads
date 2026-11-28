@@ -13,6 +13,7 @@ import {
   type PrincipalPolicyStateChainEntryResponse,
 } from "@tearleads/validators/response";
 import { and, eq, inArray, isNotNull } from "drizzle-orm";
+import { createExecSqlTableReadCache } from "../../sqlite/readCache/execSqlTableReadCache";
 import {
   principalHistoryEntries,
   principalHistoryNodes,
@@ -21,9 +22,10 @@ import {
   sqliteInsertBatchSize,
   sqliteRowsPerStatement,
 } from "../../sqlite/sqliteBindBudget";
-import type {
-  ClientSQLiteDatabase,
-  ClientSQLiteTransactionScope,
+import {
+  type ClientSQLiteDatabase,
+  type ClientSQLiteTransactionScope,
+  canonicalExecSqlOfScope,
 } from "../../sqlite/sqlitePersistenceRuntime";
 import { excludedValue } from "../../sqlite/sqliteUpsert";
 import { writePrincipalHistoryNodes } from "./principalHistoryNodeRetention";
@@ -129,6 +131,39 @@ function hashBatches(hashes: readonly string[]): string[][] {
   return result;
 }
 
+const historyNodeCache = createExecSqlTableReadCache<PrincipalHistoryIndexNode>(
+  "principal_history_nodes",
+  1024,
+);
+const historyEntryCache = createExecSqlTableReadCache<string>(
+  "principal_history_entries",
+  512,
+);
+
+function historyCacheKey(scopeId: string, hash: string): string {
+  return `${scopeId}\0${hash}`;
+}
+
+function partitionCachedNodes(
+  execSql: ReturnType<typeof canonicalExecSqlOfScope>,
+  scopeId: string,
+  hashes: ReadonlySet<string>,
+  into: Map<string, PrincipalHistoryIndexNode | null>,
+): string[] {
+  const uncached: string[] = [];
+  for (const hash of hashes) {
+    const cached = execSql
+      ? historyNodeCache.get(execSql, historyCacheKey(scopeId, hash))
+      : null;
+    if (cached?.hit) {
+      into.set(hash, { ...cached.value });
+      continue;
+    }
+    uncached.push(hash);
+  }
+  return uncached;
+}
+
 /**
  * Reads `hashes` into `into`, absent ones as null. Only stored nodes are proof
  * material; a liveness placeholder without child hashes reads as absent.
@@ -139,7 +174,10 @@ async function loadStoredPrincipalHistoryNodes(
   hashes: ReadonlySet<string>,
   into: Map<string, PrincipalHistoryIndexNode | null>,
 ): Promise<void> {
-  for (const batch of hashBatches([...hashes])) {
+  const execSql = canonicalExecSqlOfScope(db);
+  const epochBefore = execSql ? historyNodeCache.epoch(execSql) : null;
+  const uncached = partitionCachedNodes(execSql, scopeId, hashes, into);
+  for (const batch of hashBatches(uncached)) {
     for (const hash of batch) into.set(hash, null);
     const rows = await db
       .select({
@@ -156,9 +194,19 @@ async function loadStoredPrincipalHistoryNodes(
           isNotNull(principalHistoryNodes.rightHash),
         ),
       );
-    for (const { hash, leftHash, rightHash } of rows)
-      if (leftHash !== null && rightHash !== null)
-        into.set(hash, { hash, leftHash, rightHash });
+    for (const { hash, leftHash, rightHash } of rows) {
+      if (leftHash === null || rightHash === null) continue;
+      const node = { hash, leftHash, rightHash };
+      into.set(hash, node);
+      if (execSql) {
+        historyNodeCache.set(
+          execSql,
+          epochBefore,
+          historyCacheKey(scopeId, hash),
+          node,
+        );
+      }
+    }
   }
 }
 
@@ -221,7 +269,23 @@ async function loadPrincipalHistoryEntryJson(
   leafHashes: readonly string[],
 ): Promise<Map<string, string>> {
   const entries = new Map<string, string>();
-  for (const batch of hashBatches([...new Set(leafHashes)])) {
+  const execSql = canonicalExecSqlOfScope(db);
+  const epochBefore = execSql ? historyEntryCache.epoch(execSql) : null;
+  const uncached: string[] = [];
+  for (const leafHash of new Set(leafHashes)) {
+    if (execSql) {
+      const cached = historyEntryCache.get(
+        execSql,
+        historyCacheKey(scopeId, leafHash),
+      );
+      if (cached.hit) {
+        entries.set(leafHash, cached.value);
+        continue;
+      }
+    }
+    uncached.push(leafHash);
+  }
+  for (const batch of hashBatches(uncached)) {
     const rows = await db
       .select({
         leafHash: principalHistoryEntries.leafHash,
@@ -234,7 +298,17 @@ async function loadPrincipalHistoryEntryJson(
           inArray(principalHistoryEntries.leafHash, batch),
         ),
       );
-    for (const row of rows) entries.set(row.leafHash, row.entryJson);
+    for (const row of rows) {
+      entries.set(row.leafHash, row.entryJson);
+      if (execSql) {
+        historyEntryCache.set(
+          execSql,
+          epochBefore,
+          historyCacheKey(scopeId, row.leafHash),
+          row.entryJson,
+        );
+      }
+    }
   }
   return entries;
 }

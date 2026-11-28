@@ -16,7 +16,7 @@ export type PrincipalHistoryPrefix = Omit<
   "rootHash" | "identityBundleFormat"
 >;
 
-export const principalHistoryPrefixColumns = {
+const principalHistoryPrefixColumns = {
   scopeId: principalHistoryPrefixes.scopeId,
   organizationId: principalHistoryPrefixes.organizationId,
   version: principalHistoryPrefixes.version,
@@ -24,6 +24,16 @@ export const principalHistoryPrefixColumns = {
   currentJson: principalHistoryPrefixes.currentJson,
   progress: principalHistoryPrefixes.progress,
 };
+
+export const principalHistoryPrefixWithRootColumns = {
+  ...principalHistoryPrefixColumns,
+  rootHash: principalHistoryPrefixes.rootHash,
+};
+
+export interface StoredPrincipalHistoryPrefix {
+  readonly prefix: PrincipalHistoryPrefix;
+  readonly rootHash: string | null;
+}
 
 /**
  * Preserve identical completed progress; this sink does not authenticate hints.

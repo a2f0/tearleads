@@ -23,7 +23,10 @@ import {
   initialHeldHeadState,
   transitionHeldHeadState,
 } from "./heldHeadStateMachine";
-import { PublicHistoryAuthorityUnavailableError } from "./publicPrincipalHistoryAuthority";
+import {
+  PublicHistoryAuthorityUnavailableError,
+  publicHistoryAuthorityJson,
+} from "./publicPrincipalHistoryAuthority";
 import {
   appendPublicPrincipalHistoryPage,
   PublicPrincipalHistoryPrefixDisconnectedError,
@@ -230,6 +233,26 @@ function replaysReusedProgress(
   return mayReplay && initial.afterVersion > 0;
 }
 
+function shouldPublishPublicPrefix(
+  input: PublicPrincipalHistoryOptions,
+  progress: PublicPrincipalHistoryProgress,
+  history: ReturnType<typeof finishPublicProgress>,
+  lastPage: Awaited<ReturnType<typeof readPublicPages>>["lastPage"],
+  rejectedPrefix: PrincipalHistoryPrefix | null,
+): boolean {
+  if (input.offline) return false;
+  const cached = progress.cachedPrefix;
+  if (lastPage || progress.saved || rejectedPrefix || !cached) return true;
+  if (cached.version > history.currentEntry.state.version) return false;
+  return !(
+    cached.version === history.currentEntry.state.version &&
+    progress.cachedPrefixRootHash === history.indexRootHash &&
+    cached.organizationId === input.organizationId &&
+    cached.currentJson ===
+      publicHistoryAuthorityJson(progress.authorityReference)
+  );
+}
+
 async function recoverAttempt(
   input: PublicPrincipalHistoryOptions,
   allowReuse: boolean,
@@ -293,7 +316,15 @@ async function recoverAttempt(
     () => assertProjectionVerificationCurrent(current),
   );
   assertProjectionVerificationCurrent(current);
-  if (!input.offline)
+  if (
+    shouldPublishPublicPrefix(
+      input,
+      progress,
+      history,
+      lastPage,
+      rejectedPrefix,
+    )
+  )
     await publishPublicPrincipalHistoryPrefix(
       input,
       progress,

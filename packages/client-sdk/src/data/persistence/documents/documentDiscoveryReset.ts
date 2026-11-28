@@ -1,17 +1,46 @@
 import { inArray, sql } from "drizzle-orm";
+import { createExecSqlTableReadCache } from "../../sqlite/readCache/execSqlTableReadCache";
 import {
   documentDiscoveryHeads,
   documentDiscoverySequence,
   pendingDocumentDiscoveries,
 } from "../../sqlite/schema/documentDiscoveryEvidenceSchema";
-import type { ClientSQLiteTransactionScope } from "../../sqlite/sqlitePersistenceRuntime";
+import {
+  type ClientSQLiteTransactionScope,
+  canonicalExecSqlOfScope,
+} from "../../sqlite/sqlitePersistenceRuntime";
+
+const invalidatedThroughCache = createExecSqlTableReadCache<number>(
+  "document_discovery_sequence",
+  16,
+);
+
+async function readInvalidatedThrough(
+  db: ClientSQLiteTransactionScope,
+): Promise<number> {
+  const execSql = canonicalExecSqlOfScope(db);
+  if (execSql) {
+    const cached = invalidatedThroughCache.get(execSql, "invalidatedThrough");
+    if (cached.hit) return cached.value;
+    const [row] = await db.select().from(documentDiscoverySequence).limit(1);
+    const value = row?.invalidatedThrough ?? 0;
+    invalidatedThroughCache.set(
+      execSql,
+      cached.epoch,
+      "invalidatedThrough",
+      value,
+    );
+    return value;
+  }
+  const [row] = await db.select().from(documentDiscoverySequence).limit(1);
+  return row?.invalidatedThrough ?? 0;
+}
 
 export async function isDocumentDiscoveryGenerationCurrent(
   db: ClientSQLiteTransactionScope,
   generation: number,
 ): Promise<boolean> {
-  const [row] = await db.select().from(documentDiscoverySequence).limit(1);
-  return generation > (row?.invalidatedThrough ?? 0);
+  return generation > (await readInvalidatedThrough(db));
 }
 
 /**
@@ -22,8 +51,7 @@ export async function isDocumentDiscoveryGenerationCurrent(
 export async function readDocumentDiscoveryEvictionMark(
   db: ClientSQLiteTransactionScope,
 ): Promise<number> {
-  const [row] = await db.select().from(documentDiscoverySequence).limit(1);
-  return row?.invalidatedThrough ?? 0;
+  return readInvalidatedThrough(db);
 }
 
 export async function clearDocumentDiscoveryEvidenceOnRemoteReset(

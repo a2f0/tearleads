@@ -4,10 +4,15 @@ import {
 } from "@tearleads/crypto";
 import { eq } from "drizzle-orm";
 import { principalPolicyEvidenceEntries } from "../principalContracts/principalPolicyEvidence";
+import { createExecSqlTableReadCache } from "../sqlite/readCache/execSqlTableReadCache";
 import { keyingCheckpointTables } from "../sqlite/schema/keyingCheckpointSchema";
 import { organizationFounders } from "../sqlite/schema/organizationFounderSchema";
 import { getClientSQLitePersistenceRuntime } from "../sqlite/sqlitePersistenceRuntime";
 import { type ExecSql, ensureSqlTables } from "../sqlite/sqlSchema";
+
+const organizationFounderCache = createExecSqlTableReadCache<
+  typeof organizationFounders.$inferSelect
+>("organization_founders", 128);
 
 function assertSameFounder(
   stored: typeof organizationFounders.$inferSelect,
@@ -29,12 +34,19 @@ export async function loadOrganizationFounder(
   organizationId: string,
 ): Promise<typeof organizationFounders.$inferSelect | null> {
   await ensureSqlTables(execSql, keyingCheckpointTables);
+  const cached = organizationFounderCache.get(execSql, organizationId);
+  if (cached.hit) return { ...cached.value };
   const runtime = getClientSQLitePersistenceRuntime(execSql);
   const [stored] = await runtime.db
     .select()
     .from(organizationFounders)
     .where(eq(organizationFounders.organizationId, organizationId))
     .limit(1);
+  if (stored) {
+    organizationFounderCache.set(execSql, cached.epoch, organizationId, {
+      ...stored,
+    });
+  }
   return stored ?? null;
 }
 

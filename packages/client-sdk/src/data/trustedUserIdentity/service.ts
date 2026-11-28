@@ -19,6 +19,11 @@ import { loadPin, loadPinnedUserIdentity } from "./pinnedIdentity";
 import { withPinnedIdentityResolution } from "./pinnedResolution";
 import { withStagedIdentityHandoff } from "./stagedIdentityHandoff";
 import {
+  allCandidatesMatchCachedPins,
+  cacheCommittedTrustedIdentityPin,
+  trustedIdentityPinReadEpoch,
+} from "./trustedIdentityPinCache";
+import {
   brandTrustedUserIdentity,
   TRUSTED_USER_IDENTITY_ENCAPSULATION_SUITE,
   TRUSTED_USER_IDENTITY_FORMAT_VERSION,
@@ -95,15 +100,24 @@ async function compareWithDurablePins(input: {
   readonly provenance: TrustedUserIdentityPinProvenance;
 }): Promise<void> {
   const userIds = input.identities.map((identity) => identity.userId);
+  const pins = input.identities.map((identity) =>
+    durablePin(identity, input.provenance, input.firstSeenAt),
+  );
+  if (allCandidatesMatchCachedPins(input.execSql, pins)) {
+    input.assertCurrent?.();
+    return;
+  }
+  const epochBefore = trustedIdentityPinReadEpoch(input.execSql);
   try {
-    await new TrustedUserIdentityPinRepository(
+    const stored = await new TrustedUserIdentityPinRepository(
       input.execSql,
     ).compareOrInsertTrustedUserIdentityPins({
       assertCurrent: input.assertCurrent,
-      pins: input.identities.map((identity) =>
-        durablePin(identity, input.provenance, input.firstSeenAt),
-      ),
+      pins,
     });
+    for (const pin of stored) {
+      cacheCommittedTrustedIdentityPin(input.execSql, epochBefore, pin);
+    }
   } catch (error) {
     if (error instanceof TrustedUserIdentityPinMismatchError) {
       throw new KeyingVerificationError(

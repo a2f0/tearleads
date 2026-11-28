@@ -76,6 +76,18 @@
       "issues": [3396],
       "snapshotFile": "snapshots/005-wire-compactness.json",
       "notes": "Normalizes containerManifestHistory out of KEK level citation digests, caches authored container KEK levels on mutation acknowledgement, verifies locally held principal policy chains before GET /principals/history, and enables preferLocalCurrent on read/verification/read-only-pull policy warmers (keeping write-planning warmers fresh)."
+    },
+    {
+      "id": "006-client-sqlite-batching",
+      "seq": 6,
+      "label": "PR #9 (#3396 Lead 3): client SQLite read caches and warm prefix reuse",
+      "kind": "checkpoint",
+      "recordedAt": "2026-11-28T12:25:41.867Z",
+      "revision": "118fcfe1c9741483267c65169e981a36725c6221",
+      "dirty": true,
+      "issues": [3396],
+      "snapshotFile": "snapshots/006-client-sqlite-batching.json",
+      "notes": "Connection-scoped write-epoch-guarded SQLite read cache for tracked createExecSql handles (identity pins, policy/manifest checkpoints, history entries/nodes/stages/prefixes, discovery sequence, org founders) plus warm-prefix republication skip in private/public history recovery."
     }
   ]
 }

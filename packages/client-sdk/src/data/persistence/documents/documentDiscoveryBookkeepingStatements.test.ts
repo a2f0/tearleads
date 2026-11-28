@@ -55,10 +55,10 @@ test("discovery bookkeeping runs in a fixed number of statements", async () => {
     );
     // Links: BEGIN, the intent and epoch reads, two 50-pair hold deletes for
     // 64 placements, the link delete and insert, COMMIT (was 5 + N = 37).
-    // Stage and acknowledge: the generation check, BEGIN, one multi-row
-    // statement, COMMIT (each was 3 + N = 35).
+    // Stage: the generation check, BEGIN, one multi-row statement, COMMIT
+    // (was 3 + N = 35). Acknowledge hits the cached generation check (3).
     expect({ acknowledge, links, stage }).toEqual({
-      acknowledge: 4,
+      acknowledge: 3,
       links: 7,
       stage: 4,
     });

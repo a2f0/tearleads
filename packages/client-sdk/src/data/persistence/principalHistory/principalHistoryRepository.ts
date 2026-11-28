@@ -5,6 +5,7 @@ import type {
 } from "@tearleads/crypto";
 import { eq } from "drizzle-orm";
 import { assertProjectionVerificationCurrent } from "../../keyingProjectionVerification/types";
+import { createExecSqlTableReadCache } from "../../sqlite/readCache/execSqlTableReadCache";
 import { keyingCheckpointTables } from "../../sqlite/schema/keyingCheckpointSchema";
 import {
   principalHistoryEvidenceTables,
@@ -29,7 +30,8 @@ import {
 import {
   discardPrincipalHistoryPrefixInTransaction,
   type PrincipalHistoryPrefix,
-  principalHistoryPrefixColumns,
+  principalHistoryPrefixWithRootColumns,
+  type StoredPrincipalHistoryPrefix,
   savePrincipalHistoryPrefixInTransaction,
 } from "./principalHistoryPrefixPersistence";
 import {
@@ -38,6 +40,18 @@ import {
   principalHistoryStageColumns,
   savePrincipalHistoryStageInTransaction,
 } from "./principalHistoryStagePersistence";
+
+const historyStageCache =
+  createExecSqlTableReadCache<PrincipalHistoryStage | null>(
+    "principal_history_stages",
+    256,
+  );
+
+const historyPrefixCache =
+  createExecSqlTableReadCache<StoredPrincipalHistoryPrefix | null>(
+    "principal_history_prefixes",
+    256,
+  );
 
 /**
  * Principal history storage bound to one executor and clock: resumable
@@ -59,13 +73,22 @@ export class PrincipalHistoryRepository {
     id: string,
   ): Promise<PrincipalHistoryStage | null> {
     await ensureSqlTables(this.execSql, principalHistoryStageTables);
+    const cached = historyStageCache.get(this.execSql, id);
+    if (cached.hit) return cached.value ? { ...cached.value } : null;
     const { db } = getClientSQLitePersistenceRuntime(this.execSql);
     const [row] = await db
       .select(principalHistoryStageColumns)
       .from(principalHistoryStages)
       .where(eq(principalHistoryStages.id, id))
       .limit(1);
-    return row ?? null;
+    const stage = row ?? null;
+    historyStageCache.set(
+      this.execSql,
+      cached.epoch,
+      id,
+      stage ? { ...stage } : null,
+    );
+    return stage;
   }
 
   /** Publish accepted entries and index nodes atomically with authenticated progress. */
@@ -113,17 +136,43 @@ export class PrincipalHistoryRepository {
     assertProjectionVerificationCurrent(() => discarded.committed);
   }
 
-  async loadPrincipalHistoryPrefix(
+  async loadPrincipalHistoryPrefixWithRootHash(
     scopeId: string,
-  ): Promise<PrincipalHistoryPrefix | null> {
+  ): Promise<StoredPrincipalHistoryPrefix | null> {
     await ensureSqlTables(this.execSql, principalHistoryEvidenceTables);
+    const cached = historyPrefixCache.get(this.execSql, scopeId);
+    if (cached.hit) {
+      return cached.value
+        ? {
+            prefix: { ...cached.value.prefix },
+            rootHash: cached.value.rootHash,
+          }
+        : null;
+    }
     const { db } = getClientSQLitePersistenceRuntime(this.execSql);
-    const [prefix] = await db
-      .select(principalHistoryPrefixColumns)
+    const [row] = await db
+      .select(principalHistoryPrefixWithRootColumns)
       .from(principalHistoryPrefixes)
       .where(eq(principalHistoryPrefixes.scopeId, scopeId))
       .limit(1);
-    return prefix ?? null;
+    if (!row) {
+      historyPrefixCache.set(this.execSql, cached.epoch, scopeId, null);
+      return null;
+    }
+    const { rootHash, ...prefix } = row;
+    const stored: StoredPrincipalHistoryPrefix = { prefix, rootHash };
+    historyPrefixCache.set(this.execSql, cached.epoch, scopeId, {
+      prefix: { ...prefix },
+      rootHash,
+    });
+    return stored;
+  }
+
+  async loadPrincipalHistoryPrefix(
+    scopeId: string,
+  ): Promise<PrincipalHistoryPrefix | null> {
+    const stored = await this.loadPrincipalHistoryPrefixWithRootHash(scopeId);
+    return stored ? { ...stored.prefix } : null;
   }
 
   /**

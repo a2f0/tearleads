@@ -6,6 +6,7 @@ import type {
   VerifiedOrganizationReplacementAuthorization,
 } from "@tearleads/crypto";
 import { eq } from "drizzle-orm";
+import { createExecSqlTableReadCache } from "../../sqlite/readCache/execSqlTableReadCache";
 import {
   documentPurgeCheckpoints,
   keyingCheckpointTables,
@@ -40,6 +41,16 @@ import {
 } from "./locallyAcknowledgedCheckpointPersistence";
 import { seedOrganizationReplacementCheckpointsInTransaction } from "./organizationReplacementCheckpointPersistence";
 
+const accessManifestCheckpointCache = createExecSqlTableReadCache<Pick<
+  AccessManifestCheckpoint,
+  "epoch" | "manifestHash"
+> | null>("access_manifest_checkpoints", 1024);
+
+const principalPolicyCheckpointCache = createExecSqlTableReadCache<Pick<
+  PrincipalPolicyCheckpoint,
+  "version" | "stateHash"
+> | null>("principal_policy_checkpoints", 512);
+
 /**
  * The durable keying pins projection verification compares against: access
  * manifest, principal policy, and document purge checkpoints, bound to one
@@ -62,25 +73,56 @@ export class KeyingCheckpointRepository {
     objectId: string,
   ): Promise<AccessManifestCheckpoint | null> {
     await ensureSqlTables(this.execSql, keyingCheckpointTables);
+    const cacheKey = `${objectKind}\0${organizationId}\0${objectId}`;
+    const cached = accessManifestCheckpointCache.get(this.execSql, cacheKey);
+    if (cached.hit) {
+      return cached.value
+        ? { objectKind, objectId, organizationId, ...cached.value }
+        : null;
+    }
     const { db } = getClientSQLitePersistenceRuntime(this.execSql);
     const row = await loadAccessManifestCheckpointRow(db, {
       objectKind,
       organizationId,
       objectId,
     });
+    accessManifestCheckpointCache.set(
+      this.execSql,
+      cached.epoch,
+      cacheKey,
+      row ? { ...row } : null,
+    );
     return row ? { objectKind, objectId, organizationId, ...row } : null;
   }
 
   async loadPrincipalPolicyCheckpoint(
     principalType: ManagedPrincipalKind,
     principalId: string,
+    options?: { readonly fresh?: boolean },
   ): Promise<PrincipalPolicyCheckpoint | null> {
     await ensureSqlTables(this.execSql, keyingCheckpointTables);
+    const cacheKey = `${principalType}\0${principalId}`;
+    const cached = options?.fresh
+      ? null
+      : principalPolicyCheckpointCache.get(this.execSql, cacheKey);
+    if (cached?.hit) {
+      return cached.value
+        ? { principalType, principalId, ...cached.value }
+        : null;
+    }
     const { db } = getClientSQLitePersistenceRuntime(this.execSql);
     const row = await loadPrincipalPolicyCheckpointRow(db, {
       principalType,
       principalId,
     });
+    if (cached) {
+      principalPolicyCheckpointCache.set(
+        this.execSql,
+        cached.epoch,
+        cacheKey,
+        row ? { ...row } : null,
+      );
+    }
     return row ? { principalType, principalId, ...row } : null;
   }
 
