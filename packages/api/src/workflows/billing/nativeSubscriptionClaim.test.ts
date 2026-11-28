@@ -64,13 +64,14 @@ test("atomically moves a native subscription between organizations", async () =>
       status: "active",
     })
     .where(eq(organizationBilling.organizationId, previous.organizationId));
-  await db.insert(organizationBillingSeatAssignments).values({
-    assignedAt: new Date(),
-    assignmentSourceId: "existing-native-subscription",
-    assignmentSourceType: "provider_event",
-    organizationId: previous.organizationId,
-    userId: previous.user.userId,
-  });
+  const seats = organizationBillingSeatAssignments;
+  await db
+    .update(seats)
+    .set({
+      assignmentSourceId: "existing-native-subscription",
+      assignmentSourceType: "provider_event",
+    })
+    .where(eq(seats.organizationId, previous.organizationId));
 
   const eventId = crypto.randomUUID();
   const result = await runClaimNativeSubscriptionWorkflow({

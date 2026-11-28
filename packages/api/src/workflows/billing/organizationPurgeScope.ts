@@ -9,7 +9,7 @@ import {
   documentContentWriteHeaders,
   documents,
 } from "@tearleads/api-shared/schema";
-import { and, eq, inArray } from "drizzle-orm";
+import { and, eq, inArray, isNotNull, isNull } from "drizzle-orm";
 import { listDocumentsCurrentlyLinkedToContainers } from "../../access/read/currentDocumentLinks";
 import { organizationPurgeBatches } from "./organizationPurgeBatches";
 
@@ -69,6 +69,37 @@ export interface OrganizationRemotePurgeScope {
   readonly freedDocumentIds: string[];
 }
 
+async function loadOrganizationBlobIds(input: {
+  readonly documentIds: readonly string[];
+  readonly executor: DatabaseSession;
+  readonly organizationId: string;
+}): Promise<string[]> {
+  const [headerBlobIds, auditBlobIds, documentBlobIds] = await Promise.all([
+    selectStrings(
+      input.executor
+        .select({ id: blobContentWriteHeaders.blobId })
+        .from(blobContentWriteHeaders)
+        .where(
+          eq(blobContentWriteHeaders.organizationId, input.organizationId),
+        ),
+    ),
+    selectStrings(
+      input.executor
+        .select({ id: blobAuditObjects.blobId })
+        .from(blobAuditObjects)
+        .where(
+          and(
+            eq(blobAuditObjects.organizationId, input.organizationId),
+            isNotNull(blobAuditObjects.liveStorageKey),
+            isNull(blobAuditObjects.objectDeletedAt),
+          ),
+        ),
+    ),
+    loadDocumentBlobIds(input.executor, input.documentIds),
+  ]);
+  return [...new Set([...headerBlobIds, ...auditBlobIds, ...documentBlobIds])];
+}
+
 export async function loadOrganizationRemotePurgeScope(input: {
   readonly executor: DatabaseSession;
   readonly organizationId: string;
@@ -123,27 +154,13 @@ export async function loadOrganizationRemotePurgeScope(input: {
       )),
     );
   }
-  const [headerBlobIds, auditBlobIds, documentBlobIds] = await Promise.all([
-    selectStrings(
-      input.executor
-        .select({ id: blobContentWriteHeaders.blobId })
-        .from(blobContentWriteHeaders)
-        .where(
-          eq(blobContentWriteHeaders.organizationId, input.organizationId),
-        ),
-    ),
-    selectStrings(
-      input.executor
-        .select({ id: blobAuditObjects.blobId })
-        .from(blobAuditObjects)
-        .where(eq(blobAuditObjects.organizationId, input.organizationId)),
-    ),
-    loadDocumentBlobIds(input.executor, documentIds),
-  ]);
+  const blobIds = await loadOrganizationBlobIds({
+    documentIds,
+    executor: input.executor,
+    organizationId: input.organizationId,
+  });
   return {
-    blobIds: [
-      ...new Set([...headerBlobIds, ...auditBlobIds, ...documentBlobIds]),
-    ],
+    blobIds,
     containerIds,
     documentIds,
     freedDocumentIds: candidateDocumentIds,

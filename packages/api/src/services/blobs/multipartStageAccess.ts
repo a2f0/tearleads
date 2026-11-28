@@ -7,6 +7,7 @@ import {
   loadOwnedActiveBlobStage,
   type OwnedActiveBlobStage,
 } from "../../workflows/blobs/stageAccess";
+import { requireBlobStageOrganizationAccess } from "../../workflows/blobs/stageOrganizationAccess";
 import type { ApiServiceRuntime } from "../runtime";
 
 type MultipartBlobStageStatus = 400 | 403 | 404 | 409 | 500;
@@ -64,7 +65,7 @@ export async function loadMultipartBlobStage(
   runtime: ApiServiceRuntime,
   input: AuthenticatedMultipartBlobStageInput,
 ): Promise<OwnedActiveBlobStage> {
-  return loadOwnedActiveBlobStage(runtime.db, {
+  const stage = await loadOwnedActiveBlobStage(runtime.db, {
     error: (message, status) =>
       new MultipartBlobStageError(
         message,
@@ -78,4 +79,10 @@ export async function loadMultipartBlobStage(
     stageId: input.stageId,
     userId: input.userId,
   });
+  await requireBlobStageOrganizationAccess(
+    runtime.db,
+    { organizationId: stage.organizationId, userId: input.userId },
+    (message, status) => new MultipartBlobStageError(message, status),
+  );
+  return stage;
 }

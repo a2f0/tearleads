@@ -76,9 +76,24 @@ export const revenuecatWebhookEvents = pgTable(
   },
   (table) => [
     uniqueIndex("revenuecat_webhook_events_event_id_idx").on(table.eventId),
-    index("revenuecat_webhook_events_org_idx").on(table.organizationId),
-    index("revenuecat_webhook_events_source_org_idx").on(
+    index("revenuecat_webhook_events_timestamp_id_idx").on(
+      table.eventTimestamp,
+      table.id,
+    ),
+    index("revenuecat_webhook_events_outcome_timestamp_id_idx").on(
+      table.outcome,
+      table.eventTimestamp,
+      table.id,
+    ),
+    index("revenuecat_webhook_events_org_timestamp_id_idx").on(
+      table.organizationId,
+      table.eventTimestamp,
+      table.id,
+    ),
+    index("revenuecat_webhook_events_source_org_timestamp_id_idx").on(
       table.sourceOrganizationId,
+      table.eventTimestamp,
+      table.id,
     ),
     index("revenuecat_webhook_events_native_route_idx").on(
       table.appUserId,

@@ -76,15 +76,14 @@ async function fixture() {
     firstParts: declaredFirstPart(1),
     sha256: "encrypted-sha256",
   };
-  const now = new Date();
-  await db
-    .update(organizationBilling)
-    .set({ status: "disabled", purgeAfter: new Date(now.getTime() - 1) })
-    .where(eq(organizationBilling.organizationId, owner.organizationId));
-  return { input, now };
+  return { input, now: new Date() };
 }
 
 async function claimPurge(organizationId: string, now: Date) {
+  await db
+    .update(organizationBilling)
+    .set({ status: "disabled", purgeAfter: new Date(now.getTime() - 1) })
+    .where(eq(organizationBilling.organizationId, organizationId));
   const claim = await claimOrganizationForPurge(db, organizationId, now);
   invariant(claim, "expected purge claim");
   return claim;

@@ -11,6 +11,7 @@ import {
   MultipartBlobStageConflictErrorResponseSchema,
   MultipartBlobStageNotFoundErrorResponseSchema,
   MultipartBlobStageStatusResponseSchema,
+  PaymentRequiredErrorResponseSchema,
   SessionFailureResponseSchema,
 } from "../response";
 import { uuidStringSchema } from "../schema";
@@ -32,12 +33,13 @@ export const initiateMultipartBlobStageOperation = defineJsonOperation({
   failureResponses: {
     400: ErrorResponseSchema,
     401: SessionFailureResponseSchema,
+    402: PaymentRequiredErrorResponseSchema,
     403: ErrorResponseSchema,
     404: ErrorResponseSchema,
     409: ErrorResponseSchema,
     500: ErrorResponseSchema,
   },
-  failureStatuses: [400, 401, 403, 404, 409, 500],
+  failureStatuses: [400, 401, 402, 403, 404, 409, 500],
   id: "blobs.multipartStages.initiate",
   summary: "Initiate a multipart blob stage",
   description:
@@ -55,12 +57,13 @@ export const getMultipartBlobStageOperation = defineJsonOperation({
   failureResponses: {
     400: ErrorResponseSchema,
     401: SessionFailureResponseSchema,
+    402: PaymentRequiredErrorResponseSchema,
     403: ErrorResponseSchema,
     404: MultipartBlobStageNotFoundErrorResponseSchema,
     409: MultipartBlobStageConflictErrorResponseSchema,
     500: ErrorResponseSchema,
   },
-  failureStatuses: [400, 401, 403, 404, 409, 500],
+  failureStatuses: [400, 401, 402, 403, 404, 409, 500],
   id: "blobs.multipartStages.get",
   summary: "Get multipart blob stage status",
   description:

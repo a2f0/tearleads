@@ -3,6 +3,7 @@ import type { AnySchema } from "ajv";
 import Ajv2020 from "ajv/dist/2020";
 import {
   ErrorResponseSchema,
+  PaymentRequiredErrorResponseSchema,
   SessionFailureResponseSchema,
   UploadMultipartBlobPartResponseSchema,
 } from "../response";
@@ -32,26 +33,31 @@ test("blob byte operations own their HTTP contracts", () => {
   });
   expect(uploadMultipartBlobPartBytesOperation).toMatchObject({
     auth: "session",
-    failureStatuses: [400, 401, 403, 404, 409, 500, 503],
+    failureStatuses: [400, 401, 402, 403, 404, 409, 500, 503],
     id: "blobs.multipartStages.parts.upload",
     method: "PUT",
     requestMediaType: "application/octet-stream",
     responses: { 200: UploadMultipartBlobPartResponseSchema },
   });
-  for (const operation of [
-    getBlobBytesOperation,
-    uploadMultipartBlobPartBytesOperation,
-  ]) {
-    expect(operation.failureResponses).toEqual({
-      400: ErrorResponseSchema,
-      401: SessionFailureResponseSchema,
-      403: ErrorResponseSchema,
-      404: ErrorResponseSchema,
-      409: ErrorResponseSchema,
-      500: ErrorResponseSchema,
-      503: ErrorResponseSchema,
-    });
-  }
+  expect(getBlobBytesOperation.failureResponses).toEqual({
+    400: ErrorResponseSchema,
+    401: SessionFailureResponseSchema,
+    403: ErrorResponseSchema,
+    404: ErrorResponseSchema,
+    409: ErrorResponseSchema,
+    500: ErrorResponseSchema,
+    503: ErrorResponseSchema,
+  });
+  expect(uploadMultipartBlobPartBytesOperation.failureResponses).toEqual({
+    400: ErrorResponseSchema,
+    401: SessionFailureResponseSchema,
+    402: PaymentRequiredErrorResponseSchema,
+    403: ErrorResponseSchema,
+    404: ErrorResponseSchema,
+    409: ErrorResponseSchema,
+    500: ErrorResponseSchema,
+    503: ErrorResponseSchema,
+  });
 });
 
 test("binary body validation accepts transport-native sources", () => {
@@ -185,16 +191,25 @@ test("blob byte OpenAPI documents binary media, headers, and errors", () => {
       (parameter) => Reflect.get(parameter, "in") === "header",
     ),
   ).toHaveLength(3);
-  for (const operation of [get, upload]) {
-    expect(Object.keys(operation.responses)).toEqual([
-      "200",
-      "400",
-      "401",
-      "403",
-      "404",
-      "409",
-      "500",
-      "503",
-    ]);
-  }
+  expect(Object.keys(get.responses)).toEqual([
+    "200",
+    "400",
+    "401",
+    "403",
+    "404",
+    "409",
+    "500",
+    "503",
+  ]);
+  expect(Object.keys(upload.responses)).toEqual([
+    "200",
+    "400",
+    "401",
+    "402",
+    "403",
+    "404",
+    "409",
+    "500",
+    "503",
+  ]);
 });

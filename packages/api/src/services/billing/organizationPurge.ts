@@ -2,13 +2,15 @@ import { reportBackgroundFailure } from "../../diagnostics/reportBackgroundFailu
 import type { PublishedRealtimeEvent } from "../../realtime/publishedRealtimeEvents";
 import { publishBestEffort } from "../../utils/publishBestEffort";
 import {
-  claimDueOrganizationPurges,
   finalizeOrganizationPurge,
   type OrganizationPurgeInput,
   purgeClaimedOrganizationRemoteData,
 } from "../../workflows/billing/organizationPurge";
 import { organizationPurgeBatches } from "../../workflows/billing/organizationPurgeBatches";
 import {
+  claimOrganizationForPurge,
+  listOrganizationPurgeCandidates,
+  normalizeOrganizationPurgeLimit,
   type OrganizationPurgeClaim,
   renewOrganizationPurgeClaim,
 } from "../../workflows/billing/organizationPurgeCandidates";
@@ -158,50 +160,84 @@ async function purgeClaimRemoteData(
   }
 }
 
+async function processOrganizationPurgeCandidate(
+  runtime: ApiServiceRuntime,
+  input: {
+    readonly clock: () => Date;
+    readonly now: Date;
+    readonly organizationId: string;
+  },
+  options: OrganizationPurgeOptions,
+): Promise<{
+  readonly claimed: boolean;
+  readonly failed: boolean;
+  readonly purged: boolean;
+}> {
+  const claim = await claimOrganizationForPurge(
+    runtime.db,
+    input.organizationId,
+    input.clock(),
+  );
+  if (!claim) {
+    return { claimed: false, failed: false, purged: false };
+  }
+  try {
+    await purgeClaimRemoteData(
+      runtime,
+      { claim, clock: input.clock, now: input.now },
+      options,
+    );
+  } catch (error) {
+    console.error(
+      `Organization purge failed for ${claim.organizationId}:`,
+      error,
+    );
+    reportBackgroundFailure(error, "billing.purge");
+    return { claimed: true, failed: true, purged: false };
+  }
+  try {
+    await createLeaseGuard({ claim, clock: input.clock, runtime })();
+    const purged = await finalizeOrganizationPurge({
+      claim,
+      db: runtime.db,
+      now: input.now,
+    });
+    return { claimed: true, failed: false, purged };
+  } catch (error) {
+    console.error(
+      `Organization purge finalization failed for ${claim.organizationId}:`,
+      error,
+    );
+    reportBackgroundFailure(error, "billing.purge-finalize");
+    return { claimed: true, failed: true, purged: false };
+  }
+}
+
 export async function runOrganizationPurgeMaintenance(
   runtime: ApiServiceRuntime,
   input: OrganizationPurgeInput = {},
   options: OrganizationPurgeOptions = {},
 ): Promise<OrganizationPurgeSummary> {
   const maintenanceStartedAt = Date.now();
-  const { claims, now } = await claimDueOrganizationPurges(runtime.db, input);
+  const now = input.now ?? new Date();
+  const limit = normalizeOrganizationPurgeLimit(input.limit);
+  const candidates = input.organizationIds
+    ? input.organizationIds.slice(0, limit)
+    : await listOrganizationPurgeCandidates(runtime.db, { limit, now });
   const clock = () =>
     new Date(now.getTime() + Math.max(0, Date.now() - maintenanceStartedAt));
+  let claimed = 0;
   let failed = 0;
-  for (const claim of claims) {
-    try {
-      await purgeClaimRemoteData(runtime, { claim, clock, now }, options);
-    } catch (error) {
-      failed += 1;
-      console.error(
-        `Organization purge failed for ${claim.organizationId}:`,
-        error,
-      );
-      reportBackgroundFailure(error, "billing.purge");
-    }
-  }
-
   let purged = 0;
-  for (const claim of claims) {
-    try {
-      await createLeaseGuard({ claim, clock, runtime })();
-      if (
-        await finalizeOrganizationPurge({
-          claim,
-          db: runtime.db,
-          now,
-        })
-      ) {
-        purged += 1;
-      }
-    } catch (error) {
-      failed += 1;
-      console.error(
-        `Organization purge finalization failed for ${claim.organizationId}:`,
-        error,
-      );
-      reportBackgroundFailure(error, "billing.purge-finalize");
-    }
+  for (const organizationId of candidates) {
+    const outcome = await processOrganizationPurgeCandidate(
+      runtime,
+      { clock, now, organizationId },
+      options,
+    );
+    if (outcome.claimed) claimed += 1;
+    if (outcome.failed) failed += 1;
+    if (outcome.purged) purged += 1;
   }
-  return { claimed: claims.length, failed, purged };
+  return { claimed, failed, purged };
 }

@@ -267,6 +267,10 @@ export const organizationBilling = pgTable(
     uniqueIndex("organization_billing_provider_subscription_idx").on(
       table.providerSubscriptionId,
     ),
+    index("organization_billing_provider_customer_idx").on(
+      table.provider,
+      table.providerCustomerId,
+    ),
   ],
 );
 
@@ -371,6 +375,9 @@ export const organizationBillingSeatAssignments = pgTable(
       table.userId,
       table.releasedAt,
     ),
+    uniqueIndex("organization_billing_seat_assignments_org_user_open_uidx")
+      .on(table.organizationId, table.userId)
+      .where(sql`${table.releasedAt} is null`),
   ],
 );
 

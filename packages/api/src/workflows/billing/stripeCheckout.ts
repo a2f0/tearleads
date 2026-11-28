@@ -17,6 +17,7 @@ import { eq } from "drizzle-orm";
 import { OrganizationManagerError } from "../organizations/errors";
 import { withOrganizationAdminTransaction } from "../organizations/mutationAccess";
 import { listUsersReachableFromCurrentGroup } from "../organizations/principalReachability";
+import { isOrganizationPurgeDue } from "./organizationPurgeCandidates";
 
 type StripeCheckoutMode = "hosted" | "inline";
 
@@ -77,6 +78,7 @@ function providerExpiresAt(
 async function lockStripeCheckoutBilling(
   executor: DatabaseSession,
   organizationId: string,
+  now: Date,
 ): Promise<StripeCheckoutBillingState> {
   const query = executor
     .select({
@@ -85,6 +87,7 @@ async function lockStripeCheckoutBilling(
       attemptMode: organizationBilling.checkoutAttemptMode,
       attemptSeatQuantity: organizationBilling.checkoutAttemptSeatQuantity,
       attemptUserId: organizationBilling.checkoutAttemptUserId,
+      purgeAfter: organizationBilling.purgeAfter,
       status: organizationBilling.status,
     })
     .from(organizationBilling)
@@ -100,7 +103,11 @@ async function lockStripeCheckoutBilling(
       409,
     );
   }
-  if (billing.status === "deleting" || billing.status === "purged") {
+  if (
+    billing.status === "deleting" ||
+    billing.status === "purged" ||
+    isOrganizationPurgeDue(billing, now)
+  ) {
     throw new OrganizationManagerError(
       "Organization purge is terminal; provision a replacement organization",
       409,
@@ -268,6 +275,7 @@ export async function runRequireCheckoutEligibleWorkflow(
   organizationId: string,
   sessionUserId: string,
   purpose: "checkout" | "plans" = "checkout",
+  now: Date = new Date(),
 ): Promise<{ readonly rosterSeatCount: number }> {
   return withOrganizationAdminTransaction(
     db,
@@ -276,6 +284,7 @@ export async function runRequireCheckoutEligibleWorkflow(
       const [row] = await tx
         .select({
           memberGroupId: organizations.memberGroupId,
+          purgeAfter: organizationBilling.purgeAfter,
           status: organizationBilling.status,
         })
         .from(organizations)
@@ -288,7 +297,11 @@ export async function runRequireCheckoutEligibleWorkflow(
       if (!row) {
         throw new OrganizationManagerError("Organization not found", 404);
       }
-      if (row.status === "deleting" || row.status === "purged") {
+      if (
+        row.status === "deleting" ||
+        row.status === "purged" ||
+        isOrganizationPurgeDue(row, now)
+      ) {
         throw new OrganizationManagerError(
           "Organization purge is terminal; provision a replacement organization",
           409,
@@ -376,7 +389,7 @@ export async function runAcquireStripeCheckoutAttemptWorkflow(
     db,
     { organizationId, userId: sessionUserId },
     async (tx) => {
-      const billing = await lockStripeCheckoutBilling(tx, organizationId);
+      const billing = await lockStripeCheckoutBilling(tx, organizationId, now);
       const rosterSeatCount = await requireStripeCheckoutSeatQuantity(
         tx,
         organizationId,

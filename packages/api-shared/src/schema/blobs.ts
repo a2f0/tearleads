@@ -102,6 +102,10 @@ export const blobStages = pgTable(
       table.expiresAt,
       table.id,
     ),
+    index("blob_stages_owner_expires_at_idx").on(
+      table.ownerUserId,
+      table.expiresAt,
+    ),
   ],
 );
 

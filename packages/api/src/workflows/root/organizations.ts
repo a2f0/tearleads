@@ -33,6 +33,9 @@ export async function getRootOrganization(
     .limit(1);
   return row ? summarize(row) : null;
 }
+const UUID_PATTERN =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+
 export async function listRootOrganizations(
   executor: DatabaseSession,
   input: {
@@ -43,6 +46,9 @@ export async function listRootOrganizations(
 ) {
   const afterCreatedAt = sql`(select ${organizations.createdAt} from ${organizations} where ${organizations.id} = ${input.afterId})`;
   const search = input.search?.trim().toLowerCase();
+  if (search && !UUID_PATTERN.test(search)) {
+    return { organizations: [], nextAfterId: null };
+  }
   const rows = await executor
     .select(selection)
     .from(organizations)
@@ -55,9 +61,7 @@ export async function listRootOrganizations(
         input.afterId === undefined
           ? undefined
           : sql`(${organizations.createdAt} < ${afterCreatedAt} or (${organizations.createdAt} = ${afterCreatedAt} and ${organizations.id} < ${input.afterId}))`,
-        search
-          ? sql`lower(cast(${organizations.id} as text)) = ${search}`
-          : undefined,
+        search ? eq(organizations.id, search) : undefined,
       ),
     )
     .orderBy(desc(organizations.createdAt), desc(organizations.id))

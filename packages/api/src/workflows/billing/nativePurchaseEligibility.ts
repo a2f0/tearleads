@@ -20,6 +20,7 @@ import {
   resolvePersistedNativeSubscriptionStore,
   revenueCatStoreForNativeStore,
 } from "./nativeSubscriptionIdentity";
+import { isOrganizationPurgeDue } from "./organizationPurgeCandidates";
 import { isBuyerPersonalOrPurgedReplacementOrganization } from "./personalOrganizationTarget";
 import {
   hasAppliedStripeExpiration,
@@ -40,6 +41,7 @@ interface NativePurchasePolicyInput {
   readonly hasStripeBinding: boolean;
   readonly isOrgAdmin: boolean;
   readonly isPersonalOrganization: boolean;
+  readonly isPurgeDue?: boolean;
   readonly persistedNativeStore: string | null;
   readonly sessionUserId: string;
   readonly targetNativeStore: NativeSubscriptionStore;
@@ -83,7 +85,8 @@ export function resolveNativePurchaseEligibility(
   }
   if (
     input.billing.status === "deleting" ||
-    input.billing.status === "purged"
+    input.billing.status === "purged" ||
+    input.isPurgeDue === true
   ) {
     return ineligible("terminal_organization");
   }
@@ -140,7 +143,7 @@ export async function runNativePurchaseEligibilityWorkflow(
   organizationId: string,
   sessionUserId: string,
   targetNativeStore: NativeSubscriptionStore,
-  deps: { readonly env?: NodeJS.ProcessEnv } = {},
+  deps: { readonly env?: NodeJS.ProcessEnv; readonly now?: Date } = {},
 ): Promise<OrganizationNativePurchaseEligibilityResponse> {
   if (
     targetNativeStore === "test_store" &&
@@ -151,6 +154,7 @@ export async function runNativePurchaseEligibilityWorkflow(
       403,
     );
   }
+  const now = deps.now ?? new Date();
   return db.transaction(async (tx) => {
     const access = await requireDirectOrganizationAccess({
       executor: tx,
@@ -172,6 +176,7 @@ export async function runNativePurchaseEligibilityWorkflow(
         providerProductId: organizationBilling.providerProductId,
         providerSubscriptionId: organizationBilling.providerSubscriptionId,
         providerTransactionId: organizationBilling.providerTransactionId,
+        purgeAfter: organizationBilling.purgeAfter,
         status: organizationBilling.status,
       })
       .from(organizationBilling)
@@ -201,12 +206,13 @@ export async function runNativePurchaseEligibilityWorkflow(
         blocksNativePurchaseForStripeCheckoutAttempt({
           attemptExpiresAt: billing.checkoutAttemptExpiresAt,
           attemptId: billing.checkoutAttemptId,
-          now: new Date(),
+          now,
         }),
       hasExpiredStripeBinding: stripeBindingExpired,
       hasStripeBinding: hasStripeBinding && !stripeBindingExpired,
       isOrgAdmin: access.isOrgAdmin,
       isPersonalOrganization,
+      isPurgeDue: isOrganizationPurgeDue(billing, now),
       persistedNativeStore: await resolvePersistedNativeSubscriptionStore({
         billing,
         executor: tx,

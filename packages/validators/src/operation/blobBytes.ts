@@ -7,6 +7,7 @@ import {
 import {
   ErrorResponseSchema,
   isUploadMultipartBlobPartResponse,
+  PaymentRequiredErrorResponseSchema,
   SessionFailureResponseSchema,
   UploadMultipartBlobPartResponseSchema,
 } from "../response";
@@ -179,12 +180,13 @@ export const uploadMultipartBlobPartBytesOperation = defineHttpOperation({
   failureResponses: {
     400: ErrorResponseSchema,
     401: SessionFailureResponseSchema,
+    402: PaymentRequiredErrorResponseSchema,
     403: ErrorResponseSchema,
     404: ErrorResponseSchema,
     409: ErrorResponseSchema,
     500: ErrorResponseSchema,
   },
-  failureStatuses: [400, 401, 403, 404, 409, 500],
+  failureStatuses: [400, 401, 402, 403, 404, 409, 500],
   headers: MultipartBlobPartHeadersSchema,
   id: "blobs.multipartStages.parts.upload",
   summary: "Upload multipart blob part bytes through the API",
