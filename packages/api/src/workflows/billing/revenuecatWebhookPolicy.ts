@@ -93,11 +93,20 @@ async function hasNewerAppliedEvent(
 export function isStripeEventSupersededByNative(
   billing: LockedBillingIdentity | undefined,
   resolution: ImmutableStripeStoreOrgResolution,
+  transitionKind?: RevenueCatBillingTransition["kind"],
 ): boolean {
-  return (
-    resolution.kind === "resolved" &&
+  if (resolution.kind !== "resolved") return false;
+  if (
     billing?.status === "active" &&
     getSyncBillingTierForNativeProduct(billing.providerProductId) !== null
+  ) {
+    return true;
+  }
+  return (
+    transitionKind === "revoke" &&
+    resolution.source === "durable" &&
+    resolution.priceId === null &&
+    billing?.status === "disabled"
   );
 }
 
@@ -181,6 +190,44 @@ export async function resolveLockedStripeTierFallback(input: {
   });
 }
 
+export type LockedStripeTierFallbackOutcome =
+  | {
+      readonly kind: "grant";
+      readonly transition: RevenueCatBillingTransition;
+      readonly warning: string;
+    }
+  | {
+      readonly kind: "ignore";
+      readonly transition: RevenueCatBillingTransition;
+      readonly reason: string;
+    }
+  | { readonly kind: "retry" };
+
+export async function resolveStripeTierFallbackOutcome(input: {
+  readonly allowSandboxEvents: boolean;
+  readonly billing: LockedBillingIdentity | undefined;
+  readonly event: RevenueCatWebhookEvent;
+  readonly executor: DatabaseSession;
+  readonly now: Date;
+  readonly resolution: Extract<
+    ImmutableStripeStoreOrgResolution,
+    { kind: "resolved" }
+  >;
+}): Promise<LockedStripeTierFallbackOutcome> {
+  const fallback = await resolveLockedStripeTierFallback(input);
+  if (fallback?.kind === "ignore") {
+    return { kind: "ignore", reason: fallback.reason, transition: fallback };
+  }
+  if (fallback?.kind !== "grant") {
+    return { kind: "retry" };
+  }
+  return {
+    kind: "grant",
+    transition: fallback,
+    warning: `${UNRESOLVED_STRIPE_TIER_REASON}; preserving the locked billing tier`,
+  };
+}
+
 const PROMOTIONAL_PRODUCT_PREFIX = "promotional:";
 
 function matchesBoundPromotionalEntitlement(
@@ -197,11 +244,7 @@ function matchesBoundPromotionalEntitlement(
   const eventSubId = normalizeRevenueCatOptionalString(
     event.original_transaction_id,
   );
-  if (
-    billing.providerSubscriptionId !== null &&
-    eventSubId !== null &&
-    billing.providerSubscriptionId !== eventSubId
-  ) {
+  if (billing.providerSubscriptionId !== eventSubId) {
     return false;
   }
   const eventProductId = normalizeRevenueCatOptionalString(event.product_id);

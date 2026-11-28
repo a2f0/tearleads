@@ -2,6 +2,7 @@ import { expect, test } from "bun:test";
 import { db } from "@tearleads/api-shared/postgres";
 import {
   organizationBilling,
+  organizationBillingStripeSeats,
   revenuecatWebhookEvents,
 } from "@tearleads/api-shared/schema";
 import { createTestUser } from "@tearleads/test-utils";
@@ -252,6 +253,25 @@ test("distinct promotional subscription ids cannot revoke another org, and new p
     reason: "Promotional revoke does not match a bound promotional entitlement",
     status: "ignored",
   });
+  // A tokenless promotional revoke cannot revoke a tokenized promotional binding either.
+  expect(
+    await runRevenueCatWebhookWorkflow(
+      db,
+      {
+        app_user_id: user.userId,
+        event_timestamp_ms: now + 1_100,
+        id: crypto.randomUUID(),
+        product_id: "sync_solo_monthly",
+        store: "PROMOTIONAL",
+        subscriber_attributes: { orgId: { value: organizationId } },
+        type: "EXPIRATION",
+      },
+      new Date(now + 1_100),
+    ),
+  ).toEqual({
+    reason: "Promotional revoke does not match a bound promotional entitlement",
+    status: "ignored",
+  });
 
   // Tokenless expired promotional grant followed by a new NON_RENEWING_PURCHASE with its own id does not inherit expired end.
   const second = await registerPersonalOrg();
@@ -345,4 +365,103 @@ test("distinct promotional subscription ids cannot revoke another org, and new p
     organizationId: third.organizationId,
     status: "applied",
   });
+
+  // Same-period continuation with skewed purchased_at_ms (< currentPeriodEndsAt) preserves end date.
+  const fourth = await registerPersonalOrg();
+  const fourthSub = `app_skew_${crypto.randomUUID()}`;
+  const skewStart = now - 60_000;
+  const skewEnd = now + 30 * 24 * 60 * 60 * 1_000;
+  await runRevenueCatWebhookWorkflow(
+    db,
+    {
+      app_user_id: fourth.user.userId,
+      entitlement_ids: ["sync"],
+      event_timestamp_ms: now,
+      expiration_at_ms: skewEnd,
+      id: crypto.randomUUID(),
+      original_transaction_id: fourthSub,
+      product_id: "sync_solo_monthly",
+      purchased_at_ms: skewStart,
+      store: "APP_STORE",
+      subscriber_attributes: { orgId: { value: fourth.organizationId } },
+      type: "INITIAL_PURCHASE",
+    },
+    new Date(now),
+  );
+  expect(
+    await runRevenueCatWebhookWorkflow(
+      db,
+      {
+        app_user_id: fourth.user.userId,
+        event_timestamp_ms: now + 2_000,
+        id: crypto.randomUUID(),
+        original_transaction_id: fourthSub,
+        product_id: "sync_solo_monthly",
+        purchased_at_ms: skewStart + 5_000,
+        store: "APP_STORE",
+        type: "UNCANCELLATION",
+      },
+      new Date(now + 2_000),
+    ),
+  ).toEqual({
+    billingStatus: "active",
+    organizationId: fourth.organizationId,
+    status: "applied",
+  });
+  const [afterSkew] = await db
+    .select({ currentPeriodEndsAt: organizationBilling.currentPeriodEndsAt })
+    .from(organizationBilling)
+    .where(eq(organizationBilling.organizationId, fourth.organizationId));
+  expect(afterSkew?.currentPeriodEndsAt?.getTime()).toBe(skewEnd);
+
+  // Delayed quarantined Stripe EXPIRATION arriving while org is disabled deletes the quarantined row.
+  const fifth = await registerPersonalOrg();
+  const quarantinedSubId = `sub_q_${crypto.randomUUID()}`;
+  const quarantinedItemId = `si_q_${crypto.randomUUID()}`;
+  await db
+    .delete(organizationBillingStripeSeats)
+    .where(
+      eq(organizationBillingStripeSeats.organizationId, fifth.organizationId),
+    );
+  await db.insert(organizationBillingStripeSeats).values({
+    organizationId: fifth.organizationId,
+    priceId: null,
+    subscriptionId: quarantinedSubId,
+    subscriptionItemId: quarantinedItemId,
+  });
+  await db
+    .update(organizationBilling)
+    .set({
+      provider: "revenuecat",
+      providerCustomerId: fifth.user.userId,
+      providerProductId: "sync_solo_monthly",
+      providerSubscriptionId: `app_q_${crypto.randomUUID()}`,
+      status: "disabled",
+    })
+    .where(eq(organizationBilling.organizationId, fifth.organizationId));
+  expect(
+    await runRevenueCatWebhookWorkflow(
+      db,
+      {
+        app_user_id: fifth.user.userId,
+        event_timestamp_ms: now - 5_000,
+        id: crypto.randomUUID(),
+        original_transaction_id: quarantinedSubId,
+        store: "STRIPE",
+        transaction_id: quarantinedItemId,
+        type: "EXPIRATION",
+      },
+      new Date(now),
+    ),
+  ).toEqual({
+    reason: "Stripe event does not own the current native entitlement",
+    status: "ignored",
+  });
+  const [remainingQuarantined] = await db
+    .select({ id: organizationBillingStripeSeats.id })
+    .from(organizationBillingStripeSeats)
+    .where(
+      eq(organizationBillingStripeSeats.organizationId, fifth.organizationId),
+    );
+  expect(remainingQuarantined).toBeUndefined();
 });

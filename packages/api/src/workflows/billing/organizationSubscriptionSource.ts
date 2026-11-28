@@ -103,6 +103,9 @@ export function resolveOrganizationSubscriptionOwnership(input: {
       subscriptionSource: "native",
     };
   }
+  if (canCancelQuarantinedStripe) {
+    return { canCancelDirectly: true, subscriptionSource: "stripe" };
+  }
   return { canCancelDirectly: false, subscriptionSource: null };
 }
 

@@ -121,4 +121,25 @@ describe("resolveOrganizationSubscriptionOwnership", () => {
       }),
     ).toEqual({ canCancelDirectly: false, subscriptionSource: "native" });
   });
+
+  test("a disabled org with no provider still exposes cancel for a live quarantined Stripe row", () => {
+    expect(
+      ownership({
+        status: "disabled",
+        stripeBinding: "quarantined_live",
+      }),
+    ).toEqual({ canCancelDirectly: true, subscriptionSource: "stripe" });
+    expect(
+      ownership({
+        status: "disabled",
+        stripeBinding: "quarantined_expired",
+      }),
+    ).toEqual({ canCancelDirectly: false, subscriptionSource: null });
+    expect(
+      ownership({
+        status: "purged",
+        stripeBinding: "quarantined_live",
+      }),
+    ).toEqual({ canCancelDirectly: false, subscriptionSource: null });
+  });
 });

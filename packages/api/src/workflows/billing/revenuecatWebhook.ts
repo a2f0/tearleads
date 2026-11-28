@@ -8,7 +8,7 @@ import {
   revenuecatWebhookEvents,
 } from "@tearleads/api-shared/schema";
 import type { RevenueCatWebhookEvent } from "@tearleads/validators/request";
-import { and, eq } from "drizzle-orm";
+import { eq } from "drizzle-orm";
 import { resolveRevenueCatFinancialAuditFields } from "../../billing/revenuecatFinancials";
 import {
   BOUND_REVENUECAT_PRODUCT_CHANGE_REQUIRED_REASON,
@@ -20,9 +20,9 @@ import {
   resolveRevenueCatRecordedProductId,
   UNCONFIGURED_SYNC_BILLING_TIER_REASON,
 } from "../../billing/revenuecatWebhook";
-import { isRecognizedNativeRevenueCatStore } from "./revenuecatBuyerPolicy";
 import { resolveBoundRevenueCatTransition } from "./revenuecatGrantCapacity";
 import {
+  hasNativeBindingChanged,
   resolveNativeGrantDisposition,
   resolveNativeProductChangeConflict,
 } from "./revenuecatNativeBindingPolicy";
@@ -40,8 +40,8 @@ import { resolveLifecycleOwnershipConflict } from "./revenuecatWebhookOwnership"
 import {
   isStripeEventSupersededByNative,
   lockRevenueCatBillingIdentity,
-  resolveLockedStripeTierFallback,
   resolveRevenueCatIgnoredReason,
+  resolveStripeTierFallbackOutcome,
   SUPERSEDED_STRIPE_EVENT_REASON,
   UNRESOLVED_STRIPE_TIER_REASON,
 } from "./revenuecatWebhookPolicy";
@@ -166,36 +166,6 @@ function ignoredPreclaimDisposition(
   };
 }
 
-async function nativeBindingChanged(
-  input: RevenueCatPreclaimInput,
-  billing: LockedBillingIdentity | undefined,
-): Promise<boolean> {
-  const subscriptionId = normalizeRevenueCatOptionalString(
-    input.event.original_transaction_id,
-  );
-  if (
-    !billing ||
-    input.organizationId === null ||
-    !subscriptionId ||
-    !isRecognizedNativeRevenueCatStore(input.event.store) ||
-    (billing.provider === "revenuecat" &&
-      billing.providerSubscriptionId === subscriptionId)
-  ) {
-    return false;
-  }
-  const [owner] = await input.executor
-    .select({ organizationId: organizationBilling.organizationId })
-    .from(organizationBilling)
-    .where(
-      and(
-        eq(organizationBilling.provider, "revenuecat"),
-        eq(organizationBilling.providerSubscriptionId, subscriptionId),
-      ),
-    )
-    .limit(1);
-  return owner !== undefined && owner.organizationId !== input.organizationId;
-}
-
 async function lockBillingForPreclaim(
   input: RevenueCatPreclaimInput,
 ): Promise<LockedBillingIdentity | undefined> {
@@ -214,7 +184,7 @@ async function resolvePreclaimDisposition(
   input: RevenueCatPreclaimInput,
 ): Promise<PreclaimDisposition> {
   const billing = await lockBillingForPreclaim(input);
-  if (await nativeBindingChanged(input, billing)) {
+  if (await hasNativeBindingChanged({ ...input, billing })) {
     return {
       kind: "retry",
       reason: "Native binding changed before RevenueCat event application",
@@ -247,7 +217,13 @@ async function resolvePreclaimDisposition(
     };
   }
   transition = locked;
-  if (isStripeEventSupersededByNative(billing, input.stripeResolution)) {
+  if (
+    isStripeEventSupersededByNative(
+      billing,
+      input.stripeResolution,
+      transition.kind,
+    )
+  ) {
     return {
       deleteStripeBinding: transition.kind === "revoke",
       ignoredReason: SUPERSEDED_STRIPE_EVENT_REASON,
@@ -263,7 +239,7 @@ async function resolvePreclaimDisposition(
     input.stripeTierUnresolved &&
     input.stripeResolution.kind === "resolved"
   ) {
-    const fallback = await resolveLockedStripeTierFallback({
+    const fallback = await resolveStripeTierFallbackOutcome({
       allowSandboxEvents: input.allowSandboxEvents,
       billing,
       event: input.event,
@@ -271,22 +247,32 @@ async function resolvePreclaimDisposition(
       now: input.now,
       resolution: input.stripeResolution,
     });
-    if (fallback?.kind === "ignore") {
-      return ignoredPreclaimDisposition(fallback.reason, fallback);
+    if (fallback.kind === "ignore") {
+      return ignoredPreclaimDisposition(fallback.reason, fallback.transition);
     }
-    if (fallback?.kind !== "grant") {
+    if (fallback.kind === "retry") {
       return unresolvedStripeTierRetry(input.event);
     }
-    transition = fallback;
-    warning = `${UNRESOLVED_STRIPE_TIER_REASON}; preserving the locked billing tier`;
+    transition = fallback.transition;
+    warning = fallback.warning;
   }
+  return finalizePreclaimDisposition(input, billing, transition, warning);
+}
+
+async function finalizePreclaimDisposition(
+  input: RevenueCatPreclaimInput,
+  billing: LockedBillingIdentity | undefined,
+  transition: RevenueCatBillingTransition,
+  warning: string | null,
+): Promise<PreclaimDisposition> {
   const ignoredReason = await resolveRevenueCatIgnoredReason({
     ...input,
     billing,
     transition,
   });
-  if (ignoredReason)
+  if (ignoredReason) {
     return ignoredPreclaimDisposition(ignoredReason, transition);
+  }
   const productChangeConflict = await resolveNativeProductChangeConflict({
     ...input,
     billing,

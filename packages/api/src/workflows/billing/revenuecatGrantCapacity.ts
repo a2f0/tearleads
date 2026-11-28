@@ -230,12 +230,8 @@ export function preserveContinuationPeriodBounds(input: {
   const incomingStartsAt = input.transition.fields.currentPeriodStartsAt;
   const startsNewerPeriod =
     incomingStartsAt !== null &&
-    ((input.billing.currentPeriodStartsAt !== null &&
-      incomingStartsAt.getTime() >
-        input.billing.currentPeriodStartsAt.getTime()) ||
-      (input.billing.currentPeriodEndsAt !== null &&
-        incomingStartsAt.getTime() >=
-          input.billing.currentPeriodEndsAt.getTime()));
+    input.billing.currentPeriodEndsAt !== null &&
+    incomingStartsAt.getTime() >= input.billing.currentPeriodEndsAt.getTime();
   const currentPeriodStartsAt =
     incomingStartsAt ?? input.billing.currentPeriodStartsAt;
   const currentPeriodEndsAt =

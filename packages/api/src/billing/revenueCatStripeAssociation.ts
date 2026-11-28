@@ -98,7 +98,6 @@ async function postJson(input: {
 export async function associateStripeSubscription(
   input: {
     appUserId: string;
-    organizationId: string;
     subscriptionId: string;
   },
   deps: RevenueCatAssociationDeps = {},

@@ -1,6 +1,8 @@
 import type { DatabaseSession } from "@tearleads/api-shared/postgres";
+import { organizationBilling } from "@tearleads/api-shared/schema";
 import { getSyncBillingTierForNativeProduct } from "@tearleads/validators/billing";
 import type { RevenueCatWebhookEvent } from "@tearleads/validators/request";
+import { and, eq } from "drizzle-orm";
 import {
   normalizeRevenueCatOptionalString,
   type RevenueCatBillingTransition,
@@ -9,7 +11,10 @@ import {
   matchesLockedNativeStore,
   matchesLockedNativeSubscription,
 } from "./nativeSubscriptionIdentity";
-import { isNativeRevenueCatStore } from "./revenuecatBuyerPolicy";
+import {
+  isNativeRevenueCatStore,
+  isRecognizedNativeRevenueCatStore,
+} from "./revenuecatBuyerPolicy";
 import type { VerifiedPlayReplacement } from "./revenuecatPlayReplacement";
 import {
   isNativePurchaseEventType,
@@ -178,4 +183,37 @@ function joinedWarning(...reasons: readonly (string | null)[]): string | null {
     reasons.filter((reason): reason is string => reason !== null).join("; ") ||
     null
   );
+}
+
+/** True when another org now owns this native subscription under the billing lock. */
+export async function hasNativeBindingChanged(input: {
+  readonly billing: LockedBillingIdentity | undefined;
+  readonly event: RevenueCatWebhookEvent;
+  readonly executor: DatabaseSession;
+  readonly organizationId: string | null;
+}): Promise<boolean> {
+  const subscriptionId = normalizeRevenueCatOptionalString(
+    input.event.original_transaction_id,
+  );
+  if (
+    !input.billing ||
+    input.organizationId === null ||
+    !subscriptionId ||
+    !isRecognizedNativeRevenueCatStore(input.event.store) ||
+    (input.billing.provider === "revenuecat" &&
+      input.billing.providerSubscriptionId === subscriptionId)
+  ) {
+    return false;
+  }
+  const [owner] = await input.executor
+    .select({ organizationId: organizationBilling.organizationId })
+    .from(organizationBilling)
+    .where(
+      and(
+        eq(organizationBilling.provider, "revenuecat"),
+        eq(organizationBilling.providerSubscriptionId, subscriptionId),
+      ),
+    )
+    .limit(1);
+  return owner !== undefined && owner.organizationId !== input.organizationId;
 }
