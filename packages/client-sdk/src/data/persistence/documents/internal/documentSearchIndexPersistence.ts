@@ -67,7 +67,7 @@ async function loadExistingSearchContentRow(
   localId: string,
 ): Promise<StoredSearchContentRow | null> {
   const rows = await execSql(
-    `SELECT rowid, title, structured_text, attachment_text, body_text
+    `SELECT search_rowid, title, structured_text, attachment_text, body_text
       FROM "${DOCUMENT_SEARCH_CONTENT_TABLE}"
       WHERE local_id = ?
       LIMIT 1`,
@@ -77,7 +77,7 @@ async function loadExistingSearchContentRow(
   if (!row) {
     return null;
   }
-  const rowid = readNumber(row, "rowid");
+  const rowid = readNumber(row, "search_rowid");
   if (rowid === null) {
     return null;
   }

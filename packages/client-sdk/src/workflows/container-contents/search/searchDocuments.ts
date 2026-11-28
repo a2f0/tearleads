@@ -127,11 +127,18 @@ export async function searchLocalDocuments(
   await ensureDocumentSearchSchema(execSql);
 
   const documentKinds = Array.from(new Set(input.documentKinds ?? []));
+  const visibility = {
+    currentOrganizationId: input.currentOrganizationId,
+    visibleForeignSystemContainerNames:
+      input.visibleForeignSystemContainerNames,
+    visibleSystemSlots: input.visibleSystemSlots,
+  };
   const parsed = parseHybridSearchQuery(input.query);
   const unhydratedDocumentCount = await countUnhydratedDocumentsInScope(
     execSql,
     input.scope,
     documentKinds,
+    visibility,
   );
   if (parsed.isEmpty) {
     return { rows: [], totalCount: 0, unhydratedDocumentCount };
@@ -140,7 +147,11 @@ export async function searchLocalDocuments(
   const limit = normalizeLimit(input.limit);
   const offset = normalizeOffset(input.offset);
   const sort = normalizeSort(input.sort);
-  const candidates = buildScopeCandidatesSql(input.scope, documentKinds);
+  const candidates = buildScopeCandidatesSql(
+    input.scope,
+    documentKinds,
+    visibility,
+  );
   const matches = buildHybridMatchesCte(parsed);
   const trigramShortTermChecks = parsed.shortTerms.map(
     () =>
@@ -171,7 +182,7 @@ export async function searchLocalDocuments(
           hm.match_tier AS match_tier,
           hm.rank_score AS rank_score
         FROM hybrid_matches hm
-        INNER JOIN "${DOCUMENT_SEARCH_CONTENT_TABLE}" sc ON sc.rowid = hm.search_rowid
+        INNER JOIN "${DOCUMENT_SEARCH_CONTENT_TABLE}" sc ON sc.search_rowid = hm.search_rowid
         INNER JOIN scoped_documents sd ON sd.local_id = sc.local_id
         INNER JOIN document_projection d ON d.local_id = sd.local_id
         WHERE ${hydratedProjectionSql("d.local_id", "documents")}

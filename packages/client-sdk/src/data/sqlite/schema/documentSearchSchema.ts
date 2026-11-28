@@ -11,10 +11,10 @@ import { defineSqlTableSchema, type SqlTableSchema } from "../sqlTableSchema";
  * Local full-text search backing table for hydrated Loro documents.
  *
  * Each row stores normalized, secret-filtered searchable text extracted by the
- * active document projector registry. Two external-content FTS5 virtual tables
+ * active document projector registry. An explicit `INTEGER PRIMARY KEY` column
+ * (`search_rowid`) anchors both external-content FTS5 virtual tables
  * (`document_search_fts_word` with `unicode61` and `document_search_fts_trigram`
- * with `trigram`) index this table by its implicit SQLite `rowid` without
- * duplicating raw text inside FTS5's shadow content tables.
+ * with `trigram`) so SQLite `VACUUM` never renumbers rowids under FTS5.
  *
  * Because the FTS5 virtual tables are purely derived, local database backups
  * export this regular table and rebuild both FTS5 indexes on restore.
@@ -22,7 +22,8 @@ import { defineSqlTableSchema, type SqlTableSchema } from "../sqlTableSchema";
 export const documentSearchContent = sqliteTable(
   "document_search_content",
   {
-    localId: text("local_id").notNull(),
+    searchRowId: integer("search_rowid"),
+    localId: text("local_id").notNull().unique(),
     title: text("title").notNull().default(""),
     structuredText: text("structured_text").notNull().default(""),
     attachmentText: text("attachment_text").notNull().default(""),
@@ -30,7 +31,7 @@ export const documentSearchContent = sqliteTable(
     indexVersion: integer("index_version").notNull().default(1),
   },
   (table) => [
-    primaryKey({ columns: [table.localId] }),
+    primaryKey({ columns: [table.searchRowId] }),
     index("document_search_content_version_idx").on(table.indexVersion),
   ],
 );
@@ -50,7 +51,7 @@ export const DOCUMENT_SEARCH_FTS_WORD_DDL = `CREATE VIRTUAL TABLE IF NOT EXISTS 
   attachment_text,
   body_text,
   content='${DOCUMENT_SEARCH_CONTENT_TABLE}',
-  content_rowid='rowid',
+  content_rowid='search_rowid',
   tokenize='unicode61 remove_diacritics 2'
 )`;
 
@@ -60,7 +61,7 @@ export const DOCUMENT_SEARCH_FTS_TRIGRAM_DDL = `CREATE VIRTUAL TABLE IF NOT EXIS
   attachment_text,
   body_text,
   content='${DOCUMENT_SEARCH_CONTENT_TABLE}',
-  content_rowid='rowid',
+  content_rowid='search_rowid',
   tokenize='trigram remove_diacritics 1'
 )`;
 

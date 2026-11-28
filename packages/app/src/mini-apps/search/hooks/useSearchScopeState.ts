@@ -5,14 +5,26 @@ import type {
   DocumentSearchSortKey,
   StoredDocumentKind,
 } from "@tearleads/client-sdk";
+import type { ContainerSystemSlot } from "@tearleads/validators/containerSystemSlot";
 import { useMiniAppRouteSegments } from "@tearleads/windowing";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  type Dispatch,
+  useCallback,
+  useEffect,
+  useMemo,
+  useReducer,
+  useRef,
+  useState,
+} from "react";
 import {
   useTearleads,
   useTearleadsRuntime,
 } from "../../../providers/sdk/TearleadsProvider";
 import { useTearleadsExternalStoreSnapshot } from "../../../providers/sdk/useTearleadsSubscription";
+import { getVisibleExplorerNodes } from "../../../stores/explorer/ExplorerSystemContainers";
+import { useExplorerSystemProvisioning } from "../../../stores/explorer/useExplorerSystemProvisioning";
 import {
+  CONTACTS_CONTAINER_NAME,
   EXPLORER_TRASH_CONTAINER_ICON,
   isTrashSystemContainerNode,
 } from "../../../stores/systemContainers";
@@ -21,7 +33,13 @@ import { useActiveExplorerContainerId } from "../../shared/containers/activeExpl
 import { buildSortedContainerSelectOptions } from "../../shared/containers/containerTreeModel";
 import type { MiniAppId } from "../../types";
 import type { SearchMiniAppMessage } from "../messages";
-import { getNextSearchSort } from "../model/searchStateMachine";
+import {
+  createInitialSearchScopeState,
+  getNextSearchSort,
+  type SearchScopeEvent,
+  type SearchScopeState,
+  transitionSearchScopeState,
+} from "../model/searchStateMachine";
 import { ALL_DOCUMENT_TYPES_FILTER } from "../results/SearchToolbar";
 import {
   formatSearchRouteSegments,
@@ -30,17 +48,21 @@ import {
 } from "../routes";
 
 const SEARCH_DEBOUNCE_MS = 130;
+const VISIBLE_FOREIGN_SYSTEM_CONTAINER_NAMES: ReadonlyArray<string> = [
+  CONTACTS_CONTAINER_NAME,
+];
 
 function collectTrashContainerIds(
   nodes: ReadonlyArray<ContainerNode>,
   currentOrganizationId: string | null | undefined,
+  trashSystemSlot: ContainerSystemSlot | null,
 ): string[] {
   const ids: string[] = [];
   for (const node of nodes) {
     if (
       isTrashSystemContainerNode(node, {
         currentOrganizationId,
-        trashSystemSlot: null,
+        trashSystemSlot,
       }) ||
       (node.systemSlot !== null &&
         node.icon?.trim() === EXPLORER_TRASH_CONTAINER_ICON)
@@ -87,11 +109,22 @@ function useVisibleSearchFolders() {
     [scopeKey, tearleads],
   );
   const containerSnapshot = useTearleadsExternalStoreSnapshot(containerStore);
+  const { trashSystemSlot, visibleSystemSlots } = useExplorerSystemProvisioning(
+    {
+      logError: appData.util.logError,
+      organizationId: appData.auth.organizationId,
+      showBuiltInSystemContainers: false,
+    },
+  );
 
   const visibleNodes = useMemo(
     () =>
-      containerSnapshot.nodes.filter((node) => node.metadataReady !== false),
-    [containerSnapshot.nodes],
+      getVisibleExplorerNodes(
+        containerSnapshot.nodes,
+        visibleSystemSlots,
+        appData.auth.organizationId,
+      ),
+    [appData.auth.organizationId, containerSnapshot.nodes, visibleSystemSlots],
   );
   const nodesById = useMemo(
     () => new Map(visibleNodes.map((node) => [node.id, node])),
@@ -102,33 +135,45 @@ function useVisibleSearchFolders() {
     [nodesById, visibleNodes],
   );
   const trashContainerIds = useMemo(
-    () => collectTrashContainerIds(visibleNodes, appData.auth.organizationId),
-    [appData.auth.organizationId, visibleNodes],
+    () =>
+      collectTrashContainerIds(
+        visibleNodes,
+        appData.auth.organizationId,
+        trashSystemSlot,
+      ),
+    [appData.auth.organizationId, trashSystemSlot, visibleNodes],
+  );
+  const visibleSystemSlotList = useMemo(
+    () => Array.from(visibleSystemSlots).sort(),
+    [visibleSystemSlots],
   );
 
-  return { folderOptions, nodesById, trashContainerIds };
+  return {
+    containersReady: containerSnapshot.ready,
+    currentOrganizationId: appData.auth.organizationId,
+    folderOptions,
+    nodesById,
+    trashContainerIds,
+    visibleSystemSlotList,
+  };
 }
 
 function useSearchRouteAndBusSync(params: {
+  readonly dispatchScope: Dispatch<SearchScopeEvent>;
   readonly isRouted: boolean;
   readonly parsedRoute: SearchRoute;
   readonly setImmediateQuery: (value: string) => void;
-  readonly setIncludeSubfolders: (checked: boolean) => void;
   readonly setPathSegments: (
     segments: ReadonlyArray<string>,
     options?: { replace?: boolean },
   ) => void;
-  readonly setScopeKindState: (kind: "folder" | "global") => void;
-  readonly setSelectedFolderIdState: (containerId: string | null) => void;
 }) {
   const {
+    dispatchScope,
     isRouted,
     parsedRoute,
     setImmediateQuery,
-    setIncludeSubfolders,
     setPathSegments,
-    setScopeKindState,
-    setSelectedFolderIdState,
   } = params;
   const routeKey = getRouteKey(parsedRoute);
   const lastRouteKeyRef = useRef(routeKey);
@@ -138,13 +183,8 @@ function useSearchRouteAndBusSync(params: {
       return;
     }
     lastRouteKeyRef.current = routeKey;
-    if (parsedRoute.kind === "folder") {
-      setScopeKindState("folder");
-      setSelectedFolderIdState(parsedRoute.containerId);
-    } else {
-      setScopeKindState("global");
-    }
-  }, [parsedRoute, routeKey, setScopeKindState, setSelectedFolderIdState]);
+    dispatchScope({ route: parsedRoute, type: "sync-route" });
+  }, [dispatchScope, parsedRoute, routeKey]);
 
   const syncRoute = useCallback(
     (nextRoute: SearchRoute) => {
@@ -163,188 +203,104 @@ function useSearchRouteAndBusSync(params: {
       if (message.type !== "set-scope") {
         return;
       }
-      if (message.scope.kind === "folder") {
-        setScopeKindState("folder");
-        setSelectedFolderIdState(message.scope.containerId);
-        if (message.scope.includeSubfolders !== undefined) {
-          setIncludeSubfolders(message.scope.includeSubfolders);
-        }
-        syncRoute({ containerId: message.scope.containerId, kind: "folder" });
-      } else {
-        setScopeKindState("global");
-        syncRoute({ kind: "global" });
-      }
+      dispatchScope({ scope: message.scope, type: "apply-bus-scope" });
+      syncRoute(
+        message.scope.kind === "folder"
+          ? { containerId: message.scope.containerId, kind: "folder" }
+          : { kind: "global" },
+      );
       if (message.initialQuery !== undefined) {
         setImmediateQuery(message.initialQuery);
       }
     },
-    [
-      setImmediateQuery,
-      setIncludeSubfolders,
-      setScopeKindState,
-      setSelectedFolderIdState,
-      syncRoute,
-    ],
+    [dispatchScope, setImmediateQuery, syncRoute],
   );
   useMiniAppMessage("search", handleBusMessage);
 
   return { syncRoute };
 }
 
-function resolveSearchFolderSelection(params: {
+function resolveSearchFolderPresentation(params: {
   readonly activeExplorerContainerId: string | null;
   readonly fallbackFolderId: string | null;
   readonly nodesById: ReadonlyMap<string, ContainerNode>;
-  readonly scopeKind: "folder" | "global";
-  readonly selectedFolderId: string | null;
+  readonly scopeState: SearchScopeState;
 }): {
   readonly currentFolderName: string | null;
-  readonly resolvedFolderId: string | null;
+  readonly defaultFolderTargetId: string | null;
+  readonly selectedFolderId: string | null;
 } {
-  const { activeExplorerContainerId, nodesById, selectedFolderId } = params;
+  const { activeExplorerContainerId, nodesById, scopeState } = params;
   const activeValidId =
     activeExplorerContainerId && nodesById.has(activeExplorerContainerId)
       ? activeExplorerContainerId
       : null;
-  const resolvedFolderId =
-    selectedFolderId && nodesById.has(selectedFolderId)
-      ? selectedFolderId
-      : (activeValidId ?? params.fallbackFolderId);
+  const rememberedFolderId =
+    scopeState.status === "global" &&
+    scopeState.lastFolderId &&
+    nodesById.has(scopeState.lastFolderId)
+      ? scopeState.lastFolderId
+      : null;
+  const defaultFolderTargetId =
+    activeValidId ?? rememberedFolderId ?? params.fallbackFolderId;
+  const selectedFolderId =
+    scopeState.status === "folder"
+      ? scopeState.containerId
+      : defaultFolderTargetId;
   const nameCandidateId =
-    params.scopeKind === "folder"
-      ? resolvedFolderId
-      : (activeValidId ?? resolvedFolderId);
+    scopeState.status === "folder"
+      ? scopeState.containerId
+      : defaultFolderTargetId;
+
   return {
     currentFolderName: nameCandidateId
       ? (nodesById.get(nameCandidateId)?.name ?? null)
       : null,
-    resolvedFolderId,
+    defaultFolderTargetId,
+    selectedFolderId,
   };
-}
-
-function useSearchScopeActions(params: {
-  readonly activeExplorerContainerId: string | null;
-  readonly nodesById: ReadonlyMap<string, ContainerNode>;
-  readonly resolvedFolderId: string | null;
-  readonly setIncludeSubfolders: (checked: boolean) => void;
-  readonly setScopeKindState: (kind: "folder" | "global") => void;
-  readonly setSelectedFolderIdState: (containerId: string | null) => void;
-  readonly syncRoute: (nextRoute: SearchRoute) => void;
-}) {
-  const {
-    activeExplorerContainerId,
-    nodesById,
-    resolvedFolderId,
-    setIncludeSubfolders,
-    setScopeKindState,
-    setSelectedFolderIdState,
-    syncRoute,
-  } = params;
-
-  const setScopeKind = useCallback(
-    (nextKind: "folder" | "global") => {
-      if (nextKind === "folder") {
-        const targetId =
-          (activeExplorerContainerId && nodesById.has(activeExplorerContainerId)
-            ? activeExplorerContainerId
-            : null) ?? resolvedFolderId;
-        if (!targetId) {
-          return;
-        }
-        setScopeKindState("folder");
-        setSelectedFolderIdState(targetId);
-        syncRoute({ containerId: targetId, kind: "folder" });
-        return;
-      }
-      setScopeKindState("global");
-      syncRoute({ kind: "global" });
-    },
-    [
-      activeExplorerContainerId,
-      nodesById,
-      resolvedFolderId,
-      setScopeKindState,
-      setSelectedFolderIdState,
-      syncRoute,
-    ],
-  );
-
-  const setSelectedFolderId = useCallback(
-    (containerId: string) => {
-      setScopeKindState("folder");
-      setSelectedFolderIdState(containerId);
-      syncRoute({ containerId, kind: "folder" });
-    },
-    [setScopeKindState, setSelectedFolderIdState, syncRoute],
-  );
-
-  const searchInFolder = useCallback(
-    (containerId: string) => {
-      setScopeKindState("folder");
-      setSelectedFolderIdState(containerId);
-      setIncludeSubfolders(true);
-      syncRoute({ containerId, kind: "folder" });
-    },
-    [
-      setIncludeSubfolders,
-      setScopeKindState,
-      setSelectedFolderIdState,
-      syncRoute,
-    ],
-  );
-
-  return { searchInFolder, setScopeKind, setSelectedFolderId };
 }
 
 function useDerivedSearchScope(params: {
   readonly activeExplorerContainerId: string | null;
   readonly documentKindFilter: string;
   readonly fallbackFolderId: string | null;
-  readonly includeSubfolders: boolean;
-  readonly includeTrash: boolean;
   readonly nodesById: ReadonlyMap<string, ContainerNode>;
-  readonly scopeKind: "folder" | "global";
-  readonly selectedFolderId: string | null;
+  readonly scopeState: SearchScopeState;
   readonly trashContainerIds: ReadonlyArray<string>;
 }) {
-  const { currentFolderName, resolvedFolderId } = useMemo(
+  const presentation = useMemo(
     () =>
-      resolveSearchFolderSelection({
+      resolveSearchFolderPresentation({
         activeExplorerContainerId: params.activeExplorerContainerId,
         fallbackFolderId: params.fallbackFolderId,
         nodesById: params.nodesById,
-        scopeKind: params.scopeKind,
-        selectedFolderId: params.selectedFolderId,
+        scopeState: params.scopeState,
       }),
     [
       params.activeExplorerContainerId,
       params.fallbackFolderId,
       params.nodesById,
-      params.scopeKind,
-      params.selectedFolderId,
+      params.scopeState,
     ],
   );
 
+  // Never downgrade an explicit folder scope to global while containerStore is
+  // still hydrating; query that exact containerId directly.
   const searchScope = useMemo<DocumentSearchScope>(() => {
-    if (params.scopeKind === "folder" && resolvedFolderId) {
+    if (params.scopeState.status === "folder") {
       return {
-        containerId: resolvedFolderId,
-        includeSubfolders: params.includeSubfolders,
+        containerId: params.scopeState.containerId,
+        includeSubfolders: params.scopeState.includeSubfolders,
         kind: "folder",
       };
     }
     return {
-      includeTrash: params.includeTrash,
+      includeTrash: params.scopeState.includeTrash,
       kind: "global",
       trashContainerIds: params.trashContainerIds,
     };
-  }, [
-    params.includeSubfolders,
-    params.includeTrash,
-    params.scopeKind,
-    params.trashContainerIds,
-    resolvedFolderId,
-  ]);
+  }, [params.scopeState, params.trashContainerIds]);
 
   const documentKindsFilterList = useMemo<
     ReadonlyArray<StoredDocumentKind> | undefined
@@ -356,11 +312,71 @@ function useDerivedSearchScope(params: {
     [params.documentKindFilter],
   );
 
+  return { ...presentation, documentKindsFilterList, searchScope };
+}
+
+function useSearchScopeActions(params: {
+  readonly defaultFolderTargetId: string | null;
+  readonly dispatchScope: Dispatch<SearchScopeEvent>;
+  readonly syncRoute: (nextRoute: SearchRoute) => void;
+}) {
+  const { defaultFolderTargetId, dispatchScope, syncRoute } = params;
+
+  const setScopeKind = useCallback(
+    (nextKind: "folder" | "global") => {
+      if (nextKind === "folder") {
+        if (!defaultFolderTargetId) {
+          return;
+        }
+        dispatchScope({
+          containerId: defaultFolderTargetId,
+          type: "select-folder",
+        });
+        syncRoute({ containerId: defaultFolderTargetId, kind: "folder" });
+        return;
+      }
+      dispatchScope({ type: "select-global" });
+      syncRoute({ kind: "global" });
+    },
+    [defaultFolderTargetId, dispatchScope, syncRoute],
+  );
+
+  const setSelectedFolderId = useCallback(
+    (containerId: string) => {
+      dispatchScope({ containerId, type: "select-folder" });
+      syncRoute({ containerId, kind: "folder" });
+    },
+    [dispatchScope, syncRoute],
+  );
+
+  const searchInFolder = useCallback(
+    (containerId: string) => {
+      dispatchScope({ containerId, type: "search-in-folder" });
+      syncRoute({ containerId, kind: "folder" });
+    },
+    [dispatchScope, syncRoute],
+  );
+
+  const setIncludeSubfolders = useCallback(
+    (checked: boolean) => {
+      dispatchScope({ checked, type: "set-include-subfolders" });
+    },
+    [dispatchScope],
+  );
+
+  const setIncludeTrash = useCallback(
+    (checked: boolean) => {
+      dispatchScope({ checked, type: "set-include-trash" });
+    },
+    [dispatchScope],
+  );
+
   return {
-    currentFolderName,
-    documentKindsFilterList,
-    resolvedFolderId,
-    searchScope,
+    searchInFolder,
+    setIncludeSubfolders,
+    setIncludeTrash,
+    setScopeKind,
+    setSelectedFolderId,
   };
 }
 
@@ -369,24 +385,16 @@ export function useSearchScopeState() {
     "search" satisfies MiniAppId,
   );
   const activeExplorerContainerId = useActiveExplorerContainerId();
-  const { folderOptions, nodesById, trashContainerIds } =
-    useVisibleSearchFolders();
+  const folders = useVisibleSearchFolders();
   const parsedRoute = useMemo(
     () => parseSearchRouteSegments(pathSegments),
     [pathSegments],
   );
-
-  const [scopeKind, setScopeKindState] = useState<"folder" | "global">(() =>
-    parsedRoute.kind === "folder" ? "folder" : "global",
+  const [scopeState, dispatchScope] = useReducer(
+    transitionSearchScopeState,
+    { activeExplorerContainerId, route: parsedRoute },
+    createInitialSearchScopeState,
   );
-  const [selectedFolderId, setSelectedFolderIdState] = useState<string | null>(
-    () =>
-      parsedRoute.kind === "folder"
-        ? parsedRoute.containerId
-        : activeExplorerContainerId,
-  );
-  const [includeSubfolders, setIncludeSubfolders] = useState(true);
-  const [includeTrash, setIncludeTrash] = useState(false);
   const [documentKindFilter, setDocumentKindFilter] = useState<string>(
     ALL_DOCUMENT_TYPES_FILTER,
   );
@@ -398,34 +406,25 @@ export function useSearchScopeState() {
     useDebouncedSearchQuery();
 
   const { syncRoute } = useSearchRouteAndBusSync({
+    dispatchScope,
     isRouted,
     parsedRoute,
     setImmediateQuery,
-    setIncludeSubfolders,
     setPathSegments,
-    setScopeKindState,
-    setSelectedFolderIdState,
   });
 
   const derived = useDerivedSearchScope({
     activeExplorerContainerId,
     documentKindFilter,
-    fallbackFolderId: folderOptions[0]?.id ?? null,
-    includeSubfolders,
-    includeTrash,
-    nodesById,
-    scopeKind,
-    selectedFolderId,
-    trashContainerIds,
+    fallbackFolderId: folders.folderOptions[0]?.id ?? null,
+    nodesById: folders.nodesById,
+    scopeState,
+    trashContainerIds: folders.trashContainerIds,
   });
 
   const actions = useSearchScopeActions({
-    activeExplorerContainerId,
-    nodesById,
-    resolvedFolderId: derived.resolvedFolderId,
-    setIncludeSubfolders,
-    setScopeKindState,
-    setSelectedFolderIdState,
+    defaultFolderTargetId: derived.defaultFolderTargetId,
+    dispatchScope,
     syncRoute,
   });
 
@@ -435,21 +434,27 @@ export function useSearchScopeState() {
 
   return {
     ...actions,
-    ...derived,
+    containersReady: folders.containersReady,
+    currentFolderName: derived.currentFolderName,
+    currentOrganizationId: folders.currentOrganizationId,
     documentKindFilter,
+    documentKindsFilterList: derived.documentKindsFilterList,
     effectiveQuery,
-    folderOptions,
-    includeSubfolders,
-    includeTrash,
-    nodesById,
+    folderOptions: folders.folderOptions,
+    includeSubfolders: scopeState.includeSubfolders,
+    includeTrash: scopeState.includeTrash,
+    nodesById: folders.nodesById,
     query,
-    scopeKind,
-    selectedFolderId: derived.resolvedFolderId,
+    scopeKind: scopeState.status,
+    searchScope: derived.searchScope,
+    selectedFolderId: derived.selectedFolderId,
     setDocumentKindFilter,
-    setIncludeSubfolders,
-    setIncludeTrash,
     setQuery,
     sort,
     toggleSort,
+    visibleForeignSystemContainerNames: VISIBLE_FOREIGN_SYSTEM_CONTAINER_NAMES,
+    visibleSystemSlots: folders.visibleSystemSlotList,
   };
 }
+
+export type SearchScopeModel = ReturnType<typeof useSearchScopeState>;

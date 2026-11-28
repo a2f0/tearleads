@@ -29,6 +29,22 @@ describe("highlightSearchText", () => {
       { highlighted: false, text: "4210" },
     ]);
   });
+
+  test("does not swallow a following precomposed accented letter while keeping NFD combining marks", () => {
+    expect(highlightSearchText("café", ["f"])).toEqual([
+      { highlighted: false, text: "ca" },
+      { highlighted: true, text: "f" },
+      { highlighted: false, text: "é" },
+    ]);
+    expect(highlightSearchText("résumé", ["r"])).toEqual([
+      { highlighted: true, text: "r" },
+      { highlighted: false, text: "ésumé" },
+    ]);
+    expect(highlightSearchText("cafe\u0301", ["e"])).toEqual([
+      { highlighted: false, text: "caf" },
+      { highlighted: true, text: "e\u0301" },
+    ]);
+  });
 });
 
 describe("buildDocumentSearchSnippet", () => {

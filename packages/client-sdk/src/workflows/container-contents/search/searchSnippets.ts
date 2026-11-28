@@ -47,10 +47,7 @@ function foldTerm(term: string): string {
 
 function expandTrailingDiacritics(text: string, initialEnd: number): number {
   let end = initialEnd;
-  while (
-    end < text.length &&
-    /\p{Diacritic}/u.test(text.charAt(end).normalize("NFD"))
-  ) {
+  while (end < text.length && /^\p{Diacritic}$/u.test(text.charAt(end))) {
     end += 1;
   }
   return end;

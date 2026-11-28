@@ -4,6 +4,7 @@ import {
   useTearleads,
   useTearleadsRuntime,
 } from "../../../providers/sdk/TearleadsProvider";
+import { unknownErrorMessage } from "../../../utils/unknownErrorMessage";
 import {
   INITIAL_SEARCH_BACKFILL_STATE,
   type SearchBackfillState,
@@ -68,6 +69,10 @@ export function useSearchIndexBackfill(): {
             "Search: failed to backfill document index.",
             error,
           );
+          dispatchBackfill({
+            message: unknownErrorMessage(error),
+            type: "fail",
+          });
         }
       });
 

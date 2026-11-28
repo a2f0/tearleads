@@ -26,6 +26,10 @@ import { useDocumentRowAvatarUrls } from "../shared/explorer-items/documentAvata
 import { SearchContextMenu } from "./context-menu/SearchContextMenu";
 import { type SearchModel, useSearchModel } from "./hooks/useSearchModel";
 import {
+  type SearchScopeModel,
+  useSearchScopeState,
+} from "./hooks/useSearchScopeState";
+import {
   getSearchBackfillProgressLabel,
   getSearchUnhydratedNotice,
   SEARCH_LABELS,
@@ -87,6 +91,11 @@ function SearchStatusBanners(props: {
             )}
           />
         </div>
+      ) : null}
+      {backfillState.status === "error" ? (
+        <MiniAppStatus role="alert" tone="error">
+          {backfillState.message}
+        </MiniAppStatus>
       ) : null}
       {queryState.status === "error" ? (
         <MiniAppStatus role="alert" tone="error">
@@ -184,23 +193,23 @@ function SearchResultsBody(props: {
 }
 
 function buildSearchResetKey(
-  model: SearchModel,
+  scope: SearchScopeModel,
   view: MiniAppItemView,
 ): string {
   return [
-    model.effectiveQuery,
-    model.scopeKind,
-    model.selectedFolderId ?? "",
-    model.includeSubfolders ? "sub" : "direct",
-    model.includeTrash ? "trash" : "notrash",
-    model.documentKindFilter,
-    model.sort.key,
-    model.sort.direction,
+    scope.effectiveQuery,
+    scope.scopeKind,
+    scope.selectedFolderId ?? "",
+    scope.includeSubfolders ? "sub" : "direct",
+    scope.includeTrash ? "trash" : "notrash",
+    scope.documentKindFilter,
+    scope.sort.key,
+    scope.sort.direction,
     view === "grid" ? "grid" : "rows",
   ].join(":");
 }
 
-function useSearchViewport() {
+function useSearchViewport(scope: SearchScopeModel) {
   const itemView = useMiniAppItemView(SEARCH_ITEM_VIEW_STORAGE_KEY);
   const [narrowFrame, setNarrowFrame] = useState(false);
   const { compact, rowHeight } = useMiniAppItemViewLayout(
@@ -209,7 +218,7 @@ function useSearchViewport() {
   );
   const effectiveRowHeight =
     itemView.view === "rows" ? Math.max(rowHeight, 56) : rowHeight;
-  const [resetKey, setResetKey] = useState("init");
+  const resetKey = buildSearchResetKey(scope, itemView.view);
   const { frameRef, frameWidth, limit, offset } = useMiniAppVirtualWindow({
     resetKey,
     rowHeight: effectiveRowHeight,
@@ -230,7 +239,6 @@ function useSearchViewport() {
     frameRef,
     itemRange,
     itemView,
-    setResetKey,
   };
 }
 
@@ -264,12 +272,13 @@ function SearchToolbarFromModel(props: {
 }
 
 function SearchContent() {
-  const viewport = useSearchViewport();
-  const model = useSearchModel(viewport.itemRange);
-  const nextResetKey = buildSearchResetKey(model, viewport.itemView.view);
-  useEffect(() => {
-    viewport.setResetKey(nextResetKey);
-  }, [nextResetKey, viewport.setResetKey]);
+  const scope = useSearchScopeState();
+  const viewport = useSearchViewport(scope);
+  const model = useSearchModel({
+    limit: viewport.itemRange.limit,
+    offset: viewport.itemRange.offset,
+    scope,
+  });
 
   const { rows, servedOffset, totalCount } = readDisplayedResults(
     model.queryState,

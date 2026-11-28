@@ -25,12 +25,17 @@ export interface DocumentSearchSort {
 }
 
 export interface DocumentSearchInput {
+  readonly currentOrganizationId?: string | null | undefined;
   readonly documentKinds?: ReadonlyArray<StoredDocumentKind> | undefined;
   readonly limit?: number | undefined;
   readonly offset?: number | undefined;
   readonly query: string;
   readonly scope: DocumentSearchScope;
   readonly sort?: DocumentSearchSort | undefined;
+  readonly visibleForeignSystemContainerNames?:
+    | ReadonlyArray<string>
+    | undefined;
+  readonly visibleSystemSlots?: ReadonlyArray<string> | undefined;
 }
 
 export type DocumentSearchMatchField =

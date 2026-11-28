@@ -12,6 +12,7 @@ import {
   joinDocumentSearchParts,
 } from "../../../data/documents/documentSearchProjection";
 import { sqlDocumentsPersistence } from "../../../data/persistence/documents/documentsPersistence";
+import { ensureDocumentSearchSchema } from "../../../data/persistence/documents/internal/documentSearchIndexPersistence";
 import { backfillDocumentSearchIndex } from "../../documents/search/documentSearchBackfill";
 import { saveTestContainer } from "../documentQueries/documentQueries.testFixtures";
 import { searchLocalDocuments } from "./searchDocuments";
@@ -233,6 +234,195 @@ describe("hybrid FTS5 index lifecycle & lazy backfill", () => {
       ).toEqual([]);
 
       await assertFtsIntegrity(execSql);
+    } finally {
+      close();
+    }
+  });
+
+  test("preserves FTS5 integrity and search results across SQLite VACUUM", async () => {
+    const { close, execSql } = await createTestExecSql("search-vacuum");
+    try {
+      await ensureSearchTestSchemas(execSql);
+      await ensureDocumentSearchSchema(execSql);
+      await saveTestContainer({
+        execSql,
+        id: "folder-1",
+        name: "Notes",
+        parentId: null,
+        timestamp: "2026-01-01T00:00:00.000Z",
+      });
+
+      for (const [localId, title, body] of [
+        ["doc-1", "First Note", "Remove me to create a rowid gap"],
+        ["doc-2", "Second Note", "Keep serial ZX994411 after vacuum"],
+      ] as const) {
+        const doc = await createNoteDoc({ body, title });
+        try {
+          await createPersistedDocument({
+            containerId: "folder-1",
+            doc,
+            execSql,
+            localId,
+            title,
+            updatedAt: "2026-01-05T00:00:00.000Z",
+          });
+        } finally {
+          doc.free();
+        }
+      }
+
+      await sqlDocumentsPersistence.deleteDocument(
+        execSql,
+        "doc-1",
+        async () => undefined,
+      );
+      await execSql("VACUUM");
+      await assertFtsIntegrity(execSql);
+
+      const wordHit = await searchLocalDocuments({
+        execSql,
+        query: "Second",
+        scope: { kind: "global" },
+      });
+      expect(wordHit.rows.map((r) => r.localId)).toEqual(["doc-2"]);
+
+      const trigramHit = await searchLocalDocuments({
+        execSql,
+        query: "994411",
+        scope: { kind: "global" },
+      });
+      expect(trigramHit.rows.map((r) => r.localId)).toEqual(["doc-2"]);
+    } finally {
+      close();
+    }
+  });
+
+  test("single-flights backfill, honors AbortSignal across callers, and does not overwrite concurrent saves", async () => {
+    const { close, execSql } = await createTestExecSql(
+      "search-backfill-concurrency",
+    );
+    try {
+      await ensureSearchTestSchemas(execSql);
+      await saveTestContainer({
+        execSql,
+        id: "folder-1",
+        name: "Notes",
+        parentId: null,
+        timestamp: "2026-01-01T00:00:00.000Z",
+      });
+
+      for (const [localId, title] of [
+        ["doc-a", "Alpha Concurrent"],
+        ["doc-b", "Beta Concurrent"],
+      ] as const) {
+        const doc = await createNoteDoc({
+          body: `Original body for ${localId}`,
+          title,
+        });
+        try {
+          await createPersistedDocument({
+            containerId: "folder-1",
+            doc,
+            execSql,
+            localId,
+            projectSearch: false,
+            title,
+            updatedAt: "2026-01-05T00:00:00.000Z",
+          });
+        } finally {
+          doc.free();
+        }
+      }
+
+      // A pre-aborted lone caller stops immediately before indexing anything.
+      const preAborted = new AbortController();
+      preAborted.abort();
+      const abortedStatus = await backfillDocumentSearchIndex(execSql, {
+        signal: preAborted.signal,
+      });
+      expect(abortedStatus.aborted).toBe(true);
+      expect(abortedStatus.indexedThisRun).toBe(0);
+
+      // Two concurrent callers share one single-flight run; aborting only one
+      // lets the active caller complete cleanly.
+      const caller1Abort = new AbortController();
+      const caller2Abort = new AbortController();
+      const run1 = backfillDocumentSearchIndex(execSql, {
+        signal: caller1Abort.signal,
+      });
+      const run2 = backfillDocumentSearchIndex(execSql, {
+        signal: caller2Abort.signal,
+      });
+      caller1Abort.abort();
+      const [status1, status2] = await Promise.all([run1, run2]);
+      expect(status1).toEqual(status2);
+      expect(status1.aborted).toBe(false);
+      expect(status1.indexedCount).toBe(2);
+
+      // A document already at current index_version via authoritative save is
+      // never overwritten by backfill.
+      const docC = await createNoteDoc({
+        body: "Stale snapshot text",
+        title: "Gamma Note",
+      });
+      try {
+        await createPersistedDocument({
+          containerId: "folder-1",
+          doc: docC,
+          execSql,
+          localId: "doc-c",
+          projectSearch: false,
+          title: "Gamma Note",
+          updatedAt: "2026-01-06T00:00:00.000Z",
+        });
+      } finally {
+        docC.free();
+      }
+      const existingC = await sqlDocumentsPersistence.loadDocument(
+        execSql,
+        "doc-c",
+      );
+      if (!existingC) {
+        throw new Error("Expected doc-c");
+      }
+      await sqlDocumentsPersistence.commitDocumentMutation(
+        execSql,
+        {
+          acceptedPendingUpdateIds: [],
+          document: existingC,
+          expectedRecord: existingC,
+          searchProjection: {
+            attachmentText: "",
+            bodyText: "Authoritative fresh text",
+            structuredText: "",
+            title: "Gamma Note",
+          },
+          settleAcceptedPendingOnConflict: false,
+          updatedAt: "2026-01-07T00:00:00.000Z",
+        },
+        async () => undefined,
+      );
+
+      const postSaveBackfill = await backfillDocumentSearchIndex(execSql);
+      expect(postSaveBackfill.indexedThisRun).toBe(0);
+      expect(
+        (
+          await searchLocalDocuments({
+            execSql,
+            query: "Authoritative",
+            scope: { kind: "global" },
+          })
+        ).rows.map((r) => r.localId),
+      ).toEqual(["doc-c"]);
+      expect(
+        (
+          await searchLocalDocuments({
+            execSql,
+            query: "Stale",
+            scope: { kind: "global" },
+          })
+        ).rows,
+      ).toEqual([]);
     } finally {
       close();
     }

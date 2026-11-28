@@ -3,6 +3,111 @@ import type {
   DocumentSearchSort,
   DocumentSearchSortKey,
 } from "@tearleads/client-sdk";
+import type { SearchScopeMessageTarget } from "../messages";
+import type { SearchRoute } from "../routes";
+
+export type SearchScopeState =
+  | {
+      readonly includeSubfolders: boolean;
+      readonly includeTrash: boolean;
+      readonly lastFolderId: string | null;
+      readonly status: "global";
+    }
+  | {
+      readonly containerId: string;
+      readonly includeSubfolders: boolean;
+      readonly includeTrash: boolean;
+      readonly status: "folder";
+    };
+
+export type SearchScopeEvent =
+  | { readonly route: SearchRoute; readonly type: "sync-route" }
+  | {
+      readonly scope: SearchScopeMessageTarget;
+      readonly type: "apply-bus-scope";
+    }
+  | { readonly type: "select-global" }
+  | { readonly containerId: string; readonly type: "select-folder" }
+  | { readonly containerId: string; readonly type: "search-in-folder" }
+  | { readonly checked: boolean; readonly type: "set-include-subfolders" }
+  | { readonly checked: boolean; readonly type: "set-include-trash" };
+
+export function createInitialSearchScopeState(input: {
+  readonly activeExplorerContainerId: string | null;
+  readonly route: SearchRoute;
+}): SearchScopeState {
+  if (input.route.kind === "folder") {
+    return {
+      containerId: input.route.containerId,
+      includeSubfolders: true,
+      includeTrash: false,
+      status: "folder",
+    };
+  }
+  return {
+    includeSubfolders: true,
+    includeTrash: false,
+    lastFolderId: input.activeExplorerContainerId,
+    status: "global",
+  };
+}
+
+function toGlobalScope(state: SearchScopeState): SearchScopeState {
+  return {
+    includeSubfolders: state.includeSubfolders,
+    includeTrash: state.includeTrash,
+    lastFolderId:
+      state.status === "folder" ? state.containerId : state.lastFolderId,
+    status: "global",
+  };
+}
+
+export function transitionSearchScopeState(
+  state: SearchScopeState,
+  event: SearchScopeEvent,
+): SearchScopeState {
+  switch (event.type) {
+    case "sync-route":
+      return event.route.kind === "folder"
+        ? {
+            containerId: event.route.containerId,
+            includeSubfolders: state.includeSubfolders,
+            includeTrash: state.includeTrash,
+            status: "folder",
+          }
+        : toGlobalScope(state);
+    case "apply-bus-scope":
+      return event.scope.kind === "folder"
+        ? {
+            containerId: event.scope.containerId,
+            includeSubfolders:
+              event.scope.includeSubfolders ?? state.includeSubfolders,
+            includeTrash: state.includeTrash,
+            status: "folder",
+          }
+        : toGlobalScope(state);
+    case "select-global":
+      return toGlobalScope(state);
+    case "select-folder":
+      return {
+        containerId: event.containerId,
+        includeSubfolders: state.includeSubfolders,
+        includeTrash: state.includeTrash,
+        status: "folder",
+      };
+    case "search-in-folder":
+      return {
+        containerId: event.containerId,
+        includeSubfolders: true,
+        includeTrash: state.includeTrash,
+        status: "folder",
+      };
+    case "set-include-subfolders":
+      return { ...state, includeSubfolders: event.checked };
+    case "set-include-trash":
+      return { ...state, includeTrash: event.checked };
+  }
+}
 
 export type SearchQueryState =
   | {
@@ -150,6 +255,10 @@ export type SearchBackfillState =
       readonly indexedCount: number;
       readonly status: "ready";
       readonly totalCount: number;
+    }
+  | {
+      readonly message: string;
+      readonly status: "error";
     };
 
 export type SearchBackfillEvent =
@@ -163,6 +272,10 @@ export type SearchBackfillEvent =
       readonly indexedCount: number;
       readonly totalCount: number;
       readonly type: "complete";
+    }
+  | {
+      readonly message: string;
+      readonly type: "fail";
     };
 
 export const INITIAL_SEARCH_BACKFILL_STATE: SearchBackfillState = {
@@ -193,6 +306,11 @@ export function transitionSearchBackfillState(
         indexedCount: event.indexedCount,
         status: "ready",
         totalCount: event.totalCount,
+      };
+    case "fail":
+      return {
+        message: event.message,
+        status: "error",
       };
   }
 }
