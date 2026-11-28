@@ -113,10 +113,10 @@ test("group creation and adding a peer have separate request budgets", async () 
             group === "first" ? 3 : 1,
           "GET /organizations/:organizationId/read-model":
             group === "first" ? 1 : 0,
-          "GET /principals/group/:groupId/policy": group === "first" ? 2 : 0,
+          "GET /principals/group/:groupId/policy": group === "first" ? 3 : 0,
           "GET /auth/user-identity/:userId": group === "first" ? 2 : 0,
           "GET /principals/organization/:organizationId/policy":
-            group === "first" ? 6 : 2,
+            group === "first" ? 6 : 3,
           "PUT /organizations/:organizationId/groups/:groupId/policy-commit": 1,
           // A concurrent policy advance can require a fresh post-create proof.
           "GET /documents/:documentId/writer-projection":

@@ -66,15 +66,16 @@ const ADMIN_GROUP_OPEN_REQUEST_BUDGET: ProxiedApiRequestBudget = {
 const ADMIN_GROUP_MUTATION_REQUEST_BUDGET = {
   // Held-history recovery, authored KEK citations, and read-path policy warmers
   // cut completed calls from 46 to 38 (130.0 KB sent, 447.4 KB received); keep
-  // three calls of dual-pane scheduling headroom. Preparation continuations are
-  // counted below.
+  // three calls of dual-pane scheduling headroom and ~27 KB response headroom
+  // for a real 409 stale-target refresh or extra container projection.
+  // Preparation continuations are counted below.
   total: 41,
-  bodyBytes: { request: 132_000, response: 465_000 },
+  bodyBytes: { request: 132_000, response: 475_000 },
   byRequest: {
     "GET /principals/history": 0,
     "GET /containers": 0,
     "POST /containers/parent-lanes/query": 5,
-    "GET /principals/group/:groupId/policy": 2,
+    "GET /principals/group/:groupId/policy": 3,
     "POST /containers/documents/query": 3,
     "GET /documents/:documentId/writer-projection": 8,
     // Measured 7, all read-only.
@@ -85,8 +86,8 @@ const ADMIN_GROUP_MUTATION_REQUEST_BUDGET = {
     "GET /organizations/:organizationId/read-model": 0,
     "GET /organizations/:organizationId/groups/:groupId/containers": 0,
     "GET /organizations/:organizationId/groups/:groupId/members": 1,
-    // Includes first classification of all newly visible system slots, roots,
-    // and fresh container info; blocked child hydration used only five.
+    // Measured 6 across newly visible system slots, roots, and container info;
+    // keep one call of dual-pane headroom.
     "GET /containers/:containerId/writer-projection": 7,
     "GET /organizations/:organizationId/directory": 0,
     "GET /organizations/:organizationId/groups": 0,

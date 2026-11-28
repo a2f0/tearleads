@@ -252,16 +252,10 @@ test("folder creation, document linking, unlinking and trash have separate reque
     },
     budget: {
       // Validate history before accepting the local unlink; its durable
-      // intent's replay reuses that proof while the document is unchanged
-      // (measured 6, 8 before). A restart, a change, or the server's
-      // stale-baseline refusal proves again. No attachment listing: the
-      // device holds no attachment row for the document (measured 5, 6
-      // before). 17.9 KB sent and 30.2 KB received (44.3 KB before). The
-      // projection cites the heads this device authored and cached at
-      // acknowledgement: 21.9 KB received; keep about 7% headroom. The
-      // unlink sends its manifest hash alone: 17.3 KB sent (18.0 KB with it).
-      // The projection cites the organization directory the device holds:
-      // 20.6 KB received; its return (21.9 KB) exceeds this ceiling.
+      // intent's replay reuses that proof while the document is unchanged.
+      // No attachment listing: the device holds no attachment row for the
+      // document. Authored KEK citations and held-directory citations leave
+      // 17.4 KB sent and 16.7 KB received; keep ~10% response headroom.
       total: 5,
       bodyBytes: { request: 17_650, response: 18_500 },
       byRequest: {
@@ -296,19 +290,10 @@ test("folder creation, document linking, unlinking and trash have separate reque
       // The link and unlink legs share one directory discovery; the link
       // cites no rewraps without listing (the device holds no attachment row
       // for the document) and the unlink re-cites what the link committed.
-      // The first write into Trash reads its projection (21.5 KB), which
-      // bootstrap no longer reads because provisioning seeds its role. The
-      // unchanged document still holds the proof the unlink above recorded,
-      // so the unlink leg reuses it: no sync and no document projection.
-      // Measured 4 (5 with the listing; main 8 before the reused proof saved
-      // the sync, the document projection and a policy read). 27.3 KB sent
-      // and 22.4 KB received; served bundles leave off the state their
-      // signed bytes name (the container key copy among it): 19.9 KB
-      // received. Reads cite the heads this device authored and cached at
-      // acknowledgement: 9.5 KB received; keep about 10% headroom. The link
-      // and unlink send manifest hashes alone: 26.1 KB sent (27.3 KB). The
-      // projection cites the held organization directory: 8.2 KB received
-      // (9.5 KB with it, which exceeds this ceiling).
+      // The first write into Trash reads its projection, and the unlink leg
+      // reuses the unchanged document's rotation proof (no sync or document
+      // projection). Authored KEK citations and held-directory citations leave
+      // 26.2 KB sent and 4.1 KB received; keep ~17% response headroom.
       total: 4,
       bodyBytes: { request: 26_700, response: 4_800 },
       byRequest: {

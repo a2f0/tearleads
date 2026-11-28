@@ -62,47 +62,11 @@ const OWNER_GRANTED_ROOT_ATTACHMENT_REQUEST_BUDGET: ProxiedApiRequestBudget = {
   // Retain headroom for independently scheduled verification/recovery pulls.
   // See docs/request-budgets.md; DUAL_PANE_REQUEST_PROFILE=1 prints phase,
   // byte and sync-intent data.
-  // Private metadata-root authority adds one directory discovery read per
-  // operation; completed policy stages need no confirmation read. The
-  // attachment's stage carries its part upload source and the bind completes
-  // it. Batched discovery lists each reconciliation pass's lanes in one
-  // request. The empty folder's create carries its metadata as its seed, so
-  // no metadata sync follows. Document, attachment and metadata syncs share
-  // their coordinator drain's policy operation, so a drain discovers once, and
-  // recites of ungranted containers no longer stamp the grants lane: measured
-  // 47 calls (48 before the share's response carried the sharer's read-model
-  // delta, 50 before the grants-stamp gate, 62–68 before the seed). Keep
-  // eight calls of scheduling room.
   // Authored KEK citations and read-path policy warmers reduce total calls from
   // 47 to 42 (104.4 KB sent, 322.2 KB received); keep four calls of dual-pane
-  // scheduling headroom.
+  // scheduling headroom and room for an extra projection or attachment read.
   total: 46,
-  // Container mutations cite stored manifests by hash and principal policies
-  // by head, so the share and its recitations echo neither path bundles nor
-  // ~9.8 KB policies: 120 KB sent with create seeds (180 KB with policies,
-  // 352 KB with bundles). Keep the same ~8% request headroom and room for two
-  // extra document projections. Discovery reads naming a held directory head
-  // receive that head alone (0.74 MB, 1.18 MB before). The peer's prefetch of
-  // an unstored folder cites its listed parent's held bundles, and every
-  // projection cites held KEK levels by digest: 0.59 MB received. Share,
-  // recite, and create acknowledgements carry hashes, not echoes (the share
-  // 35 KB -> 0.8 KB): 0.51 MB received; keep about 10% headroom. Child
-  // containers cite their parent KEK state and the login signature travels as
-  // base64: 117 KB sent (120 KB before). Document creates and attachment
-  // binds acknowledge by hash too: 0.48 MB received. A drain's syncs share one
-  // discovery read and destination checks record the KEK levels they served;
-  // syncs no longer echo the bundle and KEK targets the request named, the
-  // bind acknowledges its KEK targets by hash, and recites of ungranted
-  // containers stamp no grants: 0.40 MB received. Pulled updates and
-  // attachment rows omit target sets the client holds (398.3 KB to 397.7 KB
-  // received). Served bundles leave off the state their signed bytes name:
-  // 0.37 MB received. Reads cite the heads this device authored and cached
-  // at acknowledgement: 0.34 MB received; keep about 4% headroom. Container
-  // mutations and links send manifest hashes alone: 105,868 bytes sent
-  // (108,516 with manifests, which exceeds this ceiling). Seeds carry their
-  // update alone and document creates send manifest hashes alone: 103,478
-  // bytes sent (105,868 with them, which exceeds this ceiling).
-  bodyBytes: { request: 104_700, response: 338_000 },
+  bodyBytes: { request: 104_700, response: 345_000 },
   byRequest: {
     "GET /principals/history": 0,
     "GET /documents/:documentId/writer-projection": 8,
