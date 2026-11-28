@@ -17,6 +17,7 @@ import {
   ACKNOWLEDGEMENT_LABEL,
   cleanupRecoveryKeyTestEnvironment,
   installClipboardWriteMock,
+  installDeferredClipboardWriteMock,
   renderRecoveryKeyView,
 } from "../../../../test/helpers/recoveryKeyTestKit";
 import "../../../../test/helpers/msw/server";
@@ -241,4 +242,47 @@ test("removing a configured option revokes its revealed view and pending dialog"
   expect(view.queryByRole("dialog")).toBeNull();
   expect(view.queryByText("Recovery key revealed.")).toBeNull();
   expect(actionRows(view).rows.map((row) => row.textContent)).toEqual(["Copy"]);
+});
+
+test("removing a configured option clears its lingering error and suppresses its in-flight completion", async () => {
+  const { rerenderOptions, seedPhrase, view } =
+    await renderConfigurableControls(
+      [
+        { action: "copy", requireConfirmation: false },
+        { action: "reveal", requireConfirmation: false },
+      ],
+      0x55,
+    );
+
+  // Trigger a copy error when the clipboard is unavailable, then drop copy.
+  Object.defineProperty(Navigator.prototype, "clipboard", {
+    configurable: true,
+    get: () => undefined,
+  });
+  await act(async () => {
+    fireEvent.click(view.getByRole("button", { name: "Copy Recovery Key" }));
+  });
+  expect(view.getByRole("alert").textContent).toContain("clipboard");
+
+  rerenderOptions([{ action: "reveal", requireConfirmation: false }]);
+  expect(view.queryByRole("alert")).toBeNull();
+
+  // Start an in-flight copy, drop copy (and even re-add it) before settlement.
+  const clipboard = installDeferredClipboardWriteMock();
+  rerenderOptions([
+    { action: "copy", requireConfirmation: false },
+    { action: "reveal", requireConfirmation: false },
+  ]);
+  fireEvent.click(view.getByRole("button", { name: "Copy Recovery Key" }));
+  expect(clipboard.writes).toEqual([seedPhrase]);
+
+  rerenderOptions([{ action: "reveal", requireConfirmation: false }]);
+  rerenderOptions([
+    { action: "copy", requireConfirmation: false },
+    { action: "reveal", requireConfirmation: false },
+  ]);
+  await act(async () => {
+    clipboard.settle();
+  });
+  expect(view.queryByText("Recovery key copied to clipboard.")).toBeNull();
 });

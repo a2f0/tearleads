@@ -70,6 +70,7 @@ test("continuing requires the exact agreement phrase", async () => {
   expect(
     view.getByRole("heading", { name: "Back up your recovery key" }),
   ).toBeTruthy();
+  expect(view.getByText(/decrypt your data and impersonate you/u)).toBeTruthy();
   expect(proceed.hasAttribute("disabled")).toBe(true);
   fireEvent.change(agreement, { target: { value: "i agree" } });
   expect(proceed.hasAttribute("disabled")).toBe(true);

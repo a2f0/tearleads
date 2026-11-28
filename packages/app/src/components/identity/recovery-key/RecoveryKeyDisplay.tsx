@@ -165,8 +165,8 @@ export function RecoveryKeyDisplay({
       <RecoveryKeyRevealed
         feedback={feedback}
         placeholder={placeholder}
-        qrRevealed={qrRevealed && actions.includes("qr")}
-        revealed={revealed && actions.includes("reveal")}
+        qrRevealed={qrRevealed}
+        revealed={revealed}
         seedPhrase={seedPhrase}
       />
     </div>
