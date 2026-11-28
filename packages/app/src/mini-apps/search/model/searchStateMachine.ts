@@ -137,7 +137,7 @@ export type SearchQueryState =
   | {
       readonly previousOffset: number;
       readonly previousRows: ReadonlyArray<DocumentSearchResultRow>;
-      readonly previousTotalCount: number;
+      readonly previousTotalCount: number | null;
       readonly requestId: number;
       readonly status: "searching";
       readonly unhydratedDocumentCount: number;
@@ -155,7 +155,7 @@ export type SearchQueryState =
       readonly message: string;
       readonly previousOffset: number;
       readonly previousRows: ReadonlyArray<DocumentSearchResultRow>;
-      readonly previousTotalCount: number;
+      readonly previousTotalCount: number | null;
       readonly requestId: number;
       readonly status: "error";
       readonly unhydratedDocumentCount: number;
@@ -195,7 +195,7 @@ const EMPTY_SEARCH_ROWS: ReadonlyArray<DocumentSearchResultRow> = [];
 function currentDisplayRows(state: SearchQueryState): {
   readonly offset: number;
   readonly rows: ReadonlyArray<DocumentSearchResultRow>;
-  readonly totalCount: number;
+  readonly totalCount: number | null;
 } {
   switch (state.status) {
     case "ready":
@@ -212,7 +212,7 @@ function currentDisplayRows(state: SearchQueryState): {
         totalCount: state.previousTotalCount,
       };
     case "idle":
-      return { offset: 0, rows: EMPTY_SEARCH_ROWS, totalCount: 0 };
+      return { offset: 0, rows: EMPTY_SEARCH_ROWS, totalCount: null };
   }
 }
 
@@ -221,12 +221,20 @@ export function transitionSearchQueryState(
   event: SearchQueryEvent,
 ): SearchQueryState {
   switch (event.type) {
-    case "clear":
+    case "clear": {
+      const nextUnhydratedCount =
+        event.unhydratedDocumentCount ?? state.unhydratedDocumentCount;
+      if (
+        state.status === "idle" &&
+        state.unhydratedDocumentCount === nextUnhydratedCount
+      ) {
+        return state;
+      }
       return {
         status: "idle",
-        unhydratedDocumentCount:
-          event.unhydratedDocumentCount ?? state.unhydratedDocumentCount,
+        unhydratedDocumentCount: nextUnhydratedCount,
       };
+    }
     case "start": {
       const preserved = currentDisplayRows(state);
       return {
@@ -351,6 +359,9 @@ export function isSearchQueryWindowCovered(params: {
   const { limit, offset, queryToken, state } = params;
   if (state.status !== "ready" || state.queryToken !== queryToken) {
     return false;
+  }
+  if (state.totalCount === 0) {
+    return true;
   }
   if (offset < state.offset) {
     return false;

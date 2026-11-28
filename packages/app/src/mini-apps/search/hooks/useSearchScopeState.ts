@@ -45,7 +45,7 @@ function getRouteKey(route: SearchRoute): string {
 }
 
 function useDebouncedSearchQuery() {
-  const [query, setQuery] = useState("");
+  const [query, setQueryState] = useState("");
   const [effectiveQuery, setEffectiveQuery] = useState("");
 
   useEffect(() => {
@@ -59,8 +59,15 @@ function useDebouncedSearchQuery() {
     return () => clearTimeout(timer);
   }, [query]);
 
+  const setQuery = useCallback((value: string) => {
+    setQueryState(value);
+    if (value.trim().length === 0) {
+      setEffectiveQuery("");
+    }
+  }, []);
+
   const setImmediateQuery = useCallback((value: string) => {
-    setQuery(value);
+    setQueryState(value);
     setEffectiveQuery(value);
   }, []);
 
