@@ -63,12 +63,11 @@ export function useBillingManagementUrl(
   return snapshot ?? NO_MANAGEMENT_URL;
 }
 
-function openProviderSubscriptionManagement(managementUrl: string): boolean {
+function openProviderSubscriptionManagement(managementUrl: string): void {
   if (!isValidBillingManagementUrl(managementUrl)) {
-    return false;
+    return;
   }
   window.open(managementUrl, "_blank", "noopener,noreferrer");
-  return true;
 }
 
 /** Opens the shell's native subscription UI, falling back to the provider URL. */

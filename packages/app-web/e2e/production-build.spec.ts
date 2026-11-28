@@ -125,7 +125,28 @@ async function observeCspViolations(page: Page): Promise<string[]> {
       );
     });
   });
+  // Chromium logs worker-context CSP refusals to the page console even though
+  // document `securitypolicyviolation` listeners do not receive them.
+  page.on("console", (message) => {
+    if (message.text().includes("Content Security Policy")) {
+      violations.push(`console:${message.text()}`);
+    }
+  });
   return violations;
+}
+
+/** Verifies blob: media previews are permitted by the deployed media-src CSP. */
+async function verifyBlobMediaAllowed(page: Page): Promise<void> {
+  await page.evaluate(async () => {
+    const blob = new Blob([new Uint8Array(4)], { type: "audio/wav" });
+    const url = URL.createObjectURL(blob);
+    const audio = document.createElement("audio");
+    audio.src = url;
+    document.body.append(audio);
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    audio.remove();
+    URL.revokeObjectURL(url);
+  });
 }
 
 for (const variant of ["app", "demo"]) {
@@ -210,6 +231,7 @@ for (const variant of ["app", "demo"]) {
         );
         await expect(preview.locator(".pdfViewer canvas")).toBeVisible();
         await expect(preview.locator(".textLayer")).toContainText("日");
+        await verifyBlobMediaAllowed(page);
       }
       expect(pageErrors).toEqual([]);
       expect(cspViolations).toEqual([]);

@@ -223,6 +223,7 @@ test.each(["staging", "production"] as const)(
         expect(headers).toContain(
           "frame-src 'self' blob: https://js.stripe.com https://*.js.stripe.com https://hooks.stripe.com https://checkout.stripe.com",
         );
+        expect(headers).toContain("media-src 'self' blob:");
         expect(headers).toContain("frame-ancestors 'none'");
         expect(headers).toContain("X-Frame-Options: DENY");
         expect(headers).toContain("X-Content-Type-Options: nosniff");

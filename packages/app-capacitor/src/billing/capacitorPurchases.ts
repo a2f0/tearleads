@@ -59,7 +59,7 @@ async function androidProductChangeOptions(targetProductId: string) {
   }
   // Invalidate RevenueCat's local 5-minute CustomerInfo cache so an Android
   // upgrade/downgrade never pairs the wrong oldProductIdentifier.
-  await Purchases.invalidateCustomerInfoCache?.();
+  await Purchases.invalidateCustomerInfoCache();
   const result = await Purchases.getCustomerInfo();
   const entitlementId =
     readEnvString(import.meta.env?.VITE_REVENUECAT_SYNC_ENTITLEMENT) ??

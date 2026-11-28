@@ -40,6 +40,8 @@ final class RevenueCatPreparedPackageStore<Value> {
               requestedProductId == candidateProductId else {
             return false
         }
+        // `replace` calls `clear()`, advancing `generation` so a duplicate
+        // callback with the same generation cannot overwrite this entry.
         replace(
             packageId: candidatePackageId,
             productId: candidateProductId,
