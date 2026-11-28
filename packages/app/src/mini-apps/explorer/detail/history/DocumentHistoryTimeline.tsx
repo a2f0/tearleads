@@ -7,10 +7,12 @@ import { SkipForwardIcon } from "@phosphor-icons/react/dist/csr/SkipForward";
 import type { ReactNode } from "react";
 import {
   MiniAppButton,
-  MiniAppRange,
   MiniAppStatus,
 } from "../../../../components/mini-app/MiniAppLayout";
+import type { DocumentHistoryActivity } from "../../../../stores/document-history/documentHistoryActivity";
 import { EXPLORER_LABELS } from "../../labels";
+import type { ExplorerAttributionUserLabelResolver } from "../attributionDisplay";
+import { DocumentHistoryHeatmapTrack } from "./DocumentHistoryHeatmapTrack";
 import "./ExplorerDocumentHistory.css";
 
 const ICON_SIZE = 18;
@@ -35,12 +37,19 @@ function TimelineButton(params: {
 }
 
 /**
- * The history transport: jump, step, play, and a slider over every change,
- * with the selected change's time and what it changed.
+ * The history transport: jump, step, play, and an integrated stacked-author
+ * activity heatmap scrubber over every change, with the selected change's time
+ * and what it changed.
  */
 export function DocumentHistoryTimeline(params: {
   /** Controls for the version on screen, such as restoring it. */
   actions?: ReactNode;
+  /** Stacked uploader contribution activity across the timeline. */
+  activity: DocumentHistoryActivity;
+  /** Names each uploader lane; without it only a key id is shown. */
+  attributionUserLabelResolver?:
+    | ExplorerAttributionUserLabelResolver
+    | undefined;
   /** Phrases describing the change on screen; null while it replays. */
   changeSummary: ReadonlyArray<string> | null;
   /** When the selected change was made, ready to read. */
@@ -119,18 +128,16 @@ export function DocumentHistoryTimeline(params: {
         >
           <SkipForwardIcon aria-hidden size={ICON_SIZE} />
         </TimelineButton>
-        <MiniAppRange
-          aria-label={EXPLORER_LABELS.documentHistoryPositionLabel}
-          aria-valuetext={position}
-          className="explorer-document-history-slider"
-          disabled={last === 0}
-          max={last}
-          min={0}
-          onChange={(event) => params.onSeek(Number(event.target.value))}
-          step={1}
-          value={params.selectedIndex}
-        />
         <span className="explorer-document-history-position">{position}</span>
+        <DocumentHistoryHeatmapTrack
+          activity={params.activity}
+          disabled={last === 0}
+          onSeek={params.onSeek}
+          position={position}
+          resolveUserLabel={params.attributionUserLabelResolver}
+          selectedIndex={params.selectedIndex}
+          stopCount={params.stopCount}
+        />
       </div>
       <p className="explorer-document-history-caption">
         <strong>{params.changeTime}</strong>

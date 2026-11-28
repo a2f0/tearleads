@@ -1,5 +1,6 @@
 export const EXPLORER_DOCUMENT_HISTORY_LABELS = {
   documentHistoryAction: "History",
+  documentHistoryActivityLane: "Activity",
   documentHistoryAttachmentsAddedOne: "Added an attachment",
   documentHistoryAttachmentsAddedOther: "Added attachments",
   documentHistoryAttachmentsRemovedOne: "Removed an attachment",
@@ -32,6 +33,8 @@ export const EXPLORER_DOCUMENT_HISTORY_LABELS = {
   documentHistoryNewerAvailable: "This document has newer edits.",
   documentHistoryNextAction: "Next change",
   documentHistoryNoVisibleChange: "No visible change",
+  documentHistoryOtherUploaders: (count: number) =>
+    count === 1 ? "1 other" : `${count} others`,
   documentHistoryPauseAction: "Pause",
   documentHistoryPlayAction: "Play",
   documentHistoryPositionLabel: "History position",
@@ -58,6 +61,9 @@ export const EXPLORER_DOCUMENT_HISTORY_LABELS = {
   documentHistoryTextReplacedWith: "with",
   documentHistoryTimeChecking: "Checking when this was uploaded...",
   documentHistoryTimeUnknown: "Time not recorded",
+  documentHistoryUnattributedLane: "Unattributed",
+  documentHistoryUnattributedLaneTitle:
+    "Changes with no single direct signed upload (local, unsynced, or rotation snapshot).",
   documentHistoryUploadedBy: "Uploaded by",
   documentHistoryUnavailable:
     "This document has no history on this device yet.",

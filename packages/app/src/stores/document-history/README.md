@@ -55,7 +55,14 @@ unauthenticated documents have neither.
 - **Who.** The timeline names the signed uploader of the selected change
   ([`documentHistoryWriter`](documentHistoryWriter.ts)), resolved from the
   document's compact edit-attribution segments by the change's exact
-  operations. A change is credited only when every one of its operations was
+  operations. The same attribution builds the stacked uploader activity heatmap
+  integrated with the history scrubber
+  ([`documentHistoryActivity`](documentHistoryActivity.ts),
+  [`DocumentHistoryHeatmapTrack`](../../mini-apps/explorer/detail/history/DocumentHistoryHeatmapTrack.tsx)):
+  one lane per signing user (or a single `Activity` lane when no stops are
+  attributed, plus an `Unattributed` lane when attributed and unattributed
+  stops mix), with logarithmic operation-count intensity along the stop index
+  axis. A change is credited only when every one of its operations was
   first delivered by an ordinary upload from one signing identity. Offline,
   unsynced, ambiguous, and rotation-baseline changes show no name. As
   everywhere else, this is the uploader, not proof of who typed the change.

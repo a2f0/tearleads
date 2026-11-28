@@ -219,6 +219,12 @@ function mount(verification: DocumentHistoryVerificationState = IDLE) {
       view.container.querySelector(".explorer-document-history-caption")
         ?.textContent ?? "",
     captures,
+    heatmapLanes: () =>
+      Array.from(
+        view.container.querySelectorAll(
+          ".explorer-document-history-heatmap-label",
+        ),
+      ).map((label) => label.textContent),
     /** The check's status line: one live region, whatever it says. */
     status: () =>
       view.container.querySelector(
@@ -398,6 +404,7 @@ test("an unchecked history takes who and when from the server's attribution", ()
     formatMiniAppDateTimeSeconds(Date.parse(SERVER_STORED)),
   );
   expect(view.caption()).toContain("Uploaded by ada");
+  expect(view.heatmapLanes()).toEqual(["ada"]);
   // Nothing is said about signed uploads before a check.
   for (const label of Object.values(
     EXPLORER_LABELS.documentHistoryVerifyProvenance,
@@ -415,6 +422,7 @@ test("a checked history takes who and when from the uploads verified here", () =
   );
   expect(view.caption()).toContain("Uploaded by grace");
   expect(view.caption()).not.toContain("ada");
+  expect(view.heatmapLanes()).toEqual(["grace"]);
   expect(view.caption()).toContain("This change is in a signed upload.");
   view.unmount();
 });
@@ -429,6 +437,7 @@ test("a mismatch does not caption this device's copy from the signed uploads", (
   );
   expect(view.caption()).toContain("Uploaded by ada");
   expect(view.caption()).not.toContain("grace");
+  expect(view.heatmapLanes()).toEqual(["ada"]);
   expect(view.caption()).not.toContain("signed upload");
 
   // The signed replay is the uploads' own history: the ranges describe it.
@@ -439,6 +448,7 @@ test("a mismatch does not caption this device's copy from the signed uploads", (
     formatMiniAppDateTimeSeconds(Date.parse(VERIFIED_STORED)),
   );
   expect(view.caption()).toContain("Uploaded by grace");
+  expect(view.heatmapLanes()).toEqual(["grace"]);
   expect(view.caption()).toContain("This change is in a signed upload.");
   view.unmount();
 });

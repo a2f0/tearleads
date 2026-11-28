@@ -3,6 +3,7 @@ import type {
   DocumentSummary,
 } from "@tearleads/client-sdk";
 import { useMemo } from "react";
+import { buildDocumentHistoryActivity } from "../../../../stores/document-history/documentHistoryActivity";
 import { isCurrentDocumentVersion } from "../../../../stores/document-history/documentHistoryMachine";
 import { resolveDocumentHistoryStopProvenance } from "../../../../stores/document-history/documentHistoryProvenance";
 import {
@@ -10,6 +11,7 @@ import {
   resolveDocumentHistoryStopUploadedAt,
 } from "../../../../stores/document-history/documentHistoryUploadTime";
 import { verifiedDocumentHistoryRanges } from "../../../../stores/document-history/documentHistoryVerificationMachine";
+import type { DocumentHistoryAttributionSegments } from "../../../../stores/document-history/documentHistoryWriter";
 import type { DocumentHistoryControls } from "../../../../stores/document-history/useDocumentHistory";
 import type { DocumentHistoryVerificationControls } from "../../../../stores/document-history/useDocumentHistoryVerification";
 import type { DocumentAttributionRanges } from "../../../../stores/documents/useDocumentAttributionRanges";
@@ -135,6 +137,8 @@ function SelectedStopActions(params: {
  * server reports.
  */
 export function SelectedStopTimeline(params: {
+  /** Compact server edit-attribution segments held above History's reload. */
+  attributionSegments: DocumentHistoryAttributionSegments;
   attributionUserLabelResolver:
     | ExplorerAttributionUserLabelResolver
     | undefined;
@@ -153,6 +157,11 @@ export function SelectedStopTimeline(params: {
   const verifiedRanges = verifiedDocumentHistoryRanges(
     verification.state,
     state.source,
+  );
+  const activeAttribution = verifiedRanges ?? params.attributionSegments;
+  const activity = useMemo(
+    () => buildDocumentHistoryActivity(state.history.stops, activeAttribution),
+    [activeAttribution, state.history.stops],
   );
   const changeTime = useSelectedStopTime(
     selectedStop,
@@ -178,6 +187,8 @@ export function SelectedStopTimeline(params: {
           versionTime={changeTime.label}
         />
       }
+      activity={activity}
+      attributionUserLabelResolver={params.attributionUserLabelResolver}
       changeSummary={changeSummary}
       changeTime={
         changeTime.label ?? EXPLORER_LABELS.documentHistoryTimeChecking
@@ -206,6 +217,7 @@ export function SelectedStopTimeline(params: {
         selectedStop === undefined ? null : (
           <DocumentHistoryStopWriter
             resolveUserLabel={params.attributionUserLabelResolver}
+            segments={params.attributionSegments}
             stop={selectedStop}
             verifiedRanges={verifiedRanges}
           />
