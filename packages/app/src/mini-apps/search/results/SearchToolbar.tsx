@@ -95,14 +95,11 @@ function SearchScopeOptionControls(props: {
         <ContainerSelect
           ariaLabel={SEARCH_LABELS.folderPickerLabel}
           className="search-folder-select"
-          clearSearchLabel={SEARCH_LABELS.clearFolderSearchAction}
           disabled={props.folderOptions.length === 0}
-          emptySearchLabel={SEARCH_LABELS.folderSearchEmpty}
           onChange={props.onChangeSelectedFolderId}
           options={props.folderOptions}
           placeholder={SEARCH_LABELS.folderPickerPlaceholder}
           portaled
-          searchPlaceholder={SEARCH_LABELS.folderSearchPlaceholder}
           value={props.selectedFolderId ?? ""}
         />
         <label className="search-checkbox-label" htmlFor={subfoldersId}>

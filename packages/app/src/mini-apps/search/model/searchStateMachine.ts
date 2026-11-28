@@ -127,6 +127,8 @@ export function transitionSearchScopeState(
   }
 }
 
+export type SearchQueryToken = symbol;
+
 export type SearchQueryState =
   | {
       readonly status: "idle";
@@ -142,8 +144,8 @@ export type SearchQueryState =
     }
   | {
       readonly offset: number;
+      readonly queryToken?: SearchQueryToken | undefined;
       readonly requestId: number;
-      readonly resolvedInputs?: unknown;
       readonly rows: ReadonlyArray<DocumentSearchResultRow>;
       readonly status: "ready";
       readonly totalCount: number;
@@ -170,8 +172,8 @@ export type SearchQueryEvent =
     }
   | {
       readonly offset: number;
+      readonly queryToken?: SearchQueryToken | undefined;
       readonly requestId: number;
-      readonly resolvedInputs?: unknown;
       readonly rows: ReadonlyArray<DocumentSearchResultRow>;
       readonly totalCount: number;
       readonly type: "resolve";
@@ -242,10 +244,10 @@ export function transitionSearchQueryState(
       }
       return {
         offset: event.offset,
-        requestId: event.requestId,
-        ...(event.resolvedInputs !== undefined
-          ? { resolvedInputs: event.resolvedInputs }
+        ...(event.queryToken !== undefined
+          ? { queryToken: event.queryToken }
           : {}),
+        requestId: event.requestId,
         rows: event.rows,
         status: "ready",
         totalCount: event.totalCount,
@@ -341,17 +343,13 @@ export function transitionSearchBackfillState(
 }
 
 export function isSearchQueryWindowCovered(params: {
-  readonly inputs: unknown;
   readonly limit: number;
   readonly offset: number;
+  readonly queryToken: SearchQueryToken;
   readonly state: SearchQueryState;
 }): boolean {
-  const { inputs, limit, offset, state } = params;
-  if (
-    state.status !== "ready" ||
-    state.resolvedInputs === undefined ||
-    !Object.is(state.resolvedInputs, inputs)
-  ) {
+  const { limit, offset, queryToken, state } = params;
+  if (state.status !== "ready" || state.queryToken !== queryToken) {
     return false;
   }
   if (offset < state.offset) {

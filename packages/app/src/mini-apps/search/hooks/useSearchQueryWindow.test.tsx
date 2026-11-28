@@ -185,7 +185,10 @@ describe("useSearchModel window coverage", () => {
     );
     fireEvent.click(view.getByRole("button", { name: "L29" }));
     fireEvent.click(view.getByRole("button", { name: "L24" }));
-    await new Promise((resolve) => setTimeout(resolve, 30));
+    await act(async () => {
+      await Promise.resolve();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
     expect(calls.length).toBe(1);
 
     // Resolve 24 of 40, expand to 30 (stays pending), then drop back to 24

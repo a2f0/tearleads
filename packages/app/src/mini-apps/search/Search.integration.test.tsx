@@ -15,7 +15,13 @@ import {
 } from "@tearleads/loro";
 import { createTestExecSql } from "@tearleads/test-utils";
 import { WindowStateProvider } from "@tearleads/windowing";
-import { cleanup, fireEvent, render, waitFor } from "@testing-library/react";
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  waitFor,
+} from "@testing-library/react";
 import { createMiniApps } from "../../../test/helpers/miniAppBusFixtures";
 import { APP_DOCUMENT_PROJECTOR_DEFINITIONS } from "../../document-types/projectors";
 import { AppNavigationProvider } from "../../navigation/AppNavigationProvider";
@@ -359,7 +365,10 @@ describe("Search mini-app real Tearleads SDK integration", () => {
       });
 
       const countAfterSettled = nonEmptySearchCalls.length;
-      await new Promise((resolve) => setTimeout(resolve, 150));
+      await act(async () => {
+        await Promise.resolve();
+        await new Promise((resolve) => setTimeout(resolve, 0));
+      });
 
       expect(view.getByText("No matching documents")).toBeTruthy();
       expect(nonEmptySearchCalls.length).toBe(countAfterSettled);
@@ -371,8 +380,12 @@ describe("Search mini-app real Tearleads SDK integration", () => {
       fireEvent.change(input, { target: { value: "another-missing-query" } });
       await waitFor(() => {
         expect(nonEmptySearchCalls.length).toBe(1);
+        expect(view?.getByText("No matching documents")).toBeTruthy();
       });
-      await new Promise((resolve) => setTimeout(resolve, 100));
+      await act(async () => {
+        await Promise.resolve();
+        await new Promise((resolve) => setTimeout(resolve, 0));
+      });
       expect(nonEmptySearchCalls).toEqual([
         { limit: 29, query: "another-missing-query" },
       ]);

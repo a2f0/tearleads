@@ -33,6 +33,7 @@ import {
   type SearchBackfillState,
   type SearchQueryEvent,
   type SearchQueryState,
+  type SearchQueryToken,
   transitionSearchQueryState,
 } from "../model/searchStateMachine";
 import { useSearchIndexBackfill } from "./useSearchIndexBackfill";
@@ -131,6 +132,7 @@ interface SearchQueryInputs {
     | ReadonlyArray<StoredDocumentKind>
     | undefined;
   readonly effectiveQuery: string;
+  readonly queryToken: SearchQueryToken;
   readonly refreshRevision: number;
   readonly searchScope: DocumentSearchScope;
   readonly sort: DocumentSearchSort;
@@ -156,8 +158,8 @@ function startActiveSearchRequest(params: {
     readonly visibleForeignSystemContainerNames: ReadonlyArray<string>;
     readonly visibleSystemSlots: ReadonlyArray<string>;
   };
+  readonly queryToken: SearchQueryToken;
   readonly requestId: number;
-  readonly resolvedInputs: SearchQueryInputs;
   readonly sort: DocumentSearchSort;
 }): void {
   params.dispatchQuery({ requestId: params.requestId, type: "start" });
@@ -173,8 +175,8 @@ function startActiveSearchRequest(params: {
       if (params.isCurrent()) {
         params.dispatchQuery({
           offset: params.offset,
+          queryToken: params.queryToken,
           requestId: params.requestId,
-          resolvedInputs: params.resolvedInputs,
           rows: result.rows,
           totalCount: result.totalCount,
           type: "resolve",
@@ -245,8 +247,8 @@ function runSearchQueryEffect(params: {
     offset: params.offset,
     query: currentInputs.effectiveQuery,
     queryInput: baseInput,
+    queryToken: currentInputs.queryToken,
     requestId: params.requestId,
-    resolvedInputs: currentInputs,
     sort: currentInputs.sort,
   });
 }
@@ -274,6 +276,7 @@ function useSearchQueryInputs(
       currentOrganizationId,
       documentKindsFilterList,
       effectiveQuery: trimmed,
+      queryToken: Symbol("search-query"),
       refreshRevision,
       searchScope,
       sort,
@@ -309,11 +312,11 @@ function useSearchQueryExecution(
   );
   const requestIdRef = useRef(0);
   const isCurrentWindowCovered = useEffectEvent(
-    (inputs: SearchQueryInputs, nextOffset: number, nextLimit: number) =>
+    (queryToken: SearchQueryToken, nextOffset: number, nextLimit: number) =>
       isSearchQueryWindowCovered({
-        inputs,
         limit: nextLimit,
         offset: nextOffset,
+        queryToken,
         state: queryState,
       }),
   );
@@ -333,7 +336,7 @@ function useSearchQueryExecution(
 
     if (
       currentInputs.effectiveQuery.length > 0 &&
-      isCurrentWindowCovered(currentInputs, offset, limit)
+      isCurrentWindowCovered(currentInputs.queryToken, offset, limit)
     ) {
       return;
     }

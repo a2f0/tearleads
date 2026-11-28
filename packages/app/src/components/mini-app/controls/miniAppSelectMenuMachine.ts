@@ -184,6 +184,63 @@ export function handleSelectMenuKeyDown(
   }
 }
 
+function focusVisibleSearchInput(input: HTMLInputElement): boolean {
+  if (getComputedStyle(input).visibility === "hidden") {
+    return false;
+  }
+  input.focus({ preventScroll: true });
+  const end = input.value.length;
+  if (end > 0) {
+    input.setSelectionRange(end, end);
+  }
+  return document.activeElement === input;
+}
+
+/**
+ * Portaled menus start with `visibility: hidden` for one measurement pass
+ * before `Menu` removes it; observe `.menu`'s style attribute (with an
+ * animation-frame fallback) so focus lands as soon as it becomes visible.
+ */
+export function observeSearchInputVisibility(
+  input: HTMLInputElement,
+): () => void {
+  if (focusVisibleSearchInput(input)) {
+    return () => undefined;
+  }
+
+  let disposed = false;
+  let rafId: number | null = null;
+  let observer: MutationObserver | null = null;
+
+  const cleanup = () => {
+    disposed = true;
+    observer?.disconnect();
+    observer = null;
+    if (rafId !== null) {
+      cancelAnimationFrame(rafId);
+      rafId = null;
+    }
+  };
+
+  const tryFocus = () => {
+    if (!disposed && focusVisibleSearchInput(input)) {
+      cleanup();
+    }
+  };
+
+  const menuHost = input.closest<HTMLElement>(".menu");
+  if (menuHost && typeof MutationObserver !== "undefined") {
+    observer = new MutationObserver(tryFocus);
+    observer.observe(menuHost, {
+      attributeFilter: ["style"],
+      attributes: true,
+    });
+  }
+  rafId = requestAnimationFrame(tryFocus);
+
+  return cleanup;
+}
+
 export function handleSearchInputKeyDown(
   event: KeyboardEvent<HTMLInputElement>,
   controls: Pick<

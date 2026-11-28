@@ -6,6 +6,7 @@ import {
 } from "@tearleads/client-sdk";
 import { cleanup, fireEvent, render } from "@testing-library/react";
 import { createRef } from "react";
+import { CONTAINER_SELECT_LABELS } from "../shared/containers/ContainerSelect";
 import { SearchContextMenu } from "./context-menu/SearchContextMenu";
 import { SEARCH_LABELS } from "./labels";
 import { SearchResultGrid } from "./results/SearchResultGrid";
@@ -167,7 +168,7 @@ describe("Search UI components", () => {
     });
     fireEvent.click(folderSelect);
     const folderFilter = view.getByRole("textbox", {
-      name: SEARCH_LABELS.folderSearchPlaceholder,
+      name: CONTAINER_SELECT_LABELS.searchPlaceholder,
     });
     fireEvent.change(folderFilter, { target: { value: "home" } });
     fireEvent.click(view.getByRole("option", { name: "Home" }));

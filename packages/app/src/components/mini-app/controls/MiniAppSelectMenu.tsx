@@ -19,6 +19,7 @@ import {
   type MiniAppSelectMenuOption,
   useMiniAppSelectMenuController,
 } from "./MiniAppSelectMenuState";
+import { observeSearchInputVisibility } from "./miniAppSelectMenuMachine";
 import { highlightSelectMenuText } from "./miniAppSelectMenuSearch";
 import "./MiniAppSelectMenu.css";
 
@@ -176,14 +177,7 @@ function MiniAppSelectMenuSearchBox(props: {
 
   useEffect(() => {
     const input = inputRef.current;
-    if (!input) {
-      return;
-    }
-    input.focus({ preventScroll: true });
-    const end = input.value.length;
-    if (end > 0) {
-      input.setSelectionRange(end, end);
-    }
+    return input ? observeSearchInputVisibility(input) : undefined;
   }, []);
 
   return (
@@ -336,25 +330,24 @@ function MiniAppSelectMenuPopover(props: {
         id={controller.listboxId}
         role="listbox"
       >
-        {controller.visibleOptions.length > 0 ? (
-          controller.visibleOptions.map((option, index) => (
-            <MiniAppSelectMenuOptionButton
-              highlightTerms={controller.highlightTerms}
-              highlighted={option.id === controller.highlightedId}
-              id={getOptionElementId(controller.listboxId, index)}
-              key={option.id}
-              onHighlight={() => controller.setHighlightedId(option.id)}
-              onSelect={() => controller.selectOption(option)}
-              option={option}
-              selected={option.id === props.value}
-            />
-          ))
-        ) : props.searchable ? (
-          <div className="mini-app-select-menu-empty" role="status">
-            {props.emptySearchLabel}
-          </div>
-        ) : null}
+        {controller.visibleOptions.map((option, index) => (
+          <MiniAppSelectMenuOptionButton
+            highlightTerms={controller.highlightTerms}
+            highlighted={option.id === controller.highlightedId}
+            id={getOptionElementId(controller.listboxId, index)}
+            key={option.id}
+            onHighlight={() => controller.setHighlightedId(option.id)}
+            onSelect={() => controller.selectOption(option)}
+            option={option}
+            selected={option.id === props.value}
+          />
+        ))}
       </div>
+      {props.searchable && controller.visibleOptions.length === 0 ? (
+        <div className="mini-app-select-menu-empty" role="status">
+          {props.emptySearchLabel}
+        </div>
+      ) : null}
       {props.footerAction ? (
         <div className="mini-app-select-menu-footer">
           <MiniAppSelectMenuFooterAction

@@ -214,25 +214,25 @@ describe("searchStateMachine", () => {
     });
   });
 
-  test("checks window coverage strictly against the ready state and matching inputs", () => {
-    const inputs = { query: "budget" };
+  test("checks window coverage strictly against the ready state and matching query token", () => {
+    const queryToken = Symbol("budget");
     const searching = transitionSearchQueryState(INITIAL_SEARCH_QUERY_STATE, {
       requestId: 1,
       type: "start",
     });
     expect(
       isSearchQueryWindowCovered({
-        inputs,
         limit: 24,
         offset: 0,
+        queryToken,
         state: searching,
       }),
     ).toBe(false);
 
     const readyPartial = transitionSearchQueryState(searching, {
       offset: 0,
+      queryToken,
       requestId: 1,
-      resolvedInputs: inputs,
       rows: [SAMPLE_ROW],
       totalCount: 5,
       type: "resolve",
@@ -240,25 +240,25 @@ describe("searchStateMachine", () => {
     });
     expect(
       isSearchQueryWindowCovered({
-        inputs,
         limit: 1,
         offset: 0,
+        queryToken,
         state: readyPartial,
       }),
     ).toBe(true);
     expect(
       isSearchQueryWindowCovered({
-        inputs,
         limit: 5,
         offset: 0,
+        queryToken,
         state: readyPartial,
       }),
     ).toBe(false);
     expect(
       isSearchQueryWindowCovered({
-        inputs: { query: "budget" },
         limit: 1,
         offset: 0,
+        queryToken: Symbol("budget"),
         state: readyPartial,
       }),
     ).toBe(false);
@@ -269,17 +269,17 @@ describe("searchStateMachine", () => {
     });
     expect(
       isSearchQueryWindowCovered({
-        inputs,
         limit: 1,
         offset: 0,
+        queryToken,
         state: searchingAgain,
       }),
     ).toBe(false);
 
     const readyEmpty = transitionSearchQueryState(searchingAgain, {
       offset: 0,
+      queryToken,
       requestId: 2,
-      resolvedInputs: inputs,
       rows: [],
       totalCount: 0,
       type: "resolve",
@@ -287,9 +287,9 @@ describe("searchStateMachine", () => {
     });
     expect(
       isSearchQueryWindowCovered({
-        inputs,
         limit: 29,
         offset: 0,
+        queryToken,
         state: readyEmpty,
       }),
     ).toBe(true);

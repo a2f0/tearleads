@@ -150,7 +150,7 @@ export function filterSelectMenuOptions<
     return { options, terms: [] };
   }
 
-  const foldedQuery = foldSearchText(rawQuery.trim());
+  const foldedQuery = terms.join(" ");
   const ranked: Array<{
     readonly index: number;
     readonly option: TOption;

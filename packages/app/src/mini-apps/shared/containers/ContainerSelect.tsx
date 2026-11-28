@@ -3,6 +3,13 @@ import { MiniAppSelectMenu } from "../../../components/mini-app/controls/MiniApp
 import { ContainerIcon } from "./ContainerIcon";
 import type { ContainerSelectOption } from "./containerTreeModel";
 
+export const CONTAINER_SELECT_LABELS = {
+  clearSearch: "Clear folder filter",
+  emptySearch: "No matching folders",
+  placeholder: "Choose folder",
+  searchPlaceholder: "Search folders…",
+} as const;
+
 interface ContainerSelectProps {
   ariaLabel: string;
   className?: string | undefined;
@@ -41,13 +48,19 @@ export function ContainerSelect(props: ContainerSelectProps) {
   return (
     <MiniAppSelectMenu
       ariaLabel={props.ariaLabel}
-      clearSearchLabel={props.clearSearchLabel ?? "Clear folder filter"}
-      emptySearchLabel={props.emptySearchLabel ?? "No matching folders"}
+      clearSearchLabel={
+        props.clearSearchLabel ?? CONTAINER_SELECT_LABELS.clearSearch
+      }
+      emptySearchLabel={
+        props.emptySearchLabel ?? CONTAINER_SELECT_LABELS.emptySearch
+      }
       onChange={props.onChange}
       options={options}
-      placeholder={props.placeholder ?? "Choose folder"}
+      placeholder={props.placeholder ?? CONTAINER_SELECT_LABELS.placeholder}
       searchable={props.searchable ?? true}
-      searchPlaceholder={props.searchPlaceholder ?? "Search folders…"}
+      searchPlaceholder={
+        props.searchPlaceholder ?? CONTAINER_SELECT_LABELS.searchPlaceholder
+      }
       value={props.value}
       {...(props.className !== undefined ? { className: props.className } : {})}
       {...(props.disabled !== undefined ? { disabled: props.disabled } : {})}

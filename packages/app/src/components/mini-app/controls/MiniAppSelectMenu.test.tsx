@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from "bun:test";
-import { cleanup, fireEvent, render } from "@testing-library/react";
+import { cleanup, fireEvent, render, waitFor } from "@testing-library/react";
 import { MiniAppSelectMenu } from "./MiniAppSelectMenu";
 import {
   INITIAL_SELECT_MENU_STATE,
@@ -106,6 +106,20 @@ test("filterSelectMenuOptions ranks label matches ahead of path matches and fold
   const multiTerm = filterSelectMenuOptions(options, "home receipts");
   expect(multiTerm.options.map((option) => option.id)).toEqual(["path-match"]);
 
+  const quotedPrefix = filterSelectMenuOptions(
+    [
+      { id: "secondary", label: "Archive", secondaryLabel: "Tax Returns" },
+      { id: "prefix", label: "Tax Returns 2026", secondaryLabel: "Home" },
+      { id: "exact", label: "Tax Returns", secondaryLabel: "Home" },
+    ],
+    '"tax returns"',
+  );
+  expect(quotedPrefix.options.map((option) => option.id)).toEqual([
+    "exact",
+    "prefix",
+    "secondary",
+  ]);
+
   const diacritic = filterSelectMenuOptions(options, "cafe");
   expect(diacritic.options.map((option) => option.id)).toEqual(["cafe"]);
   expect(highlightSelectMenuText("Café Menu", diacritic.terms)).toEqual([
@@ -114,7 +128,7 @@ test("filterSelectMenuOptions ranks label matches ahead of path matches and fold
   ]);
 });
 
-test("a searchable portaled combobox filters dynamically, highlights matches, and supports keyboard selection", () => {
+test("a searchable portaled combobox filters dynamically, highlights matches, and supports keyboard selection", async () => {
   const changes: string[] = [];
   const view = render(
     <MiniAppSelectMenu
@@ -150,8 +164,12 @@ test("a searchable portaled combobox filters dynamically, highlights matches, an
   const searchInput = view.getByRole("textbox", {
     name: "Search folders…",
   }) as HTMLInputElement;
-  expect(document.activeElement).toBe(searchInput);
+  await waitFor(() => {
+    expect(document.activeElement).toBe(searchInput);
+  });
   expect(searchInput.value).toBe("f");
+  expect(searchInput.selectionStart).toBe(1);
+  expect(searchInput.selectionEnd).toBe(1);
 
   fireEvent.change(searchInput, { target: { value: "finance" } });
   const optionIds = view
@@ -178,7 +196,9 @@ test("a searchable portaled combobox filters dynamically, highlights matches, an
   }) as HTMLInputElement;
   expect(reopenedInput.value).toBe("");
   fireEvent.change(reopenedInput, { target: { value: "zzzz" } });
-  expect(view.getByRole("status").textContent).toBe("No matching folders");
+  const emptyStatus = view.getByRole("status");
+  expect(emptyStatus.textContent).toBe("No matching folders");
+  expect(view.getByRole("listbox").contains(emptyStatus)).toBe(false);
 
   // Clear button resets the query without closing the menu.
   fireEvent.click(view.getByRole("button", { name: "Clear filter" }));
@@ -241,4 +261,67 @@ test("transitionMiniAppSelectMenuState keeps closed states closed and resets que
   expect(transitionMiniAppSelectMenuState(highlighted, { type: "close" })).toBe(
     INITIAL_SELECT_MENU_STATE,
   );
+});
+
+test("searchable menu defers input focus until a hidden portal menu becomes visible", async () => {
+  const originalGetComputedStyle = window.getComputedStyle;
+  let hidden = true;
+  window.getComputedStyle = ((element: Element, pseudo?: string | null) => {
+    const computed = originalGetComputedStyle.call(window, element, pseudo);
+    if (hidden && element instanceof HTMLInputElement) {
+      return new Proxy(computed, {
+        get(target, prop, receiver) {
+          if (prop === "visibility") {
+            return "hidden";
+          }
+          const value = Reflect.get(target, prop, receiver);
+          return typeof value === "function" ? value.bind(target) : value;
+        },
+      });
+    }
+    return computed;
+  }) as typeof window.getComputedStyle;
+
+  try {
+    const view = render(
+      <MiniAppSelectMenu
+        ariaLabel="Folder to search"
+        onChange={() => undefined}
+        options={[{ id: "home", label: "Home" }]}
+        portaled
+        searchable
+        searchPlaceholder="Search folders…"
+        value="home"
+      />,
+    );
+
+    const trigger = view.getByRole("combobox", { name: "Folder to search" });
+    trigger.focus();
+    fireEvent.keyDown(trigger, { key: "h" });
+
+    const searchInput = document.body.querySelector<HTMLInputElement>(
+      ".mini-app-select-menu-search-input",
+    );
+    if (!searchInput) {
+      throw new Error("Expected search input inside portaled menu.");
+    }
+    // While visibility is hidden, focus does not run against the hidden input.
+    expect(document.activeElement).not.toBe(searchInput);
+
+    // Once Menu clears visibility: hidden on its style attribute, observer focuses input.
+    hidden = false;
+    const menuEl = searchInput.closest<HTMLElement>(".menu");
+    if (!menuEl) {
+      throw new Error("Expected portaled .menu host.");
+    }
+    menuEl.style.visibility = "visible";
+
+    await waitFor(() => {
+      expect(document.activeElement).toBe(searchInput);
+    });
+    expect(searchInput.selectionStart).toBe(1);
+    expect(searchInput.selectionEnd).toBe(1);
+  } finally {
+    window.getComputedStyle = originalGetComputedStyle;
+  }
 });
