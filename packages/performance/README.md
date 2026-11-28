@@ -156,7 +156,7 @@ RSS figure includes. The process keeps pages it has touched, so a later sample
 can report a smaller RSS increase than the first. CPU includes the proxy's
 relay work, about 0.75 ms per MB returned on an M2 Pro. Reports are saved as
 `.test_files/performance/realtime-<run>.json` and recorded in the
-[Epoch 2 ledger](results/README.md).
+[results ledger](results/README.md).
 
 ## Realtime hub contention
 
@@ -223,7 +223,7 @@ longest synchronous stretch between two awaits, which depends on the engine:
 Bun's JavaScriptCore here, workerd's V8 in production. Lag is clamped at zero,
 since a timer can fire a fraction of a millisecond early. Reports are saved
 as `.test_files/performance/realtime-contention-<run>.json` and recorded in the
-[Epoch 2 ledger](results/README.md).
+[results ledger](results/README.md).
 
 ## Document reload
 
@@ -283,7 +283,7 @@ billing read) are not made. The account has no Contacts folder, which the
 app's system bootstrap creates after sign-in, so nothing the app requests for
 that folder is counted. Reports are saved as
 `.test_files/performance/reload-<run>.json` and recorded in the
-[Epoch 2 ledger](results/README.md).
+[results ledger](results/README.md).
 
 ## Request-volume canaries
 
@@ -402,7 +402,7 @@ census).
 
 ## Account provisioning
 
-Record provisioning runs in the [Epoch 2 ledger](results/README.md).
+Record provisioning runs in the [results ledger](results/README.md).
 
 Build the workspace SDK before running so the experiment uses current source:
 

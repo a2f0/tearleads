@@ -79,7 +79,7 @@ async function hasManifestFile(path: string): Promise<boolean> {
   }
 }
 
-export async function discoverEpochs(resultsDir: string): Promise<number[]> {
+async function discoverEpochs(resultsDir: string): Promise<number[]> {
   let entries: Dirent[];
   try {
     entries = await readdir(resultsDir, { withFileTypes: true });
@@ -339,24 +339,18 @@ function summarizeManifest(manifest: EpochManifest): EpochIndexSummary {
   };
 }
 
+interface SnapshotWriteInput {
+  readonly file: string;
+  readonly snapshot: EpochSnapshot;
+}
+
 export async function writeEpochViews(
   resultsDir: string,
   manifest: EpochManifest,
   snapshots: readonly EpochSnapshot[],
+  snapshotWrite?: SnapshotWriteInput,
 ): Promise<void> {
-  const dir = epochDir(resultsDir, manifest.epoch);
-  await mkdir(join(dir, "snapshots"), { recursive: true });
-  await writeFile(
-    manifestPath(resultsDir, manifest.epoch),
-    `${JSON.stringify(manifest, null, 2)}\n`,
-    "utf8",
-  );
-  await writeFile(
-    join(dir, "TRENDS.md"),
-    formatEpochTrendsMarkdown(manifest, snapshots),
-    "utf8",
-  );
-
+  // Load and validate sibling epochs before mutating any file on disk.
   const discovered = await discoverEpochs(resultsDir);
   const allEpochs = [...new Set([...discovered, manifest.epoch])].sort(
     (a, b) => b - a,
@@ -368,15 +362,39 @@ export async function writeEpochViews(
         : loadManifest(resultsDir, epoch),
     ),
   );
-  const latestManifest = manifests[0] ?? manifest;
+  const latestManifest =
+    manifests.find((item) => item.entries.length > 0) ??
+    manifests[0] ??
+    manifest;
   const latestSnapshots =
     latestManifest.epoch === manifest.epoch
       ? snapshots
       : await loadAllSnapshots(resultsDir, latestManifest);
-  const summaries = manifests.map(summarizeManifest);
+  const summaries = manifests
+    .filter((item) => item.entries.length > 0)
+    .map(summarizeManifest);
+
+  const trendsMarkdown = formatEpochTrendsMarkdown(manifest, snapshots);
+  const readmeMarkdown = formatResultsIndexMarkdown(
+    latestManifest,
+    latestSnapshots,
+    summaries,
+  );
+
+  const dir = epochDir(resultsDir, manifest.epoch);
+  await mkdir(join(dir, "snapshots"), { recursive: true });
+  if (snapshotWrite) {
+    await writeFile(
+      join(dir, snapshotWrite.file),
+      `${JSON.stringify(snapshotWrite.snapshot, null, 2)}\n`,
+      "utf8",
+    );
+  }
   await writeFile(
-    join(resultsDir, "README.md"),
-    formatResultsIndexMarkdown(latestManifest, latestSnapshots, summaries),
+    manifestPath(resultsDir, manifest.epoch),
+    `${JSON.stringify(manifest, null, 2)}\n`,
     "utf8",
   );
+  await writeFile(join(dir, "TRENDS.md"), trendsMarkdown, "utf8");
+  await writeFile(join(resultsDir, "README.md"), readmeMarkdown, "utf8");
 }

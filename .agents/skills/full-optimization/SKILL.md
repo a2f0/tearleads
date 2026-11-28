@@ -226,12 +226,13 @@ For each planned PR:
      eliminate an unintended regression or document the explicit tradeoff in
      `--notes` and the PR body.
 5. Ship via `ship-pr`:
-   - **Independent review**: prefer the peer external reviewer CLI (`codex` /
-     `claude` / `opencode`) via `agent-tool review <harness>`. If external
-     reviewer CLIs are unavailable or out of credits (and the user authorizes
-     fallback), run adversarial review with an isolated read-only `research`
-     subagent (`Model: "pro"`) until `VERDICT: CLEAN` on the exact pushed SHA,
-     disclosing the fallback clearly in the PR body.
+   - **Review**: follow `cross-agent-review` — prefer a peer external reviewer
+     CLI (`agy`, `codex`, `claude`, or `opencode`) via
+     `agent-tool review <harness>`, reporting any CLI fallback. If all external
+     reviewer CLIs are unavailable or out of credits, ask the user before using
+     an authorized fallback self-review in an isolated read-only review pass
+     until clean on the exact pushed SHA, and clearly disclose it in the PR
+     body as a fallback self-review rather than an external independent review.
    - Repair any `BLOCKER`/`MAJOR` findings, re-review on the repaired commit,
      push with `agent-tool branch push <sha> --remote origin`, open the PR
      referencing `Fixes #<issue>` when completely resolved, wait for CI,

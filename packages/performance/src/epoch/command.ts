@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { readFile } from "node:fs/promises";
 import { cpus } from "node:os";
 import { join, resolve } from "node:path";
 import { repositoryRoot } from "../reportFiles";
@@ -314,13 +314,10 @@ async function runRecordMode(
   else snapshots.push(snapshot);
 
   const dir = epochDir(resultsDir, targetEpoch);
-  await mkdir(join(dir, "snapshots"), { recursive: true });
-  await writeFile(
-    join(dir, snapshotFile),
-    `${JSON.stringify(snapshot, null, 2)}\n`,
-    "utf8",
-  );
-  await writeEpochViews(resultsDir, updatedManifest, snapshots);
+  await writeEpochViews(resultsDir, updatedManifest, snapshots, {
+    file: snapshotFile,
+    snapshot,
+  });
 
   host.print(
     `Recorded Epoch ${targetEpoch} snapshot '${options.id}' at ${snapshot.revision.slice(0, 9)} (${join(dir, snapshotFile)}).`,
