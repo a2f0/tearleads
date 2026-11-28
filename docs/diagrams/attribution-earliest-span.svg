@@ -1,0 +1,100 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="360" height="586" viewBox="0 0 360 586" font-family="ui-sans-serif, -apple-system, Segoe UI, Helvetica, Arial, sans-serif">
+  <title>Earliest-covering-span attribution across updates</title>
+  <desc>Three updates arrive in server receive order: Alice uploads counters 0 to 7 and 7 to 14 on peer P1 directly, then Bob uploads a rotation baseline that re-asserts 0 to 14 on P1 and introduces 0 to 6 on peer P2. Each counter is credited to the earliest upload that covered it, so Alice keeps P1 0 to 14 as direct authority and Bob is credited only for P2 0 to 6 as baseline authority. Per-upload ranges keep each upload separate; compact segments merge adjacent ranges with the same authority.</desc>
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" class="arrowhead"/></marker>
+    <style>
+      .canvas,.box,.kbox { fill: #fff; }
+      .band { fill: #f8fafc; }
+      .rule { stroke: #e5e7eb; stroke-width: 1; }
+      .box,.edge { stroke: #4b5563; }
+      .kbox { stroke: #b45309; stroke-dasharray: 5 3; }
+      .box,.kbox,.edge { stroke-width: 1.25; }
+      .edge { fill: none; }
+      .arrowhead { fill: #4b5563; }
+      .colhead { font-size: 13px; font-weight: 600; letter-spacing: .04em; }
+      .name { font-size: 15px; font-weight: 600; }
+      .colhead,.name { fill: #111827; }
+      .meta { fill: #4b5563; font-size: 13px; }
+      .mono { fill: #374151; font-size: 13px; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+      @media (prefers-color-scheme: dark) {
+        .canvas,.box,.kbox { fill: #18181b; }
+        .band { fill: #242427; }
+        .rule { stroke: #3f3f46; }
+        .colhead,.name { fill: #fafafa; }
+        .meta,.arrowhead { fill: #d4d4d8; }
+        .mono { fill: #e4e4e7; }
+        .box,.edge { stroke: #d4d4d8; }
+        .kbox { stroke: #fbbf24; }
+      }
+    </style>
+  </defs>
+  <rect width="360" height="586" class="canvas"/>
+  <text x="16" y="24" class="colhead">UPDATES IN SERVER RECEIVE ORDER</text>
+
+  <text x="176" y="44" text-anchor="middle" class="meta">Peer P1</text>
+  <text x="308" y="44" text-anchor="middle" class="meta">Peer P2</text>
+
+  <text x="96" y="60" text-anchor="middle" class="mono">0</text>
+  <text x="176" y="60" text-anchor="middle" class="mono">7</text>
+  <text x="256" y="60" text-anchor="middle" class="mono">14</text>
+  <text x="276" y="60" text-anchor="middle" class="mono">0</text>
+  <text x="340" y="60" text-anchor="middle" class="mono">6</text>
+  <line x1="96" y1="66" x2="96" y2="184" class="rule"/>
+  <line x1="176" y1="66" x2="176" y2="184" class="rule"/>
+  <line x1="256" y1="66" x2="256" y2="184" class="rule"/>
+  <line x1="276" y1="66" x2="276" y2="184" class="rule"/>
+  <line x1="340" y1="66" x2="340" y2="184" class="rule"/>
+
+  <text x="16" y="83" class="mono">Seq 1</text>
+  <text x="16" y="98" class="meta">Alice</text>
+  <rect x="96" y="70" width="80" height="28" rx="3" class="box"/>
+  <text x="136" y="88" text-anchor="middle" class="meta">[0, 7)</text>
+
+  <text x="16" y="123" class="mono">Seq 2</text>
+  <text x="16" y="138" class="meta">Alice</text>
+  <rect x="176" y="110" width="80" height="28" rx="3" class="box"/>
+  <text x="216" y="128" text-anchor="middle" class="meta">[7, 14)</text>
+
+  <text x="16" y="163" class="mono">Seq 3</text>
+  <text x="16" y="178" class="meta">Bob</text>
+  <rect x="96" y="150" width="160" height="28" rx="3" class="kbox"/>
+  <text x="176" y="168" text-anchor="middle" class="meta">[0, 14) baseline</text>
+  <rect x="276" y="150" width="64" height="28" rx="3" class="kbox"/>
+  <text x="308" y="168" text-anchor="middle" class="meta">[0, 6)</text>
+
+  <text x="16" y="204" class="meta">Earliest covering upload wins each counter;</text>
+  <text x="16" y="222" class="meta">Bob's baseline does not overwrite Alice.</text>
+
+  <path d="M180 232 V260" class="edge" marker-end="url(#arrow)"/>
+
+  <rect y="262" width="360" height="250" class="band"/>
+  <text x="16" y="284" class="colhead">RESOLVED ATTRIBUTION</text>
+
+  <rect x="16" y="296" width="328" height="94" rx="4" class="box"/>
+  <text x="26" y="316" class="name">Per-upload ranges</text>
+  <text x="26" y="333" class="mono">GET .../attribution/ranges</text>
+  <rect x="26" y="344" width="104" height="34" rx="3" class="box"/>
+  <text x="78" y="359" text-anchor="middle" class="meta">P1 · Seq 1</text>
+  <text x="78" y="373" text-anchor="middle" class="meta">Alice [0, 7)</text>
+  <rect x="134" y="344" width="104" height="34" rx="3" class="box"/>
+  <text x="186" y="359" text-anchor="middle" class="meta">P1 · Seq 2</text>
+  <text x="186" y="373" text-anchor="middle" class="meta">Alice [7, 14)</text>
+  <rect x="242" y="344" width="90" height="34" rx="3" class="kbox"/>
+  <text x="287" y="359" text-anchor="middle" class="meta">P2 · Seq 3</text>
+  <text x="287" y="373" text-anchor="middle" class="meta">Bob [0, 6)</text>
+
+  <rect x="16" y="402" width="328" height="94" rx="4" class="box"/>
+  <text x="26" y="422" class="name">Compact segments</text>
+  <text x="26" y="439" class="mono">GET .../attribution</text>
+  <rect x="26" y="450" width="212" height="34" rx="3" class="box"/>
+  <text x="132" y="465" text-anchor="middle" class="meta">P1 · Alice [0, 14) direct</text>
+  <text x="132" y="479" text-anchor="middle" class="meta">adjacent same-authority merged</text>
+  <rect x="242" y="450" width="90" height="34" rx="3" class="kbox"/>
+  <text x="287" y="465" text-anchor="middle" class="meta">P2 · Bob</text>
+  <text x="287" y="479" text-anchor="middle" class="meta">baseline</text>
+
+  <text x="16" y="534" class="meta">If a reader voided an update locally,</text>
+  <text x="16" y="552" class="meta">the SDK drops its ranges and rebuilds</text>
+  <text x="16" y="570" class="meta">segments, leaving those ops unattributed.</text>
+</svg>

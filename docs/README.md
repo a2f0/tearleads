@@ -70,7 +70,8 @@ and repository workflow. The [glossary](glossary.md) defines shared terms.
 
 - [Protocol specification](protocol-specification.md): messages, proofs, and
   validation rules.
-- [Loro E2EE sync protocol](loro-e2ee-sync-protocol.md) and
+- [Loro E2EE sync protocol](loro-e2ee-sync-protocol.md),
+  [attribution and Loro updates](attribution-and-loro-updates.md), and
   [advisory op spans](advisory-op-spans.md): void updates and the processed
   cursor.
 - [Peer ownership](peer-ownership.md): who may extend a Loro peer, and how a

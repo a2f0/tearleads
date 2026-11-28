@@ -33,6 +33,13 @@ export const technicalDocs: readonly TechnicalDoc[] = [
       "Follow folder and document keys through sharing, revocation, and moves.",
   },
   {
+    slug: "attribution-and-loro-updates",
+    source: "docs/attribution-and-loro-updates.md",
+    title: "Attribution and Loro updates",
+    summary:
+      "Follow encrypted Loro updates, version-vector spans, and signed headers to edit attribution and blame.",
+  },
+  {
     slug: "security-guarantees",
     source: "docs/security-guarantees.md",
     title: "Security guarantees",

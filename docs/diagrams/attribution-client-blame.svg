@@ -1,0 +1,73 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="360" height="572" viewBox="0 0 360 572" font-family="ui-sans-serif, -apple-system, Segoe UI, Helvetica, Arial, sans-serif">
+  <title>Joining server attribution with local Loro state</title>
+  <desc>On the device, the SDK combines attribution segments or ranges with the decrypted full-history Loro snapshot. Note text resolves each Unicode code point to its exact peer and counter via binary search. Structured fields and rows resolve a peer only when every segment on that peer names one signing identity. History stops match upload ranges so server upload times bound self-reported change times from above.</desc>
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" class="arrowhead"/></marker>
+    <marker id="key-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" class="arrowhead-key"/></marker>
+    <style>
+      .canvas,.box,.kbox { fill: #fff; }
+      .band { fill: #f8fafc; }
+      .box,.edge { stroke: #4b5563; }
+      .kbox,.kedge { stroke: #b45309; stroke-dasharray: 5 3; }
+      .box,.kbox,.edge,.kedge { stroke-width: 1.25; }
+      .edge,.kedge { fill: none; }
+      .arrowhead { fill: #4b5563; }
+      .arrowhead-key { fill: #b45309; }
+      .colhead { font-size: 13px; font-weight: 600; letter-spacing: .04em; }
+      .name { font-size: 15px; font-weight: 600; }
+      .colhead,.name { fill: #111827; }
+      .meta { fill: #4b5563; font-size: 13px; }
+      @media (prefers-color-scheme: dark) {
+        .canvas,.box,.kbox { fill: #18181b; }
+        .band { fill: #242427; }
+        .colhead,.name { fill: #fafafa; }
+        .meta,.arrowhead { fill: #d4d4d8; }
+        .box,.edge { stroke: #d4d4d8; }
+        .kbox,.kedge { stroke: #fbbf24; }
+        .arrowhead-key { fill: #fbbf24; }
+      }
+    </style>
+  </defs>
+  <rect width="360" height="572" class="canvas"/>
+  <text x="16" y="24" class="colhead">TWO INPUTS JOINED ON THE DEVICE</text>
+
+  <rect x="16" y="38" width="154" height="88" rx="4" class="box"/>
+  <text x="26" y="59" class="name">Attribution</text>
+  <text x="26" y="78" class="meta">From server (voids</text>
+  <text x="26" y="95" class="meta">filtered) or raw</text>
+  <text x="26" y="112" class="meta">history verify</text>
+
+  <rect x="190" y="38" width="154" height="88" rx="4" class="kbox"/>
+  <text x="200" y="59" class="name">Local Loro doc</text>
+  <text x="200" y="78" class="meta">Decrypted full-</text>
+  <text x="200" y="95" class="meta">history snapshot</text>
+  <text x="200" y="112" class="meta">in client SQLite</text>
+
+  <path d="M93 126 V142 H147 V162" class="edge" marker-end="url(#arrow)"/>
+  <path d="M267 126 V142 H213 V162" class="kedge" marker-end="url(#key-arrow)"/>
+
+  <rect y="164" width="360" height="334" class="band"/>
+  <text x="16" y="186" class="colhead">HOW EACH VIEW RESOLVES A WRITER</text>
+
+  <rect x="16" y="198" width="328" height="88" rx="4" class="box"/>
+  <text x="26" y="219" class="name">Note text · per character</text>
+  <text x="26" y="238" class="meta">Code point → exact (peerId, counter)</text>
+  <text x="26" y="256" class="meta">Binary-search segments → char counts</text>
+  <text x="26" y="274" class="meta">and prose highlights (50,000 char cap)</text>
+
+  <rect x="16" y="298" width="328" height="88" rx="4" class="box"/>
+  <text x="26" y="319" class="name">Fields &amp; rows · per peer</text>
+  <text x="26" y="338" class="meta">LoroMap getLastEditor → peerId only</text>
+  <text x="26" y="356" class="meta">Resolves only if every segment on that</text>
+  <text x="26" y="374" class="meta">peer has one signing identity; else null</text>
+
+  <rect x="16" y="398" width="328" height="88" rx="4" class="box"/>
+  <text x="26" y="419" class="name">History stops · per upload range</text>
+  <text x="26" y="438" class="meta">Match stop counters to first upload</text>
+  <text x="26" y="456" class="meta">Server createdAt bounds self-reported</text>
+  <text x="26" y="474" class="meta">change times from above</text>
+
+  <text x="16" y="520" class="meta">Unsynced or voided ops stay Unattributed;</text>
+  <text x="16" y="538" class="meta">baseline-only ranges show (re-asserted).</text>
+  <text x="16" y="556" class="meta">Truncated lists (&gt;2,000) omit blame.</text>
+</svg>
