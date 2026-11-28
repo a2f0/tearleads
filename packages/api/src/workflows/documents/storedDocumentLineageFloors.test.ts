@@ -2,6 +2,7 @@ import { expect, test } from "bun:test";
 import { Buffer } from "node:buffer";
 import { createHmac, hkdfSync } from "node:crypto";
 import { db } from "@tearleads/api-shared/postgres";
+import { accessEvents } from "@tearleads/api-shared/schema";
 import type {
   ContainerAccessManifestState,
   KeyingCanonicalJson,
@@ -23,6 +24,7 @@ import { createContainerManifestFixture } from "@tearleads/crypto/container-acce
 import { containerWrappingPublicKeyForTest } from "@tearleads/crypto/container-wrapping-test-fixtures";
 import { createDocumentLinkSetManifestFixture } from "@tearleads/crypto/document-link-set-manifest-test-fixtures";
 import { createTestUser } from "@tearleads/test-utils";
+import { eq } from "drizzle-orm";
 import { registerUser } from "../../../test/helpers/registerUser";
 import {
   storeVerifiedAccessManifest,
@@ -307,13 +309,15 @@ test("verifyStoredDocumentManifest preserves historical container floors across 
     previousManifestHash: d3.manifestHash,
     signer: alice,
   });
+  const d4Context = createContainerWriterProjectionContext(db);
   const verifiedD4 = await verifyStoredDocumentManifest({
     bundle: toManifestBundleResponse({
       ...d4,
       state: d4.state as unknown as KeyingCanonicalJson,
     }),
-    containerContext: createContainerWriterProjectionContext(db),
+    containerContext: d4Context,
   });
+  await d4Context.verificationMarkers.flush();
   expect(verifiedD4.manifestHash).toBe(d4.manifestHash);
 
   // D5 tries to re-link C1 using stale C1@e1 across D4's verification marker.
@@ -345,6 +349,29 @@ test("verifyStoredDocumentManifest preserves historical container floors across 
     message: expect.stringContaining(ROLLBACK_MESSAGE),
     name: StoredDocumentManifestError.name,
   });
+
+  // Tampering with D1–D3 in storage to strip C1@e2 while D4's DB marker stays
+  // intact must be rejected during floor reconstruction, never bypassing floors.
+  for (const [eventHash, deps] of [
+    [d1.event.eventHash, [c1e1.manifestHash]],
+    [d2.event.eventHash, [c1e1.manifestHash, c2e1.manifestHash].sort()],
+    [d3.event.eventHash, [c1e1.manifestHash, c2e1.manifestHash].sort()],
+  ] as const) {
+    await db
+      .update(accessEvents)
+      .set({ dependencyManifestHashes: [...deps] })
+      .where(eq(accessEvents.eventHash, eventHash));
+  }
+  clearProcessVerificationMarkers();
+  await expect(
+    verifyStoredDocumentManifest({
+      bundle: toManifestBundleResponse({
+        ...d5,
+        state: d5.state as unknown as KeyingCanonicalJson,
+      }),
+      containerContext: createContainerWriterProjectionContext(db),
+    }),
+  ).rejects.toThrow(StoredDocumentManifestError);
 });
 
 test("old-revision verification markers are retired so regressed histories re-verify and fail", async () => {

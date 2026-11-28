@@ -121,8 +121,33 @@ export async function verifyDocumentManifestBundle(input: {
   return verified;
 }
 
+function seedFallbackDocumentFloors(input: {
+  readonly containerPathByManifestHash: ReadonlyMap<
+    string,
+    readonly VerifiedContainerAccessManifest[]
+  >;
+  readonly fallbackFloorManifestHashes: readonly string[];
+  readonly target: Map<string, VerifiedContainerAccessManifest>;
+}): void {
+  const manifestsByHash = new Map<string, VerifiedContainerAccessManifest>();
+  for (const path of input.containerPathByManifestHash.values()) {
+    for (const manifest of path) {
+      manifestsByHash.set(manifest.manifestHash, manifest);
+    }
+  }
+  for (const hash of input.fallbackFloorManifestHashes) {
+    const head = manifestsByHash.get(hash);
+    if (head) input.target.set(head.state.containerId, head);
+  }
+}
+
 function recordDocumentManifestFloors(input: {
+  readonly containerPathByManifestHash: ReadonlyMap<
+    string,
+    readonly VerifiedContainerAccessManifest[]
+  >;
   readonly dependencyContainerPaths: readonly (readonly VerifiedContainerAccessManifest[])[];
+  readonly fallbackFloorManifestHashes?: readonly string[] | undefined;
   readonly floorsByDocumentHash:
     | Map<string, Map<string, VerifiedContainerAccessManifest>>
     | undefined;
@@ -133,6 +158,13 @@ function recordDocumentManifestFloors(input: {
 }): void {
   if (!input.floorsByDocumentHash) return;
   const nextFloors = new Map(input.previousFloors);
+  if (!input.previousFloors && input.fallbackFloorManifestHashes?.length) {
+    seedFallbackDocumentFloors({
+      containerPathByManifestHash: input.containerPathByManifestHash,
+      fallbackFloorManifestHashes: input.fallbackFloorManifestHashes,
+      target: nextFloors,
+    });
+  }
   // Each cited dependency hash produces one path ending at that cited head,
   // matching the exact directly-cited set walked by collectDocumentManifestFloorHashes.
   for (const path of input.dependencyContainerPaths) {
@@ -167,6 +199,7 @@ function resolveDocumentEventContainerPaths(input: {
         })
       : undefined;
   return {
+    floorManifestHashes,
     previousFloors,
     ...resolveEventContainerPaths({
       containerPathByManifestHash:
@@ -198,13 +231,17 @@ async function verifyFreshDocumentManifestBundle(
     event.body,
     `${input.label} event body`,
   );
-  const { dependencyContainerPaths, previousFloors, targetContainerPath } =
-    resolveDocumentEventContainerPaths({
-      body,
-      bundleInput: input,
-      dependencyManifestHashes: event.event.dependencyManifestHashes,
-      previousManifest,
-    });
+  const {
+    dependencyContainerPaths,
+    floorManifestHashes,
+    previousFloors,
+    targetContainerPath,
+  } = resolveDocumentEventContainerPaths({
+    body,
+    bundleInput: input,
+    dependencyManifestHashes: event.event.dependencyManifestHashes,
+    previousManifest,
+  });
   const principalPolicies = await collectDocumentManifestPrincipalPolicies({
     authorizationEvidence: input.authorizationEvidence,
     checkpointContext: input.checkpointContext,
@@ -251,7 +288,9 @@ async function verifyFreshDocumentManifestBundle(
   assertVerifiedState(input, verified.value);
   input.verifiedByHash.set(input.bundle.manifestHash, verified.value);
   recordDocumentManifestFloors({
+    containerPathByManifestHash: input.containerPathByManifestHash,
     dependencyContainerPaths,
+    fallbackFloorManifestHashes: floorManifestHashes,
     floorsByDocumentHash: input.floorsByDocumentHash,
     manifestHash: input.bundle.manifestHash,
     previousFloors,

@@ -2,6 +2,7 @@ import {
   KeyingVerificationError,
   type VerifiedContainerAccessManifest,
   type VerifiedDocumentLinkSetManifest,
+  type VerifiedDocumentLinkSetSnapshot,
 } from "@tearleads/crypto";
 import { MAX_CONTAINER_PATH_LENGTH } from "@tearleads/validators/util";
 import {
@@ -21,7 +22,9 @@ export function collectDocumentManifestFloorHashes(input: {
     VerifiedDocumentLinkSetManifest,
     "manifestHash" | "state" | "event"
   >;
-  readonly trustedPredecessorByHash?: ReadonlyMap<string, unknown> | undefined;
+  readonly trustedPredecessorByHash?:
+    | ReadonlyMap<string, VerifiedDocumentLinkSetSnapshot>
+    | undefined;
   readonly verifiedByHash: ReadonlyMap<string, VerifiedDocumentLinkSetManifest>;
 }): string[] {
   const floors = new Set<string>();

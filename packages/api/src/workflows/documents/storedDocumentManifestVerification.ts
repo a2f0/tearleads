@@ -6,29 +6,12 @@ import type {
 } from "@tearleads/crypto";
 import {
   KeyingVerificationError,
-  makeVerifiedDocumentLinkSetManifest,
   verifyDocumentLinkSetManifest,
 } from "@tearleads/crypto";
 import type { AccessManifestBundleWireResponse } from "@tearleads/validators/response";
 import { z } from "zod";
-import {
-  getAccessManifestBundle,
-  getObjectAccessManifestBundles,
-} from "../../access/read/accessManifestStore";
-import {
-  accessManifestCheckpoint,
-  readProjectionAccessManifest,
-  readProjectionVerifiedAccessEvent,
-} from "../../keyingProjectionRecords";
-import {
-  parseProjection,
-  projectionNullableString,
-  projectionPositiveInteger,
-  projectionRecord,
-  projectionString,
-  projectionStringArray,
-  projectionVersion,
-} from "../../keyingProjectionSchemas";
+import { getAccessManifestBundle } from "../../access/read/accessManifestStore";
+import { projectionString } from "../../keyingProjectionSchemas";
 import { canonicalJsonEquals } from "../../utils/canonicalJson";
 import { verifyStoredAccessEvent } from "../../utils/storedAccessEventVerification";
 import {
@@ -51,9 +34,14 @@ import {
   loadPrincipalAuthorizationPoliciesForContainerPaths,
   PrincipalPolicyProjectionError,
 } from "../principals/principalPolicyProjection";
-import { loadSignerPublicKey } from "../signerPublicKey";
 
 import { loadCitedDocumentContainerPaths } from "./storedDocumentContainerPaths";
+import {
+  authenticateStoredDocumentHistoryBundle,
+  loadStoredDocumentEventSigner,
+  loadStoredDocumentHistoryForFloors,
+  readStoredDocumentManifest,
+} from "./storedDocumentHistoryAuth";
 import {
   recordStoredDocumentFloors,
   resolveStoredDocumentPreviousFloors,
@@ -82,46 +70,6 @@ function integrityError(message: string): StoredDocumentManifestError {
   return new StoredDocumentManifestError(message);
 }
 
-const storedDocumentLinkSetStateSchema = projectionRecord({
-  version: projectionVersion,
-  documentId: projectionString,
-  organizationId: projectionString,
-  epoch: projectionPositiveInteger,
-  previousManifestHash: projectionNullableString,
-  eventHash: projectionString,
-  linkedContainerIds: projectionStringArray,
-});
-
-function readStoredDocumentManifest(
-  bundle: AccessManifestBundleWireResponse,
-): VerifiedDocumentLinkSetManifest {
-  const state = parseProjection(
-    storedDocumentLinkSetStateSchema,
-    bundle.state,
-    "Stored document manifest state",
-    integrityError,
-  );
-  const manifest = readProjectionAccessManifest(
-    bundle.manifest,
-    "Stored document manifest",
-    integrityError,
-  );
-  return makeVerifiedDocumentLinkSetManifest({
-    event: readProjectionVerifiedAccessEvent(
-      bundle.event,
-      "Stored document access event",
-      integrityError,
-    ),
-    manifest,
-    manifestHash: bundle.manifestHash,
-    state,
-    checkpoint: accessManifestCheckpoint({
-      manifest,
-      manifestHash: bundle.manifestHash,
-    }),
-  });
-}
-
 async function loadStoredDocumentBundle(
   executor: DatabaseSession,
   manifestHash: string,
@@ -144,22 +92,6 @@ export function verifyStoredDocumentManifestTransition(
   });
 }
 
-async function loadStoredEventSigner(input: {
-  readonly context: ContainerWriterProjectionContext;
-  readonly manifest: VerifiedDocumentLinkSetManifest;
-}): Promise<Uint8Array> {
-  const event = input.manifest.event;
-  return loadSignerPublicKey(
-    input.context.executor,
-    {
-      error: () => integrityError("access event signer is inconsistent"),
-      fingerprint: event.event.signerKeyFingerprint,
-      userId: event.event.signerUserId,
-    },
-    input.context.signerByUserId,
-  );
-}
-
 const targetContainerManifestHashSchema = z.object({
   containerManifestHash: projectionString,
 });
@@ -174,25 +106,6 @@ function targetContainerManifestHash(
     throw integrityError("signed event target manifest is missing");
   }
   return target.data.containerManifestHash;
-}
-
-async function loadDocumentHistoryForFloors(
-  context: ContainerWriterProjectionContext,
-  documentId: string,
-): Promise<Map<string, VerifiedDocumentLinkSetManifest>> {
-  const bundles = await getObjectAccessManifestBundles(
-    "document",
-    documentId,
-    context.executor,
-  );
-  const parsed = new Map<string, VerifiedDocumentLinkSetManifest>();
-  for (const stored of bundles.values()) {
-    parsed.set(
-      stored.manifestHash,
-      readStoredDocumentManifest(toManifestBundleResponse(stored)),
-    );
-  }
-  return parsed;
 }
 
 async function loadVerifiedContainerHead(
@@ -249,12 +162,24 @@ async function verifyPreparedBundle(
   previousManifest: VerifiedDocumentLinkSetManifest | null,
 ): Promise<VerifiedDocumentLinkSetManifest> {
   const previousFloors = await resolveStoredDocumentPreviousFloors({
+    authenticateHistoryBundle: (bundle) =>
+      authenticateStoredDocumentHistoryBundle({
+        bundle,
+        context: input.containerContext,
+        error: integrityError,
+        markers: documentMarkerStore(input),
+        verifiedByHash: input.verifiedByHash,
+      }),
     floorsByDocumentHash: input.containerContext.documentFloorsByHash,
     lineageByHash: input.containerContext.manifestLineageByHash,
     loadContainerManifest: (hash) =>
       loadVerifiedContainerHead(input.containerContext, hash),
     loadDocumentHistory: (documentId) =>
-      loadDocumentHistoryForFloors(input.containerContext, documentId),
+      loadStoredDocumentHistoryForFloors({
+        documentId,
+        executor: input.containerContext.executor,
+        markers: documentMarkerStore(input),
+      }),
     previousManifest,
   });
   const containerPaths = await loadContainerPaths({
@@ -312,11 +237,12 @@ async function prepareBundle(
 ): Promise<StoredManifestVerificationStep<VerifiedDocumentLinkSetManifest>> {
   const cached = input.verifiedByHash.get(input.bundle.manifestHash);
   if (cached) return { value: cached };
-  const parsed = readStoredDocumentManifest(input.bundle);
+  const parsed = readStoredDocumentManifest(input.bundle, integrityError);
   // As for containers: the signer resolves first, and a marker rebinds the
   // stored bytes and signer key of a manifest verified after its history.
-  const signerPublicKey = await loadStoredEventSigner({
+  const signerPublicKey = await loadStoredDocumentEventSigner({
     context: input.containerContext,
+    error: integrityError,
     manifest: parsed,
   });
   if (

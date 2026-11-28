@@ -3,6 +3,7 @@ import {
   type VerifiedContainerAccessManifest,
   type VerifiedDocumentLinkSetManifest,
 } from "@tearleads/crypto";
+import type { AccessManifestBundleWireResponse } from "@tearleads/validators/response";
 
 import {
   type StoredManifestLineage,
@@ -38,10 +39,13 @@ export function recordStoredDocumentFloors(input: {
 }
 
 async function collectUncachedDocumentChain(input: {
+  readonly authenticateHistoryBundle: (
+    bundle: AccessManifestBundleWireResponse,
+  ) => Promise<VerifiedDocumentLinkSetManifest>;
   readonly floorsByDocumentHash: DocumentFloorsByHash;
   readonly loadDocumentHistory: (
     documentId: string,
-  ) => Promise<ReadonlyMap<string, VerifiedDocumentLinkSetManifest>>;
+  ) => Promise<ReadonlyMap<string, AccessManifestBundleWireResponse>>;
   readonly previous: VerifiedDocumentLinkSetManifest;
 }): Promise<{
   readonly baseFloors: ReadonlyMap<string, VerifiedContainerAccessManifest>;
@@ -52,11 +56,11 @@ async function collectUncachedDocumentChain(input: {
   );
   const chain: VerifiedDocumentLinkSetManifest[] = [];
   const visited = new Set<string>();
-  let current: VerifiedDocumentLinkSetManifest | undefined = input.previous;
+  let current: VerifiedDocumentLinkSetManifest = input.previous;
   let baseFloors: ReadonlyMap<string, VerifiedContainerAccessManifest> =
     new Map();
 
-  while (current) {
+  while (true) {
     const existing = input.floorsByDocumentHash.get(current.manifestHash);
     if (existing) {
       baseFloors = existing;
@@ -72,14 +76,17 @@ async function collectUncachedDocumentChain(input: {
     chain.push(current);
     const parentHash: string | null = current.state.previousManifestHash;
     if (parentHash === null) break;
-    const parent = historyByHash.get(parentHash);
-    if (!parent) {
+    const parentBundle = historyByHash.get(parentHash);
+    if (!parentBundle || parentBundle.manifestHash !== parentHash) {
       throw new KeyingVerificationError(
         "missing_dependency",
         "stored document manifest predecessor is missing",
       );
     }
-    current = parent;
+    // Every ancestor row loaded from storage must be authenticated via its
+    // verification marker or signature/hash binding before its citations can
+    // seed container floors.
+    current = await input.authenticateHistoryBundle(parentBundle);
   }
 
   chain.reverse();
@@ -124,12 +131,15 @@ async function foldDocumentManifestFloors(input: {
  * floor or genesis so floors for previously unlinked containers are preserved.
  */
 export async function resolveStoredDocumentPreviousFloors(input: {
+  readonly authenticateHistoryBundle: (
+    bundle: AccessManifestBundleWireResponse,
+  ) => Promise<VerifiedDocumentLinkSetManifest>;
   readonly floorsByDocumentHash: DocumentFloorsByHash;
   readonly lineageByHash: StoredManifestLineage;
   readonly loadContainerManifest: LoadManifest;
   readonly loadDocumentHistory: (
     documentId: string,
-  ) => Promise<ReadonlyMap<string, VerifiedDocumentLinkSetManifest>>;
+  ) => Promise<ReadonlyMap<string, AccessManifestBundleWireResponse>>;
   readonly previousManifest: VerifiedDocumentLinkSetManifest | null;
 }): Promise<Map<string, VerifiedContainerAccessManifest>> {
   const previous = input.previousManifest;
@@ -138,6 +148,7 @@ export async function resolveStoredDocumentPreviousFloors(input: {
   if (cached) return cached;
 
   const { baseFloors, chain } = await collectUncachedDocumentChain({
+    authenticateHistoryBundle: input.authenticateHistoryBundle,
     floorsByDocumentHash: input.floorsByDocumentHash,
     loadDocumentHistory: input.loadDocumentHistory,
     previous,
