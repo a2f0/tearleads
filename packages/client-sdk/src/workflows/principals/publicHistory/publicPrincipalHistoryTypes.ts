@@ -47,6 +47,7 @@ export interface PublicPrincipalHistoryProgress {
   readonly saved: PrincipalHistoryStage | null;
   readonly cachedPrefix: PrincipalHistoryPrefix | null;
   readonly cachedPrefixRootHash: string | null;
+  readonly cachedPrefixEpoch: number | null;
   readonly authorityReference: ReferencedPrincipalHead | null;
 }
 

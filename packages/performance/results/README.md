@@ -21,9 +21,9 @@ bun run perf:epoch analyze --from 000-baseline --to <latest-id>
 bun run perf:epoch render
 ```
 
-## Epoch 2 Scorecard (`000-baseline` -> `005-wire-compactness`)
+## Epoch 2 Scorecard (`000-baseline` -> `006-client-sqlite-batching`)
 
-Baseline `53819b364` -> Latest `45ce6bb0a` (6 checkpoints recorded).
+Baseline `53819b364` -> Latest `8d1c45878` (7 checkpoints recorded).
 
 | Dimension | Metric | Baseline | Latest | Delta | Verdict |
 | --- | --- | ---: | ---: | ---: | --- |
@@ -38,14 +38,14 @@ Baseline `53819b364` -> Latest `45ce6bb0a` (6 checkpoints recorded).
 | Wire | Canary response bytes | 1,492,860 B | 1,260,907 B | -231,953 (-15.5%) | improved |
 | Wire | Canary redundant response bytes | 198,160 B | 110,912 B | -87,248 (-44%) | improved |
 | Wire | Exact-head policy re-reads | 42 reads | 18 reads | -24 (-57.1%) | improved |
-| API DB | Canary API SQL statements | 36,878 stmts | 31,446 stmts | -5,432 (-14.7%) | improved |
-| API DB | Canary API in-tx statements | 30,788 stmts | 26,432 stmts | -4,356 (-14.1%) | improved |
-| API DB | Canary API lock-hold statements | 22,227 stmts | 18,641 stmts | -3,586 (-16.1%) | improved |
-| API DB | Canary API pure read repeats | 4,744 repeats | 1,675 repeats | -3,069 (-64.7%) | improved |
-| Client SQLite | Canary client SQLite statements | 131,525 stmts | 123,422 stmts | -8,103 (-6.2%) | improved |
-| Client SQLite | Canary SQLite tx controls | 32,446 stmts | 30,226 stmts | -2,220 (-6.8%) | improved |
-| Client SQLite | Canary SQLite total duration | 13,058.2 ms | 12,500.6 ms | -557.6 (-4.3%) | unchanged |
-| Client SQLite | Canary SQLite max lock hold | 49.4 ms | 76.9 ms | +27.5 (+55.7%) | REGRESSED |
+| API DB | Canary API SQL statements | 36,878 stmts | 31,547 stmts | -5,331 (-14.5%) | improved |
+| API DB | Canary API in-tx statements | 30,788 stmts | 26,501 stmts | -4,287 (-13.9%) | improved |
+| API DB | Canary API lock-hold statements | 22,227 stmts | 18,671 stmts | -3,556 (-16%) | improved |
+| API DB | Canary API pure read repeats | 4,744 repeats | 1,679 repeats | -3,065 (-64.6%) | improved |
+| Client SQLite | Canary client SQLite statements | 131,525 stmts | 78,755 stmts | -52,770 (-40.1%) | improved |
+| Client SQLite | Canary SQLite tx controls | 32,446 stmts | 9,434 stmts | -23,012 (-70.9%) | improved |
+| Client SQLite | Canary SQLite total duration | 13,058.2 ms | 11,318.8 ms | -1,739.4 (-13.3%) | improved |
+| Client SQLite | Canary SQLite max lock hold | 49.4 ms | 55.9 ms | +6.5 (+13.2%) | REGRESSED |
 | Plans | Postgres generic Seq Scans | 0 queries | — | — | n/a |
 | Plans | Postgres generic Sort plans | 3 queries | — | — | n/a |
 | Plans | Postgres generic Materialize plans | 1 queries | — | — | n/a |
@@ -71,3 +71,4 @@ Baseline `53819b364` -> Latest `45ce6bb0a` (6 checkpoints recorded).
 | `003-loro-stale-recreation-rebase` | checkpoint | `d74895157` | — | #3263 | Preserved peer ownership, owner allow-restore, pull-only park, multi-segment recovery, causal closure (#3263) | 0 improved, 7 regressed, 0 tradeoffs |
 | `004-api-repeats-plans` | checkpoint | `da79619ff` | — | #3396 | PR #7 (#3396 Leads 1 & 4): API tx memo and PG plans | 7 improved, 2 regressed, 3 tradeoffs |
 | `005-wire-compactness` | checkpoint | `45ce6bb0a` | — | #3396 | PR #8 (#3396 Lead 2): wire compactness, authored KEK citations, held history & read-path policy warmers | 10 improved, 0 regressed, 0 tradeoffs |
+| `006-client-sqlite-batching` | checkpoint | `8d1c45878` | — | #3396 | PR #9 (#3396 Lead 3): immutable SQLite read caches and warm prefix reuse | 4 improved, 4 regressed, 1 tradeoffs |

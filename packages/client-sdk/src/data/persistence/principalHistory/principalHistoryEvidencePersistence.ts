@@ -141,7 +141,7 @@ const historyEntryCache = createExecSqlTableReadCache<string>(
 );
 
 function historyCacheKey(scopeId: string, hash: string): string {
-  return `${scopeId}\0${hash}`;
+  return JSON.stringify([scopeId, hash]);
 }
 
 function partitionCachedNodes(

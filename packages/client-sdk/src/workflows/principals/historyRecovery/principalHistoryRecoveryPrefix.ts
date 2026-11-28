@@ -13,6 +13,8 @@ import type { StoredPrincipalHistoryPrefix } from "../../../data/persistence/pri
 import { PrincipalHistoryRepository } from "../../../data/persistence/principalHistory/principalHistoryRepository";
 import { principalHistoryPrefixProtection } from "../../../data/principals/principalHistoryPrefixProtection";
 import { parsePrincipalHistoryStageCurrent } from "../../../data/principals/principalHistoryStageProtection";
+import { currentSqlTableEpoch } from "../../../data/sqlite/readCache/execSqlTableReadCache";
+import type { ExecSql } from "../../../data/sqlite/sqlSchema";
 import type { RecoverPrincipalPolicyHistoryOptions } from "./principalHistoryRecoveryTypes";
 
 export async function loadVerifiedPrincipalHistoryPrefix(
@@ -86,9 +88,11 @@ export async function restoreReusablePrincipalHistoryPrefix(
 }
 
 export function isUnchangedReusedPrefix(input: {
+  readonly execSql: ExecSql;
   readonly organizationId: string;
   readonly expectedHead: RecoverPrincipalPolicyHistoryOptions["expectedHead"];
   readonly reusedPrefix: StoredPrincipalHistoryPrefix | null;
+  readonly reusedPrefixEpoch: number | null;
   readonly hasSavedStage: boolean;
   readonly current: PrincipalPolicyPageCurrent | null;
   readonly indexRootHash: string;
@@ -96,6 +100,11 @@ export function isUnchangedReusedPrefix(input: {
 }): boolean {
   const reused = input.reusedPrefix;
   if (!input.storedCurrent || input.hasSavedStage || !reused || !input.current)
+    return false;
+  if (
+    currentSqlTableEpoch(input.execSql, "principal_history_prefixes") !==
+    input.reusedPrefixEpoch
+  )
     return false;
   return (
     reused.rootHash === input.indexRootHash &&

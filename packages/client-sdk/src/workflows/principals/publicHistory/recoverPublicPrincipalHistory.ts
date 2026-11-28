@@ -17,6 +17,7 @@ import { PrincipalPolicyBundleRepository } from "../../../data/persistence/princ
 import { principalHeadMatchesReference } from "../../../data/principalContracts/organizationAuthorityDescriptor";
 import { publishAuthenticatedSigners } from "../../../data/principalContracts/principalIdentityCommitments";
 import { ownPrincipalHistoryProtection } from "../../../data/principals/principalHistoryProtection";
+import { currentSqlTableEpoch } from "../../../data/sqlite/readCache/execSqlTableReadCache";
 import { PrincipalPolicyHistoryReadError } from "../historyRecovery/principalHistoryRecoveryTypes";
 import {
   type HeldHeadState,
@@ -243,6 +244,11 @@ function shouldPublishPublicPrefix(
   if (input.offline) return false;
   const cached = progress.cachedPrefix;
   if (lastPage || progress.saved || rejectedPrefix || !cached) return true;
+  if (
+    currentSqlTableEpoch(input.execSql, "principal_history_prefixes") !==
+    progress.cachedPrefixEpoch
+  )
+    return true;
   if (cached.version > history.currentEntry.state.version) return false;
   return !(
     cached.version === history.currentEntry.state.version &&

@@ -232,7 +232,6 @@ async function finishRecovery(
   ).loadPrincipalPolicyCheckpoint(
     input.expectedHead.principalType,
     input.expectedHead.principalId,
-    { fresh: true },
   );
   if (
     latest?.version !== checkpoint?.version ||
@@ -250,9 +249,11 @@ async function finishRecovery(
   if (
     !input.offline &&
     !isUnchangedReusedPrefix({
+      execSql: input.execSql,
       organizationId: input.organizationId,
       expectedHead: input.expectedHead,
       reusedPrefix: stage.reusedPrefix,
+      reusedPrefixEpoch: stage.reusedPrefixEpoch,
       hasSavedStage: stage.saved !== null,
       current: stage.current,
       indexRootHash: history.value.indexRootHash,

@@ -5,7 +5,6 @@ import type {
 } from "@tearleads/crypto";
 import { eq } from "drizzle-orm";
 import { assertProjectionVerificationCurrent } from "../../keyingProjectionVerification/types";
-import { createExecSqlTableReadCache } from "../../sqlite/readCache/execSqlTableReadCache";
 import { keyingCheckpointTables } from "../../sqlite/schema/keyingCheckpointSchema";
 import {
   principalHistoryEvidenceTables,
@@ -41,18 +40,6 @@ import {
   savePrincipalHistoryStageInTransaction,
 } from "./principalHistoryStagePersistence";
 
-const historyStageCache =
-  createExecSqlTableReadCache<PrincipalHistoryStage | null>(
-    "principal_history_stages",
-    256,
-  );
-
-const historyPrefixCache =
-  createExecSqlTableReadCache<StoredPrincipalHistoryPrefix | null>(
-    "principal_history_prefixes",
-    256,
-  );
-
 /**
  * Principal history storage bound to one executor and clock: resumable
  * stages, published prefixes, their evidence, and acknowledged currents. Each
@@ -73,22 +60,13 @@ export class PrincipalHistoryRepository {
     id: string,
   ): Promise<PrincipalHistoryStage | null> {
     await ensureSqlTables(this.execSql, principalHistoryStageTables);
-    const cached = historyStageCache.get(this.execSql, id);
-    if (cached.hit) return cached.value ? { ...cached.value } : null;
     const { db } = getClientSQLitePersistenceRuntime(this.execSql);
     const [row] = await db
       .select(principalHistoryStageColumns)
       .from(principalHistoryStages)
       .where(eq(principalHistoryStages.id, id))
       .limit(1);
-    const stage = row ?? null;
-    historyStageCache.set(
-      this.execSql,
-      cached.epoch,
-      id,
-      stage ? { ...stage } : null,
-    );
-    return stage;
+    return row ?? null;
   }
 
   /** Publish accepted entries and index nodes atomically with authenticated progress. */
@@ -140,32 +118,15 @@ export class PrincipalHistoryRepository {
     scopeId: string,
   ): Promise<StoredPrincipalHistoryPrefix | null> {
     await ensureSqlTables(this.execSql, principalHistoryEvidenceTables);
-    const cached = historyPrefixCache.get(this.execSql, scopeId);
-    if (cached.hit) {
-      return cached.value
-        ? {
-            prefix: { ...cached.value.prefix },
-            rootHash: cached.value.rootHash,
-          }
-        : null;
-    }
     const { db } = getClientSQLitePersistenceRuntime(this.execSql);
     const [row] = await db
       .select(principalHistoryPrefixWithRootColumns)
       .from(principalHistoryPrefixes)
       .where(eq(principalHistoryPrefixes.scopeId, scopeId))
       .limit(1);
-    if (!row) {
-      historyPrefixCache.set(this.execSql, cached.epoch, scopeId, null);
-      return null;
-    }
+    if (!row) return null;
     const { rootHash, ...prefix } = row;
-    const stored: StoredPrincipalHistoryPrefix = { prefix, rootHash };
-    historyPrefixCache.set(this.execSql, cached.epoch, scopeId, {
-      prefix: { ...prefix },
-      rootHash,
-    });
-    return stored;
+    return { prefix, rootHash };
   }
 
   async loadPrincipalHistoryPrefix(

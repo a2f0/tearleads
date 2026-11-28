@@ -8,6 +8,7 @@ import {
   type CachedSqlTable,
   type CachedTableLookup,
   createSqlTableReadCache,
+  readSqlTableEpoch,
 } from "./sqlTableReadCache";
 
 export interface ExecSqlTableReadCache<V> {
@@ -18,6 +19,15 @@ export interface ExecSqlTableReadCache<V> {
 
 function isCacheBypassed(execSql: ExecSql): boolean {
   return !isSqlTableCacheTracked(execSql) || isInOpenSqlTransaction(execSql);
+}
+
+/** Reads the connection's current mutation epoch for `table`, or null if untracked. */
+export function currentSqlTableEpoch(
+  execSql: ExecSql,
+  table: CachedSqlTable,
+): number | null {
+  if (!isSqlTableCacheTracked(execSql)) return null;
+  return readSqlTableEpoch(sqlConnectionIdentity(execSql), table);
 }
 
 /** Binds a strongly-typed table read cache to `ExecSql` connection identities. */

@@ -14,6 +14,7 @@ import {
   principalHistoryStageId,
   principalHistoryStageProtection,
 } from "../../../data/principals/principalHistoryStageProtection";
+import { currentSqlTableEpoch } from "../../../data/sqlite/readCache/execSqlTableReadCache";
 import { restoreReusablePrincipalHistoryPrefix } from "./principalHistoryRecoveryPrefix";
 import type { RecoverPrincipalPolicyHistoryOptions } from "./principalHistoryRecoveryTypes";
 
@@ -24,9 +25,41 @@ export interface PrincipalHistoryRecoveryStage {
   readonly initialAfterVersion: number;
   readonly fromCache: boolean;
   readonly reusedPrefix: StoredPrincipalHistoryPrefix | null;
+  readonly reusedPrefixEpoch: number | null;
   complete: boolean;
   current: PrincipalPolicyPageCurrent | null;
   saved: PrincipalHistoryStage | null;
+}
+
+async function restorePrefixStage(
+  input: RecoverPrincipalPolicyHistoryOptions,
+  historyInput: PrincipalPolicyHistoryInput,
+  scopeId: string,
+  id: string,
+): Promise<PrincipalHistoryRecoveryStage | null> {
+  const reusedPrefixEpoch = currentSqlTableEpoch(
+    input.execSql,
+    "principal_history_prefixes",
+  );
+  const prefix = await restoreReusablePrincipalHistoryPrefix(
+    input,
+    historyInput,
+    scopeId,
+  );
+  if (!prefix) return null;
+  const complete = prefix.version === input.expectedHead.version;
+  return {
+    id,
+    scopeId,
+    verifier: prefix.verifier,
+    current: complete ? prefix.current : null,
+    saved: null,
+    complete,
+    initialAfterVersion: prefix.version - (complete ? 1 : 0),
+    fromCache: true,
+    reusedPrefix: complete ? prefix.stored : null,
+    reusedPrefixEpoch: complete ? reusedPrefixEpoch : null,
+  };
 }
 
 export async function restorePrincipalHistoryRecoveryStage(
@@ -70,6 +103,7 @@ export async function restorePrincipalHistoryRecoveryStage(
           initialAfterVersion: saved.afterVersion,
           fromCache: true,
           reusedPrefix: null,
+          reusedPrefixEpoch: null,
         };
     }
     // Saved bytes are a disposable hint. Only a locally authenticated restore
@@ -81,23 +115,10 @@ export async function restorePrincipalHistoryRecoveryStage(
       () => !input.signal?.aborted && input.stillCurrent(),
     );
   }
-  const prefix = useReusablePrefix
-    ? await restoreReusablePrincipalHistoryPrefix(input, historyInput, scopeId)
+  const prefixStage = useReusablePrefix
+    ? await restorePrefixStage(input, historyInput, scopeId, id)
     : null;
-  if (prefix) {
-    const complete = prefix.version === input.expectedHead.version;
-    return {
-      id,
-      scopeId,
-      verifier: prefix.verifier,
-      current: complete ? prefix.current : null,
-      saved: null,
-      complete,
-      initialAfterVersion: prefix.version - (complete ? 1 : 0),
-      fromCache: true,
-      reusedPrefix: complete ? prefix.stored : null,
-    };
-  }
+  if (prefixStage) return prefixStage;
   return {
     id,
     scopeId,
@@ -108,5 +129,6 @@ export async function restorePrincipalHistoryRecoveryStage(
     initialAfterVersion: 0,
     fromCache: false,
     reusedPrefix: null,
+    reusedPrefixEpoch: null,
   };
 }

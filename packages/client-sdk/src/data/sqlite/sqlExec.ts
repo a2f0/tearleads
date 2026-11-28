@@ -9,11 +9,10 @@ import {
   notifyClientSqlStatement,
 } from "./observer/sqlObserver";
 import {
-  adjustRawSqlTransactionDepth,
-  classifyRawSqlTransaction,
+  beginSqlExecutionTracking,
+  finishSqlExecutionTracking,
   hasOpenRawSqlTransaction,
   invalidateAllSqlTableReadCaches,
-  recordSqlTableMutation,
 } from "./readCache/sqlTableReadCache";
 
 export type SqlRowValue = string | number | null;
@@ -330,9 +329,7 @@ export function createExecSql(client: ExecSqlClientLike): ExecSql {
   const execSql = defineExecSql(async (sql, bind, options) => {
     const activeMutation = activeMutationStats.get(execSql);
     if (activeMutation) activeMutation.statements += 1;
-    recordSqlTableMutation(execSql, sql);
-    const txKind = classifyRawSqlTransaction(sql);
-    if (txKind === "begin") adjustRawSqlTransactionDepth(execSql, 1);
+    const tracking = beginSqlExecutionTracking(execSql, sql);
     let succeeded = false;
     try {
       const rows = await executeClientSql(
@@ -343,13 +340,9 @@ export function createExecSql(client: ExecSqlClientLike): ExecSql {
         activeMutation !== undefined,
       );
       succeeded = true;
-      if (txKind === "commit") adjustRawSqlTransactionDepth(execSql, -1);
       return rows;
     } finally {
-      if (txKind === "begin" && !succeeded)
-        adjustRawSqlTransactionDepth(execSql, -1);
-      if (txKind === "rollback") adjustRawSqlTransactionDepth(execSql, -1);
-      recordSqlTableMutation(execSql, sql);
+      finishSqlExecutionTracking(execSql, tracking, succeeded);
     }
   });
 

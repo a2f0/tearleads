@@ -2,10 +2,10 @@
   "schemaVersion": 1,
   "epoch": 2,
   "id": "006-client-sqlite-batching",
-  "label": "PR #9 (#3396 Lead 3): client SQLite read caches and warm prefix reuse",
+  "label": "PR #9 (#3396 Lead 3): immutable SQLite read caches and warm prefix reuse",
   "kind": "checkpoint",
-  "recordedAt": "2026-11-28T12:25:41.867Z",
-  "revision": "118fcfe1c9741483267c65169e981a36725c6221",
+  "recordedAt": "2026-11-28T12:48:02.836Z",
+  "revision": "8d1c458786141191f167e55b988e2c0cd527c376",
   "dirty": true,
   "issues": [3396],
   "runtime": {
@@ -14,13 +14,13 @@
     "arch": "arm64",
     "cpu": "Apple M2 Pro"
   },
-  "notes": "Connection-scoped write-epoch-guarded SQLite read cache for tracked createExecSql handles (identity pins, policy/manifest checkpoints, history entries/nodes/stages/prefixes, discovery sequence, org founders) plus warm-prefix republication skip in private/public history recovery.",
+  "notes": "Connection-scoped write-epoch-guarded positive read cache for cross-tab-safe immutable/content-addressed tables (trusted_user_identity_pins, principal_history_entries, principal_history_nodes, organization_founders) with full SQL statement/comment/savepoint/trigger/pragma scanning, plus epoch-guarded warm-prefix republication skip in private and public history recovery.",
   "canaries": {
     "canaryCount": 9,
-    "wallMs": 130459,
+    "wallMs": 123446,
     "requests": 260,
-    "requestBytes": 1607484,
-    "responseBytes": 1260725,
+    "requestBytes": 1607684,
+    "responseBytes": 1260907,
     "redundantBytes": 110912,
     "echoBytes": 16756,
     "redeliveredBytes": 86904,
@@ -28,18 +28,18 @@
     "exactHeadRereads": 18,
     "manifestCitations": 692,
     "wsHints": 18,
-    "apiStatements": 31438,
-    "apiTxStatements": 26428,
-    "apiLockHoldStatements": 18641,
-    "apiSameKeyRepeats": 2516,
-    "apiPureReadRepeats": 1676,
-    "clientSqlStatements": 66007,
-    "clientSqlInLock": 39859,
-    "clientSqlDurationMs": 11386.3,
-    "clientSqlMutations": 6465,
-    "clientSqlTxControls": 9334,
-    "clientSqlMaxHoldMs": 56.3,
-    "clientSqlMaxWaitMs": 35.2,
+    "apiStatements": 31547,
+    "apiTxStatements": 26501,
+    "apiLockHoldStatements": 18671,
+    "apiSameKeyRepeats": 2520,
+    "apiPureReadRepeats": 1679,
+    "clientSqlStatements": 78755,
+    "clientSqlInLock": 41863,
+    "clientSqlDurationMs": 11318.8,
+    "clientSqlMutations": 6580,
+    "clientSqlTxControls": 9434,
+    "clientSqlMaxHoldMs": 55.9,
+    "clientSqlMaxWaitMs": 34.1,
     "topApiRoutes": [
       {
         "route": "POST /auth/register",
@@ -51,11 +51,11 @@
       },
       {
         "route": "POST /documents/{documentId}/sync",
-        "requests": 207,
-        "statements": 5325,
-        "txStatements": 5118,
-        "lockHoldStatements": 3412,
-        "pureReadRepeats": 377
+        "requests": 209,
+        "statements": 5372,
+        "txStatements": 5163,
+        "lockHoldStatements": 3442,
+        "pureReadRepeats": 381
       },
       {
         "route": "POST /containers/with-metadata-document",
@@ -76,7 +76,7 @@
       {
         "route": "POST /containers/documents/query",
         "requests": 144,
-        "statements": 1680,
+        "statements": 1714,
         "txStatements": 0,
         "lockHoldStatements": 0,
         "pureReadRepeats": 0
@@ -87,219 +87,214 @@
         "statements": 1409,
         "txStatements": 1374,
         "lockHoldStatements": 1367,
-        "pureReadRepeats": 192
+        "pureReadRepeats": 191
       },
       {
         "route": "GET /documents/{documentId}/writer-projection",
-        "requests": 52,
-        "statements": 1333,
-        "txStatements": 1333,
+        "requests": 51,
+        "statements": 1312,
+        "txStatements": 1312,
         "lockHoldStatements": 0,
         "pureReadRepeats": 2
       },
       {
         "route": "GET /containers/{containerId}/writer-projection",
         "requests": 89,
-        "statements": 1307,
-        "txStatements": 1307,
+        "statements": 1308,
+        "txStatements": 1308,
         "lockHoldStatements": 0,
         "pureReadRepeats": 0
       },
       {
         "route": "POST /containers/parent-lanes/query",
-        "requests": 72,
-        "statements": 1063,
-        "txStatements": 1035,
+        "requests": 73,
+        "statements": 1087,
+        "txStatements": 1059,
         "lockHoldStatements": 0,
         "pureReadRepeats": 0
       },
       {
         "route": "GET /principals/{principalType}/{principalId}/policy",
-        "requests": 159,
-        "statements": 905,
-        "txStatements": 905,
+        "requests": 164,
+        "statements": 930,
+        "txStatements": 930,
         "lockHoldStatements": 0,
         "pureReadRepeats": 22
       }
     ],
     "topClientQueries": [
       {
-        "sql": "select \"documents\".\"local_id\", \"documents\".\"document_id\", \"documents\".\"recovery_generation\", \"documents\".\"recovery_document_id\", \"documents\".\"snapshot_end_versi…",
-        "count": 2565,
-        "durationMs": 360.2
+        "sql": "select \"version\", \"state_hash\" from \"principal_policy_checkpoints\" where (\"principal_policy_checkpoints\".\"principal_type\" = ? and \"principal_policy_checkpoints\"…",
+        "count": 8536,
+        "durationMs": 470
       },
       {
-        "sql": "select \"version\", \"state_hash\" from \"principal_policy_checkpoints\" where (\"principal_policy_checkpoints\".\"principal_type\" = ? and \"principal_policy_checkpoints\"…",
-        "count": 2400,
-        "durationMs": 235.7
+        "sql": "select \"id\", \"generation\", \"invalidated_through\" from \"document_discovery_sequence\" limit ?",
+        "count": 3153,
+        "durationMs": 160.6
+      },
+      {
+        "sql": "select \"documents\".\"local_id\", \"documents\".\"document_id\", \"documents\".\"recovery_generation\", \"documents\".\"recovery_document_id\", \"documents\".\"snapshot_end_versi…",
+        "count": 2569,
+        "durationMs": 299.7
       },
       {
         "sql": "select \"principal_id\", \"version\", \"state_hash\" from \"principal_policy_checkpoints\" where (\"principal_policy_checkpoints\".\"principal_type\" = ? and \"principal_pol…",
-        "count": 2235,
-        "durationMs": 60
+        "count": 2233,
+        "durationMs": 52.6
+      },
+      {
+        "sql": "select \"id\", \"organization_id\", \"current_json\", \"after_version\", \"complete\", \"progress\" from \"principal_history_stages\" where \"principal_history_stages\".\"id\" = …",
+        "count": 2229,
+        "durationMs": 157.8
+      },
+      {
+        "sql": "select \"scope_id\", \"organization_id\", \"version\", \"head_json\", \"current_json\", \"progress\", \"root_hash\" from \"principal_history_prefixes\" where \"principal_history…",
+        "count": 1840,
+        "durationMs": 160
       },
       {
         "sql": "select \"update_id\", \"origin\", \"update_data\", \"partial_start_version_vector\", \"partial_end_version_vector\", \"rekey_count\" from \"document_history_updates\" where (…",
-        "count": 1533,
-        "durationMs": 169.9
+        "count": 1134,
+        "durationMs": 110.9
       },
       {
-        "sql": "select \"effective_access_level\", \"id\", \"organization_id\", \"parent_id\", \"metadata_document_id\", \"root_lane_member\", \"system_slot\", COALESCE( \"display_name\", CASE…",
-        "count": 579,
-        "durationMs": 51.8
-      },
-      {
-        "sql": "select \"documents\".\"local_id\", \"documents\".\"document_id\", \"documents\".\"recovery_generation\", \"documents\".\"recovery_document_id\", \"documents\".\"snapshot_end_versi…",
-        "count": 536,
-        "durationMs": 61.7
-      },
-      {
-        "sql": "select distinct \"document_id\" from \"document_container_projection\" where \"document_container_projection\".\"container_id\" in (?) order by \"document_container_proj…",
-        "count": 413,
-        "durationMs": 100
-      },
-      {
-        "sql": "select \"document_projection\".\"local_id\", \"document_projection\".\"document_id\", \"document_projection\".\"container_id\", \"document_projection\".\"document_kind\", \"docu…",
-        "count": 413,
-        "durationMs": 47.4
+        "sql": "select \"epoch\", \"manifest_hash\" from \"access_manifest_checkpoints\" where (\"access_manifest_checkpoints\".\"object_kind\" = ? and \"access_manifest_checkpoints\".\"org…",
+        "count": 549,
+        "durationMs": 31.5
       },
       {
         "sql": "select \"leaf_hash\", \"entry_json\" from \"principal_history_entries\" where (\"principal_history_entries\".\"scope_id\" = ? and \"principal_history_entries\".\"leaf_hash\" …",
         "count": 111,
-        "durationMs": 8
-      },
-      {
-        "sql": "select \"id\", \"organization_id\", \"current_json\", \"after_version\", \"complete\", \"progress\" from \"principal_history_stages\" where \"principal_history_stages\".\"id\" = …",
-        "count": 98,
-        "durationMs": 8.2
+        "durationMs": 5.6
       }
     ],
     "byCanary": [
       {
         "canary": "DeviceFirstOfflineRequestVolume",
-        "wallMs": 6430,
+        "wallMs": 5916,
         "requests": 0,
         "requestBytes": 0,
         "responseBytes": 0,
         "redundantBytes": 0,
         "exactHeadRereads": 0,
-        "apiStatements": 1387,
-        "apiTxStatements": 1018,
+        "apiStatements": 1389,
+        "apiTxStatements": 1019,
         "apiPureReadRepeats": 61,
-        "clientSqlStatements": 2440,
-        "clientSqlMaxHoldMs": 31.9
+        "clientSqlStatements": 3011,
+        "clientSqlMaxHoldMs": 30.2
       },
       {
         "canary": "DualPaneProvider.groupsRequestVolume",
-        "wallMs": 8153,
+        "wallMs": 7662,
         "requests": 75,
-        "requestBytes": 681492,
-        "responseBytes": 502606,
+        "requestBytes": 681592,
+        "responseBytes": 502697,
         "redundantBytes": 35629,
         "exactHeadRereads": 6,
-        "apiStatements": 2514,
+        "apiStatements": 2516,
         "apiTxStatements": 2085,
-        "apiPureReadRepeats": 142,
-        "clientSqlStatements": 4149,
-        "clientSqlMaxHoldMs": 48.8
+        "apiPureReadRepeats": 141,
+        "clientSqlStatements": 5063,
+        "clientSqlMaxHoldMs": 46.2
       },
       {
         "canary": "DualPaneProvider.sharing",
-        "wallMs": 28029,
+        "wallMs": 25941,
         "requests": 42,
         "requestBytes": 104424,
         "responseBytes": 322169,
         "redundantBytes": 32107,
         "exactHeadRereads": 2,
-        "apiStatements": 9586,
-        "apiTxStatements": 8584,
-        "apiPureReadRepeats": 536,
-        "clientSqlStatements": 19473,
-        "clientSqlMaxHoldMs": 48
+        "apiStatements": 9663,
+        "apiTxStatements": 8631,
+        "apiPureReadRepeats": 540,
+        "clientSqlStatements": 23606,
+        "clientSqlMaxHoldMs": 55.9
       },
       {
         "canary": "ExplorerUploadRequestVolume",
-        "wallMs": 4582,
+        "wallMs": 4324,
         "requests": 5,
         "requestBytes": 34558,
         "responseBytes": 2176,
         "redundantBytes": 384,
         "exactHeadRereads": 0,
-        "apiStatements": 1031,
+        "apiStatements": 1032,
         "apiTxStatements": 675,
         "apiPureReadRepeats": 62,
-        "clientSqlStatements": 1463,
-        "clientSqlMaxHoldMs": 33.2
+        "clientSqlStatements": 1710,
+        "clientSqlMaxHoldMs": 29.5
       },
       {
         "canary": "FolderMutationRequestVolume",
-        "wallMs": 7661,
+        "wallMs": 7075,
         "requests": 24,
         "requestBytes": 114602,
         "responseBytes": 44701,
         "redundantBytes": 8832,
         "exactHeadRereads": 6,
-        "apiStatements": 1613,
+        "apiStatements": 1614,
         "apiTxStatements": 1238,
         "apiPureReadRepeats": 82,
-        "clientSqlStatements": 3183,
-        "clientSqlMaxHoldMs": 32.8
+        "clientSqlStatements": 4020,
+        "clientSqlMaxHoldMs": 30.1
       },
       {
         "canary": "GroupMutationRequestVolume",
-        "wallMs": 9199,
+        "wallMs": 8098,
         "requests": 31,
         "requestBytes": 165104,
         "responseBytes": 229222,
         "redundantBytes": 24168,
         "exactHeadRereads": 3,
-        "apiStatements": 2473,
+        "apiStatements": 2474,
         "apiTxStatements": 2046,
         "apiPureReadRepeats": 160,
-        "clientSqlStatements": 4706,
-        "clientSqlMaxHoldMs": 56.3
+        "clientSqlStatements": 5714,
+        "clientSqlMaxHoldMs": 46.2
       },
       {
         "canary": "OrganizationBootstrapRequestVolume",
-        "wallMs": 7009,
+        "wallMs": 6738,
         "requests": 22,
-        "requestBytes": 486105,
-        "responseBytes": 38429,
+        "requestBytes": 486205,
+        "responseBytes": 38520,
         "redundantBytes": 5203,
         "exactHeadRereads": 1,
-        "apiStatements": 1917,
+        "apiStatements": 1918,
         "apiTxStatements": 1508,
         "apiPureReadRepeats": 93,
-        "clientSqlStatements": 3011,
-        "clientSqlMaxHoldMs": 33.8
+        "clientSqlStatements": 3427,
+        "clientSqlMaxHoldMs": 30
       },
       {
         "canary": "PaneReconnectRequestVolume",
-        "wallMs": 14557,
+        "wallMs": 13576,
         "requests": 19,
         "requestBytes": 5127,
         "responseBytes": 62073,
         "redundantBytes": 2424,
         "exactHeadRereads": 0,
-        "apiStatements": 3079,
+        "apiStatements": 3081,
         "apiTxStatements": 2545,
         "apiPureReadRepeats": 131,
-        "clientSqlStatements": 7026,
-        "clientSqlMaxHoldMs": 30.9
+        "clientSqlStatements": 8554,
+        "clientSqlMaxHoldMs": 29.7
       },
       {
         "canary": "PaneRestartRequestVolume",
-        "wallMs": 44839,
+        "wallMs": 44116,
         "requests": 42,
         "requestBytes": 16072,
         "responseBytes": 59349,
         "redundantBytes": 2165,
         "exactHeadRereads": 0,
-        "apiStatements": 7838,
-        "apiTxStatements": 6729,
+        "apiStatements": 7860,
+        "apiTxStatements": 6754,
         "apiPureReadRepeats": 409,
-        "clientSqlStatements": 20556,
-        "clientSqlMaxHoldMs": 32.9
+        "clientSqlStatements": 23650,
+        "clientSqlMaxHoldMs": 29.8
       }
     ]
   }

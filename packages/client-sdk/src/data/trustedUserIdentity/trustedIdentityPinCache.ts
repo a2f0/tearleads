@@ -12,7 +12,7 @@ const pinCache = createExecSqlTableReadCache<TrustedUserIdentityPin>(
 );
 
 function pinCacheKey(identityTrustDomain: string, userId: string): string {
-  return `${identityTrustDomain}\0${userId}`;
+  return JSON.stringify([identityTrustDomain, userId]);
 }
 
 export function trustedIdentityPinReadEpoch(execSql: ExecSql): number | null {

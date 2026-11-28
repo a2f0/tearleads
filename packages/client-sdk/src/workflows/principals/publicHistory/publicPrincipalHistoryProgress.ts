@@ -21,6 +21,7 @@ import {
   principalHistoryStageId,
   principalHistoryStageProtection,
 } from "../../../data/principals/principalHistoryStageProtection";
+import { currentSqlTableEpoch } from "../../../data/sqlite/readCache/execSqlTableReadCache";
 import {
   PublicHistoryAuthorityUnavailableError,
   parsePublicHistoryAuthority,
@@ -45,6 +46,7 @@ async function restorePublicPrefix(
   scopeId: string,
   id: string,
   stored: StoredPrincipalHistoryPrefix | null,
+  cachedPrefixEpoch: number | null,
 ): Promise<PublicPrincipalHistoryProgress | null> {
   if (!stored) return null;
   const head = input.source.head;
@@ -83,6 +85,7 @@ async function restorePublicPrefix(
         saved: null,
         cachedPrefix: prefix,
         cachedPrefixRootHash: stored.rootHash,
+        cachedPrefixEpoch,
         authorityReference,
       };
     }
@@ -108,6 +111,21 @@ function finishesSavedHistory(
   head: PublicPrincipalHistoryOptions["source"]["head"],
 ): restored is Extract<RestoredVerifier, { ok: true }> {
   return restored.ok && (!complete || restored.value.finish(head).ok);
+}
+
+async function loadReusablePublicPrefix(
+  input: PublicPrincipalHistoryOptions,
+  scopeId: string,
+  id: string,
+): Promise<PublicPrincipalHistoryProgress | null> {
+  const cachedPrefixEpoch = currentSqlTableEpoch(
+    input.execSql,
+    "principal_history_prefixes",
+  );
+  const stored = await new PrincipalHistoryRepository(
+    input.execSql,
+  ).loadPrincipalHistoryPrefixWithRootHash(scopeId);
+  return restorePublicPrefix(input, scopeId, id, stored, cachedPrefixEpoch);
 }
 
 export async function restorePublicPrincipalHistoryProgress(
@@ -159,6 +177,7 @@ export async function restorePublicPrincipalHistoryProgress(
           saved,
           cachedPrefix: null,
           cachedPrefixRootHash: null,
+          cachedPrefixEpoch: null,
           authorityReference,
         };
       }
@@ -169,14 +188,7 @@ export async function restorePublicPrincipalHistoryProgress(
       ).discardPrincipalHistoryStage(saved, current);
   }
   const prefix = allowReuse
-    ? await restorePublicPrefix(
-        input,
-        scopeId,
-        id,
-        await new PrincipalHistoryRepository(
-          input.execSql,
-        ).loadPrincipalHistoryPrefixWithRootHash(scopeId),
-      )
+    ? await loadReusablePublicPrefix(input, scopeId, id)
     : null;
   if (prefix) return prefix;
   return {
@@ -188,6 +200,7 @@ export async function restorePublicPrincipalHistoryProgress(
     saved: null,
     cachedPrefix: null,
     cachedPrefixRootHash: null,
+    cachedPrefixEpoch: null,
     authorityReference: null,
   };
 }
@@ -210,6 +223,7 @@ async function rejectedCompletedPrefix(
       progress.scopeId,
       progress.id,
       stored,
+      null,
     );
     if (!cached?.completedHead) return null;
     const finished = cached.verifier.finish(cached.completedHead);

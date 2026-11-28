@@ -1,48 +1,53 @@
 /**
- * Connection-scoped, write-epoch-guarded read cache for hot client SQLite
- * tables. Pure leaf module (no imports from sqlExec or runtime) so dependency
- * direction stays acyclic.
+ * Connection-scoped, write-epoch-guarded read cache for cross-tab-safe
+ * immutable/content-addressed client SQLite tables (plus epoch tracking for
+ * warm prefix hints). Pure leaf module (no imports from sqlExec or runtime) so
+ * dependency direction stays acyclic.
  *
- * Correctness invariants:
- * 1. Every mutating statement (`INSERT`/`UPDATE`/`DELETE`/`REPLACE`/DDL/
- *    `ROLLBACK`) executed on a physical connection bumps the write epoch of
- *    affected tables both before and after execution.
- * 2. Reads inside an open SQLite transaction (`inTransaction === true`) bypass
- *    the cache completely — they neither read from nor write to it — preserving
- *    transaction visibility and rollback isolation.
- * 3. A read outside a transaction captures `epochBefore` before querying SQLite
- *    and populates the cache only if the table epoch is still `epochBefore` and
- *    no transaction is open when the query completes, preventing a stale read
- *    from overwriting a concurrent write.
+ * Security & cross-tab invariant:
+ * Only tables whose positive rows are cryptographically content-addressed or
+ * immutable once committed (`trusted_user_identity_pins`,
+ * `principal_history_entries`, `principal_history_nodes`,
+ * `organization_founders`) are cached across statements. Mutable security
+ * anchors (`principal_policy_checkpoints`, `access_manifest_checkpoints`,
+ * `document_discovery_sequence`) and mutable recovery tables are NOT cached so
+ * multi-tab / multi-connection writers can never leave stale pins or fences.
  */
+
+import {
+  classifySqlTransactionStatement,
+  isCreateTriggerStatement,
+  isReadOnlyPragma,
+  leadingSqlKeyword,
+  type SqlTxBoundary,
+  splitSqlStatements,
+} from "./sqlStatementScan";
 
 export type CachedSqlTable =
   | "trusted_user_identity_pins"
-  | "principal_policy_checkpoints"
-  | "access_manifest_checkpoints"
   | "principal_history_entries"
   | "principal_history_nodes"
-  | "principal_history_stages"
-  | "principal_history_prefixes"
-  | "document_discovery_sequence"
-  | "organization_founders";
+  | "organization_founders"
+  | "principal_history_prefixes";
 
 const TRACKED_TABLES: readonly CachedSqlTable[] = [
   "trusted_user_identity_pins",
-  "principal_policy_checkpoints",
-  "access_manifest_checkpoints",
   "principal_history_entries",
   "principal_history_nodes",
-  "principal_history_stages",
-  "principal_history_prefixes",
-  "document_discovery_sequence",
   "organization_founders",
+  "principal_history_prefixes",
 ];
 
 const DEFAULT_MAX_ENTRIES = 512;
 
+type RawTxFrame =
+  | { readonly kind: "begin" }
+  | { readonly kind: "savepoint"; readonly name: string };
+
 const epochsByConnection = new WeakMap<object, Map<CachedSqlTable, number>>();
-const rawTxDepthByConnection = new WeakMap<object, number>();
+const rawTxStackByConnection = new WeakMap<object, RawTxFrame[]>();
+const inFlightTxOpsByConnection = new WeakMap<object, number>();
+const connectionHasTrigger = new WeakSet<object>();
 
 function epochsFor(connection: object): Map<CachedSqlTable, number> {
   let epochs = epochsByConnection.get(connection);
@@ -64,22 +69,9 @@ function bumpAllTables(epochs: Map<CachedSqlTable, number>): void {
   for (const table of TRACKED_TABLES) bumpTable(epochs, table);
 }
 
-function leadingKeyword(sql: string): string {
-  const trimmed = sql.trimStart();
-  if (trimmed.startsWith("--") || trimmed.startsWith("/*")) return "";
-  let end = 0;
-  while (end < trimmed.length && trimmed.charCodeAt(end) > 32) {
-    const ch = trimmed.charCodeAt(end);
-    if (ch === 40 || ch === 59) break;
-    end += 1;
-  }
-  return trimmed.slice(0, end).toUpperCase();
-}
-
-const READ_ONLY_KEYWORDS = new Set([
+const PURE_READ_KEYWORDS = new Set([
   "SELECT",
   "EXPLAIN",
-  "PRAGMA",
   "BEGIN",
   "COMMIT",
   "END",
@@ -97,71 +89,148 @@ const GLOBAL_INVALIDATION_KEYWORDS = new Set([
   "VACUUM",
 ]);
 
+const WRITE_DML_KEYWORDS = new Set([
+  "INSERT",
+  "UPDATE",
+  "DELETE",
+  "REPLACE",
+  "WITH",
+]);
+
 const WRITE_DML_PATTERN = /\b(?:insert|update|delete|replace)\b/i;
-const RAW_BEGIN_PATTERN = /^\s*BEGIN\b/i;
-const RAW_COMMIT_PATTERN = /^\s*(?:COMMIT|END)\b/i;
-const RAW_ROLLBACK_PATTERN = /^\s*ROLLBACK\b(?!\s+TO\b)/i;
 
-export function classifyRawSqlTransaction(
-  sql: string,
-): "begin" | "commit" | "rollback" | null {
-  if (RAW_BEGIN_PATTERN.test(sql)) return "begin";
-  if (RAW_COMMIT_PATTERN.test(sql)) return "commit";
-  if (RAW_ROLLBACK_PATTERN.test(sql)) return "rollback";
-  return null;
-}
-
-export function adjustRawSqlTransactionDepth(
+function recordSingleStatementMutation(
   connection: object,
-  delta: 1 | -1,
+  statement: string,
 ): void {
-  const next = (rawTxDepthByConnection.get(connection) ?? 0) + delta;
-  if (next > 0) rawTxDepthByConnection.set(connection, next);
-  else rawTxDepthByConnection.delete(connection);
-}
-
-export function hasOpenRawSqlTransaction(connection: object): boolean {
-  return (rawTxDepthByConnection.get(connection) ?? 0) > 0;
-}
-
-/**
- * Bumps write epochs on `connection` for any tracked table potentially modified
- * by `sql`. Fast-paths pure `SELECT` and transaction-control reads.
- */
-export function recordSqlTableMutation(connection: object, sql: string): void {
-  const keyword = leadingKeyword(sql);
-  if (READ_ONLY_KEYWORDS.has(keyword)) return;
+  if (isCreateTriggerStatement(statement)) {
+    connectionHasTrigger.add(connection);
+    const epochs = epochsByConnection.get(connection);
+    if (epochs) bumpAllTables(epochs);
+    return;
+  }
+  const keyword = leadingSqlKeyword(statement);
+  if (PURE_READ_KEYWORDS.has(keyword)) return;
+  if (keyword === "PRAGMA" && isReadOnlyPragma(statement)) return;
   const epochs = epochsByConnection.get(connection);
   if (!epochs) return;
-  if (GLOBAL_INVALIDATION_KEYWORDS.has(keyword)) {
+  if (
+    GLOBAL_INVALIDATION_KEYWORDS.has(keyword) ||
+    keyword === "PRAGMA" ||
+    !WRITE_DML_KEYWORDS.has(keyword)
+  ) {
     bumpAllTables(epochs);
     return;
   }
-  if (keyword === "WITH" && !WRITE_DML_PATTERN.test(sql)) return;
-  const lower = sql.toLowerCase();
-  let matched = false;
+  if (keyword === "WITH" && !WRITE_DML_PATTERN.test(statement)) return;
+  if (connectionHasTrigger.has(connection)) {
+    bumpAllTables(epochs);
+    return;
+  }
+  const lower = statement.toLowerCase();
   for (const table of TRACKED_TABLES) {
-    if (lower.includes(table)) {
-      bumpTable(epochs, table);
-      matched = true;
+    if (lower.includes(table)) bumpTable(epochs, table);
+  }
+}
+
+function findLastSavepointIndex(
+  stack: readonly RawTxFrame[],
+  name: string,
+): number {
+  for (let index = stack.length - 1; index >= 0; index -= 1) {
+    const frame = stack[index];
+    if (frame?.kind === "savepoint" && frame.name === name) return index;
+  }
+  return -1;
+}
+
+function applyRawTxBoundary(connection: object, boundary: SqlTxBoundary): void {
+  const stack = rawTxStackByConnection.get(connection) ?? [];
+  if (boundary.kind === "begin") {
+    stack.push({ kind: "begin" });
+    rawTxStackByConnection.set(connection, stack);
+    return;
+  }
+  if (boundary.kind === "savepoint") {
+    stack.push({ kind: "savepoint", name: boundary.name });
+    rawTxStackByConnection.set(connection, stack);
+    return;
+  }
+  if (boundary.kind === "commit" || boundary.kind === "rollback") {
+    rawTxStackByConnection.delete(connection);
+    return;
+  }
+  const index = findLastSavepointIndex(stack, boundary.name);
+  if (index === -1) return;
+  stack.length = boundary.kind === "release" ? index : index + 1;
+  if (stack.length === 0) rawTxStackByConnection.delete(connection);
+}
+
+export interface SqlExecutionTracking {
+  readonly boundaries: readonly SqlTxBoundary[];
+  readonly statements: readonly string[];
+}
+
+export function beginSqlExecutionTracking(
+  connection: object,
+  sql: string,
+): SqlExecutionTracking {
+  const statements = splitSqlStatements(sql);
+  const boundaries: SqlTxBoundary[] = [];
+  for (const statement of statements) {
+    recordSingleStatementMutation(connection, statement);
+    const boundary = classifySqlTransactionStatement(statement);
+    if (boundary) boundaries.push(boundary);
+  }
+  if (boundaries.length > 0) {
+    inFlightTxOpsByConnection.set(
+      connection,
+      (inFlightTxOpsByConnection.get(connection) ?? 0) + 1,
+    );
+  }
+  return { boundaries, statements };
+}
+
+export function finishSqlExecutionTracking(
+  connection: object,
+  tracking: SqlExecutionTracking,
+  succeeded: boolean,
+): void {
+  if (tracking.boundaries.length > 0) {
+    const remaining = (inFlightTxOpsByConnection.get(connection) ?? 1) - 1;
+    if (remaining > 0) inFlightTxOpsByConnection.set(connection, remaining);
+    else inFlightTxOpsByConnection.delete(connection);
+    if (succeeded) {
+      for (const boundary of tracking.boundaries) {
+        applyRawTxBoundary(connection, boundary);
+      }
+    } else if (tracking.boundaries.some((b) => b.kind === "rollback")) {
+      rawTxStackByConnection.delete(connection);
     }
   }
-  if (
-    !matched &&
-    keyword !== "INSERT" &&
-    keyword !== "UPDATE" &&
-    keyword !== "DELETE" &&
-    keyword !== "REPLACE" &&
-    keyword !== "WITH"
-  ) {
-    bumpAllTables(epochs);
+  for (const statement of tracking.statements) {
+    recordSingleStatementMutation(connection, statement);
   }
+}
+
+export function hasOpenRawSqlTransaction(connection: object): boolean {
+  return (
+    (inFlightTxOpsByConnection.get(connection) ?? 0) > 0 ||
+    (rawTxStackByConnection.get(connection)?.length ?? 0) > 0
+  );
 }
 
 export function invalidateAllSqlTableReadCaches(connection: object): void {
   const epochs = epochsByConnection.get(connection);
   if (!epochs) return;
   bumpAllTables(epochs);
+}
+
+export function readSqlTableEpoch(
+  connection: object,
+  table: CachedSqlTable,
+): number {
+  return epochsFor(connection).get(table) ?? 0;
 }
 
 export type CachedTableLookup<V> =
