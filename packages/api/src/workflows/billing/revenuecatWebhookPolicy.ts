@@ -115,7 +115,7 @@ export function isStripeEventSupersededByNative(
  * its already licensed fixed-tier capacity (including from the durable Stripe
  * seat row when a prior revoke reset `organization_billing.seat_count` to 0).
  */
-export async function resolveLockedStripeTierFallback(input: {
+async function resolveLockedStripeTierFallback(input: {
   readonly allowSandboxEvents: boolean;
   readonly billing: LockedBillingIdentity | undefined;
   readonly event: RevenueCatWebhookEvent;
@@ -188,7 +188,7 @@ export async function resolveLockedStripeTierFallback(input: {
   });
 }
 
-export type LockedStripeTierFallbackOutcome =
+type LockedStripeTierFallbackOutcome =
   | {
       readonly kind: "grant";
       readonly transition: RevenueCatBillingTransition;
