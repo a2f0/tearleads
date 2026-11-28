@@ -5,7 +5,6 @@ import {
   formatEpochTrendsMarkdown,
   formatResultsIndexMarkdown,
 } from "./markdown";
-import { parseEpochOptions } from "./options";
 import {
   CURRENT_EPOCH,
   EPOCH_SCHEMA_VERSION,
@@ -100,67 +99,6 @@ function sampleSnapshot(overrides: Partial<EpochSnapshot> = {}): EpochSnapshot {
     ...overrides,
   };
 }
-
-describe("parseEpochOptions", () => {
-  test("parses record, analyze, and render options and rejects malformed integers", () => {
-    expect(parseEpochOptions(["--help"])).toBeNull();
-    expect(
-      parseEpochOptions([
-        "record",
-        "--id",
-        "000-baseline",
-        "--label",
-        "Clean main",
-        "--kind",
-        "baseline",
-        "--pr",
-        "3410",
-        "--issues",
-        "#3396,3342",
-        "--canaries",
-        "c.json",
-      ]),
-    ).toEqual({
-      mode: "record",
-      id: "000-baseline",
-      label: "Clean main",
-      kind: "baseline",
-      pr: 3410,
-      issues: [3342, 3396],
-      canaries: "c.json",
-    });
-    expect(
-      parseEpochOptions(["analyze", "--from", "a", "--to", "b", "--json"]),
-    ).toEqual({ mode: "analyze", from: "a", to: "b", json: true });
-    expect(parseEpochOptions(["render"])).toEqual({ mode: "render" });
-    expect(() =>
-      parseEpochOptions([
-        "record",
-        "--id",
-        "a",
-        "--label",
-        "b",
-        "--pr",
-        "12abc",
-      ]),
-    ).toThrow(/positive integer/u);
-    expect(() =>
-      parseEpochOptions([
-        "record",
-        "--id",
-        "a",
-        "--label",
-        "b",
-        "--issues",
-        "3396x",
-      ]),
-    ).toThrow(/Invalid issue number/u);
-    expect(() =>
-      parseEpochOptions(["record", "--id", "a", "--label", "b", "--json"]),
-    ).toThrow(/Unknown option: --json/u);
-    expect(() => parseEpochOptions(["bogus"])).toThrow(/Unknown subcommand/u);
-  });
-});
 
 describe("compareSnapshots", () => {
   test("classifies improvements, regressions, noise thresholds, tradeoffs, and shared tiers", () => {

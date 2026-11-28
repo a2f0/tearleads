@@ -333,4 +333,117 @@ describe("runEpochCommand", () => {
       ),
     ).rejects.toThrow(/different revisions/u);
   });
+
+  test("supports multi-epoch rollover, latest-epoch default, README preservation, and cross-epoch analyze", async () => {
+    const dir = await makeTempDir();
+    const resultsDir = join(dir, "results");
+    const plans0 = join(dir, "plans-0.json");
+    const plans1 = join(dir, "plans-1.json");
+    const plans2 = join(dir, "plans-2.json");
+    await Promise.all([
+      writeSamplePlans(3, plans0),
+      writeSamplePlans(1, plans1),
+      writeSamplePlans(0, plans2),
+    ]);
+
+    const host = { repoRoot: dir, resultsDir, print: () => undefined };
+    await runEpochCommand(
+      [
+        "record",
+        "--id",
+        "000-baseline",
+        "--label",
+        "Epoch 2 base",
+        "--kind",
+        "baseline",
+        "--plans",
+        plans0,
+      ],
+      host,
+    );
+    await runEpochCommand(
+      [
+        "record",
+        "--id",
+        "001-final",
+        "--label",
+        "Epoch 2 final",
+        "--kind",
+        "final",
+        "--plans",
+        plans1,
+      ],
+      host,
+    );
+
+    // Start Epoch 3 explicitly; subsequent omitted --epoch calls target Epoch 3.
+    await runEpochCommand(
+      [
+        "record",
+        "--epoch",
+        "3",
+        "--id",
+        "000-baseline",
+        "--label",
+        "Epoch 3 base",
+        "--kind",
+        "baseline",
+        "--plans",
+        plans1,
+      ],
+      host,
+    );
+    await runEpochCommand(
+      [
+        "record",
+        "--id",
+        "001-next",
+        "--label",
+        "Epoch 3 next",
+        "--plans",
+        plans2,
+      ],
+      host,
+    );
+
+    const epoch3Manifest = JSON.parse(
+      await readFile(join(resultsDir, "epoch-3/manifest.json"), "utf8"),
+    ) as EpochManifest;
+    expect(epoch3Manifest.epoch).toBe(3);
+    expect(epoch3Manifest.entries.map((e) => e.id)).toEqual([
+      "000-baseline",
+      "001-next",
+    ]);
+
+    // Re-rendering Epoch 2 keeps README.md anchored to the latest Epoch 3 and lists both epochs.
+    await runEpochCommand(["render", "--epoch", "2"], host);
+    const readme = await readFile(join(resultsDir, "README.md"), "utf8");
+    expect(readme).toContain("**Epoch 3**");
+    expect(readme).toContain("## Epochs");
+    expect(readme).toContain("[Epoch 3](epoch-3/TRENDS.md)");
+    expect(readme).toContain("[Epoch 2](epoch-2/TRENDS.md)");
+
+    // Cross-epoch analyze defaults to latest of --from-epoch -> latest of --to-epoch.
+    const crossOut: string[] = [];
+    expect(
+      await runEpochCommand(
+        ["analyze", "--from-epoch", "2", "--to-epoch", "3"],
+        { ...host, print: (line) => crossOut.push(line) },
+      ),
+    ).toBe(0);
+    expect(crossOut.join("\n")).toContain(
+      "# Cross-Epoch Comparison: Epoch 2 `001-final` -> Epoch 3 `001-next`",
+    );
+
+    // Non-existent epoch fails cleanly on render and analyze without creating empty dirs.
+    await expect(
+      runEpochCommand(["render", "--epoch", "99"], host),
+    ).rejects.toThrow(/No Epoch 99 snapshots/u);
+    await expect(
+      runEpochCommand(
+        ["analyze", "--from-epoch", "2", "--to-epoch", "99"],
+        host,
+      ),
+    ).rejects.toThrow(/Need at least 1 recorded Epoch 99/u);
+  });
 });

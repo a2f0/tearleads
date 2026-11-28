@@ -12,13 +12,14 @@ cross-dimension tradeoff analysis.
 ## Commands
 
 ```sh
-bun run perf:epoch record --id <seq-slug> --label '<description>' \
+bun run perf:epoch record [--epoch <n>] --id <seq-slug> --label '<description>' \
   --canaries .test_files/performance/canaries-<id>.json \
   --inventory .test_files/performance/inventory-<ts>.json \
   --plans .test_files/performance/plans-<id>.json \
   --scenarios .test_files/performance/scenarios-<id>.json
 bun run perf:epoch analyze --from 000-baseline --to <latest-id>
-bun run perf:epoch render
+bun run perf:epoch analyze --from-epoch <n> --to-epoch <m>
+bun run perf:epoch render [--epoch <n>]
 ```
 
 ## Epoch 2 Scorecard (`000-baseline` -> `007-final-sweep`)
