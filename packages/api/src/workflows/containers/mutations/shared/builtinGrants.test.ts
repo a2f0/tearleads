@@ -276,7 +276,7 @@ test("the derived metadata grants are refused through the reserved-root check", 
   ).toBe(1);
 });
 
-test("the roster-profile container stays under root with Admins-only access", async () => {
+test("the roster-profile container stays under root without non-Admins direct grants", async () => {
   const org = await registeredOrganization();
   const rosterSlot = organizationRosterProfileContainerSystemSlot(
     org.organizationId,

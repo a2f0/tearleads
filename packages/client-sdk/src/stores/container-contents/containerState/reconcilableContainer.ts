@@ -1,3 +1,4 @@
+import { organizationRosterProfileContainerSystemSlot } from "@tearleads/validators/containerSystemSlot";
 import type { ContainerNode } from "../types";
 
 /**
@@ -22,12 +23,41 @@ export function isRemoteBackedContainerNode(
 }
 
 /**
+ * Whether the server's container-document listing serves documents held in
+ * this container for this device's effective access level.
+ *
+ * The server serves bound roster profiles only when the caller holds `admin`
+ * access on the organization's `Roster Profiles` container. A non-admin who
+ * inherited `read` or `write` from the organization root always receives an
+ * empty listing for those profiles, so listing coverage must not vouch for
+ * them and reconciliation should not list that lane until access reaches
+ * `admin`.
+ */
+function listsHeldDocuments(
+  node: Pick<
+    ContainerNode,
+    "effectiveAccessLevel" | "organizationId" | "systemSlot"
+  >,
+): boolean {
+  return (
+    !node.systemSlot ||
+    !node.organizationId ||
+    node.systemSlot !==
+      organizationRosterProfileContainerSystemSlot(node.organizationId) ||
+    node.effectiveAccessLevel === "admin"
+  );
+}
+
+/**
  * Whether generic document reconciliation may safely list this container.
  *
  * Every container joins generic reconciliation only after remote creation has
- * given it a metadata document id. This keeps local-first roots and children
- * out of an HTTP lane that cannot exist yet, while still letting another device
- * rematerialize Contacts, Trash, and other system data.
+ * given it a metadata document id, and only when the server's document listing
+ * actually serves the documents it holds for this device's access level. This
+ * keeps local-first roots and children out of an HTTP lane that cannot exist
+ * yet, keeps non-admin `Roster Profiles` readers from treating withheld empty
+ * listings as coverage, and still lets another device rematerialize Contacts,
+ * Trash, and admin roster profiles.
  */
 export function isReconcilableContainerNode(
   node: Pick<
@@ -44,6 +74,10 @@ export function isReconcilableContainerNode(
   // committed; attempting to list it can only produce a 404. This applies to
   // the pre-auth local root just as much as to a local system container.
   if (!isRemoteBackedContainerNode(node)) {
+    return false;
+  }
+
+  if (!listsHeldDocuments(node)) {
     return false;
   }
 

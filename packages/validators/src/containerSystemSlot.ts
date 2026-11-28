@@ -66,7 +66,9 @@ export function isNullableContainerSystemSlot(
 }
 
 /**
- * The slot of an organization's Admins-scoped roster profile container.
+ * The slot of an organization's roster profile container (kept under the
+ * organization root without non-Admins direct grants; its document listing
+ * serves bound roster profiles only to callers with container `admin` access).
  */
 export function organizationRosterProfileContainerSystemSlot(
   organizationId: string,

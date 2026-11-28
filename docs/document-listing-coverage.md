@@ -99,12 +99,16 @@ adding an update. The mechanism is the one
   before it applied. A lane the sweep cannot list also has every
   registered document probed at once, and keeps a force for its retry. The
   worst case is the earlier cost, never a refusal.
-- Roster profiles. Bound roster profiles live exclusively in an
-  organization's Admins-scoped `Roster Profiles` system container. The server
-  serves them when an admin lists that container and withholds them from
-  non-admins and from every other container, so an admin's listing of the
-  `Roster Profiles` container vouches for its documents like any other
-  reconcilable container.
+- Roster profiles. Bound roster profiles live in an organization's
+  `Roster Profiles` system container, which stays under the organization root
+  without non-Admins direct grants (root grants still inherit down the
+  container tree). The server serves bound roster profiles only when a caller
+  with container `admin` access lists that container itself, and withholds them
+  from `read`/`write` callers and from every other container. Client listing
+  coverage and document-lane debt match that `effectiveAccessLevel === "admin"`
+  gate: an admin's listing vouches for the container's documents like any other
+  reconcilable container, while a `read`/`write` caller neither owes a listing
+  nor treats the withheld empty listing as coverage.
 - Withheld cursors. A listing owes a read only to a row it is served, and a
   row behind its lane's watermark is not served again. A record that holds a
   [processed cursor its next pull withholds](./advisory-op-spans.md#the-processed-cursor)

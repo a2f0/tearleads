@@ -169,10 +169,16 @@ test("the catch-up asks the scope's tree crawl whether it vouches", async () => 
   expect(await settled).toBe(true);
 });
 
-test("listing coverage includes reconcilable system containers, including roster profiles", () => {
+test("listing coverage includes reconcilable system containers and covers roster profiles only at admin access", () => {
   const organizationId = "organization-1";
-  const node = (id: string, systemSlot: string | null) => ({
-    effectiveAccessLevel: "admin",
+  const rosterSlot =
+    organizationRosterProfileContainerSystemSlot(organizationId);
+  const node = (
+    id: string,
+    systemSlot: string | null,
+    effectiveAccessLevel: "admin" | "read" | "write" = "admin",
+  ) => ({
+    effectiveAccessLevel,
     id,
     metadataDocumentId: `metadata-${id}`,
     organizationId,
@@ -183,10 +189,9 @@ test("listing coverage includes reconcilable system containers, including roster
       containers: [
         node("folder", null),
         node("contacts", "sys_v1_contacts"),
-        node(
-          "roster-profiles",
-          organizationRosterProfileContainerSystemSlot(organizationId),
-        ),
+        node("roster-profiles-admin", rosterSlot, "admin"),
+        node("roster-profiles-read", rosterSlot, "read"),
+        node("roster-profiles-write", rosterSlot, "write"),
         {
           effectiveAccessLevel: "admin",
           id: "local-only",
@@ -212,7 +217,9 @@ test("listing coverage includes reconcilable system containers, including roster
 
   expect(coverage.coversContainer("folder")).toBe(true);
   expect(coverage.coversContainer("contacts")).toBe(true);
-  expect(coverage.coversContainer("roster-profiles")).toBe(true);
+  expect(coverage.coversContainer("roster-profiles-admin")).toBe(true);
+  expect(coverage.coversContainer("roster-profiles-read")).toBe(false);
+  expect(coverage.coversContainer("roster-profiles-write")).toBe(false);
   expect(coverage.coversContainer("local-only")).toBe(false);
   remove();
 });

@@ -9,7 +9,7 @@ import {
 import { organizationRosterProfileContainerSystemSlot } from "@tearleads/validators/containerSystemSlot";
 import { eq } from "drizzle-orm";
 import {
-  touchContainersForDocument,
+  touchContainers,
   touchDocumentAndLinkedContainers,
 } from "./documentRows";
 
@@ -127,7 +127,7 @@ test("roster profile and metadata writes republish the roster profile container"
   // Writing a roster profile document republishes its roster container so
   // admin devices discover new and updated roster profiles in the background.
   await db.transaction((tx) =>
-    touchContainersForDocument(tx, {
+    touchDocumentAndLinkedContainers(tx, {
       documentId: rosterProfileDocId,
       linkedContainerIds: [rosterContainerId],
       organizationId,
@@ -140,7 +140,7 @@ test("roster profile and metadata writes republish the roster profile container"
 
   // Writing an ordinary document republishes every linked container.
   await db.transaction((tx) =>
-    touchContainersForDocument(tx, {
+    touchDocumentAndLinkedContainers(tx, {
       documentId: regularDocId,
       linkedContainerIds: [rosterContainerId, regularContainerId],
       organizationId,
@@ -154,16 +154,24 @@ test("roster profile and metadata writes republish the roster profile container"
     secondStamp.toISOString(),
   );
 
-  // Updating the roster container's own metadata document republishes it too.
+  // Calling touchContainers directly also republishes the roster container.
   await db.transaction((tx) =>
-    touchContainersForDocument(tx, {
-      documentId: rosterMetadataDocId,
-      linkedContainerIds: [rosterContainerId],
-      organizationId,
-      updatedAt: thirdStamp,
-    }),
+    touchContainers(tx, [rosterContainerId], thirdStamp),
   );
   expect(await readContainerUpdatedAt(rosterContainerId)).toBe(
     thirdStamp.toISOString(),
+  );
+
+  // Updating the roster container's own metadata document republishes it too.
+  await db.transaction((tx) =>
+    touchDocumentAndLinkedContainers(tx, {
+      documentId: rosterMetadataDocId,
+      linkedContainerIds: [rosterContainerId],
+      organizationId,
+      updatedAt: firstStamp,
+    }),
+  );
+  expect(await readContainerUpdatedAt(rosterContainerId)).toBe(
+    firstStamp.toISOString(),
   );
 });

@@ -279,13 +279,17 @@ Explorer presentation loaders read the SQLite projection only. They do not
 reconcile as a cold-miss fallback; the latched demand catch-up above is the one
 network owner and repaints consumers after the atomic projection update.
 Roster and attribution display names are joined only from already-persisted
-local contact summaries. Roster profiles carry member PII kept to an
-organization's administrators: the `Roster Profiles` system container stays
-under the organization root with Admins-only access, and container document
-listings serve bound roster profiles only when an admin lists that container
-itself (withholding them from non-admins and from every other container).
+local contact summaries. Roster profiles carry member PII: the
+`Roster Profiles` system container stays under the organization root without
+non-Admins direct grants (grants on the organization root still inherit down
+the container tree), and container document listings serve bound roster
+profiles only when a caller with container `admin` access lists that container
+itself (withholding them from `read`/`write` callers and from every other
+container).
 Admin devices therefore discover and pull new and updated roster profiles in
-the background through normal container-document sync. When Org Manager mounts
+the background through normal container-document sync, while non-admin
+`read`/`write` callers neither owe document-lane listings for that container
+nor treat its empty listing as coverage. When Org Manager mounts
 for an admin before background sync has persisted every profile, it still
 falls back to pulling missing rows (one at a time, at most 32 per roster
 load), binding each beneath the existing roster-profile container without

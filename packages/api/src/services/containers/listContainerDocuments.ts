@@ -243,33 +243,30 @@ function currentContainerDocumentsQuery(input: {
     input.watermark,
   );
   // Container metadata documents sync through the container tree itself and
-  // are always excluded. Roster profile documents carry member PII kept to
-  // organization admins: they are served only when an admin lists the
-  // organization's Roster Profiles container itself, and withheld everywhere
-  // else as defense-in-depth. The organization profile document lives in the
-  // Members-granted metadata container and is served there through the same
-  // container access gate.
-  if (input.includeRosterProfileDocuments) {
-    return baseQuery
-      .where(sql`
-      ${accessManifestHeads.objectKind} = ${"document"}
-      and ${containerMetadataDocuments.documentId} is null
-      ${watermarkSql}
-    `)
-      .orderBy(asc(documents.discoveryOrder), asc(documents.id))
-      .limit(input.limit + 1);
-  }
-  return baseQuery
-    .leftJoin(
-      organizationRosterEntries,
-      eq(organizationRosterEntries.profileDocumentId, documents.id),
-    )
-    .where(sql`
-      ${accessManifestHeads.objectKind} = ${"document"}
-      and ${containerMetadataDocuments.documentId} is null
-      and ${organizationRosterEntries.profileDocumentId} is null
-      ${watermarkSql}
-    `)
+  // are always excluded. Roster profile documents carry member PII: they are
+  // served only when a caller with container `admin` access lists the
+  // organization's Roster Profiles container itself, and withheld from
+  // `read`/`write` callers and from every other container. The organization
+  // profile document lives in the Members-granted metadata container and is
+  // served there through the same container access gate.
+  const filteredQuery = input.includeRosterProfileDocuments
+    ? baseQuery.where(sql`
+        ${accessManifestHeads.objectKind} = ${"document"}
+        and ${containerMetadataDocuments.documentId} is null
+        ${watermarkSql}
+      `)
+    : baseQuery
+        .leftJoin(
+          organizationRosterEntries,
+          eq(organizationRosterEntries.profileDocumentId, documents.id),
+        )
+        .where(sql`
+          ${accessManifestHeads.objectKind} = ${"document"}
+          and ${containerMetadataDocuments.documentId} is null
+          and ${organizationRosterEntries.profileDocumentId} is null
+          ${watermarkSql}
+        `);
+  return filteredQuery
     .orderBy(asc(documents.discoveryOrder), asc(documents.id))
     .limit(input.limit + 1);
 }
@@ -445,6 +442,9 @@ export async function listContainerDocuments(
     context,
   );
   const containerState = containerAccess.verifiedPath.at(-1)?.state;
+  // Container `admin` access (held by Admins group members and any explicit
+  // root-level admin grant) is the authoritative listing gate, matching the
+  // client SDK's `effectiveAccessLevel === "admin"` listing-coverage predicate.
   const includeRosterProfileDocuments =
     containerState !== undefined &&
     containerState.containerId === containerId &&

@@ -4,6 +4,10 @@ import {
   type AccessEvent,
   type ContainerAccessManifestState,
   type ContainerCreateAccessEventBody,
+  type ContainerGrantAccessEventBody,
+  type ContainerKeyEpoch,
+  type ContainerKeyWrap,
+  type ContainerUserRecipientKey,
   computeAccessEventBodyHash,
   computeAccessEventHash,
   computeAccessManifestHash,
@@ -12,11 +16,24 @@ import {
   signAccessEvent,
   type UnsignedAccessEvent,
   type VerifiedContainerAccessManifest,
+  type VerifiedContainerKekState,
+  verifyContainerKekState,
+  verifySignedAccessEvent,
 } from "@tearleads/crypto";
 import { containerWrappingPublicKeyForTest } from "@tearleads/crypto/container-wrapping-test-fixtures";
 import type { createTestUser } from "@tearleads/test-utils";
+import type {
+  AccessManifestBundleWire,
+  ContainerMutationRequest,
+} from "@tearleads/validators/request";
 import { eq } from "drizzle-orm";
+import invariant from "invariant";
 import { storeVerifiedAccessManifest } from "../../src/access/write/accessManifestStore";
+import { storeVerifiedContainerKekState } from "../../src/access/write/containerKekStore";
+import {
+  asVerifiedContainerManifest,
+  loadPrincipalPoliciesForContainerPaths,
+} from "./containerMutationRotations";
 
 const SIGNED_AT = "2026-05-05T00:00:00.000Z";
 
@@ -135,4 +152,85 @@ export async function organizationIdForContainer(
     throw new Error(`container ${containerId} has no organization`);
   }
   return organizationId;
+}
+
+/**
+ * Persists a signed direct-grant mutation directly to storage, bypassing route
+ * policy guards to seed pre-policy state for rejection/recovery tests.
+ */
+export async function storeLegacyDirectUserGrantMutation(input: {
+  readonly parent: AccessManifestBundleWire;
+  readonly parentKekState: VerifiedContainerKekState;
+  readonly previous: AccessManifestBundleWire;
+  readonly request: ContainerMutationRequest;
+  readonly signer: ReturnType<typeof createTestUser>;
+}): Promise<{
+  readonly bundle: AccessManifestBundleWire;
+  readonly kekState: VerifiedContainerKekState;
+}> {
+  const previousManifest = asVerifiedContainerManifest(input.previous);
+  const parentManifest = asVerifiedContainerManifest(input.parent);
+  const principalPolicies = await loadPrincipalPoliciesForContainerPaths([
+    [input.parent, input.previous],
+  ]);
+  const verifiedEvent = await verifySignedAccessEvent({
+    body: input.request.body as KeyingCanonicalJson,
+    event: input.request.event as unknown as AccessEvent,
+    signerPublicKey: input.signer.signing.signingPublicKey,
+  });
+  invariant(verifiedEvent.ok, "expected valid signed grant event");
+  const body = input.request.body as ContainerGrantAccessEventBody;
+  const state: ContainerAccessManifestState = {
+    ...previousManifest.state,
+    directGrants: [...previousManifest.state.directGrants, body.grant],
+    epoch: previousManifest.state.epoch + 1,
+    eventHash: verifiedEvent.value.eventHash,
+    previousManifestHash: input.previous.manifestHash,
+  };
+  const manifest = await deriveContainerAccessManifest(state);
+  const manifestHash = await computeAccessManifestHash(manifest);
+  const verifiedManifest = {
+    event: verifiedEvent.value,
+    manifest,
+    manifestHash,
+    state,
+  } as VerifiedContainerAccessManifest;
+  const verifiedKek = await verifyContainerKekState({
+    containerManifest: verifiedManifest,
+    containerManifestHistory: [previousManifest],
+    keyEpoch: input.request.keyEpoch as unknown as ContainerKeyEpoch,
+    parentKekState: input.parentKekState,
+    parentManifestHistory: [parentManifest],
+    principalPolicies,
+    userRecipientKeys:
+      (input.request
+        .userRecipientKeys as unknown as readonly ContainerUserRecipientKey[]) ??
+      [],
+    wraps: input.request.wraps as unknown as readonly ContainerKeyWrap[],
+  });
+  invariant(
+    verifiedKek.ok,
+    verifiedKek.ok
+      ? ""
+      : `expected valid container KEK state: ${verifiedKek.error.message}`,
+  );
+
+  await storeVerifiedAccessManifest({ verifiedManifest }, db);
+  await storeVerifiedContainerKekState(
+    {
+      keyring: null,
+      predecessorBridge: null,
+      verifiedState: verifiedKek.value,
+    },
+    db,
+  );
+  return {
+    bundle: {
+      event: verifiedEvent.value as unknown as Record<string, unknown>,
+      manifest: manifest as unknown as Record<string, unknown>,
+      manifestHash,
+      state: state as unknown as Record<string, unknown>,
+    },
+    kekState: verifiedKek.value,
+  };
 }

@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { organizationRosterProfileContainerSystemSlot } from "@tearleads/validators/containerSystemSlot";
 import {
   isAutomaticRootCatchupContainerNode,
   isForeignSystemContainerNode,
@@ -154,6 +155,32 @@ describe("remote-backed reconciliation", () => {
         "org-home",
       ),
     ).toBe(true);
+  });
+
+  test("reconciles the roster-profile container only at admin access", () => {
+    const rosterBase = {
+      metadataDocumentId: "roster-metadata-document",
+      organizationId: "org-home",
+      systemSlot: organizationRosterProfileContainerSystemSlot("org-home"),
+    };
+    expect(
+      isReconcilableContainerNode(
+        { ...rosterBase, effectiveAccessLevel: "admin" },
+        "org-home",
+      ),
+    ).toBe(true);
+    expect(
+      isReconcilableContainerNode(
+        { ...rosterBase, effectiveAccessLevel: "write" },
+        "org-home",
+      ),
+    ).toBe(false);
+    expect(
+      isReconcilableContainerNode(
+        { ...rosterBase, effectiveAccessLevel: "read" },
+        "org-home",
+      ),
+    ).toBe(false);
   });
 });
 

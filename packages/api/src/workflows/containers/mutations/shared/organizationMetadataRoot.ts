@@ -48,9 +48,8 @@ export function isOrganizationRosterProfileContainerState(
   state: ContainerAccessManifestState,
 ): boolean {
   return (
-    state.systemSlot !== null &&
     state.systemSlot ===
-      organizationRosterProfileContainerSystemSlot(state.organizationId)
+    organizationRosterProfileContainerSystemSlot(state.organizationId)
   );
 }
 
@@ -83,7 +82,12 @@ export function assertOrganizationMetadataRoot(
   }
 }
 
-/** The reserved roster-profile container stays under root with Admins-only access. */
+/**
+ * The reserved roster-profile container stays under the organization root
+ * without non-Admins direct grants. Grants placed on the organization root
+ * still inherit down the container tree; container `admin` access governs
+ * listing bound roster profiles.
+ */
 export function assertOrganizationRosterProfileContainer(
   organization: OrganizationBuiltinGrantSubjects | null,
   state: ContainerAccessManifestState,
@@ -99,7 +103,7 @@ export function assertOrganizationRosterProfileContainer(
     )
   ) {
     throw new ContainerMutationError(
-      "Organization roster profiles container must stay under the organization root with Admins-only access",
+      "Organization roster profiles container must stay under the organization root without non-Admins direct grants",
       403,
     );
   }

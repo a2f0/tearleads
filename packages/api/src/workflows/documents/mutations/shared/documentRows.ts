@@ -223,12 +223,7 @@ export async function recordDocumentLinkSetChange(input: {
 
   const affectedContainerIds = [...previousContainerIds, ...nextContainerIds];
   if (input.skipDocumentTouch) {
-    await touchContainersForDocument(input.executor, {
-      documentId: input.documentId,
-      linkedContainerIds: affectedContainerIds,
-      organizationId: input.organizationId,
-      updatedAt,
-    });
+    await touchContainers(input.executor, affectedContainerIds, updatedAt);
     return;
   }
 
@@ -275,22 +270,6 @@ export async function touchContainers(
     .where(inArray(containers.id, uniqueContainerIds));
 }
 
-/**
- * Republishes the containers a document write affects so container tree
- * hydration observes that each container's document lane moved.
- */
-export async function touchContainersForDocument(
-  executor: DatabaseTransaction,
-  input: {
-    readonly documentId: string;
-    readonly linkedContainerIds: readonly string[];
-    readonly organizationId: string;
-    readonly updatedAt?: Date;
-  },
-): Promise<void> {
-  await touchContainers(executor, input.linkedContainerIds, input.updatedAt);
-}
-
 export async function touchDocumentAndLinkedContainers(
   executor: DatabaseTransaction,
   input: {
@@ -313,10 +292,5 @@ export async function touchDocumentAndLinkedContainers(
       updatedAt,
     })
     .where(eq(documents.id, input.documentId));
-  await touchContainersForDocument(executor, {
-    documentId: input.documentId,
-    linkedContainerIds: input.linkedContainerIds,
-    organizationId: input.organizationId,
-    updatedAt,
-  });
+  await touchContainers(executor, input.linkedContainerIds, updatedAt);
 }
