@@ -1,6 +1,12 @@
 import { expect, test } from "bun:test";
+import { db } from "@tearleads/api-shared/postgres";
+import {
+  organizationRosterEntries,
+  organizations,
+} from "@tearleads/api-shared/schema";
 import { createTestUser, type TestUser } from "@tearleads/test-utils";
 import { ORGANIZATION_TWO_FACTOR_ERROR_CODES } from "@tearleads/validators/response";
+import { and, eq } from "drizzle-orm";
 import invariant from "invariant";
 import { authenticate } from "../../../test/helpers/authenticate";
 import { addMemberGroupUser } from "../../../test/helpers/organizationMember";
@@ -11,6 +17,7 @@ import {
   twoFactorRequest,
 } from "../../../test/helpers/twoFactor";
 import { routeApp } from "../../routeApp";
+import { syncOrganizationRosterFromMemberReachability } from "../../workflows/organizations/roster";
 
 async function organizationWithMember(): Promise<{
   readonly actor: TestUser;
@@ -157,4 +164,107 @@ test("lifting a requirement keeps sessions that passed a second factor", async (
     (await status.json()).sessionVerified === true,
     "expected the verified session to survive",
   );
+});
+
+test("disabled roster members are excluded from two-factor standing and cannot be toggled", async () => {
+  const { actor, member, memberOrganizationId, organizationId } =
+    await organizationWithMember();
+
+  expect(
+    (
+      await setRequirement({
+        organizationId,
+        required: true,
+        token: actor.token,
+        userId: member.userId,
+      })
+    ).status,
+  ).toBe(200);
+  // Simulate a legacy disabled row that still carries twoFactorRequired=true.
+  await db
+    .update(organizationRosterEntries)
+    .set({
+      disabledAt: new Date(),
+      disabledByUserId: actor.userId,
+      status: "disabled",
+    })
+    .where(
+      and(
+        eq(organizationRosterEntries.organizationId, organizationId),
+        eq(organizationRosterEntries.userId, member.userId),
+      ),
+    );
+
+  await authenticate(member);
+  expect(await (await twoFactorRequest(member.token, "")).json()).toMatchObject(
+    {
+      enabled: false,
+      requiredByOrganizationIds: [],
+      sessionVerified: false,
+    },
+  );
+  expect((await readModel(memberOrganizationId, member.token)).status).toBe(
+    200,
+  );
+
+  // Former org admin cannot toggle twoFactorRequired or revoke the disabled user's session.
+  for (const required of [true, false]) {
+    expect(
+      (
+        await setRequirement({
+          organizationId,
+          required,
+          token: actor.token,
+          userId: member.userId,
+        })
+      ).status,
+    ).toBe(404);
+    expect((await readModel(memberOrganizationId, member.token)).status).toBe(
+      200,
+    );
+  }
+});
+
+test("disabling a roster member clears twoFactorRequired", async () => {
+  const { actor, member, organizationId } = await organizationWithMember();
+  expect(
+    (
+      await setRequirement({
+        organizationId,
+        required: true,
+        token: actor.token,
+        userId: member.userId,
+      })
+    ).status,
+  ).toBe(200);
+
+  const [org] = await db
+    .select({ adminGroupId: organizations.adminGroupId })
+    .from(organizations)
+    .where(eq(organizations.id, organizationId))
+    .limit(1);
+  if (!org) throw new Error("expected organization");
+
+  // Sync roster against adminGroupId (which contains only actor) to disable member.
+  await syncOrganizationRosterFromMemberReachability({
+    disabledByUserId: actor.userId,
+    executor: db,
+    memberGroupId: org.adminGroupId,
+    organizationId,
+  });
+
+  const [entry] = await db
+    .select({
+      status: organizationRosterEntries.status,
+      twoFactorRequired: organizationRosterEntries.twoFactorRequired,
+    })
+    .from(organizationRosterEntries)
+    .where(
+      and(
+        eq(organizationRosterEntries.organizationId, organizationId),
+        eq(organizationRosterEntries.userId, member.userId),
+      ),
+    )
+    .limit(1);
+  expect(entry).toEqual({ status: "disabled", twoFactorRequired: false });
 });

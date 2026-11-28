@@ -4,6 +4,7 @@ import type {
 } from "@tearleads/api-shared/postgres";
 import type { CommitOrganizationGroupPolicyRequest } from "@tearleads/validators/request";
 import type { CommitOrganizationGroupPolicyResponse } from "@tearleads/validators/response";
+import { assertOrganizationTwoFactorStanding } from "../../utils/requestTwoFactorStanding";
 import { toMutationError } from "../containers/mutations/errors";
 import { OrganizationManagerError } from "../organizations/errors";
 import { loadCommittedReadModelDeltaInTransaction } from "../organizations/readModelMutationDelta";
@@ -118,6 +119,7 @@ async function commitInTransaction(
     readonly organizationInput: PutPrincipalPolicyInput;
   },
 ): Promise<CommitOrganizationGroupPolicyResult> {
+  assertOrganizationTwoFactorStanding(input.organizationId);
   await lockOrganizationGroupMutationInTransaction(
     tx,
     input.organizationId,

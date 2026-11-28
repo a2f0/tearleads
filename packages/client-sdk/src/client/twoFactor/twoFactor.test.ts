@@ -137,3 +137,27 @@ test("enabling reports the verified session, not one that replaced it", async ()
   await twoFactor.enable("123456");
   expect(verified).toBe(1);
 });
+
+test("in-flight enable and disable never overwrite a newer session's device token", async () => {
+  const session = fakeSession("token-1");
+  const api = fakeApi(async () => ok(UNVERIFIED));
+  const twoFactor = createTwoFactor(api, session, {
+    onSessionVerified: () => {},
+  });
+
+  const enable = api.enableTwoFactorResult;
+  api.enableTwoFactorResult = async (body) => {
+    session.signIn("token-2");
+    return enable(body);
+  };
+  await twoFactor.enable("123456", { rememberDevice: true });
+  expect(session.contexts).toEqual([]);
+
+  const disable = api.disableTwoFactorResult;
+  api.disableTwoFactorResult = async (body) => {
+    session.signIn("token-3");
+    return disable(body);
+  };
+  await twoFactor.disable({ code: "123456", method: "totp" });
+  expect(session.contexts).toEqual([]);
+});

@@ -116,11 +116,13 @@ export async function acceptTotpStep(
   executor: DatabaseSession,
   input: {
     readonly enabling: boolean;
+    readonly expectedSecretCiphertext: string;
     readonly now: Date;
     readonly step: number;
     readonly userId: string;
   },
 ): Promise<Date | null> {
+  if (!input.expectedSecretCiphertext) return null;
   const [row] = await executor
     .update(userTwoFactor)
     .set({
@@ -136,6 +138,7 @@ export async function acceptTotpStep(
         input.enabling
           ? isNull(userTwoFactor.enabledAt)
           : isNotNull(userTwoFactor.enabledAt),
+        eq(userTwoFactor.secretCiphertext, input.expectedSecretCiphertext),
         stepIsFresh(input.step),
         notLockedAt(input.now),
       ),
@@ -191,7 +194,12 @@ export async function consumeRecoveryCode(
  */
 export async function recordFailedCode(
   executor: DatabaseSession,
-  input: { readonly now: Date; readonly userId: string },
+  input: {
+    readonly expectedSecretCiphertext?: string | undefined;
+    readonly now: Date;
+    readonly onlyPending?: boolean | undefined;
+    readonly userId: string;
+  },
 ): Promise<Date | null> {
   const reachesLimit = sql`${userTwoFactor.failedAttempts} + 1 >= ${MAX_FAILED_ATTEMPTS}`;
   const lockedUntil = new Date(input.now.getTime() + LOCKOUT_MS);
@@ -202,7 +210,15 @@ export async function recordFailedCode(
       lockedUntil: sql`CASE WHEN ${reachesLimit} THEN ${sql.param(lockedUntil, userTwoFactor.lockedUntil)} ELSE ${userTwoFactor.lockedUntil} END`,
       updatedAt: input.now,
     })
-    .where(eq(userTwoFactor.userId, input.userId))
+    .where(
+      and(
+        eq(userTwoFactor.userId, input.userId),
+        ...(input.expectedSecretCiphertext !== undefined
+          ? [eq(userTwoFactor.secretCiphertext, input.expectedSecretCiphertext)]
+          : []),
+        ...(input.onlyPending ? [isNull(userTwoFactor.enabledAt)] : []),
+      ),
+    )
     .returning({ lockedUntil: userTwoFactor.lockedUntil });
   return row?.lockedUntil && row.lockedUntil > input.now
     ? row.lockedUntil
@@ -257,6 +273,7 @@ async function deleteTwoFactor(
 export function confirmTwoFactorEnrollment(
   db: ApiDatabase,
   input: {
+    readonly expectedSecretCiphertext: string;
     readonly hashes: readonly string[];
     readonly now: Date;
     readonly step: number;
@@ -266,6 +283,7 @@ export function confirmTwoFactorEnrollment(
   return db.transaction(async (tx) => {
     const enabledAt = await acceptTotpStep(tx, {
       enabling: true,
+      expectedSecretCiphertext: input.expectedSecretCiphertext,
       now: input.now,
       step: input.step,
       userId: input.userId,

@@ -120,20 +120,25 @@ export function createTwoFactor(
           sessionVerified: true,
         }),
       );
-      if (enabled.deviceToken) {
-        session.setContext({ twoFactorDeviceToken: enabled.deviceToken });
+      if (session.snapshot.authToken === startedWith) {
+        if (enabled.deviceToken) {
+          session.setContext({ twoFactorDeviceToken: enabled.deviceToken });
+        }
+        hooks.onSessionVerified();
       }
-      if (session.snapshot.authToken === startedWith) hooks.onSessionVerified();
       return enabled.recoveryCodes;
     },
     async disable(answer: TwoFactorAnswer) {
+      const startedWith = session.snapshot.authToken;
       // The server signs this session out too; its renewal starts afresh.
       await store.track(
         async () =>
           dataOrThrow(await api.disableTwoFactorResult({ ...answer })),
         (status) => status,
       );
-      session.setContext({ twoFactorDeviceToken: null });
+      if (session.snapshot.authToken === startedWith) {
+        session.setContext({ twoFactorDeviceToken: null });
+      }
     },
     async regenerateRecoveryCodes(answer: TwoFactorAnswer) {
       const replaced = await store.track(

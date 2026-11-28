@@ -8,6 +8,7 @@ import {
   listContainerGrantsForState,
   type StoredPrincipalState,
 } from "../../access/read/principalStateStore";
+import { assertOrganizationTwoFactorStanding } from "../../utils/requestTwoFactorStanding";
 import { reconcileOrganizationBillingSeats } from "../billing/organizationSeats";
 import { toMutationError } from "../containers/mutations/errors";
 import { OrganizationManagerError } from "../organizations/errors";
@@ -465,6 +466,9 @@ export async function runPutPrincipalPolicyWorkflow(
   assertStandalonePrincipalPolicyWrite(input.expectedPrincipalType);
 
   try {
+    if (input.expectedPrincipalType === "organization") {
+      assertOrganizationTwoFactorStanding(input.expectedPrincipalId);
+    }
     return await runPrincipalHistoryTransaction(db, async (tx) => {
       const outcome = await principalOrganizationPolicyOutcome(tx, input);
       if (outcome.response)
