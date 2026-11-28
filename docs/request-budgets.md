@@ -76,7 +76,7 @@ unless noted.
 | [`packages/app/src/mini-apps/explorer/ExplorerUploadRequestVolume.test.tsx`](../packages/app/src/mini-apps/explorer/ExplorerUploadRequestVolume.test.tsx) | Upload one small image from Explorer | 6 | One document create, one multipart stage, one part upload, one attachment binding that carries the first content update and acknowledges its KEK targets by hash, no sync; one organization-policy read shared by the create and the bind's sync drain; no per-part authorization or stage-completion request; 34,800 request and 2,300 response bytes, plus the bytes of the one allowed root projection read when it happens |
 | [`DualPaneProvider.activePeerRequestVolume.test.tsx`](../packages/app/src/shell/pane/tests/DualPaneProvider.activePeerRequestVolume.test.tsx) | An active peer reconciles an ungranted custom-group change | Exactly 4 | One read-model read, two organization-policy reads and one group-policy read; no container or document request and no Admins-policy read |
 | [`DeviceFirstOfflineRequestVolume.test.tsx`](../packages/app/src/shell/pane/tests/DeviceFirstOfflineRequestVolume.test.tsx) | Offline folder create, cached note edit, and move to Trash | 0 each | After reconnect the queued create, link and unlink commit |
-| [`PaneRestartRequestVolume.test.tsx`](../packages/app/src/shell/pane/tests/PaneRestartRequestVolume.test.tsx) | Restart on the existing local database, server unchanged: the first restart after local creates / a later one / the first after a local edit | 10 / 6 / 7 | Two user folders; fresh SDK and SQLite worker; no replayed writes; the interest acknowledgement arrives 300 ms after the declaration, and no document listing or sync is sent before it; the later restart costs at most 6 with two notes, with eight notes, and with eight folders; a root refresh requested before the tree crawl answers adds one tree request and leaves the probe as the one document listing (7); read-path policy warmers and locally held history eliminate policy and history reads across all restart cases |
+| [`PaneRestartRequestVolume.test.tsx`](../packages/app/src/shell/pane/tests/PaneRestartRequestVolume.test.tsx) | Restart on the existing local database, server unchanged: the first restart after local creates / a later one / the first after a local edit | 11 / 7 / 8 | Two user folders; fresh SDK and SQLite worker; no replayed writes; the interest acknowledgement arrives 300 ms after the declaration, and no document listing or sync is sent before it; the later restart costs at most 7 (6 when Explorer opens after the probe settles) with two notes, with eight notes, and with eight folders; a root refresh requested before the tree crawl answers adds one tree request and leaves the probe as the one document listing (7); read-path policy warmers and locally held history eliminate policy and history reads across all restart cases |
 | [`PaneReconnectRequestVolume.test.tsx`](../packages/app/src/shell/pane/tests/PaneReconnectRequestVolume.test.tsx) | Reconnect without pending work / after one peer folder create | 7 / 12 | Disconnect costs zero; one WebSocket ticket, one memberships read and one tree crawl each; zero policy or history reads; no write-bearing syncs |
 
 [`DualPaneProvider.sidebarReloadBudget.test.tsx`](../packages/app/src/shell/pane/tests/DualPaneProvider.sidebarReloadBudget.test.tsx)
@@ -166,14 +166,14 @@ be remeasured and documented when an optimization changes the baseline.
 | `GET /organization-memberships` | 1 | 1 | 1 | 1 |
 | `GET /organizations/:organizationId/billing` | 1 | 1 | 0 | 0 |
 | `POST /containers/parent-lanes/query` | 1 | 1 | 1 | 2 |
-| `POST /containers/documents/query` | 2 | 1 | 1 | 2 |
+| `POST /containers/documents/query` | 3 | 2 | 1 | 2 |
 | `GET /principals/organization/:organizationId/policy` | 0 | 0 | 0 | 0 |
 | `GET /principals/group/:groupId/policy` | 0 | 0 | 0 | 0 |
 | `GET /principals/history` | 0 | 0 | 0 | 0 |
 | `GET /containers/:containerId/writer-projection` | 1 | 0 | 1 | 2 |
 | `GET /documents/:documentId/writer-projection` | 0 | 0 | 0 | 1 |
 | `POST /documents/:documentId/sync` (all read-only) | 3 | 1 | 2 | 3 |
-| **Total** | **10** | **6** | **7** | **12** |
+| **Total** | **11** | **7** | **7** | **12** |
 
 No note is synced in any column. A listing
 [covers each note](./document-listing-coverage.md): its row carries the
@@ -197,9 +197,10 @@ would: the known lanes a regain queues wait for the connect attempt in flight,
 and so do the startup probes of the documents the restart opens, and the
 acknowledgement's catch-up then covers both. The socket's attempt stays pending
 while its declaration waits for the local tree to load, bounded by the 15-second
-acknowledgement deadline. The settled restart's single listing request is one
-unwatermarked batch for the initial document probe, which reads up to 32 lanes
-per request; its one sync is the probe for a document no listing names. Before
+acknowledgement deadline. Up to two listing requests cover the lane Explorer
+opens (if it opens ahead of the probe) and one unwatermarked batch for the
+initial document probe, which reads up to 32 lanes per request; its one sync is
+the probe for a document no listing names. Before
 they waited, queued lanes and startup probes ran ahead of the catch-up, and
 with the acknowledgement 300 ms late a settled restart cost 14 to 16 requests.
 A third size, eight folders of one note each, costs no more: the tree crawl
