@@ -1,4 +1,3 @@
-import { acknowledgedRootNeedsVerification } from "./destination/destinationRoleCache";
 import { createContainerChildIndex } from "./lanes/childIndex";
 import { createContainerParentHydrationQueue } from "./lanes/parentLaneQueue";
 import {
@@ -6,6 +5,7 @@ import {
   hydrateContainerParentLanes,
 } from "./remoteContainers/remoteContainerPageHydration";
 import { describeRemoteContainerHydration } from "./remoteHydrationLog";
+import { acknowledgedRootNeedsVerification } from "./rootFold/reconciliationTargets";
 import type {
   QueueContainerParentLane,
   ReconnectCrawl,

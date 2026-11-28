@@ -26,6 +26,7 @@ interface StartupHydrationState {
   rootLaneHydrated: boolean;
   runtime: {
     auth: {
+      defaultOrganizationId?: string | null | undefined;
       isAuthenticated: boolean;
       organizationId?: string | null;
       rootContainerId?: string | null | undefined;

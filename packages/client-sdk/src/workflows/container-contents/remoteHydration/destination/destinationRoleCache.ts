@@ -24,13 +24,14 @@ export interface DestinationRole
 }
 
 /**
- * Offline-only verified creator record hydrated from durable
- * `verified_session_roots`. Consulted solely by local root/system destination
- * lookups (`findRootContainerState` / `findSystemContainerStateForRoot`);
- * `resolveDestinationRole` never reads it, so online hydration always runs
- * full topology, authority, and lineage checks after a restart.
+ * Durable verified creator record hydrated from `verified_session_roots`.
+ * Consulted by local root/system destination lookups (`findRootContainerState`
+ * / `findSystemContainerStateForRoot`) on cold start and until the first
+ * online hydration verifies the container live; `resolveDestinationRole` never
+ * reads it, so online hydration always runs full topology, authority, and
+ * lineage checks after a restart.
  */
-interface OfflineSessionRole {
+interface DurableSessionRole {
   readonly createSignerUserId: string;
   readonly parentId: string | null;
   readonly rootContainerId: string;
@@ -44,9 +45,9 @@ type OfflineHydrationState =
   | { readonly status: "hydrated" };
 
 interface DestinationRoleStore {
+  readonly durableRoles: Map<string, DurableSessionRole>;
   readonly fixed: Map<string, DestinationRole>;
   hydration: OfflineHydrationState;
-  readonly offlineRoles: Map<string, OfflineSessionRole>;
   readonly ordinary: Map<string, DestinationRole>;
   readonly reportedReconcileIncidents: Set<string>;
   readonly resetEpochByOrg: Map<string, number>;
@@ -69,9 +70,9 @@ function getOrCreateDestinationRoleStore(
   let store = storesByDatabase.get(canonical);
   if (!store) {
     store = {
+      durableRoles: new Map(),
       fixed: new Map(),
       hydration: { status: "idle" },
-      offlineRoles: new Map(),
       ordinary: new Map(),
       reportedReconcileIncidents: new Set(),
       resetEpochByOrg: new Map(),
@@ -133,13 +134,13 @@ export function cachedDestinationRole(
   return store?.fixed.get(key) ?? store?.ordinary.get(key);
 }
 
-function cachedOfflineSessionRole(
+function cachedDurableSessionRole(
   execSql: ExecSql,
   listed: DestinationIdentity,
-): OfflineSessionRole | undefined {
+): DurableSessionRole | undefined {
   return storesByDatabase
     .get(resolveCanonicalExecSql(execSql))
-    ?.offlineRoles.get(destinationKey(listed));
+    ?.durableRoles.get(destinationKey(listed));
 }
 
 function isEligibleDurableSessionRole(
@@ -223,7 +224,7 @@ export async function persistVerifiedSessionRole(
   });
   if (!written || !isCurrent()) return false;
   const store = getOrCreateDestinationRoleStore(execSql);
-  store.offlineRoles.set(destinationKey(listed), {
+  store.durableRoles.set(destinationKey(listed), {
     createSignerUserId: durable.createSignerUserId,
     parentId: durable.parentId,
     rootContainerId: durable.rootContainerId,
@@ -234,11 +235,11 @@ export async function persistVerifiedSessionRole(
 }
 
 /**
- * Loads durable `verified_session_roots` into the offline-only lookup store
- * once per database connection (memoizing concurrent callers and merging
- * loaded rows without clobbering fresher live writes or reset removals).
- * Deliberately does NOT populate the live role maps so online hydration still
- * runs full destination verification after a restart.
+ * Loads durable `verified_session_roots` into the cold-start lookup store once
+ * per database connection (memoizing concurrent callers and merging loaded
+ * rows without clobbering fresher live writes or reset removals). Deliberately
+ * does NOT populate the live role maps so online hydration still runs full
+ * destination verification after a restart.
  */
 export function hydrateOfflineSessionRoles(execSql: ExecSql): Promise<void> {
   const store = getOrCreateDestinationRoleStore(execSql);
@@ -255,8 +256,8 @@ export function hydrateOfflineSessionRoles(execSql: ExecSql): Promise<void> {
           id: row.containerId,
           organizationId: row.organizationId,
         });
-        if (store.offlineRoles.has(key)) continue;
-        store.offlineRoles.set(key, {
+        if (store.durableRoles.has(key)) continue;
+        store.durableRoles.set(key, {
           createSignerUserId: row.createSignerUserId,
           parentId: row.parentId,
           rootContainerId: row.rootContainerId,
@@ -286,7 +287,7 @@ function deleteKeysWithPrefix(
 
 /**
  * Bumps the organization's reset epoch and drops in-memory verified
- * destination and offline roles so in-flight verifications cannot resurrect
+ * destination and durable roles so in-flight verifications cannot resurrect
  * rows cleared by a remote reset.
  */
 export function clearSessionRolesForOrganization(
@@ -299,87 +300,9 @@ export function clearSessionRolesForOrganization(
     (store.resetEpochByOrg.get(organizationId) ?? 0) + 1,
   );
   const prefix = `${JSON.stringify([organizationId]).slice(0, -1)},`;
-  deleteKeysWithPrefix(store.offlineRoles, prefix);
+  deleteKeysWithPrefix(store.durableRoles, prefix);
   deleteKeysWithPrefix(store.fixed, prefix);
   deleteKeysWithPrefix(store.ordinary, prefix);
-  for (const key of [...store.reportedReconcileIncidents]) {
-    if (key.includes(`:${organizationId}:`)) {
-      store.reportedReconcileIncidents.delete(key);
-    }
-  }
-}
-
-/**
- * Whether an online startup or root-lane hydration must run an unwatermarked
- * full root listing so the acknowledged remote root is cryptographically
- * verified: true when `verified_session_roots` has no verified role yet (e.g.
- * upgraded install or failed persist), or when pending stale-root recovery /
- * pre-login container folding requires a live in-memory verified role.
- */
-export function acknowledgedRootNeedsVerification(state: {
-  readonly containersById: ReadonlyMap<
-    string,
-    {
-      readonly container: {
-        readonly metadataDocumentId?: string | null | undefined;
-        readonly organizationId?: string | null | undefined;
-        readonly parentId: string | null;
-        readonly systemSlot?: string | null | undefined;
-      };
-    }
-  >;
-  readonly runtime: {
-    readonly auth: {
-      readonly organizationId?: string | null | undefined;
-      readonly rootContainerId?: string | null | undefined;
-      readonly userId?: string | null | undefined;
-    };
-    readonly infra: { readonly execSql: ExecSql };
-    readonly state: { readonly containerId: string | null };
-  };
-}): boolean {
-  const { organizationId, rootContainerId, userId } = state.runtime.auth;
-  if (!organizationId || !rootContainerId || !userId) return false;
-  const rootEntry = state.containersById.get(rootContainerId);
-  if (!rootEntry) return false;
-  const { container } = rootEntry;
-  if (
-    container.parentId !== null ||
-    container.systemSlot ||
-    !container.metadataDocumentId ||
-    container.organizationId !== organizationId
-  ) {
-    return false;
-  }
-  const identity = { id: rootContainerId, organizationId };
-  if (
-    !isVerifiedSessionRootContainer(
-      state.runtime.infra.execSql,
-      identity,
-      userId,
-    )
-  ) {
-    return true;
-  }
-  if (cachedDestinationRole(state.runtime.infra.execSql, identity)) {
-    return false;
-  }
-  const activeContainerId = state.runtime.state.containerId;
-  if (
-    activeContainerId !== null &&
-    !state.containersById.has(activeContainerId)
-  ) {
-    return true;
-  }
-  for (const entry of state.containersById.values()) {
-    if (
-      !entry.container.organizationId &&
-      !entry.container.metadataDocumentId
-    ) {
-      return true;
-    }
-  }
-  return false;
 }
 
 /**
@@ -438,14 +361,14 @@ export function isVerifiedSessionRootContainer(
 ): boolean {
   const role =
     cachedDestinationRole(execSql, container) ??
-    cachedOfflineSessionRole(execSql, container);
+    cachedDurableSessionRole(execSql, container);
   return role !== undefined && isVerifiedSessionRootRole(role, userId);
 }
 
 /**
  * Whether a remotely hydrated system container has a verified role (from live
- * verification or durable offline `verified_session_roots`) proving both it
- * and its ancestor root were created by `userId` under `expectedRootId` for
+ * verification or durable `verified_session_roots`) proving both it and its
+ * ancestor root were created by `userId` under `expectedRootId` for
  * `expectedSlot`.
  */
 export function isVerifiedSessionSystemContainer(
@@ -460,7 +383,7 @@ export function isVerifiedSessionSystemContainer(
   if (!input.userId || !input.expectedRootId) return false;
   const role =
     cachedDestinationRole(execSql, container) ??
-    cachedOfflineSessionRole(execSql, container);
+    cachedDurableSessionRole(execSql, container);
   if (!role) return false;
   return (
     role.systemSlot === input.expectedSlot &&

@@ -13,13 +13,15 @@ import type {
 } from "./types";
 
 export {
-  acknowledgedRootNeedsVerification,
   isVerifiedSessionRootContainer,
   isVerifiedSessionSystemContainer,
 } from "./destination/destinationRoleCache";
 export { hydrateRemoteContainers } from "./hydrateRemoteContainers";
 export { hasRemoteContainerMetadataState } from "./reconciliation";
 export {
+  acknowledgedRootNeedsVerification,
+  checkLocalRootReconciliationTargetSync,
+  checkLocalSystemReconciliationTargetSync,
   isVerifiedLocalRootReconciliationTarget,
   isVerifiedLocalSystemReconciliationTarget,
 } from "./rootFold/reconciliationTargets";

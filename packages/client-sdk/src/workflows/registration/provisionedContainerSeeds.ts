@@ -168,12 +168,19 @@ async function seedInProvisioningScope(
   }
   for (const entry of seeded) {
     if (!scopeCurrent()) return;
-    await persistVerifiedSessionRole(
-      execSql,
-      entry.identity,
-      entry.role,
-      resetEpoch,
-    );
+    try {
+      await persistVerifiedSessionRole(
+        execSql,
+        entry.identity,
+        entry.role,
+        resetEpoch,
+      );
+    } catch (error) {
+      runtime.logError(
+        "Provisioned container role was not persisted; hydration verifies it online",
+        error,
+      );
+    }
   }
 }
 

@@ -1,10 +1,10 @@
 import type { ContainerParentLaneIdsPage } from "@tearleads/validators/response";
 import { changesDiscoveryOrder } from "../../documentDiscovery/publicationWatermark";
-import { acknowledgedRootNeedsVerification } from "../destination/destinationRoleCache";
 import {
   hasUnusableContinuation,
   queueNextPage,
 } from "../lanes/parentLanePaging";
+import { acknowledgedRootNeedsVerification } from "../rootFold/reconciliationTargets";
 import type {
   ContainerParentHydrationLane,
   FetchedContainerParentLaneIdsPage,
@@ -31,11 +31,14 @@ function needsFullRootListing(
   ) {
     return true;
   }
-  if (
-    item.id === state.runtime.auth.rootContainerId &&
-    item.organizationId === state.runtime.auth.organizationId &&
-    acknowledgedRootNeedsVerification(state)
-  ) {
+  const { defaultOrganizationId, organizationId, rootContainerId } =
+    state.runtime.auth;
+  const matchesVerificationRoot =
+    item.organizationId === organizationId &&
+    (rootContainerId
+      ? item.id === rootContainerId
+      : organizationId === defaultOrganizationId);
+  if (matchesVerificationRoot && acknowledgedRootNeedsVerification(state)) {
     return true;
   }
   // Compare exact verified effectiveAccessLevel so both upgrades and

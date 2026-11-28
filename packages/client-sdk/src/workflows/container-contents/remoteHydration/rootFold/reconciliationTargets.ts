@@ -1,11 +1,13 @@
 import { KeyingVerificationError } from "@tearleads/crypto";
 import { reportKeyingVerificationErrorInCauseChain } from "../../../../data/shared/securityIncidents";
+import type { ExecSql } from "../../../../data/sqlite/sqlSchema";
 import {
   assertVerifiedSessionRootRole,
   cachedDestinationRole,
   captureSessionRoleResetEpoch,
   clearReportedReconcileIncident,
   hasReportedReconcileIncident,
+  isVerifiedSessionRootContainer,
   recordReportedReconcileIncident,
 } from "../destination/destinationRoleCache";
 import type { ContainerState, RemoteContainerHydrationState } from "../types";
@@ -101,6 +103,25 @@ export function isSessionRootState(
   );
 }
 
+/** Synchronous live-role check for local root reconciliation (no incident I/O). */
+export function checkLocalRootReconciliationTargetSync(input: {
+  remoteRootState: ContainerState;
+  state: LocalReconciliationState;
+}): LocalRootReconciliationVerification {
+  const { remoteRootState, state } = input;
+  const { container } = remoteRootState;
+  const runtime = state.runtime;
+  if (!isSessionRootState(remoteRootState, state)) return "rejected";
+  const role = cachedDestinationRole(runtime.infra.execSql, container);
+  if (!role) return "uncached";
+  try {
+    assertVerifiedSessionRootRole(role, runtime.auth.userId);
+    return "verified";
+  } catch {
+    return "rejected";
+  }
+}
+
 /**
  * Whether the session root may absorb pre-login local roots or stale session
  * documents. The unsigned login answer only names the root; the target must
@@ -162,6 +183,43 @@ function assertSystemReconciliationRole(input: {
   }
 }
 
+/** Synchronous live-role check for pre-login system container reconciliation. */
+export function checkLocalSystemReconciliationTargetSync(input: {
+  remoteSystemState: ContainerState;
+  state: LocalReconciliationState;
+}): LocalRootReconciliationVerification {
+  const { remoteSystemState, state } = input;
+  const { container } = remoteSystemState;
+  const runtime = state.runtime;
+  const expectedSlot = container.systemSlot ?? null;
+  if (
+    expectedSlot === null ||
+    !runtime.auth.organizationId ||
+    !runtime.auth.rootContainerId ||
+    container.organizationId !== runtime.auth.organizationId
+  ) {
+    return "rejected";
+  }
+  const role = cachedDestinationRole(runtime.infra.execSql, container);
+  if (!role) return "uncached";
+  if (
+    role.rootContainerId !== runtime.auth.rootContainerId ||
+    role.parentId !== role.rootContainerId
+  ) {
+    return "rejected";
+  }
+  try {
+    assertSystemReconciliationRole({
+      expectedSlot,
+      role,
+      userId: runtime.auth.userId,
+    });
+    return "verified";
+  } catch {
+    return "rejected";
+  }
+}
+
 /**
  * Whether a remote system container may absorb pre-login (`organizationId=""`)
  * local system containers. The unsigned login response names the home
@@ -208,4 +266,110 @@ export async function isVerifiedLocalSystemReconciliationTarget(input: {
     });
     return false;
   }
+}
+
+interface VerificationCheckEntry {
+  readonly container: {
+    readonly metadataDocumentId?: string | null | undefined;
+    readonly organizationId?: string | null | undefined;
+    readonly parentId: string | null;
+    readonly systemSlot?: string | null | undefined;
+  };
+}
+
+interface VerificationCheckState {
+  readonly containersById: ReadonlyMap<string, VerificationCheckEntry>;
+  readonly runtime: {
+    readonly auth: {
+      readonly defaultOrganizationId?: string | null | undefined;
+      readonly organizationId?: string | null | undefined;
+      readonly rootContainerId?: string | null | undefined;
+      readonly userId?: string | null | undefined;
+    };
+    readonly infra: { readonly execSql: ExecSql };
+    readonly state: { readonly containerId: string | null };
+  };
+}
+
+function isRemoteNonSystemRoot(
+  entry: VerificationCheckEntry | undefined,
+  organizationId: string,
+): boolean {
+  return (
+    entry !== undefined &&
+    entry.container.parentId === null &&
+    !entry.container.systemSlot &&
+    Boolean(entry.container.metadataDocumentId) &&
+    entry.container.organizationId === organizationId
+  );
+}
+
+function findVerificationTargetRootId(
+  state: VerificationCheckState,
+  organizationId: string,
+): string | null {
+  const { defaultOrganizationId, rootContainerId } = state.runtime.auth;
+  if (rootContainerId) {
+    return isRemoteNonSystemRoot(
+      state.containersById.get(rootContainerId),
+      organizationId,
+    )
+      ? rootContainerId
+      : null;
+  }
+  if (organizationId !== defaultOrganizationId) return null;
+  let singleRootId: string | null = null;
+  for (const [id, entry] of state.containersById) {
+    if (!isRemoteNonSystemRoot(entry, organizationId)) continue;
+    if (singleRootId !== null) return null;
+    singleRootId = id;
+  }
+  return singleRootId;
+}
+
+/**
+ * Whether an online startup or root-lane hydration must run an unwatermarked
+ * full root listing so the acknowledged (or single default-org) remote root is
+ * verified: true only when no live role has been verified yet AND either
+ * `verified_session_roots` has no verified role or pending stale-root recovery
+ * / pre-login folding requires a live in-memory verified role.
+ */
+export function acknowledgedRootNeedsVerification(
+  state: VerificationCheckState,
+): boolean {
+  const { organizationId, userId } = state.runtime.auth;
+  if (!organizationId || !userId) return false;
+  const targetRootId = findVerificationTargetRootId(state, organizationId);
+  if (!targetRootId) return false;
+  const identity = { id: targetRootId, organizationId };
+  // Once live verification already ran in this session (accepted or foreign),
+  // never loop on unwatermarked re-listings or repeat signer_mismatch reports.
+  if (cachedDestinationRole(state.runtime.infra.execSql, identity)) {
+    return false;
+  }
+  if (
+    !isVerifiedSessionRootContainer(
+      state.runtime.infra.execSql,
+      identity,
+      userId,
+    )
+  ) {
+    return true;
+  }
+  const activeContainerId = state.runtime.state.containerId;
+  if (
+    activeContainerId !== null &&
+    !state.containersById.has(activeContainerId)
+  ) {
+    return true;
+  }
+  for (const entry of state.containersById.values()) {
+    if (
+      !entry.container.organizationId &&
+      !entry.container.metadataDocumentId
+    ) {
+      return true;
+    }
+  }
+  return false;
 }
