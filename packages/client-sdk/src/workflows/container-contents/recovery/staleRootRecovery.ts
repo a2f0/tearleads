@@ -52,16 +52,18 @@ interface StaleRootRecoveryState {
   };
 }
 
+interface StaleRootRecoveryContext {
+  readonly domainScope: ContainerContentsWorkflowRuntime["state"]["domainScope"];
+  readonly defaultOrganizationId: string;
+  readonly organizationId: string;
+  readonly staleContainerId: string;
+  readonly rootContainerId: string | null | undefined;
+  readonly userId: string;
+}
+
 function hasSameRecoveryContext(
   state: StaleRootRecoveryState,
-  input: {
-    domainScope: ContainerContentsWorkflowRuntime["state"]["domainScope"];
-    defaultOrganizationId: string;
-    organizationId: string;
-    staleContainerId: string;
-    rootContainerId: string | null | undefined;
-    userId: string;
-  },
+  input: StaleRootRecoveryContext,
 ): boolean {
   return (
     state.runtime.auth.isAuthenticated &&
@@ -92,7 +94,7 @@ function listAuthoritativeRootCandidates(
 function readEligibleRecoveryContext(
   state: StaleRootRecoveryState,
   isCurrent: () => boolean,
-): Parameters<typeof hasSameRecoveryContext>[1] | null {
+): StaleRootRecoveryContext | null {
   const { auth, state: runtimeState } = state.runtime;
   const staleContainerId = runtimeState.containerId;
   const defaultOrganizationId = auth.defaultOrganizationId;
@@ -124,7 +126,7 @@ function readEligibleRecoveryContext(
 function isRecoveryContextActive(
   state: StaleRootRecoveryState,
   isCurrent: () => boolean,
-  input: Parameters<typeof hasSameRecoveryContext>[1],
+  input: StaleRootRecoveryContext,
 ): boolean {
   return isCurrent() && hasSameRecoveryContext(state, input);
 }

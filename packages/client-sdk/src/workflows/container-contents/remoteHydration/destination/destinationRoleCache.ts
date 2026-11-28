@@ -1,4 +1,9 @@
 import { KeyingVerificationError } from "@tearleads/crypto";
+import {
+  loadVerifiedSessionRoles,
+  type StoredVerifiedSessionRole,
+  saveVerifiedSessionRole,
+} from "../../../../data/persistence/container-contents/verifiedSessionRootPersistence";
 import type { ExecSql } from "../../../../data/sqlite/sqlSchema";
 import type { RemoteContainer } from "../types";
 
@@ -14,6 +19,22 @@ export interface DestinationRole
   readonly rootCreateSignerUserId: string;
   readonly rootMetadataDocumentId: string;
 }
+
+/**
+ * Offline-only verified creator record hydrated from durable
+ * `verified_session_roots`. Consulted solely by local root/system destination
+ * lookups (`findRootContainerState` / `findSystemContainerStateForRoot`);
+ * `resolveDestinationRole` never reads it, so online hydration always runs
+ * full topology, authority, and lineage checks after a restart.
+ */
+interface OfflineSessionRole {
+  readonly createSignerUserId: string;
+  readonly parentId: string | null;
+  readonly rootContainerId: string;
+  readonly rootCreateSignerUserId: string;
+  readonly systemSlot: string | null;
+}
+
 /** Roles are verified and cached under the container's id and organization. */
 type DestinationIdentity = Pick<RemoteContainer, "id" | "organizationId">;
 interface DestinationRoles {
@@ -21,6 +42,10 @@ interface DestinationRoles {
   ordinary: Map<string, DestinationRole>;
 }
 const rolesByDatabase = new WeakMap<ExecSql, DestinationRoles>();
+const offlineSessionRolesByDatabase = new WeakMap<
+  ExecSql,
+  Map<string, OfflineSessionRole>
+>();
 const MAX_ROLES = 1_000;
 
 function destinationKey(identity: DestinationIdentity): string {
@@ -36,6 +61,40 @@ export function cachedDestinationRole(
   return roles?.fixed.get(key) ?? roles?.ordinary.get(key);
 }
 
+function cachedOfflineSessionRole(
+  execSql: ExecSql,
+  listed: DestinationIdentity,
+): OfflineSessionRole | undefined {
+  return offlineSessionRolesByDatabase
+    .get(execSql)
+    ?.get(destinationKey(listed));
+}
+
+function isEligibleDurableSessionRole(
+  listed: DestinationIdentity,
+  role: DestinationRole,
+): StoredVerifiedSessionRole | null {
+  if (!listed.organizationId || !listed.id || role.parentId === undefined) {
+    return null;
+  }
+  const systemSlot = role.systemSlot ?? null;
+  const isPersonalRoot = role.parentId === null && systemSlot === null;
+  const isRootSystemChild =
+    role.parentId !== null &&
+    role.parentId === role.rootContainerId &&
+    systemSlot !== null;
+  if (!isPersonalRoot && !isRootSystemChild) return null;
+  return {
+    containerId: listed.id,
+    createSignerUserId: role.createSignerUserId,
+    organizationId: listed.organizationId,
+    parentId: role.parentId,
+    rootContainerId: role.rootContainerId,
+    rootCreateSignerUserId: role.rootCreateSignerUserId,
+    systemSlot,
+  };
+}
+
 export function rememberDestinationRole(
   execSql: ExecSql,
   listed: DestinationIdentity,
@@ -44,9 +103,9 @@ export function rememberDestinationRole(
   // Shared verification forbids moves of roots and system containers, and all
   // successors preserve the signed slot, metadata id and creator. Cache only
   // these immutable fields; authority, key material and ordinary parent edges
-  // remain outside this cache. Reuse does not authorize any read or write
-  // operation, so logout and identity switches do not need to invalidate these
-  // roles: the session-root creator check runs on every reuse.
+  // remain outside this cache. These roles gate session-root selection,
+  // stale-root recovery, and pre-login system-container reconciliation, so the
+  // session-root creator check runs on every reuse even across user switches.
   if (
     role.parentId !== undefined &&
     role.parentId !== null &&
@@ -73,11 +132,69 @@ export function rememberDestinationRole(
 }
 
 /**
+ * Durably records a verified non-metadata root or direct root system child
+ * into `verified_session_roots` and the offline-only lookup cache.
+ */
+export async function persistVerifiedSessionRole(
+  execSql: ExecSql,
+  listed: DestinationIdentity,
+  role: DestinationRole,
+): Promise<void> {
+  const durable = isEligibleDurableSessionRole(listed, role);
+  if (!durable) return;
+  await saveVerifiedSessionRole(execSql, durable);
+  let offlineCache = offlineSessionRolesByDatabase.get(execSql);
+  if (!offlineCache) {
+    offlineCache = new Map();
+    offlineSessionRolesByDatabase.set(execSql, offlineCache);
+  }
+  offlineCache.set(destinationKey(listed), {
+    createSignerUserId: durable.createSignerUserId,
+    parentId: durable.parentId,
+    rootContainerId: durable.rootContainerId,
+    rootCreateSignerUserId: durable.rootCreateSignerUserId,
+    systemSlot: durable.systemSlot,
+  });
+}
+
+/**
+ * Loads durable `verified_session_roots` into the offline-only lookup cache on
+ * cold start. Deliberately does NOT populate `rolesByDatabase` so online
+ * hydration still runs full destination verification after a restart.
+ */
+export async function hydrateOfflineSessionRoles(
+  execSql: ExecSql,
+): Promise<void> {
+  const rows = await loadVerifiedSessionRoles(execSql);
+  if (rows.length === 0) return;
+  let offlineCache = offlineSessionRolesByDatabase.get(execSql);
+  if (!offlineCache) {
+    offlineCache = new Map();
+    offlineSessionRolesByDatabase.set(execSql, offlineCache);
+  }
+  for (const row of rows) {
+    offlineCache.set(
+      destinationKey({
+        id: row.containerId,
+        organizationId: row.organizationId,
+      }),
+      {
+        createSignerUserId: row.createSignerUserId,
+        parentId: row.parentId,
+        rootContainerId: row.rootContainerId,
+        rootCreateSignerUserId: row.rootCreateSignerUserId,
+        systemSlot: row.systemSlot,
+      },
+    );
+  }
+}
+
+/**
  * Throws a typed `KeyingVerificationError` when a verified destination role is
  * not a root whose epoch-1 `container.create` was signed by `sessionUserId`.
  */
 export function assertVerifiedSessionRootRole(
-  role: DestinationRole,
+  role: Pick<DestinationRole, "createSignerUserId" | "parentId" | "systemSlot">,
   sessionUserId: string | null | undefined,
 ): void {
   if (role.parentId !== null) {
@@ -105,7 +222,7 @@ export function assertVerifiedSessionRootRole(
  * `container.create` was signed by `sessionUserId`.
  */
 export function isVerifiedSessionRootRole(
-  role: DestinationRole,
+  role: Pick<DestinationRole, "createSignerUserId" | "parentId" | "systemSlot">,
   sessionUserId: string | null | undefined,
 ): boolean {
   try {
@@ -117,26 +234,29 @@ export function isVerifiedSessionRootRole(
 }
 
 /**
- * Whether a remotely hydrated container has a cached verified destination role
- * proving it is a root whose epoch-1 `container.create` was signed by `userId`.
+ * Whether a remotely hydrated container has a verified role (from live
+ * verification or durable offline `verified_session_roots`) proving it is a
+ * root whose epoch-1 `container.create` was signed by `userId`.
  */
 export function isVerifiedSessionRootContainer(
-  execSql: ExecSql | undefined,
+  execSql: ExecSql,
   container: DestinationIdentity,
   userId: string | null | undefined,
 ): boolean {
-  if (!execSql) return false;
-  const role = cachedDestinationRole(execSql, container);
+  const role =
+    cachedDestinationRole(execSql, container) ??
+    cachedOfflineSessionRole(execSql, container);
   return role !== undefined && isVerifiedSessionRootRole(role, userId);
 }
 
 /**
- * Whether a remotely hydrated system container has a cached verified role
- * proving both it and its ancestor root were created by `userId` under
- * `expectedRootId` for `expectedSlot`.
+ * Whether a remotely hydrated system container has a verified role (from live
+ * verification or durable offline `verified_session_roots`) proving both it
+ * and its ancestor root were created by `userId` under `expectedRootId` for
+ * `expectedSlot`.
  */
 export function isVerifiedSessionSystemContainer(
-  execSql: ExecSql | undefined,
+  execSql: ExecSql,
   container: DestinationIdentity,
   input: {
     readonly expectedRootId: string | null | undefined;
@@ -144,8 +264,10 @@ export function isVerifiedSessionSystemContainer(
     readonly userId: string | null | undefined;
   },
 ): boolean {
-  if (!execSql || !input.userId || !input.expectedRootId) return false;
-  const role = cachedDestinationRole(execSql, container);
+  if (!input.userId || !input.expectedRootId) return false;
+  const role =
+    cachedDestinationRole(execSql, container) ??
+    cachedOfflineSessionRole(execSql, container);
   if (!role) return false;
   return (
     role.systemSlot === input.expectedSlot &&

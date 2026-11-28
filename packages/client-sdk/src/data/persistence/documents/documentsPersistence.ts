@@ -55,13 +55,7 @@ import {
   isDocumentBlobStorageKeyReferenced,
   listDocumentOrphanBlobReclaims,
 } from "./internal/orphanSideRows";
-import {
-  mapPendingCreateLocalIds,
-  readDeferredDiscoveryDocumentIds,
-} from "./internal/pendingCreateAdoption";
-
-export { readDeferredDiscoveryDocumentIds };
-
+import { mapPendingCreateLocalIds } from "./internal/pendingCreateAdoption";
 import { documentRowQueryPersistence } from "./internal/rowQueryPersistence";
 import { documentSyncQueuePersistence } from "./internal/syncQueuePersistence";
 import { settleQueuedDocumentUpdatesInTransaction } from "./records/documentPendingUpdatePersistence";
@@ -141,6 +135,13 @@ async function relinkPersistedDocumentWithExec(
     nextDocument,
     getProjectionUpdatedAt(updatedAtRows[0]),
   );
+}
+
+export async function listPendingCreateDocumentIds(
+  execSql: ExecSql,
+): Promise<ReadonlySet<string>> {
+  await sqlDocumentsPersistence.ensureSchema(execSql);
+  return new Set((await mapPendingCreateLocalIds(execSql)).keys());
 }
 
 export async function upsertDiscoveredDocuments(

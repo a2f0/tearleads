@@ -1,222 +1,223 @@
 import { expect, test } from "bun:test";
-import {
-  computeContainerKekMaterialId,
-  deriveContainerKekWrappingPublicKey,
-} from "@tearleads/crypto";
 import { bytesToBase64 } from "@tearleads/encoding";
 import { exportAllUpdates } from "@tearleads/loro";
-import { toServedAccessManifestBundle } from "@tearleads/validators/util";
-import {
-  createAuthor,
-  createContainerManifestFixture,
-} from "../../../../test/helpers/data/containerFixtures";
+import { createMockApiClient } from "@tearleads/test-utils";
+import { createParentProjection } from "../../../../test/helpers/data/containerFixtures";
+import { createTestTrustedUserIdentityResolver } from "../../../../test/helpers/data/trustedUserIdentity";
 import { withTestExecSql } from "../../../../test/helpers/data/withTestExecSql";
 import { createContainerContentsTestRuntime } from "../../../../test/helpers/workflows/containerContentsTestRuntime";
-import {
-  verifiedManifestBundleRows,
-  writeVerifiedManifestBundlesInTransaction,
-} from "../../../data/persistence/verifiedManifestBundlePersistence";
+import { loadVerifiedSessionRoles } from "../../../data/persistence/container-contents/verifiedSessionRootPersistence";
 import { createDomainScope } from "../../../data/shared/domainScope";
-import { verifiedManifestBundleTables } from "../../../data/sqlite/schema/verifiedManifestBundleSchema";
-import { getClientSQLitePersistenceRuntime } from "../../../data/sqlite/sqlitePersistenceRuntime";
-import { ensureSqlTables } from "../../../data/sqlite/sqlSchema";
+import type { ExecSql } from "../../../data/sqlite/sqlSchema";
 import { defaultContainerContentsPersistence } from "../../../workflows/container-contents/containerPersistence";
 import { loadLocalContainerStates } from "../../../workflows/container-contents/localState";
 import { createContainerMetadataDocument } from "../../../workflows/container-contents/metadata/containerMetadataDocument";
+import {
+  cachedDestinationRole,
+  persistVerifiedSessionRole,
+} from "../../../workflows/container-contents/remoteHydration/destination/destinationRoleCache";
+import { verifyRemoteContainerDestination } from "../../../workflows/container-contents/remoteHydration/destination/verifiedDestination";
+import type { RemoteContainer } from "../../../workflows/container-contents/remoteHydration/types";
 import { createContainerContentsStoreState } from "../state";
 import { findRootContainerState } from "./systemContainerLookup";
 
-async function createRootManifestBundle(input: {
-  readonly containerId: string;
-  readonly organizationId: string;
-  readonly userId: string;
-}) {
-  const keyMaterial = crypto.getRandomValues(new Uint8Array(32));
-  const containerKeyEpochId = await computeContainerKekMaterialId({
-    containerId: input.containerId,
-    keyEpoch: 1,
-    keyMaterial,
-  });
-  const { author, signingPublicKey } = await createAuthor({
-    organizationId: input.organizationId,
-    userId: input.userId,
-  });
-  const metadataDocumentId = `${input.containerId}-metadata`;
-  const verified = await createContainerManifestFixture({
-    author,
-    containerId: input.containerId,
-    containerKeyEpochId,
-    containerKeyPublicKey: await deriveContainerKekWrappingPublicKey({
-      containerId: input.containerId,
-      keyMaterial,
-    }),
-    directGrants: [
-      {
-        accessLevel: "admin",
-        subjectId: input.userId,
-        subjectType: "user",
-      },
-    ],
-    eventId: `${input.containerId}-create`,
-    metadataDocumentId,
-    organizationId: input.organizationId,
-    referencedPrincipalHeads: [],
-    signingPublicKey,
-  });
-  return {
-    bundle: {
-      event: {
-        body: verified.event.body as Record<string, unknown>,
-        event: verified.event.event as unknown as Record<string, unknown>,
-        eventHash: verified.event.eventHash,
-      },
-      manifest: verified.manifest as unknown as Record<string, unknown>,
-      manifestHash: verified.manifestHash,
-      state: verified.state as unknown as Record<string, unknown>,
-    },
-    containerId: input.containerId,
-    metadataDocumentId,
-    organizationId: input.organizationId,
-  };
-}
-
-test("cold start hydrates verified epoch-1 root roles offline while rejecting foreign or uncached roots", async () => {
-  const ownRoot = await createRootManifestBundle({
-    containerId: "own-root",
-    organizationId: "own-org",
-    userId: "victim-user",
-  });
-  const foreignRoot = await createRootManifestBundle({
-    containerId: "foreign-root",
-    organizationId: "foreign-org",
-    userId: "attacker-user",
-  });
+test("real destination verification persists verified_session_roots for offline cold starts without bypassing online re-verification", async () => {
+  const parent = await createParentProjection();
+  const rootId = parent.projection.containerId;
+  const organizationId = parent.projection.organizationId;
+  const metadataDocumentId = String(
+    Reflect.get(parent.projection.path[0]?.state ?? {}, "metadataDocumentId"),
+  );
 
   await withTestExecSql(
-    "cold-start-stored-destination-roles",
+    "verified-session-roots-cold-start",
     async (execSql) => {
       await defaultContainerContentsPersistence.ensureSchema(execSql);
-      await ensureSqlTables(execSql, verifiedManifestBundleTables);
+      let projectionReads = 0;
+      const listedRoot: RemoteContainer = {
+        createdAt: "2026-09-13T00:00:00.000Z",
+        effectiveAccessLevel: "admin",
+        id: rootId,
+        metadataAccessEpoch: 1,
+        metadataAccessStateHash: `${rootId}-state-hash`,
+        metadataDocumentId,
+        metadataReferencedPrincipals: [],
+        metadataUpdateCount: 0,
+        organizationId,
+        parentId: null,
+        systemSlot: null,
+        updatedAt: "2026-09-13T00:00:00.000Z",
+      };
 
-      for (const entry of [
-        ownRoot,
-        foreignRoot,
-        {
-          containerId: "uncached-root",
-          metadataDocumentId: "uncached-root-metadata",
-          organizationId: "uncached-org",
-        },
-      ]) {
-        const doc = await createContainerMetadataDocument(entry.containerId);
-        await defaultContainerContentsPersistence.saveContainer(
-          execSql,
-          {
-            effectiveAccessLevel: "admin",
-            icon: null,
-            id: entry.containerId,
-            metadataDocumentId: entry.metadataDocumentId,
-            name: "/",
-            organizationId: entry.organizationId,
-            parentId: null,
-            systemSlot: null,
+      const onlineRuntime = createContainerContentsTestRuntime({
+        apiClient: createMockApiClient({
+          getContainerWriterProjection: async () => {
+            projectionReads += 1;
+            return parent.projection;
           },
-          {
-            accessEpoch: 1,
-            accessStateHash: `${entry.containerId}-state-hash`,
-            contentKeyBundle: null,
-            documentId: entry.metadataDocumentId,
-            documentKekTargets: null,
-            documentManifestBundle: null,
-            id: entry.containerId,
-            lastCommitLsn: "1",
-            metadataUpdates: bytesToBase64(exportAllUpdates(doc)),
-            snapshotEndVersion: "",
-          },
-        );
-      }
+        }),
+        containerId: rootId,
+        domainScope: createDomainScope(),
+        execSql,
+        online: true,
+        organizationId,
+        resolveTrustedUserIdentity: createTestTrustedUserIdentityResolver({
+          encapsulationPublicKey: parent.encapsulationPublicKey,
+          signingKeyFingerprint: parent.author.signerKeyFingerprint,
+          signingPublicKey: parent.signingPublicKey,
+          userId: parent.userId,
+        }),
+        rootContainerId: rootId,
+        userId: parent.userId,
+      });
+      const onlineState = createContainerContentsStoreState(
+        onlineRuntime,
+        defaultContainerContentsPersistence,
+      );
 
-      const rows = await verifiedManifestBundleRows([
+      const verified = await verifyRemoteContainerDestination({
+        heldBinding: null,
+        remoteContainer: listedRoot,
+        state: onlineState,
+      });
+      expect(verified?.id).toBe(rootId);
+      expect(projectionReads).toBe(1);
+
+      // Durable row is stored in verified_session_roots (not the evictable citation cache).
+      const durableRows = await loadVerifiedSessionRoles(execSql);
+      expect(durableRows).toEqual([
         {
-          bundle: toServedAccessManifestBundle(ownRoot.bundle),
-          checkpoint: {
-            epoch: 1,
-            objectId: ownRoot.containerId,
-            objectKind: "container",
-            organizationId: ownRoot.organizationId,
-          },
-        },
-        {
-          bundle: toServedAccessManifestBundle(foreignRoot.bundle),
-          checkpoint: {
-            epoch: 1,
-            objectId: foreignRoot.containerId,
-            objectKind: "container",
-            organizationId: foreignRoot.organizationId,
-          },
+          containerId: rootId,
+          createSignerUserId: parent.userId,
+          organizationId,
+          parentId: null,
+          rootContainerId: rootId,
+          rootCreateSignerUserId: parent.userId,
+          systemSlot: null,
         },
       ]);
-      await getClientSQLitePersistenceRuntime(execSql).transaction(
-        async (tx) => {
-          await writeVerifiedManifestBundlesInTransaction(
-            tx,
-            rows,
-            "2026-09-13T00:00:00.000Z",
-          );
+
+      // Persist the remote root container row so cold start loads it from SQLite.
+      const doc = await createContainerMetadataDocument(rootId);
+      await defaultContainerContentsPersistence.saveContainer(
+        execSql,
+        {
+          effectiveAccessLevel: "admin",
+          icon: null,
+          id: rootId,
+          metadataDocumentId,
+          name: "/",
+          organizationId,
+          parentId: null,
+          systemSlot: null,
+        },
+        {
+          accessEpoch: 1,
+          accessStateHash: `${rootId}-state-hash`,
+          contentKeyBundle: null,
+          documentId: metadataDocumentId,
+          documentKekTargets: null,
+          documentManifestBundle: null,
+          id: rootId,
+          lastCommitLsn: "1",
+          metadataUpdates: bytesToBase64(exportAllUpdates(doc)),
+          snapshotEndVersion: "",
         },
       );
 
-      const ownRuntime = createContainerContentsTestRuntime({
-        containerId: ownRoot.containerId,
+      // Simulate a full cold restart using a fresh ExecSql wrapper over the same
+      // SQLite database so both in-memory WeakMaps start completely empty.
+      const coldExecSql = ((
+        sql: string,
+        bind?: Parameters<ExecSql>[1],
+        options?: { rowMode?: "object" | "array" },
+      ) => execSql(sql, bind, options)) as ExecSql;
+      const coldOwnRuntime = createContainerContentsTestRuntime({
+        apiClient: createMockApiClient({
+          getContainerWriterProjection: async () => {
+            projectionReads += 1;
+            return parent.projection;
+          },
+        }),
+        containerId: rootId,
         domainScope: createDomainScope(),
-        execSql,
+        execSql: coldExecSql,
         online: false,
-        organizationId: ownRoot.organizationId,
-        rootContainerId: ownRoot.containerId,
-        userId: "victim-user",
+        organizationId,
+        resolveTrustedUserIdentity: createTestTrustedUserIdentityResolver({
+          encapsulationPublicKey: parent.encapsulationPublicKey,
+          signingKeyFingerprint: parent.author.signerKeyFingerprint,
+          signingPublicKey: parent.signingPublicKey,
+          userId: parent.userId,
+        }),
+        rootContainerId: rootId,
+        userId: parent.userId,
       });
       const loaded = await loadLocalContainerStates({
         persistence: defaultContainerContentsPersistence,
-        runtime: ownRuntime,
+        runtime: coldOwnRuntime,
       });
 
-      const stateFor = (organizationId: string, rootContainerId: string) => {
-        const runtime = createContainerContentsTestRuntime({
-          containerId: rootContainerId,
-          domainScope: createDomainScope(),
-          execSql,
-          online: false,
-          organizationId,
-          rootContainerId,
-          userId: "victim-user",
-        });
-        const storeState = createContainerContentsStoreState(
-          runtime,
-          defaultContainerContentsPersistence,
-        );
-        for (const entry of loaded) {
-          storeState.containersById.set(entry.container.id, entry);
-        }
-        return storeState;
-      };
+      // Cold start populates ONLY the offline lookup cache, NOT destinationRoleCache.
+      expect(
+        cachedDestinationRole(coldExecSql, { id: rootId, organizationId }),
+      ).toBeUndefined();
 
       // Returning user offline with NO pre-login root: own verified root is usable!
-      expect(
-        findRootContainerState(
-          stateFor(ownRoot.organizationId, ownRoot.containerId),
-        )?.container.id,
-      ).toBe(ownRoot.containerId);
+      const coldOwnState = createContainerContentsStoreState(
+        coldOwnRuntime,
+        defaultContainerContentsPersistence,
+      );
+      for (const entry of loaded) {
+        coldOwnState.containersById.set(entry.container.id, entry);
+      }
+      expect(findRootContainerState(coldOwnState)?.container.id).toBe(rootId);
 
-      // Foreign-created co-admin root is STILL refused offline!
-      expect(
-        findRootContainerState(
-          stateFor(foreignRoot.organizationId, foreignRoot.containerId),
-        ),
-      ).toBeNull();
+      // Another user signing in with an unsigned login naming this root is REFUSED offline!
+      const foreignUserRuntime = createContainerContentsTestRuntime({
+        containerId: rootId,
+        domainScope: createDomainScope(),
+        execSql: coldExecSql,
+        online: false,
+        organizationId,
+        rootContainerId: rootId,
+        userId: "other-user",
+      });
+      const foreignUserState = createContainerContentsStoreState(
+        foreignUserRuntime,
+        defaultContainerContentsPersistence,
+      );
+      for (const entry of loaded) {
+        foreignUserState.containersById.set(entry.container.id, entry);
+      }
+      expect(findRootContainerState(foreignUserState)).toBeNull();
 
-      // Uncached remote root with no verified epoch-1 bundle fails closed!
-      expect(
-        findRootContainerState(stateFor("uncached-org", "uncached-root")),
-      ).toBeNull();
+      // Metadata roots and ordinary folders are NEVER persisted to verified_session_roots.
+      await persistVerifiedSessionRole(
+        execSql,
+        { id: "metadata-root", organizationId },
+        {
+          createSignerUserId: parent.userId,
+          metadataDocumentId: "metadata-root-doc",
+          parentId: null,
+          rootContainerId: "metadata-root",
+          rootCreateManifestHash: "metadata-root-genesis",
+          rootCreateSignerUserId: parent.userId,
+          rootMetadataDocumentId: "metadata-root-doc",
+          systemSlot: `sys_v1_${"m".repeat(43)}`,
+        },
+      );
+      expect(await loadVerifiedSessionRoles(execSql)).toHaveLength(1);
+
+      // Going back online after cold start MUST still run full online verification
+      // (never reusing the offline-only cache in resolveDestinationRole).
+      const reVerified = await verifyRemoteContainerDestination({
+        heldBinding: null,
+        remoteContainer: listedRoot,
+        state: coldOwnState,
+      });
+      expect(reVerified?.id).toBe(rootId);
+      expect(projectionReads).toBe(2);
     },
   );
 });

@@ -135,7 +135,9 @@ export async function applyListedContainerDocuments(
     ? await upsertDiscoveredDocuments(verifiedInputs, verification.isCurrent)
     : [];
 
-  if (verifiedInputs.length)
+  if (verifiedInputs.length) {
+    const pendingCreateDocumentIds =
+      await options.listPendingCreateDocumentIds?.();
     await options.replaceDocumentLinksBatch(
       await withoutDeferredDocumentLinks(
         verifiedInputs.map((document) => ({
@@ -144,9 +146,11 @@ export async function applyListedContainerDocuments(
           containerIds: document.linkedContainerIds,
         })),
         discoveredDocuments,
+        pendingCreateDocumentIds,
       ),
       verification.isCurrent,
     );
+  }
 
   const tombstoneDocumentSummaries = await settleContainerDocumentTombstones({
     containerIds: [containerId],

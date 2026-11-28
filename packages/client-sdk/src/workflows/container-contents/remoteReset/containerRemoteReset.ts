@@ -13,6 +13,7 @@ import {
   inLocalIntentLane,
   LOCAL_INTENT_LANES,
   localIntents,
+  verifiedSessionRoots,
 } from "../../../data/sqlite/schema";
 import { containerSyncWatermarks } from "../../../data/sqlite/schema/containerSyncWatermarkSchema";
 import { documentIntentLinkTargets } from "../../../data/sqlite/schema/documentPlacementIntentSchema";
@@ -139,6 +140,7 @@ export async function clearDormantContainerMetadataForRemoteReset(
   for (const table of [
     dormantContainerMetadata,
     dormantMetadataSweepRequests,
+    verifiedSessionRoots,
   ] as const) {
     await tx
       .delete(table)

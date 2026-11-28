@@ -78,6 +78,8 @@ export {
   dormantContainerMetadata,
   dormantMetadataSweepRequests,
   supersededContainerBindings,
+  verifiedSessionRoots,
+  verifiedSessionRootTables,
 } from "./containerSchema";
 export {
   documentAttachmentBlobProjection,

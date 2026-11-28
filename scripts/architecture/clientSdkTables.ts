@@ -39,6 +39,7 @@ export const containerContentsTables = [
   "dormantMetadataSweepRequests",
   "localIntents",
   "supersededContainerBindings",
+  "verifiedSessionRoots",
 ];
 
 export const organizationReadModelTables = [

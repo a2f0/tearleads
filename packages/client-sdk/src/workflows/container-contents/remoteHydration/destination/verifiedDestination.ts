@@ -23,6 +23,7 @@ import {
   assertVerifiedSessionRootRole,
   cachedDestinationRole,
   type DestinationRole,
+  persistVerifiedSessionRole,
   rememberDestinationRole,
 } from "./destinationRoleCache";
 import { resolveWithMetadataRootReload } from "./destinationRootReload";
@@ -266,6 +267,45 @@ function heldOrdinaryBindingStands(
   );
 }
 
+async function finalizeVerifiedDestinationRole(input: {
+  readonly heldBinding: HeldContainerBinding | null;
+  readonly isCurrent?: (() => boolean) | undefined;
+  readonly listed: RemoteContainer;
+  readonly resolved: NonNullable<
+    Awaited<ReturnType<typeof resolveDestinationRole>>
+  >;
+  readonly runtime: RemoteContainerHydrationState["runtime"];
+}): Promise<RemoteContainer | null> {
+  const { isCurrent, listed, resolved, runtime } = input;
+  const { role, parentId } = resolved;
+  // Fresh verification checked this binding before any placement pins.
+  // A cached role still needs the held binding and replacement proof checked.
+  if (!resolved.freshlyVerified) {
+    await assertPermittedDestinationBinding({
+      stillCurrent: isCurrent,
+      heldBinding: input.heldBinding,
+      listed,
+      role,
+      runtime,
+    });
+  }
+  if (isCurrent?.() === false) return null;
+  if (resolved.freshlyVerified) {
+    rememberDestinationRole(runtime.infra.execSql, listed, role);
+  }
+  assertAcknowledgedRootSigner({ listed, role, runtime });
+  if (resolved.freshlyVerified) {
+    await persistVerifiedSessionRole(runtime.infra.execSql, listed, role);
+  }
+  if (isCurrent?.() === false) return null;
+  return {
+    ...listed,
+    metadataDocumentId: role.metadataDocumentId,
+    parentId: parentId === undefined ? listed.parentId : parentId,
+    systemSlot: role.systemSlot,
+  };
+}
+
 /**
  * Listing hints never establish a metadata target or a system/root role, and a
  * held folder keeps its organization and metadata target unless its own user
@@ -305,27 +345,13 @@ export async function verifyRemoteContainerDestination(
         throw error;
       });
       if (!resolved || isCurrent?.() === false) return null;
-      const { role, parentId } = resolved;
-      // Fresh verification checked this binding before any placement pins.
-      // A cached role still needs the held binding and replacement proof checked.
-      if (!resolved.freshlyVerified)
-        await assertPermittedDestinationBinding({
-          stillCurrent: isCurrent,
-          heldBinding: input.heldBinding,
-          listed,
-          role,
-          runtime,
-        });
-      if (isCurrent?.() === false) return null;
-      if (resolved.freshlyVerified)
-        rememberDestinationRole(runtime.infra.execSql, listed, role);
-      assertAcknowledgedRootSigner({ listed, role, runtime });
-      return {
-        ...listed,
-        metadataDocumentId: role.metadataDocumentId,
-        parentId: parentId === undefined ? listed.parentId : parentId,
-        systemSlot: role.systemSlot,
-      };
+      return finalizeVerifiedDestinationRole({
+        heldBinding: input.heldBinding,
+        isCurrent,
+        listed,
+        resolved,
+        runtime,
+      });
     },
   );
 }

@@ -35,7 +35,7 @@ function isEligibleAcknowledgedSessionRoot(
     return true;
   }
   return isVerifiedSessionRootContainer(
-    state.runtime.infra?.execSql,
+    state.runtime.infra.execSql,
     candidate.container,
     state.runtime.auth.userId,
   );
@@ -123,7 +123,7 @@ function matchesSystemContainerForRoot(input: {
   }
   if (!rootState && hasRemoteContainerMetadataState(containerState)) {
     return isVerifiedSessionSystemContainer(
-      state.runtime.infra?.execSql,
+      state.runtime.infra.execSql,
       container,
       {
         expectedRootId,

@@ -9,19 +9,24 @@ import type { ContainerState, RemoteContainerHydrationState } from "../types";
 
 const reportedSystemReconcileIncidents = new WeakMap<ExecSql, Set<string>>();
 
-function shouldReportSystemReconcileIncident(
+function hasReportedSystemReconcileIncident(
   execSql: ExecSql,
   key: string,
 ): boolean {
+  return reportedSystemReconcileIncidents.get(execSql)?.has(key) ?? false;
+}
+
+function recordReportedSystemReconcileIncident(
+  execSql: ExecSql,
+  key: string,
+): void {
   let reported = reportedSystemReconcileIncidents.get(execSql);
   if (!reported) {
     reported = new Set<string>();
     reportedSystemReconcileIncidents.set(execSql, reported);
   }
-  if (reported.has(key)) return false;
   if (reported.size >= 256) reported.clear();
   reported.add(key);
-  return true;
 }
 
 export type LocalRootReconciliationVerification =
@@ -135,13 +140,15 @@ async function reportSystemReconcileMismatch(input: {
   readonly runtime: LocalReconciliationState["runtime"];
 }): Promise<void> {
   const { container, error, runtime } = input;
-  if (error instanceof KeyingVerificationError) {
-    const dedupeKey = `${container.organizationId}:${container.id}:${runtime.auth.userId ?? ""}:${error.code}`;
-    if (
-      !shouldReportSystemReconcileIncident(runtime.infra.execSql, dedupeKey)
-    ) {
-      return;
-    }
+  const dedupeKey =
+    error instanceof KeyingVerificationError
+      ? `${container.organizationId}:${container.id}:${runtime.auth.userId ?? ""}:${error.code}`
+      : null;
+  if (
+    dedupeKey !== null &&
+    hasReportedSystemReconcileIncident(runtime.infra.execSql, dedupeKey)
+  ) {
+    return;
   }
   const reported = await reportKeyingVerificationErrorInCauseChain(
     error,
@@ -154,6 +161,9 @@ async function reportSystemReconcileMismatch(input: {
     },
   );
   if (!reported) throw error;
+  if (dedupeKey !== null) {
+    recordReportedSystemReconcileIncident(runtime.infra.execSql, dedupeKey);
+  }
 }
 
 /**

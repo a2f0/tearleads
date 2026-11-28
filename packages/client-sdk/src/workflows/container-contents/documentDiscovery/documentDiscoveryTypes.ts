@@ -235,6 +235,14 @@ export interface DiscoverContainerDocumentsOptions
     inputs: ReadonlyArray<DiscoveredDocumentInput>,
     stillCurrent: () => Promise<boolean>,
   ) => Promise<ReadonlyArray<DocumentSummary>>;
+  /**
+   * Optional remote document ids held by unsynced local rows (`documentId IS
+   * NULL`), including `recoveryDocumentId` after a remote reset, so discovery
+   * link replacement defers them explicitly without coupling to summary shape.
+   */
+  listPendingCreateDocumentIds?:
+    | (() => Promise<ReadonlySet<string>>)
+    | undefined;
 }
 
 /** What one applied listing durably records for its lane. */

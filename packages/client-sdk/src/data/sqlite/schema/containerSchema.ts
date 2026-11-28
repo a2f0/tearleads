@@ -147,6 +147,33 @@ export const containerMetadataRevalidations = sqliteTable(
   (table) => [primaryKey({ columns: [table.documentId] })],
 );
 
+/**
+ * Durable verified creator roles for personal roots and their direct system
+ * children. Written only after full cryptographic destination verification or
+ * local provisioning acknowledgement, and read only into the offline-only
+ * session lookup cache on cold start so returning users keep offline access
+ * without ever bypassing online destination verification.
+ */
+export const verifiedSessionRoots = sqliteTable(
+  "verified_session_roots",
+  {
+    organizationId: text("organization_id").notNull(),
+    containerId: text("container_id").notNull(),
+    createSignerUserId: text("create_signer_user_id").notNull(),
+    rootContainerId: text("root_container_id").notNull(),
+    rootCreateSignerUserId: text("root_create_signer_user_id").notNull(),
+    parentId: text("parent_id"),
+    systemSlot: text("system_slot"),
+  },
+  (table) => [
+    primaryKey({ columns: [table.organizationId, table.containerId] }),
+  ],
+);
+
+export const verifiedSessionRootTables: ReadonlyArray<SqlTableSchema> = [
+  defineSqlTableSchema(verifiedSessionRoots),
+];
+
 export const containerTableSchemas: ReadonlyArray<SqlTableSchema> = [
   {
     ...defineSqlTableSchema(containers),
@@ -163,6 +190,7 @@ export const containerTableSchemas: ReadonlyArray<SqlTableSchema> = [
   defineSqlTableSchema(dormantContainerMetadata),
   defineSqlTableSchema(dormantMetadataSweepRequests),
   defineSqlTableSchema(supersededContainerBindings),
+  ...verifiedSessionRootTables,
 ];
 
 export const containerSQLiteSchema = {
@@ -172,4 +200,5 @@ export const containerSQLiteSchema = {
   dormantContainerMetadata,
   dormantMetadataSweepRequests,
   supersededContainerBindings,
+  verifiedSessionRoots,
 };

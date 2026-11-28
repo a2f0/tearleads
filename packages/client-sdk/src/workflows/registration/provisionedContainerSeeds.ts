@@ -6,6 +6,7 @@ import { deriveOrganizationMetadataContainerSystemSlot } from "@tearleads/valida
 import type { ExecSql, ExecSqlClientLike } from "../../data/sqlite/sqlSchema";
 import {
   type DestinationRole,
+  persistVerifiedSessionRole,
   rememberDestinationRole,
 } from "../container-contents/remoteHydration/destination/destinationRoleCache";
 
@@ -149,11 +150,10 @@ async function seedInProvisioningScope(
   for (const seed of acknowledged) {
     const role = provisionedDestinationRole({ metadataSlot, root, seed });
     if (!role) continue;
-    rememberDestinationRole(
-      execSql,
-      { id: seed.plan.containerId, organizationId },
-      role,
-    );
+    const identity = { id: seed.plan.containerId, organizationId };
+    rememberDestinationRole(execSql, identity, role);
+    if (!scopeCurrent()) return;
+    await persistVerifiedSessionRole(execSql, identity, role);
   }
 }
 

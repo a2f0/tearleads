@@ -400,6 +400,11 @@ export async function reconcileLocalOnlySystemContainers(input: {
     remoteSystemState,
     state,
   });
+  // Org-scoped local candidates already share the remote system container's
+  // verified parent root and organization (`sharesRemoteLocation`). Pre-auth
+  // candidates (`organizationId === ""`) are matched only via the unsigned
+  // login response, so they must prove the target and its root were created by
+  // the session user under `auth.rootContainerId`.
   const hasPreAuthCandidates = candidates.some(
     (candidate) => candidate.container.organizationId === "",
   );
