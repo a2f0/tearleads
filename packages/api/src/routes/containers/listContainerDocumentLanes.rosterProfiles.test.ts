@@ -76,21 +76,27 @@ test("POST /containers/documents/query serves bound roster profile documents to 
     parentId: owner.rootContainerId,
     systemSlot: rosterSlot,
   });
+  const directGrants = [
+    {
+      accessLevel: "read" as const,
+      subjectId: reader.userId,
+      subjectType: "user" as const,
+    },
+    {
+      accessLevel: "write" as const,
+      subjectId: writer.userId,
+      subjectType: "user" as const,
+    },
+  ];
+  // Pass reverse-sorted grants intentionally so storeChildContainerAccessManifest
+  // is always exercised on non-canonical caller input rather than 50% of runs.
+  if (reader.userId < writer.userId) {
+    directGrants.reverse();
+  }
   await storeChildContainerAccessManifest({
     childContainerId: rosterContainerId,
     dependencyManifestHashes: [rootHead.manifestHash],
-    directGrants: [
-      {
-        accessLevel: "read",
-        subjectId: reader.userId,
-        subjectType: "user",
-      },
-      {
-        accessLevel: "write",
-        subjectId: writer.userId,
-        subjectType: "user",
-      },
-    ],
+    directGrants,
     metadataDocumentId,
     organizationId,
     owner,
