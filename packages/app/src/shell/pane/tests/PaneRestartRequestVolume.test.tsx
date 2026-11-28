@@ -260,19 +260,23 @@ test("a pane restart reconciles its persisted tree without replaying writes", as
   // rows those creates published. No listed row's head is read back: each
   // create saved the head it authored to the discovery head cache. No note
   // is synced: the cursor each create left covers the count its row lists.
+  // Local policy history and read-path warmers satisfy policy checks without
+  // extra organization-policy or history HTTP reads. Allow up to 3 document
+  // listings (Explorer open + initial probe + catch-up) when Explorer opens
+  // before the probe settles on slower runners (measured 10-11, down from 16).
   await measureRestart({
     budget: {
-      total: 16,
+      total: 11,
       byRequest: {
         "POST /auth/ws-ticket": 1,
         "GET /organization-memberships": 1,
         "GET /organizations/:organizationId/billing": 1,
         "POST /containers/parent-lanes/query": 1,
         "POST /containers/documents/query": 3,
-        "GET /principals/organization/:organizationId/policy": 2,
+        "GET /principals/organization/:organizationId/policy": 0,
         "GET /principals/group/:groupId/policy": 0,
-        "GET /principals/history": 1,
-        "GET /containers/:containerId/writer-projection": 3,
+        "GET /principals/history": 0,
+        "GET /containers/:containerId/writer-projection": 1,
         "GET /documents/:documentId/writer-projection": 0,
         "POST /documents/:documentId/sync": 3,
       },
@@ -288,23 +292,23 @@ test("a pane restart reconciles its persisted tree without replaying writes", as
 // acknowledgement lists no document lane: no note is synced or has its head
 // read, and the cost is the same with two notes and with eight. Nothing lists
 // before the acknowledgement: the lanes a regain queues and the startup probes
-// of the documents it opens wait for it, and its catch-up covers them. The
-// two listings are the lane of the container Explorer opens, which lists at
-// once, and one unwatermarked batch for the initial probe; the one sync is a
-// document no listing names. The tree crawl is one request: it lists up to 32
-// parent lanes at once.
+// of the documents it opens wait for it, and its catch-up covers them. Up to
+// two listings cover the lane Explorer opens (if ahead of the probe) and one
+// unwatermarked batch for the initial probe; one sync probes the document no
+// listing names, and one tree crawl lists up to 32 parent lanes at once
+// (measured 6-7, down from 10).
 const SETTLED_RESTART_BUDGET: ProxiedApiRequestBudget = {
-  total: 10,
+  total: 7,
   byRequest: {
     "POST /auth/ws-ticket": 1,
     "GET /organization-memberships": 1,
     "GET /organizations/:organizationId/billing": 1,
     "POST /containers/parent-lanes/query": 1,
     "POST /containers/documents/query": 2,
-    "GET /principals/organization/:organizationId/policy": 1,
+    "GET /principals/organization/:organizationId/policy": 0,
     "GET /principals/group/:groupId/policy": 0,
     "GET /principals/history": 0,
-    "GET /containers/:containerId/writer-projection": 2,
+    "GET /containers/:containerId/writer-projection": 0,
     "GET /documents/:documentId/writer-projection": 0,
     "POST /documents/:documentId/sync": 1,
   },
@@ -338,18 +342,17 @@ test("a settled restart costs the same with two folders and with eight", async (
 
 test("a root refresh before the crawl answers costs a settled restart no listing", async () => {
   // A root refresh arrives while the catch-up waits on the tree crawl. It
-  // lists the root lane, which is one more tree request and policy read,
-  // and leaves the document lanes to the catch-up, which the crawl then
-  // tells that nothing moved. Explorer opens once the probe has listed the
-  // lane it shows, so the probe is the one document listing.
+  // lists the root lane (one more tree request) and leaves the document lanes
+  // to the catch-up, which the crawl then tells that nothing moved. Explorer
+  // opens once the probe has listed the lane it shows, so the probe is the
+  // one document listing.
   await measureRestart({
     budget: {
-      total: 11,
+      total: 7,
       byRequest: {
         ...SETTLED_RESTART_BUDGET.byRequest,
         "POST /containers/parent-lanes/query": 2,
         "POST /containers/documents/query": 1,
-        "GET /principals/organization/:organizationId/policy": 2,
       },
     },
     rootRefreshBeforeCrawl: true,
@@ -362,17 +365,16 @@ test("a root refresh before the crawl answers costs a settled restart no listing
 test("the first restart after a local edit owes that note no read", async () => {
   // The edit republished the note's folder, so the tree crawl is served that
   // folder's row and the catch-up lists its document lane: one more listing
-  // and one more policy read than a settled restart. The device's own
+  // than a settled restart (measured 7-8, down from 12). The device's own
   // accepted update is behind its cursor, so the listing owes no read: the
-  // syncs are the same system-container documents, and the note is neither
+  // sync is the same system-container document, and the note is neither
   // synced nor has its head read.
   await measureRestart({
     budget: {
-      total: 12,
+      total: 8,
       byRequest: {
         ...SETTLED_RESTART_BUDGET.byRequest,
         "POST /containers/documents/query": 3,
-        "GET /principals/organization/:organizationId/policy": 2,
       },
     },
     editedText: "Rewritten on this device",
