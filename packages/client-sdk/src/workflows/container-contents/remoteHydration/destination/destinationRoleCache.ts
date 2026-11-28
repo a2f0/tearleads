@@ -307,7 +307,7 @@ export function assertVerifiedSessionRootRole(
  * Whether a verified destination role belongs to a personal root whose epoch-1
  * `container.create` was signed by `sessionUserId`.
  */
-export function isVerifiedSessionRootRole(
+function isVerifiedSessionRootRole(
   role: Pick<DestinationRole, "createSignerUserId" | "parentId" | "systemSlot">,
   sessionUserId: string | null | undefined,
 ): boolean {
