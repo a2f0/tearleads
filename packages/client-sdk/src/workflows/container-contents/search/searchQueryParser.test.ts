@@ -72,4 +72,16 @@ describe("parseHybridSearchQuery", () => {
     expect(mixed.wordMatchExpr).toBeNull();
     expect(mixed.trigramMatchExpr).toBe('"foo" "---"');
   });
+
+  test("counts diacritic-folded Unicode code points for trigram threshold", () => {
+    // Two surrogate-pair emoji = 4 UTF-16 code units but only 2 code points.
+    const emoji = parseHybridSearchQuery("🎉🎉 budget");
+    expect(emoji.trigramMatchExpr).toBe('"budget"');
+    expect(emoji.shortTerms).toEqual(["🎉🎉"]);
+
+    // NFD "e\u0301x" = 3 UTF-16 code units but only 2 diacritic-folded code points.
+    const nfd = parseHybridSearchQuery("e\u0301x budget");
+    expect(nfd.trigramMatchExpr).toBe('"budget"');
+    expect(nfd.shortTerms).toEqual(["e\u0301x"]);
+  });
 });

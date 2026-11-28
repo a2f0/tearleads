@@ -159,23 +159,41 @@ async function queryPagedMatchedRows(params: {
   const orderBySql = buildOrderBySql(params.sort);
 
   // When a query combines 1-2 char short terms with >=3 char trigram terms,
-  // apply Unicode diacritic/case-folded matching in JS because SQLite LOWER()
-  // only folds ASCII A-Z.
+  // filter matched candidates in JS with Unicode diacritic/case folding (since
+  // SQLite LOWER() only folds ASCII A-Z), then fetch pending-state joins only
+  // for the final paginated slice.
   if (foldedShortTerms.length > 0) {
-    const allRows = await execSql(
-      `${sharedCtes},
-       ${getContainerContentsDocumentPendingStateCtes()}
-       ${MATCHED_DOCUMENT_SELECT_SQL}
+    const candidateRows = await execSql(
+      `${sharedCtes}
+       SELECT
+         m.local_id AS local_id,
+         m.match_tier AS match_tier,
+         m.title AS title,
+         m.structured_text AS structured_text,
+         m.attachment_text AS attachment_text,
+         m.body_text AS body_text
+       FROM matched_documents m
        ORDER BY ${orderBySql}`,
       [...sharedBind],
     );
-    const filtered = allRows.filter((row) =>
-      matchesAllFoldedShortTerms(row, foldedShortTerms),
+    const matchingLocalIds = candidateRows
+      .filter((row) => matchesAllFoldedShortTerms(row, foldedShortTerms))
+      .map((row) => readString(row, "local_id"));
+    const totalCount = matchingLocalIds.length;
+    if (limit === 0 || offset >= totalCount) {
+      return { pageRows: [], totalCount };
+    }
+    const pageLocalIds = matchingLocalIds.slice(offset, offset + limit);
+    const idPlaceholders = pageLocalIds.map(() => "?").join(", ");
+    const pageRows = await execSql(
+      `${sharedCtes},
+       ${getContainerContentsDocumentPendingStateCtes()}
+       ${MATCHED_DOCUMENT_SELECT_SQL}
+       WHERE m.local_id IN (${idPlaceholders})
+       ORDER BY ${orderBySql}`,
+      [...sharedBind, ...pageLocalIds],
     );
-    return {
-      pageRows: limit === 0 ? [] : filtered.slice(offset, offset + limit),
-      totalCount: filtered.length,
-    };
+    return { pageRows, totalCount };
   }
 
   const countRows = await execSql(

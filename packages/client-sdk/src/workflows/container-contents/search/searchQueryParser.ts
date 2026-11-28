@@ -1,3 +1,5 @@
+import { foldSearchText } from "./searchSnippets";
+
 const MAX_SEARCH_TERMS = 16;
 const MIN_TRIGRAM_TERM_LENGTH = 3;
 
@@ -128,7 +130,10 @@ function appendTermToBuckets(
     buckets.hasUnrepresentableWordTerm = true;
   }
 
-  if (trigramText.length >= MIN_TRIGRAM_TERM_LENGTH) {
+  const foldedTrigramCodePoints = Array.from(
+    foldSearchText(trigramText),
+  ).length;
+  if (foldedTrigramCodePoints >= MIN_TRIGRAM_TERM_LENGTH) {
     buckets.trigramParts.push(escapeFtsDoubleQuoted(trigramText));
   } else if (trigramText.length > 0) {
     buckets.shortTerms.push(trigramText.toLowerCase());

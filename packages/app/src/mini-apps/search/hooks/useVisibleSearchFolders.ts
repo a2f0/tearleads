@@ -8,10 +8,7 @@ import {
 import { useTearleadsExternalStoreSnapshot } from "../../../providers/sdk/useTearleadsSubscription";
 import { getVisibleExplorerNodes } from "../../../stores/explorer/ExplorerSystemContainers";
 import { useExplorerSystemProvisioning } from "../../../stores/explorer/useExplorerSystemProvisioning";
-import {
-  EXPLORER_TRASH_CONTAINER_ICON,
-  isTrashSystemContainerNode,
-} from "../../../stores/systemContainers";
+import { isTrashSystemContainerNode } from "../../../stores/systemContainers";
 import { buildSortedContainerSelectOptions } from "../../shared/containers/containerTreeModel";
 
 function collectTrashContainerIds(
@@ -25,9 +22,7 @@ function collectTrashContainerIds(
       isTrashSystemContainerNode(node, {
         currentOrganizationId,
         trashSystemSlot,
-      }) ||
-      (node.systemSlot !== null &&
-        node.icon?.trim() === EXPLORER_TRASH_CONTAINER_ICON)
+      })
     ) {
       ids.push(node.id);
     }

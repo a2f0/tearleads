@@ -1,3 +1,4 @@
+import { deriveOrganizationTrashSystemSlot } from "@tearleads/validators/containerSystemSlot";
 import { HIDDEN_DOCUMENT_SUMMARY_KINDS } from "../../../data/documents/documentSummary";
 import {
   DOCUMENT_SEARCH_FTS_TRIGRAM_TABLE,
@@ -55,7 +56,17 @@ function buildContainerSystemSlotFilter(
     bind.push(...extraAllowedContainerIds);
   }
 
-  return { bind, sql: `(${clauses.join(" OR ")})` };
+  let sql = `(${clauses.join(" OR ")})`;
+  // Reject foreign-org containers carrying the viewer's own Trash system slot.
+  if (visibility.currentOrganizationId) {
+    const viewerTrashSlot = deriveOrganizationTrashSystemSlot(
+      visibility.currentOrganizationId,
+    );
+    sql = `(${sql} AND NOT (${alias}.organization_id != '' AND ${alias}.organization_id != ? AND ${alias}.system_slot = ?))`;
+    bind.push(visibility.currentOrganizationId, viewerTrashSlot);
+  }
+
+  return { bind, sql };
 }
 
 function buildFolderScopedContainersCte(

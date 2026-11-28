@@ -278,6 +278,13 @@ describe("useSearchModel, useSearchScopeState, and useSearchIndexBackfill", () =
           parentId: "root",
           systemSlot: "trash-slot",
         }),
+        makeContainerNode({
+          icon: "trash",
+          id: "spoofed-system",
+          name: "Hidden System",
+          parentId: "root",
+          systemSlot: "roster-profiles-slot",
+        }),
       ],
       searchDocuments: async (input) => {
         calls.push(input);

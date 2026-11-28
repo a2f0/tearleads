@@ -217,7 +217,9 @@ function useSearchViewport(scope: SearchScopeModel) {
     itemView.view,
   );
   const effectiveRowHeight =
-    itemView.view === "rows" ? Math.max(rowHeight, 56) : rowHeight;
+    itemView.view === "rows"
+      ? Math.max(rowHeight, compact ? 72 : 56)
+      : rowHeight;
   const resetKey = buildSearchResetKey(scope, itemView.view);
   const { frameRef, frameWidth, limit, offset } = useMiniAppVirtualWindow({
     resetKey,
