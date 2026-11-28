@@ -1,13 +1,19 @@
 import { expect, test } from "bun:test";
+import { createNativeTestExecSql } from "@tearleads/test-utils";
 import { createDomainScope } from "../../../../data/shared/domainScope";
 import type { ExecSql } from "../../../../data/sqlite/sqlSchema";
 import type { ContainerContentsPersistence } from "../../containerPersistence";
 import { createContainerMetadataDocument } from "../../metadata/containerMetadataDocument";
 import {
   type DestinationRole,
+  hydrateOfflineSessionRoles,
+  persistVerifiedSessionRole,
   rememberDestinationRole,
 } from "../destination/destinationRoleCache";
-import { reconcileLocalOnlySystemContainers } from "../reconciliation";
+import {
+  reconcileLocalOnlyRootContainers,
+  reconcileLocalOnlySystemContainers,
+} from "../reconciliation";
 import type { ContainerState, RemoteContainerHydrationState } from "../types";
 
 const ORGANIZATION_ID = "remote-organization";
@@ -219,4 +225,126 @@ test("pre-login local system container skips a different root or missing auth.ro
     }),
   ).toBe(0);
   expect(otherRoot.incidents).toEqual([]);
+});
+
+test("cold start with durable verified_session_roots folds re-homed system twin after root merge without live child verification", async () => {
+  const { close, execSql } = createNativeTestExecSql();
+  try {
+    const remoteRoot = await makeContainer({
+      id: "remote-root",
+      organizationId: ORGANIZATION_ID,
+      parentId: null,
+      remote: true,
+    });
+    const remoteSystem = await makeContainer({
+      id: "remote-contacts",
+      organizationId: ORGANIZATION_ID,
+      parentId: "remote-root",
+      remote: true,
+      systemSlot: SYSTEM_SLOT,
+    });
+    const localRoot = await makeContainer({
+      id: "local-root",
+      organizationId: "",
+      parentId: null,
+      remote: false,
+    });
+    const localSystem = await makeContainer({
+      id: "local-contacts",
+      organizationId: "",
+      parentId: "local-root",
+      remote: false,
+      systemSlot: SYSTEM_SLOT,
+    });
+
+    // Persist durable verified role for remote-contacts, then simulate cold start
+    // on a fresh ExecSql wrapper so live rolesByDatabase starts empty.
+    await persistVerifiedSessionRole(execSql, remoteSystem.container, {
+      createSignerUserId: "user-1",
+      metadataDocumentId: "remote-contacts-metadata",
+      parentId: "remote-root",
+      rootContainerId: "remote-root",
+      rootCreateManifestHash: "root-genesis",
+      rootCreateSignerUserId: "user-1",
+      rootMetadataDocumentId: "remote-root-metadata",
+      systemSlot: SYSTEM_SLOT,
+    });
+    const coldExecSql = ((
+      sql: string,
+      bind?: Parameters<ExecSql>[1],
+      options?: { rowMode?: "object" | "array" },
+    ) => execSql(sql, bind, options)) as ExecSql;
+    await hydrateOfflineSessionRoles(coldExecSql);
+
+    // Only the root gets live-verified during startup root hydration; remote-contacts
+    // still has NO live in-memory role, only its durable verified_session_roots row.
+    rememberDestinationRole(coldExecSql, remoteRoot.container, {
+      createSignerUserId: "user-1",
+      metadataDocumentId: "remote-root-metadata",
+      parentId: null,
+      rootContainerId: "remote-root",
+      rootCreateManifestHash: "root-genesis",
+      rootCreateSignerUserId: "user-1",
+      rootMetadataDocumentId: "remote-root-metadata",
+      systemSlot: null,
+    });
+
+    const rootReconciliations: unknown[] = [];
+    const systemReconciliations: unknown[] = [];
+    const state = {
+      containersById: new Map<string, ContainerState>([
+        [localRoot.container.id, localRoot],
+        [localSystem.container.id, localSystem],
+        [remoteRoot.container.id, remoteRoot],
+        [remoteSystem.container.id, remoteSystem],
+      ]),
+      persistence: {
+        reconcileLocalRootContainer: async (
+          _execSql: ExecSql,
+          input: unknown,
+        ) => {
+          rootReconciliations.push(input);
+        },
+        reconcileLocalSystemContainer: async (
+          _execSql: ExecSql,
+          input: unknown,
+        ) => {
+          systemReconciliations.push(input);
+        },
+      } as unknown as ContainerContentsPersistence,
+      runtime: {
+        adoptRootContainer: () => true,
+        auth: {
+          defaultOrganizationId: ORGANIZATION_ID,
+          isAuthenticated: true,
+          organizationId: ORGANIZATION_ID,
+          rootContainerId: "remote-root",
+          userId: "user-1",
+        },
+        infra: { execSql: coldExecSql },
+        state: {
+          containerId: "local-root",
+          domainScope: createDomainScope(),
+        },
+        util: {
+          log: () => undefined,
+          reportSecurityIncident: async () => undefined,
+        },
+      },
+    } as unknown as RemoteContainerHydrationState;
+
+    // Root merge reparents local-contacts under remote-root (giving it organizationId),
+    // and post-merge system fold completes using the durable verified_session_roots row.
+    const mergedRoots = await reconcileLocalOnlyRootContainers({
+      remoteRootState: remoteRoot,
+      state,
+    });
+    expect(mergedRoots).toBe(1);
+    expect(rootReconciliations).toHaveLength(1);
+    expect(systemReconciliations).toHaveLength(1);
+    expect(state.containersById.has("local-contacts")).toBe(false);
+    expect(state.containersById.has("remote-contacts")).toBe(true);
+  } finally {
+    close();
+  }
 });

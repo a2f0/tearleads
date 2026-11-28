@@ -131,11 +131,13 @@ function checkAdoptCreatedSystemContainerSync(input: {
   readonly state: ContainerContentsStoreState;
 }): "verified" | "uncached" | "rejected" {
   const { created, remoteTarget, state } = input;
+  const isPreAuth = !created.container.organizationId;
   if (
-    !created.container.organizationId ||
+    isPreAuth ||
     remoteTarget.container.parentId === state.runtime.auth.rootContainerId
   ) {
     return checkLocalSystemReconciliationTargetSync({
+      allowDurableSessionRole: !isPreAuth,
       remoteSystemState: remoteTarget,
       state,
     });

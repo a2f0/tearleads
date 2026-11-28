@@ -22,6 +22,7 @@ import {
 function needsFullRootListing(
   item: ContainerParentLaneIdsPage["items"][number],
   state: RemoteContainerHydrationState,
+  rootNeedsVerification: boolean,
 ): boolean {
   const held = state.containersById.get(item.id);
   if (
@@ -38,7 +39,7 @@ function needsFullRootListing(
     (rootContainerId
       ? item.id === rootContainerId
       : organizationId === defaultOrganizationId);
-  if (matchesVerificationRoot && acknowledgedRootNeedsVerification(state)) {
+  if (matchesVerificationRoot && rootNeedsVerification) {
     return true;
   }
   // Compare exact verified effectiveAccessLevel so both upgrades and
@@ -132,8 +133,11 @@ export async function applyIdsOnlyParentLanePage(input: {
   if (input.isCurrent?.() === false) {
     return { outcome: "retry", shouldStop: true };
   }
+  const rootNeedsVerification = acknowledgedRootNeedsVerification(state);
   const requiresFullListing = response.items.some(
-    (item) => !isPaused(item) && needsFullRootListing(item, state),
+    (item) =>
+      !isPaused(item) &&
+      needsFullRootListing(item, state, rootNeedsVerification),
   );
   if (requiresFullListing) {
     queueFullRootFallback(input);

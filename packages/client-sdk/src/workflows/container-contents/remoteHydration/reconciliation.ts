@@ -400,27 +400,36 @@ export async function reconcileLocalOnlySystemContainers(input: {
     remoteSystemState,
     state,
   });
-  // Require a live verified creator role whenever folding pre-auth candidates
-  // (`organizationId === ""`) or folding under the acknowledged session root
-  // (matching `systemContainerPostCreate.ts`).
+  // Pre-auth candidates (`organizationId === ""`) always require a live
+  // in-memory verified creator role. Same-org local twins already living under
+  // the verified session root also accept a durable `verified_session_roots`
+  // role on cold start so post-merge folds complete without re-listing children.
   const isUnderSessionRoot =
     remoteSystemState.container.parentId === state.runtime.auth.rootContainerId;
-  const requiresCreatorGate =
-    candidates.length > 0 &&
-    (isUnderSessionRoot ||
-      candidates.some(
-        (candidate) => candidate.container.organizationId === "",
-      ));
-  const verifiedTarget =
-    requiresCreatorGate &&
+  const hasPreAuth = candidates.some(
+    (candidate) => candidate.container.organizationId === "",
+  );
+  const hasSameOrgUnderSessionRoot =
+    isUnderSessionRoot &&
+    candidates.some((candidate) => candidate.container.organizationId !== "");
+  const canFoldPreAuth =
+    hasPreAuth &&
     (await isVerifiedLocalSystemReconciliationTarget({
       remoteSystemState,
       state,
     }));
-  const localSystemStates = candidates.filter(
-    (candidate) =>
-      (!isUnderSessionRoot && candidate.container.organizationId !== "") ||
-      verifiedTarget,
+  const canFoldSameOrgUnderSessionRoot =
+    hasSameOrgUnderSessionRoot &&
+    (canFoldPreAuth ||
+      (await isVerifiedLocalSystemReconciliationTarget({
+        allowDurableSessionRole: true,
+        remoteSystemState,
+        state,
+      })));
+  const localSystemStates = candidates.filter((candidate) =>
+    candidate.container.organizationId === ""
+      ? canFoldPreAuth
+      : !isUnderSessionRoot || canFoldSameOrgUnderSessionRoot,
   );
 
   let reconciledSystemContainerCount = 0;

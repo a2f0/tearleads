@@ -70,14 +70,17 @@ export async function hydrateRemoteContainers(input: {
     return 0;
   }
 
-  const seenContainerObservations = new Map<string, string>();
-  const containerIdsBeforeHydration = new Set(state.containersById.keys());
-  const childIdsByParentId = createContainerChildIndex(state.containersById);
   const organizationId = state.runtime.auth.organizationId;
   const isPaused = organizationId
     ? await loadPausedContainerFilter(state)
     : null;
-  if (input.isCurrent?.() === false) return 0;
+  if (!canHydrateRemoteContainers(state) || input.isCurrent?.() === false) {
+    return 0;
+  }
+
+  const seenContainerObservations = new Map<string, string>();
+  const containerIdsBeforeHydration = new Set(state.containersById.keys());
+  const childIdsByParentId = createContainerChildIndex(state.containersById);
   const forceFullRootListing =
     Boolean(organizationId) &&
     !isPaused?.({

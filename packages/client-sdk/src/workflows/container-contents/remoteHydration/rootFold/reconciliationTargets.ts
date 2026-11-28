@@ -8,6 +8,7 @@ import {
   clearReportedReconcileIncident,
   hasReportedReconcileIncident,
   isVerifiedSessionRootContainer,
+  isVerifiedSessionSystemContainer,
   recordReportedReconcileIncident,
 } from "../destination/destinationRoleCache";
 import type { ContainerState, RemoteContainerHydrationState } from "../types";
@@ -196,6 +197,7 @@ function assertSystemReconciliationRole(input: {
 }
 
 function evaluateLocalSystemReconciliationTarget(input: {
+  allowDurableSessionRole?: boolean | undefined;
   remoteSystemState: ContainerState;
   state: LocalReconciliationState;
 }): ReconciliationEvaluation {
@@ -212,7 +214,19 @@ function evaluateLocalSystemReconciliationTarget(input: {
     return { status: "rejected" };
   }
   const role = cachedDestinationRole(runtime.infra.execSql, container);
-  if (!role) return { status: "uncached" };
+  if (!role) {
+    if (
+      input.allowDurableSessionRole &&
+      isVerifiedSessionSystemContainer(runtime.infra.execSql, container, {
+        expectedRootId: runtime.auth.rootContainerId,
+        expectedSlot,
+        userId: runtime.auth.userId,
+      })
+    ) {
+      return { status: "verified" };
+    }
+    return { status: "uncached" };
+  }
   if (
     role.rootContainerId !== runtime.auth.rootContainerId ||
     role.parentId !== role.rootContainerId
@@ -234,8 +248,9 @@ function evaluateLocalSystemReconciliationTarget(input: {
   }
 }
 
-/** Synchronous live-role check for pre-login system container reconciliation. */
+/** Synchronous creator-role check for local system container reconciliation. */
 export function checkLocalSystemReconciliationTargetSync(input: {
+  allowDurableSessionRole?: boolean | undefined;
   remoteSystemState: ContainerState;
   state: LocalReconciliationState;
 }): LocalRootReconciliationVerification {
@@ -247,8 +262,12 @@ export function checkLocalSystemReconciliationTargetSync(input: {
  * or session-root local system containers. The unsigned login response names
  * the home organization and root, so both the system container and its ancestor
  * root must have been created by the session user under the acknowledged root.
+ * Pre-login candidates require a live in-memory verified role; same-org twins
+ * already under the verified session root may also use a durable
+ * `verified_session_roots` role hydrated on cold start.
  */
 export async function isVerifiedLocalSystemReconciliationTarget(input: {
+  allowDurableSessionRole?: boolean | undefined;
   remoteSystemState: ContainerState;
   state: LocalReconciliationState;
 }): Promise<boolean> {
@@ -295,10 +314,13 @@ interface VerificationCheckState {
 
 function hasRemoteMetadataState(entry: VerificationCheckEntry): boolean {
   if (entry.record) {
-    return Boolean(
-      entry.container.metadataDocumentId ||
-        entry.record.documentId ||
-        entry.record.accessStateHash,
+    return (
+      typeof entry.record.documentId === "string" &&
+      entry.record.documentId.length > 0 &&
+      typeof entry.record.accessStateHash === "string" &&
+      entry.record.accessStateHash.length > 0 &&
+      typeof entry.container.metadataDocumentId === "string" &&
+      entry.container.metadataDocumentId.length > 0
     );
   }
   return Boolean(entry.container.metadataDocumentId);
