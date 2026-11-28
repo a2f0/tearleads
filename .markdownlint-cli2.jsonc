@@ -11,6 +11,10 @@
   // Exact paths avoid traversing generated native symlink directories.
   "ignores": [
     ".agents/skills/cross-agent-review/SKILL.md",
+    ".agents/skills/deslopify-refactor/SKILL.md",
+    ".agents/skills/deslopify-refactor/agents/openai.yaml",
+    ".agents/skills/deslopify-refactor/references/lessons.md",
+    ".agents/skills/deslopify-refactor/references/pathology-catalog.md",
     ".agents/skills/open-pr/SKILL.md",
     ".agents/skills/optimize-ci/SKILL.md",
     ".agents/skills/optimize-ci/agents/openai.yaml",
@@ -19,6 +23,10 @@
     ".agents/skills/ship-pr/SKILL.md",
     ".agents/skills/squash-merge/SKILL.md",
     ".claude/skills/cross-agent-review/SKILL.md",
+    ".claude/skills/deslopify-refactor/SKILL.md",
+    ".claude/skills/deslopify-refactor/agents/openai.yaml",
+    ".claude/skills/deslopify-refactor/references/lessons.md",
+    ".claude/skills/deslopify-refactor/references/pathology-catalog.md",
     ".claude/skills/open-pr/SKILL.md",
     ".claude/skills/optimize-ci/SKILL.md",
     ".claude/skills/optimize-ci/agents/openai.yaml",
