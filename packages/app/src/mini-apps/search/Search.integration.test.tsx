@@ -45,6 +45,7 @@ describe("Search mini-app real Tearleads SDK integration", () => {
       database: { execSql, id: "search-mini-app-real-sdk" },
       documentProjectors: APP_DOCUMENT_PROJECTOR_DEFINITIONS,
     });
+    let view: ReturnType<typeof render> | null = null;
 
     try {
       await defaultContainerContentsPersistence.ensureSchema(execSql);
@@ -164,7 +165,7 @@ describe("Search mini-app real Tearleads SDK integration", () => {
       window.history.replaceState(null, "", "/app/search");
       const miniApps = createMiniApps(() => null);
 
-      const view = render(
+      view = render(
         <WindowStateProvider>
           <AppNavigationProvider launcher={{ apps: miniApps }} mode="routed">
             <MiniAppBusProvider>
@@ -179,7 +180,7 @@ describe("Search mini-app real Tearleads SDK integration", () => {
 
       await waitFor(() => {
         expect(
-          view.container.querySelector(
+          view?.container.querySelector(
             '[data-document-local-id="doc-roadmap"]',
           ),
         ).not.toBeNull();
@@ -190,13 +191,14 @@ describe("Search mini-app real Tearleads SDK integration", () => {
       fireEvent.change(input, { target: { value: "Roadmap" } });
       await waitFor(() => {
         expect(
-          view.container.querySelector(
+          view?.container.querySelector(
             '[data-document-local-id="doc-roadmap"]',
           ),
         ).not.toBeNull();
       });
       expect(loggedErrors).toEqual([]);
     } finally {
+      view?.unmount();
       sdk.dispose();
       database.close();
     }
