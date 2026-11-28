@@ -12,7 +12,7 @@
   gap: var(--space-xs);
 }
 
-/* Slider chrome is shared in MiniAppRange.css; only its flex sizing lives here. */
+/* Slider chrome is shared in MiniAppRange.css; kept for standalone range coverage in history-slider.spec.ts. */
 .mini-app-range.explorer-document-history-slider {
   width: auto;
   flex: 1 1 8rem;
@@ -109,6 +109,10 @@
   height: var(--history-bar-height);
   border-radius: 999px;
   background: var(--history-rail-background);
+}
+
+.explorer-document-history-heatmap-lane--active {
+  box-shadow: 0 0 0 1px var(--color-hairline);
 }
 
 .explorer-document-history-heatmap-run {

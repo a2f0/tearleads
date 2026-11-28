@@ -15,12 +15,20 @@ import {
 } from "../attributionDisplay";
 import "./ExplorerDocumentHistory.css";
 
-/** Half of `MiniAppRange`'s `1rem` thumb width, in CSS pixels. */
-const THUMB_HALF_WIDTH_PX = 8;
+/** Fallback half-width (in px) for `MiniAppRange`'s `1rem` thumb when computed root font size is unavailable. */
+const DEFAULT_THUMB_HALF_WIDTH_PX = 8;
 
 /** Maximum ink mix (%) for direct-attributed heat bars; leaves 100% ink for the playhead. */
 const DIRECT_MAX_INK_PERCENT = 78;
 const UNATTRIBUTED_MAX_INK_PERCENT = 54;
+
+function thumbHalfWidthPx(element: HTMLElement): number {
+  const root = element.ownerDocument.documentElement;
+  const fontSize = Number.parseFloat(getComputedStyle(root).fontSize);
+  return Number.isFinite(fontSize) && fontSize > 0
+    ? fontSize * 0.5
+    : DEFAULT_THUMB_HALF_WIDTH_PX;
+}
 
 function cssCustomProperty(name: string, value: string): CSSProperties {
   return { [name]: value } as CSSProperties;
@@ -85,13 +93,10 @@ function writerLaneLabel(
   const baseLabel =
     userLabel.length > 0
       ? userLabel
-      : getExplorerAttributionWriterLabel(
-          {
-            writerKeyFingerprint: firstFingerprint,
-            writerUserId: lane.writerUserId,
-          },
-          resolveUserLabel,
-        );
+      : getExplorerAttributionWriterLabel({
+          writerKeyFingerprint: firstFingerprint,
+          writerUserId: lane.writerUserId,
+        });
   const text =
     userLabel.length > 0
       ? userLabel
@@ -217,11 +222,12 @@ function snappedHoverProgress(
     return null;
   }
   const rect = event.currentTarget.getBoundingClientRect();
-  const usableWidth = rect.width - THUMB_HALF_WIDTH_PX * 2;
+  const inset = thumbHalfWidthPx(event.currentTarget);
+  const usableWidth = rect.width - inset * 2;
   if (usableWidth <= 0) {
     return null;
   }
-  const raw = (event.clientX - rect.left - THUMB_HALF_WIDTH_PX) / usableWidth;
+  const raw = (event.clientX - rect.left - inset) / usableWidth;
   const clamped = Math.min(1, Math.max(0, raw));
   return Math.round(clamped * last) / last;
 }
@@ -275,7 +281,7 @@ export function DocumentHistoryHeatmapTrack(params: {
         style={cssCustomProperty("--history-progress", String(progress))}
       >
         <HeatmapLanes activeLaneIndex={activeLaneIndex} activity={activity} />
-        {hoverProgress !== null ? (
+        {!disabled && hoverProgress !== null ? (
           <span
             aria-hidden="true"
             className="explorer-document-history-heatmap-hover"
