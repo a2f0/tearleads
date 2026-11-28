@@ -2,13 +2,14 @@ import { stat } from "node:fs/promises";
 import { isAbsolute, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { serve } from "bun";
-import { BrowserWindow, Utils } from "electrobun/bun";
+import Electrobun, { BrowserWindow, Utils } from "electrobun/bun";
 import pdfjsPackage from "pdfjs-dist/package.json" with { type: "json" };
 import { configureMainProcessDiagnostics } from "../diagnostics/mainProcess";
 import { createRendererBuildConfig } from "../rendererEnvironment";
 import { planSaveFileRequest } from "../saveFileHandler";
 import { planTelemetryConsentRequest } from "../telemetryConsentHandler";
 import { installApplicationMenu } from "./applicationMenu";
+import { attachExternalLinkHandler } from "./externalLinks";
 import { resolvePdfAssetPath } from "./pdfAssetPaths";
 
 const packageDirEnvName = "TEARLEADS_ELECTROBUN_PACKAGE_DIR";
@@ -311,7 +312,7 @@ console.log(`Electrobun app server running at ${appServer.url}`);
 
 installApplicationMenu(TEARLEADS_ELECTROBUN_APP_NAME);
 
-new BrowserWindow({
+const mainWindow = new BrowserWindow({
   title: TEARLEADS_ELECTROBUN_APP_NAME,
   url: appServer.url.href,
   frame: {
@@ -321,3 +322,11 @@ new BrowserWindow({
     height: 800,
   },
 });
+
+// Electrobun 2 emits `new-window-open-<webviewId>` on the default-exported
+// `Electrobun.events` EventEmitter (while `BrowserView.on` omits
+// `"new-window-open"` from its narrow event union). Verified against the
+// pinned Electrobun devkit by `tsc --build`.
+attachExternalLinkHandler(Electrobun.events, mainWindow, (url) =>
+  Utils.openExternal(url),
+);

@@ -5,6 +5,7 @@ export interface NativeRevenueCatPurchasePlugin {
     productId: string;
   }): Promise<void>;
   purchasePackage(options: {
+    expectedAppUserId?: string;
     oldProductIdentifier?: string;
     packageId: string;
     productId: string;

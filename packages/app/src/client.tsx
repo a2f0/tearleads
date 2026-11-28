@@ -1,3 +1,4 @@
+import "./host/cspSafeValidation";
 import { StrictMode } from "react";
 import type { Root } from "react-dom/client";
 import { App } from "./App";

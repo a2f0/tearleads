@@ -80,10 +80,12 @@ function normalizeActiveEntitlementIds(value: unknown): string[] {
 export async function purchaseCapacitorRevenueCatPackage(
   aPackage: PurchasesPackage,
   change?: NativeProductChangeInput,
+  expectedAppUserId?: string,
 ): Promise<RevenueCatCustomerInfo> {
   const result = await getNativeRevenueCatPurchase().purchasePackage({
     ...nativePackageInput(aPackage),
     ...(change ?? {}),
+    ...(expectedAppUserId !== undefined ? { expectedAppUserId } : {}),
   });
   return fromActiveEntitlementIds(
     normalizeActiveEntitlementIds(result?.activeEntitlementIds),

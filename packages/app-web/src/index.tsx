@@ -1,3 +1,4 @@
+import "./processEnvShim";
 import { renderApp } from "app/client";
 import {
   browserPasswordKeychainFactory,
@@ -14,7 +15,10 @@ import {
   prepareControllingServiceWorker,
   registerServiceWorkerAfterLoad,
 } from "./serviceWorkerRegistration";
+import { stripStripeRedirectParams } from "./stripeRedirectParams";
 import { createWebDirectCheckout } from "./webDirectCheckout";
+
+stripStripeRedirectParams();
 
 const elem = document.getElementById("root");
 if (!elem) {

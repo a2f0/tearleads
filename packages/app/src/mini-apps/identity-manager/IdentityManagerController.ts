@@ -1,6 +1,6 @@
 import type { UserSession } from "@tearleads/client-sdk";
 import { useWindowRefreshMenuItem } from "@tearleads/windowing";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   type LogoutOptions,
   runConfirmedLogout,
@@ -21,6 +21,7 @@ import {
 } from "../../providers/identity/IdentityProvider";
 import { useLocalKeyringLock } from "../../providers/local-keyring/LocalKeyringLockProvider";
 import { useLog } from "../../providers/logging/LogProvider";
+import { useOptionalPurchases } from "../../providers/purchases/PurchasesProvider";
 import {
   useTearleads,
   useTearleadsRuntime,
@@ -114,6 +115,7 @@ function useIdentityManagerSessionMutations({
   purgeWorker,
   refreshSessions,
   requestCurrentSessionLogout,
+  resetPurchases,
   setSessionError,
   signingFingerprint,
   tearleads,
@@ -124,6 +126,7 @@ function useIdentityManagerSessionMutations({
   purgeWorker: DatabaseContextValue["purgeWorker"];
   refreshSessions: () => Promise<void>;
   requestCurrentSessionLogout: () => void;
+  resetPurchases?: () => Promise<void>;
   setSessionError: (error: string | null) => void;
   signingFingerprint: string | null;
   tearleads: SdkClient;
@@ -155,6 +158,7 @@ function useIdentityManagerSessionMutations({
             setSessionError("Could not log out remote session.");
           },
           purgeWorker,
+          ...(resetPurchases ? { resetPurchases } : {}),
           session: tearleads.session,
           signingFingerprint,
         });
@@ -169,6 +173,7 @@ function useIdentityManagerSessionMutations({
       log,
       logError,
       purgeWorker,
+      resetPurchases,
       setSessionError,
       signingFingerprint,
       tearleads,
@@ -236,9 +241,15 @@ function useIdentityManagerLogout(input: {
   tearleads: SdkClient;
 }) {
   const scope = input.tearleads.domainScope;
+  const purchases = useOptionalPurchases();
+  const resetPurchases = useMemo(
+    () => (purchases ? () => purchases.reset() : undefined),
+    [purchases],
+  );
   const logoutDialog = useLogoutConfirmationDialogState(scope);
   const sessionMutations = useIdentityManagerSessionMutations({
     ...input,
+    ...(resetPurchases ? { resetPurchases } : {}),
     requestCurrentSessionLogout: logoutDialog.requestLogout,
   });
   const logoutBusy =

@@ -1,6 +1,6 @@
 import {
   copyRevenueCatError,
-  type RevenueCatOperationTimeoutError,
+  RevenueCatOperationTimeoutError,
   withRevenueCatOperationTimeout,
 } from "./revenueCatErrors";
 
@@ -15,12 +15,19 @@ export class RevenueCatTimeoutCoordinator {
   private pendingProviderTimeoutError:
     | RevenueCatOperationTimeoutError
     | undefined;
-  private wedgedIdentityError: RevenueCatOperationTimeoutError | undefined;
+  // Each hung provider call holds its own wedge until that exact call settles
+  // (otherwise the app must be restarted). Keeping a Set prevents an unrelated
+  // later operation from clearing a wedge whose provider call is still stuck.
+  private readonly wedgedErrors = new Set<RevenueCatOperationTimeoutError>();
 
   constructor(
     private readonly timeoutMs: number,
     private readonly checkoutSettlementTimeoutMs: number,
   ) {}
+
+  private firstWedgedError(): RevenueCatOperationTimeoutError | undefined {
+    return this.wedgedErrors.values().next().value;
+  }
 
   get identityMutationActive(): boolean {
     return this.identityMutationInFlight;
@@ -35,7 +42,7 @@ export class RevenueCatTimeoutCoordinator {
 
   rejectIfIdentityTimedOut<T>(): Promise<T> | undefined {
     const error =
-      this.wedgedIdentityError ??
+      this.firstWedgedError() ??
       this.pendingIdentityTimeoutError ??
       this.pendingProviderTimeoutError;
     return error ? Promise.reject(copyRevenueCatError(error)) : undefined;
@@ -44,8 +51,9 @@ export class RevenueCatTimeoutCoordinator {
   rejectIfProviderTimedOut<T>(
     requiresKnownIdentity: boolean,
   ): Promise<T> | undefined {
-    if (this.wedgedIdentityError) {
-      return Promise.reject(copyRevenueCatError(this.wedgedIdentityError));
+    const wedged = this.firstWedgedError();
+    if (wedged) {
+      return Promise.reject(copyRevenueCatError(wedged));
     }
     const pendingError =
       this.pendingIdentityTimeoutError ?? this.pendingProviderTimeoutError;
@@ -55,19 +63,16 @@ export class RevenueCatTimeoutCoordinator {
   }
 
   rejectIfWedged<T>(): Promise<T> | undefined {
-    return this.wedgedIdentityError
-      ? Promise.reject(copyRevenueCatError(this.wedgedIdentityError))
-      : undefined;
+    const wedged = this.firstWedgedError();
+    return wedged ? Promise.reject(copyRevenueCatError(wedged)) : undefined;
   }
 
   markWedged(error: RevenueCatOperationTimeoutError): void {
-    this.wedgedIdentityError = error;
+    this.wedgedErrors.add(error);
   }
 
   clearWedge(error: RevenueCatOperationTimeoutError): void {
-    if (this.wedgedIdentityError === error) {
-      this.wedgedIdentityError = undefined;
-    }
+    this.wedgedErrors.delete(error);
   }
 
   clearPendingIdentityTimeout(): void {
@@ -76,17 +81,18 @@ export class RevenueCatTimeoutCoordinator {
 
   async runIdentityMutation(operation: () => Promise<void>): Promise<void> {
     this.identityMutationInFlight = true;
-    const lateTimeout = this.armLateIdentityMutationTimeout();
+    const { error: lateError, timer: lateTimeout } =
+      this.armLateIdentityMutationTimeout();
     try {
       await operation();
     } finally {
       if (lateTimeout !== undefined) clearTimeout(lateTimeout);
       this.identityMutationInFlight = false;
-      if (
-        this.identityMutationTimeoutError !== undefined &&
-        this.wedgedIdentityError === this.identityMutationTimeoutError
-      ) {
-        this.wedgedIdentityError = undefined;
+      if (lateError !== undefined) {
+        this.wedgedErrors.delete(lateError);
+      }
+      if (this.identityMutationTimeoutError !== undefined) {
+        this.wedgedErrors.delete(this.identityMutationTimeoutError);
       }
       this.identityMutationTimeoutError = undefined;
     }
@@ -101,7 +107,7 @@ export class RevenueCatTimeoutCoordinator {
       if (this.identityMutationInFlight) {
         error.markRestartRequired();
         this.identityMutationTimeoutError = error;
-        this.wedgedIdentityError = error;
+        this.wedgedErrors.add(error);
       }
     });
   }
@@ -119,7 +125,7 @@ export class RevenueCatTimeoutCoordinator {
     return setTimeout(() => {
       if (this.pendingProviderTimeoutError !== error) return;
       error.markRestartRequired();
-      this.wedgedIdentityError = error;
+      this.wedgedErrors.add(error);
     }, this.timeoutMs);
   }
 
@@ -133,9 +139,7 @@ export class RevenueCatTimeoutCoordinator {
     let timeoutError: RevenueCatOperationTimeoutError | undefined;
     const clearWedge = () => {
       if (timeoutError === undefined) return;
-      if (this.wedgedIdentityError === timeoutError) {
-        this.wedgedIdentityError = undefined;
-      }
+      this.wedgedErrors.delete(timeoutError);
       if (this.pendingProviderTimeoutError === timeoutError) {
         this.pendingProviderTimeoutError = undefined;
       }
@@ -148,7 +152,7 @@ export class RevenueCatTimeoutCoordinator {
         timeoutError = error;
         if (hasStarted()) {
           error.markRestartRequired();
-          this.wedgedIdentityError = error;
+          this.wedgedErrors.add(error);
         } else {
           this.pendingProviderTimeoutError = error;
         }
@@ -186,21 +190,29 @@ export class RevenueCatTimeoutCoordinator {
     });
   }
 
-  private armLateIdentityMutationTimeout():
-    | ReturnType<typeof setTimeout>
-    | undefined {
-    const error = this.pendingIdentityTimeoutError;
-    if (!error || error.restartRequired) return undefined;
-    return setTimeout(() => {
+  private armLateIdentityMutationTimeout(): {
+    readonly error: RevenueCatOperationTimeoutError | undefined;
+    readonly timer: ReturnType<typeof setTimeout> | undefined;
+  } {
+    const pending = this.pendingIdentityTimeoutError;
+    if (!pending) return { error: undefined, timer: undefined };
+    const error = pending.restartRequired
+      ? new RevenueCatOperationTimeoutError(
+          pending.operationName,
+          this.timeoutMs,
+        )
+      : pending;
+    const timer = setTimeout(() => {
       if (
-        this.pendingIdentityTimeoutError !== error ||
+        this.pendingIdentityTimeoutError !== pending ||
         !this.identityMutationInFlight
       ) {
         return;
       }
       error.markRestartRequired();
       this.identityMutationTimeoutError = error;
-      this.wedgedIdentityError = error;
+      this.wedgedErrors.add(error);
     }, this.timeoutMs);
+    return { error, timer };
   }
 }

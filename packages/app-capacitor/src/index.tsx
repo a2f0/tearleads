@@ -22,6 +22,7 @@ import { configureNativeSentry } from "./diagnostics/sentry";
 import { deleteStagedNativeFiles } from "./files/capacitorCacheFile";
 import { createCapacitorFileSaver } from "./files/capacitorFileSaver";
 import { createCapacitorFileViewer } from "./files/capacitorFileViewer";
+import { clearNativeAppCache } from "./files/clearNativeAppCache";
 
 // The native build number (Android versionCode / iOS CFBundleVersion) is stamped
 // into the native project by fastlane at release, not inlined into this bundle,
@@ -62,7 +63,13 @@ const hostConfig = createAppHostConfig({
   // storage: decrypted share and preview copies and camera captures. The
   // browser dev shell's Filesystem lives in IndexedDB, which the reset clears.
   clearNativeCache: Capacitor.isNativePlatform()
-    ? deleteStagedNativeFiles
+    ? () =>
+        clearNativeAppCache({
+          deleteStagedFiles: deleteStagedNativeFiles,
+          // `createCapacitorPurchases()` returns the process-wide cached
+          // singleton shared with `createPurchases` below.
+          resetPurchases: () => createCapacitorPurchases().reset(),
+        })
     : undefined,
   // Capacitor runs inside a WebView (Android System WebView / iOS WKWebView).
   // The default browser keyring persists its wrapping key as a live,

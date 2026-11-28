@@ -286,8 +286,9 @@ test("Android registers a bounded RevenueCat purchase plugin", async () => {
   expect(purchasePlugin).toContain("@PluginMethod\n    fun preparePackage");
   expect(purchasePlugin).toContain("@PluginMethod\n    fun assertConfigured");
   expect(purchasePlugin).toContain("@PluginMethod\n    fun purchasePackage");
+  expect(purchasePlugin).toContain("preparedPackages.beginPreparation()");
   expect(purchasePlugin).toContain(
-    "preparedPackages.replace(packageId, prepared)",
+    "preparedPackages.replaceIfCurrent(generation, packageId, prepared)",
   );
   expect(purchasePlugin).toContain("preparedPackages.clear()");
   expect(purchasePlugin).toContain(

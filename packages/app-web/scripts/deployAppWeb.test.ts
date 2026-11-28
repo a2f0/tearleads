@@ -216,6 +216,20 @@ test.each(["staging", "production"] as const)(
           "*.map\n",
         );
         const headers = await readFile(join(published, "_headers"), "utf8");
+        expect(headers).toContain("Content-Security-Policy:");
+        expect(headers).toContain(
+          "script-src 'self' 'wasm-unsafe-eval' https://js.stripe.com https://*.js.stripe.com",
+        );
+        expect(headers).toContain(
+          "frame-src 'self' blob: https://js.stripe.com https://*.js.stripe.com https://hooks.stripe.com https://checkout.stripe.com",
+        );
+        expect(headers).toContain("media-src 'self' blob:");
+        expect(headers).toContain("frame-ancestors 'none'");
+        expect(headers).toContain("X-Frame-Options: DENY");
+        expect(headers).toContain("X-Content-Type-Options: nosniff");
+        expect(headers).toContain(
+          "Referrer-Policy: strict-origin-when-cross-origin",
+        );
         expect(headers).toContain("/index.html\n  Cache-Control: no-cache");
         expect(headers).toContain("/sw.js\n  Cache-Control: no-cache");
         expect(headers).toContain(
@@ -338,5 +352,18 @@ test("an exported app cannot publish with its parent's Sentry release", async ()
     expect(await Bun.file(fixture.log).exists()).toBe(false);
   } finally {
     await fixture.cleanup();
+  }
+});
+
+test("src/index.html contains no inline scripts blocked by the strict CSP", async () => {
+  const html = await readFile(
+    join(import.meta.dir, "../src/index.html"),
+    "utf8",
+  );
+  const scripts = [...html.matchAll(/<script\b([^>]*)>([\s\S]*?)<\/script>/gi)];
+  expect(scripts.length).toBeGreaterThan(0);
+  for (const [, attrs, body] of scripts) {
+    expect(attrs).toMatch(/\bsrc=/i);
+    expect(body?.trim()).toBe("");
   }
 });

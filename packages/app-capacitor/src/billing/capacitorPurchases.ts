@@ -57,6 +57,9 @@ async function androidProductChangeOptions(targetProductId: string) {
   if (getRevenueCatPlatform() !== "android") {
     return {};
   }
+  // Invalidate RevenueCat's local 5-minute CustomerInfo cache so an Android
+  // upgrade/downgrade never pairs the wrong oldProductIdentifier.
+  await Purchases.invalidateCustomerInfoCache();
   const result = await Purchases.getCustomerInfo();
   const entitlementId =
     readEnvString(import.meta.env?.VITE_REVENUECAT_SYNC_ENTITLEMENT) ??
@@ -269,6 +272,7 @@ const capacitorRevenueCatBackend: RevenueCatBackend = {
   },
   async purchasePackage({
     abortSignal,
+    expectedAppUserId,
     onProviderPresented,
     packageId,
     preparedPurchase,
@@ -291,6 +295,7 @@ const capacitorRevenueCatBackend: RevenueCatBackend = {
       return await purchaseCapacitorRevenueCatPackage(
         preparedPurchase.aPackage,
         preparedPurchase.productChange,
+        expectedAppUserId,
       );
     } catch (error) {
       normalizeCapacitorPurchaseError(error);

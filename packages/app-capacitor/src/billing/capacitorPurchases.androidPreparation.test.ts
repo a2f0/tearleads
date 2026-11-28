@@ -204,3 +204,31 @@ test("normalizes an aborted preparation failure before checkout", async () => {
   ).rejects.toBeInstanceOf(PurchaseAbortedError);
   expect(fixture.nativePurchaseCalls).toEqual([]);
 });
+
+test("invalidates customer info cache before reading Play product-change info", async () => {
+  setEnv("VITE_REVENUECAT_ANDROID_API_KEY", "android-key");
+  fixture.platform = "android";
+  fixture.packages = [nativePackage("team_5", "sync_team_5_monthly:monthly")];
+  fixture.customerInfo = {
+    entitlements: {
+      active: {
+        sync: {
+          productIdentifier: "sync_solo_monthly:monthly",
+          store: "PLAY_STORE",
+        },
+      },
+    },
+  };
+  let invalidationsAtCustomerRead = -1;
+  fixture.onGetCustomerInfo = () => {
+    invalidationsAtCustomerRead = fixture.invalidateCustomerInfoCacheCalls;
+  };
+
+  await createCapacitorPurchases().purchaseSync({
+    organizationId: "org-1",
+    packageId: "team_5",
+  });
+
+  expect(invalidationsAtCustomerRead).toBe(1);
+  expect(fixture.invalidateCustomerInfoCacheCalls).toBe(1);
+});

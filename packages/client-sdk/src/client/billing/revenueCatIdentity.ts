@@ -128,6 +128,7 @@ class RevenueCatIdentityCoordinatorState
     const ready = this.startConfiguration(target ?? undefined);
     if (
       this.pendingIdentityChanges.size === 0 &&
+      this.pendingProviderEnqueues.size === 0 &&
       this.identityIsCurrent(target)
     ) {
       this.blockedIdentityError = undefined;
@@ -398,6 +399,7 @@ class RevenueCatIdentityCoordinatorState
 
   runCheckout<T>(checkoutInput: {
     readonly abortSignal?: AbortSignal;
+    readonly expectedAppUserId?: string;
     readonly operation: () => Promise<T>;
     readonly prepare?: () => Promise<void>;
   }): Promise<T> {
@@ -412,7 +414,7 @@ class RevenueCatIdentityCoordinatorState
     if (this.checkouts.hasActive) {
       return Promise.reject(new RevenueCatCheckoutIdentityPendingError());
     }
-    const ready = this.startConfiguration();
+    const ready = this.startConfiguration(checkoutInput.expectedAppUserId);
     let abandoned = checkoutInput.abortSignal?.aborted ?? false;
     const gate = this.checkouts.create(checkoutInput.abortSignal, () => {
       abandoned = true;
@@ -428,6 +430,12 @@ class RevenueCatIdentityCoordinatorState
       try {
         await ready;
         await this.recoverIdentity();
+        if (
+          checkoutInput.expectedAppUserId !== undefined &&
+          this.currentAppUserId !== checkoutInput.expectedAppUserId
+        ) {
+          throw new RevenueCatCheckoutIdentityPendingError();
+        }
       } catch (error) {
         if (!abandoned) throw error;
       }

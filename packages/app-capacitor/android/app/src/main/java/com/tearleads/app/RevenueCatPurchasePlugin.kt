@@ -19,16 +19,31 @@ import com.revenuecat.purchases.models.StoreTransaction
 
 internal class PreparedPackageCache<T> {
     private val entries = HashMap<String, T>()
+    private var generation: Long = 0
+
+    @Synchronized
+    fun beginPreparation(): Long {
+        generation += 1
+        entries.clear()
+        return generation
+    }
+
+    @Synchronized
+    fun isCurrentGeneration(expectedGeneration: Long): Boolean = generation == expectedGeneration
 
     @Synchronized
     fun clear() {
+        generation += 1
         entries.clear()
     }
 
     @Synchronized
-    fun replace(packageId: String, value: T) {
+    fun replaceIfCurrent(expectedGeneration: Long, packageId: String, value: T): Boolean {
+        if (generation != expectedGeneration) return false
+        generation += 1
         entries.clear()
         entries[packageId] = value
+        return true
     }
 
     @Synchronized
@@ -37,6 +52,7 @@ internal class PreparedPackageCache<T> {
         expectedProductId: String,
         productId: (T) -> String,
     ): T? {
+        generation += 1
         val value = entries.remove(packageId) ?: return null
         return value.takeIf { productId(it) == expectedProductId }
     }
@@ -81,12 +97,16 @@ internal fun findRevenueCatPackage(
 }
 
 internal interface RevenueCatPurchaseClient {
+    fun appUserId(): String
+
     fun getOfferings(callback: ReceiveOfferingsCallback)
 
     fun purchase(params: PurchaseParams, callback: PurchaseCallback)
 }
 
 private object SharedRevenueCatPurchaseClient : RevenueCatPurchaseClient {
+    override fun appUserId(): String = Purchases.sharedInstance.appUserID
+
     override fun getOfferings(callback: ReceiveOfferingsCallback) {
         Purchases.sharedInstance.getOfferings(callback)
     }
@@ -102,6 +122,7 @@ class RevenueCatPurchasePlugin internal constructor(
     private val purchasesConfigured: () -> Boolean,
     private val activityProvider: (() -> Activity?)?,
     private val purchaseClient: RevenueCatPurchaseClient = SharedRevenueCatPurchaseClient,
+    private val isActivityUsable: (Activity) -> Boolean = { !it.isFinishing && !it.isDestroyed },
 ) : Plugin() {
     constructor() : this(
         PreparedPackageCache(),
@@ -120,7 +141,7 @@ class RevenueCatPurchasePlugin internal constructor(
 
     @PluginMethod
     fun preparePackage(call: PluginCall) {
-        preparedPackages.clear()
+        val generation = preparedPackages.beginPreparation()
         if (!purchasesConfigured()) {
             rejectBridgeValidation(call)
             return
@@ -143,11 +164,18 @@ class RevenueCatPurchasePlugin internal constructor(
                     rejectBridgeValidation(call)
                     return
                 }
-                preparedPackages.replace(packageId, prepared)
+                if (!preparedPackages.replaceIfCurrent(generation, packageId, prepared)) {
+                    rejectBridgeValidation(call)
+                    return
+                }
                 call.resolve()
             }
 
             override fun onError(error: PurchasesError) {
+                if (!preparedPackages.isCurrentGeneration(generation)) {
+                    rejectBridgeValidation(call)
+                    return
+                }
                 reject(call, error, false)
             }
         })
@@ -163,6 +191,15 @@ class RevenueCatPurchasePlugin internal constructor(
         val packageId = call.getString("packageId")
         val productId = call.getString("productId")
         if (packageId.isNullOrEmpty() || productId.isNullOrEmpty()) {
+            preparedPackages.clear()
+            rejectBridgeValidation(call)
+            return
+        }
+        val expectedAppUserId = call.getString("expectedAppUserId")
+        if (
+            !expectedAppUserId.isNullOrEmpty() &&
+            purchaseClient.appUserId() != expectedAppUserId
+        ) {
             preparedPackages.clear()
             rejectBridgeValidation(call)
             return
@@ -191,7 +228,7 @@ class RevenueCatPurchasePlugin internal constructor(
         } else {
             activityProvider.invoke()
         }
-        if (activity == null) {
+        if (activity == null || !isActivityUsable(activity)) {
             preparedPackages.clear()
             rejectBridgeValidation(call)
             return

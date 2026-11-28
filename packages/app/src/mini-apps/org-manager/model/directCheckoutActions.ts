@@ -11,6 +11,7 @@ import {
   isCheckoutPlanUnavailable,
 } from "../billing/checkoutCopy";
 import { ORG_MANAGER_LABELS } from "../labels";
+import { isValidStripeCheckoutUrl } from "./billingUrlValidation";
 import type {
   DirectCheckoutEvent,
   DirectCheckoutMachineState,
@@ -255,6 +256,61 @@ function navigateToStripe(tab: Window | null | undefined, url: string): void {
  * replaced form changes nothing. A refusal returns to the form with a notice;
  * a plan no longer offered closes it and reloads the plans, as at Pay.
  */
+function refuseHostedStripeCheckout(
+  machine: CheckoutMachine,
+  attempt: number,
+  tab: ReturnType<typeof globalThis.open>,
+): void {
+  tab?.close();
+  machine.send({
+    type: "stripe-refused",
+    attempt,
+    error: CHECKOUT_LABELS.payOnStripeUnavailable,
+  });
+}
+
+async function runHostedStripeCheckout(
+  machine: CheckoutMachine,
+  deps: ConfirmCheckoutDeps,
+  attempt: number,
+  priceId: string,
+  tab: ReturnType<typeof globalThis.open>,
+): Promise<void> {
+  try {
+    const session =
+      await deps.tearleads.organizations.createStripeCheckoutSession(
+        priceId,
+        globalThis.location?.href ?? "",
+        deps.organizationId,
+      );
+    const url = session?.url;
+    if (!url || !isValidStripeCheckoutUrl(url)) {
+      if (url) {
+        deps.logError(
+          "Refused invalid hosted Stripe checkout URL",
+          new Error("Invalid Stripe checkout URL"),
+        );
+      }
+      refuseHostedStripeCheckout(machine, attempt, tab);
+      return;
+    }
+    if (!machine.send({ type: "stripe-opened", attempt })) {
+      tab?.close();
+      return;
+    }
+    navigateToStripe(tab, url);
+  } catch (error) {
+    if (isCheckoutPlanUnavailable(error)) {
+      tab?.close();
+      closeUnavailablePlan(machine, attempt, deps.reloadOptions);
+      return;
+    }
+    // Not eligible, a checkout already in progress, or a failure.
+    deps.logError("Failed to open the hosted Stripe checkout", error);
+    refuseHostedStripeCheckout(machine, attempt, tab);
+  }
+}
+
 export function useOpenStripePage(
   machine: CheckoutMachine,
   deps: ConfirmCheckoutDeps,
@@ -264,45 +320,14 @@ export function useOpenStripePage(
     if (opening?.kind !== "opening-stripe") {
       return;
     }
-    const { attempt, plan } = opening;
     const tab = globalThis.open?.("about:blank", "_blank");
-    const refuse = () => {
-      tab?.close();
-      machine.send({
-        type: "stripe-refused",
-        attempt,
-        error: CHECKOUT_LABELS.payOnStripeUnavailable,
-      });
-    };
-    void (async () => {
-      try {
-        const session =
-          await deps.tearleads.organizations.createStripeCheckoutSession(
-            plan.priceId,
-            globalThis.location?.href ?? "",
-            deps.organizationId,
-          );
-        // Unconfigured, or no organization signed in.
-        if (!session?.url) {
-          refuse();
-          return;
-        }
-        if (!machine.send({ type: "stripe-opened", attempt })) {
-          tab?.close();
-          return;
-        }
-        navigateToStripe(tab, session.url);
-      } catch (error) {
-        if (isCheckoutPlanUnavailable(error)) {
-          tab?.close();
-          closeUnavailablePlan(machine, attempt, deps.reloadOptions);
-          return;
-        }
-        // Not eligible, a checkout already in progress, or a failure.
-        deps.logError("Failed to open the hosted Stripe checkout", error);
-        refuse();
-      }
-    })();
+    void runHostedStripeCheckout(
+      machine,
+      deps,
+      opening.attempt,
+      opening.plan.priceId,
+      tab,
+    );
   }, [deps, machine]);
 }
 

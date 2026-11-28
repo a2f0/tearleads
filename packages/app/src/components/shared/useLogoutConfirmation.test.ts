@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 import { createDomainScope } from "@tearleads/client-sdk";
 import { act, renderHook } from "@testing-library/react";
+import { useOptionalPurchases } from "../../providers/purchases/PurchasesProvider";
 import {
   runConfirmedLogout,
   useLogoutConfirmationDialogState,
@@ -50,6 +51,55 @@ test("a completed logout closes only the dialog that submitted it", () => {
     act(result.current.requestLogout);
     act(closeFirst);
     expect(result.current.isOpen).toBe(true);
+  } finally {
+    unmount();
+  }
+});
+
+test("runConfirmedLogout resets purchases after local wipe without blocking logout", async () => {
+  const events: string[] = [];
+  const loggedErrors: string[] = [];
+  const resetDeferred = Promise.withResolvers<void>();
+
+  const result = await runConfirmedLogout({
+    getSigningFingerprint: () => "identity-a",
+    keepLocalData: false,
+    log: () => undefined,
+    logError: (message) => {
+      loggedErrors.push(message);
+    },
+    purgeWorker: async () => {
+      events.push("purge");
+    },
+    resetPurchases: async () => {
+      events.push("reset-start");
+      await resetDeferred.promise;
+    },
+    session: {
+      logoutRemote: async (onLocalLogout) => {
+        await onLocalLogout?.(() => true);
+        return true;
+      },
+    },
+    signingFingerprint: "identity-a",
+  });
+
+  // Logout and local wipe finished without waiting on the hung provider reset.
+  expect(result).toBe(true);
+  expect(events).toEqual(["purge", "reset-start"]);
+
+  resetDeferred.reject(new Error("provider unavailable"));
+  await Promise.resolve();
+  await Promise.resolve();
+  expect(loggedErrors).toEqual([
+    "Failed to reset purchases identity on logout",
+  ]);
+});
+
+test("useOptionalPurchases returns null outside PurchasesProvider", () => {
+  const { result, unmount } = renderHook(() => useOptionalPurchases());
+  try {
+    expect(result.current).toBeNull();
   } finally {
     unmount();
   }

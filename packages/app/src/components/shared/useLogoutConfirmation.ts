@@ -18,6 +18,7 @@ interface ConfirmedLogoutInput extends LogoutOptions {
   readonly onAfterLocalLogout?: () => void;
   readonly onRemoteLogoutFailure?: () => void;
   readonly purgeWorker: (current: () => boolean) => Promise<void>;
+  readonly resetPurchases?: () => Promise<void>;
   readonly session: Pick<Session, "logoutRemote">;
   readonly signingFingerprint: string | null;
 }
@@ -59,6 +60,20 @@ async function destroyLocalSessionData(input: {
   }
 }
 
+function startBestEffortPurchasesReset(
+  resetPurchases: () => Promise<void>,
+  logError: ConfirmedLogoutInput["logError"],
+): void {
+  const report = (error: unknown) => {
+    logError("Failed to reset purchases identity on logout", error);
+  };
+  try {
+    void Promise.resolve(resetPurchases()).catch(report);
+  } catch (error: unknown) {
+    report(error);
+  }
+}
+
 export async function runConfirmedLogout(
   input: ConfirmedLogoutInput,
 ): Promise<boolean> {
@@ -75,6 +90,11 @@ export async function runConfirmedLogout(
         input.onAfterLocalLogout?.();
         if (!input.keepLocalData && current())
           await destroyLocalSessionData({ ...input, current });
+        if (input.resetPurchases && current()) {
+          // Best-effort provider reset: never block local data wipe or logout
+          // completion on a slow or offline RevenueCat network call.
+          startBestEffortPurchasesReset(input.resetPurchases, input.logError);
+        }
       },
     );
     if (cleanupCurrent?.()) {

@@ -331,3 +331,28 @@ test("a failed history load while offline is not reported", async () => {
   );
   expect(logged).toEqual([]);
 });
+
+test("filters an invalid loaded billing management URL to null", async () => {
+  stubOrganizations({
+    loadBillingManagementUrl: () =>
+      Promise.resolve({ managementUrl: "javascript:alert(1)" }),
+  });
+
+  const { result } = renderHook(() => useBillingManagementUrl("org-1", true));
+
+  await waitFor(() => expect(result.current).toEqual({ managementUrl: null }));
+});
+
+test("useOpenSubscriptionManagement refuses invalid URLs without calling window.open", () => {
+  const windowOpen = mock(() => null);
+  window.open = windowOpen as unknown as typeof window.open;
+  const { logged, result } = renderOpenManagementHook();
+
+  act(() => result.current.open("javascript:alert(1)"));
+
+  expect(windowOpen).not.toHaveBeenCalled();
+  expect(result.current.error).toBe(
+    ORG_MANAGER_LABELS.billingManageSubscriptionFailed,
+  );
+  expect(logged).toHaveLength(1);
+});

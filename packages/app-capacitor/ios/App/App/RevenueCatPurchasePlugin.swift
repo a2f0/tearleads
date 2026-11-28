@@ -23,7 +23,7 @@ final class RevenueCatPurchasePlugin: CAPPlugin, CAPBridgedPlugin {
 
     @objc func preparePackage(_ call: CAPPluginCall) {
         Task { @MainActor in
-            self.preparedPackages.clear()
+            let generation = self.preparedPackages.beginPreparation()
             guard Purchases.isConfigured else {
                 Self.rejectBridgeValidation(call)
                 return
@@ -37,6 +37,7 @@ final class RevenueCatPurchasePlugin: CAPPlugin, CAPBridgedPlugin {
                 let offerings = try await Purchases.shared.offerings()
                 guard let package = offerings.current?.package(identifier: packageId),
                       self.preparedPackages.replaceIfExact(
+                          generation: generation,
                           requestedPackageId: packageId,
                           requestedProductId: productId,
                           candidatePackageId: package.identifier,
@@ -48,6 +49,10 @@ final class RevenueCatPurchasePlugin: CAPPlugin, CAPBridgedPlugin {
                 }
                 call.resolve()
             } catch {
+                guard self.preparedPackages.isCurrentGeneration(generation) else {
+                    Self.rejectBridgeValidation(call)
+                    return
+                }
                 Self.reject(call, error: error)
             }
         }
@@ -64,6 +69,13 @@ final class RevenueCatPurchasePlugin: CAPPlugin, CAPBridgedPlugin {
                 return
             }
             guard let productId = call.getString("productId"), !productId.isEmpty else {
+                self.rejectPreparedPackage(call)
+                return
+            }
+            guard matchesExpectedRevenueCatAppUserId(
+                expectedAppUserId: call.getString("expectedAppUserId"),
+                actualAppUserId: Purchases.shared.appUserID
+            ) else {
                 self.rejectPreparedPackage(call)
                 return
             }

@@ -39,6 +39,10 @@ export function PurchasesProvider({ children }: PropsWithChildren) {
   );
 }
 
+export function useOptionalPurchases(): PurchasesCapability | null {
+  return useContext(PurchasesContext);
+}
+
 export function usePurchases() {
   const context = useContext(PurchasesContext);
   if (!context) {

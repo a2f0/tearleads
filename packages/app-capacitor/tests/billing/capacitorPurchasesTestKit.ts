@@ -11,6 +11,7 @@ export const fixture: {
   logInCalls: string[];
   logOutCalls: number;
   logOutRejection: unknown;
+  invalidateCustomerInfoCacheCalls: number;
   purchaseCalls: {
     identifier: string;
     storeProductChangeInfo?: {
@@ -50,6 +51,7 @@ export const fixture: {
   logInCalls: [],
   logOutCalls: 0,
   logOutRejection: null,
+  invalidateCustomerInfoCacheCalls: 0,
   purchaseCalls: [],
   nativePrepareCalls: [],
   nativePurchaseCalls: [],
@@ -243,6 +245,10 @@ mock.module("@revenuecat/purchases-capacitor", () => ({
       fixture.onGetCustomerInfo?.();
       return Promise.resolve({ customerInfo: fixture.customerInfo });
     },
+    invalidateCustomerInfoCache: () => {
+      fixture.invalidateCustomerInfoCacheCalls += 1;
+      return Promise.resolve();
+    },
     restorePurchases: () =>
       fixture.restorePromise ??
       Promise.resolve({ customerInfo: fixture.customerInfo }),
@@ -290,6 +296,7 @@ export function resetFixture(): void {
   fixture.logInCalls = [];
   fixture.logOutCalls = 0;
   fixture.logOutRejection = null;
+  fixture.invalidateCustomerInfoCacheCalls = 0;
   fixture.purchaseCalls = [];
   fixture.nativePrepareCalls = [];
   fixture.nativePurchaseCalls = [];

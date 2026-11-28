@@ -42,6 +42,15 @@ function isAppleSubscriptionManagementUrl(value: string): boolean {
   }
 }
 
+function isSafeExternalHttpsUrl(value: string): boolean {
+  try {
+    const url = new URL(value);
+    return url.protocol === "https:" && !url.username && !url.password;
+  } catch {
+    return false;
+  }
+}
+
 /**
  * Opens Apple subscriptions with StoreKit on iOS, using the account selected
  * by the device's current StoreKit configuration. Non-Apple provider links
@@ -52,6 +61,9 @@ export function createCapacitorSubscriptionManagement(
   deps: SubscriptionManagementDeps,
 ): OpenSubscriptionManagementFn {
   return async (managementUrl) => {
+    if (!isSafeExternalHttpsUrl(managementUrl)) {
+      throw new Error("Invalid subscription management URL");
+    }
     if (
       deps.getPlatform() === "ios" &&
       isAppleSubscriptionManagementUrl(managementUrl)
