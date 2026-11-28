@@ -43,6 +43,7 @@ export {
   KEYBOARD_PANE_ATTR,
   KEYBOARD_PANE_HOST_ATTR,
   KEYBOARD_PANE_PRIMARY_ATTR,
+  KEYBOARD_PANE_RESIZER_ATTR,
   type KeyboardPaneKind,
   triggerKeyboardContextMenu,
 } from "./keyboard/paneNavigation";

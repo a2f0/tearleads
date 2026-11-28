@@ -238,10 +238,11 @@ test("Tab and Shift+Tab jump cleanly between sidebar and content primary item wi
   expect(fireEvent.keyDown(item1, { key: "Tab", shiftKey: true })).toBe(false);
   expect(document.activeElement).toBe(folderA);
 
-  // Tab from item 1 with no trailing controls also cycles back to Folder A.
+  // Forward Tab from item 1 at the end of content does NOT wrap back to sidebar
+  // (avoids trapping focus away from footers, taskbars, or other windows).
   item1.focus();
-  expect(fireEvent.keyDown(item1, { key: "Tab" })).toBe(false);
-  expect(document.activeElement).toBe(folderA);
+  expect(fireEvent.keyDown(item1, { key: "Tab" })).toBe(true);
+  expect(document.activeElement).toBe(item1);
 });
 
 test("Tab and Shift+Tab reach toolbar controls, sibling tables, and trailing actions while skipping table headers", async () => {
@@ -315,19 +316,16 @@ test("Tab inside a composite reaches inline row actions before wrapping to the s
     </WindowStateProvider>,
   );
 
-  const folderA = await view.findByRole("button", { name: "Folder A" });
   const item1 = await view.findByRole("button", { name: "Item 1" });
   const revoke = await view.findByRole("button", { name: "Revoke" });
 
   // Inline row action sits directly after Item 1 with no thead between them, so
-  // Tab does not hijack to sidebar before Revoke is reached.
+  // Tab leaves native progression intact to Revoke and then out of content.
   item1.focus();
   expect(fireEvent.keyDown(item1, { key: "Tab" })).toBe(true);
 
-  // Once on Revoke (last control inside the primary composite), Tab wraps cleanly to sidebar.
   revoke.focus();
-  expect(fireEvent.keyDown(revoke, { key: "Tab" })).toBe(false);
-  expect(document.activeElement).toBe(folderA);
+  expect(fireEvent.keyDown(revoke, { key: "Tab" })).toBe(true);
 });
 
 test("F6 cycles panes even from editable fields, and Alt+ArrowLeft invokes back only outside editors", async () => {
@@ -465,13 +463,27 @@ test("RoutedPaneNav supports arrow navigation in tablet rail and mobile launcher
   try {
     mobileView = renderRoutedPane();
     fireEvent.click(mobileView.getByRole("button", { name: "Menu" }));
-    const explorerTile = mobileView.getByRole("link", { name: "Explorer" });
-    const contactsTile = mobileView.getByRole("link", { name: "Contacts" });
-    explorerTile.focus();
-    fireEvent.keyDown(explorerTile, { key: "ArrowRight" });
-    expect(document.activeElement).toBe(contactsTile);
-    fireEvent.keyDown(contactsTile, { key: "ArrowLeft" });
-    expect(document.activeElement).toBe(explorerTile);
+    const tiles = mobileView.container.querySelectorAll<HTMLElement>(
+      "a.routed-pane-sheet-tile",
+    );
+    const firstTile = tiles[0];
+    const secondTile = tiles[1];
+    const thirdTile = tiles[2];
+    if (!firstTile || !secondTile) {
+      throw new Error("Expected at least two mobile launcher tiles.");
+    }
+    firstTile.focus();
+    fireEvent.keyDown(firstTile, { key: "ArrowRight" });
+    expect(document.activeElement).toBe(secondTile);
+    fireEvent.keyDown(secondTile, { key: "ArrowLeft" });
+    expect(document.activeElement).toBe(firstTile);
+    if (thirdTile) {
+      // Two-column mobile grid: ArrowDown steps by 2 columns to tile index 2.
+      fireEvent.keyDown(firstTile, { key: "ArrowDown" });
+      expect(document.activeElement).toBe(thirdTile);
+      fireEvent.keyDown(thirdTile, { key: "ArrowUp" });
+      expect(document.activeElement).toBe(firstTile);
+    }
   } finally {
     mobileView?.unmount();
     restoreMobile();

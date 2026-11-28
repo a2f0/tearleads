@@ -1,6 +1,5 @@
 import { SidebarSimpleIcon } from "@phosphor-icons/react/dist/csr/SidebarSimple";
 import {
-  type KeyboardEvent as ReactKeyboardEvent,
   type MouseEvent as ReactMouseEvent,
   type PointerEvent as ReactPointerEvent,
   useEffect,
@@ -17,6 +16,7 @@ import type { RoutedLayoutTier } from "../launcher/useRoutedLayoutTier";
 import { classNames } from "./classNames";
 import type { LauncherPlacement } from "./launcherPlacement";
 import { RoutedPanePlacementButton } from "./RoutedPanePlacementButton";
+import { handleNavListKeyDown } from "./routedPaneNavKeyboard";
 import { useMobileSheetDrag } from "./useMobileSheetDrag";
 import "./RoutedPaneNav.css";
 
@@ -129,61 +129,6 @@ function RoutedPaneNavLink({
       {menu}
     </>
   );
-}
-
-function handleNavListKeyDown(
-  event: ReactKeyboardEvent<HTMLElement>,
-  selector: string,
-  allowHorizontal: boolean,
-) {
-  if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) {
-    return;
-  }
-  const links = Array.from(
-    event.currentTarget.querySelectorAll<HTMLElement>(selector),
-  );
-  if (links.length <= 1) {
-    return;
-  }
-  const current =
-    event.target instanceof HTMLElement ? links.indexOf(event.target) : -1;
-  if (current < 0) {
-    return;
-  }
-
-  let nextIndex: number;
-  switch (event.key) {
-    case "ArrowDown":
-      nextIndex = (current + 1) % links.length;
-      break;
-    case "ArrowUp":
-      nextIndex = (current - 1 + links.length) % links.length;
-      break;
-    case "ArrowRight":
-      if (!allowHorizontal) return;
-      nextIndex = (current + 1) % links.length;
-      break;
-    case "ArrowLeft":
-      if (!allowHorizontal) return;
-      nextIndex = (current - 1 + links.length) % links.length;
-      break;
-    case "Home":
-      nextIndex = 0;
-      break;
-    case "End":
-      nextIndex = links.length - 1;
-      break;
-    default:
-      return;
-  }
-
-  const next = links[nextIndex];
-  if (!next) {
-    return;
-  }
-  event.preventDefault();
-  event.stopPropagation();
-  next.focus();
 }
 
 /**

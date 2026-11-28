@@ -4,6 +4,7 @@ import {
   useCallback,
   useMemo,
 } from "react";
+import { useTouchRowHeight } from "../../../navigation/useTouchRowHeight";
 import {
   type KeyboardRovingItemProps,
   useCompositeContainerProps,
@@ -49,12 +50,14 @@ const identityLineIndex = (index: number): number => index;
 function isSecondaryNestedControl(
   event: ReactKeyboardEvent<HTMLElement>,
 ): boolean {
-  return (
-    event.target !== event.currentTarget &&
-    event.target instanceof Element &&
-    event.target.closest("button, a, input, select, textarea") !==
-      event.currentTarget
-  );
+  if (
+    event.target === event.currentTarget ||
+    !(event.target instanceof Element)
+  ) {
+    return false;
+  }
+  const nested = event.target.closest("button, a, input, select, textarea");
+  return nested !== null && nested !== event.currentTarget;
 }
 
 function getLinearDirection(key: string): -1 | 1 {
@@ -148,8 +151,8 @@ export function useKeyboardListNavigation<TItem>(
     offset = 0,
     primary = false,
     resetKey,
-    rowHeight = 36,
   } = options;
+  const rowHeight = useTouchRowHeight(options.rowHeight ?? 36);
   const stickyHeaderSelector =
     "stickyHeaderSelector" in options ? options.stickyHeaderSelector : "thead";
   const totalCount = options.totalCount ?? items.length;

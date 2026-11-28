@@ -336,13 +336,12 @@ export function BlobReferencesSection(params: {
   openDocumentInfoRoute: (localId: string, containerId: string) => void;
   selectDocumentProjection: (documentId: string, containerId: string) => void;
 }) {
-  const { compact, frame, frameRef, rowHeight } = useMiniAppCompactTableFrame();
+  const { compact, frameRef, rowHeight } = useMiniAppCompactTableFrame();
   const columns = useMemo(() => getBlobReferenceColumns(compact), [compact]);
   const { closeContextMenu, contextMenu, openContextMenu } =
     useContextMenuState<BlobReferenceContextTarget>();
   const keyboard = useKeyboardListNavigation({
     canFocusItem: (reference) => reference.containerId !== null,
-    frame,
     getItemKey: getBlobReferenceKey,
     items: params.blob.references,
     rowHeight,

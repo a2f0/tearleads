@@ -191,10 +191,9 @@ export function SharedWithMeTable({
   onRowContextMenu: (event: MouseEvent<HTMLElement>, rowKey: string) => void;
   rows: ReadonlyArray<SharedWithMeRow>;
 }) {
-  const { compact, frame, frameRef, rowHeight } = useMiniAppCompactTableFrame();
+  const { compact, frameRef, rowHeight } = useMiniAppCompactTableFrame();
   const { columns, detailColumnIds } = useSharedWithMeColumns(compact);
   const keyboard = useKeyboardListNavigation({
-    frame,
     getItemKey: (row) => row.key,
     items: rows,
     primary: true,

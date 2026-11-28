@@ -26,7 +26,7 @@ interface SearchToolbarProps {
   readonly onChangeQuery: (value: string) => void;
   readonly onChangeScopeKind: (kind: "folder" | "global") => void;
   readonly onChangeSelectedFolderId: (containerId: string) => void;
-  readonly onFocusResults?: (() => void) | undefined;
+  readonly onFocusResults?: (() => boolean) | undefined;
   readonly query: string;
   readonly scopeKind: "folder" | "global";
   readonly selectedFolderId: string | null;
@@ -35,7 +35,7 @@ interface SearchToolbarProps {
 
 function SearchQueryInput(props: {
   readonly onChangeQuery: (value: string) => void;
-  readonly onFocusResults?: (() => void) | undefined;
+  readonly onFocusResults?: (() => boolean) | undefined;
   readonly query: string;
 }) {
   const inputRef = useRef<HTMLInputElement>(null);
@@ -48,9 +48,8 @@ function SearchQueryInput(props: {
       !event.metaKey &&
       !event.shiftKey
     ) {
-      if (props.onFocusResults) {
+      if (props.onFocusResults?.()) {
         event.preventDefault();
-        props.onFocusResults();
       }
       return;
     }

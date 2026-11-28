@@ -3,6 +3,11 @@ import { cleanup, fireEvent, render } from "@testing-library/react";
 import { useEffect, useMemo } from "react";
 import { Menu } from "../menu/Menu";
 import { MenuItem } from "../menu/MenuItem";
+import {
+  forceTabletRoutedTier,
+  renderRoutedPane,
+  TEST_LAUNCHER,
+} from "../routed/routedPane.testUtils";
 import { Window } from "../window/Window";
 import { useWindowBackAction } from "../window/WindowMenuContext";
 import {
@@ -183,4 +188,233 @@ test("Tab and Shift+Tab skip sibling composite headers marked with data-keyboard
   // Tab from Search skips the sibling grid sort header straight back to Tile 1.
   expect(fireEvent.keyDown(search, { key: "Tab" })).toBe(false);
   expect(document.activeElement).toBe(tile1);
+
+  // Alt+ArrowUp reaches the skipped grid header sort button, and Escape returns
+  // focus back to Tile 1.
+  const sortButton = view.getByRole("button", { name: "Sort: Name" });
+  expect(fireEvent.keyDown(tile1, { altKey: true, key: "ArrowUp" })).toBe(
+    false,
+  );
+  expect(document.activeElement).toBe(sortButton);
+
+  expect(fireEvent.keyDown(sortButton, { key: "Escape" })).toBe(false);
+  expect(document.activeElement).toBe(tile1);
+
+  // Alt+Shift+ArrowLeft focuses the sidebar resize handle, and Tab/Shift+Tab
+  // move cleanly back to content or sidebar.
+  const resizer = view.getByRole("separator", { name: "Resize sidebar" });
+  expect(
+    fireEvent.keyDown(tile1, {
+      altKey: true,
+      key: "ArrowLeft",
+      shiftKey: true,
+    }),
+  ).toBe(false);
+  expect(document.activeElement).toBe(resizer);
+
+  expect(fireEvent.keyDown(resizer, { key: "Tab" })).toBe(false);
+  expect(document.activeElement).toBe(tile1);
+
+  resizer.focus();
+  expect(fireEvent.keyDown(resizer, { key: "Tab", shiftKey: true })).toBe(
+    false,
+  );
+  expect(document.activeElement).toBe(folderA);
+});
+
+test("pointer-focused row kebabs and empty table frames preserve preceding controls and skip thead", async () => {
+  function EdgeFocusHarness() {
+    const { create } = useWindowActions();
+    useEffect(() => {
+      function EdgeApp() {
+        const { setSidebar } = useWindowSidebar();
+        const sidebar = useMemo(
+          () => (
+            <div
+              {...{
+                [KEYBOARD_COMPOSITE_ATTR]: "true",
+                [KEYBOARD_PANE_PRIMARY_ATTR]: "true",
+              }}
+            >
+              <button
+                {...{ [KEYBOARD_ITEM_ATTR]: "side-1" }}
+                tabIndex={0}
+                type="button"
+              >
+                Side 1
+              </button>
+            </div>
+          ),
+          [],
+        );
+        useRegisteredWindowSidebar({ setSidebar, sidebar });
+
+        return (
+          <div>
+            <input aria-label="Leading filter" type="search" />
+            <table
+              {...{
+                [KEYBOARD_COMPOSITE_ATTR]: "true",
+                [KEYBOARD_PANE_PRIMARY_ATTR]: "true",
+              }}
+            >
+              <thead>
+                <tr>
+                  <th>
+                    <button type="button">Sort Col</button>
+                  </th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td>
+                    <button
+                      {...{ [KEYBOARD_ITEM_ATTR]: "row-1" }}
+                      tabIndex={0}
+                      type="button"
+                    >
+                      Row 1
+                    </button>
+                    <button tabIndex={-1} type="button">
+                      Row Kebab
+                    </button>
+                  </td>
+                </tr>
+              </tbody>
+            </table>
+            <div data-testid="empty-frame" tabIndex={-1}>
+              <table {...{ [KEYBOARD_COMPOSITE_ATTR]: "true" }}>
+                <thead>
+                  <tr>
+                    <th>
+                      <button type="button">Empty Sort</button>
+                    </th>
+                  </tr>
+                </thead>
+                <tbody />
+              </table>
+            </div>
+            <button type="button">After Empty</button>
+          </div>
+        );
+      }
+      create("Edge", 0, 0, EdgeApp);
+    }, [create]);
+
+    return <RenderedWindows />;
+  }
+
+  const view = render(
+    <WindowStateProvider>
+      <EdgeFocusHarness />
+    </WindowStateProvider>,
+  );
+
+  const filter = await view.findByRole("searchbox", { name: "Leading filter" });
+  const kebab = view.getByRole("button", { name: "Row Kebab" });
+  const emptyFrame = view.getByTestId("empty-frame");
+  const afterEmpty = view.getByRole("button", { name: "After Empty" });
+
+  // Shift+Tab from a pointer-focused tabIndex={-1} kebab visits Leading filter
+  // rather than jumping all the way past it to the sidebar.
+  kebab.focus();
+  expect(fireEvent.keyDown(kebab, { key: "Tab", shiftKey: true })).toBe(false);
+  expect(document.activeElement).toBe(filter);
+
+  // Forward Tab from an empty table frame skips its thead straight to After Empty.
+  emptyFrame.focus();
+  expect(fireEvent.keyDown(emptyFrame, { key: "Tab" })).toBe(false);
+  expect(document.activeElement).toBe(afterEmpty);
+});
+
+test("RoutedPane supports Tab/F6 pane navigation, Alt+ArrowLeft back, and non-trapping forward Tab", async () => {
+  const restoreTablet = forceTabletRoutedTier();
+  const onBack = mock(() => {});
+  let view: ReturnType<typeof renderRoutedPane> | undefined;
+  try {
+    function RoutedTwoPaneApp() {
+      const { setSidebar } = useWindowSidebar();
+      const back = useMemo(() => ({ label: "Back", onClick: onBack }), []);
+      useWindowBackAction(back);
+      const sidebar = useMemo(
+        () => (
+          <div
+            {...{
+              [KEYBOARD_COMPOSITE_ATTR]: "true",
+              [KEYBOARD_PANE_PRIMARY_ATTR]: "true",
+            }}
+          >
+            <button
+              {...{ [KEYBOARD_ITEM_ATTR]: "routed-side-1" }}
+              tabIndex={0}
+              type="button"
+            >
+              Routed Side 1
+            </button>
+          </div>
+        ),
+        [],
+      );
+      useRegisteredWindowSidebar({ setSidebar, sidebar });
+      return (
+        <div
+          {...{
+            [KEYBOARD_COMPOSITE_ATTR]: "true",
+            [KEYBOARD_PANE_PRIMARY_ATTR]: "true",
+          }}
+        >
+          <button
+            {...{ [KEYBOARD_ITEM_ATTR]: "routed-item-1" }}
+            tabIndex={0}
+            type="button"
+          >
+            Routed Item 1
+          </button>
+        </div>
+      );
+    }
+
+    view = renderRoutedPane(
+      {},
+      {
+        ...TEST_LAUNCHER,
+        apps: {
+          ...TEST_LAUNCHER.apps,
+          explorer: {
+            createComponent: () => RoutedTwoPaneApp,
+            title: "Explorer",
+          },
+        },
+      },
+    );
+
+    const sideButton = await view.findByRole("button", {
+      name: "Routed Side 1",
+    });
+    const itemButton = await view.findByRole("button", {
+      name: "Routed Item 1",
+    });
+
+    sideButton.focus();
+    expect(fireEvent.keyDown(sideButton, { key: "Tab" })).toBe(false);
+    expect(document.activeElement).toBe(itemButton);
+
+    // F6 cycles back to sidebar, then forward to content.
+    expect(fireEvent.keyDown(itemButton, { key: "F6" })).toBe(false);
+    expect(document.activeElement).toBe(sideButton);
+    expect(fireEvent.keyDown(sideButton, { key: "F6" })).toBe(false);
+    expect(document.activeElement).toBe(itemButton);
+
+    // Alt+ArrowLeft invokes registered back action.
+    expect(
+      fireEvent.keyDown(itemButton, { altKey: true, key: "ArrowLeft" }),
+    ).toBe(false);
+    expect(onBack).toHaveBeenCalledTimes(1);
+
+    // Forward Tab from the end of content does NOT trap focus away from footer/taskbar.
+    expect(fireEvent.keyDown(itemButton, { key: "Tab" })).toBe(true);
+  } finally {
+    view?.unmount();
+    restoreTablet();
+  }
 });

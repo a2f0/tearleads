@@ -294,7 +294,7 @@ function useSearchViewport(scope: SearchScopeModel) {
 function SearchToolbarFromModel(props: {
   readonly hasQuery: boolean;
   readonly model: SearchModel;
-  readonly onFocusResults: () => void;
+  readonly onFocusResults: () => boolean;
 }) {
   const { hasQuery, model } = props;
   return (
@@ -350,11 +350,15 @@ function SearchContent() {
     useContextMenuState<DocumentSearchResultRow>();
   const contextRow = contextMenu?.id ?? null;
 
-  function focusFirstResult() {
+  function focusFirstResult(): boolean {
     const target = panelRef.current?.querySelector<HTMLElement>(
       '[data-keyboard-item-key][tabindex="0"]:not(:disabled)',
     );
-    target?.focus();
+    if (!target) {
+      return false;
+    }
+    target.focus();
+    return true;
   }
 
   return (

@@ -157,3 +157,44 @@ test("non-virtualized lists focus without preventScroll and focusing table heade
   await tableView.findByRole("button", { name: "Item 19" });
   expect(document.activeElement).toBe(sortHeader);
 });
+
+test("useKeyboardListNavigation still handles ArrowDown when target is a non-control child inside a row", () => {
+  const rows = [
+    { id: "r1", label: "Row One" },
+    { id: "r2", label: "Row Two" },
+  ];
+
+  function SpanChildTable() {
+    const keyboard = useKeyboardListNavigation({
+      getItemKey: (row) => row.id,
+      items: rows,
+    });
+    return (
+      <table {...keyboard.containerProps} ref={keyboard.setContainerNode}>
+        <tbody>
+          {rows.map((row, index) => (
+            <tr {...keyboard.getItemProps({ index, key: row.id })} key={row.id}>
+              <td>
+                <span>{row.label}</span>
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    );
+  }
+
+  const view = render(<SpanChildTable />);
+  const rowElements =
+    view.container.querySelectorAll<HTMLTableRowElement>("tbody tr");
+  const firstRow = rowElements[0];
+  const secondRow = rowElements[1];
+  const firstSpan = view.getByText("Row One");
+  if (!firstRow || !secondRow) {
+    throw new Error("Expected two table rows.");
+  }
+
+  firstRow.focus();
+  fireEvent.keyDown(firstSpan, { key: "ArrowDown" });
+  expect(document.activeElement).toBe(secondRow);
+});

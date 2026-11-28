@@ -4,6 +4,7 @@ import {
   useCallback,
   useMemo,
 } from "react";
+import { useTouchRowHeight } from "../../../navigation/useTouchRowHeight";
 import {
   type KeyboardRovingItemProps,
   useCompositeContainerProps,
@@ -144,6 +145,7 @@ export function useKeyboardGridNavigation<TItem>(
   rawOptions: KeyboardGridNavigationOptions<TItem>,
 ) {
   const options = normalizeGridNavOptions(rawOptions);
+  const rowHeight = useTouchRowHeight(options.rowHeight);
   const {
     canFocusItem,
     frame,
@@ -151,7 +153,6 @@ export function useKeyboardGridNavigation<TItem>(
     items,
     offset,
     primary,
-    rowHeight,
     safeColumns,
     stickyHeaderSelector,
     totalCount,
@@ -160,7 +161,11 @@ export function useKeyboardGridNavigation<TItem>(
     (index: number) => Math.floor(index / safeColumns),
     [safeColumns],
   );
-  const focus = useKeyboardCompositeController({ ...options, getLineIndex });
+  const focus = useKeyboardCompositeController({
+    ...options,
+    getLineIndex,
+    rowHeight,
+  });
   const activeKey = useMemo(
     () =>
       resolveCompositeActiveKey({

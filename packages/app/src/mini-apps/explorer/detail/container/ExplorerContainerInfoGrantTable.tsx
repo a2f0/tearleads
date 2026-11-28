@@ -314,10 +314,9 @@ export function ExplorerContainerInfoGrantList(params: {
   resolveUserLabel: ExplorerAttributionUserLabelResolver | undefined;
 }) {
   const { containerInfo, onOpenGrant } = params;
-  const { compact, frame, frameRef, rowHeight } = useMiniAppCompactTableFrame();
+  const { compact, frameRef, rowHeight } = useMiniAppCompactTableFrame();
   const columns = useMemo(() => getGrantColumns(compact), [compact]);
   const keyboard = useKeyboardListNavigation({
-    frame,
     getItemKey: getGrantRowKey,
     items: containerInfo.grantRows,
     rowHeight,

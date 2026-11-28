@@ -1,5 +1,10 @@
 import type { ContainerNode, StoredDocumentKind } from "@tearleads/client-sdk";
-import { useCallback, useEffect, useState } from "react";
+import {
+  type KeyboardEvent as ReactKeyboardEvent,
+  useCallback,
+  useEffect,
+  useState,
+} from "react";
 import { useKeyboardGridNavigation } from "../../../../components/mini-app/keyboard/useKeyboardGridNavigation";
 import {
   MiniAppButton,
@@ -33,6 +38,34 @@ function measureGridColumns(grid: HTMLDivElement | null): number {
   const template = getComputedStyle(grid).gridTemplateColumns;
   const count = template.trim().split(/\s+/).filter(Boolean).length;
   return Math.max(1, count);
+}
+
+function handleDocumentTypeSearchKeyDown(params: {
+  event: ReactKeyboardEvent<HTMLInputElement>;
+  focusFirstTile: () => void;
+  hasMatches: boolean;
+  onClearQuery: () => void;
+  query: string;
+}): void {
+  const { event, focusFirstTile, hasMatches, onClearQuery, query } = params;
+  if (
+    !event.defaultPrevented &&
+    event.key === "ArrowDown" &&
+    !event.altKey &&
+    !event.ctrlKey &&
+    !event.metaKey &&
+    !event.shiftKey &&
+    hasMatches
+  ) {
+    event.preventDefault();
+    focusFirstTile();
+    return;
+  }
+  if (event.key === "Escape" && query.length > 0) {
+    event.preventDefault();
+    event.stopPropagation();
+    onClearQuery();
+  }
 }
 
 export function ExplorerNewStructuredDocumentPanel(params: Props) {
@@ -98,16 +131,15 @@ export function ExplorerNewStructuredDocumentPanel(params: Props) {
             type="search"
             value={query}
             onChange={(event) => setQuery(event.currentTarget.value)}
-            onKeyDown={(event) => {
-              if (event.key === "ArrowDown" && documentTypes.length > 0) {
-                event.preventDefault();
-                keyboard.focusIndex(0);
-              } else if (event.key === "Escape" && query.length > 0) {
-                event.preventDefault();
-                event.stopPropagation();
-                setQuery("");
-              }
-            }}
+            onKeyDown={(event) =>
+              handleDocumentTypeSearchKeyDown({
+                event,
+                focusFirstTile: () => keyboard.focusIndex(0),
+                hasMatches: documentTypes.length > 0,
+                onClearQuery: () => setQuery(""),
+                query,
+              })
+            }
           />
         </MiniAppField>
         <MiniAppStatus

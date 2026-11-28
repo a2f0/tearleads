@@ -34,11 +34,10 @@ export function SessionsSection({
   sessionError: string | null;
   sessions: ReadonlyArray<UserSession>;
 }) {
-  const { compact, frame, frameRef, rowHeight } = useMiniAppCompactTableFrame();
+  const { compact, frameRef, rowHeight } = useMiniAppCompactTableFrame();
   const { columns, visibleColumnIds } = useSessionTableColumns(compact);
   const contextMenuState = useContextMenuState<string>();
   const keyboard = useKeyboardListNavigation({
-    frame,
     getItemKey: (session) => session.id,
     items: sessions,
     primary: true,

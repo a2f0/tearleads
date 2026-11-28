@@ -1,37 +1,34 @@
 import type { KeyboardEvent as ReactKeyboardEvent } from "react";
+import {
+  findActiveRovingItem,
+  findTabbableElements,
+  findVisiblePane,
+  findVisiblePaneResizer,
+  findVisiblePanes,
+  focusPaneTarget,
+  isCompositeHeaderChrome,
+  isEditableKeyboardTarget,
+  isModalOrMenuTarget,
+  KEYBOARD_COMPOSITE_ATTR,
+  KEYBOARD_PANE_ATTR,
+  KEYBOARD_PANE_RESIZER_ATTR,
+} from "./paneTargets";
 
-export type KeyboardPaneKind = "content" | "sidebar";
-
-export const KEYBOARD_PANE_HOST_ATTR = "data-keyboard-pane-host";
-export const KEYBOARD_PANE_ATTR = "data-keyboard-pane";
-export const KEYBOARD_PANE_PRIMARY_ATTR = "data-keyboard-pane-primary";
-export const KEYBOARD_COMPOSITE_ATTR = "data-keyboard-composite";
-export const KEYBOARD_COMPOSITE_HEADER_ATTR = "data-keyboard-composite-header";
-export const KEYBOARD_ITEM_ATTR = "data-keyboard-item-key";
-
-const TABBABLE_SELECTOR = [
-  "a[href]",
-  "button:not(:disabled)",
-  "input:not(:disabled):not([type='hidden'])",
-  "select:not(:disabled)",
-  "textarea:not(:disabled)",
-  "[tabindex]:not([tabindex='-1'])",
-].join(", ");
-
-const EDITABLE_INPUT_TYPES = new Set([
-  "date",
-  "datetime-local",
-  "email",
-  "month",
-  "number",
-  "password",
-  "search",
-  "tel",
-  "text",
-  "time",
-  "url",
-  "week",
-]);
+export {
+  findTabbableElements,
+  focusPaneTarget,
+  focusSiblingPane,
+  isEditableKeyboardTarget,
+  KEYBOARD_COMPOSITE_ATTR,
+  KEYBOARD_COMPOSITE_HEADER_ATTR,
+  KEYBOARD_ITEM_ATTR,
+  KEYBOARD_PANE_ATTR,
+  KEYBOARD_PANE_HOST_ATTR,
+  KEYBOARD_PANE_PRIMARY_ATTR,
+  KEYBOARD_PANE_RESIZER_ATTR,
+  type KeyboardPaneKind,
+  triggerKeyboardContextMenu,
+} from "./paneTargets";
 
 function consumeKeyEvent(event: ReactKeyboardEvent<HTMLElement>): true {
   event.preventDefault();
@@ -39,184 +36,11 @@ function consumeKeyEvent(event: ReactKeyboardEvent<HTMLElement>): true {
   return true;
 }
 
-/**
- * True when keyboard events belong to text entry or a native select control, so
- * navigation shortcuts (like Alt+ArrowLeft) must not interfere with editing.
- */
-export function isEditableKeyboardTarget(target: EventTarget | null): boolean {
-  if (!(target instanceof HTMLElement)) {
-    return false;
-  }
-  if (
-    target.isContentEditable ||
-    target instanceof HTMLTextAreaElement ||
-    target instanceof HTMLSelectElement
-  ) {
-    return true;
-  }
-  if (target instanceof HTMLInputElement) {
-    return EDITABLE_INPUT_TYPES.has(target.type.toLowerCase());
-  }
-  return target.closest("[contenteditable='true'], [role='textbox']") !== null;
-}
-
-function isModalOrMenuTarget(target: EventTarget | null): boolean {
-  return (
-    target instanceof Element &&
-    target.closest(
-      '[role="dialog"], [role="alertdialog"], [role="menu"], .menu',
-    ) !== null
-  );
-}
-
-function isHiddenOrInert(element: HTMLElement): boolean {
-  return (
-    Boolean(element.hidden) ||
-    element.closest("[hidden], [inert], [aria-hidden='true']") !== null
-  );
-}
-
-/** Visible, enabled elements reachable by Tab inside `container`, in DOM order. */
-export function findTabbableElements(container: HTMLElement): HTMLElement[] {
-  const candidates = container.querySelectorAll<HTMLElement>(TABBABLE_SELECTOR);
-  const hostDialog = container.closest('[role="dialog"], [role="alertdialog"]');
-  const results: HTMLElement[] = [];
-  for (const element of candidates) {
-    if (element.tabIndex < 0 || isHiddenOrInert(element)) {
-      continue;
-    }
-    if (
-      element.closest('[role="dialog"], [role="alertdialog"]') !== hostDialog
-    ) {
-      continue;
-    }
-    results.push(element);
-  }
-  return results;
-}
-
-function isCompositeHeaderChrome(element: HTMLElement): boolean {
-  if (element.closest(`[${KEYBOARD_COMPOSITE_HEADER_ATTR}="true"]`) !== null) {
-    return true;
-  }
-  const thead = element.closest("thead");
-  return (
-    thead !== null &&
-    thead.closest(`[${KEYBOARD_COMPOSITE_ATTR}="true"]`) !== null
-  );
-}
-
-function findActiveRovingItem(container: HTMLElement): HTMLElement | null {
-  const active = container.querySelector<HTMLElement>(
-    `[${KEYBOARD_ITEM_ATTR}][tabindex="0"]:not(:disabled)`,
-  );
-  return active && !isHiddenOrInert(active) ? active : null;
-}
-
-/**
- * Focus the preferred interactive control inside a pane: its marked primary
- * composite (e.g. a folder's item list or table), else its first tabbable
- * control, else the pane container itself when programmatically focusable.
- */
-export function focusPaneTarget(pane: HTMLElement): boolean {
-  const primaries = pane.querySelectorAll<HTMLElement>(
-    `[${KEYBOARD_PANE_PRIMARY_ATTR}="true"]`,
-  );
-  for (const primary of primaries) {
-    if (isHiddenOrInert(primary)) {
-      continue;
-    }
-    const activeItem = findActiveRovingItem(primary);
-    if (activeItem) {
-      activeItem.focus();
-      return true;
-    }
-    if (primary.tabIndex >= 0 && !primary.matches(":disabled")) {
-      primary.focus();
-      return true;
-    }
-    const primaryTarget = findTabbableElements(primary).find(
-      (element) => !isCompositeHeaderChrome(element),
-    );
-    if (primaryTarget) {
-      primaryTarget.focus();
-      return true;
-    }
-  }
-
-  const firstTabbable = findTabbableElements(pane)[0];
-  if (firstTabbable) {
-    firstTabbable.focus();
-    return true;
-  }
-
-  if (pane.tabIndex >= -1) {
-    pane.focus();
-    return true;
-  }
-
-  return false;
-}
-
-function findVisiblePane(
-  root: HTMLElement,
-  kind: KeyboardPaneKind,
-): HTMLElement | null {
-  const panes = root.querySelectorAll<HTMLElement>(
-    `[${KEYBOARD_PANE_ATTR}="${kind}"]`,
-  );
-  for (const pane of panes) {
-    if (
-      !isHiddenOrInert(pane) &&
-      pane.closest('[role="dialog"], [role="alertdialog"]') === null
-    ) {
-      return pane;
-    }
-  }
-  return null;
-}
-
-function findVisiblePanes(root: HTMLElement): HTMLElement[] {
-  const panes: HTMLElement[] = [];
-  const sidebar = findVisiblePane(root, "sidebar");
-  const content = findVisiblePane(root, "content");
-  if (sidebar) panes.push(sidebar);
-  if (content) panes.push(content);
-  return panes;
-}
-
-/**
- * Focus the named sibling pane ("sidebar" or "content") within the same window
- * or routed shell host as `from`.
- */
-export function focusSiblingPane(
-  from: HTMLElement | null,
-  target: KeyboardPaneKind,
+function focusSidebarFallback(
+  event: ReactKeyboardEvent<HTMLElement>,
+  sidebar: HTMLElement | null,
 ): boolean {
-  const host = from?.closest<HTMLElement>(
-    `[${KEYBOARD_PANE_HOST_ATTR}="true"]`,
-  );
-  if (!host) {
-    return false;
-  }
-  const pane = findVisiblePane(host, target);
-  return pane ? focusPaneTarget(pane) : false;
-}
-
-/**
- * Dispatches a bubbling, cancelable `contextmenu` event with zero coordinates
- * on `element`, matching the native ContextMenu key so `useContextMenuState`
- * anchors the popup menu to the focused row or control.
- */
-export function triggerKeyboardContextMenu(element: HTMLElement): boolean {
-  const contextEvent = new MouseEvent("contextmenu", {
-    bubbles: true,
-    cancelable: true,
-    clientX: 0,
-    clientY: 0,
-  });
-  element.dispatchEvent(contextEvent);
-  return contextEvent.defaultPrevented;
+  return sidebar && focusPaneTarget(sidebar) ? consumeKeyEvent(event) : false;
 }
 
 function handleSidebarForwardTab(
@@ -250,50 +74,63 @@ function focusNeighborSkippingHeaderChrome(
   return consumeKeyEvent(event);
 }
 
-function focusSidebarFallback(
-  event: ReactKeyboardEvent<HTMLElement>,
-  sidebar: HTMLElement | null,
-): boolean {
-  return sidebar && focusPaneTarget(sidebar) ? consumeKeyEvent(event) : false;
-}
-
-function handleContentBoundaryTab(params: {
-  allIndex: number;
-  allTabbables: HTMLElement[];
+function handleProgrammaticContentTab(params: {
+  content: HTMLElement;
   event: ReactKeyboardEvent<HTMLElement>;
-  flowIndex: number;
   flowTabbables: HTMLElement[];
   sidebar: HTMLElement | null;
   target: HTMLElement;
 }): boolean {
-  const {
-    allIndex,
-    allTabbables,
-    event,
-    flowIndex,
-    flowTabbables,
-    sidebar,
-    target,
-  } = params;
-  const direction: -1 | 1 = event.shiftKey ? -1 : 1;
-  const neighbor = flowTabbables[flowIndex + direction];
-  if (neighbor) {
-    return focusNeighborSkippingHeaderChrome(
-      event,
-      allTabbables,
-      allIndex,
-      neighbor,
-      direction,
-    );
-  }
+  const { content, event, flowTabbables, sidebar, target } = params;
   if (event.shiftKey) {
+    let previous: HTMLElement | null = null;
+    for (const candidate of flowTabbables) {
+      if (
+        target !== content &&
+        (target.compareDocumentPosition(candidate) &
+          Node.DOCUMENT_POSITION_PRECEDING) !==
+          0
+      ) {
+        previous = candidate;
+      }
+    }
+    if (previous) {
+      previous.focus();
+      return consumeKeyEvent(event);
+    }
     return focusSidebarFallback(event, sidebar);
   }
-  const insidePrimaryComposite =
-    target.closest(
-      `[${KEYBOARD_PANE_PRIMARY_ATTR}="true"][${KEYBOARD_COMPOSITE_ATTR}="true"]`,
-    ) !== null;
-  return insidePrimaryComposite ? focusSidebarFallback(event, sidebar) : false;
+  const following = flowTabbables.find(
+    (candidate) =>
+      target === content ||
+      (target.compareDocumentPosition(candidate) &
+        (Node.DOCUMENT_POSITION_FOLLOWING |
+          Node.DOCUMENT_POSITION_CONTAINED_BY)) !==
+        0,
+  );
+  if (following) {
+    following.focus();
+    return consumeKeyEvent(event);
+  }
+  return false;
+}
+
+function resolveEffectiveContentTarget(
+  content: HTMLElement,
+  target: HTMLElement,
+): HTMLElement | null {
+  if (target === content) {
+    return null;
+  }
+  if (target.tabIndex >= 0) {
+    return target;
+  }
+  const composite = target.closest<HTMLElement>(
+    `[${KEYBOARD_COMPOSITE_ATTR}="true"]`,
+  );
+  return composite && target !== composite
+    ? findActiveRovingItem(composite)
+    : null;
 }
 
 function handleContentTab(
@@ -306,28 +143,43 @@ function handleContentTab(
   const flowTabbables = allTabbables.filter(
     (element) => !isCompositeHeaderChrome(element),
   );
-
-  // Programmatically focused pane or empty scroll frame (`tabIndex={-1}`).
-  if (target === content || target.tabIndex < 0) {
-    return event.shiftKey || flowTabbables.length === 0
-      ? focusSidebarFallback(event, sidebar)
-      : false;
+  const effectiveTarget = resolveEffectiveContentTarget(content, target);
+  if (!effectiveTarget) {
+    return handleProgrammaticContentTab({
+      content,
+      event,
+      flowTabbables,
+      sidebar,
+      target,
+    });
   }
 
-  const flowIndex = flowTabbables.indexOf(target);
+  const flowIndex = flowTabbables.indexOf(effectiveTarget);
   if (flowIndex < 0) {
-    // Focus is inside table header chrome (`thead`); keep native Tab traversal.
+    // Focus is inside table/grid header chrome; keep native Tab traversal.
     return false;
   }
-  return handleContentBoundaryTab({
-    allIndex: allTabbables.indexOf(target),
-    allTabbables,
-    event,
-    flowIndex,
-    flowTabbables,
-    sidebar,
-    target,
-  });
+  const direction: -1 | 1 = event.shiftKey ? -1 : 1;
+  const neighbor = flowTabbables[flowIndex + direction];
+  if (neighbor) {
+    return focusNeighborSkippingHeaderChrome(
+      event,
+      allTabbables,
+      allTabbables.indexOf(effectiveTarget),
+      neighbor,
+      direction,
+    );
+  }
+  // Never wrap forward Tab from the end of content back into sidebar: allow
+  // Tab to advance naturally to footers, taskbars, and sibling windows.
+  return event.shiftKey ? focusSidebarFallback(event, sidebar) : false;
+}
+
+function focusPaneOnEvent(
+  event: ReactKeyboardEvent<HTMLElement>,
+  pane: HTMLElement | null,
+): boolean {
+  return pane && focusPaneTarget(pane) ? consumeKeyEvent(event) : false;
 }
 
 function handleTabPaneSwitch(
@@ -341,22 +193,45 @@ function handleTabPaneSwitch(
   const sidebar = findVisiblePane(root, "sidebar");
   const content = findVisiblePane(root, "content");
 
+  if (target.matches(`[${KEYBOARD_PANE_RESIZER_ATTR}="true"]`)) {
+    return focusPaneOnEvent(event, event.shiftKey ? sidebar : content);
+  }
   if (target === root && !event.shiftKey) {
-    const entryPane = sidebar ?? content;
-    return entryPane && focusPaneTarget(entryPane)
-      ? consumeKeyEvent(event)
-      : false;
+    return focusPaneOnEvent(event, sidebar ?? content);
   }
   if (sidebar?.contains(target) && !event.shiftKey && content) {
     return handleSidebarForwardTab(event, sidebar, content, target);
   }
-  if (content?.contains(target)) {
-    return handleContentTab(event, content, sidebar, target);
+  return content?.contains(target)
+    ? handleContentTab(event, content, sidebar, target)
+    : false;
+}
+
+function focusCompositeHeaderControl(
+  root: HTMLElement,
+  target: HTMLElement,
+): boolean {
+  const composite = target.closest<HTMLElement>(
+    `[${KEYBOARD_COMPOSITE_ATTR}="true"]`,
+  );
+  const thead = composite?.querySelector<HTMLElement>("thead") ?? null;
+  const theadTarget = thead ? findTabbableElements(thead)[0] : undefined;
+  if (theadTarget) {
+    theadTarget.focus();
+    return true;
+  }
+  const pane = target.closest<HTMLElement>(`[${KEYBOARD_PANE_ATTR}]`) ?? root;
+  const firstHeader = findTabbableElements(pane).find((element) =>
+    isCompositeHeaderChrome(element),
+  );
+  if (firstHeader) {
+    firstHeader.focus();
+    return true;
   }
   return false;
 }
 
-function handleAltHistoryShortcut(
+function handleAltHistoryNavigation(
   event: ReactKeyboardEvent<HTMLElement>,
   options: {
     canGoBack?: boolean | undefined;
@@ -365,21 +240,86 @@ function handleAltHistoryShortcut(
     onGoForward?: (() => void) | undefined;
   },
 ): void {
-  if (event.shiftKey || isEditableKeyboardTarget(event.target)) {
-    return;
-  }
   if (event.key === "ArrowLeft" && options.canGoBack && options.onGoBack) {
     consumeKeyEvent(event);
     options.onGoBack();
-    return;
-  }
-  if (
+  } else if (
     event.key === "ArrowRight" &&
     options.canGoForward &&
     options.onGoForward
   ) {
     consumeKeyEvent(event);
     options.onGoForward();
+  }
+}
+
+function handleAltShiftShortcut(
+  event: ReactKeyboardEvent<HTMLElement>,
+  root: HTMLElement,
+): void {
+  if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") {
+    return;
+  }
+  const resizer = findVisiblePaneResizer(root);
+  if (resizer) {
+    consumeKeyEvent(event);
+    resizer.focus();
+  }
+}
+
+function handleAltShortcut(
+  event: ReactKeyboardEvent<HTMLElement>,
+  root: HTMLElement,
+  options: {
+    canGoBack?: boolean | undefined;
+    canGoForward?: boolean | undefined;
+    onGoBack?: (() => void) | undefined;
+    onGoForward?: (() => void) | undefined;
+  },
+): void {
+  const target = event.target;
+  if (!(target instanceof HTMLElement) || isEditableKeyboardTarget(target)) {
+    return;
+  }
+  if (event.shiftKey) {
+    handleAltShiftShortcut(event, root);
+    return;
+  }
+  if (event.key === "ArrowUp" && focusCompositeHeaderControl(root, target)) {
+    consumeKeyEvent(event);
+    return;
+  }
+  if (event.key === "ArrowDown" && isCompositeHeaderChrome(target)) {
+    focusPaneOnEvent(
+      event,
+      target.closest<HTMLElement>(`[${KEYBOARD_PANE_ATTR}]`),
+    );
+    return;
+  }
+  handleAltHistoryNavigation(event, options);
+}
+
+function handleEscapeFromChrome(
+  event: ReactKeyboardEvent<HTMLElement>,
+  root: HTMLElement,
+): void {
+  const target = event.target;
+  if (!(target instanceof HTMLElement)) {
+    return;
+  }
+  if (isCompositeHeaderChrome(target)) {
+    const pane = target.closest<HTMLElement>(`[${KEYBOARD_PANE_ATTR}]`);
+    if (pane && focusPaneTarget(pane)) {
+      consumeKeyEvent(event);
+    }
+    return;
+  }
+  if (target.matches(`[${KEYBOARD_PANE_RESIZER_ATTR}="true"]`)) {
+    const pane =
+      findVisiblePane(root, "sidebar") ?? findVisiblePane(root, "content");
+    if (pane && focusPaneTarget(pane)) {
+      consumeKeyEvent(event);
+    }
   }
 }
 
@@ -411,8 +351,13 @@ function handleF6PaneCycle(
 /**
  * Window- and routed-shell-level keyboard navigation:
  * - `Tab` / `Shift+Tab` glides cleanly between sidebar and content panes
- *   without snagging on resize separators or table header chrome, while keeping
- *   every toolbar control, sibling table, and trailing row action reachable.
+ *   without snagging on resize separators or table/grid header chrome, while
+ *   keeping toolbar controls, sibling tables, trailing row actions, and
+ *   footers/taskbars reachable without forward-Tab loops.
+ * - `Alt+ArrowUp` enters table/grid header controls (sort, resize, columns) and
+ *   `Escape` / `Alt+ArrowDown` returns to the active item.
+ * - `Alt+Shift+ArrowLeft` / `Alt+Shift+ArrowRight` focuses the sidebar resize
+ *   handle (`Escape` returns to the pane).
  * - `F6` / `Shift+F6` cycles between visible panes from anywhere in the host,
  *   including inside forms and document editors.
  * - `Alt+ArrowLeft` / `Alt+ArrowRight` trigger Back / Forward navigation when
@@ -440,7 +385,11 @@ export function handlePaneNavigationKeyDown(
     return;
   }
   if (event.altKey) {
-    handleAltHistoryShortcut(event, options);
+    handleAltShortcut(event, options.root, options);
+    return;
+  }
+  if (event.key === "Escape" && !event.shiftKey) {
+    handleEscapeFromChrome(event, options.root);
     return;
   }
   if (event.key === "F6") {

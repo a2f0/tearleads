@@ -229,8 +229,7 @@ export function ExplorerDetailPanel(params: ExplorerDetailPanelProps) {
     pendingAutoFocus !== null &&
     (params.selectedDocument !== undefined ||
       params.route.view !== "selection" ||
-      (selectedId !== null &&
-        selectedId !== pendingAutoFocus.targetId &&
+      (selectedId !== pendingAutoFocus.targetId &&
         selectedId !== pendingAutoFocus.originId))
   ) {
     setPendingAutoFocus(null);

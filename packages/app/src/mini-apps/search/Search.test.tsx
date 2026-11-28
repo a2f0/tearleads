@@ -335,6 +335,7 @@ describe("Search UI components", () => {
         onChangeSelectedFolderId={() => undefined}
         onFocusResults={() => {
           focusedResults += 1;
+          return true;
         }}
         query="budget"
         scopeKind="global"
@@ -346,11 +347,36 @@ describe("Search UI components", () => {
     const input = view.getByRole("searchbox", {
       name: SEARCH_LABELS.queryInputLabel,
     });
-    fireEvent.keyDown(input, { key: "ArrowDown" });
+    expect(fireEvent.keyDown(input, { key: "ArrowDown" })).toBe(false);
     expect(focusedResults).toBe(1);
 
     fireEvent.keyDown(input, { key: "Escape" });
     expect(queryChanges).toEqual([""]);
+
+    // When no result can be focused (onFocusResults returns false), ArrowDown
+    // must not call preventDefault so native text-input movement stays intact.
+    view.rerender(
+      <SearchToolbar
+        currentFolderName="Work"
+        documentKindFilter={ALL_DOCUMENT_TYPES_FILTER}
+        folderOptions={[]}
+        hasQuery
+        includeSubfolders
+        includeTrash={false}
+        onChangeDocumentKindFilter={() => undefined}
+        onChangeIncludeSubfolders={() => undefined}
+        onChangeIncludeTrash={() => undefined}
+        onChangeQuery={(value) => queryChanges.push(value)}
+        onChangeScopeKind={() => undefined}
+        onChangeSelectedFolderId={() => undefined}
+        onFocusResults={() => false}
+        query="budget"
+        scopeKind="global"
+        selectedFolderId={null}
+        totalCount={0}
+      />,
+    );
+    expect(fireEvent.keyDown(input, { key: "ArrowDown" })).toBe(true);
   });
 
   test("SearchResultTable supports roving arrow navigation, Enter open, and Shift+F10 context menu", () => {
