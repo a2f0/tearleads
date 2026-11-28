@@ -115,6 +115,7 @@ async function compareWithDurablePins(input: {
       assertCurrent: input.assertCurrent,
       pins,
     });
+    input.assertCurrent?.();
     for (const pin of stored) {
       cacheCommittedTrustedIdentityPin(input.execSql, epochBefore, pin);
     }

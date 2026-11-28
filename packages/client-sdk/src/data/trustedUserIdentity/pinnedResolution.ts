@@ -190,6 +190,7 @@ async function loadCommittedPeerPins(
       identityTrustDomain: scope.identityTrustDomain,
       userIds: missing,
     });
+    scope.assertCurrent();
     for (const [userId, pin] of loaded) {
       pins.set(userId, pin);
       cacheCommittedTrustedIdentityPin(scope.execSql, epochBefore, pin);
