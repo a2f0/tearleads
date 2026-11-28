@@ -116,57 +116,16 @@ test(
         { method: "POST", path: /^\/documents$/u, count: 1 },
       ],
       budget: {
-        // Root acknowledgement and verified adoption can each schedule a
-        // root-lane pass. Provisioning seeds the destination roles of the
-        // containers it created, so hydration reads no projection for them;
-        // the one signed destination read is the root's, for the Contacts
-        // create. Private metadata-root authority adds one directory
-        // discovery read per operation. Provisioning primes the founding
-        // policy heads, so their first recovery reads no group history.
-        // Batched discovery lists the four lanes queued at startup in one
-        // request and a later-surfaced lane in a second.
-        // Login returns the first websocket ticket, so no ticket request. The
-        // Contacts create carries its first metadata update, so no content
-        // sync follows it. Contacts is made device-first, so
-        // its create replays its own intent in a sync pass (one more root-lane
-        // query and policy read) instead of an eager create racing it.
-        // A hydration pass discovers the directory once, and a coordinator
-        // drain's syncs share one operation; a discovery naming the held head
-        // receives that head alone. Provisioning returns its commit position,
-        // so the seeded documents skip their empty first syncs. Without those
-        // syncs ahead of it, the self contact's create now runs before its
-        // content is queued (it used to carry that content as its seed), so an
-        // empty read and one write follow it. Measured 20 calls (24 before the
-        // tree crawl listed its parent lanes in one request, 26 before the
-        // provisioning commit position, 29 with drain-scoped operations alone,
-        // 30 before either, 31 before that).
-        total: 21,
-        // Provisioned containers and documents are acknowledged by hash, not
-        // echoed, seeded roles skip three destination projections, and syncs
-        // no longer echo the bundle and KEK targets the request named: 61 KB
-        // received (70 KB before the sync echo went, 157 KB before seeded
-        // roles; register 118 KB -> 63 KB). Public history reads name the
-        // founding heads registration holds and receive no current state:
-        // 42 KB received. Served bundles leave off the state their signed
-        // bytes name: 39.8 KB received. Acknowledgements name each authored
-        // head's served digest and the device caches the matching bundles it
-        // built, so later reads cite them: 29.7 KB received; keep about 5%
-        // headroom. Keys and the login signature travel as base64 and child
-        // containers cite their parent KEK state: 291 KB sent (322 KB before).
-        // Container mutations send manifest hashes alone: 287.9 KB sent;
-        // sending the manifests again (291.5 KB) exceeds this ceiling. The
-        // projection cites the held organization directory: 28.4 KB received
-        // (29.7 KB with it, which exceeds this ceiling).
-        // Seeds carry their update alone and document creates send manifest
-        // hashes alone: 274.0 KB sent; the full seeds and create manifests
-        // (287.1 KB) exceed this ceiling.
-        bodyBytes: { request: 280_000, response: 29_000 },
+        // Held-history recovery and read-path policy warmers drop bootstrap from
+        // 20 to 17 measured calls (275.8 KB sent, 25.5 KB received); keep one
+        // call of scheduling headroom for a second root-lane sync pass.
+        total: 18,
+        bodyBytes: { request: 280_000, response: 27_500 },
         byRequest: {
-          "GET /principals/organization/:organizationId/policy": 5,
+          "GET /principals/organization/:organizationId/policy": 3,
           "GET /principals/group/:groupId/policy": 0,
-          // Compact projections read each new public head once; completed
-          // stages need no confirmation read.
-          "GET /principals/history": 2,
+          // Founding policy history is already held locally at registration.
+          "GET /principals/history": 0,
           // A new device's folders become known after its connection was
           // acknowledged, so they are listed at once while the catch-up
           // waits on the tree crawl. Its sweep then lists every lane the
@@ -178,7 +137,7 @@ test(
           // contact's read and write.
           "POST /documents/:documentId/sync": 5,
           // Measured 1: a crawl lists every parent lane in one request.
-          "POST /containers/parent-lanes/query": 2,
+          "POST /containers/parent-lanes/query": 1,
           "GET /containers/:containerId/writer-projection": 1,
           // Provisioning commits the root's metadata, so no device-first copy
           // is replayed through a document projection. Discovery reuses the
@@ -237,19 +196,12 @@ test(
       },
       mutations: [{ method: "POST", path: /^\/organizations$/u, count: 1 }],
       budget: {
-        // Verify the new metadata root through private current policy evidence;
-        // provisioning primed its founding heads, leaving one discovery read.
-        total: 6,
-        // Provisioned containers and documents are acknowledged by hash, not
-        // echoed, nor does the sync echo its bundle and KEK targets: 17.9 KB
-        // received (19.4 KB before; 132 KB before hash acknowledgements).
-        // Child containers cite their parent KEK state: 223 KB sent (230 KB
-        // before). Container creates send manifest hashes alone: 220.0 KB.
-        // Seeds carry their update alone and document creates send manifest
-        // hashes alone: 209.4 KB (220.0 KB with them exceeds this ceiling).
-        bodyBytes: { request: 215_000, response: 20_000 },
+        // Provisioning primes the new organization's policy locally, so
+        // activation runs in 5 calls (210.4 KB sent, 13.0 KB received).
+        total: 5,
+        bodyBytes: { request: 215_000, response: 15_000 },
         byRequest: {
-          "GET /principals/organization/:organizationId/policy": 1,
+          "GET /principals/organization/:organizationId/policy": 0,
           "GET /principals/group/:groupId/policy": 0,
           // Provisioning seeds the organization profile document's signed
           // head, so discovery needs no projection or public history for it.

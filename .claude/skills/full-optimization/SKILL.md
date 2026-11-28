@@ -156,3 +156,53 @@ After the last optimization PR merges:
    any deferred bugs discovered during the scrub, update this skill with new
    lessons learned (keeping both `.agents/skills` and `.claude/skills` copies
    identical), and run `bun run agent-tool teardown`.
+
+## Lessons Learned (Epoch 2 Pass 1)
+
+1. **Separate write-planning vs. read-path policy warmers.** Using
+   `preferLocalCurrent: true` on read-only paths (document pulls with
+   `pendingUpdates.length === 0`, projection hydration, verification warmers)
+   safely eliminates redundant `GET /principals/organization/:id/policy` and
+   `GET /principals/history` reads, whereas write-planning paths (share, move,
+   create, link/unlink, write-bearing syncs, standalone ancestor rekeys) must
+   keep fresh online policy checks so compare-and-swap mutations never fail
+   with unhandled `409 principal_policy_stale` or stale pre-flight `403`s.
+2. **Restrict cross-statement SQLite read caches to cross-tab-safe immutable or
+   content-addressed tables.** Web runtimes share one SQLite handle across tabs
+   and multi-adapter callers; never cache mutable security anchors
+   (`principal_policy_checkpoints`, `access_manifest_checkpoints`,
+   `document_discovery_sequence`) or mutable recovery state across statements.
+   Positive-only caching of immutable/content-addressed tables
+   (`trusted_user_identity_pins` with provenance-upgrade misses and
+   `assertCurrent` checked before caching, `principal_history_entries` and
+   `principal_history_nodes` re-verified against `indexRootHash`, and
+   `organization_founders`) plus fresh-read warm-prefix write skipping captures
+   the vast majority of client SQLite savings (`-40%` statements, `-71%`
+   `BEGIN`/`COMMIT` controls) with zero cross-tab staleness risk.
+3. **Track full SQL statement syntax on `createExecSql` handles.** Any
+   connection-scoped SQLite cache must activate only for `createExecSql`-tracked
+   handles (bypassing untracked raw test adapters), strip `--` / `/*...*/`
+   comments, split multi-statement batches outside quoted strings/identifiers,
+   track `SAVEPOINT`/`RELEASE`/`ROLLBACK TO` stacks alongside `BEGIN`/`COMMIT`,
+   allowlist read-only `PRAGMA`s (excluding `=` and non-query argument forms),
+   and conservatively invalidate on any DML after `CREATE TRIGGER`.
+4. **History-invariant KEK digests beat non-lineage citation widening.**
+   Hashing KEK levels independently of `containerManifestHistory` lets authored
+   KEK levels match wire stubs and adopt updated history without refetching,
+   without breaking pending-move citation contracts.
+5. **Verify PostgreSQL generic plans on scaled data, not PGlite.** PGlite hides
+   PostgreSQL generic-plan `Sort` and `Materialize` nodes; run `perf:plans`
+   against local PostgreSQL 17 with `EXPLAIN (ANALYZE, BUFFERS)` and verify
+   `test:postgres-concurrency` whenever API transaction caching or read-only
+   pull locking changes.
+6. **Rebuild `@tearleads/client-sdk` directly after test-only mtime changes.**
+   `bun run build:runtime` can hit Turbo's content cache while leaving `dist`
+   mtime older than edited `packages/client-sdk/src/*.test.ts` files, tripping
+   the `packages/app` stale-dist preload; run
+   `bun run --filter='@tearleads/client-sdk' build` before app tests and canary
+   runs.
+7. **Always format `packages/performance/results/` after `perf:epoch record` and
+   stage `packages/performance/results/README.md`.** `perf:epoch record` updates
+   the snapshot, `manifest.json`, `TRENDS.md`, and `results/README.md`; run
+   `bun x biome format --write packages/performance/results/epoch-2/` before
+   committing so pre-commit hooks stay clean.

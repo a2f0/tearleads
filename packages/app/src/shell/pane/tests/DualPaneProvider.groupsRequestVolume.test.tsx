@@ -64,63 +64,24 @@ const ADMIN_GROUP_OPEN_REQUEST_BUDGET: ProxiedApiRequestBudget = {
 // a separately committed repair would reintroduce the recovery gap this flow is
 // meant to close.
 const ADMIN_GROUP_MUTATION_REQUEST_BUDGET = {
-  // Private metadata-root authority adds one directory discovery read per
-  // operation (one per pass for hydration, discovery and move workflows) and
-  // the first read of each new head. Batched discovery lists each
-  // reconciliation pass's lanes in one request. Provisioning seeds the roster
-  // profile container's role, which moves the founder's first read of its
-  // projection and Admins history here from bootstrap. Measured completed
-  // calls are 46 (47 while each Members change pulled the organization
-  // profile, 48 before the commit's response carried its read-model delta,
-  // 50 before read-model hints carried their cursor and recites of ungranted
-  // containers stopped stamping grants; 55 before drain-scoped sync
-  // operations, 56 before pass-scoped discovery, 70–73 before #2537); allow
-  // three more bounded reads.
-  // Preparation continuations are counted below.
-  total: 49,
-  // Container mutations cite stored manifests by hash and principal policies
-  // by head: 134 KB sent with one descendant recitation (193 KB when they
-  // carried each ~9.8 KB policy, 389.5 KB when they also echoed path
-  // bundles). Retain room for the second recitation already allowed below.
-  // Completing child hydration adds the peer's system-slot proofs and their
-  // metadata paths and private current policy proofs: 2.44–2.54 MB received.
-  // Each document carries one shared proof bundle for all of its authorizing
-  // paths. A discovery read naming a held directory head receives that head
-  // alone (about 300 bytes instead of 17–34 KB): 0.91 MB, 1.33 MB before.
-  // Prefetches of unstored folders cite their listed parent's held bundles
-  // and projections cite held KEK levels by digest: 0.80 MB received.
-  // Container acknowledgements carry hashes, not echoes (the policy commit
-  // 192 KB -> 73 KB): 0.67 MB received. Drain-scoped sync operations,
-  // destination-cited KEK levels, and the roster profile projection read here
-  // instead of at bootstrap: 0.66 MB received. Syncs no longer echo the bundle
-  // and KEK targets the request named, and policy acknowledgements carry
-  // heads, not policies (the commit 73 KB -> 3.5 KB): 0.58 MB received. Public
-  // history reads naming a held head receive no current state: 0.54 MB
-  // received. Directory rows and group members carry key fingerprints, not
-  // public keys: 530,053 bytes received (541,249 with keys). Served bundles
-  // leave off the state their signed bytes name: 502,714 bytes received.
-  // Reads cite the heads this device authored and cached at
-  // acknowledgement: 490,761 bytes received. Losing that cache (503,042) or
-  // the return of directory keys (501,957) exceeds this ceiling. Container
-  // mutations send manifest hashes alone: 130,342 bytes sent (134,118 with
-  // manifests, which exceeds this ceiling). Projections cite the held
-  // organization directory: 489,462 bytes received (490,761 with it, which
-  // exceeds this ceiling).
-  bodyBytes: { request: 132_000, response: 490_000 },
+  // Held-history recovery, authored KEK citations, and read-path policy warmers
+  // cut completed calls from 46 to 38 (130.0 KB sent, 447.4 KB received); keep
+  // three calls of dual-pane scheduling headroom. Preparation continuations are
+  // counted below.
+  total: 41,
+  bodyBytes: { request: 132_000, response: 465_000 },
   byRequest: {
-    "GET /principals/history": 7,
+    "GET /principals/history": 0,
     "GET /containers": 0,
-    "POST /containers/parent-lanes/query": 8,
-    "GET /principals/group/:groupId/policy": 3,
+    "POST /containers/parent-lanes/query": 5,
+    "GET /principals/group/:groupId/policy": 2,
     "POST /containers/documents/query": 3,
-    "GET /documents/:documentId/writer-projection": 9,
-    // Measured 7, all read-only (8 while each Members change pulled the
-    // organization profile).
-    "POST /documents/:documentId/sync": 11,
+    "GET /documents/:documentId/writer-projection": 8,
+    // Measured 7, all read-only.
+    "POST /documents/:documentId/sync": 9,
     "GET /auth/user-identity/:userId": 2,
     // None: the commit's response carries the actor's delta and the peer
-    // keeps no read-model demand (measured 1 before the response carried it,
-    // 4 before cursor-carrying hints and conditional grant stamps).
+    // keeps no read-model demand.
     "GET /organizations/:organizationId/read-model": 0,
     "GET /organizations/:organizationId/groups/:groupId/containers": 0,
     "GET /organizations/:organizationId/groups/:groupId/members": 1,
@@ -132,9 +93,8 @@ const ADMIN_GROUP_MUTATION_REQUEST_BUDGET = {
     "GET /organizations/:organizationId/data-usage": 0,
     "GET /organizations/:organizationId/grants": 0,
     "GET /organizations/:organizationId/billing": 1,
-    // Measured 9 discovery reads (15–16 before drain-scoped sync operations),
-    // nearly all answered with a bare head.
-    "GET /principals/organization/:organizationId/policy": 10,
+    // Measured 5 discovery reads, nearly all answered with a bare head.
+    "GET /principals/organization/:organizationId/policy": 7,
     "POST /containers/:containerId/share": 0,
     "PUT /organizations/:organizationId/groups/:groupId/policy-commit": 1,
     "POST /containers/:containerId/recite": 2,
@@ -301,13 +261,13 @@ test(
         // requires one fresh projection; do not grant that allowance when
         // no conflict occurred, or relax the total/byte budgets.
         "GET /documents/:documentId/writer-projection":
-          9 + staleTargetRefreshCount(mutationRequests),
+          8 + staleTargetRefreshCount(mutationRequests),
       },
     });
     // The extra settle rounds are read-only; a membership add still writes
     // nothing through the document sync lane.
     expect(syncIntents.writeBearing).toBe(0);
-    expect(syncIntents.readOnly).toBeLessThanOrEqual(11);
+    expect(syncIntents.readOnly).toBeLessThanOrEqual(9);
   },
   DUAL_PANE_ATTACHMENT_TEST_TIMEOUT_MS,
 );

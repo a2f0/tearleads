@@ -73,7 +73,10 @@ const OWNER_GRANTED_ROOT_ATTACHMENT_REQUEST_BUDGET: ProxiedApiRequestBudget = {
   // 47 calls (48 before the share's response carried the sharer's read-model
   // delta, 50 before the grants-stamp gate, 62–68 before the seed). Keep
   // eight calls of scheduling room.
-  total: 55,
+  // Authored KEK citations and read-path policy warmers reduce total calls from
+  // 47 to 42 (104.4 KB sent, 322.2 KB received); keep four calls of dual-pane
+  // scheduling headroom.
+  total: 46,
   // Container mutations cite stored manifests by hash and principal policies
   // by head, so the share and its recitations echo neither path bundles nor
   // ~9.8 KB policies: 120 KB sent with create seeds (180 KB with policies,
@@ -99,13 +102,13 @@ const OWNER_GRANTED_ROOT_ATTACHMENT_REQUEST_BUDGET: ProxiedApiRequestBudget = {
   // (108,516 with manifests, which exceeds this ceiling). Seeds carry their
   // update alone and document creates send manifest hashes alone: 103,478
   // bytes sent (105,868 with them, which exceeds this ceiling).
-  bodyBytes: { request: 104_700, response: 350_000 },
+  bodyBytes: { request: 104_700, response: 338_000 },
   byRequest: {
     "GET /principals/history": 0,
-    "GET /documents/:documentId/writer-projection": 9,
-    "POST /documents/:documentId/sync": 18,
+    "GET /documents/:documentId/writer-projection": 8,
+    "POST /documents/:documentId/sync": 12,
     // Batched discovery: one listing per reconciliation pass (measured 2).
-    "POST /containers/documents/query": 4,
+    "POST /containers/documents/query": 3,
     "GET /containers": 0,
     // Four held descendants re-cite the shared root and publish refresh hints.
     // Measured 3: each crawl lists its parent lanes in one request.
@@ -124,12 +127,12 @@ const OWNER_GRANTED_ROOT_ATTACHMENT_REQUEST_BUDGET: ProxiedApiRequestBudget = {
     // ungranted recites stopped stamping grants).
     "GET /organizations/:organizationId/read-model": 0,
     "GET /principals/group/:groupId/policy": 0,
-    // Measured 8: one per operation, pass or coordinator drain.
-    "GET /principals/organization/:organizationId/policy": 10,
+    // Measured 3: write-planning warmers check fresh; read-path warmers use local.
+    "GET /principals/organization/:organizationId/policy": 5,
     "GET /organizations/:organizationId/groups": 0,
     "POST /containers/with-metadata-document": 1,
     "POST /containers/:containerId/share": 1,
-    "POST /containers/:containerId/recite": 4,
+    "POST /containers/:containerId/recite": 3,
   },
 };
 
@@ -382,7 +385,7 @@ test(
     // creation reproduces the second write).
     expect(syncIntents.writeBearing).toBeGreaterThanOrEqual(1);
     expect(syncIntents.writeBearing).toBeLessThanOrEqual(2);
-    expect(syncIntents.readOnly).toBeLessThanOrEqual(16);
+    expect(syncIntents.readOnly).toBeLessThanOrEqual(10);
     expectProxiedApiRequestBudget(
       "active-roster-user root attachment share",
       listProxiedApiRequests().slice(testRequestStartIndex),
