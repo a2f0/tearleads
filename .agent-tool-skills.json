@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "agentToolVersion": "0.1.83",
+  "agentToolVersion": "0.1.84",
   "files": {
     ".agents/skills/cross-agent-review/SKILL.md": "8278c55890b8f2bb0a578cc7d029b98501178208ac9c7b601c1ee071dc07ef88",
     ".agents/skills/open-pr/SKILL.md": "5d6d45b635ee153a0d53b83ef58d94cbd05bbf5d2933df647909a95b6f5c0bf2",
@@ -71,6 +71,14 @@
     ".agents/skills/optimize-ci/agents/openai.yaml": "dd9cb2b4c1d7bb826a1cd6bfb971ea22a0c337b171571024462fa4d13fb3de57",
     ".claude/skills/optimize-ci/SKILL.md": "f35ce4604322e6caad240cc2175b45c3a32321227ad3b5950a0622c0aff1fc95",
     ".claude/skills/optimize-ci/references/lessons.md": "f84a57f420e4f6de5293c77b2403f8b4635210519172587b27e5b17dde1863fc",
-    ".claude/skills/optimize-ci/agents/openai.yaml": "dd9cb2b4c1d7bb826a1cd6bfb971ea22a0c337b171571024462fa4d13fb3de57"
+    ".claude/skills/optimize-ci/agents/openai.yaml": "dd9cb2b4c1d7bb826a1cd6bfb971ea22a0c337b171571024462fa4d13fb3de57",
+    ".agents/skills/deslopify-refactor/SKILL.md": "40687855ef237d50860df4b63d28795fa6300be3162e697101412dcb3534cf44",
+    ".agents/skills/deslopify-refactor/references/lessons.md": "34f95bd6dc6a04b9f71be958582b274a0d5b5716987f4d227a4386fb8e160163",
+    ".agents/skills/deslopify-refactor/references/pathology-catalog.md": "051cca0f2128d2628fd56af6b93b3ced80ba7f4142a015d4eb5c4d664abef3a9",
+    ".agents/skills/deslopify-refactor/agents/openai.yaml": "2346c5c6a246fb089e8474c7244d71ce2e121efcb43e7165f7862825701394ab",
+    ".claude/skills/deslopify-refactor/SKILL.md": "40687855ef237d50860df4b63d28795fa6300be3162e697101412dcb3534cf44",
+    ".claude/skills/deslopify-refactor/references/lessons.md": "34f95bd6dc6a04b9f71be958582b274a0d5b5716987f4d227a4386fb8e160163",
+    ".claude/skills/deslopify-refactor/references/pathology-catalog.md": "051cca0f2128d2628fd56af6b93b3ced80ba7f4142a015d4eb5c4d664abef3a9",
+    ".claude/skills/deslopify-refactor/agents/openai.yaml": "2346c5c6a246fb089e8474c7244d71ce2e121efcb43e7165f7862825701394ab"
   }
 }
