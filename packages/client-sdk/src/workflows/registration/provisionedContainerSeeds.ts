@@ -5,6 +5,7 @@ import type {
 import { deriveOrganizationMetadataContainerSystemSlot } from "@tearleads/validators/containerSystemSlot";
 import type { ExecSql, ExecSqlClientLike } from "../../data/sqlite/sqlSchema";
 import {
+  captureSessionRoleResetEpoch,
   type DestinationRole,
   persistVerifiedSessionRole,
   rememberDestinationRole,
@@ -143,10 +144,16 @@ async function seedInProvisioningScope(
   );
   const [organizationId] = organizationIds;
   if (!organizationId || organizationIds.size !== 1) return;
+  const resetEpoch = captureSessionRoleResetEpoch(execSql, organizationId);
   const metadataSlot = await deriveOrganizationMetadataContainerSystemSlot({
     organizationId,
   });
-  if (!scopeCurrent()) return;
+  if (
+    !scopeCurrent() ||
+    captureSessionRoleResetEpoch(execSql, organizationId) !== resetEpoch
+  ) {
+    return;
+  }
   const seeded: Array<{
     readonly identity: { readonly id: string; readonly organizationId: string };
     readonly role: DestinationRole;
@@ -160,7 +167,12 @@ async function seedInProvisioningScope(
   }
   for (const entry of seeded) {
     if (!scopeCurrent()) return;
-    await persistVerifiedSessionRole(execSql, entry.identity, entry.role);
+    await persistVerifiedSessionRole(
+      execSql,
+      entry.identity,
+      entry.role,
+      resetEpoch,
+    );
   }
 }
 

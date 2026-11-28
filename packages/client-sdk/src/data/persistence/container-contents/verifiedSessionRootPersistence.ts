@@ -3,6 +3,7 @@ import {
   verifiedSessionRootTables,
 } from "../../sqlite/schema";
 import { getClientSQLitePersistenceRuntime } from "../../sqlite/sqlitePersistenceRuntime";
+import { excludedValue } from "../../sqlite/sqliteUpsert";
 import { type ExecSql, ensureSqlTables } from "../../sqlite/sqlSchema";
 
 export interface StoredVerifiedSessionRole {
@@ -18,9 +19,12 @@ export interface StoredVerifiedSessionRole {
 export async function saveVerifiedSessionRole(
   execSql: ExecSql,
   role: StoredVerifiedSessionRole,
-): Promise<void> {
+  options?: { readonly isCurrent?: (() => boolean) | undefined },
+): Promise<boolean> {
+  if (options?.isCurrent?.() === false) return false;
   await ensureSqlTables(execSql, verifiedSessionRootTables);
-  await getClientSQLitePersistenceRuntime(execSql).runMutation(async (db) => {
+  return getClientSQLitePersistenceRuntime(execSql).runMutation(async (db) => {
+    if (options?.isCurrent?.() === false) return false;
     await db
       .insert(verifiedSessionRoots)
       .values({
@@ -32,8 +36,25 @@ export async function saveVerifiedSessionRole(
         rootCreateSignerUserId: role.rootCreateSignerUserId,
         systemSlot: role.systemSlot,
       })
-      .onConflictDoNothing()
+      .onConflictDoUpdate({
+        target: [
+          verifiedSessionRoots.organizationId,
+          verifiedSessionRoots.containerId,
+        ],
+        set: {
+          createSignerUserId: excludedValue(
+            verifiedSessionRoots.createSignerUserId,
+          ),
+          parentId: excludedValue(verifiedSessionRoots.parentId),
+          rootContainerId: excludedValue(verifiedSessionRoots.rootContainerId),
+          rootCreateSignerUserId: excludedValue(
+            verifiedSessionRoots.rootCreateSignerUserId,
+          ),
+          systemSlot: excludedValue(verifiedSessionRoots.systemSlot),
+        },
+      })
       .run();
+    return true;
   });
 }
 

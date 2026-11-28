@@ -4,7 +4,10 @@ import {
   type StoredVerifiedSessionRole,
   saveVerifiedSessionRole,
 } from "../../../../data/persistence/container-contents/verifiedSessionRootPersistence";
-import type { ExecSql } from "../../../../data/sqlite/sqlSchema";
+import {
+  type ExecSql,
+  resolveCanonicalExecSql,
+} from "../../../../data/sqlite/sqlSchema";
 import type { RemoteContainer } from "../types";
 
 export interface DestinationRole
@@ -35,6 +38,17 @@ interface OfflineSessionRole {
   readonly systemSlot: string | null;
 }
 
+type OfflineHydrationState =
+  | { readonly status: "idle" }
+  | { readonly status: "hydrating"; readonly promise: Promise<void> }
+  | { readonly status: "hydrated" };
+
+interface OfflineSessionRoleStore {
+  hydration: OfflineHydrationState;
+  readonly resetEpochByOrg: Map<string, number>;
+  readonly roles: Map<string, OfflineSessionRole>;
+}
+
 /** Roles are verified and cached under the container's id and organization. */
 type DestinationIdentity = Pick<RemoteContainer, "id" | "organizationId">;
 interface DestinationRoles {
@@ -42,22 +56,44 @@ interface DestinationRoles {
   ordinary: Map<string, DestinationRole>;
 }
 const rolesByDatabase = new WeakMap<ExecSql, DestinationRoles>();
-const offlineSessionRolesByDatabase = new WeakMap<
-  ExecSql,
-  Map<string, OfflineSessionRole>
->();
-const hydratedOfflineSessionDatabases = new WeakSet<ExecSql>();
+const offlineStoresByDatabase = new WeakMap<ExecSql, OfflineSessionRoleStore>();
 const MAX_ROLES = 1_000;
 
 function destinationKey(identity: DestinationIdentity): string {
   return JSON.stringify([identity.organizationId, identity.id]);
 }
 
+function getOrCreateOfflineStore(execSql: ExecSql): OfflineSessionRoleStore {
+  const canonical = resolveCanonicalExecSql(execSql);
+  let store = offlineStoresByDatabase.get(canonical);
+  if (!store) {
+    store = {
+      hydration: { status: "idle" },
+      resetEpochByOrg: new Map(),
+      roles: new Map(),
+    };
+    offlineStoresByDatabase.set(canonical, store);
+  }
+  return store;
+}
+
+export function captureSessionRoleResetEpoch(
+  execSql: ExecSql,
+  organizationId: string,
+): number {
+  const canonical = resolveCanonicalExecSql(execSql);
+  return (
+    offlineStoresByDatabase
+      .get(canonical)
+      ?.resetEpochByOrg.get(organizationId) ?? 0
+  );
+}
+
 export function cachedDestinationRole(
   execSql: ExecSql,
   listed: DestinationIdentity,
 ): DestinationRole | undefined {
-  const roles = rolesByDatabase.get(execSql);
+  const roles = rolesByDatabase.get(resolveCanonicalExecSql(execSql));
   const key = destinationKey(listed);
   return roles?.fixed.get(key) ?? roles?.ordinary.get(key);
 }
@@ -66,9 +102,9 @@ function cachedOfflineSessionRole(
   execSql: ExecSql,
   listed: DestinationIdentity,
 ): OfflineSessionRole | undefined {
-  return offlineSessionRolesByDatabase
-    .get(execSql)
-    ?.get(destinationKey(listed));
+  return offlineStoresByDatabase
+    .get(resolveCanonicalExecSql(execSql))
+    ?.roles.get(destinationKey(listed));
 }
 
 function isEligibleDurableSessionRole(
@@ -116,10 +152,11 @@ export function rememberDestinationRole(
       "Ordinary container parents cannot enter the immutable binding cache",
     );
   }
-  let cache = rolesByDatabase.get(execSql);
+  const canonical = resolveCanonicalExecSql(execSql);
+  let cache = rolesByDatabase.get(canonical);
   if (!cache) {
     cache = { fixed: new Map(), ordinary: new Map() };
-    rolesByDatabase.set(execSql, cache);
+    rolesByDatabase.set(canonical, cache);
   }
   // Ordinary directory growth must not evict root/system reconciliation roles.
   // Both buckets are bounded independently.
@@ -134,59 +171,77 @@ export function rememberDestinationRole(
 
 /**
  * Durably records a verified non-metadata root or direct root system child
- * into `verified_session_roots` and the offline-only lookup cache.
+ * into `verified_session_roots` and the offline-only lookup cache, fenced by
+ * the organization's reset epoch so an in-flight verification cannot resurrect
+ * rows after a concurrent remote reset.
  */
 export async function persistVerifiedSessionRole(
   execSql: ExecSql,
   listed: DestinationIdentity,
   role: DestinationRole,
-): Promise<void> {
+  expectedResetEpoch?: number | undefined,
+): Promise<boolean> {
   const durable = isEligibleDurableSessionRole(listed, role);
-  if (!durable) return;
-  await saveVerifiedSessionRole(execSql, durable);
-  let offlineCache = offlineSessionRolesByDatabase.get(execSql);
-  if (!offlineCache) {
-    offlineCache = new Map();
-    offlineSessionRolesByDatabase.set(execSql, offlineCache);
-  }
-  offlineCache.set(destinationKey(listed), {
+  if (!durable) return false;
+  const epoch =
+    expectedResetEpoch ??
+    captureSessionRoleResetEpoch(execSql, listed.organizationId);
+  const isCurrent = () =>
+    captureSessionRoleResetEpoch(execSql, listed.organizationId) === epoch;
+  const written = await saveVerifiedSessionRole(execSql, durable, {
+    isCurrent,
+  });
+  if (!written || !isCurrent()) return false;
+  const store = getOrCreateOfflineStore(execSql);
+  store.roles.set(destinationKey(listed), {
     createSignerUserId: durable.createSignerUserId,
     parentId: durable.parentId,
     rootContainerId: durable.rootContainerId,
     rootCreateSignerUserId: durable.rootCreateSignerUserId,
     systemSlot: durable.systemSlot,
   });
+  return true;
 }
 
 /**
- * Loads durable `verified_session_roots` into the offline-only lookup cache on
- * cold start (once per database connection unless invalidated by a reset).
+ * Loads durable `verified_session_roots` into the offline-only lookup cache
+ * once per database connection (memoizing concurrent callers and merging
+ * loaded rows without clobbering fresher live writes or reset removals).
  * Deliberately does NOT populate `rolesByDatabase` so online hydration still
  * runs full destination verification after a restart.
  */
-export async function hydrateOfflineSessionRoles(
-  execSql: ExecSql,
-): Promise<void> {
-  if (hydratedOfflineSessionDatabases.has(execSql)) return;
-  const rows = await loadVerifiedSessionRoles(execSql);
-  const offlineCache = new Map<string, OfflineSessionRole>();
-  for (const row of rows) {
-    offlineCache.set(
-      destinationKey({
-        id: row.containerId,
-        organizationId: row.organizationId,
-      }),
-      {
-        createSignerUserId: row.createSignerUserId,
-        parentId: row.parentId,
-        rootContainerId: row.rootContainerId,
-        rootCreateSignerUserId: row.rootCreateSignerUserId,
-        systemSlot: row.systemSlot,
-      },
-    );
-  }
-  offlineSessionRolesByDatabase.set(execSql, offlineCache);
-  hydratedOfflineSessionDatabases.add(execSql);
+export function hydrateOfflineSessionRoles(execSql: ExecSql): Promise<void> {
+  const store = getOrCreateOfflineStore(execSql);
+  if (store.hydration.status === "hydrated") return Promise.resolve();
+  if (store.hydration.status === "hydrating") return store.hydration.promise;
+  const capturedResetEpochs = new Map(store.resetEpochByOrg);
+  const promise = loadVerifiedSessionRoles(execSql)
+    .then((rows) => {
+      for (const row of rows) {
+        const currentEpoch = store.resetEpochByOrg.get(row.organizationId) ?? 0;
+        const beforeEpoch = capturedResetEpochs.get(row.organizationId) ?? 0;
+        if (currentEpoch !== beforeEpoch) continue;
+        const key = destinationKey({
+          id: row.containerId,
+          organizationId: row.organizationId,
+        });
+        if (store.roles.has(key)) continue;
+        store.roles.set(key, {
+          createSignerUserId: row.createSignerUserId,
+          parentId: row.parentId,
+          rootContainerId: row.rootContainerId,
+          rootCreateSignerUserId: row.rootCreateSignerUserId,
+          systemSlot: row.systemSlot,
+        });
+      }
+      store.hydration = { status: "hydrated" };
+    })
+    .catch((error: unknown) => {
+      store.hydration = { status: "idle" };
+      throw error;
+    });
+  store.hydration = { promise, status: "hydrating" };
+  return promise;
 }
 
 function deleteKeysWithPrefix(
@@ -199,14 +254,23 @@ function deleteKeysWithPrefix(
   }
 }
 
-/** Drops in-memory verified destination and offline roles for a reset org. */
+/**
+ * Bumps the organization's reset epoch and drops in-memory verified
+ * destination and offline roles so in-flight verifications cannot resurrect
+ * rows cleared by a remote reset.
+ */
 export function clearSessionRolesForOrganization(
   execSql: ExecSql,
   organizationId: string,
 ): void {
+  const store = getOrCreateOfflineStore(execSql);
+  store.resetEpochByOrg.set(
+    organizationId,
+    (store.resetEpochByOrg.get(organizationId) ?? 0) + 1,
+  );
   const prefix = `${JSON.stringify([organizationId, ""])}`.slice(0, -3);
-  deleteKeysWithPrefix(offlineSessionRolesByDatabase.get(execSql), prefix);
-  const liveRoles = rolesByDatabase.get(execSql);
+  deleteKeysWithPrefix(store.roles, prefix);
+  const liveRoles = rolesByDatabase.get(resolveCanonicalExecSql(execSql));
   deleteKeysWithPrefix(liveRoles?.fixed, prefix);
   deleteKeysWithPrefix(liveRoles?.ordinary, prefix);
 }

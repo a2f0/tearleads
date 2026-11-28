@@ -14,10 +14,14 @@ import { loadLocalContainerStates } from "../../../workflows/container-contents/
 import { createContainerMetadataDocument } from "../../../workflows/container-contents/metadata/containerMetadataDocument";
 import {
   cachedDestinationRole,
+  captureSessionRoleResetEpoch,
+  hydrateOfflineSessionRoles,
+  isVerifiedSessionRootContainer,
   persistVerifiedSessionRole,
 } from "../../../workflows/container-contents/remoteHydration/destination/destinationRoleCache";
 import { verifyRemoteContainerDestination } from "../../../workflows/container-contents/remoteHydration/destination/verifiedDestination";
 import type { RemoteContainer } from "../../../workflows/container-contents/remoteHydration/types";
+import { clearRemoteSyncState } from "../../../workflows/sync/remoteReset";
 import { createContainerContentsStoreState } from "../state";
 import { findRootContainerState } from "./systemContainerLookup";
 
@@ -218,6 +222,144 @@ test("real destination verification persists verified_session_roots for offline 
       });
       expect(reVerified?.id).toBe(rootId);
       expect(projectionReads).toBe(2);
+    },
+  );
+});
+
+test("offline session role cache merges concurrent writes, fences remote resets, and overwrites stale rows", async () => {
+  await withTestExecSql(
+    "verified-session-roots-concurrency",
+    async (execSql) => {
+      await defaultContainerContentsPersistence.ensureSchema(execSql);
+      const orgId = "org-race";
+      const oldRootId = "root-old";
+      const newRootId = "root-new";
+
+      // Seed a stale backfilled row that fresh verification should overwrite.
+      await persistVerifiedSessionRole(
+        execSql,
+        { id: oldRootId, organizationId: orgId },
+        {
+          createSignerUserId: "stale-founder",
+          metadataDocumentId: "meta-old",
+          parentId: null,
+          rootContainerId: oldRootId,
+          rootCreateManifestHash: "genesis-old",
+          rootCreateSignerUserId: "stale-founder",
+          rootMetadataDocumentId: "meta-old",
+          systemSlot: null,
+        },
+      );
+      await persistVerifiedSessionRole(
+        execSql,
+        { id: oldRootId, organizationId: orgId },
+        {
+          createSignerUserId: "verified-owner",
+          metadataDocumentId: "meta-old",
+          parentId: null,
+          rootContainerId: oldRootId,
+          rootCreateManifestHash: "genesis-old",
+          rootCreateSignerUserId: "verified-owner",
+          rootMetadataDocumentId: "meta-old",
+          systemSlot: null,
+        },
+      );
+      expect(await loadVerifiedSessionRoles(execSql)).toEqual([
+        expect.objectContaining({
+          containerId: oldRootId,
+          createSignerUserId: "verified-owner",
+          rootCreateSignerUserId: "verified-owner",
+        }),
+      ]);
+
+      // Simulate concurrent hydration + persistVerifiedSessionRole on a cold executor:
+      // the hydration read must merge rather than clobber the concurrent persist.
+      let releaseRead = () => {};
+      const readBlocked = new Promise<void>((resolve) => {
+        releaseRead = resolve;
+      });
+      let readStarted = () => {};
+      const waitForRead = new Promise<void>((resolve) => {
+        readStarted = resolve;
+      });
+      let intercepted = false;
+      const coldExecSql = (async (
+        sql: string,
+        bind?: Parameters<ExecSql>[1],
+        options?: { rowMode?: "object" | "array" },
+      ) => {
+        if (!intercepted && sql.includes('from "verified_session_roots"')) {
+          intercepted = true;
+          readStarted();
+          await readBlocked;
+        }
+        return execSql(sql, bind, options);
+      }) as ExecSql;
+
+      const hydration = hydrateOfflineSessionRoles(coldExecSql);
+      await waitForRead;
+      const persisted = await persistVerifiedSessionRole(
+        coldExecSql,
+        { id: newRootId, organizationId: orgId },
+        {
+          createSignerUserId: "verified-owner",
+          metadataDocumentId: "meta-new",
+          parentId: null,
+          rootContainerId: newRootId,
+          rootCreateManifestHash: "genesis-new",
+          rootCreateSignerUserId: "verified-owner",
+          rootMetadataDocumentId: "meta-new",
+          systemSlot: null,
+        },
+      );
+      expect(persisted).toBe(true);
+      releaseRead();
+      await hydration;
+
+      expect(
+        isVerifiedSessionRootContainer(
+          coldExecSql,
+          { id: newRootId, organizationId: orgId },
+          "verified-owner",
+        ),
+      ).toBe(true);
+      expect(
+        isVerifiedSessionRootContainer(
+          coldExecSql,
+          { id: oldRootId, organizationId: orgId },
+          "verified-owner",
+        ),
+      ).toBe(true);
+
+      // An in-flight verification whose reset epoch was captured before a remote
+      // reset must NOT resurrect rows in verified_session_roots or memory.
+      const epochBeforeReset = captureSessionRoleResetEpoch(coldExecSql, orgId);
+      await clearRemoteSyncState(coldExecSql, { organizationId: orgId });
+      expect(await loadVerifiedSessionRoles(coldExecSql)).toEqual([]);
+      const resurrected = await persistVerifiedSessionRole(
+        coldExecSql,
+        { id: newRootId, organizationId: orgId },
+        {
+          createSignerUserId: "verified-owner",
+          metadataDocumentId: "meta-new",
+          parentId: null,
+          rootContainerId: newRootId,
+          rootCreateManifestHash: "genesis-new",
+          rootCreateSignerUserId: "verified-owner",
+          rootMetadataDocumentId: "meta-new",
+          systemSlot: null,
+        },
+        epochBeforeReset,
+      );
+      expect(resurrected).toBe(false);
+      expect(await loadVerifiedSessionRoles(coldExecSql)).toEqual([]);
+      expect(
+        isVerifiedSessionRootContainer(
+          coldExecSql,
+          { id: newRootId, organizationId: orgId },
+          "verified-owner",
+        ),
+      ).toBe(false);
     },
   );
 });

@@ -246,3 +246,53 @@ test("findSystemContainerStateForRoot refuses system children under a rejected, 
   });
   expect(findSystemContainerStateForRoot(state, slot, null)).toBeNull();
 });
+
+test("findRootContainerState gates an unacknowledged single root in the default organization", () => {
+  const runtime = createContainerContentsTestRuntime({
+    defaultOrganizationId: "personal-org",
+    domainScope: createDomainScope(),
+    execSql: async () => [],
+    organizationId: "personal-org",
+    rootContainerId: null,
+    userId: "victim-user",
+  });
+  const state = createContainerContentsStoreState(
+    runtime,
+    defaultContainerContentsPersistence,
+  );
+  const foreignRoot = createTestContainerState({
+    id: "foreign-root",
+    organizationId: "personal-org",
+    parentId: null,
+  });
+  state.containersById.set(foreignRoot.container.id, foreignRoot);
+
+  // Uncached remote root in the default org must fail closed even when rootContainerId is null.
+  expect(findRootContainerState(state)).toBeNull();
+
+  // Foreign-created co-admin root must also be refused.
+  rememberDestinationRole(runtime.infra.execSql, foreignRoot.container, {
+    createSignerUserId: "attacker-user",
+    metadataDocumentId: "foreign-root-metadata",
+    parentId: null,
+    rootContainerId: "foreign-root",
+    rootCreateManifestHash: "foreign-root-genesis",
+    rootCreateSignerUserId: "attacker-user",
+    rootMetadataDocumentId: "foreign-root-metadata",
+    systemSlot: null,
+  });
+  expect(findRootContainerState(state)).toBeNull();
+
+  // Verified root created by the session user is accepted.
+  rememberDestinationRole(runtime.infra.execSql, foreignRoot.container, {
+    createSignerUserId: "victim-user",
+    metadataDocumentId: "foreign-root-metadata",
+    parentId: null,
+    rootContainerId: "foreign-root",
+    rootCreateManifestHash: "foreign-root-genesis",
+    rootCreateSignerUserId: "victim-user",
+    rootMetadataDocumentId: "foreign-root-metadata",
+    systemSlot: null,
+  });
+  expect(findRootContainerState(state)).toBe(foreignRoot);
+});

@@ -41,6 +41,34 @@ function isEligibleAcknowledgedSessionRoot(
   );
 }
 
+function selectOrganizationRootState(
+  state: ContainerContentsStoreState,
+  rootStates: readonly ContainerState[],
+  organizationId: string,
+): ContainerState | null {
+  const organizationRoots = rootStates.filter(
+    (entry) => entry.container.organizationId === organizationId,
+  );
+  const acknowledgedRootId = state.runtime.auth.rootContainerId;
+  if (acknowledgedRootId) {
+    const candidate = organizationRoots.find(
+      (entry) => entry.container.id === acknowledgedRootId,
+    );
+    return candidate && isEligibleAcknowledgedSessionRoot(state, candidate)
+      ? candidate
+      : null;
+  }
+  const singleRoot =
+    organizationRoots.length === 1 ? organizationRoots[0] : undefined;
+  if (!singleRoot) return null;
+  if (organizationId === state.runtime.auth.defaultOrganizationId) {
+    return isEligibleAcknowledgedSessionRoot(state, singleRoot)
+      ? singleRoot
+      : null;
+  }
+  return singleRoot;
+}
+
 export function findRootContainerState(
   state: ContainerContentsStoreState,
 ): ContainerState | null {
@@ -60,23 +88,11 @@ export function findRootContainerState(
   // Remote root roles have been verified during hydration. An acknowledgement
   // selects the personal merge destination; other organizations may be first
   // encountered on this device after joining or creating them elsewhere.
-  const organizationRoots = rootStates.filter(
-    (entry) => entry.container.organizationId === organizationId,
+  const organizationRootState = selectOrganizationRootState(
+    state,
+    rootStates,
+    organizationId,
   );
-  const acknowledgedRootId = state.runtime.auth.rootContainerId;
-  const acknowledgedCandidate = acknowledgedRootId
-    ? organizationRoots.find(
-        (entry) => entry.container.id === acknowledgedRootId,
-      )
-    : undefined;
-  const organizationRootState = acknowledgedRootId
-    ? acknowledgedCandidate &&
-      isEligibleAcknowledgedSessionRoot(state, acknowledgedCandidate)
-      ? acknowledgedCandidate
-      : null
-    : organizationRoots.length === 1
-      ? organizationRoots[0]
-      : null;
   if (organizationRootState) {
     return organizationRootState;
   }

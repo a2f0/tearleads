@@ -1,32 +1,67 @@
 import { KeyingVerificationError } from "@tearleads/crypto";
 import { reportKeyingVerificationErrorInCauseChain } from "../../../../data/shared/securityIncidents";
-import type { ExecSql } from "../../../../data/sqlite/sqlSchema";
+import {
+  type ExecSql,
+  resolveCanonicalExecSql,
+} from "../../../../data/sqlite/sqlSchema";
 import {
   assertVerifiedSessionRootRole,
   cachedDestinationRole,
 } from "../destination/destinationRoleCache";
 import type { ContainerState, RemoteContainerHydrationState } from "../types";
 
-const reportedSystemReconcileIncidents = new WeakMap<ExecSql, Set<string>>();
+const reportedReconcileIncidents = new WeakMap<ExecSql, Set<string>>();
 
-function hasReportedSystemReconcileIncident(
-  execSql: ExecSql,
-  key: string,
-): boolean {
-  return reportedSystemReconcileIncidents.get(execSql)?.has(key) ?? false;
+function hasReportedReconcileIncident(execSql: ExecSql, key: string): boolean {
+  return (
+    reportedReconcileIncidents
+      .get(resolveCanonicalExecSql(execSql))
+      ?.has(key) ?? false
+  );
 }
 
-function recordReportedSystemReconcileIncident(
-  execSql: ExecSql,
-  key: string,
-): void {
-  let reported = reportedSystemReconcileIncidents.get(execSql);
+function recordReportedReconcileIncident(execSql: ExecSql, key: string): void {
+  const canonical = resolveCanonicalExecSql(execSql);
+  let reported = reportedReconcileIncidents.get(canonical);
   if (!reported) {
     reported = new Set<string>();
-    reportedSystemReconcileIncidents.set(execSql, reported);
+    reportedReconcileIncidents.set(canonical, reported);
   }
   if (reported.size >= 256) reported.clear();
   reported.add(key);
+}
+
+async function reportReconcileMismatch(input: {
+  readonly container: ContainerState["container"];
+  readonly error: unknown;
+  readonly operation: "container.root.reconcile" | "container.system.reconcile";
+  readonly runtime: LocalReconciliationState["runtime"];
+}): Promise<void> {
+  const { container, error, operation, runtime } = input;
+  const dedupeKey =
+    error instanceof KeyingVerificationError
+      ? `${operation}:${container.organizationId}:${container.id}:${runtime.auth.userId ?? ""}:${error.code}`
+      : null;
+  if (
+    dedupeKey !== null &&
+    hasReportedReconcileIncident(runtime.infra.execSql, dedupeKey)
+  ) {
+    return;
+  }
+  const reported = await reportKeyingVerificationErrorInCauseChain(
+    error,
+    runtime.util.reportSecurityIncident,
+    {
+      objectId: container.id,
+      objectKind: "container",
+      operation,
+      organizationId: container.organizationId,
+    },
+  );
+  if (!reported) throw error;
+  if (dedupeKey !== null) {
+    recordReportedReconcileIncident(runtime.infra.execSql, dedupeKey);
+  }
 }
 
 export type LocalRootReconciliationVerification =
@@ -88,17 +123,12 @@ export async function verifyLocalRootReconciliationTarget(input: {
     assertVerifiedSessionRootRole(role, runtime.auth.userId);
     return "verified";
   } catch (error) {
-    const reported = await reportKeyingVerificationErrorInCauseChain(
+    await reportReconcileMismatch({
+      container,
       error,
-      runtime.util.reportSecurityIncident,
-      {
-        objectId: container.id,
-        objectKind: "container",
-        operation: "container.root.reconcile",
-        organizationId: container.organizationId,
-      },
-    );
-    if (!reported) throw error;
+      operation: "container.root.reconcile",
+      runtime,
+    });
     return "rejected";
   }
 }
@@ -131,38 +161,6 @@ function assertSystemReconciliationRole(input: {
       "signer_mismatch",
       "system container reconciliation target was not created by the session user",
     );
-  }
-}
-
-async function reportSystemReconcileMismatch(input: {
-  readonly container: ContainerState["container"];
-  readonly error: unknown;
-  readonly runtime: LocalReconciliationState["runtime"];
-}): Promise<void> {
-  const { container, error, runtime } = input;
-  const dedupeKey =
-    error instanceof KeyingVerificationError
-      ? `${container.organizationId}:${container.id}:${runtime.auth.userId ?? ""}:${error.code}`
-      : null;
-  if (
-    dedupeKey !== null &&
-    hasReportedSystemReconcileIncident(runtime.infra.execSql, dedupeKey)
-  ) {
-    return;
-  }
-  const reported = await reportKeyingVerificationErrorInCauseChain(
-    error,
-    runtime.util.reportSecurityIncident,
-    {
-      objectId: container.id,
-      objectKind: "container",
-      operation: "container.system.reconcile",
-      organizationId: container.organizationId,
-    },
-  );
-  if (!reported) throw error;
-  if (dedupeKey !== null) {
-    recordReportedSystemReconcileIncident(runtime.infra.execSql, dedupeKey);
   }
 }
 
@@ -204,7 +202,12 @@ export async function isVerifiedLocalSystemReconciliationTarget(input: {
     });
     return true;
   } catch (error) {
-    await reportSystemReconcileMismatch({ container, error, runtime });
+    await reportReconcileMismatch({
+      container,
+      error,
+      operation: "container.system.reconcile",
+      runtime,
+    });
     return false;
   }
 }

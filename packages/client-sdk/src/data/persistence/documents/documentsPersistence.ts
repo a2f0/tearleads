@@ -73,6 +73,7 @@ import type {
 
 export { DOCUMENTS_APP_KIND } from "../../documents/documentConstants";
 export type { DocumentPlacementCleanup } from "./documentDeletionPort";
+export type { UpsertedDiscoveredDocuments } from "./internal/discoveredDocumentUpsert";
 export type { PendingUpdateRecord, QueuedPendingUpdateRecord } from "./records";
 export type {
   AttachmentRemovalMarkerObservation,
@@ -174,7 +175,7 @@ export async function upsertDiscoveredDocuments(
     inputs,
     assertCurrent,
   );
-  return summaries;
+  return [...summaries];
 }
 
 export async function applyContainerDocumentTombstones(

@@ -12,6 +12,7 @@ import type {
   DocumentSummary,
 } from "../../../data/documents/documentSummary";
 import type { DiscoveredDocumentCandidate } from "../../../data/persistence/documents/documentDiscoveryEvidencePersistence";
+import type { UpsertedDiscoveredDocuments } from "../../../data/persistence/documents/documentsPersistence";
 import type { ListedDocumentHead } from "../../documents";
 
 export interface ListedContainerDocument {
@@ -234,18 +235,7 @@ export interface DiscoverContainerDocumentsOptions
   upsertDiscoveredDocuments: (
     inputs: ReadonlyArray<DiscoveredDocumentInput>,
     stillCurrent: () => Promise<boolean>,
-  ) => Promise<UpsertedDiscoveredDocumentsResult>;
-}
-
-/**
- * Result of upserting verified discovered documents: the resulting summaries
- * plus the exact set of remote document ids deferred to unsynced local rows
- * (including `recoveryDocumentId` after remote reset) so link replacement
- * never applies links for deferred rows.
- */
-export interface UpsertedDiscoveredDocumentsResult {
-  readonly deferredDocumentIds: ReadonlySet<string>;
-  readonly summaries: ReadonlyArray<DocumentSummary>;
+  ) => Promise<UpsertedDiscoveredDocuments>;
 }
 
 /** What one applied listing durably records for its lane. */

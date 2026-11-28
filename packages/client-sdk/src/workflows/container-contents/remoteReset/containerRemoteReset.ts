@@ -19,13 +19,16 @@ import { containerSyncWatermarks } from "../../../data/sqlite/schema/containerSy
 import { documentIntentLinkTargets } from "../../../data/sqlite/schema/documentPlacementIntentSchema";
 import { documentContainerProjection } from "../../../data/sqlite/schema/documentProjectionSchema";
 import { remoteResetBatches } from "../../../data/sqlite/sqliteBindBudget";
-import type { ClientSQLiteTransactionScope } from "../../../data/sqlite/sqlitePersistenceRuntime";
+import {
+  afterClientSQLiteScopeCommit,
+  type ClientSQLiteTransactionScope,
+} from "../../../data/sqlite/sqlitePersistenceRuntime";
+import { clearSessionRolesForOrganization } from "../remoteHydration/destination/destinationRoleCache";
 import { isRemoteResetSyncCursor } from "./remoteResetCursorScope";
 
 // Container Contents' part of a remote reset. The sync remote reset calls these
 // in one transaction: it forgets the organization's server state, strips server
 // identity from the folders it keeps, and queues them to be created again.
-export { clearSessionRolesForOrganization } from "../remoteHydration/destination/destinationRoleCache";
 export { clearRemoteResetSyncCursors } from "./remoteResetCursorScope";
 
 const CONTAINER_CREATE_INTENT_TYPE = "container.create";
@@ -141,13 +144,30 @@ export async function clearDormantContainerMetadataForRemoteReset(
   for (const table of [
     dormantContainerMetadata,
     dormantMetadataSweepRequests,
-    verifiedSessionRoots,
   ] as const) {
     await tx
       .delete(table)
       .where(eq(table.organizationId, organizationId))
       .run();
   }
+}
+
+/**
+ * Deletes durable verified session roles for the reset organization and
+ * schedules the in-memory reset-epoch bump and cache purge to run on commit
+ * before the SQLite mutation lock releases.
+ */
+export async function clearVerifiedSessionRolesForRemoteReset(
+  tx: ClientSQLiteTransactionScope,
+  organizationId: string,
+): Promise<void> {
+  await tx
+    .delete(verifiedSessionRoots)
+    .where(eq(verifiedSessionRoots.organizationId, organizationId))
+    .run();
+  afterClientSQLiteScopeCommit(tx, (canonicalExecSql) => {
+    clearSessionRolesForOrganization(canonicalExecSql, organizationId);
+  });
 }
 
 /** Clears the folders' placements, queued intents, and hydration tombstones. */

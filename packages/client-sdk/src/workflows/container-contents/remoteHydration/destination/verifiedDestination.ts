@@ -22,6 +22,7 @@ import type { PrefetchedDestinationProjection } from "./destinationPrefetch";
 import {
   assertVerifiedSessionRootRole,
   cachedDestinationRole,
+  captureSessionRoleResetEpoch,
   type DestinationRole,
   persistVerifiedSessionRole,
   rememberDestinationRole,
@@ -267,16 +268,42 @@ function heldOrdinaryBindingStands(
   );
 }
 
+async function persistVerifiedSessionRoleBestEffort(input: {
+  readonly listed: RemoteContainer;
+  readonly resetEpoch: number;
+  readonly role: DestinationRole;
+  readonly runtime: RemoteContainerHydrationState["runtime"];
+}): Promise<void> {
+  const { listed, resetEpoch, role, runtime } = input;
+  try {
+    await persistVerifiedSessionRole(
+      runtime.infra.execSql,
+      listed,
+      role,
+      resetEpoch,
+    );
+  } catch (error) {
+    const message =
+      "Container contents: failed to persist verified session role";
+    if (runtime.util.logError) {
+      runtime.util.logError(message, error);
+    } else {
+      runtime.util.log(message);
+    }
+  }
+}
+
 async function finalizeVerifiedDestinationRole(input: {
   readonly heldBinding: HeldContainerBinding | null;
   readonly isCurrent?: (() => boolean) | undefined;
   readonly listed: RemoteContainer;
+  readonly resetEpoch: number;
   readonly resolved: NonNullable<
     Awaited<ReturnType<typeof resolveDestinationRole>>
   >;
   readonly runtime: RemoteContainerHydrationState["runtime"];
 }): Promise<RemoteContainer | null> {
-  const { isCurrent, listed, resolved, runtime } = input;
+  const { isCurrent, listed, resetEpoch, resolved, runtime } = input;
   const { role, parentId } = resolved;
   // Fresh verification checked this binding before any placement pins.
   // A cached role still needs the held binding and replacement proof checked.
@@ -290,12 +317,22 @@ async function finalizeVerifiedDestinationRole(input: {
     });
   }
   if (isCurrent?.() === false) return null;
-  if (resolved.freshlyVerified) {
+  const epochCurrent =
+    captureSessionRoleResetEpoch(
+      runtime.infra.execSql,
+      listed.organizationId,
+    ) === resetEpoch;
+  if (resolved.freshlyVerified && epochCurrent) {
     rememberDestinationRole(runtime.infra.execSql, listed, role);
   }
   assertAcknowledgedRootSigner({ listed, role, runtime });
-  if (resolved.freshlyVerified) {
-    await persistVerifiedSessionRole(runtime.infra.execSql, listed, role);
+  if (resolved.freshlyVerified && epochCurrent) {
+    await persistVerifiedSessionRoleBestEffort({
+      listed,
+      resetEpoch,
+      role,
+      runtime,
+    });
   }
   if (isCurrent?.() === false) return null;
   return {
@@ -332,6 +369,10 @@ export async function verifyRemoteContainerDestination(
       }
       if (input.refresh)
         runtime.apiClient.evictContainerWriterProjection(listed.id);
+      const resetEpoch = captureSessionRoleResetEpoch(
+        runtime.infra.execSql,
+        listed.organizationId,
+      );
       // A metadata root read before a reserved-group commit is reloaded once.
       const resolved = await resolveWithMetadataRootReload(
         input,
@@ -349,6 +390,7 @@ export async function verifyRemoteContainerDestination(
         heldBinding: input.heldBinding,
         isCurrent,
         listed,
+        resetEpoch,
         resolved,
         runtime,
       });

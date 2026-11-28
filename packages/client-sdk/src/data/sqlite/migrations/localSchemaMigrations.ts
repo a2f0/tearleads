@@ -414,7 +414,9 @@ export const localSchemaMigrations: ReadonlyArray<LocalSchemaMigration> = [
     version: 18,
   },
   {
-    // Backfill durable creator roles from organization_founders on upgrade.
+    // Backfill durable creator roles on upgrade from organization_founders,
+    // which organizationFounderBinding.ts binds to the verified personal root's
+    // creator; later fresh destination verification overwrites backfilled rows.
     name: "backfill_verified_session_roots",
     up: async (execSql, { hasTable }) => {
       if (

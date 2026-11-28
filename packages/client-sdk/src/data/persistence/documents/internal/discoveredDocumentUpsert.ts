@@ -79,7 +79,7 @@ function nextDiscoveredDocument(
 
 export interface UpsertedDiscoveredDocuments {
   readonly deferredDocumentIds: ReadonlySet<string>;
-  readonly summaries: DocumentSummary[];
+  readonly summaries: ReadonlyArray<DocumentSummary>;
 }
 
 /** One discovered document, read and written on its own (the per-row path). */

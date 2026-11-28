@@ -13,16 +13,14 @@ import {
 } from "./documentProjectionRows";
 
 /**
- * Maps every remote document id that an unsynced local document (`documentId IS
- * NULL`) may adopt onto to that row's `localId`:
- * - `deriveStableDocumentId(localId)`: fresh local creates derive their remote
- *   document id deterministically from `localId`.
- * - `localId`: legacy or pre-migration unsynced rows whose `localId` already
- *   equals the remote document id while `recoveryDocumentId` is null.
- * - `recoveryDocumentId`: previously synced rows whose server identity was
- *   cleared by a remote reset preserve their former remote id in
- *   `recoveryDocumentId` so discovery defers to signed recovery instead of
- *   minting a duplicate row or overwriting unsynced local content.
+ * Maps the exact remote document id that each unsynced local document
+ * (`documentId IS NULL`) will adopt onto to that row's `localId`, matching
+ * `syncShared.ts` (`recoveryDocumentId ?? deriveStableDocumentId(localId)`):
+ * - When `recoveryDocumentId` is set (after a remote reset cleared server
+ *   identity), discovery defers that former remote id to signed recovery
+ *   instead of minting a duplicate row or overwriting unsynced local content.
+ * - Otherwise, fresh local creates derive their remote document id
+ *   deterministically from `localId`.
  *
  * Discovery never authorizes adoption itself; the create/recovery path must
  * verify its signed container and organization scope first.
@@ -46,14 +44,9 @@ export async function mapPendingCreateLocalIds(
 
   const localIdsByStableDocumentId = new Map<string, string>();
   for (const row of rows) {
-    localIdsByStableDocumentId.set(
-      await deriveStableDocumentId(row.localId),
-      row.localId,
-    );
-    localIdsByStableDocumentId.set(row.localId, row.localId);
-    if (row.recoveryDocumentId) {
-      localIdsByStableDocumentId.set(row.recoveryDocumentId, row.localId);
-    }
+    const targetDocumentId =
+      row.recoveryDocumentId ?? (await deriveStableDocumentId(row.localId));
+    localIdsByStableDocumentId.set(targetDocumentId, row.localId);
   }
   return localIdsByStableDocumentId;
 }

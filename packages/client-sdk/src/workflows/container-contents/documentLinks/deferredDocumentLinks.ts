@@ -7,18 +7,15 @@ export async function withoutDeferredDocumentLinks<
 >(
   links: readonly T[],
   summaries: readonly DocumentSummary[],
-  deferredDocumentIds?: ReadonlySet<string>,
+  deferredDocumentIds: ReadonlySet<string>,
 ): Promise<readonly T[]> {
-  const deferredIds = new Set<string>(deferredDocumentIds ?? []);
+  const deferredIds = new Set<string>(deferredDocumentIds);
   const pendingSummaries = summaries.filter(
     (summary) => summary.documentId === null,
   );
   const stableIds = await Promise.all(
     pendingSummaries.map((summary) => deriveStableDocumentId(summary.id)),
   );
-  for (const summary of pendingSummaries) {
-    deferredIds.add(summary.id);
-  }
   for (const stableId of stableIds) {
     deferredIds.add(stableId);
   }

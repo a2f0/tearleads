@@ -12,7 +12,7 @@ import {
   clearDocumentPlacementsForRemoteReset,
   clearDormantContainerMetadataForRemoteReset,
   clearRemoteResetSyncCursors,
-  clearSessionRolesForOrganization,
+  clearVerifiedSessionRolesForRemoteReset,
   queueContainerCreatesForRemoteReset,
   resetContainerServerIdentity,
 } from "../container-contents/remoteReset/containerRemoteReset";
@@ -68,6 +68,7 @@ async function clearRemoteSyncStateInTransaction(input: {
   // Forget what the server told this device about the organization.
   await clearOrganizationReadModelsForRemoteReset(tx, organizationId);
   await clearDormantContainerMetadataForRemoteReset(tx, organizationId);
+  await clearVerifiedSessionRolesForRemoteReset(tx, organizationId);
   await deleteVerifiedManifestBundlesForOrganization(tx, organizationId);
   await clearDocumentDiscoveryEvidenceOnRemoteReset(tx, {
     containerIds: snapshot.containerIds,
@@ -172,9 +173,7 @@ export async function clearRemoteSyncState(
         });
       };
       if (!canCommit) {
-        const result = await runtime.transaction(resetInTransaction);
-        clearSessionRolesForOrganization(execSql, reset.organizationId);
-        return result;
+        return runtime.transaction(resetInTransaction);
       }
       const outcome = await runtime.guardedTransaction(
         resetInTransaction,
@@ -183,7 +182,6 @@ export async function clearRemoteSyncState(
       if (!outcome.committed || !outcome.result) {
         throw new Error("Remote sync reset aborted: session identity changed");
       }
-      clearSessionRolesForOrganization(execSql, reset.organizationId);
       return outcome.result;
     },
   );
