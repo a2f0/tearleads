@@ -10,6 +10,7 @@ import {
   type Dispatch,
   useCallback,
   useEffect,
+  useEffectEvent,
   useMemo,
   useReducer,
   useRef,
@@ -28,6 +29,7 @@ import { useMiniAppBusActions } from "../../bus";
 import type { ContainerSelectOption } from "../../shared/containers/containerTreeModel";
 import {
   INITIAL_SEARCH_QUERY_STATE,
+  isSearchQueryWindowCovered,
   type SearchBackfillState,
   type SearchQueryEvent,
   type SearchQueryState,
@@ -137,44 +139,6 @@ interface SearchQueryInputs {
   readonly visibleSystemSlots: ReadonlyArray<string>;
 }
 
-interface ResolvedSearchWindow {
-  readonly inputs: SearchQueryInputs;
-  readonly offset: number;
-  readonly rowCount: number;
-  readonly totalCount: number;
-}
-
-function sameSearchQueryInputs(
-  left: SearchQueryInputs,
-  right: SearchQueryInputs,
-): boolean {
-  return (
-    left.containersReady === right.containersReady &&
-    left.currentOrganizationId === right.currentOrganizationId &&
-    left.documentKindsFilterList === right.documentKindsFilterList &&
-    left.effectiveQuery === right.effectiveQuery &&
-    left.refreshRevision === right.refreshRevision &&
-    left.searchScope === right.searchScope &&
-    left.sort === right.sort &&
-    left.tearleads === right.tearleads &&
-    left.visibleForeignSystemContainerNames ===
-      right.visibleForeignSystemContainerNames &&
-    left.visibleSystemSlots === right.visibleSystemSlots
-  );
-}
-
-function isWindowCoveredByResolved(
-  resolved: ResolvedSearchWindow,
-  offset: number,
-  limit: number,
-): boolean {
-  if (offset < resolved.offset) {
-    return false;
-  }
-  const resolvedEnd = resolved.offset + resolved.rowCount;
-  return resolvedEnd >= resolved.totalCount || offset + limit <= resolvedEnd;
-}
-
 function startActiveSearchRequest(params: {
   readonly containerContents: ReturnType<
     typeof useTearleads
@@ -184,8 +148,6 @@ function startActiveSearchRequest(params: {
   readonly limit: number;
   readonly logError: (message: string, error: unknown) => void;
   readonly offset: number;
-  readonly onFailed: () => void;
-  readonly onResolved: (rowCount: number, totalCount: number) => void;
   readonly query: string;
   readonly queryInput: {
     readonly currentOrganizationId: string | null;
@@ -195,6 +157,7 @@ function startActiveSearchRequest(params: {
     readonly visibleSystemSlots: ReadonlyArray<string>;
   };
   readonly requestId: number;
+  readonly resolvedInputs: SearchQueryInputs;
   readonly sort: DocumentSearchSort;
 }): void {
   params.dispatchQuery({ requestId: params.requestId, type: "start" });
@@ -208,10 +171,10 @@ function startActiveSearchRequest(params: {
     })
     .then((result) => {
       if (params.isCurrent()) {
-        params.onResolved(result.rows.length, result.totalCount);
         params.dispatchQuery({
           offset: params.offset,
           requestId: params.requestId,
+          resolvedInputs: params.resolvedInputs,
           rows: result.rows,
           totalCount: result.totalCount,
           type: "resolve",
@@ -221,7 +184,6 @@ function startActiveSearchRequest(params: {
     })
     .catch((error) => {
       if (params.isCurrent()) {
-        params.onFailed();
         params.logError("Search: local document search failed.", error);
         params.dispatchQuery({
           message: unknownErrorMessage(error),
@@ -249,13 +211,12 @@ function runSearchQueryEffect(params: {
   readonly currentInputs: SearchQueryInputs;
   readonly dispatchQuery: Dispatch<SearchQueryEvent>;
   readonly isCurrent: () => boolean;
-  readonly lastResolvedRef: { current: ResolvedSearchWindow | null };
   readonly limit: number;
   readonly logError: (message: string, error: unknown) => void;
   readonly offset: number;
   readonly requestId: number;
 }): void {
-  const { currentInputs, dispatchQuery, isCurrent, lastResolvedRef } = params;
+  const { currentInputs, dispatchQuery, isCurrent } = params;
   const baseInput = {
     currentOrganizationId: currentInputs.currentOrganizationId,
     documentKinds: currentInputs.documentKindsFilterList,
@@ -266,7 +227,6 @@ function runSearchQueryEffect(params: {
   };
 
   if (currentInputs.effectiveQuery.length === 0) {
-    lastResolvedRef.current = null;
     startEmptySearchRefresh({
       containerContents: currentInputs.tearleads.containerContents,
       dispatchQuery,
@@ -276,13 +236,6 @@ function runSearchQueryEffect(params: {
     return;
   }
 
-  const previousResolved = lastResolvedRef.current;
-  if (
-    previousResolved === null ||
-    !sameSearchQueryInputs(previousResolved.inputs, currentInputs)
-  ) {
-    lastResolvedRef.current = null;
-  }
   startActiveSearchRequest({
     containerContents: currentInputs.tearleads.containerContents,
     dispatchQuery,
@@ -290,20 +243,10 @@ function runSearchQueryEffect(params: {
     limit: params.limit,
     logError: params.logError,
     offset: params.offset,
-    onFailed: () => {
-      lastResolvedRef.current = null;
-    },
-    onResolved: (rowCount, totalCount) => {
-      lastResolvedRef.current = {
-        inputs: currentInputs,
-        offset: params.offset,
-        rowCount,
-        totalCount,
-      };
-    },
     query: currentInputs.effectiveQuery,
     queryInput: baseInput,
     requestId: params.requestId,
+    resolvedInputs: currentInputs,
     sort: currentInputs.sort,
   });
 }
@@ -365,7 +308,15 @@ function useSearchQueryExecution(
     INITIAL_SEARCH_QUERY_STATE,
   );
   const requestIdRef = useRef(0);
-  const lastResolvedRef = useRef<ResolvedSearchWindow | null>(null);
+  const isCurrentWindowCovered = useEffectEvent(
+    (inputs: SearchQueryInputs, nextOffset: number, nextLimit: number) =>
+      isSearchQueryWindowCovered({
+        inputs,
+        limit: nextLimit,
+        offset: nextOffset,
+        state: queryState,
+      }),
+  );
 
   useEffect(() => {
     if (
@@ -375,18 +326,14 @@ function useSearchQueryExecution(
         currentInputs.searchScope,
       )
     ) {
-      lastResolvedRef.current = null;
       requestIdRef.current += 1;
       dispatchQuery({ type: "clear", unhydratedDocumentCount: 0 });
       return;
     }
 
-    const previousResolved = lastResolvedRef.current;
     if (
       currentInputs.effectiveQuery.length > 0 &&
-      previousResolved !== null &&
-      sameSearchQueryInputs(previousResolved.inputs, currentInputs) &&
-      isWindowCoveredByResolved(previousResolved, offset, limit)
+      isCurrentWindowCovered(currentInputs, offset, limit)
     ) {
       return;
     }
@@ -398,7 +345,6 @@ function useSearchQueryExecution(
       currentInputs,
       dispatchQuery,
       isCurrent: () => !cancelled && requestIdRef.current === requestId,
-      lastResolvedRef,
       limit,
       logError: (message, error) => appData.util.logError(message, error),
       offset,

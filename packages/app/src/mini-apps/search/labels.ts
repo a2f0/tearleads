@@ -13,6 +13,7 @@ export const SEARCH_LABELS = {
   actionsButtonPrefix: "Actions for",
   actionsColumn: "Actions",
   allDocumentTypesOption: "All types",
+  clearFolderSearchAction: "Clear folder filter",
   clearQueryAction: "Clear search",
   columnSortedAscending: "sorted ascending",
   columnSortedDescending: "sorted descending",

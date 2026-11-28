@@ -2,6 +2,10 @@ import { afterEach, expect, test } from "bun:test";
 import { cleanup, fireEvent, render } from "@testing-library/react";
 import { MiniAppSelectMenu } from "./MiniAppSelectMenu";
 import {
+  INITIAL_SELECT_MENU_STATE,
+  transitionMiniAppSelectMenuState,
+} from "./miniAppSelectMenuMachine";
+import {
   filterSelectMenuOptions,
   highlightSelectMenuText,
   parseSelectMenuSearchTerms,
@@ -185,4 +189,56 @@ test("a searchable portaled combobox filters dynamically, highlights matches, an
   fireEvent.keyDown(reopenedInput, { key: "Escape" });
   expect(view.queryByRole("listbox")).toBeNull();
   expect(document.activeElement).toBe(trigger);
+});
+
+test("transitionMiniAppSelectMenuState keeps closed states closed and resets query on close", () => {
+  expect(
+    transitionMiniAppSelectMenuState(INITIAL_SELECT_MENU_STATE, {
+      type: "close",
+    }),
+  ).toBe(INITIAL_SELECT_MENU_STATE);
+  expect(
+    transitionMiniAppSelectMenuState(INITIAL_SELECT_MENU_STATE, {
+      highlightedId: "a",
+      type: "highlight",
+    }),
+  ).toBe(INITIAL_SELECT_MENU_STATE);
+  expect(
+    transitionMiniAppSelectMenuState(INITIAL_SELECT_MENU_STATE, {
+      highlightedId: null,
+      searchQuery: "late",
+      type: "set-search-query",
+    }),
+  ).toBe(INITIAL_SELECT_MENU_STATE);
+
+  const opened = transitionMiniAppSelectMenuState(INITIAL_SELECT_MENU_STATE, {
+    highlightedId: null,
+    searchQuery: "w",
+    type: "open",
+  });
+  expect(opened).toEqual({
+    highlightedId: null,
+    searchQuery: "w",
+    status: "open",
+  });
+
+  const highlighted = transitionMiniAppSelectMenuState(opened, {
+    highlightedId: "work",
+    type: "highlight",
+  });
+  expect(highlighted).toEqual({
+    highlightedId: "work",
+    searchQuery: "w",
+    status: "open",
+  });
+  expect(
+    transitionMiniAppSelectMenuState(highlighted, {
+      highlightedId: "work",
+      type: "highlight",
+    }),
+  ).toBe(highlighted);
+
+  expect(transitionMiniAppSelectMenuState(highlighted, { type: "close" })).toBe(
+    INITIAL_SELECT_MENU_STATE,
+  );
 });

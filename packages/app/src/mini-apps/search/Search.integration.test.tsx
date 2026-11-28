@@ -364,6 +364,19 @@ describe("Search mini-app real Tearleads SDK integration", () => {
       expect(view.getByText("No matching documents")).toBeTruthy();
       expect(nonEmptySearchCalls.length).toBe(countAfterSettled);
       expect(nonEmptySearchCalls.length).toBeLessThanOrEqual(2);
+
+      // A follow-up query after the empty state keeps the measured tall-viewport
+      // limit (29) immediately instead of dipping back to the unmeasured 24.
+      nonEmptySearchCalls.length = 0;
+      fireEvent.change(input, { target: { value: "another-missing-query" } });
+      await waitFor(() => {
+        expect(nonEmptySearchCalls.length).toBe(1);
+      });
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      expect(nonEmptySearchCalls).toEqual([
+        { limit: 29, query: "another-missing-query" },
+      ]);
+      expect(view.getByText("No matching documents")).toBeTruthy();
     } finally {
       view?.unmount();
       if (originalClientHeight) {

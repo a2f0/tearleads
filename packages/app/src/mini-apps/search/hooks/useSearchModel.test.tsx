@@ -13,7 +13,6 @@ import {
   render,
   waitFor,
 } from "@testing-library/react";
-import { useState } from "react";
 import { createMiniApps } from "../../../../test/helpers/miniAppBusFixtures";
 import { AppNavigationProvider } from "../../../navigation/AppNavigationProvider";
 import * as TearleadsProvider from "../../../providers/sdk/TearleadsProvider";
@@ -408,84 +407,5 @@ describe("useSearchModel, useSearchScopeState, and useSearchIndexBackfill", () =
       await Promise.resolve();
     });
     expect(loggedErrors).toEqual([]);
-  });
-
-  test("skips redundant queries when limit changes on an already-covered result set and refetches when more rows exist", async () => {
-    const calls: DocumentSearchInput[] = [];
-    let totalCount = 0;
-    const baseRow = {
-      containerId: "root",
-      documentId: null,
-      documentKind: "note",
-      linkedContainerCount: 1,
-      matchSource: "word" as const,
-      snippet: null,
-      syncState: syncedContainerDocumentObjectSyncState,
-      updatedAt: "2026-01-01T00:00:00.000Z",
-    };
-    setupSearchMocks({
-      containersReady: true,
-      nodes: [makeContainerNode({ id: "root", name: "Home" })],
-      searchDocuments: async (input) => {
-        if (input.query.trim().length > 0) calls.push(input);
-        const count = Math.min(totalCount, input.limit ?? 24);
-        const rows = Array.from({ length: count }, (_, index) => ({
-          ...baseRow,
-          localId: `doc-${index}`,
-          title: `Doc ${index}`,
-          titleSegments: [{ highlighted: false, text: `Doc ${index}` }],
-        }));
-        return { rows, totalCount, unhydratedDocumentCount: 0 };
-      },
-    });
-
-    function Probe() {
-      const [limit, setLimit] = useState(24);
-      const scope = useSearchScopeState();
-      const model = useSearchModel({ limit, offset: 0, scope });
-      return (
-        <div>
-          <input
-            aria-label="query"
-            onChange={(event) => model.setQuery(event.target.value)}
-            value={model.query}
-          />
-          <button onClick={() => setLimit(29)} type="button">
-            L29
-          </button>
-          <button onClick={() => setLimit(24)} type="button">
-            L24
-          </button>
-          <button onClick={() => setLimit(30)} type="button">
-            L30
-          </button>
-          <output data-testid="status">{model.queryState.status}</output>
-        </div>
-      );
-    }
-
-    const view = renderWithSearchProviders(<Probe />);
-    const input = view.getByLabelText("query");
-    fireEvent.change(input, { target: { value: "nomatch" } });
-    await waitFor(() =>
-      expect(view.getByTestId("status").textContent).toBe("ready"),
-    );
-    expect(calls.length).toBe(1);
-
-    fireEvent.click(view.getByRole("button", { name: "L29" }));
-    fireEvent.click(view.getByRole("button", { name: "L24" }));
-    await new Promise((resolve) => setTimeout(resolve, 30));
-    expect(calls.length).toBe(1);
-
-    totalCount = 40;
-    fireEvent.change(input, { target: { value: "many" } });
-    await waitFor(() => {
-      expect(calls.length).toBe(2);
-      expect(view.getByTestId("status").textContent).toBe("ready");
-    });
-
-    fireEvent.click(view.getByRole("button", { name: "L30" }));
-    await waitFor(() => expect(calls.length).toBe(3));
-    expect(calls[2]?.limit).toBe(30);
   });
 });

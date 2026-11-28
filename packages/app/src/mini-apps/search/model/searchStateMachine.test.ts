@@ -5,6 +5,7 @@ import {
   getNextSearchSort,
   INITIAL_SEARCH_BACKFILL_STATE,
   INITIAL_SEARCH_QUERY_STATE,
+  isSearchQueryWindowCovered,
   transitionSearchBackfillState,
   transitionSearchQueryState,
   transitionSearchScopeState,
@@ -211,5 +212,86 @@ describe("searchStateMachine", () => {
       direction: "asc",
       key: "relevance",
     });
+  });
+
+  test("checks window coverage strictly against the ready state and matching inputs", () => {
+    const inputs = { query: "budget" };
+    const searching = transitionSearchQueryState(INITIAL_SEARCH_QUERY_STATE, {
+      requestId: 1,
+      type: "start",
+    });
+    expect(
+      isSearchQueryWindowCovered({
+        inputs,
+        limit: 24,
+        offset: 0,
+        state: searching,
+      }),
+    ).toBe(false);
+
+    const readyPartial = transitionSearchQueryState(searching, {
+      offset: 0,
+      requestId: 1,
+      resolvedInputs: inputs,
+      rows: [SAMPLE_ROW],
+      totalCount: 5,
+      type: "resolve",
+      unhydratedDocumentCount: 0,
+    });
+    expect(
+      isSearchQueryWindowCovered({
+        inputs,
+        limit: 1,
+        offset: 0,
+        state: readyPartial,
+      }),
+    ).toBe(true);
+    expect(
+      isSearchQueryWindowCovered({
+        inputs,
+        limit: 5,
+        offset: 0,
+        state: readyPartial,
+      }),
+    ).toBe(false);
+    expect(
+      isSearchQueryWindowCovered({
+        inputs: { query: "budget" },
+        limit: 1,
+        offset: 0,
+        state: readyPartial,
+      }),
+    ).toBe(false);
+
+    const searchingAgain = transitionSearchQueryState(readyPartial, {
+      requestId: 2,
+      type: "start",
+    });
+    expect(
+      isSearchQueryWindowCovered({
+        inputs,
+        limit: 1,
+        offset: 0,
+        state: searchingAgain,
+      }),
+    ).toBe(false);
+
+    const readyEmpty = transitionSearchQueryState(searchingAgain, {
+      offset: 0,
+      requestId: 2,
+      resolvedInputs: inputs,
+      rows: [],
+      totalCount: 0,
+      type: "resolve",
+      unhydratedDocumentCount: 0,
+    });
+    expect(
+      isSearchQueryWindowCovered({
+        inputs,
+        limit: 29,
+        offset: 0,
+        state: readyEmpty,
+      }),
+    ).toBe(true);
   });
 });

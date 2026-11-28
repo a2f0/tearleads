@@ -171,12 +171,11 @@ function useSelectMenuOpenActions(params: {
         return;
       }
       const query = searchable ? (initialSearchQuery ?? "") : "";
-      const initialHighlight =
-        query.trim().length > 0
-          ? (filterSelectMenuOptions(options, query).options[0]?.id ?? "")
-          : (selectedOptionId ?? options[0]?.id ?? "");
       dispatch({
-        highlightedId: initialHighlight,
+        highlightedId:
+          query.trim().length > 0
+            ? null
+            : (selectedOptionId ?? options[0]?.id ?? null),
         searchQuery: query,
         type: "open",
       });
@@ -186,12 +185,11 @@ function useSelectMenuOpenActions(params: {
 
   const setSearchQuery = useCallback(
     (nextQuery: string) => {
-      const nextHighlight =
-        nextQuery.trim().length > 0
-          ? (filterSelectMenuOptions(options, nextQuery).options[0]?.id ?? "")
-          : (selectedOptionId ?? options[0]?.id ?? "");
       dispatch({
-        highlightedId: nextHighlight,
+        highlightedId:
+          nextQuery.trim().length > 0
+            ? null
+            : (selectedOptionId ?? options[0]?.id ?? null),
         searchQuery: nextQuery,
         type: "set-search-query",
       });

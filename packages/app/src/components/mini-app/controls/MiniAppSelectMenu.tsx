@@ -25,6 +25,8 @@ import "./MiniAppSelectMenu.css";
 interface MiniAppSelectMenuProps {
   ariaLabel: string;
   className?: string | undefined;
+  /** Accessible label for the clear-filter button inside a searchable menu. */
+  clearSearchLabel?: string | undefined;
   disabled?: boolean;
   /** Shown inside a searchable menu when no options match the typed filter. */
   emptySearchLabel?: string | undefined;
@@ -165,6 +167,7 @@ function MiniAppSelectMenuTrigger(props: {
 }
 
 function MiniAppSelectMenuSearchBox(props: {
+  clearSearchLabel: string;
   controller: MiniAppSelectMenuController;
   placeholder: string;
 }) {
@@ -208,7 +211,7 @@ function MiniAppSelectMenuSearchBox(props: {
       />
       {controller.searchQuery.length > 0 ? (
         <button
-          aria-label="Clear filter"
+          aria-label={props.clearSearchLabel}
           className="mini-app-select-menu-search-clear"
           onClick={() => {
             controller.setSearchQuery("");
@@ -216,7 +219,7 @@ function MiniAppSelectMenuSearchBox(props: {
           }}
           onMouseDown={(event) => event.preventDefault()}
           tabIndex={-1}
-          title="Clear filter"
+          title={props.clearSearchLabel}
           type="button"
         >
           <XIcon aria-hidden="true" focusable="false" size={12} />
@@ -291,6 +294,7 @@ function MiniAppSelectMenuOptionButton(params: {
 }
 
 function MiniAppSelectMenuPopover(props: {
+  clearSearchLabel: string;
   controller: MiniAppSelectMenuController;
   emptySearchLabel: string;
   footerAction: MiniAppSelectMenuProps["footerAction"];
@@ -322,6 +326,7 @@ function MiniAppSelectMenuPopover(props: {
     >
       {props.searchable ? (
         <MiniAppSelectMenuSearchBox
+          clearSearchLabel={props.clearSearchLabel}
           controller={controller}
           placeholder={props.searchPlaceholder}
         />
@@ -402,6 +407,7 @@ export function MiniAppSelectMenu(props: MiniAppSelectMenuProps) {
   })();
   const popover = controller.open ? (
     <MiniAppSelectMenuPopover
+      clearSearchLabel={props.clearSearchLabel ?? "Clear filter"}
       controller={controller}
       emptySearchLabel={props.emptySearchLabel ?? "No matches"}
       footerAction={props.footerAction}

@@ -143,6 +143,7 @@ export type SearchQueryState =
   | {
       readonly offset: number;
       readonly requestId: number;
+      readonly resolvedInputs?: unknown;
       readonly rows: ReadonlyArray<DocumentSearchResultRow>;
       readonly status: "ready";
       readonly totalCount: number;
@@ -170,6 +171,7 @@ export type SearchQueryEvent =
   | {
       readonly offset: number;
       readonly requestId: number;
+      readonly resolvedInputs?: unknown;
       readonly rows: ReadonlyArray<DocumentSearchResultRow>;
       readonly totalCount: number;
       readonly type: "resolve";
@@ -241,6 +243,9 @@ export function transitionSearchQueryState(
       return {
         offset: event.offset,
         requestId: event.requestId,
+        ...(event.resolvedInputs !== undefined
+          ? { resolvedInputs: event.resolvedInputs }
+          : {}),
         rows: event.rows,
         status: "ready",
         totalCount: event.totalCount,
@@ -333,6 +338,27 @@ export function transitionSearchBackfillState(
         status: "error",
       };
   }
+}
+
+export function isSearchQueryWindowCovered(params: {
+  readonly inputs: unknown;
+  readonly limit: number;
+  readonly offset: number;
+  readonly state: SearchQueryState;
+}): boolean {
+  const { inputs, limit, offset, state } = params;
+  if (
+    state.status !== "ready" ||
+    state.resolvedInputs === undefined ||
+    !Object.is(state.resolvedInputs, inputs)
+  ) {
+    return false;
+  }
+  if (offset < state.offset) {
+    return false;
+  }
+  const resolvedEnd = state.offset + state.rows.length;
+  return resolvedEnd >= state.totalCount || offset + limit <= resolvedEnd;
 }
 
 export function getNextSearchSort(

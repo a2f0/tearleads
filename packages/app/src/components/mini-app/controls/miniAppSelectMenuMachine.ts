@@ -3,21 +3,21 @@ import type { KeyboardEvent } from "react";
 export type MiniAppSelectMenuState =
   | { readonly status: "closed" }
   | {
-      readonly highlightedId: string;
+      readonly highlightedId: string | null;
       readonly searchQuery: string;
       readonly status: "open";
     };
 
 export type MiniAppSelectMenuEvent =
   | {
-      readonly highlightedId: string;
+      readonly highlightedId: string | null;
       readonly searchQuery?: string | undefined;
       readonly type: "open";
     }
   | { readonly type: "close" }
   | { readonly highlightedId: string; readonly type: "highlight" }
   | {
-      readonly highlightedId: string;
+      readonly highlightedId: string | null;
       readonly searchQuery: string;
       readonly type: "set-search-query";
     };
@@ -51,6 +51,9 @@ export function transitionMiniAppSelectMenuState(
         highlightedId: event.highlightedId,
       };
     case "set-search-query":
+      if (state.status === "closed") {
+        return state;
+      }
       return {
         highlightedId: event.highlightedId,
         searchQuery: event.searchQuery,
@@ -102,11 +105,14 @@ export function getOptionElementId(listboxId: string, index: number): string {
 export function resolveHighlightMeta(params: {
   listboxId: string;
   open: boolean;
-  rawHighlightedId: string;
+  rawHighlightedId: string | null;
   visibleOptions: ReadonlyArray<{ readonly id: string }>;
 }): { activeDescendant: string | undefined; highlightedId: string } {
   const { listboxId, open, rawHighlightedId, visibleOptions } = params;
-  const rawIndex = open ? getOptionIndex(visibleOptions, rawHighlightedId) : -1;
+  const rawIndex =
+    open && rawHighlightedId !== null
+      ? getOptionIndex(visibleOptions, rawHighlightedId)
+      : -1;
   const effectiveIndex =
     open && rawIndex < 0 && visibleOptions.length > 0 ? 0 : rawIndex;
   return {
@@ -117,7 +123,7 @@ export function resolveHighlightMeta(params: {
     highlightedId:
       effectiveIndex >= 0
         ? (visibleOptions[effectiveIndex]?.id ?? "")
-        : rawHighlightedId,
+        : (rawHighlightedId ?? ""),
   };
 }
 
