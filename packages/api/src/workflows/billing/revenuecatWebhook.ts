@@ -217,13 +217,7 @@ async function resolvePreclaimDisposition(
     };
   }
   transition = locked;
-  if (
-    isStripeEventSupersededByNative(
-      billing,
-      input.stripeResolution,
-      input.event.type,
-    )
-  ) {
+  if (isStripeEventSupersededByNative(billing, input.stripeResolution)) {
     return {
       deleteStripeBinding: input.event.type === "EXPIRATION",
       ignoredReason: SUPERSEDED_STRIPE_EVENT_REASON,

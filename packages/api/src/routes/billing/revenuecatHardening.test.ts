@@ -437,6 +437,34 @@ test("distinct promotional subscription ids cannot revoke another org, and new p
       status: "disabled",
     })
     .where(eq(organizationBilling.organizationId, fifth.organizationId));
+  // Delayed quarantined Stripe pause/renewal on a disabled org are ignored without deleting the row; EXPIRATION deletes it.
+  for (const type of ["SUBSCRIPTION_PAUSED", "RENEWAL"] as const) {
+    expect(
+      await runRevenueCatWebhookWorkflow(
+        db,
+        {
+          app_user_id: fifth.user.userId,
+          event_timestamp_ms: now - 6_000,
+          id: crypto.randomUUID(),
+          original_transaction_id: quarantinedSubId,
+          store: "STRIPE",
+          transaction_id: quarantinedItemId,
+          type,
+        },
+        new Date(now),
+      ),
+    ).toEqual({
+      reason: "Stripe event does not own the current native entitlement",
+      status: "ignored",
+    });
+  }
+  const [stillQuarantined] = await db
+    .select({ id: organizationBillingStripeSeats.id })
+    .from(organizationBillingStripeSeats)
+    .where(
+      eq(organizationBillingStripeSeats.organizationId, fifth.organizationId),
+    );
+  expect(stillQuarantined).toBeDefined();
   expect(
     await runRevenueCatWebhookWorkflow(
       db,
