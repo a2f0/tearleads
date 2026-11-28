@@ -122,8 +122,7 @@
 .mini-app-table-row--interactive:focus-visible .mini-app-table-cell,
 .mini-app-table-row--interactive:has(
     .mini-app-table-action:focus-visible,
-    .explorer-item-row-button:focus-visible,
-    .search-result-row-button:focus-visible
+    [data-keyboard-item-key]:focus-visible
   )
   .mini-app-table-cell {
   background: var(--emphasis-surface);
@@ -135,11 +134,7 @@
 }
 
 .mini-app-table-row--interactive
-  :is(
-    .mini-app-table-action,
-    .explorer-item-row-button,
-    .search-result-row-button
-  ):focus-visible {
+  :is(.mini-app-table-action, [data-keyboard-item-key]):focus-visible {
   outline: none;
 }
 

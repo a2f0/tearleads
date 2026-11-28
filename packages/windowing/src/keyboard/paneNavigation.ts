@@ -6,6 +6,7 @@ export const KEYBOARD_PANE_HOST_ATTR = "data-keyboard-pane-host";
 export const KEYBOARD_PANE_ATTR = "data-keyboard-pane";
 export const KEYBOARD_PANE_PRIMARY_ATTR = "data-keyboard-pane-primary";
 export const KEYBOARD_COMPOSITE_ATTR = "data-keyboard-composite";
+export const KEYBOARD_COMPOSITE_HEADER_ATTR = "data-keyboard-composite-header";
 export const KEYBOARD_ITEM_ATTR = "data-keyboard-item-key";
 
 const TABBABLE_SELECTOR = [
@@ -62,8 +63,9 @@ export function isEditableKeyboardTarget(target: EventTarget | null): boolean {
 function isModalOrMenuTarget(target: EventTarget | null): boolean {
   return (
     target instanceof Element &&
-    target.closest('[role="dialog"], [role="alertdialog"], [role="menu"]') !==
-      null
+    target.closest(
+      '[role="dialog"], [role="alertdialog"], [role="menu"], .menu',
+    ) !== null
   );
 }
 
@@ -94,10 +96,13 @@ export function findTabbableElements(container: HTMLElement): HTMLElement[] {
 }
 
 function isCompositeHeaderChrome(element: HTMLElement): boolean {
-  const header = element.closest("thead, .mini-app-item-grid-header");
+  if (element.closest(`[${KEYBOARD_COMPOSITE_HEADER_ATTR}="true"]`) !== null) {
+    return true;
+  }
+  const thead = element.closest("thead");
   return (
-    header !== null &&
-    header.closest(`[${KEYBOARD_COMPOSITE_ATTR}="true"]`) !== null
+    thead !== null &&
+    thead.closest(`[${KEYBOARD_COMPOSITE_ATTR}="true"]`) !== null
   );
 }
 
@@ -428,6 +433,8 @@ export function handlePaneNavigationKeyDown(
     event.ctrlKey ||
     event.metaKey ||
     !options.root ||
+    !(event.target instanceof Node) ||
+    !options.root.contains(event.target) ||
     isModalOrMenuTarget(event.target)
   ) {
     return;

@@ -175,11 +175,30 @@ export function getExplorerItemListFrameHandlers(
   };
 }
 
+function shouldAbortExplorerAutoFocus(
+  frame: HTMLElement | null | undefined,
+): boolean {
+  const doc = frame?.ownerDocument ?? document;
+  const active = doc.activeElement;
+  if (!(active instanceof HTMLElement) || active === doc.body) {
+    return false;
+  }
+  if (
+    active.closest(
+      '[role="dialog"], [role="alertdialog"], [role="menu"], .menu',
+    ) !== null
+  ) {
+    return true;
+  }
+  const contentPane = frame?.closest('[data-keyboard-pane="content"]') ?? null;
+  return contentPane !== null && !contentPane.contains(active);
+}
+
 /**
  * One-shot focus handoff when the user drills into a subfolder via Enter/Space
  * from the right pane: waits until loading completes, consumes the request, and
  * focuses the first item (or the scroll frame when empty) unless focus moved to
- * a dialog or popup menu.
+ * a dialog, popup menu, or another pane while loading.
  */
 export function useExplorerItemAutoFocus(params: {
   focusIndex: (index: number) => void;
@@ -204,13 +223,7 @@ export function useExplorerItemAutoFocus(params: {
       return;
     }
     onAutoFocusListConsumed?.();
-    const active = frame?.ownerDocument.activeElement ?? document.activeElement;
-    if (
-      active instanceof HTMLElement &&
-      active !== document.body &&
-      active.closest('[role="dialog"], [role="alertdialog"], [role="menu"]') !==
-        null
-    ) {
+    if (shouldAbortExplorerAutoFocus(frame)) {
       return;
     }
     if (rowCount > 0) {

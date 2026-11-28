@@ -1,11 +1,17 @@
 import {
+  type Dispatch,
   type KeyboardEvent as ReactKeyboardEvent,
   useCallback,
   useEffect,
   useMemo,
+  useReducer,
   useRef,
-  useState,
 } from "react";
+import {
+  createIdleCompositeFocusState,
+  type KeyboardCompositeFocusEvent,
+  transitionKeyboardCompositeFocus,
+} from "./keyboardCompositeMachine";
 import {
   findKeyboardItemByIndex,
   findKeyboardItemElement,
@@ -33,20 +39,46 @@ function findPendingElement(
   );
 }
 
-function focusResolvedElement(
+function focusCompositeElement(
+  element: HTMLElement,
+  hasScrollFrame: boolean,
+): void {
+  if (hasScrollFrame) {
+    element.focus({ preventScroll: true });
+  } else {
+    element.focus();
+  }
+}
+
+function isCompositeItemFocusTarget(
+  host: HTMLElement | null,
+  target: EventTarget | null,
+): boolean {
+  if (!host || !(target instanceof Element) || !host.contains(target)) {
+    return false;
+  }
+  const item = target.closest("[data-keyboard-item-key]");
+  return item !== null && host.contains(item);
+}
+
+function finishPendingFocus(
   element: HTMLElement,
   fallbackKey: string | null,
-  setChosenKey: (key: string) => void,
-  setPendingFocus: (target: PendingFocusTarget | null) => void,
+  hasScrollFrame: boolean,
+  dispatch: Dispatch<KeyboardCompositeFocusEvent>,
 ): void {
   const key = element.getAttribute("data-keyboard-item-key") ?? fallbackKey;
-  if (key) setChosenKey(key);
-  setPendingFocus(null);
-  element.focus({ preventScroll: true });
+  if (key) {
+    dispatch({ key, type: "focus-item" });
+  } else {
+    dispatch({ type: "cancel-pending" });
+  }
+  focusCompositeElement(element, hasScrollFrame);
 }
 
 interface PendingFocusResolutionParams<TItem> {
   canFocusItem: ((item: TItem) => boolean) | undefined;
+  dispatch: Dispatch<KeyboardCompositeFocusEvent>;
   frame: HTMLElement | null | undefined;
   getItemKey: (item: TItem) => string;
   getLineIndex: (index: number) => number;
@@ -55,8 +87,6 @@ interface PendingFocusResolutionParams<TItem> {
   pendingFocus: PendingFocusTarget;
   resolveHostContainer: () => HTMLElement | null;
   rowHeight: number;
-  setChosenKey: (key: string) => void;
-  setPendingFocus: (target: PendingFocusTarget | null) => void;
   stickyHeaderSelector: string | undefined;
   totalCount: number;
 }
@@ -64,16 +94,12 @@ interface PendingFocusResolutionParams<TItem> {
 function advancePendingCompositeFocus<TItem>(
   params: PendingFocusResolutionParams<TItem>,
 ): void {
-  const { pendingFocus, setChosenKey, setPendingFocus } = params;
+  const { dispatch, frame, pendingFocus } = params;
   const host = params.resolveHostContainer();
+  const hasFrame = Boolean(frame);
   const target = findPendingElement(host, pendingFocus.index, pendingFocus.key);
   if (target) {
-    focusResolvedElement(
-      target,
-      pendingFocus.key,
-      setChosenKey,
-      setPendingFocus,
-    );
+    finishPendingFocus(target, pendingFocus.key, hasFrame, dispatch);
     return;
   }
   const indexInWindow =
@@ -91,7 +117,7 @@ function advancePendingCompositeFocus<TItem>(
     totalCount: params.totalCount,
   });
   if (!fallback || fallback.index === pendingFocus.index) {
-    setPendingFocus(null);
+    dispatch({ type: "cancel-pending" });
     return;
   }
   const fallbackItem = params.items[fallback.index - params.offset];
@@ -99,49 +125,44 @@ function advancePendingCompositeFocus<TItem>(
     fallbackItem !== undefined ? params.getItemKey(fallbackItem) : null;
   const fallbackEl = findPendingElement(host, fallback.index, fallbackKey);
   if (fallbackEl) {
-    focusResolvedElement(
-      fallbackEl,
-      fallbackKey,
-      setChosenKey,
-      setPendingFocus,
-    );
+    finishPendingFocus(fallbackEl, fallbackKey, hasFrame, dispatch);
     return;
   }
   scrollVirtualIndexIntoView({
-    frame: params.frame,
+    frame,
     lineIndex: params.getLineIndex(fallback.index),
     rowHeight: params.rowHeight,
     stickyHeaderSelector: params.stickyHeaderSelector,
   });
-  setPendingFocus({
-    direction: fallback.direction,
-    index: fallback.index,
-    key: fallbackKey,
-    reversed: fallback.reversed,
+  dispatch({
+    chosenKey: fallbackKey,
+    pending: {
+      direction: fallback.direction,
+      index: fallback.index,
+      key: fallbackKey,
+      reversed: fallback.reversed,
+    },
+    type: "request-pending",
   });
 }
 
-function useCancelPendingFocusOnExternalFocus(
-  pendingFocus: PendingFocusTarget | null,
+function useCancelPendingFocusOnNonItemFocus(
+  hasPendingFocus: boolean,
   resolveHostContainer: () => HTMLElement | null,
-  setPendingFocus: (target: PendingFocusTarget | null) => void,
+  dispatch: Dispatch<KeyboardCompositeFocusEvent>,
 ): void {
   useEffect(() => {
-    if (!pendingFocus) return;
+    if (!hasPendingFocus) return;
     const host = resolveHostContainer();
     const doc = host?.ownerDocument ?? document;
     const handleFocusIn = (event: FocusEvent) => {
-      if (
-        host &&
-        event.target instanceof Node &&
-        !host.contains(event.target)
-      ) {
-        setPendingFocus(null);
+      if (!isCompositeItemFocusTarget(host, event.target)) {
+        dispatch({ type: "cancel-pending" });
       }
     };
     doc.addEventListener("focusin", handleFocusIn);
     return () => doc.removeEventListener("focusin", handleFocusIn);
-  }, [pendingFocus, resolveHostContainer, setPendingFocus]);
+  }, [dispatch, hasPendingFocus, resolveHostContainer]);
 }
 
 function usePendingCompositeFocus<TItem>(
@@ -151,6 +172,7 @@ function usePendingCompositeFocus<TItem>(
 ): void {
   const {
     canFocusItem,
+    dispatch,
     frame,
     getItemKey,
     getLineIndex,
@@ -159,20 +181,19 @@ function usePendingCompositeFocus<TItem>(
     pendingFocus,
     resolveHostContainer,
     rowHeight,
-    setChosenKey,
-    setPendingFocus,
     stickyHeaderSelector,
     totalCount,
   } = params;
-  useCancelPendingFocusOnExternalFocus(
-    pendingFocus,
+  useCancelPendingFocusOnNonItemFocus(
+    pendingFocus !== null,
     resolveHostContainer,
-    setPendingFocus,
+    dispatch,
   );
   useEffect(() => {
     if (!pendingFocus) return;
     advancePendingCompositeFocus({
       canFocusItem,
+      dispatch,
       frame,
       getItemKey,
       getLineIndex,
@@ -181,13 +202,12 @@ function usePendingCompositeFocus<TItem>(
       pendingFocus,
       resolveHostContainer,
       rowHeight,
-      setChosenKey,
-      setPendingFocus,
       stickyHeaderSelector,
       totalCount,
     });
   }, [
     canFocusItem,
+    dispatch,
     frame,
     getItemKey,
     getLineIndex,
@@ -196,36 +216,9 @@ function usePendingCompositeFocus<TItem>(
     pendingFocus,
     resolveHostContainer,
     rowHeight,
-    setChosenKey,
-    setPendingFocus,
     stickyHeaderSelector,
     totalCount,
   ]);
-}
-
-function useTrackedCompositeState(
-  resetKey: unknown,
-  defaultActiveKey: string | null,
-) {
-  const [chosenKey, setChosenKey] = useState<string | null>(null);
-  const [pendingFocus, setPendingFocus] = useState<PendingFocusTarget | null>(
-    null,
-  );
-  const [trackedResetKey, setTrackedResetKey] = useState(resetKey);
-  const [trackedDefaultKey, setTrackedDefaultKey] = useState(defaultActiveKey);
-
-  if (trackedResetKey !== resetKey) {
-    setTrackedResetKey(resetKey);
-    if (chosenKey !== null) setChosenKey(null);
-    if (pendingFocus !== null) setPendingFocus(null);
-  }
-  if (trackedDefaultKey !== defaultActiveKey) {
-    setTrackedDefaultKey(defaultActiveKey);
-    if (chosenKey !== null) setChosenKey(null);
-    if (pendingFocus !== null) setPendingFocus(null);
-  }
-
-  return { chosenKey, pendingFocus, setChosenKey, setPendingFocus };
 }
 
 export function useCompositeContainerProps(primary: boolean) {
@@ -239,6 +232,7 @@ export function useCompositeContainerProps(primary: boolean) {
 }
 
 interface FocusIndexOptions<TItem> {
+  dispatch: Dispatch<KeyboardCompositeFocusEvent>;
   frame: HTMLElement | null | undefined;
   getItemKey: (item: TItem) => string;
   getLineIndex: (index: number) => number;
@@ -246,14 +240,13 @@ interface FocusIndexOptions<TItem> {
   offset: number;
   resolveHostContainer: () => HTMLElement | null;
   rowHeight: number;
-  setChosenKey: (key: string) => void;
-  setPendingFocus: (target: PendingFocusTarget | null) => void;
   stickyHeaderSelector: string | undefined;
   totalCount: number;
 }
 
 function useCompositeFocusIndex<TItem>(params: FocusIndexOptions<TItem>) {
   const {
+    dispatch,
     frame,
     getItemKey,
     getLineIndex,
@@ -261,8 +254,6 @@ function useCompositeFocusIndex<TItem>(params: FocusIndexOptions<TItem>) {
     offset,
     resolveHostContainer,
     rowHeight,
-    setChosenKey,
-    setPendingFocus,
     stickyHeaderSelector,
     totalCount,
   } = params;
@@ -273,7 +264,6 @@ function useCompositeFocusIndex<TItem>(params: FocusIndexOptions<TItem>) {
       const localItem = items[clamped - offset];
       const resolvedKey =
         targetKey ?? (localItem !== undefined ? getItemKey(localItem) : null);
-      if (resolvedKey !== null) setChosenKey(resolvedKey);
       scrollVirtualIndexIntoView({
         frame,
         lineIndex: getLineIndex(clamped),
@@ -286,13 +276,17 @@ function useCompositeFocusIndex<TItem>(params: FocusIndexOptions<TItem>) {
         resolvedKey,
       );
       if (element) {
-        setPendingFocus(null);
-        element.focus({ preventScroll: true });
+        finishPendingFocus(element, resolvedKey, Boolean(frame), dispatch);
       } else {
-        setPendingFocus({ direction, index: clamped, key: resolvedKey });
+        dispatch({
+          chosenKey: resolvedKey,
+          pending: { direction, index: clamped, key: resolvedKey },
+          type: "request-pending",
+        });
       }
     },
     [
+      dispatch,
       frame,
       getItemKey,
       getLineIndex,
@@ -300,8 +294,6 @@ function useCompositeFocusIndex<TItem>(params: FocusIndexOptions<TItem>) {
       offset,
       resolveHostContainer,
       rowHeight,
-      setChosenKey,
-      setPendingFocus,
       stickyHeaderSelector,
       totalCount,
     ],
@@ -321,10 +313,34 @@ export function useKeyboardCompositeController<TItem>(params: {
   stickyHeaderSelector: string | undefined;
   totalCount: number;
 }) {
-  const { defaultActiveKey = null, frame, getItemKey, items, offset } = params;
+  const {
+    defaultActiveKey = null,
+    frame,
+    getItemKey,
+    items,
+    offset,
+    resetKey,
+  } = params;
   const containerRef = useRef<HTMLElement | null>(null);
-  const { chosenKey, pendingFocus, setChosenKey, setPendingFocus } =
-    useTrackedCompositeState(params.resetKey, defaultActiveKey);
+  const [state, dispatch] = useReducer(
+    transitionKeyboardCompositeFocus,
+    { defaultActiveKey, resetKey },
+    ({ defaultActiveKey: initialDefault, resetKey: initialReset }) =>
+      createIdleCompositeFocusState(initialReset, initialDefault),
+  );
+  const contextChanged =
+    !Object.is(state.resetKey, resetKey) ||
+    state.defaultActiveKey !== defaultActiveKey;
+  const effectiveState = contextChanged
+    ? createIdleCompositeFocusState(resetKey, defaultActiveKey)
+    : state;
+
+  useEffect(() => {
+    if (contextChanged) {
+      dispatch({ defaultActiveKey, resetKey, type: "sync-context" });
+    }
+  }, [contextChanged, defaultActiveKey, resetKey]);
+
   const setContainerNode = useCallback((node: HTMLElement | null) => {
     containerRef.current = node;
   }, []);
@@ -335,17 +351,16 @@ export function useKeyboardCompositeController<TItem>(params: {
 
   usePendingCompositeFocus({
     ...params,
-    pendingFocus,
+    dispatch,
+    pendingFocus:
+      effectiveState.status === "pending" ? effectiveState.pending : null,
     resolveHostContainer,
-    setChosenKey,
-    setPendingFocus,
   });
 
   const focusIndex = useCompositeFocusIndex({
     ...params,
+    dispatch,
     resolveHostContainer,
-    setChosenKey,
-    setPendingFocus,
   });
 
   const focusKey = useCallback(
@@ -357,16 +372,12 @@ export function useKeyboardCompositeController<TItem>(params: {
     [focusIndex, getItemKey, items, offset],
   );
 
-  const handleItemFocus = useCallback(
-    (key: string) => {
-      setPendingFocus(null);
-      setChosenKey(key);
-    },
-    [setChosenKey, setPendingFocus],
-  );
+  const handleItemFocus = useCallback((key: string) => {
+    dispatch({ key, type: "focus-item" });
+  }, []);
 
   return {
-    chosenKey,
+    chosenKey: effectiveState.chosenKey,
     focusIndex,
     focusKey,
     handleItemFocus,

@@ -105,6 +105,47 @@ test("WindowMenuBar focuses dropdown edges on an already-open trigger and does n
   expect(document.activeElement).toBe(fileTrigger);
 });
 
+test("WindowMenuBar falls back to focusing the trigger when switching into a menu with no enabled items", async () => {
+  const view = render(
+    <WindowMenuBar
+      menus={[
+        {
+          items: [{ id: "new", label: "New", onClick: () => {} }],
+          label: "File",
+        },
+        {
+          items: [
+            {
+              disabled: true,
+              id: "only-disabled",
+              label: "Only Disabled",
+              onClick: () => {},
+            },
+          ],
+          label: "Edit",
+        },
+      ]}
+    />,
+  );
+
+  const fileTrigger = view.getByRole("menuitem", { name: "File" });
+  const editTrigger = view.getByRole("menuitem", { name: "Edit" });
+
+  fileTrigger.focus();
+  fireEvent.keyDown(fileTrigger, { key: "ArrowDown" });
+  const newItem = await view.findByRole("menuitem", { name: "New" });
+  await waitFor(() => {
+    expect(document.activeElement).toBe(newItem);
+  });
+
+  // Switching right to an all-disabled menu must keep focus on Edit's trigger
+  // rather than dropping it to document.body.
+  fireEvent.keyDown(newItem, { key: "ArrowRight" });
+  await waitFor(() => {
+    expect(document.activeElement).toBe(editTrigger);
+  });
+});
+
 test("useRovingToolbar ignores focus events coming from portaled descendants outside the toolbar DOM", () => {
   function PortaledToolbarHarness() {
     const roving = useRovingToolbar<HTMLDivElement>();

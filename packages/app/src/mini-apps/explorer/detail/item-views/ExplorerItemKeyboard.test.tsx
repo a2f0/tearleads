@@ -428,3 +428,63 @@ test("container item grid auto-focuses tile 0 once after loading finishes and do
   });
   expect(document.activeElement).not.toBe(archiveTile);
 });
+
+test("container auto-focus aborts if focus moved to the sidebar while loading", async () => {
+  function ControlledHarness() {
+    const [loading, setLoading] = useState(true);
+    const [shouldAutoFocus, setShouldAutoFocus] = useState(true);
+    const [frame, setFrame] = useState<HTMLDivElement | null>(null);
+    return (
+      <div>
+        <div data-keyboard-pane="sidebar">
+          <button onClick={() => setLoading(false)} type="button">
+            Sidebar Folder
+          </button>
+        </div>
+        <div data-keyboard-pane="content">
+          <ExplorerContainerItemGrid
+            avatarUrlByLocalId={{}}
+            columns={2}
+            contextTarget={null}
+            currentSelfContactLocalId={null}
+            currentSigningFingerprint={null}
+            currentUserId={null}
+            dragActive={false}
+            dragDisabled={false}
+            emptyLabel={EXPLORER_LABELS.itemTableEmpty}
+            error={null}
+            frame={frame}
+            frameRef={setFrame}
+            handleDragEnter={() => {}}
+            handleDragLeave={() => {}}
+            handleDragOver={() => {}}
+            handleDrop={() => {}}
+            isImporting={false}
+            isLoading={loading}
+            onAutoFocusListConsumed={() => setShouldAutoFocus(false)}
+            onBlankContextMenu={() => {}}
+            onItemContextMenu={() => {}}
+            onSort={() => {}}
+            online
+            rowHeight={136}
+            rowOffset={0}
+            rows={loading ? [] : [archiveRow]}
+            selectDocumentProjection={() => {}}
+            selectedNode={rootNode}
+            setSelectedId={() => {}}
+            shouldAutoFocusList={shouldAutoFocus}
+            sort={{ direction: "asc", key: "name" }}
+            totalCount={loading ? 0 : 1}
+          />
+        </div>
+      </div>
+    );
+  }
+
+  const view = render(<ControlledHarness />);
+  const sidebarFolder = view.getByRole("button", { name: "Sidebar Folder" });
+  sidebarFolder.focus();
+  fireEvent.click(sidebarFolder);
+  await view.findByRole("button", { name: "Archive" });
+  expect(document.activeElement).toBe(sidebarFolder);
+});

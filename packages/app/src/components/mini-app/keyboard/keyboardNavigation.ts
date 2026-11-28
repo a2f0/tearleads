@@ -168,8 +168,8 @@ export function scrollVirtualIndexIntoView(params: {
   const rowBottom = rowTop + rowHeight;
 
   if (frame.clientHeight <= 0) {
-    // Unmeasured (e.g. headless DOM tests without layout): still move scrollTop
-    // if the requested row is above current scrollTop or well below it.
+    // Unmeasured (e.g. headless DOM tests without layout): still pull
+    // scrollTop back when the requested row sits above it.
     if (rowTop < frame.scrollTop) {
       frame.scrollTop = rowTop;
       frame.dispatchEvent(new Event("scroll"));

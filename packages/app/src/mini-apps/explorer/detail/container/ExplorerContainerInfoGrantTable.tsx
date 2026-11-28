@@ -3,6 +3,7 @@ import type {
   ContainerShareAccessLevel,
 } from "@tearleads/client-sdk";
 import { type KeyboardEvent, type MouseEvent, useMemo } from "react";
+import { isPlainActivationKey } from "../../../../components/mini-app/keyboard/keyboardNavigation";
 import { useKeyboardListNavigation } from "../../../../components/mini-app/keyboard/useKeyboardListNavigation";
 import { MiniAppStatus } from "../../../../components/mini-app/MiniAppLayout";
 import {
@@ -21,7 +22,6 @@ import {
 } from "../../../../components/mini-app/MiniAppTable";
 import { getMiniAppVirtualFrameStyle } from "../../../../components/mini-app/virtual/MiniAppVirtual";
 import { classNames } from "../../../../components/shared/classNames";
-import { isKeyboardActivationKey } from "../../../../utils/keyboardActivation";
 import { useGrantRowMenu } from "../../../shared/grants/useGrantRowMenu";
 import {
   EXPLORER_LABELS,
@@ -256,13 +256,7 @@ function GrantRow(params: {
   } = params;
   const secondary = getGrantSecondaryFields(grant, params.containerNamesById);
   const handleKeyDown = (event: KeyboardEvent<HTMLTableRowElement>) => {
-    if (
-      isKeyboardActivationKey(event.key) &&
-      !event.altKey &&
-      !event.ctrlKey &&
-      !event.metaKey &&
-      !event.shiftKey
-    ) {
+    if (!event.defaultPrevented && isPlainActivationKey(event)) {
       event.preventDefault();
       onOpenGrant(getKeyboardEventPosition(event));
       return;

@@ -326,7 +326,11 @@ export function WindowMenuBar({ menus }: { menus: WindowMenu[] }) {
     }
     const items = getEnabledMenuButtons(dropdownRef.current);
     const target = focusEdge === "last" ? items[items.length - 1] : items[0];
-    target?.focus();
+    if (target) {
+      target.focus();
+    } else {
+      triggerRefs.current[openIndex]?.focus();
+    }
   }, [focusEdge, focusRequestId, openIndex]);
 
   useMenuBarOutsideDismiss(barRef, state.status === "open", close);

@@ -1,4 +1,7 @@
-import { useLongPress } from "@tearleads/windowing";
+import {
+  KEYBOARD_COMPOSITE_HEADER_ATTR,
+  useLongPress,
+} from "@tearleads/windowing";
 import type {
   ButtonHTMLAttributes,
   CSSProperties,
@@ -151,6 +154,7 @@ export function MiniAppItemGridHeader({
   return (
     <div
       {...props}
+      {...{ [KEYBOARD_COMPOSITE_HEADER_ATTR]: "true" }}
       className={classNames("mini-app-item-grid-header", className)}
     />
   );
