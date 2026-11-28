@@ -35,6 +35,10 @@ function recordReportedReconcileIncident(execSql: ExecSql, key: string): void {
   reported.add(key);
 }
 
+function clearReportedReconcileIncident(execSql: ExecSql, key: string): void {
+  reportedReconcileIncidents.get(resolveCanonicalExecSql(execSql))?.delete(key);
+}
+
 async function reportReconcileMismatch(input: {
   readonly container: ContainerState["container"];
   readonly error: unknown;
@@ -56,19 +60,34 @@ async function reportReconcileMismatch(input: {
   ) {
     return;
   }
-  const reported = await reportKeyingVerificationErrorInCauseChain(
-    error,
-    runtime.util.reportSecurityIncident,
-    {
-      objectId: container.id,
-      objectKind: "container",
-      operation,
-      organizationId: container.organizationId,
-    },
-  );
-  if (!reported) throw error;
+  // Claim before awaiting so concurrent passes do not report the same mismatch twice;
+  // roll back the claim if reporting throws or declines to handle the error.
   if (dedupeKey !== null) {
     recordReportedReconcileIncident(runtime.infra.execSql, dedupeKey);
+  }
+  let reported = false;
+  try {
+    reported = await reportKeyingVerificationErrorInCauseChain(
+      error,
+      runtime.util.reportSecurityIncident,
+      {
+        objectId: container.id,
+        objectKind: "container",
+        operation,
+        organizationId: container.organizationId,
+      },
+    );
+  } catch (reportError) {
+    if (dedupeKey !== null) {
+      clearReportedReconcileIncident(runtime.infra.execSql, dedupeKey);
+    }
+    throw reportError;
+  }
+  if (!reported) {
+    if (dedupeKey !== null) {
+      clearReportedReconcileIncident(runtime.infra.execSql, dedupeKey);
+    }
+    throw error;
   }
 }
 

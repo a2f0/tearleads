@@ -5,6 +5,10 @@ import {
   type ExecSql,
 } from "../../../workflows/container-contents/containerPersistence";
 import { hasStartupDocumentSyncWork } from "../../../workflows/container-contents/documentPriming";
+import {
+  cachedDestinationRole,
+  isVerifiedSessionRootContainer,
+} from "../../../workflows/container-contents/remoteHydration";
 import { isDatabaseUnavailableError } from "../../../workflows/container-contents/syncLane";
 
 const STARTUP_REMOTE_HYDRATION_FRESH_MS = 15 * 60_000;
@@ -16,13 +20,20 @@ interface StartupHydrationState {
     {
       container: {
         metadataDocumentId?: string | null | undefined;
+        organizationId?: string | null | undefined;
         parentId: string | null;
+        systemSlot?: string | null | undefined;
       };
     }
   >;
   rootLaneHydrated: boolean;
   runtime: {
-    auth: { isAuthenticated: boolean; organizationId?: string | null };
+    auth: {
+      isAuthenticated: boolean;
+      organizationId?: string | null;
+      rootContainerId?: string | null | undefined;
+      userId?: string | null | undefined;
+    };
     infra: { execSql: ExecSql };
     state: { containerId: string | null; online: boolean };
   };
@@ -48,6 +59,42 @@ function shouldHydrateUnmarkedStartupRoot(
   return state.containersById.size === 0;
 }
 
+function acknowledgedRootNeedsStartupVerification(
+  state: StartupHydrationState,
+): boolean {
+  const { organizationId, rootContainerId, userId } = state.runtime.auth;
+  if (!organizationId || !rootContainerId || !userId) return false;
+  const rootEntry = state.containersById.get(rootContainerId);
+  if (!rootEntry) return false;
+  const { container } = rootEntry;
+  if (
+    container.parentId !== null ||
+    container.systemSlot ||
+    !container.metadataDocumentId ||
+    container.organizationId !== organizationId
+  ) {
+    return false;
+  }
+  const identity = { id: rootContainerId, organizationId };
+  if (
+    !isVerifiedSessionRootContainer(
+      state.runtime.infra.execSql,
+      identity,
+      userId,
+    )
+  ) {
+    return true;
+  }
+  // Stale-root recovery requires a live in-memory verified role (not only the
+  // durable offline table), so re-hydrate the root lane when recovery is due.
+  const activeContainerId = state.runtime.state.containerId;
+  return (
+    activeContainerId !== null &&
+    !state.containersById.has(activeContainerId) &&
+    !cachedDestinationRole(state.runtime.infra.execSql, identity)
+  );
+}
+
 async function getStaleStartupRemoteHydrationParentIds(
   state: StartupHydrationState,
   isCurrent?: (() => boolean) | undefined,
@@ -64,12 +111,19 @@ async function getStaleStartupRemoteHydrationParentIds(
   }
   const nowMs = Date.now();
   const rootCheckRecord = checkRecords[0];
-  state.rootLaneHydrated = rootCheckRecord
-    ? isFreshStartupRemoteHydrationCheck(rootCheckRecord.checkedAt, nowMs)
-    : false;
+  const needsRootVerification = acknowledgedRootNeedsStartupVerification(state);
+  state.rootLaneHydrated =
+    !needsRootVerification &&
+    Boolean(
+      rootCheckRecord &&
+        isFreshStartupRemoteHydrationCheck(rootCheckRecord.checkedAt, nowMs),
+    );
   const hydrateUnmarkedRoot = shouldHydrateUnmarkedStartupRoot(state);
 
   return parentIds.filter((_, index) => {
+    if (index === 0 && needsRootVerification) {
+      return true;
+    }
     const checkRecord = checkRecords[index];
     if (!checkRecord) {
       return hydrateUnmarkedRoot && index === 0;

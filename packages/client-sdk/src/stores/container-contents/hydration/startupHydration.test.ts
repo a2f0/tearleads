@@ -15,6 +15,10 @@ import {
   saveTestSyncedContainer,
 } from "../../../workflows/container-contents/documentQueries/documentQueries.testFixtures";
 import {
+  hydrateOfflineSessionRoles,
+  persistVerifiedSessionRole,
+} from "../../../workflows/container-contents/remoteHydration/destination/destinationRoleCache";
+import {
   hasStartupContainerSyncWork,
   inspectStartupHydration,
 } from "./startupHydration";
@@ -325,6 +329,89 @@ test("hasStartupContainerSyncWork detects a pending document move intent", async
       targetContainerId: "target-container",
     });
     await expect(hasStartupContainerSyncWork(state)).resolves.toBe(true);
+  } finally {
+    close();
+  }
+});
+
+test("startup queues root-lane hydration when a fresh check lacks a verified session root role", async () => {
+  const { close, execSql } = await createTestExecSql(
+    "startup-unverified-acknowledged-root",
+  );
+  try {
+    await new ContainerSyncWatermarkRepository(execSql).markChecked(
+      createContainerParentSyncLane(null),
+    );
+    const makeState = (containerId: string) => ({
+      containerParentIdsNeedingHydration: new Set<string | null>(),
+      containersById: new Map([
+        [
+          "remote-root",
+          {
+            container: {
+              metadataDocumentId: "remote-root-metadata",
+              organizationId: TEST_ORGANIZATION_ID,
+              parentId: null,
+              systemSlot: null,
+            },
+          },
+        ],
+      ]),
+      rootLaneHydrated: false,
+      runtime: {
+        auth: {
+          isAuthenticated: true,
+          organizationId: TEST_ORGANIZATION_ID,
+          rootContainerId: "remote-root",
+          userId: "user-1",
+        },
+        infra: { execSql },
+        state: { containerId, online: true },
+      },
+    });
+
+    // Empty verified_session_roots (upgraded install) forces immediate online root verification.
+    const unverifiedState = makeState("remote-root");
+    await expect(
+      inspectStartupHydration({ state: unverifiedState }),
+    ).resolves.toBe(false);
+    expect(unverifiedState.rootLaneHydrated).toBe(false);
+    expect([...unverifiedState.containerParentIdsNeedingHydration]).toEqual([
+      null,
+    ]);
+
+    // Once verified_session_roots holds the verified root, normal startup respects the fresh marker.
+    await persistVerifiedSessionRole(
+      execSql,
+      { id: "remote-root", organizationId: TEST_ORGANIZATION_ID },
+      {
+        createSignerUserId: "user-1",
+        metadataDocumentId: "remote-root-metadata",
+        parentId: null,
+        rootContainerId: "remote-root",
+        rootCreateManifestHash: "remote-root-genesis",
+        rootCreateSignerUserId: "user-1",
+        rootMetadataDocumentId: "remote-root-metadata",
+        systemSlot: null,
+      },
+    );
+    await hydrateOfflineSessionRoles(execSql);
+    const verifiedState = makeState("remote-root");
+    await expect(
+      inspectStartupHydration({ state: verifiedState }),
+    ).resolves.toBe(false);
+    expect(verifiedState.rootLaneHydrated).toBe(true);
+    expect(verifiedState.containerParentIdsNeedingHydration.size).toBe(0);
+
+    // When active containerId is stale (stale-root recovery needed), live verification is still queued.
+    const staleRecoveryState = makeState("deleted-local-root");
+    await expect(
+      inspectStartupHydration({ state: staleRecoveryState }),
+    ).resolves.toBe(false);
+    expect(staleRecoveryState.rootLaneHydrated).toBe(false);
+    expect([...staleRecoveryState.containerParentIdsNeedingHydration]).toEqual([
+      null,
+    ]);
   } finally {
     close();
   }

@@ -19,8 +19,10 @@ import {
 import { getClientSQLitePersistenceRuntime } from "../../data/sqlite/sqlitePersistenceRuntime";
 import { ensureSqlTables } from "../../data/sqlite/sqlTableSchema";
 import {
+  cachedDestinationRole,
   hydrateOfflineSessionRoles,
   isVerifiedSessionRootContainer,
+  rememberDestinationRole,
 } from "../container-contents/remoteHydration/destination/destinationRoleCache";
 import { clearRemoteSyncState } from "./remoteReset";
 
@@ -143,6 +145,34 @@ test("remote reset rebinds only the purged organization to its replacement", asy
       },
     ]);
     await hydrateOfflineSessionRoles(execSql);
+    rememberDestinationRole(
+      execSql,
+      { id: "old-root", organizationId: "org-old" },
+      {
+        createSignerUserId: "user-1",
+        metadataDocumentId: "old-metadata-id",
+        parentId: null,
+        rootContainerId: "old-root",
+        rootCreateManifestHash: "old-root-genesis",
+        rootCreateSignerUserId: "user-1",
+        rootMetadataDocumentId: "old-metadata-id",
+        systemSlot: null,
+      },
+    );
+    rememberDestinationRole(
+      execSql,
+      { id: "keep-root", organizationId: "org-keep" },
+      {
+        createSignerUserId: "user-1",
+        metadataDocumentId: "keep-metadata-id",
+        parentId: null,
+        rootContainerId: "keep-root",
+        rootCreateManifestHash: "keep-root-genesis",
+        rootCreateSignerUserId: "user-1",
+        rootMetadataDocumentId: "keep-metadata-id",
+        systemSlot: null,
+      },
+    );
 
     await clearRemoteSyncState(execSql, {
       organizationId: "org-old",
@@ -235,12 +265,24 @@ test("remote reset rebinds only the purged organization to its replacement", asy
       ),
     ).toBe(false);
     expect(
+      cachedDestinationRole(execSql, {
+        id: "old-root",
+        organizationId: "org-old",
+      }),
+    ).toBeUndefined();
+    expect(
       isVerifiedSessionRootContainer(
         execSql,
         { id: "keep-root", organizationId: "org-keep" },
         "user-1",
       ),
     ).toBe(true);
+    expect(
+      cachedDestinationRole(execSql, {
+        id: "keep-root",
+        organizationId: "org-keep",
+      }),
+    ).toBeDefined();
     expect(await db.select().from(documentHistoryCheckpoints)).toEqual([
       expect.objectContaining({ localId: "keep-local" }),
     ]);

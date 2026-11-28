@@ -13,6 +13,7 @@ import type {
 } from "./types";
 
 export {
+  cachedDestinationRole,
   isVerifiedSessionRootContainer,
   isVerifiedSessionSystemContainer,
 } from "./destination/destinationRoleCache";
