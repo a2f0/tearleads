@@ -62,7 +62,15 @@ export function DesktopIcon({
   });
 
   const handleKeyDown = (event: KeyboardEvent<HTMLButtonElement>) => {
+    if (event.defaultPrevented) {
+      return;
+    }
     if (
+      (event.key === "ContextMenu" &&
+        !event.altKey &&
+        !event.ctrlKey &&
+        !event.metaKey &&
+        !event.shiftKey) ||
       (event.key === "F10" &&
         event.shiftKey &&
         !event.altKey &&
@@ -81,6 +89,8 @@ export function DesktopIcon({
     }
     if (
       event.key === "Enter" &&
+      !event.repeat &&
+      !event.shiftKey &&
       !event.altKey &&
       !event.ctrlKey &&
       !event.metaKey

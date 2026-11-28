@@ -153,10 +153,9 @@ function useCancelPendingFocusOnNonItemFocus(
 ): void {
   useEffect(() => {
     if (!hasPendingFocus) return;
-    const host = resolveHostContainer();
-    const doc = host?.ownerDocument ?? document;
+    const doc = resolveHostContainer()?.ownerDocument ?? document;
     const handleFocusIn = (event: FocusEvent) => {
-      if (!isCompositeItemFocusTarget(host, event.target)) {
+      if (!isCompositeItemFocusTarget(resolveHostContainer(), event.target)) {
         dispatch({ type: "cancel-pending" });
       }
     };

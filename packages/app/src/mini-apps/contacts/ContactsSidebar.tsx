@@ -214,6 +214,7 @@ function ContactsList({
               <MiniAppRowActionsKebab
                 openContextMenu={(event) => handleContextMenu(event, entry.id)}
                 rowName={name}
+                tabIndex={-1}
               />
             </MiniAppVirtualListRow>
           );

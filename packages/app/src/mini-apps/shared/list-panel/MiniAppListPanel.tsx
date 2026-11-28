@@ -71,7 +71,7 @@ export function MiniAppRowActionsKebab(params: {
       aria-label={label}
       onClick={open}
       onContextMenu={open}
-      tabIndex={params.tabIndex ?? -1}
+      tabIndex={params.tabIndex}
       title={label}
     />
   );

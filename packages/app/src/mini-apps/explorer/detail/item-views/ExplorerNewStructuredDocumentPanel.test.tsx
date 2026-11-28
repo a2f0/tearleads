@@ -3,8 +3,16 @@ import {
   type ContainerNode,
   syncedContainerDocumentObjectSyncState,
 } from "@tearleads/client-sdk";
-import { cleanup, fireEvent, render } from "@testing-library/react";
+import { cleanup, fireEvent, render, waitFor } from "@testing-library/react";
+import {
+  ExplorerInfoContainerRow,
+  getGoToContainerAction,
+} from "../document/ExplorerInfoContainerRow";
 import { ExplorerNewStructuredDocumentPanel } from "../document/ExplorerNewStructuredDocumentPanel";
+import {
+  INITIAL_EXPLORER_AUTO_FOCUS_STATE,
+  transitionExplorerAutoFocus,
+} from "../explorerAutoFocusMachine";
 
 afterEach(cleanup);
 
@@ -58,4 +66,113 @@ test("ExplorerNewStructuredDocumentPanel supports filter ArrowDown, 2D tile arro
   expect((searchInput as HTMLInputElement).value).toBe("note");
   fireEvent.keyDown(searchInput, { key: "Escape" });
   expect((searchInput as HTMLInputElement).value).toBe("");
+});
+
+test("ExplorerNewStructuredDocumentPanel steps ArrowDown and ArrowUp by measured tile row columns", async () => {
+  const originalRect = HTMLElement.prototype.getBoundingClientRect;
+  HTMLElement.prototype.getBoundingClientRect = function mockRect() {
+    if (this.hasAttribute("data-keyboard-item-index")) {
+      const idx = Number(this.getAttribute("data-keyboard-item-index"));
+      const row = Math.floor(idx / 2);
+      return {
+        bottom: row * 100 + 80,
+        height: 80,
+        left: (idx % 2) * 120,
+        right: (idx % 2) * 120 + 100,
+        toJSON: () => ({}),
+        top: row * 100,
+        width: 100,
+        x: (idx % 2) * 120,
+        y: row * 100,
+      };
+    }
+    return originalRect.call(this);
+  };
+
+  try {
+    const view = render(
+      <ExplorerNewStructuredDocumentPanel
+        onCreateDocument={() => {}}
+        selectedNode={rootNode}
+      />,
+    );
+    const tiles = view.container.querySelectorAll<HTMLButtonElement>(
+      ".explorer-document-type-button",
+    );
+    const tile0 = tiles[0];
+    const tile2 = tiles[2];
+    if (!tile0 || !tile2) {
+      throw new Error(
+        "Expected at least three structured document type tiles.",
+      );
+    }
+
+    tile0.focus();
+    await waitFor(() => {
+      fireEvent.keyDown(tile0, { key: "ArrowDown" });
+      expect(document.activeElement).toBe(tile2);
+    });
+    fireEvent.keyDown(tile2, { key: "ArrowUp" });
+    expect(document.activeElement).toBe(tile0);
+  } finally {
+    HTMLElement.prototype.getBoundingClientRect = originalRect;
+  }
+});
+
+test("transitionExplorerAutoFocus drops originId after reaching targetId so returning to origin clears auto-focus", () => {
+  const awaiting = transitionExplorerAutoFocus(
+    INITIAL_EXPLORER_AUTO_FOCUS_STATE,
+    { originId: "root", targetId: "archive", type: "request" },
+  );
+  expect(awaiting).toEqual({
+    originId: "root",
+    status: "awaiting-target",
+    targetId: "archive",
+  });
+
+  // Still on origin while navigation commits: remains awaiting-target.
+  expect(
+    transitionExplorerAutoFocus(awaiting, {
+      inContainerView: true,
+      selectedId: "root",
+      type: "sync-route",
+    }),
+  ).toBe(awaiting);
+
+  // Arrived at archive: promotes to ready and drops originId.
+  const ready = transitionExplorerAutoFocus(awaiting, {
+    inContainerView: true,
+    selectedId: "archive",
+    type: "sync-route",
+  });
+  expect(ready).toEqual({ status: "ready", targetId: "archive" });
+
+  // Navigating back to root before archive consumed focus MUST clear to idle.
+  const returnedToOrigin = transitionExplorerAutoFocus(ready, {
+    inContainerView: true,
+    selectedId: "root",
+    type: "sync-route",
+  });
+  expect(returnedToOrigin).toEqual({ status: "idle" });
+});
+
+test("ExplorerInfoContainerRow keeps its row actions kebab keyboard-tabbable", () => {
+  const view = render(
+    <ul>
+      <ExplorerInfoContainerRow
+        actions={[
+          getGoToContainerAction({
+            available: true,
+            containerId: "folder-1",
+            setSelectedId: () => {},
+          }),
+        ]}
+        containerId="folder-1"
+        icon={null}
+        label="Projects"
+      />
+    </ul>,
+  );
+  const kebab = view.getByRole("button", { name: "Actions for Projects" });
+  expect(kebab.tabIndex).toBe(0);
 });

@@ -31,13 +31,37 @@ function getDocumentTypeKey(
   return definition.kind;
 }
 
+function countFirstRowTiles(items: HTMLElement[]): number {
+  const firstRect = items[0]?.getBoundingClientRect();
+  if (!firstRect || firstRect.height <= 0) {
+    return 0;
+  }
+  let columns = 0;
+  for (const item of items) {
+    if (Math.abs(item.getBoundingClientRect().top - firstRect.top) >= 2) {
+      break;
+    }
+    columns += 1;
+  }
+  return columns;
+}
+
 function measureGridColumns(grid: HTMLDivElement | null): number {
   if (!grid) {
     return 1;
   }
-  const template = getComputedStyle(grid).gridTemplateColumns;
-  const count = template.trim().split(/\s+/).filter(Boolean).length;
-  return Math.max(1, count);
+  const items = Array.from(
+    grid.querySelectorAll<HTMLElement>("[data-keyboard-item-key]"),
+  );
+  const measured = countFirstRowTiles(items);
+  if (measured >= 1) {
+    return measured;
+  }
+  const template = getComputedStyle(grid).gridTemplateColumns.trim();
+  if (template && !/[()]/.test(template)) {
+    return Math.max(1, template.split(/\s+/).filter(Boolean).length);
+  }
+  return 1;
 }
 
 function handleDocumentTypeSearchKeyDown(params: {

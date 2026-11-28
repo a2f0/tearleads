@@ -12,7 +12,7 @@ import type {
   OrganizationDirectoryAndGroups,
 } from "@tearleads/client-sdk";
 import type { ContainerSystemSlot } from "@tearleads/validators/containerSystemSlot";
-import { type MouseEvent, useCallback, useState } from "react";
+import { type MouseEvent, useCallback, useEffect, useReducer } from "react";
 import { ContainerDocumentView } from "../../../document-types/container-views/ContainerDocumentView";
 import { ContainerPrimaryDocumentField } from "../../../document-types/container-views/ContainerPrimaryDocumentField";
 import type { DocumentAvatarSource } from "../../../document-types/shared/avatar/documentAvatarSource";
@@ -44,6 +44,10 @@ import {
   isExplorerDocumentViewRoute,
 } from "./ExplorerDocumentRouteDetail";
 import { ExplorerSectionsPanel } from "./ExplorerSectionsPanel";
+import {
+  INITIAL_EXPLORER_AUTO_FOCUS_STATE,
+  transitionExplorerAutoFocus,
+} from "./explorerAutoFocusMachine";
 import type { ExplorerDocumentVersionCopy } from "./history/useExplorerDocumentVersionCopy";
 
 type ExplorerNewStructuredDocumentRouteState = Extract<
@@ -219,30 +223,33 @@ function isContainerReadOnly(
 }
 
 export function ExplorerDetailPanel(params: ExplorerDetailPanelProps) {
-  const [pendingAutoFocus, setPendingAutoFocus] = useState<{
-    originId: string | null;
-    targetId: string;
-  } | null>(null);
+  const [autoFocusState, dispatchAutoFocus] = useReducer(
+    transitionExplorerAutoFocus,
+    INITIAL_EXPLORER_AUTO_FOCUS_STATE,
+  );
   const selectedId = params.selectedNode?.id ?? null;
+  const inContainerView =
+    params.route.view === "selection" && params.selectedDocument === undefined;
+  const effectiveAutoFocus = transitionExplorerAutoFocus(autoFocusState, {
+    inContainerView,
+    selectedId,
+    type: "sync-route",
+  });
 
-  if (
-    pendingAutoFocus !== null &&
-    (params.selectedDocument !== undefined ||
-      params.route.view !== "selection" ||
-      (selectedId !== pendingAutoFocus.targetId &&
-        selectedId !== pendingAutoFocus.originId))
-  ) {
-    setPendingAutoFocus(null);
-  }
+  useEffect(() => {
+    if (effectiveAutoFocus !== autoFocusState) {
+      dispatchAutoFocus({ inContainerView, selectedId, type: "sync-route" });
+    }
+  }, [autoFocusState, effectiveAutoFocus, inContainerView, selectedId]);
 
   const handleKeyboardOpenContainer = useCallback(
-    (containerId: string) => {
-      setPendingAutoFocus({ originId: selectedId, targetId: containerId });
+    (targetId: string) => {
+      dispatchAutoFocus({ originId: selectedId, targetId, type: "request" });
     },
     [selectedId],
   );
   const handleAutoFocusListConsumed = useCallback(() => {
-    setPendingAutoFocus(null);
+    dispatchAutoFocus({ type: "consume" });
   }, []);
 
   return renderExplorerRouteDetail({
@@ -250,7 +257,8 @@ export function ExplorerDetailPanel(params: ExplorerDetailPanelProps) {
     onAutoFocusListConsumed: handleAutoFocusListConsumed,
     onKeyboardOpenContainer: handleKeyboardOpenContainer,
     shouldAutoFocusList:
-      pendingAutoFocus !== null && selectedId === pendingAutoFocus.targetId,
+      effectiveAutoFocus.status === "ready" &&
+      selectedId === effectiveAutoFocus.targetId,
   });
 }
 

@@ -133,8 +133,32 @@ function resolveEffectiveContentTarget(
     : null;
 }
 
+function focusPrecedingHostChrome(
+  event: ReactKeyboardEvent<HTMLElement>,
+  root: HTMLElement,
+  content: HTMLElement,
+): boolean {
+  let preceding: HTMLElement | null = null;
+  for (const candidate of findTabbableElements(root)) {
+    if (
+      !content.contains(candidate) &&
+      (content.compareDocumentPosition(candidate) &
+        Node.DOCUMENT_POSITION_PRECEDING) !==
+        0
+    ) {
+      preceding = candidate;
+    }
+  }
+  if (!preceding) {
+    return false;
+  }
+  preceding.focus();
+  return consumeKeyEvent(event);
+}
+
 function handleContentTab(
   event: ReactKeyboardEvent<HTMLElement>,
+  root: HTMLElement,
   content: HTMLElement,
   sidebar: HTMLElement | null,
   target: HTMLElement,
@@ -159,20 +183,27 @@ function handleContentTab(
     // Focus is inside table/grid header chrome; keep native Tab traversal.
     return false;
   }
+  const allIndex = allTabbables.indexOf(effectiveTarget);
   const direction: -1 | 1 = event.shiftKey ? -1 : 1;
   const neighbor = flowTabbables[flowIndex + direction];
   if (neighbor) {
     return focusNeighborSkippingHeaderChrome(
       event,
       allTabbables,
-      allTabbables.indexOf(effectiveTarget),
+      allIndex,
       neighbor,
       direction,
     );
   }
   // Never wrap forward Tab from the end of content back into sidebar: allow
   // Tab to advance naturally to footers, taskbars, and sibling windows.
-  return event.shiftKey ? focusSidebarFallback(event, sidebar) : false;
+  if (!event.shiftKey) {
+    return false;
+  }
+  if (sidebar) {
+    return focusSidebarFallback(event, sidebar);
+  }
+  return allIndex > 0 ? focusPrecedingHostChrome(event, root, content) : false;
 }
 
 function focusPaneOnEvent(
@@ -203,7 +234,7 @@ function handleTabPaneSwitch(
     return handleSidebarForwardTab(event, sidebar, content, target);
   }
   return content?.contains(target)
-    ? handleContentTab(event, content, sidebar, target)
+    ? handleContentTab(event, root, content, sidebar, target)
     : false;
 }
 

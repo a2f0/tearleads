@@ -114,11 +114,15 @@ export function findActiveRovingItem(
  * control, else the pane container itself when programmatically focusable.
  */
 export function focusPaneTarget(pane: HTMLElement): boolean {
+  const hostDialog = pane.closest('[role="dialog"], [role="alertdialog"]');
   const primaries = pane.querySelectorAll<HTMLElement>(
     `[${KEYBOARD_PANE_PRIMARY_ATTR}="true"]`,
   );
   for (const primary of primaries) {
-    if (isHiddenOrInert(primary)) {
+    if (
+      isHiddenOrInert(primary) ||
+      primary.closest('[role="dialog"], [role="alertdialog"]') !== hostDialog
+    ) {
       continue;
     }
     const activeItem = findActiveRovingItem(primary);
@@ -145,7 +149,7 @@ export function focusPaneTarget(pane: HTMLElement): boolean {
     return true;
   }
 
-  if (pane.tabIndex >= -1) {
+  if (pane.hasAttribute("tabindex") || pane.tabIndex >= 0) {
     pane.focus();
     return true;
   }

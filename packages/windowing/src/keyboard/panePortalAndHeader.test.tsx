@@ -418,3 +418,59 @@ test("RoutedPane supports Tab/F6 pane navigation, Alt+ArrowLeft back, and non-tr
     restoreTablet();
   }
 });
+
+test("single-pane window Shift+Tab from first table item skips thead straight to window chrome", async () => {
+  function SinglePaneTableWindow() {
+    const { create } = useWindowActions();
+    useEffect(() => {
+      function TableOnlyApp() {
+        return (
+          <table
+            {...{
+              [KEYBOARD_COMPOSITE_ATTR]: "true",
+              [KEYBOARD_PANE_PRIMARY_ATTR]: "true",
+            }}
+          >
+            <thead>
+              <tr>
+                <th>
+                  <button type="button">Sort Header</button>
+                </th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td>
+                  <button
+                    {...{ [KEYBOARD_ITEM_ATTR]: "row-1" }}
+                    tabIndex={0}
+                    type="button"
+                  >
+                    Single Pane Row 1
+                  </button>
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        );
+      }
+      create("Search", 0, 0, TableOnlyApp);
+    }, [create]);
+    return <RenderedWindows />;
+  }
+
+  const view = render(
+    <WindowStateProvider>
+      <SinglePaneTableWindow />
+    </WindowStateProvider>,
+  );
+
+  const row1 = await view.findByRole("button", { name: "Single Pane Row 1" });
+  const sortHeader = view.getByRole("button", { name: "Sort Header" });
+  row1.focus();
+
+  // Shift+Tab from row 1 with no sidebar skips Sort Header to preceding window chrome.
+  expect(fireEvent.keyDown(row1, { key: "Tab", shiftKey: true })).toBe(false);
+  expect(document.activeElement).not.toBe(sortHeader);
+  expect(document.activeElement).not.toBe(row1);
+});

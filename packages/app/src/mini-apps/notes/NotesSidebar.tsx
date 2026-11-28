@@ -194,6 +194,7 @@ function NotesList({
                   handleNoteContextMenu(event, note.id)
                 }
                 rowName={title}
+                tabIndex={-1}
               />
             </MiniAppVirtualListRow>
           );
