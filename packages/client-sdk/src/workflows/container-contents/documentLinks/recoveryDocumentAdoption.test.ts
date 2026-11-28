@@ -1,9 +1,8 @@
 import { expect, test } from "bun:test";
 import { withTestExecSql } from "../../../../test/helpers/data/withTestExecSql";
 import {
-  listPendingCreateDocumentIds,
   sqlDocumentsPersistence,
-  upsertDiscoveredDocuments,
+  upsertDiscoveredDocumentsWithDeferredIds,
 } from "../../../data/persistence/documents/documentsPersistence";
 import { mapPendingCreateLocalIds } from "../../../data/persistence/documents/internal/pendingCreateAdoption";
 import { getClientSQLitePersistenceRuntime } from "../../../data/sqlite/sqlitePersistenceRuntime";
@@ -90,35 +89,36 @@ test("discovery defers unsynced recovery documents and legacy same-id rows witho
     expect(pendingCreates.get(distinctRemoteId)).toBe(distinctLocalId);
     expect(pendingCreates.get(legacyUnsyncedId)).toBe(legacyUnsyncedId);
 
-    const summaries = await upsertDiscoveredDocuments(execSql, [
-      {
-        accessEpoch: 2,
-        accessStateHash: "attacker-manifest-hash",
-        containerId: attackerContainerId,
-        createdAt: "2026-09-12T02:00:00.000Z",
-        documentId: sameIdDoc,
-        effectiveAccessLevel: "write",
-        linkedContainerIds: [attackerContainerId],
-      },
-      {
-        accessEpoch: 1,
-        accessStateHash: "peer-recovered-hash",
-        containerId: victimContainerId,
-        createdAt: "2026-09-12T02:00:00.000Z",
-        documentId: distinctRemoteId,
-        effectiveAccessLevel: "admin",
-        linkedContainerIds: [victimContainerId],
-      },
-      {
-        accessEpoch: 1,
-        accessStateHash: "legacy-hash",
-        containerId: attackerContainerId,
-        createdAt: "2026-09-12T02:00:00.000Z",
-        documentId: legacyUnsyncedId,
-        effectiveAccessLevel: "write",
-        linkedContainerIds: [attackerContainerId],
-      },
-    ]);
+    const { deferredDocumentIds, summaries } =
+      await upsertDiscoveredDocumentsWithDeferredIds(execSql, [
+        {
+          accessEpoch: 2,
+          accessStateHash: "attacker-manifest-hash",
+          containerId: attackerContainerId,
+          createdAt: "2026-09-12T02:00:00.000Z",
+          documentId: sameIdDoc,
+          effectiveAccessLevel: "write",
+          linkedContainerIds: [attackerContainerId],
+        },
+        {
+          accessEpoch: 1,
+          accessStateHash: "peer-recovered-hash",
+          containerId: victimContainerId,
+          createdAt: "2026-09-12T02:00:00.000Z",
+          documentId: distinctRemoteId,
+          effectiveAccessLevel: "admin",
+          linkedContainerIds: [victimContainerId],
+        },
+        {
+          accessEpoch: 1,
+          accessStateHash: "legacy-hash",
+          containerId: attackerContainerId,
+          createdAt: "2026-09-12T02:00:00.000Z",
+          documentId: legacyUnsyncedId,
+          effectiveAccessLevel: "write",
+          linkedContainerIds: [attackerContainerId],
+        },
+      ]);
 
     expect(summaries).toEqual([
       expect.objectContaining({
@@ -176,9 +176,8 @@ test("discovery defers unsynced recovery documents and legacy same-id rows witho
       },
     ]);
 
-    const deferredIds = await listPendingCreateDocumentIds(execSql);
     // Even if summaries are cloned/mapped or links have a different length/order,
-    // explicit deferredIds keeps recoveryDocumentId and legacy same-id links deferred.
+    // explicit deferredDocumentIds keeps recoveryDocumentId and legacy same-id links deferred.
     const filteredLinks = await withoutDeferredDocumentLinks(
       [
         { containerIds: [victimContainerId], documentId: distinctRemoteId },
@@ -187,7 +186,7 @@ test("discovery defers unsynced recovery documents and legacy same-id rows witho
         { containerIds: [attackerContainerId], documentId: legacyUnsyncedId },
       ],
       summaries.map((entry) => ({ ...entry })),
-      deferredIds,
+      deferredDocumentIds,
     );
     expect(filteredLinks).toEqual([
       { containerIds: [victimContainerId], documentId: "unrelated-doc-id" },

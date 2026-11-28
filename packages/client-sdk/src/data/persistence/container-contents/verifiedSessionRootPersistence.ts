@@ -20,20 +20,21 @@ export async function saveVerifiedSessionRole(
   role: StoredVerifiedSessionRole,
 ): Promise<void> {
   await ensureSqlTables(execSql, verifiedSessionRootTables);
-  const { db } = getClientSQLitePersistenceRuntime(execSql);
-  await db
-    .insert(verifiedSessionRoots)
-    .values({
-      containerId: role.containerId,
-      createSignerUserId: role.createSignerUserId,
-      organizationId: role.organizationId,
-      parentId: role.parentId,
-      rootContainerId: role.rootContainerId,
-      rootCreateSignerUserId: role.rootCreateSignerUserId,
-      systemSlot: role.systemSlot,
-    })
-    .onConflictDoNothing()
-    .run();
+  await getClientSQLitePersistenceRuntime(execSql).runMutation(async (db) => {
+    await db
+      .insert(verifiedSessionRoots)
+      .values({
+        containerId: role.containerId,
+        createSignerUserId: role.createSignerUserId,
+        organizationId: role.organizationId,
+        parentId: role.parentId,
+        rootContainerId: role.rootContainerId,
+        rootCreateSignerUserId: role.rootCreateSignerUserId,
+        systemSlot: role.systemSlot,
+      })
+      .onConflictDoNothing()
+      .run();
+  });
 }
 
 export async function loadVerifiedSessionRoles(

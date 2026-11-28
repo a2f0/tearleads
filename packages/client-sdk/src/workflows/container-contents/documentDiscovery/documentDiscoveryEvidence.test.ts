@@ -241,13 +241,16 @@ for (const available of [true, false]) {
         ),
         upsertDiscoveredDocuments: async (values) => {
           inputs.push(...values);
-          return values.map((value) => ({
-            id: value.documentId,
-            documentId: value.documentId,
-            containerId: value.containerId,
-            title: "doc",
-            updatedAt: at,
-          }));
+          return {
+            deferredDocumentIds: new Set(),
+            summaries: values.map((value) => ({
+              id: value.documentId,
+              documentId: value.documentId,
+              containerId: value.containerId,
+              title: "doc",
+              updatedAt: at,
+            })),
+          };
         },
         replaceDocumentLinksBatch: async () => {},
         oweListedDocumentReads: async () => [],

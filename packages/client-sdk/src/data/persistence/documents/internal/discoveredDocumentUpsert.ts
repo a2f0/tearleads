@@ -77,12 +77,18 @@ function nextDiscoveredDocument(
   };
 }
 
+export interface UpsertedDiscoveredDocuments {
+  readonly deferredDocumentIds: ReadonlySet<string>;
+  readonly summaries: DocumentSummary[];
+}
+
 /** One discovered document, read and written on its own (the per-row path). */
 async function upsertDiscoveredDocumentWithExec(
   execSql: ExecSql,
   input: DiscoveredDocumentInput,
   pendingCreates: ReadonlyMap<string, string>,
   tx: ClientSQLiteTransactionScope,
+  deferredDocumentIds: Set<string>,
 ): Promise<DocumentSummary> {
   if (await hasDocumentPurgeCheckpointInTransaction(tx, input.documentId)) {
     throw purgedDocumentError();
@@ -95,6 +101,7 @@ async function upsertDiscoveredDocumentWithExec(
   if (!existingLocalId && pendingLocalId) {
     const pending = await loadPendingCreateSummary(execSql, pendingLocalId);
     if (!pending) throw new Error("Pending create projection is unavailable");
+    deferredDocumentIds.add(input.documentId);
     return pending;
   }
   const existingDocument =
@@ -126,8 +133,9 @@ async function upsertDiscoveredDocumentsPerRow(
   inputs: ReadonlyArray<DiscoveredDocumentInput>,
   pendingCreates: ReadonlyMap<string, string>,
   tx: ClientSQLiteTransactionScope,
-): Promise<DocumentSummary[]> {
+): Promise<UpsertedDiscoveredDocuments> {
   const summaries: DocumentSummary[] = [];
+  const deferredDocumentIds = new Set<string>();
   for (const input of inputs) {
     summaries.push(
       await upsertDiscoveredDocumentWithExec(
@@ -135,14 +143,15 @@ async function upsertDiscoveredDocumentsPerRow(
         input,
         pendingCreates,
         tx,
+        deferredDocumentIds,
       ),
     );
   }
-  return summaries;
+  return { deferredDocumentIds, summaries };
 }
 
 type DiscoveryTarget =
-  | { kind: "pending"; summary: DocumentSummary }
+  | { documentId: string; kind: "pending"; summary: DocumentSummary }
   | { input: DiscoveredDocumentInput; kind: "write"; localId: string };
 
 /**
@@ -172,7 +181,11 @@ async function resolveDiscoveryTargets(
       const pending = await loadPendingCreateSummary(execSql, pendingLocalId);
       if (!pending) throw new Error("Pending create projection is unavailable");
       pendingLocalIds.add(pendingLocalId);
-      targets.push({ kind: "pending", summary: pending });
+      targets.push({
+        documentId: input.documentId,
+        kind: "pending",
+        summary: pending,
+      });
       continue;
     }
     targets.push({
@@ -244,7 +257,7 @@ export async function upsertDiscoveredDocumentsInTransaction(
   inputs: ReadonlyArray<DiscoveredDocumentInput>,
   pendingCreates: ReadonlyMap<string, string>,
   tx: ClientSQLiteTransactionScope,
-): Promise<DocumentSummary[]> {
+): Promise<UpsertedDiscoveredDocuments> {
   const documentIds = inputs.map((input) => input.documentId);
   if (new Set(documentIds).size !== documentIds.length) {
     return upsertDiscoveredDocumentsPerRow(execSql, inputs, pendingCreates, tx);
@@ -261,10 +274,18 @@ export async function upsertDiscoveredDocumentsInTransaction(
   const writes = targets.flatMap((target) =>
     target.kind === "write" ? [target] : [],
   );
+  const deferredDocumentIds = new Set<string>(
+    targets.flatMap((target) =>
+      target.kind === "pending" ? [target.documentId] : [],
+    ),
+  );
   if (writes.length === 0) {
-    return targets.flatMap((target) =>
-      target.kind === "pending" ? [target.summary] : [],
-    );
+    return {
+      deferredDocumentIds,
+      summaries: targets.flatMap((target) =>
+        target.kind === "pending" ? [target.summary] : [],
+      ),
+    };
   }
   const states = await loadStoredDocumentStates(
     execSql,
@@ -292,10 +313,13 @@ export async function upsertDiscoveredDocumentsInTransaction(
     tx,
   });
   if (saved.size !== planned.size) throw fenceSkippedError();
-  return targets.map((target) => {
-    if (target.kind === "pending") return target.summary;
-    const write = planned.get(target.localId);
-    if (!write) throw new Error("Discovered document write is missing");
-    return toDocumentSummary(write.document, write.updatedAt);
-  });
+  return {
+    deferredDocumentIds,
+    summaries: targets.map((target) => {
+      if (target.kind === "pending") return target.summary;
+      const write = planned.get(target.localId);
+      if (!write) throw new Error("Discovered document write is missing");
+      return toDocumentSummary(write.document, write.updatedAt);
+    }),
+  };
 }

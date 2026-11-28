@@ -8,6 +8,7 @@ import {
   principalPolicyBundles,
   principalPolicyCheckpoints,
   supersededContainerBindings,
+  verifiedSessionRoots,
 } from "../../data/sqlite/schema";
 import { containerSyncWatermarks } from "../../data/sqlite/schema/containerSyncWatermarkSchema";
 import { documentProjection } from "../../data/sqlite/schema/documentProjectionSchema";
@@ -17,6 +18,10 @@ import {
 } from "../../data/sqlite/schema/documentRecordSchema";
 import { getClientSQLitePersistenceRuntime } from "../../data/sqlite/sqlitePersistenceRuntime";
 import { ensureSqlTables } from "../../data/sqlite/sqlTableSchema";
+import {
+  hydrateOfflineSessionRoles,
+  isVerifiedSessionRootContainer,
+} from "../container-contents/remoteHydration/destination/destinationRoleCache";
 import { clearRemoteSyncState } from "./remoteReset";
 
 const STALE = "2026-08-01T00:00:00.000Z";
@@ -117,6 +122,28 @@ test("remote reset rebinds only the purged organization to its replacement", asy
       },
     ]);
 
+    await db.insert(verifiedSessionRoots).values([
+      {
+        containerId: "old-root",
+        createSignerUserId: "user-1",
+        organizationId: "org-old",
+        parentId: null,
+        rootContainerId: "old-root",
+        rootCreateSignerUserId: "user-1",
+        systemSlot: null,
+      },
+      {
+        containerId: "keep-root",
+        createSignerUserId: "user-1",
+        organizationId: "org-keep",
+        parentId: null,
+        rootContainerId: "keep-root",
+        rootCreateSignerUserId: "user-1",
+        systemSlot: null,
+      },
+    ]);
+    await hydrateOfflineSessionRoles(execSql);
+
     await clearRemoteSyncState(execSql, {
       organizationId: "org-old",
       replacement: {
@@ -194,6 +221,26 @@ test("remote reset rebinds only the purged organization to its replacement", asy
         })
         .from(supersededContainerBindings),
     ).toEqual([{ containerId: "old-root", organizationId: "org-old" }]);
+    expect(await db.select().from(verifiedSessionRoots)).toEqual([
+      expect.objectContaining({
+        containerId: "keep-root",
+        organizationId: "org-keep",
+      }),
+    ]);
+    expect(
+      isVerifiedSessionRootContainer(
+        execSql,
+        { id: "old-root", organizationId: "org-old" },
+        "user-1",
+      ),
+    ).toBe(false);
+    expect(
+      isVerifiedSessionRootContainer(
+        execSql,
+        { id: "keep-root", organizationId: "org-keep" },
+        "user-1",
+      ),
+    ).toBe(true);
     expect(await db.select().from(documentHistoryCheckpoints)).toEqual([
       expect.objectContaining({ localId: "keep-local" }),
     ]);

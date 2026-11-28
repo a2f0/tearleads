@@ -234,15 +234,18 @@ export interface DiscoverContainerDocumentsOptions
   upsertDiscoveredDocuments: (
     inputs: ReadonlyArray<DiscoveredDocumentInput>,
     stillCurrent: () => Promise<boolean>,
-  ) => Promise<ReadonlyArray<DocumentSummary>>;
-  /**
-   * Optional remote document ids held by unsynced local rows (`documentId IS
-   * NULL`), including `recoveryDocumentId` after a remote reset, so discovery
-   * link replacement defers them explicitly without coupling to summary shape.
-   */
-  listPendingCreateDocumentIds?:
-    | (() => Promise<ReadonlySet<string>>)
-    | undefined;
+  ) => Promise<UpsertedDiscoveredDocumentsResult>;
+}
+
+/**
+ * Result of upserting verified discovered documents: the resulting summaries
+ * plus the exact set of remote document ids deferred to unsynced local rows
+ * (including `recoveryDocumentId` after remote reset) so link replacement
+ * never applies links for deferred rows.
+ */
+export interface UpsertedDiscoveredDocumentsResult {
+  readonly deferredDocumentIds: ReadonlySet<string>;
+  readonly summaries: ReadonlyArray<DocumentSummary>;
 }
 
 /** What one applied listing durably records for its lane. */

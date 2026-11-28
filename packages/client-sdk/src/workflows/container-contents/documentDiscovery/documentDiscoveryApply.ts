@@ -131,13 +131,12 @@ export async function applyListedContainerDocuments(
   );
   if (owedDocumentIds === null) return SUPERSEDED;
   const verifiedInputs = verification.inputs;
-  const discoveredDocuments = verifiedInputs.length
-    ? await upsertDiscoveredDocuments(verifiedInputs, verification.isCurrent)
-    : [];
+  const { deferredDocumentIds, summaries: discoveredDocuments } =
+    verifiedInputs.length
+      ? await upsertDiscoveredDocuments(verifiedInputs, verification.isCurrent)
+      : { deferredDocumentIds: new Set<string>(), summaries: [] };
 
   if (verifiedInputs.length) {
-    const pendingCreateDocumentIds =
-      await options.listPendingCreateDocumentIds?.();
     await options.replaceDocumentLinksBatch(
       await withoutDeferredDocumentLinks(
         verifiedInputs.map((document) => ({
@@ -146,7 +145,7 @@ export async function applyListedContainerDocuments(
           containerIds: document.linkedContainerIds,
         })),
         discoveredDocuments,
-        pendingCreateDocumentIds,
+        deferredDocumentIds,
       ),
       verification.isCurrent,
     );

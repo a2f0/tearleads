@@ -110,7 +110,10 @@ test("a write queued behind the pause is skipped", async () => {
     await cleanup;
 
     const [documents] = await writes;
-    expect(documents).toEqual([]);
+    expect(documents).toEqual({
+      deferredDocumentIds: new Set(),
+      summaries: [],
+    });
     expect(await loadWatermark(execSql)).toBeNull();
   });
 });
@@ -146,7 +149,7 @@ test("a pause set and cleared around the debt write stops the listing", async ()
       },
       upsertDiscoveredDocuments: async () => {
         applied.push("documents");
-        return [];
+        return { deferredDocumentIds: new Set(), summaries: [] };
       },
     } as unknown as ContainerDocumentDiscoveryLane;
 

@@ -25,6 +25,7 @@ import { isRemoteResetSyncCursor } from "./remoteResetCursorScope";
 // Container Contents' part of a remote reset. The sync remote reset calls these
 // in one transaction: it forgets the organization's server state, strips server
 // identity from the folders it keeps, and queues them to be created again.
+export { clearSessionRolesForOrganization } from "../remoteHydration/destination/destinationRoleCache";
 export { clearRemoteResetSyncCursors } from "./remoteResetCursorScope";
 
 const CONTAINER_CREATE_INTENT_TYPE = "container.create";

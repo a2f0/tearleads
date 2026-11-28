@@ -12,6 +12,7 @@ import {
   clearDocumentPlacementsForRemoteReset,
   clearDormantContainerMetadataForRemoteReset,
   clearRemoteResetSyncCursors,
+  clearSessionRolesForOrganization,
   queueContainerCreatesForRemoteReset,
   resetContainerServerIdentity,
 } from "../container-contents/remoteReset/containerRemoteReset";
@@ -171,7 +172,9 @@ export async function clearRemoteSyncState(
         });
       };
       if (!canCommit) {
-        return runtime.transaction(resetInTransaction);
+        const result = await runtime.transaction(resetInTransaction);
+        clearSessionRolesForOrganization(execSql, reset.organizationId);
+        return result;
       }
       const outcome = await runtime.guardedTransaction(
         resetInTransaction,
@@ -180,6 +183,7 @@ export async function clearRemoteSyncState(
       if (!outcome.committed || !outcome.result) {
         throw new Error("Remote sync reset aborted: session identity changed");
       }
+      clearSessionRolesForOrganization(execSql, reset.organizationId);
       return outcome.result;
     },
   );

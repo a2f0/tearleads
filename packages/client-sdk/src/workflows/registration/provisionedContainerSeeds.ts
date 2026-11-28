@@ -147,13 +147,20 @@ async function seedInProvisioningScope(
     organizationId,
   });
   if (!scopeCurrent()) return;
+  const seeded: Array<{
+    readonly identity: { readonly id: string; readonly organizationId: string };
+    readonly role: DestinationRole;
+  }> = [];
   for (const seed of acknowledged) {
     const role = provisionedDestinationRole({ metadataSlot, root, seed });
     if (!role) continue;
     const identity = { id: seed.plan.containerId, organizationId };
     rememberDestinationRole(execSql, identity, role);
+    seeded.push({ identity, role });
+  }
+  for (const entry of seeded) {
     if (!scopeCurrent()) return;
-    await persistVerifiedSessionRole(execSql, identity, role);
+    await persistVerifiedSessionRole(execSql, entry.identity, entry.role);
   }
 }
 

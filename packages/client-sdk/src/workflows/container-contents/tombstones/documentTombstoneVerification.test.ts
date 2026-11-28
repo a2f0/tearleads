@@ -185,13 +185,16 @@ for (const listedContainer of [
         ),
         upsertDiscoveredDocuments: async (values) => {
           inputs.push(...values);
-          return values.map((value) => ({
-            id: value.documentId,
-            documentId: value.documentId,
-            containerId: value.containerId,
-            title: "document",
-            updatedAt: at,
-          }));
+          return {
+            deferredDocumentIds: new Set(),
+            summaries: values.map((value) => ({
+              id: value.documentId,
+              documentId: value.documentId,
+              containerId: value.containerId,
+              title: "document",
+              updatedAt: at,
+            })),
+          };
         },
         replaceDocumentLinksBatch: async (values) => {
           links.push(...values);
@@ -247,7 +250,10 @@ test("a tampered listing head queues evidence before advancing its watermark", a
     },
   }));
   try {
-    const persist = mock(async () => []);
+    const persist = mock(async () => ({
+      deferredDocumentIds: new Set<string>(),
+      summaries: [],
+    }));
     const watermark = mock(async () => {});
     const replaceLinks = mock(async () => {});
     expect(

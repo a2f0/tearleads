@@ -46,6 +46,7 @@ const offlineSessionRolesByDatabase = new WeakMap<
   ExecSql,
   Map<string, OfflineSessionRole>
 >();
+const hydratedOfflineSessionDatabases = new WeakSet<ExecSql>();
 const MAX_ROLES = 1_000;
 
 function destinationKey(identity: DestinationIdentity): string {
@@ -159,19 +160,16 @@ export async function persistVerifiedSessionRole(
 
 /**
  * Loads durable `verified_session_roots` into the offline-only lookup cache on
- * cold start. Deliberately does NOT populate `rolesByDatabase` so online
- * hydration still runs full destination verification after a restart.
+ * cold start (once per database connection unless invalidated by a reset).
+ * Deliberately does NOT populate `rolesByDatabase` so online hydration still
+ * runs full destination verification after a restart.
  */
 export async function hydrateOfflineSessionRoles(
   execSql: ExecSql,
 ): Promise<void> {
+  if (hydratedOfflineSessionDatabases.has(execSql)) return;
   const rows = await loadVerifiedSessionRoles(execSql);
-  if (rows.length === 0) return;
-  let offlineCache = offlineSessionRolesByDatabase.get(execSql);
-  if (!offlineCache) {
-    offlineCache = new Map();
-    offlineSessionRolesByDatabase.set(execSql, offlineCache);
-  }
+  const offlineCache = new Map<string, OfflineSessionRole>();
   for (const row of rows) {
     offlineCache.set(
       destinationKey({
@@ -187,6 +185,30 @@ export async function hydrateOfflineSessionRoles(
       },
     );
   }
+  offlineSessionRolesByDatabase.set(execSql, offlineCache);
+  hydratedOfflineSessionDatabases.add(execSql);
+}
+
+function deleteKeysWithPrefix(
+  map: Map<string, unknown> | undefined,
+  prefix: string,
+): void {
+  if (!map) return;
+  for (const key of [...map.keys()]) {
+    if (key.startsWith(prefix)) map.delete(key);
+  }
+}
+
+/** Drops in-memory verified destination and offline roles for a reset org. */
+export function clearSessionRolesForOrganization(
+  execSql: ExecSql,
+  organizationId: string,
+): void {
+  const prefix = `${JSON.stringify([organizationId, ""])}`.slice(0, -3);
+  deleteKeysWithPrefix(offlineSessionRolesByDatabase.get(execSql), prefix);
+  const liveRoles = rolesByDatabase.get(execSql);
+  deleteKeysWithPrefix(liveRoles?.fixed, prefix);
+  deleteKeysWithPrefix(liveRoles?.ordinary, prefix);
 }
 
 /**

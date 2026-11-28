@@ -21,7 +21,6 @@ import {
 import { loadLinkedDocumentSummaryRow } from "../../../data/persistence/container-contents/linkedDocumentSummary";
 import {
   applyContainerDocumentTombstones as applyPersistedContainerDocumentTombstones,
-  listPendingCreateDocumentIds,
   sqlDocumentsPersistence,
   upsertDiscoveredDocuments,
 } from "../../../data/persistence/documents/documentsPersistence";
@@ -161,7 +160,6 @@ export interface ContainerDocumentQueries {
     containerId: string,
     listing: ContainerDocumentListingRecord,
   ): Promise<void>;
-  listPendingCreateDocumentIds(): Promise<ReadonlySet<string>>;
   upsertDiscoveredDocuments(
     inputs: ReadonlyArray<DiscoveredDocumentInput>,
     assertCurrent?: () => void,
@@ -465,9 +463,6 @@ export function createContainerDocumentQueriesFromRuntime(
         containerContentsSyncLane(containerId),
         { checked: listing.settled, watermark: listing.watermark },
       );
-    },
-    listPendingCreateDocumentIds() {
-      return listPendingCreateDocumentIds(execSql);
     },
     upsertDiscoveredDocuments(inputs, assertCurrent) {
       return upsertDiscoveredDocuments(execSql, inputs, assertCurrent);

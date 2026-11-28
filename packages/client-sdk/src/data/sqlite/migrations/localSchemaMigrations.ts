@@ -413,6 +413,24 @@ export const localSchemaMigrations: ReadonlyArray<LocalSchemaMigration> = [
     },
     version: 18,
   },
+  {
+    // Backfill durable creator roles from organization_founders on upgrade.
+    name: "backfill_verified_session_roots",
+    up: async (execSql, { hasTable }) => {
+      if (
+        !(await hasTable("containers")) ||
+        !(await hasTable("organization_founders"))
+      )
+        return;
+      await execSql(
+        'CREATE TABLE IF NOT EXISTS "verified_session_roots" ("organization_id" text NOT NULL, "container_id" text NOT NULL, "create_signer_user_id" text NOT NULL, "root_container_id" text NOT NULL, "root_create_signer_user_id" text NOT NULL, "parent_id" text, "system_slot" text, PRIMARY KEY("organization_id", "container_id"))',
+      );
+      await execSql(
+        'INSERT OR IGNORE INTO "verified_session_roots" ("organization_id", "container_id", "create_signer_user_id", "root_container_id", "root_create_signer_user_id", "parent_id", "system_slot") SELECT c."organization_id", c."id", f."user_id", c."id", f."user_id", NULL, NULL FROM "containers" c INNER JOIN "organization_founders" f ON f."organization_id" = c."organization_id" WHERE c."parent_id" IS NULL AND c."system_slot" IS NULL AND c."metadata_document_id" IS NOT NULL AND (SELECT COUNT(*) FROM "containers" c2 WHERE c2."organization_id" = c."organization_id" AND c2."parent_id" IS NULL AND c2."system_slot" IS NULL AND c2."metadata_document_id" IS NOT NULL) = 1',
+      );
+    },
+    version: 19,
+  },
 ];
 
 const STEP_NAME_PATTERN = /^[a-z0-9_]+$/;

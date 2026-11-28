@@ -9,8 +9,7 @@ import {
 import { ContainerDocumentTombstoneHoldRepository } from "../../../data/persistence/documents/containerDocumentTombstoneHoldRepository";
 import {
   applyContainerDocumentTombstones,
-  listPendingCreateDocumentIds,
-  upsertDiscoveredDocuments,
+  upsertDiscoveredDocumentsWithDeferredIds,
 } from "../../../data/persistence/documents/documentsPersistence";
 import { runSerializedSqlMutation } from "../../../data/sqlite/sqlExec";
 import type { ExecSql } from "../../../data/sqlite/sqlSchema";
@@ -21,7 +20,6 @@ type PauseGuardedDiscovery = Pick<
   DiscoverContainerDocumentsOptions,
   | "applyContainerDocumentTombstones"
   | "holdContainerDocumentTombstones"
-  | "listPendingCreateDocumentIds"
   | "oweListedDocumentReads"
   | "refuteContainerDocumentTombstoneHolds"
   | "recordContainerDocumentListing"
@@ -135,12 +133,11 @@ export function guardDocumentDiscoveryWrites(input: {
         },
         stillCurrent,
       ),
-    listPendingCreateDocumentIds: () =>
-      listPendingCreateDocumentIds(input.execSql),
     upsertDiscoveredDocuments: (inputs, stillCurrent) =>
       whileCurrent(
-        [],
-        (lockedExecSql) => upsertDiscoveredDocuments(lockedExecSql, inputs),
+        { deferredDocumentIds: new Set<string>(), summaries: [] },
+        (lockedExecSql) =>
+          upsertDiscoveredDocumentsWithDeferredIds(lockedExecSql, inputs),
         stillCurrent,
       ),
     async verifyDiscoveredDocuments(...args) {
