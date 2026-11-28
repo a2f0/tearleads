@@ -36,6 +36,7 @@ import {
 
 export interface CommitOrganizationGroupPolicyResult {
   readonly policy: CommitOrganizationGroupPolicyResponse;
+  readonly reactivatedTwoFactorRequiredUserIds: readonly string[];
   readonly replayed: boolean;
   readonly sharedWithYouUserIds: readonly string[];
 }
@@ -119,7 +120,6 @@ async function commitInTransaction(
     readonly organizationInput: PutPrincipalPolicyInput;
   },
 ): Promise<CommitOrganizationGroupPolicyResult> {
-  assertOrganizationTwoFactorStanding(input.organizationId);
   await lockOrganizationGroupMutationInTransaction(
     tx,
     input.organizationId,
@@ -129,6 +129,7 @@ async function commitInTransaction(
   if (outcome.response) {
     return {
       policy: outcome.response,
+      reactivatedTwoFactorRequiredUserIds: [],
       sharedWithYouUserIds: [],
       replayed: true,
     };
@@ -181,6 +182,13 @@ async function commitInTransaction(
   });
   return {
     policy: readModel ? { ...policy, readModel } : policy,
+    reactivatedTwoFactorRequiredUserIds: [
+      ...new Set([
+        ...(member?.reactivatedTwoFactorRequiredUserIds ?? []),
+        ...group.reactivatedTwoFactorRequiredUserIds,
+        ...organization.reactivatedTwoFactorRequiredUserIds,
+      ]),
+    ],
     replayed: false,
     sharedWithYouUserIds: [
       ...new Set([
@@ -213,6 +221,7 @@ export async function runCommitOrganizationGroupPolicyWorkflow(
   assertPutPrincipalPolicyRouteBinding(organizationInput);
 
   try {
+    assertOrganizationTwoFactorStanding(input.organizationId);
     return await runPrincipalHistoryTransaction(db, (tx) =>
       commitInTransaction(tx, {
         groupInput,

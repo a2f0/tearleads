@@ -131,7 +131,9 @@ export async function acceptTotpStep(
     readonly userId: string;
   },
 ): Promise<Date | null> {
-  if (!input.expectedSecretCiphertext) return null;
+  if (!input.expectedSecretCiphertext) {
+    throw new Error("expectedSecretCiphertext is required");
+  }
   const [row] = await executor
     .update(userTwoFactor)
     .set({
@@ -208,7 +210,9 @@ export async function recordFailedCode(
     readonly userId: string;
   },
 ): Promise<Date | null> {
-  if (!input.expectedSecretCiphertext) return null;
+  if (!input.expectedSecretCiphertext) {
+    throw new Error("expectedSecretCiphertext is required");
+  }
   const reachesLimit = sql`${userTwoFactor.failedAttempts} + 1 >= ${MAX_FAILED_ATTEMPTS}`;
   const lockedUntil = new Date(input.now.getTime() + LOCKOUT_MS);
   const [row] = await executor

@@ -196,18 +196,15 @@ async function rejectFailedEnrollment(input: {
   readonly now: Date;
   readonly record: TwoFactorRecord;
   readonly runtime: ApiServiceRuntime;
-  readonly step: number | null;
   readonly userId: string;
 }): Promise<never> {
-  if (input.step !== null) {
-    const latest = await loadTwoFactorRecord(input.runtime.db, input.userId);
-    if (latest?.enabledAt) {
-      throw new TwoFactorRequestError(
-        "Two-factor authentication is already turned on",
-        409,
-        TWO_FACTOR_ERROR_CODES.alreadyEnabled,
-      );
-    }
+  const latest = await loadTwoFactorRecord(input.runtime.db, input.userId);
+  if (latest?.enabledAt) {
+    throw new TwoFactorRequestError(
+      "Two-factor authentication is already turned on",
+      409,
+      TWO_FACTOR_ERROR_CODES.alreadyEnabled,
+    );
   }
   const lockedUntil = await recordFailedCode(input.runtime.db, {
     expectedSecretCiphertext: input.record.secretCiphertext,
@@ -265,7 +262,6 @@ export async function enableTwoFactor(
       now,
       record,
       runtime,
-      step,
       userId: caller.userId,
     });
   }

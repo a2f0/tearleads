@@ -233,6 +233,21 @@ test("principal policy reads, writes, envelopes, and history enforce organizatio
   ).toBe(200);
   expect(
     (
+      await routeApp.request(
+        `/organizations/${organizationId}/groups/${orgRow.adminGroupId}/policy-commit`,
+        {
+          method: "PUT",
+          headers: {
+            Authorization: `Bearer ${admin.token}`,
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify(compoundCommitBody),
+        },
+      )
+    ).status,
+  ).toBe(200);
+  expect(
+    (
       await routeApp.request(preparedOrgAdvance.path, {
         method: "PUT",
         headers: {

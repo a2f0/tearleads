@@ -16,6 +16,7 @@ import type { MiddlewareHandler } from "hono";
 import { Hono } from "hono";
 import type { SessionEnv } from "../../middleware/session";
 import type { PublishedRealtimeEvent } from "../../realtime/publishedRealtimeEvents";
+import type { RosterTwoFactorSessionStore } from "../../services/organizations/orgManager";
 import { getCurrentPrincipalPolicy } from "../../services/principals/getCurrentPrincipalPolicy";
 import { getPrincipalMemberEnvelopes } from "../../services/principals/getPrincipalMemberEnvelopes";
 import {
@@ -35,6 +36,30 @@ interface PrincipalPolicyRouteDeps {
   readonly publish: (event: PublishedRealtimeEvent) => Promise<void>;
   readonly requireAuth: MiddlewareHandler<SessionEnv>;
   readonly runtime: ApiServiceRuntime;
+  /** Sweeps unverified sessions for re-activated members whose 2FA requirement resumes. */
+  readonly sessions?: RosterTwoFactorSessionStore | undefined;
+}
+
+async function revokeUnverifiedSessionsForUsers(
+  sessions: RosterTwoFactorSessionStore | undefined,
+  userIds: readonly string[],
+): Promise<void> {
+  if (!sessions || userIds.length === 0) return;
+  await Promise.all(
+    userIds.map(async (userId) => {
+      const live = await sessions.listUserSessions({
+        currentToken: "",
+        userId,
+      });
+      await Promise.all(
+        live
+          .filter((session) => !session.twoFactorVerified)
+          .map((session) =>
+            sessions.destroyUserSession({ sessionId: session.id, userId }),
+          ),
+      );
+    }),
+  );
 }
 
 // A policy write can make a user newly reachable from a principal that already
@@ -126,6 +151,7 @@ export function createPrincipalPolicyRoute({
   publish,
   requireAuth,
   runtime,
+  sessions,
 }: PrincipalPolicyRouteDeps) {
   const principalPolicyRoute = new Hono<SessionEnv>();
 
@@ -153,7 +179,11 @@ export function createPrincipalPolicyRoute({
           },
           c.req.url,
         );
-        if (!result.replayed)
+        if (!result.replayed) {
+          await revokeUnverifiedSessionsForUsers(
+            sessions,
+            result.reactivatedTwoFactorRequiredUserIds,
+          );
           await publishPrincipalAccessChanges(
             publish,
             [
@@ -164,6 +194,7 @@ export function createPrincipalPolicyRoute({
             ],
             result.sharedWithYouUserIds,
           );
+        }
         return c.json<CommitOrganizationGroupPolicyResponse>(result.policy);
       } catch (error) {
         const response = toPrincipalPolicyErrorResponse(error);
@@ -177,7 +208,20 @@ export function createPrincipalPolicyRoute({
   registerPolicyReadRoute(principalPolicyRoute, readDeps);
   registerMemberEnvelopesReadRoute(principalPolicyRoute, readDeps);
   registerProjectionPolicyHistoryRoute(principalPolicyRoute, readDeps);
+  registerPutPrincipalPolicyRoute(principalPolicyRoute, {
+    publish,
+    requireAuth,
+    runtime,
+    sessions,
+  });
 
+  return principalPolicyRoute;
+}
+
+function registerPutPrincipalPolicyRoute(
+  principalPolicyRoute: Hono<SessionEnv>,
+  { publish, requireAuth, runtime, sessions }: PrincipalPolicyRouteDeps,
+): void {
   principalPolicyRoute.on(
     putPrincipalPolicyOperation.method,
     operationRoutePath(putPrincipalPolicyOperation),
@@ -201,6 +245,10 @@ export function createPrincipalPolicyRoute({
           },
           c.req.url,
         );
+        await revokeUnverifiedSessionsForUsers(
+          sessions,
+          result.reactivatedTwoFactorRequiredUserIds,
+        );
         await publishPrincipalAccessChanges(
           publish,
           [{ principalType, principalId }],
@@ -217,8 +265,6 @@ export function createPrincipalPolicyRoute({
       }
     },
   );
-
-  return principalPolicyRoute;
 }
 
 function registerPolicyReadRoute(

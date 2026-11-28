@@ -90,14 +90,17 @@ export async function loadOrganizationRosterEntry(input: {
   return entry ?? null;
 }
 
-export async function upsertActiveOrganizationRosterEntries(input: {
+async function upsertActiveOrganizationRosterEntriesWithStanding(input: {
   readonly executor: DatabaseSession;
   readonly organizationId: string;
   readonly userIds: readonly string[];
-}): Promise<string[]> {
+}): Promise<{
+  readonly activatedUserIds: string[];
+  readonly reactivatedTwoFactorRequiredUserIds: string[];
+}> {
   const userIds = uniqueSortedStrings(input.userIds);
   if (userIds.length === 0) {
-    return [];
+    return { activatedUserIds: [], reactivatedTwoFactorRequiredUserIds: [] };
   }
 
   const now = new Date();
@@ -134,9 +137,28 @@ export async function upsertActiveOrganizationRosterEntries(input: {
       // disableOrganizationRosterEntries), so an already-active row is clean.
       setWhere: ne(organizationRosterEntries.status, "active"),
     })
-    .returning({ userId: organizationRosterEntries.userId });
+    .returning({
+      twoFactorRequired: organizationRosterEntries.twoFactorRequired,
+      userId: organizationRosterEntries.userId,
+    });
 
-  return changedRows.map((row) => row.userId).sort();
+  return {
+    activatedUserIds: changedRows.map((row) => row.userId).sort(),
+    reactivatedTwoFactorRequiredUserIds: changedRows
+      .filter((row) => row.twoFactorRequired)
+      .map((row) => row.userId)
+      .sort(),
+  };
+}
+
+export async function upsertActiveOrganizationRosterEntries(input: {
+  readonly executor: DatabaseSession;
+  readonly organizationId: string;
+  readonly userIds: readonly string[];
+}): Promise<string[]> {
+  const { activatedUserIds } =
+    await upsertActiveOrganizationRosterEntriesWithStanding(input);
+  return activatedUserIds;
 }
 
 async function disableOrganizationRosterEntries(input: {
@@ -229,6 +251,8 @@ export async function syncOrganizationRosterFromMemberReachability(input: {
   /** The Members group's reachable users, sorted, as this sync read them. */
   readonly activeUserIds: readonly string[];
   readonly changedUserIds: string[];
+  /** Re-activated members whose preserved `twoFactorRequired` flag now applies again. */
+  readonly reactivatedTwoFactorRequiredUserIds: readonly string[];
 }> {
   const reachableUserIds = await listUsersReachableFromCurrentGroup({
     executor: input.executor,
@@ -240,11 +264,12 @@ export async function syncOrganizationRosterFromMemberReachability(input: {
     organizationId: input.organizationId,
   });
 
-  const activatedUserIds = await upsertActiveOrganizationRosterEntries({
-    executor: input.executor,
-    organizationId: input.organizationId,
-    userIds: activeUserIds,
-  });
+  const { activatedUserIds, reactivatedTwoFactorRequiredUserIds } =
+    await upsertActiveOrganizationRosterEntriesWithStanding({
+      executor: input.executor,
+      organizationId: input.organizationId,
+      userIds: activeUserIds,
+    });
 
   const activeUserIdSet = new Set(activeUserIds);
   const disabledUserIds = previousActiveEntries
@@ -274,7 +299,11 @@ export async function syncOrganizationRosterFromMemberReachability(input: {
     input.organizationId,
     changedUserIds,
   );
-  return { activeUserIds, changedUserIds };
+  return {
+    activeUserIds,
+    changedUserIds,
+    reactivatedTwoFactorRequiredUserIds,
+  };
 }
 
 export async function isOrganizationRosterProfileDocumentForUser(input: {

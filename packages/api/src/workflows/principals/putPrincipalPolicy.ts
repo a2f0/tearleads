@@ -12,8 +12,6 @@ import { assertOrganizationTwoFactorStanding } from "../../utils/requestTwoFacto
 import { reconcileOrganizationBillingSeats } from "../billing/organizationSeats";
 import { toMutationError } from "../containers/mutations/errors";
 import { OrganizationManagerError } from "../organizations/errors";
-import { appendOrganizationReadModelChangeInTransaction } from "../organizations/readModelChanges";
-import { syncOrganizationRosterFromMemberReachability } from "../organizations/roster";
 import { pruneRegainedAccessTombstones } from "../regainedAccessTombstones";
 import { listPrincipalPolicyAccessGainNotificationUserIds } from "./accessGainNotifications";
 import {
@@ -25,11 +23,6 @@ import {
   lockGroupPolicyRematerializationInTransaction,
   lockGroupReferenceExclusiveInTransaction,
 } from "./groupReferenceLock";
-import {
-  assertManagedPrincipalRosterMembership,
-  assertOrganizationGroupsRosterMembership,
-} from "./managedPrincipalRosterMembership";
-import { isOrganizationAdminsGroup } from "./organizationAdminsGroup";
 import { assertPrincipalOrganizationIsSyncEntitled } from "./organizationSync";
 import { applyPrincipalContainerRematerializations } from "./principalContainerRematerialization";
 import { runPrincipalHistoryTransaction } from "./principalHistoryTransaction";
@@ -39,10 +32,13 @@ import { toPrincipalPolicyMutationResponse } from "./principalPolicyAcknowledgem
 import { assertPolicyAuthorityConstraints } from "./principalPolicyAuthorityConstraints";
 import {
   isOrgAdminAuthorizedPrincipalPolicySigner,
-  loadRosterSyncTargetForPrincipal,
   lockOrganizationReadModelForPolicyMutation,
   type PutPrincipalPolicyInput,
 } from "./principalPolicyMutationAuthorization";
+import {
+  appendPolicyReadModelChanges,
+  syncRosterForStoredPrincipalState,
+} from "./principalPolicyRosterSync";
 import { listUserIdsReachableFromPrincipalState } from "./principalStateReachability";
 import {
   assertStandalonePrincipalPolicyWrite,
@@ -56,100 +52,8 @@ export type { PutPrincipalPolicyInput } from "./principalPolicyMutationAuthoriza
 
 export interface PutPrincipalPolicyResult {
   readonly policy: PrincipalPolicyMutationResponse;
+  readonly reactivatedTwoFactorRequiredUserIds: readonly string[];
   readonly sharedWithYouUserIds: readonly string[];
-}
-
-interface RosterSyncResult {
-  readonly changedRosterUserIds: string[];
-  readonly memberGroupId: string;
-  readonly memberReachableUserIds: readonly string[];
-  readonly organizationId: string;
-}
-
-async function syncRosterForStoredPrincipalState(input: {
-  readonly request: PutPrincipalPolicyInput;
-  readonly tx: DatabaseTransaction;
-}): Promise<RosterSyncResult | null> {
-  const rosterSyncTarget = await loadRosterSyncTargetForPrincipal({
-    input: input.request,
-    tx: input.tx,
-  });
-  if (!rosterSyncTarget) {
-    return null;
-  }
-
-  const {
-    activeUserIds: memberReachableUserIds,
-    changedUserIds: changedRosterUserIds,
-  } = await syncOrganizationRosterFromMemberReachability({
-    disabledByUserId: input.request.state.signerUserId,
-    executor: input.tx,
-    memberGroupId: rosterSyncTarget.memberGroupId,
-    organizationId: rosterSyncTarget.organizationId,
-  });
-  if (
-    input.request.expectedPrincipalType === "organization" ||
-    input.request.expectedPrincipalId !== rosterSyncTarget.memberGroupId
-  ) {
-    await assertManagedPrincipalRosterMembership({
-      organizationId: rosterSyncTarget.organizationId,
-      principalId: input.request.expectedPrincipalId,
-      principalType: input.request.expectedPrincipalType,
-      tx: input.tx,
-    });
-  } else {
-    // A Members write just moved the roster underneath every other group.
-    // No live group may be left holding an off-roster user.
-    await assertOrganizationGroupsRosterMembership({
-      organizationId: rosterSyncTarget.organizationId,
-      tx: input.tx,
-    });
-  }
-  return {
-    ...rosterSyncTarget,
-    changedRosterUserIds,
-    memberReachableUserIds,
-  };
-}
-
-async function appendPolicyReadModelChanges(input: {
-  readonly policy: PutPrincipalPolicyInput;
-  readonly rosterSync: RosterSyncResult;
-  readonly tx: DatabaseTransaction;
-}): Promise<void> {
-  const { expectedPrincipalId, expectedPrincipalType } = input.policy;
-  const lanes: ("directory" | "groups" | "organizationPolicy")[] = [];
-  if (input.rosterSync.changedRosterUserIds.length > 0) {
-    lanes.push("directory");
-  }
-  if (expectedPrincipalType === "organization") {
-    lanes.push("organizationPolicy");
-  }
-  const isOrganizationGroupChange = expectedPrincipalType === "group";
-  if (
-    isOrganizationGroupChange &&
-    expectedPrincipalId !== input.rosterSync.memberGroupId
-  ) {
-    lanes.push("groups");
-  }
-  // Pending leave requests are served only to administrators, so a change
-  // to Admins changes who sees them: re-stamp the directory lane.
-  if (
-    isOrganizationGroupChange &&
-    !lanes.includes("directory") &&
-    (await isOrganizationAdminsGroup(
-      input.tx,
-      input.rosterSync.organizationId,
-      expectedPrincipalId,
-    ))
-  ) {
-    lanes.push("directory");
-  }
-  await appendOrganizationReadModelChangeInTransaction(input.tx, {
-    lanes,
-    membershipGroupIds: isOrganizationGroupChange ? [expectedPrincipalId] : [],
-    organizationId: input.rosterSync.organizationId,
-  });
 }
 
 export function assertPutPrincipalPolicyRouteBinding(
@@ -344,6 +248,7 @@ async function applyPrincipalPolicyInTransaction(
     const containerMutations = await applyRematerializations();
     return {
       policy: toPrincipalPolicyMutationResponse(nextState, containerMutations),
+      reactivatedTwoFactorRequiredUserIds: [],
       sharedWithYouUserIds: [],
     };
   }
@@ -351,17 +256,19 @@ async function applyPrincipalPolicyInTransaction(
     executor: tx,
     state: nextState,
   });
-  const sharedWithYouUserIds = await applyPrincipalPolicyTransitionEffects({
-    currentReachableUserIds,
-    nextState,
-    policy: input,
-    previousReachableUserIds,
-    previousState,
-    tx,
-  });
+  const { reactivatedTwoFactorRequiredUserIds, sharedWithYouUserIds } =
+    await applyPrincipalPolicyTransitionEffects({
+      currentReachableUserIds,
+      nextState,
+      policy: input,
+      previousReachableUserIds,
+      previousState,
+      tx,
+    });
   const containerMutations = await applyRematerializations();
   return {
     policy: toPrincipalPolicyMutationResponse(nextState, containerMutations),
+    reactivatedTwoFactorRequiredUserIds,
     sharedWithYouUserIds,
   };
 }
@@ -397,7 +304,10 @@ async function applyPrincipalPolicyTransitionEffects(input: {
   readonly previousReachableUserIds: readonly string[];
   readonly previousState: StoredPrincipalState | null;
   readonly tx: DatabaseTransaction;
-}): Promise<string[]> {
+}): Promise<{
+  readonly reactivatedTwoFactorRequiredUserIds: readonly string[];
+  readonly sharedWithYouUserIds: string[];
+}> {
   await persistPrincipalPolicyAccessLossTombstones({
     currentReachableUserIds: input.currentReachableUserIds,
     currentState: input.nextState,
@@ -448,13 +358,18 @@ async function applyPrincipalPolicyTransitionEffects(input: {
     });
   }
 
-  return listPrincipalPolicyAccessGainNotificationUserIds({
-    currentReachableUserIds: input.currentReachableUserIds,
-    executor: input.tx,
-    previousReachableUserIds: input.previousReachableUserIds,
-    principalId: input.policy.expectedPrincipalId,
-    principalType: input.policy.expectedPrincipalType,
-  });
+  return {
+    reactivatedTwoFactorRequiredUserIds:
+      rosterSyncTarget?.reactivatedTwoFactorRequiredUserIds ?? [],
+    sharedWithYouUserIds:
+      await listPrincipalPolicyAccessGainNotificationUserIds({
+        currentReachableUserIds: input.currentReachableUserIds,
+        executor: input.tx,
+        previousReachableUserIds: input.previousReachableUserIds,
+        principalId: input.policy.expectedPrincipalId,
+        principalType: input.policy.expectedPrincipalType,
+      }),
+  };
 }
 
 export async function runPutPrincipalPolicyWorkflow(
@@ -472,7 +387,11 @@ export async function runPutPrincipalPolicyWorkflow(
     return await runPrincipalHistoryTransaction(db, async (tx) => {
       const outcome = await principalOrganizationPolicyOutcome(tx, input);
       if (outcome.response)
-        return { policy: outcome.response, sharedWithYouUserIds: [] };
+        return {
+          policy: outcome.response,
+          reactivatedTwoFactorRequiredUserIds: [],
+          sharedWithYouUserIds: [],
+        };
       const result = await putPrincipalPolicyInTransaction(
         tx,
         input,

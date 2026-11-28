@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { db } from "@tearleads/api-shared/postgres";
-import { createTestUser } from "@tearleads/test-utils";
+import { createTestUser, type TestUser } from "@tearleads/test-utils";
 import { TWO_FACTOR_ERROR_CODES } from "@tearleads/validators/response";
 import { registerAndAuthenticateWithOrganization } from "../../../test/helpers/registerUser";
 import { readTwoFactorSecretKey } from "../../utils/serverSecrets";
@@ -23,6 +23,7 @@ import { getDefaultApiServiceRuntime } from "../runtime";
 import {
   beginTwoFactorSetup,
   enableTwoFactor,
+  type TwoFactorCaller,
   type TwoFactorSessionStore,
 } from "./twoFactor";
 
@@ -32,6 +33,43 @@ function createTestSessions(): TwoFactorSessionStore {
     listUserSessions: async () => [],
     updateSessionTwoFactorStanding: async () => true,
   };
+}
+
+function callerFor(user: TestUser): TwoFactorCaller {
+  return {
+    fingerprint: user.fingerprint,
+    requiredOrganizationIds: [],
+    sessionId: "sess-1",
+    sessionToken: user.token,
+    sessionVerified: false,
+    userId: user.userId,
+  };
+}
+
+function racingTransaction(before: () => Promise<void>) {
+  let raced = false;
+  return new Proxy(db, {
+    get(target, prop, receiver) {
+      if (prop === "transaction") {
+        return async (
+          fn: Parameters<typeof db.transaction>[0],
+          ...rest: unknown[]
+        ) => {
+          if (!raced) {
+            raced = true;
+            await before();
+          }
+          return (
+            target.transaction as (
+              callback: typeof fn,
+              ...args: unknown[]
+            ) => Promise<unknown>
+          )(fn, ...rest);
+        };
+      }
+      return Reflect.get(target, prop, receiver);
+    },
+  });
 }
 
 async function currentTotpCodeForRecord(
@@ -50,44 +88,15 @@ test("enableTwoFactor refuses an interleaved secret replacement without incremen
   const user = createTestUser();
   await registerAndAuthenticateWithOrganization(user);
   const runtime = getDefaultApiServiceRuntime();
-  const caller = {
-    fingerprint: user.fingerprint,
-    requiredOrganizationIds: [] as const,
-    sessionId: "sess-1",
-    sessionToken: user.token,
-    sessionVerified: false,
-    userId: user.userId,
-  };
+  const caller = callerFor(user);
 
   await beginTwoFactorSetup(runtime, caller);
   const firstRecord = await loadTwoFactorRecord(db, user.userId);
   if (!firstRecord) throw new Error("expected first pending record");
   const codeForFirst = await currentTotpCodeForRecord(firstRecord);
 
-  // Replace the pending secret between initial load and confirmation by
-  // intercepting the transaction call that confirms enrollment.
-  let swapped = false;
-  const racingDb = new Proxy(db, {
-    get(target, prop, receiver) {
-      if (prop === "transaction") {
-        return async (
-          fn: Parameters<typeof db.transaction>[0],
-          ...rest: unknown[]
-        ) => {
-          if (!swapped) {
-            swapped = true;
-            await beginTwoFactorSetup(runtime, caller);
-          }
-          return (
-            target.transaction as (
-              callback: typeof fn,
-              ...args: unknown[]
-            ) => Promise<unknown>
-          )(fn, ...rest);
-        };
-      }
-      return Reflect.get(target, prop, receiver);
-    },
+  const racingDb = racingTransaction(async () => {
+    await beginTwoFactorSetup(runtime, caller);
   });
 
   await expect(
@@ -116,45 +125,18 @@ test("enableTwoFactor returns 409 already_enabled when a concurrent enrollment w
   const user = createTestUser();
   await registerAndAuthenticateWithOrganization(user);
   const runtime = getDefaultApiServiceRuntime();
-  const caller = {
-    fingerprint: user.fingerprint,
-    requiredOrganizationIds: [] as const,
-    sessionId: "sess-1",
-    sessionToken: user.token,
-    sessionVerified: false,
-    userId: user.userId,
-  };
+  const caller = callerFor(user);
 
   await beginTwoFactorSetup(runtime, caller);
   const pending = await loadTwoFactorRecord(db, user.userId);
   if (!pending) throw new Error("expected pending record");
   const validCode = await currentTotpCodeForRecord(pending);
 
-  let raced = false;
-  const racingDb = new Proxy(db, {
-    get(target, prop, receiver) {
-      if (prop === "transaction") {
-        return async (
-          fn: Parameters<typeof db.transaction>[0],
-          ...rest: unknown[]
-        ) => {
-          if (!raced) {
-            raced = true;
-            await enableTwoFactor(runtime, createTestSessions(), caller, {
-              code: validCode,
-              rememberDevice: false,
-            });
-          }
-          return (
-            target.transaction as (
-              callback: typeof fn,
-              ...args: unknown[]
-            ) => Promise<unknown>
-          )(fn, ...rest);
-        };
-      }
-      return Reflect.get(target, prop, receiver);
-    },
+  const racingDb = racingTransaction(async () => {
+    await enableTwoFactor(runtime, createTestSessions(), caller, {
+      code: validCode,
+      rememberDevice: false,
+    });
   });
 
   await expect(
@@ -181,14 +163,7 @@ test("checkSecondFactorCode against a stale secret record does not penalize a ne
   const user = createTestUser();
   await registerAndAuthenticateWithOrganization(user);
   const runtime = getDefaultApiServiceRuntime();
-  const caller = {
-    fingerprint: user.fingerprint,
-    requiredOrganizationIds: [] as const,
-    sessionId: "sess-1",
-    sessionToken: user.token,
-    sessionVerified: false,
-    userId: user.userId,
-  };
+  const caller = callerFor(user);
 
   await beginTwoFactorSetup(runtime, caller);
   const pending = await loadTwoFactorRecord(db, user.userId);

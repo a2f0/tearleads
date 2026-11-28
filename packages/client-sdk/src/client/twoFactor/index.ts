@@ -25,7 +25,10 @@ type TwoFactorApi = Pick<
   | "regenerateTwoFactorRecoveryCodesResult"
 >;
 
-type TwoFactorSession = Pick<Session, "setContext" | "snapshot" | "subscribe">;
+type TwoFactorSession = Pick<
+  Session,
+  "captureSignIn" | "setContext" | "snapshot" | "subscribe"
+>;
 
 function dataOrThrow<T>(result: RequestResult<T>): T {
   if (result.ok) return result.data;
@@ -78,19 +81,6 @@ function createTwoFactorStatusStore(session: TwoFactorSession) {
   };
 }
 
-function isSameTwoFactorOwner(
-  snapshot: TwoFactorSession["snapshot"],
-  started: {
-    readonly authToken: string | null;
-    readonly userId: string | null | undefined;
-  },
-): boolean {
-  if (started.userId != null) {
-    return snapshot.userId === started.userId;
-  }
-  return snapshot.authToken === started.authToken;
-}
-
 /**
  * The remembered-device token lives with the session the host persists.
  * `onSessionVerified` runs once `enable` makes this session pass a second
@@ -117,10 +107,8 @@ export function createTwoFactor(
       return dataOrThrow(await api.beginTwoFactorSetupResult());
     },
     async enable(code, options = {}) {
-      const started = {
-        authToken: session.snapshot.authToken,
-        userId: session.snapshot.userId,
-      };
+      const stillSignedIn = session.captureSignIn();
+      const startedWith = session.snapshot.authToken;
       const enabled = await store.track(
         async () =>
           dataOrThrow(
@@ -136,29 +124,23 @@ export function createTwoFactor(
           sessionVerified: true,
         }),
       );
-      if (
-        enabled.deviceToken &&
-        isSameTwoFactorOwner(session.snapshot, started)
-      ) {
+      if (enabled.deviceToken && stillSignedIn()) {
         session.setContext({ twoFactorDeviceToken: enabled.deviceToken });
       }
-      if (session.snapshot.authToken === started.authToken) {
+      if (session.snapshot.authToken === startedWith) {
         hooks.onSessionVerified();
       }
       return enabled.recoveryCodes;
     },
     async disable(answer: TwoFactorAnswer) {
-      const started = {
-        authToken: session.snapshot.authToken,
-        userId: session.snapshot.userId,
-      };
+      const stillSignedIn = session.captureSignIn();
       // The server signs this session out too; its renewal starts afresh.
       await store.track(
         async () =>
           dataOrThrow(await api.disableTwoFactorResult({ ...answer })),
         (status) => status,
       );
-      if (isSameTwoFactorOwner(session.snapshot, started)) {
+      if (stillSignedIn()) {
         session.setContext({ twoFactorDeviceToken: null });
       }
     },

@@ -1,15 +1,15 @@
 import { expect, test } from "bun:test";
 import { db } from "@tearleads/api-shared/postgres";
-import {
-  organizationRosterEntries,
-  organizations,
-} from "@tearleads/api-shared/schema";
+import { organizationRosterEntries } from "@tearleads/api-shared/schema";
 import { createTestUser, type TestUser } from "@tearleads/test-utils";
 import { ORGANIZATION_TWO_FACTOR_ERROR_CODES } from "@tearleads/validators/response";
 import { and, eq } from "drizzle-orm";
 import invariant from "invariant";
 import { authenticate } from "../../../test/helpers/authenticate";
-import { addMemberGroupUser } from "../../../test/helpers/organizationMember";
+import {
+  addMemberGroupUser,
+  removeMemberGroupUser,
+} from "../../../test/helpers/organizationMember";
 import { loadOrganizationReadModelSnapshot } from "../../../test/helpers/organizationReadModel";
 import { registerAndAuthenticateWithOrganization } from "../../../test/helpers/registerUser";
 import {
@@ -17,10 +17,6 @@ import {
   twoFactorRequest,
 } from "../../../test/helpers/twoFactor";
 import { routeApp } from "../../routeApp";
-import {
-  syncOrganizationRosterFromMemberReachability,
-  upsertActiveOrganizationRosterEntries,
-} from "../../workflows/organizations/roster";
 
 async function organizationWithMember(): Promise<{
   readonly actor: TestUser;
@@ -228,8 +224,9 @@ test("disabled roster members are excluded from two-factor standing and cannot b
   }
 });
 
-test("disabling suspends two-factor standing and re-activating preserves the admin requirement", async () => {
-  const { actor, member, organizationId } = await organizationWithMember();
+test("disabling suspends two-factor standing and re-activating revokes unverified sessions immediately", async () => {
+  const { actor, member, memberOrganizationId, organizationId } =
+    await organizationWithMember();
   expect(
     (
       await setRequirement({
@@ -241,36 +238,39 @@ test("disabling suspends two-factor standing and re-activating preserves the adm
     ).status,
   ).toBe(200);
 
-  const [org] = await db
-    .select({ adminGroupId: organizations.adminGroupId })
-    .from(organizations)
-    .where(eq(organizations.id, organizationId))
-    .limit(1);
-  if (!org) throw new Error("expected organization");
-
-  // Sync roster against adminGroupId (which contains only actor) to disable member.
-  await syncOrganizationRosterFromMemberReachability({
-    disabledByUserId: actor.userId,
-    executor: db,
-    memberGroupId: org.adminGroupId,
+  // Remove member via policy-commit so the roster entry transitions to disabled.
+  await removeMemberGroupUser({
+    actor,
+    memberUserId: member.userId,
     organizationId,
   });
 
+  // Member opens an unverified session while disabled; org requirement is absent.
   await authenticate(member);
-  expect(await (await twoFactorRequest(member.token, "")).json()).toMatchObject(
-    {
-      enabled: false,
-      requiredByOrganizationIds: [],
-      sessionVerified: false,
-    },
+  const preReactivationToken = member.token;
+  expect(
+    await (await twoFactorRequest(preReactivationToken, "")).json(),
+  ).toMatchObject({
+    enabled: false,
+    requiredByOrganizationIds: [],
+    sessionVerified: false,
+  });
+  expect(
+    (await readModel(memberOrganizationId, preReactivationToken)).status,
+  ).toBe(200);
+
+  // Re-activating the member preserves twoFactorRequired and revokes the
+  // pre-reactivation unverified session immediately (no activity-throttle gap).
+  await addMemberGroupUser({
+    actor,
+    memberUserId: member.userId,
+    organizationId,
+  });
+  expect((await readModel(organizationId, preReactivationToken)).status).toBe(
+    401,
   );
 
-  // Re-activating the member restores the organization admin's two-factor requirement.
-  await upsertActiveOrganizationRosterEntries({
-    executor: db,
-    organizationId,
-    userIds: [member.userId],
-  });
+  // Re-authenticating applies the preserved requirement immediately.
   await authenticate(member);
   expect(await (await twoFactorRequest(member.token, "")).json()).toMatchObject(
     {
