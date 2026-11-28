@@ -114,7 +114,7 @@ export async function applyRevenueCatTransition(input: {
   readonly organizationId: string;
   readonly preserveStripeBinding: boolean;
   readonly priorBilling?: PriorRevokedBillingSnapshot | undefined;
-  readonly reconcileSeats: boolean;
+  readonly skipStripeSeatSync: boolean;
   readonly transition: AppliedRevenueCatTransition;
 }): Promise<RevenueCatWebhookOutcome> {
   // PRODUCT_CHANGE is an accepted pending-state marker, not an effective
@@ -177,11 +177,12 @@ export async function applyRevenueCatTransition(input: {
       priorBilling: input.priorBilling,
     });
   }
-  if (input.transition.kind === "grant" && input.reconcileSeats) {
+  if (input.transition.kind === "grant") {
     await reconcileOrganizationBillingSeats({
       executor: input.executor,
       now: input.now,
       organizationId: input.organizationId,
+      skipStripeSeatSync: input.skipStripeSeatSync,
       source: {
         sourceId: input.event.id,
         sourceType: "provider_event",

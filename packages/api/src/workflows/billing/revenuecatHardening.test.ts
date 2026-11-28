@@ -458,14 +458,26 @@ test("rotated-price Stripe org recovers after revoke preserving period bounds, a
       currentPeriodEndsAt: organizationBilling.currentPeriodEndsAt,
       currentPeriodStartsAt: organizationBilling.currentPeriodStartsAt,
       seatCount: organizationBilling.seatCount,
+      seatPeriodKey: organizationBilling.seatPeriodKey,
     })
     .from(organizationBilling)
     .where(eq(organizationBilling.organizationId, organizationId));
   expect(afterRecover?.seatCount).toBe(5);
+  expect(afterRecover?.seatPeriodKey).not.toBeNull();
   expect(afterRecover?.currentPeriodStartsAt?.getTime()).toBe(
     periodStart.getTime(),
   );
   expect(afterRecover?.currentPeriodEndsAt?.getTime()).toBe(
     periodEnd.getTime(),
   );
+  const recoveredSeats = await db
+    .select({ userId: organizationBillingSeatAssignments.userId })
+    .from(organizationBillingSeatAssignments)
+    .where(
+      and(
+        eq(organizationBillingSeatAssignments.organizationId, organizationId),
+        isNull(organizationBillingSeatAssignments.releasedAt),
+      ),
+    );
+  expect(recoveredSeats).toEqual([{ userId: user.userId }]);
 });

@@ -11,6 +11,8 @@ import {
 } from "./providerPayloadSchema";
 import {
   allowsRevenueCatSandboxEvents,
+  isSafeRevenueCatManagementUrl,
+  parseSafeRevenueCatNextPagePath,
   REVENUECAT_API_ORIGIN,
   readRevenueCatV2Credentials,
 } from "./revenueCatConfig";
@@ -100,31 +102,12 @@ function readDate(value: unknown): Date | null {
 
 function readSafeManagementUrl(value: unknown): string | null {
   const raw = readProviderString(value);
-  if (raw === null) return null;
-  try {
-    const parsed = new URL(raw);
-    return parsed.protocol === "https:" &&
-      !parsed.username &&
-      !parsed.password &&
-      parsed.hostname.length > 0
-      ? raw
-      : null;
-  } catch {
-    return null;
-  }
+  return raw !== null && isSafeRevenueCatManagementUrl(raw) ? raw : null;
 }
 
 function readSafeNextPagePath(value: unknown): string | null {
   const raw = readProviderField(subscriptionPageCursorSchema, value)?.next_page;
-  if (!raw) return "";
-  if (!raw.startsWith("/v2/")) return null;
-  try {
-    return new URL(raw, REVENUECAT_API_ORIGIN).origin === REVENUECAT_API_ORIGIN
-      ? raw
-      : null;
-  } catch {
-    return null;
-  }
+  return raw ? parseSafeRevenueCatNextPagePath(raw) : "";
 }
 
 function isAllowedRevenueCatEnvironment(
@@ -433,7 +416,9 @@ export async function fetchActiveRevenueCatNativeSubscription(
 ): Promise<ActiveNativeSubscriptionResult> {
   const env = deps.env ?? process.env;
   const allowSandbox = allowsRevenueCatSandboxEvents(env);
-  const candidateStores = (Array.isArray(store) ? store : [store]).filter(
+  const requestedStores: readonly NativeSubscriptionStore[] =
+    typeof store === "string" ? [store] : store;
+  const candidateStores = requestedStores.filter(
     (candidate) => candidate !== "test_store" || allowSandbox,
   );
   if (candidateStores.length === 0) {

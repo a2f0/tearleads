@@ -12,7 +12,10 @@ import { setTestOrganizationBillingLocal } from "../../../test/helpers/organizat
 import { registerAndAuthenticateWithOrganization } from "../../../test/helpers/registerUser";
 import { workersFetch } from "../../../test/helpers/workersFetch";
 import { fetchRevenueCatManagementUrl } from "../../billing/revenueCatApi";
-import { SANDBOX_IGNORED_REASON } from "../../billing/revenuecatWebhook";
+import {
+  PLAY_PRODUCT_CHANGE_WITHOUT_DESTINATION_REASON,
+  SANDBOX_IGNORED_REASON,
+} from "../../billing/revenuecatWebhook";
 import { runNativePurchaseEligibilityWorkflow } from "./nativePurchaseEligibility";
 import {
   runAuthorizeNativeSubscriptionClaimWorkflow,
@@ -370,6 +373,122 @@ test("applied Stripe grant clears checkoutAttempt columns and same-buyer move re
   });
   expect(otherCustomerOutcome).toEqual({
     reason: "Native subscription belongs to a different organization",
+    status: "ignored",
+  });
+});
+
+test("continuation ignores expired stored period on rotated/item-only Stripe and whitespace new_product_id on PRODUCT_CHANGE", async () => {
+  const { organizationId, user } = await registerPersonalOrg();
+  const now = new Date();
+  const pastStart = new Date(now.getTime() - 31 * 24 * 60 * 60 * 1_000);
+  const pastEnd = new Date(now.getTime() - 60_000);
+  const subId = `sub_exp_${crypto.randomUUID()}`;
+  const itemId = `si_exp_${crypto.randomUUID()}`;
+  await db
+    .delete(organizationBillingStripeSeats)
+    .where(eq(organizationBillingStripeSeats.organizationId, organizationId));
+  await db.insert(organizationBillingStripeSeats).values({
+    appliedPaidCapacity: 5,
+    billingPeriodEndsAt: pastEnd,
+    billingPeriodStartsAt: pastStart,
+    desiredPaidCapacity: 5,
+    desiredRenewalQuantity: 5,
+    organizationId,
+    priceId: "price_rot_exp",
+    subscriptionId: subId,
+    subscriptionItemId: itemId,
+  });
+  await db
+    .update(organizationBilling)
+    .set({
+      currentPeriodEndsAt: pastEnd,
+      currentPeriodStartsAt: pastStart,
+      provider: "revenuecat",
+      providerCustomerId: user.userId,
+      providerProductId: "price_rot_exp",
+      providerSubscriptionId: subId,
+      seatCount: 5,
+      status: "active",
+    })
+    .where(eq(organizationBilling.organizationId, organizationId));
+
+  // Rotated-price Stripe continuation omitting expiration_at_ms with expired stored period ignores instead of retrying.
+  expect(
+    await runRevenueCatWebhookWorkflow(
+      db,
+      {
+        app_user_id: user.userId,
+        event_timestamp_ms: now.getTime(),
+        id: crypto.randomUUID(),
+        store: "STRIPE",
+        transaction_id: itemId,
+        type: "UNCANCELLATION",
+      },
+      now,
+      { stripe: { env: { STRIPE_SYNC_TEAM_5_PRICE_ID: "price_new" } } },
+    ),
+  ).toEqual({
+    reason: "Grant event period has already expired",
+    status: "ignored",
+  });
+
+  // Active configured Stripe continuation carrying only transaction_id preserves period & rejects expired period.
+  expect(
+    await runRevenueCatWebhookWorkflow(
+      db,
+      {
+        app_user_id: user.userId,
+        event_timestamp_ms: now.getTime() + 1_000,
+        id: crypto.randomUUID(),
+        store: "STRIPE",
+        transaction_id: itemId,
+        type: "UNCANCELLATION",
+      },
+      new Date(now.getTime() + 1_000),
+      { stripe: { env: { STRIPE_SYNC_TEAM_5_PRICE_ID: "price_rot_exp" } } },
+    ),
+  ).toEqual({
+    reason: "Grant event period has already expired",
+    status: "ignored",
+  });
+
+  // Whitespace-only new_product_id on Play PRODUCT_CHANGE classifies as missing destination.
+  const playOrg = await registerPersonalOrg();
+  const playSub = `GPA.ws-${crypto.randomUUID()}`;
+  await runRevenueCatWebhookWorkflow(
+    db,
+    {
+      app_user_id: playOrg.user.userId,
+      entitlement_ids: ["sync"],
+      event_timestamp_ms: now.getTime(),
+      expiration_at_ms: now.getTime() + 30 * 24 * 60 * 60 * 1_000,
+      id: crypto.randomUUID(),
+      original_transaction_id: playSub,
+      product_id: "sync_solo_monthly",
+      purchased_at_ms: now.getTime(),
+      store: "PLAY_STORE",
+      subscriber_attributes: { orgId: { value: playOrg.organizationId } },
+      type: "INITIAL_PURCHASE",
+    },
+    now,
+  );
+  expect(
+    await runRevenueCatWebhookWorkflow(
+      db,
+      {
+        app_user_id: playOrg.user.userId,
+        event_timestamp_ms: now.getTime() + 1_000,
+        id: crypto.randomUUID(),
+        new_product_id: "   ",
+        original_transaction_id: playSub,
+        product_id: "sync_solo_monthly",
+        store: "PLAY_STORE",
+        type: "PRODUCT_CHANGE",
+      },
+      new Date(now.getTime() + 1_000),
+    ),
+  ).toEqual({
+    reason: PLAY_PRODUCT_CHANGE_WITHOUT_DESTINATION_REASON,
     status: "ignored",
   });
 });

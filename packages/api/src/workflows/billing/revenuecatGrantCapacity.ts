@@ -106,6 +106,12 @@ function classifyBoundProductChange(input: {
       : null,
   );
   const sourceTier = getSyncBillingTierForNativeProduct(input.event.product_id);
+  const originalTransactionId = normalizeRevenueCatOptionalString(
+    input.event.original_transaction_id,
+  );
+  const newProductId = normalizeRevenueCatOptionalString(
+    input.event.new_product_id,
+  );
   // PRODUCT_CHANGE identifies the bound predecessor. The effective Play event
   // may later carry a replacement token, but this informational marker cannot
   // select an organization without the exact current subscription identity.
@@ -113,8 +119,7 @@ function classifyBoundProductChange(input: {
     !input.billing ||
     !currentTier ||
     !sourceTier ||
-    input.billing.providerSubscriptionId !==
-      input.event.original_transaction_id ||
+    input.billing.providerSubscriptionId !== originalTransactionId ||
     input.billing.seatCount !== currentTier.seatLimit
   ) {
     return {
@@ -122,27 +127,19 @@ function classifyBoundProductChange(input: {
       reason: PRODUCT_CHANGE_BOUND_SUBSCRIPTION_MISMATCH_REASON,
     };
   }
-  if (
-    input.event.store?.toUpperCase() === "PLAY_STORE" &&
-    !input.event.new_product_id
-  ) {
+  if (input.event.store?.toUpperCase() === "PLAY_STORE" && !newProductId) {
     return {
       kind: "ignore",
       reason: PLAY_PRODUCT_CHANGE_WITHOUT_DESTINATION_REASON,
     };
   }
-  if (
-    input.event.store?.toUpperCase() === "APP_STORE" &&
-    !input.event.new_product_id
-  ) {
+  if (input.event.store?.toUpperCase() === "APP_STORE" && !newProductId) {
     return {
       kind: "ignore",
       reason: APP_PRODUCT_CHANGE_WITHOUT_DESTINATION_REASON,
     };
   }
-  const destinationTier = getSyncBillingTierForNativeProduct(
-    input.event.new_product_id,
-  );
+  const destinationTier = getSyncBillingTierForNativeProduct(newProductId);
   if (!destinationTier) {
     return { kind: "ignore", reason: UNCONFIGURED_SYNC_BILLING_TIER_REASON };
   }
@@ -154,6 +151,7 @@ export function resolveBoundRevenueCatTransition(input: {
   readonly allowSandboxEvents: boolean;
   readonly billing: LockedBillingIdentity | undefined;
   readonly event: RevenueCatWebhookEvent;
+  readonly matchedIdentifiers?: readonly string[] | undefined;
   readonly now: Date;
   readonly transition: RevenueCatBillingTransition;
 }): RevenueCatBillingTransition {
@@ -194,6 +192,7 @@ export function resolveBoundRevenueCatTransition(input: {
   return preserveContinuationPeriodBounds({
     billing: input.billing,
     event: input.event,
+    matchedIdentifiers: input.matchedIdentifiers,
     now: input.now,
     transition,
   });
@@ -202,6 +201,7 @@ export function resolveBoundRevenueCatTransition(input: {
 export function preserveContinuationPeriodBounds(input: {
   readonly billing: LockedBillingIdentity | undefined;
   readonly event: RevenueCatWebhookEvent;
+  readonly matchedIdentifiers?: readonly string[] | undefined;
   readonly now: Date;
   readonly transition: RevenueCatBillingTransition;
 }): RevenueCatBillingTransition {
@@ -215,11 +215,15 @@ export function preserveContinuationPeriodBounds(input: {
     return input.transition;
   }
   const eventSubId = input.transition.fields.providerSubscriptionId;
-  if (
-    input.billing.providerSubscriptionId !== null &&
-    eventSubId !== null &&
-    input.billing.providerSubscriptionId !== eventSubId
-  ) {
+  const boundSubId = input.billing.providerSubscriptionId;
+  const sameSubscription =
+    boundSubId === null ||
+    eventSubId === null ||
+    boundSubId === eventSubId ||
+    input.billing.providerTransactionId === eventSubId ||
+    (input.matchedIdentifiers?.includes(boundSubId) === true &&
+      input.matchedIdentifiers.includes(eventSubId));
+  if (!sameSubscription) {
     return input.transition;
   }
   const currentPeriodStartsAt =

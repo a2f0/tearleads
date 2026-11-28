@@ -67,7 +67,7 @@ type PreclaimDisposition =
       deleteStripeBinding: boolean;
       ignoredReason: string | null;
       preserveStripeBinding: boolean;
-      skipSeatReconciliation: boolean;
+      skipStripeSeatSync: boolean;
       transition: RevenueCatBillingTransition;
       warning: string | null;
     }
@@ -160,7 +160,7 @@ function ignoredPreclaimDisposition(
     ignoredReason,
     kind: "continue",
     preserveStripeBinding: false,
-    skipSeatReconciliation: true,
+    skipStripeSeatSync: true,
     transition,
     warning: null,
   };
@@ -224,6 +224,10 @@ async function resolvePreclaimDisposition(
     allowSandboxEvents: input.allowSandboxEvents,
     billing,
     event: input.event,
+    matchedIdentifiers:
+      input.stripeResolution.kind === "resolved"
+        ? input.stripeResolution.boundIdentifiers
+        : undefined,
     now: input.now,
     transition: input.transition,
   });
@@ -249,7 +253,7 @@ async function resolvePreclaimDisposition(
       ignoredReason: SUPERSEDED_STRIPE_EVENT_REASON,
       kind: "continue",
       preserveStripeBinding: false,
-      skipSeatReconciliation: true,
+      skipStripeSeatSync: true,
       transition,
       warning: null,
     };
@@ -267,6 +271,9 @@ async function resolvePreclaimDisposition(
       now: input.now,
       resolution: input.stripeResolution,
     });
+    if (fallback?.kind === "ignore") {
+      return ignoredPreclaimDisposition(fallback.reason, fallback);
+    }
     if (fallback?.kind !== "grant") {
       return unresolvedStripeTierRetry(input.event);
     }
@@ -291,7 +298,7 @@ async function resolvePreclaimDisposition(
   const nativeDisposition = await resolveNativeGrantDisposition({
     ...input,
     billing,
-    skipSeatReconciliation: warning !== null,
+    skipStripeSeatSync: warning !== null,
     transition,
     warning,
   });
@@ -417,7 +424,7 @@ async function runRevenueCatWebhookTransaction(input: {
     organizationId: input.organizationId,
     preserveStripeBinding: disposition.preserveStripeBinding,
     priorBilling: disposition.billing,
-    reconcileSeats: !disposition.skipSeatReconciliation,
+    skipStripeSeatSync: disposition.skipStripeSeatSync,
     transition: disposition.transition,
   });
   if (disposition.warning) {

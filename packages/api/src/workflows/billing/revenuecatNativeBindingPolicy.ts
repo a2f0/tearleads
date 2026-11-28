@@ -28,7 +28,7 @@ type NativeGrantDisposition =
       deleteStripeBinding: false;
       ignoredReason: null;
       preserveStripeBinding: boolean;
-      skipSeatReconciliation: boolean;
+      skipStripeSeatSync: boolean;
       transition: RevenueCatBillingTransition;
       warning: string | null;
     }
@@ -76,7 +76,7 @@ export async function resolveNativeProductChangeConflict(input: {
   });
   const matchesToken =
     input.billing.providerSubscriptionId ===
-    input.event.original_transaction_id;
+    normalizeRevenueCatOptionalString(input.event.original_transaction_id);
   return matchesStore && matchesToken
     ? null
     : NATIVE_EVENT_CONFLICTS_WITH_EXISTING_SUBSCRIPTION_REASON;
@@ -88,7 +88,7 @@ export async function resolveNativeGrantDisposition(input: {
   readonly executor: DatabaseSession;
   readonly now: Date;
   readonly organizationId: string | null;
-  readonly skipSeatReconciliation: boolean;
+  readonly skipStripeSeatSync: boolean;
   readonly transition: RevenueCatBillingTransition;
   readonly warning: string | null;
   readonly verifiedReplacement?: VerifiedPlayReplacement | null | undefined;
@@ -153,8 +153,8 @@ export async function resolveNativeGrantDisposition(input: {
     ignoredReason: null,
     kind: "continue",
     preserveStripeBinding: nativeStripeConflict !== null,
-    skipSeatReconciliation:
-      input.skipSeatReconciliation || nativeStripeConflict !== null,
+    skipStripeSeatSync:
+      input.skipStripeSeatSync || nativeStripeConflict !== null,
     transition: input.transition,
     warning: joinedWarning(input.warning, nativeStripeConflict),
   };

@@ -126,7 +126,9 @@ export async function resolveLockedStripeTierFallback(input: {
     billing.providerProductId === null ||
     billing.providerProductId !== input.resolution.priceId ||
     billing.providerSubscriptionId === null ||
-    !input.resolution.identifiers.includes(billing.providerSubscriptionId) ||
+    !input.resolution.boundIdentifiers.includes(
+      billing.providerSubscriptionId,
+    ) ||
     !REUSABLE_STRIPE_TIER_EVENT_TYPES.has(input.event.type)
   ) {
     return null;
@@ -173,6 +175,7 @@ export async function resolveLockedStripeTierFallback(input: {
   return preserveContinuationPeriodBounds({
     billing,
     event: input.event,
+    matchedIdentifiers: input.resolution.boundIdentifiers,
     now: input.now,
     transition: classified,
   });
