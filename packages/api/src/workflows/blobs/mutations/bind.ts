@@ -344,7 +344,6 @@ async function appendCarriedSyncAndFinalizeBind(input: {
     documentId: input.documentId,
     executor: input.tx,
     linkedContainerIds: input.proof.documentManifest.state.linkedContainerIds,
-    organizationId,
     skipTargetsTouch: (carriedSync?.insertedUpdateIds.length ?? 0) > 0,
   });
   return carriedSync?.acceptedOutgoingUpdateIds ?? null;

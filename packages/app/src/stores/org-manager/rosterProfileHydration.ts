@@ -19,12 +19,13 @@ export function getRosterProfileHydrationLocalId(input: {
 }
 
 /**
- * Opens one roster profile on demand and pulls its remote state. The API
- * withholds roster profiles from container listings because they carry member
- * PII, so an admin's device gets a profile it did not write only by its id.
- * A row that already holds the document keeps its local id; otherwise the
- * pull persists it under `getRosterProfileHydrationLocalId`. Resolves true
- * once the pull completed.
+ * Opens one roster profile on demand and pulls its remote state. Admin devices
+ * normally discover and pull roster profiles in the background via the
+ * Roster Profiles container's document lane; this fallback covers profiles
+ * opened before background discovery has persisted them locally. A row that
+ * already holds the document keeps its local id; otherwise the pull persists
+ * it under `getRosterProfileHydrationLocalId`. Resolves true once the pull
+ * completed.
  */
 export async function hydrateRosterProfileDocument(input: {
   readonly containerId: string;

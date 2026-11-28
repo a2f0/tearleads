@@ -45,6 +45,8 @@ for (const memberCount of [2, 8, 32]) {
       expect(cold.writes).toBe(memberCount);
       // Pin load, publication's match read, and one write for every member.
       expect(cold.transactions).toBe(3);
+      // First post-commit read checks the durable policy checkpoint fresh and
+      // warms the connection-scoped identity pin cache in one read transaction.
       expect(warm).toMatchObject({
         pinSelects: 1,
         transactions: 1,
@@ -53,7 +55,17 @@ for (const memberCount of [2, 8, 32]) {
         requests: 0,
       });
       expect(warm.sql).toBe(4);
-      expect(evicted).toEqual(warm);
+      // After evicting the HTTP identity cache, the warm connection-scoped pin
+      // cache skips the pin read transaction (only the fresh policy checkpoint
+      // lookup runs).
+      expect(evicted).toEqual({
+        sql: 1,
+        pinSelects: 0,
+        transactions: 0,
+        writes: 0,
+        loads: 0,
+        requests: 0,
+      });
     } finally {
       fixture.close();
     }

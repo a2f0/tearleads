@@ -29,7 +29,8 @@ import {
 import {
   discardPrincipalHistoryPrefixInTransaction,
   type PrincipalHistoryPrefix,
-  principalHistoryPrefixColumns,
+  principalHistoryPrefixWithRootColumns,
+  type StoredPrincipalHistoryPrefix,
   savePrincipalHistoryPrefixInTransaction,
 } from "./principalHistoryPrefixPersistence";
 import {
@@ -113,17 +114,26 @@ export class PrincipalHistoryRepository {
     assertProjectionVerificationCurrent(() => discarded.committed);
   }
 
-  async loadPrincipalHistoryPrefix(
+  async loadPrincipalHistoryPrefixWithRootHash(
     scopeId: string,
-  ): Promise<PrincipalHistoryPrefix | null> {
+  ): Promise<StoredPrincipalHistoryPrefix | null> {
     await ensureSqlTables(this.execSql, principalHistoryEvidenceTables);
     const { db } = getClientSQLitePersistenceRuntime(this.execSql);
-    const [prefix] = await db
-      .select(principalHistoryPrefixColumns)
+    const [row] = await db
+      .select(principalHistoryPrefixWithRootColumns)
       .from(principalHistoryPrefixes)
       .where(eq(principalHistoryPrefixes.scopeId, scopeId))
       .limit(1);
-    return prefix ?? null;
+    if (!row) return null;
+    const { rootHash, ...prefix } = row;
+    return { prefix, rootHash };
+  }
+
+  async loadPrincipalHistoryPrefix(
+    scopeId: string,
+  ): Promise<PrincipalHistoryPrefix | null> {
+    const stored = await this.loadPrincipalHistoryPrefixWithRootHash(scopeId);
+    return stored ? { ...stored.prefix } : null;
   }
 
   /**

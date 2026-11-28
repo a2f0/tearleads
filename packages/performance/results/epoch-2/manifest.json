@@ -76,6 +76,30 @@
       "issues": [3396],
       "snapshotFile": "snapshots/005-wire-compactness.json",
       "notes": "Normalizes containerManifestHistory out of KEK level citation digests, caches authored container KEK levels on mutation acknowledgement, verifies locally held principal policy chains before GET /principals/history, and enables preferLocalCurrent on read/verification/read-only-pull policy warmers (keeping write-planning warmers fresh)."
+    },
+    {
+      "id": "006-client-sqlite-batching",
+      "seq": 6,
+      "label": "PR #9 (#3396 Lead 3): immutable SQLite read caches and warm prefix reuse",
+      "kind": "checkpoint",
+      "recordedAt": "2026-11-28T12:48:02.836Z",
+      "revision": "8d1c458786141191f167e55b988e2c0cd527c376",
+      "dirty": true,
+      "issues": [3396],
+      "snapshotFile": "snapshots/006-client-sqlite-batching.json",
+      "notes": "Connection-scoped write-epoch-guarded positive read cache for cross-tab-safe immutable/content-addressed tables (trusted_user_identity_pins, principal_history_entries, principal_history_nodes, organization_founders) with full SQL statement/comment/savepoint/trigger/pragma scanning, plus epoch-guarded warm-prefix republication skip in private and public history recovery."
+    },
+    {
+      "id": "007-final-sweep",
+      "seq": 7,
+      "label": "Epoch 2 Pass 1 Final Sweep (all 8 suites)",
+      "kind": "final",
+      "recordedAt": "2026-11-28T13:29:44.641Z",
+      "revision": "a753e3f1943a3e865ad65b5e7c1b36470a8cc063",
+      "dirty": true,
+      "issues": [3263, 3289, 3291, 3342, 3353, 3396],
+      "snapshotFile": "snapshots/007-final-sweep.json",
+      "notes": "Complete all-8-suite Epoch 2 Pass 1 final sweep after PRs #3407-#3417 plus ratcheted canary ceilings and docs/request-budgets.md (#3396 Lead 5). Audited the 3 remaining unread OpenAPI 2xx fields (portalUrl, stagedBytes, leaseExpiresAt): all are documented non-hot-path billing/stage/operator contract fields kept intact."
     }
   ]
 }

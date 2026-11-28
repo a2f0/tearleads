@@ -137,6 +137,49 @@ export async function loadPrincipalPoliciesForContainerPaths(
   return [...policiesByKey.values()];
 }
 
+async function createRotationArtifacts(
+  containerId: string,
+  previousKekState: VerifiedContainerKekState,
+) {
+  const containerKeyEpochId = await createTestContainerKekId(
+    containerId,
+    previousKekState.containerKeyEpoch + 1,
+  );
+  const predecessorBridge = await createTestContainerKekPredecessorBridge({
+    containerId,
+    predecessorContainerKeyEpochId: previousKekState.containerKeyEpochId,
+    successorContainerKeyEpochId: containerKeyEpochId,
+  });
+  const { keyring, keyringHash } = await createTestRotationKeyring({
+    containerId,
+    retiringKeyEpoch: previousKekState.containerKeyEpoch,
+    retiringContainerKeyEpochId: previousKekState.containerKeyEpochId,
+    successorContainerKeyEpochId: containerKeyEpochId,
+  });
+  return { containerKeyEpochId, keyring, keyringHash, predecessorBridge };
+}
+
+function buildTargetWraps(
+  containerKeyEpochId: string,
+  parentKekState: VerifiedContainerKekState | null,
+  recipientTargets: VerifiedContainerKekState["recipientTargets"],
+  wrapManifestHash: string,
+) {
+  return recipientTargets.map((target) => {
+    const parent = target.recipientKind === "container" ? parentKekState : null;
+    return createContainerKeyWrap({
+      containerKeyEpochId,
+      recipientKind: target.recipientKind,
+      recipientId: target.recipientId,
+      recipientKeyEpochId:
+        parent?.containerKeyEpochId ?? target.recipientKeyEpochId,
+      recipientKeyFingerprint:
+        parent?.keyEpochHash ?? target.recipientKeyFingerprint,
+      wrapManifestHash,
+    });
+  });
+}
+
 export async function buildRevokeRequest(input: {
   readonly parentKekState: VerifiedContainerKekState | null;
   readonly previous: AccessManifestBundleWire;
@@ -153,21 +196,11 @@ export async function buildRevokeRequest(input: {
   const principalPolicies = await loadPrincipalPoliciesForContainerPaths([
     input.previousContainerPath,
   ]);
-  const containerKeyEpochId = await createTestContainerKekId(
-    previous.state.containerId,
-    input.previousKekState.containerKeyEpoch + 1,
-  );
-  const predecessorBridge = await createTestContainerKekPredecessorBridge({
-    containerId: previous.state.containerId,
-    predecessorContainerKeyEpochId: input.previousKekState.containerKeyEpochId,
-    successorContainerKeyEpochId: containerKeyEpochId,
-  });
-  const { keyring, keyringHash } = await createTestRotationKeyring({
-    containerId: previous.state.containerId,
-    retiringKeyEpoch: input.previousKekState.containerKeyEpoch,
-    retiringContainerKeyEpochId: input.previousKekState.containerKeyEpochId,
-    successorContainerKeyEpochId: containerKeyEpochId,
-  });
+  const { containerKeyEpochId, keyring, keyringHash, predecessorBridge } =
+    await createRotationArtifacts(
+      previous.state.containerId,
+      input.previousKekState,
+    );
   const revokedGrant = input.revokedGrant ?? {
     subjectType: "user" as const,
     subjectId: input.revokedUser?.userId,
@@ -228,18 +261,22 @@ export async function buildRevokeRequest(input: {
     manifest: bundle,
     parentKekState: input.parentKekState,
   });
-  const wraps = input.parentKekState
-    ? [
-        createContainerKeyWrap({
-          containerKeyEpochId,
-          recipientKind: "container",
-          recipientId: input.parentKekState.containerId,
-          recipientKeyEpochId: input.parentKekState.containerKeyEpochId,
-          recipientKeyFingerprint: input.parentKekState.keyEpochHash,
-          wrapManifestHash: bundle.manifestHash,
-        }),
-      ]
-    : [];
+  const remainingTargets = input.previousKekState.recipientTargets.filter(
+    (target) =>
+      target.recipientKind !== revokedGrant.subjectType ||
+      target.recipientId !== revokedGrant.subjectId,
+  );
+  const { userRecipientKeys } = refreshContainerMutationPrincipal({
+    currentPrincipalPolicies: principalPolicies,
+    currentRecipientTargets: remainingTargets,
+    currentReferencedPrincipalHeads: previous.state.referencedPrincipalHeads,
+  });
+  const wraps = buildTargetWraps(
+    containerKeyEpochId,
+    input.parentKekState,
+    remainingTargets,
+    bundle.manifestHash,
+  );
 
   return {
     event: event.event as unknown as Record<string, unknown>,
@@ -255,7 +292,7 @@ export async function buildRevokeRequest(input: {
     predecessorBridge: predecessorBridge as unknown as Record<string, unknown>,
     wraps: wraps as unknown as Record<string, unknown>[],
     parentKekRef: parentKekRef(input.parentKekState),
-    userRecipientKeys: [],
+    userRecipientKeys,
   };
 }
 
@@ -282,21 +319,11 @@ export async function buildRekeyRequest(input: {
     currentReferencedPrincipalHeads: previous.state.referencedPrincipalHeads,
     replacementPrincipalPolicy: input.replacementPrincipalPolicy,
   });
-  const containerKeyEpochId = await createTestContainerKekId(
-    previous.state.containerId,
-    input.previousKekState.containerKeyEpoch + 1,
-  );
-  const predecessorBridge = await createTestContainerKekPredecessorBridge({
-    containerId: previous.state.containerId,
-    predecessorContainerKeyEpochId: input.previousKekState.containerKeyEpochId,
-    successorContainerKeyEpochId: containerKeyEpochId,
-  });
-  const { keyring, keyringHash } = await createTestRotationKeyring({
-    containerId: previous.state.containerId,
-    retiringKeyEpoch: input.previousKekState.containerKeyEpoch,
-    retiringContainerKeyEpochId: input.previousKekState.containerKeyEpochId,
-    successorContainerKeyEpochId: containerKeyEpochId,
-  });
+  const { containerKeyEpochId, keyring, keyringHash, predecessorBridge } =
+    await createRotationArtifacts(
+      previous.state.containerId,
+      input.previousKekState,
+    );
   const body: ContainerAccessEventBody = {
     containerKeyPublicKey:
       containerWrappingPublicKeyForTest(containerKeyEpochId),
@@ -340,21 +367,11 @@ export async function buildRekeyRequest(input: {
     manifest: bundle,
     parentKekState: input.parentKekState,
   });
-  const wraps = recipientTargets.map((target) =>
-    createContainerKeyWrap({
-      containerKeyEpochId,
-      recipientKind: target.recipientKind,
-      recipientId: target.recipientId,
-      recipientKeyEpochId:
-        target.recipientKind === "container"
-          ? input.parentKekState.containerKeyEpochId
-          : target.recipientKeyEpochId,
-      recipientKeyFingerprint:
-        target.recipientKind === "container"
-          ? input.parentKekState.keyEpochHash
-          : target.recipientKeyFingerprint,
-      wrapManifestHash: bundle.manifestHash,
-    }),
+  const wraps = buildTargetWraps(
+    containerKeyEpochId,
+    input.parentKekState,
+    recipientTargets,
+    bundle.manifestHash,
   );
   return {
     event: event.event as unknown as Record<string, unknown>,
@@ -394,21 +411,11 @@ export async function buildMoveRequest(input: {
     input.previousContainerPath,
     input.destinationParentPath,
   ]);
-  const containerKeyEpochId = await createTestContainerKekId(
-    previous.state.containerId,
-    input.previousKekState.containerKeyEpoch + 1,
-  );
-  const predecessorBridge = await createTestContainerKekPredecessorBridge({
-    containerId: previous.state.containerId,
-    predecessorContainerKeyEpochId: input.previousKekState.containerKeyEpochId,
-    successorContainerKeyEpochId: containerKeyEpochId,
-  });
-  const { keyring, keyringHash } = await createTestRotationKeyring({
-    containerId: previous.state.containerId,
-    retiringKeyEpoch: input.previousKekState.containerKeyEpoch,
-    retiringContainerKeyEpochId: input.previousKekState.containerKeyEpochId,
-    successorContainerKeyEpochId: containerKeyEpochId,
-  });
+  const { containerKeyEpochId, keyring, keyringHash, predecessorBridge } =
+    await createRotationArtifacts(
+      previous.state.containerId,
+      input.previousKekState,
+    );
   const body: ContainerAccessEventBody = {
     containerKeyPublicKey:
       containerWrappingPublicKeyForTest(containerKeyEpochId),

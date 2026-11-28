@@ -9,9 +9,12 @@ import {
   isReferencedPrincipalStateResponse,
   type PrincipalPolicyPageCurrent,
 } from "@tearleads/validators/response";
+import type { StoredPrincipalHistoryPrefix } from "../../../data/persistence/principalHistory/principalHistoryPrefixPersistence";
 import { PrincipalHistoryRepository } from "../../../data/persistence/principalHistory/principalHistoryRepository";
 import { principalHistoryPrefixProtection } from "../../../data/principals/principalHistoryPrefixProtection";
 import { parsePrincipalHistoryStageCurrent } from "../../../data/principals/principalHistoryStageProtection";
+import { currentSqlTableEpoch } from "../../../data/sqlite/readCache/execSqlTableReadCache";
+import type { ExecSql } from "../../../data/sqlite/sqlSchema";
 import type { RecoverPrincipalPolicyHistoryOptions } from "./principalHistoryRecoveryTypes";
 
 export async function loadVerifiedPrincipalHistoryPrefix(
@@ -22,11 +25,13 @@ export async function loadVerifiedPrincipalHistoryPrefix(
   verifier: PrincipalPolicyHistoryVerifier;
   head: ReferencedPrincipalHead;
   current: PrincipalPolicyPageCurrent;
+  stored: StoredPrincipalHistoryPrefix;
 } | null> {
-  const saved = await new PrincipalHistoryRepository(
+  const stored = await new PrincipalHistoryRepository(
     options.execSql,
-  ).loadPrincipalHistoryPrefix(scopeId);
-  if (!saved) return null;
+  ).loadPrincipalHistoryPrefixWithRootHash(scopeId);
+  if (!stored) return null;
+  const saved = stored.prefix;
   let head: unknown;
   try {
     head = JSON.parse(saved.headJson);
@@ -50,7 +55,7 @@ export async function loadVerifiedPrincipalHistoryPrefix(
       afterVersion: saved.version - 1,
     });
     if (restored.ok && restored.value.finish(head).ok && current)
-      return { verifier: restored.value, head, current };
+      return { verifier: restored.value, head, current, stored };
   }
   await new PrincipalHistoryRepository(
     options.execSql,
@@ -80,6 +85,35 @@ export async function restoreReusablePrincipalHistoryPrefix(
     return { ...prefix, version: prefix.head.version };
   // An incompatible target cannot erase an independently valid local hint.
   return null;
+}
+
+export function isUnchangedReusedPrefix(input: {
+  readonly execSql: ExecSql;
+  readonly organizationId: string;
+  readonly expectedHead: RecoverPrincipalPolicyHistoryOptions["expectedHead"];
+  readonly reusedPrefix: StoredPrincipalHistoryPrefix | null;
+  readonly reusedPrefixEpoch: number | null;
+  readonly hasSavedStage: boolean;
+  readonly current: PrincipalPolicyPageCurrent | null;
+  readonly indexRootHash: string;
+  readonly storedCurrent: boolean;
+}): boolean {
+  const reused = input.reusedPrefix;
+  if (!input.storedCurrent || input.hasSavedStage || !reused || !input.current)
+    return false;
+  if (
+    currentSqlTableEpoch(input.execSql, "principal_history_prefixes") !==
+    input.reusedPrefixEpoch
+  )
+    return false;
+  return (
+    reused.rootHash === input.indexRootHash &&
+    reused.prefix.organizationId === input.organizationId &&
+    reused.prefix.version === input.expectedHead.version &&
+    reused.prefix.headJson ===
+      serializeKeyingCanonicalJson({ ...input.expectedHead }) &&
+    reused.prefix.currentJson === JSON.stringify(input.current)
+  );
 }
 
 /** The verifier must use stable empty selection/checkpoint inputs. */

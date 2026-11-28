@@ -1,4 +1,4 @@
-import { organizationRosterProfileContainerSystemSlot } from "@tearleads/validators/containerSystemSlot";
+import { listsContainerHeldDocuments } from "@tearleads/validators/containerSystemSlot";
 import type { ContainerNode } from "../types";
 
 /**
@@ -26,9 +26,12 @@ export function isRemoteBackedContainerNode(
  * Whether generic document reconciliation may safely list this container.
  *
  * Every container joins generic reconciliation only after remote creation has
- * given it a metadata document id. This keeps local-first roots and children
- * out of an HTTP lane that cannot exist yet, while still letting another device
- * rematerialize Contacts, Trash, and other system data.
+ * given it a metadata document id, and only when the server's document listing
+ * actually serves the documents it holds for this device's access level. This
+ * keeps local-first roots and children out of an HTTP lane that cannot exist
+ * yet, keeps non-admin `Roster Profiles` readers from treating withheld empty
+ * listings as coverage, and still lets another device rematerialize Contacts,
+ * Trash, and admin roster profiles.
  */
 export function isReconcilableContainerNode(
   node: Pick<
@@ -48,6 +51,10 @@ export function isReconcilableContainerNode(
     return false;
   }
 
+  if (!listsContainerHeldDocuments(node)) {
+    return false;
+  }
+
   if (!isSystemContainerNode(node)) {
     return true;
   }
@@ -56,27 +63,6 @@ export function isReconcilableContainerNode(
     homeOrganizationId !== null &&
     (node.organizationId === homeOrganizationId ||
       isForeignSystemContainerNode(node, homeOrganizationId))
-  );
-}
-
-/**
- * Whether a listing of this container's document lane shows the documents the
- * container holds, so a listing can vouch for them.
- *
- * The server withholds roster profile documents from every document listing:
- * they carry member data kept to an organization's administrators, and reach
- * a device by id from the roster, never by discovery. A listing of the roster
- * profile container therefore shows none of its documents, and says nothing
- * about whether one of them moved.
- */
-export function listsHeldDocuments(
-  node: Pick<ContainerNode, "organizationId" | "systemSlot">,
-): boolean {
-  return (
-    !node.systemSlot ||
-    !node.organizationId ||
-    node.systemSlot !==
-      organizationRosterProfileContainerSystemSlot(node.organizationId)
   );
 }
 

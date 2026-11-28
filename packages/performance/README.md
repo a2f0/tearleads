@@ -5,10 +5,11 @@ production. It imports public SDK, SQLite, and PostgreSQL transport entry
 points, plus the API's test runtime for the local realtime hub probes. The app,
 SDK, and API do not depend on it.
 
-Measured runs live in the [Epoch 2 results ledger](results/README.md),
-with machine-readable snapshots under `results/epoch-2/` and automated
-improvement, regression, and tradeoff analysis via `bun run perf:epoch`.
-This README describes the experiments and how to repeat them.
+Measured runs live in the [structured performance ledger](results/README.md),
+with machine-readable snapshots under `results/epoch-<n>/` (starting at
+`epoch-2/`) and automated improvement, regression, cross-epoch, and tradeoff
+analysis via `bun run perf:epoch`. This README describes the experiments and
+how to repeat them.
 
 The [database round-trip experiment](database-experiment.md) separates connection
 setup, repeated warm queries, batched queries, and server execution time through
@@ -46,7 +47,7 @@ as this README describes, and record a run that supports a shipped change in
 
 | Skill | Tasks |
 | --- | --- |
-| `full-optimization` | `perf:epoch record` and `perf:epoch analyze` for longitudinal Epoch 2 tracking across `perf:canaries`, `perf:scenarios`, `perf:inventory`, `perf:plans`, `perf:reload`, `perf:realtime`, `perf:rotations`, and `perf:baselines` |
+| `full-optimization` | Auto-discovers open optimization/bug issues, runs combined `database-efficiency-audit` + `protocol-efficiency-audit`, and tracks multi-epoch `perf:epoch record` / `analyze` checkpoints across `perf:canaries`, `perf:scenarios`, `perf:inventory`, `perf:plans`, `perf:reload`, `perf:realtime`, `perf:rotations`, and `perf:baselines` |
 | `protocol-efficiency-audit` | `perf:canaries --payload-audit [--stacks]` for app canary requests, wire bytes, WS hints, ceiling drift, and pane/field/echo attribution; `perf:scenarios --payload-audit` for multi-party `bob-and-alice` HTTP/409/payload traces; `perf:reload` (`--ack-delay-ms`, `--peer-edits`), `perf:rotations`, and `perf:baselines` (`--race`) for scaled reload, rotation/revocation, and baseline staging costs; `perf:inventory` for static route/table/field census; `perf:realtime` and `perf:realtime-contention` for the hub; `perf:provision`, `perf:seed --cloudflare`, and `perf:database` results for deployed costs |
 | `database-efficiency-audit` | `perf:canaries --statements --param-hash --client-statements`, `perf:scenarios --statements --param-hash --client-statements`, and `perf:statements` for API route/tx/lock-hold/pure-repeat and client SQLite baselines; `perf:plans` for Postgres generic-plan screening; `perf:inventory` for schema/index/unread-column census; `perf:realtime` and `perf:realtime-contention` for hub statements and stalls; `perf:reload`, `perf:rotations`, and `perf:baselines` for scaled API and client SQLite statements/plans; `perf:database`, `perf:provision --cloudflare`, and `perf:seed --cloudflare` results for deployed costs |
 
@@ -155,7 +156,7 @@ RSS figure includes. The process keeps pages it has touched, so a later sample
 can report a smaller RSS increase than the first. CPU includes the proxy's
 relay work, about 0.75 ms per MB returned on an M2 Pro. Reports are saved as
 `.test_files/performance/realtime-<run>.json` and recorded in the
-[Epoch 2 ledger](results/README.md).
+[results ledger](results/README.md).
 
 ## Realtime hub contention
 
@@ -222,7 +223,7 @@ longest synchronous stretch between two awaits, which depends on the engine:
 Bun's JavaScriptCore here, workerd's V8 in production. Lag is clamped at zero,
 since a timer can fire a fraction of a millisecond early. Reports are saved
 as `.test_files/performance/realtime-contention-<run>.json` and recorded in the
-[Epoch 2 ledger](results/README.md).
+[results ledger](results/README.md).
 
 ## Document reload
 
@@ -282,7 +283,7 @@ billing read) are not made. The account has no Contacts folder, which the
 app's system bootstrap creates after sign-in, so nothing the app requests for
 that folder is counted. Reports are saved as
 `.test_files/performance/reload-<run>.json` and recorded in the
-[Epoch 2 ledger](results/README.md).
+[results ledger](results/README.md).
 
 ## Request-volume canaries
 
@@ -401,7 +402,7 @@ census).
 
 ## Account provisioning
 
-Record provisioning runs in the [Epoch 2 ledger](results/README.md).
+Record provisioning runs in the [results ledger](results/README.md).
 
 Build the workspace SDK before running so the experiment uses current source:
 

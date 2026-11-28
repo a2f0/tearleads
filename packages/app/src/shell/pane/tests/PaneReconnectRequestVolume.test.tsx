@@ -67,7 +67,7 @@ test("a settled pane reconnects with no pending local work", async () => {
   const requests = await measureWorkflowRequests({
     label: "reconnect without pending work",
     budget: {
-      total: 9,
+      total: 7,
       byRequest: {
         "POST /auth/ws-ticket": 1,
         "GET /organization-memberships": 1,
@@ -76,7 +76,7 @@ test("a settled pane reconnects with no pending local work", async () => {
         // online starts gives way to the acknowledgement's.
         "POST /containers/parent-lanes/query": 1,
         "POST /containers/documents/query": 1,
-        "GET /principals/organization/:organizationId/policy": 2,
+        "GET /principals/organization/:organizationId/policy": 0,
         "GET /principals/group/:groupId/policy": 0,
         "GET /principals/history": 0,
         "GET /containers/:containerId/writer-projection": 1,
@@ -165,7 +165,7 @@ test("reconnect discovers one folder created by a peer while disconnected", asyn
   const requests = await measureWorkflowRequests({
     label: "reconnect after peer folder create",
     budget: {
-      total: 15,
+      total: 12,
       byRequest: {
         "POST /auth/ws-ticket": 1,
         "GET /organization-memberships": 1,
@@ -173,7 +173,7 @@ test("reconnect discovers one folder created by a peer while disconnected", asyn
         // The crawl, then the child lane of the folder it discovered.
         "POST /containers/parent-lanes/query": 2,
         "POST /containers/documents/query": 2,
-        "GET /principals/organization/:organizationId/policy": 3,
+        "GET /principals/organization/:organizationId/policy": 0,
         "GET /principals/group/:groupId/policy": 0,
         "GET /principals/history": 0,
         "GET /containers/:containerId/writer-projection": 2,

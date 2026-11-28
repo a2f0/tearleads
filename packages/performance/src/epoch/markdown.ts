@@ -9,7 +9,18 @@ import {
   formatMarkdownTable,
   renderLatestBreakdowns,
 } from "./markdownBreakdowns";
-import type { EpochManifest, EpochSnapshot } from "./schema";
+import type { EpochEntryKind, EpochManifest, EpochSnapshot } from "./schema";
+
+export interface EpochIndexSummary {
+  readonly epoch: number;
+  readonly title: string;
+  readonly startedAt: string;
+  readonly entryCount: number;
+  readonly baselineRevision: string | null;
+  readonly latestRevision: string | null;
+  readonly latestId: string | null;
+  readonly latestKind: EpochEntryKind | null;
+}
 
 function fmtDelta(item: MetricDelta): string {
   if (item.delta === 0) return "0";
@@ -56,10 +67,14 @@ function wrapBullet(text: string, width = 78): string[] {
   );
 }
 
-/** Formats a before-vs-after comparison between two Epoch 2 snapshots. */
+/** Formats a before-vs-after comparison between two epoch snapshots. */
 export function formatComparisonMarkdown(comparison: EpochComparison): string {
+  const heading =
+    comparison.beforeEpoch === comparison.afterEpoch
+      ? `# Epoch ${comparison.afterEpoch} Comparison: \`${comparison.beforeId}\` -> \`${comparison.afterId}\``
+      : `# Cross-Epoch Comparison: Epoch ${comparison.beforeEpoch} \`${comparison.beforeId}\` -> Epoch ${comparison.afterEpoch} \`${comparison.afterId}\``;
   const lines = [
-    `# Epoch 2 Comparison: \`${comparison.beforeId}\` -> \`${comparison.afterId}\``,
+    heading,
     "",
     ...wrapProse(
       `Revisions: \`${comparison.beforeRevision.slice(0, 9)}\` -> \`${comparison.afterRevision.slice(0, 9)}\`. ` +
@@ -245,7 +260,7 @@ function renderStepComparisons(snapshots: readonly EpochSnapshot[]): string[] {
   return lines;
 }
 
-/** Generates `packages/performance/results/epoch-2/TRENDS.md`. */
+/** Generates `packages/performance/results/epoch-<n>/TRENDS.md`. */
 export function formatEpochTrendsMarkdown(
   manifest: EpochManifest,
   snapshots: readonly EpochSnapshot[],
@@ -278,10 +293,41 @@ export function formatEpochTrendsMarkdown(
   return `${lines.join("\n")}\n`;
 }
 
-/** Generates `packages/performance/results/README.md` for Epoch 2. */
+function renderEpochIndexSection(
+  summaries: readonly EpochIndexSummary[],
+): string[] {
+  if (summaries.length <= 1) return [];
+  const rows = summaries.map((item) => {
+    const revRange =
+      item.baselineRevision && item.latestRevision
+        ? `\`${item.baselineRevision.slice(0, 9)}\` -> \`${item.latestRevision.slice(0, 9)}\``
+        : "—";
+    const status = item.latestKind === "final" ? "final" : "active";
+    return [
+      `[Epoch ${item.epoch}](epoch-${item.epoch}/TRENDS.md)`,
+      status,
+      String(item.entryCount),
+      revRange,
+      `[manifest.json](epoch-${item.epoch}/manifest.json)`,
+    ];
+  });
+  return [
+    "",
+    "## Epochs",
+    "",
+    ...formatMarkdownTable(
+      ["Epoch", "Status", "Checkpoints", "Revisions", "Manifest"],
+      rows,
+      [false, false, true, false, false],
+    ),
+  ];
+}
+
+/** Generates `packages/performance/results/README.md` for the latest epoch. */
 export function formatResultsIndexMarkdown(
   manifest: EpochManifest,
   snapshots: readonly EpochSnapshot[],
+  epochSummaries: readonly EpochIndexSummary[] = [],
 ): string {
   const baseline = snapshots[0];
   const latest = snapshots.at(-1);
@@ -296,17 +342,19 @@ export function formatResultsIndexMarkdown(
     `- Manifest: [epoch-${manifest.epoch}/manifest.json](epoch-${manifest.epoch}/manifest.json)`,
     `- Full trend & tradeoff report: [epoch-${manifest.epoch}/TRENDS.md](epoch-${manifest.epoch}/TRENDS.md)`,
     "- Raw captures remain private under `.test_files/performance/`.",
+    ...renderEpochIndexSection(epochSummaries),
     "",
     "## Commands",
     "",
     "```sh",
-    "bun run perf:epoch record --id <seq-slug> --label '<description>' \\",
+    "bun run perf:epoch record [--epoch <n>] --id <seq-slug> --label '<description>' \\",
     "  --canaries .test_files/performance/canaries-<id>.json \\",
     "  --inventory .test_files/performance/inventory-<ts>.json \\",
     "  --plans .test_files/performance/plans-<id>.json \\",
     "  --scenarios .test_files/performance/scenarios-<id>.json",
     "bun run perf:epoch analyze --from 000-baseline --to <latest-id>",
-    "bun run perf:epoch render",
+    "bun run perf:epoch analyze --from-epoch <n> --to-epoch <m>",
+    "bun run perf:epoch render [--epoch <n>]",
     "```",
   ];
   if (baseline && latest) {

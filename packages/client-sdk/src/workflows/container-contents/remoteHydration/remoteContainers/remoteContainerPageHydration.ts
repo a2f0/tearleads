@@ -1,4 +1,4 @@
-import { organizationRosterProfileContainerSystemSlot } from "@tearleads/validators/containerSystemSlot";
+import { listsContainerHeldDocuments } from "@tearleads/validators/containerSystemSlot";
 import { MAX_CONTAINER_PARENT_LANES } from "@tearleads/validators/request";
 import {
   createPrincipalPolicyOperation,
@@ -84,11 +84,11 @@ async function checkpointPage(input: {
 /**
  * The server republishes a container's row with every write that changes
  * what its document lane returns, so each row a lane serves past its
- * watermark owes that container's lane a listing. They are owed before a row
- * is applied or the watermark passes it, paused folders included: their rows
- * pass the watermark too. A membership listing serves every row the lane
- * holds, moved or not, and owes nothing. Returns whether the hydration is
- * still current.
+ * watermark owes that container's lane a listing when this caller's access
+ * level receives that lane's documents. They are owed before a row is applied
+ * or the watermark passes it, paused folders included: their rows pass the
+ * watermark too. A membership listing serves every row the lane holds, moved
+ * or not, and owes nothing. Returns whether the hydration is still current.
  */
 async function oweServedDocumentLanes(
   input: {
@@ -97,19 +97,14 @@ async function oweServedDocumentLanes(
     isCurrent?: (() => boolean) | undefined;
   },
   served: ReadonlyArray<
-    Pick<ListedRemoteContainerPageItem, "id" | "organizationId" | "systemSlot">
+    Pick<
+      ListedRemoteContainerPageItem,
+      "effectiveAccessLevel" | "id" | "organizationId" | "systemSlot"
+    >
   >,
 ): Promise<boolean> {
   if (input.fetchedPage.lane.membershipOnly) return true;
-  // Roster profile containers never return rows from document listings, so
-  // owing their document lane on tree hydration only causes wasted queries.
-  const listable = served.filter(
-    (item) =>
-      !item.systemSlot ||
-      !item.organizationId ||
-      item.systemSlot !==
-        organizationRosterProfileContainerSystemSlot(item.organizationId),
-  );
+  const listable = served.filter(listsContainerHeldDocuments);
   await input.host.requestDocumentLaneListings?.(
     listable.map((item) => item.id),
   );

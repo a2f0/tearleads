@@ -11,6 +11,11 @@ import type {
   HandoffScope,
   StagedIdentityHandoff,
 } from "./stagedIdentityHandoff";
+import {
+  cacheCommittedTrustedIdentityPin,
+  readCachedTrustedIdentityPin,
+  trustedIdentityPinReadEpoch,
+} from "./trustedIdentityPinCache";
 import type {
   StagedUserIdentityOptions,
   StagedUserIdentityResolver,
@@ -161,6 +166,39 @@ function settleScope(input: {
   else input.handoff.retain(input.scope, input.staged);
 }
 
+async function loadCommittedPeerPins(
+  scope: PinScope,
+  userIds: readonly string[],
+): Promise<Map<string, TrustedUserIdentityPin>> {
+  const pins = new Map<string, TrustedUserIdentityPin>();
+  const missing: string[] = [];
+  const epochBefore = trustedIdentityPinReadEpoch(scope.execSql);
+  for (const userId of new Set(userIds)) {
+    if (userId === scope.localUserId) continue;
+    const cached = readCachedTrustedIdentityPin(
+      scope.execSql,
+      scope.identityTrustDomain,
+      userId,
+    );
+    if (cached) pins.set(userId, cached);
+    else missing.push(userId);
+  }
+  if (missing.length > 0) {
+    const loaded = await new TrustedUserIdentityPinRepository(
+      scope.execSql,
+    ).loadTrustedUserIdentityPins({
+      identityTrustDomain: scope.identityTrustDomain,
+      userIds: missing,
+    });
+    scope.assertCurrent();
+    for (const [userId, pin] of loaded) {
+      pins.set(userId, pin);
+      cacheCommittedTrustedIdentityPin(scope.execSql, epochBefore, pin);
+    }
+  }
+  return pins;
+}
+
 /** Keep direct resolution unchanged; only structural verifiers opt into pins. */
 export function withPinnedIdentityResolution(
   dependencies: TrustedUserIdentityServiceDependencies,
@@ -190,13 +228,8 @@ export function withPinnedIdentityResolution(
       let published = false;
       let completed = false;
       try {
-        const pins = await new TrustedUserIdentityPinRepository(
-          scope.execSql,
-        ).loadTrustedUserIdentityPins({
-          identityTrustDomain: scope.identityTrustDomain,
-          // Self always rechecks the authoritative local keys and provenance.
-          userIds: userIds.filter((userId) => userId !== scope.localUserId),
-        });
+        // Self always rechecks the authoritative local keys and provenance.
+        const pins = await loadCommittedPeerPins(scope, userIds);
         scope.assertCurrent();
         const result = await verify(
           stagedResolver({

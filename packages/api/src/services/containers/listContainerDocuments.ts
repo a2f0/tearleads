@@ -1,21 +1,14 @@
-import {
-  accessManifestDocumentLinkProjection,
-  accessManifestHeads,
-  containerDocumentSyncTombstones,
-  containerMetadataDocuments,
-  documents,
-  organizationRosterEntries,
-} from "@tearleads/api-shared/schema";
+import { accessManifestDocumentLinkProjection } from "@tearleads/api-shared/schema";
 import type { ContainerAccessLevel } from "@tearleads/crypto";
+import { organizationRosterProfileContainerSystemSlot } from "@tearleads/validators/containerSystemSlot";
 import type {
   ContainerDocumentSummary,
   ListContainerDocumentsResponse,
   SyncWatermark,
 } from "@tearleads/validators/response";
-import { and, asc, eq, inArray, sql } from "drizzle-orm";
+import { inArray } from "drizzle-orm";
 import { z } from "zod";
 import { uniqueSortedStrings } from "../../utils/array";
-import { textExpression } from "../../utils/postgresSql";
 import type {
   ContainerAccessProjection,
   ContainerWriterProjectionContext,
@@ -32,18 +25,14 @@ import {
   type ContainerDocumentTombstoneRow,
   selectContainerDocumentPage,
 } from "./containerDocumentPage";
+import {
+  currentContainerDocumentsQuery,
+  documentTombstonesQuery,
+} from "./containerDocumentQueries";
 import { discoveryCursor } from "./discoveryCursor";
 import { readDiscoveryKey, readDiscoverySources } from "./discoverySnapshot";
-import {
-  normalizeSyncPageLimit,
-  normalizeSyncWatermark,
-  watermarkPredicate,
-} from "./syncPaging";
-import {
-  readSyncTimestamp,
-  syncItemTimestamp,
-  syncTimestampExpression,
-} from "./syncTimestamp";
+import { normalizeSyncPageLimit, normalizeSyncWatermark } from "./syncPaging";
+import { readSyncTimestamp, syncItemTimestamp } from "./syncTimestamp";
 import { createContainerWriterProjectionContext } from "./writerProjection";
 
 interface ListContainerDocumentsOptions {
@@ -191,122 +180,6 @@ const currentDocumentRow = discoveryRow
   })
   .transform(({ id, ...row }) => ({ ...row, documentId: id }));
 
-function currentContainerDocumentsQuery(input: {
-  readonly containerId: string;
-  readonly limit: number;
-  readonly runtime: ApiServiceRuntime;
-  readonly watermark: SyncWatermark | null;
-}) {
-  return (
-    input.runtime.db
-      .select({
-        discoveryOrder: sql`${documents.discoveryOrder}::text`.as(
-          "discoveryOrder",
-        ),
-        createdAt: syncTimestampExpression(sql`${documents.createdAt}`).as(
-          "createdAt",
-        ),
-        id: sql`${accessManifestHeads.objectId}`.as("id"),
-        manifestHash: sql`${accessManifestHeads.manifestHash}`.as(
-          "manifestHash",
-        ),
-        manifestEpoch: sql`${accessManifestHeads.epoch}`.as("manifestEpoch"),
-        // Read with the row, so the count and the row's publication position
-        // come from one snapshot.
-        updateCount: sql`${documents.updateCount}`.as("updateCount"),
-        updatedAt: syncTimestampExpression(sql`${documents.updatedAt}`).as(
-          "updatedAt",
-        ),
-      })
-      .from(accessManifestHeads)
-      .innerJoin(
-        accessManifestDocumentLinkProjection,
-        and(
-          eq(
-            accessManifestDocumentLinkProjection.manifestHash,
-            accessManifestHeads.manifestHash,
-          ),
-          eq(
-            accessManifestDocumentLinkProjection.documentId,
-            accessManifestHeads.objectId,
-          ),
-          eq(
-            accessManifestDocumentLinkProjection.containerId,
-            input.containerId,
-          ),
-        ),
-      )
-      .innerJoin(documents, eq(documents.id, accessManifestHeads.objectId))
-      .leftJoin(
-        containerMetadataDocuments,
-        eq(containerMetadataDocuments.documentId, documents.id),
-      )
-      .leftJoin(
-        organizationRosterEntries,
-        eq(organizationRosterEntries.profileDocumentId, documents.id),
-      )
-      // Container metadata documents sync through the container tree itself, and
-      // roster profile documents carry member PII that must stay Admins-scoped —
-      // both are withheld from generic container-document discovery. The
-      // organization profile document is deliberately NOT excluded: it lives in a
-      // Members-granted metadata container, so serving it here (gated by the
-      // container read-access check above) is how active members discover and
-      // decrypt the org's display name.
-      .where(sql`
-      ${accessManifestHeads.objectKind} = ${"document"}
-      and ${containerMetadataDocuments.documentId} is null
-      and ${organizationRosterEntries.profileDocumentId} is null
-      ${watermarkPredicate(
-        sql`${documents.discoveryOrder}`,
-        textExpression(sql`${accessManifestHeads.objectId}`),
-        input.watermark,
-      )}
-    `)
-      .orderBy(asc(documents.discoveryOrder), asc(documents.id))
-      .limit(input.limit + 1)
-  );
-}
-
-function documentTombstonesQuery(input: {
-  readonly containerId: string;
-  readonly limit: number;
-  readonly runtime: ApiServiceRuntime;
-  readonly watermark: SyncWatermark | null;
-}) {
-  return input.runtime.db
-    .select({
-      discoveryOrder:
-        sql`${containerDocumentSyncTombstones.discoveryOrder}::text`.as(
-          "discoveryOrder",
-        ),
-      id: sql`${containerDocumentSyncTombstones.documentId}`.as("id"),
-      updatedAt: syncTimestampExpression(
-        sql`${containerDocumentSyncTombstones.updatedAt}`,
-      ).as("updatedAt"),
-    })
-    .from(containerDocumentSyncTombstones)
-    .where(sql`
-      ${containerDocumentSyncTombstones.containerId} = ${input.containerId}
-      and not exists (
-        select 1 from ${accessManifestHeads} head
-        join ${accessManifestDocumentLinkProjection} link on link.manifest_hash = head.manifest_hash
-        where head.object_kind = 'document'
-          and head.object_id = ${containerDocumentSyncTombstones.documentId}
-          and link.container_id = ${containerDocumentSyncTombstones.containerId}
-      )
-      ${watermarkPredicate(
-        sql`${containerDocumentSyncTombstones.discoveryOrder}`,
-        textExpression(sql`${containerDocumentSyncTombstones.documentId}`),
-        input.watermark,
-      )}
-    `)
-    .orderBy(
-      asc(containerDocumentSyncTombstones.discoveryOrder),
-      asc(containerDocumentSyncTombstones.documentId),
-    )
-    .limit(input.limit + 1);
-}
-
 async function loadLinkedContainerIdsByManifestHash(
   runtime: ApiServiceRuntime,
   manifestHashes: ReadonlyArray<string>,
@@ -437,13 +310,38 @@ export async function listContainerDocuments(
     userId,
     context,
   );
+  const containerState = containerAccess.verifiedPath.at(-1)?.state;
+  // Container `admin` access (held by Admins group members and any explicit
+  // root-level admin grant) is the authoritative listing gate, matching the
+  // client SDK's `effectiveAccessLevel === "admin"` listing-coverage predicate.
+  const includeRosterProfileDocuments =
+    containerState !== undefined &&
+    containerState.containerId === containerId &&
+    containerState.systemSlot ===
+      organizationRosterProfileContainerSystemSlot(
+        containerState.organizationId,
+      ) &&
+    containerAccess.accessLevel === "admin";
+  // Bind the cursor scope to whether bound roster profiles are included so a
+  // watermark saved before this change or before promotion to `admin` replays
+  // from the start instead of skipping previously withheld roster profiles.
   const cursor = discoveryCursor(
     options.discoveryKey ?? (await readDiscoveryKey(runtime)),
-    [userId, "documents", containerId],
+    [
+      userId,
+      includeRosterProfileDocuments ? "documents:roster-admin" : "documents",
+      containerId,
+    ],
     requestedWatermark,
   );
   const watermark = cursor.position;
-  const query = { containerId, limit, runtime, watermark };
+  const query = {
+    containerId,
+    includeRosterProfileDocuments,
+    limit,
+    runtime,
+    watermark,
+  };
   const rows = await readDiscoverySources(
     runtime,
     currentContainerDocumentsQuery(query).getSQL(),

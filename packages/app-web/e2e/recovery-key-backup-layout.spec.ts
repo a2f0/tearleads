@@ -8,13 +8,11 @@ import { agreeToLegalTerms } from "./legalTermsAgreement";
  * width of the pane that shows it. A phone held upright stacks the copy, the
  * backup menu, what it reveals, and the agreement; anything wider sets the
  * copy, the menu, and the agreement beside a frame that holds the revealed
- * passphrase and QR code.
+ * passphrase.
  *
  * Measured from what the browser draws: stacked, revealing the key pushed the
  * agreement and the Continue button below a tablet's or a desktop's screen.
  */
-
-const ACKNOWLEDGEMENT = /Type I understand to continue/u;
 
 async function boxOf(locator: Locator) {
   const box = await locator.boundingBox();
@@ -47,11 +45,8 @@ async function findPrompt(page: Page, scope: Locator | Page = page) {
     menu,
     panel,
     passphrase: panel.getByRole("textbox", { name: "Passphrase", exact: true }),
-    placeholder: panel.getByText(
-      "Choose View or QR Code to show your recovery key here.",
-    ),
-    qr: panel.getByAltText("Recovery key QR code"),
-    status: panel.getByText("Recovery QR code revealed."),
+    placeholder: panel.getByText("Choose View to show your recovery key here."),
+    status: panel.getByText("Recovery key revealed."),
     title: panel.getByRole("heading", { name: "Back up your recovery key" }),
   };
 }
@@ -85,22 +80,14 @@ async function openPrompt(page: Page): Promise<Prompt> {
   return createIdentityToPrompt(page, page);
 }
 
-/** Acknowledges a disclosure the menu asked for, in its dialog. */
-async function acknowledge(page: Page, confirmLabel: string) {
-  await page.getByLabel(ACKNOWLEDGEMENT).fill("I understand");
-  await page.getByRole("button", { name: confirmLabel }).click();
-}
-
-/** Shows the passphrase and its QR code, as a person backing it up would. */
+/** Shows the passphrase directly, without a confirmation modal or QR code. */
 async function revealKey(page: Page, prompt: Prompt) {
+  await expect(
+    prompt.panel.getByRole("button", { name: "QR Code for Recovery Key" }),
+  ).toHaveCount(0);
   await prompt.panel.getByRole("button", { name: "View Recovery Key" }).click();
-  await acknowledge(page, "Show Passphrase");
-  await prompt.panel
-    .getByRole("button", { name: "QR Code for Recovery Key" })
-    .click();
-  await acknowledge(page, "Show QR Code");
+  await expect(page.getByRole("dialog")).toHaveCount(0);
   await expect(prompt.passphrase).toBeVisible();
-  await expect(prompt.qr).toBeVisible();
 }
 
 /** How far a box's content reaches past its scrollport, in px. */
@@ -146,9 +133,9 @@ async function columnOffsets(prompt: Prompt) {
 
 /**
  * Before anything is revealed the frame says what it is for. Revealed, the
- * passphrase, its QR code, and the status saying so fill the frame, which
- * keeps its size and scrolls what does not fit. The agreement stays where it
- * was, and so does the row just chosen, which stays under the pointer.
+ * passphrase and the status saying so fill the frame, which keeps its size.
+ * The agreement stays where it was, and so does the row just chosen, which
+ * stays under the pointer.
  */
 async function expectRevealFillsFrame(page: Page, prompt: Prompt) {
   await expect(prompt.placeholder).toBeVisible();
@@ -160,7 +147,6 @@ async function expectRevealFillsFrame(page: Page, prompt: Prompt) {
   await expect(prompt.placeholder).toBeHidden();
   await expectWithin(prompt.status, prompt.frame);
   await expectWithin(prompt.passphrase, prompt.frame);
-  await expectWithin(prompt.qr, prompt.frame);
   // The whole passphrase shows, not its first few lines.
   expect(await overflowOf(prompt.passphrase)).toBeLessThanOrEqual(0);
   const after = await columnOffsets(prompt);
@@ -186,10 +172,10 @@ test.describe("phone", () => {
     await revealKey(page, prompt);
     const menu = await boxOf(prompt.menu);
     const passphrase = await boxOf(prompt.passphrase);
-    const qr = await boxOf(prompt.qr);
     expect(passphrase.top).toBeGreaterThan(menu.bottom);
-    expect(qr.top).toBeGreaterThan(passphrase.bottom);
-    expect((await boxOf(prompt.agreement)).top).toBeGreaterThan(qr.bottom);
+    expect((await boxOf(prompt.agreement)).top).toBeGreaterThan(
+      passphrase.bottom,
+    );
     expect(await overflowOf(prompt.passphrase)).toBeLessThanOrEqual(0);
   });
 });
@@ -212,14 +198,11 @@ test.describe("upright tablet", () => {
 test.describe("desktop", () => {
   test.use({ viewport: { height: 800, width: 1280 } });
 
-  // Shorter than the revealed key: the frame scrolls it, and the column
-  // beside it stays on screen.
   test("sets the revealed key beside the agreement", async ({ page }) => {
     test.setTimeout(60_000);
     const prompt = await openPrompt(page);
     await expectSideBySide(prompt);
     await expectRevealFillsFrame(page, prompt);
-    expect(await overflowOf(prompt.frame)).toBeGreaterThan(0);
     expect(await overflowOf(prompt.panel)).toBeLessThanOrEqual(0);
     await expect(prompt.title).toBeInViewport();
     await expect(prompt.continueButton).toBeInViewport();
@@ -253,13 +236,11 @@ test.describe("phone on its side", () => {
   test.use({ viewport: { height: 375, width: 667 } });
 
   // Too short for the column, so the prompt scrolls as a whole, sized by the
-  // column: the key, longer still in a frame this narrow, scrolls in its frame
-  // rather than lengthening the prompt and moving the column.
+  // column rather than lengthening when the key is revealed.
   test("sets the revealed key beside the agreement", async ({ page }) => {
     test.setTimeout(60_000);
     const prompt = await openPrompt(page);
     await expectSideBySide(prompt);
     await expectRevealFillsFrame(page, prompt);
-    expect(await overflowOf(prompt.frame)).toBeGreaterThan(0);
   });
 });

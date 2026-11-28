@@ -48,7 +48,73 @@ function RecoveryKeyAction({
   );
 }
 
+interface ActionRowContext {
+  readonly canSaveToKeychain: boolean;
+  readonly disablePrinting: boolean;
+  readonly onHide: (shown: "reveal" | "qr") => void;
+  readonly onRequestDisclosure: (disclosure: RecoveryKeyDisclosure) => void;
+  readonly qrRevealed: boolean;
+  readonly revealed: boolean;
+}
+
+interface ActionRowSpec {
+  readonly icon: Icon;
+  readonly label: string;
+  readonly name: string;
+  readonly onClick: () => void;
+}
+
+const ACTION_ROW_SPECS: Record<
+  RecoveryKeyDisclosure,
+  (context: ActionRowContext) => ActionRowSpec | null
+> = {
+  copy: ({ onRequestDisclosure }) => ({
+    icon: ClipboardIcon,
+    label: "Copy",
+    name: "Copy Recovery Key",
+    onClick: () => onRequestDisclosure("copy"),
+  }),
+  download: ({ onRequestDisclosure }) => ({
+    icon: DownloadSimpleIcon,
+    label: "Download",
+    name: "Download Recovery Key",
+    onClick: () => onRequestDisclosure("download"),
+  }),
+  keychain: ({ canSaveToKeychain, onRequestDisclosure }) =>
+    canSaveToKeychain
+      ? {
+          icon: PasswordIcon,
+          label: "Save",
+          name: "Save to Password Manager",
+          onClick: () => onRequestDisclosure("keychain"),
+        }
+      : null,
+  print: ({ disablePrinting, onRequestDisclosure }) =>
+    disablePrinting
+      ? null
+      : {
+          icon: PrinterIcon,
+          label: "Print",
+          name: "Print Recovery Key",
+          onClick: () => onRequestDisclosure("print"),
+        },
+  qr: ({ onHide, onRequestDisclosure, qrRevealed }) => ({
+    icon: QrCodeIcon,
+    label: qrRevealed ? "Hide QR Code" : "QR Code",
+    name: qrRevealed ? "Hide QR Code" : "QR Code for Recovery Key",
+    onClick: () => (qrRevealed ? onHide("qr") : onRequestDisclosure("qr")),
+  }),
+  reveal: ({ onHide, onRequestDisclosure, revealed }) => ({
+    icon: revealed ? EyeSlashIcon : EyeIcon,
+    label: revealed ? "Hide" : "View",
+    name: revealed ? "Hide Recovery Key" : "View Recovery Key",
+    onClick: () =>
+      revealed ? onHide("reveal") : onRequestDisclosure("reveal"),
+  }),
+};
+
 export function RecoveryKeyDisplay({
+  actions,
   feedback,
   onHide,
   onRequestDisclosure,
@@ -57,6 +123,8 @@ export function RecoveryKeyDisplay({
   qrRevealed,
   seedPhrase,
 }: {
+  /** Ordered recovery-key actions offered by this surface. */
+  readonly actions: readonly RecoveryKeyDisclosure[];
   /** The last action's outcome, at the head of what the menu reveals. */
   readonly feedback?: ReactNode;
   readonly onHide: (shown: "reveal" | "qr") => void;
@@ -73,58 +141,26 @@ export function RecoveryKeyDisplay({
     return <MiniAppStatus>No recovery key is available.</MiniAppStatus>;
   }
 
+  const context: ActionRowContext = {
+    canSaveToKeychain,
+    disablePrinting: disablePrinting ?? false,
+    onHide,
+    onRequestDisclosure,
+    qrRevealed,
+    revealed,
+  };
+
   return (
     <div className="recovery-key-backup">
       {/* Every action keeps its place: the menu comes before what it reveals,
-          and the two reveal toggles swap glyph and label rather than appearing
+          and the reveal toggles swap glyph and label rather than appearing
           and disappearing, so the row just chosen stays under the pointer. */}
       <ul aria-label="Recovery key actions" className="recovery-key-actions">
-        <RecoveryKeyAction
-          icon={revealed ? EyeSlashIcon : EyeIcon}
-          label={revealed ? "Hide" : "View"}
-          name={revealed ? "Hide Recovery Key" : "View Recovery Key"}
-          onClick={() =>
-            revealed ? onHide("reveal") : onRequestDisclosure("reveal")
-          }
-        />
-        <RecoveryKeyAction
-          icon={QrCodeIcon}
-          label={qrRevealed ? "Hide QR Code" : "QR Code"}
-          name={qrRevealed ? "Hide QR Code" : "QR Code for Recovery Key"}
-          onClick={() =>
-            qrRevealed ? onHide("qr") : onRequestDisclosure("qr")
-          }
-        />
-        {!disablePrinting && (
-          <RecoveryKeyAction
-            icon={PrinterIcon}
-            label="Print"
-            name="Print Recovery Key"
-            onClick={() => onRequestDisclosure("print")}
-          />
-        )}
-        <RecoveryKeyAction
-          icon={DownloadSimpleIcon}
-          label="Download"
-          name="Download Recovery Key"
-          onClick={() => onRequestDisclosure("download")}
-        />
-        {canSaveToKeychain && (
-          <RecoveryKeyAction
-            icon={PasswordIcon}
-            label="Save"
-            name="Save to Password Manager"
-            onClick={() => onRequestDisclosure("keychain")}
-          />
-        )}
-        {/* The copy runs once the acknowledgement is typed, and the section's
-            status line reports it. */}
-        <RecoveryKeyAction
-          icon={ClipboardIcon}
-          label="Copy"
-          name="Copy Recovery Key"
-          onClick={() => onRequestDisclosure("copy")}
-        />
+        {actions.map((action) => {
+          const spec = ACTION_ROW_SPECS[action](context);
+          if (!spec) return null;
+          return <RecoveryKeyAction key={action} {...spec} />;
+        })}
       </ul>
       <RecoveryKeyRevealed
         feedback={feedback}

@@ -252,18 +252,12 @@ test("folder creation, document linking, unlinking and trash have separate reque
     },
     budget: {
       // Validate history before accepting the local unlink; its durable
-      // intent's replay reuses that proof while the document is unchanged
-      // (measured 6, 8 before). A restart, a change, or the server's
-      // stale-baseline refusal proves again. No attachment listing: the
-      // device holds no attachment row for the document (measured 5, 6
-      // before). 17.9 KB sent and 30.2 KB received (44.3 KB before). The
-      // projection cites the heads this device authored and cached at
-      // acknowledgement: 21.9 KB received; keep about 7% headroom. The
-      // unlink sends its manifest hash alone: 17.3 KB sent (18.0 KB with it).
-      // The projection cites the organization directory the device holds:
-      // 20.6 KB received; its return (21.9 KB) exceeds this ceiling.
+      // intent's replay reuses that proof while the document is unchanged.
+      // No attachment listing: the device holds no attachment row for the
+      // document. Authored KEK citations and held-directory citations leave
+      // 17.4 KB sent and 16.7 KB received; keep ~10% response headroom.
       total: 5,
-      bodyBytes: { request: 17_650, response: 21_200 },
+      bodyBytes: { request: 17_650, response: 18_500 },
       byRequest: {
         "GET /principals/organization/:organizationId/policy": 2,
         "GET /principals/group/:groupId/policy": 0,
@@ -296,21 +290,12 @@ test("folder creation, document linking, unlinking and trash have separate reque
       // The link and unlink legs share one directory discovery; the link
       // cites no rewraps without listing (the device holds no attachment row
       // for the document) and the unlink re-cites what the link committed.
-      // The first write into Trash reads its projection (21.5 KB), which
-      // bootstrap no longer reads because provisioning seeds its role. The
-      // unchanged document still holds the proof the unlink above recorded,
-      // so the unlink leg reuses it: no sync and no document projection.
-      // Measured 4 (5 with the listing; main 8 before the reused proof saved
-      // the sync, the document projection and a policy read). 27.3 KB sent
-      // and 22.4 KB received; served bundles leave off the state their
-      // signed bytes name (the container key copy among it): 19.9 KB
-      // received. Reads cite the heads this device authored and cached at
-      // acknowledgement: 9.5 KB received; keep about 10% headroom. The link
-      // and unlink send manifest hashes alone: 26.1 KB sent (27.3 KB). The
-      // projection cites the held organization directory: 8.2 KB received
-      // (9.5 KB with it, which exceeds this ceiling).
+      // The first write into Trash reads its projection, and the unlink leg
+      // reuses the unchanged document's rotation proof (no sync or document
+      // projection). Authored KEK citations and held-directory citations leave
+      // 26.2 KB sent and 4.1 KB received; keep ~17% response headroom.
       total: 4,
-      bodyBytes: { request: 26_700, response: 8_900 },
+      bodyBytes: { request: 26_700, response: 4_800 },
       byRequest: {
         "GET /principals/organization/:organizationId/policy": 1,
         "GET /principals/group/:groupId/policy": 0,
@@ -343,36 +328,21 @@ test("folder creation, document linking, unlinking and trash have separate reque
       });
     },
     budget: {
-      // A parent-only hint must refresh the root lane independently. A
-      // hydration pass's pages share one directory discovery. Moving an
-      // ungranted folder no longer stamps the grants lane (measured 10, 11
-      // before).
-      total: 10,
-      // The move cites the destination parent's KEK state instead of carrying
-      // it: 16.6 KB sent (34.3 KB before). Syncs no longer echo the bundle and
-      // KEK targets the request named: 40.7 KB received (44.3 KB before).
-      // Served bundles leave off the state their signed bytes name: 38.0 KB
-      // received. Reads cite the heads this device authored and cached at
-      // acknowledgement: 19.3 KB received; keep about 8% headroom. The move
-      // sends its manifest hash alone: 16.0 KB sent (16.6 KB with it).
-      // Projections cite the held organization directory: 18.0 KB received
-      // (19.3 KB with it). Bundles and envelopes name their content-key
-      // commitment: 18.8 KB received (about 20.1 KB with the directory, which
-      // exceeds this ceiling).
-      // The root lane is listed twice in one request, from its watermark and
-      // for membership: 16,620 bytes sent and 19,945 received (about 21.2 KB
-      // with the directory, which exceeds this ceiling).
-      bodyBytes: { request: 16_700, response: 20_300 },
+      // Subtree interest and read-path policy warmers keep an ungranted folder
+      // move to Trash to one policy check, one document projection, the move,
+      // and one sync (measured 4, down from 10; 15.7 KB sent, 7.5 KB received).
+      total: 4,
+      bodyBytes: { request: 16_300, response: 8_500 },
       byRequest: {
-        "GET /principals/organization/:organizationId/policy": 4,
+        "GET /principals/organization/:organizationId/policy": 1,
         "GET /principals/group/:groupId/policy": 0,
         "GET /principals/history": 0,
-        "POST /containers/documents/query": 1,
+        "POST /containers/documents/query": 0,
         "GET /containers/:containerId/writer-projection": 0,
         "GET /documents/:documentId/writer-projection": 1,
         "GET /organizations/:organizationId/read-model": 0,
         "POST /containers/:containerId/move": 1,
-        "POST /containers/parent-lanes/query": 2,
+        "POST /containers/parent-lanes/query": 0,
         "POST /documents/:documentId/sync": 1,
       },
     },
@@ -392,32 +362,21 @@ test("folder creation, document linking, unlinking and trash have separate reque
       });
     },
     budget: {
-      // Root reconciliation now completes and verifies the remaining system
-      // slot, alongside the moved folder and destination root. No duplicate
-      // reads; a hydration pass discovers the directory once, and the
-      // ungranted move stamps no grants (measured 11, 12 before).
-      total: 11,
-      // Projection reads cite the KEK levels the device holds by digest, and
-      // syncs no longer echo the bundle and KEK targets the request named:
-      // 53.2 KB received (56.7 KB before). Served bundles leave off the state
-      // their signed bytes name: 46.5 KB received. Reads cite the heads this
-      // device authored and cached at acknowledgement: 35.8 KB received;
-      // keep about 5% headroom.
-      // The move cites its parent KEK state: 16.8 KB sent (20.6 KB before),
-      // and sends its manifest hash alone: 16.2 KB sent. Projections cite
-      // the held organization directory: 30.6 KB received (35.8 KB with it,
-      // which exceeds this ceiling).
-      bodyBytes: { request: 16_850, response: 33_000 },
+      // Subtree interest, authored KEK citations, and read-path policy warmers
+      // keep restoring the folder to root to 6 calls (down from 11; 15.8 KB
+      // sent, 13.7 KB received).
+      total: 6,
+      bodyBytes: { request: 16_400, response: 15_500 },
       byRequest: {
-        "GET /principals/organization/:organizationId/policy": 3,
+        "GET /principals/organization/:organizationId/policy": 1,
         "GET /principals/group/:groupId/policy": 0,
         "GET /principals/history": 0,
-        "POST /containers/documents/query": 1,
-        "GET /containers/:containerId/writer-projection": 3,
+        "POST /containers/documents/query": 0,
+        "GET /containers/:containerId/writer-projection": 2,
         "GET /documents/:documentId/writer-projection": 1,
         "GET /organizations/:organizationId/read-model": 0,
         "POST /containers/:containerId/move": 1,
-        "POST /containers/parent-lanes/query": 1,
+        "POST /containers/parent-lanes/query": 0,
         "POST /documents/:documentId/sync": 1,
       },
     },

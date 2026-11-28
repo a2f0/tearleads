@@ -68,14 +68,22 @@ const TRANSPARENT = "rgba(0, 0, 0, 0)";
 
 function expectMenu(
   geometry: MenuGeometry,
-  expected: { readonly icon: number },
+  expected: { readonly icon: number; readonly includeQr?: boolean },
 ) {
+  const includeQr = expected.includeQr ?? true;
   const labels = geometry.rows.map((row) => row.label);
   // Save appears only where the host offers a password manager.
   expect(labels[0]).toBe("View");
   expect(labels).toEqual(
-    expect.arrayContaining(["View", "QR Code", "Print", "Download", "Copy"]),
+    expect.arrayContaining(
+      includeQr
+        ? ["View", "QR Code", "Print", "Download", "Copy"]
+        : ["View", "Print", "Download", "Copy"],
+    ),
   );
+  if (!includeQr) {
+    expect(labels).not.toContain("QR Code");
+  }
   expect(labels.at(-1)).toBe("Copy");
   for (const [index, row] of geometry.rows.entries()) {
     // One action per line, each spanning the menu.
@@ -202,7 +210,7 @@ test("the stacked new-identity backup prompt centers the menu at the form's widt
   const menu = page.getByRole("list", { name: "Recovery key actions" });
   const panel = page.locator(".recovery-key-backup-confirmation");
   const geometry = await readMenuAtRest(page, menu);
-  expectMenu(geometry, { icon: 24 });
+  expectMenu(geometry, { icon: 24, includeQr: false });
   const panelBox = await panel.boundingBox();
   if (!panelBox) throw new Error("The backup prompt has no box.");
   // 20rem, centered under the prompt's copy.

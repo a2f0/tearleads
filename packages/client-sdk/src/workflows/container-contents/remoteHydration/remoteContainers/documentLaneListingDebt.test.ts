@@ -343,21 +343,36 @@ test("the root lane's idsOnly membership listing falls back to a full listing on
   expect(rootWatermark?.id).toBe("next-root-saved");
 });
 
-test("a served roster-profile container does not owe its document lane a listing", async () => {
-  const ROSTER_CONTAINER: RemoteContainer = {
-    ...FOLDER,
-    systemSlot: organizationRosterProfileContainerSystemSlot(
-      FOLDER.organizationId,
-    ),
-  };
-  const { steps } = await crawl({}, (lane) =>
-    lane.parentId === null ? [ROSTER_CONTAINER] : [],
+test("a served roster-profile container owes its document lane a listing only at admin access", async () => {
+  const rosterSlot = organizationRosterProfileContainerSystemSlot(
+    FOLDER.organizationId,
   );
-
-  expect(steps.filter((step) => step.startsWith("owe "))).toEqual([
-    "owe nothing",
+  const adminRoster: RemoteContainer = {
+    ...FOLDER,
+    effectiveAccessLevel: "admin",
+    systemSlot: rosterSlot,
+  };
+  const adminCrawl = await crawl({}, (lane) =>
+    lane.parentId === null ? [adminRoster] : [],
+  );
+  expect(adminCrawl.steps.filter((step) => step.startsWith("owe "))).toEqual([
+    "owe container-1",
     "owe nothing",
   ]);
+
+  for (const effectiveAccessLevel of ["read", "write"] as const) {
+    const nonAdminRoster: RemoteContainer = {
+      ...FOLDER,
+      effectiveAccessLevel,
+      systemSlot: rosterSlot,
+    };
+    const nonAdminCrawl = await crawl({}, (lane) =>
+      lane.parentId === null ? [nonAdminRoster] : [],
+    );
+    expect(
+      nonAdminCrawl.steps.filter((step) => step.startsWith("owe ")),
+    ).toEqual(["owe nothing", "owe nothing"]);
+  }
 });
 
 test("a root container that moved is owed by the listing from the watermark", async () => {

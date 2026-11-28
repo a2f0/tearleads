@@ -59,25 +59,25 @@ unless noted.
 
 | Test | Operation | Request ceiling | Other pinned limits |
 | --- | --- | ---: | --- |
-| [`OrganizationBootstrapRequestVolume.test.tsx`](../packages/app/src/shell/pane/tests/OrganizationBootstrapRequestVolume.test.tsx) | Personal organization bootstrap: registration through Explorer showing Contacts, Trash and You | 21 | 5 document syncs (registration returns its commit position, so seeded documents skip empty first syncs), 2 parent-lane queries (a crawl lists every parent lane in one request), 3 batched document listings (a new device's folders become known after its connection was acknowledged and are listed at once while the catch-up waits on its tree crawl, and the catch-up then lists every lane that crawl was served), 1 container projection (the root's, for the Contacts create), 5 organization-policy and 2 history reads; provisioning seeds the destination roles of the containers it created; the device-first Contacts slot commits through its own create intent, which carries its first metadata update; no document projection, group-policy read or WebSocket ticket request; 280,000 request and 29,000 response bytes |
-| [`OrganizationBootstrapRequestVolume.test.tsx`](../packages/app/src/shell/pane/tests/OrganizationBootstrapRequestVolume.test.tsx) | Create and activate an additional organization | 6 | One `POST /organizations`, one batched listing, one document sync; `POST /organizations` reports no commit position; no document projection or history read; 215,000 request and 20,000 response bytes |
-| [`GroupMutationRequestVolume.test.tsx`](../packages/app/src/shell/pane/tests/GroupMutationRequestVolume.test.tsx) | Create the first / a later custom group | 9 / 7 | One group create and no read-model read: the create's response carries the read-model delta from the cursor the SDK held (the hint naming its cursor costs none); no preparation response, because each stored Admins head publishes its strict authority progress; the first create reads the roster profile container's projection and its Admins history, which bootstrap no longer reads |
-| [`GroupMutationRequestVolume.test.tsx`](../packages/app/src/shell/pane/tests/GroupMutationRequestVolume.test.tsx) | Add a new peer to the first / a later custom group | 41 / 8 | One policy commit, whose response carries the read-model delta the SDK applies as its post-commit read, so a later add reads no read model; the first add enrolls the peer in Members in the same commit, a later add reuses that roster membership; no write-bearing syncs, and no create or sync of the organization profile, which provisioning (registration or organization creation) committed |
-| [`GroupMutationRequestVolume.test.tsx`](../packages/app/src/shell/pane/tests/GroupMutationRequestVolume.test.tsx) | Create plus add, as one pair | 46 / 12 | At most 11 / 3 public history reads |
+| [`OrganizationBootstrapRequestVolume.test.tsx`](../packages/app/src/shell/pane/tests/OrganizationBootstrapRequestVolume.test.tsx) | Personal organization bootstrap: registration through Explorer showing Contacts, Trash and You | 18 | 5 document syncs (registration returns its commit position, so seeded documents skip empty first syncs), 1 parent-lane query (a crawl lists every parent lane in one request), 3 batched document listings (a new device's folders become known after its connection was acknowledged and are listed at once while the catch-up waits on its tree crawl, and the catch-up then lists every lane that crawl was served), 1 container projection (the root's, for the Contacts create), 3 organization-policy reads and 0 history reads (founding policy history is held locally at registration); provisioning seeds the destination roles of the containers it created; the device-first Contacts slot commits through its own create intent, which carries its first metadata update; no document projection, group-policy read or WebSocket ticket request; 280,000 request and 27,500 response bytes |
+| [`OrganizationBootstrapRequestVolume.test.tsx`](../packages/app/src/shell/pane/tests/OrganizationBootstrapRequestVolume.test.tsx) | Create and activate an additional organization | 5 | One `POST /organizations`, one batched listing, one document sync, one billing read, one read-model read; `POST /organizations` primes the new organization's policy locally and reports no commit position; no organization-policy read, document projection or history read; 215,000 request and 15,000 response bytes |
+| [`GroupMutationRequestVolume.test.tsx`](../packages/app/src/shell/pane/tests/GroupMutationRequestVolume.test.tsx) | Create the first / a later custom group | 5 / 4 | One group create and no read-model, group-policy, or history read: the create's response carries the read-model delta from the cursor the SDK held (the hint naming its cursor costs none), and locally held policy history eliminates `GET /principals/history`; no preparation response, because each stored Admins head publishes its strict authority progress; the first create reads the roster profile container's projection, which bootstrap no longer reads |
+| [`GroupMutationRequestVolume.test.tsx`](../packages/app/src/shell/pane/tests/GroupMutationRequestVolume.test.tsx) | Add a new peer to the first / a later custom group | 23 / 5 | One policy commit, whose response carries the read-model delta the SDK applies as its post-commit read, so a later add reads no read model; the first add enrolls the peer in Members in the same commit, a later add reuses that roster membership; no `GET /principals/history` reads, no write-bearing syncs, and no create or sync of the organization profile, which provisioning (registration or organization creation) committed |
+| [`GroupMutationRequestVolume.test.tsx`](../packages/app/src/shell/pane/tests/GroupMutationRequestVolume.test.tsx) | Create plus add, as one pair | 27 / 8 | Zero public history reads |
 | [`FolderMutationRequestVolume.test.tsx`](../packages/app/src/shell/pane/tests/FolderMutationRequestVolume.test.tsx) | Create a child folder under a warm root | 3 | One create; its metadata rides the create, so no metadata sync; 31,100 request and 2,200 response bytes |
 | [`FolderMutationRequestVolume.test.tsx`](../packages/app/src/shell/pane/tests/FolderMutationRequestVolume.test.tsx) | Link a document into the folder, keeping its root link | 2 | One link; no attachment listing, because the device holds no attachment row for the document; 9,300 request and 760 response bytes |
-| [`FolderMutationRequestVolume.test.tsx`](../packages/app/src/shell/pane/tests/FolderMutationRequestVolume.test.tsx) | Unlink the document from the folder | 5 | One unlink, one document projection, one rotation-preflight sync that the replay reuses; no attachment listing; 17,650 request and 21,200 response bytes |
-| [`FolderMutationRequestVolume.test.tsx`](../packages/app/src/shell/pane/tests/FolderMutationRequestVolume.test.tsx) | Move the document to Trash | 4 | One link and one unlink; the link cites no rewraps without listing and the unlink re-cites what the link committed; the first write into Trash reads its projection, and the unlink reuses the unchanged document's rotation proof, so no sync or document projection; 26,700 request and 8,900 response bytes |
-| [`FolderMutationRequestVolume.test.tsx`](../packages/app/src/shell/pane/tests/FolderMutationRequestVolume.test.tsx) | Move the emptied folder to Trash | 10 | One move, no read-model read (an ungranted move stamps no grants); 16,700 request and 20,300 response bytes |
-| [`FolderMutationRequestVolume.test.tsx`](../packages/app/src/shell/pane/tests/FolderMutationRequestVolume.test.tsx) | Restore the folder to the root | 11 | One move, no read-model read; 16,850 request and 33,000 response bytes (the root lane is listed twice in one tree request, from its watermark and for membership) |
+| [`FolderMutationRequestVolume.test.tsx`](../packages/app/src/shell/pane/tests/FolderMutationRequestVolume.test.tsx) | Unlink the document from the folder | 5 | One unlink, one document projection, one rotation-preflight sync that the replay reuses; no attachment listing; 17,650 request and 18,500 response bytes |
+| [`FolderMutationRequestVolume.test.tsx`](../packages/app/src/shell/pane/tests/FolderMutationRequestVolume.test.tsx) | Move the document to Trash | 4 | One link and one unlink; the link cites no rewraps without listing and the unlink re-cites what the link committed; the first write into Trash reads its projection, and the unlink reuses the unchanged document's rotation proof, so no sync or document projection; 26,700 request and 4,800 response bytes |
+| [`FolderMutationRequestVolume.test.tsx`](../packages/app/src/shell/pane/tests/FolderMutationRequestVolume.test.tsx) | Move the emptied folder to Trash | 4 | One move, one document projection, one sync, one organization-policy read; no read-model read (an ungranted move stamps no grants) and no extra parent/document listings; 16,300 request and 8,500 response bytes |
+| [`FolderMutationRequestVolume.test.tsx`](../packages/app/src/shell/pane/tests/FolderMutationRequestVolume.test.tsx) | Restore the folder to the root | 6 | One move, two container projections, one document projection, one sync, one organization-policy read; no read-model read or extra listings; 16,400 request and 15,500 response bytes |
 | [`DualPaneProvider.groupsRequestVolume.test.tsx`](../packages/app/src/shell/pane/tests/DualPaneProvider.groupsRequestVolume.test.tsx) | Open Org Manager and select Admins | 3 | One read-model, one organization-policy and one Admins-policy read |
-| [`DualPaneProvider.groupsRequestVolume.test.tsx`](../packages/app/src/shell/pane/tests/DualPaneProvider.groupsRequestVolume.test.tsx) | Add a new peer to Admins, including peer convergence | 49, plus each validated preparation response (at most one) | 132,000 request and 490,000 response bytes; 10 organization-policy, 3 group-policy and 7 history reads; no read-model read (the commit's response carries the actor's delta); 9 document projections (10 after a real stale-target `409`); 11 syncs, all read-only, none of the organization profile; 2 recitations; 1 policy commit; no standalone share |
-| [`DualPaneProvider.sharing.test.tsx`](../packages/app/src/shell/pane/tests/DualPaneProvider.sharing.test.tsx) (root grant after attachment writes) | Create a folder and a note with an attachment, share the root with an active roster peer, and settle the peer's discovery; measured after provisioning and roster import | 55 | 104,700 request and 350,000 response bytes; 18 syncs (1-2 write-bearing, at most 16 read-only); 9 document projections; 4 parent-lane queries; 4 listings; no read-model read (the share's response carries the sharer's delta); 10 organization-policy reads; 4 recitations; 1 share |
+| [`DualPaneProvider.groupsRequestVolume.test.tsx`](../packages/app/src/shell/pane/tests/DualPaneProvider.groupsRequestVolume.test.tsx) | Add a new peer to Admins, including peer convergence | 41, plus each validated preparation response (at most one) | 132,000 request and 475,000 response bytes; 7 organization-policy, 3 group-policy and 0 history reads; no read-model read (the commit's response carries the actor's delta); 8 document projections (9 after a real stale-target `409`); 9 syncs, all read-only, none of the organization profile; 2 recitations; 1 policy commit; no standalone share |
+| [`DualPaneProvider.sharing.test.tsx`](../packages/app/src/shell/pane/tests/DualPaneProvider.sharing.test.tsx) (root grant after attachment writes) | Create a folder and a note with an attachment, share the root with an active roster peer, and settle the peer's discovery; measured after provisioning and roster import | 46 | 104,700 request and 345,000 response bytes; 12 syncs (1-2 write-bearing, at most 10 read-only); 8 document projections; 4 parent-lane queries; 3 listings; no read-model read (the share's response carries the sharer's delta); 5 organization-policy reads; 3 recitations; 1 share |
 | [`packages/app/src/mini-apps/explorer/ExplorerUploadRequestVolume.test.tsx`](../packages/app/src/mini-apps/explorer/ExplorerUploadRequestVolume.test.tsx) | Upload one small image from Explorer | 6 | One document create, one multipart stage, one part upload, one attachment binding that carries the first content update and acknowledges its KEK targets by hash, no sync; one organization-policy read shared by the create and the bind's sync drain; no per-part authorization or stage-completion request; 34,800 request and 2,300 response bytes, plus the bytes of the one allowed root projection read when it happens |
 | [`DualPaneProvider.activePeerRequestVolume.test.tsx`](../packages/app/src/shell/pane/tests/DualPaneProvider.activePeerRequestVolume.test.tsx) | An active peer reconciles an ungranted custom-group change | Exactly 4 | One read-model read, two organization-policy reads and one group-policy read; no container or document request and no Admins-policy read |
 | [`DeviceFirstOfflineRequestVolume.test.tsx`](../packages/app/src/shell/pane/tests/DeviceFirstOfflineRequestVolume.test.tsx) | Offline folder create, cached note edit, and move to Trash | 0 each | After reconnect the queued create, link and unlink commit |
-| [`PaneRestartRequestVolume.test.tsx`](../packages/app/src/shell/pane/tests/PaneRestartRequestVolume.test.tsx) | Restart on the existing local database, server unchanged: the first restart after local creates / a later one / the first after a local edit | 19 / 10 / 12 | Two user folders; fresh SDK and SQLite worker; no replayed writes; the interest acknowledgement arrives 300 ms after the declaration, and no document listing or sync is sent before it; the later restart costs at most 10 with two notes, with eight notes, and with eight folders; a root refresh requested before the tree crawl answers adds one tree request and one policy read and leaves the probe as the one document listing (11) |
-| [`PaneReconnectRequestVolume.test.tsx`](../packages/app/src/shell/pane/tests/PaneReconnectRequestVolume.test.tsx) | Reconnect without pending work / after one peer folder create | 12 / 18 | Disconnect costs zero; one WebSocket ticket, one memberships read and one tree crawl each; no write-bearing syncs |
+| [`PaneRestartRequestVolume.test.tsx`](../packages/app/src/shell/pane/tests/PaneRestartRequestVolume.test.tsx) | Restart on the existing local database, server unchanged: the first restart after local creates / a later one / the first after a local edit | 11 / 7 / 8 | Two user folders; fresh SDK and SQLite worker; no replayed writes; the interest acknowledgement arrives 300 ms after the declaration, and no document listing or sync is sent before it; the later restart costs at most 7 (6 when Explorer opens after the probe settles) with two notes, with eight notes, and with eight folders; a root refresh requested before the tree crawl answers adds one tree request and leaves the probe as the one document listing (7); read-path policy warmers and locally held history eliminate policy and history reads across all restart cases |
+| [`PaneReconnectRequestVolume.test.tsx`](../packages/app/src/shell/pane/tests/PaneReconnectRequestVolume.test.tsx) | Reconnect without pending work / after one peer folder create | 7 / 12 | Disconnect costs zero; one WebSocket ticket, one memberships read and one tree crawl each; zero policy or history reads; no write-bearing syncs |
 
 [`DualPaneProvider.sidebarReloadBudget.test.tsx`](../packages/app/src/shell/pane/tests/DualPaneProvider.sidebarReloadBudget.test.tsx)
 bounds document link projection changes during cold bootstrap.
@@ -136,8 +136,8 @@ twin and the real proxied test API.
 The restart and unchanged reconnect use one pane with the `app` host profile
 and shared runtime policy. The peer-create case uses two panes with the `demo`
 profile, isolated runtimes and peer-sharing features enabled, but no demo
-identity seeding. These are distinct fixtures: the difference between 9 and
-15 is not a measured incremental cost of creating one folder.
+identity seeding. These are distinct fixtures: the difference between 7 and
+12 is not a measured incremental cost of creating one folder.
 
 The restart closes the SQLite connection, terminates its worker and disposes
 the SDK before mounting another instance with the persisted identity/session
@@ -167,13 +167,13 @@ be remeasured and documented when an optimization changes the baseline.
 | `GET /organizations/:organizationId/billing` | 1 | 1 | 0 | 0 |
 | `POST /containers/parent-lanes/query` | 1 | 1 | 1 | 2 |
 | `POST /containers/documents/query` | 3 | 2 | 1 | 2 |
-| `GET /principals/organization/:organizationId/policy` | 2 | 1 | 2 | 3 |
+| `GET /principals/organization/:organizationId/policy` | 0 | 0 | 0 | 0 |
 | `GET /principals/group/:groupId/policy` | 0 | 0 | 0 | 0 |
-| `GET /principals/history` | 1 | 0 | 0 | 0 |
-| `GET /containers/:containerId/writer-projection` | 3 | 2 | 1 | 2 |
+| `GET /principals/history` | 0 | 0 | 0 | 0 |
+| `GET /containers/:containerId/writer-projection` | 1 | 0 | 1 | 2 |
 | `GET /documents/:documentId/writer-projection` | 0 | 0 | 0 | 1 |
 | `POST /documents/:documentId/sync` (all read-only) | 3 | 1 | 2 | 3 |
-| **Total** | **16** | **10** | **9** | **15** |
+| **Total** | **11** | **7** | **7** | **12** |
 
 No note is synced in any column. A listing
 [covers each note](./document-listing-coverage.md): its row carries the
@@ -197,20 +197,20 @@ would: the known lanes a regain queues wait for the connect attempt in flight,
 and so do the startup probes of the documents the restart opens, and the
 acknowledgement's catch-up then covers both. The socket's attempt stays pending
 while its declaration waits for the local tree to load, bounded by the 15-second
-acknowledgement deadline. The settled restart's two listing requests are the
-lane of the container Explorer opens, which lists at once, and one unwatermarked
-batch for the initial document probe, which reads up to 32 lanes per request;
-its one sync is the probe for a document no listing names. Before they waited,
-queued lanes and startup probes ran ahead of the catch-up, and with the
-acknowledgement 300 ms late a settled restart cost 14 to 16 requests. A third
-size, eight folders of one note each, costs no more: the tree crawl lists the
-root lane and each known folder's child lane, up to 32 parent lanes per request,
-so it is one request here too. The root lane's second listing, for membership,
-takes one of the 32, so a tree of 31 folders or more needs a second request. The
-first restart after a local edit is served the edited note's folder, whose lane
-the catch-up then lists: one more listing and one more policy read than a
-settled restart; the note is not synced and its head is not read, because the
-device's own accepted update is behind its cursor.
+acknowledgement deadline. Up to two listing requests cover the lane Explorer
+opens (if it opens ahead of the probe) and one unwatermarked batch for the
+initial document probe, which reads up to 32 lanes per request; its one sync is
+the probe for a document no listing names. Before
+they waited, queued lanes and startup probes ran ahead of the catch-up, and
+with the acknowledgement 300 ms late a settled restart cost 14 to 16 requests.
+A third size, eight folders of one note each, costs no more: the tree crawl
+lists the root lane and each known folder's child lane, up to 32 parent lanes
+per request, so it is one request here too. The root lane's second listing, for
+membership, takes one of the 32, so a tree of 31 folders or more needs a second
+request. The first restart after a local edit is served the edited note's
+folder, whose lane the catch-up then lists: one more listing than a settled
+restart; the note is not synced and its head is not read, because the device's
+own accepted update is behind its cursor.
 
 A connect costs one tree crawl. Going online starts a crawl, and so does the
 interest acknowledgement that follows, which must list after the

@@ -1,6 +1,9 @@
 import { expect, test } from "bun:test";
 import type { DocumentEditAttributionResponse } from "@tearleads/validators/response";
-import { resolveDocumentHistoryStopWriter } from "./documentHistoryWriter";
+import {
+  createDocumentHistoryStopWriterResolver,
+  resolveDocumentHistoryStopWriter,
+} from "./documentHistoryWriter";
 
 type Segment = DocumentEditAttributionResponse["segments"][number];
 
@@ -138,4 +141,56 @@ test("segments in any order are read in operation order", () => {
       STOP,
     ),
   ).toEqual({ writerKeyFingerprint: "fp-ada", writerUserId: "ada" });
+});
+
+test("indexed stop writer resolver matches direct resolution across overlapping and multi-peer segments", () => {
+  const segments: Segment[] = [
+    segment({ endCounter: 20, peerId: "7", startCounter: 0 }),
+    segment({
+      endCounter: 5,
+      peerId: "7",
+      startCounter: 2,
+      writerKeyFingerprint: "fp-eve",
+      writerUserId: "eve",
+    }),
+    segment({
+      endCounter: 30,
+      peerId: "7",
+      startCounter: 20,
+      writerKeyFingerprint: "fp-ada",
+      writerUserId: "ada",
+    }),
+    segment({
+      authorityKind: "baseline",
+      endCounter: 10,
+      peerId: "8",
+      startCounter: 0,
+      writerKeyFingerprint: "fp-bob",
+      writerUserId: "bob",
+    }),
+    segment({
+      endCounter: 25,
+      peerId: "8",
+      startCounter: 10,
+      writerKeyFingerprint: "fp-bob",
+      writerUserId: "bob",
+    }),
+  ];
+  const resolveIndexed = createDocumentHistoryStopWriterResolver(segments);
+  const stops = [
+    { endCounter: 2, peerId: "7", startCounter: 0 },
+    { endCounter: 6, peerId: "7", startCounter: 1 },
+    { endCounter: 25, peerId: "7", startCounter: 10 },
+    { endCounter: 35, peerId: "7", startCounter: 25 },
+    { endCounter: 10, peerId: "8", startCounter: 0 },
+    { endCounter: 20, peerId: "8", startCounter: 12 },
+    { endCounter: 5, peerId: "9", startCounter: 0 },
+    { endCounter: 3, peerId: "7", startCounter: 3 },
+  ];
+
+  for (const candidate of stops) {
+    expect(resolveIndexed(candidate)).toEqual(
+      resolveDocumentHistoryStopWriter(segments, candidate),
+    );
+  }
 });

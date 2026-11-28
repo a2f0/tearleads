@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { readFile } from "node:fs/promises";
 import { cpus } from "node:os";
 import { join, resolve } from "node:path";
 import { repositoryRoot } from "../reportFiles";
@@ -16,7 +16,6 @@ import {
 import { formatComparisonMarkdown } from "./markdown";
 import { type EpochOptions, epochUsage, parseEpochOptions } from "./options";
 import {
-  CURRENT_EPOCH,
   EPOCH_SCHEMA_VERSION,
   type EpochManifest,
   type EpochManifestEntry,
@@ -27,6 +26,7 @@ import {
   epochDir,
   loadAllSnapshots,
   loadManifest,
+  resolveTargetEpoch,
   writeEpochViews,
 } from "./storage";
 
@@ -54,26 +54,86 @@ function currentRuntime(): EpochRuntimeInfo {
 type RecordOptions = Extract<EpochOptions, { mode: "record" }>;
 type AnalyzeOptions = Extract<EpochOptions, { mode: "analyze" }>;
 
+async function loadAnalyzeSnapshots(
+  resultsDir: string,
+  beforeEpoch: number,
+  afterEpoch: number,
+): Promise<{
+  readonly beforeSnapshots: readonly EpochSnapshot[];
+  readonly afterSnapshots: readonly EpochSnapshot[];
+}> {
+  const beforeSnapshots = await loadAllSnapshots(
+    resultsDir,
+    await loadManifest(resultsDir, beforeEpoch),
+  );
+  if (beforeEpoch === afterEpoch) {
+    if (beforeSnapshots.length < 2) {
+      throw new Error(
+        `Need at least 2 recorded Epoch ${beforeEpoch} snapshots to analyze (found ${beforeSnapshots.length}).`,
+      );
+    }
+    return { beforeSnapshots, afterSnapshots: beforeSnapshots };
+  }
+  const afterSnapshots = await loadAllSnapshots(
+    resultsDir,
+    await loadManifest(resultsDir, afterEpoch),
+  );
+  if (beforeSnapshots.length === 0) {
+    throw new Error(
+      `Need at least 1 recorded Epoch ${beforeEpoch} snapshot to analyze (found 0).`,
+    );
+  }
+  if (afterSnapshots.length === 0) {
+    throw new Error(
+      `Need at least 1 recorded Epoch ${afterEpoch} snapshot to analyze (found 0).`,
+    );
+  }
+  return { beforeSnapshots, afterSnapshots };
+}
+
+function pickSnapshot(
+  snapshots: readonly EpochSnapshot[],
+  id: string | undefined,
+  fallback: EpochSnapshot | undefined,
+  flag: "--from" | "--to",
+  epoch: number,
+): EpochSnapshot {
+  const match = id ? snapshots.find((s) => s.id === id) : fallback;
+  if (!match) {
+    throw new Error(`Unknown ${flag} snapshot in Epoch ${epoch}: ${id}`);
+  }
+  return match;
+}
+
 async function runAnalyzeMode(
   options: AnalyzeOptions,
   resultsDir: string,
   host: EpochHost,
 ): Promise<number> {
-  const manifest = await loadManifest(resultsDir);
-  const snapshots = await loadAllSnapshots(resultsDir, manifest);
-  if (snapshots.length < 2) {
-    throw new Error(
-      `Need at least 2 recorded Epoch ${CURRENT_EPOCH} snapshots to analyze (found ${snapshots.length}).`,
-    );
-  }
-  const before = options.from
-    ? snapshots.find((s) => s.id === options.from)
-    : snapshots[0];
-  const after = options.to
-    ? snapshots.find((s) => s.id === options.to)
-    : snapshots.at(-1);
-  if (!before) throw new Error(`Unknown --from snapshot: ${options.from}`);
-  if (!after) throw new Error(`Unknown --to snapshot: ${options.to}`);
+  const defaultEpoch = await resolveTargetEpoch(resultsDir, options.epoch);
+  const beforeEpoch = options.fromEpoch ?? defaultEpoch;
+  const afterEpoch = options.toEpoch ?? defaultEpoch;
+  const { beforeSnapshots, afterSnapshots } = await loadAnalyzeSnapshots(
+    resultsDir,
+    beforeEpoch,
+    afterEpoch,
+  );
+  const defaultBefore =
+    beforeEpoch === afterEpoch ? beforeSnapshots[0] : beforeSnapshots.at(-1);
+  const before = pickSnapshot(
+    beforeSnapshots,
+    options.from,
+    defaultBefore,
+    "--from",
+    beforeEpoch,
+  );
+  const after = pickSnapshot(
+    afterSnapshots,
+    options.to,
+    afterSnapshots.at(-1),
+    "--to",
+    afterEpoch,
+  );
   const comparison = compareSnapshots(before, after);
   host.print(
     options.json
@@ -157,6 +217,7 @@ async function resolveProvenance(
 
 async function buildSnapshot(
   options: RecordOptions,
+  epoch: number,
   repoRoot: string,
 ): Promise<EpochSnapshot> {
   const [
@@ -182,7 +243,7 @@ async function buildSnapshot(
   const provenance = await resolveProvenance(options, repoRoot);
   return {
     schemaVersion: EPOCH_SCHEMA_VERSION,
-    epoch: CURRENT_EPOCH,
+    epoch,
     id: options.id,
     label: options.label,
     kind: options.kind,
@@ -238,8 +299,9 @@ async function runRecordMode(
   resultsDir: string,
   host: EpochHost,
 ): Promise<number> {
-  const snapshot = await buildSnapshot(options, host.repoRoot);
-  const manifest = await loadManifest(resultsDir);
+  const targetEpoch = await resolveTargetEpoch(resultsDir, options.epoch);
+  const snapshot = await buildSnapshot(options, targetEpoch, host.repoRoot);
+  const manifest = await loadManifest(resultsDir, targetEpoch);
   // Validate existing snapshots before writing so a corrupt ledger aborts cleanly.
   const existingSnapshots = await loadAllSnapshots(resultsDir, manifest);
   const snapshotFile = `snapshots/${options.id}.json`;
@@ -251,17 +313,14 @@ async function runRecordMode(
   if (existingIndex >= 0) snapshots[existingIndex] = snapshot;
   else snapshots.push(snapshot);
 
-  const dir = epochDir(resultsDir);
-  await mkdir(join(dir, "snapshots"), { recursive: true });
-  await writeFile(
-    join(dir, snapshotFile),
-    `${JSON.stringify(snapshot, null, 2)}\n`,
-    "utf8",
-  );
-  await writeEpochViews(resultsDir, updatedManifest, snapshots);
+  const dir = epochDir(resultsDir, targetEpoch);
+  await writeEpochViews(resultsDir, updatedManifest, snapshots, {
+    file: snapshotFile,
+    snapshot,
+  });
 
   host.print(
-    `Recorded Epoch ${CURRENT_EPOCH} snapshot '${options.id}' at ${snapshot.revision.slice(0, 9)} (${join(dir, snapshotFile)}).`,
+    `Recorded Epoch ${targetEpoch} snapshot '${options.id}' at ${snapshot.revision.slice(0, 9)} (${join(dir, snapshotFile)}).`,
   );
   const recordedIndex = snapshots.findIndex((s) => s.id === options.id);
   const prev = recordedIndex > 0 ? snapshots[recordedIndex - 1] : undefined;
@@ -288,7 +347,13 @@ export async function runEpochCommand(
     : host.resultsDir;
 
   if (options.mode === "render") {
-    const manifest = await loadManifest(resultsDir);
+    const targetEpoch = await resolveTargetEpoch(resultsDir, options.epoch);
+    const manifest = await loadManifest(resultsDir, targetEpoch);
+    if (manifest.entries.length === 0) {
+      throw new Error(
+        `No Epoch ${targetEpoch} snapshots found under ${resultsDir}.`,
+      );
+    }
     const snapshots = await loadAllSnapshots(resultsDir, manifest);
     await writeEpochViews(resultsDir, manifest, snapshots);
     host.print(

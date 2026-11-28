@@ -458,6 +458,8 @@ export async function mutateContainerWithExecutorOutcome(
   await assertContainerBuiltinGrantPolicyPreserved({
     executor: context.executor,
     manifest: artifacts.manifest,
+    organizationBuiltinGrantSubjectsById:
+      context.organizationBuiltinGrantSubjectsById,
     previousManifest: artifacts.previousManifest,
   });
   await assertMutationHeadCanAdvance(context, artifacts.manifest);

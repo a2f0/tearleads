@@ -1,5 +1,6 @@
 import { useId, useState } from "react";
 import { RecoveryKeyBackupControls } from "../../../components/identity/recovery-key/RecoveryKeyBackupControls";
+import { IDENTITY_MANAGER_RECOVERY_KEY_OPTIONS } from "../../../components/identity/recovery-key/recoveryKeyDisclosure";
 import {
   type RecoveryKeyFeedback,
   useRecoveryKeyDisclosure,
@@ -32,7 +33,11 @@ export function IdentityManagerRecoveryKeySection() {
   const [error, setError] = useState<string | null>(null);
   const [status, setStatus] = useState<string | null>(null);
   const feedback: RecoveryKeyFeedback = { setError, setStatus };
-  const disclosure = useRecoveryKeyDisclosure(feedback, activeTab === "backup");
+  const disclosure = useRecoveryKeyDisclosure(
+    feedback,
+    activeTab === "backup",
+    IDENTITY_MANAGER_RECOVERY_KEY_OPTIONS,
+  );
   const restore = useRecoveryKeyRestore(feedback);
 
   return (

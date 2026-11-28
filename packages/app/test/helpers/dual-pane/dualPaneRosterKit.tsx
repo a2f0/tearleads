@@ -30,6 +30,10 @@ const ORG_MANAGER_IMPORT_USER_TIMEOUT_MS = 10_000;
 export async function importPeerIntoRoster(
   pane: HTMLElement,
   peerUserId: string,
+  options?: {
+    readonly identityLink?: string | undefined;
+    readonly names?: { firstName: string; lastName: string } | undefined;
+  },
 ) {
   // The caller may already have the org manager open (e.g. from a preceding
   // Admins add); re-issuing the open gesture over an open window does not
@@ -59,10 +63,11 @@ export async function importPeerIntoRoster(
     "Expected roster import submit button.",
   );
 
-  const identityLink = await createPeerIdentityLink(peerUserId);
+  const identityLink =
+    options?.identityLink ?? (await createPeerIdentityLink(peerUserId));
   await interact(() => {
     fireEvent.change(userIdInput, { target: { value: identityLink } });
-    fillRosterImportNames(dialog);
+    fillRosterImportNames(dialog, options?.names);
   });
   await waitFor(() => {
     expect(importButton.disabled).toBe(false);

@@ -46,7 +46,7 @@ export interface MetricDescriptor {
   ) => readonly [number, number] | undefined;
 }
 
-/** Canonical cross-dimension scorecard tracked across every Epoch 2 snapshot. */
+/** Canonical cross-dimension scorecard tracked across every epoch snapshot. */
 export const epochMetricDescriptors: readonly MetricDescriptor[] = [
   {
     key: "inventory.postgres.tables",

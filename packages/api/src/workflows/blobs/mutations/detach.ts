@@ -74,7 +74,6 @@ async function commitVerifiedAttachmentDetach(input: {
     documentId: verifiedDetach.documentId,
     executor,
     linkedContainerIds: proof.documentManifest.state.linkedContainerIds,
-    organizationId: proof.documentManifest.state.organizationId,
   });
 
   const containerPaths = await resolveMissingContainerAncestorPaths({
