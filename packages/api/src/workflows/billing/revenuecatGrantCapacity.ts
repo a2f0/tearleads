@@ -4,7 +4,6 @@ import {
   APP_PRODUCT_CHANGE_WITHOUT_DESTINATION_REASON,
   BOUND_REVENUECAT_PRODUCT_CHANGE_REQUIRED_REASON,
   BOUND_REVENUECAT_TIER_REQUIRED_REASON,
-  BOUND_TIER_REUSE_EVENT_TYPES,
   classifyRevenueCatEvent,
   NON_NATIVE_REVENUECAT_PRODUCT_CHANGE_REASON,
   normalizeRevenueCatOptionalString,
@@ -198,6 +197,12 @@ export function resolveBoundRevenueCatTransition(input: {
   });
 }
 
+const CONTINUATION_PERIOD_EVENT_TYPES = new Set([
+  "RENEWAL",
+  "SUBSCRIPTION_EXTENDED",
+  "UNCANCELLATION",
+]);
+
 export function preserveContinuationPeriodBounds(input: {
   readonly billing: LockedBillingIdentity | undefined;
   readonly event: RevenueCatWebhookEvent;
@@ -207,7 +212,7 @@ export function preserveContinuationPeriodBounds(input: {
 }): RevenueCatBillingTransition {
   if (
     input.transition.kind !== "grant" ||
-    !BOUND_TIER_REUSE_EVENT_TYPES.has(input.event.type) ||
+    !CONTINUATION_PERIOD_EVENT_TYPES.has(input.event.type) ||
     !input.billing ||
     input.billing.provider !== "revenuecat" ||
     input.billing.providerCustomerId !== input.event.app_user_id

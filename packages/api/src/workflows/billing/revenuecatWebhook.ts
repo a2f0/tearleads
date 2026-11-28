@@ -236,6 +236,7 @@ async function resolvePreclaimDisposition(
   }
   let warning: string | null = null;
   if (
+    transition.kind === "grant" &&
     input.stripeTierUnresolved &&
     input.stripeResolution.kind === "resolved"
   ) {

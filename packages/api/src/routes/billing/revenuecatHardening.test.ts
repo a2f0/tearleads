@@ -273,7 +273,7 @@ test("distinct promotional subscription ids cannot revoke another org, and new p
     status: "ignored",
   });
 
-  // Tokenless expired promotional grant followed by a new NON_RENEWING_PURCHASE with its own id does not inherit expired end.
+  // Tokenless expired promotional grant followed by a tokenless NON_RENEWING_PURCHASE omitting dates does not inherit expired end.
   const second = await registerPersonalOrg();
   await db
     .update(organizationBilling)
@@ -296,9 +296,7 @@ test("distinct promotional subscription ids cannot revoke another org, and new p
         entitlement_ids: ["sync"],
         event_timestamp_ms: now + 2_000,
         id: crypto.randomUUID(),
-        original_transaction_id: `nrp_${crypto.randomUUID()}`,
         product_id: "sync_solo_monthly",
-        purchased_at_ms: now + 2_000,
         store: "PROMOTIONAL",
         subscriber_attributes: { orgId: { value: second.organizationId } },
         type: "NON_RENEWING_PURCHASE",

@@ -89,7 +89,7 @@ const GRANT_EVENT_TYPES: ReadonlySet<string> = new Set([
   "TEMPORARY_ENTITLEMENT_GRANT",
 ]);
 
-export const BOUND_TIER_REUSE_EVENT_TYPES: ReadonlySet<string> = new Set([
+const BOUND_TIER_REUSE_EVENT_TYPES: ReadonlySet<string> = new Set([
   "RENEWAL",
   "UNCANCELLATION",
   "NON_RENEWING_PURCHASE",

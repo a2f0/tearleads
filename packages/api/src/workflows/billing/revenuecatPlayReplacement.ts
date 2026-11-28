@@ -21,6 +21,7 @@ export interface VerifiedPlayReplacement {
 
 type PlayReplacementResolution =
   | { readonly kind: "none" }
+  | { readonly kind: "distinct" }
   | { readonly kind: "unverified" }
   | { readonly kind: "unavailable" }
   | {
@@ -132,6 +133,7 @@ export async function resolveVerifiedPlayReplacement(input: {
     input.deps,
   );
   if (verification.kind === "unavailable") return verification;
+  if (verification.kind === "distinct") return verification;
   if (verification.kind === "not_found") return { kind: "unverified" };
   return {
     kind: "verified",
@@ -170,7 +172,7 @@ export async function resolveVerifiedWebhookPlayReplacement(input: {
     productId,
     replacementSubscriptionId,
   });
-  if (resolution.kind === "unavailable") {
+  if (resolution.kind === "unavailable" || resolution.kind === "unverified") {
     return "unavailable";
   }
   return resolution.kind === "verified" ? resolution.replacement : null;

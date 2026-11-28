@@ -140,6 +140,7 @@ function readSubscription(item: unknown): ResolvedSubscription {
 
 type PlayReplacementVerificationResult =
   | { readonly kind: "verified" }
+  | { readonly kind: "distinct" }
   | { readonly kind: "not_found" }
   | { readonly kind: "unavailable" };
 
@@ -217,6 +218,15 @@ export async function verifyRevenueCatPlaySubscriptionReplacement(
     const previous = predecessor.items[0];
     const current = replacement.items[0];
     const allowSandbox = allowsRevenueCatSandboxEvents(env);
+    if (
+      predecessor.items.length === 1 &&
+      replacement.items.length === 1 &&
+      previous?.id &&
+      current?.id &&
+      previous.id !== current.id
+    ) {
+      return { kind: "distinct" };
+    }
     if (
       predecessor.items.length !== 1 ||
       replacement.items.length !== 1 ||
