@@ -1,9 +1,8 @@
 import type { DatabaseSession } from "@tearleads/api-shared/postgres";
-import { users } from "@tearleads/api-shared/schema";
 import { getSyncBillingTierForNativeProduct } from "@tearleads/validators/billing";
 import type { RevenueCatWebhookEvent } from "@tearleads/validators/request";
 import { isUuidV4String } from "@tearleads/validators/util";
-import { eq } from "drizzle-orm";
+import { normalizeRevenueCatOptionalString } from "../../billing/revenuecatWebhook";
 import { requireDirectOrganizationAccess } from "../organizations/access";
 import { OrganizationManagerError } from "../organizations/errors";
 import { hasAcceptedPlayReplacement } from "./nativeSubscriptionIdentity";
@@ -11,6 +10,7 @@ import {
   canInferNativeBindingWithoutReceiptId,
   resolveRetainedNativeSubscriptionOrganizationForUser,
 } from "./nativeSubscriptionResolution";
+import { isBuyerPersonalOrPurgedReplacementOrganization } from "./personalOrganizationTarget";
 import type { VerifiedPlayReplacement } from "./revenuecatPlayReplacement";
 
 const NON_NATIVE_REVENUECAT_STORES = new Set([
@@ -83,9 +83,11 @@ async function hasPriorNativeProductChange(input: {
     currentSubscriptionId: input.currentProviderSubscriptionId,
     executor: input.executor,
     organizationId: input.organizationId,
-    productId: input.event.product_id ?? null,
+    productId: normalizeRevenueCatOptionalString(input.event.product_id),
     store: input.event.store ?? null,
-    subscriptionId: input.event.original_transaction_id ?? null,
+    subscriptionId: normalizeRevenueCatOptionalString(
+      input.event.original_transaction_id,
+    ),
     verifiedReplacement: input.verifiedReplacement,
   });
 }
@@ -103,22 +105,17 @@ export async function resolveRevenueCatBuyerIgnoredReason(input: {
   const sameProviderCustomer =
     input.currentProviderCustomerId === input.event.app_user_id;
   const isNativeStore = isNativeRevenueCatStore(input.event.store);
+  const originalTransactionId = normalizeRevenueCatOptionalString(
+    input.event.original_transaction_id,
+  );
   if (isNativeStore) {
-    // A verified receipt may continue outside the personal org after restore,
-    // but buyer identity alone is not enough: one RevenueCat customer can own
-    // multiple Apple/Play subscriptions. Require the exact durable receipt, or
-    // the provider's preceding product-change event for a replacement Play
-    // token, or the unique retained binding when a continuation event omits the
-    // receipt id. PRODUCT_CHANGE itself is separately checked against the
-    // locked source tier before it reaches this policy.
     if (
       sameProviderCustomer &&
       getSyncBillingTierForNativeProduct(input.currentProviderProductId) &&
       input.currentProviderSubscriptionId &&
-      (input.event.original_transaction_id ===
-        input.currentProviderSubscriptionId ||
+      (originalTransactionId === input.currentProviderSubscriptionId ||
         (await hasPriorNativeProductChange(input)) ||
-        (!input.event.original_transaction_id &&
+        (!originalTransactionId &&
           canInferNativeBindingWithoutReceiptId(input.event.type) &&
           (await resolveRetainedNativeSubscriptionOrganizationForUser(
             input.executor,
@@ -130,12 +127,13 @@ export async function resolveRevenueCatBuyerIgnoredReason(input: {
     if (!isUuidV4String(input.event.app_user_id)) {
       return "Native purchase buyer is not a Tearleads user";
     }
-    const [buyer] = await input.executor
-      .select({ defaultOrganizationId: users.defaultOrganizationId })
-      .from(users)
-      .where(eq(users.id, input.event.app_user_id))
-      .limit(1);
-    if (buyer?.defaultOrganizationId !== input.organizationId) {
+    if (
+      !(await isBuyerPersonalOrPurgedReplacementOrganization(
+        input.executor,
+        input.event.app_user_id,
+        input.organizationId,
+      ))
+    ) {
       return "Native purchases may only fund the buyer's personal organization";
     }
   }

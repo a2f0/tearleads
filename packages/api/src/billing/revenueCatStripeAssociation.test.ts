@@ -35,35 +35,23 @@ function fakeFetch(statuses: number[] = []): {
   return { fetchImpl, requests };
 }
 
-test("association creates the customer, attributes it, then posts the receipt", async () => {
+test("association creates the customer and posts the receipt without overwriting orgId attributes", async () => {
   const { fetchImpl, requests } = fakeFetch();
   await associateStripeSubscription(
-    { appUserId: "user-1", organizationId: "org-1", subscriptionId: "sub_1" },
+    { appUserId: "user-1", subscriptionId: "sub_1" },
     { env: ENV, fetchImpl },
   );
 
-  expect(requests).toHaveLength(3);
-  // Customer first: the v2 attributes endpoint 404s for an unknown customer
-  // (v1 upserted one), so it cannot be the opening call.
+  expect(requests).toHaveLength(2);
   expect(requests[0]?.url).toContain("/v2/projects/proj_1/customers");
   expect(requests[0]?.body).toEqual({ id: "user-1" });
   expect(requests[0]?.headers.get("Authorization")).toBe("Bearer sk_rc_secret");
 
-  expect(requests[1]?.url).toContain(
-    "/v2/projects/proj_1/customers/user-1/attributes",
-  );
-  // v2 takes an array of {name, value}, not v1's keyed object.
-  expect(requests[1]?.body).toEqual({
-    attributes: [{ name: "orgId", value: "org-1" }],
-  });
-  // The SECRET key authenticates this step — not the Stripe public key.
-  expect(requests[1]?.headers.get("Authorization")).toBe("Bearer sk_rc_secret");
-
   // The receipt has no v2 equivalent and uses the Stripe app PUBLIC key.
-  expect(requests[2]?.url).toContain("/v1/receipts");
-  expect(requests[2]?.headers.get("Authorization")).toBe("Bearer strp_public");
-  expect(requests[2]?.headers.get("X-Platform")).toBe("stripe");
-  expect(requests[2]?.body).toEqual({
+  expect(requests[1]?.url).toContain("/v1/receipts");
+  expect(requests[1]?.headers.get("Authorization")).toBe("Bearer strp_public");
+  expect(requests[1]?.headers.get("X-Platform")).toBe("stripe");
+  expect(requests[1]?.body).toEqual({
     app_user_id: "user-1",
     fetch_token: "sub_1",
   });
@@ -74,32 +62,33 @@ test("an already-existing customer (409) is success, not a failure", async () =>
   // customer — must not abort the association.
   const { fetchImpl, requests } = fakeFetch([409]);
   await associateStripeSubscription(
-    { appUserId: "user-1", organizationId: "org-1", subscriptionId: "sub_1" },
+    { appUserId: "user-1", subscriptionId: "sub_1" },
     { env: ENV, fetchImpl },
   );
-  expect(requests).toHaveLength(3);
+  expect(requests).toHaveLength(2);
 });
 
 test("a failed customer create stops the flow before anything else", async () => {
   const { fetchImpl, requests } = fakeFetch([500]);
   await expect(
     associateStripeSubscription(
-      { appUserId: "user-1", organizationId: "org-1", subscriptionId: "sub_1" },
+      { appUserId: "user-1", subscriptionId: "sub_1" },
       { env: ENV, fetchImpl },
     ),
   ).rejects.toBeInstanceOf(RevenueCatAssociationError);
   expect(requests).toHaveLength(1);
 });
 
-test("a failed attribute write stops the flow before the receipt", async () => {
-  const { fetchImpl, requests } = fakeFetch([200, 500]);
+test("network and timeout failures surface as RevenueCatAssociationError", async () => {
+  const fetchImpl = workersFetch(async () => {
+    throw new DOMException("The operation timed out.", "TimeoutError");
+  });
   await expect(
     associateStripeSubscription(
-      { appUserId: "user-1", organizationId: "org-1", subscriptionId: "sub_1" },
+      { appUserId: "user-1", subscriptionId: "sub_1" },
       { env: ENV, fetchImpl },
     ),
   ).rejects.toBeInstanceOf(RevenueCatAssociationError);
-  expect(requests).toHaveLength(2);
 });
 
 test("configuration needs the v2 key, the project id, and the Stripe key", async () => {
@@ -112,21 +101,21 @@ test("configuration needs the v2 key, the project id, and the Stripe key", async
   expect(isRevenueCatAssociationConfigured(noProject)).toBe(false);
   await expect(
     associateStripeSubscription(
-      { appUserId: "u", organizationId: "o", subscriptionId: "s" },
+      { appUserId: "u", subscriptionId: "s" },
       { env: {}, fetchImpl },
     ),
   ).rejects.toBeInstanceOf(RevenueCatAssociationError);
 });
 
-test("a failed receipt post surfaces after the customer and attribute writes", async () => {
-  const { fetchImpl, requests } = fakeFetch([200, 200, 500]);
+test("a failed receipt post surfaces after the customer create", async () => {
+  const { fetchImpl, requests } = fakeFetch([200, 500]);
   await expect(
     associateStripeSubscription(
-      { appUserId: "user-1", organizationId: "org-1", subscriptionId: "sub_1" },
+      { appUserId: "user-1", subscriptionId: "sub_1" },
       { env: ENV, fetchImpl },
     ),
   ).rejects.toBeInstanceOf(RevenueCatAssociationError);
-  expect(requests).toHaveLength(3);
+  expect(requests).toHaveLength(2);
 });
 
 test("409 tolerance does not leak past the customer create", async () => {
@@ -135,7 +124,7 @@ test("409 tolerance does not leak past the customer create", async () => {
   const { fetchImpl } = fakeFetch([200, 409]);
   await expect(
     associateStripeSubscription(
-      { appUserId: "user-1", organizationId: "org-1", subscriptionId: "sub_1" },
+      { appUserId: "user-1", subscriptionId: "sub_1" },
       { env: ENV, fetchImpl },
     ),
   ).rejects.toBeInstanceOf(RevenueCatAssociationError);

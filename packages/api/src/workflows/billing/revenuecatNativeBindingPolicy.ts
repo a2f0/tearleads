@@ -1,12 +1,20 @@
 import type { DatabaseSession } from "@tearleads/api-shared/postgres";
+import { organizationBilling } from "@tearleads/api-shared/schema";
 import { getSyncBillingTierForNativeProduct } from "@tearleads/validators/billing";
 import type { RevenueCatWebhookEvent } from "@tearleads/validators/request";
-import type { RevenueCatBillingTransition } from "../../billing/revenuecatWebhook";
+import { and, eq } from "drizzle-orm";
+import {
+  normalizeRevenueCatOptionalString,
+  type RevenueCatBillingTransition,
+} from "../../billing/revenuecatWebhook";
 import {
   matchesLockedNativeStore,
   matchesLockedNativeSubscription,
 } from "./nativeSubscriptionIdentity";
-import { isNativeRevenueCatStore } from "./revenuecatBuyerPolicy";
+import {
+  isNativeRevenueCatStore,
+  isRecognizedNativeRevenueCatStore,
+} from "./revenuecatBuyerPolicy";
 import type { VerifiedPlayReplacement } from "./revenuecatPlayReplacement";
 import {
   isNativePurchaseEventType,
@@ -25,7 +33,7 @@ type NativeGrantDisposition =
       deleteStripeBinding: false;
       ignoredReason: null;
       preserveStripeBinding: boolean;
-      skipSeatReconciliation: boolean;
+      skipStripeSeatSync: boolean;
       transition: RevenueCatBillingTransition;
       warning: string | null;
     }
@@ -73,7 +81,7 @@ export async function resolveNativeProductChangeConflict(input: {
   });
   const matchesToken =
     input.billing.providerSubscriptionId ===
-    input.event.original_transaction_id;
+    normalizeRevenueCatOptionalString(input.event.original_transaction_id);
   return matchesStore && matchesToken
     ? null
     : NATIVE_EVENT_CONFLICTS_WITH_EXISTING_SUBSCRIPTION_REASON;
@@ -85,7 +93,7 @@ export async function resolveNativeGrantDisposition(input: {
   readonly executor: DatabaseSession;
   readonly now: Date;
   readonly organizationId: string | null;
-  readonly skipSeatReconciliation: boolean;
+  readonly skipStripeSeatSync: boolean;
   readonly transition: RevenueCatBillingTransition;
   readonly warning: string | null;
   readonly verifiedReplacement?: VerifiedPlayReplacement | null | undefined;
@@ -116,16 +124,19 @@ export async function resolveNativeGrantDisposition(input: {
     !matchesNativeLifecycle &&
     (hasLiveNativeBinding(input.billing) ||
       !isNativePurchaseEventType(input.event.type));
+  const originalTransactionId = normalizeRevenueCatOptionalString(
+    input.event.original_transaction_id,
+  );
   const tokenlessNativePurchase =
     input.transition.kind === "grant" &&
     isNativeRevenueCatStore(input.event.store) &&
     isNativePurchaseEventType(input.event.type) &&
-    !input.event.original_transaction_id &&
+    !originalTransactionId &&
     !matchesNativeLifecycle;
   const nativeRevokeConflict =
     input.transition.kind === "revoke" &&
     isNativeRevenueCatStore(input.event.store) &&
-    (!input.event.original_transaction_id || !matchesNativeLifecycle);
+    (!originalTransactionId || !matchesNativeLifecycle);
   const conflictReason = nativeConflictReason({
     existingSubscriptionConflict: nativeBindingConflict || nativeRevokeConflict,
     nativeStripeConflict,
@@ -147,8 +158,8 @@ export async function resolveNativeGrantDisposition(input: {
     ignoredReason: null,
     kind: "continue",
     preserveStripeBinding: nativeStripeConflict !== null,
-    skipSeatReconciliation:
-      input.skipSeatReconciliation || nativeStripeConflict !== null,
+    skipStripeSeatSync:
+      input.skipStripeSeatSync || nativeStripeConflict !== null,
     transition: input.transition,
     warning: joinedWarning(input.warning, nativeStripeConflict),
   };
@@ -172,4 +183,37 @@ function joinedWarning(...reasons: readonly (string | null)[]): string | null {
     reasons.filter((reason): reason is string => reason !== null).join("; ") ||
     null
   );
+}
+
+/** True when another org now owns this native subscription under the billing lock. */
+export async function hasNativeBindingChanged(input: {
+  readonly billing: LockedBillingIdentity | undefined;
+  readonly event: RevenueCatWebhookEvent;
+  readonly executor: DatabaseSession;
+  readonly organizationId: string | null;
+}): Promise<boolean> {
+  const subscriptionId = normalizeRevenueCatOptionalString(
+    input.event.original_transaction_id,
+  );
+  if (
+    !input.billing ||
+    input.organizationId === null ||
+    !subscriptionId ||
+    !isRecognizedNativeRevenueCatStore(input.event.store) ||
+    (input.billing.provider === "revenuecat" &&
+      input.billing.providerSubscriptionId === subscriptionId)
+  ) {
+    return false;
+  }
+  const [owner] = await input.executor
+    .select({ organizationId: organizationBilling.organizationId })
+    .from(organizationBilling)
+    .where(
+      and(
+        eq(organizationBilling.provider, "revenuecat"),
+        eq(organizationBilling.providerSubscriptionId, subscriptionId),
+      ),
+    )
+    .limit(1);
+  return owner !== undefined && owner.organizationId !== input.organizationId;
 }

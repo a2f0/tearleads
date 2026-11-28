@@ -48,3 +48,52 @@ export function readRevenueCatV2Credentials(
   const projectId = env[REVENUECAT_PROJECT_ID_ENV]?.trim();
   return secretKey && projectId ? { secretKey, projectId } : null;
 }
+
+function hasUnsafeUrlChar(value: string): boolean {
+  for (let i = 0; i < value.length; i += 1) {
+    const code = value.charCodeAt(i);
+    if (code <= 0x20 || code === 0x7f) return true;
+  }
+  return /\s/.test(value);
+}
+
+/** Validates an outbound management URL (HTTPS, no credentials or control chars). */
+export function isSafeRevenueCatManagementUrl(raw: string): boolean {
+  if (hasUnsafeUrlChar(raw)) return false;
+  try {
+    const parsed = new URL(raw);
+    return (
+      parsed.protocol === "https:" &&
+      !parsed.username &&
+      !parsed.password &&
+      parsed.hostname.length > 0
+    );
+  } catch {
+    return false;
+  }
+}
+
+export type RevenueCatNextPageCursor =
+  | { readonly kind: "done" }
+  | { readonly kind: "invalid" }
+  | { readonly kind: "next"; readonly path: string };
+
+/** Validates a RevenueCat v2 relative `next_page` cursor against API origin and `/v2/`. */
+export function parseSafeRevenueCatNextPageCursor(
+  raw: string | undefined,
+): RevenueCatNextPageCursor {
+  if (!raw) return { kind: "done" };
+  if (!raw.startsWith("/v2/") || hasUnsafeUrlChar(raw)) {
+    return { kind: "invalid" };
+  }
+  try {
+    const parsed = new URL(raw, REVENUECAT_API_ORIGIN);
+    return parsed.origin === REVENUECAT_API_ORIGIN &&
+      parsed.pathname.startsWith("/v2/") &&
+      !/%(?:2e|2f|5c)/i.test(parsed.pathname)
+      ? { kind: "next", path: `${parsed.pathname}${parsed.search}` }
+      : { kind: "invalid" };
+  } catch {
+    return { kind: "invalid" };
+  }
+}

@@ -11,6 +11,7 @@ import { getSyncBillingTierForSeatCount } from "@tearleads/validators/billing";
 import type { RevenueCatWebhookEvent } from "@tearleads/validators/request";
 import { eq, inArray, or } from "drizzle-orm";
 import {
+  normalizeRevenueCatOptionalString,
   resolveOrganizationIdFromTransactionMetadata,
   resolveStripeStoreOrganizationId,
 } from "../../billing/revenuecatWebhook";
@@ -23,6 +24,7 @@ type StripeResolutionSource = "durable" | "provider";
 export type ImmutableStripeStoreOrgResolution =
   | {
       kind: "resolved";
+      boundIdentifiers: readonly string[];
       identifiers: readonly string[];
       organizationId: string;
       priceId: string | null;
@@ -37,6 +39,8 @@ export type ImmutableStripeStoreOrgResolution =
 export interface LockedBillingIdentity {
   readonly checkoutAttemptExpiresAt: Date | null;
   readonly checkoutAttemptId: string | null;
+  readonly currentPeriodEndsAt: Date | null;
+  readonly currentPeriodStartsAt: Date | null;
   readonly provider: OrganizationBillingProvider | null;
   readonly providerCustomerId: string | null;
   readonly providerProductId: string | null;
@@ -52,9 +56,10 @@ interface StripeSeatBindingIdentity {
 }
 
 function stripeEventIdentifiers(event: RevenueCatWebhookEvent): string[] {
-  return [event.original_transaction_id, event.transaction_id].filter(
-    (value): value is string => typeof value === "string",
-  );
+  return [
+    normalizeRevenueCatOptionalString(event.original_transaction_id),
+    normalizeRevenueCatOptionalString(event.transaction_id),
+  ].filter((value): value is string => value !== null);
 }
 
 function bindingMatchesIdentifiers(
@@ -119,7 +124,20 @@ async function resolveDurableStripeStoreOrganizationId(
   }
   const priceSeatCount =
     getSyncBillingTierForStripePrice(binding.priceId, deps)?.seatLimit ?? null;
+  const boundIdentifiers = [
+    ...new Set(
+      [
+        binding.subscriptionId,
+        binding.subscriptionItemId,
+        ...identifiers,
+      ].filter(
+        (value): value is string =>
+          typeof value === "string" && value.length > 0,
+      ),
+    ),
+  ];
   return {
+    boundIdentifiers,
     identifiers,
     kind: "resolved",
     organizationId: binding.organizationId,
@@ -260,6 +278,7 @@ export async function resolveImmutableStripeStoreOrganizationId(
     return { kind: "error" };
   }
   return {
+    boundIdentifiers: identifiers,
     identifiers,
     kind: "resolved",
     organizationId: providerResolution.organizationId,

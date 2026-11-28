@@ -4,11 +4,12 @@ import {
   revenuecatWebhookEvents,
 } from "@tearleads/api-shared/schema";
 import type { RevenueCatWebhookEvent } from "@tearleads/validators/request";
-import { and, eq, isNull, or } from "drizzle-orm";
+import { and, eq, isNull, notInArray, or } from "drizzle-orm";
 import {
   type RevenueCatApiDeps,
   verifyRevenueCatPlaySubscriptionReplacement,
 } from "../../billing/revenueCatApi";
+import { normalizeRevenueCatOptionalString } from "../../billing/revenuecatWebhook";
 
 export interface VerifiedPlayReplacement {
   readonly appUserId: string;
@@ -20,6 +21,7 @@ export interface VerifiedPlayReplacement {
 
 type PlayReplacementResolution =
   | { readonly kind: "none" }
+  | { readonly kind: "distinct" }
   | { readonly kind: "unverified" }
   | { readonly kind: "unavailable" }
   | {
@@ -42,16 +44,13 @@ export function matchesVerifiedPlayReplacement(
   );
 }
 
-/** Resolves local intent, then asks RevenueCat to attest the Play lineage. */
-export async function resolveVerifiedPlayReplacement(input: {
+async function findPlayReplacementCandidates(input: {
   readonly appUserId: string;
   readonly db: ApiDatabase;
-  readonly deps?: RevenueCatApiDeps;
   readonly organizationId?: string;
   readonly productId: string;
-  readonly replacementSubscriptionId: string;
-}): Promise<PlayReplacementResolution> {
-  const candidates = await input.db
+}) {
+  return input.db
     .select({
       organizationId: revenuecatWebhookEvents.organizationId,
       predecessorSubscriptionId:
@@ -66,6 +65,7 @@ export async function resolveVerifiedPlayReplacement(input: {
           revenuecatWebhookEvents.organizationId,
         ),
         eq(organizationBilling.provider, "revenuecat"),
+        notInArray(organizationBilling.status, ["deleting", "purged"]),
         eq(organizationBilling.providerCustomerId, input.appUserId),
         eq(
           organizationBilling.providerSubscriptionId,
@@ -102,6 +102,18 @@ export async function resolveVerifiedPlayReplacement(input: {
       revenuecatWebhookEvents.sourceOriginalTransactionId,
     )
     .limit(2);
+}
+
+/** Resolves local intent, then asks RevenueCat to attest the Play lineage. */
+export async function resolveVerifiedPlayReplacement(input: {
+  readonly appUserId: string;
+  readonly db: ApiDatabase;
+  readonly deps?: RevenueCatApiDeps;
+  readonly organizationId?: string;
+  readonly productId: string;
+  readonly replacementSubscriptionId: string;
+}): Promise<PlayReplacementResolution> {
+  const candidates = await findPlayReplacementCandidates(input);
   const candidate = candidates[0];
   if (
     candidates.length !== 1 ||
@@ -121,6 +133,7 @@ export async function resolveVerifiedPlayReplacement(input: {
     input.deps,
   );
   if (verification.kind === "unavailable") return verification;
+  if (verification.kind === "distinct") return verification;
   if (verification.kind === "not_found") return { kind: "unverified" };
   return {
     kind: "verified",
@@ -140,11 +153,15 @@ export async function resolveVerifiedWebhookPlayReplacement(input: {
   readonly event: RevenueCatWebhookEvent;
 }): Promise<VerifiedPlayReplacement | null | "unavailable"> {
   const { event } = input;
+  const replacementSubscriptionId = normalizeRevenueCatOptionalString(
+    event.original_transaction_id,
+  );
+  const productId = normalizeRevenueCatOptionalString(event.product_id);
   if (
     (event.type !== "INITIAL_PURCHASE" && event.type !== "RENEWAL") ||
     event.store?.toUpperCase() !== "PLAY_STORE" ||
-    !event.original_transaction_id ||
-    !event.product_id
+    !replacementSubscriptionId ||
+    !productId
   ) {
     return null;
   }
@@ -152,8 +169,8 @@ export async function resolveVerifiedWebhookPlayReplacement(input: {
     appUserId: event.app_user_id,
     db: input.db,
     ...(input.deps ? { deps: input.deps } : {}),
-    productId: event.product_id,
-    replacementSubscriptionId: event.original_transaction_id,
+    productId,
+    replacementSubscriptionId,
   });
   if (resolution.kind === "unavailable" || resolution.kind === "unverified") {
     return "unavailable";

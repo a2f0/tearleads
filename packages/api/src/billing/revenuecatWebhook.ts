@@ -35,6 +35,15 @@ const SANDBOX_ENVIRONMENT = "SANDBOX";
 /** RevenueCat's `store` value for a purchase processed by Stripe. */
 const STRIPE_STORE = "STRIPE";
 const PROMOTIONAL_STORE = "PROMOTIONAL";
+const TEST_STORE = "TEST_STORE";
+const RC_BILLING_STORE = "RC_BILLING";
+
+/** Preserves non-blank provider identifiers while turning `""` into `null`. */
+export function normalizeRevenueCatOptionalString(
+  value: string | null | undefined,
+): string | null {
+  return typeof value === "string" && value.trim().length > 0 ? value : null;
+}
 
 /**
  * Ignore reason for an event dropped by the sandbox gate. Exported so callers
@@ -50,25 +59,18 @@ export const UNCONFIGURED_SYNC_BILLING_TIER_REASON =
 
 /**
  * Whether the event is a store-sandbox purchase this server must not apply.
- *
- * Absent `environment` is treated as production: RevenueCat has not always sent
- * the field, and a redelivered old event must keep its original (paid) meaning
- * rather than being discarded.
- *
- * **Stripe-store events are deliberately exempt.** RevenueCat marks Stripe
- * *test-mode* transactions `SANDBOX` too, so gating on the field alone would
- * stop a tier that exercises direct Stripe checkout with test-mode keys from
- * applying its own web billing — the documented way to test fixed-tier
- * enrollment. What stands in for the guard is Stripe's own attribution: a
- * foreign-mode subscription cannot be resolved through the durable binding or
- * the exact `sub_…` lookup, both of which run against that tier's own Stripe
- * key and fail closed (`resolveImmutableStripeStoreOrganizationId`). The
- * mutable `orgId` subscriber attribute the native lane falls back on has no
- * equivalent protection, which is exactly why the guard exists there.
+ * Absent `environment` is treated as production (except `TEST_STORE`, which is
+ * always sandbox-gated). `STRIPE`-store events are exempt because RevenueCat
+ * marks Stripe test-mode transactions `SANDBOX`, and Stripe lookup already
+ * binds events strictly to the tier's own Stripe key.
  */
 function isGuardedSandboxEvent(event: RevenueCatWebhookEvent): boolean {
-  if (event.store?.toUpperCase() === STRIPE_STORE) {
+  const store = event.store?.toUpperCase();
+  if (store === STRIPE_STORE) {
     return false;
+  }
+  if (store === TEST_STORE) {
+    return true;
   }
   return event.environment?.toUpperCase() === SANDBOX_ENVIRONMENT;
 }
@@ -123,8 +125,8 @@ export function resolveRevenueCatRecordedProductId(
   event: RevenueCatWebhookEvent,
 ): string | null {
   return event.type === "PRODUCT_CHANGE"
-    ? (event.new_product_id ?? null)
-    : (event.product_id ?? null);
+    ? normalizeRevenueCatOptionalString(event.new_product_id)
+    : normalizeRevenueCatOptionalString(event.product_id);
 }
 
 export function isRevenueCatGrantEventType(type: string): boolean {
@@ -164,6 +166,8 @@ interface RevenueCatRevokeFields {
   status: OrganizationBillingStatus;
   disabledAt: Date;
   purgeAfter: Date;
+  seatCount: 0;
+  seatPeriodKey: null;
   trialExpiryAttemptCount: 0;
   trialExpiryLastError: null;
   trialExpiryNextAttemptAt: null;
@@ -197,19 +201,9 @@ export function readRevenueCatWebhookAuthToken(
 }
 
 /**
- * Resolves the organization a RevenueCat event is paying for.
- *
- * Preferred source is the event's transaction `metadata` (Web Billing): the
- * client stamps `orgId` onto each purchase there, and it is immutable per
- * transaction — a purchase that completes late is still attributed to the org
- * it was started for, even if the buyer began another org's purchase in the
- * meantime. The `orgId` *subscriber attribute* is customer-level and mutable
- * (each purchase overwrites it), so it is only the fallback for events that
- * carry no metadata — native store purchases.
- *
- * Returns null when neither source holds a valid organization id (which a
- * caller treats as an ignorable event rather than querying the database with a
- * malformed id).
+ * Resolves the organization a RevenueCat event targets from immutable
+ * transaction `metadata.orgId`, falling back to the mutable `orgId` subscriber
+ * attribute for native store bootstrap events.
  */
 export function resolveOrganizationIdFromEvent(
   event: RevenueCatWebhookEvent,
@@ -317,7 +311,7 @@ export async function resolveStripeStoreOrganizationId(
 }
 
 function resolveEntitlementId(event: RevenueCatWebhookEvent): string | null {
-  return event.entitlement_ids?.[0] ?? null;
+  return normalizeRevenueCatOptionalString(event.entitlement_ids?.[0]);
 }
 
 function timestampMsToDate(value: number | null | undefined): Date | null {
@@ -329,7 +323,10 @@ function resolveGrantedProductId(
   event: RevenueCatWebhookEvent,
   boundNativeProductId?: string,
 ): string | null {
-  return event.product_id ?? boundNativeProductId ?? null;
+  return (
+    normalizeRevenueCatOptionalString(event.product_id) ??
+    normalizeRevenueCatOptionalString(boundNativeProductId)
+  );
 }
 
 /** Stripe may carry the subscription id only in `transaction_id`. */
@@ -338,11 +335,13 @@ function resolveGrantSubscriptionId(
   isStripeStore: boolean,
   options: RevenueCatClassificationOptions,
 ): string | null {
-  if (event.original_transaction_id != null)
-    return event.original_transaction_id;
+  const originalTransactionId = normalizeRevenueCatOptionalString(
+    event.original_transaction_id,
+  );
+  if (originalTransactionId !== null) return originalTransactionId;
   return isStripeStore
-    ? (event.transaction_id ?? null)
-    : (options.boundProviderSubscriptionId ?? null);
+    ? normalizeRevenueCatOptionalString(event.transaction_id)
+    : normalizeRevenueCatOptionalString(options.boundProviderSubscriptionId);
 }
 
 /** Stripe grants keep the bound subscription's exact Price, not its Product. */
@@ -352,8 +351,12 @@ function resolveGrantProviderProductId(
   options: RevenueCatClassificationOptions,
 ): string | null {
   const store = event.store?.toUpperCase();
-  if (store === STRIPE_STORE)
-    return options.stripePriceId ?? event.product_id ?? null;
+  if (store === STRIPE_STORE) {
+    return (
+      normalizeRevenueCatOptionalString(options.stripePriceId) ??
+      normalizeRevenueCatOptionalString(event.product_id)
+    );
+  }
   return store === PROMOTIONAL_STORE && grantedProductId
     ? `promotional:${grantedProductId}`
     : grantedProductId;
@@ -373,12 +376,6 @@ function classifyRevenueCatGrant(
   now: Date,
   options: RevenueCatClassificationOptions,
 ): RevenueCatBillingTransition {
-  if (event.store?.toUpperCase() === "RC_BILLING") {
-    return {
-      kind: "ignore",
-      reason: "RevenueCat Web Billing grants are not supported",
-    };
-  }
   const isStripeStore = event.store?.toUpperCase() === STRIPE_STORE;
   const grantedProductId = resolveGrantedProductId(
     event,
@@ -428,7 +425,9 @@ function classifyRevenueCatGrant(
         grantedProductId,
         options,
       ),
-      providerTransactionId: event.transaction_id ?? null,
+      providerTransactionId: normalizeRevenueCatOptionalString(
+        event.transaction_id,
+      ),
       entitlementId: resolveEntitlementId(event),
       currentPeriodStartsAt: timestampMsToDate(event.purchased_at_ms),
       currentPeriodEndsAt: timestampMsToDate(event.expiration_at_ms),
@@ -443,18 +442,7 @@ function classifyRevenueCatGrant(
   };
 }
 
-/**
- * Maps a RevenueCat event to its effect on an organization's sync billing,
- * independent of any database state. Grants activate sync and record the
- * provider/customer/entitlement; revokes disable sync and start the purge
- * grace window; everything else is ignored.
- *
- * `allowSandboxEvents` defaults to false so a tier that has not opted in
- * ignores store-sandbox purchases entirely — including their revokes, since
- * applying only half of a sandbox lifecycle could disable sync an org actually
- * paid for. Ignoring still records and acknowledges the event, so RevenueCat
- * stops redelivering it.
- */
+/** Maps a RevenueCat event to its pure billing effect (grant, schedule, revoke, ignore). */
 export function classifyRevenueCatEvent(
   event: RevenueCatWebhookEvent,
   now: Date = new Date(),
@@ -463,12 +451,18 @@ export function classifyRevenueCatEvent(
   if (isGuardedSandboxEvent(event) && options.allowSandboxEvents !== true) {
     return { kind: "ignore", reason: SANDBOX_IGNORED_REASON };
   }
+  if (event.store?.toUpperCase() === RC_BILLING_STORE) {
+    return {
+      kind: "ignore",
+      reason: "RevenueCat Web Billing grants are not supported",
+    };
+  }
+  if (!event.app_user_id.trim()) {
+    return { kind: "ignore", reason: "Event carried no app user id" };
+  }
 
-  // RevenueCat documents PRODUCT_CHANGE as informational: it can describe an
-  // immediate upgrade or a deferred downgrade, but it is not proof that the
-  // destination product is effective. The database-aware workflow validates
-  // it against the currently bound native subscription and records it as a
-  // pending change; INITIAL_PURCHASE (Play) or RENEWAL (Apple) applies it.
+  // PRODUCT_CHANGE is informational; the workflow validates it against the
+  // bound native subscription and records a pending change until settled.
   if (event.type === "PRODUCT_CHANGE") {
     return {
       kind: "ignore",
@@ -487,6 +481,8 @@ export function classifyRevenueCatEvent(
         status: "disabled",
         disabledAt: now,
         purgeAfter: new Date(now.getTime() + LAPSED_BILLING_PURGE_GRACE_MS),
+        seatCount: 0,
+        seatPeriodKey: null,
         trialExpiryAttemptCount: 0,
         trialExpiryLastError: null,
         trialExpiryNextAttemptAt: null,

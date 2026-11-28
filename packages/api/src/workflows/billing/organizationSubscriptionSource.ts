@@ -11,8 +11,16 @@ import type { StripeApiDeps } from "../../billing/stripeApi";
 import { getSyncBillingTierForStripePrice } from "../../billing/stripeHttp";
 import {
   hasActiveStripeBinding,
+  hasAppliedStripeExpiration,
   hasStripeBindingIdentity,
 } from "./stripeBindingPolicy";
+
+/** Closed classification of an organization's durable Stripe seat row. */
+export type StripeBindingOwnershipState =
+  | "none"
+  | "active"
+  | "quarantined_live"
+  | "quarantined_expired";
 
 interface OrganizationSubscriptionOwnership {
   /** Our API may cancel the subscription through Stripe from any surface. */
@@ -20,31 +28,46 @@ interface OrganizationSubscriptionOwnership {
   readonly subscriptionSource: OrganizationBillingSubscriptionSource | null;
 }
 
+/** Classifies a durable Stripe seat row into one non-contradictory state. */
+export async function resolveStripeBindingOwnershipState(input: {
+  readonly billingStatus: OrganizationBillingStatus;
+  readonly binding:
+    | {
+        readonly priceId: string | null;
+        readonly subscriptionId: string | null;
+        readonly subscriptionItemId: string | null;
+      }
+    | undefined;
+  readonly executor: DatabaseSession;
+  readonly organizationId: string;
+}): Promise<StripeBindingOwnershipState> {
+  if (!hasStripeBindingIdentity(input.binding)) {
+    return "none";
+  }
+  if (hasActiveStripeBinding(input.binding)) {
+    return "active";
+  }
+  const expired = await hasAppliedStripeExpiration({
+    billingStatus: input.billingStatus,
+    binding: input.binding,
+    executor: input.executor,
+    organizationId: input.organizationId,
+  });
+  return expired ? "quarantined_expired" : "quarantined_live";
+}
+
 /**
  * Which purchase system owns an organization's subscription, and whether the
- * Stripe cancellation endpoint applies to it. The billing snapshot and the
- * manage/cancel resolution both derive from this one decision so the client
- * never sees a plan switcher and a card checkout disagree about the owner.
- *
- * A native product wins while no priced Stripe binding is live, even if a
- * quarantined Stripe identity is retained until its final event. A Stripe
- * identity counts while it can still bill; once it has lapsed the
- * organization is free to enroll again. A remaining RevenueCat customer with
- * neither identity is treated as native so its store link stays reachable.
- *
- * `status` must be the persisted status, never the in-memory lapse
- * projection: a paid period that has ended while its renewal webhook is still
- * in flight is still owned, and offering a second checkout there would race
- * the renewal (the server would refuse it anyway).
+ * Stripe cancellation endpoint applies to it. Derived from persisted status and
+ * the classified Stripe binding state so callers never disagree on ownership.
  */
 export function resolveOrganizationSubscriptionOwnership(input: {
-  readonly hasActiveStripeSubscription: boolean;
-  readonly hasStripeSubscription: boolean;
   readonly provider: OrganizationBillingProvider | null;
   readonly providerCustomerId: string | null;
   readonly providerProductId: string | null;
   readonly status: OrganizationBillingStatus;
   readonly stripe?: StripeApiDeps;
+  readonly stripeBinding: StripeBindingOwnershipState;
 }): OrganizationSubscriptionOwnership {
   const hasProviderSubscription = input.provider === "revenuecat";
   const stripeTier = hasProviderSubscription
@@ -55,14 +78,18 @@ export function resolveOrganizationSubscriptionOwnership(input: {
     : null;
   const statusCanBill =
     input.status === "active" || input.status === "trialing";
-  if (nativeTier !== null && !input.hasActiveStripeSubscription) {
+  const hasActiveStripeSubscription = input.stripeBinding === "active";
+  const canCancelQuarantinedStripe =
+    input.stripeBinding === "quarantined_live" &&
+    (statusCanBill || input.status === "disabled");
+  if (nativeTier !== null && !hasActiveStripeSubscription) {
     return {
-      canCancelDirectly: input.hasStripeSubscription && statusCanBill,
+      canCancelDirectly: canCancelQuarantinedStripe,
       subscriptionSource: "native",
     };
   }
   const hasLiveStripeIdentity =
-    input.hasActiveStripeSubscription || stripeTier !== null;
+    hasActiveStripeSubscription || stripeTier !== null;
   if (hasLiveStripeIdentity && statusCanBill) {
     return { canCancelDirectly: true, subscriptionSource: "stripe" };
   }
@@ -72,9 +99,12 @@ export function resolveOrganizationSubscriptionOwnership(input: {
     input.providerCustomerId
   ) {
     return {
-      canCancelDirectly: input.hasStripeSubscription && statusCanBill,
+      canCancelDirectly: canCancelQuarantinedStripe,
       subscriptionSource: "native",
     };
+  }
+  if (canCancelQuarantinedStripe) {
+    return { canCancelDirectly: true, subscriptionSource: "stripe" };
   }
   return { canCancelDirectly: false, subscriptionSource: null };
 }
@@ -94,7 +124,7 @@ export async function resolveOrganizationSubscriptionOwnershipInTransaction(inpu
   };
   readonly stripe?: StripeApiDeps;
 }): Promise<OrganizationSubscriptionOwnership> {
-  const [stripeBinding] = await input.executor
+  const [binding] = await input.executor
     .select({
       priceId: organizationBillingStripeSeats.priceId,
       subscriptionId: organizationBillingStripeSeats.subscriptionId,
@@ -105,13 +135,18 @@ export async function resolveOrganizationSubscriptionOwnershipInTransaction(inpu
       eq(organizationBillingStripeSeats.organizationId, input.organizationId),
     )
     .limit(1);
+  const stripeBinding = await resolveStripeBindingOwnershipState({
+    billingStatus: input.persisted.status,
+    binding,
+    executor: input.executor,
+    organizationId: input.organizationId,
+  });
   return resolveOrganizationSubscriptionOwnership({
-    hasActiveStripeSubscription: hasActiveStripeBinding(stripeBinding),
-    hasStripeSubscription: hasStripeBindingIdentity(stripeBinding),
     provider: input.persisted.provider,
     providerCustomerId: input.persisted.providerCustomerId,
     providerProductId: input.persisted.providerProductId,
     status: input.persisted.status,
     ...(input.stripe ? { stripe: input.stripe } : {}),
+    stripeBinding,
   });
 }

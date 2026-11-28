@@ -3,6 +3,7 @@ import { db } from "@tearleads/api-shared/postgres";
 import {
   organizationBilling,
   organizationBillingStripeSeats,
+  revenuecatWebhookEvents,
 } from "@tearleads/api-shared/schema";
 import { createTestUser, type TestUser } from "@tearleads/test-utils";
 import { isOrganizationBillingResponse } from "@tearleads/validators/response";
@@ -238,6 +239,27 @@ test("management identifies Stripe and native subscription ownership", async () 
   );
   expect(lapsedNativeManagement).toEqual({
     managementUrl: "https://apps.apple.com/account/subscriptions",
+  });
+  // While the quarantined Stripe subscription has not yet expired, keep
+  // direct cancellation available even after the native subscription lapses.
+  expect(
+    await getOrganizationBilling(
+      getDefaultApiServiceRuntime(),
+      organizationId,
+      admin.userId,
+    ),
+  ).toMatchObject({ subscriptionSource: "native", canCancelDirectly: true });
+
+  await db.insert(revenuecatWebhookEvents).values({
+    appUserId: admin.userId,
+    eventId: `evt_quarantined_exp_${crypto.randomUUID()}`,
+    eventTimestamp: new Date(),
+    eventType: "EXPIRATION",
+    organizationId,
+    originalTransactionId: "sub_quarantined_native_takeover",
+    outcome: "applied",
+    store: "STRIPE",
+    transactionId: "si_quarantined_native_takeover",
   });
   expect(
     await getOrganizationBilling(

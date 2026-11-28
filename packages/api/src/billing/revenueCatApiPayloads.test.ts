@@ -125,16 +125,16 @@ describe("customer subscription pages", () => {
     },
   );
 
-  test("each malformed field reads as null beside readable siblings", async () => {
+  test("each malformed optional field reads as null beside readable siblings", async () => {
     expect(
       await activeFor({
         items: [
           {
             ...ACTIVE,
             store: "PLAY_STORE",
-            environment: 5,
             current_period_starts_at: 1_893_456_000_000,
             current_period_ends_at: "not a date",
+            management_url: "javascript:alert(1)",
           },
         ],
       }),
@@ -146,6 +146,19 @@ describe("customer subscription pages", () => {
         currentPeriodStartsAt: null,
       },
     });
+  });
+
+  test("missing or malformed environment fails closed on production tiers", async () => {
+    for (const badEnvironment of [undefined, null, 5, "sandbox", "unknown"]) {
+      const { environment: _ignored, ...withoutEnvironment } = ACTIVE;
+      const item =
+        badEnvironment === undefined
+          ? withoutEnvironment
+          : { ...ACTIVE, environment: badEnvironment };
+      expect(await activeFor({ items: [item] })).toEqual({
+        kind: "not_found",
+      });
+    }
   });
 
   test.each([
@@ -200,11 +213,77 @@ describe("customer subscription pages", () => {
     ).toEqual(FOUND);
     expect(urls[1]).toBe("https://api.revenuecat.com/v2/projects/proj_1/next");
   });
+
+  test("rejects dot-segment next_page traversal outside /v2/", async () => {
+    for (const badPath of [
+      "/v2/../v1/projects/proj_1/next",
+      "/v2/%2e%2e/v1/projects/proj_1/next",
+    ]) {
+      const { fetchImpl, urls } = queuedFetch([
+        { items: [ACTIVE], next_page: badPath },
+      ]);
+      expect(
+        await fetchActiveRevenueCatNativeSubscription("user-1", "play_store", {
+          env: ENV,
+          fetchImpl,
+        }),
+      ).toEqual({ kind: "unavailable" });
+      expect(urls).toHaveLength(1);
+    }
+  });
+
+  test("multi-store lookup filters test_store in production, reports matched store, and detects cross-store ambiguity", async () => {
+    const testStoreOnly = queuedFetch([
+      { items: [{ ...ACTIVE, store: "test_store" }] },
+    ]);
+    expect(
+      await fetchActiveRevenueCatNativeSubscription(
+        "user-1",
+        ["app_store", "play_store", "test_store"],
+        { env: ENV, fetchImpl: testStoreOnly.fetchImpl },
+      ),
+    ).toEqual({ kind: "not_found" });
+    expect(testStoreOnly.urls).toHaveLength(1);
+
+    const singlePlay = queuedFetch([{ items: [ACTIVE] }, PRODUCT]);
+    expect(
+      await fetchActiveRevenueCatNativeSubscription(
+        "user-1",
+        ["app_store", "play_store", "test_store"],
+        { env: ENV, fetchImpl: singlePlay.fetchImpl },
+      ),
+    ).toEqual(FOUND);
+    expect(singlePlay.urls).toHaveLength(2);
+
+    const crossStoreAmbiguous = queuedFetch([
+      {
+        items: [
+          ACTIVE,
+          {
+            ...ACTIVE,
+            id: "sub_rc_2",
+            store: "app_store",
+            store_subscription_identifier: "20000001",
+          },
+        ],
+      },
+    ]);
+    expect(
+      await fetchActiveRevenueCatNativeSubscription(
+        "user-1",
+        ["app_store", "play_store"],
+        { env: ENV, fetchImpl: crossStoreAmbiguous.fetchImpl },
+      ),
+    ).toEqual({ kind: "ambiguous" });
+  });
 });
 
 describe("management URLs", () => {
   test.each([
     [{ management_url: "https://manage/y" }, "https://manage/y"],
+    [{ management_url: " https://manage/y " }, null],
+    [{ management_url: "https://manage/\ty" }, null],
+    [{ management_url: "https://manage/\ny" }, null],
     [{ management_url: "" }, null],
     [{ management_url: 5 }, null],
     [{ management_url: null }, null],

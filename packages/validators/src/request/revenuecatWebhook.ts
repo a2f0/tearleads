@@ -26,7 +26,7 @@ const RevenueCatLifecycleEventTypeSchema = registerJsonSchemaFragment(
 
 /** A single RevenueCat subscriber attribute; cleared values are null. */
 export const RevenueCatSubscriberAttributeSchema = loosePlainObject({
-  value: z.string().nullable(),
+  value: z.string().nullable().optional(),
 });
 
 export type RevenueCatSubscriberAttribute = z.infer<
@@ -62,13 +62,14 @@ export const RevenueCatWebhookEventSchema = loosePlainObject({
   new_product_id: z.string().nullable().optional(),
   transaction_id: z.string().nullable().optional(),
   original_transaction_id: z.string().nullable().optional(),
-  entitlement_ids: arraySchema(z.string()).optional(),
+  entitlement_ids: arraySchema(z.string()).nullable().optional(),
   store: z.string().nullable().optional(),
   environment: z.string().nullable().optional(),
   currency: z.string().nullable().optional(),
   price_in_purchased_currency: z.number().nullable().optional(),
   period_type: z.string().nullable().optional(),
-  subscriber_attributes: RevenueCatSubscriberAttributesSchema.optional(),
+  subscriber_attributes:
+    RevenueCatSubscriberAttributesSchema.nullable().optional(),
   metadata: RevenueCatMetadataSchema.nullable().optional(),
 });
 
@@ -81,7 +82,7 @@ export const RevenueCatTransferWebhookEventSchema = loosePlainObject({
   id: z.string(),
   type: z.literal("TRANSFER"),
   event_timestamp_ms: RevenueCatTimestampMsSchema,
-  transferred_from: arraySchema(z.string()),
+  transferred_from: arraySchema(z.string()).nullable().optional(),
   transferred_to: nonEmptyArraySchema(z.string()),
   store: z.string().nullable().optional(),
   environment: z.string().nullable().optional(),

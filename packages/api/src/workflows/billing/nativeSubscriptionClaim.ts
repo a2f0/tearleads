@@ -21,6 +21,7 @@ import { OrganizationManagerError } from "../organizations/errors";
 import { withOrganizationAdminTransaction } from "../organizations/mutationAccess";
 import { assertNativeClaimEligibility } from "./nativeSubscriptionClaimEligibility";
 import { reconcileOrganizationBillingSeats } from "./organizationSeats";
+import { isPurgedPersonalOrganizationReplacement } from "./personalOrganizationTarget";
 import type { VerifiedPlayReplacement } from "./revenuecatPlayReplacement";
 
 async function lockBilling(executor: DatabaseSession, organizationId: string) {
@@ -285,7 +286,14 @@ export async function runAuthorizeNativeSubscriptionClaimWorkflow(
     { organizationId, userId: sessionUserId },
     async (tx) => {
       const target = await lockBilling(tx, organizationId);
-      if (target.nativeRestoreUserId !== sessionUserId) {
+      const isAuthorizedRestoreTarget =
+        target.nativeRestoreUserId === sessionUserId ||
+        (await isPurgedPersonalOrganizationReplacement(
+          tx,
+          sessionUserId,
+          organizationId,
+        ));
+      if (!isAuthorizedRestoreTarget) {
         throw new OrganizationManagerError(
           "Native subscription restore requires a fresh restore organization",
           409,
@@ -347,15 +355,23 @@ async function authorizeNativeSubscriptionClaimTarget(input: {
   if (input.requireExistingBinding && !alreadyOwned) {
     throw new NativeSubscriptionTransferAwaitingClaimError();
   }
-  if (
-    input.requireRestoreIntent &&
-    (target.nativeRestoreUserId !== input.appUserId ||
-      (target.nativeRestoreClaimedAt !== null && !alreadyOwned))
-  ) {
-    throw new OrganizationManagerError(
-      "Native subscription restore requires a fresh restore organization",
-      409,
-    );
+  if (input.requireRestoreIntent) {
+    const isAuthorizedRestoreTarget =
+      target.nativeRestoreUserId === input.appUserId ||
+      (await isPurgedPersonalOrganizationReplacement(
+        input.executor,
+        input.appUserId,
+        input.organizationId,
+      ));
+    if (
+      !isAuthorizedRestoreTarget ||
+      (target.nativeRestoreClaimedAt !== null && !alreadyOwned)
+    ) {
+      throw new OrganizationManagerError(
+        "Native subscription restore requires a fresh restore organization",
+        409,
+      );
+    }
   }
   return { alreadyOwned, target };
 }

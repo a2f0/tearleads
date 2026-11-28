@@ -9,13 +9,12 @@ function ownership(
   >,
 ) {
   return resolveOrganizationSubscriptionOwnership({
-    hasActiveStripeSubscription: false,
-    hasStripeSubscription: false,
     provider: null,
     providerCustomerId: null,
     providerProductId: null,
     status: "local",
     stripe: STRIPE,
+    stripeBinding: "none",
     ...overrides,
   });
 }
@@ -37,37 +36,54 @@ describe("resolveOrganizationSubscriptionOwnership", () => {
         status: "active",
       }),
     ).toEqual({ canCancelDirectly: false, subscriptionSource: "native" });
-    // A quarantined Stripe identity keeps the direct-cancel path only while
-    // the organization can still bill.
     expect(
       ownership({
-        hasStripeSubscription: true,
         provider: "revenuecat",
         providerCustomerId: "user-1",
         providerProductId: "sync_team_5_monthly",
         status: "active",
+        stripeBinding: "quarantined_live",
       }),
     ).toEqual({ canCancelDirectly: true, subscriptionSource: "native" });
     expect(
       ownership({
-        hasStripeSubscription: true,
         provider: "revenuecat",
         providerCustomerId: "user-1",
         providerProductId: "sync_team_5_monthly",
         status: "disabled",
+        stripeBinding: "quarantined_live",
+      }),
+    ).toEqual({ canCancelDirectly: true, subscriptionSource: "native" });
+    expect(
+      ownership({
+        provider: "revenuecat",
+        providerCustomerId: "user-1",
+        providerProductId: "sync_team_5_monthly",
+        status: "disabled",
+        stripeBinding: "quarantined_expired",
       }),
     ).toEqual({ canCancelDirectly: false, subscriptionSource: "native" });
+    for (const terminalStatus of ["deleting", "purged"] as const) {
+      expect(
+        ownership({
+          provider: "revenuecat",
+          providerCustomerId: "user-1",
+          providerProductId: "sync_team_5_monthly",
+          status: terminalStatus,
+          stripeBinding: "quarantined_live",
+        }),
+      ).toEqual({ canCancelDirectly: false, subscriptionSource: "native" });
+    }
   });
 
   test("a live priced Stripe binding wins over a native-looking product", () => {
     expect(
       ownership({
-        hasActiveStripeSubscription: true,
-        hasStripeSubscription: true,
         provider: "revenuecat",
         providerCustomerId: "user-1",
         providerProductId: "sync_solo_monthly",
         status: "active",
+        stripeBinding: "active",
       }),
     ).toEqual({ canCancelDirectly: true, subscriptionSource: "stripe" });
   });
@@ -104,5 +120,26 @@ describe("resolveOrganizationSubscriptionOwnership", () => {
         status: "active",
       }),
     ).toEqual({ canCancelDirectly: false, subscriptionSource: "native" });
+  });
+
+  test("a disabled org with no provider still exposes cancel for a live quarantined Stripe row", () => {
+    expect(
+      ownership({
+        status: "disabled",
+        stripeBinding: "quarantined_live",
+      }),
+    ).toEqual({ canCancelDirectly: true, subscriptionSource: "stripe" });
+    expect(
+      ownership({
+        status: "disabled",
+        stripeBinding: "quarantined_expired",
+      }),
+    ).toEqual({ canCancelDirectly: false, subscriptionSource: null });
+    expect(
+      ownership({
+        status: "purged",
+        stripeBinding: "quarantined_live",
+      }),
+    ).toEqual({ canCancelDirectly: false, subscriptionSource: null });
   });
 });

@@ -39,10 +39,7 @@ test("a paid first invoice is associated with RevenueCat", async () => {
       },
       revenueCat: {
         env: REVENUECAT_ENV,
-        fetchImpl: respondingFetch(
-          [{ body: {} }, { body: {} }, { body: {} }],
-          urls,
-        ),
+        fetchImpl: respondingFetch([{ body: {} }, { body: {} }], urls),
       },
     },
   );
@@ -52,12 +49,11 @@ test("a paid first invoice is associated with RevenueCat", async () => {
     subscriptionId: "sub_1",
     organizationId: ORG_ID,
   });
-  // The customer must exist before v2 attributes accepts a write, and the
-  // receipt (v1, Stripe app key) closes the association.
+  // Customer creation precedes the v1 receipt post without clobbering
+  // customer-level orgId attributes used by native bootstrap purchases.
   expect(urls).toEqual([
     "GET https://api.stripe.com/v1/subscriptions/sub_1?expand[]=customer&expand[]=default_payment_method",
     "POST https://api.revenuecat.com/v2/projects/proj_1/customers",
-    "POST https://api.revenuecat.com/v2/projects/proj_1/customers/user-1/attributes",
     "POST https://api.revenuecat.com/v1/receipts",
   ]);
   const [stripeSeats] = await db
@@ -95,10 +91,7 @@ test("a new subscription promotes its card email to the Customer", async () => {
       },
       revenueCat: {
         env: REVENUECAT_ENV,
-        fetchImpl: respondingFetch(
-          [{ body: {} }, { body: {} }, { body: {} }],
-          urls,
-        ),
+        fetchImpl: respondingFetch([{ body: {} }, { body: {} }], urls),
       },
     },
   );
@@ -107,7 +100,6 @@ test("a new subscription promotes its card email to the Customer", async () => {
   expect(urls).toEqual([
     "GET https://api.stripe.com/v1/subscriptions/sub_1?expand[]=customer&expand[]=default_payment_method",
     "POST https://api.revenuecat.com/v2/projects/proj_1/customers",
-    "POST https://api.revenuecat.com/v2/projects/proj_1/customers/user-1/attributes",
     "POST https://api.revenuecat.com/v1/receipts",
     "POST https://api.stripe.com/v1/customers/cus_1",
   ]);
@@ -437,7 +429,7 @@ test("a delayed predecessor cannot replace or associate after its successor", as
     subscriptionId: subscriptionIdB,
     subscriptionItemId: subscriptionItemIdB,
   });
-  expect(revenueCatCallsBeforeStale).toBe(6);
+  expect(revenueCatCallsBeforeStale).toBe(4);
   expect(urls.filter((url) => url.includes("api.revenuecat.com"))).toHaveLength(
     revenueCatCallsBeforeStale,
   );

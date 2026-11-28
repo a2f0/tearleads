@@ -6,6 +6,7 @@ import {
   BOUND_REVENUECAT_TIER_REQUIRED_REASON,
   classifyRevenueCatEvent,
   NON_NATIVE_REVENUECAT_PRODUCT_CHANGE_REASON,
+  normalizeRevenueCatOptionalString,
   PLAY_PRODUCT_CHANGE_WITHOUT_DESTINATION_REASON,
   type RevenueCatBillingTransition,
   UNCONFIGURED_SYNC_BILLING_TIER_REASON,
@@ -51,15 +52,24 @@ function classifyBoundLifecycleGrant(input: {
   const { isPromotional, productId } =
     resolveBoundNativeProduct(storedProductId);
   const tier = getSyncBillingTierForNativeProduct(productId);
-  if (!tier || (!isPromotional && input.billing.seatCount !== tier.seatLimit)) {
+  const pausedWithReleasedSeats =
+    input.billing.status === "disabled" && input.billing.seatCount === 0;
+  if (
+    !tier ||
+    (!isPromotional &&
+      !pausedWithReleasedSeats &&
+      input.billing.seatCount !== tier.seatLimit)
+  ) {
     return { kind: "ignore", reason: UNCONFIGURED_SYNC_BILLING_TIER_REASON };
   }
+  const boundNativeSeatCount =
+    isPromotional && input.billing.seatCount > 0
+      ? input.billing.seatCount
+      : tier.seatLimit;
   const classified = classifyRevenueCatEvent(input.event, input.now, {
     allowSandboxEvents: input.allowSandboxEvents,
     boundNativeProductId: productId,
-    boundNativeSeatCount: isPromotional
-      ? input.billing.seatCount
-      : tier.seatLimit,
+    boundNativeSeatCount,
     ...(input.billing.providerSubscriptionId
       ? { boundProviderSubscriptionId: input.billing.providerSubscriptionId }
       : {}),
@@ -95,6 +105,12 @@ function classifyBoundProductChange(input: {
       : null,
   );
   const sourceTier = getSyncBillingTierForNativeProduct(input.event.product_id);
+  const originalTransactionId = normalizeRevenueCatOptionalString(
+    input.event.original_transaction_id,
+  );
+  const newProductId = normalizeRevenueCatOptionalString(
+    input.event.new_product_id,
+  );
   // PRODUCT_CHANGE identifies the bound predecessor. The effective Play event
   // may later carry a replacement token, but this informational marker cannot
   // select an organization without the exact current subscription identity.
@@ -102,8 +118,7 @@ function classifyBoundProductChange(input: {
     !input.billing ||
     !currentTier ||
     !sourceTier ||
-    input.billing.providerSubscriptionId !==
-      input.event.original_transaction_id ||
+    input.billing.providerSubscriptionId !== originalTransactionId ||
     input.billing.seatCount !== currentTier.seatLimit
   ) {
     return {
@@ -111,27 +126,19 @@ function classifyBoundProductChange(input: {
       reason: PRODUCT_CHANGE_BOUND_SUBSCRIPTION_MISMATCH_REASON,
     };
   }
-  if (
-    input.event.store?.toUpperCase() === "PLAY_STORE" &&
-    !input.event.new_product_id
-  ) {
+  if (input.event.store?.toUpperCase() === "PLAY_STORE" && !newProductId) {
     return {
       kind: "ignore",
       reason: PLAY_PRODUCT_CHANGE_WITHOUT_DESTINATION_REASON,
     };
   }
-  if (
-    input.event.store?.toUpperCase() === "APP_STORE" &&
-    !input.event.new_product_id
-  ) {
+  if (input.event.store?.toUpperCase() === "APP_STORE" && !newProductId) {
     return {
       kind: "ignore",
       reason: APP_PRODUCT_CHANGE_WITHOUT_DESTINATION_REASON,
     };
   }
-  const destinationTier = getSyncBillingTierForNativeProduct(
-    input.event.new_product_id,
-  );
+  const destinationTier = getSyncBillingTierForNativeProduct(newProductId);
   if (!destinationTier) {
     return { kind: "ignore", reason: UNCONFIGURED_SYNC_BILLING_TIER_REASON };
   }
@@ -143,6 +150,7 @@ export function resolveBoundRevenueCatTransition(input: {
   readonly allowSandboxEvents: boolean;
   readonly billing: LockedBillingIdentity | undefined;
   readonly event: RevenueCatWebhookEvent;
+  readonly matchedIdentifiers?: readonly string[] | undefined;
   readonly now: Date;
   readonly transition: RevenueCatBillingTransition;
 }): RevenueCatBillingTransition {
@@ -167,12 +175,12 @@ export function resolveBoundRevenueCatTransition(input: {
   if (
     transition.kind === "grant" &&
     isRecognizedNativeRevenueCatStore(input.event.store) &&
-    !input.event.original_transaction_id &&
+    !normalizeRevenueCatOptionalString(input.event.original_transaction_id) &&
     input.billing?.provider === "revenuecat" &&
     input.billing.providerCustomerId === input.event.app_user_id &&
     input.billing.providerSubscriptionId
   ) {
-    return {
+    transition = {
       ...transition,
       fields: {
         ...transition.fields,
@@ -180,5 +188,72 @@ export function resolveBoundRevenueCatTransition(input: {
       },
     };
   }
-  return transition;
+  return preserveContinuationPeriodBounds({
+    billing: input.billing,
+    event: input.event,
+    matchedIdentifiers: input.matchedIdentifiers,
+    now: input.now,
+    transition,
+  });
+}
+
+const CONTINUATION_PERIOD_EVENT_TYPES = new Set([
+  "RENEWAL",
+  "SUBSCRIPTION_EXTENDED",
+  "UNCANCELLATION",
+]);
+
+export function preserveContinuationPeriodBounds(input: {
+  readonly billing: LockedBillingIdentity | undefined;
+  readonly event: RevenueCatWebhookEvent;
+  readonly matchedIdentifiers?: readonly string[] | undefined;
+  readonly now: Date;
+  readonly transition: RevenueCatBillingTransition;
+}): RevenueCatBillingTransition {
+  if (
+    input.transition.kind !== "grant" ||
+    !CONTINUATION_PERIOD_EVENT_TYPES.has(input.event.type) ||
+    !input.billing ||
+    input.billing.provider !== "revenuecat" ||
+    input.billing.providerCustomerId !== input.event.app_user_id
+  ) {
+    return input.transition;
+  }
+  const eventSubId = input.transition.fields.providerSubscriptionId;
+  const boundSubId = input.billing.providerSubscriptionId;
+  const sameSubscription =
+    boundSubId === eventSubId ||
+    (eventSubId !== null &&
+      input.billing.providerTransactionId === eventSubId) ||
+    (boundSubId !== null &&
+      eventSubId !== null &&
+      input.matchedIdentifiers?.includes(boundSubId) === true &&
+      input.matchedIdentifiers.includes(eventSubId));
+  if (!sameSubscription) {
+    return input.transition;
+  }
+  const incomingStartsAt = input.transition.fields.currentPeriodStartsAt;
+  const startsNewerPeriod =
+    incomingStartsAt !== null &&
+    input.billing.currentPeriodEndsAt !== null &&
+    incomingStartsAt.getTime() >= input.billing.currentPeriodEndsAt.getTime();
+  const currentPeriodStartsAt =
+    incomingStartsAt ?? input.billing.currentPeriodStartsAt;
+  const currentPeriodEndsAt =
+    input.transition.fields.currentPeriodEndsAt ??
+    (startsNewerPeriod ? null : input.billing.currentPeriodEndsAt);
+  if (
+    currentPeriodEndsAt !== null &&
+    currentPeriodEndsAt.getTime() <= input.now.getTime()
+  ) {
+    return { kind: "ignore", reason: "Grant event period has already expired" };
+  }
+  return {
+    ...input.transition,
+    fields: {
+      ...input.transition.fields,
+      currentPeriodEndsAt,
+      currentPeriodStartsAt,
+    },
+  };
 }
