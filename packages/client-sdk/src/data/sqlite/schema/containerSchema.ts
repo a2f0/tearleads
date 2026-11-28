@@ -149,13 +149,11 @@ export const containerMetadataRevalidations = sqliteTable(
 
 /**
  * Durable verified creator roles for personal roots and their direct system
- * children. Written after full cryptographic destination verification or local
- * provisioning acknowledgement (and backfilled on schema upgrade for existing
- * single-root personal orgs from the immutable `organization_founders` anchor,
- * which `organizationFounderBinding.ts` binds to the verified personal root's
- * creator). Read only into the offline-only session lookup cache on cold start
- * so returning users keep offline access without ever bypassing online
- * destination verification.
+ * children. Written exclusively after full cryptographic destination
+ * verification or local provisioning acknowledgement (never backfilled from
+ * unverified local rows). Read only into the offline-only session lookup cache
+ * on cold start so returning users keep offline access without ever bypassing
+ * online destination verification.
  */
 export const verifiedSessionRoots = sqliteTable(
   "verified_session_roots",

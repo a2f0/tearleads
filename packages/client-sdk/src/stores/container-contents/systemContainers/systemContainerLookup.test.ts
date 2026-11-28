@@ -33,18 +33,16 @@ for (const [organizationId, parentId, accepted] of [
       parentId,
     });
     candidate.container.systemSlot = slot;
-    if (accepted) {
-      rememberDestinationRole(runtime.infra.execSql, candidate.container, {
-        createSignerUserId: "user-1",
-        metadataDocumentId: "system-metadata",
-        parentId: "acknowledged-root",
-        rootContainerId: "acknowledged-root",
-        rootCreateManifestHash: "acknowledged-root-genesis",
-        rootCreateSignerUserId: "user-1",
-        rootMetadataDocumentId: "acknowledged-root-metadata",
-        systemSlot: slot,
-      });
-    }
+    rememberDestinationRole(runtime.infra.execSql, candidate.container, {
+      createSignerUserId: "user-1",
+      metadataDocumentId: "system-metadata",
+      parentId,
+      rootContainerId: parentId,
+      rootCreateManifestHash: `${parentId}-genesis`,
+      rootCreateSignerUserId: "user-1",
+      rootMetadataDocumentId: `${parentId}-metadata`,
+      systemSlot: slot,
+    });
     state.containersById.set("system", candidate);
     expect(findSystemContainerStateForRoot(state, slot, null)).toBe(
       accepted ? candidate : null,

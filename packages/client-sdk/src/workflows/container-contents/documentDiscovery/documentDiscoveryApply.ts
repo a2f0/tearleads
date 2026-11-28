@@ -138,13 +138,12 @@ export async function applyListedContainerDocuments(
 
   if (verifiedInputs.length) {
     await options.replaceDocumentLinksBatch(
-      await withoutDeferredDocumentLinks(
+      withoutDeferredDocumentLinks(
         verifiedInputs.map((document) => ({
           documentId: document.documentId,
           accessEpoch: document.accessEpoch,
           containerIds: document.linkedContainerIds,
         })),
-        discoveredDocuments,
         deferredDocumentIds,
       ),
       verification.isCurrent,

@@ -7,6 +7,7 @@ import {
 import {
   assertVerifiedSessionRootRole,
   cachedDestinationRole,
+  captureSessionRoleResetEpoch,
 } from "../destination/destinationRoleCache";
 import type { ContainerState, RemoteContainerHydrationState } from "../types";
 
@@ -38,9 +39,13 @@ async function reportReconcileMismatch(input: {
   readonly runtime: LocalReconciliationState["runtime"];
 }): Promise<void> {
   const { container, error, operation, runtime } = input;
+  const resetEpoch = captureSessionRoleResetEpoch(
+    runtime.infra.execSql,
+    container.organizationId,
+  );
   const dedupeKey =
     error instanceof KeyingVerificationError
-      ? `${operation}:${container.organizationId}:${container.id}:${runtime.auth.userId ?? ""}:${error.code}`
+      ? `${operation}:${resetEpoch}:${container.organizationId}:${container.id}:${runtime.auth.userId ?? ""}:${error.code}`
       : null;
   if (
     dedupeKey !== null &&

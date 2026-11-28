@@ -1,23 +1,7 @@
-import type { DocumentSummary } from "../../../data/documents/documentSummary";
-import { deriveStableDocumentId } from "../../../data/documents/shared/stableDocumentId";
-
 /** A deferred create keeps its intended links until its signed adoption verifies. */
-export async function withoutDeferredDocumentLinks<
+export function withoutDeferredDocumentLinks<
   T extends { documentId: string; containerIds: readonly string[] },
->(
-  links: readonly T[],
-  summaries: readonly DocumentSummary[],
-  deferredDocumentIds: ReadonlySet<string>,
-): Promise<readonly T[]> {
-  const deferredIds = new Set<string>(deferredDocumentIds);
-  const pendingSummaries = summaries.filter(
-    (summary) => summary.documentId === null,
-  );
-  const stableIds = await Promise.all(
-    pendingSummaries.map((summary) => deriveStableDocumentId(summary.id)),
-  );
-  for (const stableId of stableIds) {
-    deferredIds.add(stableId);
-  }
-  return links.filter((link) => !deferredIds.has(link.documentId));
+>(links: readonly T[], deferredDocumentIds: ReadonlySet<string>): readonly T[] {
+  if (deferredDocumentIds.size === 0) return links;
+  return links.filter((link) => !deferredDocumentIds.has(link.documentId));
 }

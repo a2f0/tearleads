@@ -171,10 +171,10 @@ test("discovery defers unsynced recovery and stable create ids without deferring
       },
     ]);
 
-    // Even if summaries are cloned/mapped or links have a different length/order,
+    // Even when links have a different length or order from summaries,
     // explicit deferredDocumentIds keeps recoveryDocumentId and stable-id links
     // deferred without blocking an unrelated remote document whose id equals raw localId.
-    const filteredLinks = await withoutDeferredDocumentLinks(
+    const filteredLinks = withoutDeferredDocumentLinks(
       [
         { containerIds: [victimContainerId], documentId: distinctRemoteId },
         { containerIds: [victimContainerId], documentId: "unrelated-doc-id" },
@@ -182,7 +182,6 @@ test("discovery defers unsynced recovery and stable create ids without deferring
         { containerIds: [victimContainerId], documentId: freshStableRemoteId },
         { containerIds: [attackerContainerId], documentId: freshUnsyncedId },
       ],
-      summaries.map((entry) => ({ ...entry })),
       deferredDocumentIds,
     );
     expect(filteredLinks).toEqual([

@@ -6,7 +6,16 @@ import type { ContainerContentsWorkflowSqlRuntime } from "./runtime";
 import { hydrateStoredContainerState } from "./storedContainerState";
 
 type LocalContainerStateRuntime = ContainerContentsWorkflowSqlRuntime &
-  ContainerMetadataWriter;
+  ContainerMetadataWriter & {
+    readonly util?:
+      | {
+          readonly log?: ((message: string) => void) | undefined;
+          readonly logError?:
+            | ((message: string | Error, cause?: unknown) => void)
+            | undefined;
+        }
+      | undefined;
+  };
 
 export async function loadLocalContainerStates(input: {
   isCurrent?: (() => boolean) | undefined;
@@ -32,7 +41,17 @@ export async function loadLocalContainerStates(input: {
     );
   }
   if (input.isCurrent?.() !== false) {
-    await hydrateOfflineSessionRoles(execSql);
+    try {
+      await hydrateOfflineSessionRoles(execSql);
+    } catch (error) {
+      const message =
+        "Container contents: failed to load offline verified session roles";
+      if (runtime.util?.logError) {
+        runtime.util.logError(message, error);
+      } else {
+        runtime.util?.log?.(message);
+      }
+    }
   }
 
   return containerStates;

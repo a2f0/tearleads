@@ -42,13 +42,13 @@ export async function mapPendingCreateLocalIds(
       ),
     );
 
-  const localIdsByStableDocumentId = new Map<string, string>();
+  const localIdsByTargetDocumentId = new Map<string, string>();
   for (const row of rows) {
     const targetDocumentId =
       row.recoveryDocumentId ?? (await deriveStableDocumentId(row.localId));
-    localIdsByStableDocumentId.set(targetDocumentId, row.localId);
+    localIdsByTargetDocumentId.set(targetDocumentId, row.localId);
   }
-  return localIdsByStableDocumentId;
+  return localIdsByTargetDocumentId;
 }
 
 export async function loadPendingCreateSummary(

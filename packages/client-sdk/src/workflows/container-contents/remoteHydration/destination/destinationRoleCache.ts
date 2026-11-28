@@ -268,7 +268,7 @@ export function clearSessionRolesForOrganization(
     organizationId,
     (store.resetEpochByOrg.get(organizationId) ?? 0) + 1,
   );
-  const prefix = `${JSON.stringify([organizationId, ""])}`.slice(0, -3);
+  const prefix = `${JSON.stringify([organizationId]).slice(0, -1)},`;
   deleteKeysWithPrefix(store.roles, prefix);
   const liveRoles = rolesByDatabase.get(resolveCanonicalExecSql(execSql));
   deleteKeysWithPrefix(liveRoles?.fixed, prefix);
