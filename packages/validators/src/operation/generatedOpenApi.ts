@@ -7023,6 +7023,15 @@ export interface operations {
                     "application/json": components["schemas"]["SessionFailureResponse"];
                 };
             };
+            /** @description Payment Required */
+            402: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PaymentRequiredErrorResponse"];
+                };
+            };
             /** @description Forbidden */
             403: {
                 headers: {
@@ -7106,6 +7115,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["SessionFailureResponse"];
+                };
+            };
+            /** @description Payment Required */
+            402: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PaymentRequiredErrorResponse"];
                 };
             };
             /** @description Forbidden */
@@ -7200,6 +7218,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["SessionFailureResponse"];
+                };
+            };
+            /** @description Payment Required */
+            402: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PaymentRequiredErrorResponse"];
                 };
             };
             /** @description Forbidden */
@@ -7301,6 +7328,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["SessionFailureResponse"];
+                };
+            };
+            /** @description Payment Required */
+            402: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PaymentRequiredErrorResponse"];
                 };
             };
             /** @description Forbidden */

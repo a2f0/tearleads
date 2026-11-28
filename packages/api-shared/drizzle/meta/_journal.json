@@ -134,6 +134,13 @@
       "when": 1795850762745,
       "tag": "0018_purged_document_peer_owners",
       "breakpoints": true
+    },
+    {
+      "idx": 19,
+      "version": "7",
+      "when": 1795896016603,
+      "tag": "0019_billing_hardening_indexes",
+      "breakpoints": true
     }
   ]
 }

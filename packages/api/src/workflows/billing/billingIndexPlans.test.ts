@@ -2,10 +2,12 @@ import { expect, test } from "bun:test";
 import { type DatabaseTransaction, db } from "@tearleads/api-shared/postgres";
 import {
   organizationBilling,
+  organizationBillingSeatAssignments,
   organizationBillingStripeSeats,
   principalPolicyMutationAcknowledgements,
+  revenuecatWebhookEvents,
 } from "@tearleads/api-shared/schema";
-import { inArray, type SQLWrapper, sql } from "drizzle-orm";
+import { and, desc, eq, inArray, type SQLWrapper, sql } from "drizzle-orm";
 import { selectDueStripeSeatSync } from "./stripeSeatSyncClaim";
 
 const ROWS = 2_000;
@@ -105,4 +107,93 @@ test("the purge acknowledgement delete searches by container", async () => {
   );
   expect(plan).toContain("Index Cond: (container_id = ANY");
   expect(plan).not.toContain("Seq Scan");
+});
+
+test("revenuecat webhook pagination and provider customer lookups use indexes", async () => {
+  const targetOrgId = rowUuid("70000000", 1);
+  const rcPlan = await planWith(
+    async (tx) => {
+      await tx.insert(revenuecatWebhookEvents).values(
+        Array.from({ length: ROWS }, (_, index) => ({
+          appUserId: `user-${index}`,
+          eventId: `evt-${index}`,
+          eventTimestamp: new Date(NOW.getTime() - index * 1_000),
+          eventType: "RENEWAL",
+          organizationId: rowUuid("70000000", index),
+          outcome: index % 2 === 0 ? "applied" : "ignored",
+        })),
+      );
+    },
+    (tx) =>
+      tx
+        .select({ id: revenuecatWebhookEvents.id })
+        .from(revenuecatWebhookEvents)
+        .where(eq(revenuecatWebhookEvents.organizationId, targetOrgId))
+        .orderBy(
+          desc(revenuecatWebhookEvents.eventTimestamp),
+          desc(revenuecatWebhookEvents.id),
+        )
+        .limit(25),
+  );
+  expect(rcPlan).toContain("revenuecat_webhook_events_org_timestamp_id_idx");
+  expect(rcPlan).not.toContain("Seq Scan");
+
+  const customerPlan = await planWith(
+    async (tx) => {
+      await tx.insert(organizationBilling).values(
+        Array.from({ length: ROWS }, (_, index) => ({
+          organizationId: rowUuid("80000000", index),
+          provider: "revenuecat" as const,
+          providerCustomerId: `cust-${index}`,
+          status: "active" as const,
+        })),
+      );
+    },
+    (tx) =>
+      tx
+        .select({ organizationId: organizationBilling.organizationId })
+        .from(organizationBilling)
+        .where(
+          and(
+            eq(organizationBilling.provider, "revenuecat"),
+            eq(organizationBilling.providerCustomerId, "cust-1"),
+          ),
+        ),
+  );
+  expect(customerPlan).toContain("organization_billing_provider_customer_idx");
+  expect(customerPlan).not.toContain("Seq Scan");
+});
+
+test("open seat assignments enforce one open seat per (organization, user)", async () => {
+  const organizationId = crypto.randomUUID();
+  const userId = crypto.randomUUID();
+  let duplicateFailed = false;
+  try {
+    await db.transaction(async (tx) => {
+      await tx.insert(organizationBillingSeatAssignments).values({
+        assignedAt: NOW,
+        assignmentSourceId: "src-1",
+        assignmentSourceType: "billing_transition",
+        organizationId,
+        userId,
+      });
+      // Releasing allows a subsequent open seat; a second open seat must fail.
+      await tx
+        .insert(organizationBillingSeatAssignments)
+        .values({
+          assignedAt: NOW,
+          assignmentSourceId: "src-2",
+          assignmentSourceType: "billing_transition",
+          organizationId,
+          userId,
+        })
+        .catch(() => {
+          duplicateFailed = true;
+        });
+      throw new PlanRollback();
+    });
+  } catch (error) {
+    if (!(error instanceof PlanRollback)) throw error;
+  }
+  expect(duplicateFailed).toBe(true);
 });

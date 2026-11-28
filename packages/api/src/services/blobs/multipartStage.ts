@@ -14,6 +14,7 @@ import {
   type OwnedActiveBlobStage,
 } from "../../workflows/blobs/stageAccess";
 import {
+  assertOpenBlobStageQuota,
   persistBlobStageInOrganization,
   requireBlobStageOrganizationAccess,
 } from "../../workflows/blobs/stageOrganizationAccess";
@@ -212,15 +213,21 @@ export async function initiateMultipartBlobStage(
   input: InitiateMultipartBlobStageRequest & { readonly userId: string },
 ): Promise<InitiateMultipartBlobStageResponse> {
   const { organizationId } = input;
+  const now = new Date();
   await requireBlobStageOrganizationAccess(
     runtime.db,
     input,
     (message, status) => new MultipartBlobStageError(message, status),
   );
+  await assertOpenBlobStageQuota(
+    runtime.db,
+    { now, userId: input.userId },
+    (message, status) => new MultipartBlobStageError(message, status),
+  );
   assertFirstPartsFitStage(runtime, input);
   const stageId = crypto.randomUUID();
   const storageKey = storageKeyForBlobStage(organizationId, stageId);
-  const expiresAt = new Date(Date.now() + 60 * 60 * 1000);
+  const expiresAt = new Date(now.getTime() + 60 * 60 * 1000);
 
   try {
     const upload = await runtime.blobObjectStore.createMultipartUpload({
@@ -252,6 +259,7 @@ export async function initiateMultipartBlobStage(
           expiresAt,
         },
         (message, status) => new MultipartBlobStageError(message, status),
+        now,
       );
     } catch (error) {
       // Without the stage row, expiry cleanup cannot discover this upload.

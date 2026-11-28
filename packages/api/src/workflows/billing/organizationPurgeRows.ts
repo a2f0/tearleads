@@ -14,7 +14,9 @@ import {
   containerMetadataDocuments,
   containerSyncTombstones,
   containers,
+  documentManifestObservations,
   groups,
+  organizationBillingSeatAssignments,
   organizationGroupTombstones,
   organizationReadModelHeads,
   organizationRosterEntries,
@@ -28,7 +30,15 @@ import {
   principalStatePayloads,
   principalStates,
 } from "@tearleads/api-shared/schema";
-import { and, eq, inArray, type SQL, type SQLWrapper, sql } from "drizzle-orm";
+import {
+  and,
+  eq,
+  inArray,
+  isNull,
+  type SQL,
+  type SQLWrapper,
+  sql,
+} from "drizzle-orm";
 import { lockUnheldAccessManifestHeads } from "../../access/read/accessManifestStore";
 import { forgetTransactionAccessManifestBundles } from "../../access/write/accessManifestStore";
 import { forgetPrincipalTransactionMemo } from "../../access/write/principalStateStore";
@@ -143,9 +153,16 @@ async function deleteOrganizationPrincipalRows(
   groupIds: readonly string[],
 ): Promise<void> {
   forgetPrincipalTransactionMemo(executor);
+  const tombstonedGroups = await executor
+    .select({ groupId: organizationGroupTombstones.groupId })
+    .from(organizationGroupTombstones)
+    .where(eq(organizationGroupTombstones.organizationId, organizationId));
+  const allGroupIds = [
+    ...new Set([...groupIds, ...tombstonedGroups.map((row) => row.groupId)]),
+  ];
   for (const principalScope of [
     { principalIds: [organizationId], principalType: "organization" },
-    { principalIds: groupIds, principalType: "group" },
+    { principalIds: allGroupIds, principalType: "group" },
   ] as const) {
     for (const principalBatch of organizationPurgeBatches(
       principalScope.principalIds,
@@ -244,16 +261,10 @@ async function deleteOrganizationHistoryProgress(
   );
 }
 
-/**
- * `groupIds` are the organization's groups, read under the organization's
- * principal lock, which every group writer takes first.
- */
-export async function deleteOrganizationRemoteRows(input: {
+async function clearOrganizationControlPlaneReferences(input: {
   readonly executor: DatabaseTransaction;
-  readonly groupIds: readonly string[];
   readonly now: Date;
   readonly organizationId: string;
-  readonly scope: OrganizationRemotePurgeScope;
 }): Promise<void> {
   await input.executor
     .delete(principalDirectoryBindings)
@@ -269,16 +280,38 @@ export async function deleteOrganizationRemoteRows(input: {
     .where(eq(organizations.id, input.organizationId));
   await input.executor
     .update(organizationRosterEntries)
-    .set({ profileDocumentId: null, updatedAt: input.now })
+    .set({
+      leaveRequest: null,
+      profileDocumentId: null,
+      twoFactorRequired: false,
+      updatedAt: input.now,
+    })
     .where(eq(organizationRosterEntries.organizationId, input.organizationId));
-  // Same transaction as the deletes: a create sees the rows or the
-  // reservation, never neither.
-  const recoveryOwnerUserId = await reservePurgedOrganizationObjects({
-    containerIds: input.scope.containerIds,
-    documentIds: input.scope.freedDocumentIds,
-    executor: input.executor,
-    organizationId: input.organizationId,
-  });
+  await input.executor
+    .update(organizationBillingSeatAssignments)
+    .set({
+      releasedAt: input.now,
+      releaseSourceId: `organization-purge:${input.organizationId}`,
+      releaseSourceType: "billing_transition",
+      updatedAt: input.now,
+    })
+    .where(
+      and(
+        eq(
+          organizationBillingSeatAssignments.organizationId,
+          input.organizationId,
+        ),
+        isNull(organizationBillingSeatAssignments.releasedAt),
+      ),
+    );
+}
+
+async function deletePurgedOrganizationDocuments(input: {
+  readonly executor: DatabaseTransaction;
+  readonly organizationId: string;
+  readonly recoveryOwnerUserId: string | null;
+  readonly scope: OrganizationRemotePurgeScope;
+}): Promise<void> {
   // Lock every document head in UUID order before snapshotting and deleting
   // document rows so purge serializes after in-flight syncs and allow-restore
   // mutations, matching their head -> document_peer_owners lock order.
@@ -297,7 +330,7 @@ export async function deleteOrganizationRemoteRows(input: {
     documentIds: sortedDocumentIds,
     executor: input.executor,
     organizationId: input.organizationId,
-    recoveryOwnerUserId,
+    recoveryOwnerUserId: input.recoveryOwnerUserId,
   });
   for (const documentBatch of organizationPurgeBatches(sortedDocumentIds)) {
     await deleteDocumentRows({
@@ -308,6 +341,43 @@ export async function deleteOrganizationRemoteRows(input: {
       retainAccessHistory: false,
     });
   }
+  const deletedDocumentIdSet = new Set(sortedDocumentIds);
+  const freedOnlyDocumentIds = input.scope.freedDocumentIds.filter(
+    (documentId) => !deletedDocumentIdSet.has(documentId),
+  );
+  for (const freedBatch of organizationPurgeBatches(freedOnlyDocumentIds)) {
+    await input.executor
+      .delete(documentManifestObservations)
+      .where(inArray(documentManifestObservations.documentId, freedBatch));
+  }
+}
+
+/**
+ * `groupIds` are the organization's groups, read under the organization's
+ * principal lock, which every group writer takes first.
+ */
+export async function deleteOrganizationRemoteRows(input: {
+  readonly executor: DatabaseTransaction;
+  readonly groupIds: readonly string[];
+  readonly now: Date;
+  readonly organizationId: string;
+  readonly scope: OrganizationRemotePurgeScope;
+}): Promise<void> {
+  await clearOrganizationControlPlaneReferences(input);
+  // Same transaction as the deletes: a create sees the rows or the
+  // reservation, never neither.
+  const recoveryOwnerUserId = await reservePurgedOrganizationObjects({
+    containerIds: input.scope.containerIds,
+    documentIds: input.scope.freedDocumentIds,
+    executor: input.executor,
+    organizationId: input.organizationId,
+  });
+  await deletePurgedOrganizationDocuments({
+    executor: input.executor,
+    organizationId: input.organizationId,
+    recoveryOwnerUserId,
+    scope: input.scope,
+  });
   await input.executor
     .update(blobStages)
     .set({ expiresAt: input.now })

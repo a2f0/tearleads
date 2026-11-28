@@ -32,6 +32,10 @@ function availablePurgePredicate(now: Date) {
     and(
       eq(organizationBilling.status, "disabled"),
       lte(organizationBilling.purgeAfter, now),
+      or(
+        isNull(organizationBilling.checkoutAttemptExpiresAt),
+        lte(organizationBilling.checkoutAttemptExpiresAt, now),
+      ),
     ),
     and(
       eq(organizationBilling.status, "deleting"),

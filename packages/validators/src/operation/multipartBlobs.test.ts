@@ -7,6 +7,7 @@ import {
   MultipartBlobStageConflictErrorResponseSchema,
   MultipartBlobStageNotFoundErrorResponseSchema,
   MultipartBlobStageStatusResponseSchema,
+  PaymentRequiredErrorResponseSchema,
   SessionFailureResponseSchema,
 } from "../response";
 import { operationRequestPath, operationRoutePath } from "./definition";
@@ -24,14 +25,14 @@ test("multipart control operations own their shared HTTP contracts", () => {
   expect(initiateMultipartBlobStageOperation).toMatchObject({
     auth: "session",
     body: InitiateMultipartBlobStageRequestSchema,
-    failureStatuses: [400, 401, 403, 404, 409, 500, 503],
+    failureStatuses: [400, 401, 402, 403, 404, 409, 500, 503],
     id: "blobs.multipartStages.initiate",
     method: "POST",
     responses: { 200: InitiateMultipartBlobStageResponseSchema },
   });
   expect(getMultipartBlobStageOperation).toMatchObject({
     auth: "session",
-    failureStatuses: [400, 401, 403, 404, 409, 500, 503],
+    failureStatuses: [400, 401, 402, 403, 404, 409, 500, 503],
     id: "blobs.multipartStages.get",
     method: "GET",
     params: MultipartBlobStagePathParamsSchema,
@@ -40,6 +41,7 @@ test("multipart control operations own their shared HTTP contracts", () => {
   expect(initiateMultipartBlobStageOperation.failureResponses).toEqual({
     400: ErrorResponseSchema,
     401: SessionFailureResponseSchema,
+    402: PaymentRequiredErrorResponseSchema,
     403: ErrorResponseSchema,
     404: ErrorResponseSchema,
     409: ErrorResponseSchema,
@@ -49,6 +51,7 @@ test("multipart control operations own their shared HTTP contracts", () => {
   expect(getMultipartBlobStageOperation.failureResponses).toEqual({
     400: ErrorResponseSchema,
     401: SessionFailureResponseSchema,
+    402: PaymentRequiredErrorResponseSchema,
     403: ErrorResponseSchema,
     404: MultipartBlobStageNotFoundErrorResponseSchema,
     409: MultipartBlobStageConflictErrorResponseSchema,
@@ -138,6 +141,7 @@ test("multipart control OpenAPI documents shared inputs and responses", () => {
     "200",
     "400",
     "401",
+    "402",
     "403",
     "404",
     "409",

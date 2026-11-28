@@ -175,6 +175,8 @@ export async function finalizeOrganizationPurge(input: {
     .set({
       purgeLeaseId: null,
       purgedAt: input.now,
+      seatCount: 0,
+      seatPeriodKey: null,
       status: "purged",
       updatedAt: input.now,
     })
