@@ -18,7 +18,7 @@ never import each other. It stays below them and depends only on
 
 [`src/adapters`](src/adapters/) holds the PGlite (memory) and Postgres
 adapters, request-scoped transactions, and the statement counters behind the
-API's request-cost reporting. [API persistence](../../docs/developer/api-persistence.md)
+API's request-cost reporting. [API persistence](../../docs/developer/api/api-persistence.md)
 describes each adapter, its environment variables, and the stored-shape
 invariants.
 
@@ -49,7 +49,7 @@ Write each migration so the previous Worker still works against it. The
 project is greenfield: a migration need not preserve existing data. One that
 cannot run on a database holding data says in its header comment that it needs
 a reset (see
-[schema migrations](../../docs/developer/api-persistence.md#schema-migrations)).
+[schema migrations](../../docs/developer/api/api-persistence.md#schema-migrations)).
 If `main` gains a migration while your branch has one, delete yours (its SQL
 file, snapshot, and journal entry), merge, and generate it again, so it sorts
 last. `bun run lint:api-migrations` and the drift test in

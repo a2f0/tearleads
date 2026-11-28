@@ -107,7 +107,7 @@ ls:
     .*: regex:\[[a-z]+\]
 
   # Client SDK data modules live in a folder named for their subsystem or role
-  # (docs/developer/client-sdk-seams.md), so the layer root holds no files.
+  # (docs/developer/client-sdk/client-sdk-seams.md), so the layer root holds no files.
   packages/client-sdk/src/data:
     .*: regex:README | exists:0-1
     .*.*: exists:0
@@ -134,7 +134,7 @@ ls:
 
   # Large SDK folders keep features in subfolders; these budgets pin each
   # folder's root so new modules land in a feature folder or bump the budget
-  # on purpose (docs/developer/client-sdk-seams.md).
+  # on purpose (docs/developer/client-sdk/client-sdk-seams.md).
   packages/client-sdk/src/workflows/container-contents:
     .*: regex:[A-Za-z0-9][A-Za-z0-9._-]* | exists:0-12
     .*.*: regex:[A-Za-z0-9][A-Za-z0-9._-]* | exists:0-5
@@ -303,7 +303,7 @@ ls:
     .*.*.*: regex:[A-Za-z0-9][A-Za-z0-9._-]*
 
   # Client SDK test helpers live in a folder named for the highest SDK tier
-  # they load at run time (docs/developer/client-sdk-seams.md#test-tiers), so
+  # they load at run time (docs/developer/client-sdk/client-sdk-seams.md#test-tiers), so
   # the helpers root holds no files.
   packages/client-sdk/test/helpers:
     .dir: regex:[A-Za-z0-9][A-Za-z0-9-]*

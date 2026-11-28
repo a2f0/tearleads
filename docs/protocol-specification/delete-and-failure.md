@@ -19,7 +19,7 @@ keys, encrypted updates with their spans and
 pointer. It retains the signed document manifest chain and the exact signed
 authorization path plus its verification dependencies so a device authorized
 through that purge-time path can retrieve the
-[proof](../document-purge-verification.md) from
+[proof](../sync/document-purge-verification.md) from
 `GET /documents/:documentId/purge` after the live document is gone. A user whose
 only access came through a path unlinked before the purge cannot retrieve it.
 
@@ -52,8 +52,8 @@ The API also requires that the document is linked to exactly one container (a
 document with several links must first be unlinked down to one) and that the
 target is not a container metadata document, which is torn down only with its
 container. An unknown document id returns not found. Blobs referenced only by
-the purged document are soft-deleted under the
-[attachment retention](../attachment-retention.md) lifecycle: `dereferencedAt` is
+the purged document are soft-deleted under the [attachment
+retention](../sync/attachment-retention.md) lifecycle: `dereferencedAt` is
 stamped (an existing stamp keeps its original time) while bytes, objects, and
 key material wait for the garbage-collection sweep, and a bind during the grace
 period revives the blob. A blob still referenced by another active binding is
@@ -102,18 +102,18 @@ The protocol is fail-closed:
   history again and retries instead of resubmitting the refused baseline
 - a sync or unlink whose rotation baseline is not one whole group (its
   segments break a
-  [group rule](../document-rotation-baselines.md#group-rules)) returns
+  [group rule](../sync/document-rotation-baselines.md#group-rules)) returns
   `409 document_sync_baseline_group_invalid` and commits nothing; a sync
   whose whole group does not cover the committed frontier returns
   `409 document_sync_checkpoint_coverage_conflict`
 - a sync or unlink that commits a
-  [staged baseline](../document-rotation-baselines.md#committing-a-stage)
+  [staged baseline](../sync/document-rotation-baselines.md#committing-a-stage)
   whose stage is gone, expired, for another content key, signed for
   another manifest, or under an id a request has committed since returns
   `409 document_sync_baseline_group_invalid` with a `baselineStageCode`,
   commits nothing, and leaves the stage as it was. The SDK writer answers
   each code
-  ([recovery by refusal](../rotation-baseline-writer.md#recovery-by-refusal))
+  ([recovery by refusal](../sync/rotation-baseline-writer.md#recovery-by-refusal))
 - a reader served a rotation baseline that breaks its group rules fails the
   sync pass instead of voiding an update
 - a sync or unlink whose update extends a Loro peer past its committed
@@ -129,7 +129,7 @@ The protocol is fail-closed:
   when a named frontier is below what it has seen committed, it sends the lost
   operations again under their own peers, or waits where another user owns the
   peer, and writes nothing again
-  ([peer ownership](../peer-ownership.md#after-a-stale-recreation))
+  ([peer ownership](../sync/peer-ownership.md#after-a-stale-recreation))
 - missing signed policy material prevents managed-principal key derivation
 - signer/session mismatches return forbidden
 - unavailable policy, key, blob, or document material is an availability

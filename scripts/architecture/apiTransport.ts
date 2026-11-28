@@ -27,7 +27,7 @@ export const apiTransportEntryPoints = [
 
 /**
  * Files that legitimately use the network outside the API client. Each one
- * talks to something other than the Tearleads API; docs/developer/api-network-failures.md
+ * talks to something other than the Tearleads API; docs/developer/api/api-network-failures.md
  * lists them for reviewers.
  */
 export const nonApiNetworkSourceFiles: ReadonlyMap<string, string> = new Map([

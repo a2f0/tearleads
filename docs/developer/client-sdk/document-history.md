@@ -14,13 +14,13 @@ external hosts call `documents.openHistory`.
   the Loro `peerId` and counter range that made it and `committedAt`, the Unix
   milliseconds the writing device recorded (`null` when it recorded none).
   Resolve a stop's writer by matching `peerId` and its counters against the
-  [edit-attribution](../../document-rekey-and-audit-history.md#signed-write-headers)
+  [edit-attribution](../../sync/document-rekey-and-audit-history.md#signed-write-headers)
   segments. The per-upload ranges (`loadDocumentAttributionRanges`) also carry
   `createdAt`, when the server stored each upload: the range that covers a
   stop's `startCounter` bounds `committedAt` from above, since a change cannot
   have been made after it was stored. A stop that only a void update's range
   would cover has none, and so no such bound (see
-  [edit attribution](../../advisory-op-spans.md#edit-attribution)).
+  [edit attribution](../../sync/advisory-op-spans.md#edit-attribution)).
 - `viewAt(index)` returns the document after `stops[0..index]` as a
   `DocumentHistoryView`: the content fields of a `DocumentSnapshot` (`text`,
   `structuredFields`, `rows`, `attachments`, `documentKind`, `title`,
@@ -90,7 +90,7 @@ Stops play by recorded time, then Lamport time, then peer, and a change never
 plays before one it depends on. Every `viewAt` is therefore a version the
 document really had, even when a clock was wrong. A writer's consecutive
 commits share one stop only within the
-[change merge interval](../../document-rekey-and-audit-history.md#change-times).
+[change merge interval](../../sync/document-rekey-and-audit-history.md#change-times).
 
 Replaying a distant stop of a large document can take tens of milliseconds:
 call `viewAt` outside rendering.
@@ -129,7 +129,7 @@ Internal SDK code with a workflow runtime uses `verifyDocumentHistory` in
 external hosts call `documents.verifyHistory`.
 
 It needs the network. It pulls the document's whole
-[raw history](../../raw-document-history-recovery.md#read-only-consumers) from
+[raw history](../../sync/raw-document-history-recovery.md#read-only-consumers) from
 a null version, a page at a time. For every update it checks what a sync pass
 checks: the ciphertext and metadata hashes the write header signed, the
 header's signature, that its signer was authorized, and the content key's
@@ -155,7 +155,7 @@ has not sent is outside it. So is an update the device has not pulled, which
   compare it with `versionAt(stops.length - 1)` before applying a result to
   an open replay.
 - `ranges`: `DocumentHistoryVerifiedRange` items, in the shape of
-  [edit-attribution](../../advisory-op-spans.md#edit-attribution) ranges but
+  [edit-attribution](../../sync/advisory-op-spans.md#edit-attribution) ranges but
   built on this device from verified write headers. Each credits a run of one
   peer's counters to the first accepted update that carried it.
   `authorityKind` is `direct` when that update was an ordinary signed upload,
@@ -173,7 +173,7 @@ has not sent is outside it. So is an update the device has not pulled, which
 | `offline` | The device is offline, or has no keys or signed-in author. |
 | `not_synced` | The document has no remote record, or the server holds no update of it. |
 | `epoch_key_unreachable` | An older content key cannot be reached from this device. The result carries `contentKeyEpoch` and the `DocumentRawHistoryUnavailableError`. |
-| `rejected` | A served page failed a signature or integrity check or served a rotation baseline that breaks its [group rules](../../document-rotation-baselines.md#reader-checks), or the server repeated a page cursor. |
+| `rejected` | A served page failed a signature or integrity check or served a rotation baseline that breaks its [group rules](../../sync/document-rotation-baselines.md#reader-checks), or the server repeated a page cursor. |
 | `unsettled` | This device could not finish reading: a Loro runtime failure, an update the judge held behind one or deferred past its rebuild budget, or a document already reading suspect updates one a page. |
 | `too_large` | The server holds more than 20,000 updates of the document ([limits](../../limits.md#loro-runtime)). |
 | `interrupted` | `options.signal` aborted, the session's scope changed, or a request, or material a check needed, did not arrive. |
@@ -217,7 +217,7 @@ It is on-demand work, not a background check:
 A replay shows this device's copy of the history. Until it is verified it is
 unchecked: history that reached the device through a rotation baseline is
 what that baseline's writer
-[asserted](../../document-rekey-and-audit-history.md#declared-coverage-is-trusted-not-verified).
+[asserted](../../sync/document-rekey-and-audit-history.md#declared-coverage-is-trusted-not-verified).
 
 `verified` means this device's copy is, operation for operation and commit
 time for commit time, what a fresh reader builds from the signed updates the
@@ -233,21 +233,21 @@ It does not mean any of these:
 - That operations only a rotation baseline carried are genuine. Their range
   says `baseline`: they are what the baseline's signer asserted.
 - That a time is true. Change times and `signedAt` are
-  [self-reported](../../document-rekey-and-audit-history.md#change-times) by
+  [self-reported](../../sync/document-rekey-and-audit-history.md#change-times) by
   the writing device, and `createdAt` is the server's own, unsigned. A stop's
   upload time bounds its time from above, for a change that has been
   uploaded; nothing bounds it from below.
 - Who typed a change. A range names the member whose device signed the
   upload, and an upload can carry another member's operations.
 - That each peer's operations came from its owner. Only the server enforces
-  [peer ownership](../../advisory-op-spans.md#peer-ownership).
+  [peer ownership](../../sync/advisory-op-spans.md#peer-ownership).
 - That another reader leaves out the same updates. A void is this reader's
   own judgement, under its Loro decoder.
 
 Two limits are the history's own, verified or not:
 
-- Attachment bytes that were later detached are
-  [not retained](../../attachment-retention.md): a view lists the attachment a
+- Attachment bytes that were later detached are [not
+  retained](../../sync/attachment-retention.md): a view lists the attachment a
   version referenced, not necessarily bytes this device still has.
 - Folder placement, sharing, and access changes are not part of a document's
   Loro history and are not replayed.

@@ -59,7 +59,7 @@ Changes since the deployed revision, the least-observed code in production;
 read their diffs first (`git show <sha>`): <RECENT_COMMITS>
 
 Read the compact baseline at <BASELINE_FILE>, the statement captures under
-<MEASUREMENT_DIR>, and docs/developer/api-persistence.md (database section)
+<MEASUREMENT_DIR>, and docs/developer/api/api-persistence.md (database section)
 or the slice's client persistence doc. Do not reload the whole issue history.
 
 Quality bar: report only proposals traced through real call paths with

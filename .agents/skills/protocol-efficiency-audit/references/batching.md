@@ -6,7 +6,7 @@ measurement of remaining quota. Do not infer quota from wall-clock time or
 launch the remaining queue just because time remains.
 
 At every start and checkpoint, follow the shared
-[usage ledger](../../../../docs/developer/audit-usage-receipts.md#start-and-checkpoint).
+[usage ledger](../../../../docs/developer/audits/audit-usage-receipts.md#start-and-checkpoint).
 Keep `usage.md`, source boundaries, closed batch deltas, missing intervals,
 and the issue/receipt URLs beside the coverage checkpoint. Resumes keep the
 run ID, add a batch ID, and never sum cumulative snapshots.
@@ -67,7 +67,7 @@ coverage instead of looping until quota runs out.
 
 Examples:
 
-A [combined run](../../../../docs/developer/combined-efficiency-audits.md)
+A [combined run](../../../../docs/developer/audits/combined-efficiency-audits.md)
 with the database audit adds two bounded arguments: `draft-only` ends at the
 drafts, and `reconcile <other-audit-directory>` is one batch on the other
 audit's hand-off under the same run ID.

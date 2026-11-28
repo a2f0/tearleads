@@ -6,7 +6,7 @@ import {
 
 /**
  * Decides when a start lists the document lanes an earlier boot left owed
- * ([owed document lanes](../../../../../docs/developer/device-first.md#owed-document-lanes)).
+ * ([owed document lanes](../../../../../docs/developer/client-sdk/device-first.md#owed-document-lanes)).
  * The catch-up after an acknowledged connection lists every owed lane, so a
  * start whose connect attempt is still pending waits for that
  * acknowledgement instead of listing owed lanes in both. A start with no

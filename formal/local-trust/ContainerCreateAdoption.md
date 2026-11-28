@@ -51,7 +51,7 @@ queued destination; TLC reports the stale citation first.
 A foreign create under the device's own id no longer follows from an
 organization billing purge: the purge reserves each id it frees for the purged
 organization's owner, and the server refuses it to every other user
-([reserved ids](../../docs/developer/billing-purge-recovery.md#reserved-ids)).
+([reserved ids](../../docs/developer/billing/billing-purge-recovery.md#reserved-ids)).
 Such a create can now come only from a dishonest server, and
 `RefuseForeignCreate` with `ParkForeignCreates` remain the defense against it.
 

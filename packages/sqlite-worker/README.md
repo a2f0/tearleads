@@ -18,7 +18,7 @@ deliberate delete is never reopened behind the tab that made it.
 Hosts do not import this package directly: the
 [client SDK](../client-sdk/README.md) wraps it as
 `@tearleads/client-sdk/sqlite`, and
-[SQLite setup for SDK hosts](../../docs/developer/sqlite-setup.md) describes
+[SQLite setup for SDK hosts](../../docs/developer/client-sdk/sqlite-setup.md) describes
 the host-facing contract. It may depend on `@tearleads/sqlite-instance` only.
 
 ## Entry points

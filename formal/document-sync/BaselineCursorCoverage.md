@@ -3,7 +3,7 @@
 [`BaselineCursorCoverage.tla`](./BaselineCursorCoverage.tla) models how the
 server weighs a [rotation baseline](../../docs/glossary/keys.md#rotation-baseline)
 against a log that can hold an update whose
-[op span](../../docs/advisory-op-spans.md) overclaims (#3135). The server
+[op span](../../docs/sync/advisory-op-spans.md) overclaims (#3135). The server
 cannot read a baseline, so it compares the baseline's source version, the
 version its segments' signed spans reach together, with the spans committed
 updates declare. An overclaim declares an operation

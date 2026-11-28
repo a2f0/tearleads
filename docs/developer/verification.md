@@ -50,7 +50,7 @@ script. Other selections run `build:packages`, which also prepares the
 Electrobun devkit. The focused API and SDK suites need no desktop toolchain.
 Additional arguments go to that script as separate arguments, including patterns
 with spaces. The API script tests on in-memory PGlite (see
-[database backends](api-persistence.md#database)).
+[database backends](api/api-persistence.md#database)).
 Package mode does not run TypeScript, static checks, or browser E2E tests; use
 `check:affected` or `check` for a handoff. Dependencies must already be
 installed; the runner does not install tools or change the lockfile.
@@ -104,9 +104,9 @@ nightly workflow wiring.
 `Tearleads` client with its own SQLite database, talking over HTTP to the API
 served in-process from `@tearleads/api/test-runtime`. A reference model of
 [grants](../glossary/access.md#grant), parent pointers, group memberships, and
-[document links](../document-link-and-sync-protocol.md) decides who should read
-and write each [document](../glossary/content.md#document), and every scenario compares
-each device's reads with it.
+[document links](../sync/document-link-and-sync-protocol.md) decides who should
+read and write each [document](../glossary/content.md#document), and every
+scenario compares each device's reads with it.
 
 Add a scenario when a change can alter who reads or writes a document:
 sharing, group membership, revocation, moves, links,
@@ -127,8 +127,8 @@ base-sensitive checks, or set `OPENAPI_BASE_REF` to the intended comparison ref.
 
 Review [`.mise.toml`](../../.mise.toml), then run `mise trust` in this checkout
 before `mise install`. Trust is path-specific: a fresh clone or
-[Scope](scope.md) workspace can require a separate review. Do not disable trust
-globally to work around a shell startup error.
+[Scope](audits/scope.md) workspace can require a separate review. Do not disable
+trust globally to work around a shell startup error.
 
 | Command | Prerequisites beyond the checkout |
 | --- | --- |
@@ -194,7 +194,7 @@ base commit.
 
 `TEARLEADS_TEST_FAST_SIGNATURES=1` swaps ML-DSA-87 for a test-only stand-in in
 the client SDK, API, and app suites, which roughly halves the SDK suite; see
-[test optimization](test-optimization.md#techniques-that-work) for the
+[test optimization](audits/test-optimization.md#techniques-that-work) for the
 measurements. Set it on the command for local iteration:
 
 ```sh

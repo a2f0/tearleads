@@ -78,7 +78,7 @@ The [developer guide](https://github.com/a2f0/tearleads/blob/main/docs/developer
 covers constructor options, the host contract, the local keyring, and every
 public entry point.
 For document editing and creation, start with the
-[document creation guide](https://github.com/a2f0/tearleads/blob/main/docs/developer/document-creation.md).
+[document creation guide](https://github.com/a2f0/tearleads/blob/main/docs/developer/client-sdk/document-creation.md).
 
 ## Publishing
 

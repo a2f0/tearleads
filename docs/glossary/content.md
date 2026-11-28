@@ -10,9 +10,9 @@ blob reachability, blob read access, replacement, and detach behavior.
 
 Related docs:
 
-- [loro-e2ee-sync-protocol.md](../loro-e2ee-sync-protocol.md#attachment-semantics)
+- [loro-e2ee-sync-protocol.md](../sync/loro-e2ee-sync-protocol.md#attachment-semantics)
 - [protocol-specification.md](../protocol-specification/blobs.md#attachment-bind-replace-detach-and-slots)
-- [attachment-retention.md](../attachment-retention.md)
+- [attachment-retention.md](../sync/attachment-retention.md)
 
 ## Attachment Plane
 
@@ -23,7 +23,7 @@ encrypted.
 
 Related docs:
 
-- [loro-e2ee-sync-protocol.md](../loro-e2ee-sync-protocol.md)
+- [loro-e2ee-sync-protocol.md](../sync/loro-e2ee-sync-protocol.md)
 - [api-architecture.md](../api-architecture.md#protocol-planes)
 
 ## Attachment Slot
@@ -35,7 +35,7 @@ at a time.
 
 Related docs:
 
-- [loro-e2ee-sync-protocol.md](../loro-e2ee-sync-protocol.md#why-slotid-instead-of-bindingid)
+- [loro-e2ee-sync-protocol.md](../sync/loro-e2ee-sync-protocol.md#why-slotid-instead-of-bindingid)
 - [protocol-specification.md](../protocol-specification/blobs.md#attachment-bind-replace-detach-and-slots)
 
 ## Blob
@@ -61,7 +61,7 @@ assembles and verifies.
 Related docs:
 
 - [protocol-specification.md](../protocol-specification/blobs.md#blob-stage-protocol)
-- [loro-e2ee-sync-protocol.md](../loro-e2ee-sync-protocol.md#protocol-shape)
+- [loro-e2ee-sync-protocol.md](../sync/loro-e2ee-sync-protocol.md#protocol-shape)
 
 ## Document
 
@@ -73,7 +73,7 @@ not own direct ACLs. Access is resolved through their
 Related docs:
 
 - [access-plane.md](../access-plane.md#documents)
-- [loro-e2ee-sync-protocol.md](../loro-e2ee-sync-protocol.md#reference-model)
+- [loro-e2ee-sync-protocol.md](../sync/loro-e2ee-sync-protocol.md#reference-model)
 
 ## Document Plane
 
@@ -83,7 +83,7 @@ decrypt document content.
 
 Related docs:
 
-- [loro-e2ee-sync-protocol.md](../loro-e2ee-sync-protocol.md)
+- [loro-e2ee-sync-protocol.md](../sync/loro-e2ee-sync-protocol.md)
 - [api-architecture.md](../api-architecture.md#protocol-planes)
 
 ## Loro Update
@@ -96,7 +96,7 @@ writing device.
 
 Related docs:
 
-- [loro-e2ee-sync-protocol.md](../loro-e2ee-sync-protocol.md)
+- [loro-e2ee-sync-protocol.md](../sync/loro-e2ee-sync-protocol.md)
 
 ## Signed Write Header
 
@@ -120,7 +120,7 @@ declares, but only readers can check it.
 
 Related docs:
 
-- [loro-e2ee-sync-protocol.md](../loro-e2ee-sync-protocol.md#protocol-shape)
+- [loro-e2ee-sync-protocol.md](../sync/loro-e2ee-sync-protocol.md#protocol-shape)
 
 ## Void Update
 
@@ -137,5 +137,5 @@ lifetimes have each failed it.
 
 Related docs:
 
-- [advisory-op-spans.md](../advisory-op-spans.md)
-- [sync-edge-cases.md](../sync-edge-cases.md#the-failure-isolation-model)
+- [advisory-op-spans.md](../sync/advisory-op-spans.md)
+- [sync-edge-cases.md](../sync/sync-edge-cases.md#the-failure-isolation-model)

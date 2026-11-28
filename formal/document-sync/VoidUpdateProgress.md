@@ -250,7 +250,7 @@ against what the device holds and production reads off the update's declared
 span against the live document's version, so a writer that declares a span of
 counters already committed passes an update the device never held as
 accepted (an honest server accepts such a span, per
-[advisory op spans](../../docs/advisory-op-spans.md)): rotation deaths on it
+[advisory op spans](../../docs/sync/advisory-op-spans.md)): rotation deaths on it
 count toward the rotation, which then reads one update a page while deaths
 stand (`rotationIsolates`), and when the limit's death read one update alone
 production does not stop at once but rebuilds once more leaving that update
@@ -263,7 +263,7 @@ whose live document holds counters within a left-out span that the rebuild
 lacks (`heldLeftOut`) shows the device holds one and stops this device's
 rotations
 (`noteDocumentRotationDiverged`), where the model stops at once
-([rotation deaths](../../docs/rotation-deaths.md)); a
+([rotation deaths](../../docs/sync/rotation-deaths.md)); a
 document isolating suspects that waits longer than the window gate allows (30
 seconds) for other documents' windows to close, which then reads beside them
 and counts nothing, so it only delays progress as a stutter would; the

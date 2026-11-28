@@ -142,7 +142,7 @@ or process crash. Realtime delivery and response-loss frequency are untested.
 
 Ordinary creation has its own durable intent/completion lifecycle and a
 user/full-request-bound server receipt; it does not reuse native-restore or
-replacement billing flags. See [retry semantics](../../docs/request-budgets.md#organization-creation-retries)
+replacement billing flags. See [retry semantics](../../docs/sync/request-budgets.md#organization-creation-retries)
 for irreversible purge refusal, preserved newer local state and storage limits.
 
 ## Limits

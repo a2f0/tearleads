@@ -123,7 +123,8 @@ the [script index](scripts/README.md) for commands grouped by purpose.
 ## Developer docs
 
 The [documentation index](./docs/README.md) lists every design reference and
-developer guide. Common starting points:
+the [developer index](./docs/developer/README.md) organizes implementation
+guides by topic. Common starting points:
 
 - [Verification](./docs/developer/verification.md)
 - [Static analysis](./docs/developer/static-analysis.md)

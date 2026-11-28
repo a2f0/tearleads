@@ -66,7 +66,7 @@ export interface ContainerContentsDocumentRuntimeTarget {
   localId: string;
   /**
    * The container whose workflow runtime hosts the document store. Null for
-   * a last-link orphan (docs/sync-edge-cases.md row 3): the documents
+   * a last-link orphan (docs/sync/sync-edge-cases.md row 3): the documents
    * runtime accepts a null container scope, and the orphan's own sync pass
    * resolves its fate against the server (403 park / 404 destroy).
    */

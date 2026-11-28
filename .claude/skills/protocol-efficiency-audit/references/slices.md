@@ -45,7 +45,7 @@ and prefixes own their proof roots), `principal_mutation_journal`,
   recovery memo (#2529) already removed re-reads within one operation. Trace
   each remaining read to the verifier or resolver that demanded it. Which
   repeat a head another operation of the same session already verified
-  (`docs/principal-history-acceptance.md`, "Ordinary workflow cost")?
+  (`docs/principals/principal-history-acceptance.md`, "Ordinary workflow cost")?
 - The memo's reuse binding (operation, exact key, the hint epoch observed
   before the reads, producer lifetime, durable pins) is modelled by
   `formal/container-keying/PrincipalRecoveryReuse.tla`. Could any part of it
@@ -126,7 +126,7 @@ name and icon since #2539).
   Every artifact is signed and self-verifying: what could a hint carry (the
   signed event, the manifest head, update ids) so the client verifies and
   applies it without HTTP? Answer the constraints that retired A1 to A3 in
-  the closeout (now `docs/request-budgets.md#design-decisions`): replay
+  the closeout (now `docs/sync/request-budgets.md#design-decisions`): replay
   authorization, atomic durability, retention, acknowledgement, and ordered
   local application. Measure requests per hint
   today with the sharing canary.

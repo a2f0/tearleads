@@ -60,7 +60,7 @@ const UNNAMED_CONTACT_TITLE = "Untitled contact";
 const OWNER_GRANTED_ROOT_ATTACHMENT_REQUEST_BUDGET: ProxiedApiRequestBudget = {
   // Measure after provisioning/roster import, including background settlement.
   // Retain headroom for independently scheduled verification/recovery pulls.
-  // See docs/request-budgets.md; DUAL_PANE_REQUEST_PROFILE=1 prints phase,
+  // See docs/sync/request-budgets.md; DUAL_PANE_REQUEST_PROFILE=1 prints phase,
   // byte and sync-intent data.
   // Authored KEK citations and read-path policy warmers reduce total calls from
   // 47 to 42 (104.4 KB sent, 322.2 KB received); keep four calls of dual-pane

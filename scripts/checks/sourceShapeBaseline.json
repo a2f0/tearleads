@@ -60,12 +60,12 @@
       "bytes": 15964
     },
     "docs/developer/client-sdk/public-api.md": {
-      "lines": 563,
-      "bytes": 39291
+      "lines": 565,
+      "bytes": 39342
     },
     "docs/limits.md": {
-      "lines": 418,
-      "bytes": 65799
+      "lines": 417,
+      "bytes": 65923
     },
     "formal/blob-attachments/StagePromotion.tla": {
       "lines": 503,
@@ -96,8 +96,8 @@
       "bytes": 21665
     },
     "packages/client-sdk/src/workflows/README.md": {
-      "lines": 525,
-      "bytes": 39947
+      "lines": 526,
+      "bytes": 40094
     },
     "scripts/architecture/subsystems.ts": {
       "lines": 611,

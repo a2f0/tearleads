@@ -17,7 +17,7 @@ The protocol has three main planes:
 2. [attachment plane](./glossary/content.md#attachment-plane)
 3. [access plane](./glossary/access.md#access-plane)
 
-These are described in [loro-e2ee-sync-protocol.md](./loro-e2ee-sync-protocol.md).
+These are described in [loro-e2ee-sync-protocol.md](./sync/loro-e2ee-sync-protocol.md).
 The cross-package handshake and proof contract is specified in
 [protocol-specification.md](./protocol-specification.md).
 
@@ -119,9 +119,9 @@ Read surfaces:
 
 The [organization](./glossary/principals.md#organization) directory and group
 list have no routes of their own; clients read them from the
-[organization read-model feed](./organization-read-model-sync.md).
+[organization read-model feed](./sync/organization-read-model-sync.md).
 
-The [document sync request](./document-link-and-sync-protocol.md) names protocol
+The [document sync request](./sync/document-link-and-sync-protocol.md) names protocol
 fields: `contentKeyEpoch`, `expectedLinkSetManifestHash`, `expectedTargetHash`,
 optional `contentKeyBundle`, optional `containerRekeys`, `inlineRekeyCommitId`
 exactly when that rekey array is non-empty, optional
@@ -143,16 +143,18 @@ and encrypted `updates[]`. The
 current bundle and KEK targets are the ones the request named, so the response
 does not echo them.
 
-Other route families have their own documents:
+Other route families and API implementation details have their own documents:
 
-- [root-operator-api.md](./root-operator-api.md): the root operator surface
-  (internal staff and technical support only), root access, the root audit
-  trail, and account suspension.
-- [organization-memberships.md](./organization-memberships.md): the
+- [API implementation guides](./developer/api/README.md): persistence backends,
+  primary-only reads, network failures, request cost, and realtime hints.
+- [root-operator-api.md](./developer/operations/root-operator-api.md): the root
+  operator surface (internal staff and technical support only), root access, the
+  root audit trail, and account suspension.
+- [organization-memberships.md](./principals/organization-memberships.md): the
   `/organization-memberships` routes.
-- [RevenueCat billing](./developer/revenuecat-billing.md),
-  [native stores](./developer/revenuecat-native-stores.md), and
-  [Stripe Checkout](./developer/stripe-checkout-client.md): the
+- [RevenueCat billing](./developer/billing/revenuecat-billing.md),
+  [native stores](./developer/billing/revenuecat-native-stores.md), and
+  [Stripe Checkout](./developer/billing/stripe-checkout-client.md): the
   `/organizations/:organizationId/billing/**` routes and the
   `/billing/revenuecat/webhook` and `/billing/stripe/webhook` receivers.
 
@@ -188,7 +190,7 @@ For service-backed routes, this layer:
 - loads auth/session context
 - calls a service
 - converts service results and errors into HTTP responses
-- publishes best-effort [realtime hints](./developer/realtime-hints.md) after
+- publishes best-effort [realtime hints](./developer/api/realtime-hints.md) after
   successful document mutations
 
 Document routes own that last step: `respondWithDocumentCreate` in
@@ -341,18 +343,17 @@ workflow code without importing from [`routes/`](../packages/api/src/routes/).
 API route tests, API integration helpers, and in-process API integration tests
 call `routeApp` directly instead of importing a server entry point.
 
-Blob staging lives in blob services. The
-`/blobs/stages/multipart` routes validate request shape and map service errors
-to HTTP responses, while the services own digest and byte-length validation,
-staged-row creation, object-store multipart state, per-part signed upload URLs,
-binary part upload for non-signing stores, and completion. The client supplies
-the destination organization from the verified document projection. Stages
-persist that organization, use
-`organizations/<organizationId>/blob-stages/<stageId>` keys, and can only be
-promoted into that organization. The full key is preserved in `blobs` and
-`blob_audit_objects` through physical deletion retries.
-[Organization purge](./developer/billing-lapse-recovery.md) also expires its
-staged uploads and waits for their object-store cleanup.
+Blob staging lives in blob services. The `/blobs/stages/multipart` routes
+validate request shape and map service errors to HTTP responses, while the
+services own digest and byte-length validation, staged-row creation,
+object-store multipart state, per-part signed upload URLs, binary part upload
+for non-signing stores, and completion. The client supplies the destination
+organization from the verified document projection. Stages persist that
+organization, use `organizations/<organizationId>/blob-stages/<stageId>` keys,
+and can only be promoted into that organization. The full key is preserved in
+`blobs` and `blob_audit_objects` through physical deletion retries.
+[Organization purge](./developer/billing/billing-lapse-recovery.md) also expires
+its staged uploads and waits for their object-store cleanup.
 
 Document attachment listing lives in a document service. The
 `/documents/:documentId/attachments` route maps service errors to HTTP

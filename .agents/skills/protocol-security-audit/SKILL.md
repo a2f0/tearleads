@@ -34,7 +34,7 @@ the issue unless the user already asked for one, and say that it discloses
 exploitable paths.
 
 Before any audit work, start the
-[usage receipt](../../../docs/developer/audit-usage-receipts.md#start-and-checkpoint).
+[usage receipt](../../../docs/developer/audits/audit-usage-receipts.md#start-and-checkpoint).
 Every published report includes it, even when counters are unavailable.
 
 ## Arguments
@@ -217,7 +217,7 @@ implemented or model-checked fixes; label their validation status explicitly.
 ## 5. Report
 
 Before publishing, save usage in durable private notes and follow
-[receipt publication](../../../docs/developer/audit-usage-receipts.md#publish-and-reconcile).
+[receipt publication](../../../docs/developer/audits/audit-usage-receipts.md#publish-and-reconcile).
 Include the receipt in the issue body and verify the exact readback; keep the
 issue and receipt URLs in those durable notes.
 

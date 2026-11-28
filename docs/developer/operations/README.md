@@ -1,0 +1,25 @@
+# Operations and Diagnostics
+
+Operational runbooks, internal support surfaces, and error or analytics
+telemetry. For deployment topology, secrets, and release order, start with
+[infrastructure and deployment](../infrastructure.md).
+
+## Environment resets
+
+- [Greenfield environment reset](greenfield-reset.md): destroying and
+  rebuilding application infrastructure and data for an environment.
+- [Greenfield reset releases](greenfield-reset-releases.md): releasing and
+  verifying every supported app after an infrastructure reset.
+- [Soft-reset Terraform drift checks](soft-reset-drift.md): refreshed-resource
+  drift checks run by the web-only soft-reset command.
+
+## Support and diagnostics
+
+- [Root operator API](root-operator-api.md): internal `/root` staff routes,
+  access controls, audit trails, and account suspension.
+- [Private error diagnostics](sentry.md): client, mobile, and desktop Sentry
+  reporting and privacy boundaries.
+- [API error diagnostics](api-sentry.md): server-side Sentry capture for HTTP
+  and WebSocket errors.
+- [Hosted click analytics](click-tracking.md): `@a2f0/ct-client` setup on the
+  website and browser app.

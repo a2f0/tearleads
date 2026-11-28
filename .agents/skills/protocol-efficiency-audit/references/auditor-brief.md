@@ -62,7 +62,7 @@ revision; read their diffs first (`git show <sha>`):
 
 Read the coordinator's compact baseline at <BASELINE_FILE>, including the
 measured per-endpoint tables under <MEASUREMENT_DIR>, then the exact sections
-of docs/protocol-specification/, docs/client-sync-ordering.md, and the
+of docs/protocol-specification/, docs/sync/client-sync-ordering.md, and the
 slice's domain documents relevant to your work item. Do not reload the whole
 issue history or every document.
 
@@ -126,7 +126,7 @@ the user added.
 
 Fill `<KNOWN_DISPOSITIONS>` with slice-relevant entries from the saved index:
 the closeout dispositions (A1 to A3 durable deltas, B batched probes, C
-inline projections; now in `docs/request-budgets.md#design-decisions`), and
+inline projections; now in `docs/sync/request-budgets.md#design-decisions`), and
 issues #2203, #2512 and its fix #2515, #2521, #1281, #1672, the proposals
 from #2522 and #2697 already implemented or declined, and project memory.
 Fill `<RECENT_COMMITS>` with commits relevant to the work item since the last

@@ -34,12 +34,12 @@ as their first arguments. Git hooks use the checkout supplied by Git.
 ## Scope evaluations
 
 For repository discoverability probes with Claude Code and a Codex Judge, see
-the [Scope setup guide](../docs/developer/scope.md). Reusable tooling and benchmark
-definitions live in [`scripts/dev/scope/`](dev/scope/); local state and artifacts
-stay in the ignored `.scope/` directory. `bun run scope install`, `start`, and
-`portal` manage the local stack. `bun run scope:register` uploads committed
-source; `calibrate`
-checks the Judge and `benchmark` runs the three inspection tasks.
+the [Scope setup guide](../docs/developer/audits/scope.md). Reusable tooling and
+benchmark definitions live in [`scripts/dev/scope/`](dev/scope/); local state
+and artifacts stay in the ignored `.scope/` directory. `bun run scope install`,
+`start`, and `portal` manage the local stack. `bun run scope:register` uploads
+committed source; `calibrate` checks the Judge and `benchmark` runs the three
+inspection tasks.
 
 ## Deployment and release shortcuts
 
@@ -49,7 +49,7 @@ web-only application reset: `bun run soft-reset` prints a harmless preview, and
 authorized apply recreates only the application PostgreSQL and blob R2 stacks,
 then deploys API, app/demo, and website. No mobile or desktop releases run.
 Read the
-[soft-reset runbook](../docs/developer/greenfield-reset.md#web-only-soft-reset-command)
+[soft-reset runbook](../docs/developer/operations/greenfield-reset.md#web-only-soft-reset-command)
 for prerequisites, private timing records, the retained failure lock, and manual
 recovery. Its code and fixture tests live together in
 [`deploy/softReset/`](deploy/softReset/); `bun run test:soft-reset` runs those

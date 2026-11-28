@@ -47,10 +47,12 @@ Related documents:
 - [glossary.md](./glossary.md)
 - [api-architecture.md](./api-architecture.md)
 - [access-plane.md](./access-plane.md)
-- [client-sync-ordering.md](./client-sync-ordering.md)
 - [keying-design.md](./keying-design.md)
-- [loro-e2ee-sync-protocol.md](./loro-e2ee-sync-protocol.md)
 - [security-guarantees.md](./security-guarantees.md)
+- [sync and document replication](./sync/README.md) (including
+  [client-sync-ordering.md](./sync/client-sync-ordering.md) and
+  [loro-e2ee-sync-protocol.md](./sync/loro-e2ee-sync-protocol.md))
+- [principals and policy history](./principals/README.md)
 - [formal protocol models](../formal/README.md)
 
 ## Contents

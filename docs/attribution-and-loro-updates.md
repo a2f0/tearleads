@@ -52,7 +52,7 @@ Because the server cannot inspect encrypted payloads, it relies on each
 update's signed version vectors for causal filtering and attribution. Under the
 document lock, the server validates the write header signature and
 authorization, rejects empty or inverted spans, and checks two causal rules
-before committing ([peer ownership](peer-ownership.md)):
+before committing ([peer ownership](sync/peer-ownership.md)):
 
 - **Committed dependencies**: every counter in `dependencyVersionVector` must
   already be committed (or carried by an earlier update in the same request);
@@ -71,7 +71,7 @@ monotonic receive `sequence` and server `createdAt`), `document_update_spans`
 
 Declared spans remain **advisory** because only a reader with the document DEK
 can verify them against the decrypted Loro bytes
-([advisory op spans](advisory-op-spans.md)). During sync, each reader checks
+([advisory op spans](sync/advisory-op-spans.md)). During sync, each reader checks
 the write header, key commitment, AES-GCM tag, `plaintextHash`, decoded Loro
 spans and dependencies, and operation-ID collisions
 ([import verdicts](../packages/client-sdk/src/data/documents/shared/sync/documentSyncImportVerdicts.ts)).
@@ -226,8 +226,8 @@ locally verified per-upload ranges
   unsigned clock; `createdAt` bounds a change time from above only.
 
 For deeper protocol details, see the
-[Loro E2EE sync protocol](loro-e2ee-sync-protocol.md),
-[advisory op spans](advisory-op-spans.md),
-[peer ownership](peer-ownership.md),
-[document rekey and write history](document-rekey-and-audit-history.md), and
+[Loro E2EE sync protocol](sync/loro-e2ee-sync-protocol.md),
+[advisory op spans](sync/advisory-op-spans.md),
+[peer ownership](sync/peer-ownership.md),
+[document rekey and write history](sync/document-rekey-and-audit-history.md), and
 [document history](developer/client-sdk/document-history.md).

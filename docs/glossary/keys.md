@@ -25,7 +25,7 @@ epoch, and child containers may inherit through parent KEK edges.
 Related docs:
 
 - [keying-design.md](../keying-design/container-keks.md#container-kek-hierarchy)
-- [container-dek-onboarding.md](../container-dek-onboarding.md)
+- [container-dek-onboarding.md](../principals/container-dek-onboarding.md)
 
 ## Container KEK Keyring
 
@@ -77,7 +77,7 @@ document bundle also declares its epoch's
 Related docs:
 
 - [protocol-specification.md](../protocol-specification/container-access.md#document-link-and-sync-protocol)
-- [loro-e2ee-sync-protocol.md](../loro-e2ee-sync-protocol.md#protocol-shape)
+- [loro-e2ee-sync-protocol.md](../sync/loro-e2ee-sync-protocol.md#protocol-shape)
 
 ## Content-Key Commitment
 
@@ -91,7 +91,7 @@ records no verdict.
 Related docs:
 
 - [keying-design.md](../keying-design/content-keys.md#content-key-commitment)
-- [advisory-op-spans.md](../advisory-op-spans.md#void-updates)
+- [advisory-op-spans.md](../sync/advisory-op-spans.md#void-updates)
 
 ## DEK
 
@@ -101,7 +101,7 @@ stores ciphertext and wrapped keys, not plaintext DEKs.
 
 Related docs:
 
-- [document-rekey-and-audit-history.md](../document-rekey-and-audit-history.md)
+- [document-rekey-and-audit-history.md](../sync/document-rekey-and-audit-history.md)
 - [security-guarantees.md](../security-guarantees/overview.md#short-answer)
 
 ## Epoch
@@ -113,7 +113,7 @@ conflicting, or unsafe key reuse.
 Related docs:
 
 - [keying-design.md](../keying-design/verification.md#transparency-and-checkpointing)
-- [document-rekey-and-audit-history.md](../document-rekey-and-audit-history.md)
+- [document-rekey-and-audit-history.md](../sync/document-rekey-and-audit-history.md)
 
 ## Key Target
 
@@ -158,7 +158,7 @@ Advancing key material to a [new epoch](#epoch). Container rekeys rotate
 Related docs:
 
 - [keying-design.md](../keying-design/container-keks.md#additive-versus-subtractive-changes)
-- [document-rekey-and-audit-history.md](../document-rekey-and-audit-history.md#rekey--rebaseline-model)
+- [document-rekey-and-audit-history.md](../sync/document-rekey-and-audit-history.md#rekey--rebaseline-model)
 
 ## Rewrap
 
@@ -169,8 +169,8 @@ re-encrypting document content.
 
 Related docs:
 
-- [document-rekey-and-audit-history.md](../document-rekey-and-audit-history.md#rewrap-reuses-the-active-dek)
-- [loro-e2ee-sync-protocol.md](../loro-e2ee-sync-protocol.md#protocol-shape)
+- [document-rekey-and-audit-history.md](../sync/document-rekey-and-audit-history.md#rewrap-reuses-the-active-dek)
+- [loro-e2ee-sync-protocol.md](../sync/loro-e2ee-sync-protocol.md#protocol-shape)
 
 ## Rotate
 
@@ -180,7 +180,7 @@ and normally begin from a fresh encrypted baseline.
 
 Related docs:
 
-- [document-rekey-and-audit-history.md](../document-rekey-and-audit-history.md#rotate-means-fresh-baseline-for-later-writes)
+- [document-rekey-and-audit-history.md](../sync/document-rekey-and-audit-history.md#rotate-means-fresh-baseline-for-later-writes)
 - [keying-design.md](../keying-design/container-keks.md#additive-versus-subtractive-changes)
 
 ## Rotation Baseline
@@ -210,10 +210,10 @@ as ordinary updates.
 
 Related docs:
 
-- [document-rekey-and-audit-history.md](../document-rekey-and-audit-history.md#rotate-means-fresh-baseline-for-later-writes)
-- [document-rekey-and-audit-history.md](../document-rekey-and-audit-history.md#declared-coverage-is-trusted-not-verified)
-- [document-rotation-baselines.md](../document-rotation-baselines.md#group-rules)
-- [document-rotation-baselines.md](../document-rotation-baselines.md#storage)
+- [document-rekey-and-audit-history.md](../sync/document-rekey-and-audit-history.md#rotate-means-fresh-baseline-for-later-writes)
+- [document-rekey-and-audit-history.md](../sync/document-rekey-and-audit-history.md#declared-coverage-is-trusted-not-verified)
+- [document-rotation-baselines.md](../sync/document-rotation-baselines.md#group-rules)
+- [document-rotation-baselines.md](../sync/document-rotation-baselines.md#storage)
 
 ## Baseline Stage
 
@@ -237,8 +237,8 @@ goes on from what the stage holds, and a restarted process starts over.
 
 Related docs:
 
-- [document-rotation-baselines.md](../document-rotation-baselines.md#a-baseline-staged-ahead)
-- [the SDK writer](../rotation-baseline-writer.md)
+- [document-rotation-baselines.md](../sync/document-rotation-baselines.md#a-baseline-staged-ahead)
+- [the SDK writer](../sync/rotation-baseline-writer.md)
 - [limits.md](../limits.md#document-sync)
 
 ## Target Hash

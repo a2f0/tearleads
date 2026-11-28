@@ -24,7 +24,7 @@ secrets_store_link "$(CDPATH='' cd -- "$SCRIPT_DIR/../.." && pwd -P)"
 # this build's VITE_API_BASE_URL at the same reachable URL, and set the API's
 # API_IDENTITY_TRUST_DOMAIN to it, before creating policies. The default below
 # is NOT the web localhost scope;
-# see docs/developer/trusted-user-identity.md, Trust Domain Configuration.
+# see docs/developer/client-sdk/trusted-user-identity.md, Trust Domain Configuration.
 export VITE_API_BASE_URL="${VITE_API_BASE_URL:-http://10.0.2.2:3001}"
 echo "Building with VITE_API_BASE_URL=$VITE_API_BASE_URL"
 

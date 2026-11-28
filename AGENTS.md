@@ -171,7 +171,7 @@ deleted as soon as the default branch contains the new contract.
 - Client SDK data modules stay below client, store, and workflow facades.
 - Client SDK components meet at named ports wired by the composition root and
   keep per-database or per-scope state in one `getOrCreate*` scoped singleton.
-  Follow [client SDK seams](docs/developer/client-sdk-seams.md) and the
+  Follow [client SDK seams](docs/developer/client-sdk/client-sdk-seams.md) and the
   `isolate-sdk-component` skill.
 - `@tearleads/validators`, `@tearleads/diagnostics`, `@tearleads/encoding`,
   `@tearleads/keepass`, and `@tearleads/sqlite-instance` are leaf-level

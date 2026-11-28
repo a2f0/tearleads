@@ -1,9 +1,10 @@
 # Client SDK
 
 `@tearleads/client-sdk` owns SQLite, keys, blobs, and React-free workflows.
-Hosts adapt platform behavior into the SDK rather than duplicate its setup.
+Hosts adapt platform behavior into the SDK rather than duplicate its setup. For
+protocol-level sync internals, see [`docs/sync/`](../sync/README.md).
 
-## Contents
+## Core reference
 
 - [Setup](./client-sdk/setup.md)
   - [Quick Start](./client-sdk/setup.md#quick-start)
@@ -26,3 +27,29 @@ Hosts adapt platform behavior into the SDK rather than duplicate its setup.
   - [API Request Counts](./client-sdk/runtime-behavior.md#api-request-counts)
   - [Explorer hydration and pending downloads](./client-sdk/runtime-behavior.md#explorer-hydration-and-pending-downloads)
   - [Runtime restart](./client-sdk/runtime-behavior.md#runtime-restart)
+
+## Hosting and storage
+
+- [Initializing the client SDK](./client-sdk/sdk-initialization.md): database
+  bootstrap, SDK configuration, and identity creation or restore.
+- [SQLite setup for SDK hosts](./client-sdk/sqlite-setup.md): worker assets,
+  cipher keys, OPFS persistence, and host database ownership.
+- [Hosting browser SDK clients](./client-sdk/sdk-hosting.md): CORS, API base
+  URLs, and browser deployment considerations.
+- [Custom document persistence](./client-sdk/custom-document-persistence.md):
+  contract for replacing the built-in `DocumentsPersistence` adapter.
+
+## Documents, views, and architecture
+
+- [Choosing a document creation API](./client-sdk/document-creation.md):
+  selecting between `documents.open()`, workflows, and direct persistence.
+- [Device-first reads and writes](./client-sdk/device-first.md):
+  `tearleads.deviceFirst` scheduling and background reconciliation.
+- [Device-first document links](./client-sdk/document-links.md): linking and
+  unlinking documents across containers through `linkDocumentToContainer`.
+- [Container views](./client-sdk/container-views.md): primary documents,
+  reusable Explorer renderers, and list fallback.
+- [Durable user identity trust](./client-sdk/trusted-user-identity.md): pinned
+  identity bundles and trust domains.
+- [Client SDK seams](./client-sdk/client-sdk-seams.md): ports, adapters,
+  composition roots, scoped singletons, and test tiers.

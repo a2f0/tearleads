@@ -1,0 +1,201 @@
+# Attachment Retention
+
+This document defines attachment/blob retention semantics for the
+[access plane](../access-plane.md).
+
+For shared protocol terminology, see [glossary.md](../glossary.md).
+
+## Retention Model
+
+Attachment/blob retention is live-only.
+
+The server retains attachment [blob](../glossary/content.md#blob) bytes,
+[blob content-key](../glossary/keys.md#blob-content-key-bundle) epochs, and blob
+content-key target rows only while at least one active `attachment_bindings` row
+references that blob, plus the garbage-collection grace period after the last
+one is removed.
+
+When a signed attachment mutation deactivates an
+[attachment binding](../glossary/content.md#attachment-binding) through
+`attachment.detach` or a [same-slot](../glossary/content.md#attachment-slot)
+`attachment.bind` replacement:
+
+- the old binding is marked detached during the atomic mutation
+- if another active binding still references the old blob, the blob and its
+  content-key material remain live
+- if no active binding references the old blob, the same transaction stamps
+  `blobs.dereferencedAt`, starting the garbage-collection grace period
+- after the grace period, GC locks a batch of up to 500 candidate blobs in id
+  order (the order every blob-row lock follows) and then rechecks active
+  reachability; a rebind revives a blob, otherwise GC prunes the blob row, blob
+  content-key epochs, blob content-key target rows,
+  [write headers](../glossary/content.md#signed-write-header), and detached
+  binding rows for the whole batch in one transaction
+- a blob whose registry metadata does not match its live row is left in place
+  without blocking the rest of its batch; when a batch transaction fails, GC
+  retries each of its candidates in its own transaction
+- a failed live-state reclaim records `blobs.reclaimAttemptedAt`; maintenance
+  reserves capacity for new work and retries without changing the original
+  `dereferencedAt` lifecycle timestamp
+- the blob registry (`blob_audit_objects`) permanently retains the blob
+  generation's `organizationId`, so pruned ids remain concealed from every
+  other [organization](../glossary/principals.md#organization)
+- pruning retains `blob_audit_objects.liveStorageKey` as durable
+  physical-deletion work; maintenance records `objectDeleteAttemptedAt` before
+  each try, reserves batch capacity for both new work and retries, and then
+  clears the storage key and records `objectDeletedAt` after deletion succeeds
+- object deletion or acknowledgement failures keep the durable row retryable
+  and make the maintenance command fail after independent
+  [stage](../glossary/content.md#blob-stage) cleanup finishes
+
+![A bind promotes a multipart stage into a live blob, and an unbound stage expires. Removing the last active binding dereferences the blob; a rebind revives it, and otherwise GC prunes it after the grace period while the registry keeps its organization and drives deletion of the stored bytes.](../diagrams/blob-lifecycle.svg)
+
+Detached attachment bindings are transient replacement metadata. They are not a
+historical attachment log, tombstone store, history manifest, or recovery index.
+
+## Product Semantics
+
+The system guarantees live [document](../glossary/content.md#document) state and
+live attachment availability, not durable attachment history.
+
+Consequences:
+
+- current document attachments remain downloadable while active bindings
+  reference their blobs
+- replacing or detaching an attachment can make the old blob bytes unavailable
+  from the API immediately once no active binding references them; physical
+  object deletion follows after the GC grace period
+- historical document updates may still contain encrypted metadata that once
+  referenced an old attachment slot, but the system does not guarantee that the
+  old blob bytes remain fetchable for historical replay
+- retained clients may still have local blob bytes in their local cache, but
+  that is not a server retention guarantee
+- fresh-client bootstrap uses the current live baseline and live attachments,
+  not every historical attachment version
+
+### Pending deletion visibility
+
+Root operators can inspect the read-only **Pending deletion** report under
+**Root → Reports**. Organization admins have a **Pending deletion** tab under
+**Org Manager → Usage**, restricted to their organization. This intentionally
+includes lifecycle metadata for blobs in containers the admin cannot read;
+organization administration does not grant access to their encrypted content.
+Ordinary members do not have access to either queue.
+
+The queue reports encrypted byte sizes and lifecycle metadata, not file
+contents, decryption keys, or object-store locations. It distinguishes the grace
+period, eligibility for collection, and physical object deletion still pending
+after live-state pruning. Reclaim and object-deletion attempt timestamps help
+identify work that maintenance has retried.
+
+The normal grace period is 24 hours from the last active reference being
+removed. **Eligible after** is not a deletion deadline: hourly maintenance,
+batch limits, retries, and rebinding can change the outcome. Refresh reads the
+current server state; a reattached or physically deleted blob leaves the queue.
+After live-state pruning, the original dereference time is no longer retained
+and is not shown. The queue does not extend retention or provide recovery.
+
+The metadata endpoints are
+`GET /organizations/:organizationId/blobs/pending-deletion` (organization admin)
+and `GET /root/blobs/pending-deletion` (audited root operator). Both are paginated;
+the root endpoint also accepts an organization ID filter.
+
+#### SDK queries
+
+`tearleads.root.listPendingBlobDeletions(query?)` reads the operator queue,
+optionally filtered by `organizationId`.
+`tearleads.organizations.listPendingBlobDeletions(organizationId, query?)`
+reads the active organization's queue; the API verifies current admin access.
+Both accept `cursor` and `limit` (default 50, maximum 100) and return the public
+`RootRequestOutcome<PendingBlobDeletionsPage>` type: `{ ok: true, data }` or
+`{ ok: false, status, message }`. Local session/access changes suppress in-flight
+outcomes with a null status.
+
+The root entry point exports `PendingBlobDeletion`, `PendingBlobDeletionsPage`,
+`PendingBlobDeletionsQueryInput`, and `RootPendingBlobDeletionsQueryInput`.
+Pages contain `blobs` and `nextAfterId`; pass that opaque continuation as
+`cursor`, or stop when it is null. Snapshots are not cached. Status is
+`grace-period`, `eligible`, or `deletion-pending`; eligibility is not a
+guaranteed deletion time. This read-only surface exposes no content, storage
+keys, download URLs, restore, or immediate deletion operation.
+Blob IDs accept UUID versions 1–5, matching the existing blob route contract.
+
+## Rationale
+
+Keeping detached blobs as "history" would create the appearance of durable audit
+retention without the properties an audit feature needs.
+
+Useful historical attachment retention requires deciding:
+
+- retention period and deletion policy
+- signed or hash-linked manifests
+- tombstones for removed attachments
+- whether retained-but-revoked users can keep reading old attachment versions
+- how historical attachment records relate to document update history and
+  rotation baselines
+
+The [container KEK keyring](../glossary/keys.md#container-kek-keyring) partly
+answers how historical blob bytes are keyed after access shrink, and the
+consequence is container-wide: retained blob ciphertext whose
+[content key](../glossary/keys.md#content-key) is wrapped under a recoverable old
+[container KEK](../glossary/keys.md#container-kek) is decryptable to every current
+member through the sealed keyring — access shrink
+[rotates](../glossary/keys.md#rotate) keys forward, it does not re-encrypt or orphan
+history.
+Pruned blob bytes remain unavailable for the opposite reason: the bytes no
+longer exist, regardless of key reachability.
+
+Those choices are larger than blob reachability GC, so detached binding rows are
+not kept indefinitely as an implicit answer to them.
+
+## Non-Goals
+
+This retention model does not provide:
+
+- durable old attachment bytes after replacement or detach
+- server-side historical attachment replay
+- detached binding retention as a history log
+- signed attachment tombstones or manifests
+- retroactive recovery of pruned blobs from the server
+
+## Attachment History
+
+The server keeps no separate attachment audit ledger. Each bind and detach is a
+signed [access event](../glossary/access.md#access-event), persisted with its signed
+body in `access_events`, and each staged blob carries a signed write header, so
+a binding's authorship stays verifiable. Attach, replace, and detach register
+every referenced blob generation in `blob_audit_objects` before live pruning can
+remove its row; the registry records which generations existed and who owns
+them, not when they were bound.
+
+See [document-rekey-and-audit-history.md](./document-rekey-and-audit-history.md)
+for what signed write headers do and do not detect.
+
+## Operations
+
+The API Worker's hourly Cron Trigger (`0 * * * *` in
+[`packages/api/wrangler.jsonc`](../../packages/api/wrangler.jsonc)) runs blob
+maintenance through
+[`packages/api/src/worker/maintenance.ts`](../../packages/api/src/worker/maintenance.ts);
+the trigger deploys with the Worker, so there is no separate timer to verify.
+Each tier keeps its `BLOB_GC_HEALTHCHECK_URL` in
+`.secrets/<tier>/healthchecks.env`; the API deploy refuses to run without an
+`https` URL and syncs it as a Worker secret. Only the ping URL is deployed, not
+a Healthchecks management API key.
+[`packages/api/src/worker/healthchecks.ts`](../../packages/api/src/worker/healthchecks.ts)
+sends the start, success, and failure pings around each run. A run that throws
+sends the failure signal; a missing success signal also detects a disabled
+trigger or a terminated run. Healthchecks requests are best-effort, so an
+unavailable monitoring provider cannot prevent reclamation, and they carry no
+blob identifiers or application data.
+
+A failed run is reported as a background failure to the API's error reporting
+and rejects, so the Cron run is recorded as failed. Object-store cleanup
+failures, including expired multipart stages, stay durable for a later run but
+fail the current run rather than sending a false success ping.
+
+To run the same maintenance on demand:
+
+```sh
+API_DATABASE=postgres bun packages/api/scripts/blobGc.ts [--grace-ms <n>] [--limit <n>]
+```

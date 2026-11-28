@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { resolve } from "node:path";
 
 const root = resolve(import.meta.dir, "../../..");
-const guidePath = "docs/developer/audit-usage-receipts.md";
+const guidePath = "docs/developer/audits/audit-usage-receipts.md";
 const skills = [
   "database-efficiency-audit",
   "protocol-efficiency-audit",
@@ -134,7 +134,8 @@ for (const harness of [".claude", ".agents"]) {
     test(`${harness}/${skill} captures usage before work and when publishing`, () => {
       const directory = `${harness}/skills/${skill}`;
       const text = readFileSync(`${root}/${directory}/SKILL.md`, "utf8");
-      const reference = "../../../docs/developer/audit-usage-receipts.md";
+      const reference =
+        "../../../docs/developer/audits/audit-usage-receipts.md";
       expect(text.indexOf("## Arguments")).toBeGreaterThanOrEqual(0);
       expect(text.indexOf(". Report")).toBeGreaterThanOrEqual(0);
       expect(text.indexOf(reference)).toBeGreaterThan(0);

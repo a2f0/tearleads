@@ -28,7 +28,7 @@ import { defineSqlTableSchema, type SqlTableSchema } from "../sqlTableSchema";
  *   ran one may hold two users on one key; deployments are greenfield, and
  *   such a device clears its local data, which recreates this table empty. A
  *   device that used an environment before a reset does the same (see
- *   docs/developer/greenfield-reset.md).
+ *   docs/developer/operations/greenfield-reset.md).
  */
 export const trustedUserIdentityPins = sqliteTable(
   "trusted_user_identity_pins",

@@ -4,7 +4,7 @@ Part of the [client SDK guide](../client-sdk.md).
 
 ## Advanced Configuration
 
-The [SQLite setup guide](../sqlite-setup.md) shows explicit durable storage,
+The [SQLite setup guide](sqlite-setup.md) shows explicit durable storage,
 keyring-derived keys, custom API routing, and encrypted blob adapters.
 Initialize the worker before passing its runtime to the SDK.
 
@@ -19,7 +19,7 @@ Client capabilities:
 | `tearleads.twoFactor` | TOTP two-factor enrollment, confirmation, recovery codes, and status (see [local keyring](./local-keyring.md)) |
 | `tearleads.network` | online/offline state passed into sync workflows |
 | `tearleads.apiVersion` | latest `X-Tearleads-Api-Version` response header, for diagnostics |
-| `tearleads.subscribeApiNetworkFailures` | every API request that got no response (plain cancellations excluded), with its secret-free `ApiNetworkFailureDetails`, for diagnostics (see [API network failures](../api-network-failures.md#reporting-to-sentry)) |
+| `tearleads.subscribeApiNetworkFailures` | every API request that got no response (plain cancellations excluded), with its secret-free `ApiNetworkFailureDetails`, for diagnostics (see [API network failures](../api/api-network-failures.md#reporting-to-sentry)) |
 | `tearleads.apiRequests` | per-identity HTTP attempt counts and timings (see [API Request Counts](./runtime-behavior.md#api-request-counts)) |
 | `tearleads.events` | remote event list passed into sync workflows |
 | `tearleads.runtime` | workflow runtime input snapshots for host stores and providers |
@@ -27,7 +27,7 @@ Client capabilities:
 | `tearleads.documents` | document editing, lists, deletion, subscriptions, and runtime composition |
 | `tearleads.containerContents` | container tree, document queries/links, discovery, diagnostics, and runtime composition |
 | `tearleads.deviceFirst` | shared locally durable container mutation store, instant container/document projection, and background reconciler |
-| `tearleads.organizations` | strict local-first organization and durable data-usage projections, exact-head history from verified policy storage, server-authoritative billing eligibility, and the user's own memberships with per-organization sync pauses (`memberships`; see [organization memberships](../../organization-memberships.md)) |
+| `tearleads.organizations` | strict local-first organization and durable data-usage projections, exact-head history from verified policy storage, server-authoritative billing eligibility, and the user's own memberships with per-organization sync pauses (`memberships`; see [organization memberships](../../principals/organization-memberships.md)) |
 | `tearleads.root` | platform-operator identity and organization lookups (paged directories and rosters, sessions, billing with the latest 50 billing events, data usage), pending blob deletions, the ops-health report, RevenueCat webhook deliveries, the root audit trail, and identity suspension, offered only when the session is root |
 | `tearleads.userIdentities` | identity-link `createLink` / `verifyLink`; `resolveVerified` and `createLinkFor` (link- or self-established pins only); independent anchors for direct or Members-chain admission |
 | `tearleads.securityIncidents` | durable local records of terminal trust-boundary verification failures |
@@ -35,8 +35,8 @@ Client capabilities:
 Prefer instance services so document and container stores share the active
 database, identity, sync, and subscription scope. Product code should use the
 namespaces above; import internals only for
-[SDK development](../client-sdk-seams.md) or
-[custom persistence](../custom-document-persistence.md).
+[SDK development](client-sdk-seams.md) or
+[custom persistence](custom-document-persistence.md).
 
 `tearleads.network` defaults to automatic mode: browser events and API request
 results set `online`. Hosts can force diagnostics with `setMode("offline")` or
@@ -99,7 +99,7 @@ whose row already differed from the document intent. Removal queues local
 bytes for reference-aware reclamation, including copies shared by pending
 uploads after reset. Custom `DocumentsPersistence` adapters provide the
 required `orphanBlobs` queue and reference methods described in
-[custom persistence](../custom-document-persistence.md).
+[custom persistence](custom-document-persistence.md).
 
 A host that attaches a file right after creating its document can open it with
 `documentLinks().openDocument({ ..., deferInitialUpdate: true })`. The birth
@@ -135,7 +135,7 @@ For bounded UI hydration, resolve `localId` with
 `remoteSyncMode: "on-demand"`, and await `requestRemoteSyncAndWait(signal)`.
 It returns `false` unless a pass completes. Abort on unmount; cancellation
 releases only waiter-owned work. See the
-[on-demand lifecycle](../custom-document-persistence.md#on-demand-document-lifecycle).
+[on-demand lifecycle](custom-document-persistence.md#on-demand-document-lifecycle).
 
 ### Blob attachment service
 
@@ -292,14 +292,14 @@ SDK's own pulls there isolate an update that kills the process but never void
 it. Inline callbacks pass
 `verification` to `buildMaterializedContainerRekeyPlan(...)`, including
 chains; sync derives successor targets and coded retries. Preserve
-`KeyingVerificationError`; missing [raw-history](../../raw-document-history-recovery.md)
+`KeyingVerificationError`; missing [raw-history](../../sync/raw-document-history-recovery.md)
 epochs throw `DocumentRawHistoryUnavailableError`.
 
 A request may pass `rebaseOntoFreshPeer`, a `DocumentPeerRebaser`. When the
 API refuses the pass with `document_sync_peer_owned` or
 `document_sync_dependency_uncommitted` and names `peerFrontiers`, the pass
 hands it `{ kind, peerFrontiers }` and returns `null`. The hook recovers
-([peer ownership](../../peer-ownership.md#rebasing-onto-a-fresh-peer)) and
+([peer ownership](../../sync/peer-ownership.md#rebasing-onto-a-fresh-peer)) and
 returns `"rebased"`, `"relayed"`, or `"superseded"`, after which the host
 requests another pass; `"parked"`, which leaves the queue, reports
 `DOCUMENT_PEER_RESTORE_AWAITS_OWNER_ERROR_CODE`
@@ -314,7 +314,7 @@ stores and metadata pass their own.
 
 Custom [sync lanes](../../glossary/sync.md#sync-lane) may provide
 `SyncLaneConfig.priority()`: lower finite numbers start first within a
-[phase](../../client-sync-ordering.md), with fair rotation among ties. Missing,
+[phase](../../sync/client-sync-ordering.md), with fair rotation among ties. Missing,
 throwing, or nonfinite priority values use zero. Structural work remains a phase
 barrier; priority never interrupts a running callback.
 
@@ -353,14 +353,14 @@ Runtime input snapshots expose only these capability groups:
 | `state` | `containerId`, `domainScope`, `events`, `online`, `serverEventsConnected`, `serverEventsConnectionGeneration`, `serverEventsPendingConnectAttempt`, `peerScope` |
 | `util` | `log`, `logError`, `isRemoteSyncBlocked` |
 
-`util.logError` is optional for document/container runtimes. Quarantines,
-failed local writes, failed lane runs, and thrown container shares retain the
-original `Error` for the host's [private diagnostics](../sentry.md), and never
+`util.logError` is optional for document/container runtimes. Quarantines, failed
+local writes, failed lane runs, and thrown container shares retain the original
+`Error` for the host's [private diagnostics](../operations/sentry.md), and never
 change an outcome. Hosts filter their own catches with the exported
 `isDatabaseUnavailableError` and `isProjectionVerificationCancelledError`.
 
 `auth.defaultOrganizationId` moves after local reset and finalization in
-[billing-purge recovery](../billing-purge-recovery.md).
+[billing-purge recovery](../billing/billing-purge-recovery.md).
 Hosts catch `PurgedOrganizationRecoveryBillingRequiredError` to activate it
 without early local rebind.
 
@@ -412,7 +412,7 @@ carries its upload's `createdAt` (when the server stored it) and `signedAt`
 attribution revision, so stale pages fail instead of mixing histories. Both
 reads leave out the updates this device voided for good, so a page may hold
 fewer ranges than its limit (see
-[edit attribution](../../advisory-op-spans.md#edit-attribution)).
+[edit attribution](../../sync/advisory-op-spans.md#edit-attribution)).
 
 ### Device-first reads, writes, and background reconciliation
 
@@ -425,10 +425,10 @@ reconciler owns remote discovery and prioritizes the active container.
 Permanently destroy with
 `tearleads.containerContents.documentLinks().purgeDocument({ note })`; remote
 purge requires one link and verifies its
-[signed proof](../../document-purge-verification.md). A container store's
+[signed proof](../../sync/document-purge-verification.md). A container store's
 `purgeContainer` and `emptyTrash` first wait for moves queued inside their
 scope, reporting the wait through `PurgeOptions.onMoveSettlement`
-(`PurgeMoveSettlement`). See [device-first.md](../device-first.md).
+(`PurgeMoveSettlement`). See [device-first.md](device-first.md).
 
 ## Constructor Options
 
@@ -458,16 +458,16 @@ app-owned document type list, and the SDK normalizes and caches the registry.
 and container uses its own peer id for the signed-in user).
 `provisionedSystemContainers` names app-owned system containers, such as Trash,
 created for every new organization. `principalHistoryKeyProvider` is covered in
-[history recovery](../principal-history-recovery.md),
+[history recovery](../principals/principal-history-recovery.md),
 `principalMutationTimeoutMs` (default 60 s) in
-[policy outcomes](../principal-policy-outcomes.md), `probeApiNetworkFailures`
-in [API network failures](../api-network-failures.md), and `requestSignal` stops
+[policy outcomes](../principals/principal-policy-outcomes.md), `probeApiNetworkFailures`
+in [API network failures](../api/api-network-failures.md), and `requestSignal` stops
 command work while allowing authenticated remote logout to finish.
 
-HTTP uses `apiBaseUrl` ([SDK hosting](../sdk-hosting.md));
+HTTP uses `apiBaseUrl` ([SDK hosting](sdk-hosting.md));
 `identityTrustDomain` overrides it for identity pins, links, and member bundle
 commitments and must match the API's configured domain
-([trust domain](../trusted-user-identity.md#trust-domain-configuration)).
+([trust domain](trusted-user-identity.md#trust-domain-configuration)).
 Pass `database.client` (`ExecSqlClientLike`) so the SDK builds the canonical
 `ExecSql` adapter, or `database.execSql` when the host owns it.
 
@@ -483,7 +483,7 @@ or content is stored. `list()` returns `null` while the database is unavailable;
 startup detections wait in a bounded buffer and transport errors add none.
 
 For SQLite initialization, lifecycle methods, identity generation, and blob
-storage, see [SDK initialization](../sdk-initialization.md). For disposable
+storage, see [SDK initialization](sdk-initialization.md). For disposable
 verifiers, `verificationDeadline` bounds API calls across discovery and caps
 document writer projections at 8 MiB (logout still revokes the session);
 `automaticSessionRenewal: false` keeps one sign-in for a bounded command, and

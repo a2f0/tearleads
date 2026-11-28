@@ -56,13 +56,13 @@ policies, pin on first sight (`observed`), which cannot authenticate a
 stranger's keys. Policy signers are resolved before signatures are checked, so
 a refused policy pins none of them.
 
-An independently exchanged
-[identity link](../developer/trusted-user-identity.md#identity-links) binds the
+An independently exchanged [identity
+link](../developer/client-sdk/trusted-user-identity.md#identity-links) binds the
 service, user ID, algorithms, and both keys. Adding a contact, enrolling a new
 or disabled Members user, and creating a roster profile still require a direct
 `self`/`link` pin. Existing Members can also receive group membership or read,
-write, and admin shares through
-[roster vouching](../developer/trusted-user-identity.md#roster-vouching).
+write, and admin shares through [roster
+vouching](../developer/client-sdk/trusted-user-identity.md#roster-vouching).
 
 Every group and organization member projection commits the complete bundle in
 `identityBundleFingerprint`, covered by the signed `projectionRoot`; the
@@ -97,10 +97,10 @@ to the wrong recipient set.
 
 Removing a member does not erase learned keys. Group membership shrink rotates
 the principal and granted containers, leaving old keys no forward bridge. The
-client authors the artifacts; the API atomically rejects incomplete batches.
-A client derives the required container set from the verified current and next
-signed grant projections, never from the
-[organization read-model](../organization-read-model-sync.md) grant lane. The API
+client authors the artifacts; the API atomically rejects incomplete batches. A
+client derives the required container set from the verified current and next
+signed grant projections, never from the [organization
+read-model](../sync/organization-read-model-sync.md) grant lane. The API
 independently compares that signed union with current verified container
 manifests and requires exactly one matching mutation for every added, changed,
 removed, or stale grant. A server omitting one container can therefore cause
@@ -135,7 +135,7 @@ The server can always deny service by withholding data, policy bundles,
 key-target envelopes, or key lookup responses. The protocol fails closed when
 required cryptographic policy material is unavailable.
 
-A document's [processed cursor](../advisory-op-spans.md#the-processed-cursor)
+A document's [processed cursor](../sync/advisory-op-spans.md#the-processed-cursor)
 makes one such omission durable. An update the server leaves out of a pull that
 completes is not served to that device again while its cursor stands, where a
 pull by version alone would serve it on the next pass.
@@ -145,32 +145,32 @@ refuses a write that extends a peer another user owns
 ([peer owner](../glossary/sync.md#peer-owner)), so once a device's peer has
 committed, another user can preempt its later operations only by recreating
 the document from history; the refused device then moves them to a fresh peer
-([peer ownership](../peer-ownership.md)). Only a billing
+([peer ownership](../sync/peer-ownership.md)). Only a billing
 purge of a whole organization frees a document's id, and the owner's devices
 recreate it by republishing local history under the same id
 (`recoverPurgedOrganization`). The purge reserves each freed container and
 document id for that owner, and the server refuses it to every other user
-([reserved ids](../developer/billing-purge-recovery.md#reserved-ids)), so
+([reserved ids](../developer/billing/billing-purge-recovery.md#reserved-ids)), so
 nobody who learned an id from history can stall that recovery. A purge of one
 document is permanent: a create of its id is refused
 with 409 "Document was permanently purged". The server also refuses an update
 that depends on an operation nobody committed, and readers void one whose
 payload depends on other operations than it declares, so another user cannot
 make a device alone accept an update by depending on that device's unsent
-operations ([dependencies](../peer-ownership.md#dependencies)), except on a
+operations ([dependencies](../sync/peer-ownership.md#dependencies)), except on a
 peer that the owner's recovery from a stale copy left unowned. A member the
 owner re-invites can claim such a peer if it acts before a device holding the
 peer's operations relays them, an accepted residual
-([residuals](../peer-ownership.md#residuals)). Such a recovery also lowers
+([residuals](../sync/peer-ownership.md#residuals)). Such a recovery also lowers
 committed frontiers below what other devices saw committed. A device refused
 at one sends the lost operations again under their own ids, or, where the
 recovery claimed the peer for the owner, keeps its edits queued until a device
 of the owner restores it; it never writes them again under a fresh peer
-([after a stale recreation](../peer-ownership.md#after-a-stale-recreation)).
+([after a stale recreation](../sync/peer-ownership.md#after-a-stale-recreation)).
 An update whose payload fails the Loro runtime, or ends the reader's process
 while the app is visible, holds a reader's sync of that document for up to
 three process lifetimes before it is void
-([runtime failures](../advisory-op-spans.md#loro-runtime-failures)). In a
+([runtime failures](../sync/advisory-op-spans.md#loro-runtime-failures)). In a
 browser, tabs can share one process, so a killer one tab reads can also end
 another tab's read of an honest update read alone, and spend that update's
 attempts on the device until it too is void there. A founding view—and any
@@ -182,10 +182,10 @@ document, never toward voiding an update. After three deaths under one judge it
 either leaves the crashing update out (up to `MAX_ROTATION_LEFT_OUT`) or marks
 that device's rotation of the document unavailable so unlinks and moves are left
 to other members while the device still edits and syncs it
-([rotation deaths](../rotation-deaths.md)).
+([rotation deaths](../sync/rotation-deaths.md)).
 A device that rotates with an older decoder leaves an update a newer decoder
 reads out of the baseline, and so out of what new readers start from
-([rotations and unlinks](../advisory-op-spans.md#rotations-and-unlinks));
+([rotations and unlinks](../sync/advisory-op-spans.md#rotations-and-unlinks));
 greenfield clients are expected to run the current Loro. A writer whose
 updates are all void no longer blocks the unlink of its document: the
 baseline is one empty segment signing the reader's processed cursor. A
@@ -224,8 +224,9 @@ Group creation and policy writes require every named user to have an active
 organization, including ordinary groups and `Admins`. A `Members` removal
 rechecks all live groups in the same transaction; signed removals from other
 groups and direct container grants must precede disabling. Group membership
-implies [organization membership](../organization-memberships.md) and a billed
-seat. Historical projections remain available for verification after removal.
+implies [organization membership](../principals/organization-memberships.md) and
+a billed seat. Historical projections remain available for verification after
+removal.
 
 If roster or projection rows are edited directly, server-side directory and
 listing surfaces can be distorted, but those rows are still not cryptographic

@@ -67,8 +67,8 @@ composite checksum for that digest.
 
 ## Resets
 
-Do not apply new storage configuration over nonempty resources it does not
-own: retire them through their own configuration and state, then provision
-these roots from empty state. An application reset follows the
-[reset runbook](../../../docs/developer/greenfield-reset.md); it empties and
+Do not apply new storage configuration over nonempty resources it does not own:
+retire them through their own configuration and state, then provision these
+roots from empty state. An application reset follows the [reset
+runbook](../../../docs/developer/operations/greenfield-reset.md); it empties and
 replaces the blob bucket and retains the download buckets.

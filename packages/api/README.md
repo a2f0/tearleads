@@ -50,7 +50,7 @@ bun run --filter=@tearleads/api dev   # http://127.0.0.1:3001, in-memory PGlite
 sh scripts/dev/runApi.sh --help       # PGlite and Postgres modes
 ```
 
-[API persistence](../../docs/developer/api-persistence.md) describes each
+[API persistence](../../docs/developer/api/api-persistence.md) describes each
 database mode and its environment variables.
 
 Principal identity commitments use `API_IDENTITY_TRUST_DOMAIN`, defaulting to
@@ -73,7 +73,7 @@ publishes. [`scripts/deployApiMaintenance.sh`](scripts/deployApiMaintenance.sh)
 stops a tier's writers for a
 greenfield reset. The [infrastructure guide](../../docs/developer/infrastructure.md)
 covers the resources and deployment order, and the
-[API Sentry guide](../../docs/developer/api-sentry.md) covers error reporting.
+[API Sentry guide](../../docs/developer/operations/api-sentry.md) covers error reporting.
 
 [`scripts/blobGc.ts`](scripts/blobGc.ts) and
 [`scripts/stripeSeatSync.ts`](scripts/stripeSeatSync.ts) run the Worker's

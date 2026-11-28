@@ -143,14 +143,15 @@ chunk shape, base IV, and (when a string passphrase is used) a
 PBKDF2-SHA-256 salt and iteration count. Raw 32-byte/AES-GCM keys, including
 the production local-keyring-derived blob key, do not use this PBKDF2 envelope.
 
-On supported platforms, [SQLite](./developer/sqlite-setup.md) uses the OPFS
-SyncAccessHandle Pool VFS and blob files go under an identity-namespaced
-`tearleads` OPFS directory. The app requests durable browser storage before the
-first persistent database write; a browser can still deny it. Without OPFS the
-automatic storage policy selects in-memory SQLite; an explicitly requested
-persistent SQLite backend hard-fails instead. Encrypted OPFS blob-store
-factories likewise [fail closed](./glossary/access.md#fail-closed) rather than silently
-writing unencrypted files elsewhere.
+On supported platforms, [SQLite](./developer/client-sdk/sqlite-setup.md) uses
+the OPFS SyncAccessHandle Pool VFS and blob files go under an
+identity-namespaced `tearleads` OPFS directory. The app requests durable browser
+storage before the first persistent database write; a browser can still deny it.
+Without OPFS the automatic storage policy selects in-memory SQLite; an
+explicitly requested persistent SQLite backend hard-fails instead. Encrypted
+OPFS blob-store factories likewise [fail
+closed](./glossary/access.md#fail-closed) rather than silently writing
+unencrypted files elsewhere.
 
 ## Libraries
 

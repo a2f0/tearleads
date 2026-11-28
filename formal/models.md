@@ -190,7 +190,7 @@ that replay itself. See the [mapping](./local-trust/ContainerMoveReplay.md).
 
 [`local-trust/DurableIdentityBinding.tla`](./local-trust/DurableIdentityBinding.tla)
 checks that persistent
-[fingerprint-to-user bindings](../docs/developer/trusted-user-identity.md#pinning)
+[fingerprint-to-user bindings](../docs/developer/client-sdk/trusted-user-identity.md#pinning)
 survive session recreation and stay unique per
 [trust domain](../docs/glossary/principals.md#identity-trust-domain), and that only
 [link or self pins](../docs/glossary/principals.md#identity-pin) directly admit
@@ -325,7 +325,7 @@ its deadline. See the
 [`realtime/OrganizationReadModelStamps.tla`](./realtime/OrganizationReadModelStamps.tla)
 checks that each source mutation stamps every lane or group it changed with the
 organization's new cursor, so a
-[delta](../docs/organization-read-model-sync.md#snapshot-and-delta-contract)
+[delta](../docs/sync/organization-read-model-sync.md#snapshot-and-delta-contract)
 from any cursor reloads every changed entity and never skips a change. A change
 to Admins also stamps the directory, whose pending leave requests depend on the
 reader's role, so a new administrator's next delta carries them. A mutation

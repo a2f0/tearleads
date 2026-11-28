@@ -1,0 +1,35 @@
+# Developer Documentation
+
+Implementation contracts, operational runbooks, and repository workflow guides.
+For protocol specifications and security guarantees, see the
+[documentation index](../README.md).
+
+## Core guides
+
+- [Architecture vocabulary](architecture-vocabulary.md): lanes, layers, planes,
+  facades, and [subsystems](../subsystems.md).
+- [Client SDK](client-sdk.md): public API, setup, hosting, storage, seams, and
+  runtime behavior for `@tearleads/client-sdk`.
+- [Verification](verification.md): local checks, test suites, and pinned tools.
+- [Static analysis](static-analysis.md): push gate, harness permissions,
+  documentation links, source shape, and lint policies.
+- [CI and merge requirements](ci-merge-gate.md): required GitHub checks,
+  sharding, and merge policy.
+- [Infrastructure and deployment](infrastructure.md): environments, secrets,
+  hostnames, and deployment order.
+
+## Topic folders
+
+- [`api/`](api/README.md): API persistence, primary-only reads, network
+  failures, request cost, realtime hints, and query experiments.
+- [`client-sdk/`](client-sdk.md): SDK setup, hosting, SQLite, local keyring,
+  public API, seams, device-first workflows, and document guides.
+- [`principals/`](principals/README.md): durable principal-history recovery,
+  caching, directory bindings, key envelope candidates, and current-policy
+  consumers.
+- [`billing/`](billing/README.md): RevenueCat, Stripe checkout, plan changes,
+  billing history, lapse and purge recovery, and payment provider operations.
+- [`operations/`](operations/README.md): greenfield resets, soft-reset drift,
+  root operator API, Sentry diagnostics, and click analytics.
+- [`audits/`](audits/README.md): efficiency and security audit procedures,
+  usage receipts, dependency audits, test optimization, and Scope evaluations.

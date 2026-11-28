@@ -37,7 +37,7 @@ componentwise-counter oracle on every push. See the
 ## Deferred Document-Tail Settlement
 
 [`DeferredTailSettlement.tla`](./DeferredTailSettlement.tla)
-models the [device-first](../../docs/developer/device-first.md) outgoing-delta
+models the [device-first](../../docs/developer/client-sdk/device-first.md) outgoing-delta
 marker across local edits, durable queue writes, restarts, sync preparation,
 server acceptance, incoming updates, reset/reinitialize, relink, and deletion,
 and requires that persisted coverage never outruns accepted or durably queued
@@ -130,7 +130,7 @@ owner of a peer whose history fell. See the
 
 ## Opened-Document Recovery Probes
 
-[Raw-history reconstruction](../../docs/raw-document-history-recovery.md) before
+[Raw-history reconstruction](../../docs/sync/raw-document-history-recovery.md) before
 key rotation is covered separately by
 [RawHistoryRecovery](./RawHistoryRecovery.md), including install
 ownership, checkpoint retirement, waiting writers, and fair worker termination.

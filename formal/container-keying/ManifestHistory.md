@@ -84,7 +84,7 @@ complete response, and no device depends on another's cache. The API still walks
 and verifies every manifest it cites, because its own KEK verification consumes
 those states and the served policy evidence must cover every bundle the device
 re-verifies; citation saves bytes, not server work. See [the transport
-contract](../../docs/projection-policy-evidence.md#cost-and-retained-history-tradeoff).
+contract](../../docs/principals/projection-policy-evidence.md#cost-and-retained-history-tradeoff).
 No existing history is trusted merely because its depth is large.
 Regressions cover a full 4,098-entry verification without markers, a marked
 history that is neither walked nor re-signed, edited rows, forged markers and a

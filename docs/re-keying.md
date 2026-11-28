@@ -75,6 +75,9 @@ exact key targets. Clients generate keys and create the wraps.
   linked folder still needs repair by someone with access there, edits can
   wait. A writer who lost all write paths cannot submit new edits.
 
-For the protocol details, see the [container key hierarchy](keying-design/container-keks.md),
-[document and blob keys](keying-design/content-keys.md), and
-[document re-keying and audit history](document-rekey-and-audit-history.md).
+For the protocol details, see the
+[container key hierarchy](keying-design/container-keks.md),
+[document and blob keys](keying-design/content-keys.md),
+[document re-keying and audit history](sync/document-rekey-and-audit-history.md),
+[document rotation baselines](sync/document-rotation-baselines.md), and
+[rotation deaths](sync/rotation-deaths.md).

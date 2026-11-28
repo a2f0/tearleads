@@ -1,14 +1,15 @@
 # Client SDK Workflows
 
 Workflow facades compose API, storage, verification, and sync without React or
-UI. Private leases stay hidden; authority loaders take exact heads. See
-[history recovery](../../../../docs/developer/principal-history-recovery.md) and
-[authored mutation journals](../../../../docs/developer/principal-policy-outcomes.md).
+UI. Private leases stay hidden; authority loaders take exact heads. See [history
+recovery](../../../../docs/developer/principals/principal-history-recovery.md)
+and [authored mutation
+journals](../../../../docs/developer/principals/principal-policy-outcomes.md).
 
 ## Host Contract
 
 Hosts implement interfaces directly. Scopes follow the [sign-in lifetime](../../../../docs/developer/client-sdk/runtime-behavior.md#sign-in-lifetime).
-The [device-first tree](../../../../docs/developer/sdk-initialization.md)
+The [device-first tree](../../../../docs/developer/client-sdk/sdk-initialization.md)
 returned by `deviceFirst.open()` reports local readiness and background folder
 listings separately. Folder creation commits its metadata in the same request.
 Create, document link/unlink, writer-projection, and sync adapters provide the
@@ -63,9 +64,9 @@ explicit unknown-outcome acknowledgement; they never submit unreadable work.
 | `blobs` | Platform runtime | Encrypted blob upload, hydration, decryption, and local byte-store helpers. |
 | `containers` | Platform runtime | Container mutation planning, remote container operations through `ContainerMutationService` (create/share/move/revoke/rekey; one instance per runtime snapshot's API client, executor, and encapsulation key), and KEK-history recovery: `rebuildKeyringEntriesFromLog` walks the kek-log bridge chain, `recoverKeyringEntryFromWraps` recovers a severed epoch from the caller's retained envelope, and `ContainerMutationService.rekeyRemoteContainer` with `keyringEntriesOverride` seals the repaired keyring once its ids match the verified signed lineage; an override that a later rotation outdated throws `ContainerKeyringOverrideStaleError`, so rebuild it. Principal rotations rematerialize retained group grants against the current principal head by wrapping only the current epoch, so an older epoch anchored only by a group wrap from before a principal key rotation fails with `principal-key-unreachable`. A rekey, revoke, or move that the API refuses with `container_descendant_rekeys_required` is resubmitted once carrying the named descendant rekeys, signed parent-first and pinned as one batch, so a writer granted only further down never waits on another device; a share first re-keys a lazily stale chain above its container. `classifyContainerWriteRefusal` separates a retryable `ContainerKekRepairRequiredError` from a `ContainerKekRepairInaccessibleError` that waits on another member and from a `ContainerAuthorAccessError`. A local create or move past the readable path length throws `ContainerPathTooDeepError` (`code` `container_path_too_deep`) before anything is queued; a queued move the API refuses with that code is abandoned. |
 | `documents` | Platform runtime | Document creation, persistence, sync (including the headless `RemoteDocumentService.syncRemoteDocument` boundary, a service bound to one runtime snapshot's API client, executor, encapsulation secret key, and `isRemoteSyncBlocked`: require `validateIncomingUpdates`, normally backed by `validateDocumentSyncUpdateImports`, before durably applying a page; the pass fails when it returns no verdicts (it returns `DocumentSyncImportVerdicts`: the updates to void, which the pass skips and reports in `voidedUpdates`; the updates it deferred once its per-page rebuild budget was spent, which the pass leaves unapplied and pulls again by setting `hasIncompletePull` with no continuation; and, behind a Loro runtime failure (`runtimeFailures`, counted toward three process lifetimes), the held updates, which the pass leaves unapplied and reports with `hasHeldPull` and no continuation and no immediate pass; `knownVoids` maps updates this device already voided under the same judge and key to their void stage, and they stay void without a Loro call, while `runtimeAttempts` carries unsettled runtime failures; a caller that must apply every update fails on any void or unjudged update with `assertNoVoidedDocumentSyncUpdates`, which returns the verdicts); repair ancestor KEKs parent-first before writes, using `rekeyContainer` for bounded prefixes beyond the inline limit; abandon as `inaccessible`, keeping the writes queued, when the stale ancestor is one the writer cannot re-key; `buildContainerRekeys` can override this planning; stale-policy retries rebuild signed material; schedule another bounded pass for `hasDeferredPendingUpdates` or `hasIncompletePull`; and use `readPullContinuation(result.response, result.baselineGroupRun)` as the next `pullContinuation`; built-in stores persist it), projection keys, document link-set helpers, local orphan/blob maintenance, and the discard-to-shell escape hatch for documents whose queued writes can never sync. |
-| `container-contents` | Platform query and runtime | Container tree projections, encrypted primary-document preferences (`setContainerPrimaryDocument`), membership-aware primary lookup (`loadContainerDocumentSummary`), kind-filtered sidebar windows, [container-view contracts](../../../../docs/developer/container-views.md), document discovery, document links (`DocumentContainerProjectionRepository(execSql, now?)`, whose `ensureSchema()`, `listLinkedContainerIds(documentId)`, and `replaceDocumentLinks(documentId, containerIds, options?)` replaced the removed `initializeDocumentLinksSchema`, `listDocumentLinkedContainerIds`, and `replaceDocumentLinks`), client-side hybrid FTS5 local document search (`searchLocalDocuments`, exposed through `containerContents.searchDocuments` and `containerContents.ensureDocumentSearchIndex`), identity-wide pending-write diagnostics, compact attribution diagnostics, lazy paginated attribution ranges, and sync-state helpers, including `ContainerSyncWatermarkRepository(execSql, now?)`, whose `loadWatermark(lane)` and `saveWatermark(lane, watermark)` replaced the removed `loadContainerSyncWatermark` and `saveContainerSyncWatermark`. Product UI routes, panels, menus, and selection state belong in [`packages/app`](../../../app/). |
+| `container-contents` | Platform query and runtime | Container tree projections, encrypted primary-document preferences (`setContainerPrimaryDocument`), membership-aware primary lookup (`loadContainerDocumentSummary`), kind-filtered sidebar windows, [container-view contracts](../../../../docs/developer/client-sdk/container-views.md), document discovery, document links (`DocumentContainerProjectionRepository(execSql, now?)`, whose `ensureSchema()`, `listLinkedContainerIds(documentId)`, and `replaceDocumentLinks(documentId, containerIds, options?)` replaced the removed `initializeDocumentLinksSchema`, `listDocumentLinkedContainerIds`, and `replaceDocumentLinks`), client-side hybrid FTS5 local document search (`searchLocalDocuments`, exposed through `containerContents.searchDocuments` and `containerContents.ensureDocumentSearchIndex`), identity-wide pending-write diagnostics, compact attribution diagnostics, lazy paginated attribution ranges, and sync-state helpers, including `ContainerSyncWatermarkRepository(execSql, now?)`, whose `loadWatermark(lane)` and `saveWatermark(lane, watermark)` replaced the removed `loadContainerSyncWatermark` and `saveContainerSyncWatermark`. Product UI routes, panels, menus, and selection state belong in [`packages/app`](../../../app/). |
 | `organizations` | Platform organization administration | Transactional local directory, group-summary, group-membership, grant, policy-head, user-detail, and separately reconciled durable data-usage projections; a read-only on-device data-usage measurement; [admin-only pending blob deletion snapshots](../../../../docs/developer/client-sdk/public-api.md#pending-blob-deletion-snapshots); opaque feed cursors; exact-head history from verified principal-policy storage; ID-only user membership mutations; the session user's own membership list and per-organization sync pauses, which hold a paused organization's uploads and downloads and keep its local copy until the user resumes; verified principal-policy mutation helpers; organization-scoped system-container slot helpers; sync-billing reads; direct Stripe checkout; server-authoritative native-purchase eligibility; and verified, explicitly organization-scoped native-subscription claims chosen after receipt verification by the atomic `PurchasesCapability.moveNativeSubscription` flow. Its destination-preparation callback runs outside the bounded server-claim deadline and durably replays one fresh restore organization across reloads until completion. Org Manager screens and labels belong in [`packages/app`](../../../app/). |
-| `principals` | Platform runtime | Verified online/offline policies with durable identity trust and [history recovery](../../../../docs/developer/principal-history-recovery.md). |
+| `principals` | Platform runtime | Verified online/offline policies with durable identity trust and [history recovery](../../../../docs/developer/principals/principal-history-recovery.md). |
 | `registration` | Platform runtime | Atomic bootstrap. A provisioned container’s `slotNamespace` and organization ID determine its system slot. `RegistrationApi.registerUser` requires the organization metadata container at argument 13; omitted roster arguments 11–12 and arguments 14–15 are `undefined`; argument 16 is the agreed `acceptedLegalTermsVersion`, and a refused revision throws `LegalTermsOutdatedError` when the optional `getRequestFailure` reports it. |
 | `root` | Platform operator administration | Root-only identity lookups for internal staff: identities by fingerprint prefix, user ID, or root flag, identity detail with live sessions, each identity's organizations, organizations by exact ID, organization detail with persisted billing/provider state and the latest 50 billing events, paged organization rosters linking back to identities, synced data usage and organization usage reports, [pending blob deletion snapshots](../../../../docs/developer/client-sdk/public-api.md#pending-blob-deletion-snapshots), a cross-organization ops-health report of seat-sync, trial-expiry and purge trouble, each organization's stored RevenueCat webhook deliveries and a report of unmatched or ignored ones, the paged root audit trail, optionally narrowed to one identity or organization, and suspending or lifting a non-root identity (`suspendRootIdentity`, `liftRootIdentitySuspension`). Locally gated on the session's server-reported root flag; the API enforces access. Root console screens belong in [`packages/app`](../../../app/). |
 | `sync` | Platform runtime | Shared sync coordinator helpers and organization-scoped remote-state reset/recovery inputs. `SyncLaneConfig.priority()` ranks eligible work within a phase: lower finite values first, default zero, with fair rotation among ties. A throw or nonfinite result uses zero. |
@@ -124,7 +125,7 @@ mutation store to [`src/stores/local-projection`](../stores/local-projection/)
 (synchronous reads) and [`src/sync/reconciliation`](../sync/reconciliation/)
 (background remote discovery). Product UIs consume that unified handle rather
 than owning those modules or reopening the tree store independently. See
-[device-first reads and writes](../../../../docs/developer/device-first.md).
+[device-first reads and writes](../../../../docs/developer/client-sdk/device-first.md).
 
 ### Retained folder recovery
 
@@ -143,7 +144,7 @@ local work from shared folders with inaccessible parents.
 `saveContainerDocumentWatermark`: it stores a listing's cursor and settled mark
 (`ContainerDocumentListingRecord`, a root export) in one statement, so a lane a
 reload cut short stays
-[owed](../../../../docs/developer/device-first.md#owed-document-lanes).
+[owed](../../../../docs/developer/client-sdk/device-first.md#owed-document-lanes).
 
 ### Explorer hydration and pending downloads
 
@@ -208,7 +209,7 @@ filter their own catches with the documents facade's
 Custom `DocumentsPersistence` adapters implement the atomic create, enqueue,
 queue-merge, commit, snapshot-load, hydration, removal-marker settle, and
 orphan-blob contract in
-[custom document persistence](../../../../docs/developer/custom-document-persistence.md).
+[custom document persistence](../../../../docs/developer/client-sdk/custom-document-persistence.md).
 Create and commit store supplied `attachmentNames` with the document projection.
 Maintenance uses `orphanBlobs` to retain bytes until their last reference is
 removed; `reclaimDocumentOrphanBlobs(runtime, persistence)` awaits the run.
@@ -249,7 +250,7 @@ and [`stillCurrent` admission](../../../../docs/developer/client-sdk/public-api.
 Creates, identity changes, and structural relinks set it and invalidate
 in-flight reads. Ordinary content saves allow an initial read before the
 trailing refresh. See
-[document links](../../../../docs/developer/document-links.md).
+[document links](../../../../docs/developer/client-sdk/document-links.md).
 
 ### Remote deletion
 
@@ -332,7 +333,7 @@ session/container recovery metadata stay in host/app code.
 The `tearleads.userIdentities` gateway's `createLink` encodes keys; `verifyLink`
 checks before pinning as `link`; `resolveVerified` and `createLinkFor` require
 direct `self`/`link` trust. Existing Members may use full-bundle
-[roster vouching](../../../../docs/developer/trusted-user-identity.md#roster-vouching)
+[roster vouching](../../../../docs/developer/client-sdk/trusted-user-identity.md#roster-vouching)
 for group adds and read/write/admin shares, without pin promotion. New or
 disabled enrollment still requires direct trust. Workflows use trusted bundles,
 never raw API identities; `@tearleads/client-sdk/testing` is test-only.
@@ -419,7 +420,7 @@ contracts. `addUserToGroup` and `removeUserFromGroup` return
 `OrganizationGroupMutationResult`: that receipt as `.receipt`, plus
 `.directoryAndGroups`, the read model reconciled after the commit (`undefined`
 when declined offline), which callers apply instead of reading it again. See
-[current mutations](../../../../docs/developer/principal-current-mutations.md).
+[current mutations](../../../../docs/developer/principals/principal-current-mutations.md).
 
 ### Policy history
 
@@ -476,7 +477,7 @@ Standalone document and container runtimes require private
 `withPrincipalHistoryProtection: PrincipalHistoryProtectionLease` for built-in
 history recovery. The view's `principalPolicies` (`PrincipalPolicyService`)
 holds it for store and derived-document adapters without exposing the
-callback. This includes [current group sharing](../../../../docs/developer/principal-current-sharing.md).
+callback. This includes [current group sharing](../../../../docs/developer/principals/principal-current-sharing.md).
 Hosts own key cleanup and lease invalidation on authority/storage changes, as
 specified in the principal-history recovery guide.
 
@@ -498,7 +499,7 @@ requires the captured predecessor and a consistent durable pin. An
 version one and no predecessor, paired with its exact signed directory
 successor. Both publish atomically, and existing checkpoint or prefix conflicts
 still fail; see
-[current mutation primitives](../../../../docs/developer/principal-current-mutations.md).
+[current mutation primitives](../../../../docs/developer/principals/principal-current-mutations.md).
 
 `captureAcknowledgedPrincipalPredecessor` captures sealed evidence before
 sending the mutation. Each acknowledgement requires this
@@ -520,6 +521,6 @@ for snapshot, subscription, reset, lifetime, and transport-outcome semantics.
 `tearleads.subscribeApiNetworkFailures(listener)` reports each request that got
 no response, except plain cancellations, with the transport's secret-free
 details and returns an unsubscribe handle; see
-[API network failures](../../../../docs/developer/api-network-failures.md#reporting-to-sentry).
+[API network failures](../../../../docs/developer/api/api-network-failures.md#reporting-to-sentry).
 
 [file-1]: ../../../../formal/local-trust/ContainerMoveReplay.tla

@@ -111,8 +111,8 @@ server. A content-key holder can also generate a commitment for arbitrary
 plaintext, so this binds the record against server or storage substitution, not
 against a malicious authorized reader. Readers authenticate the metadata,
 decrypt the record, and reject a plaintext-hash mismatch before importing it
-into [Loro](../loro-e2ee-sync-protocol.md). Retained history thereby keeps a
-keyed identity for an authored plaintext while retaining its ciphertext,
+into [Loro](../sync/loro-e2ee-sync-protocol.md). Retained history thereby keeps
+a keyed identity for an authored plaintext while retaining its ciphertext,
 provided the signed header, original content-record id and epoch, and
 corresponding content key remain available. A full-history rotation snapshot's
 commitment is not comparable to its constituent per-update commitments, so this
@@ -368,10 +368,10 @@ content-key epoch.
 
 Local-first creation queues local intents, not fake access hashes. The SDK's
 durable outbox (`local_intents`) holds container creates, container moves, and
-document placements, one intent per lane and subject,
-[replayed in creation order](../client-sync-ordering.md#structural-phase). An
-intent records its target, sync status, and, once a create is accepted, the
-remote container id and metadata access-state hash.
+document placements, one intent per lane and subject, [replayed in creation
+order](../sync/client-sync-ordering.md#structural-phase). An intent records its
+target, sync status, and, once a create is accepted, the remote container id and
+metadata access-state hash.
 
 Replay signs each access event against the latest verified remote manifests.
 A child under a local-only parent waits until the parent's create is accepted:

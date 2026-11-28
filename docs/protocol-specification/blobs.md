@@ -103,7 +103,7 @@ Binding uses:
   document the uploader read when it checked that the slot still asks for
   these bytes
 - optional `processedThroughUpdateId`: the uploader's
-  [processed cursor](../advisory-op-spans.md#the-processed-cursor), sent only
+  [processed cursor](../sync/advisory-op-spans.md#the-processed-cursor), sent only
   when `documentVersionVector` holds every update the cursor's pull imported
 - optional `documentSync`: the document's deferred first update, a complete
   document sync request holding one outgoing update from an empty start, no
@@ -147,7 +147,7 @@ manifest, `blobAccessManifestHash`. The client compares each with what it
 signed; the access manifest hash commits to the blob's organization, active
 bindings, document manifests, and linked container manifests and KEKs, so a
 match proves the server resolved exactly the targets the client wrapped to. The
-[realtime hint](../developer/realtime-hints.md) names the containers of the
+[realtime hint](../developer/api/realtime-hints.md) names the containers of the
 targets the API resolved.
 
 When the request carries `documentSync`, the API then commits it in the same
@@ -163,7 +163,7 @@ the update's authorizing container heads before any blob row, and the update's
 write refuses with `409` rather than lock a head the bind did not already hold.
 The response's `documentSync` names the accepted update ids, the commit position
 read after commit, and its mode, as a create's `initialSync` does; the bind's
-[realtime hint](../developer/realtime-hints.md) names the update ids. Explorer
+[realtime hint](../developer/api/realtime-hints.md) names the update ids. Explorer
 import sends the document's held-back first update this way when its create and
 its only attachment's bind run in one pass. The client settles its queued row
 only when the acknowledgement names it; a bind refused with `400`, `403`, `404`,
@@ -312,7 +312,7 @@ separately. The API retains prior envelope sets by target hash; updating the
 latest set never deletes an issued historical wrap. Link/unlink events carry
 signed `blobRewraps` and atomically install destination envelopes with the
 document's new links (see
-[document link protocol](../document-link-and-sync-protocol.md)). The API
+[document link protocol](../sync/document-link-and-sync-protocol.md)). The API
 checks the cited blobs against the active bindings under the document head and
 refuses a mismatch with `409 document_link_attachments_changed`. A client whose
 local view holds no attachment row for the document may therefore cite none

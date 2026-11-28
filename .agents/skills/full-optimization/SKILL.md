@@ -57,7 +57,7 @@ Keep byte-identical copies of this skill under
    visible under `packages/performance/results/epoch-<N>/`.
 4. **Ratchet ceilings when headroom opens — with CI runner safety.** Never
    leave permanent slack in request-volume canary budgets, statement-budget
-   tests, or `docs/request-budgets.md`, while preserving documented race
+   tests, or `docs/sync/request-budgets.md`, while preserving documented race
    headroom where slower Linux CI runners can reorder concurrent startup tasks.
 5. **Rebuild `@tearleads/client-sdk` before trusting API or app tests.** API
    tests resolve `@tearleads/client-sdk` from `dist` without a stale-dist guard.
@@ -93,8 +93,8 @@ On clean `main` (check `bun run agent-tool repo base-health` first):
      SHA).
 3. **Run the combined efficiency audits automatically** (unless `skip-audits`
    was requested or a current audit already covers `main`):
-   - Follow `docs/developer/combined-efficiency-audits.md` so both audits share
-     one heavy baseline and reconcile cross-layer hand-offs without double
+   - Follow `docs/developer/audits/combined-efficiency-audits.md` so both audits
+     share one heavy baseline and reconcile cross-layer hand-offs without double
      counting:
      1. Build runtime artifacts once
         (`bun run agent:run --label build -- bun run build:runtime`) and
@@ -190,7 +190,7 @@ queue (honoring the combined audit's `overlap`, `shrinks`, `order`, and
    - Client SQLite chatter and mutation-lock reduction (immutable trust-pin
      memos, batched checkpoint reads, worker batching, trimmed tx wrappers).
 5. **Cleanup & ceiling ratcheting last** (retire confirmed unread OpenAPI 2xx
-   fields, tighten canary ceilings, refresh `docs/request-budgets.md`).
+   fields, tighten canary ceilings, refresh `docs/sync/request-budgets.md`).
 
 ## Phase 3: Execute Each Slice (Iterate & Ship)
 
