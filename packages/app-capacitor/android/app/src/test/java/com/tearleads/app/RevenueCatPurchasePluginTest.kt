@@ -1,6 +1,7 @@
 package com.tearleads.app
 
 import android.app.Activity
+import com.getcapacitor.PluginCall
 import com.getcapacitor.PluginMethod
 import com.getcapacitor.annotation.CapacitorPlugin
 import com.revenuecat.purchases.Offering
@@ -133,7 +134,13 @@ class RevenueCatPurchasePluginTest {
     @Test
     fun purchaseEntryPointRejectsMalformedProductChanges() {
         val cache = PreparedPackageCache<Package>()
-        cache.replace("team", fakePackage("team", "team-product"))
+        assertTrue(
+            cache.replaceIfCurrent(
+                cache.beginPreparation(),
+                "team",
+                fakePackage("team", "team-product"),
+            ),
+        )
         val calls = listOf(
             purchaseCall(packageId = null),
             purchaseCall(productId = null),
@@ -153,7 +160,13 @@ class RevenueCatPurchasePluginTest {
     @Test
     fun purchaseEntryPointConsumesOnlyTheExactPreparedPackage() {
         val cache = PreparedPackageCache<Package>()
-        cache.replace("team", fakePackage("team", "team-product"))
+        assertTrue(
+            cache.replaceIfCurrent(
+                cache.beginPreparation(),
+                "team",
+                fakePackage("team", "team-product"),
+            ),
+        )
         val mismatch = purchaseCall(productId = "stale-product")
         val plugin = configuredPlugin(cache)
 
@@ -166,7 +179,13 @@ class RevenueCatPurchasePluginTest {
     @Test
     fun purchaseEntryPointFailsClosedWithoutAnActivity() {
         val cache = PreparedPackageCache<Package>()
-        cache.replace("team", fakePackage("team", "team-product"))
+        assertTrue(
+            cache.replaceIfCurrent(
+                cache.beginPreparation(),
+                "team",
+                fakePackage("team", "team-product"),
+            ),
+        )
         val call = purchaseCall()
 
         configuredPlugin(cache).purchasePackage(call)
@@ -388,10 +407,11 @@ class RevenueCatPurchasePluginTest {
 
         purchaseClient.deliverNextOfferings()
         assertEquals("bridge-invalid", firstPrepare.rejectionCode)
-        assertNull(cache.consume("solo", "solo-product") { it.product.id })
 
         purchaseClient.deliverNextOfferings()
         assertTrue(secondPrepare.resolved)
+        assertNull(cache.consume("solo", "solo-product") { it.product.id })
+        assertEquals(team, cache.consume("team", "team-product") { it.product.id })
 
         val thirdPrepare = prepareCall("solo", "solo-product")
         plugin.preparePackage(thirdPrepare)
@@ -411,5 +431,7 @@ class RevenueCatPurchasePluginTest {
             PurchasesError(PurchasesErrorCode.NetworkError, "network error"),
         )
         assertEquals("bridge-invalid", fourthPrepare.rejectionCode)
+        purchaseClient.deliverNextOfferings()
+        assertTrue(fifthPrepare.resolved)
     }
 }
