@@ -99,6 +99,7 @@ function SearchScopeOptionControls(props: {
           onChange={props.onChangeSelectedFolderId}
           options={props.folderOptions}
           placeholder={SEARCH_LABELS.folderPickerPlaceholder}
+          portaled
           value={props.selectedFolderId ?? ""}
         />
         <label className="search-checkbox-label" htmlFor={subfoldersId}>
@@ -201,6 +202,7 @@ export function SearchToolbar(props: SearchToolbarProps) {
           className="search-type-select"
           onChange={props.onChangeDocumentKindFilter}
           options={documentTypeOptions}
+          portaled
           value={props.documentKindFilter}
         />
 
