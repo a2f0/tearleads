@@ -1,5 +1,9 @@
 import type { ContainerSystemSlot } from "@tearleads/validators/containerSystemSlot";
 import type { CreatedChildContainerState } from "../../../workflows/container-contents/container-state/types";
+import {
+  isVerifiedLocalRootReconciliationTarget,
+  isVerifiedLocalSystemReconciliationTarget,
+} from "../../../workflows/container-contents/remoteHydration";
 import { isRemoteBackedContainerState } from "../remoteEvents/remoteBackedContainerState";
 import type { ContainerWriteGuard } from "../remoteWrites/writeGeneration";
 import { updateContainerContentsSnapshot } from "../state";
@@ -119,6 +123,114 @@ function createdSystemContainerNeedsSync(
   );
 }
 
+async function canAdoptCreatedSystemContainerIntoTarget(input: {
+  readonly created: ContainerState;
+  readonly remoteTarget: ContainerState;
+  readonly state: ContainerContentsStoreState;
+}): Promise<boolean> {
+  const { created, remoteTarget, state } = input;
+  // Require a live verified creator role whenever folding into the
+  // acknowledged session root's system slot or from a pre-login container.
+  if (
+    !created.container.organizationId ||
+    remoteTarget.container.parentId === state.runtime.auth.rootContainerId
+  ) {
+    return isVerifiedLocalSystemReconciliationTarget({
+      remoteSystemState: remoteTarget,
+      state,
+    });
+  }
+  return true;
+}
+
+async function canRebaseCreatedSystemContainerOntoRoot(input: {
+  readonly created: ContainerState;
+  readonly remoteRoot: ContainerState;
+  readonly state: ContainerContentsStoreState;
+}): Promise<boolean> {
+  const { created, remoteRoot, state } = input;
+  if (
+    !created.container.organizationId ||
+    remoteRoot.container.id === state.runtime.auth.rootContainerId
+  ) {
+    return isVerifiedLocalRootReconciliationTarget({
+      remoteRootState: remoteRoot,
+      state,
+    });
+  }
+  return true;
+}
+
+async function adoptVerifiedSystemTarget(input: {
+  readonly created: CreatedChildContainerState;
+  readonly isCurrent: ContainerWriteGuard;
+  readonly remoteTarget: ContainerState;
+  readonly state: ContainerContentsStoreState;
+}): Promise<boolean> {
+  const { created, isCurrent, remoteTarget, state } = input;
+  if (
+    !(await canAdoptCreatedSystemContainerIntoTarget({
+      created: created.containerState,
+      remoteTarget,
+      state,
+    }))
+  ) {
+    return false;
+  }
+  if (!isCurrent()) return false;
+  await reconcileCreatedSystemContainerIntoTarget({
+    created,
+    isCurrent,
+    remoteTarget,
+    state,
+  });
+  return true;
+}
+
+async function rebaseAndAdoptCreatedSystemContainer(input: {
+  readonly created: CreatedChildContainerState;
+  readonly isCurrent: ContainerWriteGuard;
+  readonly remoteRoot: ContainerState;
+  readonly state: ContainerContentsStoreState;
+  readonly systemSlot: ContainerSystemSlot;
+}): Promise<{ adopted: boolean; containerState: ContainerState } | null> {
+  const { created, isCurrent, remoteRoot, state, systemSlot } = input;
+  if (
+    !(await canRebaseCreatedSystemContainerOntoRoot({
+      created: created.containerState,
+      remoteRoot,
+      state,
+    }))
+  ) {
+    return null;
+  }
+  if (!isCurrent()) return null;
+  await rebaseCreatedSystemContainerOntoRemoteRoot({
+    created,
+    isCurrent,
+    remoteRoot,
+    state,
+  });
+  if (!isCurrent()) return null;
+  const remoteTarget = findSystemContainerCreatedAfterRemoteHydrationTarget(
+    state,
+    systemSlot,
+    created.containerState,
+  );
+  if (
+    remoteTarget &&
+    (await adoptVerifiedSystemTarget({
+      created,
+      isCurrent,
+      remoteTarget,
+      state,
+    }))
+  ) {
+    return isCurrent() ? { adopted: true, containerState: remoteTarget } : null;
+  }
+  return null;
+}
+
 export async function finalizeCreatedSystemContainer(input: {
   created: CreatedChildContainerState;
   logLabel: string;
@@ -132,18 +244,20 @@ export async function finalizeCreatedSystemContainer(input: {
   // Keep the no-target check and local insertion in one synchronous turn. If
   // we yielded between them, remote root hydration could delete the captured
   // parent in that gap and this create would land as an orphan afterward.
-  let remoteTarget = findSystemContainerCreatedAfterRemoteHydrationTarget(
+  const remoteTarget = findSystemContainerCreatedAfterRemoteHydrationTarget(
     state,
     systemSlot,
     created.containerState,
   );
-  if (remoteTarget) {
-    await reconcileCreatedSystemContainerIntoTarget({
+  if (
+    remoteTarget &&
+    (await adoptVerifiedSystemTarget({
       created,
       isCurrent,
       remoteTarget,
       state,
-    });
+    }))
+  ) {
     return isCurrent() ? { adopted: true, containerState: remoteTarget } : null;
   }
 
@@ -152,29 +266,14 @@ export async function finalizeCreatedSystemContainer(input: {
   // instead of leaving the candidate under the deleted pre-auth root.
   const remoteRoot = findCreatedSystemContainerRebaseRoot({ created, state });
   if (remoteRoot) {
-    await rebaseCreatedSystemContainerOntoRemoteRoot({
+    const adoptedAfterRebase = await rebaseAndAdoptCreatedSystemContainer({
       created,
       isCurrent,
       remoteRoot,
       state,
-    });
-    if (!isCurrent()) return null;
-    remoteTarget = findSystemContainerCreatedAfterRemoteHydrationTarget(
-      state,
       systemSlot,
-      created.containerState,
-    );
-    if (remoteTarget) {
-      await reconcileCreatedSystemContainerIntoTarget({
-        created,
-        isCurrent,
-        remoteTarget,
-        state,
-      });
-      return isCurrent()
-        ? { adopted: true, containerState: remoteTarget }
-        : null;
-    }
+    });
+    if (adoptedAfterRebase) return adoptedAfterRebase;
   }
 
   if (!isCurrent()) return null;

@@ -48,6 +48,7 @@ interface DestinationRoleStore {
   hydration: OfflineHydrationState;
   readonly offlineRoles: Map<string, OfflineSessionRole>;
   readonly ordinary: Map<string, DestinationRole>;
+  readonly reportedReconcileIncidents: Set<string>;
   readonly resetEpochByOrg: Map<string, number>;
 }
 
@@ -55,6 +56,7 @@ interface DestinationRoleStore {
 type DestinationIdentity = Pick<RemoteContainer, "id" | "organizationId">;
 const storesByDatabase = new WeakMap<ExecSql, DestinationRoleStore>();
 const MAX_ROLES = 1_000;
+const MAX_REPORTED_RECONCILE_INCIDENTS = 256;
 
 function destinationKey(identity: DestinationIdentity): string {
   return JSON.stringify([identity.organizationId, identity.id]);
@@ -71,11 +73,45 @@ function getOrCreateDestinationRoleStore(
       hydration: { status: "idle" },
       offlineRoles: new Map(),
       ordinary: new Map(),
+      reportedReconcileIncidents: new Set(),
       resetEpochByOrg: new Map(),
     };
     storesByDatabase.set(canonical, store);
   }
   return store;
+}
+
+export function hasReportedReconcileIncident(
+  execSql: ExecSql,
+  key: string,
+): boolean {
+  return (
+    storesByDatabase
+      .get(resolveCanonicalExecSql(execSql))
+      ?.reportedReconcileIncidents.has(key) ?? false
+  );
+}
+
+export function recordReportedReconcileIncident(
+  execSql: ExecSql,
+  key: string,
+): void {
+  const reported =
+    getOrCreateDestinationRoleStore(execSql).reportedReconcileIncidents;
+  if (reported.size >= MAX_REPORTED_RECONCILE_INCIDENTS && !reported.has(key)) {
+    const oldest = reported.values().next().value;
+    if (oldest !== undefined) reported.delete(oldest);
+  }
+  reported.add(key);
+}
+
+export function clearReportedReconcileIncident(
+  execSql: ExecSql,
+  key: string,
+): void {
+  storesByDatabase
+    .get(resolveCanonicalExecSql(execSql))
+    ?.reportedReconcileIncidents.delete(key);
 }
 
 export function captureSessionRoleResetEpoch(
@@ -266,6 +302,84 @@ export function clearSessionRolesForOrganization(
   deleteKeysWithPrefix(store.offlineRoles, prefix);
   deleteKeysWithPrefix(store.fixed, prefix);
   deleteKeysWithPrefix(store.ordinary, prefix);
+  for (const key of [...store.reportedReconcileIncidents]) {
+    if (key.includes(`:${organizationId}:`)) {
+      store.reportedReconcileIncidents.delete(key);
+    }
+  }
+}
+
+/**
+ * Whether an online startup or root-lane hydration must run an unwatermarked
+ * full root listing so the acknowledged remote root is cryptographically
+ * verified: true when `verified_session_roots` has no verified role yet (e.g.
+ * upgraded install or failed persist), or when pending stale-root recovery /
+ * pre-login container folding requires a live in-memory verified role.
+ */
+export function acknowledgedRootNeedsVerification(state: {
+  readonly containersById: ReadonlyMap<
+    string,
+    {
+      readonly container: {
+        readonly metadataDocumentId?: string | null | undefined;
+        readonly organizationId?: string | null | undefined;
+        readonly parentId: string | null;
+        readonly systemSlot?: string | null | undefined;
+      };
+    }
+  >;
+  readonly runtime: {
+    readonly auth: {
+      readonly organizationId?: string | null | undefined;
+      readonly rootContainerId?: string | null | undefined;
+      readonly userId?: string | null | undefined;
+    };
+    readonly infra: { readonly execSql: ExecSql };
+    readonly state: { readonly containerId: string | null };
+  };
+}): boolean {
+  const { organizationId, rootContainerId, userId } = state.runtime.auth;
+  if (!organizationId || !rootContainerId || !userId) return false;
+  const rootEntry = state.containersById.get(rootContainerId);
+  if (!rootEntry) return false;
+  const { container } = rootEntry;
+  if (
+    container.parentId !== null ||
+    container.systemSlot ||
+    !container.metadataDocumentId ||
+    container.organizationId !== organizationId
+  ) {
+    return false;
+  }
+  const identity = { id: rootContainerId, organizationId };
+  if (
+    !isVerifiedSessionRootContainer(
+      state.runtime.infra.execSql,
+      identity,
+      userId,
+    )
+  ) {
+    return true;
+  }
+  if (cachedDestinationRole(state.runtime.infra.execSql, identity)) {
+    return false;
+  }
+  const activeContainerId = state.runtime.state.containerId;
+  if (
+    activeContainerId !== null &&
+    !state.containersById.has(activeContainerId)
+  ) {
+    return true;
+  }
+  for (const entry of state.containersById.values()) {
+    if (
+      !entry.container.organizationId &&
+      !entry.container.metadataDocumentId
+    ) {
+      return true;
+    }
+  }
+  return false;
 }
 
 /**

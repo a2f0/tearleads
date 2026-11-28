@@ -1,5 +1,6 @@
 import type { ContainerParentLaneIdsPage } from "@tearleads/validators/response";
 import { changesDiscoveryOrder } from "../../documentDiscovery/publicationWatermark";
+import { acknowledgedRootNeedsVerification } from "../destination/destinationRoleCache";
 import {
   hasUnusableContinuation,
   queueNextPage,
@@ -27,6 +28,13 @@ function needsFullRootListing(
     !held ||
     held.container.serverCreatedAt == null ||
     held.container.metadataDocumentId == null
+  ) {
+    return true;
+  }
+  if (
+    item.id === state.runtime.auth.rootContainerId &&
+    item.organizationId === state.runtime.auth.organizationId &&
+    acknowledgedRootNeedsVerification(state)
   ) {
     return true;
   }

@@ -1,43 +1,14 @@
 import { KeyingVerificationError } from "@tearleads/crypto";
 import { reportKeyingVerificationErrorInCauseChain } from "../../../../data/shared/securityIncidents";
 import {
-  type ExecSql,
-  resolveCanonicalExecSql,
-} from "../../../../data/sqlite/sqlSchema";
-import {
   assertVerifiedSessionRootRole,
   cachedDestinationRole,
   captureSessionRoleResetEpoch,
+  clearReportedReconcileIncident,
+  hasReportedReconcileIncident,
+  recordReportedReconcileIncident,
 } from "../destination/destinationRoleCache";
 import type { ContainerState, RemoteContainerHydrationState } from "../types";
-
-const reportedReconcileIncidents = new WeakMap<ExecSql, Set<string>>();
-
-function hasReportedReconcileIncident(execSql: ExecSql, key: string): boolean {
-  return (
-    reportedReconcileIncidents
-      .get(resolveCanonicalExecSql(execSql))
-      ?.has(key) ?? false
-  );
-}
-
-function recordReportedReconcileIncident(execSql: ExecSql, key: string): void {
-  const canonical = resolveCanonicalExecSql(execSql);
-  let reported = reportedReconcileIncidents.get(canonical);
-  if (!reported) {
-    reported = new Set<string>();
-    reportedReconcileIncidents.set(canonical, reported);
-  }
-  if (reported.size >= 256 && !reported.has(key)) {
-    const oldest = reported.values().next().value;
-    if (oldest !== undefined) reported.delete(oldest);
-  }
-  reported.add(key);
-}
-
-function clearReportedReconcileIncident(execSql: ExecSql, key: string): void {
-  reportedReconcileIncidents.get(resolveCanonicalExecSql(execSql))?.delete(key);
-}
 
 async function reportReconcileMismatch(input: {
   readonly container: ContainerState["container"];

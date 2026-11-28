@@ -5,6 +5,7 @@ import type {
 
 export function createContainerParentHydrationQueue(input: {
   containerIds: Iterable<string>;
+  forceFullRootListing?: boolean | undefined;
   parentIds?: Iterable<string | null> | undefined;
   resetAllLaneWatermarks?: boolean | undefined;
   resetRootLaneWatermark?: boolean | undefined;
@@ -38,6 +39,19 @@ export function createContainerParentHydrationQueue(input: {
       return;
     }
     lanes.push({ parentId });
+    if (parentId === null && input.forceFullRootListing) {
+      // Unwatermarked full root listing guarantees an unchanged acknowledged
+      // root still runs verifyRemoteContainerDestination (e.g. after upgrade
+      // or before cold-start stale-root / pre-login reconciliation).
+      lanes.push({
+        membershipOnly: true,
+        parentId,
+        rootMembershipSweepId: 1,
+        skipWatermarkWrite: true,
+        watermark: null,
+      });
+      return;
+    }
     // Ordinary discovery refreshes also list the top-level lane from no
     // watermark, for its membership alone. Request ids-only first so steady
     // reconnects avoid resolving full summaries for already-held roots; the

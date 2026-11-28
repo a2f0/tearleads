@@ -1,3 +1,4 @@
+import { acknowledgedRootNeedsVerification } from "./destination/destinationRoleCache";
 import { createContainerChildIndex } from "./lanes/childIndex";
 import { createContainerParentHydrationQueue } from "./lanes/parentLaneQueue";
 import {
@@ -74,6 +75,7 @@ export async function hydrateRemoteContainers(input: {
   const { lanes, queueParentLane, unmarkSkippedParentLane } =
     createContainerParentHydrationQueue({
       containerIds: state.containersById.keys(),
+      forceFullRootListing: acknowledgedRootNeedsVerification(state),
       parentIds: input.parentIds,
       resetAllLaneWatermarks: input.resetAllLaneWatermarks,
       resetRootLaneWatermark: input.resetRootLaneWatermark,

@@ -5,10 +5,7 @@ import {
   type ExecSql,
 } from "../../../workflows/container-contents/containerPersistence";
 import { hasStartupDocumentSyncWork } from "../../../workflows/container-contents/documentPriming";
-import {
-  cachedDestinationRole,
-  isVerifiedSessionRootContainer,
-} from "../../../workflows/container-contents/remoteHydration";
+import { acknowledgedRootNeedsVerification } from "../../../workflows/container-contents/remoteHydration";
 import { isDatabaseUnavailableError } from "../../../workflows/container-contents/syncLane";
 
 const STARTUP_REMOTE_HYDRATION_FRESH_MS = 15 * 60_000;
@@ -59,42 +56,6 @@ function shouldHydrateUnmarkedStartupRoot(
   return state.containersById.size === 0;
 }
 
-function acknowledgedRootNeedsStartupVerification(
-  state: StartupHydrationState,
-): boolean {
-  const { organizationId, rootContainerId, userId } = state.runtime.auth;
-  if (!organizationId || !rootContainerId || !userId) return false;
-  const rootEntry = state.containersById.get(rootContainerId);
-  if (!rootEntry) return false;
-  const { container } = rootEntry;
-  if (
-    container.parentId !== null ||
-    container.systemSlot ||
-    !container.metadataDocumentId ||
-    container.organizationId !== organizationId
-  ) {
-    return false;
-  }
-  const identity = { id: rootContainerId, organizationId };
-  if (
-    !isVerifiedSessionRootContainer(
-      state.runtime.infra.execSql,
-      identity,
-      userId,
-    )
-  ) {
-    return true;
-  }
-  // Stale-root recovery requires a live in-memory verified role (not only the
-  // durable offline table), so re-hydrate the root lane when recovery is due.
-  const activeContainerId = state.runtime.state.containerId;
-  return (
-    activeContainerId !== null &&
-    !state.containersById.has(activeContainerId) &&
-    !cachedDestinationRole(state.runtime.infra.execSql, identity)
-  );
-}
-
 async function getStaleStartupRemoteHydrationParentIds(
   state: StartupHydrationState,
   isCurrent?: (() => boolean) | undefined,
@@ -111,7 +72,7 @@ async function getStaleStartupRemoteHydrationParentIds(
   }
   const nowMs = Date.now();
   const rootCheckRecord = checkRecords[0];
-  const needsRootVerification = acknowledgedRootNeedsStartupVerification(state);
+  const needsRootVerification = acknowledgedRootNeedsVerification(state);
   state.rootLaneHydrated =
     !needsRootVerification &&
     Boolean(
