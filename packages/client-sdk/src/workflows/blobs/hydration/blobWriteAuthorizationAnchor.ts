@@ -10,6 +10,10 @@ import {
   resolveEventContainerPaths,
 } from "../../../data/keyingProjectionVerification";
 
+// `blobKekTargets.documentManifestHashes` is the exact set of document
+// manifests bound into `blobAccessManifestHash` when the blob write header was
+// signed, so the union of their lineage floors is the exact floor set the
+// writer already observed at write time.
 function collectAnchoredFloorHashes(input: {
   readonly anchoredManifests: readonly VerifiedDocumentLinkSetManifest[];
   readonly documentManifestByHash: ReadonlyMap<

@@ -29,7 +29,7 @@ import {
 import { createResponse } from "../../../../test/helpers/data/documentResponseFixtures";
 import { createTestTrustedUserIdentity } from "../../../../test/helpers/data/trustedUserIdentity";
 import { createBlobAttachmentServiceFixture } from "../../../../test/helpers/workflows/blobAttachmentServiceFixture";
-import { createFixtureBinding } from "../../../../test/helpers/workflows/blobHydrationFixture";
+import { stagedBindingSummary } from "../../../../test/helpers/workflows/blobHydrationFixture";
 import { prepareBlobEncryption } from "../../../data/blobs/attachments/crypto";
 import type { BlobBytes } from "../../../data/blobs/blobContracts";
 import { unwrapContainerKekPath } from "../../../data/documents/shared/containerKek";
@@ -203,7 +203,7 @@ test("rejects blob write authorization citing an unrelated same-org container", 
     slotId,
   });
   if (!uploaded) throw new Error("Expected uploaded attachment");
-  const authenticBinding = createFixtureBinding({ uploaded } as never);
+  const authenticBinding = stagedBindingSummary(uploaded);
 
   const malloryKeksA = await unwrapContainerKekPath({
     execSql: malloryDb.execSql,

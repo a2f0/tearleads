@@ -250,6 +250,7 @@ async function verifyPreparedBundle(
 ): Promise<VerifiedDocumentLinkSetManifest> {
   const previousFloors = await resolveStoredDocumentPreviousFloors({
     floorsByDocumentHash: input.containerContext.documentFloorsByHash,
+    lineageByHash: input.containerContext.manifestLineageByHash,
     loadContainerManifest: (hash) =>
       loadVerifiedContainerHead(input.containerContext, hash),
     loadDocumentHistory: (documentId) =>

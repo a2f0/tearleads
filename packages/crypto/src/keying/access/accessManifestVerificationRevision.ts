@@ -5,4 +5,4 @@
  * accept less: servers key their persisted verification markers to it, so a
  * bump makes every stored history re-verify under the tightened rules.
  */
-export const ACCESS_MANIFEST_VERIFICATION_REVISION = 1;
+export const ACCESS_MANIFEST_VERIFICATION_REVISION = 2;

@@ -37,32 +37,22 @@ export function recordStoredDocumentFloors(input: {
   return nextFloors;
 }
 
-/**
- * Resolves the cumulative container head floor map for `previousManifest`.
- * On a cold chain walk `floorsByDocumentHash` hits in O(1); when `previousManifest`
- * bypassed predecessor walks via a verification marker, this walks the document's
- * retained history once from a single bulk query back to the nearest cached
- * floor or genesis so floors for previously unlinked containers are preserved.
- */
-export async function resolveStoredDocumentPreviousFloors(input: {
+async function collectUncachedDocumentChain(input: {
   readonly floorsByDocumentHash: DocumentFloorsByHash;
-  readonly loadContainerManifest: LoadManifest;
   readonly loadDocumentHistory: (
     documentId: string,
   ) => Promise<ReadonlyMap<string, VerifiedDocumentLinkSetManifest>>;
-  readonly previousManifest: VerifiedDocumentLinkSetManifest | null;
-}): Promise<Map<string, VerifiedContainerAccessManifest>> {
-  const previous = input.previousManifest;
-  if (!previous) return new Map();
-  const cached = input.floorsByDocumentHash.get(previous.manifestHash);
-  if (cached) return cached;
-
+  readonly previous: VerifiedDocumentLinkSetManifest;
+}): Promise<{
+  readonly baseFloors: ReadonlyMap<string, VerifiedContainerAccessManifest>;
+  readonly chain: VerifiedDocumentLinkSetManifest[];
+}> {
   const historyByHash = await input.loadDocumentHistory(
-    previous.state.documentId,
+    input.previous.state.documentId,
   );
   const chain: VerifiedDocumentLinkSetManifest[] = [];
   const visited = new Set<string>();
-  let current: VerifiedDocumentLinkSetManifest | undefined = previous;
+  let current: VerifiedDocumentLinkSetManifest | undefined = input.previous;
   let baseFloors: ReadonlyMap<string, VerifiedContainerAccessManifest> =
     new Map();
 
@@ -93,15 +83,74 @@ export async function resolveStoredDocumentPreviousFloors(input: {
   }
 
   chain.reverse();
+  return { baseFloors, chain };
+}
+
+async function foldDocumentManifestFloors(input: {
+  readonly lineageByHash: StoredManifestLineage;
+  readonly loadContainerManifest: LoadManifest;
+  readonly manifest: VerifiedDocumentLinkSetManifest;
+  readonly previousFloors: ReadonlyMap<string, VerifiedContainerAccessManifest>;
+}): Promise<Map<string, VerifiedContainerAccessManifest>> {
+  const nextFloors = new Map(input.previousFloors);
+  for (const hash of input.manifest.event.event.dependencyManifestHashes) {
+    const containerHead = await input.loadContainerManifest(hash);
+    const existingFloor = nextFloors.get(containerHead.state.containerId);
+    if (
+      existingFloor &&
+      existingFloor.manifestHash !== containerHead.manifestHash &&
+      !(await storedManifestDescendsFrom({
+        selected: containerHead,
+        floor: existingFloor,
+        loadManifest: input.loadContainerManifest,
+        lineageByHash: input.lineageByHash,
+      }))
+    ) {
+      throw new KeyingVerificationError(
+        "rollback",
+        "document event cites a container head that does not descend from the head an earlier signed document statement already proved current",
+      );
+    }
+    nextFloors.set(containerHead.state.containerId, containerHead);
+  }
+  return nextFloors;
+}
+
+/**
+ * Resolves the cumulative container head floor map for `previousManifest`.
+ * On a cold chain walk `floorsByDocumentHash` hits in O(1); when `previousManifest`
+ * bypassed predecessor walks via a verification marker, this walks the document's
+ * retained history once from a single bulk query back to the nearest cached
+ * floor or genesis so floors for previously unlinked containers are preserved.
+ */
+export async function resolveStoredDocumentPreviousFloors(input: {
+  readonly floorsByDocumentHash: DocumentFloorsByHash;
+  readonly lineageByHash: StoredManifestLineage;
+  readonly loadContainerManifest: LoadManifest;
+  readonly loadDocumentHistory: (
+    documentId: string,
+  ) => Promise<ReadonlyMap<string, VerifiedDocumentLinkSetManifest>>;
+  readonly previousManifest: VerifiedDocumentLinkSetManifest | null;
+}): Promise<Map<string, VerifiedContainerAccessManifest>> {
+  const previous = input.previousManifest;
+  if (!previous) return new Map();
+  const cached = input.floorsByDocumentHash.get(previous.manifestHash);
+  if (cached) return cached;
+
+  const { baseFloors, chain } = await collectUncachedDocumentChain({
+    floorsByDocumentHash: input.floorsByDocumentHash,
+    loadDocumentHistory: input.loadDocumentHistory,
+    previous,
+  });
   let runningFloors = new Map(baseFloors);
   for (const manifest of chain) {
-    const nextFloors = new Map(runningFloors);
-    for (const hash of manifest.event.event.dependencyManifestHashes) {
-      const containerHead = await input.loadContainerManifest(hash);
-      nextFloors.set(containerHead.state.containerId, containerHead);
-    }
-    input.floorsByDocumentHash.set(manifest.manifestHash, nextFloors);
-    runningFloors = nextFloors;
+    runningFloors = await foldDocumentManifestFloors({
+      lineageByHash: input.lineageByHash,
+      loadContainerManifest: input.loadContainerManifest,
+      manifest,
+      previousFloors: runningFloors,
+    });
+    input.floorsByDocumentHash.set(manifest.manifestHash, runningFloors);
   }
   return runningFloors;
 }

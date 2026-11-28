@@ -118,6 +118,9 @@ async function recordSnapshotContainerEvidence(input: {
       }
     }
   }
+  // Snapshot/checkpoint endpoints intentionally truncate earlier predecessors
+  // already verified by this device when the local checkpoint was recorded;
+  // floors on this path therefore anchor at the pinned snapshot's citations.
   return [...event.event.dependencyManifestHashes];
 }
 
