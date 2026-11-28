@@ -28,7 +28,7 @@ per pass;
 Because several local saves can merge into one upload, attribution is
 **per upload**, not per keystroke.
 
-When the client syncs through `POST /documents/:documentId/sync`, it splits
+When the client syncs through `POST /documents/{documentId}/sync`, it splits
 each outgoing update into an encrypted payload and visible signed metadata
 ([update encryption](../packages/client-sdk/src/data/documents/shared/crypto.ts)):
 
@@ -38,11 +38,11 @@ each outgoing update into an encrypted payload and visible signed metadata
   [content key](glossary/keys.md#content-key) for `contentKeyEpoch`, with a
   fresh 12-byte IV and a `contentKeyCommitment`. The server never decrypts it.
 - **Visible signed metadata**: `partialStartVersionVector`,
-  `partialEndVersionVector`, `dependencyVersionVector`, a record-key-derived
+  `partialEndVersionVector`, `dependencyVersionVector`, a per-record keyed
   `plaintextHash`, optional rotation-baseline segment fields, and a device-
-  signed `writeHeader` committing to the ciphertext hash, metadata hash,
-  access manifest hash, key-target hash, writer user ID, device ID, signing-key
-  fingerprint, and `signedAt`.
+  signed `writeHeader` committing to the `contentKeyEpoch`, ciphertext hash,
+  metadata hash, access manifest hash, key-target hash, writer user ID, device
+  ID, signing-key fingerprint, and `signedAt`.
 
 ![A local edit produces Loro operations tagged with peer ID and counter. The client encrypts the update bytes under a per-record key derived from the document DEK and signs a write header over the ciphertext hash, version-vector spans, dependency vector, and writer identity. The server verifies signatures, peer ownership, and dependencies without decrypting, and commits the ciphertext, spans, and signed header in one Postgres transaction.](diagrams/loro-update-envelope.svg)
 
@@ -126,8 +126,9 @@ filters void updates before surfacing attribution
 When a device holds no final void updates for the document, it reads the
 compact endpoint directly. When it holds any final void updates under its
 current judge, it pages `/attribution/ranges`, drops every range from a voided
-`updateId`, and compacts the remainder locally. Operations that only a void
-update claimed are left unattributed rather than credited to a voided writer.
+`updateId`, and compacts the remainder locally. Operations whose earliest
+covering upload was locally voided are left unattributed rather than credited
+to a voided writer (even if a later valid update also carried them).
 
 ## Joining attribution with local Loro state
 
@@ -180,17 +181,17 @@ writers when bounds are reached (see
 
 | Bound | Limit | Behavior past the limit |
 | --- | --- | --- |
-| Compact segments | 2,000 | API and void-filtered SDK rebuild stop and set `truncated: true`. Info omits contributors and blame, and row writers resolve nothing, so dropped segments cannot misclassify a peer. |
-| Range page size | 500 (default 100) | API rejects larger `limit` values with `400`. |
-| Ranges paged by client | 20,000 | Void-filtered compact rebuild stops with `truncated: true`; History treats the document as having no upload-time ranges. |
-| Character blame scan | 50,000 UTF-16 units | `computeDocumentBlame` returns `null` so large notes do not stall opening Document Info; contributor op counts remain available. |
-| Verified raw history | 20,000 updates | `verifyHistory` returns `unavailable` with reason `too_large`. |
+| Compact segments | 2,000 (`MAX_COMPACT_ATTRIBUTION_SEGMENTS`) | API and void-filtered SDK rebuild stop and set `truncated: true`. Info omits contributors and blame, and row writers resolve nothing, so dropped segments cannot misclassify a peer. |
+| Range page size | 500, default 100 (`MAX_ATTRIBUTION_RANGE_LIMIT`) | API rejects larger `limit` values with `400`. |
+| Ranges paged by client | 20,000 (`MAX_RANGES`) | Void-filtered compact rebuild stops with `truncated: true`; History treats the document as having no upload-time ranges. |
+| Character blame scan | 50,000 UTF-16 units (`MAX_BLAME_CHARACTER_COUNT`) | `computeDocumentBlame` returns `null` so large notes do not stall opening Document Info; contributor op counts remain available. |
+| Verified raw history | 20,000 updates (`MAX_VERIFIED_HISTORY_UPDATES`) | `verifyHistory` returns `unavailable` with reason `too_large`. |
 
 When attribution is incomplete, the UI distinguishes three cases:
 
-- **Unattributed**: local edits not yet synced, operations whose only covering
-  upload was locally voided, or map fields whose peer spans conflicting signing
-  identities.
+- **Unattributed**: local edits not yet synced, operations whose earliest
+  covering upload was locally voided, or map fields whose peer spans
+  conflicting signing identities.
 - **(re-asserted)**: ranges with `authorityKind: "baseline"`, identifying the
   signed uploader of a rotation baseline rather than the original author.
 - **Unavailable or truncated**: offline, unsynced, or over-limit documents omit
@@ -211,8 +212,9 @@ locally verified per-upload ranges
 ### What attribution proves and does not prove
 
 - **Proves**: which signing key signed the upload that first delivered a range
-  of `(peerId, counter)` operations in server commit order (verified
-  end-to-end when confirmed by `verifyHistory`).
+  of `(peerId, counter)` operations among the updates the server served in
+  commit order (authenticated client-side when confirmed by `verifyHistory`,
+  subject to the server-omission limit below).
 - **Does not prove who typed an edit**: an authorized uploader's batch can
   carry operations created by another peer, and `baseline` segments only prove
   who signed the re-assertion.
