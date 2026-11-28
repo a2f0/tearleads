@@ -93,6 +93,13 @@ export function resolveAnchoredBlobWriteContainerPaths(input: {
       "Attachment blob write authorization belongs to another organization",
     );
   }
+  // A blob may be bound to multiple documents (so `documentManifestHashes` can
+  // include other documents not in this projection), and historical blobs
+  // legitimately anchor to the historical manifest they were written under
+  // (while `assertAttachmentBindingVerified` separately verifies the active
+  // binding). Requiring at least one verified manifest for this document plus
+  // matching targets/leaves blocks cross-container same-org forgery while
+  // preserving multi-document and historical attachment decryption.
   const anchoredManifests = input.blobKekTargets.documentManifestHashes
     .map((hash) => input.authorization.documentManifestByHash.get(hash))
     .filter(

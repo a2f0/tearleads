@@ -98,10 +98,15 @@ async function foldDocumentManifestFloors(input: {
   readonly loadContainerManifest: LoadManifest;
   readonly manifest: VerifiedDocumentLinkSetManifest;
   readonly previousFloors: ReadonlyMap<string, VerifiedContainerAccessManifest>;
+  readonly seenHeadsByHash: Map<string, VerifiedContainerAccessManifest>;
 }): Promise<Map<string, VerifiedContainerAccessManifest>> {
   const nextFloors = new Map(input.previousFloors);
   for (const hash of input.manifest.event.event.dependencyManifestHashes) {
-    const containerHead = await input.loadContainerManifest(hash);
+    let containerHead = input.seenHeadsByHash.get(hash);
+    if (!containerHead) {
+      containerHead = await input.loadContainerManifest(hash);
+      input.seenHeadsByHash.set(hash, containerHead);
+    }
     const existingFloor = nextFloors.get(containerHead.state.containerId);
     if (
       existingFloor &&
@@ -154,12 +159,16 @@ export async function resolveStoredDocumentPreviousFloors(input: {
     previous,
   });
   let runningFloors = new Map(baseFloors);
+  const seenHeadsByHash = new Map<string, VerifiedContainerAccessManifest>(
+    [...baseFloors.values()].map((head) => [head.manifestHash, head]),
+  );
   for (const manifest of chain) {
     runningFloors = await foldDocumentManifestFloors({
       lineageByHash: input.lineageByHash,
       loadContainerManifest: input.loadContainerManifest,
       manifest,
       previousFloors: runningFloors,
+      seenHeadsByHash,
     });
     input.floorsByDocumentHash.set(manifest.manifestHash, runningFloors);
   }

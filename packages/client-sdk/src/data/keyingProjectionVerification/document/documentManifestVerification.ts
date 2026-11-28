@@ -135,9 +135,13 @@ function seedFallbackDocumentFloors(input: {
       manifestsByHash.set(manifest.manifestHash, manifest);
     }
   }
+  // `fallbackFloorManifestHashes` walks from newest manifest back to genesis,
+  // so keeping the first head seen per container preserves the highest floor.
   for (const hash of input.fallbackFloorManifestHashes) {
     const head = manifestsByHash.get(hash);
-    if (head) input.target.set(head.state.containerId, head);
+    if (head && !input.target.has(head.state.containerId)) {
+      input.target.set(head.state.containerId, head);
+    }
   }
 }
 
@@ -187,8 +191,13 @@ function resolveDocumentEventContainerPaths(input: {
   const verifiedPrevious = input.previousManifest
     ? input.bundleInput.verifiedByHash.get(input.previousManifest.manifestHash)
     : undefined;
-  const previousFloors = verifiedPrevious
-    ? input.bundleInput.floorsByDocumentHash?.get(verifiedPrevious.manifestHash)
+  // Look up seeded floors by previousManifest.manifestHash directly so a
+  // checkpoint-pinned predecessor in trustedPredecessorByHash also enforces
+  // its cited container head floors on successors.
+  const previousFloors = input.previousManifest
+    ? input.bundleInput.floorsByDocumentHash?.get(
+        input.previousManifest.manifestHash,
+      )
     : undefined;
   const floorManifestHashes =
     !previousFloors && verifiedPrevious
