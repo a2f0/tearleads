@@ -15,6 +15,7 @@ import { APP_DOCUMENT_PROJECTOR_DEFINITIONS } from "../../../../document-types/p
 import { getDocumentTypeDefinition } from "../../../../document-types/registry";
 import { useTearleads } from "../../../../providers/sdk/TearleadsProvider";
 import { localDocumentHistory } from "../../../../stores/document-history/documentHistoryMachine";
+import type { DocumentHistoryAttributionSegments } from "../../../../stores/document-history/documentHistoryWriter";
 import { DocumentHistoryViewContext } from "../../../../stores/document-history/historicalDocumentView";
 import {
   type DocumentHistoryControls,
@@ -29,6 +30,7 @@ import {
   type DocumentAttributionRanges,
   useDocumentAttributionRanges,
 } from "../../../../stores/documents/useDocumentAttributionRanges";
+import { useDocumentAttributionSegments } from "../../../../stores/documents/useDocumentRowWriters";
 import { EXPLORER_LABELS } from "../../labels";
 import type { ExplorerAttributionUserLabelResolver } from "../attributionDisplay";
 import { useExplorerDocumentSummary } from "../document/useExplorerDocumentSummary";
@@ -78,6 +80,8 @@ function DocumentAtStop(params: {
 }
 
 interface DocumentHistoryBodyProps {
+  /** Compact server edit-attribution segments for the live document. */
+  attributionSegments: DocumentHistoryAttributionSegments;
   attributionUserLabelResolver:
     | ExplorerAttributionUserLabelResolver
     | undefined;
@@ -105,6 +109,7 @@ function ReadyDocumentHistory(
   return (
     <>
       <SelectedStopTimeline
+        attributionSegments={params.attributionSegments}
         attributionUserLabelResolver={params.attributionUserLabelResolver}
         controls={params.controls}
         copyControl={params.copyControl}
@@ -157,17 +162,27 @@ function DocumentHistoryBody(params: DocumentHistoryBodyProps) {
   return <ReadyDocumentHistory {...params} state={state} />;
 }
 
+const NO_ATTRIBUTION_SEGMENTS: DocumentHistoryAttributionSegments = [];
+
 /**
- * The body under the live document, with its upload ranges read here: above
- * the body's reload, so loading newer edits or restoring a version keeps
- * what was read instead of reading every page again.
+ * The body under the live document, with its upload ranges and compact edit
+ * attribution read here: above the body's reload, so loading newer edits or
+ * restoring a version keeps what was read instead of reading every page again.
  */
 function LiveDocumentHistoryBody(
-  params: Omit<DocumentHistoryBodyProps, "uploads">,
+  params: Omit<DocumentHistoryBodyProps, "attributionSegments" | "uploads">,
 ) {
   // When the server stored the upload behind each run of operations.
   const uploads = useDocumentAttributionRanges(true);
-  return <DocumentHistoryBody {...params} uploads={uploads} />;
+  // Who uploaded each run of operations, shared by the heatmap and caption.
+  const attributionSegments = useDocumentAttributionSegments(true);
+  return (
+    <DocumentHistoryBody
+      {...params}
+      attributionSegments={attributionSegments}
+      uploads={uploads}
+    />
+  );
 }
 
 /**
@@ -295,7 +310,11 @@ function AdmittedDocumentHistory(params: {
           <LiveDocumentHistoryBody {...body} />
         </LiveDocument>
       ) : (
-        <DocumentHistoryBody {...body} uploads={null} />
+        <DocumentHistoryBody
+          {...body}
+          attributionSegments={NO_ATTRIBUTION_SEGMENTS}
+          uploads={null}
+        />
       )}
     </>
   );
