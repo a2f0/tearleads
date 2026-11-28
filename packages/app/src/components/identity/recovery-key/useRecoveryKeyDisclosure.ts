@@ -1,4 +1,4 @@
-import { useLayoutEffect, useReducer, useRef } from "react";
+import { useLayoutEffect, useMemo, useReducer, useRef } from "react";
 import type { PasswordKeychain } from "../../../host/PasswordKeychain";
 import {
   identityKeychainEntry,
@@ -181,9 +181,9 @@ async function performDisclosure(params: {
 }
 
 /**
- * Tracks the live identity, active state, and option revocation epoch so
+ * Tracks the live identity, active state, and per-action revocation epoch so
  * in-flight async exports never report feedback after the identity switches or
- * the action is removed from the configured options.
+ * their own action is removed from the configured options.
  */
 function useDisclosureCompletionGuard(
   active: boolean,
@@ -194,15 +194,18 @@ function useDisclosureCompletionGuard(
   const currentIdentityRef = useRef(signingFingerprint);
   const activeRef = useRef(active);
   const optionByActionRef = useRef(optionByAction);
-  const revocationEpochRef = useRef(0);
+  const revokedEpochByActionRef = useRef(
+    new Map<RecoveryKeyDisclosure, number>(),
+  );
   useLayoutEffect(() => {
     activeRef.current = active;
   }, [active]);
   useLayoutEffect(() => {
     for (const previousAction of optionByActionRef.current.keys()) {
       if (!optionByAction.has(previousAction)) {
-        revocationEpochRef.current += 1;
-        break;
+        const current =
+          revokedEpochByActionRef.current.get(previousAction) ?? 0;
+        revokedEpochByActionRef.current.set(previousAction, current + 1);
       }
     }
     optionByActionRef.current = optionByAction;
@@ -211,8 +214,11 @@ function useDisclosureCompletionGuard(
   // goes when the identity changes or the section unmounts.
   useLayoutEffect(() => discardRecoveryKeyPrint, [signingFingerprint]);
 
+  const epochFor = (disclosure: RecoveryKeyDisclosure) =>
+    revokedEpochByActionRef.current.get(disclosure) ?? 0;
+
   return {
-    currentEpoch: () => revocationEpochRef.current,
+    currentEpoch: epochFor,
     markIdentity: (identity: string | null) => {
       currentIdentityRef.current = identity;
     },
@@ -226,7 +232,7 @@ function useDisclosureCompletionGuard(
         activeRef.current &&
         currentIdentityRef.current === requestedFor &&
         optionByActionRef.current.has(disclosure) &&
-        revocationEpochRef.current === startedEpoch
+        epochFor(disclosure) === startedEpoch
       ) {
         dispatch({ disclosure, type: "feedback" });
         report();
@@ -243,7 +249,10 @@ export function useRecoveryKeyDisclosure(
   const { seedPhrase, signingFingerprint } = useIdentity();
   const exportRecoveryKey = useRecoveryKeyExport();
   const { log, logError } = useLog();
-  const { actions, optionByAction } = indexBackupOptions(options);
+  const { actions, optionByAction } = useMemo(
+    () => indexBackupOptions(options),
+    [options],
+  );
   const [state, dispatch] = useReducer(
     transitionDisclosureState,
     signingFingerprint,
@@ -298,7 +307,7 @@ export function useRecoveryKeyDisclosure(
       reportIfCurrent: completionGuard.reportIfCurrent,
       seedPhrase,
       signingFingerprint,
-      startedEpoch: completionGuard.currentEpoch(),
+      startedEpoch: completionGuard.currentEpoch(disclosure),
     });
   };
 

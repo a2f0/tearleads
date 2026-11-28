@@ -204,3 +204,31 @@ test("custom options can enable QR code and per-action confirmation", async () =
     seedPhrase,
   );
 });
+
+test("QR-only custom options adapt the hidden-key placeholder", async () => {
+  const sdk: { current: Tearleads | null } = { current: null };
+  const view = render(
+    <IdentityManagerTestRuntime
+      hostConfig={createIdentityManagerHostConfig()}
+      onTearleadsReady={(ready) => {
+        sdk.current = ready;
+      }}
+    >
+      <RecoveryKeyBackupConfirmation
+        onConfirm={() => {}}
+        options={[{ action: "qr", requireConfirmation: false }]}
+      />
+    </IdentityManagerTestRuntime>,
+  );
+  await waitFor(() => expect(sdk.current).not.toBeNull());
+  const seedPhrase = createIdentitySeedPhraseFromEntropy(
+    new Uint8Array(32).fill(0x22),
+  );
+  await act(async () => {
+    await sdk.current?.identity.importSeedPhrase(seedPhrase);
+  });
+  await view.findByRole("button", { name: "QR Code for Recovery Key" });
+  expect(
+    view.getByText("Choose QR Code to show your recovery key here."),
+  ).toBeTruthy();
+});

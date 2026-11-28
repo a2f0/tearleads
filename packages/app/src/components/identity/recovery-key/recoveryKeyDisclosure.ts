@@ -59,10 +59,10 @@ export const IDENTITY_MANAGER_RECOVERY_KEY_OPTIONS: readonly RecoveryKeyBackupOp
 
 /**
  * New-identity backup prompt (onboarding and creating a new identity from
- * Identity Manager): omits QR transfer and intentionally runs backup actions
- * without a second per-action confirmation modal, because the backup step
- * already presents the key-sensitivity warning up front and requires typing
- * the backup agreement before continuing.
+ * Identity Manager): omits QR transfer and intentionally runs its backup
+ * actions without per-action confirmation modals, relying on the up-front
+ * backup warning in the step description instead. Identity Manager remains the
+ * confirmation-gated default of `useRecoveryKeyDisclosure`.
  */
 export const ONBOARDING_RECOVERY_KEY_OPTIONS: readonly RecoveryKeyBackupOption[] =
   createRecoveryKeyBackupOptions(

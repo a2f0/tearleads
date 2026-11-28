@@ -267,7 +267,7 @@ test("removing a configured option clears its lingering error and suppresses its
   rerenderOptions([{ action: "reveal", requireConfirmation: false }]);
   expect(view.queryByRole("alert")).toBeNull();
 
-  // Start an in-flight copy, drop copy (and even re-add it) before settlement.
+  // Start an in-flight copy; dropping an unrelated action still lets copy report.
   const clipboard = installDeferredClipboardWriteMock();
   rerenderOptions([
     { action: "copy", requireConfirmation: false },
@@ -275,7 +275,18 @@ test("removing a configured option clears its lingering error and suppresses its
   ]);
   fireEvent.click(view.getByRole("button", { name: "Copy Recovery Key" }));
   expect(clipboard.writes).toEqual([seedPhrase]);
+  rerenderOptions([{ action: "copy", requireConfirmation: false }]);
+  await act(async () => {
+    clipboard.settle();
+  });
+  expect(view.getByText("Recovery key copied to clipboard.")).toBeTruthy();
 
+  // Start another in-flight copy; dropping copy (even if re-added) suppresses it.
+  rerenderOptions([
+    { action: "copy", requireConfirmation: false },
+    { action: "reveal", requireConfirmation: false },
+  ]);
+  fireEvent.click(view.getByRole("button", { name: "Copy Recovery Key" }));
   rerenderOptions([{ action: "reveal", requireConfirmation: false }]);
   rerenderOptions([
     { action: "copy", requireConfirmation: false },
