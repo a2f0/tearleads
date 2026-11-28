@@ -35,6 +35,7 @@ async function bindingFor(body: unknown) {
 const NULL_BINDING = {
   billingPeriodEndsAt: null,
   billingPeriodStartsAt: null,
+  cancelAtPeriodEnd: false,
   currency: null,
   customerEmail: null,
   customerId: null,

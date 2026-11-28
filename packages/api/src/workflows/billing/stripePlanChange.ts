@@ -248,23 +248,24 @@ async function leaseChange(
 /** The subscription's plan as read from Stripe before a change begins. */
 interface ObservedStripePlan {
   readonly billingPeriodStartsAt: Date | null;
+  readonly cancelAtPeriodEnd: boolean;
+  readonly organizationId: string | null;
   readonly seatCount: number | null;
+  readonly status: string | null;
   readonly subscriptionId: string;
+  readonly subscriptionItemId: string | null;
 }
 
 /**
  * Every change is made against the subscription as Stripe reports it, which
  * must match what the organization has recorded:
  *
- * - Stripe in a later period than the one bound has renewed, and its
- *   webhooks have not arrived; billing in another period than the one bound
- *   has renewed through one provider before the other. A choice now would
- *   be scheduled or charged against another period's plan.
+ * - A subscription scheduled to cancel at period end cannot be upgraded or
+ *   have a renewal downgrade scheduled until reactivated.
+ * - Stripe in a later period, non-active status, or mismatched binding cannot
+ *   safely accept a plan change.
  * - Stripe holding a larger plan than the capacity recorded or granted for
  *   the period is a paid upgrade whose request died before recording it.
- *   The seat-sync worker grants it and records it as the renewal plan once
- *   its lease lapses; until then a renewal choice would be overwritten, and
- *   another plan would be priced from capacity not recorded.
  */
 function requireStripeAtGrantedPlan(
   billing: {
@@ -274,8 +275,17 @@ function requireStripeAtGrantedPlan(
   seats: BoundStripeSeats,
   observed: ObservedStripePlan | null,
 ): void {
+  if (observed?.cancelAtPeriodEnd) {
+    throw stripePlanChangeUnavailable(
+      "A subscription scheduled to cancel cannot change plans; reactivate it in billing management first",
+    );
+  }
   if (
     observed?.subscriptionId !== seats.subscriptionId ||
+    observed.status !== "active" ||
+    observed.organizationId !== seats.organizationId ||
+    observed.subscriptionItemId !== seats.subscriptionItemId ||
+    observed.seatCount === null ||
     observed.billingPeriodStartsAt === null ||
     observed.billingPeriodStartsAt.getTime() !==
       seats.billingPeriodStartsAt?.getTime() ||
@@ -288,10 +298,9 @@ function requireStripeAtGrantedPlan(
       "The subscription is renewing; try again in a moment",
     );
   }
-  const observedSeatCount = observed.seatCount ?? 0;
   if (
-    observedSeatCount > seats.appliedPaidCapacity ||
-    observedSeatCount > billing.seatCount
+    observed.seatCount > seats.appliedPaidCapacity ||
+    observed.seatCount > billing.seatCount
   ) {
     throw stripePlanChangeUnavailable(
       "A previous upgrade is still being applied; try again in a minute",

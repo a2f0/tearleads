@@ -7,6 +7,7 @@ import {
   organizationBilling,
   organizationBillingStripeSeats,
 } from "@tearleads/api-shared/schema";
+import { getSyncBillingTierForNativeProduct } from "@tearleads/validators/billing";
 import { and, asc, eq, isNotNull, isNull, lte, notLike, or } from "drizzle-orm";
 import { normalizeStripeSeatQuantity } from "../../billing/stripeSeatQuantity";
 import { reconcileOrganizationBillingSeats } from "./organizationSeats";
@@ -204,6 +205,10 @@ export async function claimOrganizationStripeSeatSync(
             organizationBillingStripeSeats.organizationId,
             candidate.organizationId,
           ),
+          isNotNull(organizationBillingStripeSeats.subscriptionId),
+          isNotNull(organizationBillingStripeSeats.subscriptionItemId),
+          isNotNull(organizationBillingStripeSeats.priceId),
+          lte(organizationBillingStripeSeats.nextAttemptAt, now),
           availableLease,
         ),
       )
@@ -249,6 +254,7 @@ interface CompleteStripeSeatSyncInput {
 
 interface LockedSeatSyncBilling {
   readonly currentPeriodStartsAt: Date | null;
+  readonly providerProductId: string | null;
   readonly seatCount: number;
   readonly status: string;
 }
@@ -373,6 +379,14 @@ async function grantPaidStripeCapacity(
   ) {
     return;
   }
+  if (!getSyncBillingTierForNativeProduct(billing.providerProductId)) {
+    await executor
+      .update(organizationBilling)
+      .set({ providerProductId: input.priceId, updatedAt: input.now })
+      .where(
+        eq(organizationBilling.organizationId, input.claim.organizationId),
+      );
+  }
   await reconcileOrganizationBillingSeats({
     executor,
     licensedSeatCount: input.appliedPaidCapacity,
@@ -399,6 +413,7 @@ export async function runCompleteOrganizationStripeSeatSyncWorkflow(
     const [billing] = await tx
       .select({
         currentPeriodStartsAt: organizationBilling.currentPeriodStartsAt,
+        providerProductId: organizationBilling.providerProductId,
         seatCount: organizationBilling.seatCount,
         status: organizationBilling.status,
       })

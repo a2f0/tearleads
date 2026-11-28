@@ -9,6 +9,7 @@ import {
 import { and, eq, sql } from "drizzle-orm";
 import { organizationSeatPeriodKey } from "../../billing/organizationBilling";
 import { normalizeStripeSeatQuantity } from "../../billing/stripeSeatQuantity";
+import { hasAppliedStripeExpiration } from "./stripeBindingPolicy";
 import { isSameBillingPeriod } from "./stripePeriodMatch";
 import { resolveStripeSeatBindingOrder } from "./stripeSeatBindingOrder";
 
@@ -274,6 +275,57 @@ export async function requestOrganizationStripeSeatSync(input: {
     });
 }
 
+async function persistStripeSeatBinding(input: {
+  readonly binding: StripeSeatBindingInput;
+  readonly current: StripeSeatStateRow | undefined;
+  readonly executor: DatabaseSession;
+  readonly now: Date;
+  readonly state: ReturnType<typeof resolveBindingState>;
+}): Promise<void> {
+  const { binding, current, executor, now, state } = input;
+  if (!current) {
+    await executor.insert(organizationBillingStripeSeats).values({
+      ...binding,
+      appliedPaidCapacity: state.appliedPaidCapacity,
+      desiredPaidCapacity: state.desiredPaidCapacity,
+      desiredRenewalQuantity: state.desiredRenewalQuantity,
+      desiredRevision: 1,
+      desiredSeatPeriodKey: state.bindingPeriodKey,
+      nextAttemptAt: now,
+      observedQuantity: state.bindingQuantity,
+      appliedSeatPeriodKey: state.bindingPeriodKey,
+      updatedAt: now,
+    });
+    return;
+  }
+  const sameSubscription = current.subscriptionId === binding.subscriptionId;
+  await executor
+    .update(organizationBillingStripeSeats)
+    .set({
+      appliedPaidCapacity: state.appliedPaidCapacity,
+      billingPeriodEndsAt: binding.billingPeriodEndsAt,
+      billingPeriodStartsAt: binding.billingPeriodStartsAt,
+      customerId: binding.customerId,
+      desiredPaidCapacity: state.desiredPaidCapacity,
+      desiredRenewalQuantity: state.desiredRenewalQuantity,
+      desiredRevision: current.desiredRevision + 1,
+      desiredSeatPeriodKey: state.bindingPeriodKey,
+      inFlightOperationId: state.inFlightOperationId,
+      inFlightTargetCapacity: state.inFlightTargetCapacity,
+      lastInvoiceId: sameSubscription ? current.lastInvoiceId : null,
+      leaseExpiresAt: state.leaseExpiresAt,
+      leaseId: state.leaseId,
+      nextAttemptAt: now,
+      observedQuantity: state.bindingQuantity,
+      priceId: binding.priceId,
+      appliedSeatPeriodKey: state.bindingPeriodKey,
+      subscriptionId: binding.subscriptionId,
+      subscriptionItemId: binding.subscriptionItemId,
+      updatedAt: now,
+    })
+    .where(eq(organizationBillingStripeSeats.id, current.id));
+}
+
 async function bindOrganizationStripeSeatsInTransaction(
   executor: DatabaseSession,
   binding: StripeSeatBindingInput,
@@ -307,10 +359,21 @@ async function bindOrganizationStripeSeatsInTransaction(
     )
     .limit(1);
   const bindingPeriodKey = paidSeatPeriodKey(binding);
+  const currentExpired =
+    current?.subscriptionId != null &&
+    current.subscriptionId !== binding.subscriptionId
+      ? await hasAppliedStripeExpiration({
+          billingStatus: billing.status,
+          binding: current,
+          executor,
+          organizationId: binding.organizationId,
+        })
+      : false;
   const bindingOrder = resolveStripeSeatBindingOrder({
     billingProviderSubscriptionId: billing.providerSubscriptionId,
     candidate: binding,
     current,
+    currentExpired,
   });
   if (bindingOrder !== "accepted") {
     return { status: bindingOrder };
@@ -321,49 +384,7 @@ async function bindOrganizationStripeSeatsInTransaction(
     binding,
     bindingPeriodKey,
   );
-
-  if (!current) {
-    await executor.insert(organizationBillingStripeSeats).values({
-      ...binding,
-      appliedPaidCapacity: state.appliedPaidCapacity,
-      desiredPaidCapacity: state.desiredPaidCapacity,
-      desiredRenewalQuantity: state.desiredRenewalQuantity,
-      desiredRevision: 1,
-      desiredSeatPeriodKey: state.bindingPeriodKey,
-      nextAttemptAt: now,
-      observedQuantity: state.bindingQuantity,
-      appliedSeatPeriodKey: state.bindingPeriodKey,
-      updatedAt: now,
-    });
-    return { status: "accepted" };
-  }
-
-  const sameSubscription = current.subscriptionId === binding.subscriptionId;
-  await executor
-    .update(organizationBillingStripeSeats)
-    .set({
-      appliedPaidCapacity: state.appliedPaidCapacity,
-      billingPeriodEndsAt: binding.billingPeriodEndsAt,
-      billingPeriodStartsAt: binding.billingPeriodStartsAt,
-      customerId: binding.customerId,
-      desiredPaidCapacity: state.desiredPaidCapacity,
-      desiredRenewalQuantity: state.desiredRenewalQuantity,
-      desiredRevision: current.desiredRevision + 1,
-      desiredSeatPeriodKey: state.bindingPeriodKey,
-      inFlightOperationId: state.inFlightOperationId,
-      inFlightTargetCapacity: state.inFlightTargetCapacity,
-      lastInvoiceId: sameSubscription ? current.lastInvoiceId : null,
-      leaseExpiresAt: state.leaseExpiresAt,
-      leaseId: state.leaseId,
-      nextAttemptAt: now,
-      observedQuantity: state.bindingQuantity,
-      priceId: binding.priceId,
-      appliedSeatPeriodKey: state.bindingPeriodKey,
-      subscriptionId: binding.subscriptionId,
-      subscriptionItemId: binding.subscriptionItemId,
-      updatedAt: now,
-    })
-    .where(eq(organizationBillingStripeSeats.id, current.id));
+  await persistStripeSeatBinding({ binding, current, executor, now, state });
   return { status: "accepted" };
 }
 

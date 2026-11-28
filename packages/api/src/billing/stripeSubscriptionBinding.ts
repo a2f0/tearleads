@@ -21,6 +21,7 @@ import {
 export interface StripeSubscriptionBinding {
   readonly billingPeriodEndsAt: Date | null;
   readonly billingPeriodStartsAt: Date | null;
+  readonly cancelAtPeriodEnd: boolean;
   readonly currency: string | null;
   readonly customerEmail: string | null;
   readonly customerId: string | null;
@@ -41,6 +42,7 @@ export interface StripeSubscriptionBinding {
 // Every snapshot field is read on its own: one malformed field reads as null
 // without hiding the others.
 const subscriptionFieldsSchema = z.looseObject({
+  cancel_at_period_end: providerFieldSchema,
   current_period_end: providerFieldSchema,
   current_period_start: providerFieldSchema,
   customer: providerFieldSchema,
@@ -105,6 +107,26 @@ function resolveSyncItem(
   return matches.length === 1 ? matches[0] : null;
 }
 
+function logMissingSyncItem(
+  subscriptionId: string,
+  items: readonly unknown[] | null,
+  configuredPriceIds: readonly string[],
+): void {
+  const observedPriceIds = (items ?? [])
+    .map(readItemPriceId)
+    .filter((value): value is string => value !== null);
+  const matchCount = observedPriceIds.filter((priceId) =>
+    configuredPriceIds.includes(priceId),
+  ).length;
+  const problem =
+    matchCount === 0
+      ? "has no item matching the configured fixed-tier Prices"
+      : "has multiple items matching the configured fixed-tier Prices";
+  console.error(
+    `Stripe subscription ${subscriptionId} ${problem}; observed: ${observedPriceIds.join(", ") || "none"}`,
+  );
+}
+
 /** Reads the authoritative org binding and licensed sync item from Stripe. */
 export async function getSubscriptionBinding(
   subscriptionId: string,
@@ -136,19 +158,7 @@ export async function getSubscriptionBinding(
     readProviderField(subscriptionItemsSchema, body)?.items.data ?? null;
   const itemValue = resolveSyncItem(items, configuredPriceIds);
   if (!itemValue && configuredPriceIds.length > 0) {
-    const observedPriceIds = (items ?? [])
-      .map(readItemPriceId)
-      .filter((value): value is string => value !== null);
-    const matchCount = observedPriceIds.filter((priceId) =>
-      configuredPriceIds.includes(priceId),
-    ).length;
-    const problem =
-      matchCount === 0
-        ? "has no item matching the configured fixed-tier Prices"
-        : "has multiple items matching the configured fixed-tier Prices";
-    console.error(
-      `Stripe subscription ${subscriptionId} ${problem}; observed: ${observedPriceIds.join(", ") || "none"}`,
-    );
+    logMissingSyncItem(subscriptionId, items, configuredPriceIds);
   }
   const item = readProviderObject(itemFieldsSchema, itemValue);
   const price = readProviderObject(priceFieldsSchema, item.price);
@@ -164,6 +174,9 @@ export async function getSubscriptionBinding(
   return {
     billingPeriodEndsAt: readUnixTimestamp(subscription.current_period_end),
     billingPeriodStartsAt: readUnixTimestamp(subscription.current_period_start),
+    cancelAtPeriodEnd:
+      readProviderField(z.boolean(), subscription.cancel_at_period_end) ===
+      true,
     currency: readProviderString(price.currency),
     customerEmail: readProviderString(
       readProviderObject(customerFieldsSchema, subscription.customer).email,

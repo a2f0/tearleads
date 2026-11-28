@@ -126,6 +126,27 @@ async function resumePendingSubscription(input: {
   return { kind: "conflict" };
 }
 
+function resolveCreatedSubscriptionOutcome(
+  body: unknown,
+): StripeCheckoutOutcome {
+  const intent = parseCheckoutIntent(body);
+  if (intent) {
+    return { kind: "ready", intent };
+  }
+  const createdStatus =
+    readProviderField(subscriptionStatusSchema, body)?.status ?? null;
+  if (createdStatus && LIVE_SUBSCRIPTION_STATUSES.has(createdStatus)) {
+    // A $0 invoice (e.g. customer credit balance or 100% coupon) activates
+    // immediately with payment_intent: null; webhooks mirror the grant.
+    return { kind: "conflict" };
+  }
+  // The subscription EXISTS (the create succeeded) but its intent could not
+  // be read — and the idempotency key would replay this same response on a
+  // retry. Surface it as a provider failure (502), never as "unconfigured",
+  // so it is diagnosed rather than silently retried forever.
+  throw new StripeApiError("subscription create (unreadable intent)", 502);
+}
+
 function parseCheckoutIntent(body: unknown): StripeCheckoutIntent | null {
   const intent = readProviderField(checkoutIntentSchema, body);
   return intent
@@ -294,13 +315,5 @@ export async function createSyncSubscription(
     // it; an expired local/provider attempt rotates it.
     idempotencyKey: `sync-sub:${input.organizationId}:${input.checkoutAttemptId}`,
   });
-  const intent = parseCheckoutIntent(body);
-  if (!intent) {
-    // The subscription EXISTS (the create succeeded) but its intent could not
-    // be read — and the idempotency key would replay this same response on a
-    // retry. Surface it as a provider failure (502), never as "unconfigured",
-    // so it is diagnosed rather than silently retried forever.
-    throw new StripeApiError("subscription create (unreadable intent)", 502);
-  }
-  return { kind: "ready", intent };
+  return resolveCreatedSubscriptionOutcome(body);
 }

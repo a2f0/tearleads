@@ -44,6 +44,7 @@ test("subscription binding reads the licensed sync item and recovery email", asy
   expect(binding).toEqual({
     billingPeriodEndsAt: new Date("2026-02-01T00:00:00.000Z"),
     billingPeriodStartsAt: new Date("2026-01-01T00:00:00.000Z"),
+    cancelAtPeriodEnd: false,
     currency: "usd",
     customerEmail: "customer@example.com",
     customerId: "cus_1",

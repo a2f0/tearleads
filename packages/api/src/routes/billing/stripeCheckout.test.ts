@@ -434,6 +434,20 @@ test("wildcard CORS does not widen Stripe return origins", async () => {
     expect(rejected.headers.get("Access-Control-Allow-Origin")).toBe("*");
   }
 
+  // An allowlisted origin carrying embedded credentials is rejected.
+  const credentialed = await app.request(
+    `/organizations/${organizationId}/billing/stripe/portal`,
+    {
+      method: "POST",
+      headers: { ...authHeader(admin), "Content-Type": "application/json" },
+      body: JSON.stringify({
+        returnUrl: "https://user:pass@app.tearleads.example/billing",
+      }),
+    },
+  );
+  expect(credentialed.status).toBe(400);
+  expect(await credentialed.json()).toEqual({ error: "Invalid returnUrl" });
+
   // An allowlisted origin passes URL validation (and then answers a null
   // portal, since the org has no Stripe subscription).
   const allowed = await app.request(

@@ -1,5 +1,8 @@
 import { hasOpenOrgSubscription } from "../../billing/stripeApi";
-import { createCheckoutSession } from "../../billing/stripeCheckoutSession";
+import {
+  canonicalizeReturnUrl,
+  createCheckoutSession,
+} from "../../billing/stripeCheckoutSession";
 import { findOrCreateCustomer } from "../../billing/stripeCustomer";
 import {
   runAcquireStripeCheckoutAttemptWorkflow,
@@ -28,6 +31,54 @@ import {
  * from other attempts, such as the inline form this page replaces, are
  * retired, so only one way to pay can be paid. Null when unconfigured.
  */
+async function retireHostedAttemptWithReturnUrlCheck(input: {
+  readonly attempt: Awaited<
+    ReturnType<typeof runAcquireStripeCheckoutAttemptWorkflow>
+  >;
+  readonly canonicalReturnUrl: string;
+  readonly customerId: string;
+  readonly organizationId: string;
+  readonly plan: Awaited<ReturnType<typeof requireOfferedPlan>>;
+  readonly runtime: ApiServiceRuntime;
+  readonly sessionUserId: string;
+  readonly stripe: NonNullable<StripeCheckoutServiceDeps["stripe"]>;
+}) {
+  let { attempt } = input;
+  const retirement = await retireOtherCheckouts({
+    attemptId: attempt.attemptId,
+    canonicalReturnUrl: input.canonicalReturnUrl,
+    customerId: input.customerId,
+    db: input.runtime.db,
+    organizationId: input.organizationId,
+    stripe: input.stripe,
+  });
+  if (retirement !== "return_url_mismatch") {
+    return attempt;
+  }
+  attempt = await runAcquireStripeCheckoutAttemptWorkflow(
+    input.runtime.db,
+    input.organizationId,
+    input.sessionUserId,
+    "hosted",
+    { plan: input.plan, rotateAttemptId: attempt.attemptId },
+  );
+  const secondRetirement = await retireOtherCheckouts({
+    attemptId: attempt.attemptId,
+    canonicalReturnUrl: input.canonicalReturnUrl,
+    customerId: input.customerId,
+    db: input.runtime.db,
+    organizationId: input.organizationId,
+    stripe: input.stripe,
+  });
+  if (secondRetirement !== "retired") {
+    throw new OrganizationManagerError(
+      "A checkout is already in progress for this organization",
+      409,
+    );
+  }
+  return attempt;
+}
+
 export async function createStripeCheckoutSession(
   runtime: ApiServiceRuntime,
   organizationId: string,
@@ -44,12 +95,13 @@ export async function createStripeCheckoutSession(
     return null;
   }
   const stripe = deps.stripe ?? {};
-  const attempt = await runAcquireStripeCheckoutAttemptWorkflow(
+  const plan = await requireOfferedPlan(request.priceId, stripe);
+  const initialAttempt = await runAcquireStripeCheckoutAttemptWorkflow(
     runtime.db,
     organizationId,
     sessionUserId,
     "hosted",
-    { plan: await requireOfferedPlan(request.priceId, stripe) },
+    { plan },
   );
   const customerId = await findOrCreateCustomer(
     { userId: sessionUserId, organizationId },
@@ -58,11 +110,14 @@ export async function createStripeCheckoutSession(
   if (!customerId) {
     return null;
   }
-  await retireOtherCheckouts({
-    attemptId: attempt.attemptId,
+  const attempt = await retireHostedAttemptWithReturnUrlCheck({
+    attempt: initialAttempt,
+    canonicalReturnUrl: canonicalizeReturnUrl(request.returnUrl),
     customerId,
-    db: runtime.db,
     organizationId,
+    plan,
+    runtime,
+    sessionUserId,
     stripe,
   });
   // Stripe-side duplicate guard, mirroring the inline flow. The local billing

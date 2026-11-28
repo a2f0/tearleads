@@ -67,6 +67,7 @@ export function resolveStripeSeatBindingOrder(input: {
   readonly billingProviderSubscriptionId: string | null;
   readonly candidate: StripeSeatBindingIdentity;
   readonly current: StripeSeatBindingIdentity | undefined;
+  readonly currentExpired?: boolean;
 }): StripeSeatBindingOrder {
   const { candidate, current } = input;
   if (!current?.subscriptionId) {
@@ -75,6 +76,17 @@ export function resolveStripeSeatBindingOrder(input: {
   const periodOrder = resolvePeriodOrder(candidate, current);
   if (periodOrder !== null) {
     return periodOrder;
+  }
+  const candidateNotOlderThanCurrent =
+    !candidate.billingPeriodStartsAt ||
+    !current.billingPeriodStartsAt ||
+    candidate.billingPeriodStartsAt >= current.billingPeriodStartsAt;
+  if (
+    input.currentExpired === true &&
+    current.subscriptionId !== candidate.subscriptionId &&
+    candidateNotOlderThanCurrent
+  ) {
+    return "accepted";
   }
 
   const candidateOwnsBilling = matchesProviderIdentity(
