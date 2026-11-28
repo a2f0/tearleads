@@ -334,3 +334,110 @@ test("a purge predecessor chain anchored at a local checkpoint enforces the chec
     database.close();
   }
 });
+
+test("a purge event accepts an advancing ancestor head descending from the document manifest floor", async () => {
+  const scenario = await createScenario();
+  const { alice, child1, root1, root2 } = scenario;
+  const documentId = "purge-floor-advance-document";
+  const organizationId = root1.state.organizationId;
+  const documentEvent = await createVerifiedDocumentAccessEvent({
+    body: {
+      blobRewraps: [],
+      containerId: child1.state.containerId,
+      containerManifestHash: child1.manifestHash,
+      eventType: "document.link",
+    },
+    dependencyManifestHashes: [root1.manifestHash, child1.manifestHash].sort(),
+    objectId: documentId,
+    organizationId,
+    previousManifestHash: null,
+    signer: alice.keyPair,
+    signerUserId: alice.userId,
+  });
+  const documentManifest = await createDocumentLinkSetManifestFixture({
+    documentId,
+    epoch: 1,
+    event: documentEvent,
+    linkedContainerIds: [child1.state.containerId],
+    organizationId,
+    previousManifestHash: null,
+  });
+  const purgeBody = {
+    authorizingContainerManifestHashes: [
+      root2.manifestHash,
+      child1.manifestHash,
+    ],
+    containerId: child1.state.containerId,
+    containerManifestHash: child1.manifestHash,
+    documentManifestHash: documentManifest.manifestHash,
+    eventType: "document.purge" as const,
+  };
+  const purgeEvent = await signAccessEvent(
+    {
+      bodyHash: await computeAccessEventBodyHash(purgeBody),
+      dependencyManifestHashes: [
+        root2.manifestHash,
+        child1.manifestHash,
+      ].sort(),
+      eventId: "advancing-purge-event",
+      eventType: "document.purge",
+      objectId: documentId,
+      objectKind: "document",
+      organizationId,
+      previousManifestHash: documentManifest.manifestHash,
+      signedAt: "2026-04-27T00:00:05.000Z",
+      signerDeviceId: "alice-device",
+      signerKeyFingerprint: await toFingerprint(alice.keyPair.signingPublicKey),
+      signerUserId: alice.userId,
+      version: 1,
+    },
+    alice.keyPair.signingPrivateKey,
+  );
+  const database = await createTestExecSql("purge-floor-advance-positive");
+  try {
+    const proof: DocumentPurgeProofResponse = {
+      authorizingContainerPath: [root2, child1].map(manifestBundle),
+      documentContainerManifestHistory: [root1, root2].map(manifestBundle),
+      documentId,
+      documentManifest: manifestBundle(documentManifest),
+      documentManifestContainerPaths: [[root1, child1].map(manifestBundle)],
+      documentManifestPredecessors: [],
+      policyEvidence: {
+        groups: [],
+        organization: null,
+        organizationPayloads: [],
+      },
+      purgeEvent: {
+        body: purgeBody,
+        event: { ...purgeEvent },
+        eventHash: await computeAccessEventHash(purgeEvent),
+      },
+      purgedAt: "2026-04-27T00:00:06.000Z",
+    };
+    const verifiedContainers = new Map(
+      [root1, root2, child1].map((head) => [head.manifestHash, head]),
+    );
+    const result = await authenticateDocumentPurgeArtifacts({
+      authorizationEvidence: [],
+      authorizingContainerPath: [root2, child1],
+      checkpointContext: createProjectionCheckpointContext({
+        execSql: database.execSql,
+        openPrincipalPolicyBundleReader,
+      }),
+      containerPathByManifestHash: new Map([
+        [root1.manifestHash, [root1]],
+        [root2.manifestHash, [root2]],
+        [child1.manifestHash, [root2, child1]],
+      ]),
+      enforceLocalCheckpoints: true,
+      expectedDocumentId: documentId,
+      principalPolicyCache: new Map(),
+      proof,
+      resolveUserKey: scenario.resolveUserKey,
+      verifiedContainerManifests: verifiedContainers,
+    });
+    expect(result.purgeEventHash).toBe(proof.purgeEvent.eventHash);
+  } finally {
+    database.close();
+  }
+});

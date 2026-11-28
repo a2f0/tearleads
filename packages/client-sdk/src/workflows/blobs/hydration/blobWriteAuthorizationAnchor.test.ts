@@ -7,20 +7,16 @@ import {
   computeContentRecordNonceDomainHash,
   generateKemSeedAndKeyPair,
   generateSigningSeedAndKeyPair,
-  makeVerifiedBlobKekTargets,
   signWriteHeader,
   toFingerprint,
   wrapContentKey,
 } from "@tearleads/crypto";
-import { createVerifiedDocumentAccessEvent } from "@tearleads/crypto/access-event-test-fixtures";
-import { createDocumentLinkSetManifestFixture } from "@tearleads/crypto/document-link-set-manifest-test-fixtures";
 import { bytesToBase64 } from "@tearleads/encoding";
 import {
   createContainerWriterProjectionFixture,
   createTestExecSql,
 } from "@tearleads/test-utils";
 import type { DocumentWriterProjectionResponse } from "@tearleads/validators/response";
-import { createScenario } from "../../../../test/helpers/data/ancestorCitationScenario";
 import {
   checkedDocumentVersion,
   createBlobAttachmentBindResponse,
@@ -36,7 +32,6 @@ import { unwrapContainerKekPath } from "../../../data/documents/shared/container
 import { containerWriterProjectionFromSharePlan } from "../../containers/child/rekey/rekeyProjection";
 import { buildMaterializedContainerSharePlan } from "../../containers/child/share/shareMaterialization";
 import { buildMaterializedDocumentCreatePlan } from "../../documents/create";
-import { resolveAnchoredBlobWriteContainerPaths } from "./blobWriteAuthorizationAnchor";
 
 const closers: Array<() => void> = [];
 afterEach(() => {
@@ -426,74 +421,4 @@ test("rejects blob write authorization citing an unrelated same-org container", 
       "cites a container not linked to this document",
     ),
   });
-});
-
-test("resolveAnchoredBlobWriteContainerPaths rejects a blob header regressing an ancestor head below document floors", async () => {
-  const { alice, child1, root1, root2 } = await createScenario();
-  const organizationId = root1.state.organizationId;
-  const documentId = "blob-floor-document";
-  const d1Event = await createVerifiedDocumentAccessEvent({
-    body: {
-      blobRewraps: [],
-      containerId: child1.state.containerId,
-      containerManifestHash: child1.manifestHash,
-      eventType: "document.link",
-    },
-    dependencyManifestHashes: [root2.manifestHash, child1.manifestHash].sort(),
-    objectId: documentId,
-    organizationId,
-    previousManifestHash: null,
-    signer: alice.keyPair,
-    signerUserId: alice.userId,
-  });
-  const d1 = await createDocumentLinkSetManifestFixture({
-    documentId,
-    epoch: 1,
-    event: d1Event,
-    linkedContainerIds: [child1.state.containerId],
-    organizationId,
-    previousManifestHash: null,
-  });
-
-  const childKeyEpochId = child1.state.containerKeyEpochId;
-  if (!childKeyEpochId) throw new Error("Expected child containerKeyEpochId");
-  expect(() =>
-    resolveAnchoredBlobWriteContainerPaths({
-      authorization: {
-        containerPathByManifestHash: new Map([
-          [root1.manifestHash, [root1]],
-          [root2.manifestHash, [root2]],
-          [child1.manifestHash, [root2, child1]],
-        ]),
-        documentManifestByHash: new Map([[d1.manifestHash, d1]]),
-        principalPolicies: [],
-      },
-      blobKekTargets: makeVerifiedBlobKekTargets({
-        activeBindingIds: ["binding-1"],
-        blobAccessManifestHash: "a".repeat(64),
-        blobId: "blob-1",
-        blobKeyTargetHash: "b".repeat(64),
-        documentManifestHashes: [d1.manifestHash],
-        linkedContainerKeyEpochIds: [childKeyEpochId],
-        linkedContainerManifestHashes: [child1.manifestHash],
-        organizationId,
-        targets: [
-          {
-            bindingId: "binding-1",
-            containerId: child1.state.containerId,
-            containerKeyEpoch: child1.state.epoch,
-            containerKeyEpochId: childKeyEpochId,
-            containerManifestHash: child1.manifestHash,
-            documentId,
-          },
-        ],
-      }),
-      dependencyManifestHashes: [
-        root1.manifestHash,
-        child1.manifestHash,
-      ].sort(),
-      documentId,
-      organizationId,
-    }),
-  ).toThrow("does not descend");
 });

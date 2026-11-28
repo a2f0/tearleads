@@ -64,6 +64,11 @@ export type PrincipalPolicyReferenceCache = Map<
   Promise<PrincipalPolicyAuthorization | undefined>
 >;
 
+export type DocumentFloorsByHash = Map<
+  string,
+  Map<string, VerifiedContainerAccessManifest>
+>;
+
 export interface ContainerWriterProjectionContext {
   readonly keyEpochById: Map<
     string,
@@ -99,10 +104,7 @@ export interface ContainerWriterProjectionContext {
   readonly prefetchedHistoryContainerIds: Set<string>;
   readonly manifestLineageByHash: StoredManifestLineage;
   /** Document manifest hash -> verified container head floor per containerId. */
-  readonly documentFloorsByHash: Map<
-    string,
-    Map<string, VerifiedContainerAccessManifest>
-  >;
+  readonly documentFloorsByHash: DocumentFloorsByHash;
 }
 
 export interface ContainerKekManifestHistory {

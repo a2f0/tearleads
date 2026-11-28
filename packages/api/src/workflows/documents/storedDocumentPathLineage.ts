@@ -9,13 +9,12 @@ import {
   type StoredManifestLineage,
   storedManifestDescendsFrom,
 } from "../containers/writerProjection/storedManifestLineage";
+import type { DocumentFloorsByHash } from "../containers/writerProjection/types";
 
 type LoadManifest = (hash: string) => Promise<VerifiedContainerAccessManifest>;
 
-export type DocumentFloorsByHash = Map<
-  string,
-  Map<string, VerifiedContainerAccessManifest>
->;
+const DOCUMENT_FLOOR_ROLLBACK_MESSAGE =
+  "document event cites a container head that does not descend from the head an earlier signed document statement already proved current";
 
 /**
  * Records container head floors for a verified document manifest using the
@@ -120,7 +119,7 @@ async function foldDocumentManifestFloors(input: {
     ) {
       throw new KeyingVerificationError(
         "rollback",
-        "document event cites a container head that does not descend from the head an earlier signed document statement already proved current",
+        DOCUMENT_FLOOR_ROLLBACK_MESSAGE,
       );
     }
     nextFloors.set(containerHead.state.containerId, containerHead);
@@ -237,7 +236,7 @@ export async function assertStoredDocumentContainerLineageFloors(input: {
     ) {
       throw new KeyingVerificationError(
         "rollback",
-        "document event cites a container head that does not descend from the head an earlier signed document statement already proved current",
+        DOCUMENT_FLOOR_ROLLBACK_MESSAGE,
       );
     }
   }

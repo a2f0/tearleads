@@ -9,6 +9,7 @@ import type {
 } from "@tearleads/crypto";
 import {
   ACCESS_MANIFEST_VERIFICATION_REVISION,
+  compareCanonicalStrings,
   computeAccessManifestHash,
   deriveContainerAccessManifest,
   isKeyingCanonicalJson,
@@ -63,7 +64,7 @@ async function createContainerLineageScenario() {
       subjectId: mallory.userId,
       subjectType: "user" as const,
     },
-  ].sort((a, b) => a.subjectId.localeCompare(b.subjectId));
+  ].sort((a, b) => compareCanonicalStrings(a.subjectId, b.subjectId));
 
   const c1e1 = await createContainerManifestFixture({
     containerId: c1Id,
@@ -243,6 +244,40 @@ test("verifyStoredDocumentManifest rejects a stored successor regressing a cited
     message: expect.stringContaining(ROLLBACK_MESSAGE),
     name: StoredDocumentManifestError.name,
   });
+  // Positive: an honest successor advancing from c1e1 to descendant c1e2 succeeds.
+  const advancingDocId = crypto.randomUUID();
+  const adv1 = await storeDocStep({
+    containerId: c1Id,
+    containerManifestHash: c1e1.manifestHash,
+    dependencyManifestHashes: [c1e1.manifestHash],
+    documentId: advancingDocId,
+    epoch: 1,
+    eventType: "document.link",
+    linkedContainerIds: [c1Id],
+    organizationId,
+    previousManifestHash: null,
+    signer: alice,
+  });
+  const adv2 = await storeDocStep({
+    containerId: c2Id,
+    containerManifestHash: c2e1.manifestHash,
+    dependencyManifestHashes: [c1e2.manifestHash, c2e1.manifestHash],
+    documentId: advancingDocId,
+    epoch: 2,
+    eventType: "document.link",
+    linkedContainerIds: [c1Id, c2Id],
+    organizationId,
+    previousManifestHash: adv1.manifestHash,
+    signer: alice,
+  });
+  const verifiedAdv2 = await verifyStoredDocumentManifest({
+    bundle: toManifestBundleResponse({
+      ...adv2,
+      state: adv2.state as unknown as KeyingCanonicalJson,
+    }),
+    containerContext: createContainerWriterProjectionContext(db),
+  });
+  expect(verifiedAdv2.manifestHash).toBe(adv2.manifestHash);
 });
 
 test("verifyStoredDocumentManifest preserves historical container floors across verification markers", async () => {

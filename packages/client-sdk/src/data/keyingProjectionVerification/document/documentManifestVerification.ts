@@ -139,7 +139,13 @@ function seedFallbackDocumentFloors(input: {
   // so keeping the first head seen per container preserves the highest floor.
   for (const hash of input.fallbackFloorManifestHashes) {
     const head = manifestsByHash.get(hash);
-    if (head && !input.target.has(head.state.containerId)) {
+    if (!head) {
+      throw new KeyingVerificationError(
+        "missing_dependency",
+        `Document manifest history is missing container manifest ${hash} required to seed lineage floors`,
+      );
+    }
+    if (!input.target.has(head.state.containerId)) {
       input.target.set(head.state.containerId, head);
     }
   }
