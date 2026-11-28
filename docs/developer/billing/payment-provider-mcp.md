@@ -206,7 +206,7 @@ For both Stripe modes, configure the default
 at the end of the billing period, then **Activate link** under **Ways to get
 started**. Put the generated `https://billing.stripe.com/...` link in the
 matching deployment environment as `PUBLIC_STRIPE_CUSTOMER_PORTAL_URL`; the
-public website exposes it at `/manage-subscription`. Activation of the shareable
+public website exposes it at `/manage-subscription/`. Activation of the shareable
 link is a Stripe Dashboard owner action, unavailable through the connected
 Stripe API tool. Audit `login_page.enabled`, the cancellation mode, and the
 website environment before handoff. Stripe chooses the most recently created

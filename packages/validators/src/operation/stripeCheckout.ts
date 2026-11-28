@@ -92,7 +92,7 @@ export const createStripeCheckoutSessionOperation = defineJsonOperation({
   },
   failureStatuses: [400, 401, 403, 404, 409, 500, 502],
   id: "organizations.billing.stripe.checkoutSession.create",
-  summary: "Create an embedded Stripe checkout session",
+  summary: "Create a hosted Stripe checkout session",
   description:
     "Creates a Stripe-hosted checkout session for the chosen plan's `priceId` as a fallback to the inline form and returns its URL, or null when Stripe checkout is not configured; an ineligible organization gets an error instead, and a plan that is no longer offered (the roster has outgrown it, or its Price is not configured or no longer active) gets 409 `billing_checkout_plan_unavailable`. Only organization administrators may call it, and `returnUrl` must be on an approved app origin. It shares the inline checkout's attempt, so identical retries are safe. The same buyer's unpaid checkout for another plan or the inline form is retired first (its subscription's first invoice voided, or its session expired); a different buyer's unpaid checkout, or one that has already been paid, returns 409.",
   method: "POST",

@@ -28,14 +28,26 @@ Native-specific behavior:
 - **The bridge is untyped at runtime.** A `CustomerInfo` or package can arrive
   partial or nullish, so every field read is guarded; a bad payload reads as
   "no entitlement", never a crash.
-- **Native purchases use a bounded first-party bridge.** The Android and iOS
-  `RevenueCatPurchasePlugin` implementations cache during preparation and buy
-  that exact package without another offerings lookup. No fallback exists:
-  `bridge-invalid` tells the buyer to retry or restart. `UNIMPLEMENTED` becomes
-  `bridge-unregistered`: this app build lacks the plugin and must be updated.
-  Both preserve active entitlements, RevenueCat codes, and cancellation; iOS
-  also preserves StoreKit domain/code. Other operations use the official
-  plugin. The System Monitor excludes receipt, account, and free-form text.
+- **Native purchases use a bounded first-party bridge.** Before invoking the
+  store sheet, the client checks
+  `GET /organizations/:id/billing/native-purchase-eligibility` and passes the
+  signed-in Tearleads user id as `expectedAppUserId` through the SDK into the
+  native plugin; any mismatch against RevenueCat's active App User ID fails
+  closed. The Android and iOS `RevenueCatPurchasePlugin` implementations cache
+  prepared packages under monotonic prepare-generation counters and buy that
+  exact package without another offerings lookup (Android also refreshes its
+  customer-info cache before looking up an active product for plan changes). No
+  fallback exists: `bridge-invalid` tells the buyer to retry or restart.
+  `UNIMPLEMENTED` becomes `bridge-unregistered`: this app build lacks the plugin
+  and must be updated. Both preserve active entitlements, RevenueCat codes, and
+  cancellation; iOS also preserves StoreKit domain/code. Other operations use
+  the official plugin. The System Monitor excludes receipt, account, and
+  free-form text.
+- **Logout and device reset stay non-blocking.** Logout resets purchases after
+  local state is wiped without blocking sign-out; device-cache resets bound the
+  RevenueCat reset call on the cached Capacitor singleton so a stalled native
+  bridge cannot hang cleanup. Provider management URLs are validated as `https`
+  before opening.
 - **A dismissed store sheet is a cancellation, not a failure.** The bridge
   serializes RevenueCat's `PurchasesError` into a plain object, so `instanceof`
   cannot match it as on web. The adapter matches
@@ -328,10 +340,10 @@ sandbox testing there looks like a webhook that silently does nothing.
   a production tier could disable sync an organization actually paid for.
 - An ignored sandbox event is still recorded and acknowledged, so RevenueCat
   stops redelivering it, and the drop is logged with the event's type, store,
-  and environment. The stored row records the ignore but not the environment, so
-  the log line is what identifies it as a sandbox drop. It is claimed by event
-  id, so flipping the flag on afterwards does **not** reprocess it — make a
-  fresh purchase.
+  and environment. The stored `revenuecat_webhook_events` row records both the
+  `ignored` outcome and the uppercase `environment`, and the log line records
+  the sandbox drop reason. It is claimed by event id, so flipping the flag on
+  afterwards does **not** reprocess it — make a fresh purchase.
 - An event with **no** `environment` is treated as production: RevenueCat has not
   always sent the field, and a redelivered old event must keep its paid meaning.
 
