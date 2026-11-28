@@ -186,6 +186,17 @@ describe("Search mini-app real Tearleads SDK integration", () => {
         ).not.toBeNull();
       });
 
+      // Clear the query first so stale rows from the trigram search cannot
+      // satisfy the subsequent Current folder assertion before debounce settles.
+      fireEvent.change(input, { target: { value: "" } });
+      await waitFor(() => {
+        expect(
+          view?.container.querySelector(
+            '[data-document-local-id="doc-roadmap"]',
+          ),
+        ).toBeNull();
+      });
+
       // Switch to Current folder scope and verify word matching works too.
       fireEvent.click(view.getByRole("button", { name: /Current folder/ }));
       fireEvent.change(input, { target: { value: "Roadmap" } });
