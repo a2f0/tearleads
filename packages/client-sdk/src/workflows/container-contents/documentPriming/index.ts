@@ -145,7 +145,7 @@ async function listPrimeRequiredLocalIdsFromRuntime(
 }
 
 /**
- * Last-link orphans (docs/sync-edge-cases.md row 3): the container cascade
+ * Last-link orphans (docs/sync/sync-edge-cases.md row 3): the container cascade
  * nulled their projection container and dropped their link rows, so no
  * subtree listing can route them. Placements held for unsigned tombstones
  * also qualify when every link is hidden; their link rows remain intact.

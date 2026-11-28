@@ -29,7 +29,7 @@ prints only `Unknown command: <name>` — no usage — and exits `1`. `-h` /
 
 Applies the pending Drizzle migrations to the API's Postgres database, after
 refusing a database whose applied history this build's journal does not
-extend (see [schema migrations](../../docs/developer/api-persistence.md#schema-migrations)).
+extend (see [schema migrations](../../docs/developer/api/api-persistence.md#schema-migrations)).
 Defaults `API_DATABASE` to `postgres` when unset, then calls
 `initializeApiDatabase` from `@tearleads/api-shared/postgres`.
 
@@ -114,14 +114,14 @@ Sets or clears `users.is_root` for the identity registered with the given
 signing key fingerprint (the 64-character lowercase hex value shown as
 `signingKeyFingerprint` in the app and API, copyable from Identity Manager in
 developer mode or from an organization roster entry), or named by an identity
-link (Identity Manager's **Copy identity link**). A link carries a user ID and
-a hash over its deployment's trust domain, that user ID, and both public keys;
-the command recomputes that hash from the keys registered for the user and
-refuses the link if they differ, so it never acts on the user ID alone. Root
-identities may call the
-API's internal `/root` operator routes, which back the root console's identity
-and organization lookups, reports, audit trail, and account suspension (see
-the [root operator API](../../docs/root-operator-api.md)). Root is a plain
+link (Identity Manager's **Copy identity link**). A link carries a user ID and a
+hash over its deployment's trust domain, that user ID, and both public keys; the
+command recomputes that hash from the keys registered for the user and refuses
+the link if they differ, so it never acts on the user ID alone. Root identities
+may call the API's internal `/root` operator routes, which back the root
+console's identity and organization lookups, reports, audit trail, and account
+suspension (see the [root operator
+API](../../docs/developer/operations/root-operator-api.md)). Root is a plain
 operational boolean for internal staff and technical support; it grants no
 access-plane keys and is never exposed as a user-facing feature.
 

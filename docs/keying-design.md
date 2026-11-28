@@ -10,17 +10,19 @@ first-contact identity keys (see
 
 HTTP routes use the signed mutation surface summarized in
 [api-architecture.md](./api-architecture.md#http-protocol-surface). For shared
-protocol terminology, see [glossary.md](./glossary.md).
+protocol terminology, see [glossary.md](./glossary.md). For registration
+bootstrap and principal-policy history details, see
+[principals and policy history](./principals/README.md).
 
 The signed [access-event](./glossary/access.md#access-event), access-manifest,
 container KEK, document content-key, blob content-key,
 [principal-policy](./glossary/principals.md#principal-policy-state),
 [write-header](./glossary/content.md#signed-write-header), and local
-[checkpoint](./glossary/sync.md#checkpoint) primitives define the executable keying
-boundary. Transparency deployment,
-[first-contact identity trust](./developer/trusted-user-identity.md), verifier
-use at every client encryption decision, and historical replay are separate
-deployment boundaries.
+[checkpoint](./glossary/sync.md#checkpoint) primitives define the executable
+keying boundary. Transparency deployment, [first-contact identity
+trust](./developer/client-sdk/trusted-user-identity.md), verifier use at every
+client encryption decision, and historical replay are separate deployment
+boundaries.
 
 ## Contents
 

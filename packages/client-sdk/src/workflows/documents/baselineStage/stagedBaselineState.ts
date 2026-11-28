@@ -84,7 +84,7 @@ export interface Filling extends Staged {
 
 /**
  * The upload of one rotation baseline through a stage, from the writer's
- * side (`docs/document-rotation-baselines.md`, "A Baseline Staged Ahead").
+ * side (`docs/sync/document-rotation-baselines.md`, "A Baseline Staged Ahead").
  *
  * - `planning`: nothing stands on the server; the run chooses a baseline id.
  * - `opening`: the stage is being opened.

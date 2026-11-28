@@ -3,7 +3,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import { relative, resolve } from "node:path";
 
 const root = resolve(import.meta.dir, "../../..");
-const guidePath = "docs/developer/combined-efficiency-audits.md";
+const guidePath = "docs/developer/audits/combined-efficiency-audits.md";
 const skills = ["database-efficiency-audit", "protocol-efficiency-audit"];
 const harnesses = [".claude", ".agents"];
 const linkedFiles = [

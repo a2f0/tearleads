@@ -134,8 +134,8 @@ linked containers, a directly held container hint's parent and previous parent).
 Parent-only recipients instead receive `container_children_changed` naming only
 the parent ids they hold, with no child id, event type, or mutation timestamp.
 The SDK clears cached projections under those parents and refreshes their
-listings plus root, including children whose interest is still unconfirmed.
-See [Realtime hint privacy](../../docs/developer/realtime-hints.md) for the wire
+listings plus root, including children whose interest is still unconfirmed. See
+[Realtime hint privacy](../../docs/developer/api/realtime-hints.md) for the wire
 contract and the remaining traffic-timing disclosure.
 
 Revocation frames batch affected IDs per socket. The app queues each affected

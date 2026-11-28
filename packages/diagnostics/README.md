@@ -14,4 +14,4 @@ sanitized cause stacks, database acquisition counters, and build-allowlisted
 route templates. Only the API transport also emits locally constructed
 aggregate discard counts; caller-supplied client reports are rejected.
 
-See [the collection and deployment policy](../../docs/developer/sentry.md).
+See [the collection and deployment policy](../../docs/developer/operations/sentry.md).

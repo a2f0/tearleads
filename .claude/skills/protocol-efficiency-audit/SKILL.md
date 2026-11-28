@@ -14,7 +14,7 @@ asks whether it does more work than its guarantees require. The
 `database-efficiency-audit` skill owns the physical layer beneath it: query
 shape, statement batching, transaction scope, and indexes. A finding that
 changes only those, with no table, route, or response change, belongs there.
-The [hand-off rule](../../../docs/developer/combined-efficiency-audits.md#hand-off-rule)
+The [hand-off rule](../../../docs/developer/audits/combined-efficiency-audits.md#hand-off-rule)
 settles the border cases.
 
 Three rules frame every proposal:
@@ -31,8 +31,8 @@ Three rules frame every proposal:
   fields travel are in scope.
 - **Greenfield.** No compatibility shims, dual reads, rollout flags, or data
   migrations. Routes, tables, and local schema may change freely; deployment is
-  the coordinated reset in `docs/developer/api-persistence.md`. The design
-  decisions in `docs/request-budgets.md#design-decisions` are candidates for
+  the coordinated reset in `docs/developer/api/api-persistence.md`. The design
+  decisions in `docs/sync/request-budgets.md#design-decisions` are candidates for
   change, provided the proposal answers the constraints each decision names.
 
 Waste is measured in five units: requests per operation, bytes per operation,
@@ -52,7 +52,7 @@ implementation branch, apply fixes, push, or open PRs as part of the audit.
 Confirm before creating the issue unless the user already asked for one.
 
 Before any audit work, start the
-[usage receipt](../../../docs/developer/audit-usage-receipts.md#start-and-checkpoint).
+[usage receipt](../../../docs/developer/audits/audit-usage-receipts.md#start-and-checkpoint).
 Every published report includes it, even when counters are unavailable.
 
 ## Arguments
@@ -66,7 +66,7 @@ Every published report includes it, even when counters are unavailable.
 - `draft-only`: write the report drafts and never publish.
   `reconcile <other-audit-directory>`: one batch that answers the database
   audit's hand-off. Both belong to a
-  [combined run](../../../docs/developer/combined-efficiency-audits.md).
+  [combined run](../../../docs/developer/audits/combined-efficiency-audits.md).
 - Optional extra exclusions, such as issue numbers, slices, or tables.
 - Optional revision. A new audit defaults to committed `HEAD`; resume uses the
   checkpoint's revision.
@@ -84,7 +84,7 @@ invocation may only establish the baseline; `resume` continues the queue.
   offline and local-first operation with durable intents; convergence under
   lossy hints; revocation by principal and container rotation; anti-rollback
   checkpoints; verifiable purge proofs; bounded pagination for arbitrarily
-  large histories; realtime hint privacy (`docs/developer/realtime-hints.md`).
+  large histories; realtime hint privacy (`docs/developer/api/realtime-hints.md`).
 - **Security precedence.** A proposal must not reintroduce a finding fixed by
   a prior security audit (#2266, #2329, #2365, #2485, #2491). When a proposal
   touches a fixed finding's area, cite the finding and say why it still holds.
@@ -128,8 +128,8 @@ inspect bounded excerpts with `bun run agent:logs <path>`.
    realtime probes when `discovery-and-hints` or `bootstrap-and-session` is
    queued, and save their reports beside that list.
 4. On the first batch, read `docs/protocol-specification/`,
-   `docs/client-sync-ordering.md`, `docs/request-budgets.md`, and the
-   "Request costs" section of `docs/developer/current-principal-consumers.md`.
+   `docs/sync/client-sync-ordering.md`, `docs/sync/request-budgets.md`, and the
+   "Request costs" section of `docs/developer/principals/current-principal-consumers.md`.
    Save a compact baseline with source references for later batches.
    Compare each measured scenario with the ceilings its canary asserts and
    with the counts the docs and source comments quote; a ceiling far above
@@ -138,13 +138,13 @@ inspect bounded excerpts with `bun run agent:logs <path>`.
 5. Build the inventories from `references/measurement.md`: routes, API tables,
    SDK tables, and the mechanism list. Record counts; the issue reports them.
 6. Build a compact known-dispositions index from project memory, the design
-   decisions in `docs/request-budgets.md` (the September closeout document is
-   gone; its decisions live there), the issues behind them (#1281, #1512,
-   #1672, #2203, #2512, #2521), each earlier efficiency audit (#2522,
-   #2697, #2864, and the protocol half of #2888: implemented proposals and
-   the ones declined with evidence, read from each issue's comments as well
-   as its body), plus the security audit issues above. A disposition is
-   context for an auditor, not a reason to skip a candidate.
+   decisions in `docs/sync/request-budgets.md` (the September closeout document
+   is gone; its decisions live there), the issues behind them (#1281, #1512,
+   #1672, #2203, #2512, #2521), each earlier efficiency audit (#2522, #2697,
+   #2864, and the protocol half of #2888: implemented proposals and the ones
+   declined with evidence, read from each issue's comments as well as its body),
+   plus the security audit issues above. A disposition is context for an
+   auditor, not a reason to skip a candidate.
 7. Size the surface with non-test TypeScript line counts per directory so
    slices stay balanced. Queue smaller parts of an oversized slice for later
    batches rather than creating more auditors in this invocation.
@@ -166,7 +166,7 @@ returns its report as its final message; save that as `report.md` in its
 work-item directory before verifying. In a headless run, take every report
 and each auditor's usage from the session's subagent transcripts with one
 script, as the
-[receipt guide](../../../docs/developer/audit-usage-receipts.md#evidence-and-accounting)
+[receipt guide](../../../docs/developer/audits/audit-usage-receipts.md#evidence-and-accounting)
 describes. Verify candidates within the remaining batch budget (step 3),
 then checkpoint and stop.
 
@@ -230,7 +230,7 @@ For each verified proposal:
 
 1. List the security findings whose fixes it touches and how each stays fixed.
 2. List the docs it would change (`docs/protocol-specification/`,
-   `docs/limits.md`, `docs/client-sync-ordering.md`, subsystem docs) and the
+   `docs/limits.md`, `docs/sync/client-sync-ordering.md`, subsystem docs) and the
    canary ceilings that must be lowered with it, so a shipped proposal cannot
    silently regress.
 3. List the formal models in `formal/models.md` whose assumptions it changes.
@@ -248,7 +248,7 @@ For each verified proposal:
 ## 5. Report
 
 Before publishing, checkpoint usage and follow
-[receipt publication](../../../docs/developer/audit-usage-receipts.md#publish-and-reconcile).
+[receipt publication](../../../docs/developer/audits/audit-usage-receipts.md#publish-and-reconcile).
 Include the receipt in the issue body and verify the exact readback; keep the
 issue and receipt URLs in the checkpoint or durable notes.
 

@@ -106,16 +106,16 @@ Build and review both pages again, then deploy only when publication is authoriz
 | Disclosure | Repository evidence |
 | --- | --- |
 | Encryption, visible metadata, sharing limits | [`docs/security-guarantees.md`](../../docs/security-guarantees.md), [`docs/keying-design.md`](../../docs/keying-design.md) |
-| App and API diagnostics, exclusions, connection IP exposure | [`docs/developer/sentry.md`](../../docs/developer/sentry.md), [`packages/diagnostics/src/privacy.ts`](../diagnostics/src/privacy.ts) |
-| App API network-failure reports | [`docs/developer/api-network-failures.md`](../../docs/developer/api-network-failures.md), [`packages/diagnostics/src/apiNetworkFailure.ts`](../diagnostics/src/apiNetworkFailure.ts) |
-| Hosted click analytics, privacy preferences, and retention | [`docs/developer/click-tracking.md`](../../docs/developer/click-tracking.md), [`packages/app-web/src/clickTracking.ts`](../app-web/src/clickTracking.ts), [`src/clickTracking.ts`](src/clickTracking.ts) |
+| App and API diagnostics, exclusions, connection IP exposure | [`docs/developer/operations/sentry.md`](../../docs/developer/operations/sentry.md), [`packages/diagnostics/src/privacy.ts`](../diagnostics/src/privacy.ts) |
+| App API network-failure reports | [`docs/developer/api/api-network-failures.md`](../../docs/developer/api/api-network-failures.md), [`packages/diagnostics/src/apiNetworkFailure.ts`](../diagnostics/src/apiNetworkFailure.ts) |
+| Hosted click analytics, privacy preferences, and retention | [`docs/developer/operations/click-tracking.md`](../../docs/developer/operations/click-tracking.md), [`packages/app-web/src/clickTracking.ts`](../app-web/src/clickTracking.ts), [`src/clickTracking.ts`](src/clickTracking.ts) |
 | Session IPs and activity | [`packages/api/src/routes/auth/sessions.ts`](../api/src/routes/auth/sessions.ts), [`packages/api/src/middleware/session.ts`](../api/src/middleware/session.ts) |
 | Registration assent: documents shown, revision and time recorded | [`packages/app/src/components/identity/legal-terms/LegalTermsAgreementPanel.tsx`](../app/src/components/identity/legal-terms/LegalTermsAgreementPanel.tsx), [`packages/cli/src/legalTerms.ts`](../cli/src/legalTerms.ts), [`packages/api/src/workflows/auth/registration.ts`](../api/src/workflows/auth/registration.ts), [`packages/api-shared/src/schema/users.ts`](../api-shared/src/schema/users.ts) |
 | Local identity destruction is local | [`packages/app/src/providers/identity/useDestroyKey.ts`](../app/src/providers/identity/useDestroyKey.ts) |
-| Billing providers and platform responsibilities | [`docs/developer/revenuecat-billing.md`](../../docs/developer/revenuecat-billing.md) |
+| Billing providers and platform responsibilities | [`docs/developer/billing/revenuecat-billing.md`](../../docs/developer/billing/revenuecat-billing.md) |
 | Billing-email cancellation | [`src/pages/manage-subscription.astro`](src/pages/manage-subscription.astro), [`packages/api/src/billing/stripeCustomerEmail.ts`](../api/src/billing/stripeCustomerEmail.ts) |
-| Blob lifecycle and durable audit metadata | [`docs/attachment-retention.md`](../../docs/attachment-retention.md) |
-| Lapse purge and retained organization/identity/billing records | [`docs/developer/billing-lapse-recovery.md`](../../docs/developer/billing-lapse-recovery.md), [`docs/developer/billing-purge-recovery.md`](../../docs/developer/billing-purge-recovery.md) |
+| Blob lifecycle and durable audit metadata | [`docs/sync/attachment-retention.md`](../../docs/sync/attachment-retention.md) |
+| Lapse purge and retained organization/identity/billing records | [`docs/developer/billing/billing-lapse-recovery.md`](../../docs/developer/billing/billing-lapse-recovery.md), [`docs/developer/billing/billing-purge-recovery.md`](../../docs/developer/billing/billing-purge-recovery.md) |
 | Hosting providers and primary regions | [`terraform/stacks/prod/edge`](../../terraform/stacks/prod/edge/), [`terraform/stacks/prod/postgres`](../../terraform/stacks/prod/postgres/), [`terraform/stacks/prod/storage`](../../terraform/stacks/prod/storage/), [`terraform/stacks/prod/website`](../../terraform/stacks/prod/website/), [`packages/api/wrangler.jsonc`](../api/wrangler.jsonc), [`packages/app-web/wrangler.app.jsonc`](../app-web/wrangler.app.jsonc) |
 
 Paths outside this package are relative to the repository root.

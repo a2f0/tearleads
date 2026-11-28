@@ -77,27 +77,29 @@ Second, user identity keys need an authority outside mutable API rows, such as:
 - an append-only identity transparency log with client checkpoint pinning;
 - a combination of the above.
 
-Production clients implement the first option as
-[identity links](../developer/trusted-user-identity.md#identity-links): a link
-binds the user ID, [trust domain](../glossary/principals.md#identity-trust-domain),
-algorithms, and both public keys. Such a link or the device's own keys establish
-an independent [pin](../glossary/principals.md#identity-pin). Existing Members
-may also receive group membership and read, write, or admin shares through
-[signed Members history](../developer/trusted-user-identity.md#roster-vouching)
-that reaches an independent pin. This is transitive trust in every vouching
-admin, not protection against a careless or malicious admin's false binding.
-New or disabled Members enrollment, contacts, and roster profiles still need
-direct `self`/`link` trust. Chain admission never upgrades pin
-[provenance](../developer/trusted-user-identity.md#provenance). Policy signers
-are staged with their members until the signed state verifies; access-event and
-document-writer signers still pin on first sight. Without an independent anchor,
-a self-consistent chain does not authenticate those keys or prove currentness.
+Production clients implement the first option as [identity
+links](../developer/client-sdk/trusted-user-identity.md#identity-links): a link
+binds the user ID, [trust
+domain](../glossary/principals.md#identity-trust-domain), algorithms, and both
+public keys. Such a link or the device's own keys establish an independent
+[pin](../glossary/principals.md#identity-pin). Existing Members may also receive
+group membership and read, write, or admin shares through [signed Members
+history](../developer/client-sdk/trusted-user-identity.md#roster-vouching) that
+reaches an independent pin. This is transitive trust in every vouching admin,
+not protection against a careless or malicious admin's false binding. New or
+disabled Members enrollment, contacts, and roster profiles still need direct
+`self`/`link` trust. Chain admission never upgrades pin
+[provenance](../developer/client-sdk/trusted-user-identity.md#provenance).
+Policy signers are staged with their members until the signed state verifies;
+access-event and document-writer signers still pin on first sight. Without an
+independent anchor, a self-consistent chain does not authenticate those keys or
+prove currentness.
 
 All group and organization projections, including genesis, require
 `identityBundleFingerprint`: the lowercase SHA-256 of the complete identity-link
 tuple. The signed `projectionRoot` commits it alongside user ID and role;
 `membershipRoot` still commits only the member IDs. See
-[commitment semantics and reset scope](../developer/trusted-user-identity.md#signed-member-identity-commitments).
+[commitment semantics and reset scope](../developer/client-sdk/trusted-user-identity.md#signed-member-identity-commitments).
 
 [Organization](../glossary/principals.md#organization) administration uses
 reserved groups: `Admins` authorizes admins, and `Members` drives the roster.
@@ -109,5 +111,5 @@ Each signed principal state uses a null `externalAuthority` for direct
 authorization or the exact Admins [head](../glossary/sync.md#head) for external
 authorization. Citations match exact signed Admins states without in-chain
 rollback; only API commits require the current head.
-Display/[read-model](../organization-read-model-sync.md) projections never
+Display/[read-model](../sync/organization-read-model-sync.md) projections never
 provide keying inputs.

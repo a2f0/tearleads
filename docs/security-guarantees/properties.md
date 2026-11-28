@@ -68,7 +68,7 @@ Policy verification requires the current signed state contract.
 
 The principal state's `projectionRoot` commits each member's user ID, role, and
 required `identityBundleFingerprint`, the complete
-[identity-link bundle commitment](../developer/trusted-user-identity.md#signed-member-identity-commitments).
+[identity-link bundle commitment](../developer/client-sdk/trusted-user-identity.md#signed-member-identity-commitments).
 It must match the supplied projection; continuing members cannot change that
 bundle. `membershipRoot` remains an ID-set commitment. The
 state's `payloadCiphertextHash` must match the supplied encrypted payload. The
@@ -211,7 +211,7 @@ checkpoints anywhere on its
 [authorizing path](../glossary/access.md#authorizing-container-path) withhold deletion
 without a false integrity incident; signatures and visible forks are still
 checked. Currency is rechecked inside atomic teardown. See
-[document purge verification](../document-purge-verification.md) for the retained
+[document purge verification](../sync/document-purge-verification.md) for the retained
 evidence, retry behavior, and ordering limitation.
 
 A container manifest pins the parent manifest it was created or moved under,

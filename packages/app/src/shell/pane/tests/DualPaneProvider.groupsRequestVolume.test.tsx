@@ -37,7 +37,7 @@ import type { PaneSide } from "../dual-pane";
 // The deferred author-echo release still reads the feed: a sibling client can
 // share this login session, so session origin alone cannot prove an own echo.
 // Keep that correctness read; see
-// docs/request-budgets.md#authoritative-reconciliation.
+// docs/sync/request-budgets.md#authoritative-reconciliation.
 const ADMIN_GROUP_OPEN_REQUEST_BUDGET: ProxiedApiRequestBudget = {
   // Cold bounded recovery discovers/verifies the directory and Admins head.
   total: 3,

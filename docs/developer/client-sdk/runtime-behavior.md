@@ -80,7 +80,7 @@ before the pause can be resumed.
 
 `PersistedDocumentListener` supplies a summary and `placementChanged` flag.
 Creates, identity changes, and structural relinks set it, including
-[document links](../document-links.md) that retain the preferred container.
+[document links](document-links.md) that retain the preferred container.
 Placement changes invalidate in-flight device-first reads; ordinary content saves
 allow an initial read before the trailing refresh.
 
@@ -125,10 +125,10 @@ local work from shared folders with inaccessible parents.
 Standalone document and container workflow constructors accept
 `withPrincipalHistoryProtection: PrincipalHistoryProtectionLease`. This private
 input binds the view's `principalPolicies` service, which derived document and
-store adapters share; the lease never appears on runtime views. The
-host owns key cleanup and must invalidate the lease when its authority or local
-storage changes. Authority loaders take exact heads, including cached
-citations. See [recovery](../principal-history-recovery.md) for offline reads and
+store adapters share; the lease never appears on runtime views. The host owns
+key cleanup and must invalidate the lease when its authority or local storage
+changes. Authority loaders take exact heads, including cached citations. See
+[recovery](../principals/principal-history-recovery.md) for offline reads and
 the key-custody contract.
 
 `recoverProjectionPolicyHistory` resolves compact projection sources into verified
@@ -139,7 +139,7 @@ and a lifetime predicate. Attach it through the policy warmer's
 with the selections. Projection verification rechecks that lifetime and the
 latest local pins at final admission. Recovery never advances current-policy
 checkpoints or creates current key material. Terminal
-[purge verification](../../document-purge-verification.md) uses
+[purge verification](../../sync/document-purge-verification.md) uses
 `historicalProof: true` to defer currency enforcement until all signed artifacts
 have authenticated; this option alone is not permission to admit a selection.
 Only the complete purge commit admits its public observations together with
@@ -162,7 +162,7 @@ the same transaction includes its exactly binding directory acknowledgement.
 The runtime verifies the signature, artifacts and strict Admins authority before
 publishing either policy; existing pins and prefix conflicts are preserved.
 Its predecessor,
-custody and receipt requirements are documented in [current mutations](../principal-current-mutations.md).
+custody and receipt requirements are documented in [current mutations](../principals/principal-current-mutations.md).
 
 `captureAcknowledgedPrincipalPredecessor` captures sealed evidence before sending
 the mutation. Each acknowledgement requires this `AcknowledgedPrincipalPredecessor`
@@ -201,7 +201,7 @@ instrumentation. No request URLs, queries, bodies, or tokens are retained.
 Rows also time attempts until headers, failure, or cancellation: `duration` has
 p50/p95 over the latest 256 plus count, total, and max since reset.
 `serverDuration` and `databaseDuration` summarize the API's
-[`Server-Timing`](../api-request-cost.md) `total` and `db` (I/O wait on Workers),
+[`Server-Timing`](../api/api-request-cost.md) `total` and `db` (I/O wait on Workers),
 null until a response reports them.
 
 Hosts can pass an `ApiRequestMetrics` instance as `apiRequestMetrics` to keep
@@ -251,7 +251,7 @@ itself.
 
 A Loro runtime failure, such as a WebAssembly trap, can leave the module
 unusable for the rest of the page, and only a new page loads a fresh one
-([Loro runtime failures](../../advisory-op-spans.md#loro-runtime-failures)).
+([Loro runtime failures](../../sync/advisory-op-spans.md#loro-runtime-failures)).
 The update that failed waits for this device's next lifetime, so the SDK asks
 its host for a restart. `getRuntimeHealth()` returns the page's
 `RuntimeHealthStatus` and `subscribeRuntimeHealth(listener)` reports each

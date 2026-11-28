@@ -25,7 +25,7 @@ Liveness assumes weak fairness of starting eligible work, callback settlement,
 and backoff expiry, with the bounded requests/failure above. Watchdog tails may
 overlap later phases; the barrier deliberately excludes abandoned callbacks,
 matching the watchdog exception in
-[client sync ordering](../../docs/client-sync-ordering.md).
+[client sync ordering](../../docs/sync/client-sync-ordering.md).
 Byte transfers separately enforce download idle and upload size-based deadlines;
 aborted results are discarded. Runtime regressions cover the permit lifecycle
 outside this model.

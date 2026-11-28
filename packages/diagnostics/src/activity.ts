@@ -56,7 +56,7 @@ export interface AppDiagnostics {
   setApiVersion?: (version: number) => void;
   /**
    * An API request that got no response. Only the reviewed coarse fields leave
-   * the device, rate limited; see docs/developer/api-network-failures.md.
+   * the device, rate limited; see docs/developer/api/api-network-failures.md.
    */
   reportApiNetworkFailure?: (failure: ApiNetworkFailureInput) => void;
   /** The operation path templates network reports may name; others: `other`. */

@@ -2,7 +2,7 @@
 
 [`PeerOwnership.tla`](./PeerOwnership.tla) models the server's peer-ownership
 rule for document sync (#3194, part B1b), which closes
-[preempted operations](../../docs/peer-ownership.md), and how a device
+[preempted operations](../../docs/sync/peer-ownership.md), and how a device
 recovers when the server refuses it under that rule (#3263).
 A Loro operation id is a peer and a counter, and each committed update
 declares a span (peer, start, end) for every peer it carries. The server keeps
@@ -27,7 +27,7 @@ committed counter (`purged_document_peer_owners`, taking `GREATEST` across
 repeated purges), and the organization's owner then recovers by republishing
 the document from local history under the same id. The purge reserves each
 freed id for that owner, so no other user can create it first
-([reserved ids](../../docs/developer/billing-purge-recovery.md#reserved-ids)).
+([reserved ids](../../docs/developer/billing/billing-purge-recovery.md#reserved-ids)).
 Recreating the reserved id atomically restores those pre-purge owner rows with
 each peer's original owner, its `restorable_end_counter`,
 `recovery_owner_user_id`, and `allow_member_restore = false`. A single-document

@@ -4,8 +4,8 @@ Part of the [protocol specification](../protocol-specification.md).
 
 ## Identity And Session Handshake
 
-Registration is a
-[bootstrap protocol](../container-dek-onboarding.md#registration-flow), not only
+Registration is a [bootstrap
+protocol](../principals/container-dek-onboarding.md#registration-flow), not only
 an account create call. `POST /auth/register` submits:
 
 - `acceptedLegalTermsVersion`, the current Privacy Policy and Terms of Service
@@ -40,28 +40,28 @@ by hash as described under container mutation conflicts below. The client checks
 every one against the request it signed before pinning it as a local
 verification [checkpoint](../glossary/sync.md#checkpoint). The acknowledged
 heads of the roster and organization profile documents also seed discovery
-evidence, and the founding policy heads seed verified
-[recovery progress](../developer/principal-history-recovery.md), so the device
+evidence, and the founding policy heads seed verified [recovery
+progress](../developer/principals/principal-history-recovery.md), so the device
 fetches neither those documents' writer projections nor the founding groups'
 history. Each created container whose acknowledged head equals the epoch-1
-create the registering identity signed also seeds the immutable destination
-role (creator, metadata document, system slot, fixed parent and path root)
-that hydration would otherwise verify from a writer projection: the
-acknowledged root, the organization metadata root, and the system children of
-that root. Seeded roles authorize nothing; their reuse still rechecks the
-session-root creator, and a mismatch seeds nothing, so hydration verifies
-online. A container's writer projection is read on its first write. Creating
-an additional organization follows the same rule.
+create the registering identity signed also seeds the immutable destination role
+(creator, metadata document, system slot, fixed parent and path root) that
+hydration would otherwise verify from a writer projection: the acknowledged
+root, the organization metadata root, and the system children of that root.
+Seeded roles authorize nothing; their reuse still rechecks the session-root
+creator, and a mismatch seeds nothing, so hydration verifies online. A
+container's writer projection is read on its first write. Creating an additional
+organization follows the same rule.
 
 `organizations.adminGroupId` is the reserved org-admin authority. Reachability
 through it grants org-admin behavior. `organizations.memberGroupId` is the
-reserved [org-membership](../organization-memberships.md) authority. Reachability
-through it drives active roster state; disabled
-[roster rows](../glossary/principals.md#organization-roster-entry) can remain visible
+reserved [org-membership](../principals/organization-memberships.md) authority.
+Reachability through it drives active roster state; disabled [roster
+rows](../glossary/principals.md#organization-roster-entry) can remain visible
 without access. The organization principal policy remains signed principal
 state, but it is not the product role source for org-manager.
 
-[Organization read-model](../organization-read-model-sync.md) and data-usage
+[Organization read-model](../sync/organization-read-model-sync.md) and data-usage
 denials use `organization_presentation_access_denied` on both the existing `403`
 access denial and `404` missing-organization responses. The code gives clients
 exact authority to hide and purge that requester's local presentation projection
@@ -153,7 +153,7 @@ never echo the signed request. The author refuses an acknowledgement whose head
 differs from the one its own signed state commits to, rebuilds the acknowledged
 current from that state and its artifacts, and verifies the signature and
 successor rule on those bytes before retaining it
-([mutation acknowledgements](../principal-history-transport.md#mutation-acknowledgements)).
+([mutation acknowledgements](../principals/principal-history-transport.md#mutation-acknowledgements)).
 An exact replay of a committed request returns the same heads from its
 actor-bound receipt after rechecking organization administrator access.
 
@@ -172,7 +172,7 @@ caching or key use.
 
 Every projection member is `{userId, role, identityBundleFingerprint}`. The
 fingerprint is required lowercase SHA-256 of the complete
-[identity-link bundle](../developer/trusted-user-identity.md#signed-member-identity-commitments),
+[identity-link bundle](../developer/client-sdk/trusted-user-identity.md#signed-member-identity-commitments),
 including the deployment trust domain and both public keys. `projectionRoot`
 commits this field; `membershipRoot` remains an ID-set commitment. Continuing
 members must retain the same bundle even across role or principal-key changes.
@@ -192,11 +192,11 @@ Principal-state signing and hashing use the domain `tearleads.principal-state`.
 `memberEnvelopesRoot` is mandatory; a state missing it, required policy
 material, or envelope material fails closed.
 
-`GET /principals/:principalType/:principalId/policy` serves one pinned head
-in pages ([history transport](../principal-history-transport.md)). Every read
-applies live read authorization and verifies the current policy first. An
-unpinned discovery read may name the head the client holds with `ifVersion`
-and `ifStateHash`; when that is the live head, the reply is
+`GET /principals/:principalType/:principalId/policy` serves one pinned head in
+pages ([history transport](../principals/principal-history-transport.md)). Every
+read applies live read authorization and verifies the current policy first. An
+unpinned discovery read may name the head the client holds with `ifVersion` and
+`ifStateHash`; when that is the live head, the reply is
 `{unchanged: true, head}` and carries no artifacts, otherwise it is the first
 page. The reply proves only freshness: the client authenticates the held head
 from its own verified history and re-reads unconditionally on any other reply.

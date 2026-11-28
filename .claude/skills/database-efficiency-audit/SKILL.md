@@ -39,7 +39,7 @@ Four rules frame every proposal:
 - **Greenfield.** Change the Drizzle definitions and regenerate the API
   baseline (`db:generate` in `packages/api-shared`);
   client schema changes fail the local shape check and ship with the
-  coordinated reset in `docs/developer/api-persistence.md`. No migrations,
+  coordinated reset in `docs/developer/api/api-persistence.md`. No migrations,
   backfills, dual reads, or rollout flags. Any baseline change, an index
   drop included, means each deployed tier's database is re-initialized when
   it ships; say so in the proposal.
@@ -52,7 +52,7 @@ an API transaction, or an SDK operation), database round trips on the
 critical path, rows read per row returned, indexes maintained per write, and
 worker round trips on the client. Fewer requests over HTTP are not this
 skill's unit; a proposal whose main saving is a request is a protocol lead.
-The [hand-off rule](../../../docs/developer/combined-efficiency-audits.md#hand-off-rule)
+The [hand-off rule](../../../docs/developer/audits/combined-efficiency-audits.md#hand-off-rule)
 settles the border: a cache, a lock scope, or a batch message inside one
 process stays here, because it changes no field, route, or stored content.
 
@@ -72,7 +72,7 @@ one. The repository is public: the issue carries normalized SQL, counts, and
 plans, never row data, credentials, role names, or hostnames.
 
 Before any audit work, start the
-[usage receipt](../../../docs/developer/audit-usage-receipts.md#start-and-checkpoint).
+[usage receipt](../../../docs/developer/audits/audit-usage-receipts.md#start-and-checkpoint).
 Every published report includes it, even when counters are unavailable.
 
 ## Arguments
@@ -88,7 +88,7 @@ Every published report includes it, even when counters are unavailable.
 - `draft-only`: write the report drafts and never publish.
   `reconcile <other-audit-directory>`: one batch that answers the protocol
   audit's hand-off. Both belong to a
-  [combined run](../../../docs/developer/combined-efficiency-audits.md).
+  [combined run](../../../docs/developer/audits/combined-efficiency-audits.md).
 - Optional extra exclusions and an optional revision. A new audit defaults
   to committed `HEAD`; resume uses the checkpoint's revision.
 
@@ -136,14 +136,14 @@ and inspect bounded excerpts with `bun run agent:logs <path>`.
    their reports beside that list.
 6. Collect PlanetScale evidence (step 2) unless `no-planetscale` was given.
 7. Build a compact known-dispositions index: the request budgets and design
-   decisions in `docs/request-budgets.md` and
-   `docs/principal-history-transport.md`, the table and index decisions in
-   #2522 and its PRs (#2524 to #2541, including its declined items 7, 22,
-   27, 35, 36, and 37), project memory, and earlier database audit issues
+   decisions in `docs/sync/request-budgets.md` and
+   `docs/principals/principal-history-transport.md`, the table and index
+   decisions in #2522 and its PRs (#2524 to #2541, including its declined items
+   7, 22, 27, 35, 36, and 37), project memory, and earlier database audit issues
    (#2544 and what #2546 shipped from it, #2699, and the database half of
    #2888), each with its comments: the per-proposal disposition table is a
-   comment, not the body. A disposition is context for an auditor, not a
-   reason to skip a candidate.
+   comment, not the body. A disposition is context for an auditor, not a reason
+   to skip a candidate.
 
 ## 2. Collect PlanetScale evidence
 
@@ -190,7 +190,7 @@ refuses a subagent's report-file write; save it as `report.md` in its
 work-item directory before verifying. In a headless run, take every report
 and each auditor's usage from the session's subagent transcripts with one
 script, as the
-[receipt guide](../../../docs/developer/audit-usage-receipts.md#evidence-and-accounting)
+[receipt guide](../../../docs/developer/audits/audit-usage-receipts.md#evidence-and-accounting)
 describes. Each resumed invocation writes its own stream log, so the script
 reads all of them.
 
@@ -277,7 +277,7 @@ For each verified proposal:
    that cover its locks, and the security findings (#2266, #2329, #2365,
    #2485, #2491) whose fixes touch the same reads or guards, with why each
    stays fixed.
-3. List the docs it changes (`docs/limits.md`, `docs/developer/api-persistence.md`,
+3. List the docs it changes (`docs/limits.md`, `docs/developer/api/api-persistence.md`,
    subsystem docs) and the formal models in `formal/models.md` whose
    assumptions name the statements or locks it changes. Do not modify
    models; name the follow-up.
@@ -299,7 +299,7 @@ For each verified proposal:
 ## 6. Report
 
 Before publishing, checkpoint usage and follow
-[receipt publication](../../../docs/developer/audit-usage-receipts.md#publish-and-reconcile).
+[receipt publication](../../../docs/developer/audits/audit-usage-receipts.md#publish-and-reconcile).
 Include the receipt in the issue body and verify the exact readback; keep the
 issue and receipt URLs in the checkpoint or durable notes.
 

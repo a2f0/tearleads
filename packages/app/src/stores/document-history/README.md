@@ -41,9 +41,9 @@ and a nested document under the past version sees its own live state.
   history.
 - **Attachments.** A past attachment shows its bytes only while the live
   document still holds the same bytes in the same slot; detached bytes are
-  [not retained](../../../../../docs/attachment-retention.md).
+  [not retained](../../../../../docs/sync/attachment-retention.md).
 - **One step per second.** A writer's edits within a second of each other
-  share a step ([change times](../../../../../docs/document-rekey-and-audit-history.md#change-times)).
+  share a step ([change times](../../../../../docs/sync/document-rekey-and-audit-history.md#change-times)).
 
 ## Who uploaded a change, and when
 
@@ -245,12 +245,12 @@ copy does not need it to be writable and is offered on the newest stop too.
   and its history starts at one step. Each row is born under a new id, in the
   version's order.
 - **Attachments are not copied.** As with a restore, a detached attachment's
-  bytes are [not retained](../../../../../docs/attachment-retention.md), and a
-  copy never points at the original's bytes. A file-backed version (an
+  bytes are [not retained](../../../../../docs/sync/attachment-retention.md),
+  and a copy never points at the original's bytes. A file-backed version (an
   image, audio, video, PDF, or other uploaded file) is its attachment, so it
-  offers no copy: the copy would be a file document with no file. A field
-  that names an attachment slot (a contact's avatar photo) is left out of the
-  copy too, so it never points at a photo it does not hold.
+  offers no copy: the copy would be a file document with no file. A field that
+  names an attachment slot (a contact's avatar photo) is left out of the copy
+  too, so it never points at a photo it does not hold.
 - **The folder must take a new document of that kind**
   ([`canSaveDocumentCopyByRules`](../../mini-apps/explorer/model/documentCopyRules.ts)).
   An ordinary folder does when it is writable, whether or not the document

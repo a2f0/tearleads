@@ -1,0 +1,357 @@
+# Test optimization findings
+
+The `optimize-tests` skill (in [`.agents/skills`](../../../.agents/skills/) for
+Codex and [`.claude/skills`](../../../.claude/skills/) for Claude) ranks measured
+test costs, preserves unique regressions, and requires a coverage map before
+deleting a test. This page records what earlier passes learned: where the suites
+spend their time, which techniques to reuse, and which approaches did not pay
+off. Re-measure before acting on any of it.
+
+## Where the time goes
+
+CI runs the API, app, client SDK, bob-and-alice, and CLI suites in their own
+`Test (...)` jobs; see [CI and merge requirements](../ci-merge-gate.md). The app
+and API suites are the longest, so SDK savings alone rarely shorten CI. The app
+suite runs its files in two workers, each running one test at a time
+(`--max-concurrency=1`), so its case sums approximate twice its elapsed time.
+The API suite runs on PGlite (`API_DATABASE=memory`) in two workers; adding its
+durations does not predict CI time saved.
+
+Bun's case sums omit hooks and any case without a parsed duration, so they
+identify leads, not elapsed time. The known expensive files are:
+
+- **API**:
+  [`src/workflows/documents/storedDocumentHistory.test.ts`](../../../packages/api/src/workflows/documents/storedDocumentHistory.test.ts)
+  and
+  [`src/workflows/containers/writerProjection/storedManifestHistory.test.ts`](../../../packages/api/src/workflows/containers/writerProjection/storedManifestHistory.test.ts)
+  (4,098-entry signed histories),
+  [`src/routes/documents/automaticAncestorRepair.test.ts`](../../../packages/api/src/routes/documents/automaticAncestorRepair.test.ts),
+  the container mutation route tests (`mutations.*.test.ts` in
+  [`packages/api/src/routes/containers/`](../../../packages/api/src/routes/containers/)),
+  [writer projections](../../glossary/sync.md#writer-projection), and
+  rotation-carried [rekeys](../../glossary/keys.md#rekey).
+- **Client SDK**:
+  [`syncRepairLimits.test.ts`](../../../packages/client-sdk/src/workflows/documents/syncFailures/syncRepairLimits.test.ts),
+  [`projectionAuthorityPageBudget.test.ts`](../../../packages/client-sdk/src/workflows/principals/publicHistory/projectionAuthorityPageBudget.test.ts),
+  and
+  [`syncContainerRekeyPrefix.test.ts`](../../../packages/client-sdk/src/workflows/documents/syncRekeys/syncContainerRekeyPrefix.test.ts).
+- **App**: the `DualPaneProvider.*.test.tsx` files under
+  [`src/shell/pane/tests`](../../../packages/app/src/shell/pane/tests/), led by
+  `recoveredNoteBackspace`, `sharing`, `groups`, `miniAppWrites`,
+  `currentPrincipalRecovery`, and `attribution`.
+
+Some of that cost is deliberate:
+
+- The 4,098-entry document and container histories exceed
+  [4,096 entries](../../limits.md#container-hierarchy) on purpose; shrinking them
+  would drop the regression they guard. Building the signed history dominates
+  their cost; verification is the smaller part.
+- [`DualPaneProvider.recoveredNoteBackspace.test.tsx`](../../../packages/app/src/shell/pane/tests/DualPaneProvider.recoveredNoteBackspace.test.tsx)
+  is CPU-bound. Each of its 51 sequential uploads spends roughly 100-200 ms in
+  client commit, upload, and API work, and each cell of its creator, editor, and
+  sync-mode matrix drives a different UI or delivery path. Its upload helper
+  already returns within a millisecond of the server accepting the update, so
+  the remaining per-update cost is a production-performance lead, not a fixture
+  problem.
+
+## Techniques that work
+
+- **Build immutable signed fixtures once.**
+  [`syncContainerRekeyPrefix.test.ts`](../../../packages/client-sdk/src/workflows/documents/syncRekeys/syncContainerRekeyPrefix.test.ts)
+  builds its 17-level signed ancestor graph in `beforeAll`. Each case clones the
+  graph and key data, rebuilds its identity resolver, re-registers
+  [manifest](../../glossary/access.md#access-manifest) citations after the
+  preload's registry reset, and opens a fresh database. No checkpoint or
+  mutation response is shared between cases.
+- **Thread acknowledged state through setup chains.**
+  [`automaticAncestorRepair.test.ts`](../../../packages/api/src/routes/documents/automaticAncestorRepair.test.ts)
+  passes each child's acknowledged manifest and key record into the next parent
+  projection instead of refetching the growing parent path at every level. Setup
+  uses real SDK creation, API writes, crypto verification, and acknowledgement;
+  the root is fetched again before rotation, and repair and reads use
+  independent cold SDK databases. The deep cases create 18 descendants and
+  assert the [16-repair prefix boundary](../../limits.md#container-keying).
+- **Settle the app runtime in short `act` slices.** React holds commits
+  scheduled inside an async `act` scope until the scope exits. A wait inside one
+  long scope can therefore block the commit it waits for: Org Manager keeps its
+  `mutating` flag, defers its own organization hint, leaves
+  `organizationPending` true, and the wait runs to its 30 s timeout. A real
+  browser commits immediately. `settleAppTestRuntimeInAct` in
+  [`packages/app/test/helpers/appRuntimeIdle.tsx`](../../../packages/app/test/helpers/appRuntimeIdle.tsx)
+  waits in slices of 250 ms, or twice the combined sync and API quiet windows
+  when that is longer, and logs a timeout only for the final slice.
+  `importPeerIntoRoster`, `addPeerToAdminsGroup`, and `shareContainerWithGroup`
+  use it and assert the result, so a stall fails at the step that caused it.
+  Other call sites wrap `waitForAppTestRuntimeToSettle` in one `act` scope; a
+  stall there shows up as `App runtime settle timed out` in the app log. The
+  short timeouts in
+  [`organizationReadModelRealtime.idle.test.ts`](../../../packages/app/src/providers/sdk/organizationReadModelRealtime.idle.test.ts)
+  emit that diagnostic on purpose.
+- **Sign a single successor in-process.**
+  [`test/helpers/longPrincipalHistory.ts`](../../../packages/api/test/helpers/longPrincipalHistory.ts)
+  in the API signs one new [principal
+  version](../../glossary/principals.md#principal-policy-state) in the test
+  process and starts signing workers only for longer histories, including the
+  opt-in [16,384-version
+  regression](../../principals/principal-history-acceptance.md) in
+  [`test/slow/principalHistoryAvailability.test.ts`](../../../packages/api/test/slow/principalHistoryAvailability.test.ts).
+  Both paths call `signPrincipalState`, and signing does not populate
+  verification caches.
+- **Swap ML-DSA-87 for a stand-in while iterating.** Instrumented runs spent
+  48% of the client SDK suite's CPU, 60% of the API suite's, and 17% of the
+  app suite's in ML-DSA-87; signing alone took 258 of the SDK's 619 s. With
+  `TEARLEADS_TEST_FAST_SIGNATURES=1`, the SDK, API, and app preloads first
+  import
+  [`fastSignatures.testFixtures.ts`](../../../packages/crypto/src/signing/fastSignatures.testFixtures.ts),
+  which `mock.module`s `ml_dsa87` with the SHAKE256 stand-in in
+  [`fastMlDsa87.testFixtures.ts`](../../../packages/crypto/src/signing/fastMlDsa87.testFixtures.ts):
+  ML-DSA-87's key and signature lengths, keys derived from the seed, a random
+  salt in every signature so two signatures of one message differ, and a
+  check that rejects any change to the message, signature, or key. ML-KEM
+  stays real. Measured locally one suite at a time, with each package's test
+  flags (API on PGlite):
+
+  | Suite | Real wall | Real CPU | Stand-in wall | Stand-in CPU | Tests |
+  | --- | --- | --- | --- | --- | --- |
+  | Client SDK | 308 s | 622 s | 159 s | 320 s | 4,628 |
+  | API | 580 s | 1,149 s | 181 s | 415 s | 3,311 |
+  | App | 395 s | 716 s | 315 s | 569 s | 3,847 |
+
+  `mock.module` persists across files in a `--no-isolate` worker and survives
+  `mock.restore()`. It does not reach a worker thread or child process, so the
+  API's `principalHistorySigner.ts`, `principalHistoryProbeChild.ts`, and
+  `principalMutationJournalProcess.ts` import the module themselves. With the
+  stand-in on, removing the signature check behind a rejection test in
+  `workflows/principals`, `workflows/organizations`, or
+  `data/keyingProjectionVerification` still fails that test. A stand-in run
+  is for iteration only; see
+  [fast local signatures](../verification.md#fast-local-signatures).
+- **Wrap timer-backed retries and async UI actions in `act`.** Explorer's
+  menu-retry waits run inside `act`, and the recovery-key actions use async
+  `act` callbacks; awaiting a synchronous callback restores the act environment
+  before asynchronous updates flush and produces warnings. Check warnings in a
+  multi-file run, because suite setup can mask a missing scope when a file runs
+  alone.
+
+- **Run the client SDK, app, and API files in two workers.** `bun test`
+  otherwise runs a package's files one after another in a single process. All
+  three suites pass `--parallel=2 --no-isolate` in their package `test` scripts:
+  each worker keeps one global across the files it runs, as the serial run did,
+  so CPU time stays the same while wall time halves (SDK 528 s to 257 s locally,
+  3,996 tests either way; app 890 s to 402 s back to back on a shared host,
+  2,838 tests either way; API 996 s to 510 s per database backend, 2,191 tests
+  either way, measured while the API also ran on SQLite). Plain `--parallel`
+  implies `--isolate` and cost about 2.4 times the CPU for the SDK, 1.5 times
+  for the app, and 2 times for the API (880 s wall).
+- **Split the long suites across CI runners.** On CI, the API and app suites
+  run in three Bun shards each, the client SDK and bob-and-alice suites in two
+  each, and the CLI in five, so no job carries a whole suite. The CLI suite (33
+  files, about 15-19 minutes serially on CI) used to run inside `Build and test`
+  and was the whole critical path of that job. Its shards still run one file at
+  a time: each seed e2e file runs the whole Continuity seed against an
+  in-process API, and their timeouts allow about three times a file's usual CI
+  time ([#3174](https://github.com/a2f0/tearleads/pull/3174)). API shards keep
+  two workers: with `--parallel=4`, four PGlite workers on one 4-vCPU runner
+  pushed a test that takes 3.3 s of its 5 s budget on main past the limit. The
+  bob-and-alice scenarios run in four isolated workers (each boots its own
+  in-process API): 35 tests took 167 s locally, where the serial CI run of 34
+  took 850 s. A new shard layout regroups files inside `--no-isolate` workers,
+  so it can expose a test that leaks module state (see the mouse-release fix in
+  [`MiniAppControls.test.tsx`](../../../packages/app/src/components/mini-app/controls/MiniAppControls.test.tsx)).
+- **Keep worker-safe preload hooks.** In a `--parallel` run Bun calls a
+  preload's `afterAll` after every file, not once per run, while
+  `--no-isolate` keeps module state for the worker's next file. The app and
+  API preloads therefore close the API test adapters only in a serial run
+  (`BUN_TEST_WORKER_ID` is unset); closing them per file left later files a
+  closed PGlite (`PGlite is closed`), which is why both suites first failed in
+  parallel.
+- **Scope a process-wide swap to the calls that need it.** Which file runs first
+  in a worker decides which one pays for process-wide setup.
+  `runWithBunFetchLock` in `@tearleads/sqlite-worker` used to point
+  `globalThis.fetch` at `Bun.fetch` while SQLite loaded and while each database
+  opened, so any request in that window skipped MSW and failed with
+  `ECONNREFUSED`. Serially an early file always paid for the load; in a worker
+  [`Root.suspension.test.tsx`](../../../packages/app/src/mini-apps/root/Root.suspension.test.tsx)
+  could be the first, and alone it failed 17 of 30 runs. The lock now sends only
+  the loader's `file:` asset to `Bun.fetch` and every other request to the fetch
+  it replaced.
+
+## Balance shards by measured time
+
+Without a table, Bun's `--shard=<i>/<n>` deals the path-sorted files
+round-robin, so one shard can draw several of a suite's slowest files. Every
+sharded suite's `test` script therefore passes `--timings=test-timings.json`
+and splits by that committed table of per-file milliseconds instead: Bun 1.4.3
+cuts the path-sorted files into contiguous runs of about equal total time and
+costs a file the table lacks, such as a new test, at the table's median. Every
+shard computes the same cut from the same files and table, so each file still
+runs in exactly one shard.
+[`testTimings.test.ts`](../../../scripts/checks/staticAnalysis/testTimings.test.ts)
+runs the real `bun test` over a fixture with an unlisted and a stale entry to
+prove it, and
+[`ciPolicy.test.ts`](../../../scripts/checks/staticAnalysis/ciPolicy.test.ts)
+requires every sharded suite to pass `--timings`, its shards to share their
+other arguments, and the table to exist (a missing table silently falls back to
+round-robin). Under `--parallel` the table also starts the slowest files first,
+so a `--no-isolate` worker meets its files in a new order; run each new shard
+with CI's arguments before changing a suite's table or shard count.
+
+A table is an input of its package's `test` task only: the root `build`,
+`runtime-sources`, and `sources` tasks leave `test-timings.json` out of their
+hashes, so a refresh reruns that suite's shards and no dependent's tests
+([`turboCache.test.ts`](../../../scripts/checks/staticAnalysis/turboCache.test.ts)).
+Refresh the tables from CI runs that executed the suites, such as the nightly
+`Uncached tests` run:
+
+```sh
+bun run generate:test-timings <ci-run-id>...
+```
+
+[`refreshTestTimings.ts`](../../../scripts/testing/refreshTestTimings.ts) reads
+the `Build and test` and `Test (...)` job logs, sums the case durations Bun
+printed for each file, counts each Turbo task hash once (a replay repeats the
+run that produced it), and writes each file's median over the runs for every
+package whose script passes `--timings`. It then prints each suite's predicted
+shard sums, costing untimed files at the median as Bun does. Case sums leave out
+imports and hooks, and under `--parallel` a shard's job takes about half its
+sum. Refresh after adding or removing slow files, when the shards' times drift
+apart, or before changing a suite's shard count; restore a table you did not
+mean to change, since each refresh moves files between shards.
+
+The app, API, client SDK, and bob-and-alice tables come from three nightly runs
+and one forced run (45775108795, 45567863191, 45347697881, and 45872629320).
+Costed by those tables, the round-robin and timed cuts give these shard case
+sums:
+
+| Suite | Round-robin (s) | Timed (s) |
+| --- | --- | --- |
+| app | 841, 695 (two shards) | 513, 531, 492 (three shards) |
+| API | 477, 618, 628 | 575, 570, 579 |
+| client SDK | 360, 365 | 360, 365 |
+| bob-and-alice | 1050, 792 | 945, 897 |
+
+The client SDK's 1,361 short files already balance round-robin; its table
+still starts the slowest files first. The app moved to three shards, since
+two timed shards would still sum to 704 and 832 s. Its middle shard holds only
+the 13 `DualPaneProvider` files (531 s, the slowest 233 s), which run together
+in two `--no-isolate` workers.
+
+Because the cut is contiguous, the slowest shard cannot drop below the slowest
+file and often sits above it. The CLI table from six CI runs (931 s in all)
+predicts shards of 161, 231, 140, 154, and 245 s against the 231 s of
+[`seedAttachmentRace.e2e.test.ts`](../../../packages/cli/src/seedAttachmentRace.e2e.test.ts);
+four shards would reach 267 s and six 231 s. Splitting that file in two would
+lower the floor to `seedFolders.e2e.test.ts` (138 s), but the contiguous cut
+first gains from it at seven shards (161 s), so the file stays whole.
+
+## Explaining flakes
+
+Widen a suspected race in an untracked probe copy (for example, delay the
+follow-up query) and log the state transitions; the failure may be a product
+bug the test correctly detected.
+
+- [`DualPaneProvider.sameIdentity.test.tsx`](../../../packages/app/src/shell/pane/tests/DualPaneProvider.sameIdentity.test.tsx)
+  exposed one: a recovered pane's Explorer tree reloads from empty, through a
+  root-only list, to the identity's containers. `useExplorerSelection` therefore
+  remembers the slot of a vanished device-local system container until exactly
+  one node has it, stops following on an ambiguous slot, and lets any explicit
+  selection cancel it. Because the reload can still remove the table briefly,
+  `expectSingleYouContact` reads the user-ID button from the snapshot that
+  satisfied its wait instead of querying again.
+- [`SystemMonitorRequests.restore.test.tsx`](../../../packages/app/src/mini-apps/system-monitor/requests/SystemMonitorRequests.restore.test.tsx)
+  waits until neither identity has a request in flight and reads the client
+  totals and proxied request count from that same snapshot. The runtime settle
+  point tracks proxied traffic and quiet time, while the client counts a request
+  until its response resolves, so Explorer queries could still be in flight
+  right after settling.
+- An unexplained failure mode in the same-identity file,
+  `Primary session did not materialize the new organization profile name`,
+  failed CI twice, both on `main` on 2026-10-14, and in no failed or retried
+  CI attempt among the roughly 370 runs since. Neither log shows
+  `ECONNREFUSED`, the signature of the SQLite fetch swap above, and the flake
+  stopped two weeks before that fix, so the swap does not explain it. The
+  file's own log section holds only the timeout, React's act-environment
+  warnings, and a DOM dump truncated before the organization selector. On
+  current `main` the file passed 50 of 50 local runs (20 alone, 30 in six
+  concurrent loops). If it returns, capture the selector's options and the
+  organization runtime state at the timeout.
+- [`waitForBusyPaint.test.ts`](../../../packages/app/src/components/mini-app/overlays/waitForBusyPaint.test.ts)
+  raced real timers against the 100 ms paint fallback: under eight CPU burners
+  its 10 ms sleep overran the fallback in 1 of 50 runs, and a 1,000 ms
+  wall-clock bound on the fallback failed at 2,053 ms in a push gate. It now
+  stubs `setTimeout`, `clearTimeout`, and `requestAnimationFrame` and fires each
+  callback by hand. Test a timer's delay and effect that way rather than
+  measuring elapsed time.
+- [`workerRuntime.hibernation.pg.test.ts`](../../../packages/api/src/worker/workerRuntime.hibernation.pg.test.ts)
+  proves a durable alarm closes an expired session on an evicted hub, so the
+  session check must fall due after the second eviction. A fixed 1 s delay
+  failed `main`'s Postgres lane on 2026-11-15: the hibernate, publish, and
+  hibernate commands outlasted it, and the waking publish closed the socket
+  first. Workerd's alarm runs on the real clock, so the test passes an absolute
+  `checkAt`, and an attempt whose eviction ends after it retries with a longer
+  delay instead of asserting.
+
+## API test timeout
+
+The API package's `test` script passes `--timeout=15000`, replacing Bun's 5 s
+default for every test and hook that sets no timeout of its own (a per-test
+argument still wins). Under load, push gates lost lone 5 s timeouts in route
+tests that take 1-2.5 s alone (`syncPagination`, `policy`, `organizations`,
+`deletedContainerDirectGrant`, and others). The time is real work, not hooks:
+registering and signing in one user costs about 0.4 s (0.23 s building the
+signed registration body, 0.14-0.21 s for the route), and most route tests
+register one to three users and then sign manifests and policies. It scales with
+free CPU, so the 5 s default left no room under contention.
+
+The budget comes from JUnit reports of the full suite, measured when it still
+also ran on a SQLite backend (two workers each), counting only tests without
+their own timeout:
+
+| Run (memory / sqlite) | p99 | p99.9 | Failures |
+| --- | --- | --- | --- |
+| Normal load (~12), 5 s default | 1.6 / 1.2 s | 2.1 / 2.0 s | 0 / 0 |
+| `taskpolicy -c background`, 5 s default | 6.9 / 5.5 s | 11 / 11 s | 143 / 81 |
+| `taskpolicy -c background`, 15 s budget | 6.7 / 5.3 s | 15 / 11 s | 7 / 6 |
+
+Throttled, tests ran a median 3.6 times and p90 5.9 times slower than at
+normal load, and every failure was a timeout. Of the 13 throttled failures
+left, 9 are tests that set their own budget (the 4,098-entry histories at
+300 s among them) and 4 reached 15 s on the efficiency cores. The slowest
+default-budget test at normal load (2.4 s) times six rounds to 15 s, which is
+also the budget most slow API tests already set by hand. Run single files
+with the same budget: `API_DATABASE=memory bun test --timeout=15000 <file>`.
+Re-measure before changing it, and fix a test that needs more than its share
+rather than raising the lane budget.
+
+## Approaches that did not pay off
+
+- **Bulk-inserting history fixtures** without maintaining unused projections
+  gave inconsistent results: slightly faster on PGlite, slower on SQLite.
+- **One transaction for all 4,098 history setup writes** made the PGlite run
+  markedly slower.
+- **In-process signing for up to 128 successors** lowered user CPU in the
+  purge-history cases, but wall time did not improve consistently on either
+  backend. Worker signing stays for multi-version histories.
+- **Faster polling** cannot help where the awaited event already completes
+  promptly; measure when the event occurs before shortening a wait.
+- **A separate package for the client SDK trust kernel** (layers 0 and 1 in
+  [`scripts/architecture/clientSdkLayers.ts`](../../../scripts/architecture/clientSdkLayers.ts))
+  would skip little. Replaying the 147 SDK-only commits of eight weeks
+  (#2953), it still reruns 93% of SDK test time, against 85% for
+  per-subsystem test tasks and 69% for perfect per-file selection: kernel
+  tests are only 20% of test time, and every other change reruns the rest.
+  Publishing is not the obstacle; the SDK's `scripts/buildPackage.ts` bundles
+  workspace packages into its tarball.
+
+## Measurement notes
+
+- `bun test` ignores `--cpu-prof` in Bun 1.4.3. Time phases with
+  `performance.now()` marks in an untracked probe copy of the test.
+- Compare wall time with user CPU. Wall time well above CPU, or elapsed times
+  that alternate between two values with similar CPU, mean a test is waiting
+  out a timeout, usually after a race.
+- Measure API candidates sequentially, with the same flags and host load. Local
+  Bun output omits passing cases; add
+  `--reporter=junit --reporter-outfile=<path>` for case durations.
+- Keep raw logs and probe variants under
+  `git rev-parse --git-path test-optimization`; they are not tracked.

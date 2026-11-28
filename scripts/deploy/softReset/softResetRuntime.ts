@@ -317,9 +317,9 @@ export class ResetRun {
       case "released":
         return `Stopped at ${LOCAL_ONLY_STEP}, before any cloud call, so no cloud resource changed. Released lock: ${this.lock}\nRead ${record} and the private command logs beside it, fix the reported configuration, then rerun the reset.`;
       case "release-failed":
-        return `Stopped at ${LOCAL_ONLY_STEP}, before any cloud call, so no cloud resource changed, but the lock could not be released: ${this.lock}\nIdentify its owner from ${record} and docs/developer/greenfield-reset.md before removing it.`;
+        return `Stopped at ${LOCAL_ONLY_STEP}, before any cloud call, so no cloud resource changed, but the lock could not be released: ${this.lock}\nIdentify its owner from ${record} and docs/developer/operations/greenfield-reset.md before removing it.`;
       case "preserved":
-        return `Stopped at ${this.steps.at(-1)?.label ?? "startup"}. Maintenance or a partial rebuild may remain. No rollback occurred.\nPreserved lock: ${this.lock}\nRead ${record} and docs/developer/greenfield-reset.md before manual recovery; do not rerun the reset.`;
+        return `Stopped at ${this.steps.at(-1)?.label ?? "startup"}. Maintenance or a partial rebuild may remain. No rollback occurred.\nPreserved lock: ${this.lock}\nRead ${record} and docs/developer/operations/greenfield-reset.md before manual recovery; do not rerun the reset.`;
     }
   }
 

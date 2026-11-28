@@ -1,6 +1,6 @@
 // An in-memory stand-in for the API's rotation-baseline stage routes and for
 // the part of a rotating request's commit that reads a stage. It holds the
-// writer to the contract in docs/document-rotation-baselines.md, "A Baseline
+// writer to the contract in docs/sync/document-rotation-baselines.md, "A Baseline
 // Staged Ahead": one stage a document, segments strictly in order, a digest
 // chained over them, headers that must agree with the final segment's, and
 // the coded refusals each of those draws.

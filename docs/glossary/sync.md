@@ -23,7 +23,7 @@ Related docs:
 
 - [keying-design.md](../keying-design/verification.md#transparency-and-checkpointing)
 - [security-guarantees.md](../security-guarantees/boundaries.md#rollback-and-split-view)
-- [trusted-user-identity.md](../developer/trusted-user-identity.md#scope-and-lifecycle)
+- [trusted-user-identity.md](../developer/client-sdk/trusted-user-identity.md#scope-and-lifecycle)
 
 ## Commit LSN
 
@@ -33,7 +33,7 @@ replica-safe read-after-write behavior.
 
 Related docs:
 
-- [loro-e2ee-sync-protocol.md](../loro-e2ee-sync-protocol.md#protocol-shape)
+- [loro-e2ee-sync-protocol.md](../sync/loro-e2ee-sync-protocol.md#protocol-shape)
 
 ## Dependency Frontier
 
@@ -48,8 +48,8 @@ operations its group's earlier segments carry.
 
 Related docs:
 
-- [peer-ownership.md](../peer-ownership.md#dependencies)
-- [document-link-and-sync-protocol.md](../document-link-and-sync-protocol.md#document-sync-conflict-codes)
+- [peer-ownership.md](../sync/peer-ownership.md#dependencies)
+- [document-link-and-sync-protocol.md](../sync/document-link-and-sync-protocol.md#document-sync-conflict-codes)
 
 ## Head
 
@@ -98,8 +98,8 @@ counts toward nothing and isolates nothing, and it clears no attempt.
 
 Related docs:
 
-- [advisory-op-spans.md](../advisory-op-spans.md#loro-runtime-failures)
-- [rotation-deaths.md](../rotation-deaths.md)
+- [advisory-op-spans.md](../sync/advisory-op-spans.md#loro-runtime-failures)
+- [rotation-deaths.md](../sync/rotation-deaths.md)
 - [VoidUpdateProgress.md](../../formal/document-sync/VoidUpdateProgress.md)
 
 ## Peer Owner
@@ -117,9 +117,9 @@ refused the same way, with its own code.
 
 Related docs:
 
-- [advisory-op-spans.md](../advisory-op-spans.md#what-the-server-checks)
-- [peer-ownership.md](../peer-ownership.md)
-- [document-link-and-sync-protocol.md](../document-link-and-sync-protocol.md#document-sync-conflict-codes)
+- [advisory-op-spans.md](../sync/advisory-op-spans.md#what-the-server-checks)
+- [peer-ownership.md](../sync/peer-ownership.md)
+- [document-link-and-sync-protocol.md](../sync/document-link-and-sync-protocol.md#document-sync-conflict-codes)
 
 ## Processed Cursor
 
@@ -134,7 +134,7 @@ container listing's metadata update count.
 
 Related docs:
 
-- [advisory-op-spans.md](../advisory-op-spans.md)
+- [advisory-op-spans.md](../sync/advisory-op-spans.md)
 
 ## Projection Row
 
@@ -162,9 +162,9 @@ kind of hint for declared `known_organizations` interest.
 
 Related docs:
 
-- [realtime-hints.md](../developer/realtime-hints.md)
-- [client-sync-ordering.md](../client-sync-ordering.md#remote-pull-eligibility)
-- [organization-read-model-sync.md](../organization-read-model-sync.md#realtime-behavior)
+- [realtime-hints.md](../developer/api/realtime-hints.md)
+- [client-sync-ordering.md](../sync/client-sync-ordering.md#remote-pull-eligibility)
+- [organization-read-model-sync.md](../sync/organization-read-model-sync.md#realtime-behavior)
 
 ## Sync Lane
 
@@ -181,9 +181,9 @@ those are request and feed units, not coordinator lanes.
 
 Related docs:
 
-- [client-sync-ordering.md](../client-sync-ordering.md)
-- [client-sync-ordering.md](../client-sync-ordering.md#document-phase)
-- [device-first.md](../developer/device-first.md#layer-b--reconciliationservice)
+- [client-sync-ordering.md](../sync/client-sync-ordering.md)
+- [client-sync-ordering.md](../sync/client-sync-ordering.md#document-phase)
+- [device-first.md](../developer/client-sdk/device-first.md#layer-b--reconciliationservice)
 
 ## Writer Projection
 

@@ -10,7 +10,7 @@ Only the coordinator may publish an issue or comment, under the authorization
 rules in `SKILL.md`; a slice auditor never publishes.
 
 Include an **Audit usage receipt** in the body using the shared
-[receipt template](../../../../docs/developer/audit-usage-receipts.md#cutoff-and-public-template),
+[receipt template](../../../../docs/developer/audits/audit-usage-receipts.md#cutoff-and-public-template),
 including for zero findings or partial reports. Keep it in the body when
 splitting overflow into comments; preserve its run marker on resume.
 

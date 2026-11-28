@@ -2,7 +2,7 @@
  * A pump lane's lifecycle as two orthogonal machines. The run says who owns
  * the lane's callback; the request says whether another pass is owed. A
  * request may be pending in every run phase: one arriving during a run is
- * coalesced and survives that run's settlement (docs/client-sync-ordering.md).
+ * coalesced and survives that run's settlement (docs/sync/client-sync-ordering.md).
  * Tags (`token`, `notBeforeAtMs`) let only the run, watchdog verdict, backoff
  * timer, or delay timer that is still current move its machine.
  */

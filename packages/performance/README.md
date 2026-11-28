@@ -229,7 +229,7 @@ as `.test_files/performance/realtime-contention-<run>.json` and recorded in the
 
 Issue #3256 found that every full page load re-synced every document. Its
 phase 1 stopped that, and the
-[pane canaries](../../docs/request-budgets.md#restart-and-reconnect) pin a
+[pane canaries](../../docs/sync/request-budgets.md#restart-and-reconnect) pin a
 reload's requests at two and eight notes. This probe asks the same question at
 sizes those fixtures do not reach: which of a reload's requests still grow,
 and with what.
@@ -483,7 +483,7 @@ Start with the dominant registration request. Large DB wait plus many statements
 suggests query/round-trip amplification; a few statements with large DB wait
 suggests expensive queries or connection acquisition. Use a controlled repeat
 after a change to distinguish those hypotheses. See
-[API request cost](../../docs/developer/api-request-cost.md),
+[API request cost](../../docs/developer/api/api-request-cost.md),
 [measurement plan #2521](https://github.com/a2f0/tearleads/issues/2521), and merged
 PRs [#2591](https://github.com/a2f0/tearleads/pull/2591) (client durations),
 [#2592](https://github.com/a2f0/tearleads/pull/2592) (server database cost), and

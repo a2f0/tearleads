@@ -136,7 +136,7 @@ it numbers the outermost counter, such as a budget test's around one workflow
 call. `API_REQUEST_COST_LOG=true` also makes the API print one
 `api.request.cost` line per request with its route, `statements`,
 `txStatements`, `reqBytes`, and `resBytes` (see
-`docs/developer/api-request-cost.md`).
+`docs/developer/api/api-request-cost.md`).
 
 `jq -r` prints multi-line SQL across several lines, so `jq -r ... | wc -l`
 over-counts; count records with `jq -c` or `jq -s length`. Agent shells may

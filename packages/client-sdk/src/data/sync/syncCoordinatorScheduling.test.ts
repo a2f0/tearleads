@@ -80,7 +80,7 @@ test("structural self-follow-up survives a throw in the same pass", async () => 
   // lane) re-throws into the coordinator catch block. If that pass armed a
   // self-follow-up before throwing, the follow-up must NOT be cleared — else
   // queued structural work is dropped and document lanes run on a stale
-  // container topology (docs/client-sync-ordering.md). The existing tests cover
+  // container topology (docs/sync/client-sync-ordering.md). The existing tests cover
   // self-follow-up and throw only separately; this is their combination.
   const domainScope = createDomainScope();
   const coordinator = getOrCreateDomainSyncCoordinator(domainScope);

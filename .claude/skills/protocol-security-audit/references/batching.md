@@ -6,7 +6,7 @@ measurement or guarantee of remaining five-hour quota. Do not infer quota
 from wall-clock time or launch the remaining queue just because time remains.
 
 At every start and checkpoint, follow the shared
-[usage ledger](../../../../docs/developer/audit-usage-receipts.md#start-and-checkpoint).
+[usage ledger](../../../../docs/developer/audits/audit-usage-receipts.md#start-and-checkpoint).
 Keep `usage.md`, source boundaries, closed batch deltas, missing intervals,
 and the issue/receipt URLs beside the coverage checkpoint. Resumes keep the
 run ID, add a batch ID, and never sum cumulative snapshots.

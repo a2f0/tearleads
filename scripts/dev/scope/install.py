@@ -22,7 +22,7 @@ def run(*args, cwd=root):
 
 
 if (platform.system(), platform.machine()) != ('Darwin', 'arm64'):
-    raise SystemExit('This native installer supports macOS arm64. See docs/developer/scope.md.')
+    raise SystemExit('This native installer supports macOS arm64. See docs/developer/audits/scope.md.')
 if sys.version_info < (3, 12):
     raise SystemExit('Python 3.12 or newer is required for filtered archive extraction.')
 for executable in ['bun', 'node', 'npm', 'pnpm', 'git', 'redis-server', 'claude', 'codex', 'lsof']:

@@ -37,16 +37,16 @@ packages/app-web/scripts/deployAppWeb.sh staging   # or prod
 
 `build` writes `dist/`, its static assets, brand images, tier metadata, and the
 service worker. [`deployAppWeb.sh`](scripts/deployAppWeb.sh) builds the app and
-demo variants for the
-tier and publishes `tearleads-app-<tier>` and `tearleads-demo-<tier>`; the
-tier's edge Terraform stack attaches the hostnames. The full tier deployments
+demo variants for the tier and publishes `tearleads-app-<tier>` and
+`tearleads-demo-<tier>`; the tier's edge Terraform stack attaches the hostnames.
+The full tier deployments
 ([`scripts/deploy/deployStaging.sh`](../../scripts/deploy/deployStaging.sh),
-[`scripts/deploy/deployProduction.sh`][file-1])
-include it. See the [infrastructure guide](../../docs/developer/infrastructure.md#public-hostnames)
-for hostnames and indexing, and
-[click tracking](../../docs/developer/click-tracking.md) and the
-[Stripe checkout client](../../docs/developer/stripe-checkout-client.md) for
-the web-only integrations.
+[`scripts/deploy/deployProduction.sh`][file-1]) include it. See the
+[infrastructure guide](../../docs/developer/infrastructure.md#public-hostnames)
+for hostnames and indexing, and [click
+tracking](../../docs/developer/operations/click-tracking.md) and the [Stripe
+checkout client](../../docs/developer/billing/stripe-checkout-client.md) for the
+web-only integrations.
 
 ## Tests
 

@@ -13,7 +13,7 @@ declare namespace NodeJS {
     /**
      * Private error diagnostics, inlined only by the packaged release build.
      * Reporting stays off unless all four are present and well formed; see
-     * docs/developer/sentry.md. The target is Hutch's build target, never read
+     * docs/developer/operations/sentry.md. The target is Hutch's build target, never read
      * from the environment.
      */
     BUN_PUBLIC_SENTRY_ELECTROBUN_COMMIT?: string;

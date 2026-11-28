@@ -21,15 +21,15 @@ with an existing pin fails and changes nothing, and a link for another service
 is refused before any fetch.
 
 A `link` or `self` pin directly admits a user. Existing Members can also be
-added to groups or receive read, write, or admin shares through a
-[roster chain](../developer/trusted-user-identity.md#roster-vouching) rooted in
-such a pin. New or disabled Members enrollment still needs direct trust.
+added to groups or receive read, write, or admin shares through a [roster
+chain](../developer/client-sdk/trusted-user-identity.md#roster-vouching) rooted
+in such a pin. New or disabled Members enrollment still needs direct trust.
 Copying another user's link requires a direct `link`/`self` pin, never an
 `observed` one or chain admission alone.
 
 Related docs:
 
-- [trusted-user-identity.md](../developer/trusted-user-identity.md#identity-links)
+- [trusted-user-identity.md](../developer/client-sdk/trusted-user-identity.md#identity-links)
 - [security-guarantees.md](../security-guarantees.md)
 
 ## Identity Pin
@@ -46,8 +46,8 @@ that operation but does not change the pin's provenance.
 
 Related docs:
 
-- [trusted-user-identity.md](../developer/trusted-user-identity.md#pinning)
-- [trusted-user-identity.md](../developer/trusted-user-identity.md#provenance)
+- [trusted-user-identity.md](../developer/client-sdk/trusted-user-identity.md#pinning)
+- [trusted-user-identity.md](../developer/client-sdk/trusted-user-identity.md#provenance)
 
 ## Identity Trust Domain
 
@@ -63,13 +63,13 @@ trust domain; verification always uses the configured API, and a link for
 another service is refused before any fetch. Signed member bundle commitments
 use the same domain. The API's `API_IDENTITY_TRUST_DOMAIN` (falling back to
 `API_PUBLIC_ORIGIN`) must match the SDK's resolved domain, including base paths;
-see [deployment configuration](../developer/trusted-user-identity.md#trust-domain-configuration).
+see [deployment configuration](../developer/client-sdk/trusted-user-identity.md#trust-domain-configuration).
 
 Related docs:
 
-- [trusted-user-identity.md](../developer/trusted-user-identity.md#pinning)
-- [trusted-user-identity.md](../developer/trusted-user-identity.md#identity-links)
-- [sdk-initialization.md](../developer/sdk-initialization.md#blob-storage-and-non-browser-hosts)
+- [trusted-user-identity.md](../developer/client-sdk/trusted-user-identity.md#pinning)
+- [trusted-user-identity.md](../developer/client-sdk/trusted-user-identity.md#identity-links)
+- [sdk-initialization.md](../developer/client-sdk/sdk-initialization.md#blob-storage-and-non-browser-hosts)
 
 ## Managed Principal
 
@@ -98,7 +98,7 @@ product roles come from the reserved groups.
 
 Related docs:
 
-- [container-dek-onboarding.md](../container-dek-onboarding.md)
+- [container-dek-onboarding.md](../principals/container-dek-onboarding.md)
 - [protocol-specification.md](../protocol-specification/identity-and-policy.md#identity-and-session-handshake)
 
 ## Organization Admins Group
@@ -125,7 +125,7 @@ roster entry, which keeps every admin an organization member.
 
 Related docs:
 
-- [organization-memberships.md](../organization-memberships.md)
+- [organization-memberships.md](../principals/organization-memberships.md)
 - [access-plane.md](../access-plane.md#principals)
 
 ## Organization Read Model
@@ -147,9 +147,9 @@ of current group [heads](./sync.md#head), not the read model's group lane.
 
 Related docs:
 
-- [organization-read-model-sync.md](../organization-read-model-sync.md#authority-boundary)
-- [organization-read-model-sync.md](../organization-read-model-sync.md#ordering-and-replay)
-- [organization-read-model-sync.md](../organization-read-model-sync.md#snapshot-and-delta-contract)
+- [organization-read-model-sync.md](../sync/organization-read-model-sync.md#authority-boundary)
+- [organization-read-model-sync.md](../sync/organization-read-model-sync.md#ordering-and-replay)
+- [organization-read-model-sync.md](../sync/organization-read-model-sync.md#snapshot-and-delta-contract)
 
 ## Organization Roster Entry
 
@@ -162,7 +162,7 @@ name; those belong in [encrypted documents](./content.md#document).
 Related docs:
 
 - [access-plane.md](../access-plane.md#principals)
-- [container-dek-onboarding.md](../container-dek-onboarding.md#adding-users-to-an-organization)
+- [container-dek-onboarding.md](../principals/container-dek-onboarding.md#adding-users-to-an-organization)
 
 ## Principal
 

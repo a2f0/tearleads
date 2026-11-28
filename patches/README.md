@@ -20,5 +20,5 @@ objects are handled as before.
 
 Remove it when upstream accepts those options and
 `bun test scripts/checks/staticAnalysis/markdownlintToml.test.ts` passes without
-the patch. The [dependency audit policy](../docs/developer/dependency-audit.md)
+the patch. The [dependency audit policy](../docs/developer/audits/dependency-audit.md)
 records its owner and review date.

@@ -12,7 +12,7 @@ import { Tearleads } from "@tearleads/client-sdk";
 const tearleads = new Tearleads();
 ```
 
-Initialize a SQLite runtime per [SQLite setup](../sqlite-setup.md), then
+Initialize a SQLite runtime per [SQLite setup](sqlite-setup.md), then
 configure the SDK before using persistence, sync, or identity generation:
 
 ```ts
@@ -27,7 +27,7 @@ const { rootContainerId } = await tearleads.identity.generate();
 Single-identity clients can pass `identityProvisioning: "auto"` instead of
 calling `generate()`; see [Constructor Options](./configuration.md#constructor-options).
 For local editing versus custom remote creation workflows, see
-[Choosing a document creation API](../document-creation.md).
+[Choosing a document creation API](document-creation.md).
 
 ## Host Contract
 
@@ -57,7 +57,7 @@ first, cleared with an organization's remote reset). Later reads cite up to 48
 from the read object's organization so the API omits those bytes; the SDK
 refills and re-verifies them. The table is a byte cache, not a
 [checkpoint](../../glossary/sync.md#checkpoint): losing it only makes reads
-larger. See [incremental evidence](../../projection-policy-evidence.md#cost-and-retained-history-tradeoff).
+larger. See [incremental evidence](../../principals/projection-policy-evidence.md#cost-and-retained-history-tradeoff).
 
 [Principal-policy](../../glossary/principals.md#principal-policy-state) warming
 verifies and persists its cache. Group policy writes pin an organization owner atomically

@@ -18,7 +18,7 @@ requests. Shipping is separate: use `ship-pr` only when requested. Read
 
 1. Record HEAD, relevant dirty paths, Bun version, machine/runner, and commands.
    Inspect `.github/workflows/ci.yml`, package scripts, and Turbo dependencies.
-   Consult `docs/developer/test-optimization.md` for earlier findings; re-measure
+   Consult `docs/developer/audits/test-optimization.md` for earlier findings; re-measure
    them before treating them as a current baseline.
    Default to `packages/api` and `packages/client-sdk`; verify that they actually
    dominate the current CI critical path. The app suite runs its files serially

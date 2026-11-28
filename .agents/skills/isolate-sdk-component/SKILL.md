@@ -5,8 +5,8 @@ description: Untangle or extract a component inside packages/client-sdk along cl
 
 # Isolate an SDK Component
 
-Give one client SDK component boundaries a reader can see and tests can
-exercise alone. The patterns are in `docs/developer/client-sdk-seams.md`; this
+Give one client SDK component boundaries a reader can see and tests can exercise
+alone. The patterns are in `docs/developer/client-sdk/client-sdk-seams.md`; this
 skill is the workflow for applying them. Keep matching copies of this skill
 under `.agents/skills` and `.claude/skills`.
 

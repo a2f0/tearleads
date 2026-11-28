@@ -20,7 +20,7 @@ import {
  * The commit position read after the registration transaction, as a document
  * create's seed reports it, so the client records it for every document the
  * registration seeded: a WAL LSN, or null when it could not be read. Only
- * registration reports one; see `docs/client-sync-ordering.md`.
+ * registration reports one; see `docs/sync/client-sync-ordering.md`.
  */
 const registrationCommitCheckpointShape = {
   commitLsn: registerJsonSchemaFragment(z.string().refine(isWalLsnString), {

@@ -39,7 +39,7 @@ which adds optional carried descendant `containerRekeys[]` (up to
 metadata document create route wraps a `ContainerMutationRequest` with the
 initial metadata `DocumentCreateRequest`, and an optional
 `initialMetadataSync` seed that follows the
-[document create seed](../document-link-and-sync-protocol.md) rules. Recitation
+[document create seed](../sync/document-link-and-sync-protocol.md) rules. Recitation
 uses `ContainerReciteRequest`.
 
 Each signed mutation request carries:
@@ -167,10 +167,10 @@ The API serves `policyEvidence.organizationPayloads[].payload` as `null` for
 each cited state, and the client fills each null from the payload it cited
 before verifying the evidence as usual; an uncited null makes the response
 unusable, and the client refetches once with no hints (see
-[directory payload citations](../projection-policy-evidence.md#directory-payload-citations)).
+[directory payload citations](../principals/projection-policy-evidence.md#directory-payload-citations)).
 
 The client cites from its
-[verified-bundle cache](../projection-policy-evidence.md#cost-and-retained-history-tradeoff),
+[verified-bundle cache](../principals/projection-policy-evidence.md#cost-and-retained-history-tradeoff),
 never across organizations: the latest verified KEK level of each container on
 the target's lineage, then those objects' bundles, then its organization's most
 recently verified bundles. Lineage follows stored container parents. A container
@@ -244,7 +244,7 @@ the derived state, and `keyTargetHash` commits to every wrap recipient, so a
 wrap stored for anyone else cannot match. Later writer projections still verify
 what the server stored. When the client's own plan yields the same
 `bundleDigest`, the acknowledgement transaction also stores that bundle in the
-[verified-bundle cache](../projection-policy-evidence.md#cost-and-retained-history-tradeoff),
+[verified-bundle cache](../principals/projection-policy-evidence.md#cost-and-retained-history-tradeoff),
 so the author's next projection read cites its own head instead of
 downloading it back; a different digest only means the bundle travels.
 
@@ -282,4 +282,4 @@ body carries database statement text.
 
 The normative link, write-verification, rotation-baseline, pagination,
 checkpoint, and conflict rules live in
-[Document Link and Sync Protocol](../document-link-and-sync-protocol.md).
+[Document Link and Sync Protocol](../sync/document-link-and-sync-protocol.md).

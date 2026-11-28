@@ -11,7 +11,7 @@ the update's epoch.
 
 Related docs:
 
-- [document-rekey-and-audit-history.md](../document-rekey-and-audit-history.md)
+- [document-rekey-and-audit-history.md](../sync/document-rekey-and-audit-history.md)
 - [keying-design.md](../keying-design.md)
 
 ## Access Event
@@ -77,7 +77,7 @@ document may be linked to more than one container in the same [organization](./p
 Related docs:
 
 - [access-plane.md](../access-plane.md#containers)
-- [container-dek-onboarding.md](../container-dek-onboarding.md#containers)
+- [container-dek-onboarding.md](../principals/container-dek-onboarding.md#containers)
 - [keying-design.md](../keying-design/access-manifests.md#container-access-manifests)
 
 ## Document Link-Set Manifest
@@ -137,5 +137,5 @@ resolution.
 
 Related docs:
 
-- [container-dek-onboarding.md](../container-dek-onboarding.md#containers)
+- [container-dek-onboarding.md](../principals/container-dek-onboarding.md#containers)
 - [limits.md](../limits.md)

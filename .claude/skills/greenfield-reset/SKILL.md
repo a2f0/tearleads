@@ -31,9 +31,9 @@ request a reset.
   credentials, store registrations, and payment-provider configuration. Treat
   deletion of external provider records as separate scope; inventory them and
   report any unresolved associations.
-- Read [the infrastructure runbook](../../../docs/developer/greenfield-reset.md)
+- Read [the infrastructure runbook](../../../docs/developer/operations/greenfield-reset.md)
   before preparing teardown, including its external-state section.
-  Read [the release runbook](../../../docs/developer/greenfield-reset-releases.md)
+  Read [the release runbook](../../../docs/developer/operations/greenfield-reset-releases.md)
   before preflighting or starting releases. Re-read the current scripts and
   linked subsystem docs where behavior matters; live identities and tool
   versions must come from the current checkout and providers.

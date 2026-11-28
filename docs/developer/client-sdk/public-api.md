@@ -8,7 +8,7 @@ See [sign-in lifetime](runtime-behavior.md#sign-in-lifetime) for host cleanup.
 The SDK exposes read-only root and organization-admin queues through
 `tearleads.root.listPendingBlobDeletions` and
 `tearleads.organizations.listPendingBlobDeletions`. See
-[pending-deletion SDK queries](../../attachment-retention.md#sdk-queries)
+[pending-deletion SDK queries](../../sync/attachment-retention.md#sdk-queries)
 for arguments, exported types, pagination, and outcome handling.
 
 ## Container primary documents
@@ -31,10 +31,10 @@ doubles, must implement `loadContainerDocumentSummary`, a source-level change.
 `saveContainerDocumentWatermark` became `recordContainerDocumentListing`: its
 root-exported `ContainerDocumentListingRecord` holds the next cursor (`null`
 keeps the stored one) and `settled`, written together; a lane never settled is
-[listed again](../device-first.md#owed-document-lanes) at the next start.
+[listed again](device-first.md#owed-document-lanes) at the next start.
 `listCompletedDownloads(refs)` gave way to the [download history](runtime-behavior.md#explorer-hydration-and-pending-downloads).
 
-See [container views](../container-views.md) for the app extension point,
+See [container views](container-views.md) for the app extension point,
 read-only behavior and fallback rules. These methods use existing root-exported
 store/query contracts; there is no new package entry point or schema column.
 
@@ -125,10 +125,10 @@ it a stale share fails as any other refusal does. A group policy batch whose
 served heads the re-citation pins past is likewise planned once more.
 
 Principal-policy writes
-[acknowledge](../../principal-history-transport.md#mutation-acknowledgements) the
-committed head, its server-assigned `createdAt`, and container results, never an
-echo of the submitted state. The SDK refuses a head other than the one its
-authored request commits to and rebuilds the current artifacts from that
+[acknowledge](../../principals/principal-history-transport.md#mutation-acknowledgements)
+the committed head, its server-assigned `createdAt`, and container results,
+never an echo of the submitted state. The SDK refuses a head other than the one
+its authored request commits to and rebuilds the current artifacts from that
 request. Group revocation returns `OrganizationGroupMutationReceipt`, that
 acknowledgement; `addUserToGroup` and `removeUserFromGroup` return
 `OrganizationGroupMutationResult`, that receipt plus the read model the SDK
@@ -136,44 +136,46 @@ reconciled after the commit, which a caller applies instead of reading it again;
 `createGroup` adds the same field to its group. Each atomically retains current
 artifacts and authenticated progress. Built-in workflows require private paged
 recovery; standalone full-bundle utilities keep their explicit complete-history
-contracts. See [current mutations](../principal-current-mutations.md). Missing or
-substituted receipts cannot advance the local checkpoint.
-The runtime journals compound policies, standalone organization policies, group
-creation and group deletion before HTTP. Pending work shares one organization
-lane and blocks another mutation. `AuthoredPrincipalMutation` records the kind
-and route; `PrincipalMutationResponse` covers the exact receipt variants.
-Advanced hosts use
-`submitJournaledPrincipalMutation` and `recoverJournaledPrincipalMutation`
-with durable SQLite, the actor's signing key and a current-lifetime guard.
-Their `PrincipalMutationJournalContext.submit` callback must dispatch every
-`kind` to its matching API route: `compound`, `group-create`, `group-delete`, or
+contracts. See [current
+mutations](../principals/principal-current-mutations.md). Missing or substituted
+receipts cannot advance the local checkpoint. The runtime journals compound
+policies, standalone organization policies, group creation and group deletion
+before HTTP. Pending work shares one organization lane and blocks another
+mutation. `AuthoredPrincipalMutation` records the kind and route;
+`PrincipalMutationResponse` covers the exact receipt variants. Advanced hosts
+use `submitJournaledPrincipalMutation` and `recoverJournaledPrincipalMutation`
+with durable SQLite, the actor's signing key and a current-lifetime guard. Their
+`PrincipalMutationJournalContext.submit` callback must dispatch every `kind` to
+its matching API route: `compound`, `group-create`, `group-delete`, or
 `organization`. Missing or unsupported kinds are rejected. A compound-only
 adapter cannot recover the other kinds. Keep unreadable pending bytes until the
-host explicitly acknowledges the unknown outcome and discards that exact row.
-An unknown result remains pending even if a later retry receives 403 or 409.
-A recovered receipt acknowledges a past request without advancing current pins.
+host explicitly acknowledges the unknown outcome and discards that exact row. An
+unknown result remains pending even if a later retry receives 403 or 409. A
+recovered receipt acknowledges a past request without advancing current pins.
 `Organizations.loadPolicyHistory(beforeVersion?)` displays verified organization
 history in pages of 32 entries. The API supplies only their directory payloads,
 one boundary predecessor and compact public group sources. Historical group
-proofs do not admit current checkpoints. Custom hosts need private paged recovery;
-older-page errors remain retryable without clearing visible entries.
+proofs do not admit current checkpoints. Custom hosts need private paged
+recovery; older-page errors remain retryable without clearing visible entries.
 Both runtime policy API variants may throw `PendingPrincipalMutationError` or
-`PrincipalMutationOutcomeUnknownError`. `readJournaledPrincipalMutation` inspects
-saved work. `abandonJournaledPrincipalMutation` stops retries only after an explicit
-choice accepting its unknown outcome and matching that exact inspected request;
-it does not undo a remote commit. Later mutations still verify current policy.
-The organization facade exposes `readPendingPolicyMutation(organizationId)`,
+`PrincipalMutationOutcomeUnknownError`. `readJournaledPrincipalMutation`
+inspects saved work. `abandonJournaledPrincipalMutation` stops retries only
+after an explicit choice accepting its unknown outcome and matching that exact
+inspected request; it does not undo a remote commit. Later mutations still
+verify current policy. The organization facade exposes
+`readPendingPolicyMutation(organizationId)`,
 `retryPendingPolicyMutation(organizationId)` and `abandonPendingPolicyMutation`,
 whose `AbandonOrganizationPolicyMutationInput` includes the inspected request.
 Org Manager shows saved work and requires confirmation before stopping retries.
 Unreadable inspection throws `UnreadablePrincipalMutationError`, distinguishing
 authentication and format failures. Advanced hosts can use
 `discardUnreadableJournaledPrincipalMutation`; the facade exposes
-`discardUnreadablePolicyMutation` with `DiscardUnreadableOrganizationPolicyMutationInput`.
-Both require the inspected opaque record identifier and explicit unknown-outcome
-acknowledgement. They clear only unchanged unreadable bytes, without HTTP or pin
-changes. Org Manager offers the same confirmed discard action.
-See [principal policy outcomes](../principal-policy-outcomes.md) for scope and limits.
+`discardUnreadablePolicyMutation` with
+`DiscardUnreadableOrganizationPolicyMutationInput`. Both require the inspected
+opaque record identifier and explicit unknown-outcome acknowledgement. They
+clear only unchanged unreadable bytes, without HTTP or pin changes. Org Manager
+offers the same confirmed discard action. See [principal policy
+outcomes](../principals/principal-policy-outcomes.md) for scope and limits.
 
 `session.registerIdentity(options)` requires `acceptedLegalTermsVersion`: the
 root `LEGAL_TERMS_VERSION`, once the person agrees to the documents at
@@ -192,7 +194,7 @@ Only a validated, request-bound irreversible-purge refusal releases a failed
 attempt, without automatically issuing a fresh create. Ambiguous failures retain
 it. Unlike pending policy mutations, creation has no public abandon/discard API;
 an unusable attempt can block identical inputs indefinitely. See
-[organization creation retries](../../request-budgets.md#organization-creation-retries).
+[organization creation retries](../../sync/request-budgets.md#organization-creation-retries).
 
 A container's first direct grant has the matching precondition: the chain above
 it must be current, since its new grantee could not repair it; the API refuses
@@ -223,23 +225,23 @@ A blob bind or detach refused that way is an uncoded 409; the document's next
 sync pass makes the path current.
 
 If a writer still meets a stale ancestor it cannot re-key (a dishonest server, a
-tree past the cap in [limits.md](../../limits.md#limits-that-trade-write-liveness),
-or a race), its pass refetches once, then abandons with the
-`inaccessible` trace reason and reports `document_ancestor_repair_inaccessible`
-to `onTerminalSubmitFailure` instead of failing the sync lane; built-in stores
-keep its message, not the code, on the
-[write-queue row](../../sync-edge-cases.md#queue-statuses). Its writes stay queued,
-and built-in stores re-run the pass on the next `container_path_changed` hint.
-Hosts that author container-scoped writes directly can call
-`classifyContainerWriteRefusal` on a thrown error: `repair-required` is
-retryable, `repair-inaccessible` waits on another member and names the
-container, and `unauthorized` is a `ContainerAuthorAccessError`.
+tree past the cap in
+[limits.md](../../limits.md#limits-that-trade-write-liveness), or a race), its
+pass refetches once, then abandons with the `inaccessible` trace reason and
+reports `document_ancestor_repair_inaccessible` to `onTerminalSubmitFailure`
+instead of failing the sync lane; built-in stores keep its message, not the
+code, on the [write-queue row](../../sync/sync-edge-cases.md#queue-statuses).
+Its writes stay queued, and built-in stores re-run the pass on the next
+`container_path_changed` hint. Hosts that author container-scoped writes
+directly can call `classifyContainerWriteRefusal` on a thrown error:
+`repair-required` is retryable, `repair-inaccessible` waits on another member
+and names the container, and `unauthorized` is a `ContainerAuthorAccessError`.
 `ContainerKekRepairRequiredError` and its subclass
-`ContainerKekRepairInaccessibleError` are exported for `instanceof` checks.
-A local create or move whose path would exceed the readable length throws
+`ContainerKekRepairInaccessibleError` are exported for `instanceof` checks. A
+local create or move whose path would exceed the readable length throws
 `ContainerPathTooDeepError` (`code` `container_path_too_deep`) before anything
-is queued; hosts can map that code to a specific message. A queued move the
-API refuses with that code is abandoned and its previous placement restored.
+is queued; hosts can map that code to a specific message. A queued move the API
+refuses with that code is abandoned and its previous placement restored.
 
 Principal rotations and membership changes rematerialize every retained group
 grant against the new current principal head in the same transaction, so
@@ -281,7 +283,7 @@ organization service callers do not add a per-call domain argument. A
 non-browser host with a relative API URL needs an absolute override.
 The resolved domain includes any API base path and must exactly equal the API's
 canonical `API_IDENTITY_TRUST_DOMAIN`, or its `API_PUBLIC_ORIGIN` fallback.
-See [trust-domain configuration](../trusted-user-identity.md#trust-domain-configuration).
+See [trust-domain configuration](trusted-user-identity.md#trust-domain-configuration).
 
 Retain `currentProjection` in complete policy bundles: internal signer
 collection checks its identity commitments along with historical projections
@@ -336,7 +338,7 @@ require direct trust. Contacts and roster-profile creation do not gain
 chain-based admission. A valid chain trusts each authenticated administrator's
 vouch and cannot establish administrator honesty. No anchor-exchange, cold-start
 rollback, or global fork/currentness guarantee is added; see [roster
-vouching](../trusted-user-identity.md#roster-vouching).
+vouching](trusted-user-identity.md#roster-vouching).
 
 ### Identity-format reset boundary
 
@@ -346,7 +348,7 @@ client databases require a separately authorized reset before deploying this
 format; old principal caches, saved progress, pending mutations, provisioning
 attempts, and backups cannot simply be resumed or relabeled. Merging the change
 neither performs nor authorizes a deployed-data reset. Follow the
-[identity-bound reset requirements](../greenfield-reset.md#identity-bound-principal-format);
+[identity-bound reset requirements](../operations/greenfield-reset.md#identity-bound-principal-format);
 do not silently clear pins or checkpoints to make obsolete data load.
 
 ### Document identity
@@ -365,7 +367,7 @@ refuses duplicate creation. Reopen its persisted local ID without creation
 seeds, using the scoped workflow runtime and its readiness and access checks.
 `loadPersistedDocumentContent` returns a detached Loro document or `null` for
 an unhydrated shell. Call `free()` after inspecting the document.
-See [custom document persistence](../custom-document-persistence.md) and
+See [custom document persistence](custom-document-persistence.md) and
 [history, `documents.readFoundingUpdate`, and `documents.verifyHistory`](./document-history.md).
 
 `documents.retryDownload({ localId, documentId })` pulls a synced document again
@@ -425,7 +427,7 @@ The store merges queued updates under a fresh id. Adapters implement
 and `settleAttachmentRemovalMarker` (`SettleAttachmentRemovalMarkerInput`,
 `AttachmentRemovalMarkerObservation`, `AttachmentRemovalMarkerSettlement`,
 `AttachmentRemovalMarker`); create and commit persist `attachmentNames`. See
-[custom document persistence](../custom-document-persistence.md).
+[custom document persistence](custom-document-persistence.md).
 
 ### Peer rebase
 
@@ -436,11 +438,11 @@ resolving to a `DocumentPeerRebaseOutcome`
 `DOCUMENT_PEER_RESTORE_AWAITS_OWNER_ERROR_CODE`, defers queued writes in
 pull-only mode, and wakes when restored or when the owner calls
 `tearleads.documents.allowPeerRestore(documentId, true)`
-([peer ownership](../../peer-ownership.md#after-a-stale-recreation)).
+([peer ownership](../../sync/peer-ownership.md#after-a-stale-recreation)).
 `DocumentsPersistence.installPeerRebase` takes a `DocumentPeerRebaseInstall`
 (`"fork"` with `DocumentPeerRebaseRecord`, or `"relay"`) with ordered
 `pendingUpdates` segments
-([custom document persistence](../custom-document-persistence.md)).
+([custom document persistence](custom-document-persistence.md)).
 `DocumentRecord.peerSalt` and `committedVersion` persist the rebased peer and
 acknowledged plus causally closed pulled spans.
 
@@ -508,7 +510,7 @@ providers must invoke the supplied `onProviderPresented` callback exactly when
 their store sheet becomes uncancellable. Before that notification, cancellation
 must prevent later presentation; there is no capability flag or conservative
 provider-start fallback. Keep restore/claim/bind atomic. See
-[revenuecat-billing.md](../revenuecat-billing.md).
+[revenuecat-billing.md](../billing/revenuecat-billing.md).
 
 ### Local document search
 

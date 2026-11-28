@@ -26,7 +26,7 @@ checks that every sharded suite's shards are all present, that a suite's shards
 share their other arguments, and that each sharded suite's `test` script passes
 `--timings` with a committed table, so its shards split by measured per-file
 durations rather than by file count; see
-[balancing shards by measured time](test-optimization.md#balance-shards-by-measured-time).
+[balancing shards by measured time](audits/test-optimization.md#balance-shards-by-measured-time).
 The gate requires both jobs, so the suites need no ruleset entries. Turbo
 hashes each shard's arguments, so shards cache independently. Turbo serves
 cached results from the GitHub Actions cache: a pull request reads entries

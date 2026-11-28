@@ -15,7 +15,7 @@ service, omit state, replay older valid state when the client has no
 [checkpoint](../glossary/sync.md#checkpoint), show split views to different clients
 without gossip or witnessing, or substitute identity keys on first contact
 without an independent anchor or an authenticated
-[Members chain](../developer/trusted-user-identity.md#roster-vouching).
+[Members chain](../developer/client-sdk/trusted-user-identity.md#roster-vouching).
 
 The confidentiality boundary is:
 
@@ -41,25 +41,25 @@ The security properties assume:
 - Server-side API and database code may be malicious, compromised, stale, or
   inconsistent.
 
-The properties are relative to the authenticity of registered
-[user identity keys](../developer/trusted-user-identity.md). The client fetches
-each complete user identity through one strict gateway, checks both key
-fingerprints, and durably [pins](../glossary/principals.md#identity-pin) the
-exact bundle by [trust domain](../glossary/principals.md#identity-trust-domain)
-and `userId`. The reverse signing-fingerprint-to-user binding is also unique
-within that trust domain and checked in the same durable transaction. A new
-session without restored acknowledgments cannot bind a known signing identity to
-a different user. Later substitutions hard-fail, and policy verification also
-checks the signing fingerprint in signed state. Verifying signed state pins a
-referenced user on first sight (`observed`). An independently exchanged
-[identity link](../glossary/principals.md#identity-link) (`link`) or the device's
-own keys (`self`) are admission anchors. Existing Members may also receive
-group membership and read, write, or admin shares through signed Members
-history that commits their complete identity bundle and reaches such an anchor.
-New or disabled Members enrollment, contacts, and roster-profile creation
-still require direct `self`/`link` trust. Chain admission trusts the assertions
-of every vouching admin, including careless or malicious ones; it does not
-upgrade pin provenance. Neither mechanism proves global currentness.
+The properties are relative to the authenticity of registered [user identity
+keys](../developer/client-sdk/trusted-user-identity.md). The client fetches each
+complete user identity through one strict gateway, checks both key fingerprints,
+and durably [pins](../glossary/principals.md#identity-pin) the exact bundle by
+[trust domain](../glossary/principals.md#identity-trust-domain) and `userId`.
+The reverse signing-fingerprint-to-user binding is also unique within that trust
+domain and checked in the same durable transaction. A new session without
+restored acknowledgments cannot bind a known signing identity to a different
+user. Later substitutions hard-fail, and policy verification also checks the
+signing fingerprint in signed state. Verifying signed state pins a referenced
+user on first sight (`observed`). An independently exchanged [identity
+link](../glossary/principals.md#identity-link) (`link`) or the device's own keys
+(`self`) are admission anchors. Existing Members may also receive group
+membership and read, write, or admin shares through signed Members history that
+commits their complete identity bundle and reaches such an anchor. New or
+disabled Members enrollment, contacts, and roster-profile creation still require
+direct `self`/`link` trust. Chain admission trusts the assertions of every
+vouching admin, including careless or malicious ones; it does not upgrade pin
+provenance. Neither mechanism proves global currentness.
 
 ## Root And System Destinations
 
@@ -92,7 +92,7 @@ the listing. A held folder keeps its organization and metadata document unless
 the session user's own signed `container.create` re-homed it, as purged
 organization recovery does under existing ids, or the held organization's
 pinned founder created the destination and signed a continuous
-[replacement chain](../developer/billing-purge-recovery.md) binding its
+[replacement chain](../developer/billing/billing-purge-recovery.md) binding its
 organization and root genesis. An organization a folder left is recorded and
 never binds it again. Other conflicts are refused as incidents before pins or
 role caching, keeping the row, queued edits and checkpoints; an unbound folder
@@ -138,13 +138,15 @@ model checks that recorded verdicts depend only on the update.
 
 The access and policy handshake has these layers:
 
-1. [User registration](../container-dek-onboarding.md#registration-flow) stores
-   the user's signing key, encapsulation key, personal organization,
-   [reserved `Admins` group](../glossary/principals.md#organization-admins-group),
-   [reserved `Members` group](../glossary/principals.md#organization-members-group),
-   [root container](../glossary/access.md#root-container), root metadata state,
-   optional roster-profile bootstrap material, and initial signed principal policies
-   inside one registration transaction.
+1. [User
+   registration](../principals/container-dek-onboarding.md#registration-flow)
+   stores the user's signing key, encapsulation key, personal organization,
+   [reserved `Admins`
+   group](../glossary/principals.md#organization-admins-group), [reserved
+   `Members` group](../glossary/principals.md#organization-members-group), [root
+   container](../glossary/access.md#root-container), root metadata state,
+   optional roster-profile bootstrap material, and initial signed principal
+   policies inside one registration transaction.
 2. The initial `Admins` policy must project the registering user as the sole
    admin. The initial `Members` policy must project the registering user as an
    admin. The initial organization policy must be version `1`, must target the
@@ -164,7 +166,7 @@ The access and policy handshake has these layers:
    Manifests bind the object, organization, [epoch](../glossary/keys.md#epoch),
    predecessor hash, event hash, structural hash, grant root, referenced
    principal heads, and [key-target hash](../glossary/keys.md#target-hash).
-6. Clients verify [historical policy proofs](../projection-policy-evidence.md),
+6. Clients verify [historical policy proofs](../principals/projection-policy-evidence.md),
    including retained membership/grant metadata for authorized object readers,
    and fetch and cache verified full current policies for key unwrapping.
 7. App clients unwrap group or organization addressed object envelopes only

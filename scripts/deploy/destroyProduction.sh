@@ -6,7 +6,7 @@
 # Usage: scripts/deploy/destroyProduction.sh [--auto-approve]
 #
 # This is wider than a greenfield reset, which keeps the downloads bucket; see
-# docs/developer/greenfield-reset.md. Without --auto-approve the script asks
+# docs/developer/operations/greenfield-reset.md. Without --auto-approve the script asks
 # for the production domain before changing anything. Either way, only then
 # does it authorize the production steps (terraform/scripts/teardownGuard.sh).
 # Production data resources set prevent_destroy; terraform/scripts/

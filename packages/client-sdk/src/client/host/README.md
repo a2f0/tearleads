@@ -20,8 +20,8 @@ A contract that one facade consumes stays beside that facade instead:
 - `PrincipalHistoryKeyProvider` with principal history custody in
   [`../runtime/principalHistoryProtection.ts`][file-1]
 
-Add a contract here only when no single facade owns it. See
-[client SDK seams](../../../../../docs/developer/client-sdk-seams.md) for how
+Add a contract here only when no single facade owns it. See [client SDK
+seams](../../../../../docs/developer/client-sdk/client-sdk-seams.md) for how
 ports and adapters are named and wired.
 
 [file-1]: ../runtime/principalHistoryProtection.ts

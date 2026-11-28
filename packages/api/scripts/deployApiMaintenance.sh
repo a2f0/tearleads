@@ -57,7 +57,7 @@ fi
 # Cron invocation may last 15 minutes and `waitUntil` work 30 seconds past its
 # response, so wait out both before any data phase. HTTP requests have no
 # duration limit; the data phases fence any that outlive this wait (see
-# docs/developer/greenfield-reset.md).
+# docs/developer/operations/greenfield-reset.md).
 DRAIN_SECONDS=930
 echo "Maintenance is serving; draining old invocations for ${DRAIN_SECONDS}s..."
 sleep "$DRAIN_SECONDS"

@@ -95,7 +95,7 @@ Markdown, and log directory into `measurements/`, and the per-endpoint
 tables into `measurements/baseline.md`; the issue reproduces them. When the
 database audit runs at the same revision, run the canaries once for both with
 `--statements --param-hash --client-statements --payload-audit`, as the
-[combined audits guide](../../../../docs/developer/combined-efficiency-audits.md)
+[combined audits guide](../../../../docs/developer/audits/combined-efficiency-audits.md)
 describes.
 
 A canary that does not call the profile recorder contributes only the
@@ -109,7 +109,7 @@ recorder, so their per-endpoint counts sum both panes. A path repeated twice
 may be one read per device rather than a re-read; attribute it with the probe
 below before calling it waste.
 
-`docs/request-budgets.md` holds no byte profiles; it explains how to print
+`docs/sync/request-budgets.md` holds no byte profiles; it explains how to print
 them with `DUAL_PANE_REQUEST_PROFILE=1` and
 `DUAL_PANE_REQUEST_PROFILE_DETAIL=1`. Base byte claims on several samples:
 `--samples` runs each canary up to five times and reports every count as a

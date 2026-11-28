@@ -42,9 +42,9 @@ failures.
 - Writer projection reads cite held bytes prepared by `@tearleads/crypto`'s
   `prepareHeldProjectionCitations`, within the
   [citation deadline](src/verifiedManifestCitations.ts).
-- [API network failures](../../docs/developer/api-network-failures.md)
+- [API network failures](../../docs/developer/api/api-network-failures.md)
   describes what a failed request reports and how reachability is probed.
-- [API request cost](../../docs/developer/api-request-cost.md) covers the
+- [API request cost](../../docs/developer/api/api-request-cost.md) covers the
   request metrics and server timing.
 
 ## Organization creation results

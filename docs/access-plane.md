@@ -251,11 +251,11 @@ Attachment bind and detach mutations store signed access events and update the
 live `attachment_bindings` projection. Detached bindings are transient live
 metadata; the signed bind and detach events stay in `access_events`, and there is
 no separate
-[attachment audit ledger](./attachment-retention.md#attachment-history).
+[attachment audit ledger](./sync/attachment-retention.md#attachment-history).
 
 ## Write Flow
 
-[Document writes](./document-link-and-sync-protocol.md) submit:
+[Document writes](./sync/document-link-and-sync-protocol.md) submit:
 
 - `contentKeyEpoch`
 - `expectedLinkSetManifestHash`
@@ -329,7 +329,7 @@ writer device that signed it. Clients verify that header on every synced
 record, so attribution needs no separate server ledger. Live tables such as
 `document_updates`, `attachment_bindings`, `blobs`, and key-target tables remain
 optimized for sync and present-time access decisions. See
-[document-rekey-and-audit-history.md](./document-rekey-and-audit-history.md#write-integrity).
+[document-rekey-and-audit-history.md](./sync/document-rekey-and-audit-history.md#write-integrity).
 
 ## Non-Goals
 

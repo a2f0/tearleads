@@ -97,7 +97,7 @@ remove them when the stated checks pass without the pin.
   the API suite (`bun run check:package @tearleads/api`), whose Worker loads
   the same catalog version's `loro-crdt/web` build. A new version changes the
   decoder identity, so every device judges its void updates again once. The
-  move from 1.16.4 assumed a [greenfield reset](./developer/greenfield-reset.md):
+  move from 1.16.4 assumed a [greenfield reset](./developer/operations/greenfield-reset.md):
   1.16.4 kept the first of two contents stored at one operation id, and 1.19.1
   refuses to open a store that already holds such a pair.
   The [SDK publish manifest](../packages/client-sdk/scripts/publishManifest.ts)
@@ -146,7 +146,7 @@ remove them when the stated checks pass without the pin.
   in [dependency patches](../patches/README.md). Keep the Knip production-entry
   regression when updating Knip; the upstream implementation now passes it.
   Security overrides and the Markdownlint patch are maintained with the
-  [current advisory exceptions](developer/dependency-audit.md).
+  [current advisory exceptions](developer/audits/dependency-audit.md).
 
 ## Behavior to preserve
 
@@ -164,7 +164,7 @@ upgrading these dependencies:
   the [astral-character and snapshot checks](../packages/loro/src/loro.test.ts)
   of operation identity.
 - Stripe's client and server version contracts and live-test limits remain in
-  the [payment compatibility notes](developer/dependency-audit.md#stripe-client-and-server-compatibility).
+  the [payment compatibility notes](developer/audits/dependency-audit.md#stripe-client-and-server-compatibility).
 
 ## Update workflow
 
@@ -172,7 +172,7 @@ Check upstream release instructions before changing a major version. Update
 related package families together, regenerate the owning lockfiles, and run the
 checks and builds that consume the changed dependencies. Run both Knip modes
 when production dependencies change, and follow the
-[dependency audit policy](developer/dependency-audit.md) for advisories.
+[dependency audit policy](developer/audits/dependency-audit.md) for advisories.
 
 Always run a complete preview before
 [infrastructure apply or deployment](developer/infrastructure.md#infrastructure-lifecycle);

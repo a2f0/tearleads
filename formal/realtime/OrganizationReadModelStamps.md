@@ -5,7 +5,7 @@ the [organization read-model](../../docs/glossary/principals.md#organization-rea
 cursor: each source mutation advances the per-organization head and stamps every
 lane or group it changed with the new cursor, and a delta from cursor `c`
 reloads exactly the entities whose stamp exceeds `c`. See the
-[ordering and replay contract](../../docs/organization-read-model-sync.md#ordering-and-replay).
+[ordering and replay contract](../../docs/sync/organization-read-model-sync.md#ordering-and-replay).
 
 | Model action or predicate | Production seam |
 | --- | --- |

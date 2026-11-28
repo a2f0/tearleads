@@ -192,7 +192,7 @@ function startSyncLaneRun(
   const startedAtMs = readUserTimingClock();
 
   // Keep follow-up requests even on failure to preserve phase ordering; see
-  // docs/client-sync-ordering.md.
+  // docs/sync/client-sync-ordering.md.
   // The fallback also catches errors thrown by the lane's error handlers.
   const runResultPromise: Promise<SyncLaneRunResult> = runSyncLane(
     lane,

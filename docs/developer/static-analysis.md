@@ -2,15 +2,15 @@
 
 Run `bun run check:fast` for the repository's analysis gates. The
 `bun run test:static-analysis` fixtures exercise Git snapshot selection,
-baseline validation, shell-script discovery, the
-[audit usage receipt](audit-usage-receipts.md) examples and skill links, and
-the [combined efficiency audit](combined-efficiency-audits.md) links and
-harness-copy parity of the two efficiency-audit skills, and Turbo cache keys
-and CI shard policy. Some fixtures start nested processes: the Turbo cache
-fixtures run `turbo --dry-run`, and the
-[timed-shard fixture](test-optimization.md#balance-shards-by-measured-time)
-runs `bun test --shard --timings` 18 times over a scratch package. They also
-run in `check:fast`.
+baseline validation, shell-script discovery, the [audit usage
+receipt](audits/audit-usage-receipts.md) examples and skill links, and the
+[combined efficiency audit](audits/combined-efficiency-audits.md) links and
+harness-copy parity of the two efficiency-audit skills, and Turbo cache keys and
+CI shard policy. Some fixtures start nested processes: the Turbo cache fixtures
+run `turbo --dry-run`, and the [timed-shard
+fixture](audits/test-optimization.md#balance-shards-by-measured-time) runs
+`bun test --shard --timings` 18 times over a scratch package. They also run in
+`check:fast`.
 
 ## CI and the push gate
 
@@ -151,10 +151,10 @@ keep the harness default.
 
 | Executable | Class | Installed in | Guidance |
 | --- | --- | --- | --- |
-| `tsc` | `local`: allowed | root | [`AGENTS.md`](../../AGENTS.md) and [client SDK seams](client-sdk-seams.md) type checks |
+| `tsc` | `local`: allowed | root | [`AGENTS.md`](../../AGENTS.md) and [client SDK seams](client-sdk/client-sdk-seams.md) type checks |
 | `commitlint` | `local`: allowed | root | [`AGENTS.md`](../../AGENTS.md) PR title check |
 | `cap` | `local`: allowed | [`packages/app-capacitor`](../../packages/app-capacitor/) | [Maestro](../../packages/app-capacitor/maestro/README.md) native syncs |
-| `wrangler` | `release`: no generated allow rule; follows user policy | [`packages/api`](../../packages/api/), [`packages/app-web`](../../packages/app-web/), [`packages/website`](../../packages/website/) | [Worker deletion](greenfield-reset.md) and [log tails](api-request-cost.md); it can also deploy |
+| `wrangler` | `release`: no generated allow rule; follows user policy | [`packages/api`](../../packages/api/), [`packages/app-web`](../../packages/app-web/), [`packages/website`](../../packages/website/) | [Worker deletion](operations/greenfield-reset.md) and [log tails](api/api-request-cost.md); it can also deploy |
 
 Classify a whole executable by its riskiest subcommand, and add a CLI here and
 in [`agent-tool.json`](../../agent-tool.json) before guidance tells agents to
@@ -296,7 +296,7 @@ Drizzle never re-reads one, so the branch may only append: an edited or removed
 base file, a rewritten journal entry, or an appended migration that sorts before
 the base's newest fails. The rules live in
 [`scripts/checks/apiMigrationHistory.ts`](../../scripts/checks/apiMigrationHistory.ts);
-see [schema migrations](api-persistence.md#schema-migrations).
+see [schema migrations](api/api-persistence.md#schema-migrations).
 
 ## Shell scripts
 
@@ -325,4 +325,4 @@ root tooling, full
 grouped dependency bots are deliberately out of scope. Add focused architecture
 regression tests when changing important boundary rules, rather than an
 exhaustive fixture matrix. Dependency advisories are triaged in the
-[dependency audit policy](dependency-audit.md).
+[dependency audit policy](audits/dependency-audit.md).
