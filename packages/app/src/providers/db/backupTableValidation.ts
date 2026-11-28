@@ -65,7 +65,13 @@ export function validateBackupTableColumns(input: {
     throw new Error(`${input.label} backup table name is invalid`);
   }
   const columns = new Set(input.table.columns);
-  if (columns.size !== input.table.columns.length) {
+  const foldedColumns = new Set(
+    input.table.columns.map((column) => column.toLowerCase()),
+  );
+  if (
+    columns.size !== input.table.columns.length ||
+    foldedColumns.size !== input.table.columns.length
+  ) {
     throw new Error(`${input.label} backup columns are invalid`);
   }
   for (const column of input.requiredColumns) {
@@ -137,7 +143,10 @@ export function uniqueBackupTableByName(
   tables: ReadonlyArray<BackupTable>,
   tableName: string,
 ): BackupTable | null {
-  const matches = tables.filter((table) => table.name === tableName);
+  const expectedName = tableName.toLowerCase();
+  const matches = tables.filter(
+    (table) => table.name.toLowerCase() === expectedName,
+  );
   if (matches.length > 1) {
     throw new Error(`Backup contains duplicate ${tableName} tables`);
   }

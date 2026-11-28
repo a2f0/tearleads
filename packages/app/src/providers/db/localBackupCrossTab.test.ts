@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
 import {
+  createExecSql,
   type ExecSql,
   ensureLocalSchemaMigrated,
   ensureSqlTables,
@@ -169,5 +170,56 @@ test("another tab's migration check waits for a restore to commit", async () => 
     source.close();
     target.close();
     uninstall();
+  }
+});
+
+test("restoreBackupDatabase invalidates sibling connection schema memos so dropped lazy tables re-ensure", async () => {
+  const source = await createTestExecSql("backup-memo-source");
+  const shared = await createTestExecSql("backup-memo-shared");
+  const lazyTable: SqlTableSchema = {
+    createSql:
+      "CREATE TABLE IF NOT EXISTS lazy_revalidations (id TEXT PRIMARY KEY)",
+    name: "lazy_revalidations",
+  };
+  try {
+    await source.execSql(notesTable.createSql);
+    await source.execSql("INSERT INTO notes VALUES ('restored-note')");
+    const backup = await readBackupDatabase({ execSql: source.execSql });
+
+    const tabA = createExecSql({
+      exec: async ({ sql, bind, rowMode }) => ({
+        rows: await shared.execSql(
+          sql,
+          bind,
+          rowMode ? { rowMode } : undefined,
+        ),
+      }),
+    });
+    const tabB = createExecSql({
+      exec: async ({ sql, bind, rowMode }) => ({
+        rows: await shared.execSql(
+          sql,
+          bind,
+          rowMode ? { rowMode } : undefined,
+        ),
+      }),
+    });
+
+    await ensureSqlTables(tabA, [lazyTable]);
+    expect(await tabA("SELECT id FROM lazy_revalidations")).toEqual([]);
+
+    // Tab B restores a backup that does not contain `lazy_revalidations`.
+    await restoreBackupDatabase({
+      ...backup,
+      execSql: tabB,
+    });
+
+    // Tab A's next ensure must recreate `lazy_revalidations` instead of
+    // skipping DDL due to a stale per-connection schema memo.
+    await ensureSqlTables(tabA, [lazyTable]);
+    expect(await tabA("SELECT id FROM lazy_revalidations")).toEqual([]);
+  } finally {
+    source.close();
+    shared.close();
   }
 });
