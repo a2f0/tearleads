@@ -48,8 +48,12 @@ async function beginTeam10(
       now,
       observed: {
         billingPeriodStartsAt: PERIOD_START,
+        cancelAtPeriodEnd: false,
+        organizationId,
         seatCount: 5,
+        status: "active",
         subscriptionId: `sub_${organizationId}`,
+        subscriptionItemId: `si_${organizationId}`,
       },
       plan: getSyncBillingTier("team_10"),
     },

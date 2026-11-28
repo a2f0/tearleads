@@ -26,6 +26,37 @@ test("rejects a competing Play identifier owned by the same buyer", async () => 
         replacementRevenueCatSubscriptionId: "sub_competing",
       }),
     }),
+  ).toEqual({ kind: "distinct" });
+});
+
+test("returns not_found when the replacement identifier is not indexed yet", async () => {
+  const fetchImpl = (async (request: RequestInfo | URL) => {
+    const url = new URL(String(request));
+    const identifier = url.searchParams.get("store_subscription_identifier");
+    if (identifier === INPUT.replacementSubscriptionId) {
+      return Response.json({ items: [] });
+    }
+    return Response.json({
+      items: [
+        {
+          customer_id: INPUT.appUserId,
+          environment: "production",
+          gives_access: true,
+          id: "sub_predecessor",
+          product_id: "prod_predecessor",
+          store: "play_store",
+        },
+      ],
+    });
+  }) as typeof fetch;
+  expect(
+    await verifyRevenueCatPlaySubscriptionReplacement(INPUT, {
+      env: {
+        REVENUECAT_PROJECT_ID: "proj_test",
+        REVENUECAT_V2_SECRET_KEY: "sk_test",
+      } as NodeJS.ProcessEnv,
+      fetchImpl,
+    }),
   ).toEqual({ kind: "not_found" });
 });
 

@@ -32,15 +32,15 @@ import {
 } from "./organizationBillingState";
 import { reconcileOrganizationBillingSeats } from "./organizationSeats";
 import { loadOrganizationBillingSeatUsage } from "./organizationSeatUsage";
-import { resolveOrganizationSubscriptionOwnershipInTransaction } from "./organizationSubscriptionSource";
+import {
+  resolveOrganizationSubscriptionOwnershipInTransaction,
+  resolveStripeBindingOwnershipState,
+  type StripeBindingOwnershipState,
+} from "./organizationSubscriptionSource";
 import {
   freeTrialLifecycleSourceId,
   recordFreeTrialInitialized,
 } from "./organizationTrialLifecycle";
-import {
-  hasActiveStripeBinding,
-  hasStripeBindingIdentity,
-} from "./stripeBindingPolicy";
 import { resolvePendingStripeSeatCount } from "./stripePlanChange";
 
 /**
@@ -347,8 +347,7 @@ export async function runResolveOrganizationBillingCustomerWorkflow(
   providerProductId: string | null;
   providerSubscriptionId: string | null;
   providerTransactionId: string | null;
-  hasActiveStripeSubscription: boolean;
-  hasStripeSubscription: boolean;
+  stripeBinding: StripeBindingOwnershipState;
   status: OrganizationBillingStatus;
 }> {
   return withOrganizationAdminTransaction(
@@ -384,21 +383,23 @@ export async function runResolveOrganizationBillingCustomerWorkflow(
           404,
         );
       }
+      const stripeBinding = await resolveStripeBindingOwnershipState({
+        billingStatus: row.status,
+        binding: {
+          priceId: row.stripePriceId,
+          subscriptionId: row.stripeSubscriptionId,
+          subscriptionItemId: row.stripeSubscriptionItemId,
+        },
+        executor: tx,
+        organizationId,
+      });
       return {
         provider: row.provider,
         providerCustomerId: row.providerCustomerId,
         providerProductId: row.providerProductId,
         providerSubscriptionId: row.providerSubscriptionId,
         providerTransactionId: row.providerTransactionId,
-        hasActiveStripeSubscription: hasActiveStripeBinding({
-          priceId: row.stripePriceId,
-          subscriptionId: row.stripeSubscriptionId,
-          subscriptionItemId: row.stripeSubscriptionItemId,
-        }),
-        hasStripeSubscription: hasStripeBindingIdentity({
-          subscriptionId: row.stripeSubscriptionId,
-          subscriptionItemId: row.stripeSubscriptionItemId,
-        }),
+        stripeBinding,
         status: row.status,
       };
     },

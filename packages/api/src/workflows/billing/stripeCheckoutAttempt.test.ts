@@ -269,14 +269,14 @@ test("hosted retries reuse the Session until Stripe's minimum expiry, then rotat
     "hosted",
     {
       createAttemptId: () => "unused",
-      now: new Date("2030-01-01T00:14:59.000Z"),
+      now: new Date("2030-01-01T00:13:59.000Z"),
       plan: SOLO,
     },
   );
   expect(retry.attemptId).toBe(first.attemptId);
   expect(retry.providerExpiresAt).toEqual(new Date("2030-01-01T00:45:00.000Z"));
 
-  // Too little of the Session is left to finish paying on: a new one.
+  // Too little of the Session is left (inside the 31m safety margin) to finish paying on: a new one.
   const rotated = await runAcquireStripeCheckoutAttemptWorkflow(
     db,
     organizationId,
@@ -284,12 +284,12 @@ test("hosted retries reuse the Session until Stripe's minimum expiry, then rotat
     "hosted",
     {
       createAttemptId: () => "hosted-next",
-      now: new Date("2030-01-01T00:15:00.000Z"),
+      now: new Date("2030-01-01T00:14:00.000Z"),
       plan: SOLO,
     },
   );
   expect(rotated.attemptId).toBe("hosted-next");
   expect(rotated.providerExpiresAt).toEqual(
-    new Date("2030-01-01T01:00:00.000Z"),
+    new Date("2030-01-01T00:59:00.000Z"),
   );
 });

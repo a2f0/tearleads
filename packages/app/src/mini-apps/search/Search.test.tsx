@@ -6,6 +6,7 @@ import {
 } from "@tearleads/client-sdk";
 import { cleanup, fireEvent, render } from "@testing-library/react";
 import { createRef } from "react";
+import { CONTAINER_SELECT_LABELS } from "../shared/containers/ContainerSelect";
 import { SearchContextMenu } from "./context-menu/SearchContextMenu";
 import { SEARCH_LABELS } from "./labels";
 import { SearchResultGrid } from "./results/SearchResultGrid";
@@ -166,8 +167,23 @@ describe("Search UI components", () => {
       name: SEARCH_LABELS.folderPickerLabel,
     });
     fireEvent.click(folderSelect);
+    const folderFilter = view.getByRole("textbox", {
+      name: CONTAINER_SELECT_LABELS.searchPlaceholder,
+    });
+    fireEvent.change(folderFilter, { target: { value: "home" } });
     fireEvent.click(view.getByRole("option", { name: "Home" }));
     expect(folderChanges).toEqual(["root-folder"]);
+
+    // Both folder and type dropdowns portal to document.body so long labels fit.
+    const typeSelect = view.getByRole("combobox", {
+      name: SEARCH_LABELS.documentTypeFilterLabel,
+    });
+    fireEvent.click(typeSelect);
+    expect(
+      document.body.querySelector(
+        ".menu .mini-app-select-menu-popover--portal",
+      ),
+    ).not.toBeNull();
   });
 
   test("SearchResultTable renders highlighted title, snippet, folder path, and opens documents", () => {

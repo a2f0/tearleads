@@ -18,7 +18,10 @@ import {
   MiniAppStatus,
 } from "../../components/mini-app/MiniAppLayout";
 import { shouldFoldCompactRows } from "../../components/mini-app/MiniAppTable";
-import { useMiniAppVirtualWindow } from "../../components/mini-app/virtual/MiniAppVirtual";
+import {
+  getMiniAppVirtualWindowRange,
+  useMiniAppVirtualWindow,
+} from "../../components/mini-app/virtual/MiniAppVirtual";
 import type { AvatarUrlById } from "../../document-types/shared/avatar/useAvatarUrls";
 import { SystemBootstrapGate } from "../SystemBootstrapGate";
 import { useDocumentRowAvatarUrls } from "../shared/explorer-items/documentAvatar";
@@ -45,6 +48,7 @@ import "./Search.css";
 
 const SEARCH_ITEM_VIEW_STORAGE_KEY = "tearleads.search:item-view";
 const EMPTY_ICON = <MagnifyingGlassIcon size={40} weight="light" />;
+const EMPTY_SEARCH_ROWS: ReadonlyArray<DocumentSearchResultRow> = [];
 
 function readDisplayedResults(queryState: SearchQueryState): {
   readonly rows: ReadonlyArray<DocumentSearchResultRow>;
@@ -65,7 +69,7 @@ function readDisplayedResults(queryState: SearchQueryState): {
       totalCount: queryState.previousTotalCount,
     };
   }
-  return { rows: [], servedOffset: 0, totalCount: 0 };
+  return { rows: EMPTY_SEARCH_ROWS, servedOffset: 0, totalCount: 0 };
 }
 
 function SearchStatusBanners(props: {
@@ -217,6 +221,10 @@ function buildSearchResetKey(
 function useSearchViewport(scope: SearchScopeModel) {
   const itemView = useMiniAppItemView(SEARCH_ITEM_VIEW_STORAGE_KEY);
   const [narrowFrame, setNarrowFrame] = useState(false);
+  const [measuredBox, setMeasuredBox] = useState({
+    frameWidth: 0,
+    viewportHeight: 0,
+  });
   const { compact, rowHeight } = useMiniAppItemViewLayout(
     narrowFrame,
     itemView.view,
@@ -226,7 +234,7 @@ function useSearchViewport(scope: SearchScopeModel) {
       ? Math.max(rowHeight, compact ? 72 : 56)
       : rowHeight;
   const resetKey = buildSearchResetKey(scope, itemView.view);
-  const { frame, frameRef, frameWidth, limit, offset } =
+  const { frame, frameRef, frameWidth, limit, offset, viewportHeight } =
     useMiniAppVirtualWindow({
       resetKey,
       rowHeight: effectiveRowHeight,
@@ -236,9 +244,40 @@ function useSearchViewport(scope: SearchScopeModel) {
     setNarrowFrame((current) => shouldFoldCompactRows(frameWidth, current));
   }, [frameWidth]);
 
+  // Keep the last measured viewport box across empty-state swaps where the
+  // virtual frame unmounts; otherwise resetting height/width to 0 shrinks
+  // `limit`, retriggers the search, remounts the frame, and loops forever.
+  useEffect(() => {
+    if (frame === null || (frameWidth === 0 && viewportHeight === 0)) {
+      return;
+    }
+    setMeasuredBox((current) =>
+      current.frameWidth === frameWidth &&
+      current.viewportHeight === viewportHeight
+        ? current
+        : { frameWidth, viewportHeight },
+    );
+  }, [frame, frameWidth, viewportHeight]);
+
+  const effectiveFrameWidth =
+    frameWidth > 0 ? frameWidth : measuredBox.frameWidth;
+  const effectiveLimit =
+    viewportHeight > 0
+      ? limit
+      : getMiniAppVirtualWindowRange({
+          rowHeight: effectiveRowHeight,
+          scrollTop: 0,
+          viewportHeight: measuredBox.viewportHeight,
+        }).limit;
   const columns =
-    itemView.view === "grid" ? getMiniAppItemGridColumns(frameWidth) : 1;
-  const itemRange = getMiniAppItemGridItemWindow({ columns, limit, offset });
+    itemView.view === "grid"
+      ? getMiniAppItemGridColumns(effectiveFrameWidth)
+      : 1;
+  const itemRange = getMiniAppItemGridItemWindow({
+    columns,
+    limit: effectiveLimit,
+    offset,
+  });
 
   return {
     columns,

@@ -61,7 +61,13 @@ const checkoutSessionSchema = z.looseObject({
   created: z.number(),
   id: providerStringSchema,
   status: providerStringSchema,
+  success_url: providerStringSchema.optional(),
 });
+
+type StaleCheckoutSessionOutcome =
+  | "conflict"
+  | "retired"
+  | "return_url_mismatch";
 
 interface StaleCheckoutInput {
   readonly customerId: string;
@@ -136,9 +142,25 @@ export async function expireStaleCheckoutSessions(
   input: StaleCheckoutInput & { readonly now: Date },
   deps: StripeApiDeps = {},
 ): Promise<boolean> {
+  return (await retireStaleCheckoutSessions(input, deps)) === "retired";
+}
+
+/**
+ * Like {@link expireStaleCheckoutSessions}, also detecting when the current
+ * attempt already has a Stripe Checkout Session created with a different
+ * `success_url`, so the caller can rotate the attempt instead of hitting a
+ * Stripe idempotency parameter mismatch.
+ */
+export async function retireStaleCheckoutSessions(
+  input: StaleCheckoutInput & {
+    readonly canonicalReturnUrl?: string;
+    readonly now: Date;
+  },
+  deps: StripeApiDeps = {},
+): Promise<StaleCheckoutSessionOutcome> {
   const { fetchImpl, secretKey } = resolveDeps(deps);
   if (!secretKey) {
-    return false;
+    return "conflict";
   }
   const request = { fetchImpl, secretKey };
   const sessions = await listCustomerObjects(
@@ -146,21 +168,26 @@ export async function expireStaleCheckoutSessions(
     "checkout session list",
     request,
   );
-  const sessionIds = sessions
-    ? staleOpenSessionIds(sessions, input.currentAttemptId, input.now)
-    : null;
-  if (!sessionIds) {
-    return false;
+  const classification = sessions
+    ? classifyCustomerSessions(
+        sessions,
+        input.currentAttemptId,
+        input.now,
+        input.canonicalReturnUrl,
+      )
+    : { kind: "conflict" as const };
+  if (classification.kind !== "expire") {
+    return classification.kind;
   }
-  if (sessionIds.length > 0 && !(await input.stillReserved())) {
-    return false;
+  if (classification.sessionIds.length > 0 && !(await input.stillReserved())) {
+    return "conflict";
   }
-  for (const sessionId of sessionIds) {
+  for (const sessionId of classification.sessionIds) {
     if (!(await expireSession(sessionId, request))) {
-      return false;
+      return "conflict";
     }
   }
-  return true;
+  return "retired";
 }
 
 /**
@@ -265,18 +292,41 @@ function staleCheckoutInvoiceIds(
  * or another attempt's Session completed within the settling window.
  * Expired and long-settled Sessions are skipped.
  */
-function staleOpenSessionIds(
+function sessionHasReturnUrlMismatch(
+  session: {
+    readonly status: string;
+    readonly success_url?: string | undefined;
+  },
+  canonicalReturnUrl: string | undefined,
+): boolean {
+  return (
+    canonicalReturnUrl !== undefined &&
+    session.success_url !== undefined &&
+    session.success_url !== canonicalReturnUrl &&
+    (session.status === "open" || session.status === "expired")
+  );
+}
+
+function classifyCustomerSessions(
   sessions: readonly unknown[],
   currentAttemptId: string,
   now: Date,
-): string[] | null {
+  canonicalReturnUrl?: string,
+):
+  | { readonly kind: "conflict" }
+  | { readonly kind: "return_url_mismatch" }
+  | { readonly kind: "expire"; readonly sessionIds: string[] } {
   const sessionIds: string[] = [];
+  let returnUrlMismatch = false;
   for (const value of sessions) {
     const session = readProviderField(checkoutSessionSchema, value);
     if (!session) {
-      return null;
+      return { kind: "conflict" };
     }
     if (readCheckoutAttemptId(value) === currentAttemptId) {
+      if (sessionHasReturnUrlMismatch(session, canonicalReturnUrl)) {
+        returnUrlMismatch = true;
+      }
       continue;
     }
     if (session.status === "open") {
@@ -285,10 +335,12 @@ function staleOpenSessionIds(
       session.status === "complete" &&
       now.getTime() - session.created * 1_000 < SETTLING_SESSION_MS
     ) {
-      return null;
+      return { kind: "conflict" };
     }
   }
-  return sessionIds;
+  return returnUrlMismatch
+    ? { kind: "return_url_mismatch" }
+    : { kind: "expire", sessionIds };
 }
 
 /**

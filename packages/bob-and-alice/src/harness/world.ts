@@ -4,33 +4,12 @@ import {
   type GrantSubject,
 } from "./accessModel";
 import { startApiServer } from "./apiServer";
-import { Device, type DeviceKeys } from "./device";
+import { Device } from "./device";
 import { readDocument } from "./documentReads";
 import { trace } from "./trace";
+import type { Folder, Group, SharedDocument, User } from "./worldTypes";
 
-export interface User {
-  readonly name: string;
-  readonly userId: string;
-  readonly keys: DeviceKeys;
-  /** Every install of this identity, first-registered first. */
-  readonly devices: Device[];
-}
-
-export interface Folder {
-  readonly id: string;
-  readonly name: string;
-}
-
-export interface Group {
-  readonly id: string;
-  readonly name: string;
-}
-
-export interface SharedDocument {
-  readonly documentId: string;
-  /** The folder it was created in; links add others in the model. */
-  readonly containerId: string;
-}
+export type { Folder, Group, SharedDocument, User } from "./worldTypes";
 
 /** Org mutations refresh the verified directory, as the org manager does. */
 async function settleOrganizationMutation(device: Device): Promise<void> {
@@ -56,10 +35,6 @@ function primary(user: User): Device {
 }
 
 /**
- * Admitting a user takes their identity link: `member` shares one, and the
- * acting device verifies it, as the product's Add by Identity Link does.
- */
-/**
  * A write the actor may make settles with nothing of it left queued. One
  * that is still queued once the device is idle never reached the API: it
  * was refused, or it is too large for one request and is never sent.
@@ -77,6 +52,10 @@ async function requireWriteReachedApi(
   }
 }
 
+/**
+ * Admitting a user takes their identity link: `member` shares one, and the
+ * acting device verifies it, as the product's Add by Identity Link does.
+ */
 async function admit(device: Device, member: User): Promise<void> {
   const link = await primary(member).sdk.userIdentities.createLink(
     "https://app.example.test",
@@ -302,7 +281,12 @@ export class World {
     this.model.linkDocument(document.documentId, folder.id);
   }
 
-  async unlinkDocument(actor: User, document: SharedDocument, folder: Folder) {
+  async unlinkDocument(
+    actor: User,
+    document: SharedDocument,
+    folder: Folder,
+    options?: { beforeSettle?: () => Promise<void>; timeoutMs?: number },
+  ) {
     trace(`unlinkDocument`);
     const device = primary(actor);
     const note = await heldSummary(device, document);
@@ -315,7 +299,8 @@ export class World {
         setLinkedContainerIdsForDocument: () => undefined,
       });
     if (!unlinked) throw device.failure(`could not unlink ${folder.name}`);
-    await device.idle();
+    await options?.beforeSettle?.();
+    await device.idle(options?.timeoutMs);
     this.model.unlinkDocument(document.documentId, folder.id);
   }
 

@@ -11,6 +11,7 @@ import {
 } from "../../billing/databaseErrors";
 import { resolveRevenueCatFinancialAuditFields } from "../../billing/revenuecatFinancials";
 import {
+  normalizeRevenueCatOptionalString,
   type RevenueCatBillingTransition,
   resolveRevenueCatRecordedProductId,
 } from "../../billing/revenuecatWebhook";
@@ -28,7 +29,10 @@ async function ignoreLifecycleEventForMovedSubscription(input: {
 }): Promise<RevenueCatWebhookOutcome | null> {
   return input.db.transaction(async (tx) => {
     const [owner] = await tx
-      .select({ organizationId: organizationBilling.organizationId })
+      .select({
+        organizationId: organizationBilling.organizationId,
+        providerCustomerId: organizationBilling.providerCustomerId,
+      })
       .from(organizationBilling)
       .where(
         and(
@@ -37,7 +41,15 @@ async function ignoreLifecycleEventForMovedSubscription(input: {
         ),
       )
       .limit(1);
-    if (!owner || owner.organizationId === input.organizationId) return null;
+    // If the same buyer moved the subscription to another org concurrently,
+    // retry instead of permanently dropping a live renewal for the new owner.
+    if (
+      !owner ||
+      owner.organizationId === input.organizationId ||
+      owner.providerCustomerId === input.event.app_user_id
+    ) {
+      return null;
+    }
     console.warn(
       `RevenueCat event ${input.event.id} ignored: subscription ${input.subscriptionId} moved from ${input.organizationId} to ${owner.organizationId}`,
     );
@@ -54,7 +66,9 @@ async function ignoreLifecycleEventForMovedSubscription(input: {
             ? null
             : new Date(input.event.expiration_at_ms),
         organizationId: input.organizationId,
-        originalTransactionId: input.event.original_transaction_id ?? null,
+        originalTransactionId: normalizeRevenueCatOptionalString(
+          input.event.original_transaction_id,
+        ),
         outcome: "ignored",
         productId: resolveRevenueCatRecordedProductId(input.event),
         store: input.event.store?.toUpperCase() ?? null,
@@ -63,7 +77,9 @@ async function ignoreLifecycleEventForMovedSubscription(input: {
           input.event.purchased_at_ms == null
             ? null
             : new Date(input.event.purchased_at_ms),
-        transactionId: input.event.transaction_id ?? null,
+        transactionId: normalizeRevenueCatOptionalString(
+          input.event.transaction_id,
+        ),
       })
       .onConflictDoNothing({ target: revenuecatWebhookEvents.eventId })
       .returning({ id: revenuecatWebhookEvents.id });

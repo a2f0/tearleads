@@ -288,7 +288,6 @@ async function fulfillSeatPeriodInvoice(
   await associateStripeSubscription(
     {
       appUserId: binding.userId,
-      organizationId: input.organizationId,
       subscriptionId: invoice.subscriptionId,
     },
     input.deps.revenueCat ?? {},

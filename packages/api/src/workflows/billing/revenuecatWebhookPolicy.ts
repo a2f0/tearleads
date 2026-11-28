@@ -1,6 +1,7 @@
 import type { DatabaseSession } from "@tearleads/api-shared/postgres";
 import {
   organizationBilling,
+  organizationBillingStripeSeats,
   revenuecatWebhookEvents,
 } from "@tearleads/api-shared/schema";
 import {
@@ -11,9 +12,11 @@ import type { RevenueCatWebhookEvent } from "@tearleads/validators/request";
 import { and, eq, gt, ne } from "drizzle-orm";
 import {
   classifyRevenueCatEvent,
+  normalizeRevenueCatOptionalString,
   type RevenueCatBillingTransition,
 } from "../../billing/revenuecatWebhook";
 import { resolveRevenueCatBuyerIgnoredReason } from "./revenuecatBuyerPolicy";
+import { preserveContinuationPeriodBounds } from "./revenuecatGrantCapacity";
 import type { VerifiedPlayReplacement } from "./revenuecatPlayReplacement";
 import type {
   ImmutableStripeStoreOrgResolution,
@@ -44,6 +47,8 @@ export async function lockRevenueCatBillingIdentity(
     .select({
       checkoutAttemptExpiresAt: organizationBilling.checkoutAttemptExpiresAt,
       checkoutAttemptId: organizationBilling.checkoutAttemptId,
+      currentPeriodEndsAt: organizationBilling.currentPeriodEndsAt,
+      currentPeriodStartsAt: organizationBilling.currentPeriodStartsAt,
       provider: organizationBilling.provider,
       providerCustomerId: organizationBilling.providerCustomerId,
       providerProductId: organizationBilling.providerProductId,
@@ -89,10 +94,17 @@ export function isStripeEventSupersededByNative(
   billing: LockedBillingIdentity | undefined,
   resolution: ImmutableStripeStoreOrgResolution,
 ): boolean {
-  return (
-    resolution.kind === "resolved" &&
+  if (resolution.kind !== "resolved") return false;
+  if (
     billing?.status === "active" &&
     getSyncBillingTierForNativeProduct(billing.providerProductId) !== null
+  ) {
+    return true;
+  }
+  return (
+    resolution.source === "durable" &&
+    resolution.priceId === null &&
+    billing?.status === "disabled"
   );
 }
 
@@ -100,18 +112,20 @@ export function isStripeEventSupersededByNative(
  * Safely keeps a known subscription alive after its configured Price rotates.
  * A new purchase or changed identity still fails closed; only lifecycle events
  * that exactly match the locked, previously applied Stripe binding may reuse
- * its already licensed fixed-tier capacity.
+ * its already licensed fixed-tier capacity (including from the durable Stripe
+ * seat row when a prior revoke reset `organization_billing.seat_count` to 0).
  */
-export function resolveLockedStripeTierFallback(input: {
+async function resolveLockedStripeTierFallback(input: {
   readonly allowSandboxEvents: boolean;
   readonly billing: LockedBillingIdentity | undefined;
   readonly event: RevenueCatWebhookEvent;
+  readonly executor: DatabaseSession;
   readonly now: Date;
   readonly resolution: Extract<
     ImmutableStripeStoreOrgResolution,
     { kind: "resolved" }
   >;
-}): RevenueCatBillingTransition | null {
+}): Promise<RevenueCatBillingTransition | null> {
   const { billing } = input;
   if (
     billing?.provider !== "revenuecat" ||
@@ -119,17 +133,124 @@ export function resolveLockedStripeTierFallback(input: {
     billing.providerProductId === null ||
     billing.providerProductId !== input.resolution.priceId ||
     billing.providerSubscriptionId === null ||
-    !input.resolution.identifiers.includes(billing.providerSubscriptionId) ||
-    !getSyncBillingTierForSeatCount(billing.seatCount) ||
+    !input.resolution.boundIdentifiers.includes(
+      billing.providerSubscriptionId,
+    ) ||
     !REUSABLE_STRIPE_TIER_EVENT_TYPES.has(input.event.type)
   ) {
     return null;
   }
-  return classifyRevenueCatEvent(input.event, input.now, {
+  let fallbackSeatCount: number | null = getSyncBillingTierForSeatCount(
+    billing.seatCount,
+  )
+    ? billing.seatCount
+    : null;
+  if (
+    fallbackSeatCount === null &&
+    billing.status === "disabled" &&
+    billing.seatCount === 0
+  ) {
+    const [seats] = await input.executor
+      .select({
+        appliedPaidCapacity: organizationBillingStripeSeats.appliedPaidCapacity,
+        priceId: organizationBillingStripeSeats.priceId,
+      })
+      .from(organizationBillingStripeSeats)
+      .where(
+        eq(
+          organizationBillingStripeSeats.organizationId,
+          input.resolution.organizationId,
+        ),
+      )
+      .limit(1);
+    if (
+      seats &&
+      seats.priceId === billing.providerProductId &&
+      getSyncBillingTierForSeatCount(seats.appliedPaidCapacity)
+    ) {
+      fallbackSeatCount = seats.appliedPaidCapacity;
+    }
+  }
+  if (fallbackSeatCount === null) {
+    return null;
+  }
+  const classified = classifyRevenueCatEvent(input.event, input.now, {
     allowSandboxEvents: input.allowSandboxEvents,
     stripePriceId: billing.providerProductId,
-    stripeSeatCount: billing.seatCount,
+    stripeSeatCount: fallbackSeatCount,
   });
+  return preserveContinuationPeriodBounds({
+    billing,
+    event: input.event,
+    matchedIdentifiers: input.resolution.boundIdentifiers,
+    now: input.now,
+    transition: classified,
+  });
+}
+
+type LockedStripeTierFallbackOutcome =
+  | {
+      readonly kind: "grant";
+      readonly transition: RevenueCatBillingTransition;
+      readonly warning: string;
+    }
+  | {
+      readonly kind: "ignore";
+      readonly transition: RevenueCatBillingTransition;
+      readonly reason: string;
+    }
+  | { readonly kind: "retry" };
+
+export async function resolveStripeTierFallbackOutcome(input: {
+  readonly allowSandboxEvents: boolean;
+  readonly billing: LockedBillingIdentity | undefined;
+  readonly event: RevenueCatWebhookEvent;
+  readonly executor: DatabaseSession;
+  readonly now: Date;
+  readonly resolution: Extract<
+    ImmutableStripeStoreOrgResolution,
+    { kind: "resolved" }
+  >;
+}): Promise<LockedStripeTierFallbackOutcome> {
+  const fallback = await resolveLockedStripeTierFallback(input);
+  if (fallback?.kind === "ignore") {
+    return { kind: "ignore", reason: fallback.reason, transition: fallback };
+  }
+  if (fallback?.kind !== "grant") {
+    return { kind: "retry" };
+  }
+  return {
+    kind: "grant",
+    transition: fallback,
+    warning: `${UNRESOLVED_STRIPE_TIER_REASON}; preserving the locked billing tier`,
+  };
+}
+
+const PROMOTIONAL_PRODUCT_PREFIX = "promotional:";
+
+function matchesBoundPromotionalEntitlement(
+  billing: LockedBillingIdentity,
+  event: RevenueCatWebhookEvent,
+): boolean {
+  if (
+    billing.provider !== "revenuecat" ||
+    billing.providerCustomerId !== event.app_user_id ||
+    !billing.providerProductId?.startsWith(PROMOTIONAL_PRODUCT_PREFIX)
+  ) {
+    return false;
+  }
+  const eventSubId = normalizeRevenueCatOptionalString(
+    event.original_transaction_id,
+  );
+  if (billing.providerSubscriptionId !== eventSubId) {
+    return false;
+  }
+  const eventProductId = normalizeRevenueCatOptionalString(event.product_id);
+  return (
+    eventProductId === null ||
+    billing.providerProductId ===
+      `${PROMOTIONAL_PRODUCT_PREFIX}${eventProductId}`
+  );
 }
 
 /** Returns the read-only reason an attributed event should not be applied. */
@@ -155,6 +276,13 @@ export async function resolveRevenueCatIgnoredReason(input: {
     input.billing.status === "purged"
   ) {
     return TERMINAL_ORGANIZATION_BILLING_REASON;
+  }
+  if (
+    input.transition.kind === "revoke" &&
+    input.event.store?.toUpperCase() === "PROMOTIONAL" &&
+    !matchesBoundPromotionalEntitlement(input.billing, input.event)
+  ) {
+    return "Promotional revoke does not match a bound promotional entitlement";
   }
   if (
     input.transition.kind === "grant" ||

@@ -8,8 +8,12 @@ import {
 import { eq } from "drizzle-orm";
 import {
   acceptTotpStep,
+  confirmTwoFactorEnrollment,
   consumeRecoveryCode,
   countRecoveryCodes,
+  loadTwoFactorRecord,
+  recordFailedCode,
+  savePendingTwoFactorSecret,
 } from "./store";
 
 async function insertEnrolledUser(lockedUntil: Date): Promise<string> {
@@ -47,7 +51,13 @@ test("a lockout refuses a correct code checked against a record read before it",
   const during = new Date(lockedUntil.getTime() - 1_000);
 
   expect(
-    await acceptTotpStep(db, { enabling: false, now: during, step: 7, userId }),
+    await acceptTotpStep(db, {
+      expectedSecretCiphertext: "sealed",
+      now: during,
+      phase: "enabled",
+      step: 7,
+      userId,
+    }),
   ).toBeNull();
   expect(
     await consumeRecoveryCode(db, {
@@ -60,7 +70,13 @@ test("a lockout refuses a correct code checked against a record read before it",
 
   const after = new Date(lockedUntil.getTime() + 1_000);
   expect(
-    await acceptTotpStep(db, { enabling: false, now: after, step: 7, userId }),
+    await acceptTotpStep(db, {
+      expectedSecretCiphertext: "sealed",
+      now: after,
+      phase: "enabled",
+      step: 7,
+      userId,
+    }),
   ).not.toBeNull();
   expect(
     await consumeRecoveryCode(db, {
@@ -74,4 +90,74 @@ test("a lockout refuses a correct code checked against a record read before it",
     .from(userTwoFactor)
     .where(eq(userTwoFactor.userId, userId));
   expect(record?.lastUsedStep).toBe(7);
+});
+
+test("confirmTwoFactorEnrollment rejects a stale pending secret without mutating its replacement", async () => {
+  const [user] = await db
+    .insert(users)
+    .values({
+      defaultOrganizationId: crypto.randomUUID(),
+      encapsulationKeyFingerprint: crypto.randomUUID().replaceAll("-", ""),
+      encapsulationPublicKey: "kem",
+      fingerprint: `${crypto.randomUUID()}${crypto.randomUUID()}`.replaceAll(
+        "-",
+        "",
+      ),
+      signingPublicKey: "signing",
+    })
+    .returning({ id: users.id });
+  if (!user) throw new Error("expected inserted user");
+
+  const now = new Date();
+  expect(
+    await savePendingTwoFactorSecret(db, {
+      now,
+      secretCiphertext: "sealed-s1",
+      userId: user.id,
+    }),
+  ).toBe(true);
+  expect(
+    await savePendingTwoFactorSecret(db, {
+      now,
+      secretCiphertext: "sealed-s2",
+      userId: user.id,
+    }),
+  ).toBe(true);
+
+  expect(
+    await confirmTwoFactorEnrollment(db, {
+      expectedSecretCiphertext: "sealed-s1",
+      hashes: ["h".repeat(64)],
+      now,
+      step: 10,
+      userId: user.id,
+    }),
+  ).toBeNull();
+  expect(
+    await recordFailedCode(db, {
+      expectedSecretCiphertext: "sealed-s1",
+      now,
+      phase: "pending",
+      userId: user.id,
+    }),
+  ).toBeNull();
+
+  const afterStale = await loadTwoFactorRecord(db, user.id);
+  expect(afterStale).toMatchObject({
+    enabledAt: null,
+    failedAttempts: 0,
+    secretCiphertext: "sealed-s2",
+  });
+  expect(await countRecoveryCodes(db, user.id)).toBe(0);
+
+  expect(
+    await confirmTwoFactorEnrollment(db, {
+      expectedSecretCiphertext: "sealed-s2",
+      hashes: ["h".repeat(64)],
+      now,
+      step: 10,
+      userId: user.id,
+    }),
+  ).not.toBeNull();
+  expect(await countRecoveryCodes(db, user.id)).toBe(1);
 });

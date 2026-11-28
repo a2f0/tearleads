@@ -92,3 +92,44 @@ test("explorer target select scrolls keyboard-highlighted options into view", ()
     HTMLElement.prototype.scrollIntoView = originalScrollIntoView;
   }
 });
+
+test("explorer target select focuses the folder typeahead input and filters destinations", () => {
+  const changes: string[] = [];
+  const view = render(
+    <ExplorerTargetSelect
+      ariaLabel="Destination container"
+      disabled={false}
+      onChange={(value) => changes.push(value)}
+      options={[
+        ...targetOptions,
+        {
+          icon: "folder",
+          id: "taxes-container",
+          label: "Finance / Taxes",
+        },
+      ]}
+      selectRef={createRef<HTMLButtonElement>()}
+      value="archive-container"
+    />,
+  );
+
+  const trigger = view.getByRole("combobox", {
+    name: "Destination container",
+  });
+  fireEvent.click(trigger);
+
+  const filterInput = view.getByRole("textbox", { name: "Search folders…" });
+  expect(document.activeElement).toBe(filterInput);
+
+  fireEvent.change(filterInput, { target: { value: "finance" } });
+  expect(
+    view
+      .getAllByRole("option")
+      .map((option) => option.getAttribute("data-value")),
+  ).toEqual(["taxes-container"]);
+
+  fireEvent.keyDown(filterInput, { key: "Enter" });
+  expect(changes).toEqual(["taxes-container"]);
+  expect(view.queryByRole("listbox")).toBeNull();
+  expect(document.activeElement).toBe(trigger);
+});

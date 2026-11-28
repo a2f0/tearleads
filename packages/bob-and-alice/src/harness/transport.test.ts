@@ -210,3 +210,21 @@ test("the device proxy overrides matching responses without calling upstream", a
     await upstream.stop(true);
   }
 });
+
+test("NetworkGate.wait honors an explicit timeoutMs", async () => {
+  const upstream = Bun.serve({
+    hostname: "127.0.0.1",
+    port: 0,
+    fetch: () => new Response("ok"),
+  });
+  const transport = new DeviceTransport(upstream.url.origin);
+  try {
+    const gate = transport.hold("before-request", () => true);
+    await expect(gate.wait(50)).rejects.toThrow(
+      "Timed out waiting for network gate before-request",
+    );
+  } finally {
+    transport.dispose();
+    await upstream.stop(true);
+  }
+});

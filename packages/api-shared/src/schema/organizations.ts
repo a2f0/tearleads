@@ -92,10 +92,12 @@ export const organizations = pgTable(
  *   null. Only the member files or withdraws it; deactivation clears it.
  *   Administrators verify its signature before acting on it.
  * - `twoFactorRequired`: An administrator requires this member to sign in
- *   with two-factor authentication. While set, the organization's server
- *   routes refuse the member's sessions that did not pass a second factor. It
- *   is a server gate, not access authority: keys already wrapped to the
- *   member stay usable on their devices.
+ *   with two-factor authentication. Enforced only while `status` is `active`;
+ *   the flag survives disable and re-activation, and re-activating a required
+ *   member revokes their unverified sessions. While active and set, the
+ *   organization's server routes refuse sessions that did not pass a second
+ *   factor. It is a server gate, not access authority: keys already wrapped
+ *   to the member stay usable on their devices.
  * - `createdAt` / `updatedAt`: Server-side row timestamps.
  */
 export const organizationRosterEntries = pgTable(

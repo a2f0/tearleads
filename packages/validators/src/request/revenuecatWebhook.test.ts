@@ -22,6 +22,52 @@ function webhook(overrides: Record<string, unknown> = {}) {
   };
 }
 
+test("accepts nullable entitlement_ids, subscriber_attributes, and transfer sources", () => {
+  expect(
+    isRevenueCatWebhookRequest(
+      webhook({
+        entitlement_ids: null,
+        subscriber_attributes: null,
+        type: "EXPIRATION",
+      }),
+    ),
+  ).toBe(true);
+  expect(
+    isRevenueCatWebhookRequest(
+      webhook({
+        subscriber_attributes: {
+          $email: { updated_at_ms: 1_000 },
+          orgId: { value: null },
+        },
+        type: "TEST",
+      }),
+    ),
+  ).toBe(true);
+  expect(
+    isRevenueCatWebhookRequest({
+      api_version: "1.0",
+      event: {
+        event_timestamp_ms: 1_000,
+        id: "transfer-null-source",
+        transferred_from: null,
+        transferred_to: ["new-user"],
+        type: "TRANSFER",
+      },
+    }),
+  ).toBe(true);
+  expect(
+    isRevenueCatWebhookRequest({
+      api_version: "1.0",
+      event: {
+        event_timestamp_ms: 1_000,
+        id: "transfer-omitted-source",
+        transferred_to: ["new-user"],
+        type: "TRANSFER",
+      },
+    }),
+  ).toBe(true);
+});
+
 test("accepts finite non-negative integer RevenueCat timestamps", () => {
   expect(isRevenueCatWebhookRequest(webhook())).toBe(true);
   expect(isRevenueCatWebhookRequest(webhook({ expiration_at_ms: null }))).toBe(

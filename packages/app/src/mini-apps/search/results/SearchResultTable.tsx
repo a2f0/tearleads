@@ -21,6 +21,7 @@ import {
   MiniAppTableFrame,
   MiniAppTableRow,
   MiniAppTableSortButton,
+  MiniAppTableText,
   miniAppRowActionsColumn,
 } from "../../../components/mini-app/MiniAppTable";
 import {
@@ -228,7 +229,9 @@ function SearchResultTableRow(props: {
               ) : null}
             </span>
           </MiniAppTableCell>
-          <MiniAppTableCell key="type">{typeLabel}</MiniAppTableCell>
+          <MiniAppTableCell key="type">
+            <MiniAppTableText title={typeLabel}>{typeLabel}</MiniAppTableText>
+          </MiniAppTableCell>
           <MiniAppTableCell key="modified" title={row.updatedAt}>
             {formatMiniAppDateTime(row.updatedAt, {
               emptyFallback: SEARCH_LABELS.unknownDate,

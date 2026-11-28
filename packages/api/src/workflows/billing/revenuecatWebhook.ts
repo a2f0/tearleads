@@ -8,19 +8,21 @@ import {
   revenuecatWebhookEvents,
 } from "@tearleads/api-shared/schema";
 import type { RevenueCatWebhookEvent } from "@tearleads/validators/request";
-import { and, eq } from "drizzle-orm";
+import { eq } from "drizzle-orm";
 import { resolveRevenueCatFinancialAuditFields } from "../../billing/revenuecatFinancials";
 import {
   BOUND_REVENUECAT_PRODUCT_CHANGE_REQUIRED_REASON,
   BOUND_REVENUECAT_TIER_REQUIRED_REASON,
   isRevenueCatGrantEventType,
+  normalizeRevenueCatOptionalString,
+  PLAY_PRODUCT_CHANGE_WITHOUT_DESTINATION_REASON,
   type RevenueCatBillingTransition,
   resolveRevenueCatRecordedProductId,
   UNCONFIGURED_SYNC_BILLING_TIER_REASON,
 } from "../../billing/revenuecatWebhook";
-import { isRecognizedNativeRevenueCatStore } from "./revenuecatBuyerPolicy";
 import { resolveBoundRevenueCatTransition } from "./revenuecatGrantCapacity";
 import {
+  hasNativeBindingChanged,
   resolveNativeGrantDisposition,
   resolveNativeProductChangeConflict,
 } from "./revenuecatNativeBindingPolicy";
@@ -38,8 +40,8 @@ import { resolveLifecycleOwnershipConflict } from "./revenuecatWebhookOwnership"
 import {
   isStripeEventSupersededByNative,
   lockRevenueCatBillingIdentity,
-  resolveLockedStripeTierFallback,
   resolveRevenueCatIgnoredReason,
+  resolveStripeTierFallbackOutcome,
   SUPERSEDED_STRIPE_EVENT_REASON,
   UNRESOLVED_STRIPE_TIER_REASON,
 } from "./revenuecatWebhookPolicy";
@@ -61,10 +63,11 @@ export type { RevenueCatWebhookOutcome } from "./revenuecatWebhookTypes";
 type PreclaimDisposition =
   | {
       kind: "continue";
+      billing?: LockedBillingIdentity | undefined;
       deleteStripeBinding: boolean;
       ignoredReason: string | null;
       preserveStripeBinding: boolean;
-      skipSeatReconciliation: boolean;
+      skipStripeSeatSync: boolean;
       transition: RevenueCatBillingTransition;
       warning: string | null;
     }
@@ -157,55 +160,31 @@ function ignoredPreclaimDisposition(
     ignoredReason,
     kind: "continue",
     preserveStripeBinding: false,
-    skipSeatReconciliation: true,
+    skipStripeSeatSync: true,
     transition,
     warning: null,
   };
 }
 
-async function nativeBindingChanged(
+async function lockBillingForPreclaim(
   input: RevenueCatPreclaimInput,
-  billing: LockedBillingIdentity | undefined,
-): Promise<boolean> {
-  const subscriptionId = input.event.original_transaction_id;
-  if (
-    !billing ||
-    input.organizationId === null ||
-    !subscriptionId ||
-    !isRecognizedNativeRevenueCatStore(input.event.store) ||
-    (billing.provider === "revenuecat" &&
-      billing.providerSubscriptionId === subscriptionId)
-  ) {
-    return false;
-  }
-  const [owner] = await input.executor
-    .select({ organizationId: organizationBilling.organizationId })
-    .from(organizationBilling)
-    .where(
-      and(
-        eq(organizationBilling.provider, "revenuecat"),
-        eq(organizationBilling.providerSubscriptionId, subscriptionId),
-      ),
-    )
-    .limit(1);
-  return owner !== undefined && owner.organizationId !== input.organizationId;
+): Promise<LockedBillingIdentity | undefined> {
+  const needsLock =
+    input.organizationId !== null &&
+    (input.transition.kind !== "ignore" ||
+      input.transition.reason === BOUND_REVENUECAT_TIER_REQUIRED_REASON ||
+      input.transition.reason ===
+        BOUND_REVENUECAT_PRODUCT_CHANGE_REQUIRED_REASON);
+  return needsLock && input.organizationId !== null
+    ? lockRevenueCatBillingIdentity(input.executor, input.organizationId)
+    : undefined;
 }
 
 async function resolvePreclaimDisposition(
   input: RevenueCatPreclaimInput,
 ): Promise<PreclaimDisposition> {
-  const billing =
-    (input.transition.kind !== "ignore" ||
-      input.transition.reason === BOUND_REVENUECAT_TIER_REQUIRED_REASON ||
-      input.transition.reason ===
-        BOUND_REVENUECAT_PRODUCT_CHANGE_REQUIRED_REASON) &&
-    input.organizationId !== null
-      ? await lockRevenueCatBillingIdentity(
-          input.executor,
-          input.organizationId,
-        )
-      : undefined;
-  if (await nativeBindingChanged(input, billing)) {
+  const billing = await lockBillingForPreclaim(input);
+  if (await hasNativeBindingChanged({ ...input, billing })) {
     return {
       kind: "retry",
       reason: "Native binding changed before RevenueCat event application",
@@ -215,6 +194,10 @@ async function resolvePreclaimDisposition(
     allowSandboxEvents: input.allowSandboxEvents,
     billing,
     event: input.event,
+    matchedIdentifiers:
+      input.stripeResolution.kind === "resolved"
+        ? input.stripeResolution.boundIdentifiers
+        : undefined,
     now: input.now,
     transition: input.transition,
   });
@@ -236,33 +219,47 @@ async function resolvePreclaimDisposition(
   transition = locked;
   if (isStripeEventSupersededByNative(billing, input.stripeResolution)) {
     return {
-      deleteStripeBinding: transition.kind === "revoke",
+      deleteStripeBinding: input.event.type === "EXPIRATION",
       ignoredReason: SUPERSEDED_STRIPE_EVENT_REASON,
       kind: "continue",
       preserveStripeBinding: false,
-      skipSeatReconciliation: true,
+      skipStripeSeatSync: true,
       transition,
       warning: null,
     };
   }
   let warning: string | null = null;
   if (
+    transition.kind === "grant" &&
     input.stripeTierUnresolved &&
     input.stripeResolution.kind === "resolved"
   ) {
-    const fallback = resolveLockedStripeTierFallback({
+    const fallback = await resolveStripeTierFallbackOutcome({
       allowSandboxEvents: input.allowSandboxEvents,
       billing,
       event: input.event,
+      executor: input.executor,
       now: input.now,
       resolution: input.stripeResolution,
     });
-    if (fallback?.kind !== "grant") {
+    if (fallback.kind === "ignore") {
+      return ignoredPreclaimDisposition(fallback.reason, fallback.transition);
+    }
+    if (fallback.kind === "retry") {
       return unresolvedStripeTierRetry(input.event);
     }
-    transition = fallback;
-    warning = `${UNRESOLVED_STRIPE_TIER_REASON}; preserving the locked billing tier`;
+    transition = fallback.transition;
+    warning = fallback.warning;
   }
+  return finalizePreclaimDisposition(input, billing, transition, warning);
+}
+
+async function finalizePreclaimDisposition(
+  input: RevenueCatPreclaimInput,
+  billing: LockedBillingIdentity | undefined,
+  transition: RevenueCatBillingTransition,
+  warning: string | null,
+): Promise<PreclaimDisposition> {
   const ignoredReason = await resolveRevenueCatIgnoredReason({
     ...input,
     billing,
@@ -279,13 +276,16 @@ async function resolvePreclaimDisposition(
   if (productChangeConflict) {
     return { kind: "retry", reason: productChangeConflict };
   }
-  return resolveNativeGrantDisposition({
+  const nativeDisposition = await resolveNativeGrantDisposition({
     ...input,
     billing,
-    skipSeatReconciliation: warning !== null,
+    skipStripeSeatSync: warning !== null,
     transition,
     warning,
   });
+  return nativeDisposition.kind === "continue"
+    ? { ...nativeDisposition, billing }
+    : nativeDisposition;
 }
 
 async function claimRevenueCatEvent(input: {
@@ -295,18 +295,21 @@ async function claimRevenueCatEvent(input: {
   readonly organizationId: string | null;
 }): Promise<boolean> {
   const financials = resolveRevenueCatFinancialAuditFields(input.event);
-  const [sourceBilling] =
+  const recordPlaySourcePredecessor =
     input.event.type === "PRODUCT_CHANGE" &&
     input.event.store?.toUpperCase() === "PLAY_STORE" &&
-    input.organizationId !== null
-      ? await input.executor
-          .select({
-            subscriptionId: organizationBilling.providerSubscriptionId,
-          })
-          .from(organizationBilling)
-          .where(eq(organizationBilling.organizationId, input.organizationId))
-          .limit(1)
-      : [];
+    input.organizationId !== null &&
+    (input.ignoredReason === null ||
+      input.ignoredReason === PLAY_PRODUCT_CHANGE_WITHOUT_DESTINATION_REASON);
+  const [sourceBilling] = recordPlaySourcePredecessor
+    ? await input.executor
+        .select({
+          subscriptionId: organizationBilling.providerSubscriptionId,
+        })
+        .from(organizationBilling)
+        .where(eq(organizationBilling.organizationId, input.organizationId))
+        .limit(1)
+    : [];
   const [claimed] = await input.executor
     .insert(revenuecatWebhookEvents)
     .values({
@@ -316,8 +319,12 @@ async function claimRevenueCatEvent(input: {
       productId: resolveRevenueCatRecordedProductId(input.event),
       store: input.event.store?.toUpperCase() ?? null,
       ...financials,
-      transactionId: input.event.transaction_id ?? null,
-      originalTransactionId: input.event.original_transaction_id ?? null,
+      transactionId: normalizeRevenueCatOptionalString(
+        input.event.transaction_id,
+      ),
+      originalTransactionId: normalizeRevenueCatOptionalString(
+        input.event.original_transaction_id,
+      ),
       sourceOriginalTransactionId: sourceBilling?.subscriptionId ?? null,
       organizationId: input.organizationId,
       outcome: input.ignoredReason ? "ignored" : "applied",
@@ -336,7 +343,7 @@ async function claimRevenueCatEvent(input: {
   return claimed !== undefined;
 }
 
-async function isRevenueCatEventClaimed(
+export async function isRevenueCatEventClaimed(
   executor: DatabaseSession,
   eventId: string,
 ): Promise<boolean> {
@@ -397,7 +404,8 @@ async function runRevenueCatWebhookTransaction(input: {
     now: input.now,
     organizationId: input.organizationId,
     preserveStripeBinding: disposition.preserveStripeBinding,
-    reconcileSeats: !disposition.skipSeatReconciliation,
+    priorBilling: disposition.billing,
+    skipStripeSeatSync: disposition.skipStripeSeatSync,
     transition: disposition.transition,
   });
   if (disposition.warning) {

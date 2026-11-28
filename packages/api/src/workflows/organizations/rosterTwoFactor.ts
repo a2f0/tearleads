@@ -45,6 +45,7 @@ export async function runUpdateOrganizationRosterTwoFactorWorkflow(
         and(
           eq(organizationRosterEntries.organizationId, organizationId),
           eq(organizationRosterEntries.userId, userId),
+          eq(organizationRosterEntries.status, "active"),
           ne(organizationRosterEntries.twoFactorRequired, input.required),
         ),
       )
@@ -56,8 +57,8 @@ export async function runUpdateOrganizationRosterTwoFactorWorkflow(
         organizationId,
         userId,
       }));
-    if (!rosterEntry) {
-      throw new OrganizationManagerError("Roster entry not found", 404);
+    if (rosterEntry?.status !== "active") {
+      throw new OrganizationManagerError("Active roster entry not found", 404);
     }
     if (updatedRosterEntry) {
       await appendOrganizationReadModelChangeInTransaction(tx, {

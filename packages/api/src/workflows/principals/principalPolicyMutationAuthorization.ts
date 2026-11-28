@@ -5,6 +5,7 @@ import {
   getCurrentPrincipalState,
   listCurrentPrincipalProjectionMembers,
 } from "../../access/read/principalStateStore";
+import { assertOrganizationTwoFactorStanding } from "../../utils/requestTwoFactorStanding";
 import { requireDirectOrganizationAccess } from "../organizations/access";
 import { wasOrganizationGroupDeleted } from "../organizations/groupTombstone";
 import {
@@ -142,6 +143,7 @@ export async function lockOrganizationReadModelForPolicyMutation(
     }
     return null;
   }
+  assertOrganizationTwoFactorStanding(target.organizationId);
   const currentState = await getCurrentPrincipalState(
     input.expectedPrincipalType,
     input.expectedPrincipalId,

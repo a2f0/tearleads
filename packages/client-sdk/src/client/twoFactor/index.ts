@@ -25,7 +25,10 @@ type TwoFactorApi = Pick<
   | "regenerateTwoFactorRecoveryCodesResult"
 >;
 
-type TwoFactorSession = Pick<Session, "setContext" | "snapshot" | "subscribe">;
+type TwoFactorSession = Pick<
+  Session,
+  "captureSignIn" | "setContext" | "snapshot" | "subscribe"
+>;
 
 function dataOrThrow<T>(result: RequestResult<T>): T {
   if (result.ok) return result.data;
@@ -104,6 +107,7 @@ export function createTwoFactor(
       return dataOrThrow(await api.beginTwoFactorSetupResult());
     },
     async enable(code, options = {}) {
+      const stillSignedIn = session.captureSignIn();
       const startedWith = session.snapshot.authToken;
       const enabled = await store.track(
         async () =>
@@ -120,20 +124,25 @@ export function createTwoFactor(
           sessionVerified: true,
         }),
       );
-      if (enabled.deviceToken) {
+      if (enabled.deviceToken && stillSignedIn()) {
         session.setContext({ twoFactorDeviceToken: enabled.deviceToken });
       }
-      if (session.snapshot.authToken === startedWith) hooks.onSessionVerified();
+      if (session.snapshot.authToken === startedWith) {
+        hooks.onSessionVerified();
+      }
       return enabled.recoveryCodes;
     },
     async disable(answer: TwoFactorAnswer) {
+      const stillSignedIn = session.captureSignIn();
       // The server signs this session out too; its renewal starts afresh.
       await store.track(
         async () =>
           dataOrThrow(await api.disableTwoFactorResult({ ...answer })),
         (status) => status,
       );
-      session.setContext({ twoFactorDeviceToken: null });
+      if (stillSignedIn()) {
+        session.setContext({ twoFactorDeviceToken: null });
+      }
     },
     async regenerateRecoveryCodes(answer: TwoFactorAnswer) {
       const replaced = await store.track(

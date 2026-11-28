@@ -400,6 +400,7 @@ export async function reconcileOrganizationBillingSeats(input: {
   readonly memberReachableUserIds?: readonly string[];
   readonly now?: Date;
   readonly organizationId: string;
+  readonly skipStripeSeatSync?: boolean;
   readonly source: BillingSeatSource;
 }): Promise<void> {
   const now = input.now ?? new Date();
@@ -479,15 +480,17 @@ export async function reconcileOrganizationBillingSeats(input: {
     .update(organizationBilling)
     .set({ seatPeriodKey: nextSeatPeriodKey, updatedAt: now })
     .where(eq(organizationBilling.organizationId, input.organizationId));
-  await reconcileOrganizationStripeSeatState({
-    executor: input.executor,
-    hasStripeSubscription: billing.hasStripeSubscription,
-    licensedSeatCount: requiredSeatCount,
-    now,
-    organizationId: input.organizationId,
-    providerProductId: billing.providerProductId,
-    seatPeriodKey: nextSeatPeriodKey,
-  });
+  if (!input.skipStripeSeatSync) {
+    await reconcileOrganizationStripeSeatState({
+      executor: input.executor,
+      hasStripeSubscription: billing.hasStripeSubscription,
+      licensedSeatCount: requiredSeatCount,
+      now,
+      organizationId: input.organizationId,
+      providerProductId: billing.providerProductId,
+      seatPeriodKey: nextSeatPeriodKey,
+    });
+  }
 
   await insertSeatEvents(input.executor, events);
 }

@@ -51,6 +51,9 @@ function parseReturnUrl(
   if (url.protocol !== "https:" && url.protocol !== "http:") {
     return null;
   }
+  if (url.username || url.password) {
+    return null;
+  }
   if (!allowedOrigins.includes(url.origin)) {
     return null;
   }

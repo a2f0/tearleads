@@ -60,6 +60,7 @@ export async function assertOrganizationIsSyncEntitled(
   organizationId: string,
   now: Date = new Date(),
 ): Promise<void> {
+  assertOrganizationTwoFactorStanding(organizationId);
   assertBillingSyncEntitled(
     await resolveOrganizationBilling(executor, organizationId, now),
     organizationId,

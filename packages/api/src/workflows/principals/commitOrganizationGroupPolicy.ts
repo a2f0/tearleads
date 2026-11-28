@@ -4,6 +4,7 @@ import type {
 } from "@tearleads/api-shared/postgres";
 import type { CommitOrganizationGroupPolicyRequest } from "@tearleads/validators/request";
 import type { CommitOrganizationGroupPolicyResponse } from "@tearleads/validators/response";
+import { assertOrganizationTwoFactorStanding } from "../../utils/requestTwoFactorStanding";
 import { toMutationError } from "../containers/mutations/errors";
 import { OrganizationManagerError } from "../organizations/errors";
 import { loadCommittedReadModelDeltaInTransaction } from "../organizations/readModelMutationDelta";
@@ -35,6 +36,7 @@ import {
 
 export interface CommitOrganizationGroupPolicyResult {
   readonly policy: CommitOrganizationGroupPolicyResponse;
+  readonly reactivatedTwoFactorRequiredUserIds: readonly string[];
   readonly replayed: boolean;
   readonly sharedWithYouUserIds: readonly string[];
 }
@@ -127,6 +129,7 @@ async function commitInTransaction(
   if (outcome.response) {
     return {
       policy: outcome.response,
+      reactivatedTwoFactorRequiredUserIds: [],
       sharedWithYouUserIds: [],
       replayed: true,
     };
@@ -179,6 +182,13 @@ async function commitInTransaction(
   });
   return {
     policy: readModel ? { ...policy, readModel } : policy,
+    reactivatedTwoFactorRequiredUserIds: [
+      ...new Set([
+        ...(member?.reactivatedTwoFactorRequiredUserIds ?? []),
+        ...group.reactivatedTwoFactorRequiredUserIds,
+        ...organization.reactivatedTwoFactorRequiredUserIds,
+      ]),
+    ],
     replayed: false,
     sharedWithYouUserIds: [
       ...new Set([
@@ -211,6 +221,7 @@ export async function runCommitOrganizationGroupPolicyWorkflow(
   assertPutPrincipalPolicyRouteBinding(organizationInput);
 
   try {
+    assertOrganizationTwoFactorStanding(input.organizationId);
     return await runPrincipalHistoryTransaction(db, (tx) =>
       commitInTransaction(tx, {
         groupInput,

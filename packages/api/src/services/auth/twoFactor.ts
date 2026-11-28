@@ -192,6 +192,29 @@ async function requirePendingRecord(
   return record;
 }
 
+async function rejectFailedEnrollment(input: {
+  readonly now: Date;
+  readonly record: TwoFactorRecord;
+  readonly runtime: ApiServiceRuntime;
+  readonly userId: string;
+}): Promise<never> {
+  const latest = await loadTwoFactorRecord(input.runtime.db, input.userId);
+  if (latest?.enabledAt) {
+    throw new TwoFactorRequestError(
+      "Two-factor authentication is already turned on",
+      409,
+      TWO_FACTOR_ERROR_CODES.alreadyEnabled,
+    );
+  }
+  const lockedUntil = await recordFailedCode(input.runtime.db, {
+    expectedSecretCiphertext: input.record.secretCiphertext,
+    now: input.now,
+    phase: "pending",
+    userId: input.userId,
+  });
+  throw lockedUntil ? lockedOut() : invalidCode();
+}
+
 /**
  * Confirms the pending secret with a code and turns two-factor on: the
  * calling session counts as verified and every other session is revoked, so
@@ -228,17 +251,19 @@ export async function enableTwoFactor(
     step === null
       ? null
       : await confirmTwoFactorEnrollment(runtime.db, {
+          expectedSecretCiphertext: record.secretCiphertext,
           hashes: recoveryCodes.hashes,
           now,
           step,
           userId: caller.userId,
         });
   if (!enabledAt) {
-    const lockedUntil = await recordFailedCode(runtime.db, {
+    return rejectFailedEnrollment({
       now,
+      record,
+      runtime,
       userId: caller.userId,
     });
-    throw lockedUntil ? lockedOut() : invalidCode();
   }
 
   await sessions.updateSessionTwoFactorStanding({

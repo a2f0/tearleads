@@ -127,6 +127,8 @@ export function transitionSearchScopeState(
   }
 }
 
+export type SearchQueryToken = symbol;
+
 export type SearchQueryState =
   | {
       readonly status: "idle";
@@ -142,6 +144,7 @@ export type SearchQueryState =
     }
   | {
       readonly offset: number;
+      readonly queryToken?: SearchQueryToken | undefined;
       readonly requestId: number;
       readonly rows: ReadonlyArray<DocumentSearchResultRow>;
       readonly status: "ready";
@@ -169,6 +172,7 @@ export type SearchQueryEvent =
     }
   | {
       readonly offset: number;
+      readonly queryToken?: SearchQueryToken | undefined;
       readonly requestId: number;
       readonly rows: ReadonlyArray<DocumentSearchResultRow>;
       readonly totalCount: number;
@@ -185,6 +189,8 @@ export const INITIAL_SEARCH_QUERY_STATE: SearchQueryState = {
   status: "idle",
   unhydratedDocumentCount: 0,
 };
+
+const EMPTY_SEARCH_ROWS: ReadonlyArray<DocumentSearchResultRow> = [];
 
 function currentDisplayRows(state: SearchQueryState): {
   readonly offset: number;
@@ -206,7 +212,7 @@ function currentDisplayRows(state: SearchQueryState): {
         totalCount: state.previousTotalCount,
       };
     case "idle":
-      return { offset: 0, rows: [], totalCount: 0 };
+      return { offset: 0, rows: EMPTY_SEARCH_ROWS, totalCount: 0 };
   }
 }
 
@@ -238,6 +244,9 @@ export function transitionSearchQueryState(
       }
       return {
         offset: event.offset,
+        ...(event.queryToken !== undefined
+          ? { queryToken: event.queryToken }
+          : {}),
         requestId: event.requestId,
         rows: event.rows,
         status: "ready",
@@ -331,6 +340,23 @@ export function transitionSearchBackfillState(
         status: "error",
       };
   }
+}
+
+export function isSearchQueryWindowCovered(params: {
+  readonly limit: number;
+  readonly offset: number;
+  readonly queryToken: SearchQueryToken;
+  readonly state: SearchQueryState;
+}): boolean {
+  const { limit, offset, queryToken, state } = params;
+  if (state.status !== "ready" || state.queryToken !== queryToken) {
+    return false;
+  }
+  if (offset < state.offset) {
+    return false;
+  }
+  const resolvedEnd = state.offset + state.rows.length;
+  return resolvedEnd >= state.totalCount || offset + limit <= resolvedEnd;
 }
 
 export function getNextSearchSort(

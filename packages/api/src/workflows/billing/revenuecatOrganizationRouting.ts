@@ -4,8 +4,11 @@ import {
   revenuecatWebhookEvents,
 } from "@tearleads/api-shared/schema";
 import type { RevenueCatWebhookEvent } from "@tearleads/validators/request";
-import { and, eq, isNull, or } from "drizzle-orm";
-import { resolveOrganizationIdFromEvent } from "../../billing/revenuecatWebhook";
+import { and, eq, isNull, notInArray, or } from "drizzle-orm";
+import {
+  normalizeRevenueCatOptionalString,
+  resolveOrganizationIdFromEvent,
+} from "../../billing/revenuecatWebhook";
 import {
   canInferNativeBindingWithoutReceiptId,
   resolveRetainedNativeSubscriptionOrganizationForUser,
@@ -31,33 +34,13 @@ function canSettlePlayReplacement(type: string): boolean {
   return type === "INITIAL_PURCHASE" || type === "RENEWAL";
 }
 
-async function resolveAcceptedPlayProductChangeOrganization(
-  db: DatabaseSession,
-  event: RevenueCatWebhookEvent,
-  verifiedReplacement: VerifiedPlayReplacement | null,
-): Promise<NativeOrganizationResolution> {
-  const productId = event.product_id;
-  const store = event.store?.toUpperCase();
-  if (
-    !canSettlePlayReplacement(event.type) ||
-    !event.original_transaction_id ||
-    !productId ||
-    store !== "PLAY_STORE" ||
-    !verifiedReplacement ||
-    !matchesVerifiedPlayReplacement(verifiedReplacement, {
-      appUserId: event.app_user_id,
-      organizationId: verifiedReplacement.organizationId,
-      predecessorSubscriptionId: verifiedReplacement.predecessorSubscriptionId,
-      productId,
-      replacementSubscriptionId: event.original_transaction_id,
-    })
-  ) {
-    return { kind: "none" };
-  }
-  // RevenueCat's Play PRODUCT_CHANGE identifies the existing purchase token,
-  // not the replacement token. Route an effective event only through a marker
-  // that was accepted against the organization's still-current predecessor.
-  const changes = await db
+async function queryAcceptedPlayProductChange(input: {
+  readonly appUserId: string;
+  readonly db: DatabaseSession;
+  readonly productId: string;
+  readonly verifiedReplacement: VerifiedPlayReplacement;
+}) {
+  return input.db
     .select({ organizationId: revenuecatWebhookEvents.organizationId })
     .from(revenuecatWebhookEvents)
     .innerJoin(
@@ -68,7 +51,8 @@ async function resolveAcceptedPlayProductChangeOrganization(
           revenuecatWebhookEvents.organizationId,
         ),
         eq(organizationBilling.provider, "revenuecat"),
-        eq(organizationBilling.providerCustomerId, event.app_user_id),
+        notInArray(organizationBilling.status, ["deleting", "purged"]),
+        eq(organizationBilling.providerCustomerId, input.appUserId),
         eq(
           organizationBilling.providerSubscriptionId,
           revenuecatWebhookEvents.sourceOriginalTransactionId,
@@ -77,10 +61,10 @@ async function resolveAcceptedPlayProductChangeOrganization(
     )
     .where(
       and(
-        eq(revenuecatWebhookEvents.appUserId, event.app_user_id),
+        eq(revenuecatWebhookEvents.appUserId, input.appUserId),
         eq(
           revenuecatWebhookEvents.organizationId,
-          verifiedReplacement.organizationId,
+          input.verifiedReplacement.organizationId,
         ),
         eq(revenuecatWebhookEvents.eventType, "PRODUCT_CHANGE"),
         eq(
@@ -89,13 +73,13 @@ async function resolveAcceptedPlayProductChangeOrganization(
         ),
         eq(
           revenuecatWebhookEvents.sourceOriginalTransactionId,
-          verifiedReplacement.predecessorSubscriptionId,
+          input.verifiedReplacement.predecessorSubscriptionId,
         ),
         eq(revenuecatWebhookEvents.store, "PLAY_STORE"),
         or(
           and(
             eq(revenuecatWebhookEvents.outcome, "applied"),
-            eq(revenuecatWebhookEvents.productId, productId),
+            eq(revenuecatWebhookEvents.productId, input.productId),
           ),
           and(
             eq(revenuecatWebhookEvents.outcome, "ignored"),
@@ -106,6 +90,40 @@ async function resolveAcceptedPlayProductChangeOrganization(
     )
     .groupBy(revenuecatWebhookEvents.organizationId)
     .limit(1);
+}
+
+async function resolveAcceptedPlayProductChangeOrganization(
+  db: DatabaseSession,
+  event: RevenueCatWebhookEvent,
+  verifiedReplacement: VerifiedPlayReplacement | null,
+): Promise<NativeOrganizationResolution> {
+  const productId = normalizeRevenueCatOptionalString(event.product_id);
+  const originalTransactionId = normalizeRevenueCatOptionalString(
+    event.original_transaction_id,
+  );
+  const store = event.store?.toUpperCase();
+  if (
+    !canSettlePlayReplacement(event.type) ||
+    !originalTransactionId ||
+    !productId ||
+    store !== "PLAY_STORE" ||
+    !verifiedReplacement ||
+    !matchesVerifiedPlayReplacement(verifiedReplacement, {
+      appUserId: event.app_user_id,
+      organizationId: verifiedReplacement.organizationId,
+      predecessorSubscriptionId: verifiedReplacement.predecessorSubscriptionId,
+      productId,
+      replacementSubscriptionId: originalTransactionId,
+    })
+  ) {
+    return { kind: "none" };
+  }
+  const changes = await queryAcceptedPlayProductChange({
+    appUserId: event.app_user_id,
+    db,
+    productId,
+    verifiedReplacement,
+  });
   const organizationIds = changes.flatMap(({ organizationId }) =>
     organizationId ? [organizationId] : [],
   );
@@ -148,7 +166,10 @@ async function resolveBoundNativeOrganization(
   if (!isRecognizedNativeRevenueCatStore(event.store)) {
     return { kind: "none" };
   }
-  if (!event.original_transaction_id) {
+  const originalTransactionId = normalizeRevenueCatOptionalString(
+    event.original_transaction_id,
+  );
+  if (!originalTransactionId) {
     return resolveReceiptlessNativeOrganization(db, event);
   }
   const [binding] = await db
@@ -157,10 +178,7 @@ async function resolveBoundNativeOrganization(
     .where(
       and(
         eq(organizationBilling.provider, "revenuecat"),
-        eq(
-          organizationBilling.providerSubscriptionId,
-          event.original_transaction_id,
-        ),
+        eq(organizationBilling.providerSubscriptionId, originalTransactionId),
       ),
     )
     .limit(1);

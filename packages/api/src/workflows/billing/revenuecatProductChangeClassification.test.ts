@@ -25,6 +25,8 @@ const PRODUCT_CHANGE: RevenueCatWebhookEvent = {
 const BOUND_SOLO_BILLING: LockedBillingIdentity = {
   checkoutAttemptExpiresAt: null,
   checkoutAttemptId: null,
+  currentPeriodEndsAt: null,
+  currentPeriodStartsAt: null,
   provider: "revenuecat",
   providerCustomerId: "buyer",
   providerProductId: "sync_solo_monthly",

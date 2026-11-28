@@ -55,6 +55,49 @@ export function readStripeWebhookSecret(
   return secret ? secret : null;
 }
 
+const MAX_SIGNATURE_HEADER_BYTES = 4096;
+const MAX_SIGNATURE_PAIRS = 32;
+const STRIPE_TIMESTAMP_PATTERN = /^\d+$/;
+const STRIPE_V1_HEX_PATTERN = /^[0-9a-f]{64}$/i;
+
+function parseSignaturePair(pair: string): readonly [string, string] | null {
+  const separator = pair.indexOf("=");
+  if (separator <= 0) {
+    return null;
+  }
+  return [pair.slice(0, separator).trim(), pair.slice(separator + 1).trim()];
+}
+
+function parseStripeSignatureHeader(
+  signatureHeader: string | undefined,
+): { readonly rawTimestamp: string; readonly signatures: string[] } | null {
+  if (!signatureHeader || signatureHeader.length > MAX_SIGNATURE_HEADER_BYTES) {
+    return null;
+  }
+  const pairs = signatureHeader.split(",");
+  if (pairs.length > MAX_SIGNATURE_PAIRS) {
+    return null;
+  }
+  const timestamps: string[] = [];
+  const signatures: string[] = [];
+  for (const pair of pairs) {
+    const parsed = parseSignaturePair(pair);
+    if (!parsed) continue;
+    const [key, value] = parsed;
+    if (key === "t") {
+      timestamps.push(value);
+    } else if (key === "v1" && STRIPE_V1_HEX_PATTERN.test(value)) {
+      signatures.push(value);
+    }
+  }
+  const rawTimestamp = timestamps.length === 1 ? (timestamps[0] ?? null) : null;
+  return rawTimestamp !== null &&
+    STRIPE_TIMESTAMP_PATTERN.test(rawTimestamp) &&
+    signatures.length > 0
+    ? { rawTimestamp, signatures }
+    : null;
+}
+
 /**
  * Verifies a `Stripe-Signature` header against the raw request body: HMAC
  * SHA-256 of `${t}.${payload}` with the endpoint secret must match one of the
@@ -67,22 +110,12 @@ export function verifyStripeSignature(input: {
   secret: string;
   nowMs?: number;
 }): boolean {
-  if (!input.signatureHeader) {
+  const parsed = parseStripeSignatureHeader(input.signatureHeader);
+  if (!parsed) {
     return false;
   }
-  const parts = new Map<string, string[]>();
-  for (const pair of input.signatureHeader.split(",")) {
-    const separator = pair.indexOf("=");
-    if (separator <= 0) {
-      continue;
-    }
-    const key = pair.slice(0, separator).trim();
-    const value = pair.slice(separator + 1).trim();
-    parts.set(key, [...(parts.get(key) ?? []), value]);
-  }
-  const timestamp = Number(parts.get("t")?.[0]);
-  const signatures = parts.get("v1") ?? [];
-  if (!Number.isFinite(timestamp) || signatures.length === 0) {
+  const timestamp = Number(parsed.rawTimestamp);
+  if (!Number.isSafeInteger(timestamp)) {
     return false;
   }
   const nowMs = input.nowMs ?? Date.now();
@@ -90,9 +123,9 @@ export function verifyStripeSignature(input: {
     return false;
   }
   const expected = createHmac("sha256", input.secret)
-    .update(`${timestamp}.${input.payload}`)
+    .update(`${parsed.rawTimestamp}.${input.payload}`)
     .digest();
-  return signatures.some((signature) => {
+  return parsed.signatures.some((signature) => {
     const presented = Buffer.from(signature, "hex");
     return (
       presented.length === expected.length &&

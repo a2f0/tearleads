@@ -155,8 +155,12 @@ async function observeStripePlan(
   return subscriptionId && binding
     ? {
         billingPeriodStartsAt: binding.billingPeriodStartsAt,
+        cancelAtPeriodEnd: binding.cancelAtPeriodEnd,
+        organizationId: binding.organizationId,
         seatCount: binding.seatQuantity,
+        status: binding.status,
         subscriptionId,
+        subscriptionItemId: binding.subscriptionItemId,
       }
     : null;
 }
@@ -248,6 +252,7 @@ function bindingMatchesBegun(
   const { begun } = input;
   return (
     binding.seatQuantity !== null &&
+    !binding.cancelAtPeriodEnd &&
     binding.organizationId === input.organizationId &&
     binding.subscriptionItemId === begun.subscriptionItemId &&
     binding.status === "active" &&
