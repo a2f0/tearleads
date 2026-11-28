@@ -9,6 +9,8 @@ export interface DestinationRole
   readonly createSignerUserId: string;
   readonly rootContainerId: string;
   readonly rootCreateManifestHash: string;
+  /** Signer of the root ancestor's epoch-1 `container.create`. */
+  readonly rootCreateSignerUserId: string;
   readonly rootMetadataDocumentId: string;
 }
 /** Roles are verified and cached under the container's id and organization. */

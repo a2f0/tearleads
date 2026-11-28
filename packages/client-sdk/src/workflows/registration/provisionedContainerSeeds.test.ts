@@ -98,6 +98,7 @@ test("provisioning seeds the roles hydration would verify from signed paths", as
       createSignerUserId: userId,
       rootContainerId: "root",
       rootCreateManifestHash: "root-head",
+      rootCreateSignerUserId: userId,
       rootMetadataDocumentId: "root-metadata",
     };
     expect(role(execSql, "root")).toEqual({

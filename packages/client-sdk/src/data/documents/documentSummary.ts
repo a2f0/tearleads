@@ -14,6 +14,7 @@ export interface DocumentSummary {
   containerId: string | null;
   documentKind?: StoredDocumentKind;
   documentId: string | null;
+  recoveryDocumentId?: string | null | undefined;
   title: string;
   updatedAt: string;
 }

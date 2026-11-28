@@ -107,6 +107,7 @@ function provisionedDestinationRole(input: {
     parentId: state.parentContainerId,
     rootContainerId: pathRoot.plan.containerId,
     rootCreateManifestHash: pathRoot.plan.manifestHash,
+    rootCreateSignerUserId: pathRoot.plan.event.signerUserId,
     rootMetadataDocumentId: pathRoot.plan.state.metadataDocumentId,
     systemSlot: state.systemSlot,
   };

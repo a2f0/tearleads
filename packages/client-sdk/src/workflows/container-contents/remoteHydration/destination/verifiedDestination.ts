@@ -15,14 +15,9 @@ import {
 import { openPrincipalPolicyBundleReader } from "../../../../data/persistence/principalPolicy/principalPolicyBundleRepository";
 import {
   isKeyingVerificationError,
-  reportKeyingVerificationErrorInCauseChain,
   runWithSecurityIncidentReporting,
 } from "../../../../data/shared/securityIncidents";
-import type {
-  ContainerState,
-  RemoteContainer,
-  RemoteContainerHydrationState,
-} from "../types";
+import type { RemoteContainer, RemoteContainerHydrationState } from "../types";
 import type { PrefetchedDestinationProjection } from "./destinationPrefetch";
 import {
   cachedDestinationRole,
@@ -79,6 +74,7 @@ async function destinationRoleFromPath(input: {
       createSignerUserId: created.event.event.signerUserId,
       rootContainerId: rootCreated.state.containerId,
       rootCreateManifestHash: rootCreated.manifestHash,
+      rootCreateSignerUserId: rootCreated.event.event.signerUserId,
       rootMetadataDocumentId: rootCreated.state.metadataDocumentId,
       metadataDocumentId: head.state.metadataDocumentId,
       ...(head.state.parentContainerId === null ||
@@ -357,69 +353,4 @@ export async function verifyRemoteContainerDestination(
       };
     },
   );
-}
-
-/** The root the unsigned login answer named, in the expected organization. */
-export function isSessionRootState(
-  remoteRootState: ContainerState,
-  state: RemoteContainerHydrationState,
-): boolean {
-  const { container } = remoteRootState;
-  const { auth } = state.runtime;
-  return (
-    container.parentId === null &&
-    !container.systemSlot &&
-    container.id === auth.rootContainerId &&
-    container.organizationId === auth.organizationId
-  );
-}
-
-/**
- * Whether the session root may absorb the pre-login local roots. The unsigned
- * login answer only names the root; the merge target must also be the verified
- * root whose epoch-1 `container.create` the session user signed. A row persisted
- * earlier as an ordinary shared container (another user's root this device once
- * hydrated) never passed that check for this session, so the creator is checked
- * here, at the reconciliation boundary itself, before any local content is
- * re-parented. The role comes only from the cache remote hydration fills when
- * it verifies the destination: this gate never fetches, so a local refresh stays
- * independent of the network. Without a cached role the merge is left pending
- * (no incident) until hydration verifies the root and reconciles from the
- * cache. A different creator is a `signer_mismatch` incident and never a merge;
- * the refusal is the "no merge" outcome, so the refresh that carried it
- * completes with the local content left in place.
- */
-export async function isVerifiedLocalRootReconciliationTarget(input: {
-  remoteRootState: ContainerState;
-  state: RemoteContainerHydrationState;
-}): Promise<boolean> {
-  const { remoteRootState, state } = input;
-  const { container } = remoteRootState;
-  const runtime = state.runtime;
-  if (!isSessionRootState(remoteRootState, state)) return false;
-  const role = cachedDestinationRole(runtime.infra.execSql, container);
-  if (!role) return false;
-  try {
-    if (role.parentId !== null) {
-      throw new KeyingVerificationError(
-        "object_mismatch",
-        "session root reconciliation target is not a verified root",
-      );
-    }
-    assertRootCreatedBySessionUser(role, runtime);
-    return true;
-  } catch (error) {
-    const reported = await reportKeyingVerificationErrorInCauseChain(
-      error,
-      runtime.util.reportSecurityIncident,
-      {
-        objectId: container.id,
-        objectKind: "container",
-        operation: "container.root.reconcile",
-        organizationId: container.organizationId,
-      },
-    );
-    if (!reported) throw error;
-    return false;
-  }
 }

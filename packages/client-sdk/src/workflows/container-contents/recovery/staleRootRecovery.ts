@@ -1,6 +1,7 @@
 import type { ContainerContentsPersistence } from "../containerPersistence";
 import type { ContainerState } from "../remoteHydration";
 import { hasRemoteContainerMetadataState } from "../remoteHydration/reconciliation";
+import { isVerifiedLocalRootReconciliationTarget } from "../remoteHydration/rootFold/reconciliationTargets";
 import type {
   ContainerContentsRootAdopter,
   ContainerContentsWorkflowRuntime,
@@ -42,6 +43,10 @@ interface StaleRootRecoveryState {
       ContainerContentsWorkflowRuntime["state"],
       "containerId" | "domainScope"
     >;
+    readonly util: Pick<
+      ContainerContentsWorkflowRuntime["util"],
+      "reportSecurityIncident"
+    >;
   };
 }
 
@@ -82,6 +87,46 @@ function listAuthoritativeRootCandidates(
   );
 }
 
+function readEligibleRecoveryContext(
+  state: StaleRootRecoveryState,
+  isCurrent: () => boolean,
+): Parameters<typeof hasSameRecoveryContext>[1] | null {
+  const { auth, state: runtimeState } = state.runtime;
+  const staleContainerId = runtimeState.containerId;
+  const defaultOrganizationId = auth.defaultOrganizationId;
+  const organizationId = auth.organizationId;
+  const userId = auth.userId;
+  if (
+    !isCurrent() ||
+    !auth.isAuthenticated ||
+    !staleContainerId ||
+    !defaultOrganizationId ||
+    !organizationId ||
+    !userId ||
+    organizationId !== defaultOrganizationId ||
+    !state.rootLaneHydrated ||
+    state.containersById.has(staleContainerId)
+  ) {
+    return null;
+  }
+  return {
+    domainScope: runtimeState.domainScope,
+    defaultOrganizationId,
+    organizationId,
+    staleContainerId,
+    userId,
+    rootContainerId: auth.rootContainerId,
+  };
+}
+
+function isRecoveryContextActive(
+  state: StaleRootRecoveryState,
+  isCurrent: () => boolean,
+  input: Parameters<typeof hasSameRecoveryContext>[1],
+): boolean {
+  return isCurrent() && hasSameRecoveryContext(state, input);
+}
+
 function adoptionStatus(
   adoptionResult: ReturnType<ContainerContentsRootAdopter>,
 ): StaleRootRecoveryStatus {
@@ -110,32 +155,17 @@ export async function recoverStaleSessionRoot(
   state: StaleRootRecoveryState,
   isCurrent: () => boolean = () => true,
 ): Promise<StaleRootRecoveryResult> {
-  const staleContainerId = state.runtime.state.containerId;
-  const domainScope = state.runtime.state.domainScope;
-  const defaultOrganizationId = state.runtime.auth.defaultOrganizationId;
-  const organizationId = state.runtime.auth.organizationId;
-  const userId = state.runtime.auth.userId;
-  if (
-    !isCurrent() ||
-    !state.runtime.auth.isAuthenticated ||
-    !staleContainerId ||
-    !defaultOrganizationId ||
-    !organizationId ||
-    !userId ||
-    organizationId !== defaultOrganizationId ||
-    !state.rootLaneHydrated ||
-    state.containersById.has(staleContainerId)
-  ) {
+  const recoveryContext = readEligibleRecoveryContext(state, isCurrent);
+  if (!recoveryContext) {
     return { candidateCount: 0, reassigned: false, status: "not-needed" };
   }
-  const recoveryContext = {
+  const {
     domainScope,
     defaultOrganizationId,
     organizationId,
     staleContainerId,
     userId,
-    rootContainerId: state.runtime.auth.rootContainerId,
-  };
+  } = recoveryContext;
 
   const storedContainerExists = await state.persistence.containerExists(
     state.runtime.infra.execSql,
@@ -144,7 +174,7 @@ export async function recoverStaleSessionRoot(
   if (storedContainerExists) {
     return { candidateCount: 0, reassigned: false, status: "not-needed" };
   }
-  if (!isCurrent() || !hasSameRecoveryContext(state, recoveryContext)) {
+  if (!isRecoveryContextActive(state, isCurrent, recoveryContext)) {
     return { candidateCount: 0, reassigned: false, status: "context-changed" };
   }
   if (state.containersById.has(staleContainerId)) {
@@ -166,7 +196,15 @@ export async function recoverStaleSessionRoot(
   if (!state.runtime.adoptRootContainer) {
     return { candidateCount: 1, reassigned: false, status: "unsupported" };
   }
-  if (!isCurrent() || !hasSameRecoveryContext(state, recoveryContext)) {
+  if (!isRecoveryContextActive(state, isCurrent, recoveryContext)) {
+    return { candidateCount: 0, reassigned: false, status: "context-changed" };
+  }
+  if (
+    !(await isVerifiedLocalRootReconciliationTarget({ remoteRootState, state }))
+  ) {
+    return { candidateCount: 0, reassigned: false, status: "ambiguous" };
+  }
+  if (!isRecoveryContextActive(state, isCurrent, recoveryContext)) {
     return { candidateCount: 0, reassigned: false, status: "context-changed" };
   }
 
@@ -178,7 +216,7 @@ export async function recoverStaleSessionRoot(
       toContainerId: remoteRootState.container.id,
     },
   );
-  if (!isCurrent() || !hasSameRecoveryContext(state, recoveryContext)) {
+  if (!isRecoveryContextActive(state, isCurrent, recoveryContext)) {
     return { candidateCount: 1, reassigned: false, status: "context-changed" };
   }
   const adoptionResult = state.runtime.adoptRootContainer({

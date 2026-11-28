@@ -29,7 +29,10 @@ export async function mapPendingCreateLocalIds(
 ): Promise<ReadonlyMap<string, string>> {
   const { db } = getClientSQLitePersistenceRuntime(execSql);
   const rows = await db
-    .select({ localId: documents.localId })
+    .select({
+      localId: documents.localId,
+      recoveryDocumentId: documents.recoveryDocumentId,
+    })
     .from(documents)
     .where(
       and(
@@ -44,6 +47,10 @@ export async function mapPendingCreateLocalIds(
       await deriveStableDocumentId(row.localId),
       row.localId,
     );
+    localIdsByStableDocumentId.set(row.localId, row.localId);
+    if (row.recoveryDocumentId) {
+      localIdsByStableDocumentId.set(row.recoveryDocumentId, row.localId);
+    }
   }
   return localIdsByStableDocumentId;
 }

@@ -3,6 +3,7 @@ import { createContainerContentsTestRuntime } from "../../../../test/helpers/wor
 import { createDomainScope } from "../../../data/shared/domainScope";
 import { createTestContainerState } from "../../../workflows/container-contents/container-state/containerState.testFixtures";
 import { defaultContainerContentsPersistence } from "../../../workflows/container-contents/containerPersistence";
+import { rememberDestinationRole } from "../../../workflows/container-contents/remoteHydration/destination/destinationRoleCache";
 import { createContainerContentsStoreState } from "../state";
 import {
   findRootContainerState,
@@ -124,4 +125,47 @@ test("root selection excludes organization metadata even when it is the only roo
   });
   state.containersById.set(personal.container.id, personal);
   expect(findRootContainerState(state)).toBe(personal);
+});
+
+test("findRootContainerState refuses an acknowledged root that is non-admin or created by another user", () => {
+  const runtime = createContainerContentsTestRuntime({
+    domainScope: createDomainScope(),
+    execSql: async () => [],
+    organizationId: "attacker-org",
+    rootContainerId: "attacker-root",
+    userId: "victim-user",
+  });
+  const state = createContainerContentsStoreState(
+    runtime,
+    defaultContainerContentsPersistence,
+  );
+  const localRoot = createTestContainerState({
+    id: "local-root",
+    organizationId: "",
+    parentId: null,
+    synced: false,
+  });
+  const sharedWriteRoot = createTestContainerState({
+    id: "attacker-root",
+    organizationId: "attacker-org",
+    parentId: null,
+  });
+  sharedWriteRoot.container.effectiveAccessLevel = "write";
+  state.containersById.set(localRoot.container.id, localRoot);
+  state.containersById.set(sharedWriteRoot.container.id, sharedWriteRoot);
+  expect(findRootContainerState(state)).toBe(localRoot);
+
+  // Even a co-admin root created by another user must be refused once its role is cached.
+  sharedWriteRoot.container.effectiveAccessLevel = "admin";
+  rememberDestinationRole(runtime.infra.execSql, sharedWriteRoot.container, {
+    createSignerUserId: "attacker-user",
+    metadataDocumentId: "attacker-root-metadata",
+    parentId: null,
+    rootContainerId: "attacker-root",
+    rootCreateManifestHash: "attacker-root-genesis",
+    rootCreateSignerUserId: "attacker-user",
+    rootMetadataDocumentId: "attacker-root-metadata",
+    systemSlot: null,
+  });
+  expect(findRootContainerState(state)).toBe(localRoot);
 });

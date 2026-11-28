@@ -1,4 +1,5 @@
 import type { ContainerSystemSlot } from "@tearleads/validators/containerSystemSlot";
+import { cachedDestinationRole } from "../../../workflows/container-contents/remoteHydration/destination/destinationRoleCache";
 import type { ContainerState } from "../syncAgent";
 import type { ContainerContentsStoreState } from "../types";
 
@@ -14,6 +15,28 @@ function isPreAuthRootState(containerState: ContainerState): boolean {
     isRootState(containerState) &&
     !containerState.container.organizationId &&
     !containerState.container.metadataDocumentId
+  );
+}
+
+function isEligibleAcknowledgedSessionRoot(
+  state: ContainerContentsStoreState,
+  candidate: ContainerState,
+): boolean {
+  if (candidate.container.effectiveAccessLevel !== "admin") {
+    return false;
+  }
+  const execSql = state.runtime.infra?.execSql;
+  if (!execSql) {
+    return true;
+  }
+  const role = cachedDestinationRole(execSql, candidate.container);
+  if (!role) {
+    return true;
+  }
+  return (
+    role.parentId === null &&
+    role.systemSlot === null &&
+    role.createSignerUserId === state.runtime.auth.userId
   );
 }
 
@@ -40,10 +63,16 @@ export function findRootContainerState(
     (entry) => entry.container.organizationId === organizationId,
   );
   const acknowledgedRootId = state.runtime.auth.rootContainerId;
-  const organizationRootState = acknowledgedRootId
+  const acknowledgedCandidate = acknowledgedRootId
     ? organizationRoots.find(
         (entry) => entry.container.id === acknowledgedRootId,
       )
+    : undefined;
+  const organizationRootState = acknowledgedRootId
+    ? acknowledgedCandidate &&
+      isEligibleAcknowledgedSessionRoot(state, acknowledgedCandidate)
+      ? acknowledgedCandidate
+      : null
     : organizationRoots.length === 1
       ? organizationRoots[0]
       : null;

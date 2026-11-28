@@ -1,13 +1,14 @@
 import type { LocalRootDescendantReparentInput } from "../containerPersistence";
 import {
-  isSessionRootState,
-  isVerifiedLocalRootReconciliationTarget,
-} from "./destination/verifiedDestination";
-import {
   moveIndexedContainerChild,
   removeIndexedContainerChild,
 } from "./lanes/childIndex";
 import { buildLocalRootDescendantReparents } from "./rootFold/descendantReparents";
+import {
+  isSessionRootState,
+  isVerifiedLocalRootReconciliationTarget,
+  isVerifiedLocalSystemReconciliationTarget,
+} from "./rootFold/reconciliationTargets";
 import type {
   ContainerChildIndex,
   ContainerState,
@@ -395,10 +396,22 @@ export async function reconcileLocalOnlySystemContainers(input: {
   if (input.isCurrent?.() === false) {
     return 0;
   }
-  const localSystemStates = findLocalOnlySystemContainerStates({
+  const candidates = findLocalOnlySystemContainerStates({
     remoteSystemState,
     state,
   });
+  const hasPreAuthCandidates = candidates.some(
+    (candidate) => candidate.container.organizationId === "",
+  );
+  const canFoldPreAuth =
+    hasPreAuthCandidates &&
+    (await isVerifiedLocalSystemReconciliationTarget({
+      remoteSystemState,
+      state,
+    }));
+  const localSystemStates = candidates.filter(
+    (candidate) => candidate.container.organizationId !== "" || canFoldPreAuth,
+  );
 
   let reconciledSystemContainerCount = 0;
   for (const localSystemState of localSystemStates) {

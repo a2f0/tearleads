@@ -406,6 +406,7 @@ test("local refresh reconciles roots and system children loaded after remote sta
     createSignerUserId: "user-1",
     rootContainerId: "fixture-root",
     rootCreateManifestHash: "fixture-root-genesis",
+    rootCreateSignerUserId: "user-1",
     rootMetadataDocumentId: "fixture-root-metadata",
     metadataDocumentId: "remote-root-metadata",
     parentId: null,

@@ -15,6 +15,7 @@ test("metadata binding cache keeps organization and container identities distinc
       createSignerUserId: "owner",
       rootContainerId: "fixture-root",
       rootCreateManifestHash: "fixture-root-genesis",
+      rootCreateSignerUserId: "owner",
       rootMetadataDocumentId: "fixture-root-metadata",
     };
     rememberDestinationRole(execSql, identity, role);
@@ -41,6 +42,7 @@ test("ordinary binding eviction preserves root and system reconciliation roles",
       createSignerUserId: "owner",
       rootContainerId: "fixture-root",
       rootCreateManifestHash: "fixture-root-genesis",
+      rootCreateSignerUserId: "owner",
       rootMetadataDocumentId: "fixture-root-metadata",
     };
     const rootRole = { ...ordinaryRole, parentId: null };
