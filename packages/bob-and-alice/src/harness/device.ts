@@ -381,11 +381,11 @@ export class Device {
   }
 
   /** Waits until every queued local write has settled with the API. */
-  async idle(): Promise<void> {
+  async idle(timeoutMs = 20_000): Promise<void> {
     const coordinator = getOrCreateDomainSyncCoordinator(
       this.sdk.runtime.input().state.domainScope,
     );
-    if (!(await coordinator.waitForIdle({ timeoutMs: 20_000 }))) {
+    if (!(await coordinator.waitForIdle({ timeoutMs }))) {
       throw new Error(`${this.label} did not settle`);
     }
   }

@@ -28,8 +28,12 @@ export class NetworkGate {
     readonly matches: (request: ObservedRequest) => boolean,
   ) {}
 
-  async wait(): Promise<Exchange> {
-    await until(() => this.exchange !== null, `network gate ${this.phase}`);
+  async wait(timeoutMs?: number): Promise<Exchange> {
+    await until(
+      () => this.exchange !== null,
+      `network gate ${this.phase}`,
+      timeoutMs,
+    );
     if (!this.exchange) throw new Error("Network gate was not reached");
     return this.exchange;
   }
