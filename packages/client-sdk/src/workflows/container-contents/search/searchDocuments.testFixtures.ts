@@ -6,13 +6,13 @@ import {
 } from "@tearleads/loro";
 import { addDocumentAttachments } from "../../../data/documents/documentContent";
 import { initializeStoredDocumentKind } from "../../../data/documents/documentKinds";
-import { extractStoredDocumentSearchProjection } from "../../../data/documents/documentSearchExtractor";
 import { sqlDocumentsPersistence } from "../../../data/persistence/documents/documentsPersistence";
 import {
   DOCUMENT_SEARCH_FTS_TRIGRAM_TABLE,
   DOCUMENT_SEARCH_FTS_WORD_TABLE,
 } from "../../../data/sqlite/schema/documentSearchSchema";
 import type { ExecSql } from "../../../data/sqlite/sqlSchema";
+import { backfillDocumentSearchIndex } from "../../documents/search/documentSearchBackfill";
 import { defaultContainerContentsPersistence } from "../containerPersistence";
 
 export type TestLoroDoc = Awaited<ReturnType<typeof createDocument>>;
@@ -62,10 +62,6 @@ export async function createPersistedDocument(input: {
 }): Promise<void> {
   const checkpointBytes = bytesToBase64(exportFullHistorySnapshot(input.doc));
   const checkpointEndVersion = encodeVersionVector(input.doc);
-  const searchProjection =
-    input.projectSearch === false
-      ? undefined
-      : extractStoredDocumentSearchProjection(input.doc);
 
   await sqlDocumentsPersistence.createDocumentWithHistoryCheckpoint(
     input.execSql,
@@ -84,11 +80,13 @@ export async function createPersistedDocument(input: {
       snapshot: checkpointBytes,
     },
     {
-      searchProjection,
       updatedAt: input.updatedAt,
     },
     async () => undefined,
   );
+  if (input.projectSearch !== false) {
+    await backfillDocumentSearchIndex(input.execSql);
+  }
 }
 
 export async function assertFtsIntegrity(execSql: ExecSql): Promise<void> {

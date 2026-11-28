@@ -3,11 +3,11 @@ import {
   type BlobByteSource,
   type BlobBytes,
   type BlobStore,
+  backfillDocumentSearchIndex,
   createBlobByteSource,
   defaultContainerContentsPersistence,
   defaultDocumentsPersistence,
   ensureDocumentSearchSchema,
-  extractStoredDocumentSearchProjection,
   initializeStoredDocumentKind,
   readBlobByteSource,
   searchLocalDocuments,
@@ -97,11 +97,11 @@ test("backup export skips FTS5 virtual/shadow tables and restore transparently r
           snapshot: bytesToBase64(exportFullHistorySnapshot(doc)),
         },
         {
-          searchProjection: extractStoredDocumentSearchProjection(doc),
           updatedAt: "2026-01-02T00:00:00.000Z",
         },
         async () => undefined,
       );
+      await backfillDocumentSearchIndex(sourceExecSql);
     } finally {
       doc.free();
     }

@@ -204,9 +204,11 @@ export async function upsertDocumentSearchIndexInTransaction(input: {
   readonly indexVersion?: number | undefined;
   readonly localId: string;
   readonly projection: DocumentSearchProjection;
+  readonly snapshotEndVersion?: string | undefined;
 }): Promise<void> {
   const { execSql, localId, projection } = input;
   const indexVersion = input.indexVersion ?? DOCUMENT_SEARCH_INDEX_VERSION;
+  const snapshotEndVersion = input.snapshotEndVersion ?? "";
   if (!(await hasSearchContentTable(execSql))) {
     return;
   }
@@ -223,7 +225,8 @@ export async function upsertDocumentSearchIndexInTransaction(input: {
               structured_text = ?,
               attachment_text = ?,
               body_text = ?,
-              index_version = ?
+              index_version = ?,
+              snapshot_end_version = ?
         WHERE local_id = ?`,
       [
         projection.title,
@@ -231,6 +234,7 @@ export async function upsertDocumentSearchIndexInTransaction(input: {
         projection.attachmentText,
         projection.bodyText,
         indexVersion,
+        snapshotEndVersion,
         localId,
       ],
     );
@@ -242,8 +246,8 @@ export async function upsertDocumentSearchIndexInTransaction(input: {
 
   await execSql(
     `INSERT INTO "${DOCUMENT_SEARCH_CONTENT_TABLE}"
-       (local_id, title, structured_text, attachment_text, body_text, index_version)
-     VALUES (?, ?, ?, ?, ?, ?)`,
+       (local_id, title, structured_text, attachment_text, body_text, index_version, snapshot_end_version)
+     VALUES (?, ?, ?, ?, ?, ?, ?)`,
     [
       localId,
       projection.title,
@@ -251,6 +255,7 @@ export async function upsertDocumentSearchIndexInTransaction(input: {
       projection.attachmentText,
       projection.bodyText,
       indexVersion,
+      snapshotEndVersion,
     ],
   );
   if (ftsTables.length === 0) {

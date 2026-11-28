@@ -13,7 +13,6 @@ import {
   createDocumentRowsIfAbsent,
   resolveDocumentSaveTimestamp,
 } from "./documentRows";
-import { upsertDocumentSearchIndexInTransaction } from "./documentSearchIndexPersistence";
 
 function classifyExistingBirth(
   requestedLocalId: string,
@@ -33,9 +32,6 @@ async function writeBirthSideRowsInTransaction(params: {
     DocumentsPersistence["createDocumentWithHistoryCheckpoint"]
   >[2];
   readonly localId: string;
-  readonly lockedExecSql: Parameters<
-    DocumentsPersistence["createDocumentWithHistoryCheckpoint"]
-  >[0];
   readonly options: Parameters<
     DocumentsPersistence["createDocumentWithHistoryCheckpoint"]
   >[3];
@@ -46,8 +42,7 @@ async function writeBirthSideRowsInTransaction(params: {
   >[0];
   readonly updatedAt: string;
 }): Promise<void> {
-  const { historyCheckpoint, localId, lockedExecSql, options, tx, updatedAt } =
-    params;
+  const { historyCheckpoint, localId, options, tx, updatedAt } = params;
   const revision = crypto.randomUUID();
   await tx
     .insert(documentHistoryCheckpoints)
@@ -78,13 +73,6 @@ async function writeBirthSideRowsInTransaction(params: {
       pendingUpdate: options.pendingUpdate,
       scope: { appKind: DOCUMENTS_APP_KIND, localId },
       tx,
-    });
-  }
-  if (options?.searchProjection) {
-    await upsertDocumentSearchIndexInTransaction({
-      execSql: lockedExecSql,
-      localId,
-      projection: options.searchProjection,
     });
   }
 }
@@ -153,7 +141,6 @@ export async function createStoredDocumentWithHistoryCheckpoint(
         await writeBirthSideRowsInTransaction({
           historyCheckpoint,
           localId: document.id,
-          lockedExecSql,
           options,
           tx,
           updatedAt,

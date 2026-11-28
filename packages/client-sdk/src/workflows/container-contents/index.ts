@@ -125,7 +125,6 @@ export {
   createContainerContentsWorkflowRuntimeFromSnapshot,
 } from "./runtime";
 export {
-  buildDocumentSearchSnippet,
   type DocumentSearchInput,
   type DocumentSearchMatchField,
   type DocumentSearchResult,
@@ -136,10 +135,6 @@ export {
   type DocumentSearchSort,
   type DocumentSearchSortDirection,
   type DocumentSearchSortKey,
-  highlightSearchText,
-  type ParsedHybridSearchQuery,
-  type ParsedSearchTerm,
-  parseHybridSearchQuery,
   searchLocalDocuments,
 } from "./search";
 export type {

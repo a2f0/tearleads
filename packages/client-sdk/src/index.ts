@@ -313,12 +313,10 @@ export type {
 } from "./data/documents";
 export {
   addDocumentAttachments,
-  capDocumentSearchProjection,
   createDocumentProjectorRegistry,
   createDocumentSignerDeviceId,
   DEFAULT_DOCUMENT_ACCESS_EPOCH,
   DEFAULT_DOCUMENT_KIND,
-  DOCUMENT_SEARCH_INDEX_VERSION,
   DOCUMENT_SEARCH_MAX_ATTACHMENT_CHARS,
   DOCUMENT_SEARCH_MAX_BODY_CHARS,
   DOCUMENT_SEARCH_MAX_STRUCTURED_CHARS,
@@ -331,7 +329,6 @@ export {
   ENV_FILE_VARIABLE_NAME_PATTERN,
   ENV_FILE_VARIABLE_VALUE_FIELD,
   ensureDocumentAttachmentStructure,
-  extractDefaultDocumentSearchProjection,
   extractStoredDocumentSearchProjection,
   getDocumentAttachments,
   getDocumentClientProjectionTables,
@@ -438,13 +435,10 @@ export type {
   ContainerDocumentLinkInput as ContainerDocumentQueriesLinkInput,
   ContainerDocumentListingRecord,
   ContainerSystemSlotDefinition,
-  ParsedHybridSearchQuery,
-  ParsedSearchTerm,
   PendingDownloadQueueItem,
   RecoveryFolder,
 } from "./workflows/container-contents";
 export {
-  buildDocumentSearchSnippet,
   ContainerSyncWatermarkRepository,
   createContainerContentsDocumentsRuntime,
   createContainerContentsProjectionUserKeyResolver,
@@ -455,12 +449,10 @@ export {
   DocumentContainerProjectionRepository,
   defaultContainerContentsPersistence,
   deriveContainerSystemSlot,
-  highlightSearchText,
   listBlobInfo,
   loadContainerInfo,
   loadDocumentAttributionRanges,
   loadDocumentInfo,
-  parseHybridSearchQuery,
   searchLocalDocuments,
   syncedContainerDocumentObjectSyncState,
 } from "./workflows/container-contents";

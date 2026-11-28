@@ -29,6 +29,7 @@ export const documentSearchContent = sqliteTable(
     attachmentText: text("attachment_text").notNull().default(""),
     bodyText: text("body_text").notNull().default(""),
     indexVersion: integer("index_version").notNull().default(1),
+    snapshotEndVersion: text("snapshot_end_version").notNull().default(""),
   },
   (table) => [
     primaryKey({ columns: [table.searchRowId] }),

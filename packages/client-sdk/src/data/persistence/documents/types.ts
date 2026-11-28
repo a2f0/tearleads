@@ -2,7 +2,6 @@ import type {
   DocumentProjectorRegistryInput,
   StoredDocumentKind,
 } from "../../documents/documentKinds";
-import type { DocumentSearchProjection } from "../../documents/documentSearchProjection";
 import type {
   DiscoveredDocumentInput,
   DocumentSummary,
@@ -145,8 +144,6 @@ export interface DocumentsPersistence
       | {
           attachmentNames?: string;
           pendingUpdate?: PendingUpdateFields;
-          /** Normalized search text to persist atomically; null clears hidden kinds. */
-          searchProjection?: DocumentSearchProjection | null | undefined;
           /** Recheck volatile caller ownership inside the create transaction. */
           stillCurrent?: (() => boolean) | undefined;
           updatedAt?: string;
@@ -194,8 +191,6 @@ export interface DocumentsPersistence
       historyUpdateOrigin?: "local" | "remote" | undefined;
       historyUpdates?: readonly string[] | undefined;
       pendingUpdate?: PendingUpdateFields | undefined;
-      /** Normalized search text to persist atomically; null removes any entry. */
-      searchProjection?: DocumentSearchProjection | null | undefined;
       settleAcceptedPendingOnConflict: boolean;
       /**
        * Recheck volatile caller ownership inside the adapter transaction,

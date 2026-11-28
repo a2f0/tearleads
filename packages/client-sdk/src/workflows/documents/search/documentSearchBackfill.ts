@@ -3,31 +3,22 @@ import {
   defaultDocumentProjectorRegistry,
   resolveDocumentProjectorRegistry,
 } from "../../../data/documents/documentKinds";
-import { extractStoredDocumentSearchProjection } from "../../../data/documents/documentSearchExtractor";
-import { DOCUMENT_SEARCH_INDEX_VERSION } from "../../../data/documents/documentSearchProjection";
-import { HIDDEN_DOCUMENT_SUMMARY_KINDS } from "../../../data/documents/documentSummary";
 import { sqlDocumentsPersistence } from "../../../data/persistence/documents/documentsPersistence";
-import {
-  deleteDocumentSearchIndexInTransaction,
-  ensureDocumentSearchSchema,
-  upsertDocumentSearchIndexInTransaction,
-} from "../../../data/persistence/documents/internal/documentSearchIndexPersistence";
-import { DOCUMENT_SEARCH_CONTENT_TABLE } from "../../../data/sqlite/schema/documentSearchSchema";
-import { getClientSQLitePersistenceRuntime } from "../../../data/sqlite/sqlitePersistenceRuntime";
+import { ensureDocumentSearchSchema } from "../../../data/persistence/documents/internal/documentSearchIndexPersistence";
 import {
   type ExecSql,
   resolveCanonicalExecSql,
-  runSerializedSqlMutation,
-  type SqlRow,
 } from "../../../data/sqlite/sqlSchema";
-import { restorePersistedDocumentContent } from "../historyContent";
+import {
+  BACKFILL_BATCH_SIZE,
+  type DocumentSearchBackfillProgress,
+  indexOnePersistedDocument,
+  listUnindexedCandidateIds,
+  pruneOrphanedSearchEntries,
+  readSearchIndexCounts,
+} from "./documentSearchBackfillWorker";
 
-const BACKFILL_BATCH_SIZE = 16;
-
-export interface DocumentSearchBackfillProgress {
-  readonly indexedCount: number;
-  readonly totalCount: number;
-}
+export type { DocumentSearchBackfillProgress };
 
 export interface DocumentSearchBackfillOptions {
   readonly documentProjectors?: DocumentProjectorRegistryInput | undefined;
@@ -41,150 +32,6 @@ export interface DocumentSearchBackfillStatus
   extends DocumentSearchBackfillProgress {
   readonly aborted: boolean;
   readonly indexedThisRun: number;
-}
-
-function hiddenKindsSqlList(): string {
-  return HIDDEN_DOCUMENT_SUMMARY_KINDS.map(
-    (kind) => `'${kind.replaceAll("'", "''")}'`,
-  ).join(", ");
-}
-
-function readNumber(row: SqlRow | undefined, key: string): number {
-  const value = row?.[key];
-  return typeof value === "number" && Number.isFinite(value) ? value : 0;
-}
-
-function readString(row: SqlRow, key: string): string | null {
-  const value = row[key];
-  return typeof value === "string" && value.length > 0 ? value : null;
-}
-
-// Hydrated visible documents: excludes remote discovery shells (empty
-// snapshot_end_version with a non-null document_id) and hidden system kinds.
-const HYDRATED_INDEXABLE_DOCUMENTS_WHERE = `
-  d.document_kind NOT IN (${hiddenKindsSqlList()})
-  AND NOT EXISTS (
-    SELECT 1 FROM documents hydration
-    WHERE hydration.app_kind = 'documents'
-      AND hydration.local_id = d.local_id
-      AND hydration.document_id IS NOT NULL
-      AND hydration.snapshot_end_version = ''
-  )
-`;
-
-async function readSearchIndexCounts(
-  execSql: ExecSql,
-): Promise<DocumentSearchBackfillProgress> {
-  const rows = await execSql(
-    `SELECT
-       COUNT(*) AS total_count,
-       COALESCE(SUM(CASE WHEN s.index_version = ? THEN 1 ELSE 0 END), 0) AS indexed_count
-     FROM document_projection d
-     LEFT JOIN "${DOCUMENT_SEARCH_CONTENT_TABLE}" s
-       ON s.local_id = d.local_id
-     WHERE ${HYDRATED_INDEXABLE_DOCUMENTS_WHERE}`,
-    [DOCUMENT_SEARCH_INDEX_VERSION],
-  );
-  return {
-    indexedCount: readNumber(rows[0], "indexed_count"),
-    totalCount: readNumber(rows[0], "total_count"),
-  };
-}
-
-async function listUnindexedCandidateIds(
-  execSql: ExecSql,
-  afterLocalId: string | null,
-): Promise<string[]> {
-  const bind: (string | number)[] = [DOCUMENT_SEARCH_INDEX_VERSION];
-  const cursorSql = afterLocalId === null ? "" : "AND d.local_id > ?";
-  if (afterLocalId !== null) {
-    bind.push(afterLocalId);
-  }
-  bind.push(BACKFILL_BATCH_SIZE);
-
-  const rows = await execSql(
-    `SELECT d.local_id AS local_id
-     FROM document_projection d
-     LEFT JOIN "${DOCUMENT_SEARCH_CONTENT_TABLE}" s
-       ON s.local_id = d.local_id
-     WHERE ${HYDRATED_INDEXABLE_DOCUMENTS_WHERE}
-       AND (s.local_id IS NULL OR s.index_version < ?)
-       ${cursorSql}
-     ORDER BY d.local_id ASC
-     LIMIT ?`,
-    bind,
-  );
-  return rows.flatMap((row) => {
-    const localId = readString(row, "local_id");
-    return localId ? [localId] : [];
-  });
-}
-
-async function indexOnePersistedDocument(input: {
-  readonly documentProjectors: ReturnType<
-    typeof resolveDocumentProjectorRegistry
-  >;
-  readonly execSql: ExecSql;
-  readonly localId: string;
-}): Promise<boolean> {
-  const { documentProjectors, execSql, localId } = input;
-  const history = await sqlDocumentsPersistence.loadHistoryRestoreState(
-    execSql,
-    localId,
-  );
-  const doc = await restorePersistedDocumentContent(history).catch(() => null);
-  if (!doc) {
-    return false;
-  }
-
-  let projection: ReturnType<typeof extractStoredDocumentSearchProjection>;
-  try {
-    projection = extractStoredDocumentSearchProjection(doc, documentProjectors);
-  } finally {
-    doc.free();
-  }
-
-  return runSerializedSqlMutation(execSql, async (lockedExecSql) =>
-    getClientSQLitePersistenceRuntime(lockedExecSql).transaction(
-      async () => {
-        const stillExists = await lockedExecSql(
-          `SELECT 1 AS present FROM document_projection d
-            WHERE d.local_id = ?
-              AND ${HYDRATED_INDEXABLE_DOCUMENTS_WHERE}
-            LIMIT 1`,
-          [localId],
-        );
-        if (stillExists.length === 0) {
-          await deleteDocumentSearchIndexInTransaction(lockedExecSql, localId);
-          return false;
-        }
-        const current = await lockedExecSql(
-          `SELECT index_version FROM "${DOCUMENT_SEARCH_CONTENT_TABLE}" WHERE local_id = ? LIMIT 1`,
-          [localId],
-        );
-        // A concurrent save already wrote the authoritative projection.
-        if (
-          current[0] &&
-          readNumber(current[0], "index_version") >=
-            DOCUMENT_SEARCH_INDEX_VERSION
-        ) {
-          return false;
-        }
-        if (projection === null) {
-          await deleteDocumentSearchIndexInTransaction(lockedExecSql, localId);
-          return false;
-        }
-        await upsertDocumentSearchIndexInTransaction({
-          execSql: lockedExecSql,
-          indexVersion: DOCUMENT_SEARCH_INDEX_VERSION,
-          localId,
-          projection,
-        });
-        return true;
-      },
-      { behavior: "immediate" },
-    ),
-  );
 }
 
 interface BackfillCallerEntry {
@@ -254,6 +101,7 @@ async function indexBackfillBatch(input: {
       documentProjectors: input.documentProjectors,
       execSql: input.execSql,
       localId,
+      shouldAbort: input.shouldAbort,
     });
     if (indexed) {
       indexedInBatch += 1;
@@ -276,7 +124,7 @@ async function runBackfillLoop(input: {
   }
   await sqlDocumentsPersistence.ensureSchema(execSql);
   await ensureDocumentSearchSchema(execSql);
-  if (shouldAbort()) {
+  if (await pruneOrphanedSearchEntries(execSql, shouldAbort)) {
     return { aborted: true, indexedCount: 0, indexedThisRun: 0, totalCount: 0 };
   }
 
@@ -329,12 +177,6 @@ async function runBackfillLoop(input: {
   return { ...finalCounts, aborted: false, indexedThisRun };
 }
 
-/**
- * Lazily ensure and backfill the encrypted local hybrid FTS5 search index for
- * hydrated documents created before search indexing existed or after an index
- * version upgrade. Single-flights per database so concurrent callers share one
- * background pass.
- */
 function joinOrStartBackfillRun(params: {
   readonly caller: BackfillCallerEntry;
   readonly documentProjectors:
@@ -381,6 +223,12 @@ function joinOrStartBackfillRun(params: {
   return createdHandle;
 }
 
+/**
+ * Lazily ensure and incrementally sync the encrypted local hybrid FTS5 search
+ * index for hydrated documents that have not been indexed yet or whose
+ * `snapshot_end_version` changed since their last indexing pass. Single-flights
+ * per database so concurrent callers share one background pass.
+ */
 export async function backfillDocumentSearchIndex(
   execSql: ExecSql,
   options: DocumentSearchBackfillOptions = {},

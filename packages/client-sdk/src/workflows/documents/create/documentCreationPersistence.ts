@@ -4,7 +4,6 @@ import {
   exportFullHistorySnapshot,
 } from "@tearleads/loro";
 import { serializeDocumentAttachmentNames } from "../../../data/documents/documentContent";
-import type { DocumentSearchProjection } from "../../../data/documents/documentSearchProjection";
 import type {
   DocumentsPersistence,
   StoredDocumentRecord,
@@ -18,7 +17,6 @@ export function createInitialDocumentRows(input: {
   persistence: DocumentsPersistence;
   pendingUpdate?: PendingUpdateFields | undefined;
   record: StoredDocumentRecord;
-  searchProjection?: DocumentSearchProjection | null | undefined;
   stillCurrent?: (() => boolean) | undefined;
   saveClientProjection: Parameters<
     DocumentsPersistence["createDocumentWithHistoryCheckpoint"]
@@ -34,9 +32,6 @@ export function createInitialDocumentRows(input: {
     {
       attachmentNames: serializeDocumentAttachmentNames(input.currentDoc),
       ...(input.pendingUpdate ? { pendingUpdate: input.pendingUpdate } : {}),
-      ...(input.searchProjection === undefined
-        ? {}
-        : { searchProjection: input.searchProjection }),
       stillCurrent: input.stillCurrent,
     },
     input.saveClientProjection,

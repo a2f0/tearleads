@@ -27,10 +27,6 @@ import {
   sameNullableDocumentValue,
 } from "./documentRecordIdentity";
 import { documentSaveTimestampFrom, saveDocumentRows } from "./documentRows";
-import {
-  deleteDocumentSearchIndexInTransaction,
-  upsertDocumentSearchIndexInTransaction,
-} from "./documentSearchIndexPersistence";
 import { loadStoredDocumentState } from "./rowQueryPersistence";
 
 function sameRecoveryGeneration(
@@ -310,18 +306,6 @@ async function applyStoredDocumentMutation(input: {
     throw new Error(
       "Document recovery generation changed before mutation save",
     );
-  }
-  if (mutation.searchProjection === null) {
-    await deleteDocumentSearchIndexInTransaction(
-      lockedExecSql,
-      mutation.document.id,
-    );
-  } else if (mutation.searchProjection !== undefined) {
-    await upsertDocumentSearchIndexInTransaction({
-      execSql: lockedExecSql,
-      localId: mutation.document.id,
-      projection: mutation.searchProjection,
-    });
   }
   await input.saveClientProjection(lockedExecSql, updatedAt);
   return { committed: true as const, updatedAt };

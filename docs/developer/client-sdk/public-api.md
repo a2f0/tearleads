@@ -515,8 +515,9 @@ provider-start fallback. Keep restore/claim/bind atomic. See
 `tearleads.containerContents.ensureDocumentSearchIndex(options?)` initializes
 the encrypted SQLite search backing table (`document_search_content`) and its
 external-content hybrid FTS5 virtual tables (`document_search_fts_word` with
-`unicode61` and `document_search_fts_trigram` with `trigram`), backfilling
-hydrated local documents in bounded batches and single-flighting per database.
+`unicode61` and `document_search_fts_trigram` with `trigram`), incrementally
+syncing hydrated local documents whose `snapshot_end_version` or index version
+changed in bounded batches and single-flighting per database.
 `tearleads.containerContents.searchDocuments(input)` (and the lower-level
 `searchLocalDocuments` workflow) searches hydrated local documents globally or
 within a folder subtree, ranking word/prefix matches ahead of mid-token trigram

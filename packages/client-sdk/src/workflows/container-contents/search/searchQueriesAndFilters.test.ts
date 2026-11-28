@@ -1,6 +1,9 @@
 import { describe, expect, test } from "bun:test";
 import { createTestExecSql } from "@tearleads/test-utils";
-import { extractDefaultDocumentSearchProjection } from "../../../data/documents/documentSearchProjection";
+import {
+  extractDefaultDocumentSearchProjection,
+  normalizeDocumentSearchText,
+} from "../../../data/documents/documentSearchProjection";
 import { ENV_FILE_DOCUMENT_KIND } from "../../../data/documents/envFile";
 import { saveTestContainer } from "../documentQueries/documentQueries.testFixtures";
 import { searchLocalDocuments } from "./searchDocuments";
@@ -217,6 +220,19 @@ describe("searchLocalDocuments filters, sorting, pagination, attachments, and Un
     expect(passcodeProjection.structuredText).not.toContain("otpauth://totp");
     expect(passcodeProjection.structuredText).not.toContain("987654321");
     expect(passcodeProjection.structuredText).not.toContain("true");
+  });
+
+  test("normalizes and caps large multi-chunk text without splitting surrogate pairs", () => {
+    const spaces = " ".repeat(10_000);
+    const large = `${spaces}alpha\u0007\n\tbeta${" ".repeat(9_000)}gamma ${"x".repeat(200_000)}`;
+    const normalized = normalizeDocumentSearchText(large, 64);
+    expect(normalized.startsWith("alpha beta gamma ")).toBe(true);
+    expect(normalized.length).toBeLessThanOrEqual(64);
+
+    // Surrogate pair right at the cap boundary must not leave an unpaired surrogate.
+    const withEmoji = "abcd🎉efgh";
+    expect(normalizeDocumentSearchText(withEmoji, 5)).toBe("abcd");
+    expect(normalizeDocumentSearchText(withEmoji, 6)).toBe("abcd🎉");
   });
 
   test("excludes hidden built-in system containers and terminates safely on container parent cycles", async () => {

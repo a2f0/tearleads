@@ -1,5 +1,10 @@
 import { describe, expect, test } from "bun:test";
-import { createDocument } from "@tearleads/loro";
+import { bytesToBase64 } from "@tearleads/encoding";
+import {
+  createDocument,
+  encodeVersionVector,
+  exportUpdatesSince,
+} from "@tearleads/loro";
 import { createTestExecSql } from "@tearleads/test-utils";
 import {
   createDocumentProjectorRegistry,
@@ -23,9 +28,10 @@ import {
   ensureSearchTestSchemas,
 } from "./searchDocuments.testFixtures";
 
-describe("hybrid FTS5 index lifecycle & lazy backfill", () => {
-  test("keeps FTS5 indexes in sync across updates, deletes, discards, and lazy backfill with custom sensitive-field projectors", async () => {
+describe("hybrid FTS5 index lifecycle & incremental sync", () => {
+  test("keeps FTS5 indexes in sync across incremental edits, deletes, discards, and custom sensitive-field projectors", async () => {
     const { close, execSql } = await createTestExecSql("search-lifecycle");
+    const secretDoc = await createDocument("search-test-peer");
     try {
       await ensureSearchTestSchemas(execSql);
       await saveTestContainer({
@@ -36,8 +42,6 @@ describe("hybrid FTS5 index lifecycle & lazy backfill", () => {
         timestamp: "2026-01-01T00:00:00.000Z",
       });
 
-      // Pre-existing document saved WITHOUT a search projection (simulating upgrade).
-      const secretDoc = await createDocument("search-test-peer");
       initializeStoredDocumentKind(secretDoc, "passcode");
       writeStoredDocumentFields(secretDoc, "passcode", {
         label: "Bank Login",
@@ -46,20 +50,16 @@ describe("hybrid FTS5 index lifecycle & lazy backfill", () => {
         username: "alice@example.com",
       });
       secretDoc.commit();
-      try {
-        await createPersistedDocument({
-          containerId: "folder-1",
-          doc: secretDoc,
-          documentKind: "passcode",
-          execSql,
-          localId: "doc-secret",
-          projectSearch: false,
-          title: "Bank Login",
-          updatedAt: "2026-01-05T00:00:00.000Z",
-        });
-      } finally {
-        secretDoc.free();
-      }
+      await createPersistedDocument({
+        containerId: "folder-1",
+        doc: secretDoc,
+        documentKind: "passcode",
+        execSql,
+        localId: "doc-secret",
+        projectSearch: false,
+        title: "Bank Login",
+        updatedAt: "2026-01-05T00:00:00.000Z",
+      });
 
       const readField = (
         fields: Readonly<Record<string, unknown>>,
@@ -127,7 +127,8 @@ describe("hybrid FTS5 index lifecycle & lazy backfill", () => {
       });
       expect(byPassword.rows).toEqual([]);
 
-      // Transactional commit updates the search index and removes stale terms.
+      // Editing the Loro document advances snapshot_end_version; incremental
+      // sync detects the version change, updates FTS5, and removes stale terms.
       const existingSecretRecord = await sqlDocumentsPersistence.loadDocument(
         execSql,
         "doc-secret",
@@ -135,27 +136,51 @@ describe("hybrid FTS5 index lifecycle & lazy backfill", () => {
       if (!existingSecretRecord) {
         throw new Error("Expected persisted doc-secret record");
       }
+      const beforeEdit = encodeVersionVector(secretDoc);
+      writeStoredDocumentFields(secretDoc, "passcode", {
+        label: "Updated Bank Login",
+        notes: "Savings account",
+        password: "RotatedSecretPassword888",
+        username: "bob@example.com",
+      });
+      secretDoc.commit();
+      const editUpdate = bytesToBase64(
+        exportUpdatesSince(secretDoc, beforeEdit),
+      );
+      const afterEdit = encodeVersionVector(secretDoc);
       await sqlDocumentsPersistence.commitDocumentMutation(
         execSql,
         {
           acceptedPendingUpdateIds: [],
           document: {
             ...existingSecretRecord,
-            text: "Updated Bank Login",
+            snapshotEndVersion: afterEdit,
             title: "Updated Bank Login",
           },
           expectedRecord: existingSecretRecord,
-          searchProjection: {
-            attachmentText: "",
-            bodyText: "",
-            structuredText: "bob@example.com",
-            title: "Updated Bank Login",
-          },
+          historyUpdateOrigin: "local",
+          historyUpdates: [editUpdate],
           settleAcceptedPendingOnConflict: false,
           updatedAt: "2026-01-06T00:00:00.000Z",
         },
         async () => undefined,
       );
+
+      const resyncStatus = await backfillDocumentSearchIndex(execSql, {
+        documentProjectors: customProjectors,
+      });
+      expect(resyncStatus).toEqual({
+        aborted: false,
+        indexedCount: 1,
+        indexedThisRun: 1,
+        totalCount: 1,
+      });
+      // A second pass with no edits is a no-op.
+      const noopStatus = await backfillDocumentSearchIndex(execSql, {
+        documentProjectors: customProjectors,
+      });
+      expect(noopStatus.indexedThisRun).toBe(0);
+
       expect(
         (
           await searchLocalDocuments({
@@ -174,8 +199,17 @@ describe("hybrid FTS5 index lifecycle & lazy backfill", () => {
           })
         ).rows.map((r) => r.localId),
       ).toEqual(["doc-secret"]);
+      expect(
+        (
+          await searchLocalDocuments({
+            execSql,
+            query: "RotatedSecretPassword888",
+            scope: { kind: "global" },
+          })
+        ).rows,
+      ).toEqual([]);
 
-      // Delete removes document from both FTS5 tables cleanly.
+      // Delete immediately removes the document from both FTS5 tables.
       await sqlDocumentsPersistence.deleteDocument(
         execSql,
         "doc-secret",
@@ -191,11 +225,13 @@ describe("hybrid FTS5 index lifecycle & lazy backfill", () => {
         ).rows,
       ).toEqual([]);
 
-      // Also verify index version is recorded on create and discard removes search entry.
+      // Verify index_version & snapshot_end_version are recorded and discard
+      // immediately removes the search entry without waiting for backfill.
       const discardDoc = await createNoteDoc({
         body: "Ephemeral discard test content",
         title: "Discard Me",
       });
+      const expectedDiscardVersion = encodeVersionVector(discardDoc);
       try {
         await createPersistedDocument({
           containerId: "folder-1",
@@ -210,11 +246,14 @@ describe("hybrid FTS5 index lifecycle & lazy backfill", () => {
         discardDoc.free();
       }
       const versionRows = await execSql(
-        "SELECT index_version FROM document_search_content WHERE local_id = ?",
+        "SELECT index_version, snapshot_end_version FROM document_search_content WHERE local_id = ?",
         ["doc-discard"],
       );
       expect(versionRows).toEqual([
-        { index_version: DOCUMENT_SEARCH_INDEX_VERSION },
+        {
+          index_version: DOCUMENT_SEARCH_INDEX_VERSION,
+          snapshot_end_version: expectedDiscardVersion,
+        },
       ]);
 
       await sqlDocumentsPersistence.discardDocumentToShell?.(
@@ -235,6 +274,7 @@ describe("hybrid FTS5 index lifecycle & lazy backfill", () => {
 
       await assertFtsIntegrity(execSql);
     } finally {
+      secretDoc.free();
       close();
     }
   });
@@ -297,7 +337,7 @@ describe("hybrid FTS5 index lifecycle & lazy backfill", () => {
     }
   });
 
-  test("single-flights backfill, honors AbortSignal across callers, and does not overwrite concurrent saves", async () => {
+  test("single-flights backfill, honors AbortSignal across callers, and prunes orphaned search rows", async () => {
     const { close, execSql } = await createTestExecSql(
       "search-backfill-concurrency",
     );
@@ -410,53 +450,6 @@ describe("hybrid FTS5 index lifecycle & lazy backfill", () => {
       expect(freshStatus.aborted).toBe(false);
       expect(freshStatus.indexedCount).toBe(3);
 
-      // A document already at current index_version via authoritative save is
-      // never overwritten by backfill.
-      const docC = await createNoteDoc({
-        body: "Stale snapshot text",
-        title: "Gamma Note",
-      });
-      try {
-        await createPersistedDocument({
-          containerId: "folder-1",
-          doc: docC,
-          execSql,
-          localId: "doc-c",
-          projectSearch: false,
-          title: "Gamma Note",
-          updatedAt: "2026-01-06T00:00:00.000Z",
-        });
-      } finally {
-        docC.free();
-      }
-      const existingC = await sqlDocumentsPersistence.loadDocument(
-        execSql,
-        "doc-c",
-      );
-      if (!existingC) {
-        throw new Error("Expected doc-c");
-      }
-      await sqlDocumentsPersistence.commitDocumentMutation(
-        execSql,
-        {
-          acceptedPendingUpdateIds: [],
-          document: existingC,
-          expectedRecord: existingC,
-          searchProjection: {
-            attachmentText: "",
-            bodyText: "Authoritative fresh text",
-            structuredText: "",
-            title: "Gamma Note",
-          },
-          settleAcceptedPendingOnConflict: false,
-          updatedAt: "2026-01-07T00:00:00.000Z",
-        },
-        async () => undefined,
-      );
-
-      const postSaveBackfill = await backfillDocumentSearchIndex(execSql);
-      expect(postSaveBackfill.indexedThisRun).toBe(0);
-
       // Even on an already-indexed database, a pre-aborted caller returns
       // aborted: true without emitting progress.
       const alreadyIndexedAbort = new AbortController();
@@ -471,24 +464,18 @@ describe("hybrid FTS5 index lifecycle & lazy backfill", () => {
       });
       expect(alreadyIndexedStatus.aborted).toBe(true);
       expect(alreadyIndexedProgress).toEqual([]);
-      expect(
-        (
-          await searchLocalDocuments({
-            execSql,
-            query: "Authoritative",
-            scope: { kind: "global" },
-          })
-        ).rows.map((r) => r.localId),
-      ).toEqual(["doc-c"]);
-      expect(
-        (
-          await searchLocalDocuments({
-            execSql,
-            query: "Stale",
-            scope: { kind: "global" },
-          })
-        ).rows,
-      ).toEqual([]);
+
+      // Orphaned rows (e.g. a document removed outside deleteDocument) are pruned.
+      await execSql("DELETE FROM document_projection WHERE local_id = ?", [
+        "doc-b",
+      ]);
+      await backfillDocumentSearchIndex(execSql);
+      const remainingB = await execSql(
+        "SELECT 1 FROM document_search_content WHERE local_id = ?",
+        ["doc-b"],
+      );
+      expect(remainingB).toEqual([]);
+      await assertFtsIntegrity(execSql);
     } finally {
       close();
     }
