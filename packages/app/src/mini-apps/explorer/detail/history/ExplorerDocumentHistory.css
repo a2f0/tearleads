@@ -120,6 +120,12 @@
   background: var(--color-dark);
 }
 
+@supports (color: color-mix(in oklab, black, white)) {
+  .explorer-document-history-heatmap-run {
+    background: var(--history-run-fill, var(--color-dark));
+  }
+}
+
 .explorer-document-history-heatmap-run--unattributed {
   box-shadow: inset 0 0 0 1px var(--color-hairline);
 }

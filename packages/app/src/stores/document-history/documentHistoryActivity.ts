@@ -28,25 +28,39 @@ export interface DocumentHistoryActivityRun {
   readonly intensities: readonly number[];
 }
 
-export type DocumentHistoryActivityLaneKind =
-  | "activity"
-  | "others"
-  | "unattributed"
-  | "writer";
-
-export interface DocumentHistoryActivityLane {
-  /** Stable React key for this lane. */
+export interface DocumentHistoryActivityWriterLane {
   readonly id: string;
-  readonly kind: DocumentHistoryActivityLaneKind;
-  /** Signed uploader identity when `kind === "writer"`, else null. */
-  readonly writer: DocumentHistoryStopWriter | null;
-  /** Number of distinct uploaders rolled up when `kind === "others"`, else 0. */
-  readonly otherWriterCount: number;
+  readonly kind: "writer";
+  /** Signing user id shared by every stop in this lane. */
+  readonly writerUserId: string;
+  /** Distinct signing key fingerprints observed for `writerUserId`, first-seen first. */
+  readonly writerKeyFingerprints: readonly string[];
   /** Total operation counters attributed to this lane across the history. */
   readonly totalOps: number;
   /** Contiguous non-empty horizontal runs along `0..binCount-1`. */
   readonly runs: readonly DocumentHistoryActivityRun[];
 }
+
+interface DocumentHistoryActivityOthersLane {
+  readonly id: string;
+  readonly kind: "others";
+  /** Number of distinct uploaders rolled up into this lane. */
+  readonly otherWriterCount: number;
+  readonly totalOps: number;
+  readonly runs: readonly DocumentHistoryActivityRun[];
+}
+
+interface DocumentHistoryActivityNeutralLane {
+  readonly id: string;
+  readonly kind: "activity" | "unattributed";
+  readonly totalOps: number;
+  readonly runs: readonly DocumentHistoryActivityRun[];
+}
+
+export type DocumentHistoryActivityLane =
+  | DocumentHistoryActivityNeutralLane
+  | DocumentHistoryActivityOthersLane
+  | DocumentHistoryActivityWriterLane;
 
 export interface DocumentHistoryActivity {
   readonly binCount: number;
@@ -67,7 +81,9 @@ type ActivityStop = Pick<
 
 interface WriterAccum {
   readonly firstStopIndex: number;
-  readonly writer: DocumentHistoryStopWriter;
+  readonly writerKeyFingerprints: string[];
+  readonly writerKeyFingerprintSet: Set<string>;
+  readonly writerUserId: string;
   totalOps: number;
 }
 
@@ -124,14 +140,28 @@ function buildRuns(
   return runs;
 }
 
-interface LaneSlot {
-  readonly id: string;
-  readonly kind: DocumentHistoryActivityLaneKind;
-  readonly otherWriterCount: number;
-  readonly writer: DocumentHistoryStopWriter | null;
-  readonly bins: number[];
-  totalOps: number;
-}
+type LaneSlot =
+  | {
+      readonly bins: number[];
+      readonly id: string;
+      readonly kind: "activity" | "unattributed";
+      totalOps: number;
+    }
+  | {
+      readonly bins: number[];
+      readonly id: string;
+      readonly kind: "others";
+      readonly otherWriterCount: number;
+      totalOps: number;
+    }
+  | {
+      readonly bins: number[];
+      readonly id: string;
+      readonly kind: "writer";
+      readonly writerKeyFingerprints: readonly string[];
+      readonly writerUserId: string;
+      totalOps: number;
+    };
 
 interface ResolvedStopWriters {
   readonly hasUnattributed: boolean;
@@ -144,23 +174,6 @@ interface LaneLayout {
   readonly othersLaneIndex: number;
   readonly slots: LaneSlot[];
   readonly unattributedLaneIndex: number;
-}
-
-function emptySlot(
-  id: string,
-  kind: DocumentHistoryActivityLaneKind,
-  binCount: number,
-  writer: DocumentHistoryStopWriter | null = null,
-  otherWriterCount = 0,
-): LaneSlot {
-  return {
-    bins: new Array<number>(binCount).fill(0),
-    id,
-    kind,
-    otherWriterCount,
-    totalOps: 0,
-    writer,
-  };
 }
 
 function resolveStopWriters(
@@ -183,11 +196,17 @@ function resolveStopWriters(
     const existing = writersByUserId.get(writer.writerUserId);
     if (existing) {
       existing.totalOps += ops;
+      if (!existing.writerKeyFingerprintSet.has(writer.writerKeyFingerprint)) {
+        existing.writerKeyFingerprintSet.add(writer.writerKeyFingerprint);
+        existing.writerKeyFingerprints.push(writer.writerKeyFingerprint);
+      }
     } else {
       writersByUserId.set(writer.writerUserId, {
         firstStopIndex: index,
         totalOps: ops,
-        writer,
+        writerKeyFingerprints: [writer.writerKeyFingerprint],
+        writerKeyFingerprintSet: new Set([writer.writerKeyFingerprint]),
+        writerUserId: writer.writerUserId,
       });
     }
   }
@@ -225,7 +244,14 @@ function createLaneLayout(
     return {
       laneIndexByUserId,
       othersLaneIndex: -1,
-      slots: [emptySlot("activity", "activity", binCount)],
+      slots: [
+        {
+          bins: new Array<number>(binCount).fill(0),
+          id: "activity",
+          kind: "activity",
+          totalOps: 0,
+        },
+      ],
       unattributedLaneIndex: 0,
     };
   }
@@ -233,26 +259,37 @@ function createLaneLayout(
   const slots: LaneSlot[] = [];
   const visibleWriters = selectVisibleWriters(allWriters, maxNamedLanes);
   for (const entry of visibleWriters) {
-    laneIndexByUserId.set(entry.writer.writerUserId, slots.length);
-    slots.push(
-      emptySlot(
-        `writer:${entry.writer.writerUserId}`,
-        "writer",
-        binCount,
-        entry.writer,
-      ),
-    );
+    laneIndexByUserId.set(entry.writerUserId, slots.length);
+    slots.push({
+      bins: new Array<number>(binCount).fill(0),
+      id: `writer:${entry.writerUserId}`,
+      kind: "writer",
+      totalOps: 0,
+      writerKeyFingerprints: entry.writerKeyFingerprints,
+      writerUserId: entry.writerUserId,
+    });
   }
 
   const overflowCount = allWriters.length - visibleWriters.length;
   const othersLaneIndex = overflowCount > 0 ? slots.length : -1;
   if (overflowCount > 0) {
-    slots.push(emptySlot("others", "others", binCount, null, overflowCount));
+    slots.push({
+      bins: new Array<number>(binCount).fill(0),
+      id: "others",
+      kind: "others",
+      otherWriterCount: overflowCount,
+      totalOps: 0,
+    });
   }
 
   const unattributedLaneIndex = resolved.hasUnattributed ? slots.length : -1;
   if (resolved.hasUnattributed) {
-    slots.push(emptySlot("unattributed", "unattributed", binCount));
+    slots.push({
+      bins: new Array<number>(binCount).fill(0),
+      id: "unattributed",
+      kind: "unattributed",
+      totalOps: 0,
+    });
   }
 
   return {
@@ -261,6 +298,44 @@ function createLaneLayout(
     slots,
     unattributedLaneIndex,
   };
+}
+
+function finalizeLane(
+  slot: LaneSlot,
+  maxBinOps: number,
+): DocumentHistoryActivityLane {
+  const runs = buildRuns(slot.bins, maxBinOps);
+  switch (slot.kind) {
+    case "writer":
+      return {
+        id: slot.id,
+        kind: "writer",
+        runs,
+        totalOps: slot.totalOps,
+        writerKeyFingerprints: slot.writerKeyFingerprints,
+        writerUserId: slot.writerUserId,
+      };
+    case "others":
+      return {
+        id: slot.id,
+        kind: "others",
+        otherWriterCount: slot.otherWriterCount,
+        runs,
+        totalOps: slot.totalOps,
+      };
+    case "activity":
+    case "unattributed":
+      return {
+        id: slot.id,
+        kind: slot.kind,
+        runs,
+        totalOps: slot.totalOps,
+      };
+    default: {
+      const exhaustive: never = slot;
+      return exhaustive;
+    }
+  }
 }
 
 function populateLaneBins(
@@ -338,14 +413,9 @@ export function buildDocumentHistoryActivity(
     binCount,
   );
 
-  const lanes: DocumentHistoryActivityLane[] = layout.slots.map((slot) => ({
-    id: slot.id,
-    kind: slot.kind,
-    otherWriterCount: slot.otherWriterCount,
-    runs: buildRuns(slot.bins, maxBinOps),
-    totalOps: slot.totalOps,
-    writer: slot.writer,
-  }));
+  const lanes: DocumentHistoryActivityLane[] = layout.slots.map((slot) =>
+    finalizeLane(slot, maxBinOps),
+  );
 
   return { binCount, laneIndexByStop, lanes };
 }

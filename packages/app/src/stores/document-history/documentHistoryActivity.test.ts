@@ -66,9 +66,13 @@ test("single attributed author renders one writer lane", () => {
   );
 
   expect(activity.lanes).toHaveLength(1);
-  expect(activity.lanes[0]?.kind).toBe("writer");
-  expect(activity.lanes[0]?.writer?.writerUserId).toBe("ada");
-  expect(activity.lanes[0]?.totalOps).toBe(10);
+  const lane = activity.lanes[0];
+  expect(lane?.kind).toBe("writer");
+  if (lane?.kind === "writer") {
+    expect(lane.writerUserId).toBe("ada");
+    expect(lane.writerKeyFingerprints).toEqual(["fp-ada", "fp-ada-phone"]);
+  }
+  expect(lane?.totalOps).toBe(10);
   expect(activity.laneIndexByStop).toEqual([0, 0]);
 });
 
@@ -92,10 +96,11 @@ test("multi-author history stacks lanes in first-contribution order with separat
   );
 
   expect(activity.binCount).toBe(4);
-  expect(activity.lanes.map((lane) => lane.writer?.writerUserId)).toEqual([
-    "ada",
-    "bob",
-  ]);
+  expect(
+    activity.lanes.map((lane) =>
+      lane.kind === "writer" ? lane.writerUserId : lane.kind,
+    ),
+  ).toEqual(["ada", "bob"]);
   expect(activity.laneIndexByStop).toEqual([0, 1, 1, 0]);
   // Ada has two separate runs at bins 0 and 3; Bob has one contiguous run at bins 1..2.
   expect(
@@ -172,8 +177,12 @@ test("overflow uploaders beyond maxNamedLanes roll into an others lane while kee
     "writer:user-3",
     "others",
   ]);
-  expect(activity.lanes[2]?.otherWriterCount).toBe(2);
-  expect(activity.lanes[2]?.totalOps).toBe(3);
+  const others = activity.lanes[2];
+  expect(others?.kind).toBe("others");
+  if (others?.kind === "others") {
+    expect(others.otherWriterCount).toBe(2);
+  }
+  expect(others?.totalOps).toBe(3);
   expect(activity.laneIndexByStop).toEqual([2, 0, 1, 2]);
 });
 

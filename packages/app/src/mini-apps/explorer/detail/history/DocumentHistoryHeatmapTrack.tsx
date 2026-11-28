@@ -1,9 +1,11 @@
 import { type CSSProperties, type PointerEvent, useState } from "react";
 import { MiniAppRange } from "../../../../components/mini-app/MiniAppLayout";
+import { classNames } from "../../../../components/shared/classNames";
 import type {
   DocumentHistoryActivity,
   DocumentHistoryActivityLane,
   DocumentHistoryActivityRun,
+  DocumentHistoryActivityWriterLane,
 } from "../../../../stores/document-history/documentHistoryActivity";
 import { EXPLORER_LABELS } from "../../labels";
 import {
@@ -20,6 +22,10 @@ const THUMB_HALF_WIDTH_PX = 8;
 const DIRECT_MAX_INK_PERCENT = 78;
 const UNATTRIBUTED_MAX_INK_PERCENT = 54;
 
+function cssCustomProperty(name: string, value: string): CSSProperties {
+  return { [name]: value } as CSSProperties;
+}
+
 function mixInkColor(intensity: number, maxInkPercent: number): string {
   const percent = Math.round(intensity * maxInkPercent);
   return `color-mix(in oklab, var(--color-dark) ${percent}%, var(--color-light))`;
@@ -34,25 +40,70 @@ function runStyle(
   const left = `${(run.startBin / binCount) * 100}%`;
   const width = `${(span / binCount) * 100}%`;
 
-  if (run.intensities.length <= 1) {
-    const intensity = run.intensities[0] ?? 1;
-    return {
-      background: mixInkColor(intensity, maxInkPercent),
-      left,
-      width,
-    };
-  }
+  const fill =
+    run.intensities.length <= 1
+      ? mixInkColor(run.intensities[0] ?? 1, maxInkPercent)
+      : `linear-gradient(to right, ${run.intensities
+          .map((intensity, index) => {
+            const stopPercent = (
+              ((index + 0.5) / run.intensities.length) *
+              100
+            ).toFixed(2);
+            return `${mixInkColor(intensity, maxInkPercent)} ${stopPercent}%`;
+          })
+          .join(", ")})`;
 
-  const count = run.intensities.length;
-  const stops = run.intensities.map((intensity, index) => {
-    const stopPercent = (((index + 0.5) / count) * 100).toFixed(2);
-    return `${mixInkColor(intensity, maxInkPercent)} ${stopPercent}%`;
-  });
   return {
-    background: `linear-gradient(to right, ${stops.join(", ")})`,
+    ...cssCustomProperty("--history-run-fill", fill),
     left,
     width,
   };
+}
+
+function writerLaneLabel(
+  lane: DocumentHistoryActivityWriterLane,
+  resolveUserLabel?: ExplorerAttributionUserLabelResolver | undefined,
+): { readonly text: string; readonly title: string | undefined } {
+  const [firstFingerprint] = lane.writerKeyFingerprints;
+  const userLabel = resolveUserLabel?.(lane.writerUserId)?.trim() ?? "";
+  const extraKeys = lane.writerKeyFingerprints.length - 1;
+
+  if (lane.writerKeyFingerprints.length <= 1) {
+    const identity = {
+      writerKeyFingerprint: firstFingerprint,
+      writerUserId: lane.writerUserId,
+    };
+    const text =
+      getExplorerAttributionWriterLabel(identity, resolveUserLabel) ||
+      EXPLORER_LABELS.documentHistoryUnattributedLane;
+    return {
+      text,
+      title: getExplorerAttributionWriterTitle(identity, resolveUserLabel),
+    };
+  }
+
+  const baseLabel =
+    userLabel.length > 0
+      ? userLabel
+      : getExplorerAttributionWriterLabel(
+          {
+            writerKeyFingerprint: firstFingerprint,
+            writerUserId: lane.writerUserId,
+          },
+          resolveUserLabel,
+        );
+  const text =
+    userLabel.length > 0
+      ? userLabel
+      : baseLabel.length > 0
+        ? `${baseLabel} (+${extraKeys})`
+        : EXPLORER_LABELS.documentHistoryUnattributedLane;
+  const fingerprints = lane.writerKeyFingerprints.join(", ");
+  const title =
+    userLabel.length > 0
+      ? `${userLabel} · ${lane.writerUserId} · ${fingerprints}`
+      : `${lane.writerUserId} · ${fingerprints}`;
+  return { text, title };
 }
 
 function laneLabel(
@@ -60,21 +111,8 @@ function laneLabel(
   resolveUserLabel?: ExplorerAttributionUserLabelResolver | undefined,
 ): { readonly text: string; readonly title: string | undefined } {
   switch (lane.kind) {
-    case "writer": {
-      if (lane.writer === null) {
-        return {
-          text: EXPLORER_LABELS.documentHistoryUnattributedLane,
-          title: EXPLORER_LABELS.documentHistoryUnattributedLaneTitle,
-        };
-      }
-      const text =
-        getExplorerAttributionWriterLabel(lane.writer, resolveUserLabel) ||
-        EXPLORER_LABELS.documentHistoryUnattributedLane;
-      return {
-        text,
-        title: getExplorerAttributionWriterTitle(lane.writer, resolveUserLabel),
-      };
-    }
+    case "writer":
+      return writerLaneLabel(lane, resolveUserLabel);
     case "others":
       return {
         text: EXPLORER_LABELS.documentHistoryOtherUploaders(
@@ -93,14 +131,10 @@ function laneLabel(
         title: undefined,
       };
     default: {
-      const exhaustive: never = lane.kind;
+      const exhaustive: never = lane;
       return exhaustive;
     }
   }
-}
-
-function cssCustomProperty(name: string, value: string): CSSProperties {
-  return { [name]: value } as CSSProperties;
 }
 
 interface ResolvedHeatmapLane {
@@ -117,13 +151,13 @@ function HeatmapLabels(params: {
     <div className="explorer-document-history-heatmap-labels">
       {params.lanes.map(({ lane, text, title }, index) => (
         <span
-          className={
-            index === params.activeLaneIndex
-              ? "explorer-document-history-heatmap-label explorer-document-history-heatmap-label--active"
-              : lane.kind === "unattributed"
-                ? "explorer-document-history-heatmap-label explorer-document-history-heatmap-label--unattributed"
-                : "explorer-document-history-heatmap-label"
-          }
+          className={classNames(
+            "explorer-document-history-heatmap-label",
+            index === params.activeLaneIndex &&
+              "explorer-document-history-heatmap-label--active",
+            lane.kind === "unattributed" &&
+              "explorer-document-history-heatmap-label--unattributed",
+          )}
           data-lane-kind={lane.kind}
           key={lane.id}
           title={title}

@@ -143,3 +143,115 @@ test("renders a single author lane for single-author history and an Activity lan
       .getAttribute("aria-valuetext"),
   ).toBe("4 / 4");
 });
+
+test("renders others, active unattributed lane styling, multi-key writer titles, and snapped mouse hover", () => {
+  const multiKeySegments: Segment[] = [
+    {
+      authorityKind: "direct",
+      endCounter: 20,
+      peerId: "1",
+      startCounter: 0,
+      writerKeyFingerprint: "fp-ada-laptop",
+      writerUserId: "ada",
+    },
+    {
+      authorityKind: "direct",
+      endCounter: 10,
+      peerId: "2",
+      startCounter: 0,
+      writerKeyFingerprint: "fp-ada-phone",
+      writerUserId: "ada",
+    },
+    {
+      authorityKind: "direct",
+      endCounter: 2,
+      peerId: "3",
+      startCounter: 0,
+      writerKeyFingerprint: "fp-bob",
+      writerUserId: "bob",
+    },
+    {
+      authorityKind: "direct",
+      endCounter: 2,
+      peerId: "4",
+      startCounter: 0,
+      writerKeyFingerprint: "fp-carol",
+      writerUserId: "carol",
+    },
+  ];
+  const stops = [
+    { endCounter: 20, peerId: "1", startCounter: 0 }, // Ada laptop
+    { endCounter: 10, peerId: "2", startCounter: 0 }, // Ada phone
+    { endCounter: 2, peerId: "3", startCounter: 0 }, // Bob -> others
+    { endCounter: 2, peerId: "4", startCounter: 0 }, // Carol -> others
+    { endCounter: 3, peerId: "5", startCounter: 0 }, // Unattributed (selected)
+  ];
+  const activity = buildDocumentHistoryActivity(stops, multiKeySegments, {
+    maxNamedLanes: 1,
+  });
+
+  const view = render(
+    <DocumentHistoryHeatmapTrack
+      activity={activity}
+      disabled={false}
+      onSeek={() => undefined}
+      position="5 / 5"
+      selectedIndex={4}
+      stopCount={stops.length}
+    />,
+  );
+
+  const labels = Array.from(
+    view.container.querySelectorAll(".explorer-document-history-heatmap-label"),
+  );
+  // Unresolved multi-key user indicates additional keys and lists all fingerprints in title.
+  expect(labels[0]?.textContent).toBe("fp-ada-laptop (+1)");
+  expect(labels[0]?.getAttribute("title")).toBe(
+    "ada · fp-ada-laptop, fp-ada-phone",
+  );
+  expect(labels[1]?.textContent).toBe("2 others");
+  expect(labels[2]?.textContent).toBe(
+    EXPLORER_LABELS.documentHistoryUnattributedLane,
+  );
+  // Active unattributed lane preserves both --active and --unattributed modifiers.
+  expect(
+    labels[2]?.classList.contains(
+      "explorer-document-history-heatmap-label--active",
+    ),
+  ).toBe(true);
+  expect(
+    labels[2]?.classList.contains(
+      "explorer-document-history-heatmap-label--unattributed",
+    ),
+  ).toBe(true);
+
+  const slider = view.getByRole("slider", {
+    name: EXPLORER_LABELS.documentHistoryPositionLabel,
+  }) as HTMLInputElement;
+  expect(slider.getAttribute("aria-valuetext")).toBe(
+    `5 / 5, ${EXPLORER_LABELS.documentHistoryUnattributedLane}`,
+  );
+
+  // Mouse pointer movement snaps the hover indicator to stop steps and clears on leave.
+  slider.getBoundingClientRect = () =>
+    ({
+      bottom: 44,
+      height: 44,
+      left: 0,
+      right: 116,
+      toJSON: () => ({}),
+      top: 0,
+      width: 116,
+      x: 0,
+      y: 0,
+    }) as DOMRect;
+  fireEvent.pointerMove(slider, { clientX: 58, pointerType: "mouse" });
+  const hover = view.container.querySelector(
+    ".explorer-document-history-heatmap-hover",
+  ) as HTMLElement | null;
+  expect(hover?.style.getPropertyValue("--history-hover")).toBe("0.5");
+  fireEvent.pointerLeave(slider);
+  expect(
+    view.container.querySelector(".explorer-document-history-heatmap-hover"),
+  ).toBeNull();
+});
