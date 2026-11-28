@@ -38,6 +38,10 @@ function field(body: unknown, name: string): unknown {
     : undefined;
 }
 
+// Large (13 MiB) histories take tens of seconds to prove, stage, and re-prove
+// under parallel CI contention, matching the sync lane's 120s watchdog.
+const STAGED_SETTLE_TIMEOUT_MS = 120_000;
+
 // A document whose history is larger than one request could not rotate
 // (#3238): its unlink was refused for its size, so no member could unlink,
 // move or purge-unlink it. The SDK now uploads every segment of the baseline
@@ -75,41 +79,56 @@ test("a baseline too large for one request is staged, takes a tail after a racin
   // fit a sync request.
   const held = await readDocument(rotator, ref);
   if (!held) throw rotator.failure("cannot open the document");
-  await until(async () => {
-    if (held.getSnapshot().text === history) return true;
-    await held
-      .requestRemoteSyncAndWait(new AbortController().signal)
-      .catch(() => false);
-    return false;
-  }, "the rotator to hold the document");
+  await until(
+    async () => {
+      if (held.getSnapshot().text === history) return true;
+      await held
+        .requestRemoteSyncAndWait(new AbortController().signal)
+        .catch(() => false);
+      return false;
+    },
+    "the rotator to hold the document",
+    STAGED_SETTLE_TIMEOUT_MS,
+  );
   // Bob's edit is the last operation of the history his unlink first proves.
   const edited = `${history}bob\n`;
   await world.editDocument(bob, document, edited);
 
-  // Bob's unlink waits at the network with its baseline already staged.
+  // Bob's unlink waits at the network with its baseline already staged. Wait
+  // for the held request and Alice's racing edit before starting `idle()`, so
+  // the settle timer does not expire while the test itself pauses the unlink.
   const commit = rotator.transport.hold(
     "before-request",
     ({ method, path }) =>
       method === "POST" && path.endsWith(`/documents/${documentId}/unlink`),
   );
-  const unlinking = world.unlinkDocument(bob, document, handoff);
-  await commit.wait();
-  const stagedFirst = stageCalls(rotator.transport.history, documentId);
-  expect(stagedFirst[0]).toBe("POST");
-  const firstSegments = stagedFirst.filter((call) =>
-    call.startsWith("PUT /{id}/segments/"),
-  );
-  // The history is several segments, and all but the final one are staged.
-  expect(firstSegments.length).toBeGreaterThan(2);
-  expect(firstSegments).toEqual(
-    firstSegments.map((_, index) => `PUT /{id}/segments/${index}`),
-  );
-
-  // Alice writes while the rotator's final segment waits.
   const raced = `${edited}alice wrote while bob rotated\n`;
-  await world.editDocument(alice, document, raced, writer);
-  commit.release();
-  await unlinking;
+  let stagedFirst: string[] = [];
+  let firstSegments: string[] = [];
+  const activeWorld = world;
+  await activeWorld.unlinkDocument(bob, document, handoff, {
+    timeoutMs: STAGED_SETTLE_TIMEOUT_MS,
+    beforeSettle: async () => {
+      try {
+        await commit.wait(STAGED_SETTLE_TIMEOUT_MS);
+        stagedFirst = stageCalls(rotator.transport.history, documentId);
+        expect(stagedFirst[0]).toBe("POST");
+        firstSegments = stagedFirst.filter((call) =>
+          call.startsWith("PUT /{id}/segments/"),
+        );
+        // The history is several segments, and all but the final one are staged.
+        expect(firstSegments.length).toBeGreaterThan(2);
+        expect(firstSegments).toEqual(
+          firstSegments.map((_, index) => `PUT /{id}/segments/${index}`),
+        );
+
+        // Alice writes while the rotator's final segment waits.
+        await activeWorld.editDocument(alice, document, raced, writer);
+      } finally {
+        commit.release();
+      }
+    },
+  });
 
   // The first unlink was refused as stale and the second committed. Both
   // carried one segment and named the same stage: nothing was sent whole.

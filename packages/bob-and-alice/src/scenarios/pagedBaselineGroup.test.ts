@@ -75,7 +75,7 @@ test("a baseline of several segments is read whole across pages", async () => {
   // Bob's edit is the last operation of the history his unlink rotates.
   const edited = `${history}bob\n`;
   await world.editDocument(bob, document, edited);
-  await world.unlinkDocument(bob, document, handoff);
+  await world.unlinkDocument(bob, document, handoff, { timeoutMs: 120_000 });
   const segments = unlinkBaselineSegments(reader.transport.history);
   expect(segments).toBeGreaterThan(2);
 
@@ -114,7 +114,7 @@ test("a baseline of several segments is read whole across pages", async () => {
   await world.linkDocument(alice, document, handoff);
   const before = observedSyncs(owner.transport.history, documentId).length;
   rawPages.length = 0;
-  await world.unlinkDocument(alice, document, handoff);
+  await world.unlinkDocument(alice, document, handoff, { timeoutMs: 120_000 });
   const raw = observedSyncs(owner.transport.history, documentId)
     .slice(before)
     .filter((sync) => sync.historyMode === "raw");
