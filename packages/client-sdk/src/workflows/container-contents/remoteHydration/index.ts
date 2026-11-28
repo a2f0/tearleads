@@ -12,7 +12,12 @@ import type {
   RemoteContainerIngestQueue,
 } from "./types";
 
+export {
+  isVerifiedSessionRootContainer,
+  isVerifiedSessionSystemContainer,
+} from "./destination/destinationRoleCache";
 export { hydrateRemoteContainers } from "./hydrateRemoteContainers";
+export { hasRemoteContainerMetadataState } from "./reconciliation";
 export type {
   ContainerState,
   HydrationOutcome,

@@ -1,9 +1,9 @@
 import type { ContainerSystemSlot } from "@tearleads/validators/containerSystemSlot";
 import {
-  cachedDestinationRole,
-  isVerifiedSessionRootRole,
-} from "../../../workflows/container-contents/remoteHydration/destination/destinationRoleCache";
-import { hasRemoteContainerMetadataState } from "../../../workflows/container-contents/remoteHydration/reconciliation";
+  hasRemoteContainerMetadataState,
+  isVerifiedSessionRootContainer,
+  isVerifiedSessionSystemContainer,
+} from "../../../workflows/container-contents/remoteHydration";
 import type { ContainerState } from "../syncAgent";
 import type { ContainerContentsStoreState } from "../types";
 
@@ -34,14 +34,10 @@ function isEligibleAcknowledgedSessionRoot(
   if (!hasRemoteContainerMetadataState(candidate)) {
     return true;
   }
-  const execSql = state.runtime.infra?.execSql;
-  if (!execSql) {
-    return false;
-  }
-  const role = cachedDestinationRole(execSql, candidate.container);
-  return (
-    role !== undefined &&
-    isVerifiedSessionRootRole(role, state.runtime.auth.userId)
+  return isVerifiedSessionRootContainer(
+    state.runtime.infra?.execSql,
+    candidate.container,
+    state.runtime.auth.userId,
   );
 }
 
@@ -91,34 +87,86 @@ export function findRootContainerState(
   return rootStates.find(isPreAuthRootState) ?? null;
 }
 
+function matchesSystemContainerForRoot(input: {
+  readonly containerState: ContainerState;
+  readonly expectedRootId: string | null | undefined;
+  readonly organizationId: string | null | undefined;
+  readonly rootState: ContainerState | null;
+  readonly state: ContainerContentsStoreState;
+  readonly systemSlot: ContainerSystemSlot;
+}): boolean {
+  const {
+    containerState,
+    expectedRootId,
+    organizationId,
+    rootState,
+    state,
+    systemSlot,
+  } = input;
+  const container = containerState.container;
+  if (container.systemSlot !== systemSlot) return false;
+  if (expectedRootId && container.parentId !== expectedRootId) return false;
+  // A device-first copy made before this root gained its organization keeps
+  // no organization until its create intent settles. Its id derives from
+  // this root and slot, so it is this slot's container: creating it again
+  // would race its own pending create.
+  const isLocalCandidate =
+    rootState &&
+    !container.organizationId &&
+    (isPreAuthRootState(rootState) || !containerState.record.documentId);
+  if (
+    organizationId &&
+    !isLocalCandidate &&
+    container.organizationId !== organizationId
+  ) {
+    return false;
+  }
+  if (!rootState && hasRemoteContainerMetadataState(containerState)) {
+    return isVerifiedSessionSystemContainer(
+      state.runtime.infra?.execSql,
+      container,
+      {
+        expectedRootId,
+        expectedSlot: systemSlot,
+        userId: state.runtime.auth.userId,
+      },
+    );
+  }
+  return true;
+}
+
 export function findSystemContainerStateForRoot(
   state: ContainerContentsStoreState,
   systemSlot: ContainerSystemSlot,
   rootState: ContainerState | null,
 ): ContainerState | null {
   const { rootContainerId } = state.runtime.auth;
+  // When findRootContainerState refused an acknowledged root already present in
+  // the store (non-admin, uncached remote, or foreign-created), never bypass
+  // that refusal by falling back to the unsigned auth.rootContainerId.
+  if (
+    !rootState &&
+    rootContainerId &&
+    state.containersById.has(rootContainerId)
+  ) {
+    return null;
+  }
   const organizationId =
     rootState?.container.organizationId || state.runtime.auth.organizationId;
   const expectedRootId = rootState?.container.id ?? rootContainerId;
   for (const containerState of state.containersById.values()) {
-    const container = containerState.container;
-    if (container.systemSlot !== systemSlot) continue;
-    if (expectedRootId && container.parentId !== expectedRootId) continue;
-    // A device-first copy made before this root gained its organization keeps
-    // no organization until its create intent settles. Its id derives from
-    // this root and slot, so it is this slot's container: creating it again
-    // would race its own pending create.
-    const isLocalCandidate =
-      rootState &&
-      !container.organizationId &&
-      (isPreAuthRootState(rootState) || !containerState.record.documentId);
     if (
-      organizationId &&
-      !isLocalCandidate &&
-      container.organizationId !== organizationId
-    )
-      continue;
-    return containerState;
+      matchesSystemContainerForRoot({
+        containerState,
+        expectedRootId,
+        organizationId,
+        rootState,
+        state,
+        systemSlot,
+      })
+    ) {
+      return containerState;
+    }
   }
   return null;
 }

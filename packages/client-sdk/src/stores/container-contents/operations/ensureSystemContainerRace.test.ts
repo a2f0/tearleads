@@ -284,6 +284,7 @@ test("system-container promotion stops when icon persistence observes deletion",
     },
   });
   const state = createContainerContentsStoreState(runtime, persistence);
+  seedVerifiedRole(runtime.infra.execSql, root.container, root.container.id);
   state.containersById.set(root.container.id, root);
   state.containersById.set(system.container.id, system);
   updateContainerContentsSnapshot(state);

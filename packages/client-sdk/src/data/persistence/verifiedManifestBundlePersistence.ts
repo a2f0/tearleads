@@ -492,3 +492,5 @@ export async function deleteVerifiedManifestBundlesForOrganization(
     .where(eq(bundles.organizationId, organizationId))
     .run();
 }
+
+export { loadVerifiedContainerCreateBundles } from "./verifiedCitations/verifiedContainerCreateBundles";

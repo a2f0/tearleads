@@ -1,10 +1,28 @@
 import { KeyingVerificationError } from "@tearleads/crypto";
 import { reportKeyingVerificationErrorInCauseChain } from "../../../../data/shared/securityIncidents";
+import type { ExecSql } from "../../../../data/sqlite/sqlSchema";
 import {
   assertVerifiedSessionRootRole,
   cachedDestinationRole,
 } from "../destination/destinationRoleCache";
 import type { ContainerState, RemoteContainerHydrationState } from "../types";
+
+const reportedSystemReconcileIncidents = new WeakMap<ExecSql, Set<string>>();
+
+function shouldReportSystemReconcileIncident(
+  execSql: ExecSql,
+  key: string,
+): boolean {
+  let reported = reportedSystemReconcileIncidents.get(execSql);
+  if (!reported) {
+    reported = new Set<string>();
+    reportedSystemReconcileIncidents.set(execSql, reported);
+  }
+  if (reported.has(key)) return false;
+  if (reported.size >= 256) reported.clear();
+  reported.add(key);
+  return true;
+}
 
 export type LocalRootReconciliationVerification =
   | "verified"
@@ -87,6 +105,57 @@ export async function isVerifiedLocalRootReconciliationTarget(input: {
   return (await verifyLocalRootReconciliationTarget(input)) === "verified";
 }
 
+function assertSystemReconciliationRole(input: {
+  readonly expectedSlot: string;
+  readonly role: NonNullable<ReturnType<typeof cachedDestinationRole>>;
+  readonly userId: string | null | undefined;
+}): void {
+  const { expectedSlot, role, userId } = input;
+  if (role.systemSlot !== expectedSlot) {
+    throw new KeyingVerificationError(
+      "object_mismatch",
+      "system container reconciliation target has a mismatched system slot",
+    );
+  }
+  if (
+    !userId ||
+    role.createSignerUserId !== userId ||
+    role.rootCreateSignerUserId !== userId
+  ) {
+    throw new KeyingVerificationError(
+      "signer_mismatch",
+      "system container reconciliation target was not created by the session user",
+    );
+  }
+}
+
+async function reportSystemReconcileMismatch(input: {
+  readonly container: ContainerState["container"];
+  readonly error: unknown;
+  readonly runtime: LocalReconciliationState["runtime"];
+}): Promise<void> {
+  const { container, error, runtime } = input;
+  if (error instanceof KeyingVerificationError) {
+    const dedupeKey = `${container.organizationId}:${container.id}:${runtime.auth.userId ?? ""}:${error.code}`;
+    if (
+      !shouldReportSystemReconcileIncident(runtime.infra.execSql, dedupeKey)
+    ) {
+      return;
+    }
+  }
+  const reported = await reportKeyingVerificationErrorInCauseChain(
+    error,
+    runtime.util.reportSecurityIncident,
+    {
+      objectId: container.id,
+      objectKind: "container",
+      operation: "container.system.reconcile",
+      organizationId: container.organizationId,
+    },
+  );
+  if (!reported) throw error;
+}
+
 /**
  * Whether a remote system container may absorb pre-login (`organizationId=""`)
  * local system containers. The unsigned login response names the home
@@ -110,46 +179,22 @@ export async function isVerifiedLocalSystemReconciliationTarget(input: {
     return false;
   }
   const role = cachedDestinationRole(runtime.infra.execSql, container);
-  if (!role) return false;
+  if (
+    !role ||
+    role.rootContainerId !== runtime.auth.rootContainerId ||
+    role.parentId !== role.rootContainerId
+  ) {
+    return false;
+  }
   try {
-    if (role.systemSlot !== expectedSlot) {
-      throw new KeyingVerificationError(
-        "object_mismatch",
-        "system container reconciliation target has a mismatched system slot",
-      );
-    }
-    if (
-      !runtime.auth.userId ||
-      role.createSignerUserId !== runtime.auth.userId ||
-      role.rootCreateSignerUserId !== runtime.auth.userId
-    ) {
-      throw new KeyingVerificationError(
-        "signer_mismatch",
-        "system container reconciliation target was not created by the session user",
-      );
-    }
-    if (
-      role.rootContainerId !== runtime.auth.rootContainerId ||
-      role.parentId !== role.rootContainerId
-    ) {
-      throw new KeyingVerificationError(
-        "object_mismatch",
-        "system container reconciliation target does not belong to the session root",
-      );
-    }
+    assertSystemReconciliationRole({
+      expectedSlot,
+      role,
+      userId: runtime.auth.userId,
+    });
     return true;
   } catch (error) {
-    const reported = await reportKeyingVerificationErrorInCauseChain(
-      error,
-      runtime.util.reportSecurityIncident,
-      {
-        objectId: container.id,
-        objectKind: "container",
-        operation: "container.system.reconcile",
-        organizationId: container.organizationId,
-      },
-    );
-    if (!reported) throw error;
+    await reportSystemReconcileMismatch({ container, error, runtime });
     return false;
   }
 }

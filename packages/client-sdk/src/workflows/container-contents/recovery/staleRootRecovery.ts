@@ -14,7 +14,8 @@ export type StaleRootRecoveryStatus =
   | "not-needed"
   | "reassigned"
   | "unsupported"
-  | "unverified-target";
+  | "unverified-target"
+  | "verification-pending";
 
 interface StaleRootRecoveryResult {
   readonly candidateCount: number;
@@ -208,7 +209,10 @@ export async function recoverStaleSessionRoot(
     return {
       candidateCount: 1,
       reassigned: false,
-      status: verification === "rejected" ? "unverified-target" : "ambiguous",
+      status:
+        verification === "rejected"
+          ? "unverified-target"
+          : "verification-pending",
     };
   }
   if (!isRecoveryContextActive(state, isCurrent, recoveryContext)) {

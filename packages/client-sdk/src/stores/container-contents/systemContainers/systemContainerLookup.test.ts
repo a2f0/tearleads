@@ -33,6 +33,18 @@ for (const [organizationId, parentId, accepted] of [
       parentId,
     });
     candidate.container.systemSlot = slot;
+    if (accepted) {
+      rememberDestinationRole(runtime.infra.execSql, candidate.container, {
+        createSignerUserId: "user-1",
+        metadataDocumentId: "system-metadata",
+        parentId: "acknowledged-root",
+        rootContainerId: "acknowledged-root",
+        rootCreateManifestHash: "acknowledged-root-genesis",
+        rootCreateSignerUserId: "user-1",
+        rootMetadataDocumentId: "acknowledged-root-metadata",
+        systemSlot: slot,
+      });
+    }
     state.containersById.set("system", candidate);
     expect(findSystemContainerStateForRoot(state, slot, null)).toBe(
       accepted ? candidate : null,
@@ -185,4 +197,52 @@ test("findRootContainerState refuses an acknowledged root that is non-admin, unc
     systemSlot: null,
   });
   expect(findRootContainerState(state)).toBe(sharedWriteRoot);
+});
+
+test("findSystemContainerStateForRoot refuses system children under a rejected, uncached, or foreign root", () => {
+  const runtime = createContainerContentsTestRuntime({
+    domainScope: createDomainScope(),
+    execSql: async () => [],
+    organizationId: "attacker-org",
+    rootContainerId: "attacker-root",
+    userId: "victim-user",
+  });
+  const state = createContainerContentsStoreState(
+    runtime,
+    defaultContainerContentsPersistence,
+  );
+  const attackerRoot = createTestContainerState({
+    id: "attacker-root",
+    organizationId: "attacker-org",
+    parentId: null,
+  });
+  const attackerSystem = createTestContainerState({
+    id: "attacker-system",
+    organizationId: "attacker-org",
+    parentId: "attacker-root",
+  });
+  attackerSystem.container.systemSlot = slot;
+  state.containersById.set(attackerRoot.container.id, attackerRoot);
+  state.containersById.set(attackerSystem.container.id, attackerSystem);
+
+  // Cold start with no pre-login root and uncached remote root fails closed.
+  expect(findRootContainerState(state)).toBeNull();
+  // Passing null rootState must NOT bypass the rejected root via auth.rootContainerId.
+  expect(findSystemContainerStateForRoot(state, slot, null)).toBeNull();
+
+  // Even if the root row itself is absent, an uncached or foreign-created remote
+  // system container under auth.rootContainerId is refused.
+  state.containersById.delete(attackerRoot.container.id);
+  expect(findSystemContainerStateForRoot(state, slot, null)).toBeNull();
+  rememberDestinationRole(runtime.infra.execSql, attackerSystem.container, {
+    createSignerUserId: "attacker-user",
+    metadataDocumentId: "attacker-system-metadata",
+    parentId: "attacker-root",
+    rootContainerId: "attacker-root",
+    rootCreateManifestHash: "attacker-root-genesis",
+    rootCreateSignerUserId: "attacker-user",
+    rootMetadataDocumentId: "attacker-root-metadata",
+    systemSlot: slot,
+  });
+  expect(findSystemContainerStateForRoot(state, slot, null)).toBeNull();
 });

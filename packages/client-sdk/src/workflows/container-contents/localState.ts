@@ -1,6 +1,7 @@
 import type { ContainerContentsPersistence } from "./containerPersistence";
 import type { ContainerMetadataWriter } from "./metadata/containerMetadataDocument";
 import type { ContainerState } from "./remoteHydration";
+import { hydrateCachedDestinationRolesFromVerifiedBundles } from "./remoteHydration/destination/storedDestinationRoles";
 import type { ContainerContentsWorkflowSqlRuntime } from "./runtime";
 import { hydrateStoredContainerState } from "./storedContainerState";
 
@@ -28,6 +29,12 @@ export async function loadLocalContainerStates(input: {
         storedContainer,
         writer: runtime,
       }),
+    );
+  }
+  if (input.isCurrent?.() !== false) {
+    await hydrateCachedDestinationRolesFromVerifiedBundles(
+      execSql,
+      containerStates,
     );
   }
 

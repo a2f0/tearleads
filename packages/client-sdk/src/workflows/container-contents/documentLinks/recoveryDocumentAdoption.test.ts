@@ -146,5 +146,19 @@ test("discovery defers unsynced recovery documents instead of overwriting or dup
       summaries,
     );
     expect(filteredLinks).toEqual([]);
+
+    // Deferred links are still stripped even when the links array has a
+    // different length or order than the summaries returned by upsert.
+    const subsetFiltered = await withoutDeferredDocumentLinks(
+      [
+        { containerIds: [victimContainerId], documentId: distinctRemoteId },
+        { containerIds: [victimContainerId], documentId: "unrelated-doc-id" },
+        { containerIds: [attackerContainerId], documentId: sameIdDoc },
+      ],
+      summaries,
+    );
+    expect(subsetFiltered).toEqual([
+      { containerIds: [victimContainerId], documentId: "unrelated-doc-id" },
+    ]);
   });
 });

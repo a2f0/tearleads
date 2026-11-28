@@ -114,7 +114,7 @@ test("stale root recovery refuses an acknowledged root whose verified role is no
   await expect(recoverStaleSessionRoot(fixture.state)).resolves.toEqual({
     candidateCount: 1,
     reassigned: false,
-    status: "ambiguous",
+    status: "verification-pending",
   });
   expect(fixture.adoptions).toEqual([]);
   expect(fixture.reassignments).toEqual([]);

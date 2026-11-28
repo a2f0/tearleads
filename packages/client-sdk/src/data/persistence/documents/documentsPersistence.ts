@@ -55,7 +55,13 @@ import {
   isDocumentBlobStorageKeyReferenced,
   listDocumentOrphanBlobReclaims,
 } from "./internal/orphanSideRows";
-import { mapPendingCreateLocalIds } from "./internal/pendingCreateAdoption";
+import {
+  mapPendingCreateLocalIds,
+  readDeferredDiscoveryDocumentIds,
+} from "./internal/pendingCreateAdoption";
+
+export { readDeferredDiscoveryDocumentIds };
+
 import { documentRowQueryPersistence } from "./internal/rowQueryPersistence";
 import { documentSyncQueuePersistence } from "./internal/syncQueuePersistence";
 import { settleQueuedDocumentUpdatesInTransaction } from "./records/documentPendingUpdatePersistence";

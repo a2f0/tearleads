@@ -73,22 +73,6 @@ export function rememberDestinationRole(
 }
 
 /**
- * Whether a verified destination role belongs to a personal root whose epoch-1
- * `container.create` was signed by `sessionUserId`.
- */
-export function isVerifiedSessionRootRole(
-  role: DestinationRole,
-  sessionUserId: string | null | undefined,
-): boolean {
-  return (
-    Boolean(sessionUserId) &&
-    role.parentId === null &&
-    role.systemSlot === null &&
-    role.createSignerUserId === sessionUserId
-  );
-}
-
-/**
  * Throws a typed `KeyingVerificationError` when a verified destination role is
  * not a root whose epoch-1 `container.create` was signed by `sessionUserId`.
  */
@@ -114,4 +98,60 @@ export function assertVerifiedSessionRootRole(
       "acknowledged session root was not created by the session user",
     );
   }
+}
+
+/**
+ * Whether a verified destination role belongs to a personal root whose epoch-1
+ * `container.create` was signed by `sessionUserId`.
+ */
+export function isVerifiedSessionRootRole(
+  role: DestinationRole,
+  sessionUserId: string | null | undefined,
+): boolean {
+  try {
+    assertVerifiedSessionRootRole(role, sessionUserId);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Whether a remotely hydrated container has a cached verified destination role
+ * proving it is a root whose epoch-1 `container.create` was signed by `userId`.
+ */
+export function isVerifiedSessionRootContainer(
+  execSql: ExecSql | undefined,
+  container: DestinationIdentity,
+  userId: string | null | undefined,
+): boolean {
+  if (!execSql) return false;
+  const role = cachedDestinationRole(execSql, container);
+  return role !== undefined && isVerifiedSessionRootRole(role, userId);
+}
+
+/**
+ * Whether a remotely hydrated system container has a cached verified role
+ * proving both it and its ancestor root were created by `userId` under
+ * `expectedRootId` for `expectedSlot`.
+ */
+export function isVerifiedSessionSystemContainer(
+  execSql: ExecSql | undefined,
+  container: DestinationIdentity,
+  input: {
+    readonly expectedRootId: string | null | undefined;
+    readonly expectedSlot: string;
+    readonly userId: string | null | undefined;
+  },
+): boolean {
+  if (!execSql || !input.userId || !input.expectedRootId) return false;
+  const role = cachedDestinationRole(execSql, container);
+  if (!role) return false;
+  return (
+    role.systemSlot === input.expectedSlot &&
+    role.rootContainerId === input.expectedRootId &&
+    role.parentId === input.expectedRootId &&
+    role.createSignerUserId === input.userId &&
+    role.rootCreateSignerUserId === input.userId
+  );
 }
