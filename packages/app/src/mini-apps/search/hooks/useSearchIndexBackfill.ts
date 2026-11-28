@@ -17,10 +17,10 @@ import {
 
 interface IncrementalSyncRunnerParams {
   readonly bumpRefresh: () => void;
-  readonly dispatchBackfill: Dispatch<SearchBackfillEvent>;
-  readonly ensureDocumentSearchIndex: ReturnType<
+  readonly containerContents: ReturnType<
     typeof useTearleads
-  >["containerContents"]["ensureDocumentSearchIndex"];
+  >["containerContents"];
+  readonly dispatchBackfill: Dispatch<SearchBackfillEvent>;
   readonly logError: (message: string, error: unknown) => void;
   readonly signal: AbortSignal;
 }
@@ -76,7 +76,7 @@ function createIncrementalSearchSyncRunner(
       return;
     }
     inFlight = true;
-    void params
+    void params.containerContents
       .ensureDocumentSearchIndex({
         ...(options.reportProgress
           ? {
@@ -161,10 +161,9 @@ export function useSearchIndexBackfill(): {
     const controller = new AbortController();
     const runner = createIncrementalSearchSyncRunner({
       bumpRefresh: () => setRefreshRevision((value) => value + 1),
+      containerContents: tearleads.containerContents,
       dispatchBackfill,
-      ensureDocumentSearchIndex:
-        tearleads.containerContents.ensureDocumentSearchIndex,
-      logError: appData.util.logError,
+      logError: (message, error) => appData.util.logError(message, error),
       signal: controller.signal,
     });
 
@@ -175,7 +174,7 @@ export function useSearchIndexBackfill(): {
     });
 
     const handleWindowFocus = () => {
-      runner.schedule({ forceRefresh: false, reportProgress: false });
+      runner.schedule({ forceRefresh: true, reportProgress: false });
     };
     window.addEventListener("focus", handleWindowFocus);
 

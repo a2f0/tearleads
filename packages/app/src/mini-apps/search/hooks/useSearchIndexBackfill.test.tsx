@@ -213,7 +213,7 @@ describe("useSearchIndexBackfill", () => {
         return {
           aborted: false,
           indexedCount: 1,
-          indexedThisRun: ensureCalls === 1 ? 0 : 1,
+          indexedThisRun: ensureCalls === 2 ? 1 : 0,
           totalCount: 1,
         };
       },
