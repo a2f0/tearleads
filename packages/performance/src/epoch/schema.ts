@@ -1,11 +1,11 @@
 /**
- * Committed Epoch 2 performance ledger schema.
+ * Committed structured performance ledger schema (Epoch 2+).
  *
  * Raw JSON/JSONL captures stay private under `.test_files/performance/`.
  * Epoch snapshots store only normalized, secret-free numeric and structural
- * metrics under `packages/performance/results/epoch-2/` so longitudinal
+ * metrics under `packages/performance/results/epoch-<n>/` so longitudinal
  * improvements, regressions, and cross-dimension tradeoffs can be analyzed
- * across revisions and pull requests.
+ * across revisions, pull requests, and optimization passes.
  */
 
 export const EPOCH_SCHEMA_VERSION = 1 as const;
@@ -36,7 +36,7 @@ export interface EpochManifestEntry {
 
 export interface EpochManifest {
   readonly schemaVersion: typeof EPOCH_SCHEMA_VERSION;
-  readonly epoch: typeof CURRENT_EPOCH;
+  readonly epoch: number;
   readonly title: string;
   readonly startedAt: string;
   readonly description: string;
@@ -224,7 +224,7 @@ export interface EpochBaselineRow {
 
 export interface EpochSnapshot {
   readonly schemaVersion: typeof EPOCH_SCHEMA_VERSION;
-  readonly epoch: typeof CURRENT_EPOCH;
+  readonly epoch: number;
   readonly id: string;
   readonly label: string;
   readonly kind: EpochEntryKind;

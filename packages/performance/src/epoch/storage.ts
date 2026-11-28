@@ -1,6 +1,8 @@
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import type { Dirent } from "node:fs";
+import { access, mkdir, readdir, readFile, writeFile } from "node:fs/promises";
 import { isAbsolute, join, relative, resolve } from "node:path";
 import {
+  type EpochIndexSummary,
   formatEpochTrendsMarkdown,
   formatResultsIndexMarkdown,
 } from "./markdown";
@@ -35,19 +37,28 @@ import {
   parseScenariosSection,
 } from "./validateSnapshot";
 
-export function epochDir(resultsDir: string): string {
-  return join(resultsDir, `epoch-${CURRENT_EPOCH}`);
+const epochDirPattern = /^epoch-([1-9]\d*)$/u;
+
+export function epochDir(
+  resultsDir: string,
+  epoch: number = CURRENT_EPOCH,
+): string {
+  return join(resultsDir, `epoch-${epoch}`);
 }
 
-function manifestPath(resultsDir: string): string {
-  return join(epochDir(resultsDir), "manifest.json");
+function manifestPath(resultsDir: string, epoch: number): string {
+  return join(epochDir(resultsDir, epoch), "manifest.json");
 }
 
-function defaultManifest(now: string): EpochManifest {
+function defaultManifest(epoch: number, now: string): EpochManifest {
+  const title =
+    epoch === CURRENT_EPOCH
+      ? "Greenfield Protocol, Database & Realtime Optimization Pass"
+      : `Greenfield Protocol, Database & Realtime Optimization Pass (Epoch ${epoch})`;
   return {
     schemaVersion: EPOCH_SCHEMA_VERSION,
-    epoch: CURRENT_EPOCH,
-    title: "Greenfield Protocol, Database & Realtime Optimization Pass",
+    epoch,
+    title,
     startedAt: now,
     description:
       "Structured longitudinal performance snapshots capturing schema, wire, API DB, client SQLite, query plan, multi-party scenario, and scaling probe metrics across greenfield optimization PRs.",
@@ -57,6 +68,50 @@ function defaultManifest(now: string): EpochManifest {
 
 function isErrnoException(error: unknown): error is NodeJS.ErrnoException {
   return typeof error === "object" && error !== null && "code" in error;
+}
+
+async function hasManifestFile(path: string): Promise<boolean> {
+  try {
+    await access(path);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+async function discoverEpochs(resultsDir: string): Promise<number[]> {
+  let entries: Dirent[];
+  try {
+    entries = await readdir(resultsDir, { withFileTypes: true });
+  } catch (error) {
+    if (isErrnoException(error) && error.code === "ENOENT") return [];
+    throw error;
+  }
+  const candidates: number[] = [];
+  for (const entry of entries) {
+    if (!entry.isDirectory()) continue;
+    const match = epochDirPattern.exec(entry.name);
+    if (!match?.[1]) continue;
+    const epoch = Number.parseInt(match[1], 10);
+    if (epoch >= CURRENT_EPOCH) candidates.push(epoch);
+  }
+  const present = await Promise.all(
+    candidates.map(async (epoch) =>
+      (await hasManifestFile(manifestPath(resultsDir, epoch))) ? epoch : null,
+    ),
+  );
+  return present
+    .filter((epoch): epoch is number => epoch !== null)
+    .sort((a, b) => a - b);
+}
+
+export async function resolveTargetEpoch(
+  resultsDir: string,
+  explicitEpoch?: number,
+): Promise<number> {
+  if (explicitEpoch !== undefined) return explicitEpoch;
+  const discovered = await discoverEpochs(resultsDir);
+  return discovered.at(-1) ?? CURRENT_EPOCH;
 }
 
 function requireKind(
@@ -93,13 +148,17 @@ function parseManifestEntry(
   };
 }
 
-function parseEpochManifest(raw: unknown, path: string): EpochManifest {
+function parseEpochManifest(
+  raw: unknown,
+  path: string,
+  expectedEpoch: number,
+): EpochManifest {
   const obj = requireObject(raw, path);
   if (
     Reflect.get(obj, "schemaVersion") !== EPOCH_SCHEMA_VERSION ||
-    Reflect.get(obj, "epoch") !== CURRENT_EPOCH
+    Reflect.get(obj, "epoch") !== expectedEpoch
   ) {
-    throw new Error(`${path} is not a valid Epoch ${CURRENT_EPOCH} manifest.`);
+    throw new Error(`${path} is not a valid Epoch ${expectedEpoch} manifest.`);
   }
   const entries = requireArray(obj, "entries", path).map((entry, idx) =>
     parseManifestEntry(entry, path, idx),
@@ -115,7 +174,7 @@ function parseEpochManifest(raw: unknown, path: string): EpochManifest {
   }
   return {
     schemaVersion: EPOCH_SCHEMA_VERSION,
-    epoch: CURRENT_EPOCH,
+    epoch: expectedEpoch,
     title: requireString(obj, "title", path),
     startedAt: requireString(obj, "startedAt", path),
     description: requireString(obj, "description", path),
@@ -123,18 +182,21 @@ function parseEpochManifest(raw: unknown, path: string): EpochManifest {
   };
 }
 
-export async function loadManifest(resultsDir: string): Promise<EpochManifest> {
-  const path = manifestPath(resultsDir);
+export async function loadManifest(
+  resultsDir: string,
+  epoch: number = CURRENT_EPOCH,
+): Promise<EpochManifest> {
+  const path = manifestPath(resultsDir, epoch);
   let raw: string;
   try {
     raw = await readFile(path, "utf8");
   } catch (error) {
     if (isErrnoException(error) && error.code === "ENOENT") {
-      return defaultManifest(new Date().toISOString());
+      return defaultManifest(epoch, new Date().toISOString());
     }
     throw error;
   }
-  return parseEpochManifest(JSON.parse(raw), path);
+  return parseEpochManifest(JSON.parse(raw), path, epoch);
 }
 
 function parseRuntime(raw: unknown, path: string): EpochRuntimeInfo {
@@ -195,19 +257,23 @@ function parseOptionalSections(
   };
 }
 
-function parseEpochSnapshot(raw: unknown, path: string): EpochSnapshot {
+function parseEpochSnapshot(
+  raw: unknown,
+  path: string,
+  expectedEpoch: number,
+): EpochSnapshot {
   const obj = requireObject(raw, path);
   if (
     Reflect.get(obj, "schemaVersion") !== EPOCH_SCHEMA_VERSION ||
-    Reflect.get(obj, "epoch") !== CURRENT_EPOCH
+    Reflect.get(obj, "epoch") !== expectedEpoch
   ) {
-    throw new Error(`${path} is not a valid Epoch ${CURRENT_EPOCH} snapshot.`);
+    throw new Error(`${path} is not a valid Epoch ${expectedEpoch} snapshot.`);
   }
   const pr = requireOptionalPositiveInt(obj, "pr", path);
   const notes = requireOptionalString(obj, "notes", path);
   return {
     schemaVersion: EPOCH_SCHEMA_VERSION,
-    epoch: CURRENT_EPOCH,
+    epoch: expectedEpoch,
     id: requireString(obj, "id", path),
     label: requireString(obj, "label", path),
     kind: requireKind(obj, path),
@@ -239,13 +305,14 @@ export async function loadAllSnapshots(
   resultsDir: string,
   manifest: EpochManifest,
 ): Promise<EpochSnapshot[]> {
-  const dir = epochDir(resultsDir);
+  const dir = epochDir(resultsDir, manifest.epoch);
   return Promise.all(
     manifest.entries.map(async (entry) => {
       const path = resolveConfinedSnapshotPath(dir, entry.snapshotFile);
       const snapshot = parseEpochSnapshot(
         JSON.parse(await readFile(path, "utf8")),
         path,
+        manifest.epoch,
       );
       if (snapshot.id !== entry.id) {
         throw new Error(
@@ -257,26 +324,77 @@ export async function loadAllSnapshots(
   );
 }
 
+function summarizeManifest(manifest: EpochManifest): EpochIndexSummary {
+  const first = manifest.entries[0];
+  const last = manifest.entries.at(-1);
+  return {
+    epoch: manifest.epoch,
+    title: manifest.title,
+    startedAt: manifest.startedAt,
+    entryCount: manifest.entries.length,
+    baselineRevision: first?.revision ?? null,
+    latestRevision: last?.revision ?? null,
+    latestId: last?.id ?? null,
+    latestKind: last?.kind ?? null,
+  };
+}
+
+interface SnapshotWriteInput {
+  readonly file: string;
+  readonly snapshot: EpochSnapshot;
+}
+
 export async function writeEpochViews(
   resultsDir: string,
   manifest: EpochManifest,
   snapshots: readonly EpochSnapshot[],
+  snapshotWrite?: SnapshotWriteInput,
 ): Promise<void> {
-  const dir = epochDir(resultsDir);
+  // Load and validate sibling epochs before mutating any file on disk.
+  const discovered = await discoverEpochs(resultsDir);
+  const allEpochs = [...new Set([...discovered, manifest.epoch])].sort(
+    (a, b) => b - a,
+  );
+  const manifests = await Promise.all(
+    allEpochs.map((epoch) =>
+      epoch === manifest.epoch
+        ? Promise.resolve(manifest)
+        : loadManifest(resultsDir, epoch),
+    ),
+  );
+  const latestManifest =
+    manifests.find((item) => item.entries.length > 0) ??
+    manifests[0] ??
+    manifest;
+  const latestSnapshots =
+    latestManifest.epoch === manifest.epoch
+      ? snapshots
+      : await loadAllSnapshots(resultsDir, latestManifest);
+  const summaries = manifests
+    .filter((item) => item.entries.length > 0)
+    .map(summarizeManifest);
+
+  const trendsMarkdown = formatEpochTrendsMarkdown(manifest, snapshots);
+  const readmeMarkdown = formatResultsIndexMarkdown(
+    latestManifest,
+    latestSnapshots,
+    summaries,
+  );
+
+  const dir = epochDir(resultsDir, manifest.epoch);
   await mkdir(join(dir, "snapshots"), { recursive: true });
+  if (snapshotWrite) {
+    await writeFile(
+      join(dir, snapshotWrite.file),
+      `${JSON.stringify(snapshotWrite.snapshot, null, 2)}\n`,
+      "utf8",
+    );
+  }
   await writeFile(
-    manifestPath(resultsDir),
+    manifestPath(resultsDir, manifest.epoch),
     `${JSON.stringify(manifest, null, 2)}\n`,
     "utf8",
   );
-  await writeFile(
-    join(dir, "TRENDS.md"),
-    formatEpochTrendsMarkdown(manifest, snapshots),
-    "utf8",
-  );
-  await writeFile(
-    join(resultsDir, "README.md"),
-    formatResultsIndexMarkdown(manifest, snapshots),
-    "utf8",
-  );
+  await writeFile(join(dir, "TRENDS.md"), trendsMarkdown, "utf8");
+  await writeFile(join(resultsDir, "README.md"), readmeMarkdown, "utf8");
 }

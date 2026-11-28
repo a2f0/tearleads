@@ -1,8 +1,9 @@
-import type { EpochEntryKind } from "./schema";
+import { CURRENT_EPOCH, type EpochEntryKind } from "./schema";
 
 export type EpochOptions =
   | {
       readonly mode: "record";
+      readonly epoch?: number;
       readonly id: string;
       readonly label: string;
       readonly kind: EpochEntryKind;
@@ -21,6 +22,9 @@ export type EpochOptions =
     }
   | {
       readonly mode: "analyze";
+      readonly epoch?: number;
+      readonly fromEpoch?: number;
+      readonly toEpoch?: number;
       readonly from?: string;
       readonly to?: string;
       readonly json: boolean;
@@ -28,13 +32,19 @@ export type EpochOptions =
     }
   | {
       readonly mode: "render";
+      readonly epoch?: number;
       readonly resultsDir?: string;
     };
 
 export const epochUsage = `Usage:
-  bun run perf:epoch record --id <id> --label <text> [options]
-  bun run perf:epoch analyze [--from <id>] [--to <id>] [--json]
-  bun run perf:epoch render
+  bun run perf:epoch record [--epoch <n>] --id <id> --label <text> [options]
+  bun run perf:epoch analyze [--epoch <n>] [--from-epoch <n>] [--to-epoch <n>] [--from <id>] [--to <id>] [--json]
+  bun run perf:epoch render [--epoch <n>]
+
+Epoch selection:
+  --epoch <n>           Target epoch integer >= ${CURRENT_EPOCH} (default: latest existing epoch, or ${CURRENT_EPOCH})
+  --from-epoch <n>      Analyze source epoch (default: --epoch / latest)
+  --to-epoch <n>        Analyze target epoch (default: --epoch / latest)
 
 Record options:
   --id <id>             Unique checkpoint slug (e.g. 000-baseline, 001-fix-3289)
@@ -74,6 +84,14 @@ function parsePositiveInt(raw: string, flag: string): number {
   return Number.parseInt(raw, 10);
 }
 
+function parseEpochNumber(raw: string, flag: string): number {
+  const parsed = parsePositiveInt(raw, flag);
+  if (parsed < CURRENT_EPOCH) {
+    throw new Error(`${flag} must be an integer >= ${CURRENT_EPOCH}.`);
+  }
+  return parsed;
+}
+
 function parseIssueList(raw: string): number[] {
   return raw
     .split(",")
@@ -97,36 +115,13 @@ function parseKind(raw: string): EpochEntryKind {
 function parseRenderOptions(
   rest: readonly string[],
 ): Extract<EpochOptions, { mode: "render" }> {
+  let epoch: number | undefined;
   let resultsDir: string | undefined;
   for (let i = 0; i < rest.length; i += 1) {
     const arg = rest[i];
-    if (arg === "--results-dir") {
-      resultsDir = nextValue(rest, i, arg);
+    if (arg === "--epoch") {
+      epoch = parseEpochNumber(nextValue(rest, i, arg), arg);
       i += 1;
-    } else {
-      throw new Error(`Unknown option: ${arg}`);
-    }
-  }
-  return { mode: "render", ...(resultsDir ? { resultsDir } : {}) };
-}
-
-function parseAnalyzeOptions(
-  rest: readonly string[],
-): Extract<EpochOptions, { mode: "analyze" }> {
-  let from: string | undefined;
-  let to: string | undefined;
-  let json = false;
-  let resultsDir: string | undefined;
-  for (let i = 0; i < rest.length; i += 1) {
-    const arg = rest[i];
-    if (arg === "--from") {
-      from = nextValue(rest, i, arg);
-      i += 1;
-    } else if (arg === "--to") {
-      to = nextValue(rest, i, arg);
-      i += 1;
-    } else if (arg === "--json") {
-      json = true;
     } else if (arg === "--results-dir") {
       resultsDir = nextValue(rest, i, arg);
       i += 1;
@@ -135,8 +130,47 @@ function parseAnalyzeOptions(
     }
   }
   return {
+    mode: "render",
+    ...(epoch !== undefined ? { epoch } : {}),
+    ...(resultsDir ? { resultsDir } : {}),
+  };
+}
+
+const analyzeStringFlags = new Set(["--from", "--to", "--results-dir"]);
+const analyzeEpochFlags = new Set(["--epoch", "--from-epoch", "--to-epoch"]);
+
+function parseAnalyzeOptions(
+  rest: readonly string[],
+): Extract<EpochOptions, { mode: "analyze" }> {
+  const strings = new Map<string, string>();
+  const epochs = new Map<string, number>();
+  let json = false;
+  for (let i = 0; i < rest.length; i += 1) {
+    const arg = rest[i] ?? "";
+    if (arg === "--json") {
+      json = true;
+    } else if (analyzeStringFlags.has(arg)) {
+      strings.set(arg, nextValue(rest, i, arg));
+      i += 1;
+    } else if (analyzeEpochFlags.has(arg)) {
+      epochs.set(arg, parseEpochNumber(nextValue(rest, i, arg), arg));
+      i += 1;
+    } else {
+      throw new Error(`Unknown option: ${arg}`);
+    }
+  }
+  const epoch = epochs.get("--epoch");
+  const fromEpoch = epochs.get("--from-epoch");
+  const toEpoch = epochs.get("--to-epoch");
+  const from = strings.get("--from");
+  const to = strings.get("--to");
+  const resultsDir = strings.get("--results-dir");
+  return {
     mode: "analyze",
     json,
+    ...(epoch !== undefined ? { epoch } : {}),
+    ...(fromEpoch !== undefined ? { fromEpoch } : {}),
+    ...(toEpoch !== undefined ? { toEpoch } : {}),
     ...(from ? { from } : {}),
     ...(to ? { to } : {}),
     ...(resultsDir ? { resultsDir } : {}),
@@ -196,36 +230,52 @@ function requireIdAndLabel(strings: ReadonlyMap<string, string>) {
 function isRecordFlag(arg: string): boolean {
   return (
     recordStringFlags.has(arg) ||
+    arg === "--epoch" ||
     arg === "--kind" ||
     arg === "--pr" ||
     arg === "--issues"
   );
 }
 
+interface RecordMutableFlags {
+  epoch?: number;
+  kind: EpochEntryKind;
+  pr?: number;
+  readonly issues: number[];
+}
+
+function applyRecordFlag(
+  arg: string,
+  value: string,
+  strings: Map<string, string>,
+  flags: RecordMutableFlags,
+): void {
+  if (recordStringFlags.has(arg)) strings.set(arg, value);
+  else if (arg === "--epoch") flags.epoch = parseEpochNumber(value, arg);
+  else if (arg === "--kind") flags.kind = parseKind(value);
+  else if (arg === "--pr") flags.pr = parsePositiveInt(value, arg);
+  else if (arg === "--issues") flags.issues.push(...parseIssueList(value));
+}
+
 function parseRecordOptions(
   rest: readonly string[],
 ): Extract<EpochOptions, { mode: "record" }> {
   const strings = new Map<string, string>();
-  let kind: EpochEntryKind = "checkpoint";
-  let pr: number | undefined;
-  const issues: number[] = [];
+  const flags: RecordMutableFlags = { kind: "checkpoint", issues: [] };
 
   for (let i = 0; i < rest.length; i += 2) {
     const arg = rest[i] ?? "";
     if (!isRecordFlag(arg)) throw new Error(`Unknown option: ${arg}`);
-    const value = nextValue(rest, i, arg);
-    if (recordStringFlags.has(arg)) strings.set(arg, value);
-    else if (arg === "--kind") kind = parseKind(value);
-    else if (arg === "--pr") pr = parsePositiveInt(value, arg);
-    else if (arg === "--issues") issues.push(...parseIssueList(value));
+    applyRecordFlag(arg, nextValue(rest, i, arg), strings, flags);
   }
 
   return {
     mode: "record",
+    ...(flags.epoch !== undefined ? { epoch: flags.epoch } : {}),
     ...requireIdAndLabel(strings),
-    kind,
-    issues: [...new Set(issues)].sort((a, b) => a - b),
-    ...(pr !== undefined ? { pr } : {}),
+    kind: flags.kind,
+    issues: [...new Set(flags.issues)].sort((a, b) => a - b),
+    ...(flags.pr !== undefined ? { pr: flags.pr } : {}),
     ...pickRecordPaths(strings),
   };
 }

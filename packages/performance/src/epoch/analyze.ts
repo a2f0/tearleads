@@ -27,6 +27,8 @@ export interface DimensionTradeoff {
 }
 
 export interface EpochComparison {
+  readonly beforeEpoch: number;
+  readonly afterEpoch: number;
   readonly beforeId: string;
   readonly afterId: string;
   readonly beforeRevision: string;
@@ -142,7 +144,7 @@ function detectTradeoffs(
   return tradeoffs;
 }
 
-/** Compares two Epoch 2 snapshots across all shared metrics, surfacing tradeoffs. */
+/** Compares two epoch snapshots across all shared metrics, surfacing tradeoffs. */
 export function compareSnapshots(
   before: EpochSnapshot,
   after: EpochSnapshot,
@@ -169,6 +171,8 @@ export function compareSnapshots(
   const improvements = metrics.filter((item) => item.verdict === "improved");
   const regressions = metrics.filter((item) => item.verdict === "regressed");
   return {
+    beforeEpoch: before.epoch,
+    afterEpoch: after.epoch,
     beforeId: before.id,
     afterId: after.id,
     beforeRevision: before.revision,
