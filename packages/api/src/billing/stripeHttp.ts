@@ -126,7 +126,12 @@ export async function stripeRequest(input: {
   if (!response.ok) {
     throw new StripeApiError(input.operation, response.status);
   }
-  return response.json();
+  try {
+    return await response.json();
+  } catch (error) {
+    console.error(`Stripe ${input.operation} response decode failure:`, error);
+    throw new StripeApiError(`${input.operation} (invalid response)`, 0);
+  }
 }
 
 async function performStripeFetch(input: {

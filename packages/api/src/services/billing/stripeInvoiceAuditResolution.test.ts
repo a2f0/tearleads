@@ -6,6 +6,7 @@ import { resolveStripeInvoiceAuditInput } from "./stripeInvoiceAudit";
 const BINDING: StripeSubscriptionBinding = {
   billingPeriodEndsAt: new Date("2026-08-01T00:00:00.000Z"),
   billingPeriodStartsAt: new Date("2026-07-01T00:00:00.000Z"),
+  cancelAtPeriodEnd: false,
   currency: "usd",
   customerEmail: "buyer@example.com",
   customerId: "cus_1",

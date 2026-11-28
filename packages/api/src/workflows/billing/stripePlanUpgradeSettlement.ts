@@ -85,6 +85,14 @@ export async function runFinishStripePlanUpgradeWorkflow(
       return;
     }
     const leased = seats.leaseId === input.leaseId;
+    // If the lease lapsed before anyone recorded this paid upgrade, raise
+    // `desiredRenewalQuantity` alongside `appliedPaidCapacity` so the worker
+    // never interprets `appliedPaidCapacity === target` as a scheduled downgrade
+    // back to the smaller pre-upgrade renewal plan. When the upgrade was already
+    // recorded (`seats.appliedPaidCapacity >= target`), preserve whatever newer
+    // renewal choice an administrator may have scheduled since.
+    const recordUnrecordedRenewal =
+      !leased && seats.appliedPaidCapacity < target;
     await tx
       .update(organizationBillingStripeSeats)
       .set({
@@ -101,7 +109,14 @@ export async function runFinishStripePlanUpgradeWorkflow(
               observedQuantity: target,
               priceId: input.priceId,
             }
-          : {}),
+          : recordUnrecordedRenewal
+            ? {
+                desiredRenewalQuantity: Math.max(
+                  seats.desiredRenewalQuantity,
+                  target,
+                ),
+              }
+            : {}),
       })
       .where(eq(organizationBillingStripeSeats.id, seats.id));
     // A Stripe-store grant records its Stripe Price as the product, which a

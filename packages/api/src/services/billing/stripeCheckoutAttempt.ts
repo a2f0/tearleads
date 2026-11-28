@@ -6,7 +6,7 @@ import {
 } from "../../billing/stripeApi";
 import {
   expireCheckoutSession,
-  expireStaleCheckoutSessions,
+  retireStaleCheckoutSessions,
   voidReplacedCheckout,
   voidStaleInlineCheckouts,
 } from "../../billing/stripeCheckoutVoid";
@@ -50,11 +50,12 @@ export async function requireOfferedPlan(
  */
 export async function retireOtherCheckouts(input: {
   readonly attemptId: string;
+  readonly canonicalReturnUrl?: string;
   readonly customerId: string;
   readonly db: ApiDatabase;
   readonly organizationId: string;
   readonly stripe: StripeApiDeps;
-}): Promise<void> {
+}): Promise<"retired" | "return_url_mismatch"> {
   const stale = {
     customerId: input.customerId,
     currentAttemptId: input.attemptId,
@@ -62,15 +63,23 @@ export async function retireOtherCheckouts(input: {
       (await readStripeCheckoutAttemptId(input.db, input.organizationId)) ===
       input.attemptId,
   };
-  const retired =
-    (await voidStaleInlineCheckouts(stale, input.stripe)) &&
-    (await expireStaleCheckoutSessions(
-      { ...stale, now: new Date() },
-      input.stripe,
-    ));
-  if (!retired) {
+  if (!(await voidStaleInlineCheckouts(stale, input.stripe))) {
     throw stripeCheckoutInProgress();
   }
+  const sessionOutcome = await retireStaleCheckoutSessions(
+    {
+      ...stale,
+      ...(input.canonicalReturnUrl !== undefined
+        ? { canonicalReturnUrl: input.canonicalReturnUrl }
+        : {}),
+      now: new Date(),
+    },
+    input.stripe,
+  );
+  if (sessionOutcome === "conflict") {
+    throw stripeCheckoutInProgress();
+  }
+  return sessionOutcome;
 }
 
 /**

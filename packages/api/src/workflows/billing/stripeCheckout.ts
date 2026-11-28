@@ -37,10 +37,14 @@ interface StripeCheckoutBillingState {
   readonly status: OrganizationBillingStatus;
 }
 
-const INLINE_ATTEMPT_MS = 24 * 60 * 60 * 1_000;
+// Stripe expires unpaid `default_incomplete` subscriptions after 23 hours;
+// keep the local reservation shorter so retries rotate before `incomplete_expired`.
+const INLINE_ATTEMPT_MS = 22 * 60 * 60 * 1_000;
 const HOSTED_ATTEMPT_MS = 50 * 60 * 1_000;
 const HOSTED_EXPIRY_SAFETY_MS = 5 * 60 * 1_000;
-const HOSTED_MIN_PROVIDER_REMAINING_MS = 30 * 60 * 1_000;
+// Stripe requires hosted Checkout Session `expires_at` >= 30 minutes ahead;
+// add a 60s buffer for pre-session Stripe HTTP calls before creation.
+const HOSTED_MIN_PROVIDER_REMAINING_MS = 31 * 60 * 1_000;
 
 export function stripeCheckoutInProgress(): OrganizationManagerError {
   return new OrganizationManagerError(
@@ -136,6 +140,7 @@ function resolveActiveStripeCheckoutAttempt(input: {
   readonly billing: StripeCheckoutBillingState;
   readonly mode: StripeCheckoutMode;
   readonly now: Date;
+  readonly rotateAttemptId?: string | undefined;
   readonly seatQuantity: number;
   readonly sessionUserId: string;
 }): StripeCheckoutAttempt | null {
@@ -152,14 +157,13 @@ function resolveActiveStripeCheckoutAttempt(input: {
   ) {
     throw stripeCheckoutInProgress();
   }
-  // The same buyer choosing another plan or the other way to pay rotates the
-  // attempt: before the new checkout is offered, the service retires every
-  // other attempt's unpaid checkout in Stripe, voiding an inline
-  // subscription's first invoice or expiring a hosted Session, and a payment
-  // that already went through keeps the 409.
+  // The same buyer choosing another plan, another way to pay, or a different
+  // hosted return URL rotates the attempt: before the new checkout is offered,
+  // the service retires every other attempt's unpaid checkout in Stripe.
   if (
     input.billing.attemptMode !== input.mode ||
-    input.billing.attemptSeatQuantity !== input.seatQuantity
+    input.billing.attemptSeatQuantity !== input.seatQuantity ||
+    (input.rotateAttemptId !== undefined && input.rotateAttemptId === attemptId)
   ) {
     return null;
   }
@@ -284,6 +288,12 @@ export async function runRequireCheckoutEligibleWorkflow(
       if (!row) {
         throw new OrganizationManagerError("Organization not found", 404);
       }
+      if (row.status === "deleting" || row.status === "purged") {
+        throw new OrganizationManagerError(
+          "Organization purge is terminal; provision a replacement organization",
+          409,
+        );
+      }
       if (row.status === "active" && purpose === "checkout") {
         throw new OrganizationManagerError(
           "The organization already has an active subscription",
@@ -323,6 +333,8 @@ export interface AcquireStripeCheckoutAttemptOptions {
   readonly now?: Date;
   /** The plan the buyer chose; the attempt reserves its capacity. */
   readonly plan: SyncBillingTier;
+  /** Rotate if this exact attempt id is still active for the same buyer. */
+  readonly rotateAttemptId?: string;
 }
 
 /** The chosen plan is not offered to the organization now. */
@@ -357,6 +369,7 @@ export async function runAcquireStripeCheckoutAttemptWorkflow(
     createAttemptId = randomUUID,
     now = new Date(),
     plan,
+    rotateAttemptId,
   }: AcquireStripeCheckoutAttemptOptions,
 ): Promise<StripeCheckoutAttempt> {
   return withOrganizationAdminTransaction(
@@ -375,6 +388,7 @@ export async function runAcquireStripeCheckoutAttemptWorkflow(
         billing,
         mode,
         now,
+        rotateAttemptId,
         seatQuantity,
         sessionUserId,
       });

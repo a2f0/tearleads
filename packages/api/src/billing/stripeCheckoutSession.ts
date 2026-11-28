@@ -14,9 +14,11 @@ import { getStripeSyncOption } from "./stripePrice";
  * the full URL. Falls back to the input if it does not parse (already
  * origin-validated upstream). The buyer still lands on the billing page.
  */
-function canonicalizeReturnUrl(returnUrl: string): string {
+export function canonicalizeReturnUrl(returnUrl: string): string {
   try {
     const url = new URL(returnUrl);
+    url.username = "";
+    url.password = "";
     url.search = "";
     url.hash = "";
     return url.toString();

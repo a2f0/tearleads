@@ -12,6 +12,7 @@ function binding(
   return {
     billingPeriodEndsAt: null,
     billingPeriodStartsAt: null,
+    cancelAtPeriodEnd: false,
     currency: null,
     customerEmail: null,
     customerId: "cus_1",
