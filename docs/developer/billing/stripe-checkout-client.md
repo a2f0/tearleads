@@ -50,13 +50,12 @@ the element mounted for correction, and the next Pay for the same plan resumes
 the same subscription; cancel or unmount discards in-flight mount work. On boot
 after a 3-D Secure redirect, the web shell strips Stripe's redirect query
 parameters (`payment_intent`, `payment_intent_client_secret`,
-`redirect_status`) from the URL. The web shell also ships strict Content
-Security Policy `_headers` via
-[`deployAppWeb.sh`](../../../packages/app-web/scripts/deployAppWeb.sh)
-allowing Stripe's script, frame, and API origins (`https://js.stripe.com`,
-`https://*.js.stripe.com`, `https://hooks.stripe.com`,
-`https://api.stripe.com`), and validates hosted Checkout URLs strictly to
-`https://checkout.stripe.com` before navigation.
+`redirect_status`) from the URL.
+
+The web shell ships strict Content Security Policy `_headers` via
+[`deployAppWeb.sh`](../../../packages/app-web/scripts/deployAppWeb.sh) for
+Stripe's script, frame, and API origins, and validates hosted Checkout URLs
+strictly to `https://checkout.stripe.com` before navigation.
 
 Stripe's Contact Details Element mounts above the Payment Element inside the
 same Stripe Elements group to collect the required billing email while the

@@ -63,9 +63,9 @@ user-confirmed recovery flow instead:
 RevenueCat `TRANSFER` webhooks use the same verified claim workflow. Transfer
 events do not include `app_user_id`; the server resolves the registered
 Tearleads user from `transferred_to`, then queries RevenueCat before changing
-billing. Events older than 24 hours are ignored without claiming, so stale
-delayed transfers cannot displace a newer binding. Billing history shows
-`TRANSFER_OUT` on the source and `TRANSFER_IN` on the destination.
+billing. An unconfirmed transfer is retried for 24 hours, then recorded as
+ignored. Billing history shows `TRANSFER_OUT` on the source and `TRANSFER_IN`
+on the destination.
 
 The PostgreSQL schema enforces one owner per provider subscription with a unique
 index. One store subscription funds one organization even when Apple or Google

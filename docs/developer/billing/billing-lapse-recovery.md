@@ -5,11 +5,12 @@
 [entitlement](./revenuecat-billing.md#entitlement) ends and the 30-day grace
 period (`LAPSED_BILLING_PURGE_GRACE_MS`) expires.
 
-- `disabled`: sync writes (including blob multipart staging, which returns `402`
-  and caps active stages at 32 per organization when sync is enabled) are
-  rejected, but read-only [document](../../glossary/content.md#document) pulls
-  remain available during the 30-day grace period. An active unpaid checkout
-  attempt defers purge claims until the attempt expires.
+- `disabled`: sync writes (including blob multipart staging, which returns
+  `402`) are rejected, but read-only [document](../../glossary/content.md#document)
+  pulls remain available during the 30-day grace period. An active unpaid
+  checkout attempt defers purge claims until the attempt expires. (While sync is
+  enabled, open blob multipart stages are capped at 32 per user, returning
+  `409` above that limit.)
 - `deleting`: the purge worker owns the organization. Every document sync
   request, including a pull, is rejected. The client may clear that
   organization's remote-derived state, but it keeps local
