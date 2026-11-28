@@ -1,7 +1,7 @@
 import type { ContainerContentsPersistence } from "../containerPersistence";
 import type { ContainerState } from "../remoteHydration";
 import { hasRemoteContainerMetadataState } from "../remoteHydration/reconciliation";
-import { isVerifiedLocalRootReconciliationTarget } from "../remoteHydration/rootFold/reconciliationTargets";
+import { verifyLocalRootReconciliationTarget } from "../remoteHydration/rootFold/reconciliationTargets";
 import type {
   ContainerContentsRootAdopter,
   ContainerContentsWorkflowRuntime,
@@ -13,7 +13,8 @@ export type StaleRootRecoveryStatus =
   | "context-changed"
   | "not-needed"
   | "reassigned"
-  | "unsupported";
+  | "unsupported"
+  | "unverified-target";
 
 interface StaleRootRecoveryResult {
   readonly candidateCount: number;
@@ -199,10 +200,16 @@ export async function recoverStaleSessionRoot(
   if (!isRecoveryContextActive(state, isCurrent, recoveryContext)) {
     return { candidateCount: 0, reassigned: false, status: "context-changed" };
   }
-  if (
-    !(await isVerifiedLocalRootReconciliationTarget({ remoteRootState, state }))
-  ) {
-    return { candidateCount: 0, reassigned: false, status: "ambiguous" };
+  const verification = await verifyLocalRootReconciliationTarget({
+    remoteRootState,
+    state,
+  });
+  if (verification !== "verified") {
+    return {
+      candidateCount: 1,
+      reassigned: false,
+      status: verification === "rejected" ? "unverified-target" : "ambiguous",
+    };
   }
   if (!isRecoveryContextActive(state, isCurrent, recoveryContext)) {
     return { candidateCount: 0, reassigned: false, status: "context-changed" };

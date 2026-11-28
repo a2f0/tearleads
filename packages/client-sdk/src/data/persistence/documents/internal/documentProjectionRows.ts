@@ -17,7 +17,6 @@ import type { StoredDocumentRecord } from "../types";
 interface SelectedDocumentProjection {
   localId: string | null;
   documentId: string | null;
-  recoveryDocumentId?: string | null | undefined;
   containerId: string | null;
   documentKind: StoredDocumentKind;
   title: string;
@@ -46,7 +45,6 @@ interface SelectedDocumentProjectionTimestamp {
 export const documentSummarySelection = {
   localId: documentProjection.localId,
   documentId: documentProjection.documentId,
-  recoveryDocumentId: documents.recoveryDocumentId,
   containerId: documentProjection.containerId,
   documentKind: documentProjection.documentKind,
   title: documentProjection.title,
@@ -72,9 +70,6 @@ export function mapDocumentSummary(
     containerId: row.containerId,
     documentKind: row.documentKind,
     documentId: row.documentId,
-    ...(row.recoveryDocumentId
-      ? { recoveryDocumentId: row.recoveryDocumentId }
-      : {}),
     title: getProjectionTitle(row),
     updatedAt: row.updatedAt,
   };
@@ -93,9 +88,6 @@ export function toDocumentSummary(
     containerId: record.containerId,
     documentKind: record.documentKind ?? DEFAULT_DOCUMENT_KIND,
     documentId: record.documentId,
-    ...(record.recoveryDocumentId
-      ? { recoveryDocumentId: record.recoveryDocumentId }
-      : {}),
     title: record.title ?? deriveStoredDocumentTitle(record.text),
     updatedAt,
   };

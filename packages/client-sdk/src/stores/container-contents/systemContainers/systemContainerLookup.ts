@@ -1,5 +1,9 @@
 import type { ContainerSystemSlot } from "@tearleads/validators/containerSystemSlot";
-import { cachedDestinationRole } from "../../../workflows/container-contents/remoteHydration/destination/destinationRoleCache";
+import {
+  cachedDestinationRole,
+  isVerifiedSessionRootRole,
+} from "../../../workflows/container-contents/remoteHydration/destination/destinationRoleCache";
+import { hasRemoteContainerMetadataState } from "../../../workflows/container-contents/remoteHydration/reconciliation";
 import type { ContainerState } from "../syncAgent";
 import type { ContainerContentsStoreState } from "../types";
 
@@ -25,18 +29,19 @@ function isEligibleAcknowledgedSessionRoot(
   if (candidate.container.effectiveAccessLevel !== "admin") {
     return false;
   }
+  // A device-first local root has never been hydrated from the server, so it
+  // cannot be a shared root created by another user.
+  if (!hasRemoteContainerMetadataState(candidate)) {
+    return true;
+  }
   const execSql = state.runtime.infra?.execSql;
   if (!execSql) {
-    return true;
+    return false;
   }
   const role = cachedDestinationRole(execSql, candidate.container);
-  if (!role) {
-    return true;
-  }
   return (
-    role.parentId === null &&
-    role.systemSlot === null &&
-    role.createSignerUserId === state.runtime.auth.userId
+    role !== undefined &&
+    isVerifiedSessionRootRole(role, state.runtime.auth.userId)
   );
 }
 

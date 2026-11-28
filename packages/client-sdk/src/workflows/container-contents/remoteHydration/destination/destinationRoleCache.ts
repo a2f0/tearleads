@@ -1,3 +1,4 @@
+import { KeyingVerificationError } from "@tearleads/crypto";
 import type { ExecSql } from "../../../../data/sqlite/sqlSchema";
 import type { RemoteContainer } from "../types";
 
@@ -69,4 +70,48 @@ export function rememberDestinationRole(
     if (oldest !== undefined) roles.delete(oldest);
   }
   roles.set(key, role);
+}
+
+/**
+ * Whether a verified destination role belongs to a personal root whose epoch-1
+ * `container.create` was signed by `sessionUserId`.
+ */
+export function isVerifiedSessionRootRole(
+  role: DestinationRole,
+  sessionUserId: string | null | undefined,
+): boolean {
+  return (
+    Boolean(sessionUserId) &&
+    role.parentId === null &&
+    role.systemSlot === null &&
+    role.createSignerUserId === sessionUserId
+  );
+}
+
+/**
+ * Throws a typed `KeyingVerificationError` when a verified destination role is
+ * not a root whose epoch-1 `container.create` was signed by `sessionUserId`.
+ */
+export function assertVerifiedSessionRootRole(
+  role: DestinationRole,
+  sessionUserId: string | null | undefined,
+): void {
+  if (role.parentId !== null) {
+    throw new KeyingVerificationError(
+      "object_mismatch",
+      "session root reconciliation target is not a verified root",
+    );
+  }
+  if (role.systemSlot !== null) {
+    throw new KeyingVerificationError(
+      "object_mismatch",
+      "acknowledged session root cannot be a system container",
+    );
+  }
+  if (!sessionUserId || role.createSignerUserId !== sessionUserId) {
+    throw new KeyingVerificationError(
+      "signer_mismatch",
+      "acknowledged session root was not created by the session user",
+    );
+  }
 }

@@ -173,7 +173,10 @@ export async function recoverStoreStaleRoot(
     return "context-changed";
   }
   logStaleRootRecoveryResult(state, runtime, result);
-  if (result.status === "context-changed") {
+  if (
+    result.status === "context-changed" ||
+    result.status === "unverified-target"
+  ) {
     rejectedAdoptionRuntime.set(state, runtime);
   } else {
     rejectedAdoptionRuntime.delete(state);

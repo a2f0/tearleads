@@ -20,6 +20,7 @@ import {
 import type { RemoteContainer, RemoteContainerHydrationState } from "../types";
 import type { PrefetchedDestinationProjection } from "./destinationPrefetch";
 import {
+  assertVerifiedSessionRootRole,
   cachedDestinationRole,
   type DestinationRole,
   rememberDestinationRole,
@@ -86,32 +87,6 @@ async function destinationRoleFromPath(input: {
   };
 }
 
-/**
- * The session's root id arrives in an unsigned login response, so the root it
- * names must prove it belongs to this user: every acknowledged organization was
- * created by the session user, whose device signed the root's `container.create`.
- * A verified root created by anyone else is a substitution, never the merge
- * target for pre-login local content, whatever grants it carries. The check
- * runs on cache reuse too, since the cache is not scoped to the session user.
- */
-function assertRootCreatedBySessionUser(
-  role: DestinationRole,
-  runtime: RemoteContainerHydrationState["runtime"],
-): void {
-  if (role.systemSlot !== null) {
-    throw new KeyingVerificationError(
-      "object_mismatch",
-      "acknowledged session root cannot be a system container",
-    );
-  }
-  if (role.createSignerUserId !== runtime.auth.userId) {
-    throw new KeyingVerificationError(
-      "signer_mismatch",
-      "acknowledged session root was not created by the session user",
-    );
-  }
-}
-
 function assertAcknowledgedRootSigner(input: {
   listed: DestinationIdentity;
   role: DestinationRole;
@@ -121,7 +96,7 @@ function assertAcknowledgedRootSigner(input: {
   if (role.parentId !== null || listed.id !== runtime.auth.rootContainerId) {
     return;
   }
-  assertRootCreatedBySessionUser(role, runtime);
+  assertVerifiedSessionRootRole(role, runtime.auth.userId);
 }
 
 /**

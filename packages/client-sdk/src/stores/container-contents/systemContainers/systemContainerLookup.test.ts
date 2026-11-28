@@ -127,7 +127,7 @@ test("root selection excludes organization metadata even when it is the only roo
   expect(findRootContainerState(state)).toBe(personal);
 });
 
-test("findRootContainerState refuses an acknowledged root that is non-admin or created by another user", () => {
+test("findRootContainerState refuses an acknowledged root that is non-admin, uncached, or created by another user", () => {
   const runtime = createContainerContentsTestRuntime({
     domainScope: createDomainScope(),
     execSql: async () => [],
@@ -155,8 +155,12 @@ test("findRootContainerState refuses an acknowledged root that is non-admin or c
   state.containersById.set(sharedWriteRoot.container.id, sharedWriteRoot);
   expect(findRootContainerState(state)).toBe(localRoot);
 
-  // Even a co-admin root created by another user must be refused once its role is cached.
+  // An admin acknowledged root with no cached verified role (e.g. cold start)
+  // must fail closed and fall back to the pre-auth root.
   sharedWriteRoot.container.effectiveAccessLevel = "admin";
+  expect(findRootContainerState(state)).toBe(localRoot);
+
+  // Even a co-admin root created by another user must be refused once its role is cached.
   rememberDestinationRole(runtime.infra.execSql, sharedWriteRoot.container, {
     createSignerUserId: "attacker-user",
     metadataDocumentId: "attacker-root-metadata",
@@ -168,4 +172,17 @@ test("findRootContainerState refuses an acknowledged root that is non-admin or c
     systemSlot: null,
   });
   expect(findRootContainerState(state)).toBe(localRoot);
+
+  // Once a verified role created by the session user is cached, it is accepted.
+  rememberDestinationRole(runtime.infra.execSql, sharedWriteRoot.container, {
+    createSignerUserId: "victim-user",
+    metadataDocumentId: "attacker-root-metadata",
+    parentId: null,
+    rootContainerId: "attacker-root",
+    rootCreateManifestHash: "attacker-root-genesis",
+    rootCreateSignerUserId: "victim-user",
+    rootMetadataDocumentId: "attacker-root-metadata",
+    systemSlot: null,
+  });
+  expect(findRootContainerState(state)).toBe(sharedWriteRoot);
 });

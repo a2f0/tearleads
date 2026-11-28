@@ -94,9 +94,9 @@ test("stale root recovery rejects a co-admin shared root created by another user
   });
 
   await expect(recoverStaleSessionRoot(fixture.state)).resolves.toEqual({
-    candidateCount: 0,
+    candidateCount: 1,
     reassigned: false,
-    status: "ambiguous",
+    status: "unverified-target",
   });
   expect(fixture.adoptions).toEqual([]);
   expect(fixture.reassignments).toEqual([]);
@@ -112,7 +112,7 @@ test("stale root recovery refuses an acknowledged root whose verified role is no
   const fixture = createCreatorGateFixture("uncached-root");
 
   await expect(recoverStaleSessionRoot(fixture.state)).resolves.toEqual({
-    candidateCount: 0,
+    candidateCount: 1,
     reassigned: false,
     status: "ambiguous",
   });

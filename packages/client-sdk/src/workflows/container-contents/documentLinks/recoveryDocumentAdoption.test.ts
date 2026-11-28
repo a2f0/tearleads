@@ -106,13 +106,11 @@ test("discovery defers unsynced recovery documents instead of overwriting or dup
         containerId: victimContainerId,
         documentId: null,
         id: sameIdDoc,
-        recoveryDocumentId: sameIdDoc,
       }),
       expect.objectContaining({
         containerId: victimContainerId,
         documentId: null,
         id: distinctLocalId,
-        recoveryDocumentId: distinctRemoteId,
       }),
     ]);
 

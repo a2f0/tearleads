@@ -423,3 +423,54 @@ test("stale root recovery retries a rejected adoption only after a runtime updat
   await expect(recoverStoreStaleRoot(state)).resolves.toBe("context-changed");
   expect(reassignmentCount).toBe(2);
 });
+
+test("stale root recovery stops repeating signer_mismatch incidents for the same runtime", async () => {
+  const incidents: unknown[] = [];
+  const execSql = (() => Promise.resolve([])) as ExecSql;
+  const root = remoteRoot("remote-root");
+  rememberDestinationRole(execSql, root.container, {
+    createSignerUserId: "attacker-user",
+    metadataDocumentId: "remote-root-metadata",
+    parentId: null,
+    rootContainerId: "remote-root",
+    rootCreateManifestHash: "attacker-root-genesis",
+    rootCreateSignerUserId: "attacker-user",
+    rootMetadataDocumentId: "remote-root-metadata",
+    systemSlot: null,
+  });
+  const runtime = {
+    adoptRootContainer: () => true,
+    auth: {
+      rootContainerId: "remote-root",
+      defaultOrganizationId: "organization-1",
+      isAuthenticated: true,
+      organizationId: "organization-1",
+      userId: "user-1",
+    },
+    infra: { execSql },
+    state: {
+      containerId: "stale-root",
+      domainScope: createDomainScope(),
+    },
+    util: {
+      log: () => {},
+      reportSecurityIncident: async (error: unknown) => {
+        incidents.push(error);
+      },
+    },
+  } as unknown as ContainerContentsStoreWorkflowRuntime;
+  const state = {
+    containersById: new Map<string, ContainerState>([["remote-root", root]]),
+    documentStoresNeedPriming: false,
+    persistence: {
+      ...defaultContainerContentsPersistence,
+      containerExists: async () => false,
+    },
+    rootLaneHydrated: true,
+    runtime,
+  };
+
+  await expect(recoverStoreStaleRoot(state)).resolves.toBe("unverified-target");
+  await expect(recoverStoreStaleRoot(state)).resolves.toBe("not-needed");
+  expect(incidents).toHaveLength(1);
+});

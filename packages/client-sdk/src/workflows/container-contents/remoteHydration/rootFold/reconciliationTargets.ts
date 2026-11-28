@@ -1,7 +1,15 @@
 import { KeyingVerificationError } from "@tearleads/crypto";
 import { reportKeyingVerificationErrorInCauseChain } from "../../../../data/shared/securityIncidents";
-import { cachedDestinationRole } from "../destination/destinationRoleCache";
+import {
+  assertVerifiedSessionRootRole,
+  cachedDestinationRole,
+} from "../destination/destinationRoleCache";
 import type { ContainerState, RemoteContainerHydrationState } from "../types";
+
+export type LocalRootReconciliationVerification =
+  | "verified"
+  | "uncached"
+  | "rejected";
 
 interface LocalReconciliationState {
   readonly runtime: {
@@ -43,36 +51,19 @@ export function isSessionRootState(
  * also be the verified root whose epoch-1 `container.create` the session user
  * signed.
  */
-export async function isVerifiedLocalRootReconciliationTarget(input: {
+export async function verifyLocalRootReconciliationTarget(input: {
   remoteRootState: ContainerState;
   state: LocalReconciliationState;
-}): Promise<boolean> {
+}): Promise<LocalRootReconciliationVerification> {
   const { remoteRootState, state } = input;
   const { container } = remoteRootState;
   const runtime = state.runtime;
-  if (!isSessionRootState(remoteRootState, state)) return false;
+  if (!isSessionRootState(remoteRootState, state)) return "rejected";
   const role = cachedDestinationRole(runtime.infra.execSql, container);
-  if (!role) return false;
+  if (!role) return "uncached";
   try {
-    if (role.parentId !== null) {
-      throw new KeyingVerificationError(
-        "object_mismatch",
-        "session root reconciliation target is not a verified root",
-      );
-    }
-    if (role.systemSlot !== null) {
-      throw new KeyingVerificationError(
-        "object_mismatch",
-        "acknowledged session root cannot be a system container",
-      );
-    }
-    if (role.createSignerUserId !== runtime.auth.userId) {
-      throw new KeyingVerificationError(
-        "signer_mismatch",
-        "acknowledged session root was not created by the session user",
-      );
-    }
-    return true;
+    assertVerifiedSessionRootRole(role, runtime.auth.userId);
+    return "verified";
   } catch (error) {
     const reported = await reportKeyingVerificationErrorInCauseChain(
       error,
@@ -85,8 +76,15 @@ export async function isVerifiedLocalRootReconciliationTarget(input: {
       },
     );
     if (!reported) throw error;
-    return false;
+    return "rejected";
   }
+}
+
+export async function isVerifiedLocalRootReconciliationTarget(input: {
+  remoteRootState: ContainerState;
+  state: LocalReconciliationState;
+}): Promise<boolean> {
+  return (await verifyLocalRootReconciliationTarget(input)) === "verified";
 }
 
 /**
@@ -106,6 +104,7 @@ export async function isVerifiedLocalSystemReconciliationTarget(input: {
   if (
     expectedSlot === null ||
     !runtime.auth.organizationId ||
+    !runtime.auth.rootContainerId ||
     container.organizationId !== runtime.auth.organizationId
   ) {
     return false;
@@ -120,6 +119,7 @@ export async function isVerifiedLocalSystemReconciliationTarget(input: {
       );
     }
     if (
+      !runtime.auth.userId ||
       role.createSignerUserId !== runtime.auth.userId ||
       role.rootCreateSignerUserId !== runtime.auth.userId
     ) {
@@ -129,9 +129,8 @@ export async function isVerifiedLocalSystemReconciliationTarget(input: {
       );
     }
     if (
-      runtime.auth.rootContainerId &&
-      (role.rootContainerId !== runtime.auth.rootContainerId ||
-        role.parentId !== runtime.auth.rootContainerId)
+      role.rootContainerId !== runtime.auth.rootContainerId ||
+      role.parentId !== role.rootContainerId
     ) {
       throw new KeyingVerificationError(
         "object_mismatch",
