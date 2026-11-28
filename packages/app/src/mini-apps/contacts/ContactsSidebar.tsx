@@ -1,6 +1,8 @@
 import type { BlobStore } from "@tearleads/client-sdk";
-import type { MouseEvent, ReactNode } from "react";
+import { focusSiblingPane } from "@tearleads/windowing";
+import type { KeyboardEvent, MouseEvent, ReactNode } from "react";
 import { AccountBootstrapLoadingPanel } from "../../components/identity/AccountBootstrapLoadingPanel";
+import { useKeyboardListNavigation } from "../../components/mini-app/keyboard/useKeyboardListNavigation";
 import {
   MiniAppSidebar,
   MiniAppStatus,
@@ -73,6 +75,35 @@ function renderContactMetadata(entry: ContactEntries[number]): ReactNode {
   ) : null;
 }
 
+function handleContactsSidebarArrowRight(
+  event: KeyboardEvent<HTMLElement>,
+): boolean {
+  if (
+    event.key === "ArrowRight" &&
+    !event.altKey &&
+    !event.ctrlKey &&
+    !event.metaKey &&
+    !event.shiftKey &&
+    event.currentTarget.closest('[data-keyboard-pane="sidebar"]') !== null &&
+    focusSiblingPane(event.currentTarget, "content")
+  ) {
+    event.preventDefault();
+    event.stopPropagation();
+    return true;
+  }
+  return false;
+}
+
+function blurOtherActiveElement(event: MouseEvent<HTMLButtonElement>) {
+  const activeElement = event.currentTarget.ownerDocument.activeElement;
+  if (
+    activeElement instanceof HTMLElement &&
+    activeElement !== event.currentTarget
+  ) {
+    activeElement.blur();
+  }
+}
+
 function ContactsList({
   bleed = false,
   blobStore,
@@ -90,6 +121,17 @@ function ContactsList({
   const virtualEntries = useMiniAppVirtualRows({
     rowHeight,
     rows: entries,
+  });
+  const keyboard = useKeyboardListNavigation({
+    defaultActiveKey: selectedContactId,
+    frame: virtualEntries.frame,
+    getItemKey: (entry) => entry.id,
+    items: virtualEntries.rows,
+    offset: virtualEntries.offset,
+    primary: true,
+    rowHeight,
+    stickyHeaderSelector: undefined,
+    totalCount: virtualEntries.totalCount,
   });
   const avatarUrlByContactId = useAvatarUrls(entries, blobStore);
   // The roomy list-home rows fit the larger thumbnail; the narrow sidebar
@@ -111,24 +153,6 @@ function ContactsList({
     return <MiniAppStatus>No contacts.</MiniAppStatus>;
   }
 
-  function handlePrimaryMouseDown(
-    event: MouseEvent<HTMLButtonElement>,
-    contactId: string,
-  ) {
-    if (event.button !== 0) {
-      return;
-    }
-
-    const activeElement = event.currentTarget.ownerDocument.activeElement;
-    if (
-      activeElement instanceof HTMLElement &&
-      activeElement !== event.currentTarget
-    ) {
-      activeElement.blur();
-    }
-    setSelectedContactId(contactId);
-  }
-
   return (
     <MiniAppVirtualListFrame
       className={classNames(
@@ -141,11 +165,13 @@ function ContactsList({
       rowHeight={rowHeight}
     >
       <MiniAppVirtualList
+        {...keyboard.containerProps}
         bottomPadding={virtualEntries.bottomPadding}
         className={divided ? "mini-app-virtual-list--divided" : undefined}
+        ref={keyboard.setContainerNode}
         topPadding={virtualEntries.topPadding}
       >
-        {virtualEntries.rows.map((entry) => {
+        {virtualEntries.rows.map((entry, localIndex) => {
           const name = getViewerRelativeContactLabel(
             entry,
             currentSigningFingerprint,
@@ -157,8 +183,18 @@ function ContactsList({
               key={entry.id}
             >
               <MiniAppRowButton
+                {...keyboard.getItemProps({
+                  index: virtualEntries.offset + localIndex,
+                  key: entry.id,
+                  onActivate: () => setSelectedContactId(entry.id),
+                  onUnhandledKeyDown: handleContactsSidebarArrowRight,
+                })}
                 onClick={() => setSelectedContactId(entry.id)}
-                onMouseDown={(event) => handlePrimaryMouseDown(event, entry.id)}
+                onMouseDown={(event) => {
+                  if (event.button !== 0) return;
+                  blurOtherActiveElement(event);
+                  setSelectedContactId(entry.id);
+                }}
                 onContextMenu={(event) => handleContextMenu(event, entry.id)}
                 selected={selectedContactId === entry.id}
               >

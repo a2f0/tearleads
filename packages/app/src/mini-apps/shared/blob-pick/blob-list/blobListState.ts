@@ -220,7 +220,17 @@ function useBlobListWindow(params: { query: string; sort: BlobInfoSort }) {
     setNarrowFrame((current) => shouldFoldCompactRows(frameWidth, current));
   }, [frameWidth]);
 
-  return { columns, compact, frameRef, itemView, limit, offset, rowHeight };
+  return {
+    columns,
+    compact,
+    frame: lineWindow.frame,
+    frameRef,
+    itemView,
+    limit,
+    offset,
+    resetKey,
+    rowHeight,
+  };
 }
 
 export function useBlobBrowserData(params: {

@@ -5,8 +5,12 @@ import type {
   DocumentSearchSortKey,
 } from "@tearleads/client-sdk";
 import { getStoredDocumentTypeLabel } from "@tearleads/client-sdk";
-import { type MouseEvent, type Ref, useMemo } from "react";
+import { type KeyboardEvent, type MouseEvent, type Ref, useMemo } from "react";
 import type { MiniAppItemView } from "../../../components/mini-app/item-view/miniAppItemView";
+import {
+  type KeyboardRovingItemProps,
+  useKeyboardListNavigation,
+} from "../../../components/mini-app/keyboard/useKeyboardListNavigation";
 import {
   getMiniAppTableSortAria,
   MiniAppRowActionsButton,
@@ -100,13 +104,14 @@ function buildSearchTableColumns(params: {
 function SearchResultNameContent(props: {
   readonly avatarUrlByLocalId: AvatarUrlById;
   readonly folderPath?: string;
+  readonly keyboardProps: KeyboardRovingItemProps;
   readonly largeRows: boolean;
   readonly onOpenDocument: (row: DocumentSearchResultRow) => void;
   readonly row: DocumentSearchResultRow;
   readonly typeLabel?: string;
   readonly visualSize: "inline" | "summary";
 }) {
-  const { row } = props;
+  const { keyboardProps, row } = props;
   const visualItem = {
     documentKind: row.documentKind,
     itemKind: "document" as const,
@@ -116,6 +121,7 @@ function SearchResultNameContent(props: {
 
   return (
     <button
+      {...keyboardProps}
       className="search-result-row-button"
       data-document-local-id={row.localId}
       onClick={() => props.onOpenDocument(row)}
@@ -159,6 +165,7 @@ function SearchResultNameContent(props: {
 function SearchResultTableRow(props: {
   readonly avatarUrlByLocalId: AvatarUrlById;
   readonly compact: boolean;
+  readonly keyboardProps: KeyboardRovingItemProps;
   readonly largeRows: boolean;
   readonly nodesById: ReadonlyMap<string, ContainerNode>;
   readonly onOpenDocument: (row: DocumentSearchResultRow) => void;
@@ -170,7 +177,7 @@ function SearchResultTableRow(props: {
   readonly row: DocumentSearchResultRow;
   readonly selected: boolean;
 }) {
-  const { compact, nodesById, row } = props;
+  const { compact, keyboardProps, nodesById, row } = props;
   const folderNode = nodesById.get(row.containerId);
   const folderPath =
     formatContainerPath(nodesById, row.containerId) ||
@@ -190,6 +197,7 @@ function SearchResultTableRow(props: {
           <SearchResultNameContent
             avatarUrlByLocalId={props.avatarUrlByLocalId}
             folderPath={folderPath}
+            keyboardProps={keyboardProps}
             largeRows={props.largeRows}
             onOpenDocument={props.onOpenDocument}
             row={row}
@@ -202,6 +210,7 @@ function SearchResultTableRow(props: {
           <MiniAppTableCell key="name">
             <SearchResultNameContent
               avatarUrlByLocalId={props.avatarUrlByLocalId}
+              keyboardProps={keyboardProps}
               largeRows={props.largeRows}
               onOpenDocument={props.onOpenDocument}
               row={row}
@@ -241,6 +250,12 @@ function SearchResultTableRow(props: {
             event.stopPropagation();
             props.onRowContextMenu(event, row);
           }}
+          onKeyDown={(event: KeyboardEvent<HTMLButtonElement>) => {
+            if (event.key === "Enter" || event.key === " ") {
+              event.stopPropagation();
+            }
+          }}
+          tabIndex={-1}
           title={`${SEARCH_LABELS.actionsButtonPrefix} ${row.title}`}
         />
       </MiniAppTableCell>
@@ -252,6 +267,7 @@ export interface SearchResultTableProps {
   readonly avatarUrlByLocalId: AvatarUrlById;
   readonly compact: boolean;
   readonly contextRowLocalId: string | null;
+  readonly frame?: HTMLDivElement | null | undefined;
   readonly frameRef: Ref<HTMLDivElement>;
   readonly isSearching: boolean;
   readonly nodesById: ReadonlyMap<string, ContainerNode>;
@@ -262,6 +278,7 @@ export interface SearchResultTableProps {
   ) => void;
   readonly onSort: (key: DocumentSearchSortKey) => void;
   readonly online: boolean;
+  readonly resetKey?: string | undefined;
   readonly rowHeight: number;
   readonly rowOffset: number;
   readonly rows: ReadonlyArray<DocumentSearchResultRow>;
@@ -276,6 +293,16 @@ export function SearchResultTable(props: SearchResultTableProps) {
     () => buildSearchTableColumns({ compact, onSort, sort }),
     [compact, onSort, sort],
   );
+  const keyboard = useKeyboardListNavigation({
+    frame: props.frame,
+    getItemKey: (row) => row.localId,
+    items: props.rows,
+    offset: props.rowOffset,
+    primary: true,
+    resetKey: props.resetKey,
+    rowHeight: props.rowHeight,
+    totalCount: props.totalCount,
+  });
   const topPadding = props.rowOffset * props.rowHeight;
   const bottomPadding =
     Math.max(0, props.totalCount - props.rowOffset - props.rows.length) *
@@ -298,8 +325,10 @@ export function SearchResultTable(props: SearchResultTableProps) {
       style={getMiniAppVirtualFrameStyle(props.rowHeight)}
     >
       <MiniAppTable
+        {...keyboard.containerProps}
         aria-label={SEARCH_LABELS.resultsTableLabel}
         columns={columns}
+        ref={keyboard.setContainerNode}
       >
         {topPadding > 0 ? (
           <MiniAppVirtualTableSpacerRow
@@ -308,11 +337,16 @@ export function SearchResultTable(props: SearchResultTableProps) {
           />
         ) : null}
         {props.rows.length > 0 ? (
-          props.rows.map((row) => (
+          props.rows.map((row, localIndex) => (
             <SearchResultTableRow
               avatarUrlByLocalId={props.avatarUrlByLocalId}
               compact={compact}
               key={row.localId}
+              keyboardProps={keyboard.getItemProps({
+                index: props.rowOffset + localIndex,
+                key: row.localId,
+                onActivate: () => props.onOpenDocument(row),
+              })}
               largeRows={view === "large-rows"}
               nodesById={props.nodesById}
               onOpenDocument={props.onOpenDocument}

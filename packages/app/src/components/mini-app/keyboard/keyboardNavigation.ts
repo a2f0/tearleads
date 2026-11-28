@@ -1,0 +1,228 @@
+import type { KeyboardEvent as ReactKeyboardEvent } from "react";
+
+const DEFAULT_PAGE_STEP = 10;
+
+type KeyboardShortcutEvent = Pick<
+  KeyboardEvent | ReactKeyboardEvent,
+  "altKey" | "ctrlKey" | "key" | "metaKey" | "shiftKey"
+>;
+
+/**
+ * True for keyboard shortcuts that open an item's context/actions menu:
+ * the native `ContextMenu` key, `Shift+F10` (ARIA/desktop standard), or
+ * `Alt+Enter` (ergonomic on laptop keyboards without a Menu or bare F10 key).
+ */
+export function isContextMenuShortcut(event: KeyboardShortcutEvent): boolean {
+  if (event.ctrlKey || event.metaKey) {
+    return false;
+  }
+  if (event.key === "ContextMenu" && !event.altKey && !event.shiftKey) {
+    return true;
+  }
+  if (event.key === "F10" && event.shiftKey && !event.altKey) {
+    return true;
+  }
+  return event.key === "Enter" && event.altKey && !event.shiftKey;
+}
+
+/**
+ * True for unmodified Enter or Space activation (never Alt+Enter or Ctrl+Enter).
+ */
+export function isPlainActivationKey(event: KeyboardShortcutEvent): boolean {
+  return (
+    !event.altKey &&
+    !event.ctrlKey &&
+    !event.metaKey &&
+    !event.shiftKey &&
+    (event.key === "Enter" || event.key === " ")
+  );
+}
+
+/**
+ * Computes the next 0-based index for 1D vertical navigation keys, or null when
+ * the key is not a vertical navigation key.
+ */
+export function getNextLinearIndex(params: {
+  currentIndex: number;
+  key: string;
+  pageSize: number;
+  totalCount: number;
+}): number | null {
+  const { currentIndex, key, pageSize, totalCount } = params;
+  if (totalCount <= 0) {
+    return null;
+  }
+  const maxIndex = totalCount - 1;
+  const clamped = Math.min(maxIndex, Math.max(0, currentIndex));
+
+  switch (key) {
+    case "ArrowDown":
+      return Math.min(maxIndex, clamped + 1);
+    case "ArrowUp":
+      return Math.max(0, clamped - 1);
+    case "Home":
+      return 0;
+    case "End":
+      return maxIndex;
+    case "PageDown":
+      return Math.min(maxIndex, clamped + Math.max(1, pageSize));
+    case "PageUp":
+      return Math.max(0, clamped - Math.max(1, pageSize));
+    default:
+      return null;
+  }
+}
+
+/**
+ * Computes the next 0-based index for 2D grid navigation keys, or null when the
+ * key is not a grid navigation key.
+ */
+export function getNextGridIndex(params: {
+  columns: number;
+  currentIndex: number;
+  key: string;
+  pageSize: number;
+  totalCount: number;
+}): number | null {
+  const { currentIndex, key, pageSize, totalCount } = params;
+  if (totalCount <= 0) {
+    return null;
+  }
+  const columns = Math.max(1, params.columns);
+  const maxIndex = totalCount - 1;
+  const clamped = Math.min(maxIndex, Math.max(0, currentIndex));
+
+  switch (key) {
+    case "ArrowRight":
+      return Math.min(maxIndex, clamped + 1);
+    case "ArrowLeft":
+      return Math.max(0, clamped - 1);
+    case "ArrowDown":
+      return Math.min(maxIndex, clamped + columns);
+    case "ArrowUp":
+      return Math.max(0, clamped - columns);
+    case "Home":
+      return 0;
+    case "End":
+      return maxIndex;
+    case "PageDown":
+      return Math.min(maxIndex, clamped + Math.max(1, pageSize) * columns);
+    case "PageUp":
+      return Math.max(0, clamped - Math.max(1, pageSize) * columns);
+    default:
+      return null;
+  }
+}
+
+function measureStickyHeaderHeight(
+  frame: HTMLElement,
+  stickyHeaderSelector?: string,
+): number {
+  if (!stickyHeaderSelector) {
+    return 0;
+  }
+  const header = frame.querySelector<HTMLElement>(stickyHeaderSelector);
+  if (!header) {
+    return 0;
+  }
+  const rectHeight = header.getBoundingClientRect().height;
+  return rectHeight > 0 ? rectHeight : header.offsetHeight;
+}
+
+/**
+ * Number of rows/lines to jump on PageUp / PageDown inside `frame`.
+ */
+export function getPageStepCount(params: {
+  frame: HTMLElement | null | undefined;
+  rowHeight: number;
+  stickyHeaderSelector?: string | undefined;
+}): number {
+  const { frame, rowHeight, stickyHeaderSelector } = params;
+  if (!frame || rowHeight <= 0 || frame.clientHeight <= 0) {
+    return DEFAULT_PAGE_STEP;
+  }
+  const headerHeight = measureStickyHeaderHeight(frame, stickyHeaderSelector);
+  const visibleHeight = Math.max(rowHeight, frame.clientHeight - headerHeight);
+  return Math.max(1, Math.floor(visibleHeight / rowHeight) - 1);
+}
+
+/**
+ * Scrolls `frame` minimally so virtualized line `lineIndex` sits completely
+ * below any sticky header (`<thead>` or `.mini-app-item-grid-header`) and
+ * above the viewport's bottom edge.
+ */
+export function scrollVirtualIndexIntoView(params: {
+  frame: HTMLElement | null | undefined;
+  lineIndex: number;
+  rowHeight: number;
+  stickyHeaderSelector?: string | undefined;
+}): void {
+  const { frame, lineIndex, rowHeight, stickyHeaderSelector } = params;
+  if (!frame || rowHeight <= 0 || lineIndex < 0) {
+    return;
+  }
+  const headerHeight = measureStickyHeaderHeight(frame, stickyHeaderSelector);
+  const rowTop = lineIndex * rowHeight;
+  const rowBottom = rowTop + rowHeight;
+
+  if (frame.clientHeight <= 0) {
+    // Unmeasured (e.g. headless DOM tests without layout): still move scrollTop
+    // if the requested row is above current scrollTop or well below it.
+    if (rowTop < frame.scrollTop) {
+      frame.scrollTop = rowTop;
+      frame.dispatchEvent(new Event("scroll"));
+    }
+    return;
+  }
+
+  const visibleHeight = Math.max(rowHeight, frame.clientHeight - headerHeight);
+  let nextScrollTop = frame.scrollTop;
+  if (rowTop < frame.scrollTop) {
+    nextScrollTop = rowTop;
+  } else if (rowBottom > frame.scrollTop + visibleHeight) {
+    nextScrollTop = Math.max(0, rowBottom - visibleHeight);
+  }
+
+  if (nextScrollTop !== frame.scrollTop) {
+    frame.scrollTop = nextScrollTop;
+    frame.dispatchEvent(new Event("scroll"));
+  }
+}
+
+/**
+ * Finds the focusable item element tagged with `data-keyboard-item-key={key}`
+ * inside `container`, without relying on CSS selector escaping for opaque IDs.
+ */
+export function findKeyboardItemElement(
+  container: HTMLElement | null,
+  key: string,
+): HTMLElement | null {
+  if (!container) {
+    return null;
+  }
+  const nodes = container.querySelectorAll<HTMLElement>(
+    "[data-keyboard-item-key]",
+  );
+  for (const node of nodes) {
+    if (node.getAttribute("data-keyboard-item-key") === key) {
+      return node;
+    }
+  }
+  return null;
+}
+
+/**
+ * Finds the focusable item element tagged with `data-keyboard-item-index`
+ * inside `container`.
+ */
+export function findKeyboardItemByIndex(
+  container: HTMLElement | null,
+  index: number,
+): HTMLElement | null {
+  if (!container) {
+    return null;
+  }
+  return container.querySelector<HTMLElement>(
+    `[data-keyboard-item-index="${index}"]`,
+  );
+}

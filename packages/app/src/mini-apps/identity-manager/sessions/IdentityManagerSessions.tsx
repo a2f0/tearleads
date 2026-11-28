@@ -1,5 +1,6 @@
 import type { UserSession } from "@tearleads/client-sdk";
 import { useContextMenuState } from "@tearleads/windowing";
+import { useKeyboardListNavigation } from "../../../components/mini-app/keyboard/useKeyboardListNavigation";
 import {
   MiniAppSection,
   MiniAppSectionHeading,
@@ -33,9 +34,16 @@ export function SessionsSection({
   sessionError: string | null;
   sessions: ReadonlyArray<UserSession>;
 }) {
-  const { compact, frameRef, rowHeight } = useMiniAppCompactTableFrame();
+  const { compact, frame, frameRef, rowHeight } = useMiniAppCompactTableFrame();
   const { columns, visibleColumnIds } = useSessionTableColumns(compact);
   const contextMenuState = useContextMenuState<string>();
+  const keyboard = useKeyboardListNavigation({
+    frame,
+    getItemKey: (session) => session.id,
+    items: sessions,
+    primary: true,
+    rowHeight,
+  });
   const contextMenuSession =
     sessions.find(
       (session) => session.id === contextMenuState.contextMenu?.id,
@@ -57,9 +65,20 @@ export function SessionsSection({
           ref={frameRef}
           style={getMiniAppVirtualFrameStyle(rowHeight)}
         >
-          <MiniAppTable columns={columns}>
+          <MiniAppTable
+            {...keyboard.containerProps}
+            columns={columns}
+            ref={keyboard.setContainerNode}
+          >
             <SessionTableBody
               compact={compact}
+              getKeyboardProps={(session, index) =>
+                keyboard.getItemProps({
+                  index,
+                  key: session.id,
+                  onActivate: () => onOpenSessionDetail(session.id),
+                })
+              }
               loadingSessions={loadingSessions}
               mutatingSessionId={mutatingSessionId}
               onOpenSessionDetail={onOpenSessionDetail}

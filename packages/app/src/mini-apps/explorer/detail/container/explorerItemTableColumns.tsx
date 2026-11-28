@@ -4,7 +4,11 @@ import type {
   ContainerItemSortKey,
 } from "@tearleads/client-sdk";
 import { getStoredDocumentTypeLabel } from "@tearleads/client-sdk";
-import type { MouseEvent, ReactNode } from "react";
+import type {
+  MouseEvent,
+  KeyboardEvent as ReactKeyboardEvent,
+  ReactNode,
+} from "react";
 import {
   getMiniAppTableSortAria,
   MiniAppRowActionsButton,
@@ -140,6 +144,14 @@ function getExplorerContainerItemTypeLabel(row: ContainerItemRow): string {
   );
 }
 
+export interface ExplorerItemKeyboardRowProps {
+  "data-keyboard-item-index": number;
+  "data-keyboard-item-key": string;
+  onFocus: () => void;
+  onKeyDown: (event: ReactKeyboardEvent<HTMLElement>) => void;
+  tabIndex: number;
+}
+
 export interface ExplorerItemCellContext {
   // Object URLs for listed documents' avatars, keyed by local id. Covers the
   // loaded window's documents whose kind keeps a photo gallery;
@@ -148,6 +160,7 @@ export interface ExplorerItemCellContext {
   currentSigningFingerprint: string | null | undefined;
   currentSelfContactLocalId: string | null | undefined;
   currentUserId: string | null | undefined;
+  keyboardRowProps?: ExplorerItemKeyboardRowProps | undefined;
   // Large rows draw the visual in the shared large-row square.
   largeRows: boolean;
   online: boolean;
@@ -167,11 +180,12 @@ function ExplorerItemNameButton(
   ctx: ExplorerItemCellContext,
   options: { showVisual: boolean } = { showVisual: true },
 ): ReactNode {
-  const { row } = ctx;
+  const { keyboardRowProps, row } = ctx;
   const name = getExplorerContainerItemName(ctx);
 
   return (
     <button
+      {...keyboardRowProps}
       className="explorer-item-row-button"
       data-document-local-id={
         row.itemKind === "document" ? row.localId : undefined
@@ -236,6 +250,7 @@ function ExplorerItemActionsCell(ctx: ExplorerItemCellContext): ReactNode {
           event.stopPropagation();
           ctx.onItemContextMenu(event, row);
         }}
+        tabIndex={-1}
         title={`${EXPLORER_LABELS.itemActionsButtonPrefix} ${name}`}
       />
     </MiniAppTableCell>

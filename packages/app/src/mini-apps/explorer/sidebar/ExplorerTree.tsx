@@ -2,6 +2,7 @@ import { useRegisteredWindowSidebar } from "@tearleads/windowing";
 import { type MouseEvent, type ReactNode, useMemo } from "react";
 import { MiniAppSidebar } from "../../../components/mini-app/MiniAppLayout";
 import { useMiniAppVirtualWindow } from "../../../components/mini-app/virtual/MiniAppVirtual";
+import { useTouchRowHeight } from "../../../navigation/useTouchRowHeight";
 import { isExplorerOrphanedDocumentsId } from "../../../stores/explorer/orphanedDocuments";
 import {
   type ExplorerFolderState,
@@ -17,11 +18,14 @@ import type { ExplorerTreeEntry } from "./explorerTreeModel";
 import { EXPLORER_SIDEBAR_ROW_HEIGHT } from "./explorerTreeModel";
 
 interface ExplorerSidebarContentProps extends ExplorerSidebarRowProps {
+  allRows: ReadonlyArray<ExplorerSidebarVirtualRow>;
   blankContextMenuContainerId: string | null;
+  frame: HTMLDivElement | null;
   frameRef: (nextFrame: HTMLDivElement | null) => void;
   nodesLength: number;
   offset: number;
   folderState: ExplorerFolderState;
+  rowHeight: number;
   rows: ReadonlyArray<ExplorerSidebarVirtualRow>;
   totalRows: number;
 }
@@ -51,10 +55,13 @@ function ExplorerSidebarContent(props: ExplorerSidebarContentProps) {
         {props.nodesLength > 0 ? (
           <ExplorerSidebarVirtualTree
             activeContainerId={props.activeContainerId}
+            allRows={props.allRows}
+            frame={props.frame}
             offset={props.offset}
             onContextMenu={props.onContextMenu}
             onSelectContainer={props.onSelectContainer}
             onToggleCollapsed={props.onToggleCollapsed}
+            rowHeight={props.rowHeight}
             rows={props.rows}
             selectedId={props.selectedId}
             totalRows={props.totalRows}
@@ -119,7 +126,8 @@ function ExplorerSidebar(props: ExplorerSidebarPanelParams) {
       }),
     [collapsedIds, treeEntries, organizationNamesById, primaryOrganizationId],
   );
-  const { frameRef, offset, limit } = useMiniAppVirtualWindow({
+  const rowHeight = useTouchRowHeight(EXPLORER_SIDEBAR_ROW_HEIGHT);
+  const { frame, frameRef, offset, limit } = useMiniAppVirtualWindow({
     rowHeight: EXPLORER_SIDEBAR_ROW_HEIGHT,
   });
   const sidebarOffset = Math.min(offset, Math.max(0, rows.length - limit));
@@ -134,7 +142,9 @@ function ExplorerSidebar(props: ExplorerSidebarPanelParams) {
   return (
     <ExplorerSidebarContent
       activeContainerId={props.activeContainerId}
+      allRows={rows}
       blankContextMenuContainerId={blankContextMenuContainerId}
+      frame={frame}
       frameRef={frameRef}
       nodesLength={props.treeEntries.length}
       offset={sidebarOffset}
@@ -142,6 +152,7 @@ function ExplorerSidebar(props: ExplorerSidebarPanelParams) {
       onSelectContainer={props.setSelectedId}
       onToggleCollapsed={props.toggleCollapsed}
       folderState={props.folderState}
+      rowHeight={rowHeight}
       rows={rows.slice(sidebarOffset, sidebarOffset + limit)}
       selectedId={props.selectedId}
       totalRows={rows.length}

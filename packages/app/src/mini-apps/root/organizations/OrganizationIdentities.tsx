@@ -1,5 +1,6 @@
 import { useWindowRefreshMenuItem } from "@tearleads/windowing";
 import { useCallback } from "react";
+import { useKeyboardListNavigation } from "../../../components/mini-app/keyboard/useKeyboardListNavigation";
 import {
   MiniAppButton,
   MiniAppStatus,
@@ -59,6 +60,11 @@ export function OrganizationIdentities({
   );
   const { items, error, loading, nextCursor, loadMore, refresh } =
     useRootPage(request);
+  const keyboard = useKeyboardListNavigation({
+    getItemKey: ({ identity }) => identity.userId,
+    items,
+    primary: true,
+  });
   // Above the organization detail's Refresh while this tab is open, so the
   // toolbar Refresh reloads the roster.
   useWindowRefreshMenuItem({
@@ -71,13 +77,18 @@ export function OrganizationIdentities({
     <>
       {error && <MiniAppStatus tone="error">{error}</MiniAppStatus>}
       <MiniAppTableFrame>
-        <MiniAppTable aria-label="Organization identities" columns={COLUMNS}>
+        <MiniAppTable
+          {...keyboard.containerProps}
+          aria-label="Organization identities"
+          columns={COLUMNS}
+          ref={keyboard.setContainerNode}
+        >
           {items.length === 0 ? (
             <MiniAppTableEmptyRow colSpan={COLUMNS.length}>
               {loading ? "Loading identities..." : "No roster identities."}
             </MiniAppTableEmptyRow>
           ) : (
-            items.map(({ identity, roster }) => (
+            items.map(({ identity, roster }, index) => (
               <MiniAppTableRow
                 key={identity.userId}
                 interactive
@@ -85,6 +96,11 @@ export function OrganizationIdentities({
               >
                 <MiniAppTableCell>
                   <MiniAppTableActionButton
+                    {...keyboard.getItemProps({
+                      index,
+                      key: identity.userId,
+                      onActivate: () => onSelectIdentity(identity.userId),
+                    })}
                     aria-label={`Open identity ${identity.signingKeyFingerprint}`}
                     onClick={() => onSelectIdentity(identity.userId)}
                     title={identity.signingKeyFingerprint}

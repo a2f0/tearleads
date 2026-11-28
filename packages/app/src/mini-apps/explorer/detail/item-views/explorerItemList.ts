@@ -23,6 +23,7 @@ export interface ExplorerItemListProps {
   dragDisabled: boolean;
   emptyLabel: string;
   error: string | null;
+  frame?: HTMLDivElement | null | undefined;
   frameRef: (frame: HTMLDivElement | null) => void;
   handleDragEnter: (event: DragEvent<HTMLElement>) => void;
   handleDragLeave: (event: DragEvent<HTMLElement>) => void;
@@ -30,6 +31,7 @@ export interface ExplorerItemListProps {
   handleDrop: (event: DragEvent<HTMLElement>) => void;
   isImporting: boolean;
   isLoading: boolean;
+  onKeyboardOpenContainer?: (() => void) | undefined;
   online: boolean;
   onBlankContextMenu:
     | ((event: MouseEvent<HTMLElement>, containerId: string) => void)
@@ -39,6 +41,7 @@ export interface ExplorerItemListProps {
     row: ContainerItemRow,
   ) => void;
   onSort: (key: ContainerItemSortKey) => void;
+  resetKey?: string | undefined;
   rows: ReadonlyArray<ContainerItemRow>;
   // The pitch the detail pane's window math used: a table row, or a line of
   // grid tiles.
@@ -47,6 +50,8 @@ export interface ExplorerItemListProps {
   selectedNode: ContainerNode;
   selectDocumentProjection: (documentId: string, containerId: string) => void;
   setSelectedId: (id: string | null) => void;
+  shouldAutoFocusList?: boolean | undefined;
+  onAutoFocusListConsumed?: (() => void) | undefined;
   sort: ContainerItemSort;
   totalCount: number;
 }

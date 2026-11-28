@@ -5,6 +5,10 @@ import type {
   BlobStore,
 } from "@tearleads/client-sdk";
 import { type MouseEvent, useMemo } from "react";
+import {
+  type KeyboardRovingItemProps,
+  useKeyboardListNavigation,
+} from "../../../../components/mini-app/keyboard/useKeyboardListNavigation";
 import { MiniAppStatus } from "../../../../components/mini-app/MiniAppLayout";
 import {
   addMiniAppTableHeaderAction,
@@ -39,12 +43,79 @@ import { BLOB_LIST_LABELS } from "./blobListLabels";
 import { EMPTY_ORGANIZATION_NAMES } from "./useBlobOrganizationNames";
 import "./BlobList.css";
 
+function BlobInfoTableRow(params: {
+  blob: BlobInfo;
+  blobStore: BlobStore;
+  compact: boolean;
+  compactFieldColumnIds: ReadonlyArray<
+    ReturnType<typeof getBlobInfoCompactFieldColumnIds>[number]
+  >;
+  keyboardProps?: KeyboardRovingItemProps | undefined;
+  online: boolean;
+  onRowContextMenu?:
+    | ((event: MouseEvent<HTMLElement>, blob: BlobInfo) => void)
+    | undefined;
+  onSelectBlob: (blob: BlobInfo) => void;
+  organizationNamesById: ReadonlyMap<string, string>;
+  renderSyncCell: RenderBlobSyncCell | undefined;
+  selectable: boolean;
+  selected: boolean;
+  visibleColumnIds: ReadonlyArray<BlobInfoColumnId>;
+}) {
+  const { blob, keyboardProps, selectable } = params;
+  return (
+    <MiniAppTableRow
+      className="explorer-blob-browser-table-row"
+      interactive
+      onActivate={selectable ? () => params.onSelectBlob(blob) : undefined}
+      onContextMenu={
+        params.onRowContextMenu
+          ? (event) => params.onRowContextMenu?.(event, blob)
+          : undefined
+      }
+      selected={params.selected}
+    >
+      {params.compact ? (
+        <BlobSummaryCell
+          blob={blob}
+          blobStore={params.blobStore}
+          columnIds={params.compactFieldColumnIds}
+          keyboardProps={keyboardProps}
+          online={params.online}
+          onSelectBlob={params.onSelectBlob}
+          organizationNamesById={params.organizationNamesById}
+          renderSyncCell={params.renderSyncCell}
+          selectable={selectable}
+        />
+      ) : (
+        params.visibleColumnIds.map((columnId) =>
+          renderBlobInfoCell({
+            blob,
+            blobStore: params.blobStore,
+            columnId,
+            keyboardProps: columnId === "blob" ? keyboardProps : undefined,
+            online: params.online,
+            onSelectBlob: params.onSelectBlob,
+            organizationNamesById: params.organizationNamesById,
+            renderSyncCell: params.renderSyncCell,
+            selectable,
+          }),
+        )
+      )}
+    </MiniAppTableRow>
+  );
+}
+
 function BlobInfoTableContent(params: {
   activeBlob: BlobInfo | null;
   blobStore: BlobStore;
   columnCount: number;
   compact: boolean;
   error: string | null;
+  getKeyboardProps: (
+    blob: BlobInfo,
+    globalIndex: number,
+  ) => KeyboardRovingItemProps;
   isRowSelectable?: ((blob: BlobInfo) => boolean) | undefined;
   isLoading: boolean;
   online: boolean;
@@ -77,51 +148,31 @@ function BlobInfoTableContent(params: {
         />
       ) : null}
       {params.rows.length > 0 ? (
-        params.rows.map((blob) => {
+        params.rows.map((blob, localIndex) => {
           const selectable = params.isRowSelectable
             ? params.isRowSelectable(blob)
             : true;
           return (
-            <MiniAppTableRow
-              className="explorer-blob-browser-table-row"
-              interactive
+            <BlobInfoTableRow
+              blob={blob}
+              blobStore={params.blobStore}
+              compact={params.compact}
+              compactFieldColumnIds={compactFieldColumnIds}
               key={blob.key}
-              onActivate={
-                selectable ? () => params.onSelectBlob(blob) : undefined
-              }
-              onContextMenu={
-                params.onRowContextMenu
-                  ? (event) => params.onRowContextMenu?.(event, blob)
+              keyboardProps={
+                selectable
+                  ? params.getKeyboardProps(blob, params.rowOffset + localIndex)
                   : undefined
               }
+              online={params.online}
+              onRowContextMenu={params.onRowContextMenu}
+              onSelectBlob={params.onSelectBlob}
+              organizationNamesById={params.organizationNamesById}
+              renderSyncCell={params.renderSyncCell}
+              selectable={selectable}
               selected={params.activeBlob?.key === blob.key}
-            >
-              {params.compact ? (
-                <BlobSummaryCell
-                  blob={blob}
-                  blobStore={params.blobStore}
-                  columnIds={compactFieldColumnIds}
-                  online={params.online}
-                  onSelectBlob={params.onSelectBlob}
-                  organizationNamesById={params.organizationNamesById}
-                  renderSyncCell={params.renderSyncCell}
-                  selectable={selectable}
-                />
-              ) : (
-                params.visibleColumnIds.map((columnId) =>
-                  renderBlobInfoCell({
-                    blob,
-                    blobStore: params.blobStore,
-                    columnId,
-                    online: params.online,
-                    onSelectBlob: params.onSelectBlob,
-                    organizationNamesById: params.organizationNamesById,
-                    renderSyncCell: params.renderSyncCell,
-                    selectable,
-                  }),
-                )
-              )}
-            </MiniAppTableRow>
+              visibleColumnIds={params.visibleColumnIds}
+            />
           );
         })
       ) : params.isLoading ? (
@@ -147,54 +198,28 @@ function BlobInfoTableContent(params: {
   );
 }
 
-export function BlobInfoTable(params: {
-  activeBlob: BlobInfo | null;
-  bleed?: boolean | undefined;
-  blobStore: BlobStore;
-  // Both resolved by the caller, which owns the scroll frame and therefore the
-  // only measurement of it. Deriving either here would risk a second answer
-  // that disagrees with the one the window query already used.
+function useBlobInfoTableColumns(params: {
   compact: boolean;
-  error: string | null;
-  frameRef: (frame: HTMLDivElement | null) => void;
-  // When provided, rows that fail the predicate are shown but not selectable
-  // (pick mode: only blobs the slot accepts bind to it).
-  isRowSelectable?: ((blob: BlobInfo) => boolean) | undefined;
-  isLoading: boolean;
-  online: boolean;
-  onRowContextMenu?:
-    | ((event: MouseEvent<HTMLElement>, blob: BlobInfo) => void)
-    | undefined;
-  onSelectBlob: (blob: BlobInfo) => void;
+  includeSync: boolean;
   onSort: (key: BlobInfoSortKey) => void;
-  organizationNamesById?: ReadonlyMap<string, string> | undefined;
-  // Omit to drop the sync column (e.g. the Notes pick surface).
-  renderSyncCell?: RenderBlobSyncCell | undefined;
-  rowHeight: number;
-  rowOffset: number;
-  rows: ReadonlyArray<BlobInfo>;
   sort: BlobInfoSort;
-  totalCount: number;
 }) {
-  const includeSync = params.renderSyncCell !== undefined;
-  const organizationNamesById =
-    params.organizationNamesById ?? EMPTY_ORGANIZATION_NAMES;
+  const { compact, includeSync, onSort, sort } = params;
   const columnVisibility = useBlobInfoColumnVisibility();
   const visibleColumnIds = useMemo(
     () =>
       getVisibleBlobInfoColumnIds(columnVisibility.hiddenColumns, includeSync),
     [columnVisibility.hiddenColumns, includeSync],
   );
-  const columnWidths = useBlobInfoColumnWidths();
   const columns = useMemo(
     () =>
       addMiniAppTableHeaderAction(
         getBlobInfoTableLayout({
-          compact: params.compact,
+          compact,
           hiddenColumns: columnVisibility.hiddenColumns,
           includeSync,
-          onSort: params.onSort,
-          sort: params.sort,
+          onSort,
+          sort,
         }),
         <MiniAppColumnMenuButton
           ariaLabel={BLOB_LIST_LABELS.columnsMenuButton}
@@ -210,12 +235,60 @@ export function BlobInfoTable(params: {
     [
       columnVisibility.hiddenColumns,
       columnVisibility.toggleColumn,
+      compact,
       includeSync,
-      params.compact,
-      params.onSort,
-      params.sort,
+      onSort,
+      sort,
     ],
   );
+  return { columns, visibleColumnIds };
+}
+
+export function BlobInfoTable(params: {
+  activeBlob: BlobInfo | null;
+  bleed?: boolean | undefined;
+  blobStore: BlobStore;
+  compact: boolean;
+  error: string | null;
+  frame?: HTMLDivElement | null | undefined;
+  frameRef: (frame: HTMLDivElement | null) => void;
+  isRowSelectable?: ((blob: BlobInfo) => boolean) | undefined;
+  isLoading: boolean;
+  online: boolean;
+  onRowContextMenu?:
+    | ((event: MouseEvent<HTMLElement>, blob: BlobInfo) => void)
+    | undefined;
+  onSelectBlob: (blob: BlobInfo) => void;
+  onSort: (key: BlobInfoSortKey) => void;
+  organizationNamesById?: ReadonlyMap<string, string> | undefined;
+  renderSyncCell?: RenderBlobSyncCell | undefined;
+  resetKey?: string | undefined;
+  rowHeight: number;
+  rowOffset: number;
+  rows: ReadonlyArray<BlobInfo>;
+  sort: BlobInfoSort;
+  totalCount: number;
+}) {
+  const organizationNamesById =
+    params.organizationNamesById ?? EMPTY_ORGANIZATION_NAMES;
+  const { columns, visibleColumnIds } = useBlobInfoTableColumns({
+    compact: params.compact,
+    includeSync: params.renderSyncCell !== undefined,
+    onSort: params.onSort,
+    sort: params.sort,
+  });
+  const columnWidths = useBlobInfoColumnWidths();
+  const keyboard = useKeyboardListNavigation({
+    canFocusItem: params.isRowSelectable,
+    frame: params.frame,
+    getItemKey: (blob) => blob.key,
+    items: params.rows,
+    offset: params.rowOffset,
+    primary: true,
+    resetKey: params.resetKey,
+    rowHeight: params.rowHeight,
+    totalCount: params.totalCount,
+  });
 
   return (
     <MiniAppTableFrame
@@ -232,11 +305,13 @@ export function BlobInfoTable(params: {
       style={getMiniAppVirtualFrameStyle(params.rowHeight)}
     >
       <MiniAppTable
+        {...keyboard.containerProps}
         aria-label={BLOB_LIST_LABELS.title}
         columns={columns}
         // A folded list has one summary column and nothing to resize. Unfolded,
         // the table reserves the width its visible columns need.
         columnWidths={params.compact ? undefined : columnWidths}
+        ref={keyboard.setContainerNode}
       >
         <BlobInfoTableContent
           activeBlob={params.activeBlob}
@@ -244,6 +319,13 @@ export function BlobInfoTable(params: {
           columnCount={columns.length}
           compact={params.compact}
           error={params.error}
+          getKeyboardProps={(blob, globalIndex) =>
+            keyboard.getItemProps({
+              index: globalIndex,
+              key: blob.key,
+              onActivate: () => params.onSelectBlob(blob),
+            })
+          }
           isLoading={params.isLoading}
           isRowSelectable={params.isRowSelectable}
           online={params.online}

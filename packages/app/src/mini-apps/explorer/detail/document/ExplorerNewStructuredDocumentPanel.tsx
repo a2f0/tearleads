@@ -1,5 +1,6 @@
 import type { ContainerNode, StoredDocumentKind } from "@tearleads/client-sdk";
-import { useState } from "react";
+import { useCallback, useEffect, useState } from "react";
+import { useKeyboardGridNavigation } from "../../../../components/mini-app/keyboard/useKeyboardGridNavigation";
 import {
   MiniAppButton,
   MiniAppField,
@@ -19,15 +20,59 @@ interface Props {
   selectedNode: ContainerNode;
 }
 
+function getDocumentTypeKey(
+  definition: (typeof CREATABLE_DOCUMENT_TYPE_DEFINITIONS)[number],
+): string {
+  return definition.kind;
+}
+
+function measureGridColumns(grid: HTMLDivElement | null): number {
+  if (!grid) {
+    return 1;
+  }
+  const template = getComputedStyle(grid).gridTemplateColumns;
+  const count = template.trim().split(/\s+/).filter(Boolean).length;
+  return Math.max(1, count);
+}
+
 export function ExplorerNewStructuredDocumentPanel(params: Props) {
   const { onCreateDocument, selectedNode } = params;
   const [query, setQuery] = useState("");
+  const [gridNode, setGridNode] = useState<HTMLDivElement | null>(null);
+  const [columns, setColumns] = useState(1);
   const normalizedQuery = query.trim().toLowerCase();
   const documentTypes = normalizedQuery
     ? CREATABLE_DOCUMENT_TYPE_DEFINITIONS.filter((definition) =>
         definition.createLabel.toLowerCase().includes(normalizedQuery),
       )
     : CREATABLE_DOCUMENT_TYPE_DEFINITIONS;
+
+  useEffect(() => {
+    if (!gridNode) {
+      return;
+    }
+    const update = () => setColumns(measureGridColumns(gridNode));
+    update();
+    const observer = new ResizeObserver(update);
+    observer.observe(gridNode);
+    return () => observer.disconnect();
+  }, [gridNode]);
+
+  const keyboard = useKeyboardGridNavigation({
+    columns,
+    getItemKey: getDocumentTypeKey,
+    items: documentTypes,
+    primary: true,
+    resetKey: normalizedQuery,
+  });
+
+  const handleGridRef = useCallback(
+    (node: HTMLDivElement | null) => {
+      setGridNode(node);
+      keyboard.setContainerNode(node);
+    },
+    [keyboard.setContainerNode],
+  );
 
   return (
     <MiniAppPanel
@@ -53,6 +98,16 @@ export function ExplorerNewStructuredDocumentPanel(params: Props) {
             type="search"
             value={query}
             onChange={(event) => setQuery(event.currentTarget.value)}
+            onKeyDown={(event) => {
+              if (event.key === "ArrowDown" && documentTypes.length > 0) {
+                event.preventDefault();
+                keyboard.focusIndex(0);
+              } else if (event.key === "Escape" && query.length > 0) {
+                event.preventDefault();
+                event.stopPropagation();
+                setQuery("");
+              }
+            }}
           />
         </MiniAppField>
         <MiniAppStatus
@@ -67,11 +122,20 @@ export function ExplorerNewStructuredDocumentPanel(params: Props) {
             ? EXPLORER_LABELS.newStructuredDocumentNoMatches
             : ""}
         </MiniAppStatus>
-        <div className="explorer-document-type-grid">
-          {documentTypes.map((definition) => {
+        <div
+          {...keyboard.containerProps}
+          className="explorer-document-type-grid"
+          ref={handleGridRef}
+        >
+          {documentTypes.map((definition, index) => {
             const DocumentTypeIcon = definition.createIcon;
             return (
               <MiniAppButton
+                {...keyboard.getItemProps({
+                  index,
+                  key: definition.kind,
+                  onActivate: () => onCreateDocument(definition.kind),
+                })}
                 block
                 className="explorer-document-type-button"
                 key={definition.kind}

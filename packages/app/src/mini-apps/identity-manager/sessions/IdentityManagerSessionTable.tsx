@@ -1,5 +1,6 @@
 import type { UserSession } from "@tearleads/client-sdk";
 import type { KeyboardEvent, MouseEvent } from "react";
+import type { KeyboardRovingItemProps } from "../../../components/mini-app/keyboard/useKeyboardListNavigation";
 import {
   MiniAppCompactTableCell,
   type MiniAppCompactTableField,
@@ -10,7 +11,6 @@ import {
   MiniAppTableText,
 } from "../../../components/mini-app/MiniAppTable";
 import { formatMiniAppDateTime } from "../../../utils/formatMiniAppDate";
-import { isKeyboardActivationKey } from "../../../utils/keyboardActivation";
 import {
   SESSION_COLUMN_LABELS,
   SESSION_COMPACT_PRIMARY_COLUMN_IDS,
@@ -114,6 +114,12 @@ function renderSessionTableCell(
               event.stopPropagation();
               openSessionContextMenu(event, session.id);
             }}
+            onKeyDown={(event: KeyboardEvent<HTMLButtonElement>) => {
+              if (event.key === "Enter" || event.key === " ") {
+                event.stopPropagation();
+              }
+            }}
+            tabIndex={-1}
             title={actionsLabel}
           />
         </MiniAppTableCell>
@@ -175,6 +181,7 @@ function getSessionCompactField(
 
 function SessionTableRow({
   compact,
+  keyboardProps,
   mutatingSessionId,
   onOpenSessionDetail,
   openSessionContextMenu,
@@ -183,6 +190,7 @@ function SessionTableRow({
   visibleColumnIds,
 }: {
   compact: boolean;
+  keyboardProps?: KeyboardRovingItemProps | undefined;
   mutatingSessionId: string | null;
   onOpenSessionDetail: (sessionId: string) => void;
   openSessionContextMenu: (
@@ -194,28 +202,16 @@ function SessionTableRow({
   visibleColumnIds: ReadonlyArray<SessionTableColumnId>;
 }) {
   const openSessionDetail = () => onOpenSessionDetail(session.id);
-  const handleKeyDown = (event: KeyboardEvent<HTMLTableRowElement>) => {
-    if (!isKeyboardActivationKey(event.key)) {
-      return;
-    }
-
-    if (event.target !== event.currentTarget) {
-      return;
-    }
-
-    event.preventDefault();
-    openSessionDetail();
-  };
 
   return (
     <MiniAppTableRow
+      {...keyboardProps}
       aria-selected={selected}
       interactive
       onClick={openSessionDetail}
       onContextMenu={(event) => openSessionContextMenu(event, session.id)}
-      onKeyDown={handleKeyDown}
       selected={selected}
-      tabIndex={0}
+      tabIndex={keyboardProps?.tabIndex ?? 0}
     >
       {compact ? (
         <MiniAppCompactTableCell
@@ -248,6 +244,7 @@ function SessionTableRow({
 
 export function SessionTableBody({
   compact,
+  getKeyboardProps,
   loadingSessions,
   mutatingSessionId,
   onOpenSessionDetail,
@@ -257,6 +254,9 @@ export function SessionTableBody({
   visibleColumnIds,
 }: {
   compact: boolean;
+  getKeyboardProps?:
+    | ((session: UserSession, index: number) => KeyboardRovingItemProps)
+    | undefined;
   loadingSessions: boolean;
   mutatingSessionId: string | null;
   onOpenSessionDetail: (sessionId: string) => void;
@@ -278,10 +278,11 @@ export function SessionTableBody({
 
   return (
     <>
-      {sessions.map((session) => (
+      {sessions.map((session, index) => (
         <SessionTableRow
           compact={compact}
           key={session.id}
+          keyboardProps={getKeyboardProps?.(session, index)}
           mutatingSessionId={mutatingSessionId}
           onOpenSessionDetail={onOpenSessionDetail}
           openSessionContextMenu={openSessionContextMenu}

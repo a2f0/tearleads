@@ -1,5 +1,17 @@
-import { type ReactNode, useCallback, useMemo, useState } from "react";
-import { useLauncherNavigationState } from "../launcher/LauncherNavigationProvider";
+import {
+  type KeyboardEvent as ReactKeyboardEvent,
+  type ReactNode,
+  type RefObject,
+  useCallback,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
+import { handlePaneNavigationKeyDown } from "../keyboard/paneNavigation";
+import {
+  useLauncherNavigationActions,
+  useLauncherNavigationState,
+} from "../launcher/LauncherNavigationProvider";
 import {
   type LauncherDefinition,
   resolveLauncherHomeAppId,
@@ -11,7 +23,10 @@ import {
   useRoutedLayoutTier,
 } from "../launcher/useRoutedLayoutTier";
 import { useOptionalStartMenuPreferences } from "../menu/StartMenuPreferencesProvider";
-import { WindowMenuProvider } from "../window/WindowMenuContext";
+import {
+  useWindowBackActionValue,
+  WindowMenuProvider,
+} from "../window/WindowMenuContext";
 import {
   hasWindowSidebar,
   useWindowSidebar,
@@ -114,47 +129,103 @@ interface RoutedPaneSurfaceProps
   tier: RoutedLayoutTier;
 }
 
-function RoutedPaneSurface({
-  activeAppId,
-  AppBoundary,
-  appIds,
-  contentTop,
-  launcherPlacement,
-  menuIcon,
-  navigationRailExpanded,
-  onOpenStartMenuSettings,
-  onToggleLauncherPlacement,
-  onToggleNavigationRail,
-  renderAboveTaskbar,
-  subscribeKeyboardVisibility,
-  taskbarTray,
-  tier,
-}: RoutedPaneSurfaceProps) {
+function useRoutedPaneKeyDown(surfaceRef: RefObject<HTMLElement | null>) {
+  const { history } = useLauncherNavigationState();
+  const { goBack, goForward } = useLauncherNavigationActions();
+  const backAction = useWindowBackActionValue();
+  return useCallback(
+    (event: ReactKeyboardEvent<HTMLElement>) => {
+      handlePaneNavigationKeyDown(event, {
+        canGoBack: backAction ? !backAction.disabled : history.canGoBack,
+        canGoForward: history.canGoForward,
+        onGoBack: backAction?.onClick ?? goBack,
+        onGoForward: goForward,
+        root: surfaceRef.current,
+      });
+    },
+    [
+      backAction,
+      goBack,
+      goForward,
+      history.canGoBack,
+      history.canGoForward,
+      surfaceRef,
+    ],
+  );
+}
+
+function RoutedPaneFooter({
+  mobileKeyboardVisible,
+  overlays,
+  props,
+}: {
+  mobileKeyboardVisible: boolean;
+  overlays: ReturnType<typeof useRoutedPaneOverlays>;
+  props: RoutedPaneSurfaceProps;
+}) {
+  const { onOpenStartMenuSettings } = props;
+  return (
+    <>
+      {props.renderAboveTaskbar && (
+        <div className="routed-pane-above-taskbar">
+          {props.renderAboveTaskbar({ keyboardVisible: mobileKeyboardVisible })}
+        </div>
+      )}
+      <RoutedPaneTaskBar
+        drawerOpen={overlays.drawerOpen}
+        hidden={mobileKeyboardVisible}
+        launcherPlacement={props.launcherPlacement}
+        menuButtonRef={overlays.menuButtonRef}
+        menuIcon={props.menuIcon}
+        onOpenStartMenuSettings={
+          onOpenStartMenuSettings &&
+          (() => {
+            overlays.closeDrawer();
+            onOpenStartMenuSettings();
+          })
+        }
+        onToggleDrawer={overlays.toggleDrawer}
+        onToggleRail={props.onToggleNavigationRail}
+        railExpanded={props.navigationRailExpanded}
+        tier={props.tier}
+        tray={props.taskbarTray}
+      />
+    </>
+  );
+}
+
+function RoutedPaneSurface(props: RoutedPaneSurfaceProps) {
+  const { activeAppId, launcherPlacement, navigationRailExpanded, tier } =
+    props;
   const { definition } = useLauncherNavigationState();
+  const surfaceRef = useRef<HTMLElement>(null);
   const { sidebar } = useWindowSidebar();
   const hasSidebar = hasWindowSidebar(sidebar);
   const mobileKeyboardVisible = useMobileKeyboardVisible(
     tier === "mobile",
-    subscribeKeyboardVisibility,
+    props.subscribeKeyboardVisibility,
   );
-
   const overlays = useRoutedPaneOverlays({
     hasSidebar,
     initialSidebarExpanded: () =>
       initialRoutedSidebarExpanded(definition, tier, activeAppId),
     launcherPlacement,
     navigationRailExpanded,
-    onToggleLauncherPlacement,
+    onToggleLauncherPlacement: props.onToggleLauncherPlacement,
     tier,
   });
   const sidebarVisible = hasSidebar && overlays.sidebarExpanded;
+  const handleKeyDown = useRoutedPaneKeyDown(surfaceRef);
 
   return (
     <section
       className={`routed-pane routed-pane--${tier}`}
       data-keyboard={mobileKeyboardVisible ? "open" : "closed"}
+      data-keyboard-pane-host="true"
       data-launcher-placement={launcherPlacement}
       data-sidebar={sidebarVisible ? "open" : "closed"}
+      onKeyDown={handleKeyDown}
+      ref={surfaceRef}
       role="application"
     >
       <RoutedPaneAppBar
@@ -167,13 +238,13 @@ function RoutedPaneSurface({
       />
       <RoutedPaneNav
         activeAppId={activeAppId}
-        appIds={appIds}
+        appIds={props.appIds}
         drawerOpen={overlays.drawerOpen}
         launcherPlacement={launcherPlacement}
         onCloseDrawer={overlays.dismissDrawer}
         onNavigateRail={overlays.closeDrawer}
         onToggleLauncherPlacement={overlays.moveLauncher}
-        onToggleRail={onToggleNavigationRail}
+        onToggleRail={props.onToggleNavigationRail}
         railExpanded={navigationRailExpanded}
         tier={tier}
       />
@@ -189,33 +260,14 @@ function RoutedPaneSurface({
       )}
       <RoutedPaneMain
         activeAppId={activeAppId}
-        AppBoundary={AppBoundary}
-        contentTop={contentTop}
+        AppBoundary={props.AppBoundary}
+        contentTop={props.contentTop}
         tier={tier}
       />
-      {renderAboveTaskbar && (
-        <div className="routed-pane-above-taskbar">
-          {renderAboveTaskbar({ keyboardVisible: mobileKeyboardVisible })}
-        </div>
-      )}
-      <RoutedPaneTaskBar
-        drawerOpen={overlays.drawerOpen}
-        hidden={mobileKeyboardVisible}
-        launcherPlacement={launcherPlacement}
-        menuButtonRef={overlays.menuButtonRef}
-        menuIcon={menuIcon}
-        onOpenStartMenuSettings={
-          onOpenStartMenuSettings &&
-          (() => {
-            overlays.closeDrawer();
-            onOpenStartMenuSettings();
-          })
-        }
-        onToggleDrawer={overlays.toggleDrawer}
-        onToggleRail={onToggleNavigationRail}
-        railExpanded={navigationRailExpanded}
-        tier={tier}
-        tray={taskbarTray}
+      <RoutedPaneFooter
+        mobileKeyboardVisible={mobileKeyboardVisible}
+        overlays={overlays}
+        props={props}
       />
     </section>
   );

@@ -10,6 +10,8 @@ import {
   MiniAppItemGridHeader,
   MiniAppItemTile,
 } from "../../../../components/mini-app/item-view/MiniAppItemGrid";
+import { useKeyboardGridNavigation } from "../../../../components/mini-app/keyboard/useKeyboardGridNavigation";
+import type { KeyboardRovingItemProps } from "../../../../components/mini-app/keyboard/useKeyboardListNavigation";
 import { MiniAppStatus } from "../../../../components/mini-app/MiniAppLayout";
 import { MiniAppTableFrame } from "../../../../components/mini-app/MiniAppTable";
 import { getMiniAppVirtualFrameStyle } from "../../../../components/mini-app/virtual/MiniAppVirtual";
@@ -38,15 +40,17 @@ function getBlobGridStatus(params: {
 function BlobInfoTile(params: {
   blob: BlobInfo;
   blobStore: BlobStore;
+  keyboardProps?: KeyboardRovingItemProps | undefined;
   onContextMenu:
     | ((event: MouseEvent<HTMLElement>, blob: BlobInfo) => void)
     | undefined;
   onSelectBlob: (blob: BlobInfo) => void;
   selectable: boolean;
 }) {
-  const { blob, onContextMenu, selectable } = params;
+  const { blob, keyboardProps, onContextMenu, selectable } = params;
   const tile = (
     <MiniAppItemTile
+      {...keyboardProps}
       disabled={!selectable}
       label={getBlobDisplayName(blob)}
       onClick={() => params.onSelectBlob(blob)}
@@ -84,6 +88,7 @@ export function BlobInfoGrid(params: {
   blobStore: BlobStore;
   columns: number;
   error: string | null;
+  frame?: HTMLDivElement | null | undefined;
   frameRef: (frame: HTMLDivElement | null) => void;
   // When provided, blobs that fail the predicate are shown but not selectable
   // (pick mode: only blobs the slot accepts bind to it).
@@ -94,6 +99,7 @@ export function BlobInfoGrid(params: {
     | undefined;
   onSelectBlob: (blob: BlobInfo) => void;
   onSort: (key: BlobInfoSortKey) => void;
+  resetKey?: string | undefined;
   // The pitch the list data hook's window math used: one line of tiles.
   rowHeight: number;
   rowOffset: number;
@@ -102,6 +108,18 @@ export function BlobInfoGrid(params: {
   totalCount: number;
 }) {
   const { isRowSelectable } = params;
+  const keyboard = useKeyboardGridNavigation({
+    canFocusItem: isRowSelectable,
+    columns: params.columns,
+    frame: params.frame,
+    getItemKey: getBlobKey,
+    items: params.rows,
+    offset: params.rowOffset,
+    primary: true,
+    resetKey: params.resetKey,
+    rowHeight: params.rowHeight,
+    totalCount: params.totalCount,
+  });
 
   return (
     <MiniAppTableFrame
@@ -115,24 +133,38 @@ export function BlobInfoGrid(params: {
       <MiniAppItemGridHeader>
         <BlobListCompactSortHeader onSort={params.onSort} sort={params.sort} />
       </MiniAppItemGridHeader>
-      <MiniAppItemGrid
-        aria-label={BLOB_LIST_LABELS.title}
-        columns={params.columns}
-        getItemKey={getBlobKey}
-        itemOffset={params.rowOffset}
-        items={params.rows}
-        renderItem={(blob) => (
-          <BlobInfoTile
-            blob={blob}
-            blobStore={params.blobStore}
-            onContextMenu={params.onRowContextMenu}
-            onSelectBlob={params.onSelectBlob}
-            selectable={isRowSelectable ? isRowSelectable(blob) : true}
-          />
-        )}
-        status={getBlobGridStatus(params)}
-        totalCount={params.totalCount}
-      />
+      <div {...keyboard.containerProps} ref={keyboard.setContainerNode}>
+        <MiniAppItemGrid
+          aria-label={BLOB_LIST_LABELS.title}
+          columns={params.columns}
+          getItemKey={getBlobKey}
+          itemOffset={params.rowOffset}
+          items={params.rows}
+          renderItem={(blob, localIndex) => {
+            const selectable = isRowSelectable ? isRowSelectable(blob) : true;
+            return (
+              <BlobInfoTile
+                blob={blob}
+                blobStore={params.blobStore}
+                keyboardProps={
+                  selectable
+                    ? keyboard.getItemProps({
+                        index: params.rowOffset + localIndex,
+                        key: getBlobKey(blob),
+                        onActivate: () => params.onSelectBlob(blob),
+                      })
+                    : undefined
+                }
+                onContextMenu={params.onRowContextMenu}
+                onSelectBlob={params.onSelectBlob}
+                selectable={selectable}
+              />
+            );
+          }}
+          status={getBlobGridStatus(params)}
+          totalCount={params.totalCount}
+        />
+      </div>
       {params.totalCount > params.rows.length ? (
         <MiniAppStatus as="span">
           {params.rows.length}/{params.totalCount}

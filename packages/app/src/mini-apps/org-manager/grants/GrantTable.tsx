@@ -1,5 +1,9 @@
 import type { OrganizationContainerGrant } from "@tearleads/client-sdk";
-import type { KeyboardEvent, MouseEvent, ReactNode } from "react";
+import type { MouseEvent, ReactNode } from "react";
+import {
+  type KeyboardRovingItemProps,
+  useKeyboardListNavigation,
+} from "../../../components/mini-app/keyboard/useKeyboardListNavigation";
 import {
   MiniAppButton,
   MiniAppStatus,
@@ -22,7 +26,6 @@ import {
   MiniAppVirtualTableSpacerRow,
 } from "../../../components/mini-app/virtual/MiniAppVirtual";
 import { formatMiniAppDate } from "../../../utils/formatMiniAppDate";
-import { isKeyboardActivationKey } from "../../../utils/keyboardActivation";
 import {
   getAccessLabel,
   getContainerDisplayLabel,
@@ -220,10 +223,15 @@ function getGrantCompactField(
   }
 }
 
+function getGrantRowKey(grant: OrganizationContainerGrant): string {
+  return `${grant.subjectType}:${grant.subjectId}:${grant.containerId}:${grant.accessLevel}`;
+}
+
 interface GrantTableRowProps {
   canRevokeGrants: boolean;
   compact: boolean;
   grant: OrganizationContainerGrant;
+  keyboardProps: KeyboardRovingItemProps;
   mutating: boolean;
   openGrantContextMenu?:
     | ((
@@ -241,6 +249,7 @@ function GrantTableRow({
   canRevokeGrants,
   compact,
   grant,
+  keyboardProps,
   mutating,
   openGrantContextMenu,
   openGrantRoute,
@@ -255,12 +264,6 @@ function GrantTableRow({
       subjectId: grant.subjectId,
       subjectType: grant.subjectType,
     });
-  const handleGrantRowKeyDown = (event: KeyboardEvent<HTMLTableRowElement>) => {
-    if (isKeyboardActivationKey(event.key)) {
-      event.preventDefault();
-      openGrantDetailRoute();
-    }
-  };
   const renderCell = (columnId: GrantTableColumnId) =>
     renderGrantCell(columnId, {
       canRevokeGrant,
@@ -271,6 +274,7 @@ function GrantTableRow({
 
   return (
     <MiniAppTableRow
+      {...keyboardProps}
       interactive
       onClick={openGrantDetailRoute}
       onContextMenu={
@@ -278,9 +282,7 @@ function GrantTableRow({
           ? (event) => openGrantContextMenu(event, grant)
           : undefined
       }
-      onKeyDown={handleGrantRowKeyDown}
       role="button"
-      tabIndex={0}
     >
       {compact ? (
         <MiniAppCompactTableCell
@@ -332,6 +334,15 @@ export function GrantTable({
 }) {
   const virtualGrants = useMiniAppCompactTableRows({ rows: grants });
   const { compact, rowHeight } = virtualGrants;
+  const keyboard = useKeyboardListNavigation({
+    frame: virtualGrants.frame,
+    getItemKey: getGrantRowKey,
+    items: virtualGrants.rows,
+    offset: virtualGrants.offset,
+    primary: true,
+    rowHeight,
+    totalCount: virtualGrants.totalCount,
+  });
   // The kebab replaces the inline Revoke button and opens the same Open /
   // Revoke menu right-click / long-press does.
   const { columns, showActions, visibleColumnIds } = useOrgManagerTableColumns(
@@ -353,25 +364,43 @@ export function GrantTable({
       ref={virtualGrants.frameRef}
       style={getMiniAppVirtualFrameStyle(rowHeight)}
     >
-      <MiniAppTable aria-label={label} columns={columns}>
+      <MiniAppTable
+        {...keyboard.containerProps}
+        aria-label={label}
+        columns={columns}
+        ref={keyboard.setContainerNode}
+      >
         <MiniAppVirtualTableSpacerRow
           colSpan={columns.length}
           height={virtualGrants.topPadding}
         />
-        {virtualGrants.rows.map((grant) => (
-          <GrantTableRow
-            canRevokeGrants={canRevokeGrants}
-            compact={compact}
-            grant={grant}
-            key={`${grant.subjectType}:${grant.subjectId}:${grant.containerId}:${grant.accessLevel}`}
-            mutating={mutating}
-            openGrantContextMenu={openGrantContextMenu}
-            openGrantRoute={openGrantRoute}
-            revokeGrant={revokeGrant}
-            showActions={showActions}
-            visibleColumnIds={visibleColumnIds}
-          />
-        ))}
+        {virtualGrants.rows.map((grant, localIndex) => {
+          const key = getGrantRowKey(grant);
+          return (
+            <GrantTableRow
+              canRevokeGrants={canRevokeGrants}
+              compact={compact}
+              grant={grant}
+              key={key}
+              keyboardProps={keyboard.getItemProps({
+                index: virtualGrants.offset + localIndex,
+                key,
+                onActivate: () =>
+                  openGrantRoute({
+                    containerId: grant.containerId,
+                    subjectId: grant.subjectId,
+                    subjectType: grant.subjectType,
+                  }),
+              })}
+              mutating={mutating}
+              openGrantContextMenu={openGrantContextMenu}
+              openGrantRoute={openGrantRoute}
+              revokeGrant={revokeGrant}
+              showActions={showActions}
+              visibleColumnIds={visibleColumnIds}
+            />
+          );
+        })}
         <MiniAppVirtualTableSpacerRow
           colSpan={columns.length}
           height={virtualGrants.bottomPadding}

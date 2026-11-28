@@ -1,9 +1,7 @@
 import {
   type ComponentType,
   type CSSProperties,
-  type HTMLAttributes,
   type PropsWithChildren,
-  type MouseEvent as ReactMouseEvent,
   type PointerEvent as ReactPointerEvent,
   useCallback,
   useEffect,
@@ -17,6 +15,7 @@ import { CurrentWindowProvider } from "./CurrentWindowContext";
 import { useWindowGeometryMenu } from "./useWindowFit";
 import { useWindowGeometry } from "./useWindowGeometry";
 import { useFocusWindowOnShow } from "./useWindowKeyboardGeometry";
+import { useWindowRootHandlers } from "./useWindowRootHandlers";
 import { WindowBody } from "./WindowBody";
 import { WindowMenuBar, type WindowMenuItem } from "./WindowMenuBar";
 import {
@@ -333,39 +332,13 @@ function WindowChrome({
   );
 }
 
-// Handlers on the window root: its Back caret, raising it on any press inside,
-// and keeping background context menus from opening under window-local ones.
-function useWindowRootHandlers(windowId: string) {
-  // The toolbar renders above the route boundary, so the window's own Back stack
-  // is threaded in from here rather than read from context.
-  const { bringToFront, goBackRoute } = useWindowStateActions();
-  const handleGoBack = useCallback(() => {
-    goBackRoute(windowId);
-  }, [windowId, goBackRoute]);
-  const handleWindowPointerDown = useCallback(() => {
-    bringToFront(windowId);
-  }, [bringToFront, windowId]);
-  const handleWindowContextMenu = useCallback((event: ReactMouseEvent) => {
-    // Keep background pane context menus from opening underneath window-local menus.
-    event.stopPropagation();
-  }, []);
-  const windowContextMenuTrapProps: Pick<
-    HTMLAttributes<HTMLElement>,
-    "onContextMenu"
-  > = {
-    onContextMenu: handleWindowContextMenu,
-  };
-
-  return { handleGoBack, handleWindowPointerDown, windowContextMenuTrapProps };
-}
-
 function WindowInnerContent({
   ContentBoundary,
   entry,
   historyBack,
   isTop,
 }: WindowInnerProps) {
-  const { maximized, minimized, zIndex, component: Component } = entry;
+  const { maximized, minimized, zIndex } = entry;
   const windowRef = useRef<HTMLElement>(null);
   const titleId = useId();
   const [overlayHost, setOverlayHost] = useState<HTMLElement | null>(null);
@@ -402,24 +375,23 @@ function WindowInnerContent({
     shown: !minimized && (maximized || position !== null),
   });
   const { suppressToolbar, toolbarSuppressed } = useWindowToolbarSuppression();
-  const { handleGoBack, handleWindowPointerDown, windowContextMenuTrapProps } =
-    useWindowRootHandlers(entry.id);
+  const canGoBackHistory = historyBack && (entry.routeHistory?.length ?? 0) > 0;
+  const { handleGoBack, handleWindowPointerDown, windowRootEventProps } =
+    useWindowRootHandlers(entry.id, windowRef, canGoBackHistory);
   const style = getWindowStyle(maximized, position, size, zIndex, background);
 
   if (minimized) {
     return null;
   }
 
-  // A section labelled by its title is a region landmark. Windows are
-  // non-modal and freely arranged, so they are not dialogs; hosts keep that
-  // role for the modals they open inside a window.
   return (
     <section
       ref={windowRef}
       aria-labelledby={titleId}
       className={maximized ? "window window--maximized" : "window"}
+      data-keyboard-pane-host="true"
       tabIndex={-1}
-      {...windowContextMenuTrapProps}
+      {...windowRootEventProps}
       onPointerDownCapture={handleWindowPointerDown}
       style={style}
     >
@@ -445,13 +417,7 @@ function WindowInnerContent({
           overlayHostRef={setOverlayHost}
           showSidebar={actions.showSidebar}
         >
-          {ContentBoundary ? (
-            <ContentBoundary entry={entry}>
-              {Component && <Component />}
-            </ContentBoundary>
-          ) : (
-            Component && <Component />
-          )}
+          <WindowEntryBody ContentBoundary={ContentBoundary} entry={entry} />
         </WindowBodyWithSidebar>
       </CurrentWindowProvider>
       <WindowStatusBar text={statusText} visible={actions.showStatusBar} />
@@ -461,6 +427,26 @@ function WindowInnerContent({
         />
       )}
     </section>
+  );
+}
+
+function WindowEntryBody({
+  ContentBoundary,
+  entry,
+}: {
+  ContentBoundary?: WindowContentBoundary | undefined;
+  entry: WindowEntry;
+}) {
+  const Component = entry.component;
+  if (!Component) {
+    return null;
+  }
+  return ContentBoundary ? (
+    <ContentBoundary entry={entry}>
+      <Component />
+    </ContentBoundary>
+  ) : (
+    <Component />
   );
 }
 

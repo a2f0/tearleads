@@ -12,7 +12,7 @@ import type {
   OrganizationDirectoryAndGroups,
 } from "@tearleads/client-sdk";
 import type { ContainerSystemSlot } from "@tearleads/validators/containerSystemSlot";
-import type { MouseEvent } from "react";
+import { type MouseEvent, useCallback, useRef } from "react";
 import { ContainerDocumentView } from "../../../document-types/container-views/ContainerDocumentView";
 import { ContainerPrimaryDocumentField } from "../../../document-types/container-views/ContainerPrimaryDocumentField";
 import type { DocumentAvatarSource } from "../../../document-types/shared/avatar/documentAvatarSource";
@@ -219,11 +219,30 @@ function isContainerReadOnly(
 }
 
 export function ExplorerDetailPanel(params: ExplorerDetailPanelProps) {
-  return renderExplorerRouteDetail(params);
+  const autoFocusNextContainerRef = useRef(false);
+  const handleKeyboardOpenContainer = useCallback(() => {
+    autoFocusNextContainerRef.current = true;
+  }, []);
+  const handleAutoFocusListConsumed = useCallback(() => {
+    autoFocusNextContainerRef.current = false;
+  }, []);
+
+  return renderExplorerRouteDetail({
+    ...params,
+    onAutoFocusListConsumed: handleAutoFocusListConsumed,
+    onKeyboardOpenContainer: handleKeyboardOpenContainer,
+    shouldAutoFocusList: autoFocusNextContainerRef.current,
+  });
 }
 
 // biome-ignore lint/complexity/noExcessiveLinesPerFunction: Route rendering stays explicit so each Explorer state is easy to follow.
-function renderExplorerRouteDetail(params: ExplorerDetailPanelProps) {
+function renderExplorerRouteDetail(
+  params: ExplorerDetailPanelProps & {
+    onAutoFocusListConsumed: () => void;
+    onKeyboardOpenContainer: () => void;
+    shouldAutoFocusList: boolean;
+  },
+) {
   const { route, selectedDocument, selectedNode } = params;
 
   // The Sync toolbar action and diagnostics deep links render the full-screen
@@ -412,12 +431,15 @@ function renderExplorerRouteDetail(params: ExplorerDetailPanelProps) {
           documentQueries={params.documentQueries}
           uploadManager={params.uploadManager}
           online={params.online}
+          onAutoFocusListConsumed={params.onAutoFocusListConsumed}
           onContainerContextMenu={params.onContainerContextMenu}
           onItemContextMenu={params.onItemContextMenu}
+          onKeyboardOpenContainer={params.onKeyboardOpenContainer}
           refreshError={params.refreshError}
           selectedNode={selectedNode}
           selectDocumentProjection={params.selectDocumentProjection}
           setSelectedId={params.setSelectedId}
+          shouldAutoFocusList={params.shouldAutoFocusList}
           showHeaderSyncIndicator={params.showHeaderSyncIndicator}
           visibleSystemSlots={params.visibleSystemSlots}
         />

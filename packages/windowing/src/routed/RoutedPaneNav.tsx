@@ -1,5 +1,6 @@
 import { SidebarSimpleIcon } from "@phosphor-icons/react/dist/csr/SidebarSimple";
 import {
+  type KeyboardEvent as ReactKeyboardEvent,
   type MouseEvent as ReactMouseEvent,
   type PointerEvent as ReactPointerEvent,
   useEffect,
@@ -130,6 +131,61 @@ function RoutedPaneNavLink({
   );
 }
 
+function handleNavListKeyDown(
+  event: ReactKeyboardEvent<HTMLElement>,
+  selector: string,
+  allowHorizontal: boolean,
+) {
+  if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) {
+    return;
+  }
+  const links = Array.from(
+    event.currentTarget.querySelectorAll<HTMLElement>(selector),
+  );
+  if (links.length <= 1) {
+    return;
+  }
+  const current =
+    event.target instanceof HTMLElement ? links.indexOf(event.target) : -1;
+  if (current < 0) {
+    return;
+  }
+
+  let nextIndex: number;
+  switch (event.key) {
+    case "ArrowDown":
+      nextIndex = (current + 1) % links.length;
+      break;
+    case "ArrowUp":
+      nextIndex = (current - 1 + links.length) % links.length;
+      break;
+    case "ArrowRight":
+      if (!allowHorizontal) return;
+      nextIndex = (current + 1) % links.length;
+      break;
+    case "ArrowLeft":
+      if (!allowHorizontal) return;
+      nextIndex = (current - 1 + links.length) % links.length;
+      break;
+    case "Home":
+      nextIndex = 0;
+      break;
+    case "End":
+      nextIndex = links.length - 1;
+      break;
+    default:
+      return;
+  }
+
+  const next = links[nextIndex];
+  if (!next) {
+    return;
+  }
+  event.preventDefault();
+  event.stopPropagation();
+  next.focus();
+}
+
 /**
  * The tablet rail's navigation surface: an icon-and-label link per routed
  * mini-app. System commands and per-app file/view actions belong to the app bar
@@ -148,7 +204,14 @@ function RoutedPaneNavPanel({
 }) {
   const visibleNavItems = useRoutedPaneNavItems(appIds);
   return (
-    <nav aria-label="Apps" className="routed-pane-nav-panel" id={id}>
+    <nav
+      aria-label="Apps"
+      className="routed-pane-nav-panel"
+      id={id}
+      onKeyDown={(event) =>
+        handleNavListKeyDown(event, "a.routed-pane-nav-link", false)
+      }
+    >
       {visibleNavItems.map(({ appId, icon, label }) => (
         <RoutedPaneNavLink
           key={appId}
@@ -244,7 +307,13 @@ function RoutedPaneMobileNav({
   const visibleNavItems = useRoutedPaneNavItems(appIds);
 
   return (
-    <nav aria-label="Apps" className="routed-pane-sheet-grid">
+    <nav
+      aria-label="Apps"
+      className="routed-pane-sheet-grid"
+      onKeyDown={(event) =>
+        handleNavListKeyDown(event, "a.routed-pane-sheet-tile", true)
+      }
+    >
       {visibleNavItems.map(({ appId, icon, label }) => (
         <RoutedPaneMobileNavTile
           key={appId}

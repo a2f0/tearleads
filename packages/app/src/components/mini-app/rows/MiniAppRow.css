@@ -58,6 +58,29 @@
   opacity: 1;
 }
 
+/* When keyboard focus moves onto another row in the same list, soften the
+   currently open row so only the focused target wears the solid highlight. */
+[data-keyboard-composite="true"]:has(.mini-app-row--button:focus-visible)
+.mini-app-row--selected:not(:focus-visible) {
+  border-color: var(--color-hairline);
+  background: var(--app-hover-surface);
+  color: inherit;
+  font-weight: 600;
+}
+
+/* When the content pane owns keyboard focus, keep the sidebar's selected row
+   visibly marked without competing with the active pane's highlight. */
+[data-keyboard-pane-host="true"]:has(
+    [data-keyboard-pane="content"] :focus-visible
+  )
+  [data-keyboard-pane="sidebar"]
+  .mini-app-row--selected {
+  border-color: var(--color-hairline);
+  background: var(--app-hover-surface);
+  color: inherit;
+  font-weight: 600;
+}
+
 @media (hover: hover) {
   .mini-app-row--button:hover:not(:disabled) {
     border-color: var(--emphasis-surface);

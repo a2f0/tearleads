@@ -6,7 +6,12 @@ import type {
   BlobInfoSortKey,
   BlobStore,
 } from "@tearleads/client-sdk";
-import { type MouseEvent, useCallback } from "react";
+import {
+  type KeyboardEvent,
+  type MouseEvent,
+  useCallback,
+  useRef,
+} from "react";
 import type { useMiniAppItemView } from "../../../../components/mini-app/item-view/miniAppItemView";
 import {
   type MiniAppItemViewSwitchLabels,
@@ -48,6 +53,37 @@ const BLOB_LIST_ITEM_VIEW_SWITCH_LABELS: MiniAppItemViewSwitchLabels = {
 // The same place in the toolbar's order as the Explorer item list's switch.
 const BLOB_LIST_ITEM_VIEW_ACTION_PRIORITY = 75;
 
+function handleBlobSearchKeyDown(params: {
+  event: KeyboardEvent<HTMLInputElement>;
+  listHost: HTMLDivElement | null;
+  onQueryChange: (value: string) => void;
+  query: string;
+}) {
+  const { event, listHost, onQueryChange, query } = params;
+  if (
+    event.key === "ArrowDown" &&
+    !event.altKey &&
+    !event.ctrlKey &&
+    !event.metaKey &&
+    !event.shiftKey
+  ) {
+    const target = listHost?.querySelector<HTMLElement>(
+      '[data-keyboard-item-key][tabindex="0"]:not(:disabled)',
+    );
+    if (target) {
+      event.preventDefault();
+      target.focus();
+    }
+    return;
+  }
+
+  if (event.key === "Escape" && query.length > 0) {
+    event.preventDefault();
+    event.stopPropagation();
+    onQueryChange("");
+  }
+}
+
 // The search input over the virtualized blob list, drawn in the view the
 // toolbar switch chose: the table in either row size, or the grid. Shared by
 // the Explorer's browse mode and the pick surface below.
@@ -62,6 +98,7 @@ export function BlobListScreen(params: {
   compact: boolean;
   itemView: ReturnType<typeof useMiniAppItemView>;
   downloadMessage?: string | null | undefined;
+  frame?: HTMLDivElement | null | undefined;
   frameRef: (frame: HTMLDivElement | null) => void;
   isRowSelectable?: ((blob: BlobInfo) => boolean) | undefined;
   isWindowPending: boolean;
@@ -75,12 +112,14 @@ export function BlobListScreen(params: {
   organizationNamesById?: ReadonlyMap<string, string> | undefined;
   query: string;
   renderSyncCell?: RenderBlobSyncCell | undefined;
+  resetKey?: string | undefined;
   rowHeight: number;
   rowOffset: number;
   rows: ReadonlyArray<BlobInfo>;
   sort: BlobInfoSort;
 }) {
   const { cycleView, nextView, view } = params.itemView;
+  const listHostRef = useRef<HTMLDivElement | null>(null);
   // Registered here, by the list itself, so the switch is on the toolbar
   // exactly while a list is on screen: in browse mode, in a pick, and in any
   // mini-app that shows one.
@@ -100,6 +139,14 @@ export function BlobListScreen(params: {
         <MiniAppInput
           aria-label={BLOB_LIST_LABELS.searchPlaceholder}
           onChange={(event) => params.onQueryChange(event.currentTarget.value)}
+          onKeyDown={(event) =>
+            handleBlobSearchKeyDown({
+              event,
+              listHost: listHostRef.current,
+              onQueryChange: params.onQueryChange,
+              query: params.query,
+            })
+          }
           placeholder={BLOB_LIST_LABELS.searchPlaceholder}
           value={params.query}
         />
@@ -107,19 +154,25 @@ export function BlobListScreen(params: {
       {params.downloadMessage ? (
         <MiniAppStatus tone="error">{params.downloadMessage}</MiniAppStatus>
       ) : null}
-      <div className="explorer-blob-browser-screen" data-item-view={view}>
+      <div
+        className="explorer-blob-browser-screen"
+        data-item-view={view}
+        ref={listHostRef}
+      >
         {view === "grid" ? (
           <BlobInfoGrid
             bleed={params.bleed}
             blobStore={params.blobStore}
             columns={params.columns}
             error={params.blobInfo.error}
+            frame={params.frame}
             frameRef={params.frameRef}
             isLoading={isLoading}
             isRowSelectable={params.isRowSelectable}
             onRowContextMenu={params.onRowContextMenu}
             onSelectBlob={params.onSelectBlob}
             onSort={params.onSort}
+            resetKey={params.resetKey}
             rowHeight={params.rowHeight}
             rowOffset={params.rowOffset}
             rows={params.rows}
@@ -133,6 +186,7 @@ export function BlobListScreen(params: {
             blobStore={params.blobStore}
             compact={params.compact}
             error={params.blobInfo.error}
+            frame={params.frame}
             frameRef={params.frameRef}
             isLoading={isLoading}
             isRowSelectable={params.isRowSelectable}
@@ -142,6 +196,7 @@ export function BlobListScreen(params: {
             onSort={params.onSort}
             organizationNamesById={params.organizationNamesById}
             renderSyncCell={params.renderSyncCell}
+            resetKey={params.resetKey}
             rowHeight={params.rowHeight}
             rowOffset={params.rowOffset}
             rows={params.rows}
@@ -215,6 +270,7 @@ export function BlobPickSurface(params: {
         blobStore={params.blobStore}
         columns={data.columns}
         compact={data.compact}
+        frame={data.frame}
         frameRef={data.frameRef}
         // Filtering unaccepted rows out of the windowed list would desync the
         // virtual-scroll padding from the total count, so disable instead.
@@ -228,6 +284,7 @@ export function BlobPickSurface(params: {
         organizationNamesById={params.organizationNamesById}
         query={data.query}
         renderSyncCell={params.renderSyncCell}
+        resetKey={data.resetKey}
         rowHeight={data.rowHeight}
         rowOffset={data.rowOffset}
         rows={data.rows}

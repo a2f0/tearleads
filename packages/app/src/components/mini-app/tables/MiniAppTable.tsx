@@ -407,9 +407,11 @@ export function miniAppRowActionsColumn(
 export function MiniAppRowActionsCell({
   label,
   onOpen,
+  tabIndex = -1,
 }: {
   label: string;
   onOpen: (event: MouseEvent<HTMLElement>) => void;
+  tabIndex?: number | undefined;
 }) {
   const openFromEvent = (event: MouseEvent<HTMLButtonElement>) => {
     event.stopPropagation();
@@ -432,6 +434,7 @@ export function MiniAppRowActionsCell({
         onClick={openFromEvent}
         onContextMenu={openFromEvent}
         onKeyDown={stopRowActivationKeys}
+        tabIndex={tabIndex}
         title={label}
       />
     </MiniAppTableCell>

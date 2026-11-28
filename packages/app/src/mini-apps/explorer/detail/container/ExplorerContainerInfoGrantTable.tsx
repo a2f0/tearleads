@@ -3,6 +3,7 @@ import type {
   ContainerShareAccessLevel,
 } from "@tearleads/client-sdk";
 import { type KeyboardEvent, type MouseEvent, useMemo } from "react";
+import { useKeyboardListNavigation } from "../../../../components/mini-app/keyboard/useKeyboardListNavigation";
 import { MiniAppStatus } from "../../../../components/mini-app/MiniAppLayout";
 import {
   MiniAppCompactTableCell,
@@ -223,10 +224,21 @@ function getGrantFoldedSecondaryField(
   };
 }
 
+function getGrantRowKey(grant: ExplorerContainerInfoGrantRow): string {
+  return `${grant.sourceContainerId}:${grant.subjectType}:${grant.subjectId}`;
+}
+
 function GrantRow(params: {
   compact: boolean;
   containerNamesById: ReadonlyMap<string, string>;
   grant: ExplorerContainerInfoGrantRow;
+  keyboardRowProps: {
+    "data-keyboard-item-index": number;
+    "data-keyboard-item-key": string;
+    onFocus: () => void;
+    onKeyDown: (event: KeyboardEvent<HTMLElement>) => void;
+    tabIndex: number;
+  };
   onOpenGrant: (position?: MiniAppWindowPosition) => void;
   openGrantRowMenu: (
     event: MouseEvent<HTMLElement>,
@@ -234,25 +246,38 @@ function GrantRow(params: {
   ) => void;
   principal: string;
 }) {
-  const { compact, grant, onOpenGrant, openGrantRowMenu, principal } = params;
+  const {
+    compact,
+    grant,
+    keyboardRowProps,
+    onOpenGrant,
+    openGrantRowMenu,
+    principal,
+  } = params;
   const secondary = getGrantSecondaryFields(grant, params.containerNamesById);
   const handleKeyDown = (event: KeyboardEvent<HTMLTableRowElement>) => {
-    if (!isKeyboardActivationKey(event.key)) {
+    if (
+      isKeyboardActivationKey(event.key) &&
+      !event.altKey &&
+      !event.ctrlKey &&
+      !event.metaKey &&
+      !event.shiftKey
+    ) {
+      event.preventDefault();
+      onOpenGrant(getKeyboardEventPosition(event));
       return;
     }
-
-    event.preventDefault();
-    onOpenGrant(getKeyboardEventPosition(event));
+    keyboardRowProps.onKeyDown(event);
   };
 
   return (
     <MiniAppTableRow
+      {...keyboardRowProps}
       interactive
       onActivate={(event) => onOpenGrant(getMouseEventPosition(event))}
       onContextMenu={(event) => openGrantRowMenu(event, grant)}
       onKeyDown={handleKeyDown}
       role="button"
-      tabIndex={0}
     >
       {compact ? (
         <MiniAppCompactTableCell
@@ -295,8 +320,14 @@ export function ExplorerContainerInfoGrantList(params: {
   resolveUserLabel: ExplorerAttributionUserLabelResolver | undefined;
 }) {
   const { containerInfo, onOpenGrant } = params;
-  const { compact, frameRef, rowHeight } = useMiniAppCompactTableFrame();
+  const { compact, frame, frameRef, rowHeight } = useMiniAppCompactTableFrame();
   const columns = useMemo(() => getGrantColumns(compact), [compact]);
+  const keyboard = useKeyboardListNavigation({
+    frame,
+    getItemKey: getGrantRowKey,
+    items: containerInfo.grantRows,
+    rowHeight,
+  });
   // Open only: revoking stays in Org Manager.
   const { grantRowMenu, openGrantRowMenu } =
     useGrantRowMenu<ExplorerContainerInfoGrantRow>({
@@ -323,26 +354,35 @@ export function ExplorerContainerInfoGrantList(params: {
         style={getMiniAppVirtualFrameStyle(rowHeight)}
       >
         <MiniAppTable
+          {...keyboard.containerProps}
           aria-label={EXPLORER_LABELS.containerInfoPrincipalGrantsHeading}
           columns={columns}
+          ref={keyboard.setContainerNode}
         >
-          {containerInfo.grantRows.map((grant) => (
-            <GrantRow
-              compact={compact}
-              containerNamesById={params.containerNamesById}
-              grant={grant}
-              key={`${grant.sourceContainerId}:${grant.subjectType}:${grant.subjectId}`}
-              onOpenGrant={(position) =>
-                onOpenGrant(getGrantRouteTarget(grant), position)
-              }
-              openGrantRowMenu={openGrantRowMenu}
-              principal={principalLabel(
-                grant,
-                containerInfo,
-                params.resolveUserLabel,
-              )}
-            />
-          ))}
+          {containerInfo.grantRows.map((grant, index) => {
+            const key = getGrantRowKey(grant);
+            return (
+              <GrantRow
+                compact={compact}
+                containerNamesById={params.containerNamesById}
+                grant={grant}
+                key={key}
+                keyboardRowProps={keyboard.getItemProps({
+                  index,
+                  key,
+                })}
+                onOpenGrant={(position) =>
+                  onOpenGrant(getGrantRouteTarget(grant), position)
+                }
+                openGrantRowMenu={openGrantRowMenu}
+                principal={principalLabel(
+                  grant,
+                  containerInfo,
+                  params.resolveUserLabel,
+                )}
+              />
+            );
+          })}
         </MiniAppTable>
       </MiniAppTableFrame>
       {grantRowMenu}

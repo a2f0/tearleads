@@ -236,16 +236,18 @@ export function useMiniAppCompactTableLayout(): {
  */
 export function useMiniAppCompactTableFrame(): {
   compact: boolean;
+  frame: HTMLDivElement | null;
   frameRef: (frame: HTMLDivElement | null) => void;
   rowHeight: number;
 } {
   const tierCompact = useCompactTableTier();
-  const { frameRef, frameWidth } = useMiniAppFrameBox();
+  const { frame, frameRef, frameWidth } = useMiniAppFrameBox();
   const narrowFrame = useCompactFold(frameWidth);
   const compact = tierCompact || narrowFrame;
 
   return {
     compact,
+    frame,
     frameRef,
     rowHeight: getMiniAppCompactTableRowHeight(compact),
   };

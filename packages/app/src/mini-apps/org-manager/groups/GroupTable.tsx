@@ -1,5 +1,6 @@
 import type { OrganizationGroupSummary } from "@tearleads/client-sdk";
-import type { KeyboardEvent, MouseEvent, ReactNode } from "react";
+import type { MouseEvent, ReactNode } from "react";
+import { useKeyboardListNavigation } from "../../../components/mini-app/keyboard/useKeyboardListNavigation";
 import { MiniAppStatus } from "../../../components/mini-app/MiniAppLayout";
 import {
   type MiniAppColumnMenuOption,
@@ -19,7 +20,6 @@ import {
   MiniAppVirtualTableSpacerRow,
 } from "../../../components/mini-app/virtual/MiniAppVirtual";
 import { formatMiniAppDate } from "../../../utils/formatMiniAppDate";
-import { isKeyboardActivationKey } from "../../../utils/keyboardActivation";
 import {
   getOrgManagerMemberCountLabel,
   groupDisplayName,
@@ -194,6 +194,16 @@ function GroupTable({
 }) {
   const virtualGroups = useMiniAppCompactTableRows({ rows: groups });
   const { compact, rowHeight } = virtualGroups;
+  const keyboard = useKeyboardListNavigation({
+    defaultActiveKey: selectedGroupId,
+    frame: virtualGroups.frame,
+    getItemKey: (group) => group.groupId,
+    items: virtualGroups.rows,
+    offset: virtualGroups.offset,
+    primary: true,
+    rowHeight,
+    totalCount: virtualGroups.totalCount,
+  });
   const { columns, showActions, visibleColumnIds } = useOrgManagerTableColumns(
     GROUP_TABLE_COLUMNS_CONFIG,
     { compact, openRowContextMenu: openGroupContextMenu },
@@ -222,25 +232,27 @@ function GroupTable({
       ref={virtualGroups.frameRef}
       style={getMiniAppVirtualFrameStyle(rowHeight)}
     >
-      <MiniAppTable aria-label={ORG_MANAGER_LABELS.groups} columns={columns}>
+      <MiniAppTable
+        {...keyboard.containerProps}
+        aria-label={ORG_MANAGER_LABELS.groups}
+        columns={columns}
+        ref={keyboard.setContainerNode}
+      >
         <MiniAppVirtualTableSpacerRow
           colSpan={columns.length}
           height={virtualGroups.topPadding}
         />
-        {virtualGroups.rows.map((group) => {
+        {virtualGroups.rows.map((group, localIndex) => {
           const isSelected = selectedGroupId === group.groupId;
           const openGroupDetail = () => setSelectedGroupId(group.groupId);
-          const handleGroupRowKeyDown = (
-            event: KeyboardEvent<HTMLTableRowElement>,
-          ) => {
-            if (isKeyboardActivationKey(event.key)) {
-              event.preventDefault();
-              openGroupDetail();
-            }
-          };
 
           return (
             <MiniAppTableRow
+              {...keyboard.getItemProps({
+                index: virtualGroups.offset + localIndex,
+                key: group.groupId,
+                onActivate: openGroupDetail,
+              })}
               aria-selected={isSelected}
               interactive
               key={group.groupId}
@@ -248,9 +260,7 @@ function GroupTable({
               onContextMenu={(event) =>
                 openGroupContextMenu(event, group.groupId)
               }
-              onKeyDown={handleGroupRowKeyDown}
               selected={isSelected}
-              tabIndex={0}
             >
               {compact ? (
                 <MiniAppCompactTableCell

@@ -33,6 +33,19 @@ export {
 } from "./icons/WindowingIcons";
 export type { WindowingIcon, WindowingIconProps } from "./icons/windowingIcon";
 export {
+  findTabbableElements,
+  focusPaneTarget,
+  focusSiblingPane,
+  isEditableKeyboardTarget,
+  KEYBOARD_COMPOSITE_ATTR,
+  KEYBOARD_ITEM_ATTR,
+  KEYBOARD_PANE_ATTR,
+  KEYBOARD_PANE_HOST_ATTR,
+  KEYBOARD_PANE_PRIMARY_ATTR,
+  type KeyboardPaneKind,
+  triggerKeyboardContextMenu,
+} from "./keyboard/paneNavigation";
+export {
   ROUTED_TABLET_BREAKPOINT_PX,
   ROUTED_TABLET_QUERY,
   WINDOWED_LAYOUT_MIN_WIDTH_PX,

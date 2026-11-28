@@ -136,6 +136,7 @@ interface ExplorerContainerDetailProps {
   documentQueries: ContainerDocumentQueries;
   uploadManager: ExplorerUploadManager;
   online: boolean;
+  onAutoFocusListConsumed?: (() => void) | undefined;
   onContainerContextMenu: (
     event: MouseEvent<HTMLElement>,
     containerId: string,
@@ -144,10 +145,12 @@ interface ExplorerContainerDetailProps {
     event: MouseEvent<HTMLElement>,
     row: ContainerItemRow,
   ) => void;
+  onKeyboardOpenContainer?: (() => void) | undefined;
   refreshError: string | null;
   selectDocumentProjection: (documentId: string, containerId: string) => void;
   selectedNode: ContainerNode;
   setSelectedId: (id: string | null) => void;
+  shouldAutoFocusList?: boolean | undefined;
   showHeaderSyncIndicator: boolean;
   visibleSystemSlots: ReadonlySet<NonNullable<ContainerNode["systemSlot"]>>;
 }
@@ -187,10 +190,11 @@ function useExplorerContainerItems(
   // rather than once per pixel.
   const [narrowFrame, setNarrowFrame] = useState(false);
   const { compact, rowHeight } = useMiniAppItemViewLayout(narrowFrame, view);
-  const { frameRef, frameWidth, limit, offset } = useMiniAppVirtualWindow({
-    resetKey,
-    rowHeight,
-  });
+  const { frame, frameRef, frameWidth, limit, offset } =
+    useMiniAppVirtualWindow({
+      resetKey,
+      rowHeight,
+    });
   // A table line holds one item; a grid line holds as many tiles as the
   // measured frame fits, and the window fetches whole lines of them.
   const columns = view === "grid" ? getMiniAppItemGridColumns(frameWidth) : 1;
@@ -218,9 +222,11 @@ function useExplorerContainerItems(
   return {
     columns,
     compact,
+    frame,
     frameRef,
     handleSort,
     itemWindow,
+    resetKey,
     rowHeight,
     sort,
     view,
@@ -295,6 +301,7 @@ function ExplorerContainerItemList(props: {
     dragDisabled: recoveryCollection,
     emptyLabel: getExplorerContainerEmptyLabel(recoveryCollection),
     error: items.itemWindow.error,
+    frame: items.frame,
     frameRef: items.frameRef,
     handleDragEnter: fileDropTarget.handleDragEnter,
     handleDragLeave: fileDropTarget.handleDragLeave,
@@ -302,18 +309,22 @@ function ExplorerContainerItemList(props: {
     handleDrop: fileDropTarget.handleDrop,
     isImporting: fileDropTarget.isImporting,
     isLoading: items.itemWindow.isLoading,
+    onAutoFocusListConsumed: params.onAutoFocusListConsumed,
+    onKeyboardOpenContainer: params.onKeyboardOpenContainer,
     online: params.online,
     onBlankContextMenu: recoveryCollection
       ? undefined
       : params.onContainerContextMenu,
     onItemContextMenu: params.onItemContextMenu,
     onSort: items.handleSort,
+    resetKey: items.resetKey,
     rowHeight: items.rowHeight,
     rowOffset: items.itemWindow.offset,
     rows: items.itemWindow.rows,
     selectedNode: params.selectedNode,
     selectDocumentProjection: params.selectDocumentProjection,
     setSelectedId: params.setSelectedId,
+    shouldAutoFocusList: params.shouldAutoFocusList,
     sort: items.sort,
     totalCount: items.itemWindow.totalCount,
   };

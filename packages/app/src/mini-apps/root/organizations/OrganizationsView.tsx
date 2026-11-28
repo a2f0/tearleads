@@ -1,5 +1,6 @@
 import { useWindowRefreshMenuItem } from "@tearleads/windowing";
 import { useCallback, useState } from "react";
+import { useKeyboardListNavigation } from "../../../components/mini-app/keyboard/useKeyboardListNavigation";
 import {
   MiniAppButton,
   MiniAppSection,
@@ -53,6 +54,11 @@ export function OrganizationsView({
   );
   const { items, error, loading, nextCursor, loadMore, refresh } =
     useRootPage(request);
+  const keyboard = useKeyboardListNavigation({
+    getItemKey: (org) => org.organizationId,
+    items,
+    primary: true,
+  });
   useWindowRefreshMenuItem({
     disabled: loading,
     onRefresh: refresh,
@@ -71,13 +77,18 @@ export function OrganizationsView({
       />
       {error && <MiniAppStatus tone="error">{error}</MiniAppStatus>}
       <MiniAppTableFrame className="mini-app-table-frame--bleed mini-app-table-frame--edges">
-        <MiniAppTable aria-label="Organizations" columns={COLUMNS}>
+        <MiniAppTable
+          {...keyboard.containerProps}
+          aria-label="Organizations"
+          columns={COLUMNS}
+          ref={keyboard.setContainerNode}
+        >
           {items.length === 0 ? (
             <MiniAppTableEmptyRow colSpan={COLUMNS.length}>
               {loading ? "Loading organizations..." : "No organizations found."}
             </MiniAppTableEmptyRow>
           ) : (
-            items.map((org) => (
+            items.map((org, index) => (
               <MiniAppTableRow
                 key={org.organizationId}
                 interactive
@@ -85,6 +96,12 @@ export function OrganizationsView({
               >
                 <MiniAppTableCell>
                   <MiniAppTableActionButton
+                    {...keyboard.getItemProps({
+                      index,
+                      key: org.organizationId,
+                      onActivate: () =>
+                        onSelectOrganization(org.organizationId),
+                    })}
                     onClick={() => onSelectOrganization(org.organizationId)}
                   >
                     {org.organizationId}

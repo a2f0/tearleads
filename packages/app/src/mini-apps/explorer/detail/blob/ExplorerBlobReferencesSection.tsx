@@ -11,6 +11,10 @@ import {
   useContextMenuState,
 } from "@tearleads/windowing";
 import { type MouseEvent, useMemo } from "react";
+import {
+  type KeyboardRovingItemProps,
+  useKeyboardListNavigation,
+} from "../../../../components/mini-app/keyboard/useKeyboardListNavigation";
 import { MiniAppInfoSection } from "../../../../components/mini-app/MiniAppLayout";
 import {
   MiniAppCompactTableCell,
@@ -233,6 +237,7 @@ function BlobReferenceRow(params: {
   compact: boolean;
   containerName: string | null;
   contextTarget: BlobReferenceContextTarget | null;
+  keyboardProps?: KeyboardRovingItemProps | undefined;
   onContextMenu: (
     event: MouseEvent<HTMLElement>,
     target: BlobReferenceContextTarget,
@@ -240,8 +245,14 @@ function BlobReferenceRow(params: {
   reference: BlobInfoDocumentReference;
   selectDocumentProjection: (documentId: string, containerId: string) => void;
 }) {
-  const { compact, containerName, contextTarget, onContextMenu, reference } =
-    params;
+  const {
+    compact,
+    containerName,
+    contextTarget,
+    keyboardProps,
+    onContextMenu,
+    reference,
+  } = params;
   const contextMenuTarget = getBlobReferenceContextTarget(reference);
   const canOpenDocument = contextMenuTarget !== null;
   const filename = getBlobDisplayName(reference);
@@ -259,6 +270,7 @@ function BlobReferenceRow(params: {
   // than trading it for plain text. The row is the touch target either way.
   const documentButton = (
     <MiniAppTableActionButton
+      {...keyboardProps}
       className="explorer-blob-reference-row-button"
       disabled={!canOpenDocument}
       onClick={openDocument}
@@ -324,10 +336,17 @@ export function BlobReferencesSection(params: {
   openDocumentInfoRoute: (localId: string, containerId: string) => void;
   selectDocumentProjection: (documentId: string, containerId: string) => void;
 }) {
-  const { compact, frameRef, rowHeight } = useMiniAppCompactTableFrame();
+  const { compact, frame, frameRef, rowHeight } = useMiniAppCompactTableFrame();
   const columns = useMemo(() => getBlobReferenceColumns(compact), [compact]);
   const { closeContextMenu, contextMenu, openContextMenu } =
     useContextMenuState<BlobReferenceContextTarget>();
+  const keyboard = useKeyboardListNavigation({
+    canFocusItem: (reference) => reference.containerId !== null,
+    frame,
+    getItemKey: getBlobReferenceKey,
+    items: params.blob.references,
+    rowHeight,
+  });
 
   return (
     <MiniAppInfoSection heading={EXPLORER_LABELS.blobBrowserReferencesHeading}>
@@ -344,20 +363,37 @@ export function BlobReferencesSection(params: {
         style={getMiniAppVirtualFrameStyle(rowHeight)}
       >
         <MiniAppTable
+          {...keyboard.containerProps}
           aria-label={EXPLORER_LABELS.blobBrowserReferencesHeading}
           columns={columns}
+          ref={keyboard.setContainerNode}
         >
-          {params.blob.references.map((reference) => {
+          {params.blob.references.map((reference, index) => {
             const containerName = reference.containerId
               ? (params.containerNamesById.get(reference.containerId) ?? null)
               : null;
+            const key = getBlobReferenceKey(reference);
+            const containerId = reference.containerId;
 
             return (
               <BlobReferenceRow
                 compact={compact}
                 containerName={containerName}
                 contextTarget={contextMenu?.id ?? null}
-                key={getBlobReferenceKey(reference)}
+                key={key}
+                keyboardProps={
+                  containerId
+                    ? keyboard.getItemProps({
+                        index,
+                        key,
+                        onActivate: () =>
+                          params.selectDocumentProjection(
+                            reference.localId,
+                            containerId,
+                          ),
+                      })
+                    : undefined
+                }
                 onContextMenu={openContextMenu}
                 reference={reference}
                 selectDocumentProjection={params.selectDocumentProjection}
