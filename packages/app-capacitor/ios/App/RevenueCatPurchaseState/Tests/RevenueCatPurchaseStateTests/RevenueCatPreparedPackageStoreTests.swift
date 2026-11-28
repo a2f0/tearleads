@@ -78,7 +78,10 @@ final class RevenueCatPreparedPackageStoreTests: XCTestCase {
     func testStalePreparationCompletionCannotOverwriteNewerPreparation() {
         let store = RevenueCatPreparedPackageStore<String>()
         let staleGeneration = store.beginPreparation()
+        XCTAssertTrue(store.isCurrentGeneration(staleGeneration))
         let currentGeneration = store.beginPreparation()
+        XCTAssertFalse(store.isCurrentGeneration(staleGeneration))
+        XCTAssertTrue(store.isCurrentGeneration(currentGeneration))
 
         XCTAssertFalse(
             store.replaceIfExact(

@@ -1,6 +1,6 @@
 import type { UserSession } from "@tearleads/client-sdk";
 import { useWindowRefreshMenuItem } from "@tearleads/windowing";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   type LogoutOptions,
   runConfirmedLogout,
@@ -242,14 +242,14 @@ function useIdentityManagerLogout(input: {
 }) {
   const scope = input.tearleads.domainScope;
   const purchases = useOptionalPurchases();
-  const resetPurchases = useCallback(
-    () => (purchases ? purchases.reset() : Promise.resolve()),
+  const resetPurchases = useMemo(
+    () => (purchases ? () => purchases.reset() : undefined),
     [purchases],
   );
   const logoutDialog = useLogoutConfirmationDialogState(scope);
   const sessionMutations = useIdentityManagerSessionMutations({
     ...input,
-    resetPurchases,
+    ...(resetPurchases ? { resetPurchases } : {}),
     requestCurrentSessionLogout: logoutDialog.requestLogout,
   });
   const logoutBusy =

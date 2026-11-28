@@ -14,12 +14,9 @@ afterEach(() => {
   globalThis.open = originalOpen;
 });
 
-test("isValidStripeCheckoutUrl accepts only HTTPS stripe.com hosts without credentials", () => {
+test("isValidStripeCheckoutUrl accepts only HTTPS checkout.stripe.com without credentials", () => {
   expect(
     isValidStripeCheckoutUrl("https://checkout.stripe.com/c/pay/cs_test_123"),
-  ).toBe(true);
-  expect(
-    isValidStripeCheckoutUrl("https://billing.stripe.com/p/session/123"),
   ).toBe(true);
 
   for (const unsafe of [
@@ -27,6 +24,7 @@ test("isValidStripeCheckoutUrl accepts only HTTPS stripe.com hosts without crede
     "data:text/html,<script>alert(1)</script>",
     "http://checkout.stripe.com/c/pay/cs_123",
     "https://user:pass@checkout.stripe.com/c/pay/cs_123",
+    "https://dashboard.stripe.com/payments",
     "https://checkout.stripe.com.evil.example/pay",
     "https://evil.example/checkout.stripe.com",
     "file:///etc/passwd",

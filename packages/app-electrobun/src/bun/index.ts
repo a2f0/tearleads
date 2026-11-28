@@ -323,6 +323,10 @@ const mainWindow = new BrowserWindow({
   },
 });
 
+// Electrobun 2 emits `new-window-open-<webviewId>` on the default-exported
+// `Electrobun.events` EventEmitter (while `BrowserView.on` omits
+// `"new-window-open"` from its narrow event union). Verified against the
+// pinned Electrobun devkit by `tsc --build`.
 attachExternalLinkHandler(Electrobun.events, mainWindow, (url) =>
   Utils.openExternal(url),
 );

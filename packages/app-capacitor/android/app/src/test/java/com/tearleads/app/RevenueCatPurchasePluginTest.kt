@@ -321,6 +321,13 @@ class RevenueCatPurchasePluginTest {
 
         assertEquals("bridge-invalid", purchase.rejectionCode)
         assertNull(purchaseClient.purchaseParams)
+
+        // The mismatched attempt must also clear the prepared package so a
+        // subsequent purchase without re-preparing is still refused.
+        val retry = purchaseCall(expectedAppUserId = "user-other")
+        plugin.purchasePackage(retry)
+        assertEquals("bridge-invalid", retry.rejectionCode)
+        assertNull(purchaseClient.purchaseParams)
     }
 
     @Test

@@ -1,11 +1,28 @@
 import { expect, mock, test } from "bun:test";
 import { EventEmitter } from "node:events";
+import type Electrobun from "electrobun/bun";
+import type { BrowserWindow, Utils } from "electrobun/bun";
 import {
   attachExternalLinkHandler,
   extractNewWindowOpenUrl,
   handleNewWindowOpen,
   isSafeExternalUrl,
 } from "./externalLinks";
+
+// Compile-time check against the pinned Electrobun 2 devkit: ensures the real
+// `Electrobun.events`, `BrowserWindow`, and `Utils.openExternal` satisfy
+// `attachExternalLinkHandler`'s contract without loading native FFI in tests.
+function bindElectrobunWindow(
+  events: typeof Electrobun.events,
+  win: BrowserWindow,
+  openExternal: typeof Utils.openExternal,
+): void {
+  attachExternalLinkHandler(events, win, openExternal);
+}
+
+test("attachExternalLinkHandler type-checks against Electrobun 2 APIs", () => {
+  expect(typeof bindElectrobunWindow).toBe("function");
+});
 
 test("extractNewWindowOpenUrl parses plain strings, JSON details, and objects", () => {
   expect(extractNewWindowOpenUrl("https://billing.stripe.com/session")).toBe(

@@ -14,6 +14,10 @@ final class RevenueCatPreparedPackageStore<Value> {
         return generation
     }
 
+    func isCurrentGeneration(_ generation: UInt64) -> Bool {
+        self.generation == generation
+    }
+
     func clear() {
         generation &+= 1
         entries.removeAll(keepingCapacity: true)

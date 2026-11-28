@@ -46,6 +46,8 @@ interface ConfirmOutcome {
 const ACCEPTED_INTENT_STATUSES = new Set(["processing", "succeeded"]);
 
 function isAcceptedConfirmOutcome(outcome: ConfirmOutcome): boolean {
+  // When Stripe.js returns neither an error nor a PaymentIntent (e.g., an
+  // immediate redirect or minimal test stub), treat it as accepted.
   return (
     !outcome.error &&
     (outcome.paymentIntent?.status === undefined ||

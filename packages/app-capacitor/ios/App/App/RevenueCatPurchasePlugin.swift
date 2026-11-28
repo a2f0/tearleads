@@ -49,6 +49,10 @@ final class RevenueCatPurchasePlugin: CAPPlugin, CAPBridgedPlugin {
                 }
                 call.resolve()
             } catch {
+                guard self.preparedPackages.isCurrentGeneration(generation) else {
+                    Self.rejectBridgeValidation(call)
+                    return
+                }
                 Self.reject(call, error: error)
             }
         }

@@ -60,6 +60,20 @@ async function destroyLocalSessionData(input: {
   }
 }
 
+function startBestEffortPurchasesReset(
+  resetPurchases: () => Promise<void>,
+  logError: ConfirmedLogoutInput["logError"],
+): void {
+  const report = (error: unknown) => {
+    logError("Failed to reset purchases identity on logout", error);
+  };
+  try {
+    void Promise.resolve(resetPurchases()).catch(report);
+  } catch (error: unknown) {
+    report(error);
+  }
+}
+
 export async function runConfirmedLogout(
   input: ConfirmedLogoutInput,
 ): Promise<boolean> {
@@ -79,21 +93,7 @@ export async function runConfirmedLogout(
         if (input.resetPurchases && current()) {
           // Best-effort provider reset: never block local data wipe or logout
           // completion on a slow or offline RevenueCat network call.
-          try {
-            void Promise.resolve(input.resetPurchases()).catch(
-              (error: unknown) => {
-                input.logError(
-                  "Failed to reset purchases identity on logout",
-                  error,
-                );
-              },
-            );
-          } catch (error: unknown) {
-            input.logError(
-              "Failed to reset purchases identity on logout",
-              error,
-            );
-          }
+          startBestEffortPurchasesReset(input.resetPurchases, input.logError);
         }
       },
     );
