@@ -15,6 +15,9 @@ export class RevenueCatTimeoutCoordinator {
   private pendingProviderTimeoutError:
     | RevenueCatOperationTimeoutError
     | undefined;
+  // Each hung provider call holds its own wedge until that exact call settles
+  // (otherwise the app must be restarted). Keeping a Set prevents an unrelated
+  // later operation from clearing a wedge whose provider call is still stuck.
   private readonly wedgedErrors = new Set<RevenueCatOperationTimeoutError>();
 
   constructor(

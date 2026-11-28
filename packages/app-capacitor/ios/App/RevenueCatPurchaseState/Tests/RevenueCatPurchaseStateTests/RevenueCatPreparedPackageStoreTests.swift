@@ -5,9 +5,11 @@ final class RevenueCatPreparedPackageStoreTests: XCTestCase {
     @MainActor
     func testPreparationRequiresTheExactPackageAndProductIdentity() {
         let store = RevenueCatPreparedPackageStore<String>()
+        let firstGeneration = store.beginPreparation()
 
         XCTAssertFalse(
             store.replaceIfExact(
+                generation: firstGeneration,
                 requestedPackageId: "team",
                 requestedProductId: "team-product",
                 candidatePackageId: "team",
@@ -16,8 +18,10 @@ final class RevenueCatPreparedPackageStoreTests: XCTestCase {
             )
         )
         XCTAssertNil(store.consume(packageId: "team", productId: "team-product"))
+        let secondGeneration = store.beginPreparation()
         XCTAssertTrue(
             store.replaceIfExact(
+                generation: secondGeneration,
                 requestedPackageId: "team",
                 requestedProductId: "team-product",
                 candidatePackageId: "team",

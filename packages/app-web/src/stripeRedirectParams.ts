@@ -14,13 +14,12 @@ export function stripStripeRedirectParams(
   hist:
     | Pick<History, "replaceState" | "state">
     | undefined = globalThis.history,
-): string | null {
+): void {
   if (!loc?.href || !hist?.replaceState) {
-    return null;
+    return;
   }
   try {
     const url = new URL(loc.href);
-    const redirectStatus = url.searchParams.get("redirect_status");
     let changed = false;
     for (const key of STRIPE_REDIRECT_QUERY_KEYS) {
       if (url.searchParams.has(key)) {
@@ -35,8 +34,7 @@ export function stripStripeRedirectParams(
         `${url.pathname}${url.search}${url.hash}`,
       );
     }
-    return redirectStatus;
   } catch {
-    return null;
+    // Ignore unparseable window locations outside standard browser contexts.
   }
 }

@@ -7,6 +7,7 @@ import {
   resetFixture,
   setEnv,
 } from "../../tests/billing/capacitorPurchasesTestKit";
+import { clearNativeAppCache } from "../files/clearNativeAppCache";
 
 afterEach(resetFixture);
 
@@ -60,6 +61,22 @@ test("factory keeps its native singleton configuration immutable", () => {
   expect(createCapacitorPurchases({ operationTimeoutMs: 5 })).toBe(
     firstCapability,
   );
+});
+
+test("clearNativeAppCache resets purchases through the shared singleton without reconfiguring", async () => {
+  setEnv("VITE_REVENUECAT_IOS_API_KEY", "ios-key");
+  const livePurchases = createCapacitorPurchases();
+  await livePurchases.identify({ userId: "user-1" });
+
+  await clearNativeAppCache({
+    deleteStagedFiles: async () => undefined,
+    resetPurchases: () => createCapacitorPurchases().reset(),
+  });
+
+  expect(fixture.configureCalls).toEqual([
+    { apiKey: "ios-key", appUserID: "user-1" },
+  ]);
+  expect(fixture.logOutCalls).toBe(1);
 });
 
 test("web preview validates timeout configuration consistently", () => {

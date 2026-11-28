@@ -38,13 +38,6 @@ internal class PreparedPackageCache<T> {
     }
 
     @Synchronized
-    fun replace(packageId: String, value: T) {
-        generation += 1
-        entries.clear()
-        entries[packageId] = value
-    }
-
-    @Synchronized
     fun replaceIfCurrent(expectedGeneration: Long, packageId: String, value: T): Boolean {
         if (generation != expectedGeneration) return false
         generation += 1
@@ -231,7 +224,7 @@ class RevenueCatPurchasePlugin internal constructor(
             return
         }
         val activity = if (activityProvider == null) {
-            bridge?.activity
+            bridge.activity
         } else {
             activityProvider.invoke()
         }

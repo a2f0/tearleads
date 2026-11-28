@@ -62,8 +62,14 @@ function toConfirmation(outcome: ConfirmOutcome): DirectCheckoutConfirmation {
   if (isAcceptedConfirmOutcome(outcome)) {
     return { kind: "succeeded" };
   }
-  const { error } = outcome;
+  const { error, paymentIntent } = outcome;
   if (!error) {
+    if (paymentIntent?.status === "requires_payment_method") {
+      return {
+        kind: "declined",
+        message: "Your card could not be charged.",
+      };
+    }
     throw new Error("The payment could not be completed.");
   }
   if (error.type === "card_error" || error.type === "validation_error") {

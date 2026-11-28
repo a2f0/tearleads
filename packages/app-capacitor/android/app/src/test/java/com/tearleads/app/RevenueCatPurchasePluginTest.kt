@@ -19,8 +19,8 @@ class RevenueCatPurchasePluginTest {
     @Test
     fun preparedPackagesAreValidatedAndConsumedOnce() {
         val cache = PreparedPackageCache<String>()
-        cache.replace("solo", "solo-product")
-        cache.replace("team", "team-product")
+        assertTrue(cache.replaceIfCurrent(cache.beginPreparation(), "solo", "solo-product"))
+        assertTrue(cache.replaceIfCurrent(cache.beginPreparation(), "team", "team-product"))
 
         assertNull(cache.consume("solo", "solo-product") { it })
         assertEquals("team-product", cache.consume("team", "team-product") { it })
@@ -30,7 +30,7 @@ class RevenueCatPurchasePluginTest {
     @Test
     fun aMismatchedProductConsumesThePreparedPackage() {
         val cache = PreparedPackageCache<String>()
-        cache.replace("team", "team-product")
+        assertTrue(cache.replaceIfCurrent(cache.beginPreparation(), "team", "team-product"))
 
         assertNull(cache.consume("team", "stale-product") { it })
         assertNull(cache.consume("team", "team-product") { it })
@@ -39,7 +39,7 @@ class RevenueCatPurchasePluginTest {
     @Test
     fun clearingTheCacheInvalidatesAStalePreparedPackage() {
         val cache = PreparedPackageCache<String>()
-        cache.replace("team", "team-product")
+        assertTrue(cache.replaceIfCurrent(cache.beginPreparation(), "team", "team-product"))
 
         cache.clear()
 

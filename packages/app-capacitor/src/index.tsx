@@ -66,6 +66,8 @@ const hostConfig = createAppHostConfig({
     ? () =>
         clearNativeAppCache({
           deleteStagedFiles: deleteStagedNativeFiles,
+          // `createCapacitorPurchases()` returns the process-wide cached
+          // singleton shared with `createPurchases` below.
           resetPurchases: () => createCapacitorPurchases().reset(),
         })
     : undefined,

@@ -239,6 +239,7 @@ function startProviderPurchase(input: {
   readonly userId: string;
 }) {
   return input.purchases.purchaseSync({
+    // Tearleads userId maps 1:1 to the RevenueCat App User ID set by identify().
     expectedAppUserId: input.userId,
     organizationId: input.scope.organizationId,
     packageId: input.option.packageId,

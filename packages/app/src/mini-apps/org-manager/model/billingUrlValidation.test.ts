@@ -1,8 +1,18 @@
-import { expect, test } from "bun:test";
+import { afterEach, expect, mock, test } from "bun:test";
+import { act, cleanup, renderHook } from "@testing-library/react";
+import { CHECKOUT_LABELS } from "../billing/checkoutCopy";
 import {
   isValidBillingManagementUrl,
   isValidStripeCheckoutUrl,
 } from "./billingUrlValidation";
+import { useOpenStripePage } from "./directCheckoutActions";
+
+const originalOpen = globalThis.open;
+
+afterEach(() => {
+  cleanup();
+  globalThis.open = originalOpen;
+});
 
 test("isValidStripeCheckoutUrl accepts only HTTPS stripe.com hosts without credentials", () => {
   expect(
@@ -46,4 +56,63 @@ test("isValidBillingManagementUrl accepts only HTTPS URLs without credentials", 
   ]) {
     expect(isValidBillingManagementUrl(unsafe)).toBe(false);
   }
+});
+
+test("useOpenStripePage closes the blank tab, logs, and refuses an invalid hosted URL", async () => {
+  const closed = mock(() => undefined);
+  const assign = mock(() => undefined);
+  globalThis.open = mock(() => ({
+    close: closed,
+    location: { assign },
+  })) as unknown as typeof globalThis.open;
+
+  const events: unknown[] = [];
+  const logged: unknown[] = [];
+  const machine = {
+    current: { kind: "idle" } as never,
+    send: (event: unknown) => {
+      events.push(event);
+      if (
+        typeof event === "object" &&
+        event !== null &&
+        "type" in event &&
+        event.type === "open-stripe"
+      ) {
+        return {
+          attempt: 7,
+          kind: "opening-stripe",
+          plan: { priceId: "price_solo" },
+        };
+      }
+      return null;
+    },
+  };
+  const { result } = renderHook(() =>
+    useOpenStripePage(machine as never, {
+      logError: (message) => logged.push(message),
+      onPaid: () => undefined,
+      organizationId: "org-1",
+      reloadOptions: () => undefined,
+      tearleads: {
+        organizations: {
+          createStripeCheckoutSession: async () => ({
+            url: "https://evil.example/phish",
+          }),
+        },
+      } as never,
+    }),
+  );
+
+  act(() => result.current());
+  await Promise.resolve();
+  await Promise.resolve();
+
+  expect(closed).toHaveBeenCalledTimes(1);
+  expect(assign).not.toHaveBeenCalled();
+  expect(logged).toEqual(["Refused invalid hosted Stripe checkout URL"]);
+  expect(events).toContainEqual({
+    attempt: 7,
+    error: CHECKOUT_LABELS.payOnStripeUnavailable,
+    type: "stripe-refused",
+  });
 });

@@ -169,6 +169,14 @@ test("confirmPayment rejects non-terminal PaymentIntent statuses and allows proc
   ).rejects.toThrow("The payment could not be completed.");
 
   stripe.confirmPayment = async () => ({
+    paymentIntent: { status: "requires_payment_method" },
+  });
+  expect(await session.confirm(() => Promise.resolve("pi_retry"))).toEqual({
+    kind: "declined",
+    message: "Your card could not be charged.",
+  });
+
+  stripe.confirmPayment = async () => ({
     paymentIntent: { status: "processing" },
   });
   expect(await session.confirm(() => Promise.resolve("pi_processing"))).toEqual(
@@ -225,7 +233,7 @@ test("rejections thrown after unmount during submit or confirm resolve as cancel
 
 test("stripStripeRedirectParams removes sensitive Stripe query parameters via replaceState", () => {
   const replaced: string[] = [];
-  const status = stripStripeRedirectParams(
+  stripStripeRedirectParams(
     {
       href: "https://app.example/billing?tab=plans&payment_intent=pi_1&payment_intent_client_secret=pi_1_secret_abc&redirect_status=succeeded#top",
     },
@@ -236,6 +244,5 @@ test("stripStripeRedirectParams removes sensitive Stripe query parameters via re
       state: null,
     },
   );
-  expect(status).toBe("succeeded");
   expect(replaced).toEqual(["/billing?tab=plans#top"]);
 });

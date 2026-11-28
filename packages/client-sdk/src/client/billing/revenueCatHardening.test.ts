@@ -172,3 +172,37 @@ test("RevenueCatTimeoutCoordinator tracks multiple wedges independently", async 
   coordinator.clearWedge(second);
   expect(coordinator.rejectIfWedged()).toBeUndefined();
 });
+
+test("late identity mutation still arms its own wedge even when pending timeout is already restartRequired", async () => {
+  const coordinator = new RevenueCatTimeoutCoordinator(15, 50);
+  const firstPending = coordinator.withIdentityChangeTimeout(
+    new Promise<void>(() => {}),
+    "first-identify",
+  );
+  const firstError = await firstPending.catch((err: unknown) => err);
+  expect(firstError).toBeInstanceOf(RevenueCatOperationTimeoutError);
+  if (firstError instanceof RevenueCatOperationTimeoutError) {
+    firstError.markRestartRequired();
+    coordinator.markWedged(firstError);
+  }
+
+  // A second late identity mutation must still arm its own independent timeout
+  // and keep blocking until both its own wedge and the first wedge clear.
+  const secondGate = Promise.withResolvers<void>();
+  const secondMutation = coordinator.runIdentityMutation(
+    () => secondGate.promise,
+  );
+  await new Promise((resolve) => setTimeout(resolve, 35));
+  if (firstError instanceof RevenueCatOperationTimeoutError) {
+    coordinator.clearWedge(firstError);
+  }
+  const secondWedged = coordinator.rejectIfWedged();
+  expect(secondWedged).toBeDefined();
+  await expect(secondWedged).rejects.toBeInstanceOf(
+    RevenueCatOperationTimeoutError,
+  );
+
+  secondGate.resolve();
+  await secondMutation;
+  expect(coordinator.rejectIfWedged()).toBeUndefined();
+});

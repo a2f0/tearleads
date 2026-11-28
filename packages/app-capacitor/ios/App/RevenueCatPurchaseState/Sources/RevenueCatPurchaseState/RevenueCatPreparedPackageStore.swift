@@ -26,14 +26,14 @@ final class RevenueCatPreparedPackageStore<Value> {
 
     @discardableResult
     func replaceIfExact(
-        generation: UInt64? = nil,
+        generation: UInt64,
         requestedPackageId: String,
         requestedProductId: String,
         candidatePackageId: String,
         candidateProductId: String,
         value: Value
     ) -> Bool {
-        if let generation, generation != self.generation {
+        guard generation == self.generation else {
             return false
         }
         guard requestedPackageId == candidatePackageId,

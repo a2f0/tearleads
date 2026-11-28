@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 import { createDomainScope } from "@tearleads/client-sdk";
 import { act, renderHook } from "@testing-library/react";
+import { useOptionalPurchases } from "../../providers/purchases/PurchasesProvider";
 import {
   runConfirmedLogout,
   useLogoutConfirmationDialogState,
@@ -93,4 +94,13 @@ test("runConfirmedLogout resets purchases after local wipe without blocking logo
   expect(loggedErrors).toEqual([
     "Failed to reset purchases identity on logout",
   ]);
+});
+
+test("useOptionalPurchases returns null outside PurchasesProvider", () => {
+  const { result, unmount } = renderHook(() => useOptionalPurchases());
+  try {
+    expect(result.current).toBeNull();
+  } finally {
+    unmount();
+  }
 });

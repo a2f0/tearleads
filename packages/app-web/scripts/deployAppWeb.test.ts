@@ -221,7 +221,7 @@ test.each(["staging", "production"] as const)(
           "script-src 'self' 'wasm-unsafe-eval' https://js.stripe.com https://*.js.stripe.com",
         );
         expect(headers).toContain(
-          "frame-src https://js.stripe.com https://*.js.stripe.com https://hooks.stripe.com https://checkout.stripe.com",
+          "frame-src 'self' blob: https://js.stripe.com https://*.js.stripe.com https://hooks.stripe.com https://checkout.stripe.com",
         );
         expect(headers).toContain("frame-ancestors 'none'");
         expect(headers).toContain("X-Frame-Options: DENY");
