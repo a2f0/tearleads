@@ -238,6 +238,10 @@ function mountRouters(
       publish: deps.publish,
       requireAuth: deps.requireAuth,
       runtime: deps.runtime,
+      sessions: {
+        destroyUserSession: deps.destroyUserSession,
+        listUserSessions: deps.listUserSessions,
+      },
     }),
   );
   routeApp.route(

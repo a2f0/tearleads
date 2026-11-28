@@ -8,6 +8,7 @@ import type { ManagedRecipientPrincipalType } from "@tearleads/crypto";
 import { and, eq } from "drizzle-orm";
 import type { StoredPrincipalState } from "../../access/read/principalStateStore";
 import { uniqueSortedStrings } from "../../utils/array";
+import { assertOrganizationTwoFactorStanding } from "../../utils/requestTwoFactorStanding";
 import {
   type ContainerAccessProjection,
   type ContainerWriterProjectionContext,
@@ -254,6 +255,9 @@ export async function assertPrincipalPolicyReadable(input: {
     executor,
     currentState,
   );
+  if (organizationId !== null) {
+    assertOrganizationTwoFactorStanding(organizationId);
+  }
   if (
     organizationId !== null &&
     (await isActiveRosterMember(executor, organizationId, requesterUserId))

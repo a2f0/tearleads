@@ -1,9 +1,15 @@
 import { expect, test } from "bun:test";
+import { db } from "@tearleads/api-shared/postgres";
+import { organizationRosterEntries } from "@tearleads/api-shared/schema";
 import { createTestUser, type TestUser } from "@tearleads/test-utils";
 import { ORGANIZATION_TWO_FACTOR_ERROR_CODES } from "@tearleads/validators/response";
+import { and, eq } from "drizzle-orm";
 import invariant from "invariant";
 import { authenticate } from "../../../test/helpers/authenticate";
-import { addMemberGroupUser } from "../../../test/helpers/organizationMember";
+import {
+  addMemberGroupUser,
+  removeMemberGroupUser,
+} from "../../../test/helpers/organizationMember";
 import { loadOrganizationReadModelSnapshot } from "../../../test/helpers/organizationReadModel";
 import { registerAndAuthenticateWithOrganization } from "../../../test/helpers/registerUser";
 import {
@@ -157,4 +163,126 @@ test("lifting a requirement keeps sessions that passed a second factor", async (
     (await status.json()).sessionVerified === true,
     "expected the verified session to survive",
   );
+});
+
+test("disabled roster members are excluded from two-factor standing and cannot be toggled", async () => {
+  const { actor, member, memberOrganizationId, organizationId } =
+    await organizationWithMember();
+
+  expect(
+    (
+      await setRequirement({
+        organizationId,
+        required: true,
+        token: actor.token,
+        userId: member.userId,
+      })
+    ).status,
+  ).toBe(200);
+  // Simulate a legacy disabled row that still carries twoFactorRequired=true.
+  await db
+    .update(organizationRosterEntries)
+    .set({
+      disabledAt: new Date(),
+      disabledByUserId: actor.userId,
+      status: "disabled",
+    })
+    .where(
+      and(
+        eq(organizationRosterEntries.organizationId, organizationId),
+        eq(organizationRosterEntries.userId, member.userId),
+      ),
+    );
+
+  await authenticate(member);
+  expect(await (await twoFactorRequest(member.token, "")).json()).toMatchObject(
+    {
+      enabled: false,
+      requiredByOrganizationIds: [],
+      sessionVerified: false,
+    },
+  );
+  expect((await readModel(memberOrganizationId, member.token)).status).toBe(
+    200,
+  );
+
+  // Org admin cannot toggle twoFactorRequired or revoke a disabled user's session.
+  for (const required of [true, false]) {
+    expect(
+      (
+        await setRequirement({
+          organizationId,
+          required,
+          token: actor.token,
+          userId: member.userId,
+        })
+      ).status,
+    ).toBe(404);
+    expect((await readModel(memberOrganizationId, member.token)).status).toBe(
+      200,
+    );
+  }
+});
+
+test("disabling suspends two-factor standing and re-activating revokes unverified sessions immediately", async () => {
+  const { actor, member, memberOrganizationId, organizationId } =
+    await organizationWithMember();
+  expect(
+    (
+      await setRequirement({
+        organizationId,
+        required: true,
+        token: actor.token,
+        userId: member.userId,
+      })
+    ).status,
+  ).toBe(200);
+
+  // Remove member via policy-commit so the roster entry transitions to disabled.
+  await removeMemberGroupUser({
+    actor,
+    memberUserId: member.userId,
+    organizationId,
+  });
+
+  // Member opens an unverified session while disabled; org requirement is absent.
+  await authenticate(member);
+  const preReactivationToken = member.token;
+  expect(
+    await (await twoFactorRequest(preReactivationToken, "")).json(),
+  ).toMatchObject({
+    enabled: false,
+    requiredByOrganizationIds: [],
+    sessionVerified: false,
+  });
+  expect(
+    (await readModel(memberOrganizationId, preReactivationToken)).status,
+  ).toBe(200);
+
+  // Re-activating the member preserves twoFactorRequired and revokes the
+  // pre-reactivation unverified session immediately (no activity-throttle gap).
+  await addMemberGroupUser({
+    actor,
+    memberUserId: member.userId,
+    organizationId,
+  });
+  expect((await readModel(organizationId, preReactivationToken)).status).toBe(
+    401,
+  );
+
+  // Re-authenticating applies the preserved requirement immediately.
+  await authenticate(member);
+  expect(await (await twoFactorRequest(member.token, "")).json()).toMatchObject(
+    {
+      enabled: false,
+      requiredByOrganizationIds: [organizationId],
+      sessionVerified: false,
+    },
+  );
+  const refused = await readModel(organizationId, member.token);
+  expect(refused.status).toBe(403);
+  expect(await refused.json()).toMatchObject({
+    code: ORGANIZATION_TWO_FACTOR_ERROR_CODES.required,
+    organizationId,
+  });
 });

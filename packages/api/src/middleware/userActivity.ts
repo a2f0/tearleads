@@ -59,6 +59,7 @@ export const twoFactorRequiredOrganizationIdsSql = sql<string[]>`coalesce((
   select array_agg(${qualified(roster, roster.organizationId)}::text order by ${qualified(roster, roster.organizationId)})
   from ${roster}
   where ${qualified(roster, roster.userId)} = ${qualified(users, users.id)}
+    and ${qualified(roster, roster.status)} = 'active'
     and ${qualified(roster, roster.twoFactorRequired)}
 ), '{}'::text[])`;
 

@@ -7,6 +7,7 @@ import {
 import {
   assertDocumentSyncBillingAllowed,
   assertOrganizationCanSync,
+  assertOrganizationIsSyncEntitled,
   assertOrganizationSyncEndpointAvailable,
 } from "./organizationSyncEligibility";
 
@@ -26,6 +27,7 @@ const unusedExecutor = new Proxy(
 
 test("every sync gate refuses a session the organization requires two-factor of", async () => {
   const gates = [
+    () => assertOrganizationIsSyncEntitled(unusedExecutor, REQUIRED),
     () => assertOrganizationSyncEndpointAvailable(unusedExecutor, REQUIRED),
     () => assertOrganizationCanSync(unusedExecutor, REQUIRED, USER),
     () =>

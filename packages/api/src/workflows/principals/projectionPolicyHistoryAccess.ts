@@ -1,4 +1,5 @@
 import type { DatabaseSession } from "@tearleads/api-shared/postgres";
+import { assertOrganizationTwoFactorStanding } from "../../utils/requestTwoFactorStanding";
 import {
   ContainerWriterProjectionError,
   createContainerWriterProjectionContext,
@@ -37,6 +38,7 @@ export async function assertProjectionPolicyHistoryAccess(
   executor: DatabaseSession,
   scope: ProjectionPolicyHistoryScope,
 ): Promise<void> {
+  assertOrganizationTwoFactorStanding(scope.organizationId);
   if (scope.objectKind === "organization") {
     if (scope.objectId !== scope.organizationId)
       throw new PrincipalPolicyError("Organization history scope differs", 403);

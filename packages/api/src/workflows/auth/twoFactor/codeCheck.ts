@@ -57,8 +57,9 @@ async function acceptsCode(input: {
   return (
     step !== null &&
     (await acceptTotpStep(executor, {
-      enabling: false,
+      expectedSecretCiphertext: record.secretCiphertext,
       now,
+      phase: "enabled",
       step,
       userId: record.userId,
     })) !== null
@@ -84,7 +85,9 @@ export async function checkSecondFactorCode(input: {
     return { status: "verified" };
   }
   const lockedUntil = await recordFailedCode(input.executor, {
+    expectedSecretCiphertext: input.record.secretCiphertext,
     now: input.now,
+    phase: "enabled",
     userId: input.record.userId,
   });
   return lockedUntil ? { status: "locked" } : { status: "invalid" };
