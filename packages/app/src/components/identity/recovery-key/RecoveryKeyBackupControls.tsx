@@ -5,9 +5,9 @@ import type { RecoveryKeyDisclosureState } from "./useRecoveryKeyDisclosure";
 import "./RecoveryKeyBackup.css";
 
 /**
- * The recovery key's backup actions (view, QR code, print, download, save, copy)
- * and the typed acknowledgement each one asks for before the key leaves its
- * hidden state.
+ * The configured recovery-key backup actions and, for actions that require it,
+ * the typed acknowledgement dialog shown before the key leaves its hidden
+ * state.
  */
 export function RecoveryKeyBackupControls({
   disclosure,
@@ -25,6 +25,7 @@ export function RecoveryKeyBackupControls({
   return (
     <>
       <RecoveryKeyDisplay
+        actions={disclosure.actions}
         feedback={feedback}
         onHide={disclosure.hide}
         onRequestDisclosure={disclosure.requestDisclosure}

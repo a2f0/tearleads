@@ -1,4 +1,10 @@
-import { useLayoutEffect, useRef, useState } from "react";
+import {
+  type Dispatch,
+  type SetStateAction,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 import type { PasswordKeychain } from "../../../host/PasswordKeychain";
 import {
   identityKeychainEntry,
@@ -19,7 +25,10 @@ import { useIdentity } from "../../../providers/identity/IdentityProvider";
 import { useLog } from "../../../providers/logging/LogProvider";
 import { unknownErrorMessage } from "../../../utils/unknownErrorMessage";
 import {
+  IDENTITY_MANAGER_RECOVERY_KEY_OPTIONS,
+  normalizeRecoveryKeyBackupOptions,
   RECOVERY_KEY_DISCLOSURES,
+  type RecoveryKeyBackupOption,
   type RecoveryKeyDisclosure,
 } from "./recoveryKeyDisclosure";
 
@@ -96,19 +105,149 @@ function useRecoveryKeyExport() {
   };
 }
 
+type RecoveryKeyExporter = ReturnType<typeof useRecoveryKeyExport>;
+
+interface DisclosureState {
+  readonly authorizedIdentity: string | null;
+  readonly pendingDisclosure: RecoveryKeyDisclosure | null;
+  readonly qrRevealed: boolean;
+  readonly revealed: boolean;
+}
+
+function indexBackupOptions(options: readonly RecoveryKeyBackupOption[]) {
+  const configuredOptions = normalizeRecoveryKeyBackupOptions(options);
+  return {
+    actions: configuredOptions.map((option) => option.action),
+    optionByAction: new Map<RecoveryKeyDisclosure, RecoveryKeyBackupOption>(
+      configuredOptions.map((option) => [option.action, option]),
+    ),
+  };
+}
+
+function reconcileDisclosureState(
+  state: DisclosureState,
+  signingFingerprint: string | null,
+  seedPhrase: string | null,
+  optionByAction: ReadonlyMap<RecoveryKeyDisclosure, RecoveryKeyBackupOption>,
+): {
+  readonly clearError: boolean;
+  readonly clearStatus: boolean;
+  readonly next: DisclosureState;
+} | null {
+  const identityChanged = state.authorizedIdentity !== signingFingerprint;
+  const missingSeedWhileOpen =
+    !seedPhrase &&
+    (state.revealed || state.qrRevealed || state.pendingDisclosure !== null);
+  if (identityChanged || missingSeedWhileOpen) {
+    // Switching identities swaps the key underneath a mounted section, so every
+    // acknowledgement it earned is spent. Discarding during render revokes it
+    // in the same commit, before the incoming phrase could reach the screen;
+    // discarding on *any* change stops an A → B → A round trip from silently
+    // re-granting A's reveal.
+    return {
+      clearError: true,
+      clearStatus: true,
+      next: {
+        authorizedIdentity: signingFingerprint,
+        pendingDisclosure: null,
+        qrRevealed: false,
+        revealed: false,
+      },
+    };
+  }
+  const pendingOption = state.pendingDisclosure
+    ? optionByAction.get(state.pendingDisclosure)
+    : undefined;
+  const clearsPending =
+    state.pendingDisclosure !== null && !pendingOption?.requireConfirmation;
+  const hidesReveal = state.revealed && !optionByAction.has("reveal");
+  const hidesQr = state.qrRevealed && !optionByAction.has("qr");
+  if (!clearsPending && !hidesReveal && !hidesQr) return null;
+  return {
+    clearError: false,
+    clearStatus: hidesReveal || hidesQr,
+    next: {
+      authorizedIdentity: state.authorizedIdentity,
+      pendingDisclosure: clearsPending ? null : state.pendingDisclosure,
+      qrRevealed: hidesQr ? false : state.qrRevealed,
+      revealed: hidesReveal ? false : state.revealed,
+    },
+  };
+}
+
+async function performDisclosure(params: {
+  readonly disclosure: RecoveryKeyDisclosure;
+  readonly exportRecoveryKey: RecoveryKeyExporter;
+  readonly feedback: RecoveryKeyFeedback;
+  readonly log: (message: string) => void;
+  readonly logError: (message: string, error: unknown) => void;
+  readonly reportIfCurrent: (
+    requestedFor: string | null,
+    report: () => void,
+  ) => void;
+  readonly seedPhrase: string | null;
+  readonly setState: Dispatch<SetStateAction<DisclosureState>>;
+  readonly signingFingerprint: string | null;
+}) {
+  const {
+    disclosure,
+    exportRecoveryKey,
+    feedback,
+    log,
+    logError,
+    reportIfCurrent,
+    seedPhrase,
+    setState,
+    signingFingerprint,
+  } = params;
+  const disclosureCopy = RECOVERY_KEY_DISCLOSURES[disclosure];
+  let successStatus = disclosureCopy.successStatus;
+  const requestedFor = signingFingerprint;
+  feedback.setError(null);
+  feedback.setStatus(null);
+  try {
+    if (!seedPhrase) {
+      throw new Error("No recovery key is available for this identity.");
+    }
+
+    if (disclosure === "qr") {
+      setState((current) => ({ ...current, qrRevealed: true }));
+    } else if (disclosure === "reveal") {
+      // Reveal has no await ahead of it, so it cannot land on a swapped
+      // identity the way an export can.
+      setState((current) => ({ ...current, revealed: true }));
+    } else {
+      successStatus = await exportRecoveryKey(
+        disclosure,
+        seedPhrase,
+        signingFingerprint,
+      );
+    }
+    log(disclosureCopy.successLog ?? successStatus);
+    reportIfCurrent(requestedFor, () => feedback.setStatus(successStatus));
+  } catch (operationError: unknown) {
+    logError(disclosureCopy.failureLog, operationError);
+    reportIfCurrent(requestedFor, () =>
+      feedback.setError(unknownErrorMessage(operationError)),
+    );
+  }
+}
+
 export function useRecoveryKeyDisclosure(
   feedback: RecoveryKeyFeedback,
   active: boolean,
+  options: readonly RecoveryKeyBackupOption[] = IDENTITY_MANAGER_RECOVERY_KEY_OPTIONS,
 ) {
   const { seedPhrase, signingFingerprint } = useIdentity();
   const exportRecoveryKey = useRecoveryKeyExport();
   const { log, logError } = useLog();
-  const [pendingDisclosure, setPendingDisclosure] =
-    useState<RecoveryKeyDisclosure | null>(null);
-  const [revealed, setRevealed] = useState(false);
-  const [qrRevealed, setQrRevealed] = useState(false);
-  const [authorizedIdentity, setAuthorizedIdentity] =
-    useState(signingFingerprint);
+  const { actions, optionByAction } = indexBackupOptions(options);
+  const [state, setState] = useState<DisclosureState>(() => ({
+    authorizedIdentity: signingFingerprint,
+    pendingDisclosure: null,
+    qrRevealed: false,
+    revealed: false,
+  }));
   // Read by in-flight disclosures on completion, which need the identity as it
   // is *then* rather than the one captured in their closure.
   const currentIdentityRef = useRef(signingFingerprint);
@@ -120,46 +259,39 @@ export function useRecoveryKeyDisclosure(
   // goes when the identity changes or the section unmounts.
   useLayoutEffect(() => discardRecoveryKeyPrint, [signingFingerprint]);
 
+  const reconciled = reconcileDisclosureState(
+    state,
+    signingFingerprint,
+    seedPhrase,
+    optionByAction,
+  );
+  if (reconciled) {
+    currentIdentityRef.current = signingFingerprint;
+    setState(reconciled.next);
+    if (active && reconciled.clearError) feedback.setError(null);
+    if (active && reconciled.clearStatus) feedback.setStatus(null);
+  }
+
   /** Hides the passphrase, the QR code, or (by default) both. */
   const hide = (shown: "reveal" | "qr" | "all" = "all") => {
     const hidesKey = shown !== "qr";
     const hidesQr = shown !== "reveal";
     if (shown === "all") discardRecoveryKeyPrint();
-    if (hidesKey) setRevealed(false);
-    if (hidesQr) setQrRevealed(false);
+    setState((current) => ({
+      ...current,
+      qrRevealed: hidesQr ? false : current.qrRevealed,
+      revealed: hidesKey ? false : current.revealed,
+    }));
     // The status line reports the last disclosure, so it must not keep
     // claiming a key that is back off screen.
-    if ((hidesKey && revealed) || (hidesQr && qrRevealed)) {
+    if ((hidesKey && state.revealed) || (hidesQr && state.qrRevealed)) {
       feedback.setStatus(null);
     }
   };
   useRecoveryKeyPrivacy(() => {
     hide();
-    setPendingDisclosure(null);
+    setState((current) => ({ ...current, pendingDisclosure: null }));
   });
-
-  if (
-    authorizedIdentity !== signingFingerprint ||
-    (!seedPhrase && (revealed || qrRevealed || pendingDisclosure !== null))
-  ) {
-    // Switching identities swaps the key underneath a mounted section, so every
-    // acknowledgement it earned is spent. Discarding during render rather than
-    // in an effect revokes it in the same commit, before the incoming phrase
-    // could reach the screen; discarding on *any* change — rather than
-    // comparing against the identity that was authorized — is what stops an
-    // A → B → A round trip from silently re-granting A's reveal.
-    setAuthorizedIdentity(signingFingerprint);
-    currentIdentityRef.current = signingFingerprint;
-    setPendingDisclosure(null);
-    setRevealed(false);
-    setQrRevealed(false);
-    // The status and error lines describe the outgoing identity's key, so they
-    // must not linger and read as if they applied to the incoming one.
-    if (active) {
-      feedback.setError(null);
-      feedback.setStatus(null);
-    }
-  }
 
   // A copy or download can still be in flight when the identity changes. It
   // exported the key captured when it was acknowledged, so it is still worth
@@ -170,55 +302,47 @@ export function useRecoveryKeyDisclosure(
       report();
     }
   };
-
-  const runDisclosure = async (acknowledged: RecoveryKeyDisclosure) => {
-    const disclosureCopy = RECOVERY_KEY_DISCLOSURES[acknowledged];
-    let successStatus = disclosureCopy.successStatus;
-    const requestedFor = signingFingerprint;
-    feedback.setError(null);
-    feedback.setStatus(null);
-    try {
-      if (!seedPhrase) {
-        throw new Error("No recovery key is available for this identity.");
-      }
-
-      if (acknowledged === "qr") {
-        setQrRevealed(true);
-      } else if (acknowledged === "reveal") {
-        // Reveal has no await ahead of it, so it cannot land on a swapped
-        // identity the way an export can.
-        setRevealed(true);
-      } else {
-        successStatus = await exportRecoveryKey(
-          acknowledged,
-          seedPhrase,
-          signingFingerprint,
-        );
-      }
-      log(disclosureCopy.successLog ?? successStatus);
-      reportIfCurrent(requestedFor, () => feedback.setStatus(successStatus));
-    } catch (operationError: unknown) {
-      logError(disclosureCopy.failureLog, operationError);
-      reportIfCurrent(requestedFor, () =>
-        feedback.setError(unknownErrorMessage(operationError)),
-      );
-    }
+  const runDisclosure = (disclosure: RecoveryKeyDisclosure) => {
+    void performDisclosure({
+      disclosure,
+      exportRecoveryKey,
+      feedback,
+      log,
+      logError,
+      reportIfCurrent,
+      seedPhrase,
+      setState,
+      signingFingerprint,
+    });
   };
+  const setPendingDisclosure = (
+    pendingDisclosure: RecoveryKeyDisclosure | null,
+  ) => setState((current) => ({ ...current, pendingDisclosure }));
 
   return {
+    actions,
     cancelDisclosure: () => setPendingDisclosure(null),
     confirmDisclosure: () => {
-      const acknowledged = pendingDisclosure;
+      const acknowledged = state.pendingDisclosure;
       setPendingDisclosure(null);
-      if (acknowledged) {
-        void runDisclosure(acknowledged);
+      if (acknowledged && optionByAction.has(acknowledged)) {
+        runDisclosure(acknowledged);
       }
     },
     hide,
-    qrRevealed,
-    pendingDisclosure,
-    requestDisclosure: setPendingDisclosure,
-    revealed,
+    pendingDisclosure: state.pendingDisclosure,
+    qrRevealed: state.qrRevealed,
+    requestDisclosure: (disclosure: RecoveryKeyDisclosure) => {
+      const option = optionByAction.get(disclosure);
+      if (!option) return;
+      if (option.requireConfirmation) {
+        setPendingDisclosure(disclosure);
+        return;
+      }
+      setPendingDisclosure(null);
+      runDisclosure(disclosure);
+    },
+    revealed: state.revealed,
   };
 }
 

@@ -9,39 +9,56 @@ import {
 } from "../../shared/PhraseConfirmationField";
 import { OnboardingStepPanel } from "../OnboardingStepPanel";
 import { RecoveryKeyBackupControls } from "./RecoveryKeyBackupControls";
+import {
+  ONBOARDING_RECOVERY_KEY_OPTIONS,
+  type RecoveryKeyBackupOption,
+  type RecoveryKeyDisclosure,
+} from "./recoveryKeyDisclosure";
 import { useRecoveryKeyDisclosure } from "./useRecoveryKeyDisclosure";
 import "./RecoveryKeyBackupConfirmation.css";
 
 /** Typed to confirm that a new identity's recovery key is backed up. */
 export const RECOVERY_KEY_BACKUP_AGREEMENT_PHRASE = "I agree";
 
-/**
- * Shown on a wide screen, in the frame that holds the key once it is revealed
- * (RecoveryKeyBackupConfirmation.css); stacked, the revealed key needs no
- * frame to stand in for.
- */
-const HIDDEN_KEY_PLACEHOLDER = (
-  <p className="recovery-key-backup-placeholder">
-    <EyeSlashIcon aria-hidden size={32} weight="light" />
-    <span>Choose View or QR Code to show your recovery key here.</span>
-  </p>
-);
+function hiddenKeyPlaceholderText(
+  actions: readonly RecoveryKeyDisclosure[],
+): string | null {
+  const hasReveal = actions.includes("reveal");
+  const hasQr = actions.includes("qr");
+  if (hasReveal && hasQr) {
+    return "Choose View or QR Code to show your recovery key here.";
+  }
+  if (hasReveal) {
+    return "Choose View to show your recovery key here.";
+  }
+  if (hasQr) {
+    return "Choose QR Code to show your recovery key here.";
+  }
+  return null;
+}
 
 /**
  * Asks the user to back up a newly created identity's recovery key, then to
  * type an agreement that they have, before `onConfirm` lets them continue.
- * The backup controls ask for their own acknowledgement before the key
- * leaves its hidden state, as they do in Identity Manager.
+ * Uses the streamlined onboarding backup options (no QR code, no per-action
+ * confirmation dialog) by default.
  */
 export function RecoveryKeyBackupConfirmation({
   onConfirm,
+  options = ONBOARDING_RECOVERY_KEY_OPTIONS,
 }: {
   readonly onConfirm: () => void;
+  readonly options?: readonly RecoveryKeyBackupOption[] | undefined;
 }) {
   const { seedPhrase } = useIdentity();
   const [error, setError] = useState<string | null>(null);
   const [status, setStatus] = useState<string | null>(null);
-  const disclosure = useRecoveryKeyDisclosure({ setError, setStatus }, true);
+  const disclosure = useRecoveryKeyDisclosure(
+    { setError, setStatus },
+    true,
+    options,
+  );
+  const placeholderText = hiddenKeyPlaceholderText(disclosure.actions);
   const [agreement, setAgreement] = useState("");
   const agreed = isPhraseConfirmed(
     agreement,
@@ -75,7 +92,17 @@ export function RecoveryKeyBackupConfirmation({
             </div>
           ) : null
         }
-        placeholder={HIDDEN_KEY_PLACEHOLDER}
+        placeholder={
+          placeholderText ? (
+            /* Shown on a wide screen, in the frame that holds the key once it
+               is revealed (RecoveryKeyBackupConfirmation.css); stacked, the
+               revealed key needs no frame to stand in for. */
+            <p className="recovery-key-backup-placeholder">
+              <EyeSlashIcon aria-hidden size={32} weight="light" />
+              <span>{placeholderText}</span>
+            </p>
+          ) : null
+        }
         seedPhrase={seedPhrase}
       />
       <form className="recovery-key-backup-agreement" onSubmit={submit}>
