@@ -68,9 +68,10 @@ final class RevenueCatPurchasePlugin: CAPPlugin, CAPBridgedPlugin {
                 self.rejectPreparedPackage(call)
                 return
             }
-            if let expectedAppUserId = call.getString("expectedAppUserId"),
-               !expectedAppUserId.isEmpty,
-               Purchases.shared.appUserID != expectedAppUserId {
+            guard matchesExpectedRevenueCatAppUserId(
+                expectedAppUserId: call.getString("expectedAppUserId"),
+                actualAppUserId: Purchases.shared.appUserID
+            ) else {
                 self.rejectPreparedPackage(call)
                 return
             }

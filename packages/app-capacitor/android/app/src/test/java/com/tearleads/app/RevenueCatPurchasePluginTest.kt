@@ -395,5 +395,14 @@ class RevenueCatPurchasePluginTest {
         purchaseClient.deliverNextOfferings()
         assertEquals("bridge-invalid", thirdPrepare.rejectionCode)
         assertNull(cache.consume("solo", "solo-product") { it.product.id })
+
+        val fourthPrepare = prepareCall("solo", "solo-product")
+        val fifthPrepare = prepareCall("team", "team-product")
+        plugin.preparePackage(fourthPrepare)
+        plugin.preparePackage(fifthPrepare)
+        purchaseClient.failNextOfferings(
+            PurchasesError(PurchasesErrorCode.NetworkError, "network error"),
+        )
+        assertEquals("bridge-invalid", fourthPrepare.rejectionCode)
     }
 }

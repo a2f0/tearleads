@@ -36,8 +36,10 @@ export interface RevenueCatIdentityCoordinator {
   runCheckout<T>(input: {
     readonly abortSignal?: AbortSignal;
     /**
-     * Re-establish this buyer inside the serialized provider operation before
-     * starting checkout, matching {@link RevenueCatProviderOperation.expectedAppUserId}.
+     * Expected App User ID for this checkout. Used for initial configuration
+     * when unconfigured, and verified against the active identity inside the
+     * serialized provider queue (rejecting with a pending-identity error on
+     * mismatch rather than silently switching accounts mid-checkout).
      */
     readonly expectedAppUserId?: string;
     readonly operation: () => Promise<T>;

@@ -55,21 +55,24 @@ test("a completed logout closes only the dialog that submitted it", () => {
   }
 });
 
-test("runConfirmedLogout resets purchases identity and tolerates reset failures", async () => {
-  let resetCalls = 0;
+test("runConfirmedLogout resets purchases after local wipe without blocking logout", async () => {
+  const events: string[] = [];
   const loggedErrors: string[] = [];
+  const resetDeferred = Promise.withResolvers<void>();
 
   const result = await runConfirmedLogout({
     getSigningFingerprint: () => "identity-a",
-    keepLocalData: true,
+    keepLocalData: false,
     log: () => undefined,
     logError: (message) => {
       loggedErrors.push(message);
     },
-    purgeWorker: async () => undefined,
+    purgeWorker: async () => {
+      events.push("purge");
+    },
     resetPurchases: async () => {
-      resetCalls += 1;
-      throw new Error("provider unavailable");
+      events.push("reset-start");
+      await resetDeferred.promise;
     },
     session: {
       logoutRemote: async (onLocalLogout) => {
@@ -80,8 +83,13 @@ test("runConfirmedLogout resets purchases identity and tolerates reset failures"
     signingFingerprint: "identity-a",
   });
 
+  // Logout and local wipe finished without waiting on the hung provider reset.
   expect(result).toBe(true);
-  expect(resetCalls).toBe(1);
+  expect(events).toEqual(["purge", "reset-start"]);
+
+  resetDeferred.reject(new Error("provider unavailable"));
+  await Promise.resolve();
+  await Promise.resolve();
   expect(loggedErrors).toEqual([
     "Failed to reset purchases identity on logout",
   ]);

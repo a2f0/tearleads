@@ -137,4 +137,31 @@ final class RevenueCatPreparedPackageStoreTests: XCTestCase {
             )
         )
     }
+
+    func testExpectedAppUserIdVerification() {
+        XCTAssertTrue(
+            matchesExpectedRevenueCatAppUserId(
+                expectedAppUserId: nil,
+                actualAppUserId: "user-1"
+            )
+        )
+        XCTAssertTrue(
+            matchesExpectedRevenueCatAppUserId(
+                expectedAppUserId: "",
+                actualAppUserId: "user-1"
+            )
+        )
+        XCTAssertTrue(
+            matchesExpectedRevenueCatAppUserId(
+                expectedAppUserId: "user-1",
+                actualAppUserId: "user-1"
+            )
+        )
+        XCTAssertFalse(
+            matchesExpectedRevenueCatAppUserId(
+                expectedAppUserId: "user-1",
+                actualAppUserId: "user-2"
+            )
+        )
+    }
 }

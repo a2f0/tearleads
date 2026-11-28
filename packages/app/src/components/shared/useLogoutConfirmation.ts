@@ -74,9 +74,20 @@ export async function runConfirmedLogout(
           return;
         cleanupCurrent = current;
         input.onAfterLocalLogout?.();
-        if (input.resetPurchases) {
+        if (!input.keepLocalData && current())
+          await destroyLocalSessionData({ ...input, current });
+        if (input.resetPurchases && current()) {
+          // Best-effort provider reset: never block local data wipe or logout
+          // completion on a slow or offline RevenueCat network call.
           try {
-            await input.resetPurchases();
+            void Promise.resolve(input.resetPurchases()).catch(
+              (error: unknown) => {
+                input.logError(
+                  "Failed to reset purchases identity on logout",
+                  error,
+                );
+              },
+            );
           } catch (error: unknown) {
             input.logError(
               "Failed to reset purchases identity on logout",
@@ -84,8 +95,6 @@ export async function runConfirmedLogout(
             );
           }
         }
-        if (!input.keepLocalData && current())
-          await destroyLocalSessionData({ ...input, current });
       },
     );
     if (cleanupCurrent?.()) {

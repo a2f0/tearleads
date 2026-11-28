@@ -90,6 +90,10 @@ internal class RecordingPurchaseClient(
         callback.onReceived(customOfferings)
     }
 
+    fun failNextOfferings(error: PurchasesError) {
+        pendingOfferingsCallbacks.removeFirst().onError(error)
+    }
+
     override fun purchase(params: PurchaseParams, callback: PurchaseCallback) {
         purchaseParams = params
         purchaseCallback = callback

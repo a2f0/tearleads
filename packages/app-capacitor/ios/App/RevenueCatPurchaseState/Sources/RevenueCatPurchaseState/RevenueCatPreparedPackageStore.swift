@@ -57,3 +57,13 @@ final class RevenueCatPreparedPackageStore<Value> {
         return entry.value
     }
 }
+
+func matchesExpectedRevenueCatAppUserId(
+    expectedAppUserId: String?,
+    actualAppUserId: String
+) -> Bool {
+    guard let expectedAppUserId, !expectedAppUserId.isEmpty else {
+        return true
+    }
+    return actualAppUserId == expectedAppUserId
+}

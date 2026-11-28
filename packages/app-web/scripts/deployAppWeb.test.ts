@@ -217,6 +217,12 @@ test.each(["staging", "production"] as const)(
         );
         const headers = await readFile(join(published, "_headers"), "utf8");
         expect(headers).toContain("Content-Security-Policy:");
+        expect(headers).toContain(
+          "script-src 'self' 'wasm-unsafe-eval' https://js.stripe.com https://*.js.stripe.com",
+        );
+        expect(headers).toContain(
+          "frame-src https://js.stripe.com https://*.js.stripe.com https://hooks.stripe.com https://checkout.stripe.com",
+        );
         expect(headers).toContain("frame-ancestors 'none'");
         expect(headers).toContain("X-Frame-Options: DENY");
         expect(headers).toContain("X-Content-Type-Options: nosniff");

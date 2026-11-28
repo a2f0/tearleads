@@ -128,7 +128,6 @@ class RevenueCatIdentityCoordinatorState
     const ready = this.startConfiguration(target ?? undefined);
     if (
       this.pendingIdentityChanges.size === 0 &&
-      !this.checkouts.hasActiveTargetingOtherThan(target) &&
       this.pendingProviderEnqueues.size === 0 &&
       this.identityIsCurrent(target)
     ) {
@@ -417,14 +416,10 @@ class RevenueCatIdentityCoordinatorState
     }
     const ready = this.startConfiguration(checkoutInput.expectedAppUserId);
     let abandoned = checkoutInput.abortSignal?.aborted ?? false;
-    const gate = this.checkouts.create(
-      checkoutInput.abortSignal,
-      () => {
-        abandoned = true;
-        void ready.catch(() => undefined);
-      },
-      checkoutInput.expectedAppUserId,
-    );
+    const gate = this.checkouts.create(checkoutInput.abortSignal, () => {
+      abandoned = true;
+      void ready.catch(() => undefined);
+    });
     const abandon = () => {
       abandoned = true;
       gate.release();
@@ -434,10 +429,12 @@ class RevenueCatIdentityCoordinatorState
       if (abandoned) throw new RevenueCatCheckoutAbandonedError();
       try {
         await ready;
-        if (checkoutInput.expectedAppUserId !== undefined) {
-          await this.ensureExpectedIdentity(checkoutInput.expectedAppUserId);
-        } else {
-          await this.recoverIdentity();
+        await this.recoverIdentity();
+        if (
+          checkoutInput.expectedAppUserId !== undefined &&
+          this.currentAppUserId !== checkoutInput.expectedAppUserId
+        ) {
+          throw new RevenueCatCheckoutIdentityPendingError();
         }
       } catch (error) {
         if (!abandoned) throw error;

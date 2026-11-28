@@ -10,33 +10,20 @@ interface RevenueCatCheckoutGate {
 
 /** Owns the lifetime gates that keep identity changes behind live checkouts. */
 export class RevenueCatCheckoutGateCoordinator {
-  private readonly active = new Map<Promise<void>, string | undefined>();
+  private readonly active = new Set<Promise<void>>();
 
   get hasActive(): boolean {
     return this.active.size > 0;
   }
 
-  /**
-   * Whether an active checkout targets a specific App User ID other than
-   * `target`, so a same-user identity fast path cannot overtake it.
-   */
-  hasActiveTargetingOtherThan(target: string | null): boolean {
-    for (const expectedAppUserId of this.active.values()) {
-      if (expectedAppUserId !== undefined && expectedAppUserId !== target) {
-        return true;
-      }
-    }
-    return false;
-  }
-
   afterActive<T>(operation: () => Promise<T>): Promise<T> {
     if (!this.hasActive) return operation();
-    const current = Array.from(this.active.keys());
+    const current = Array.from(this.active);
     return Promise.all(current).then(operation);
   }
 
   reserve(): { gate: RevenueCatCheckoutGate; ready: Promise<void> } {
-    const current = Array.from(this.active.keys());
+    const current = Array.from(this.active);
     const gate = this.create(undefined, () => {});
     return { gate, ready: Promise.all(current).then(() => undefined) };
   }
@@ -44,7 +31,6 @@ export class RevenueCatCheckoutGateCoordinator {
   create(
     abortSignal: AbortSignal | undefined,
     markAbandoned: () => void,
-    expectedAppUserId?: string,
   ): RevenueCatCheckoutGate {
     let resolveGate = () => {};
     let released = false;
@@ -63,7 +49,7 @@ export class RevenueCatCheckoutGateCoordinator {
       this.active.delete(promise);
       resolveGate();
     };
-    this.active.set(promise, expectedAppUserId);
+    this.active.add(promise);
     if (abortSignal?.aborted) {
       onAbort();
     } else {

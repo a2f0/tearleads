@@ -1,5 +1,6 @@
 import { configureCspSafeValidation } from "@tearleads/validators/cspSafeValidation";
 
-// Must run before any schema module evaluates so Zod never probes `new Function`
-// under a strict script-src CSP without 'unsafe-eval'.
+// Zod reads `globalConfig.jitless` when the first `z.object(...)` initializes
+// (which happens at module load for top-level schemas), so evaluate this first
+// to prevent noisy `new Function` CSP violation reports.
 configureCspSafeValidation();

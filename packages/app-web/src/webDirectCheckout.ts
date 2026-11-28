@@ -45,21 +45,26 @@ interface ConfirmOutcome {
 
 const ACCEPTED_INTENT_STATUSES = new Set(["processing", "succeeded"]);
 
+function isAcceptedConfirmOutcome(outcome: ConfirmOutcome): boolean {
+  return (
+    !outcome.error &&
+    (outcome.paymentIntent?.status === undefined ||
+      ACCEPTED_INTENT_STATUSES.has(outcome.paymentIntent.status))
+  );
+}
+
 /**
  * Normalizes a confirm outcome. Stripe reports buyer-facing problems
  * (`card_error`, `validation_error`) as a resolved error rather than a throw;
  * everything else is a real failure the caller should surface as such.
  */
 function toConfirmation(outcome: ConfirmOutcome): DirectCheckoutConfirmation {
-  const { error, paymentIntent } = outcome;
-  if (!error) {
-    if (
-      paymentIntent?.status !== undefined &&
-      !ACCEPTED_INTENT_STATUSES.has(paymentIntent.status)
-    ) {
-      throw new Error("The payment could not be completed.");
-    }
+  if (isAcceptedConfirmOutcome(outcome)) {
     return { kind: "succeeded" };
+  }
+  const { error } = outcome;
+  if (!error) {
+    throw new Error("The payment could not be completed.");
   }
   if (error.type === "card_error" || error.type === "validation_error") {
     return {
@@ -259,14 +264,10 @@ async function confirmWithUnmountGuard(
       clientSecret,
       email,
     );
-    const charged =
-      !outcome.error &&
-      (outcome.paymentIntent?.status === undefined ||
-        ACCEPTED_INTENT_STATUSES.has(outcome.paymentIntent.status));
     // Check unmount BEFORE mapping: `toConfirmation` throws for non-buyer
     // errors or incomplete statuses. Only a confirm that already charged the
     // card is still reported after unmount.
-    if (isUnmounted() && !charged) {
+    if (isUnmounted() && !isAcceptedConfirmOutcome(outcome)) {
       return CANCELLED;
     }
     return toConfirmation(outcome);

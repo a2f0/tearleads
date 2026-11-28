@@ -1,68 +1,51 @@
 import { expect, mock, test } from "bun:test";
 import { createRevenueCatPurchases, type RevenueCatBackend } from "./purchases";
-import { RevenueCatOperationTimeoutError } from "./revenueCatErrors";
+import {
+  RevenueCatCheckoutIdentityPendingError,
+  RevenueCatOperationTimeoutError,
+} from "./revenueCatErrors";
 import { createRevenueCatIdentityCoordinator } from "./revenueCatIdentity";
 import { RevenueCatTimeoutCoordinator } from "./revenueCatTimeoutCoordinator";
 
-test("transitionIdentity queues behind an active checkout targeting another user instead of taking the fast path", async () => {
-  const checkoutGate = Promise.withResolvers<void>();
+test("runCheckout rejects mismatched expectedAppUserId without switching identity", async () => {
   const events: string[] = [];
-  const backend = {
-    configure: mock(async () => {
-      events.push("configure");
-    }),
-    logIn: mock(async ({ appUserId }: { readonly appUserId: string }) => {
-      events.push(`logIn:${appUserId}`);
-    }),
-    logOut: mock(async () => {
-      events.push("logOut");
-    }),
-  };
   const coordinator = createRevenueCatIdentityCoordinator({
     apiKey: "key",
-    backend,
+    backend: {
+      configure: mock(async ({ appUserId }) => {
+        events.push(`configure:${String(appUserId)}`);
+      }),
+      logIn: mock(async ({ appUserId }: { readonly appUserId: string }) => {
+        events.push(`logIn:${appUserId}`);
+      }),
+      logOut: mock(async () => {
+        events.push("logOut");
+      }),
+    },
     checkoutSettlementTimeoutMs: 5_000,
     timeoutMs: 5_000,
   });
 
   await coordinator.identify("user-1");
-  let identifyDone = false;
-  const checkout = coordinator.runCheckout({
-    expectedAppUserId: "user-2",
-    operation: async () => {
-      events.push("checkout-start");
-      await checkoutGate.promise;
-      events.push("checkout-end");
-      return "ok";
-    },
-  });
+  await expect(
+    coordinator.runCheckout({
+      expectedAppUserId: "user-2",
+      operation: async () => {
+        events.push("checkout-ran");
+        return "ok";
+      },
+    }),
+  ).rejects.toBeInstanceOf(RevenueCatCheckoutIdentityPendingError);
+  expect(events).toEqual(["configure:user-1"]);
 
-  // Calling identify("user-1") before the checkout finishes switching to user-2
-  // must NOT take the fast path; it must wait for checkout and restore user-1.
-  const queuedIdentify = coordinator.identify("user-1").then(() => {
-    identifyDone = true;
-    events.push("identify-done");
-  });
-  await Promise.resolve();
-  await Promise.resolve();
-  expect(identifyDone).toBe(false);
-
-  checkoutGate.resolve();
-  expect(await checkout).toBe("ok");
-  await queuedIdentify;
-  expect(identifyDone).toBe(true);
-  expect(events.indexOf("checkout-end")).toBeLessThan(
-    events.indexOf("logIn:user-1"),
-  );
-  expect(events.indexOf("logIn:user-1")).toBeLessThan(
-    events.indexOf("identify-done"),
-  );
+  // Current identity remains user-1 without needing any login recovery.
+  await coordinator.identify("user-1");
+  expect(events).toEqual(["configure:user-1"]);
 });
 
-test("aborting a presented checkout still prevents identity fast-path until settlement", async () => {
-  const checkoutStarted = Promise.withResolvers<void>();
+test("transitionIdentity queues behind a pending provider enqueue instead of taking the fast path", async () => {
   const checkoutGate = Promise.withResolvers<void>();
-  const controller = new AbortController();
+  const restoreGate = Promise.withResolvers<void>();
   const events: string[] = [];
   const coordinator = createRevenueCatIdentityCoordinator({
     apiKey: "key",
@@ -79,37 +62,54 @@ test("aborting a presented checkout still prevents identity fast-path until sett
 
   await coordinator.identify("user-1");
   const checkout = coordinator.runCheckout({
-    abortSignal: controller.signal,
-    expectedAppUserId: "user-2",
+    expectedAppUserId: "user-1",
     operation: async () => {
       events.push("checkout-start");
-      checkoutStarted.resolve();
       await checkoutGate.promise;
       events.push("checkout-end");
       return "ok";
     },
   });
-  await checkoutStarted.promise;
-  // Abort after the store sheet started; its gate stays held until settlement.
-  controller.abort();
+  await Promise.resolve();
+  await Promise.resolve();
 
+  // Queue a restore targeting user-2 behind checkout (holds a pendingProviderEnqueue).
+  const restore = coordinator.runProviderOperation({
+    expectedAppUserId: "user-2",
+    operation: async () => {
+      events.push("restore-start");
+      await restoreGate.promise;
+      events.push("restore-end");
+      return "restored";
+    },
+    operationName: "restore",
+    waitForCheckout: true,
+  });
+
+  // Calling identify("user-1") while restore(user-2) is pending must NOT take
+  // the fast path; it must wait and restore user-1 after restore finishes.
   let identifyDone = false;
   const queued = coordinator.identify("user-1").then(() => {
     identifyDone = true;
+    events.push("identify-done");
   });
-  await Promise.resolve();
   await Promise.resolve();
   expect(identifyDone).toBe(false);
 
   checkoutGate.resolve();
+  restoreGate.resolve();
   expect(await checkout).toBe("ok");
+  expect(await restore).toBe("restored");
   await queued;
   expect(identifyDone).toBe(true);
   expect(events).toEqual([
-    "logIn:user-2",
     "checkout-start",
     "checkout-end",
+    "logIn:user-2",
+    "restore-start",
+    "restore-end",
     "logIn:user-1",
+    "identify-done",
   ]);
 });
 
