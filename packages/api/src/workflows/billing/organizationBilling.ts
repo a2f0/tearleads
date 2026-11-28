@@ -39,6 +39,7 @@ import {
 } from "./organizationTrialLifecycle";
 import {
   hasActiveStripeBinding,
+  hasAppliedStripeExpiration,
   hasStripeBindingIdentity,
 } from "./stripeBindingPolicy";
 import { resolvePendingStripeSeatCount } from "./stripePlanChange";
@@ -348,6 +349,7 @@ export async function runResolveOrganizationBillingCustomerWorkflow(
   providerSubscriptionId: string | null;
   providerTransactionId: string | null;
   hasActiveStripeSubscription: boolean;
+  hasExpiredStripeSubscription: boolean;
   hasStripeSubscription: boolean;
   status: OrganizationBillingStatus;
 }> {
@@ -384,21 +386,31 @@ export async function runResolveOrganizationBillingCustomerWorkflow(
           404,
         );
       }
+      const stripeBinding = {
+        priceId: row.stripePriceId,
+        subscriptionId: row.stripeSubscriptionId,
+        subscriptionItemId: row.stripeSubscriptionItemId,
+      };
+      const hasActiveStripeSubscription = hasActiveStripeBinding(stripeBinding);
+      const hasStripeSubscription = hasStripeBindingIdentity(stripeBinding);
+      const hasExpiredStripeSubscription =
+        hasStripeSubscription && !hasActiveStripeSubscription
+          ? await hasAppliedStripeExpiration({
+              billingStatus: row.status,
+              binding: stripeBinding,
+              executor: tx,
+              organizationId,
+            })
+          : false;
       return {
         provider: row.provider,
         providerCustomerId: row.providerCustomerId,
         providerProductId: row.providerProductId,
         providerSubscriptionId: row.providerSubscriptionId,
         providerTransactionId: row.providerTransactionId,
-        hasActiveStripeSubscription: hasActiveStripeBinding({
-          priceId: row.stripePriceId,
-          subscriptionId: row.stripeSubscriptionId,
-          subscriptionItemId: row.stripeSubscriptionItemId,
-        }),
-        hasStripeSubscription: hasStripeBindingIdentity({
-          subscriptionId: row.stripeSubscriptionId,
-          subscriptionItemId: row.stripeSubscriptionItemId,
-        }),
+        hasActiveStripeSubscription,
+        hasExpiredStripeSubscription,
+        hasStripeSubscription,
         status: row.status,
       };
     },

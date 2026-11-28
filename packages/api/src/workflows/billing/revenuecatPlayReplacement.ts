@@ -4,7 +4,7 @@ import {
   revenuecatWebhookEvents,
 } from "@tearleads/api-shared/schema";
 import type { RevenueCatWebhookEvent } from "@tearleads/validators/request";
-import { and, eq, isNull, or } from "drizzle-orm";
+import { and, eq, inArray, isNull, or } from "drizzle-orm";
 import {
   type RevenueCatApiDeps,
   verifyRevenueCatPlaySubscriptionReplacement,
@@ -42,16 +42,13 @@ export function matchesVerifiedPlayReplacement(
   );
 }
 
-/** Resolves local intent, then asks RevenueCat to attest the Play lineage. */
-export async function resolveVerifiedPlayReplacement(input: {
+async function findPlayReplacementCandidates(input: {
   readonly appUserId: string;
   readonly db: ApiDatabase;
-  readonly deps?: RevenueCatApiDeps;
   readonly organizationId?: string;
   readonly productId: string;
-  readonly replacementSubscriptionId: string;
-}): Promise<PlayReplacementResolution> {
-  const candidates = await input.db
+}) {
+  return input.db
     .select({
       organizationId: revenuecatWebhookEvents.organizationId,
       predecessorSubscriptionId:
@@ -66,6 +63,7 @@ export async function resolveVerifiedPlayReplacement(input: {
           revenuecatWebhookEvents.organizationId,
         ),
         eq(organizationBilling.provider, "revenuecat"),
+        inArray(organizationBilling.status, ["active", "trialing"]),
         eq(organizationBilling.providerCustomerId, input.appUserId),
         eq(
           organizationBilling.providerSubscriptionId,
@@ -102,6 +100,18 @@ export async function resolveVerifiedPlayReplacement(input: {
       revenuecatWebhookEvents.sourceOriginalTransactionId,
     )
     .limit(2);
+}
+
+/** Resolves local intent, then asks RevenueCat to attest the Play lineage. */
+export async function resolveVerifiedPlayReplacement(input: {
+  readonly appUserId: string;
+  readonly db: ApiDatabase;
+  readonly deps?: RevenueCatApiDeps;
+  readonly organizationId?: string;
+  readonly productId: string;
+  readonly replacementSubscriptionId: string;
+}): Promise<PlayReplacementResolution> {
+  const candidates = await findPlayReplacementCandidates(input);
   const candidate = candidates[0];
   if (
     candidates.length !== 1 ||
@@ -155,7 +165,7 @@ export async function resolveVerifiedWebhookPlayReplacement(input: {
     productId: event.product_id,
     replacementSubscriptionId: event.original_transaction_id,
   });
-  if (resolution.kind === "unavailable" || resolution.kind === "unverified") {
+  if (resolution.kind === "unavailable") {
     return "unavailable";
   }
   return resolution.kind === "verified" ? resolution.replacement : null;

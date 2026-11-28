@@ -5,22 +5,18 @@
  * webhook events the rest of org sync billing already consumes. Stripe remains
  * authoritative for the web subscription's fixed tier and billing period.
  *
- * Three calls, in this order:
+ * Two calls, in this order:
  *
  * 1. Create the customer (v2). Idempotent in effect: an existing customer
  *    answers 409, which is success for our purposes.
- * 2. Set the buyer's `orgId` attribute (v2). Unlike the v1 attributes
- *    endpoint this does NOT upsert the customer — it 404s when the customer
- *    is absent, which is why step 1 precedes it.
- * 3. Post the receipt (v1): `fetch_token` is the Stripe subscription id.
+ * 2. Post the receipt (v1): `fetch_token` is the Stripe subscription id.
  *    RevenueCat has no v2 equivalent, and it authenticates with the project's
  *    Stripe app PUBLIC key rather than a secret key.
  *
- * The attribute is deliberately belt-and-braces: it is customer-level and
- * mutable, so a buyer purchasing for several organizations overwrites it. The
- * authoritative binding for Stripe-store events is the Stripe subscription's
- * own immutable metadata (see `resolveStripeStoreOrganizationId`); this
- * attribute only serves deployments where that lookup is unconfigured.
+ * Stripe-store events are routed exclusively from the durable Stripe binding
+ * or immutable Stripe subscription metadata — never the customer-level `orgId`
+ * subscriber attribute. Writing `orgId` here would serve no Stripe routing
+ * path and would race concurrent native purchases for multi-org admins.
  *
  * Every call is safe to repeat, so a redelivered Stripe webhook can re-run
  * the association.
@@ -38,12 +34,6 @@ import {
 const REVENUECAT_STRIPE_PUBLIC_API_KEY_ENV = "REVENUECAT_STRIPE_PUBLIC_API_KEY";
 
 const REQUEST_TIMEOUT_MS = 10_000;
-
-/**
- * Subscriber attribute key binding a purchase to an organization — must match
- * `ORGANIZATION_SUBSCRIBER_ATTRIBUTE` in revenuecatWebhook.ts (the reader).
- */
-const ORGANIZATION_SUBSCRIBER_ATTRIBUTE = "orgId";
 
 export interface RevenueCatAssociationDeps {
   readonly env?: NodeJS.ProcessEnv;
@@ -80,16 +70,21 @@ async function postJson(input: {
   // Called without a receiver: Workers' `fetch` throws "Illegal invocation"
   // when invoked as a method of another object, as `input.fetchImpl(...)` is.
   const { fetchImpl } = input;
-  const response = await fetchImpl(`${REVENUECAT_API_ORIGIN}${input.path}`, {
-    method: "POST",
-    headers: {
-      Authorization: `Bearer ${input.apiKey}`,
-      "Content-Type": "application/json",
-      ...input.headers,
-    },
-    body: JSON.stringify(input.body),
-    signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
-  });
+  let response: Response;
+  try {
+    response = await fetchImpl(`${REVENUECAT_API_ORIGIN}${input.path}`, {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${input.apiKey}`,
+        "Content-Type": "application/json",
+        ...input.headers,
+      },
+      body: JSON.stringify(input.body),
+      signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+    });
+  } catch {
+    throw new RevenueCatAssociationError(input.operation, 0);
+  }
   if (response.ok || input.tolerateStatuses?.includes(response.status)) {
     return;
   }
@@ -116,14 +111,7 @@ export async function associateStripeSubscription(
     throw new RevenueCatAssociationError("association (unconfigured)", 0);
   }
   const { secretKey, projectId } = credentials;
-  const customerPath =
-    `/v2/projects/${encodeURIComponent(projectId)}` +
-    `/customers/${encodeURIComponent(input.appUserId)}`;
 
-  // The v2 attributes endpoint 404s for an unknown customer (unlike v1, which
-  // upserts), so ensure the customer exists first. A customer created by an
-  // earlier delivery — or by the buyer's own app session — answers 409, which
-  // is the desired end state, not a failure.
   await postJson({
     fetchImpl,
     path: `/v2/projects/${encodeURIComponent(projectId)}/customers`,
@@ -131,23 +119,6 @@ export async function associateStripeSubscription(
     operation: "customer create",
     body: { id: input.appUserId },
     tolerateStatuses: [409],
-  });
-
-  await postJson({
-    fetchImpl,
-    path: `${customerPath}/attributes`,
-    apiKey: secretKey,
-    operation: "attribute update",
-    // v2 takes an ARRAY of {name, value} — not v1's keyed object with
-    // `updated_at_ms`.
-    body: {
-      attributes: [
-        {
-          name: ORGANIZATION_SUBSCRIBER_ATTRIBUTE,
-          value: input.organizationId,
-        },
-      ],
-    },
   });
 
   await postJson({

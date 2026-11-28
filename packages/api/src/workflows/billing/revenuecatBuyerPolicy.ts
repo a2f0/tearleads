@@ -1,9 +1,7 @@
 import type { DatabaseSession } from "@tearleads/api-shared/postgres";
-import { users } from "@tearleads/api-shared/schema";
 import { getSyncBillingTierForNativeProduct } from "@tearleads/validators/billing";
 import type { RevenueCatWebhookEvent } from "@tearleads/validators/request";
 import { isUuidV4String } from "@tearleads/validators/util";
-import { eq } from "drizzle-orm";
 import { requireDirectOrganizationAccess } from "../organizations/access";
 import { OrganizationManagerError } from "../organizations/errors";
 import { hasAcceptedPlayReplacement } from "./nativeSubscriptionIdentity";
@@ -11,6 +9,7 @@ import {
   canInferNativeBindingWithoutReceiptId,
   resolveRetainedNativeSubscriptionOrganizationForUser,
 } from "./nativeSubscriptionResolution";
+import { isBuyerPersonalOrPurgedReplacementOrganization } from "./personalOrganizationTarget";
 import type { VerifiedPlayReplacement } from "./revenuecatPlayReplacement";
 
 const NON_NATIVE_REVENUECAT_STORES = new Set([
@@ -130,12 +129,13 @@ export async function resolveRevenueCatBuyerIgnoredReason(input: {
     if (!isUuidV4String(input.event.app_user_id)) {
       return "Native purchase buyer is not a Tearleads user";
     }
-    const [buyer] = await input.executor
-      .select({ defaultOrganizationId: users.defaultOrganizationId })
-      .from(users)
-      .where(eq(users.id, input.event.app_user_id))
-      .limit(1);
-    if (buyer?.defaultOrganizationId !== input.organizationId) {
+    if (
+      !(await isBuyerPersonalOrPurgedReplacementOrganization(
+        input.executor,
+        input.event.app_user_id,
+        input.organizationId,
+      ))
+    ) {
       return "Native purchases may only fund the buyer's personal organization";
     }
   }

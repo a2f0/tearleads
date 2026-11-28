@@ -2,7 +2,6 @@ import type { ApiDatabase } from "@tearleads/api-shared/postgres";
 import {
   organizationBilling,
   organizationBillingStripeSeats,
-  users,
 } from "@tearleads/api-shared/schema";
 import {
   getSyncBillingTierForNativeProduct,
@@ -14,12 +13,14 @@ import type {
   OrganizationNativePurchaseIneligibilityReason,
 } from "@tearleads/validators/response";
 import { eq } from "drizzle-orm";
+import { allowsRevenueCatSandboxEvents } from "../../billing/revenueCatConfig";
 import { requireDirectOrganizationAccess } from "../organizations/access";
 import { OrganizationManagerError } from "../organizations/errors";
 import {
   resolvePersistedNativeSubscriptionStore,
   revenueCatStoreForNativeStore,
 } from "./nativeSubscriptionIdentity";
+import { isBuyerPersonalOrPurgedReplacementOrganization } from "./personalOrganizationTarget";
 import {
   hasAppliedStripeExpiration,
   hasStripeBindingIdentity,
@@ -134,23 +135,34 @@ function resolveExistingNativeBindingEligibility(
 }
 
 /** Reads current server policy immediately before the client opens the store. */
-export function runNativePurchaseEligibilityWorkflow(
+export async function runNativePurchaseEligibilityWorkflow(
   db: ApiDatabase,
   organizationId: string,
   sessionUserId: string,
   targetNativeStore: NativeSubscriptionStore,
+  deps: { readonly env?: NodeJS.ProcessEnv } = {},
 ): Promise<OrganizationNativePurchaseEligibilityResponse> {
+  if (
+    targetNativeStore === "test_store" &&
+    !allowsRevenueCatSandboxEvents(deps.env ?? process.env)
+  ) {
+    throw new OrganizationManagerError(
+      "Test Store purchases are not enabled on this tier",
+      403,
+    );
+  }
   return db.transaction(async (tx) => {
     const access = await requireDirectOrganizationAccess({
       executor: tx,
       organizationId,
       userId: sessionUserId,
     });
-    const [buyer] = await tx
-      .select({ defaultOrganizationId: users.defaultOrganizationId })
-      .from(users)
-      .where(eq(users.id, sessionUserId))
-      .limit(1);
+    const isPersonalOrganization =
+      await isBuyerPersonalOrPurgedReplacementOrganization(
+        tx,
+        sessionUserId,
+        organizationId,
+      );
     const [billing] = await tx
       .select({
         checkoutAttemptExpiresAt: organizationBilling.checkoutAttemptExpiresAt,
@@ -194,7 +206,7 @@ export function runNativePurchaseEligibilityWorkflow(
       hasExpiredStripeBinding: stripeBindingExpired,
       hasStripeBinding: hasStripeBinding && !stripeBindingExpired,
       isOrgAdmin: access.isOrgAdmin,
-      isPersonalOrganization: buyer?.defaultOrganizationId === organizationId,
+      isPersonalOrganization,
       persistedNativeStore: await resolvePersistedNativeSubscriptionStore({
         billing,
         executor: tx,

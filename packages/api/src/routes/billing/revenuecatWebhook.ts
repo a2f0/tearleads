@@ -75,7 +75,12 @@ function revenueCatWebhookRequestValidator(): MiddlewareHandler<
       return c.json({ error: "Invalid JSON body" }, 400);
     }
     const result = receiveRevenueCatWebhookOperation.body.safeParse(body);
-    if (!result.success) {
+    if (
+      !result.success ||
+      !result.data.event.id.trim() ||
+      ("app_user_id" in result.data.event &&
+        !result.data.event.app_user_id.trim())
+    ) {
       return c.json({ error: "Invalid webhook payload" }, 400);
     }
     c.req.addValidatedData("json", result.data);

@@ -4,7 +4,7 @@ import {
   revenuecatWebhookEvents,
 } from "@tearleads/api-shared/schema";
 import type { RevenueCatWebhookEvent } from "@tearleads/validators/request";
-import { and, eq, isNull, or } from "drizzle-orm";
+import { and, eq, inArray, isNull, or } from "drizzle-orm";
 import { resolveOrganizationIdFromEvent } from "../../billing/revenuecatWebhook";
 import {
   canInferNativeBindingWithoutReceiptId,
@@ -68,6 +68,7 @@ async function resolveAcceptedPlayProductChangeOrganization(
           revenuecatWebhookEvents.organizationId,
         ),
         eq(organizationBilling.provider, "revenuecat"),
+        inArray(organizationBilling.status, ["active", "trialing"]),
         eq(organizationBilling.providerCustomerId, event.app_user_id),
         eq(
           organizationBilling.providerSubscriptionId,

@@ -11,6 +11,7 @@ import type { StripeApiDeps } from "../../billing/stripeApi";
 import { getSyncBillingTierForStripePrice } from "../../billing/stripeHttp";
 import {
   hasActiveStripeBinding,
+  hasAppliedStripeExpiration,
   hasStripeBindingIdentity,
 } from "./stripeBindingPolicy";
 
@@ -39,6 +40,7 @@ interface OrganizationSubscriptionOwnership {
  */
 export function resolveOrganizationSubscriptionOwnership(input: {
   readonly hasActiveStripeSubscription: boolean;
+  readonly hasExpiredStripeSubscription?: boolean;
   readonly hasStripeSubscription: boolean;
   readonly provider: OrganizationBillingProvider | null;
   readonly providerCustomerId: string | null;
@@ -55,9 +57,14 @@ export function resolveOrganizationSubscriptionOwnership(input: {
     : null;
   const statusCanBill =
     input.status === "active" || input.status === "trialing";
+  const canCancelQuarantinedStripe =
+    input.hasStripeSubscription &&
+    (input.hasExpiredStripeSubscription === undefined
+      ? statusCanBill
+      : !input.hasExpiredStripeSubscription);
   if (nativeTier !== null && !input.hasActiveStripeSubscription) {
     return {
-      canCancelDirectly: input.hasStripeSubscription && statusCanBill,
+      canCancelDirectly: canCancelQuarantinedStripe,
       subscriptionSource: "native",
     };
   }
@@ -72,7 +79,7 @@ export function resolveOrganizationSubscriptionOwnership(input: {
     input.providerCustomerId
   ) {
     return {
-      canCancelDirectly: input.hasStripeSubscription && statusCanBill,
+      canCancelDirectly: canCancelQuarantinedStripe,
       subscriptionSource: "native",
     };
   }
@@ -105,9 +112,21 @@ export async function resolveOrganizationSubscriptionOwnershipInTransaction(inpu
       eq(organizationBillingStripeSeats.organizationId, input.organizationId),
     )
     .limit(1);
+  const hasStripeSubscription = hasStripeBindingIdentity(stripeBinding);
+  const hasActiveStripeSubscription = hasActiveStripeBinding(stripeBinding);
+  const hasExpiredStripeSubscription =
+    hasStripeSubscription && !hasActiveStripeSubscription
+      ? await hasAppliedStripeExpiration({
+          billingStatus: input.persisted.status,
+          binding: stripeBinding,
+          executor: input.executor,
+          organizationId: input.organizationId,
+        })
+      : false;
   return resolveOrganizationSubscriptionOwnership({
-    hasActiveStripeSubscription: hasActiveStripeBinding(stripeBinding),
-    hasStripeSubscription: hasStripeBindingIdentity(stripeBinding),
+    hasActiveStripeSubscription,
+    hasExpiredStripeSubscription,
+    hasStripeSubscription,
     provider: input.persisted.provider,
     providerCustomerId: input.persisted.providerCustomerId,
     providerProductId: input.persisted.providerProductId,

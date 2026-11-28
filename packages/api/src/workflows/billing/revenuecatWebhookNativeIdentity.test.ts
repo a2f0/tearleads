@@ -359,7 +359,7 @@ test("a Play replacement-token renewal follows an accepted product change", asyn
         },
       ),
     ).toEqual({
-      reason: "RevenueCat could not verify Play replacement lineage",
+      reason: "Native event conflicts with an existing native subscription",
       status: "retry",
     });
     expect(

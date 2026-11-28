@@ -4,8 +4,10 @@ import {
   APP_PRODUCT_CHANGE_WITHOUT_DESTINATION_REASON,
   BOUND_REVENUECAT_PRODUCT_CHANGE_REQUIRED_REASON,
   BOUND_REVENUECAT_TIER_REQUIRED_REASON,
+  BOUND_TIER_REUSE_EVENT_TYPES,
   classifyRevenueCatEvent,
   NON_NATIVE_REVENUECAT_PRODUCT_CHANGE_REASON,
+  normalizeRevenueCatOptionalString,
   PLAY_PRODUCT_CHANGE_WITHOUT_DESTINATION_REASON,
   type RevenueCatBillingTransition,
   UNCONFIGURED_SYNC_BILLING_TIER_REASON,
@@ -167,12 +169,12 @@ export function resolveBoundRevenueCatTransition(input: {
   if (
     transition.kind === "grant" &&
     isRecognizedNativeRevenueCatStore(input.event.store) &&
-    !input.event.original_transaction_id &&
+    !normalizeRevenueCatOptionalString(input.event.original_transaction_id) &&
     input.billing?.provider === "revenuecat" &&
     input.billing.providerCustomerId === input.event.app_user_id &&
     input.billing.providerSubscriptionId
   ) {
-    return {
+    transition = {
       ...transition,
       fields: {
         ...transition.fields,
@@ -180,5 +182,55 @@ export function resolveBoundRevenueCatTransition(input: {
       },
     };
   }
-  return transition;
+  return preserveContinuationPeriodBounds({
+    billing: input.billing,
+    event: input.event,
+    now: input.now,
+    transition,
+  });
+}
+
+function preserveContinuationPeriodBounds(input: {
+  readonly billing: LockedBillingIdentity | undefined;
+  readonly event: RevenueCatWebhookEvent;
+  readonly now: Date;
+  readonly transition: RevenueCatBillingTransition;
+}): RevenueCatBillingTransition {
+  if (
+    input.transition.kind !== "grant" ||
+    !BOUND_TIER_REUSE_EVENT_TYPES.has(input.event.type) ||
+    !input.billing ||
+    input.billing.provider !== "revenuecat" ||
+    input.billing.providerCustomerId !== input.event.app_user_id
+  ) {
+    return input.transition;
+  }
+  const eventSubId = input.transition.fields.providerSubscriptionId;
+  if (
+    input.billing.providerSubscriptionId !== null &&
+    eventSubId !== null &&
+    input.billing.providerSubscriptionId !== eventSubId
+  ) {
+    return input.transition;
+  }
+  const currentPeriodStartsAt =
+    input.transition.fields.currentPeriodStartsAt ??
+    input.billing.currentPeriodStartsAt;
+  const currentPeriodEndsAt =
+    input.transition.fields.currentPeriodEndsAt ??
+    input.billing.currentPeriodEndsAt;
+  if (
+    currentPeriodEndsAt !== null &&
+    currentPeriodEndsAt.getTime() <= input.now.getTime()
+  ) {
+    return { kind: "ignore", reason: "Grant event period has already expired" };
+  }
+  return {
+    ...input.transition,
+    fields: {
+      ...input.transition.fields,
+      currentPeriodEndsAt,
+      currentPeriodStartsAt,
+    },
+  };
 }

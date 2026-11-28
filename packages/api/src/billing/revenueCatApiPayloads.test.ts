@@ -125,16 +125,16 @@ describe("customer subscription pages", () => {
     },
   );
 
-  test("each malformed field reads as null beside readable siblings", async () => {
+  test("each malformed optional field reads as null beside readable siblings", async () => {
     expect(
       await activeFor({
         items: [
           {
             ...ACTIVE,
             store: "PLAY_STORE",
-            environment: 5,
             current_period_starts_at: 1_893_456_000_000,
             current_period_ends_at: "not a date",
+            management_url: "javascript:alert(1)",
           },
         ],
       }),
@@ -146,6 +146,19 @@ describe("customer subscription pages", () => {
         currentPeriodStartsAt: null,
       },
     });
+  });
+
+  test("missing or malformed environment fails closed on production tiers", async () => {
+    for (const badEnvironment of [undefined, null, 5, "sandbox", "unknown"]) {
+      const { environment: _ignored, ...withoutEnvironment } = ACTIVE;
+      const item =
+        badEnvironment === undefined
+          ? withoutEnvironment
+          : { ...ACTIVE, environment: badEnvironment };
+      expect(await activeFor({ items: [item] })).toEqual({
+        kind: "not_found",
+      });
+    }
   });
 
   test.each([

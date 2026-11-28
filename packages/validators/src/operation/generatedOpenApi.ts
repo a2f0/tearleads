@@ -4774,7 +4774,7 @@ export type components = {
         RevenueCatIncomingWebhookEvent: components["schemas"]["RevenueCatTransferWebhookEvent"] | components["schemas"]["RevenueCatWebhookEvent"];
         /** @description One RevenueCat subscriber attribute; a cleared value is null. */
         RevenueCatSubscriberAttribute: {
-            value: string | null;
+            value?: string | null;
         } & {
             [key: string]: unknown;
         };
@@ -4785,7 +4785,7 @@ export type components = {
             id: string;
             store?: string | null;
             /** @description App User IDs that held the purchase before. */
-            transferred_from: string[];
+            transferred_from?: string[] | null;
             /** @description App User IDs that hold the purchase now. */
             transferred_to: string[];
             /** @constant */
@@ -4798,7 +4798,7 @@ export type components = {
             /** @description RevenueCat App User ID, which is the Tearleads user id that made the purchase. */
             app_user_id: string;
             currency?: string | null;
-            entitlement_ids?: string[];
+            entitlement_ids?: string[] | null;
             environment?: string | null;
             event_timestamp_ms: number;
             expiration_at_ms?: number | null;
@@ -4817,7 +4817,7 @@ export type components = {
             /** @description RevenueCat subscriber attributes; the server does not trust them to choose an organization. */
             subscriber_attributes?: {
                 [key: string]: components["schemas"]["RevenueCatSubscriberAttribute"];
-            };
+            } | null;
             transaction_id?: string | null;
             type: string;
         } & {

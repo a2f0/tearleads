@@ -10318,9 +10318,6 @@
             ]
           }
         },
-        "required": [
-          "value"
-        ],
         "additionalProperties": {},
         "description": "One RevenueCat subscriber attribute; a cleared value is null."
       },
@@ -10340,10 +10337,17 @@
             "type": "integer"
           },
           "transferred_from": {
-            "type": "array",
-            "items": {
-              "type": "string"
-            },
+            "anyOf": [
+              {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              {
+                "type": "null"
+              }
+            ],
             "description": "App User IDs that held the purchase before."
           },
           "transferred_to": {
@@ -10379,7 +10383,6 @@
           "id",
           "type",
           "event_timestamp_ms",
-          "transferred_from",
           "transferred_to"
         ],
         "additionalProperties": {},
@@ -10472,10 +10475,17 @@
             ]
           },
           "entitlement_ids": {
-            "type": "array",
-            "items": {
-              "type": "string"
-            }
+            "anyOf": [
+              {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "store": {
             "anyOf": [
@@ -10530,13 +10540,20 @@
             ]
           },
           "subscriber_attributes": {
-            "type": "object",
-            "propertyNames": {
-              "type": "string"
-            },
-            "additionalProperties": {
-              "$ref": "#/components/schemas/RevenueCatSubscriberAttribute"
-            },
+            "anyOf": [
+              {
+                "type": "object",
+                "propertyNames": {
+                  "type": "string"
+                },
+                "additionalProperties": {
+                  "$ref": "#/components/schemas/RevenueCatSubscriberAttribute"
+                }
+              },
+              {
+                "type": "null"
+              }
+            ],
             "description": "RevenueCat subscriber attributes; the server does not trust them to choose an organization."
           },
           "metadata": {

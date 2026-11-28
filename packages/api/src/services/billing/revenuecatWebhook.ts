@@ -24,6 +24,7 @@ import {
 import { resolveNativeSubscriptionOrganizationForUser } from "../../workflows/billing/nativeSubscriptionResolution";
 import { runRecordIgnoredRevenueCatTransferWorkflow } from "../../workflows/billing/revenuecatTransferAudit";
 import {
+  isRevenueCatEventClaimed,
   type RevenueCatWebhookOutcome,
   runRevenueCatWebhookWorkflow,
 } from "../../workflows/billing/revenuecatWebhook";
@@ -71,26 +72,11 @@ async function resolveTransferredSubscription(input: {
   readonly deps: RevenueCatApiDeps;
   readonly store: NativeSubscriptionStore | null;
 }): Promise<ActiveSubscriptionLookup> {
-  const stores = input.store ? [input.store] : NATIVE_SUBSCRIPTION_STORES;
-  const results = await Promise.all(
-    stores.map((store) =>
-      fetchActiveRevenueCatNativeSubscription(
-        input.appUserId,
-        store,
-        input.deps,
-      ),
-    ),
+  return fetchActiveRevenueCatNativeSubscription(
+    input.appUserId,
+    input.store ?? NATIVE_SUBSCRIPTION_STORES,
+    input.deps,
   );
-  let found: ActiveSubscriptionLookup | null = null;
-  for (const result of results) {
-    if (result.kind === "ambiguous") return result;
-    if (result.kind === "customer_not_found") return result;
-    if (result.kind === "unavailable") return result;
-    if (result.kind !== "found") continue;
-    if (found) return { kind: "ambiguous" };
-    found = result;
-  }
-  return found ?? { kind: "not_found" };
 }
 
 async function resolveTransferAppUserId(
@@ -301,6 +287,9 @@ async function processRevenueCatTransfer(
   event: RevenueCatTransferWebhookEvent,
   deps: RevenueCatApiDeps,
 ): Promise<RevenueCatWebhookOutcome> {
+  if (await isRevenueCatEventClaimed(runtime.db, event.id)) {
+    return { status: "duplicate" };
+  }
   if (
     event.environment?.toLowerCase() === "sandbox" &&
     !allowsRevenueCatSandboxEvents(deps.env ?? process.env)

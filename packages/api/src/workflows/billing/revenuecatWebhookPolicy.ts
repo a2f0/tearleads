@@ -11,6 +11,7 @@ import type { RevenueCatWebhookEvent } from "@tearleads/validators/request";
 import { and, eq, gt, ne } from "drizzle-orm";
 import {
   classifyRevenueCatEvent,
+  normalizeRevenueCatOptionalString,
   type RevenueCatBillingTransition,
 } from "../../billing/revenuecatWebhook";
 import { resolveRevenueCatBuyerIgnoredReason } from "./revenuecatBuyerPolicy";
@@ -44,6 +45,8 @@ export async function lockRevenueCatBillingIdentity(
     .select({
       checkoutAttemptExpiresAt: organizationBilling.checkoutAttemptExpiresAt,
       checkoutAttemptId: organizationBilling.checkoutAttemptId,
+      currentPeriodEndsAt: organizationBilling.currentPeriodEndsAt,
+      currentPeriodStartsAt: organizationBilling.currentPeriodStartsAt,
       provider: organizationBilling.provider,
       providerCustomerId: organizationBilling.providerCustomerId,
       providerProductId: organizationBilling.providerProductId,
@@ -132,6 +135,27 @@ export function resolveLockedStripeTierFallback(input: {
   });
 }
 
+const PROMOTIONAL_PRODUCT_PREFIX = "promotional:";
+
+function matchesBoundPromotionalEntitlement(
+  billing: LockedBillingIdentity,
+  event: RevenueCatWebhookEvent,
+): boolean {
+  if (
+    billing.provider !== "revenuecat" ||
+    billing.providerCustomerId !== event.app_user_id ||
+    !billing.providerProductId?.startsWith(PROMOTIONAL_PRODUCT_PREFIX)
+  ) {
+    return false;
+  }
+  const eventProductId = normalizeRevenueCatOptionalString(event.product_id);
+  return (
+    eventProductId === null ||
+    billing.providerProductId ===
+      `${PROMOTIONAL_PRODUCT_PREFIX}${eventProductId}`
+  );
+}
+
 /** Returns the read-only reason an attributed event should not be applied. */
 export async function resolveRevenueCatIgnoredReason(input: {
   readonly billing: LockedBillingIdentity | undefined;
@@ -155,6 +179,13 @@ export async function resolveRevenueCatIgnoredReason(input: {
     input.billing.status === "purged"
   ) {
     return TERMINAL_ORGANIZATION_BILLING_REASON;
+  }
+  if (
+    input.transition.kind === "revoke" &&
+    input.event.store?.toUpperCase() === "PROMOTIONAL" &&
+    !matchesBoundPromotionalEntitlement(input.billing, input.event)
+  ) {
+    return "Promotional revoke does not match a bound promotional entitlement";
   }
   if (
     input.transition.kind === "grant" ||

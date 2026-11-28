@@ -37,6 +37,8 @@ export type ImmutableStripeStoreOrgResolution =
 export interface LockedBillingIdentity {
   readonly checkoutAttemptExpiresAt: Date | null;
   readonly checkoutAttemptId: string | null;
+  readonly currentPeriodEndsAt: Date | null;
+  readonly currentPeriodStartsAt: Date | null;
   readonly provider: OrganizationBillingProvider | null;
   readonly providerCustomerId: string | null;
   readonly providerProductId: string | null;
