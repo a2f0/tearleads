@@ -14,8 +14,9 @@ across greenfield optimization PRs. Started 2026-11-27T22:34:02.103Z.
 | `003-loro-stale-recreation-rebase` | checkpoint | `d74895157` | — | #3263 | Preserved peer ownership, owner allow-restore, pull-only park, multi-segment recovery, causal closure (#3263) | 0 improved, 7 regressed, 0 tradeoffs |
 | `004-api-repeats-plans` | checkpoint | `da79619ff` | — | #3396 | PR #7 (#3396 Leads 1 & 4): API tx memo and PG plans | 7 improved, 2 regressed, 3 tradeoffs |
 | `005-wire-compactness` | checkpoint | `45ce6bb0a` | — | #3396 | PR #8 (#3396 Lead 2): wire compactness, authored KEK citations, held history & read-path policy warmers | 10 improved, 0 regressed, 0 tradeoffs |
+| `006-client-sqlite-batching` | checkpoint | `8d1c45878` | — | #3396 | PR #9 (#3396 Lead 3): immutable SQLite read caches and warm prefix reuse | 4 improved, 4 regressed, 1 tradeoffs |
 
-## Cumulative Scorecard (`000-baseline` -> `005-wire-compactness`)
+## Cumulative Scorecard (`000-baseline` -> `006-client-sqlite-batching`)
 
 | Dimension | Metric | Baseline | Latest | Delta | Verdict |
 | --- | --- | ---: | ---: | ---: | --- |
@@ -30,14 +31,14 @@ across greenfield optimization PRs. Started 2026-11-27T22:34:02.103Z.
 | Wire | Canary response bytes | 1,492,860 B | 1,260,907 B | -231,953 (-15.5%) | improved |
 | Wire | Canary redundant response bytes | 198,160 B | 110,912 B | -87,248 (-44%) | improved |
 | Wire | Exact-head policy re-reads | 42 reads | 18 reads | -24 (-57.1%) | improved |
-| API DB | Canary API SQL statements | 36,878 stmts | 31,446 stmts | -5,432 (-14.7%) | improved |
-| API DB | Canary API in-tx statements | 30,788 stmts | 26,432 stmts | -4,356 (-14.1%) | improved |
-| API DB | Canary API lock-hold statements | 22,227 stmts | 18,641 stmts | -3,586 (-16.1%) | improved |
-| API DB | Canary API pure read repeats | 4,744 repeats | 1,675 repeats | -3,069 (-64.7%) | improved |
-| Client SQLite | Canary client SQLite statements | 131,525 stmts | 123,422 stmts | -8,103 (-6.2%) | improved |
-| Client SQLite | Canary SQLite tx controls | 32,446 stmts | 30,226 stmts | -2,220 (-6.8%) | improved |
-| Client SQLite | Canary SQLite total duration | 13,058.2 ms | 12,500.6 ms | -557.6 (-4.3%) | unchanged |
-| Client SQLite | Canary SQLite max lock hold | 49.4 ms | 76.9 ms | +27.5 (+55.7%) | REGRESSED |
+| API DB | Canary API SQL statements | 36,878 stmts | 31,547 stmts | -5,331 (-14.5%) | improved |
+| API DB | Canary API in-tx statements | 30,788 stmts | 26,501 stmts | -4,287 (-13.9%) | improved |
+| API DB | Canary API lock-hold statements | 22,227 stmts | 18,671 stmts | -3,556 (-16%) | improved |
+| API DB | Canary API pure read repeats | 4,744 repeats | 1,679 repeats | -3,065 (-64.6%) | improved |
+| Client SQLite | Canary client SQLite statements | 131,525 stmts | 78,755 stmts | -52,770 (-40.1%) | improved |
+| Client SQLite | Canary SQLite tx controls | 32,446 stmts | 9,434 stmts | -23,012 (-70.9%) | improved |
+| Client SQLite | Canary SQLite total duration | 13,058.2 ms | 11,318.8 ms | -1,739.4 (-13.3%) | improved |
+| Client SQLite | Canary SQLite max lock hold | 49.4 ms | 55.9 ms | +6.5 (+13.2%) | REGRESSED |
 | Plans | Postgres generic Seq Scans | 0 queries | — | — | n/a |
 | Plans | Postgres generic Sort plans | 3 queries | — | — | n/a |
 | Plans | Postgres generic Materialize plans | 1 queries | — | — | n/a |
@@ -221,16 +222,48 @@ enables preferLocalCurrent on read/verification/read-only-pull policy warmers
 | Client SQLite | Canary client SQLite statements | 125,318 stmts | 123,422 stmts | -1,896 (-1.5%) | improved |
 | Client SQLite | Canary SQLite tx controls | 30,656 stmts | 30,226 stmts | -430 (-1.4%) | improved |
 
+### `005-wire-compactness` -> `006-client-sqlite-batching`
+
+PR #9 (#3396 Lead 3): immutable SQLite read caches and warm prefix reuse.
+Revisions: `45ce6bb0a` -> `8d1c45878`. Improved: **4**, Regressed: **4**,
+Tradeoffs: **1**.
+
+Notes: Connection-scoped write-epoch-guarded positive read cache for
+cross-tab-safe immutable/content-addressed tables (trusted_user_identity_pins,
+principal_history_entries, principal_history_nodes, organization_founders)
+with full SQL statement/comment/savepoint/trigger/pragma scanning, plus
+epoch-guarded warm-prefix republication skip in private and public history
+recovery.
+
+| Dimension | Metric | Before | After | Delta | Verdict |
+| --- | --- | ---: | ---: | ---: | --- |
+| API DB | Canary API SQL statements | 31,446 stmts | 31,547 stmts | +101 (+0.3%) | REGRESSED |
+| API DB | Canary API in-tx statements | 26,432 stmts | 26,501 stmts | +69 (+0.3%) | REGRESSED |
+| API DB | Canary API lock-hold statements | 18,641 stmts | 18,671 stmts | +30 (+0.2%) | REGRESSED |
+| API DB | Canary API pure read repeats | 1,675 repeats | 1,679 repeats | +4 (+0.2%) | REGRESSED |
+| Client SQLite | Canary client SQLite statements | 123,422 stmts | 78,755 stmts | -44,667 (-36.2%) | improved |
+| Client SQLite | Canary SQLite tx controls | 30,226 stmts | 9,434 stmts | -20,792 (-68.8%) | improved |
+| Client SQLite | Canary SQLite total duration | 12,500.6 ms | 11,318.8 ms | -1,181.8 (-9.5%) | improved |
+| Client SQLite | Canary SQLite max lock hold | 76.9 ms | 55.9 ms | -21 (-27.3%) | improved |
+
+**Tradeoffs:**
+
+- **Client SQLite** (Canary client SQLite statements: -44667 stmts (-36.2%);
+  Canary SQLite tx controls: -20792 stmts (-68.8%); Canary SQLite total
+  duration: -1181.8 ms (-9.5%)) vs **API DB** (Canary API SQL statements: +101
+  stmts (+0.3%); Canary API in-tx statements: +69 stmts (+0.3%); Canary API
+  lock-hold statements: +30 stmts (+0.2%))
+
 ## Latest Per-Canary Breakdown
 
 | Canary | Reqs | Req B | Res B | Redundant B | Head Re-reads | API Stmts | Pure Repeats | Client SQL |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| `DeviceFirstOfflineRequestVolume` | 0 | 0 | 0 | 0 | 0 | 1,389 | 61 | 5,141 |
-| `DualPaneProvider.groupsRequestVolume` | 75 | 681,592 | 502,697 | 35,629 | 6 | 2,516 | 141 | 8,901 |
-| `DualPaneProvider.sharing` | 42 | 104,424 | 322,169 | 32,107 | 2 | 9,567 | 536 | 37,173 |
-| `ExplorerUploadRequestVolume` | 5 | 34,558 | 2,176 | 384 | 0 | 1,032 | 62 | 2,502 |
-| `FolderMutationRequestVolume` | 24 | 114,602 | 44,701 | 8,832 | 6 | 1,615 | 82 | 7,411 |
-| `GroupMutationRequestVolume` | 31 | 165,104 | 229,222 | 24,168 | 3 | 2,474 | 160 | 9,383 |
-| `OrganizationBootstrapRequestVolume` | 22 | 486,205 | 38,520 | 5,203 | 1 | 1,918 | 93 | 4,468 |
-| `PaneReconnectRequestVolume` | 19 | 5,127 | 62,073 | 2,424 | 0 | 3,091 | 131 | 14,025 |
-| `PaneRestartRequestVolume` | 42 | 16,072 | 59,349 | 2,165 | 0 | 7,844 | 409 | 34,418 |
+| `DeviceFirstOfflineRequestVolume` | 0 | 0 | 0 | 0 | 0 | 1,389 | 61 | 3,011 |
+| `DualPaneProvider.groupsRequestVolume` | 75 | 681,592 | 502,697 | 35,629 | 6 | 2,516 | 141 | 5,063 |
+| `DualPaneProvider.sharing` | 42 | 104,424 | 322,169 | 32,107 | 2 | 9,663 | 540 | 23,606 |
+| `ExplorerUploadRequestVolume` | 5 | 34,558 | 2,176 | 384 | 0 | 1,032 | 62 | 1,710 |
+| `FolderMutationRequestVolume` | 24 | 114,602 | 44,701 | 8,832 | 6 | 1,614 | 82 | 4,020 |
+| `GroupMutationRequestVolume` | 31 | 165,104 | 229,222 | 24,168 | 3 | 2,474 | 160 | 5,714 |
+| `OrganizationBootstrapRequestVolume` | 22 | 486,205 | 38,520 | 5,203 | 1 | 1,918 | 93 | 3,427 |
+| `PaneReconnectRequestVolume` | 19 | 5,127 | 62,073 | 2,424 | 0 | 3,081 | 131 | 8,554 |
+| `PaneRestartRequestVolume` | 42 | 16,072 | 59,349 | 2,165 | 0 | 7,860 | 409 | 23,650 |

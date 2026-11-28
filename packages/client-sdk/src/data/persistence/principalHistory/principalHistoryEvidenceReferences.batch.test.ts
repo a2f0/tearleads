@@ -15,6 +15,7 @@ import {
   principalHistoryEvidenceTables,
   principalHistoryNodes,
 } from "../../sqlite/schema/principalHistoryEvidenceSchema";
+import { resetConnectionSchemaMemo } from "../../sqlite/sqlExec";
 import { getClientSQLitePersistenceRuntime } from "../../sqlite/sqlitePersistenceRuntime";
 import {
   createExecSql,
@@ -164,6 +165,10 @@ async function storedHistory() {
     ...sqlite,
     runtime,
     page,
+    async resetCache() {
+      resetConnectionSchemaMemo(counted.execSql);
+      await ensureSqlTables(counted.execSql, principalHistoryEvidenceTables);
+    },
     async serial(versions: readonly number[]) {
       counted.counter.statements = 0;
       const proofs: PrincipalPolicyHistoryReferenceProof[] = [];
@@ -207,14 +212,20 @@ test("a page of history references reads one node set per level and one entry se
     expect(serial.statements).toBe(267);
     // Seven node levels over 66 leaves, then one entries read (was 267).
     expect(batched.statements).toBe(8);
-    // A typical recovery's three references (was 19).
+    // Warm repeat hits the connection-scoped node and entry caches (0 reads).
+    const warmBatched = await stored.batched(versions);
+    expect(warmBatched.proofs).toEqual(serial.proofs);
+    expect(warmBatched.statements).toBe(0);
+    // A typical cold recovery's three references (was 19).
+    await stored.resetCache();
     const recovery = [1, 33, 66];
     const serialRecovery = await stored.serial(recovery);
     const batchedRecovery = await stored.batched(recovery);
     expect(batchedRecovery.proofs).toEqual(serialRecovery.proofs);
     expect(serialRecovery.statements).toBe(19);
     expect(batchedRecovery.statements).toBe(8);
-    // A single version costs what it always did: one node per level and its entry.
+    // A cold single version costs what it always did: one node per level and its entry.
+    await stored.resetCache();
     expect((await stored.batched([16])).statements).toBe(
       (await stored.serial([16])).statements,
     );

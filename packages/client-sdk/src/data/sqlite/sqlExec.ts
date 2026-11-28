@@ -8,6 +8,12 @@ import {
   notifyClientSqlMutation,
   notifyClientSqlStatement,
 } from "./observer/sqlObserver";
+import {
+  beginSqlExecutionTracking,
+  finishSqlExecutionTracking,
+  hasOpenRawSqlTransaction,
+  invalidateAllSqlTableReadCaches,
+} from "./readCache/sqlTableReadCache";
 
 export type SqlRowValue = string | number | null;
 export type SqlRow = Record<string, SqlRowValue>;
@@ -201,8 +207,27 @@ export async function runOncePerConnection(
  * local backup restore drops and recreates all user tables) so the next query
  * re-runs its schema ensures.
  */
+// Connections created by `createExecSql`, whose statements all pass through
+// `recordSqlTableMutation` and raw transaction depth tracking.
+const trackedSqlConnections = new WeakSet<ExecSql>();
+
+export function isSqlTableCacheTracked(execSql: ExecSql): boolean {
+  return trackedSqlConnections.has(connectionOf(execSql));
+}
+
+/** Whether this physical SQLite connection currently has an open transaction. */
+export function isInOpenSqlTransaction(execSql: ExecSql): boolean {
+  const connection = connectionOf(execSql);
+  return (
+    (transactionSchemaMemoScopes.get(connection)?.length ?? 0) > 0 ||
+    hasOpenRawSqlTransaction(connection)
+  );
+}
+
 export function resetConnectionSchemaMemo(execSql: ExecSql): void {
-  completedConnectionOnceKeys.delete(connectionOf(execSql));
+  const connection = connectionOf(execSql);
+  completedConnectionOnceKeys.delete(connection);
+  invalidateAllSqlTableReadCaches(connection);
 }
 
 function defineExecSql(
@@ -277,6 +302,24 @@ async function executeObservedClientSql(
   }
 }
 
+async function executeClientSql(
+  client: ExecSqlClientLike,
+  sql: string,
+  bind: SqlBind | undefined,
+  options: { rowMode?: SqlRowMode } | undefined,
+  inMutationLock: boolean,
+): Promise<Array<SqlRow | SqlArrayRow>> {
+  if (hasClientSqlStatementObservers()) {
+    return executeObservedClientSql(client, sql, bind, options, inMutationLock);
+  }
+  const result = await client.exec({
+    sql,
+    ...(bind !== undefined ? { bind } : {}),
+    ...(options?.rowMode ? { rowMode: options.rowMode } : {}),
+  });
+  return result.rows;
+}
+
 export function createExecSql(client: ExecSqlClientLike): ExecSql {
   const existingExecSql = clientExecSqls.get(client);
   if (existingExecSql) {
@@ -286,23 +329,24 @@ export function createExecSql(client: ExecSqlClientLike): ExecSql {
   const execSql = defineExecSql(async (sql, bind, options) => {
     const activeMutation = activeMutationStats.get(execSql);
     if (activeMutation) activeMutation.statements += 1;
-    if (hasClientSqlStatementObservers()) {
-      return executeObservedClientSql(
+    const tracking = beginSqlExecutionTracking(execSql, sql);
+    let succeeded = false;
+    try {
+      const rows = await executeClientSql(
         client,
         sql,
         bind,
         options,
         activeMutation !== undefined,
       );
+      succeeded = true;
+      return rows;
+    } finally {
+      finishSqlExecutionTracking(execSql, tracking, succeeded);
     }
-    const result = await client.exec({
-      sql,
-      ...(bind !== undefined ? { bind } : {}),
-      ...(options?.rowMode ? { rowMode: options.rowMode } : {}),
-    });
-    return result.rows;
   });
 
+  trackedSqlConnections.add(execSql);
   clientExecSqls.set(client, execSql);
   return execSql;
 }

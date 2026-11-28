@@ -134,6 +134,10 @@ function closeCommitCallbackScope(
   for (const callback of callbacks) callback();
 }
 
+export function canonicalExecSqlOfScope(scope: object): ExecSql | undefined {
+  return canonicalExecSqlByScope.get(scope);
+}
+
 /**
  * Run `callback` once the SQLite scope's enclosing transaction commits (or
  * immediately when `tx` runs outside an open transaction). Rolled-back

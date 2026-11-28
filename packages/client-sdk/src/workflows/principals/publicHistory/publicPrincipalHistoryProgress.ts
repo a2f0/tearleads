@@ -7,7 +7,10 @@ import {
   verifyPrincipalPolicyHistoryReferences,
 } from "@tearleads/crypto";
 import { isReferencedPrincipalStateResponse } from "@tearleads/validators/response";
-import type { PrincipalHistoryPrefix } from "../../../data/persistence/principalHistory/principalHistoryPrefixPersistence";
+import type {
+  PrincipalHistoryPrefix,
+  StoredPrincipalHistoryPrefix,
+} from "../../../data/persistence/principalHistory/principalHistoryPrefixPersistence";
 import { PrincipalHistoryRepository } from "../../../data/persistence/principalHistory/principalHistoryRepository";
 import { principalHeadMatchesReference } from "../../../data/principalContracts/organizationAuthorityDescriptor";
 import {
@@ -18,6 +21,7 @@ import {
   principalHistoryStageId,
   principalHistoryStageProtection,
 } from "../../../data/principals/principalHistoryStageProtection";
+import { currentSqlTableEpoch } from "../../../data/sqlite/readCache/execSqlTableReadCache";
 import {
   PublicHistoryAuthorityUnavailableError,
   parsePublicHistoryAuthority,
@@ -41,55 +45,58 @@ async function restorePublicPrefix(
   input: PublicPrincipalHistoryOptions,
   scopeId: string,
   id: string,
-  prefix: PrincipalHistoryPrefix | null,
+  stored: StoredPrincipalHistoryPrefix | null,
+  cachedPrefixEpoch: number | null,
 ): Promise<PublicPrincipalHistoryProgress | null> {
+  if (!stored) return null;
   const head = input.source.head;
   const historyInput = {
     principalType: head.principalType,
     principalId: head.principalId,
   };
   const current = () => !input.signal?.aborted && input.stillCurrent();
-  if (prefix) {
-    const authorityReference = parsePublicHistoryAuthority(
-      input,
-      prefix.currentJson,
+  const { prefix } = stored;
+  const authorityReference = parsePublicHistoryAuthority(
+    input,
+    prefix.currentJson,
+  );
+  const prefixHead = parsedJsonOrNull(prefix.headJson);
+  if (
+    prefix.organizationId === input.organizationId &&
+    authorityReference !== undefined &&
+    isReferencedPrincipalStateResponse(prefixHead) &&
+    prefixHead.principalId === head.principalId &&
+    prefixHead.principalType === head.principalType &&
+    prefixHead.version === prefix.version
+  ) {
+    const restored = await restorePrincipalPolicyHistoryVerifier(
+      historyInput,
+      prefix.progress,
+      await principalHistoryPrefixProtection(input.protection, prefix),
     );
-    const prefixHead = parsedJsonOrNull(prefix.headJson);
-    if (
-      prefix.organizationId === input.organizationId &&
-      authorityReference !== undefined &&
-      isReferencedPrincipalStateResponse(prefixHead) &&
-      prefixHead.principalId === head.principalId &&
-      prefixHead.principalType === head.principalType &&
-      prefixHead.version === prefix.version
-    ) {
-      const restored = await restorePrincipalPolicyHistoryVerifier(
-        historyInput,
-        prefix.progress,
-        await principalHistoryPrefixProtection(input.protection, prefix),
-      );
-      if (restored.ok && restored.value.finish(prefixHead).ok) {
-        await validatePublicHistoryAuthority(input, authorityReference, prefix);
-        return {
-          id,
-          scopeId,
-          verifier: restored.value,
-          completedHead: prefixHead.version >= head.version ? prefixHead : null,
-          afterVersion: Math.min(prefixHead.version, head.version - 1),
-          saved: null,
-          cachedPrefix: prefix,
-          authorityReference,
-        };
-      }
+    if (restored.ok && restored.value.finish(prefixHead).ok) {
+      await validatePublicHistoryAuthority(input, authorityReference, prefix);
+      return {
+        id,
+        scopeId,
+        verifier: restored.value,
+        completedHead: prefixHead.version >= head.version ? prefixHead : null,
+        afterVersion: Math.min(prefixHead.version, head.version - 1),
+        saved: null,
+        cachedPrefix: prefix,
+        cachedPrefixRootHash: stored.rootHash,
+        cachedPrefixEpoch,
+        authorityReference,
+      };
     }
-    if (!input.offline)
-      await new PrincipalHistoryRepository(
-        input.execSql,
-      ).discardPrincipalHistoryPrefix({
-        prefix,
-        stillCurrent: current,
-      });
   }
+  if (!input.offline)
+    await new PrincipalHistoryRepository(
+      input.execSql,
+    ).discardPrincipalHistoryPrefix({
+      prefix,
+      stillCurrent: current,
+    });
   return null;
 }
 
@@ -104,6 +111,21 @@ function finishesSavedHistory(
   head: PublicPrincipalHistoryOptions["source"]["head"],
 ): restored is Extract<RestoredVerifier, { ok: true }> {
   return restored.ok && (!complete || restored.value.finish(head).ok);
+}
+
+async function loadReusablePublicPrefix(
+  input: PublicPrincipalHistoryOptions,
+  scopeId: string,
+  id: string,
+): Promise<PublicPrincipalHistoryProgress | null> {
+  const cachedPrefixEpoch = currentSqlTableEpoch(
+    input.execSql,
+    "principal_history_prefixes",
+  );
+  const stored = await new PrincipalHistoryRepository(
+    input.execSql,
+  ).loadPrincipalHistoryPrefixWithRootHash(scopeId);
+  return restorePublicPrefix(input, scopeId, id, stored, cachedPrefixEpoch);
 }
 
 export async function restorePublicPrincipalHistoryProgress(
@@ -154,6 +176,8 @@ export async function restorePublicPrincipalHistoryProgress(
           afterVersion: saved.afterVersion,
           saved,
           cachedPrefix: null,
+          cachedPrefixRootHash: null,
+          cachedPrefixEpoch: null,
           authorityReference,
         };
       }
@@ -164,14 +188,7 @@ export async function restorePublicPrincipalHistoryProgress(
       ).discardPrincipalHistoryStage(saved, current);
   }
   const prefix = allowReuse
-    ? await restorePublicPrefix(
-        input,
-        scopeId,
-        id,
-        await new PrincipalHistoryRepository(
-          input.execSql,
-        ).loadPrincipalHistoryPrefix(scopeId),
-      )
+    ? await loadReusablePublicPrefix(input, scopeId, id)
     : null;
   if (prefix) return prefix;
   return {
@@ -182,6 +199,8 @@ export async function restorePublicPrincipalHistoryProgress(
     afterVersion: 0,
     saved: null,
     cachedPrefix: null,
+    cachedPrefixRootHash: null,
+    cachedPrefixEpoch: null,
     authorityReference: null,
   };
 }
@@ -192,9 +211,10 @@ async function rejectedCompletedPrefix(
   progress: PublicPrincipalHistoryProgress,
   history: VerifiedPrincipalPolicyHistory,
 ): Promise<PrincipalHistoryPrefix | null> {
-  const candidate = await new PrincipalHistoryRepository(
+  const stored = await new PrincipalHistoryRepository(
     input.execSql,
-  ).loadPrincipalHistoryPrefix(progress.scopeId);
+  ).loadPrincipalHistoryPrefixWithRootHash(progress.scopeId);
+  const candidate = stored?.prefix ?? null;
   if (!candidate || candidate.version <= history.currentEntry.state.version)
     return null;
   try {
@@ -202,7 +222,8 @@ async function rejectedCompletedPrefix(
       input,
       progress.scopeId,
       progress.id,
-      candidate,
+      stored,
+      null,
     );
     if (!cached?.completedHead) return null;
     const finished = cached.verifier.finish(cached.completedHead);

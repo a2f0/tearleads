@@ -23,7 +23,10 @@ import { ownPrincipalHistoryProtection } from "../../../data/principals/principa
 import { principalHistoryStageProtection } from "../../../data/principals/principalHistoryStageProtection";
 import { appendVerifiedHistoryPage } from "./principalHistoryPageAppend";
 import { validatePrincipalHistoryRecoveryAuthority } from "./principalHistoryRecoveryAuthority";
-import { publishReusablePrincipalHistoryPrefix } from "./principalHistoryRecoveryPrefix";
+import {
+  isUnchangedReusedPrefix,
+  publishReusablePrincipalHistoryPrefix,
+} from "./principalHistoryRecoveryPrefix";
 import {
   PrincipalHistoryEvidenceUnavailableError,
   type PrincipalHistorySelectionOptions,
@@ -243,7 +246,20 @@ async function finishRecovery(
           "Local principal checkpoint changed during history recovery",
         );
   assertCurrent(input);
-  if (!input.offline)
+  if (
+    !input.offline &&
+    !isUnchangedReusedPrefix({
+      execSql: input.execSql,
+      organizationId: input.organizationId,
+      expectedHead: input.expectedHead,
+      reusedPrefix: stage.reusedPrefix,
+      reusedPrefixEpoch: stage.reusedPrefixEpoch,
+      hasSavedStage: stage.saved !== null,
+      current: stage.current,
+      indexRootHash: history.value.indexRootHash,
+      storedCurrent,
+    })
+  )
     await publishReusablePrincipalHistoryPrefix(
       input,
       stage.scopeId,
