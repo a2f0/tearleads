@@ -72,6 +72,14 @@ function validateSeatBinding(
       "Stripe subscription has no valid organization seat item",
     );
   }
+  if (
+    binding.status === "canceled" ||
+    binding.status === "incomplete_expired"
+  ) {
+    throw new StripeSeatBindingInvalid(
+      `Stripe subscription status ${binding.status} is no longer live`,
+    );
+  }
   return {
     billingPeriodEndsAt: binding.billingPeriodEndsAt,
     billingPeriodStartsAt: binding.billingPeriodStartsAt,

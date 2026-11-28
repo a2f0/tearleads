@@ -2,13 +2,36 @@ import type {
   ApiDatabase,
   DatabaseSession,
 } from "@tearleads/api-shared/postgres";
-import { organizationBilling } from "@tearleads/api-shared/schema";
+import {
+  type OrganizationBillingStatus,
+  organizationBilling,
+} from "@tearleads/api-shared/schema";
 import { and, asc, eq, isNull, lte, or } from "drizzle-orm";
 
 const DEFAULT_PURGE_LIMIT = 25;
 const MAX_PURGE_LIMIT = 250;
 /** A purge claim not renewed within this window is treated as abandoned. */
 export const ORGANIZATION_PURGE_CLAIM_LEASE_MS = 5 * 60 * 1000;
+
+/**
+ * Shared terminal/due predicate for checkout and native-eligibility gates:
+ * once a disabled organization reaches `purgeAfter`, no new purchase or
+ * checkout attempt may begin, so active attempts can defer purge without
+ * letting a caller postpone purge indefinitely.
+ */
+export function isOrganizationPurgeDue(
+  billing: {
+    readonly purgeAfter: Date | null;
+    readonly status: OrganizationBillingStatus | null;
+  },
+  now: Date,
+): boolean {
+  return (
+    billing.status === "disabled" &&
+    billing.purgeAfter !== null &&
+    billing.purgeAfter <= now
+  );
+}
 
 export interface OrganizationPurgeClaim {
   readonly leaseId: string;
@@ -32,6 +55,10 @@ function availablePurgePredicate(now: Date) {
     and(
       eq(organizationBilling.status, "disabled"),
       lte(organizationBilling.purgeAfter, now),
+      or(
+        isNull(organizationBilling.checkoutAttemptExpiresAt),
+        lte(organizationBilling.checkoutAttemptExpiresAt, now),
+      ),
     ),
     and(
       eq(organizationBilling.status, "deleting"),

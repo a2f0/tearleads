@@ -104,7 +104,17 @@ async function startOrganizationTrialInTransaction(input: {
     .returning({ organizationId: organizationBilling.organizationId });
 
   if (!updated) {
-    return loadOrganizationBilling(input.executor, input.organizationId);
+    const latest = applyBillingLapse(
+      await loadOrganizationBilling(input.executor, input.organizationId),
+      input.now,
+    );
+    if (latest.status === "trialing" || latest.status === "active") {
+      return latest;
+    }
+    throw new OrganizationManagerError(
+      "Organization trial is no longer available",
+      409,
+    );
   }
 
   const sourceId = freeTrialLifecycleSourceId(
@@ -417,6 +427,7 @@ export async function runStartOrganizationTrialWorkflow(
   readonly assignedUserIds: readonly string[];
   readonly billing: OrganizationBilling;
   readonly currentUserHasSyncSeat: boolean;
+  readonly pendingSeatCount: number | null;
   readonly subscriptionSource: OrganizationBillingSubscriptionSource | null;
   readonly canCancelDirectly: boolean;
 }> {
@@ -438,12 +449,24 @@ export async function runStartOrganizationTrialWorkflow(
     });
     // The idempotent path returns an already trialing or active organization
     // unchanged, so its owner has to come from the persisted row too.
+    const persisted = await loadOrganizationBilling(tx, organizationId);
+    const effective = applyBillingLapse(persisted, now);
     const ownership =
       await resolveOrganizationSubscriptionOwnershipInTransaction({
         executor: tx,
         organizationId,
-        persisted: await loadOrganizationBilling(tx, organizationId),
+        persisted,
       });
-    return { activeMemberCount, billing, ...ownership, ...seatUsage };
+    const pendingSeatCount =
+      ownership.subscriptionSource === "stripe"
+        ? await resolvePendingStripeSeatCount(tx, organizationId, effective)
+        : await resolvePendingNativeSeatCount(tx, organizationId, effective);
+    return {
+      activeMemberCount,
+      billing,
+      pendingSeatCount,
+      ...ownership,
+      ...seatUsage,
+    };
   });
 }

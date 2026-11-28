@@ -1,8 +1,10 @@
 import { expect, spyOn, test } from "bun:test";
 import { createTestExecSql } from "@tearleads/test-utils";
+import { currentSqlTableEpoch } from "./readCache/execSqlTableReadCache";
 import { documentTables } from "./schema/documentRecordSchema";
 import type { ExecSql } from "./sqlExec";
 import {
+  createExecSql,
   resetConnectionSchemaMemo,
   runOncePerConnection,
   runSerializedSqlMutation,
@@ -237,5 +239,74 @@ test("a refused guarded transaction forgets the schema it first ensured", async 
     expect(await tableExists(execSql, "memo_refused")).toBe(true);
   } finally {
     close();
+  }
+});
+
+test("resetConnectionSchemaMemo invalidates sibling connections and BroadcastChannel listeners", async () => {
+  const shared = await createTestExecSql("ensure-memo-cross-conn");
+  const lazyTable = memoTable("memo_cross_tab");
+  try {
+    const tabA = createExecSql({
+      exec: async ({ sql, bind, rowMode }) => ({
+        rows: await shared.execSql(
+          sql,
+          bind,
+          rowMode ? { rowMode } : undefined,
+        ),
+      }),
+    });
+    const tabB = createExecSql({
+      exec: async ({ sql, bind, rowMode }) => ({
+        rows: await shared.execSql(
+          sql,
+          bind,
+          rowMode ? { rowMode } : undefined,
+        ),
+      }),
+    });
+
+    await ensureSqlTables(tabA, [lazyTable]);
+    const epochBeforeReset = currentSqlTableEpoch(
+      tabA,
+      "principal_history_prefixes",
+    );
+    expect(epochBeforeReset).toBeTypeOf("number");
+
+    await tabB("DROP TABLE memo_cross_tab");
+    resetConnectionSchemaMemo(tabB);
+
+    expect(currentSqlTableEpoch(tabA, "principal_history_prefixes")).not.toBe(
+      epochBeforeReset,
+    );
+    await ensureSqlTables(tabA, [lazyTable]);
+    expect(await tableExists(tabA, "memo_cross_tab")).toBe(true);
+
+    // Also verify a BroadcastChannel message from a separate realm resets tabA.
+    const epochAfterFirstReset = currentSqlTableEpoch(
+      tabA,
+      "principal_history_prefixes",
+    );
+    await tabB("DROP TABLE memo_cross_tab");
+    const remoteChannel = new BroadcastChannel("tearleads-sqlite-schema-reset");
+    const probeChannel = new BroadcastChannel("tearleads-sqlite-schema-reset");
+    try {
+      const delivered = new Promise<void>((resolve) => {
+        probeChannel.addEventListener("message", () => resolve(), {
+          once: true,
+        });
+      });
+      remoteChannel.postMessage({ type: "schema-reset" });
+      await delivered;
+      expect(currentSqlTableEpoch(tabA, "principal_history_prefixes")).not.toBe(
+        epochAfterFirstReset,
+      );
+      await ensureSqlTables(tabA, [lazyTable]);
+      expect(await tableExists(tabA, "memo_cross_tab")).toBe(true);
+    } finally {
+      probeChannel.close();
+      remoteChannel.close();
+    }
+  } finally {
+    shared.close();
   }
 });

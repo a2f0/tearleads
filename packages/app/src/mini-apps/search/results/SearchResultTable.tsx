@@ -17,7 +17,6 @@ import {
   MiniAppTable,
   MiniAppTableCell,
   type MiniAppTableColumn,
-  MiniAppTableEmptyRow,
   MiniAppTableFrame,
   MiniAppTableRow,
   MiniAppTableSortButton,
@@ -339,31 +338,25 @@ export function SearchResultTable(props: SearchResultTableProps) {
             height={topPadding}
           />
         ) : null}
-        {props.rows.length > 0 ? (
-          props.rows.map((row, localIndex) => (
-            <SearchResultTableRow
-              avatarUrlByLocalId={props.avatarUrlByLocalId}
-              compact={compact}
-              key={row.localId}
-              keyboardProps={keyboard.getItemProps({
-                index: props.rowOffset + localIndex,
-                key: row.localId,
-                onActivate: () => props.onOpenDocument(row),
-              })}
-              largeRows={view === "large-rows"}
-              nodesById={props.nodesById}
-              onOpenDocument={props.onOpenDocument}
-              onRowContextMenu={props.onRowContextMenu}
-              online={props.online}
-              row={row}
-              selected={props.contextRowLocalId === row.localId}
-            />
-          ))
-        ) : props.isSearching ? (
-          <MiniAppTableEmptyRow colSpan={columns.length}>
-            {SEARCH_LABELS.loadingStatus}
-          </MiniAppTableEmptyRow>
-        ) : null}
+        {props.rows.map((row, localIndex) => (
+          <SearchResultTableRow
+            avatarUrlByLocalId={props.avatarUrlByLocalId}
+            compact={compact}
+            key={row.localId}
+            keyboardProps={keyboard.getItemProps({
+              index: props.rowOffset + localIndex,
+              key: row.localId,
+              onActivate: () => props.onOpenDocument(row),
+            })}
+            largeRows={view === "large-rows"}
+            nodesById={props.nodesById}
+            onOpenDocument={props.onOpenDocument}
+            onRowContextMenu={props.onRowContextMenu}
+            online={props.online}
+            row={row}
+            selected={props.contextRowLocalId === row.localId}
+          />
+        ))}
         {bottomPadding > 0 ? (
           <MiniAppVirtualTableSpacerRow
             colSpan={columns.length}

@@ -128,10 +128,7 @@ export async function startOrganizationTrial(
     organizationId,
     sessionUserId,
   );
-  return serializeOrganizationBilling(result.billing, {
-    ...result,
-    pendingSeatCount: null,
-  });
+  return serializeOrganizationBilling(result.billing, result);
 }
 
 /**

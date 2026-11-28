@@ -149,6 +149,45 @@ function expiredStageFailures(
   );
 }
 
+const MAX_EXPIRED_STAGE_CLEANUP_BATCHES = 10;
+
+async function drainExpiredBlobStages(
+  runtime: ApiServiceRuntime,
+  input: CleanupExpiredBlobStagesInput | undefined,
+): Promise<Awaited<ReturnType<typeof cleanupExpiredBlobStages>>> {
+  const batchLimit = input?.limit ?? 100;
+  let abortedMultipartUploads = 0;
+  let deletedMultipartObjects = 0;
+  let deletedStages = 0;
+  let failedStages = 0;
+  let scannedStages = 0;
+  const failures: unknown[] = [];
+  for (let batch = 0; batch < MAX_EXPIRED_STAGE_CLEANUP_BATCHES; batch += 1) {
+    const result = await cleanupExpiredBlobStages(runtime, input);
+    abortedMultipartUploads += result.abortedMultipartUploads;
+    deletedMultipartObjects += result.deletedMultipartObjects;
+    deletedStages += result.deletedStages;
+    failedStages += result.failedStages;
+    scannedStages += result.scannedStages;
+    failures.push(...result.failures);
+    if (
+      result.failedStages > 0 ||
+      result.scannedStages === 0 ||
+      result.scannedStages < batchLimit
+    ) {
+      break;
+    }
+  }
+  return {
+    abortedMultipartUploads,
+    deletedMultipartObjects,
+    deletedStages,
+    failedStages,
+    failures,
+    scannedStages,
+  };
+}
+
 export async function runBlobMaintenance(
   runtime: ApiServiceRuntime,
   input: BlobMaintenanceInput = {},
@@ -160,7 +199,7 @@ export async function runBlobMaintenance(
     (result) => ({ ok: true as const, result }),
     (error: unknown) => ({ error, ok: false as const }),
   );
-  const expiredStageAttempt = await cleanupExpiredBlobStages(
+  const expiredStageAttempt = await drainExpiredBlobStages(
     runtime,
     input.expiredStages,
   ).then(

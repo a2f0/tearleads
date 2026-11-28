@@ -93,12 +93,20 @@ async function listReferencedBlobStorageKeys(input: {
   readonly execSql: ExecSql;
   readonly tableNames: ReadonlySet<string>;
 }): Promise<string[]> {
-  const sourceQueries = ATTACHMENT_BLOB_TABLES.filter((tableName) =>
-    input.tableNames.has(tableName),
-  ).map(
-    (tableName) =>
-      `SELECT storage_key FROM ${quoteSqlIdentifier(tableName)} WHERE storage_key <> ''`,
+  const actualByLower = new Map(
+    [...input.tableNames].map((tableName) => [
+      tableName.toLowerCase(),
+      tableName,
+    ]),
   );
+  const sourceQueries = ATTACHMENT_BLOB_TABLES.flatMap((tableName) => {
+    const actualName = actualByLower.get(tableName);
+    return actualName
+      ? [
+          `SELECT storage_key FROM ${quoteSqlIdentifier(actualName)} WHERE storage_key <> ''`,
+        ]
+      : [];
+  });
 
   if (sourceQueries.length === 0) {
     return [];

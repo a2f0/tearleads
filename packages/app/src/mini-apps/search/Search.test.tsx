@@ -300,6 +300,50 @@ describe("Search UI components", () => {
     expect(scopedFolders).toEqual(["work-folder"]);
   });
 
+  test("SearchResultTable and SearchResultGrid do not render transient searching copy while busy", () => {
+    const view = render(
+      <>
+        <SearchResultTable
+          avatarUrlByLocalId={{}}
+          compact={false}
+          contextRowLocalId={null}
+          frameRef={createRef<HTMLDivElement>()}
+          isSearching
+          nodesById={new Map()}
+          onOpenDocument={() => undefined}
+          onRowContextMenu={() => undefined}
+          onSort={() => undefined}
+          online
+          rowHeight={56}
+          rowOffset={0}
+          rows={[]}
+          sort={{ direction: "asc", key: "relevance" }}
+          totalCount={0}
+          view="rows"
+        />
+        <SearchResultGrid
+          avatarUrlByLocalId={{}}
+          columns={2}
+          contextRowLocalId={null}
+          frameRef={createRef<HTMLDivElement>()}
+          isSearching
+          onOpenDocument={() => undefined}
+          onRowContextMenu={() => undefined}
+          onSort={() => undefined}
+          rowHeight={136}
+          rowOffset={0}
+          rows={[]}
+          sort={{ direction: "asc", key: "relevance" }}
+          totalCount={0}
+        />
+      </>,
+    );
+
+    expect(view.queryByText(/Searching/i)).toBeNull();
+    const busyFrames = view.container.querySelectorAll('[aria-busy="true"]');
+    expect(busyFrames.length).toBe(2);
+  });
+
   test("SearchHighlightedText renders literal text safely without HTML injection", () => {
     const view = render(
       <SearchHighlightedText

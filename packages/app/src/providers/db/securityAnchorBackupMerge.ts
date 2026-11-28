@@ -53,7 +53,7 @@ export const securityAnchorBackupColumns: ReadonlyMap<
 ]);
 
 export function isSecurityAnchorTableName(name: string): boolean {
-  return securityAnchorBackupColumns.has(name);
+  return securityAnchorBackupColumns.has(name.toLowerCase());
 }
 
 /**
@@ -67,9 +67,12 @@ export function mergeSecurityAnchorBackupIndexes(input: {
   readonly currentTableNames: ReadonlySet<string>;
   readonly restored: ReadonlyArray<BackupIndex>;
 }): BackupIndex[] {
+  const currentLowerNames = new Set(
+    [...input.currentTableNames].map((name) => name.toLowerCase()),
+  );
   const liveAnchorTable = (index: BackupIndex) =>
     isSecurityAnchorTableName(index.tableName) &&
-    input.currentTableNames.has(index.tableName);
+    currentLowerNames.has(index.tableName.toLowerCase());
   return [
     ...input.restored.filter((index) => !liveAnchorTable(index)),
     ...input.current.filter(liveAnchorTable),

@@ -84,19 +84,20 @@ test("an upload created during organization purge is aborted instead of persisti
   const owner = await createBlobStageOwner();
   const runtime = createServiceTestRuntime();
   const now = new Date();
-  await runtime.db
-    .update(organizationBilling)
-    .set({
-      status: "disabled",
-      purgeAfter: new Date(now.getTime() - 1),
-    })
-    .where(eq(organizationBilling.organizationId, owner.organizationId));
   const store = runtime.blobObjectStore;
   const aborted: string[] = [];
   runtime.blobObjectStore = {
     ...store,
     createMultipartUpload: async (input) => {
       const upload = await store.createMultipartUpload(input);
+      // Billing lapses and purge runs while the object-store create is in flight.
+      await runtime.db
+        .update(organizationBilling)
+        .set({
+          status: "disabled",
+          purgeAfter: new Date(now.getTime() - 1),
+        })
+        .where(eq(organizationBilling.organizationId, owner.organizationId));
       expect(
         await runOrganizationPurgeMaintenance(runtime, {
           organizationIds: [owner.organizationId],

@@ -51,12 +51,14 @@ const EMPTY_ICON = <MagnifyingGlassIcon size={40} weight="light" />;
 const EMPTY_SEARCH_ROWS: ReadonlyArray<DocumentSearchResultRow> = [];
 
 function readDisplayedResults(queryState: SearchQueryState): {
+  readonly displayedTotalCount: number | null;
   readonly rows: ReadonlyArray<DocumentSearchResultRow>;
   readonly servedOffset: number;
   readonly totalCount: number;
 } {
   if (queryState.status === "ready") {
     return {
+      displayedTotalCount: queryState.totalCount,
       rows: queryState.rows,
       servedOffset: queryState.offset,
       totalCount: queryState.totalCount,
@@ -64,12 +66,18 @@ function readDisplayedResults(queryState: SearchQueryState): {
   }
   if (queryState.status === "searching" || queryState.status === "error") {
     return {
+      displayedTotalCount: queryState.previousTotalCount,
       rows: queryState.previousRows,
       servedOffset: queryState.previousOffset,
-      totalCount: queryState.previousTotalCount,
+      totalCount: queryState.previousTotalCount ?? 0,
     };
   }
-  return { rows: EMPTY_SEARCH_ROWS, servedOffset: 0, totalCount: 0 };
+  return {
+    displayedTotalCount: null,
+    rows: EMPTY_SEARCH_ROWS,
+    servedOffset: 0,
+    totalCount: 0,
+  };
 }
 
 function SearchStatusBanners(props: {
@@ -119,6 +127,7 @@ function SearchResultsBody(props: {
   readonly columns: number;
   readonly compact: boolean;
   readonly contextRowLocalId: string | null;
+  readonly displayedTotalCount: number | null;
   readonly frame: HTMLDivElement | null;
   readonly frameRef: Ref<HTMLDivElement>;
   readonly hasQuery: boolean;
@@ -134,8 +143,11 @@ function SearchResultsBody(props: {
   readonly totalCount: number;
   readonly view: MiniAppItemView;
 }) {
-  const { hasQuery, model } = props;
-  if (!hasQuery) {
+  const { displayedTotalCount, hasQuery, model } = props;
+  // Keep the previously settled surface mounted while a fast local search is
+  // in flight so typing or backspacing never swaps out the empty panel for a
+  // brief table/grid mount or flashes transient loading copy.
+  if (!hasQuery || displayedTotalCount === null) {
     return (
       <MiniAppStatePanel
         description={SEARCH_LABELS.emptyPromptDescription}
@@ -144,10 +156,7 @@ function SearchResultsBody(props: {
       />
     );
   }
-  if (
-    model.queryState.status === "ready" &&
-    model.queryState.totalCount === 0
-  ) {
+  if (displayedTotalCount === 0) {
     return (
       <MiniAppStatePanel
         description={SEARCH_LABELS.emptyNoMatchesDescription}
@@ -206,7 +215,7 @@ function buildSearchResetKey(
   view: MiniAppItemView,
 ): string {
   return [
-    scope.effectiveQuery,
+    scope.effectiveQuery.trim(),
     scope.scopeKind,
     scope.selectedFolderId ?? "",
     scope.includeSubfolders ? "sub" : "direct",
@@ -292,11 +301,12 @@ function useSearchViewport(scope: SearchScopeModel) {
 }
 
 function SearchToolbarFromModel(props: {
+  readonly displayedTotalCount: number | null;
   readonly hasQuery: boolean;
   readonly model: SearchModel;
   readonly onFocusResults: () => boolean;
 }) {
-  const { hasQuery, model } = props;
+  const { displayedTotalCount, hasQuery, model } = props;
   return (
     <SearchToolbar
       currentFolderName={model.currentFolderName}
@@ -315,9 +325,7 @@ function SearchToolbarFromModel(props: {
       query={model.query}
       scopeKind={model.scopeKind}
       selectedFolderId={model.selectedFolderId}
-      totalCount={
-        model.queryState.status === "ready" ? model.queryState.totalCount : null
-      }
+      totalCount={displayedTotalCount}
     />
   );
 }
@@ -332,9 +340,8 @@ function SearchContent() {
     scope,
   });
 
-  const { rows, servedOffset, totalCount } = readDisplayedResults(
-    model.queryState,
-  );
+  const { displayedTotalCount, rows, servedOffset, totalCount } =
+    readDisplayedResults(model.queryState);
   const hasQuery = model.effectiveQuery.trim().length > 0;
   useSearchRoutedChromeActions({
     cycleView: viewport.itemView.cycleView,
@@ -365,6 +372,7 @@ function SearchContent() {
     <MiniAppRoot className="search">
       <div className="search-panel mini-app-panel" ref={panelRef}>
         <SearchToolbarFromModel
+          displayedTotalCount={displayedTotalCount}
           hasQuery={hasQuery}
           model={model}
           onFocusResults={focusFirstResult}
@@ -378,6 +386,7 @@ function SearchContent() {
           columns={viewport.columns}
           compact={viewport.compact}
           contextRowLocalId={contextRow?.localId ?? null}
+          displayedTotalCount={displayedTotalCount}
           frame={viewport.frame}
           frameRef={viewport.frameRef}
           hasQuery={hasQuery}

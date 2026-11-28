@@ -101,7 +101,7 @@ export function SearchResultGrid(props: SearchResultGridProps) {
               )}
             />
           )}
-          status={props.isSearching ? SEARCH_LABELS.loadingStatus : null}
+          status={null}
           totalCount={props.totalCount}
         />
       </div>

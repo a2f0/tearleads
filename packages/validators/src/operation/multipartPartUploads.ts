@@ -1,5 +1,9 @@
 import type { z } from "zod";
-import { ErrorResponseSchema, SessionFailureResponseSchema } from "../response";
+import {
+  ErrorResponseSchema,
+  PaymentRequiredErrorResponseSchema,
+  SessionFailureResponseSchema,
+} from "../response";
 import { nonEmptyStringSchema, uuidStringSchema } from "../schema";
 import {
   MultipartBlobPartDescriptorSchema,
@@ -34,12 +38,13 @@ export const authorizeMultipartBlobPartUploadOperation = defineJsonOperation({
   failureResponses: {
     400: ErrorResponseSchema,
     401: SessionFailureResponseSchema,
+    402: PaymentRequiredErrorResponseSchema,
     403: ErrorResponseSchema,
     404: ErrorResponseSchema,
     409: ErrorResponseSchema,
     500: ErrorResponseSchema,
   },
-  failureStatuses: [400, 401, 403, 404, 409, 500],
+  failureStatuses: [400, 401, 402, 403, 404, 409, 500],
   id: "blobs.multipartStages.parts.authorize",
   summary: "Authorize a direct multipart blob part upload",
   description:

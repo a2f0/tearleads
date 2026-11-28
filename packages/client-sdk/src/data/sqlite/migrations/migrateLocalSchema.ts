@@ -142,7 +142,7 @@ function migrationContext(execSql: ExecSql): LocalSchemaMigrationContext {
     hasTable: async (name) =>
       (
         await execSql(
-          "SELECT 1 AS present FROM sqlite_master WHERE type = 'table' AND name = ?",
+          "SELECT 1 AS present FROM sqlite_master WHERE type = 'table' AND lower(name) = lower(?)",
           [name],
         )
       ).length > 0,
