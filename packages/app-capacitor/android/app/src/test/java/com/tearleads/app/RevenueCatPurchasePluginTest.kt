@@ -221,6 +221,7 @@ class RevenueCatPurchasePluginTest {
                 { true },
                 { Activity() },
                 purchaseClient,
+                { true },
             )
             val purchase = purchaseCall()
             plugin.preparePackage(prepareCall())
@@ -254,6 +255,7 @@ class RevenueCatPurchasePluginTest {
             { true },
             { Activity() },
             purchaseClient,
+            { true },
         )
         val prepare = prepareCall()
         val purchase = purchaseCall(
@@ -310,6 +312,7 @@ class RevenueCatPurchasePluginTest {
             { true },
             { Activity() },
             purchaseClient,
+            { true },
         )
         val purchase = purchaseCall(expectedAppUserId = "user-1")
 
@@ -318,5 +321,79 @@ class RevenueCatPurchasePluginTest {
 
         assertEquals("bridge-invalid", purchase.rejectionCode)
         assertNull(purchaseClient.purchaseParams)
+    }
+
+    @Test
+    fun purchaseRejectsFinishingOrDestroyedActivity() {
+        val prepared = fakePackage("team", "team-product")
+        val offering = Offering(
+            "current",
+            "Test offering",
+            emptyMap(),
+            listOf(prepared),
+        )
+        val purchaseClient = RecordingPurchaseClient(
+            Offerings(offering, mapOf(offering.identifier to offering)),
+        )
+        val plugin = RevenueCatPurchasePlugin(
+            PreparedPackageCache(),
+            { true },
+            { Activity() },
+            purchaseClient,
+            { false },
+        )
+        val purchase = purchaseCall()
+
+        plugin.preparePackage(prepareCall())
+        plugin.purchasePackage(purchase)
+
+        assertEquals("bridge-invalid", purchase.rejectionCode)
+        assertNull(purchaseClient.purchaseParams)
+    }
+
+    @Test
+    fun stalePrepareCompletionIsRejectedWhenSuperseded() {
+        val solo = fakePackage("solo", "solo-product")
+        val team = fakePackage("team", "team-product")
+        val offering = Offering(
+            "current",
+            "Test offering",
+            emptyMap(),
+            listOf(solo, team),
+        )
+        val cache = PreparedPackageCache<Package>()
+        val purchaseClient = RecordingPurchaseClient(
+            Offerings(offering, mapOf(offering.identifier to offering)),
+            deferOfferings = true,
+        )
+        val plugin = RevenueCatPurchasePlugin(
+            cache,
+            { true },
+            { Activity() },
+            purchaseClient,
+            { true },
+        )
+
+        val firstPrepare = prepareCall("solo", "solo-product")
+        val secondPrepare = prepareCall("team", "team-product")
+        plugin.preparePackage(firstPrepare)
+        plugin.preparePackage(secondPrepare)
+
+        purchaseClient.deliverNextOfferings()
+        assertEquals("bridge-invalid", firstPrepare.rejectionCode)
+        assertNull(cache.consume("solo", "solo-product") { it.product.id })
+
+        purchaseClient.deliverNextOfferings()
+        assertTrue(secondPrepare.resolved)
+
+        val thirdPrepare = prepareCall("solo", "solo-product")
+        plugin.preparePackage(thirdPrepare)
+        val prematurePurchase = purchaseCall("solo", "solo-product")
+        plugin.purchasePackage(prematurePurchase)
+        assertEquals("bridge-invalid", prematurePurchase.rejectionCode)
+
+        purchaseClient.deliverNextOfferings()
+        assertEquals("bridge-invalid", thirdPrepare.rejectionCode)
+        assertNull(cache.consume("solo", "solo-product") { it.product.id })
     }
 }

@@ -1,5 +1,7 @@
 import { expect, mock, test } from "bun:test";
+import { EventEmitter } from "node:events";
 import {
+  attachExternalLinkHandler,
   extractNewWindowOpenUrl,
   handleNewWindowOpen,
   isSafeExternalUrl,
@@ -47,4 +49,38 @@ test("handleNewWindowOpen opens only safe HTTPS external URLs", () => {
     ).toBe(false);
   }
   expect(openExternal).toHaveBeenCalledTimes(1);
+});
+
+test("attachExternalLinkHandler subscribes to webview event and detaches on close", () => {
+  const events = new EventEmitter();
+  const windowEmitter = new EventEmitter();
+  const opened: string[] = [];
+  attachExternalLinkHandler(
+    events,
+    {
+      webview: { id: 42 },
+      on: (eventName, listener) => windowEmitter.on(eventName, listener),
+    },
+    (url) => {
+      opened.push(url);
+      return true;
+    },
+  );
+
+  events.emit("new-window-open-99", {
+    data: { detail: "https://checkout.stripe.com/ignored-other-webview" },
+  });
+  events.emit("new-window-open-42", {
+    data: { detail: "https://checkout.stripe.com/c/pay/cs_42" },
+  });
+  expect(opened).toEqual(["https://checkout.stripe.com/c/pay/cs_42"]);
+  expect(events.listenerCount("new-window-open-42")).toBe(1);
+
+  windowEmitter.emit("close");
+  expect(events.listenerCount("new-window-open-42")).toBe(0);
+
+  events.emit("new-window-open-42", {
+    data: { detail: "https://checkout.stripe.com/c/pay/after_close" },
+  });
+  expect(opened).toEqual(["https://checkout.stripe.com/c/pay/cs_42"]);
 });

@@ -10,7 +10,7 @@ export function isValidStripeCheckoutUrl(value: string): boolean {
     if (url.protocol !== "https:") return false;
     if (url.username || url.password) return false;
     const host = url.hostname.toLowerCase();
-    return host === "checkout.stripe.com" || host.endsWith(".stripe.com");
+    return host.endsWith(".stripe.com");
   } catch {
     return false;
   }

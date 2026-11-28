@@ -9,7 +9,7 @@ import { createRendererBuildConfig } from "../rendererEnvironment";
 import { planSaveFileRequest } from "../saveFileHandler";
 import { planTelemetryConsentRequest } from "../telemetryConsentHandler";
 import { installApplicationMenu } from "./applicationMenu";
-import { handleNewWindowOpen } from "./externalLinks";
+import { attachExternalLinkHandler } from "./externalLinks";
 import { resolvePdfAssetPath } from "./pdfAssetPaths";
 
 const packageDirEnvName = "TEARLEADS_ELECTROBUN_PACKAGE_DIR";
@@ -323,11 +323,6 @@ const mainWindow = new BrowserWindow({
   },
 });
 
-const onNewWindowOpen = (event: unknown) => {
-  handleNewWindowOpen(event, (url) => Utils.openExternal(url));
-};
-const newWindowOpenEvent = `new-window-open-${mainWindow.webview.id}`;
-Electrobun.events.on(newWindowOpenEvent, onNewWindowOpen);
-mainWindow.on("close", () => {
-  Electrobun.events.off(newWindowOpenEvent, onNewWindowOpen);
-});
+attachExternalLinkHandler(Electrobun.events, mainWindow, (url) =>
+  Utils.openExternal(url),
+);

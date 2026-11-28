@@ -44,10 +44,6 @@
       scripts/injectFaviconLinks.ts. They are intentionally not here: Bun's HTML
       bundler tries to resolve root-absolute asset paths and fails the build.
     -->
-    <script>
-      globalThis.process ??= {};
-      globalThis.process.env ??= {};
-    </script>
   </head>
   <body>
     <div id="root"></div>

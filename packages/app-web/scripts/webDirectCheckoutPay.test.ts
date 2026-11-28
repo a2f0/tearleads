@@ -204,6 +204,23 @@ test("rejections thrown after unmount during submit or confirm resolve as cancel
   session2.unmount();
   confirmDeferred.reject(new Error("Element destroyed during confirm"));
   expect(await promise2).toEqual({ kind: "cancelled" });
+
+  const incompleteDeferred = Promise.withResolvers<{
+    paymentIntent: { status: string };
+  }>();
+  const { stripe: stripe3 } = fakeStripe();
+  stripe3.confirmPayment = () => incompleteDeferred.promise;
+  const session3 = await mountWith(stripe3);
+  const entered3 = Promise.withResolvers<void>();
+  const promise3 = session3.confirm(() => {
+    entered3.resolve();
+    return Promise.resolve("pi_secret");
+  });
+  await entered3.promise;
+  await Promise.resolve();
+  session3.unmount();
+  incompleteDeferred.resolve({ paymentIntent: { status: "requires_action" } });
+  expect(await promise3).toEqual({ kind: "cancelled" });
 });
 
 test("stripStripeRedirectParams removes sensitive Stripe query parameters via replaceState", () => {

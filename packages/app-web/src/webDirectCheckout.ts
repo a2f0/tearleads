@@ -259,9 +259,14 @@ async function confirmWithUnmountGuard(
       clientSecret,
       email,
     );
+    const charged =
+      !outcome.error &&
+      (outcome.paymentIntent?.status === undefined ||
+        ACCEPTED_INTENT_STATUSES.has(outcome.paymentIntent.status));
     // Check unmount BEFORE mapping: `toConfirmation` throws for non-buyer
-    // errors. A confirm that already charged the card is still reported.
-    if (isUnmounted() && outcome.error) {
+    // errors or incomplete statuses. Only a confirm that already charged the
+    // card is still reported after unmount.
+    if (isUnmounted() && !charged) {
       return CANCELLED;
     }
     return toConfirmation(outcome);

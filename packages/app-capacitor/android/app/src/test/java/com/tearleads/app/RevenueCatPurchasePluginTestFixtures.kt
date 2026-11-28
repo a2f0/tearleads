@@ -61,18 +61,33 @@ internal class RecordingPurchaseClient(
     private val offerings: Offerings,
     private val offeringsError: PurchasesError? = null,
     private val currentAppUserId: String = "user-1",
+    private val deferOfferings: Boolean = false,
 ) : RevenueCatPurchaseClient {
     var purchaseParams: PurchaseParams? = null
     private var purchaseCallback: PurchaseCallback? = null
+    private val pendingOfferingsCallbacks = ArrayDeque<ReceiveOfferingsCallback>()
 
     override fun appUserId(): String = currentAppUserId
 
     override fun getOfferings(callback: ReceiveOfferingsCallback) {
+        if (deferOfferings) {
+            pendingOfferingsCallbacks.addLast(callback)
+            return
+        }
         offeringsError?.let {
             callback.onError(it)
             return
         }
         callback.onReceived(offerings)
+    }
+
+    fun deliverNextOfferings(customOfferings: Offerings = offerings) {
+        val callback = pendingOfferingsCallbacks.removeFirst()
+        offeringsError?.let {
+            callback.onError(it)
+            return
+        }
+        callback.onReceived(customOfferings)
     }
 
     override fun purchase(params: PurchaseParams, callback: PurchaseCallback) {

@@ -107,6 +107,7 @@ class RevenueCatPurchasePlugin internal constructor(
     private val purchasesConfigured: () -> Boolean,
     private val activityProvider: (() -> Activity?)?,
     private val purchaseClient: RevenueCatPurchaseClient = SharedRevenueCatPurchaseClient,
+    private val isActivityUsable: (Activity) -> Boolean = { !it.isFinishing && !it.isDestroyed },
 ) : Plugin() {
     private val prepareGeneration = AtomicLong(0)
 
@@ -213,7 +214,7 @@ class RevenueCatPurchasePlugin internal constructor(
         } else {
             activityProvider.invoke()
         }
-        if (activity == null || activity.isFinishing || activity.isDestroyed) {
+        if (activity == null || !isActivityUsable(activity)) {
             preparedPackages.clear()
             rejectBridgeValidation(call)
             return

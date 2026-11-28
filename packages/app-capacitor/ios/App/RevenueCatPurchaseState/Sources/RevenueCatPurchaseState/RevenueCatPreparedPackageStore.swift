@@ -6,8 +6,16 @@ final class RevenueCatPreparedPackageStore<Value> {
     }
 
     private var entries: [String: Entry] = [:]
+    private var generation: UInt64 = 0
+
+    func beginPreparation() -> UInt64 {
+        generation &+= 1
+        entries.removeAll(keepingCapacity: true)
+        return generation
+    }
 
     func clear() {
+        generation &+= 1
         entries.removeAll(keepingCapacity: true)
     }
 
@@ -18,12 +26,16 @@ final class RevenueCatPreparedPackageStore<Value> {
 
     @discardableResult
     func replaceIfExact(
+        generation: UInt64? = nil,
         requestedPackageId: String,
         requestedProductId: String,
         candidatePackageId: String,
         candidateProductId: String,
         value: Value
     ) -> Bool {
+        if let generation, generation != self.generation {
+            return false
+        }
         guard requestedPackageId == candidatePackageId,
               requestedProductId == candidateProductId else {
             return false
@@ -37,6 +49,7 @@ final class RevenueCatPreparedPackageStore<Value> {
     }
 
     func consume(packageId: String, productId: String) -> Value? {
+        generation &+= 1
         guard let entry = entries.removeValue(forKey: packageId),
               entry.productId == productId else {
             return nil

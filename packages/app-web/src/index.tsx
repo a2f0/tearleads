@@ -1,3 +1,4 @@
+import "./processEnvShim";
 import { renderApp } from "app/client";
 import {
   browserPasswordKeychainFactory,

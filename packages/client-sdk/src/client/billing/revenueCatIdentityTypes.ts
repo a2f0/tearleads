@@ -35,6 +35,10 @@ export interface RevenueCatIdentityCoordinator {
   runProviderOperation<T>(input: RevenueCatProviderOperation<T>): Promise<T>;
   runCheckout<T>(input: {
     readonly abortSignal?: AbortSignal;
+    /**
+     * Re-establish this buyer inside the serialized provider operation before
+     * starting checkout, matching {@link RevenueCatProviderOperation.expectedAppUserId}.
+     */
     readonly expectedAppUserId?: string;
     readonly operation: () => Promise<T>;
     readonly prepare?: () => Promise<void>;

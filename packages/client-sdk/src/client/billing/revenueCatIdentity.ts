@@ -41,7 +41,6 @@ class RevenueCatIdentityCoordinatorState
   private blockedIdentityError: Error | undefined;
   private readonly pendingIdentityChanges = new Set<Promise<void>>();
   private readonly pendingProviderEnqueues = new Set<Promise<void>>();
-  private activeCheckoutAppUserId: string | undefined;
   private providerTail = Promise.resolve();
   private readonly checkouts = new RevenueCatCheckoutGateCoordinator();
   private readonly timeouts: RevenueCatTimeoutCoordinator;
@@ -127,13 +126,9 @@ class RevenueCatIdentityCoordinatorState
     const timedOut = this.timeouts.rejectIfIdentityTimedOut<void>();
     if (timedOut) return timedOut;
     const ready = this.startConfiguration(target ?? undefined);
-    const checkoutTargetsOtherUser =
-      this.checkouts.hasActive &&
-      this.activeCheckoutAppUserId !== undefined &&
-      this.activeCheckoutAppUserId !== target;
     if (
       this.pendingIdentityChanges.size === 0 &&
-      !checkoutTargetsOtherUser &&
+      !this.checkouts.hasActiveTargetingOtherThan(target) &&
       this.pendingProviderEnqueues.size === 0 &&
       this.identityIsCurrent(target)
     ) {
@@ -421,21 +416,18 @@ class RevenueCatIdentityCoordinatorState
       return Promise.reject(new RevenueCatCheckoutIdentityPendingError());
     }
     const ready = this.startConfiguration(checkoutInput.expectedAppUserId);
-    this.activeCheckoutAppUserId = checkoutInput.expectedAppUserId;
     let abandoned = checkoutInput.abortSignal?.aborted ?? false;
-    const clearCheckoutTarget = () => {
-      if (!this.checkouts.hasActive) {
-        this.activeCheckoutAppUserId = undefined;
-      }
-    };
-    const gate = this.checkouts.create(checkoutInput.abortSignal, () => {
-      abandoned = true;
-      void ready.catch(() => undefined);
-    });
+    const gate = this.checkouts.create(
+      checkoutInput.abortSignal,
+      () => {
+        abandoned = true;
+        void ready.catch(() => undefined);
+      },
+      checkoutInput.expectedAppUserId,
+    );
     const abandon = () => {
       abandoned = true;
       gate.release();
-      clearCheckoutTarget();
     };
     let providerPreparationStarted = false;
     const registration = this.enqueueProviderOperation(async () => {
@@ -476,7 +468,7 @@ class RevenueCatIdentityCoordinatorState
         abandon();
         throw error;
       });
-    return prepared.then(({ result }) => result).finally(clearCheckoutTarget);
+    return prepared.then(({ result }) => result);
   }
 }
 

@@ -347,3 +347,16 @@ test("an exported app cannot publish with its parent's Sentry release", async ()
     await fixture.cleanup();
   }
 });
+
+test("src/index.html contains no inline scripts blocked by the strict CSP", async () => {
+  const html = await readFile(
+    join(import.meta.dir, "../src/index.html"),
+    "utf8",
+  );
+  const scripts = [...html.matchAll(/<script\b([^>]*)>([\s\S]*?)<\/script>/gi)];
+  expect(scripts.length).toBeGreaterThan(0);
+  for (const [, attrs, body] of scripts) {
+    expect(attrs).toMatch(/\bsrc=/i);
+    expect(body?.trim()).toBe("");
+  }
+});

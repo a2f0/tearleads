@@ -64,9 +64,11 @@ const hostConfig = createAppHostConfig({
   clearNativeCache: Capacitor.isNativePlatform()
     ? async () => {
         await deleteStagedNativeFiles();
-        await createCapacitorPurchases()
-          .reset()
-          .catch(() => undefined);
+        try {
+          await createCapacitorPurchases().reset();
+        } catch {
+          // Best-effort reset during device wipe; never block cache cleanup.
+        }
       }
     : undefined,
   // Capacitor runs inside a WebView (Android System WebView / iOS WKWebView).

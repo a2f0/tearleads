@@ -42,8 +42,22 @@ async function assertDemoLayout(page: Page): Promise<void> {
 }
 
 // Serve deployment output without Bun's development bundler, which selects a
-// different Loro entrypoint and masks missing WASM assets.
-function createProductionServer() {
+// different Loro entrypoint and masks missing WASM assets. Also apply the exact
+// production Content-Security-Policy from scripts/deployAppWeb.sh so inline
+// scripts or blocked assets break this test instead of production.
+async function readDeployCspHeader(): Promise<string> {
+  const script = await readFile(
+    join(appDir, "scripts", "deployAppWeb.sh"),
+    "utf8",
+  );
+  const match = script.match(/^\s*Content-Security-Policy:\s*(.+)$/m);
+  if (!match?.[1]) {
+    throw new Error("Missing Content-Security-Policy in deployAppWeb.sh");
+  }
+  return match[1].trim();
+}
+
+function createProductionServer(cspHeader: string) {
   return createServer((request, response) => {
     const pathname = new URL(request.url ?? "/", "http://localhost").pathname;
     // Cloudflare Static Assets redirects this filename to its canonical URL.
@@ -56,8 +70,12 @@ function createProductionServer() {
     void readFile(join(appDir, "dist", filename)).then(
       (bytes) => {
         response.writeHead(200, {
+          "Content-Security-Policy": cspHeader,
           "Content-Type":
             contentTypes[extname(filename)] ?? "application/octet-stream",
+          "Referrer-Policy": "strict-origin-when-cross-origin",
+          "X-Content-Type-Options": "nosniff",
+          "X-Frame-Options": "DENY",
         });
         response.end(bytes);
       },
@@ -69,13 +87,55 @@ function createProductionServer() {
   });
 }
 
+async function observeCspViolations(page: Page): Promise<string[]> {
+  const violations: string[] = [];
+  await page.exposeFunction(
+    "__reportCspViolation",
+    (
+      directive: string,
+      blockedUri: string,
+      sourceFile: string,
+      lineNumber: number,
+      columnNumber: number,
+    ) => {
+      violations.push(
+        `${directive}:${blockedUri}@${sourceFile}:${lineNumber}:${columnNumber}`,
+      );
+    },
+  );
+  await page.addInitScript(() => {
+    document.addEventListener("securitypolicyviolation", (event) => {
+      const report = (
+        globalThis as {
+          __reportCspViolation?: (
+            d: string,
+            u: string,
+            s: string,
+            l: number,
+            c: number,
+          ) => void;
+        }
+      ).__reportCspViolation;
+      report?.(
+        event.violatedDirective,
+        event.blockedURI,
+        event.sourceFile,
+        event.lineNumber,
+        event.columnNumber,
+      );
+    });
+  });
+  return violations;
+}
+
 for (const variant of ["app", "demo"]) {
   test(`production ${variant} starts and reloads offline`, async ({
     context,
     page,
   }) => {
     test.setTimeout(90_000);
-    const server = createProductionServer();
+    const cspHeader = await readDeployCspHeader();
+    const server = createProductionServer(cspHeader);
 
     try {
       await new Promise<void>((resolve) =>
@@ -111,6 +171,7 @@ for (const variant of ["app", "demo"]) {
       expect(bundle).not.toContain("process.env.NODE_ENV");
 
       const pageErrors: string[] = [];
+      const cspViolations = await observeCspViolations(page);
       const loroRequests: string[] = [];
       page.on("pageerror", (error) => pageErrors.push(error.message));
       page.on("request", (request) => {
@@ -151,6 +212,7 @@ for (const variant of ["app", "demo"]) {
         await expect(preview.locator(".textLayer")).toContainText("日");
       }
       expect(pageErrors).toEqual([]);
+      expect(cspViolations).toEqual([]);
       expect(loroRequests).toEqual([]);
     } finally {
       await new Promise<void>((resolve, reject) => {

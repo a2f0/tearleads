@@ -69,4 +69,72 @@ final class RevenueCatPreparedPackageStoreTests: XCTestCase {
 
         XCTAssertNil(store.consume(packageId: "solo", productId: "solo-product"))
     }
+
+    @MainActor
+    func testStalePreparationCompletionCannotOverwriteNewerPreparation() {
+        let store = RevenueCatPreparedPackageStore<String>()
+        let staleGeneration = store.beginPreparation()
+        let currentGeneration = store.beginPreparation()
+
+        XCTAssertFalse(
+            store.replaceIfExact(
+                generation: staleGeneration,
+                requestedPackageId: "solo",
+                requestedProductId: "solo-product",
+                candidatePackageId: "solo",
+                candidateProductId: "solo-product",
+                value: "solo"
+            )
+        )
+        XCTAssertNil(store.consume(packageId: "solo", productId: "solo-product"))
+
+        let nextGeneration = store.beginPreparation()
+        XCTAssertNotEqual(currentGeneration, nextGeneration)
+        XCTAssertTrue(
+            store.replaceIfExact(
+                generation: nextGeneration,
+                requestedPackageId: "team",
+                requestedProductId: "team-product",
+                candidatePackageId: "team",
+                candidateProductId: "team-product",
+                value: "team"
+            )
+        )
+        XCTAssertEqual(
+            store.consume(packageId: "team", productId: "team-product"),
+            "team"
+        )
+    }
+
+    @MainActor
+    func testStalePreparationCompletionIsRejectedAfterConsumeOrClear() {
+        let store = RevenueCatPreparedPackageStore<String>()
+        let beforeConsume = store.beginPreparation()
+        _ = store.consume(packageId: "solo", productId: "solo-product")
+
+        XCTAssertFalse(
+            store.replaceIfExact(
+                generation: beforeConsume,
+                requestedPackageId: "solo",
+                requestedProductId: "solo-product",
+                candidatePackageId: "solo",
+                candidateProductId: "solo-product",
+                value: "solo"
+            )
+        )
+        XCTAssertNil(store.consume(packageId: "solo", productId: "solo-product"))
+
+        let beforeClear = store.beginPreparation()
+        store.clear()
+        XCTAssertFalse(
+            store.replaceIfExact(
+                generation: beforeClear,
+                requestedPackageId: "team",
+                requestedProductId: "team-product",
+                candidatePackageId: "team",
+                candidateProductId: "team-product",
+                value: "team"
+            )
+        )
+    }
 }

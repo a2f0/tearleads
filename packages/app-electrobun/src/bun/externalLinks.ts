@@ -63,3 +63,32 @@ export function handleNewWindowOpen(
   }
   return openExternal(url);
 }
+
+interface ExternalLinkEventBus {
+  on(eventName: string, listener: (event: unknown) => void): unknown;
+  off(eventName: string, listener: (event: unknown) => void): unknown;
+}
+
+interface ExternalLinkWindow {
+  readonly webview: { readonly id: number | string };
+  on(eventName: "close", listener: () => void): unknown;
+}
+
+/**
+ * Subscribes to `new-window-open-<webviewId>` on the Electrobun event bus so
+ * safe HTTPS links open in the OS browser, and detaches on window close.
+ */
+export function attachExternalLinkHandler(
+  events: ExternalLinkEventBus,
+  window: ExternalLinkWindow,
+  openExternal: (url: string) => boolean,
+): void {
+  const eventName = `new-window-open-${window.webview.id}`;
+  const onNewWindowOpen = (event: unknown) => {
+    handleNewWindowOpen(event, openExternal);
+  };
+  events.on(eventName, onNewWindowOpen);
+  window.on("close", () => {
+    events.off(eventName, onNewWindowOpen);
+  });
+}
