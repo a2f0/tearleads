@@ -1,7 +1,7 @@
 /**
- * Disclosing the recovery key discloses every private key derived from it, so
- * every path that surfaces it — on screen, on the clipboard, in a file, on
- * paper, or in a password manager — is gated behind this typed acknowledgement.
+ * Typed acknowledgement phrase required for recovery-key actions configured
+ * with `requireConfirmation: true` (such as Identity Manager's backup menu).
+ * Disclosing the recovery key exposes every private key derived from it.
  */
 export const RECOVERY_KEY_ACKNOWLEDGEMENT_PHRASE = "I understand";
 
@@ -12,6 +12,63 @@ export type RecoveryKeyDisclosure =
   | "print"
   | "reveal"
   | "qr";
+
+/**
+ * One backup action offered in a recovery-key menu and whether invoking it
+ * requires the typed acknowledgement dialog before running.
+ */
+export interface RecoveryKeyBackupOption {
+  readonly action: RecoveryKeyDisclosure;
+  readonly requireConfirmation: boolean;
+}
+
+/**
+ * Deduplicates backup options by action, preserving each action's first entry.
+ */
+export function normalizeRecoveryKeyBackupOptions(
+  options: readonly RecoveryKeyBackupOption[],
+): readonly RecoveryKeyBackupOption[] {
+  const seen = new Set<RecoveryKeyDisclosure>();
+  const normalized: RecoveryKeyBackupOption[] = [];
+  for (const option of options) {
+    if (seen.has(option.action)) continue;
+    seen.add(option.action);
+    normalized.push(option);
+  }
+  return normalized;
+}
+
+function createRecoveryKeyBackupOptions(
+  actions: readonly RecoveryKeyDisclosure[],
+  requireConfirmation: boolean,
+): readonly RecoveryKeyBackupOption[] {
+  return normalizeRecoveryKeyBackupOptions(
+    actions.map((action) => ({ action, requireConfirmation })),
+  );
+}
+
+/**
+ * Identity Manager's backup menu: every disclosure path, each gated behind
+ * the typed acknowledgement dialog.
+ */
+export const IDENTITY_MANAGER_RECOVERY_KEY_OPTIONS: readonly RecoveryKeyBackupOption[] =
+  createRecoveryKeyBackupOptions(
+    ["reveal", "qr", "print", "download", "keychain", "copy"],
+    true,
+  );
+
+/**
+ * New-identity backup prompt (onboarding and creating a new identity from
+ * Identity Manager): omits QR transfer and intentionally runs its backup
+ * actions without per-action confirmation modals, relying on the up-front
+ * backup warning in the step description instead. Identity Manager explicitly
+ * passes `IDENTITY_MANAGER_RECOVERY_KEY_OPTIONS` to keep every action gated.
+ */
+export const ONBOARDING_RECOVERY_KEY_OPTIONS: readonly RecoveryKeyBackupOption[] =
+  createRecoveryKeyBackupOptions(
+    ["reveal", "print", "download", "keychain", "copy"],
+    false,
+  );
 
 interface RecoveryKeyDisclosureCopy {
   readonly confirmLabel: string;

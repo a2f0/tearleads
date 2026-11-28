@@ -7,9 +7,9 @@
  *   reveals, and the agreement, for a phone held upright;
  * - wide: two columns, the copy, the menu, and the agreement beside a frame
  *   that holds the revealed key, for anything wider (a tablet either way up,
- *   a phone on its side, a desktop or its windows). Revealed, the passphrase
- *   and its QR code fill the frame instead of pushing the agreement below
- *   them, and the menu row just chosen stays where it was.
+ *   a phone on its side, a desktop or its windows). Revealed, the key fills
+ *   the frame instead of pushing the agreement below it, and the menu row
+ *   just chosen stays where it was.
  *
  * Unlike the legal terms, wide does not wait for a landscape host: an
  * upright tablet stacked runs the revealed key past its screen, and side by
@@ -18,8 +18,8 @@
 
 /* The onboarding-style panel centers its contents and sizes each one to fit,
  * so the backup block takes the agreement form's width outright rather than
- * its contents': the menu (rows aligned to the start), the passphrase, and the
- * QR code fill one centered column under the prompt's copy. */
+ * its contents': the menu (rows aligned to the start) and the revealed key
+ * fill one centered column under the prompt's copy. */
 .recovery-key-backup-confirmation .recovery-key-backup {
   width: min(100%, 20rem);
 }
@@ -68,8 +68,8 @@
       "menu key"
       "form key"
       ". key";
-    /* The frame keeps room for most of the QR code; the left column gives way
-       first. The two minimums and the gap add up to the 36rem this layout
+    /* The frame keeps room for the revealed passphrase; the left column gives
+       way first. The two minimums and the gap add up to the 36rem this layout
        starts at. */
     grid-template-columns: minmax(14rem, 24rem) minmax(20rem, 26rem);
     grid-template-rows: 1fr auto auto auto 1fr;

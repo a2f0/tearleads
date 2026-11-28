@@ -50,6 +50,15 @@ test("a key pair generated in Identity Manager waits for its backup agreement, e
   view.rerender(surface(false));
   view.rerender(surface(true));
   await view.findByRole("heading", { name: "Back up your recovery key" });
+  expect(
+    view.queryByRole("button", { name: "QR Code for Recovery Key" }),
+  ).toBeNull();
+  fireEvent.click(view.getByRole("button", { name: "View Recovery Key" }));
+  expect(view.queryByRole("dialog")).toBeNull();
+  expect(view.getByRole("textbox", { name: "Passphrase" })).toHaveProperty(
+    "value",
+    sdk.current?.identity.seedPhrase,
+  );
 
   await confirmRecoveryKeyBackup(view.container);
   await waitFor(() =>
