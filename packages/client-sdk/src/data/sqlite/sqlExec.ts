@@ -14,6 +14,10 @@ import {
   hasOpenRawSqlTransaction,
   invalidateAllSqlTableReadCaches,
 } from "./readCache/sqlTableReadCache";
+import {
+  broadcastSchemaMemoReset,
+  registerSchemaMemoConnection,
+} from "./schemaMemo/schemaMemoReset";
 
 export type SqlRowValue = string | number | null;
 export type SqlRow = Record<string, SqlRowValue>;
@@ -141,6 +145,7 @@ export function markCompletedConnectionOnce(
   key: string,
 ): void {
   const canonical = connectionOf(execSql);
+  registerSchemaMemoConnection(canonical, resetSingleConnectionSchemaMemo);
   const keys = completedConnectionOnceKeys.get(canonical) ?? new Set<string>();
   if (keys.has(key)) return;
   keys.add(key);
@@ -224,10 +229,15 @@ export function isInOpenSqlTransaction(execSql: ExecSql): boolean {
   );
 }
 
+function resetSingleConnectionSchemaMemo(connection: object): void {
+  completedConnectionOnceKeys.delete(connection as ExecSql);
+  invalidateAllSqlTableReadCaches(connection);
+}
+
 export function resetConnectionSchemaMemo(execSql: ExecSql): void {
   const connection = connectionOf(execSql);
-  completedConnectionOnceKeys.delete(connection);
-  invalidateAllSqlTableReadCaches(connection);
+  resetSingleConnectionSchemaMemo(connection);
+  broadcastSchemaMemoReset(resetSingleConnectionSchemaMemo);
 }
 
 function defineExecSql(
@@ -347,6 +357,7 @@ export function createExecSql(client: ExecSqlClientLike): ExecSql {
   });
 
   trackedSqlConnections.add(execSql);
+  registerSchemaMemoConnection(execSql, resetSingleConnectionSchemaMemo);
   clientExecSqls.set(client, execSql);
   return execSql;
 }

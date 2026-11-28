@@ -178,7 +178,6 @@ export async function mergeSecurityIncidentBackupTables(
   input: Tables,
 ): Promise<BackupTable | null> {
   const label = "Security incident";
-  validateRestoredIncidentTimes(input.restored?.rows ?? []);
   const merged = mergeEvidenceTables(input, {
     tableName: SECURITY_INCIDENT_TABLE_NAME,
     label,
@@ -240,6 +239,7 @@ export async function mergeSecurityIncidentBackupTables(
     },
   });
   if (!merged) return null;
+  validateRestoredIncidentTimes(input.restored?.rows ?? []);
   await Promise.all(merged.rows.map(validateSecurityIncidentBackupIdentity));
   return {
     ...merged,

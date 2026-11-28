@@ -80,8 +80,9 @@ function collectFtsShadowTableNames(
     if (!isVirtualTableDefinition(table)) {
       continue;
     }
+    const lowerName = table.name.toLowerCase();
     for (const suffix of FTS5_SHADOW_TABLE_SUFFIXES) {
-      shadows.add(`${table.name}${suffix}`);
+      shadows.add(`${lowerName}${suffix}`);
     }
   }
   return shadows;
@@ -92,7 +93,9 @@ function filterRegularBackupTables(
 ): UserTableDefinition[] {
   const shadowNames = collectFtsShadowTableNames(tables);
   return tables.filter(
-    (table) => !isVirtualTableDefinition(table) && !shadowNames.has(table.name),
+    (table) =>
+      !isVirtualTableDefinition(table) &&
+      !shadowNames.has(table.name.toLowerCase()),
   );
 }
 
@@ -195,9 +198,14 @@ export async function readBackupDatabase(input: {
   const regularTableNames = new Set(
     tableDefinitions.map((table) => table.name),
   );
+  const regularLowerTableNames = new Set(
+    tableDefinitions.map((table) => table.name.toLowerCase()),
+  );
   const indexDefinitions = (
     await listUserIndexDefinitions(input.execSql)
-  ).filter((index) => regularTableNames.has(index.tableName));
+  ).filter((index) =>
+    regularLowerTableNames.has(index.tableName.toLowerCase()),
+  );
   const tables: BackupTable[] = [];
   for (const [index, table] of tableDefinitions.entries()) {
     input.onProgress?.({
@@ -277,6 +285,9 @@ async function replaceDatabaseFromBackup(
     const virtualTables = allCurrentTables.filter(isVirtualTableDefinition);
     const currentTables = filterRegularBackupTables(allCurrentTables);
     const currentTableNames = new Set(currentTables.map((table) => table.name));
+    const currentLowerTableNames = new Set(
+      currentTables.map((table) => table.name.toLowerCase()),
+    );
     const currentSecurityAnchors = await readSecurityAnchorTableBackups({
       execSql,
       tables: currentTables,
@@ -289,7 +300,7 @@ async function replaceDatabaseFromBackup(
     });
     const restoredIndexes = mergeSecurityAnchorBackupIndexes({
       current: (await listUserIndexDefinitions(execSql)).filter((index) =>
-        currentTableNames.has(index.tableName),
+        currentLowerTableNames.has(index.tableName.toLowerCase()),
       ),
       currentTableNames,
       restored: input.indexes,
@@ -342,17 +353,21 @@ export async function restoreBackupDatabase(input: {
       // worker's transaction lease also holds that tab's statements back
       // while the restore's transaction is open, but a migration check waits
       // here rather than being refused at the lease's wait bound.
-      await withLocalSchemaMigrationLock(() =>
-        replaceDatabaseFromBackup(execSql, input),
-      );
+      await withLocalSchemaMigrationLock(async () => {
+        try {
+          await replaceDatabaseFromBackup(execSql, input);
+        } finally {
+          // The restore rebuilt every user table, so completed schema-ensure
+          // memos and read caches across this tab and sibling tabs are stale.
+          // Reset before releasing the cross-tab lock so waiting tabs observe
+          // the invalidation before resuming.
+          resetConnectionSchemaMemo(input.execSql);
+        }
+      });
     } finally {
       if (wasForeignKeysEnabled) {
         await execSql("PRAGMA foreign_keys = ON").catch(() => undefined);
       }
-      // The restore rebuilt every user table, so completed schema-ensure memos
-      // for this connection are stale. Forget them so the next query re-runs
-      // its schema ensures.
-      resetConnectionSchemaMemo(input.execSql);
     }
   });
 }
