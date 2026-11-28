@@ -33,16 +33,53 @@ function collectAnchoredFloorHashes(input: {
   return [...floorManifestHashes];
 }
 
+function collectAnchoredLeafHashesByContainer(input: {
+  readonly anchoredContainerIds: ReadonlySet<string>;
+  readonly blobKekTargets: VerifiedBlobKekTargets;
+  readonly documentId: string;
+}): Map<string, Set<string>> {
+  const hashesByContainer = new Map<string, Set<string>>();
+  for (const target of input.blobKekTargets.targets) {
+    if (
+      target.documentId !== input.documentId ||
+      !input.anchoredContainerIds.has(target.containerId)
+    ) {
+      continue;
+    }
+    const existing = hashesByContainer.get(target.containerId);
+    if (existing) existing.add(target.containerManifestHash);
+    else {
+      hashesByContainer.set(
+        target.containerId,
+        new Set([target.containerManifestHash]),
+      );
+    }
+  }
+  return hashesByContainer;
+}
+
+function isAnchoredBlobWriteLeaf(
+  leaf: VerifiedContainerAccessManifest | undefined,
+  anchoredLeafHashesByContainer: ReadonlyMap<string, ReadonlySet<string>>,
+): boolean {
+  if (!leaf) return false;
+  return (
+    anchoredLeafHashesByContainer
+      .get(leaf.state.containerId)
+      ?.has(leaf.manifestHash) ?? false
+  );
+}
+
 function assertAnchoredBlobWriteLeaves(input: {
-  readonly anchoredLeafHashes: ReadonlySet<string>;
+  readonly anchoredLeafHashesByContainer: ReadonlyMap<
+    string,
+    ReadonlySet<string>
+  >;
   readonly dependencyContainerPaths: readonly (readonly VerifiedContainerAccessManifest[])[];
 }): void {
-  const anchoredPaths = input.dependencyContainerPaths.filter((path) => {
-    const leaf = path.at(-1);
-    return (
-      leaf !== undefined && input.anchoredLeafHashes.has(leaf.manifestHash)
-    );
-  });
+  const anchoredPaths = input.dependencyContainerPaths.filter((path) =>
+    isAnchoredBlobWriteLeaf(path.at(-1), input.anchoredLeafHashesByContainer),
+  );
   if (anchoredPaths.length === 0) {
     throw new KeyingVerificationError(
       "object_mismatch",
@@ -56,13 +93,14 @@ function assertAnchoredBlobWriteLeaves(input: {
     }
   }
   // Every leaf cited by the write header must either be an anchored target
-  // linked to this document or an ancestor manifest on an anchored path, so
-  // an unrelated same-org container cannot be smuggled into write-header auth.
+  // whose verified container id is linked to this document or an ancestor
+  // manifest on an anchored path, so an unrelated same-org container cannot
+  // be smuggled into write-header auth even via a mislabeled target entry.
   for (const path of input.dependencyContainerPaths) {
     const leaf = path.at(-1);
     if (
       leaf &&
-      !input.anchoredLeafHashes.has(leaf.manifestHash) &&
+      !isAnchoredBlobWriteLeaf(leaf, input.anchoredLeafHashesByContainer) &&
       !anchoredAncestorManifestHashes.has(leaf.manifestHash)
     ) {
       throw new KeyingVerificationError(
@@ -115,16 +153,12 @@ export function resolveAnchoredBlobWriteContainerPaths(input: {
   const anchoredContainerIds = new Set(
     anchoredManifests.flatMap((manifest) => manifest.state.linkedContainerIds),
   );
-  const anchoredLeafHashes = new Set(
-    input.blobKekTargets.targets
-      .filter(
-        (target) =>
-          target.documentId === input.documentId &&
-          anchoredContainerIds.has(target.containerId),
-      )
-      .map((target) => target.containerManifestHash),
-  );
-  if (anchoredLeafHashes.size === 0) {
+  const anchoredLeafHashesByContainer = collectAnchoredLeafHashesByContainer({
+    anchoredContainerIds,
+    blobKekTargets: input.blobKekTargets,
+    documentId: input.documentId,
+  });
+  if (anchoredLeafHashesByContainer.size === 0) {
     throw new KeyingVerificationError(
       "object_mismatch",
       "Attachment blob write authorization has no target linked to this document",
@@ -141,7 +175,7 @@ export function resolveAnchoredBlobWriteContainerPaths(input: {
     label: "Attachment blob write header",
   });
   assertAnchoredBlobWriteLeaves({
-    anchoredLeafHashes,
+    anchoredLeafHashesByContainer,
     dependencyContainerPaths,
   });
   return dependencyContainerPaths;

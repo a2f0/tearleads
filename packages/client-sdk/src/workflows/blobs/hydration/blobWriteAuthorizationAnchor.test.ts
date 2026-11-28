@@ -312,12 +312,12 @@ test("rejects blob write authorization citing an unrelated same-org container", 
     readonly targets: readonly (typeof targetA)[];
   }) {
     const targetHash = await computeBlobContentKeyTargetHash(input.targets);
-    const linkedContainerKeyEpochIds = input.targets.map(
-      (target) => target.containerKeyEpochId,
-    );
-    const linkedContainerManifestHashes = input.targets.map(
-      (target) => target.containerManifestHash,
-    );
+    const linkedContainerKeyEpochIds = [
+      ...new Set(input.targets.map((target) => target.containerKeyEpochId)),
+    ].sort();
+    const linkedContainerManifestHashes = [
+      ...new Set(input.targets.map((target) => target.containerManifestHash)),
+    ].sort();
     const blobAccessManifestHash = await computeBlobAccessManifestHash({
       activeBindingIds: [...input.activeBindingIds],
       blobId,
@@ -414,6 +414,46 @@ test("rejects blob write authorization citing an unrelated same-org container", 
       dependencyManifestHashes: [leafA.manifestHash, leafM.manifestHash].sort(),
       documentManifestHashes: [docHash],
       targets: mixedTargets,
+    }),
+  ).rejects.toMatchObject({
+    code: "object_mismatch",
+    message: expect.stringContaining(
+      "cites a container not linked to this document",
+    ),
+  });
+
+  // Case 4: mislabeling Container M's manifest hash under anchored Container A's id
+  // alongside a matching target for Container M must not pass anchoring.
+  const mislabeledTargetA = {
+    ...targetA,
+    containerManifestHash: leafM.manifestHash,
+  };
+  await expect(
+    decryptForgedCase({
+      activeBindingIds: [bindingId, forgedTargetM.bindingId],
+      dependencyManifestHashes: [leafM.manifestHash],
+      documentManifestHashes: [docHash],
+      targets: [mislabeledTargetA, forgedTargetM],
+    }),
+  ).rejects.toMatchObject({
+    code: "object_mismatch",
+    message: expect.stringContaining(
+      "does not cite a target linked to this document",
+    ),
+  });
+
+  // Case 5: smuggling Container M via mislabeled target alongside real Container A.
+  const smuggledBindingId = "550e8400-e29b-41d4-a716-4466554409fd";
+  const smuggledTargetA = {
+    ...mislabeledTargetA,
+    bindingId: smuggledBindingId,
+  };
+  await expect(
+    decryptForgedCase({
+      activeBindingIds: [bindingId, smuggledBindingId, forgedTargetM.bindingId],
+      dependencyManifestHashes: [leafA.manifestHash, leafM.manifestHash].sort(),
+      documentManifestHashes: [docHash],
+      targets: [targetA, smuggledTargetA, forgedTargetM],
     }),
   ).rejects.toMatchObject({
     code: "object_mismatch",

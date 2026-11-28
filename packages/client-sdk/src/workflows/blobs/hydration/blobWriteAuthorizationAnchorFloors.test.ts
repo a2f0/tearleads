@@ -115,8 +115,12 @@ test("resolveAnchoredBlobWriteContainerPaths rejects ancestor regression and acc
     documentId: docAdvanceId,
     organizationId,
   });
-  expect(paths.map((path) => path.map((head) => head.manifestHash))).toEqual([
-    [root2.manifestHash],
-    [root2.manifestHash, child1.manifestHash],
-  ]);
+  const pathHashes = paths.map((path) => path.map((head) => head.manifestHash));
+  expect(pathHashes).toHaveLength(2);
+  expect(pathHashes).toEqual(
+    expect.arrayContaining([
+      [root2.manifestHash],
+      [root2.manifestHash, child1.manifestHash],
+    ]),
+  );
 });
