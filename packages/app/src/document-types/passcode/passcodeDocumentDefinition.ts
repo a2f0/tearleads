@@ -1,9 +1,14 @@
 import { PasswordIcon } from "@phosphor-icons/react/dist/csr/Password";
 import {
+  DOCUMENT_SEARCH_MAX_ATTACHMENT_CHARS,
+  DOCUMENT_SEARCH_MAX_STRUCTURED_CHARS,
   type DocumentFieldValidationIssue,
   type DocumentProjection,
   type DocumentProjectorInput,
   type DocumentRowSummary,
+  type DocumentSearchProjection,
+  type DocumentSearchProjectionInput,
+  joinDocumentSearchParts,
   readStringDocumentField,
   type StoredDocumentKind,
   type ValidatedDocumentFields,
@@ -127,9 +132,49 @@ function projectPasscode(input: DocumentProjectorInput): DocumentProjection {
   return { ...projection, fieldValidationIssues: issues };
 }
 
+function extractPasscodeSearchText(
+  input: DocumentSearchProjectionInput,
+): DocumentSearchProjection {
+  const fields = readPasscodeFieldValues(input.structuredFields);
+  // Exclude password, otp, and any protected additional attribute value so
+  // secrets are never indexed or exposed in search snippets.
+  const attributeParts = (input.rows ?? []).flatMap((row) => {
+    const name = row.fields[PASSCODE_ATTRIBUTE_NAME_FIELD] ?? "";
+    const isProtected =
+      row.fields[PASSCODE_ATTRIBUTE_PROTECTED_FIELD] ===
+      PASSCODE_ATTRIBUTE_PROTECTED;
+    const value = isProtected
+      ? ""
+      : (row.fields[PASSCODE_ATTRIBUTE_VALUE_FIELD] ?? "");
+    return [name, value];
+  });
+
+  return {
+    attachmentText: joinDocumentSearchParts(
+      input.attachments.map((attachment) => attachment.name),
+      DOCUMENT_SEARCH_MAX_ATTACHMENT_CHARS,
+    ),
+    bodyText: input.text,
+    structuredText: joinDocumentSearchParts(
+      [
+        fields.title,
+        fields.username,
+        fields.url,
+        fields.tags,
+        fields.notes,
+        fields.expirationDate,
+        ...attributeParts,
+      ],
+      DOCUMENT_SEARCH_MAX_STRUCTURED_CHARS,
+    ),
+    title: input.title,
+  };
+}
+
 export const passcodeDocumentProjectorDefinition = {
   createIcon: PasswordIcon,
   createLabel: "Passcode",
+  extractSearchText: extractPasscodeSearchText,
   kind: PASSCODE_DOCUMENT_KIND,
   label: "passcode",
   project: projectPasscode,

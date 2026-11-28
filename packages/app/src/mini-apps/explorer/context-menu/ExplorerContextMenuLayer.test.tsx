@@ -148,7 +148,27 @@ test("container context menu hides Move to Trash for non-trashable folders", () 
   ).toBeNull();
 });
 
-test("contacts container context menu only shows get info and new contact", () => {
+test("container context menu opens Search scoped to the folder", () => {
+  const searchedContainerIds: string[] = [];
+  const view = render(
+    <ExplorerContextMenuLayerHarness
+      openSearchInContainer={(containerId) =>
+        searchedContainerIds.push(containerId)
+      }
+    />,
+  );
+
+  fireEvent.click(
+    view.getByRole("button", { name: EXPLORER_LABELS.searchFolderAction }),
+  );
+
+  expect(searchedContainerIds).toEqual([rootNode.id]);
+  expect(
+    view.queryByRole("button", { name: EXPLORER_LABELS.searchFolderAction }),
+  ).toBeNull();
+});
+
+test("contacts container context menu only shows search, get info, and new contact", () => {
   const openedContactContainers: string[] = [];
   const view = render(
     <ExplorerContextMenuLayerHarness
@@ -162,6 +182,7 @@ test("contacts container context menu only shows get info and new contact", () =
   expect(
     view.getAllByRole("button").map((button) => button.textContent),
   ).toEqual([
+    EXPLORER_LABELS.searchFolderAction,
     EXPLORER_LABELS.documentInfoGetInfoAction,
     EXPLORER_LABELS.newContactAction,
   ]);
@@ -213,7 +234,10 @@ test("system container context menu hides unavailable actions", () => {
 
   expect(
     view.getAllByRole("button").map((button) => button.textContent),
-  ).toEqual([EXPLORER_LABELS.documentInfoGetInfoAction]);
+  ).toEqual([
+    EXPLORER_LABELS.searchFolderAction,
+    EXPLORER_LABELS.documentInfoGetInfoAction,
+  ]);
   expect(
     view.queryByRole("button", {
       name: EXPLORER_LABELS.createChildFolderAction,

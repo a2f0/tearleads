@@ -1,0 +1,336 @@
+import { MagnifyingGlassIcon } from "@phosphor-icons/react/dist/csr/MagnifyingGlass";
+import type { DocumentSearchResultRow } from "@tearleads/client-sdk";
+import { useContextMenuState } from "@tearleads/windowing";
+import { type MouseEvent, type Ref, useEffect, useState } from "react";
+import { MiniAppProgressBar } from "../../components/mini-app/controls/MiniAppProgressBar";
+import {
+  getMiniAppItemGridColumns,
+  getMiniAppItemGridItemWindow,
+} from "../../components/mini-app/item-view/MiniAppItemGrid";
+import {
+  type MiniAppItemView,
+  useMiniAppItemView,
+} from "../../components/mini-app/item-view/miniAppItemView";
+import { useMiniAppItemViewLayout } from "../../components/mini-app/item-view/useMiniAppItemViewLayout";
+import {
+  MiniAppPanel,
+  MiniAppRoot,
+  MiniAppStatePanel,
+  MiniAppStatus,
+} from "../../components/mini-app/MiniAppLayout";
+import { shouldFoldCompactRows } from "../../components/mini-app/MiniAppTable";
+import { useMiniAppVirtualWindow } from "../../components/mini-app/virtual/MiniAppVirtual";
+import type { AvatarUrlById } from "../../document-types/shared/avatar/useAvatarUrls";
+import { SystemBootstrapGate } from "../SystemBootstrapGate";
+import { useDocumentRowAvatarUrls } from "../shared/explorer-items/documentAvatar";
+import { SearchContextMenu } from "./context-menu/SearchContextMenu";
+import { type SearchModel, useSearchModel } from "./hooks/useSearchModel";
+import {
+  getSearchBackfillProgressLabel,
+  getSearchUnhydratedNotice,
+  SEARCH_LABELS,
+} from "./labels";
+import type {
+  SearchBackfillState,
+  SearchQueryState,
+} from "./model/searchStateMachine";
+import { SearchResultGrid } from "./results/SearchResultGrid";
+import { SearchResultTable } from "./results/SearchResultTable";
+import { SearchToolbar } from "./results/SearchToolbar";
+import { useSearchRoutedChromeActions } from "./SearchRoutedChrome";
+import "./Search.css";
+
+const SEARCH_ITEM_VIEW_STORAGE_KEY = "tearleads.search:item-view";
+const EMPTY_ICON = <MagnifyingGlassIcon size={40} weight="light" />;
+
+function readDisplayedResults(queryState: SearchQueryState): {
+  readonly rows: ReadonlyArray<DocumentSearchResultRow>;
+  readonly servedOffset: number;
+  readonly totalCount: number;
+} {
+  if (queryState.status === "ready") {
+    return {
+      rows: queryState.rows,
+      servedOffset: queryState.offset,
+      totalCount: queryState.totalCount,
+    };
+  }
+  if (queryState.status === "searching" || queryState.status === "error") {
+    return {
+      rows: queryState.previousRows,
+      servedOffset: queryState.previousOffset,
+      totalCount: queryState.previousTotalCount,
+    };
+  }
+  return { rows: [], servedOffset: 0, totalCount: 0 };
+}
+
+function SearchStatusBanners(props: {
+  readonly backfillState: SearchBackfillState;
+  readonly queryState: SearchQueryState;
+}) {
+  const { backfillState, queryState } = props;
+
+  return (
+    <>
+      {backfillState.status === "indexing" ? (
+        <div className="search-backfill-status">
+          <MiniAppStatus tone="muted">
+            {getSearchBackfillProgressLabel(backfillState)}
+          </MiniAppStatus>
+          <MiniAppProgressBar
+            label={getSearchBackfillProgressLabel(backfillState)}
+            percent={Math.round(
+              (backfillState.indexedCount /
+                Math.max(1, backfillState.totalCount)) *
+                100,
+            )}
+          />
+        </div>
+      ) : null}
+      {queryState.status === "error" ? (
+        <MiniAppStatus role="alert" tone="error">
+          {queryState.message}
+        </MiniAppStatus>
+      ) : null}
+      {queryState.unhydratedDocumentCount > 0 ? (
+        <MiniAppStatus tone="muted">
+          {getSearchUnhydratedNotice(queryState.unhydratedDocumentCount)}
+        </MiniAppStatus>
+      ) : null}
+    </>
+  );
+}
+
+function SearchResultsBody(props: {
+  readonly avatarUrlByLocalId: AvatarUrlById;
+  readonly columns: number;
+  readonly compact: boolean;
+  readonly contextRowLocalId: string | null;
+  readonly frameRef: Ref<HTMLDivElement>;
+  readonly hasQuery: boolean;
+  readonly model: SearchModel;
+  readonly onRowContextMenu: (
+    event: MouseEvent<HTMLElement>,
+    row: DocumentSearchResultRow,
+  ) => void;
+  readonly rowHeight: number;
+  readonly rows: ReadonlyArray<DocumentSearchResultRow>;
+  readonly servedOffset: number;
+  readonly totalCount: number;
+  readonly view: MiniAppItemView;
+}) {
+  const { hasQuery, model } = props;
+  if (!hasQuery) {
+    return (
+      <MiniAppStatePanel
+        description={SEARCH_LABELS.emptyPromptDescription}
+        icon={EMPTY_ICON}
+        title={SEARCH_LABELS.emptyPromptTitle}
+      />
+    );
+  }
+  if (
+    model.queryState.status === "ready" &&
+    model.queryState.totalCount === 0
+  ) {
+    return (
+      <MiniAppStatePanel
+        description={SEARCH_LABELS.emptyNoMatchesDescription}
+        icon={EMPTY_ICON}
+        title={SEARCH_LABELS.emptyNoMatchesTitle}
+      />
+    );
+  }
+  if (props.view === "grid") {
+    return (
+      <SearchResultGrid
+        avatarUrlByLocalId={props.avatarUrlByLocalId}
+        columns={props.columns}
+        contextRowLocalId={props.contextRowLocalId}
+        frameRef={props.frameRef}
+        isSearching={model.queryState.status === "searching"}
+        onOpenDocument={model.openDocument}
+        onRowContextMenu={props.onRowContextMenu}
+        onSort={model.toggleSort}
+        rowHeight={props.rowHeight}
+        rowOffset={props.servedOffset}
+        rows={props.rows}
+        sort={model.sort}
+        totalCount={props.totalCount}
+      />
+    );
+  }
+  return (
+    <SearchResultTable
+      avatarUrlByLocalId={props.avatarUrlByLocalId}
+      compact={props.compact}
+      contextRowLocalId={props.contextRowLocalId}
+      frameRef={props.frameRef}
+      isSearching={model.queryState.status === "searching"}
+      nodesById={model.nodesById}
+      onOpenDocument={model.openDocument}
+      onRowContextMenu={props.onRowContextMenu}
+      onSort={model.toggleSort}
+      online={model.online}
+      rowHeight={props.rowHeight}
+      rowOffset={props.servedOffset}
+      rows={props.rows}
+      sort={model.sort}
+      totalCount={props.totalCount}
+      view={props.view}
+    />
+  );
+}
+
+function buildSearchResetKey(
+  model: SearchModel,
+  view: MiniAppItemView,
+): string {
+  return [
+    model.effectiveQuery,
+    model.scopeKind,
+    model.selectedFolderId ?? "",
+    model.includeSubfolders ? "sub" : "direct",
+    model.includeTrash ? "trash" : "notrash",
+    model.documentKindFilter,
+    model.sort.key,
+    model.sort.direction,
+    view === "grid" ? "grid" : "rows",
+  ].join(":");
+}
+
+function useSearchViewport() {
+  const itemView = useMiniAppItemView(SEARCH_ITEM_VIEW_STORAGE_KEY);
+  const [narrowFrame, setNarrowFrame] = useState(false);
+  const { compact, rowHeight } = useMiniAppItemViewLayout(
+    narrowFrame,
+    itemView.view,
+  );
+  const effectiveRowHeight =
+    itemView.view === "rows" ? Math.max(rowHeight, 56) : rowHeight;
+  const [resetKey, setResetKey] = useState("init");
+  const { frameRef, frameWidth, limit, offset } = useMiniAppVirtualWindow({
+    resetKey,
+    rowHeight: effectiveRowHeight,
+  });
+
+  useEffect(() => {
+    setNarrowFrame((current) => shouldFoldCompactRows(frameWidth, current));
+  }, [frameWidth]);
+
+  const columns =
+    itemView.view === "grid" ? getMiniAppItemGridColumns(frameWidth) : 1;
+  const itemRange = getMiniAppItemGridItemWindow({ columns, limit, offset });
+
+  return {
+    columns,
+    compact,
+    effectiveRowHeight,
+    frameRef,
+    itemRange,
+    itemView,
+    setResetKey,
+  };
+}
+
+function SearchToolbarFromModel(props: {
+  readonly hasQuery: boolean;
+  readonly model: SearchModel;
+}) {
+  const { hasQuery, model } = props;
+  return (
+    <SearchToolbar
+      currentFolderName={model.currentFolderName}
+      documentKindFilter={model.documentKindFilter}
+      folderOptions={model.folderOptions}
+      hasQuery={hasQuery}
+      includeSubfolders={model.includeSubfolders}
+      includeTrash={model.includeTrash}
+      onChangeDocumentKindFilter={model.setDocumentKindFilter}
+      onChangeIncludeSubfolders={model.setIncludeSubfolders}
+      onChangeIncludeTrash={model.setIncludeTrash}
+      onChangeQuery={model.setQuery}
+      onChangeScopeKind={model.setScopeKind}
+      onChangeSelectedFolderId={model.setSelectedFolderId}
+      query={model.query}
+      scopeKind={model.scopeKind}
+      selectedFolderId={model.selectedFolderId}
+      totalCount={
+        model.queryState.status === "ready" ? model.queryState.totalCount : null
+      }
+    />
+  );
+}
+
+function SearchContent() {
+  const viewport = useSearchViewport();
+  const model = useSearchModel(viewport.itemRange);
+  const nextResetKey = buildSearchResetKey(model, viewport.itemView.view);
+  useEffect(() => {
+    viewport.setResetKey(nextResetKey);
+  }, [nextResetKey, viewport.setResetKey]);
+
+  const { rows, servedOffset, totalCount } = readDisplayedResults(
+    model.queryState,
+  );
+  const hasQuery = model.effectiveQuery.trim().length > 0;
+  useSearchRoutedChromeActions({
+    cycleView: viewport.itemView.cycleView,
+    nextView: viewport.itemView.nextView,
+    showItemViewSwitch: hasQuery && totalCount > 0,
+  });
+
+  const avatarUrlByLocalId = useDocumentRowAvatarUrls(
+    model.documentAvatarSource,
+    rows,
+  );
+  const { closeContextMenu, contextMenu, openContextMenu } =
+    useContextMenuState<DocumentSearchResultRow>();
+  const contextRow = contextMenu?.id ?? null;
+
+  return (
+    <MiniAppRoot className="search">
+      <MiniAppPanel className="search-panel">
+        <SearchToolbarFromModel hasQuery={hasQuery} model={model} />
+        <SearchStatusBanners
+          backfillState={model.backfillState}
+          queryState={model.queryState}
+        />
+        <SearchResultsBody
+          avatarUrlByLocalId={avatarUrlByLocalId}
+          columns={viewport.columns}
+          compact={viewport.compact}
+          contextRowLocalId={contextRow?.localId ?? null}
+          frameRef={viewport.frameRef}
+          hasQuery={hasQuery}
+          model={model}
+          onRowContextMenu={openContextMenu}
+          rowHeight={viewport.effectiveRowHeight}
+          rows={rows}
+          servedOffset={servedOffset}
+          totalCount={totalCount}
+          view={viewport.itemView.view}
+        />
+      </MiniAppPanel>
+      {contextMenu && contextRow ? (
+        <SearchContextMenu
+          onClose={closeContextMenu}
+          onOpenContainingFolder={model.openContainingFolder}
+          onOpenDocument={model.openDocument}
+          onSearchInFolder={model.searchInFolder}
+          position={contextMenu.position}
+          row={contextRow}
+        />
+      ) : null}
+    </MiniAppRoot>
+  );
+}
+
+export function Search() {
+  return (
+    <SystemBootstrapGate message="Setting up your workspace">
+      <SearchContent />
+    </SystemBootstrapGate>
+  );
+}

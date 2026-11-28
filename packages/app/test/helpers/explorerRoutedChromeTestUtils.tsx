@@ -83,17 +83,20 @@ function BackProbe() {
   );
 }
 
+const noopOpenSearchInContainer = () => undefined;
 const noopOpenStructuredDocumentGrid = () => undefined;
 const noopTriggerUpload = () => undefined;
 
 export function ExplorerRoutedChromeHarness({
   historyCanGoBack = false,
   model,
+  openSearchInContainer = noopOpenSearchInContainer,
   openStructuredDocumentGrid = noopOpenStructuredDocumentGrid,
   triggerUpload = noopTriggerUpload,
 }: {
   historyCanGoBack?: boolean;
   model: ExplorerModel;
+  openSearchInContainer?: (containerId: string) => void;
   openStructuredDocumentGrid?: () => void;
   triggerUpload?: (containerId: string) => void;
 }) {
@@ -103,6 +106,7 @@ export function ExplorerRoutedChromeHarness({
     historyCanGoBack,
     itemView,
     model,
+    openSearchInContainer,
     openStructuredDocumentGrid,
     triggerUpload,
   });

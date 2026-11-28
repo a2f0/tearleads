@@ -124,6 +124,24 @@ export {
   createContainerContentsWorkflowRuntime,
   createContainerContentsWorkflowRuntimeFromSnapshot,
 } from "./runtime";
+export {
+  buildDocumentSearchSnippet,
+  type DocumentSearchInput,
+  type DocumentSearchMatchField,
+  type DocumentSearchResult,
+  type DocumentSearchResultRow,
+  type DocumentSearchScope,
+  type DocumentSearchSnippet,
+  type DocumentSearchSnippetSegment,
+  type DocumentSearchSort,
+  type DocumentSearchSortDirection,
+  type DocumentSearchSortKey,
+  highlightSearchText,
+  type ParsedHybridSearchQuery,
+  type ParsedSearchTerm,
+  parseHybridSearchQuery,
+  searchLocalDocuments,
+} from "./search";
 export type {
   ContainerDocumentObjectSyncState,
   ContainerDocumentObjectSyncStatus,

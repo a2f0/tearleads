@@ -5,6 +5,12 @@ import {
   ORGANIZATION_PROFILE_DOCUMENT_KIND,
 } from "./documentConstants";
 import { type DocumentRowSummary, listDocumentRows } from "./documentRowList";
+import {
+  capDocumentSearchProjection,
+  type DocumentSearchProjection,
+  type DocumentSearchProjectionInput,
+  extractDefaultDocumentSearchProjection,
+} from "./documentSearchProjection";
 
 export type StoredDocumentKind = string;
 
@@ -93,6 +99,9 @@ export interface DocumentProjectorDefinition {
   schemaVersion?: number | undefined;
   untitledTitle?: string | undefined;
   clientProjection?: DocumentClientProjectionDefinition | undefined;
+  extractSearchText?:
+    | ((input: DocumentSearchProjectionInput) => DocumentSearchProjection)
+    | undefined;
   initialize?: ((doc: StructuredDocumentShape) => void) | undefined;
   project?: ((input: DocumentProjectorInput) => DocumentProjection) | undefined;
 }
@@ -108,6 +117,9 @@ export interface DocumentProjectorRegistry {
     doc: StructuredDocumentShape,
     kind: StoredDocumentKind,
   ) => void;
+  extractStoredDocumentSearchProjection: (
+    input: DocumentSearchProjectionInput,
+  ) => DocumentSearchProjection;
   projectStoredDocumentState: (
     input: DocumentProjectorInput,
   ) => StoredDocumentState;
@@ -319,6 +331,14 @@ export function createDocumentProjectorRegistry(
       );
       getFieldsMap(doc);
       definition?.initialize?.(doc);
+    },
+    extractStoredDocumentSearchProjection(input) {
+      const definition = definitionsByKind.get(input.documentKind);
+      if (definition?.extractSearchText) {
+        return capDocumentSearchProjection(definition.extractSearchText(input));
+      }
+
+      return extractDefaultDocumentSearchProjection(input);
     },
     projectStoredDocumentState(input) {
       const definition = definitionsByKind.get(input.documentKind);

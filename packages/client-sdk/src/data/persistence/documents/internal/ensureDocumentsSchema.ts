@@ -4,6 +4,7 @@ import {
   documentProjectionTables,
 } from "../../../sqlite/schema/documentProjectionSchema";
 import { documentTables } from "../../../sqlite/schema/documentRecordSchema";
+import { documentSearchTables } from "../../../sqlite/schema/documentSearchSchema";
 import { keyingCheckpointTables } from "../../../sqlite/schema/keyingCheckpointSchema";
 import {
   type ExecSql,
@@ -17,6 +18,7 @@ export async function ensureDocumentsSchema(execSql: ExecSql): Promise<void> {
     ensureSqlTables(execSql, [
       ...documentTables,
       ...documentProjectionTables,
+      ...documentSearchTables,
       ...documentContainerProjectionTables,
       ...documentPlacementIntentTables,
       ...keyingCheckpointTables,

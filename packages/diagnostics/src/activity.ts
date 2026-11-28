@@ -14,6 +14,7 @@ const DIAGNOSTIC_AREAS = [
   "notes",
   "org-manager",
   "root",
+  "search",
   "shared-with-me",
   "system-monitor",
 ] as const;

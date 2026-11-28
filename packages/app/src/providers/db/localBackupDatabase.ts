@@ -59,6 +59,43 @@ function normalizeBackupSqlValue(value: BackupSqlValue): SqlRowValue {
   return value;
 }
 
+const VIRTUAL_TABLE_SQL_PATTERN = /^CREATE\s+VIRTUAL\s+TABLE\b/iu;
+const FTS5_SHADOW_TABLE_SUFFIXES = [
+  "_data",
+  "_idx",
+  "_content",
+  "_docsize",
+  "_config",
+] as const;
+
+function isVirtualTableDefinition(table: UserTableDefinition): boolean {
+  return VIRTUAL_TABLE_SQL_PATTERN.test(table.sql.trim());
+}
+
+function collectFtsShadowTableNames(
+  tables: ReadonlyArray<UserTableDefinition>,
+): Set<string> {
+  const shadows = new Set<string>();
+  for (const table of tables) {
+    if (!isVirtualTableDefinition(table)) {
+      continue;
+    }
+    for (const suffix of FTS5_SHADOW_TABLE_SUFFIXES) {
+      shadows.add(`${table.name}${suffix}`);
+    }
+  }
+  return shadows;
+}
+
+function filterRegularBackupTables(
+  tables: ReadonlyArray<UserTableDefinition>,
+): UserTableDefinition[] {
+  const shadowNames = collectFtsShadowTableNames(tables);
+  return tables.filter(
+    (table) => !isVirtualTableDefinition(table) && !shadowNames.has(table.name),
+  );
+}
+
 async function listUserTableDefinitions(
   execSql: ExecSql,
 ): Promise<UserTableDefinition[]> {
@@ -153,8 +190,14 @@ export async function readBackupDatabase(input: {
   readonly tableNames: ReadonlySet<string>;
   readonly tables: BackupTable[];
 }> {
-  const tableDefinitions = await listUserTableDefinitions(input.execSql);
-  const indexDefinitions = await listUserIndexDefinitions(input.execSql);
+  const allTableDefinitions = await listUserTableDefinitions(input.execSql);
+  const tableDefinitions = filterRegularBackupTables(allTableDefinitions);
+  const regularTableNames = new Set(
+    tableDefinitions.map((table) => table.name),
+  );
+  const indexDefinitions = (
+    await listUserIndexDefinitions(input.execSql)
+  ).filter((index) => regularTableNames.has(index.tableName));
   const tables: BackupTable[] = [];
   for (const [index, table] of tableDefinitions.entries()) {
     input.onProgress?.({
@@ -168,7 +211,7 @@ export async function readBackupDatabase(input: {
 
   return {
     indexes: indexDefinitions.map((index): BackupIndex => ({ ...index })),
-    tableNames: new Set(tableDefinitions.map((table) => table.name)),
+    tableNames: regularTableNames,
     tables,
   };
 }
@@ -230,7 +273,10 @@ async function replaceDatabaseFromBackup(
 ): Promise<void> {
   await execSql("BEGIN IMMEDIATE");
   try {
-    const currentTables = await listUserTableDefinitions(execSql);
+    const allCurrentTables = await listUserTableDefinitions(execSql);
+    const virtualTables = allCurrentTables.filter(isVirtualTableDefinition);
+    const currentTables = filterRegularBackupTables(allCurrentTables);
+    const currentTableNames = new Set(currentTables.map((table) => table.name));
     const currentSecurityAnchors = await readSecurityAnchorTableBackups({
       execSql,
       tables: currentTables,
@@ -242,10 +288,16 @@ async function replaceDatabaseFromBackup(
       restored: input.tables,
     });
     const restoredIndexes = mergeSecurityAnchorBackupIndexes({
-      current: await listUserIndexDefinitions(execSql),
-      currentTableNames: new Set(currentTables.map((table) => table.name)),
+      current: (await listUserIndexDefinitions(execSql)).filter((index) =>
+        currentTableNames.has(index.tableName),
+      ),
+      currentTableNames,
       restored: input.indexes,
     });
+    // Drop virtual tables first; SQLite automatically drops their shadow tables.
+    for (const table of [...virtualTables].reverse()) {
+      await execSql(`DROP TABLE IF EXISTS ${quoteSqlIdentifier(table.name)}`);
+    }
     for (const table of [...currentTables].reverse()) {
       await execSql(`DROP TABLE IF EXISTS ${quoteSqlIdentifier(table.name)}`);
     }

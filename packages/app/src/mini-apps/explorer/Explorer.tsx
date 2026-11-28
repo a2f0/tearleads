@@ -45,6 +45,7 @@ import { usePeerShareAdmission } from "./hooks/usePeerShareAdmission";
 import { EXPLORER_LABELS } from "./labels";
 import { ExplorerModalLayer } from "./modal/view";
 import { ExplorerPurgeProgressModal } from "./purge-progress/ExplorerPurgeProgressModal";
+import { useExplorerSearchBridge } from "./toolbar/useExplorerSearchBridge";
 import { useExplorerToolbarUpload } from "./toolbar/useExplorerToolbarUpload";
 import type { MiniAppWindowPosition } from "./types";
 import "./Explorer.css";
@@ -300,6 +301,7 @@ function ExplorerContent() {
   ]);
   const openGrantInOrgManager = useOpenGrantInOrgManager();
   const activeContainerId = model.selection.activeContainerId;
+  const openSearchInContainer = useExplorerSearchBridge(activeContainerId);
   const openStructuredDocumentGrid = useCallback(() => {
     // The File menu bypasses the context menu, so repeat the same
     // system-container creation gate before routing to the creation panel.
@@ -346,6 +348,7 @@ function ExplorerContent() {
     historyCanGoBack,
     itemView,
     model,
+    openSearchInContainer,
     openStructuredDocumentGrid,
     triggerUpload: toolbarUpload.triggerUpload,
   });
@@ -456,6 +459,7 @@ function ExplorerContent() {
         }
         openPurgeModal={model.modalState.openPurgeModal}
         openRenameModal={model.modalState.openRenameModal}
+        openSearchInContainer={openSearchInContainer}
         purgeDocument={model.purgeDocument}
         triggerUpload={toolbarUpload.triggerUpload}
       />

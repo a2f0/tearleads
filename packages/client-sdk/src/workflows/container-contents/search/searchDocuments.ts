@@ -1,0 +1,232 @@
+import { ensureContainerTables } from "../../../data/persistence/container-contents/containerPersistence";
+import { sqlDocumentsPersistence } from "../../../data/persistence/documents/documentsPersistence";
+import { DOCUMENT_SEARCH_CONTENT_TABLE } from "../../../data/sqlite/schema/documentSearchSchema";
+import type { ExecSql, SqlRow } from "../../../data/sqlite/sqlSchema";
+import { ensureDocumentSearchSchema } from "../../documents";
+import { hydratedProjectionSql } from "../documentQueries/hydrationSql";
+import { mapContainerContentsDocumentSyncStateRow } from "../documentQueries/rows";
+import { getContainerContentsDocumentPendingStateCtes } from "../documentQueries/sql";
+import {
+  buildHybridMatchesCte,
+  buildOrderBySql,
+  buildScopeCandidatesSql,
+  countUnhydratedDocumentsInScope,
+} from "./searchDocumentsSql";
+import { parseHybridSearchQuery } from "./searchQueryParser";
+import {
+  buildDocumentSearchSnippet,
+  highlightSearchText,
+} from "./searchSnippets";
+import type {
+  DocumentSearchInput,
+  DocumentSearchResult,
+  DocumentSearchResultRow,
+  DocumentSearchSort,
+} from "./searchTypes";
+
+const DEFAULT_SEARCH_LIMIT = 50;
+const MAX_SEARCH_LIMIT = 200;
+const DEFAULT_SEARCH_SORT: DocumentSearchSort = {
+  direction: "asc",
+  key: "relevance",
+};
+
+function readString(row: SqlRow, key: string): string {
+  const value = row[key];
+  return typeof value === "string" ? value : "";
+}
+
+function readNullableString(row: SqlRow, key: string): string | null {
+  const value = row[key];
+  return typeof value === "string" && value.length > 0 ? value : null;
+}
+
+function readNumber(row: SqlRow | undefined, key: string): number {
+  const value = row?.[key];
+  return typeof value === "number" && Number.isFinite(value) ? value : 0;
+}
+
+function normalizeLimit(value: number | undefined): number {
+  if (value === undefined || !Number.isFinite(value)) {
+    return DEFAULT_SEARCH_LIMIT;
+  }
+  return Math.min(MAX_SEARCH_LIMIT, Math.max(0, Math.floor(value)));
+}
+
+function normalizeOffset(value: number | undefined): number {
+  if (value === undefined || !Number.isFinite(value)) {
+    return 0;
+  }
+  return Math.max(0, Math.floor(value));
+}
+
+function normalizeSort(
+  sort: DocumentSearchSort | undefined,
+): DocumentSearchSort {
+  if (!sort) {
+    return DEFAULT_SEARCH_SORT;
+  }
+  if (
+    (sort.direction !== "asc" && sort.direction !== "desc") ||
+    (sort.key !== "relevance" &&
+      sort.key !== "modified" &&
+      sort.key !== "name" &&
+      sort.key !== "type")
+  ) {
+    return DEFAULT_SEARCH_SORT;
+  }
+  return sort;
+}
+
+function mapSearchResultRow(
+  row: SqlRow,
+  highlightTerms: ReadonlyArray<string>,
+): DocumentSearchResultRow {
+  const title = readString(row, "title");
+  return {
+    containerId: readString(row, "container_id"),
+    documentId: readNullableString(row, "document_id"),
+    documentKind: readString(row, "document_kind"),
+    linkedContainerCount: Math.max(
+      1,
+      readNumber(row, "linked_container_count"),
+    ),
+    localId: readString(row, "local_id"),
+    matchSource: readNumber(row, "match_tier") === 0 ? "word" : "trigram",
+    snippet: buildDocumentSearchSnippet({
+      attachmentText: readString(row, "attachment_text"),
+      bodyText: readString(row, "body_text"),
+      structuredText: readString(row, "structured_text"),
+      terms: highlightTerms,
+    }),
+    syncState: mapContainerContentsDocumentSyncStateRow(row),
+    title,
+    titleSegments: highlightSearchText(title, highlightTerms),
+    updatedAt: readString(row, "updated_at"),
+  };
+}
+
+/**
+ * Search hydrated local Loro documents using the encrypted hybrid SQLite FTS5
+ * index (`unicode61` word/prefix matches ranked ahead of `trigram` mid-token
+ * substring matches), scoped either globally across accessible folders or to a
+ * single container (and optionally its subfolders).
+ */
+export async function searchLocalDocuments(
+  input: DocumentSearchInput & {
+    readonly execSql?: ExecSql | null | undefined;
+  },
+): Promise<DocumentSearchResult> {
+  const { execSql } = input;
+  if (!execSql) {
+    return { rows: [], totalCount: 0, unhydratedDocumentCount: 0 };
+  }
+
+  await ensureContainerTables(execSql);
+  await sqlDocumentsPersistence.ensureSchema(execSql);
+  await ensureDocumentSearchSchema(execSql);
+
+  const documentKinds = Array.from(new Set(input.documentKinds ?? []));
+  const parsed = parseHybridSearchQuery(input.query);
+  const unhydratedDocumentCount = await countUnhydratedDocumentsInScope(
+    execSql,
+    input.scope,
+    documentKinds,
+  );
+  if (parsed.isEmpty) {
+    return { rows: [], totalCount: 0, unhydratedDocumentCount };
+  }
+
+  const limit = normalizeLimit(input.limit);
+  const offset = normalizeOffset(input.offset);
+  const sort = normalizeSort(input.sort);
+  const candidates = buildScopeCandidatesSql(input.scope, documentKinds);
+  const matches = buildHybridMatchesCte(parsed);
+  const trigramShortTermChecks = parsed.shortTerms.map(
+    () =>
+      "INSTR(LOWER(sc.title || ' ' || sc.structured_text || ' ' || sc.attachment_text || ' ' || sc.body_text), ?) > 0",
+  );
+  const trigramShortTermFilterSql =
+    parsed.trigramMatchExpr !== null && trigramShortTermChecks.length > 0
+      ? `AND (hm.match_tier = 0 OR (${trigramShortTermChecks.join(" AND ")}))`
+      : "";
+  const trigramShortTermBind =
+    parsed.trigramMatchExpr !== null ? parsed.shortTerms : [];
+  const sharedCtes = `
+    WITH RECURSIVE
+      ${candidates.ctesSql},
+      ${matches.cteSql},
+      matched_documents AS (
+        SELECT
+          d.local_id AS local_id,
+          d.document_id AS document_id,
+          sd.container_id AS container_id,
+          sd.linked_container_count AS linked_container_count,
+          d.document_kind AS document_kind,
+          d.title AS title,
+          d.updated_at AS updated_at,
+          sc.structured_text AS structured_text,
+          sc.attachment_text AS attachment_text,
+          sc.body_text AS body_text,
+          hm.match_tier AS match_tier,
+          hm.rank_score AS rank_score
+        FROM hybrid_matches hm
+        INNER JOIN "${DOCUMENT_SEARCH_CONTENT_TABLE}" sc ON sc.rowid = hm.search_rowid
+        INNER JOIN scoped_documents sd ON sd.local_id = sc.local_id
+        INNER JOIN document_projection d ON d.local_id = sd.local_id
+        WHERE ${hydratedProjectionSql("d.local_id", "documents")}
+          ${trigramShortTermFilterSql}
+      )
+  `;
+  const sharedBind = [
+    ...candidates.bind,
+    ...matches.bind,
+    ...trigramShortTermBind,
+  ];
+
+  const countRows = await execSql(
+    `${sharedCtes}
+     SELECT COUNT(*) AS total_count FROM matched_documents`,
+    sharedBind,
+  );
+  const totalCount = readNumber(countRows[0], "total_count");
+  if (limit === 0 || offset >= totalCount) {
+    return { rows: [], totalCount, unhydratedDocumentCount };
+  }
+
+  const pageRows = await execSql(
+    `${sharedCtes},
+     ${getContainerContentsDocumentPendingStateCtes()}
+     SELECT
+       m.local_id AS local_id,
+       m.document_id AS document_id,
+       m.container_id AS container_id,
+       m.linked_container_count AS linked_container_count,
+       m.document_kind AS document_kind,
+       m.title AS title,
+       m.updated_at AS updated_at,
+       m.structured_text AS structured_text,
+       m.attachment_text AS attachment_text,
+       m.body_text AS body_text,
+       m.match_tier AS match_tier,
+       m.rank_score AS rank_score,
+       COALESCE(document_updates.pending_update_count, 0) AS pending_update_count,
+       COALESCE(document_attachments.pending_attachment_count, 0) AS pending_attachment_count,
+       COALESCE(document_attachments.pending_attachment_bytes, 0) AS pending_attachment_bytes,
+       NULL AS sync_last_error
+     FROM matched_documents m
+     LEFT JOIN document_pending_update_counts document_updates
+       ON document_updates.local_id = m.local_id
+     LEFT JOIN document_pending_attachment_counts document_attachments
+       ON document_attachments.local_id = m.local_id
+     ORDER BY ${buildOrderBySql(sort)}
+     LIMIT ? OFFSET ?`,
+    [...sharedBind, limit, offset],
+  );
+
+  return {
+    rows: pageRows.map((row) => mapSearchResultRow(row, parsed.highlightTerms)),
+    totalCount,
+    unhydratedDocumentCount,
+  };
+}

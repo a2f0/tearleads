@@ -28,6 +28,7 @@ const TEST_MINI_APPS = {
   notes: { createComponent: () => EmptyMiniApp, title: "Notes" },
   "org-manager": { createComponent: () => EmptyMiniApp, title: "Org Manager" },
   root: { createComponent: () => () => null, title: "Root" },
+  search: { createComponent: () => EmptyMiniApp, title: "Search" },
   "shared-with-me": { createComponent: () => EmptyMiniApp, title: "Shared" },
   "system-monitor": {
     createComponent: () => EmptyMiniApp,

@@ -35,6 +35,7 @@ import {
   resolveDocumentSaveTimestamp,
   saveDocumentRows,
 } from "./documentRows";
+import { deleteDocumentSearchIndexInTransaction } from "./documentSearchIndexPersistence";
 import { queueDocumentAttachmentStorageKeys } from "./orphanSideRows";
 
 function buildDiscardShellDocument(
@@ -197,6 +198,7 @@ async function saveDiscardShell(input: {
     execSql: lockedExecSql,
     localId,
   });
+  await deleteDocumentSearchIndexInTransaction(lockedExecSql, localId);
   const updatedAt = await resolveDocumentSaveTimestamp({
     document: shellDocument,
     tx,

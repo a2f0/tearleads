@@ -1,0 +1,127 @@
+import type { Icon } from "@phosphor-icons/react";
+import type { StoredDocumentKind } from "@tearleads/client-sdk";
+import type { ReactNode } from "react";
+import { MiniAppItemThumb } from "../../../components/mini-app/item-view/MiniAppItemThumb";
+import { getDocumentTypeIcon } from "../../../document-types/registry";
+import { DocumentAvatarImage } from "../../../document-types/shared/avatar/DocumentAvatarImage";
+import type { AvatarUrlById } from "../../../document-types/shared/avatar/useAvatarUrls";
+import { getViewerRelativeContactDocumentLabel } from "../../../stores/contacts/contactLabels";
+import { getContainerIcon } from "../containers/containerIcons";
+import { getDocumentAvatar } from "./documentAvatar";
+
+export type SharedVisualItem =
+  | {
+      readonly icon?: string | null | undefined;
+      readonly itemKind: "container";
+      readonly name: string;
+    }
+  | {
+      readonly documentKind: StoredDocumentKind;
+      readonly itemKind: "document";
+      readonly localId: string;
+      readonly name: string;
+    };
+
+export type SharedItemVisualSize = "fill" | "inline" | "summary";
+
+const ITEM_GLYPH_SIZES: Readonly<
+  Record<SharedItemVisualSize, number | string>
+> = {
+  fill: "100%",
+  inline: 16,
+  summary: 32,
+};
+
+export function getSharedItemDisplayName(ctx: {
+  currentSelfContactLocalId: string | null | undefined;
+  currentSigningFingerprint: string | null | undefined;
+  currentUserId: string | null | undefined;
+  row: SharedVisualItem;
+}): string {
+  const { row } = ctx;
+  if (row.itemKind !== "document") {
+    return row.name;
+  }
+
+  return getViewerRelativeContactDocumentLabel({
+    currentSelfContactLocalId: ctx.currentSelfContactLocalId,
+    currentSigningFingerprint: ctx.currentSigningFingerprint,
+    currentUserId: ctx.currentUserId,
+    documentKind: row.documentKind,
+    fallbackLabel: row.name,
+    localId: row.localId,
+  });
+}
+
+function resolveSharedItemIcon(row: SharedVisualItem): {
+  containerIcon: string | null;
+  Icon: Icon;
+  name: string;
+} {
+  if (row.itemKind === "container") {
+    const containerIcon = getContainerIcon({
+      icon: row.icon,
+      isOpen: false,
+    });
+    return {
+      containerIcon: containerIcon.containerIcon,
+      Icon: containerIcon.Component,
+      name: containerIcon.name,
+    };
+  }
+
+  return {
+    containerIcon: null,
+    Icon: getDocumentTypeIcon(row.documentKind),
+    name: row.documentKind,
+  };
+}
+
+export function renderSharedItemVisual(
+  ctx: {
+    avatarUrlByLocalId: AvatarUrlById;
+    row: SharedVisualItem;
+  },
+  size: SharedItemVisualSize,
+): ReactNode {
+  const { row } = ctx;
+  const itemIcon = resolveSharedItemIcon(row);
+  const ItemIcon = itemIcon.Icon;
+  const avatar =
+    row.itemKind === "document"
+      ? getDocumentAvatar(row, ctx.avatarUrlByLocalId)
+      : null;
+
+  return avatar ? (
+    <DocumentAvatarImage
+      fallbackIcon={avatar.fallbackIcon}
+      imageUrl={avatar.imageUrl}
+      size={size === "inline" ? "small" : "medium"}
+    />
+  ) : (
+    <ItemIcon
+      aria-hidden="true"
+      className="explorer-item-icon"
+      data-container-icon={itemIcon.containerIcon ?? undefined}
+      data-icon={itemIcon.name}
+      focusable="false"
+      size={ITEM_GLYPH_SIZES[size]}
+      weight="regular"
+    />
+  );
+}
+
+export function renderSharedItemRowVisual(
+  ctx: {
+    avatarUrlByLocalId: AvatarUrlById;
+    largeRows: boolean;
+    row: SharedVisualItem;
+  },
+  size: Exclude<SharedItemVisualSize, "fill">,
+): ReactNode {
+  return ctx.largeRows ? (
+    <MiniAppItemThumb>{renderSharedItemVisual(ctx, "fill")}</MiniAppItemThumb>
+  ) : (
+    renderSharedItemVisual(ctx, size)
+  );
+}

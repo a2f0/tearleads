@@ -259,6 +259,14 @@ export const subsystems: readonly Subsystem[] = [
     paths: [`${app}/mini-apps/explorer/`, `${app}/stores/explorer/`],
   },
   {
+    name: "Search",
+    package: "app",
+    responsibility:
+      "The client-side document search mini-app: global and current-folder hybrid FTS5 search UI, snippet highlights, filters, and Explorer hand-off.",
+    seam: "mini-apps/search",
+    paths: [`${app}/mini-apps/search/`],
+  },
+  {
     name: "Notes",
     package: "app",
     responsibility:

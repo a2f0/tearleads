@@ -1,0 +1,150 @@
+import { describe, expect, test } from "bun:test";
+import type { DocumentSearchResultRow } from "@tearleads/client-sdk";
+import {
+  getNextSearchSort,
+  INITIAL_SEARCH_BACKFILL_STATE,
+  INITIAL_SEARCH_QUERY_STATE,
+  transitionSearchBackfillState,
+  transitionSearchQueryState,
+} from "./searchStateMachine";
+
+const SAMPLE_ROW: DocumentSearchResultRow = {
+  containerId: "folder-1",
+  documentId: null,
+  documentKind: "note",
+  linkedContainerCount: 1,
+  localId: "doc-1",
+  matchSource: "word",
+  snippet: null,
+  syncState: {
+    lastError: null,
+    pendingAttachmentBytes: 0,
+    pendingAttachmentCount: 0,
+    pendingUpdateCount: 0,
+    status: "synced",
+  },
+  title: "Q4 Budget",
+  titleSegments: [{ highlighted: true, text: "Q4 Budget" }],
+  updatedAt: "2026-01-01T00:00:00.000Z",
+};
+
+describe("searchStateMachine", () => {
+  test("ignores stale resolve/fail events from superseded requests", () => {
+    let state = transitionSearchQueryState(INITIAL_SEARCH_QUERY_STATE, {
+      requestId: 1,
+      type: "start",
+    });
+    state = transitionSearchQueryState(state, {
+      requestId: 2,
+      type: "start",
+    });
+
+    // Stale response from request 1 must be ignored.
+    const afterStale = transitionSearchQueryState(state, {
+      offset: 0,
+      requestId: 1,
+      rows: [SAMPLE_ROW],
+      totalCount: 1,
+      type: "resolve",
+      unhydratedDocumentCount: 0,
+    });
+    expect(afterStale).toBe(state);
+
+    // Current response from request 2 transitions to ready.
+    const ready = transitionSearchQueryState(afterStale, {
+      offset: 0,
+      requestId: 2,
+      rows: [SAMPLE_ROW],
+      totalCount: 1,
+      type: "resolve",
+      unhydratedDocumentCount: 3,
+    });
+    expect(ready).toEqual({
+      offset: 0,
+      requestId: 2,
+      rows: [SAMPLE_ROW],
+      status: "ready",
+      totalCount: 1,
+      unhydratedDocumentCount: 3,
+    });
+
+    // Starting request 3 preserves previous rows while loading.
+    const searchingAgain = transitionSearchQueryState(ready, {
+      requestId: 3,
+      type: "start",
+    });
+    expect(searchingAgain).toMatchObject({
+      previousRows: [SAMPLE_ROW],
+      previousTotalCount: 1,
+      requestId: 3,
+      status: "searching",
+    });
+
+    // Failure keeps previous rows available and captures error message.
+    const failed = transitionSearchQueryState(searchingAgain, {
+      message: "SQLite busy",
+      requestId: 3,
+      type: "fail",
+    });
+    expect(failed).toMatchObject({
+      message: "SQLite busy",
+      previousRows: [SAMPLE_ROW],
+      status: "error",
+    });
+
+    // Clear returns cleanly to idle.
+    expect(
+      transitionSearchQueryState(failed, {
+        type: "clear",
+        unhydratedDocumentCount: 2,
+      }),
+    ).toEqual({
+      status: "idle",
+      unhydratedDocumentCount: 2,
+    });
+  });
+
+  test("tracks backfill indexing progress and completion", () => {
+    const indexing = transitionSearchBackfillState(
+      INITIAL_SEARCH_BACKFILL_STATE,
+      { indexedCount: 5, totalCount: 20, type: "progress" },
+    );
+    expect(indexing).toEqual({
+      indexedCount: 5,
+      status: "indexing",
+      totalCount: 20,
+    });
+
+    const autoReady = transitionSearchBackfillState(indexing, {
+      indexedCount: 20,
+      totalCount: 20,
+      type: "progress",
+    });
+    expect(autoReady).toEqual({
+      indexedCount: 20,
+      status: "ready",
+      totalCount: 20,
+    });
+  });
+
+  test("toggles sort direction appropriately per sort key", () => {
+    expect(
+      getNextSearchSort({ direction: "asc", key: "relevance" }, "modified"),
+    ).toEqual({
+      direction: "desc",
+      key: "modified",
+    });
+    expect(
+      getNextSearchSort({ direction: "desc", key: "modified" }, "modified"),
+    ).toEqual({
+      direction: "asc",
+      key: "modified",
+    });
+    expect(
+      getNextSearchSort({ direction: "asc", key: "name" }, "relevance"),
+    ).toEqual({
+      direction: "asc",
+      key: "relevance",
+    });
+  });
+});

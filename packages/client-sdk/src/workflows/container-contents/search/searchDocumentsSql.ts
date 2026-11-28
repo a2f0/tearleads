@@ -1,0 +1,285 @@
+import { HIDDEN_DOCUMENT_SUMMARY_KINDS } from "../../../data/documents/documentSummary";
+import {
+  DOCUMENT_SEARCH_FTS_TRIGRAM_TABLE,
+  DOCUMENT_SEARCH_FTS_WORD_TABLE,
+} from "../../../data/sqlite/schema/documentSearchSchema";
+import type { ExecSql, SqlRow } from "../../../data/sqlite/sqlSchema";
+import { hydratedProjectionSql } from "../documentQueries/hydrationSql";
+import type { ParsedHybridSearchQuery } from "./searchQueryParser";
+import type { DocumentSearchScope, DocumentSearchSort } from "./searchTypes";
+
+function readNumber(row: SqlRow | undefined, key: string): number {
+  const value = row?.[key];
+  return typeof value === "number" && Number.isFinite(value) ? value : 0;
+}
+
+function buildScopedContainersCte(scope: DocumentSearchScope): {
+  readonly bind: (string | number)[];
+  readonly cteSql: string;
+} {
+  if (scope.kind === "folder") {
+    const includeSubfolders = scope.includeSubfolders !== false;
+    if (!includeSubfolders) {
+      return {
+        bind: [scope.containerId],
+        cteSql: `
+          scoped_containers(id) AS (
+            SELECT c.id
+            FROM containers c
+            WHERE c.id = ?
+              AND ${hydratedProjectionSql("c.id", "container-metadata")}
+          )
+        `,
+      };
+    }
+
+    return {
+      bind: [scope.containerId],
+      cteSql: `
+        scoped_containers(id) AS (
+          SELECT c.id
+          FROM containers c
+          WHERE c.id = ?
+            AND ${hydratedProjectionSql("c.id", "container-metadata")}
+          UNION ALL
+          SELECT child.id
+          FROM containers child
+          INNER JOIN scoped_containers parent ON child.parent_id = parent.id
+          WHERE ${hydratedProjectionSql("child.id", "container-metadata")}
+        )
+      `,
+    };
+  }
+
+  const bind: (string | number)[] = [];
+  const trashIds =
+    scope.includeTrash === true
+      ? []
+      : Array.from(new Set(scope.trashContainerIds ?? []));
+  const trashCte =
+    trashIds.length > 0
+      ? `
+        excluded_trash_containers(id) AS (
+          SELECT id FROM containers WHERE id IN (${trashIds.map(() => "?").join(", ")})
+          UNION ALL
+          SELECT child.id
+          FROM containers child
+          INNER JOIN excluded_trash_containers parent ON child.parent_id = parent.id
+        ),
+      `
+      : "";
+  bind.push(...trashIds);
+
+  const conditions = [hydratedProjectionSql("c.id", "container-metadata")];
+  if (trashIds.length > 0) {
+    conditions.push("c.id NOT IN (SELECT id FROM excluded_trash_containers)");
+  }
+  if (scope.organizationId) {
+    conditions.push("c.organization_id = ?");
+    bind.push(scope.organizationId);
+  }
+
+  return {
+    bind,
+    cteSql: `
+      ${trashCte}
+      scoped_containers(id) AS (
+        SELECT c.id
+        FROM containers c
+        WHERE ${conditions.join(" AND ")}
+      )
+    `,
+  };
+}
+
+export function buildHybridMatchesCte(parsed: ParsedHybridSearchQuery): {
+  readonly bind: (string | number)[];
+  readonly cteSql: string;
+} {
+  const cteParts: string[] = [];
+  const unionParts: string[] = [];
+  const bind: (string | number)[] = [];
+
+  if (parsed.wordMatchExpr !== null) {
+    cteParts.push(`
+      word_matches AS MATERIALIZED (
+        SELECT
+          rowid AS search_rowid,
+          0 AS match_tier,
+          bm25("${DOCUMENT_SEARCH_FTS_WORD_TABLE}", 10.0, 4.0, 3.0, 2.0) AS rank_score
+        FROM "${DOCUMENT_SEARCH_FTS_WORD_TABLE}"
+        WHERE "${DOCUMENT_SEARCH_FTS_WORD_TABLE}" MATCH ?
+      )
+    `);
+    unionParts.push(
+      "SELECT search_rowid, match_tier, rank_score FROM word_matches",
+    );
+    bind.push(parsed.wordMatchExpr);
+  }
+
+  if (parsed.trigramMatchExpr !== null) {
+    cteParts.push(`
+      trigram_matches AS MATERIALIZED (
+        SELECT
+          rowid AS search_rowid,
+          1 AS match_tier,
+          bm25("${DOCUMENT_SEARCH_FTS_TRIGRAM_TABLE}", 10.0, 4.0, 3.0, 2.0) AS rank_score
+        FROM "${DOCUMENT_SEARCH_FTS_TRIGRAM_TABLE}"
+        WHERE "${DOCUMENT_SEARCH_FTS_TRIGRAM_TABLE}" MATCH ?
+      )
+    `);
+    unionParts.push(
+      "SELECT search_rowid, match_tier, rank_score FROM trigram_matches",
+    );
+    bind.push(parsed.trigramMatchExpr);
+  }
+
+  if (unionParts.length === 1) {
+    return {
+      bind,
+      cteSql: `
+        ${cteParts[0]},
+        hybrid_matches AS (
+          ${unionParts[0]}
+        )
+      `,
+    };
+  }
+
+  return {
+    bind,
+    cteSql: `
+      ${cteParts.join(",\n      ")},
+      hybrid_matches AS (
+        SELECT
+          search_rowid,
+          MIN(match_tier) AS match_tier,
+          COALESCE(
+            MIN(CASE WHEN match_tier = 0 THEN rank_score END),
+            MIN(rank_score)
+          ) AS rank_score
+        FROM (
+          ${unionParts.join("\n          UNION ALL\n")}
+        )
+        GROUP BY search_rowid
+      )
+    `,
+  };
+}
+
+export function buildOrderBySql(sort: DocumentSearchSort): string {
+  const direction = sort.direction === "desc" ? "DESC" : "ASC";
+  switch (sort.key) {
+    case "modified":
+      return `updated_at ${direction}, title COLLATE NOCASE ASC, local_id ASC`;
+    case "name":
+      return `title COLLATE NOCASE ${direction}, updated_at DESC, local_id ASC`;
+    case "type":
+      return `document_kind COLLATE NOCASE ${direction}, title COLLATE NOCASE ASC, local_id ASC`;
+    case "relevance":
+      return "match_tier ASC, rank_score ASC, updated_at DESC, title COLLATE NOCASE ASC, local_id ASC";
+  }
+}
+
+function hiddenKindsBindSql(): {
+  readonly bind: string[];
+  readonly sql: string;
+} {
+  const kinds = [...HIDDEN_DOCUMENT_SUMMARY_KINDS];
+  return {
+    bind: kinds,
+    sql: kinds.map(() => "?").join(", "),
+  };
+}
+
+export function buildScopeCandidatesSql(
+  scope: DocumentSearchScope,
+  documentKinds: ReadonlyArray<string>,
+): {
+  readonly bind: (string | number)[];
+  readonly ctesSql: string;
+} {
+  const scopedContainers = buildScopedContainersCte(scope);
+  const hiddenKinds = hiddenKindsBindSql();
+  const bind: (string | number)[] = [...scopedContainers.bind];
+  const kindFilter =
+    documentKinds.length > 0
+      ? `AND d.document_kind IN (${documentKinds.map(() => "?").join(", ")})`
+      : "";
+  const hiddenAndKindBind = [...hiddenKinds.bind, ...documentKinds];
+  bind.push(...hiddenAndKindBind, ...hiddenAndKindBind);
+
+  const ctesSql = `
+    ${scopedContainers.cteSql},
+    scoped_placements AS (
+      SELECT
+        d.local_id AS local_id,
+        d.container_id AS container_id,
+        1 AS is_primary
+      FROM document_projection d
+      INNER JOIN scoped_containers sc ON sc.id = d.container_id
+      WHERE d.document_kind NOT IN (${hiddenKinds.sql})
+        ${kindFilter}
+        AND NOT EXISTS (
+          SELECT 1
+          FROM container_document_tombstone_holds hold
+          WHERE hold.document_id = d.document_id
+            AND hold.container_id = d.container_id
+            AND hold.hidden = 1
+        )
+
+      UNION ALL
+
+      SELECT
+        d.local_id AS local_id,
+        linked.container_id AS container_id,
+        0 AS is_primary
+      FROM document_container_projection linked
+      INNER JOIN scoped_containers sc ON sc.id = linked.container_id
+      INNER JOIN document_projection d ON d.document_id = linked.document_id
+      WHERE d.document_kind NOT IN (${hiddenKinds.sql})
+        ${kindFilter}
+        AND (d.container_id IS NULL OR d.container_id != linked.container_id)
+        AND NOT EXISTS (
+          SELECT 1
+          FROM container_document_tombstone_holds hold
+          WHERE hold.document_id = linked.document_id
+            AND hold.container_id = linked.container_id
+            AND hold.hidden = 1
+        )
+    ),
+    scoped_documents AS (
+      SELECT
+        local_id,
+        COALESCE(
+          MIN(CASE WHEN is_primary = 1 THEN container_id END),
+          MIN(container_id)
+        ) AS container_id,
+        COUNT(DISTINCT container_id) AS linked_container_count
+      FROM scoped_placements
+      GROUP BY local_id
+    )
+  `;
+
+  return { bind, ctesSql };
+}
+
+export async function countUnhydratedDocumentsInScope(
+  execSql: ExecSql,
+  scope: DocumentSearchScope,
+  documentKinds: ReadonlyArray<string>,
+): Promise<number> {
+  const candidates = buildScopeCandidatesSql(scope, documentKinds);
+  const rows = await execSql(
+    `WITH RECURSIVE ${candidates.ctesSql}
+     SELECT COUNT(*) AS unhydrated_count
+     FROM scoped_documents sd
+     INNER JOIN documents stored
+       ON stored.app_kind = 'documents'
+       AND stored.local_id = sd.local_id
+     WHERE stored.document_id IS NOT NULL
+       AND stored.snapshot_end_version = ''`,
+    candidates.bind,
+  );
+  return readNumber(rows[0], "unhydrated_count");
+}

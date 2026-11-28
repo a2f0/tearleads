@@ -9,6 +9,7 @@ import {
   type DocumentProjectorRegistryInput,
   readStoredDocumentState,
 } from "../../data/documents/documentKinds";
+import { extractStoredDocumentSearchProjection } from "../../data/documents/documentSearchExtractor";
 import type {
   DocumentPlacementCleanup,
   DocumentsPersistence,
@@ -389,6 +390,10 @@ async function commitOnePreparedDocumentMutation(input: {
       record,
       updatedAt,
     });
+  const searchProjection = extractStoredDocumentSearchProjection(
+    persistInput.currentDoc,
+    input.documentProjectors,
+  );
   if (!mutation.mutationCurrentRecord) {
     const savedAt = await createInitialDocumentRows({
       currentDoc: persistInput.currentDoc,
@@ -396,6 +401,7 @@ async function commitOnePreparedDocumentMutation(input: {
       pendingUpdate: persistInput.pendingUpdate,
       persistence: persistInput.persistence,
       record,
+      searchProjection,
       stillCurrent: persistInput.canStartDurableMutation,
       saveClientProjection,
     });
@@ -414,33 +420,20 @@ async function commitOnePreparedDocumentMutation(input: {
       attachmentNames: serializeDocumentAttachmentNames(
         persistInput.currentDoc,
       ),
+      attachmentRemoval: persistInput.attachmentRemoval,
+      attachmentStaging: persistInput.attachmentStaging,
       clearSyncFailure: persistInput.clearSyncFailure,
       committedVersions: persistInput.committedVersions,
-      ...(persistInput.attachmentRemoval
-        ? { attachmentRemoval: persistInput.attachmentRemoval }
-        : {}),
-      ...(persistInput.attachmentStaging
-        ? { attachmentStaging: persistInput.attachmentStaging }
-        : {}),
       document: record,
       expectedRecord: mutation.mutationCurrentRecord,
-      ...(persistInput.historyCheckpoint
-        ? { historyCheckpoint: persistInput.historyCheckpoint }
-        : {}),
-      ...(persistInput.historyUpdateOrigin
-        ? { historyUpdateOrigin: persistInput.historyUpdateOrigin }
-        : {}),
-      ...(persistInput.historyUpdates
-        ? { historyUpdates: persistInput.historyUpdates }
-        : {}),
-      ...(persistInput.pendingUpdate
-        ? { pendingUpdate: persistInput.pendingUpdate }
-        : {}),
+      historyCheckpoint: persistInput.historyCheckpoint,
+      historyUpdateOrigin: persistInput.historyUpdateOrigin,
+      historyUpdates: persistInput.historyUpdates,
+      pendingUpdate: persistInput.pendingUpdate,
+      searchProjection,
       settleAcceptedPendingOnConflict:
         persistInput.expectedSyncState !== undefined,
-      ...(persistInput.canStartDurableMutation
-        ? { stillCurrent: persistInput.canStartDurableMutation }
-        : {}),
+      stillCurrent: persistInput.canStartDurableMutation,
     },
     async (transactionExecSql, updatedAt) => {
       await saveClientProjection(transactionExecSql, updatedAt);

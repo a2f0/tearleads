@@ -12,6 +12,7 @@ import { IdentityManagerApp } from "./identity-manager/IdentityManagerApp";
 import { createNotesWindowComponent } from "./notes/NotesApp";
 import { OrgManagerApp } from "./org-manager/OrgManagerApp";
 import { RootApp } from "./root/RootApp";
+import { SearchApp } from "./search/SearchApp";
 import { SettingsApp } from "./settings/SettingsApp";
 import { SharedWithMeApp } from "./shared-with-me/SharedWithMeApp";
 import { SystemMonitorApp } from "./system-monitor/SystemMonitorApp";
@@ -68,6 +69,12 @@ export const MINI_APPS: Readonly<Record<MiniAppId, MiniAppDefinition>> = {
     createComponent: () => RootApp,
     icon: MINI_APP_ICONS.root,
     title: MINI_APP_TITLES.root,
+  },
+  search: {
+    createComponent: () => SearchApp,
+    icon: MINI_APP_ICONS.search,
+    initialShowSidebar: false,
+    title: MINI_APP_TITLES.search,
   },
   "shared-with-me": {
     createComponent: () => SharedWithMeApp,

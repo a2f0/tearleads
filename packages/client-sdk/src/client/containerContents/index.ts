@@ -1,4 +1,3 @@
-import { DEFAULT_DOCUMENT_KIND } from "../../data/documents/documentConstants";
 import type { DocumentSummary } from "../../data/documents/documentSummary";
 import {
   type ContainerContentsStore,
@@ -6,7 +5,6 @@ import {
   getOrCreateContainerContentsStore,
 } from "../../stores/container-contents";
 import { openDocumentStore } from "../../stores/documents";
-import { relinkDocumentStoreWithCommitSideEffect } from "../../stores/documents/documentStore/internalRelink";
 import { loadReaderDocumentEditAttribution } from "../../workflows/container-contents/attribution/attributionVoids";
 import {
   type DocumentAttributionRangesInput,
@@ -17,15 +15,6 @@ import {
   type ContainerDocumentQueries,
   createContainerDocumentQueriesFromRuntime,
 } from "../../workflows/container-contents/documentQueries";
-import {
-  activateDocumentLink,
-  addDocumentLink,
-  canMutateDocumentLink,
-  canMutateLocalDocumentLink,
-  type DocumentStructuralMutationHost,
-  moveDocumentLink,
-  removeDocumentLink,
-} from "../../workflows/container-contents/documentQueries/documentStructure";
 import {
   type BlobInfoInput,
   type BlobInfoList,
@@ -39,17 +28,20 @@ import {
   type DocumentInfo,
   loadDocumentInfo,
 } from "../../workflows/container-contents/info/documentInfo";
-import { createContainerContentsDocumentProjectionUserKeyResolver } from "../../workflows/container-contents/projectionKeys";
 import {
   type ContainerContentsStoreWorkflowRuntime,
   createContainerContentsDocumentsRuntime,
 } from "../../workflows/container-contents/runtime";
+import {
+  type DocumentSearchInput,
+  type DocumentSearchResult,
+  searchLocalDocuments,
+} from "../../workflows/container-contents/search";
 import { createContainerDocumentObjectSyncState } from "../../workflows/container-contents/syncState";
 import {
-  purgeLocalContainerDocument,
-  purgeRemoteContainerDocument,
-} from "../../workflows/container-contents/tombstones/documentPurge";
-import type { DocumentsWorkflowRuntime } from "../../workflows/documents";
+  backfillDocumentSearchIndex,
+  type DocumentSearchBackfillStatus,
+} from "../../workflows/documents";
 import {
   createOrganizationReadModelCoordinator,
   type OrganizationReadModelCoordinator,
@@ -59,6 +51,7 @@ import type {
   InternalWorkflowRuntimeInput,
 } from "../runtime/workflowRuntime";
 import { discoverContainerDocumentsForRuntime } from "./documentDiscovery";
+import { createContainerDocumentLinks } from "./documentLinks";
 import { createStoreRuntime } from "./storeRuntime";
 
 export { createStoreRuntime as createContainerContentsStoreRuntime };
@@ -68,9 +61,7 @@ import type {
   ContainerDocumentLinks,
   ContainerInfoInput,
   DocumentInfoInput,
-  MergeDocumentSummary,
-  MoveDocumentToContainerInput,
-  OpenContainerDocumentInput,
+  EnsureDocumentSearchIndexOptions,
 } from "./types";
 
 export type {
@@ -117,15 +108,32 @@ export type {
   PendingWriteQueueOperationStatus,
 } from "../../workflows/container-contents/pendingWrites";
 export type {
+  DocumentSearchInput,
+  DocumentSearchMatchField,
+  DocumentSearchResult,
+  DocumentSearchResultRow,
+  DocumentSearchScope,
+  DocumentSearchSnippet,
+  DocumentSearchSnippetSegment,
+  DocumentSearchSort,
+  DocumentSearchSortDirection,
+  DocumentSearchSortKey,
+} from "../../workflows/container-contents/search";
+export type {
   ContainerDocumentObjectSyncState,
   ContainerDocumentObjectSyncStatus,
 } from "../../workflows/container-contents/syncState";
+export type {
+  DocumentSearchBackfillProgress,
+  DocumentSearchBackfillStatus,
+} from "../../workflows/documents";
 export type {
   ContainerContents,
   ContainerDocumentLinkInput,
   ContainerDocumentLinks,
   ContainerInfoInput,
   DocumentInfoInput,
+  EnsureDocumentSearchIndexOptions,
   LinkDocumentToContainerInput,
   MergeDocumentSummary,
   MoveDocumentToContainerInput,
@@ -144,72 +152,10 @@ export function createContainerContents(
   return new ContainerContentsService(runtime);
 }
 
-function createDocumentLinkHost(
-  runtime: ContainerDocumentLinks,
-  mergeDocumentSummary: MergeDocumentSummary,
-): DocumentStructuralMutationHost<DocumentsWorkflowRuntime> {
-  return {
-    documentWorkflowRuntime: runtime.documentRuntime,
-    mergeDocumentSummary,
-    openDocumentStore: (input) => {
-      const store = runtime.openDocument({
-        containerId: input.containerId,
-        documentId: input.documentId,
-        localId: input.localId,
-      });
-      return {
-        ...store,
-        relink: ({ commitSideEffect, ...relinkInput }) =>
-          commitSideEffect
-            ? relinkDocumentStoreWithCommitSideEffect(
-                store,
-                relinkInput,
-                commitSideEffect,
-              )
-            : store.relink(relinkInput),
-      };
-    },
-  };
-}
-
-function moveDocumentLinkNote(
-  input: Pick<MoveDocumentToContainerInput, "note" | "sourceContainerId">,
-): DocumentSummary {
-  if (
-    input.note.documentId &&
-    input.sourceContainerId &&
-    input.sourceContainerId !== input.note.containerId
-  ) {
-    return { ...input.note, containerId: input.sourceContainerId };
-  }
-
-  return input.note;
-}
-
 interface ContainerInfoOrganizationScope {
   readonly domainScope: InternalWorkflowRuntimeInput["state"]["domainScope"];
   readonly organizationId: string;
   readonly userId: string;
-}
-
-function openContainerDocument(
-  runtime: ContainerContentsStoreWorkflowRuntime,
-  documentRuntime: (containerId: string | null) => DocumentsWorkflowRuntime,
-  input: OpenContainerDocumentInput,
-) {
-  return openDocumentStore(
-    runtime.state.domainScope,
-    input.localId,
-    documentRuntime(input.containerId),
-    input.documentId ?? null,
-    input.initialText,
-    input.initialDocumentKind,
-    {
-      deferInitialUpdate: input.deferInitialUpdate,
-      initialRows: input.initialRows,
-      initialStructuredFields: input.initialStructuredFields,
-    },
-  );
 }
 
 function readyExecSql(
@@ -228,27 +174,6 @@ function isActiveContainerInfoOrganizationScope(
     runtime.auth.userId === scope.userId &&
     runtime.state.domainScope === scope.domainScope
   );
-}
-
-function purgeDocumentFromLinks(input: {
-  readonly document: Parameters<ContainerDocumentLinks["purgeDocument"]>[0];
-  readonly resolveProjectionUserKey: ContainerDocumentLinks["resolveProjectionUserKey"];
-  readonly runtime: ContainerDocumentLinks;
-}) {
-  const { note } = input.document;
-  if (!note.documentId) {
-    return purgeLocalContainerDocument({
-      noteId: note.id,
-      runtime: input.runtime,
-    });
-  }
-  return purgeRemoteContainerDocument({
-    documentId: note.documentId,
-    documentKind: note.documentKind ?? DEFAULT_DOCUMENT_KIND,
-    noteId: note.id,
-    resolveProjectionUserKey: input.resolveProjectionUserKey,
-    runtime: input.runtime,
-  });
 }
 
 class ContainerContentsService implements ContainerContents {
@@ -276,79 +201,10 @@ class ContainerContentsService implements ContainerContents {
   }
 
   documentLinks(): ContainerDocumentLinks {
-    const runtime = this.workflowRuntime();
-    const resolveProjectionUserKey =
-      createContainerContentsDocumentProjectionUserKeyResolver(runtime);
-    const documentRuntime = (containerId: string | null) =>
-      createContainerContentsDocumentsRuntime(runtime, containerId);
-    const documentLinks: ContainerDocumentLinks = {
-      ...runtime,
-      documentRuntime,
-      openDocument: (input) =>
-        openContainerDocument(runtime, documentRuntime, input),
-      setActiveDocumentContainer: (input) =>
-        activateDocumentLink({
-          host: createDocumentLinkHost(
-            documentLinks,
-            input.mergeDocumentSummary,
-          ),
-          note: input.note,
-          runtime: documentLinks,
-          targetContainerId: input.targetContainerId,
-        }),
-      canMutateDocumentLinks: canMutateDocumentLink(runtime),
-      canMutateUnsyncedDocumentLinks: canMutateLocalDocumentLink(runtime),
-      linkDocumentToContainer: (input) =>
-        addDocumentLink({
-          host: createDocumentLinkHost(
-            documentLinks,
-            input.mergeDocumentSummary,
-          ),
-          note: input.note,
-          runtime: documentLinks,
-          scheduleSync: () => this.openTree().requestSync(),
-          setLinkedContainerIdsForDocument:
-            input.setLinkedContainerIdsForDocument,
-          targetContainerId: input.targetContainerId,
-        }),
-      moveDocumentToContainer: (input) =>
-        moveDocumentLink({
-          expandNode: input.expandNode,
-          host: createDocumentLinkHost(
-            documentLinks,
-            input.mergeDocumentSummary,
-          ),
-          note: moveDocumentLinkNote(input),
-          replaceLinkedContainers: input.replaceLinkedContainers,
-          runtime: documentLinks,
-          scheduleSync: () => this.openTree().requestSync(),
-          setLinkedContainerIdsForDocument:
-            input.setLinkedContainerIdsForDocument,
-          targetContainerId: input.targetContainerId,
-        }),
-      purgeDocument: (document) =>
-        purgeDocumentFromLinks({
-          document,
-          resolveProjectionUserKey,
-          runtime: documentLinks,
-        }),
-      resolveProjectionUserKey,
-      unlinkDocumentFromContainer: (input) =>
-        removeDocumentLink({
-          host: createDocumentLinkHost(
-            documentLinks,
-            input.mergeDocumentSummary,
-          ),
-          note: input.note,
-          removedContainerId: input.removedContainerId,
-          runtime: documentLinks,
-          scheduleSync: () => this.openTree().requestSync(),
-          setLinkedContainerIdsForDocument:
-            input.setLinkedContainerIdsForDocument,
-        }),
-    };
-
-    return documentLinks;
+    return createContainerDocumentLinks({
+      runtime: this.workflowRuntime(),
+      scheduleSync: () => this.openTree().requestSync(),
+    });
   }
 
   discoverContainerDocuments(
@@ -461,6 +317,33 @@ class ContainerContentsService implements ContainerContents {
   listBlobInfo(input: BlobInfoInput = {}): Promise<BlobInfoList> {
     const runtime = this.runtimeService.workflowInput();
     return listBlobInfo({
+      ...input,
+      execSql: readyExecSql(runtime),
+    });
+  }
+
+  ensureDocumentSearchIndex(
+    options?: EnsureDocumentSearchIndexOptions | undefined,
+  ): Promise<DocumentSearchBackfillStatus> {
+    const runtime = this.runtimeService.workflowInput();
+    const execSql = readyExecSql(runtime);
+    if (!execSql) {
+      return Promise.resolve({
+        aborted: false,
+        indexedCount: 0,
+        indexedThisRun: 0,
+        totalCount: 0,
+      });
+    }
+    return backfillDocumentSearchIndex(execSql, {
+      ...options,
+      documentProjectors: runtime.infra.documentProjectors,
+    });
+  }
+
+  searchDocuments(input: DocumentSearchInput): Promise<DocumentSearchResult> {
+    const runtime = this.runtimeService.workflowInput();
+    return searchLocalDocuments({
       ...input,
       execSql: readyExecSql(runtime),
     });

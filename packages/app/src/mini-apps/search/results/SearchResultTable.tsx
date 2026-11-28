@@ -1,0 +1,339 @@
+import type {
+  ContainerNode,
+  DocumentSearchResultRow,
+  DocumentSearchSort,
+  DocumentSearchSortKey,
+} from "@tearleads/client-sdk";
+import { getStoredDocumentTypeLabel } from "@tearleads/client-sdk";
+import { type MouseEvent, type Ref, useMemo } from "react";
+import type { MiniAppItemView } from "../../../components/mini-app/item-view/miniAppItemView";
+import {
+  getMiniAppTableSortAria,
+  MiniAppRowActionsButton,
+  MiniAppTable,
+  MiniAppTableCell,
+  type MiniAppTableColumn,
+  MiniAppTableEmptyRow,
+  MiniAppTableFrame,
+  MiniAppTableRow,
+  MiniAppTableSortButton,
+  miniAppRowActionsColumn,
+} from "../../../components/mini-app/MiniAppTable";
+import {
+  getMiniAppVirtualFrameStyle,
+  MiniAppVirtualTableSpacerRow,
+} from "../../../components/mini-app/virtual/MiniAppVirtual";
+import { classNames } from "../../../components/shared/classNames";
+import { APP_DOCUMENT_PROJECTOR_DEFINITIONS } from "../../../document-types/projectors";
+import type { AvatarUrlById } from "../../../document-types/shared/avatar/useAvatarUrls";
+import { formatMiniAppDateTime } from "../../../utils/formatMiniAppDate";
+import { ContainerIcon } from "../../shared/containers/ContainerIcon";
+import { formatContainerPath } from "../../shared/containers/containerTreeModel";
+import { renderSharedItemRowVisual } from "../../shared/explorer-items/itemVisual";
+import { ObjectSyncStateBadge } from "../../shared/explorer-items/ObjectSyncStateBadge";
+import { getSearchLinkedFoldersBadge, SEARCH_LABELS } from "../labels";
+import { SearchCompactSortHeader } from "./SearchCompactSortHeader";
+import { SearchHighlightedText } from "./SearchSnippet";
+import "../../../components/mini-app/item-view/MiniAppItemView.css";
+
+const SEARCH_DATE_COLUMN_WIDTH =
+  "calc(13.5 * var(--font-size-sm) + 2 * var(--space-sm))";
+
+function formatDocumentTypeLabel(documentKind: string): string {
+  const raw = getStoredDocumentTypeLabel(
+    documentKind,
+    APP_DOCUMENT_PROJECTOR_DEFINITIONS,
+  );
+  return raw.charAt(0).toUpperCase() + raw.slice(1);
+}
+
+function buildSearchTableColumns(params: {
+  readonly compact: boolean;
+  readonly onSort: (key: DocumentSearchSortKey) => void;
+  readonly sort: DocumentSearchSort;
+}): ReadonlyArray<MiniAppTableColumn> {
+  const { compact, onSort, sort } = params;
+  if (compact) {
+    return [
+      {
+        ariaSort: "none",
+        header: <SearchCompactSortHeader onSort={onSort} sort={sort} />,
+        id: "summary",
+      },
+      miniAppRowActionsColumn(SEARCH_LABELS.actionsColumn),
+    ];
+  }
+
+  const sortableHeader = (key: DocumentSearchSortKey, label: string) => (
+    <MiniAppTableSortButton
+      activeDirection={sort.key === key ? sort.direction : null}
+      label={label}
+      onClick={() => onSort(key)}
+    />
+  );
+
+  return [
+    {
+      ariaSort: getMiniAppTableSortAria(sort, "name"),
+      header: sortableHeader("name", SEARCH_LABELS.nameColumn),
+      id: "name",
+      minWidth: "14rem",
+    },
+    { header: SEARCH_LABELS.folderColumn, id: "folder", width: "12rem" },
+    {
+      ariaSort: getMiniAppTableSortAria(sort, "type"),
+      header: sortableHeader("type", SEARCH_LABELS.typeColumn),
+      id: "type",
+      width: "8rem",
+    },
+    {
+      ariaSort: getMiniAppTableSortAria(sort, "modified"),
+      header: sortableHeader("modified", SEARCH_LABELS.modifiedColumn),
+      id: "modified",
+      width: SEARCH_DATE_COLUMN_WIDTH,
+    },
+    { header: "", id: "sync", width: "2.5rem" },
+    miniAppRowActionsColumn(SEARCH_LABELS.actionsColumn),
+  ];
+}
+
+function SearchResultNameContent(props: {
+  readonly avatarUrlByLocalId: AvatarUrlById;
+  readonly folderPath?: string;
+  readonly largeRows: boolean;
+  readonly onOpenDocument: (row: DocumentSearchResultRow) => void;
+  readonly row: DocumentSearchResultRow;
+  readonly typeLabel?: string;
+  readonly visualSize: "inline" | "summary";
+}) {
+  const { row } = props;
+  const visualItem = {
+    documentKind: row.documentKind,
+    itemKind: "document" as const,
+    localId: row.localId,
+    name: row.title,
+  };
+
+  return (
+    <button
+      className="search-result-row-button"
+      data-document-local-id={row.localId}
+      onClick={() => props.onOpenDocument(row)}
+      type="button"
+    >
+      <span className="search-result-primary">
+        <span className="search-result-visual">
+          {renderSharedItemRowVisual(
+            {
+              avatarUrlByLocalId: props.avatarUrlByLocalId,
+              largeRows: props.largeRows,
+              row: visualItem,
+            },
+            props.visualSize,
+          )}
+        </span>
+        <span className="search-result-copy">
+          <SearchHighlightedText
+            className="search-result-title"
+            segments={row.titleSegments}
+          />
+          {row.snippet ? (
+            <SearchHighlightedText
+              className="search-snippet"
+              segments={row.snippet.segments}
+            />
+          ) : null}
+          {props.folderPath && props.typeLabel ? (
+            <span className="search-result-summary-meta">
+              <span>{props.folderPath}</span>
+              <span>·</span>
+              <span>{props.typeLabel}</span>
+            </span>
+          ) : null}
+        </span>
+      </span>
+    </button>
+  );
+}
+
+function SearchResultTableRow(props: {
+  readonly avatarUrlByLocalId: AvatarUrlById;
+  readonly compact: boolean;
+  readonly largeRows: boolean;
+  readonly nodesById: ReadonlyMap<string, ContainerNode>;
+  readonly onOpenDocument: (row: DocumentSearchResultRow) => void;
+  readonly onRowContextMenu: (
+    event: MouseEvent<HTMLElement>,
+    row: DocumentSearchResultRow,
+  ) => void;
+  readonly online: boolean;
+  readonly row: DocumentSearchResultRow;
+  readonly selected: boolean;
+}) {
+  const { compact, nodesById, row } = props;
+  const folderNode = nodesById.get(row.containerId);
+  const folderPath =
+    formatContainerPath(nodesById, row.containerId) ||
+    folderNode?.name ||
+    SEARCH_LABELS.unknownFolder;
+  const typeLabel = formatDocumentTypeLabel(row.documentKind);
+
+  return (
+    <MiniAppTableRow
+      interactive
+      onActivate={() => props.onOpenDocument(row)}
+      onContextMenu={(event) => props.onRowContextMenu(event, row)}
+      selected={props.selected}
+    >
+      {compact ? (
+        <MiniAppTableCell key="summary">
+          <SearchResultNameContent
+            avatarUrlByLocalId={props.avatarUrlByLocalId}
+            folderPath={folderPath}
+            largeRows={props.largeRows}
+            onOpenDocument={props.onOpenDocument}
+            row={row}
+            typeLabel={typeLabel}
+            visualSize="summary"
+          />
+        </MiniAppTableCell>
+      ) : (
+        <>
+          <MiniAppTableCell key="name">
+            <SearchResultNameContent
+              avatarUrlByLocalId={props.avatarUrlByLocalId}
+              largeRows={props.largeRows}
+              onOpenDocument={props.onOpenDocument}
+              row={row}
+              visualSize="inline"
+            />
+          </MiniAppTableCell>
+          <MiniAppTableCell key="folder" title={folderPath}>
+            <span className="search-result-folder">
+              <ContainerIcon icon={folderNode?.icon} />
+              <span className="search-result-folder-path">{folderPath}</span>
+              {row.linkedContainerCount > 1 ? (
+                <span className="search-result-linked-badge">
+                  {getSearchLinkedFoldersBadge(row.linkedContainerCount)}
+                </span>
+              ) : null}
+            </span>
+          </MiniAppTableCell>
+          <MiniAppTableCell key="type">{typeLabel}</MiniAppTableCell>
+          <MiniAppTableCell key="modified" title={row.updatedAt}>
+            {formatMiniAppDateTime(row.updatedAt, {
+              emptyFallback: SEARCH_LABELS.unknownDate,
+            })}
+          </MiniAppTableCell>
+          <MiniAppTableCell key="sync">
+            <ObjectSyncStateBadge
+              className="search-sync-badge"
+              online={props.online}
+              syncState={row.syncState}
+            />
+          </MiniAppTableCell>
+        </>
+      )}
+      <MiniAppTableCell className="mini-app-row-actions-cell" key="actions">
+        <MiniAppRowActionsButton
+          aria-label={`${SEARCH_LABELS.actionsButtonPrefix} ${row.title}`}
+          onClick={(event) => {
+            event.stopPropagation();
+            props.onRowContextMenu(event, row);
+          }}
+          title={`${SEARCH_LABELS.actionsButtonPrefix} ${row.title}`}
+        />
+      </MiniAppTableCell>
+    </MiniAppTableRow>
+  );
+}
+
+export interface SearchResultTableProps {
+  readonly avatarUrlByLocalId: AvatarUrlById;
+  readonly compact: boolean;
+  readonly contextRowLocalId: string | null;
+  readonly frameRef: Ref<HTMLDivElement>;
+  readonly isSearching: boolean;
+  readonly nodesById: ReadonlyMap<string, ContainerNode>;
+  readonly onOpenDocument: (row: DocumentSearchResultRow) => void;
+  readonly onRowContextMenu: (
+    event: MouseEvent<HTMLElement>,
+    row: DocumentSearchResultRow,
+  ) => void;
+  readonly onSort: (key: DocumentSearchSortKey) => void;
+  readonly online: boolean;
+  readonly rowHeight: number;
+  readonly rowOffset: number;
+  readonly rows: ReadonlyArray<DocumentSearchResultRow>;
+  readonly sort: DocumentSearchSort;
+  readonly totalCount: number;
+  readonly view: Exclude<MiniAppItemView, "grid">;
+}
+
+export function SearchResultTable(props: SearchResultTableProps) {
+  const { compact, onSort, sort, view } = props;
+  const columns = useMemo(
+    () => buildSearchTableColumns({ compact, onSort, sort }),
+    [compact, onSort, sort],
+  );
+  const topPadding = props.rowOffset * props.rowHeight;
+  const bottomPadding =
+    Math.max(0, props.totalCount - props.rowOffset - props.rows.length) *
+    props.rowHeight;
+
+  return (
+    <MiniAppTableFrame
+      aria-busy={props.isSearching}
+      className={classNames(
+        "search-item-table-wrap",
+        "mini-app-table-frame--virtual",
+        "mini-app-table-frame--compact",
+        "mini-app-table-frame--bleed",
+        "mini-app-table-frame--edges",
+        "mini-app-table-frame--bleed-block-end",
+        "mini-app-table-frame--two-line",
+      )}
+      data-item-view={view}
+      ref={props.frameRef}
+      style={getMiniAppVirtualFrameStyle(props.rowHeight)}
+    >
+      <MiniAppTable
+        aria-label={SEARCH_LABELS.resultsTableLabel}
+        columns={columns}
+      >
+        {topPadding > 0 ? (
+          <MiniAppVirtualTableSpacerRow
+            colSpan={columns.length}
+            height={topPadding}
+          />
+        ) : null}
+        {props.rows.length > 0 ? (
+          props.rows.map((row) => (
+            <SearchResultTableRow
+              avatarUrlByLocalId={props.avatarUrlByLocalId}
+              compact={compact}
+              key={row.localId}
+              largeRows={view === "large-rows"}
+              nodesById={props.nodesById}
+              onOpenDocument={props.onOpenDocument}
+              onRowContextMenu={props.onRowContextMenu}
+              online={props.online}
+              row={row}
+              selected={props.contextRowLocalId === row.localId}
+            />
+          ))
+        ) : props.isSearching ? (
+          <MiniAppTableEmptyRow colSpan={columns.length}>
+            {SEARCH_LABELS.loadingStatus}
+          </MiniAppTableEmptyRow>
+        ) : null}
+        {bottomPadding > 0 ? (
+          <MiniAppVirtualTableSpacerRow
+            colSpan={columns.length}
+            height={bottomPadding}
+          />
+        ) : null}
+      </MiniAppTable>
+    </MiniAppTableFrame>
+  );
+}

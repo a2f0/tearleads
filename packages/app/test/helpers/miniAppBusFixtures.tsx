@@ -39,6 +39,10 @@ export function createMiniApps(
       title: "Org Manager",
     },
     root: { createComponent: () => () => null, title: "Root" },
+    search: {
+      createComponent: () => EmptyMiniApp,
+      title: "Search",
+    },
     "shared-with-me": {
       createComponent: () => EmptyMiniApp,
       title: "Shared with Me",

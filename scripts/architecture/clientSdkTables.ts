@@ -20,6 +20,7 @@ export const documentStoreTables = [
   "documentProjectionText",
   "documentRecordedAttachmentSlots",
   "documentRotationAvailability",
+  "documentSearchContent",
   "documentSyncProgress",
   "documentVoidUpdates",
   "documents",
@@ -94,6 +95,7 @@ export const documentStoreReadableTables = [
   "documentPendingAttachments",
   "documentProjection",
   "documentProjectionText",
+  "documentSearchContent",
   "documents",
   "pendingDocumentDiscoveries",
 ];

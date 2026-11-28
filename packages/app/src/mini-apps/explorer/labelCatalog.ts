@@ -50,6 +50,8 @@ export const EXPLORER_LABELS = {
   purgeProgressPreparingStatus: "Preparing…",
   purgeProgressStopAction: "Stop",
   retry: "Retry",
+  searchFolderAction: "Search in this folder",
+  searchToolbarAction: "Search",
   sharedWithMeSection: "Shared with me",
   unknownDate: "Unknown",
 } as const;

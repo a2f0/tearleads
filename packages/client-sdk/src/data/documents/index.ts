@@ -34,6 +34,24 @@ export type {
   DocumentRow,
   DocumentRowSummary,
 } from "./documentRowList";
+export {
+  extractStoredDocumentSearchProjection,
+  isSearchIndexableDocumentKind,
+} from "./documentSearchExtractor";
+export {
+  capDocumentSearchProjection,
+  DOCUMENT_SEARCH_INDEX_VERSION,
+  DOCUMENT_SEARCH_MAX_ATTACHMENT_CHARS,
+  DOCUMENT_SEARCH_MAX_BODY_CHARS,
+  DOCUMENT_SEARCH_MAX_STRUCTURED_CHARS,
+  DOCUMENT_SEARCH_MAX_TITLE_CHARS,
+  type DocumentSearchAttachmentSummary,
+  type DocumentSearchProjection,
+  type DocumentSearchProjectionInput,
+  extractDefaultDocumentSearchProjection,
+  joinDocumentSearchParts,
+  normalizeDocumentSearchText,
+} from "./documentSearchProjection";
 export * from "./documentSummary";
 export {
   resolveOpIdAttribution,

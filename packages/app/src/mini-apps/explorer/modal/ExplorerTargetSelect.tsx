@@ -1,7 +1,6 @@
-import { type RefObject, useMemo } from "react";
-import { MiniAppSelectMenu } from "../../../components/mini-app/controls/MiniAppSelectMenu";
+import type { RefObject } from "react";
+import { ContainerSelect } from "../../shared/containers/ContainerSelect";
 import type { MoveTargetOption } from "../model/targetOptions";
-import { ExplorerContainerIcon } from "../shared/ExplorerContainerIcon";
 
 interface ExplorerTargetSelectProps {
   ariaLabel: string;
@@ -13,27 +12,12 @@ interface ExplorerTargetSelectProps {
 }
 
 export function ExplorerTargetSelect(props: ExplorerTargetSelectProps) {
-  const options = useMemo(
-    () =>
-      props.options.map((option) => ({
-        icon: (
-          <ExplorerContainerIcon
-            className="mini-app-select-menu-icon"
-            icon={option.icon}
-          />
-        ),
-        id: option.id,
-        label: option.label,
-      })),
-    [props.options],
-  );
-
   return (
-    <MiniAppSelectMenu
+    <ContainerSelect
       ariaLabel={props.ariaLabel}
       disabled={props.disabled}
       onChange={props.onChange}
-      options={options}
+      options={props.options}
       placeholder="Choose destination"
       selectRef={props.selectRef}
       value={props.value}

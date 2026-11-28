@@ -4,6 +4,7 @@ import { FilePlusIcon } from "@phosphor-icons/react/dist/csr/FilePlus";
 import { FolderPlusIcon } from "@phosphor-icons/react/dist/csr/FolderPlus";
 import { InfoIcon } from "@phosphor-icons/react/dist/csr/Info";
 import { LinkSimpleIcon } from "@phosphor-icons/react/dist/csr/LinkSimple";
+import { MagnifyingGlassIcon } from "@phosphor-icons/react/dist/csr/MagnifyingGlass";
 import { UploadSimpleIcon } from "@phosphor-icons/react/dist/csr/UploadSimple";
 import { useWindowTitleBarAction } from "@tearleads/windowing";
 import { useMemo } from "react";
@@ -30,12 +31,14 @@ const LINK_DOCUMENT_ICON = <LinkSimpleIcon aria-hidden size={18} />;
 const MOVE_DOCUMENT_ICON = <ArrowsOutCardinalIcon aria-hidden size={18} />;
 const NEW_CONTACT_ICON = <NewContactIcon aria-hidden size={18} />;
 const NEW_DOCUMENT_ICON = <FilePlusIcon aria-hidden size={18} />;
+const SEARCH_ICON = <MagnifyingGlassIcon aria-hidden size={18} />;
 const UPLOAD_ICON = <UploadSimpleIcon aria-hidden size={18} />;
 
 export function useExplorerRoutedChromeActions({
   historyCanGoBack,
   itemView,
   model,
+  openSearchInContainer,
   openStructuredDocumentGrid,
   triggerUpload,
 }: {
@@ -45,6 +48,7 @@ export function useExplorerRoutedChromeActions({
     "cycleView" | "nextView"
   >;
   model: ExplorerModel;
+  openSearchInContainer: (containerId: string) => void;
   openStructuredDocumentGrid: () => void;
   triggerUpload: (containerId: string) => void;
 }) {
@@ -97,6 +101,7 @@ export function useExplorerRoutedChromeActions({
   useExplorerContainerToolbarActions({
     containerId: activeContainerId,
     model,
+    openSearchInContainer,
     openStructuredDocumentGrid,
     show: {
       ...containerToolbarVisibility,
@@ -130,6 +135,7 @@ function containerAction(
 function useExplorerContainerToolbarActions(params: {
   containerId: string | null;
   model: ExplorerModel;
+  openSearchInContainer: (containerId: string) => void;
   openStructuredDocumentGrid: () => void;
   show: {
     containerInfo: boolean;
@@ -140,7 +146,8 @@ function useExplorerContainerToolbarActions(params: {
   };
   triggerUpload: (containerId: string) => void;
 }) {
-  const { containerId, model, show, triggerUpload } = params;
+  const { containerId, model, openSearchInContainer, show, triggerUpload } =
+    params;
   const ready = model.explorer.ready;
   useWindowTitleBarAction(
     containerAction(show.createChild, containerId, (id) => ({
@@ -183,6 +190,15 @@ function useExplorerContainerToolbarActions(params: {
       label: EXPLORER_LABELS.newContactAction,
       onClick: () => model.openInlineDocument(id, "contact"),
       priority: 400,
+    })),
+  );
+  useWindowTitleBarAction(
+    containerAction(show.containerInfo, containerId, (id) => ({
+      icon: SEARCH_ICON,
+      id: "explorer-search-container",
+      label: EXPLORER_LABELS.searchToolbarAction,
+      onClick: () => openSearchInContainer(id),
+      priority: 150,
     })),
   );
   useWindowTitleBarAction(
