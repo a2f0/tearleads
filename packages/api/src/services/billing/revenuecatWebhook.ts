@@ -17,6 +17,7 @@ import {
   type RevenueCatApiDeps,
 } from "../../billing/revenueCatApi";
 import { allowsRevenueCatSandboxEvents } from "../../billing/revenueCatConfig";
+import { normalizeRevenueCatOptionalString } from "../../billing/revenuecatWebhook";
 import {
   NativeSubscriptionTransferAwaitingClaimError,
   runClaimNativeSubscriptionWorkflow,
@@ -125,7 +126,7 @@ async function ignoreRevenueCatTransfer(input: {
   const recorded = await runRecordIgnoredRevenueCatTransferWorkflow({
     appUserId:
       input.destination?.appUserId ??
-      input.event.transferred_to[0] ??
+      normalizeRevenueCatOptionalString(input.event.transferred_to[0]) ??
       "unresolved",
     db: input.runtime.db,
     event: input.event,

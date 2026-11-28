@@ -4,7 +4,7 @@ import {
   revenuecatWebhookEvents,
 } from "@tearleads/api-shared/schema";
 import type { RevenueCatWebhookEvent } from "@tearleads/validators/request";
-import { and, eq, inArray, isNull, or } from "drizzle-orm";
+import { and, eq, isNull, notInArray, or } from "drizzle-orm";
 import {
   type RevenueCatApiDeps,
   verifyRevenueCatPlaySubscriptionReplacement,
@@ -65,7 +65,7 @@ async function findPlayReplacementCandidates(input: {
           revenuecatWebhookEvents.organizationId,
         ),
         eq(organizationBilling.provider, "revenuecat"),
-        inArray(organizationBilling.status, ["active", "trialing"]),
+        notInArray(organizationBilling.status, ["deleting", "purged"]),
         eq(organizationBilling.providerCustomerId, input.appUserId),
         eq(
           organizationBilling.providerSubscriptionId,

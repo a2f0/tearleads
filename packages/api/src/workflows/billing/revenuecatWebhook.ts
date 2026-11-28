@@ -221,11 +221,11 @@ async function resolvePreclaimDisposition(
     isStripeEventSupersededByNative(
       billing,
       input.stripeResolution,
-      transition.kind,
+      input.event.type,
     )
   ) {
     return {
-      deleteStripeBinding: transition.kind === "revoke",
+      deleteStripeBinding: input.event.type === "EXPIRATION",
       ignoredReason: SUPERSEDED_STRIPE_EVENT_REASON,
       kind: "continue",
       preserveStripeBinding: false,

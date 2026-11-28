@@ -91,4 +91,44 @@ test("Play replacement retries on unindexed search lag and releases distinct sub
     },
   });
   expect(distinctResolution).toBeNull();
+
+  // If predecessor EXPIRATION lands first, a verified replacement RENEWAL still settles on the disabled org.
+  await runRevenueCatWebhookWorkflow(db, {
+    app_user_id: user.userId,
+    event_timestamp_ms: now + 4_000,
+    id: crypto.randomUUID(),
+    original_transaction_id: oldToken,
+    product_id: "sync_team_5_monthly",
+    store: "PLAY_STORE",
+    type: "EXPIRATION",
+  });
+  const replacementToken = `GPA.repl-${crypto.randomUUID()}`;
+  const replacementRenewal = await runRevenueCatWebhookWorkflow(
+    db,
+    {
+      app_user_id: user.userId,
+      event_timestamp_ms: now + 5_000,
+      expiration_at_ms: now + 60 * 24 * 60 * 60 * 1_000,
+      id: crypto.randomUUID(),
+      original_transaction_id: replacementToken,
+      product_id: "sync_solo_monthly",
+      purchased_at_ms: now + 5_000,
+      store: "PLAY_STORE",
+      type: "RENEWAL",
+    },
+    new Date(now + 5_000),
+    {
+      revenuecat: playReplacementApiDeps({
+        appUserId: user.userId,
+        predecessorSubscriptionId: oldToken,
+        productId: "sync_solo_monthly",
+        replacementSubscriptionId: replacementToken,
+      }),
+    },
+  );
+  expect(replacementRenewal).toEqual({
+    billingStatus: "active",
+    organizationId,
+    status: "applied",
+  });
 });

@@ -215,16 +215,21 @@ describe("customer subscription pages", () => {
   });
 
   test("rejects dot-segment next_page traversal outside /v2/", async () => {
-    const { fetchImpl, urls } = queuedFetch([
-      { items: [ACTIVE], next_page: "/v2/../v1/projects/proj_1/next" },
-    ]);
-    expect(
-      await fetchActiveRevenueCatNativeSubscription("user-1", "play_store", {
-        env: ENV,
-        fetchImpl,
-      }),
-    ).toEqual({ kind: "unavailable" });
-    expect(urls).toHaveLength(1);
+    for (const badPath of [
+      "/v2/../v1/projects/proj_1/next",
+      "/v2/%2e%2e/v1/projects/proj_1/next",
+    ]) {
+      const { fetchImpl, urls } = queuedFetch([
+        { items: [ACTIVE], next_page: badPath },
+      ]);
+      expect(
+        await fetchActiveRevenueCatNativeSubscription("user-1", "play_store", {
+          env: ENV,
+          fetchImpl,
+        }),
+      ).toEqual({ kind: "unavailable" });
+      expect(urls).toHaveLength(1);
+    }
   });
 
   test("multi-store lookup filters test_store in production, reports matched store, and detects cross-store ambiguity", async () => {

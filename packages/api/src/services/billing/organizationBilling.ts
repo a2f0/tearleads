@@ -190,7 +190,10 @@ export async function claimNativeOrganizationSubscription(
           replacementSubscriptionId: resolved.subscription.subscriptionId,
         })
       : ({ kind: "none" } as const);
-  if (replacementResolution.kind === "unavailable") {
+  if (
+    replacementResolution.kind === "unavailable" ||
+    replacementResolution.kind === "unverified"
+  ) {
     throw new OrganizationBillingProviderUnavailableError(
       "RevenueCat could not verify the subscription replacement",
     );

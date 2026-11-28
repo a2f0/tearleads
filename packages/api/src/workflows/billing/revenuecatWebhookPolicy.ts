@@ -93,7 +93,7 @@ async function hasNewerAppliedEvent(
 export function isStripeEventSupersededByNative(
   billing: LockedBillingIdentity | undefined,
   resolution: ImmutableStripeStoreOrgResolution,
-  transitionKind?: RevenueCatBillingTransition["kind"],
+  eventType?: string,
 ): boolean {
   if (resolution.kind !== "resolved") return false;
   if (
@@ -103,7 +103,7 @@ export function isStripeEventSupersededByNative(
     return true;
   }
   return (
-    transitionKind === "revoke" &&
+    eventType === "EXPIRATION" &&
     resolution.source === "durable" &&
     resolution.priceId === null &&
     billing?.status === "disabled"

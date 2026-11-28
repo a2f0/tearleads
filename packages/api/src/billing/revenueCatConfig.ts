@@ -89,7 +89,8 @@ export function parseSafeRevenueCatNextPageCursor(
   try {
     const parsed = new URL(raw, REVENUECAT_API_ORIGIN);
     return parsed.origin === REVENUECAT_API_ORIGIN &&
-      parsed.pathname.startsWith("/v2/")
+      parsed.pathname.startsWith("/v2/") &&
+      !/%(?:2e|2f|5c)/i.test(parsed.pathname)
       ? { kind: "next", path: `${parsed.pathname}${parsed.search}` }
       : { kind: "invalid" };
   } catch {
