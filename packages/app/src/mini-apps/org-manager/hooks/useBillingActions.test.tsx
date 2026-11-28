@@ -278,12 +278,14 @@ test("an old purchase completion cannot commit into or clear the new org", async
   act(() => result.current.subscribe(OPTION));
   await waitFor(() => expect(purchaseSync).toHaveBeenCalledTimes(2));
   expect(purchaseSync).toHaveBeenNthCalledWith(1, {
+    expectedAppUserId: "user-1",
     organizationId: "org-1",
     packageId: OPTION.packageId,
     abortSignal: expect.any(AbortSignal),
     onProviderPresented: expect.any(Function),
   });
   expect(purchaseSync).toHaveBeenNthCalledWith(2, {
+    expectedAppUserId: "user-1",
     organizationId: "org-2",
     packageId: OPTION.packageId,
     abortSignal: expect.any(AbortSignal),
