@@ -17,6 +17,7 @@ import { eq } from "drizzle-orm";
 import { OrganizationManagerError } from "../organizations/errors";
 import { withOrganizationAdminTransaction } from "../organizations/mutationAccess";
 import { listUsersReachableFromCurrentGroup } from "../organizations/principalReachability";
+import { isOrganizationPurgeDue } from "./organizationPurgeCandidates";
 
 type StripeCheckoutMode = "hosted" | "inline";
 
@@ -74,20 +75,6 @@ function providerExpiresAt(
     : null;
 }
 
-function isPurgeDue(
-  billing: {
-    readonly purgeAfter: Date | null;
-    readonly status: OrganizationBillingStatus | null;
-  },
-  now: Date,
-): boolean {
-  return (
-    billing.status === "disabled" &&
-    billing.purgeAfter !== null &&
-    billing.purgeAfter <= now
-  );
-}
-
 async function lockStripeCheckoutBilling(
   executor: DatabaseSession,
   organizationId: string,
@@ -119,7 +106,7 @@ async function lockStripeCheckoutBilling(
   if (
     billing.status === "deleting" ||
     billing.status === "purged" ||
-    isPurgeDue(billing, now)
+    isOrganizationPurgeDue(billing, now)
   ) {
     throw new OrganizationManagerError(
       "Organization purge is terminal; provision a replacement organization",
@@ -313,7 +300,7 @@ export async function runRequireCheckoutEligibleWorkflow(
       if (
         row.status === "deleting" ||
         row.status === "purged" ||
-        isPurgeDue(row, now)
+        isOrganizationPurgeDue(row, now)
       ) {
         throw new OrganizationManagerError(
           "Organization purge is terminal; provision a replacement organization",

@@ -20,6 +20,7 @@ import {
   resolvePersistedNativeSubscriptionStore,
   revenueCatStoreForNativeStore,
 } from "./nativeSubscriptionIdentity";
+import { isOrganizationPurgeDue } from "./organizationPurgeCandidates";
 import { isBuyerPersonalOrPurgedReplacementOrganization } from "./personalOrganizationTarget";
 import {
   hasAppliedStripeExpiration,
@@ -211,10 +212,7 @@ export async function runNativePurchaseEligibilityWorkflow(
       hasStripeBinding: hasStripeBinding && !stripeBindingExpired,
       isOrgAdmin: access.isOrgAdmin,
       isPersonalOrganization,
-      isPurgeDue:
-        billing.status === "disabled" &&
-        billing.purgeAfter !== null &&
-        billing.purgeAfter <= now,
+      isPurgeDue: isOrganizationPurgeDue(billing, now),
       persistedNativeStore: await resolvePersistedNativeSubscriptionStore({
         billing,
         executor: tx,

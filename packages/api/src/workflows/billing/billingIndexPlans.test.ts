@@ -164,10 +164,11 @@ test("revenuecat webhook pagination and provider customer lookups use indexes", 
   expect(customerPlan).not.toContain("Seq Scan");
 });
 
-test("open seat assignments enforce one open seat per (organization, user)", async () => {
+test("open seat assignments enforce one open seat per (organization, user) and allow reopening after release", async () => {
   const organizationId = crypto.randomUUID();
   const userId = crypto.randomUUID();
   let duplicateFailed = false;
+  let reopenSucceeded = false;
   try {
     await db.transaction(async (tx) => {
       await tx.insert(organizationBillingSeatAssignments).values({
@@ -177,23 +178,48 @@ test("open seat assignments enforce one open seat per (organization, user)", asy
         organizationId,
         userId,
       });
-      // Releasing allows a subsequent open seat; a second open seat must fail.
-      await tx
-        .insert(organizationBillingSeatAssignments)
-        .values({
+      await tx.execute(sql`savepoint before_duplicate`);
+      try {
+        await tx.insert(organizationBillingSeatAssignments).values({
           assignedAt: NOW,
           assignmentSourceId: "src-2",
           assignmentSourceType: "billing_transition",
           organizationId,
           userId,
-        })
-        .catch(() => {
-          duplicateFailed = true;
         });
+      } catch {
+        duplicateFailed = true;
+        await tx.execute(sql`rollback to savepoint before_duplicate`);
+      }
+      await tx
+        .update(organizationBillingSeatAssignments)
+        .set({
+          releasedAt: NOW,
+          releaseSourceId: "rel-1",
+          releaseSourceType: "billing_transition",
+        })
+        .where(
+          and(
+            eq(
+              organizationBillingSeatAssignments.organizationId,
+              organizationId,
+            ),
+            eq(organizationBillingSeatAssignments.userId, userId),
+          ),
+        );
+      await tx.insert(organizationBillingSeatAssignments).values({
+        assignedAt: NOW,
+        assignmentSourceId: "src-3",
+        assignmentSourceType: "billing_transition",
+        organizationId,
+        userId,
+      });
+      reopenSucceeded = true;
       throw new PlanRollback();
     });
   } catch (error) {
     if (!(error instanceof PlanRollback)) throw error;
   }
   expect(duplicateFailed).toBe(true);
+  expect(reopenSucceeded).toBe(true);
 });
