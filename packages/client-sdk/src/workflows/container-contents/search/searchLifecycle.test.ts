@@ -381,6 +381,35 @@ describe("hybrid FTS5 index lifecycle & lazy backfill", () => {
       expect(statusLateAborted.aborted).toBe(true);
       expect(lateAbortedProgress).toEqual([]);
 
+      // A non-aborted caller arriving right as an active run aborts retries
+      // cleanly and completes indexing instead of inheriting aborted: true.
+      const docD = await createNoteDoc({
+        body: "Retry after abort body",
+        title: "Delta Retry",
+      });
+      try {
+        await createPersistedDocument({
+          containerId: "folder-1",
+          doc: docD,
+          execSql,
+          localId: "doc-d",
+          projectSearch: false,
+          title: "Delta Retry",
+          updatedAt: "2026-01-06T00:00:00.000Z",
+        });
+      } finally {
+        docD.free();
+      }
+      const abortingCaller = new AbortController();
+      const abortingRun = backfillDocumentSearchIndex(execSql, {
+        signal: abortingCaller.signal,
+      });
+      abortingCaller.abort();
+      const freshRun = backfillDocumentSearchIndex(execSql);
+      const [, freshStatus] = await Promise.all([abortingRun, freshRun]);
+      expect(freshStatus.aborted).toBe(false);
+      expect(freshStatus.indexedCount).toBe(3);
+
       // A document already at current index_version via authoritative save is
       // never overwritten by backfill.
       const docC = await createNoteDoc({

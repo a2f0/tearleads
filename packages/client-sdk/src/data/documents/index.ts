@@ -34,10 +34,7 @@ export type {
   DocumentRow,
   DocumentRowSummary,
 } from "./documentRowList";
-export {
-  extractStoredDocumentSearchProjection,
-  isSearchIndexableDocumentKind,
-} from "./documentSearchExtractor";
+export { extractStoredDocumentSearchProjection } from "./documentSearchExtractor";
 export {
   capDocumentSearchProjection,
   DOCUMENT_SEARCH_INDEX_VERSION,

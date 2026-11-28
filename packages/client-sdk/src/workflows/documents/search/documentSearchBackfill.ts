@@ -335,56 +335,88 @@ async function runBackfillLoop(input: {
  * version upgrade. Single-flights per database so concurrent callers share one
  * background pass.
  */
+function joinOrStartBackfillRun(params: {
+  readonly caller: BackfillCallerEntry;
+  readonly documentProjectors:
+    | DocumentSearchBackfillOptions["documentProjectors"]
+    | undefined;
+  readonly execSql: ExecSql;
+  readonly indexer: ScopedSearchIndexer;
+}): ActiveBackfillRun {
+  const { caller, execSql, indexer } = params;
+  if (indexer.activeRun) {
+    indexer.activeRun.callers.add(caller);
+    return indexer.activeRun;
+  }
+
+  const callers = new Set<BackfillCallerEntry>([caller]);
+  const emitProgress = (progress: DocumentSearchBackfillProgress) => {
+    for (const entry of callers) {
+      if (!entry.signal?.aborted) {
+        entry.onProgress?.(progress);
+      }
+    }
+  };
+  const documentProjectors = resolveDocumentProjectorRegistry(
+    params.documentProjectors ?? defaultDocumentProjectorRegistry,
+  );
+  const createdHandle: ActiveBackfillRun = {
+    callers,
+    promise: Promise.resolve().then(async () => {
+      try {
+        return await runBackfillLoop({
+          documentProjectors,
+          emitProgress,
+          execSql,
+          shouldAbort: () => areAllCallersAborted(callers),
+        });
+      } finally {
+        if (indexer.activeRun === createdHandle) {
+          indexer.activeRun = null;
+        }
+      }
+    }),
+  };
+  indexer.activeRun = createdHandle;
+  return createdHandle;
+}
+
 export async function backfillDocumentSearchIndex(
   execSql: ExecSql,
   options: DocumentSearchBackfillOptions = {},
 ): Promise<DocumentSearchBackfillStatus> {
-  if (options.signal?.aborted) {
-    return { aborted: true, indexedCount: 0, indexedThisRun: 0, totalCount: 0 };
-  }
-
   const indexer = getOrCreateDocumentSearchIndexer(execSql);
   const caller: BackfillCallerEntry = {
     onProgress: options.onProgress,
     signal: options.signal ?? null,
   };
 
-  let runHandle = indexer.activeRun;
-  if (!runHandle) {
-    const callers = new Set<BackfillCallerEntry>([caller]);
-    const emitProgress = (progress: DocumentSearchBackfillProgress) => {
-      for (const entry of callers) {
-        if (!entry.signal?.aborted) {
-          entry.onProgress?.(progress);
-        }
-      }
-    };
-    const documentProjectors = resolveDocumentProjectorRegistry(
-      options.documentProjectors ?? defaultDocumentProjectorRegistry,
-    );
-    const createdHandle: ActiveBackfillRun = {
-      callers,
-      promise: runBackfillLoop({
-        documentProjectors,
-        emitProgress,
-        execSql,
-        shouldAbort: () => areAllCallersAborted(callers),
-      }).finally(() => {
-        if (indexer.activeRun === createdHandle) {
-          indexer.activeRun = null;
-        }
-      }),
-    };
-    indexer.activeRun = createdHandle;
-    runHandle = createdHandle;
-  } else {
-    runHandle.callers.add(caller);
-  }
-
-  try {
-    return await runHandle.promise;
-  } finally {
-    runHandle.callers.delete(caller);
+  for (;;) {
+    if (options.signal?.aborted) {
+      return {
+        aborted: true,
+        indexedCount: 0,
+        indexedThisRun: 0,
+        totalCount: 0,
+      };
+    }
+    const runHandle = joinOrStartBackfillRun({
+      caller,
+      documentProjectors: options.documentProjectors,
+      execSql,
+      indexer,
+    });
+    let result: DocumentSearchBackfillStatus;
+    try {
+      result = await runHandle.promise;
+    } finally {
+      runHandle.callers.delete(caller);
+    }
+    // If we joined an already-aborting run while this caller stayed active,
+    // start a fresh pass instead of returning aborted to a non-aborted caller.
+    if (!result.aborted || options.signal?.aborted) {
+      return result;
+    }
   }
 }
 

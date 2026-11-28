@@ -88,21 +88,22 @@ function useSearchRouteAndBusSync(params: {
   const lastRouteKeyRef = useRef(routeKey);
 
   useEffect(() => {
-    if (lastRouteKeyRef.current === routeKey) {
+    if (!isRouted || lastRouteKeyRef.current === routeKey) {
       return;
     }
     lastRouteKeyRef.current = routeKey;
     dispatchScope({ route: parsedRoute, type: "sync-route" });
-  }, [dispatchScope, parsedRoute, routeKey]);
+  }, [dispatchScope, isRouted, parsedRoute, routeKey]);
 
   const syncRoute = useCallback(
     (nextRoute: SearchRoute) => {
-      lastRouteKeyRef.current = getRouteKey(nextRoute);
-      if (isRouted) {
-        setPathSegments(formatSearchRouteSegments(nextRoute), {
-          replace: true,
-        });
+      if (!isRouted) {
+        return;
       }
+      lastRouteKeyRef.current = getRouteKey(nextRoute);
+      setPathSegments(formatSearchRouteSegments(nextRoute), {
+        replace: true,
+      });
     },
     [isRouted, setPathSegments],
   );

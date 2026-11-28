@@ -272,6 +272,12 @@ describe("useSearchModel, useSearchScopeState, and useSearchIndexBackfill", () =
           parentId: "root",
           systemSlot: "trash-slot",
         }),
+        makeContainerNode({
+          id: "trash-dup",
+          name: "Trash",
+          parentId: "root",
+          systemSlot: "trash-slot",
+        }),
       ],
       searchDocuments: async (input) => {
         calls.push(input);
@@ -303,7 +309,7 @@ describe("useSearchModel, useSearchScopeState, and useSearchIndexBackfill", () =
       ).toEqual({
         includeTrash: false,
         kind: "global",
-        trashContainerIds: ["trash"],
+        trashContainerIds: ["trash", "trash-dup"],
       });
     });
     expect(

@@ -72,11 +72,11 @@ export function useVisibleSearchFolders() {
   const trashContainerIds = useMemo(
     () =>
       collectTrashContainerIds(
-        visibleNodes,
+        containerSnapshot.nodes,
         appData.auth.organizationId,
         trashSystemSlot,
       ),
-    [appData.auth.organizationId, trashSystemSlot, visibleNodes],
+    [appData.auth.organizationId, containerSnapshot.nodes, trashSystemSlot],
   );
   const visibleSystemSlotList = useMemo(
     () => Array.from(visibleSystemSlots).sort(),

@@ -37,7 +37,6 @@ export const SEARCH_LABELS = {
   modifiedColumn: "Modified",
   modifiedColumnCompact: "Modified",
   nameColumn: "Document",
-  noAccessibleFolders: "No folders available yet.",
   openContainingFolderAction: "Open containing folder",
   openInExplorerAction: "Open in Explorer",
   queryInputLabel: "Search documents",

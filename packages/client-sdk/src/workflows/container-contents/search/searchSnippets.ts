@@ -26,7 +26,7 @@ function foldWithIndexMap(input: string): {
     const ch = input.charAt(index);
     const decomposed = ch
       .normalize("NFD")
-      .replaceAll(/\p{Diacritic}/gu, "")
+      .replaceAll(/\p{Mn}/gu, "")
       .toLowerCase();
     for (let j = 0; j < decomposed.length; j += 1) {
       folded += decomposed.charAt(j);
@@ -40,7 +40,7 @@ function foldWithIndexMap(input: string): {
 export function foldSearchText(text: string): string {
   return text
     .normalize("NFD")
-    .replaceAll(/\p{Diacritic}/gu, "")
+    .replaceAll(/\p{Mn}/gu, "")
     .toLowerCase();
 }
 
@@ -50,7 +50,7 @@ function foldTerm(term: string): string {
 
 function expandTrailingDiacritics(text: string, initialEnd: number): number {
   let end = initialEnd;
-  while (end < text.length && /^\p{Diacritic}$/u.test(text.charAt(end))) {
+  while (end < text.length && /^\p{Mn}$/u.test(text.charAt(end))) {
     end += 1;
   }
   return end;

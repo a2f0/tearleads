@@ -114,8 +114,8 @@ function shouldSkipDefaultRowField(
   }
   if (
     documentKind === "passcode" &&
-    key === "value" &&
-    row.fields[PASSCODE_PROTECTED_FIELD_KEY] === "true"
+    (key === PASSCODE_PROTECTED_FIELD_KEY ||
+      (key === "value" && row.fields[PASSCODE_PROTECTED_FIELD_KEY] === "true"))
   ) {
     return true;
   }

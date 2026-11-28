@@ -21,6 +21,7 @@ import {
 } from "@tearleads/loro";
 import { createTestExecSql } from "@tearleads/test-utils";
 import { unexpectedSecurityIncidents } from "../../../test/helpers/unexpectedSecurityIncidents";
+import { dumpDatabaseCharacteristics } from "./dumpDatabaseCharacteristics";
 import { createBackupPayload, restoreBackupPayload } from "./localBackupData";
 import { decodeBackupFile, encodeBackupFile } from "./localBackupFormat";
 
@@ -145,6 +146,31 @@ test("backup export skips FTS5 virtual/shadow tables and restore transparently r
       scope: { kind: "global" },
     });
     expect(trigramHit.rows.map((r) => r.localId)).toEqual(["doc-backup-1"]);
+
+    // dumpDatabaseCharacteristics skips FTS5 virtual and shadow tables cleanly.
+    const characteristicLines: string[] = [];
+    await dumpDatabaseCharacteristics(
+      {
+        exec: async ({ bind, rowMode, sql }) => {
+          const rows = rowMode
+            ? await targetExecSql(sql, bind, { rowMode })
+            : await targetExecSql(sql, bind);
+          return { rows };
+        },
+      },
+      (message) => characteristicLines.push(message),
+    );
+    expect(
+      characteristicLines.some((line) => line.includes("Failed to read")),
+    ).toBe(false);
+    expect(
+      characteristicLines.some((line) =>
+        line.includes("document_search_content: 1 row(s)"),
+      ),
+    ).toBe(true);
+    expect(
+      characteristicLines.some((line) => line.includes("document_search_fts_")),
+    ).toBe(false);
   } finally {
     source.close();
     target.close();

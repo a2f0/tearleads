@@ -216,6 +216,7 @@ describe("searchLocalDocuments filters, sorting, pagination, attachments, and Un
     );
     expect(passcodeProjection.structuredText).not.toContain("otpauth://totp");
     expect(passcodeProjection.structuredText).not.toContain("987654321");
+    expect(passcodeProjection.structuredText).not.toContain("true");
   });
 
   test("excludes hidden built-in system containers and terminates safely on container parent cycles", async () => {

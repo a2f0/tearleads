@@ -16,7 +16,7 @@ const hiddenSearchKinds: ReadonlySet<string> = new Set(
   HIDDEN_DOCUMENT_SUMMARY_KINDS,
 );
 
-export function isSearchIndexableDocumentKind(
+function isSearchIndexableDocumentKind(
   documentKind: StoredDocumentKind,
 ): boolean {
   return !hiddenSearchKinds.has(documentKind);

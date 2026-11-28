@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import {
   buildDocumentSearchSnippet,
+  foldSearchText,
   highlightSearchText,
 } from "./searchSnippets";
 
@@ -44,6 +45,12 @@ describe("highlightSearchText", () => {
       { highlighted: false, text: "caf" },
       { highlighted: true, text: "e\u0301" },
     ]);
+    // Spacing Unicode Diacritic characters (`^`, `` ` ``) are not combining marks.
+    expect(highlightSearchText("foo^bar`baz", ["foo"])).toEqual([
+      { highlighted: true, text: "foo" },
+      { highlighted: false, text: "^bar`baz" },
+    ]);
+    expect(foldSearchText("^`·")).toBe("^`·");
   });
 });
 
