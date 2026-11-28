@@ -33,7 +33,6 @@ export const SEARCH_LABELS = {
   itemViewSwitchToGrid: "Switch to grid view",
   itemViewSwitchToLargeRows: "Switch to large rows",
   itemViewSwitchToRows: "Switch to compact rows",
-  loadingStatus: "Searching…",
   modifiedColumn: "Modified",
   modifiedColumnCompact: "Modified",
   nameColumn: "Document",

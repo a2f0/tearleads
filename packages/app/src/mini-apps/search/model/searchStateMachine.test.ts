@@ -37,9 +37,20 @@ describe("searchStateMachine", () => {
       requestId: 1,
       type: "start",
     });
+    expect(state).toMatchObject({
+      previousRows: [],
+      previousTotalCount: null,
+      requestId: 1,
+      status: "searching",
+    });
     state = transitionSearchQueryState(state, {
       requestId: 2,
       type: "start",
+    });
+    expect(state).toMatchObject({
+      previousTotalCount: null,
+      requestId: 2,
+      status: "searching",
     });
 
     // Stale response from request 1 must be ignored.
@@ -293,5 +304,64 @@ describe("searchStateMachine", () => {
         state: readyEmpty,
       }),
     ).toBe(true);
+    // An empty result covers every window even if the previous offset was non-zero.
+    const readyEmptyOffset = transitionSearchQueryState(searchingAgain, {
+      offset: 20,
+      queryToken,
+      requestId: 2,
+      rows: [],
+      totalCount: 0,
+      type: "resolve",
+      unhydratedDocumentCount: 0,
+    });
+    expect(
+      isSearchQueryWindowCovered({
+        limit: 24,
+        offset: 0,
+        queryToken,
+        state: readyEmptyOffset,
+      }),
+    ).toBe(true);
+
+    // Re-searching after a 0-match result preserves previousTotalCount === 0
+    // (distinct from null on initial idle searches) across superseded starts and failures.
+    const searchingFromEmpty = transitionSearchQueryState(readyEmpty, {
+      requestId: 3,
+      type: "start",
+    });
+    expect(searchingFromEmpty).toMatchObject({
+      previousRows: [],
+      previousTotalCount: 0,
+      requestId: 3,
+      status: "searching",
+    });
+    const supersededFromEmpty = transitionSearchQueryState(searchingFromEmpty, {
+      requestId: 4,
+      type: "start",
+    });
+    expect(supersededFromEmpty).toMatchObject({
+      previousTotalCount: 0,
+      requestId: 4,
+      status: "searching",
+    });
+    const failedFromEmpty = transitionSearchQueryState(supersededFromEmpty, {
+      message: "SQLite busy",
+      requestId: 4,
+      type: "fail",
+    });
+    expect(failedFromEmpty).toMatchObject({
+      previousTotalCount: 0,
+      status: "error",
+    });
+    const cleared = transitionSearchQueryState(failedFromEmpty, {
+      type: "clear",
+      unhydratedDocumentCount: 0,
+    });
+    expect(
+      transitionSearchQueryState(cleared, {
+        type: "clear",
+        unhydratedDocumentCount: 0,
+      }),
+    ).toBe(cleared);
   });
 });
