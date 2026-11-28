@@ -64,6 +64,9 @@ export interface SearchModel {
 }
 
 function startEmptySearchRefresh(params: {
+  readonly containerContents: ReturnType<
+    typeof useTearleads
+  >["containerContents"];
   readonly dispatchQuery: (event: {
     readonly type: "clear";
     readonly unhydratedDocumentCount?: number;
@@ -76,14 +79,11 @@ function startEmptySearchRefresh(params: {
     readonly visibleForeignSystemContainerNames: ReadonlyArray<string>;
     readonly visibleSystemSlots: ReadonlyArray<string>;
   };
-  readonly searchDocuments: ReturnType<
-    typeof useTearleads
-  >["containerContents"]["searchDocuments"];
 }): void {
   // Clear synchronously so any superseded in-flight search cannot land stale
   // rows or errors while the empty-query count refreshes.
   params.dispatchQuery({ type: "clear" });
-  void params
+  void params.containerContents
     .searchDocuments({
       ...params.queryInput,
       limit: 0,
@@ -122,6 +122,9 @@ interface SearchQueryExecutionParams {
 }
 
 function startActiveSearchRequest(params: {
+  readonly containerContents: ReturnType<
+    typeof useTearleads
+  >["containerContents"];
   readonly dispatchQuery: Dispatch<SearchQueryEvent>;
   readonly isCurrent: () => boolean;
   readonly limit: number;
@@ -136,13 +139,10 @@ function startActiveSearchRequest(params: {
     readonly visibleSystemSlots: ReadonlyArray<string>;
   };
   readonly requestId: number;
-  readonly searchDocuments: ReturnType<
-    typeof useTearleads
-  >["containerContents"]["searchDocuments"];
   readonly sort: DocumentSearchSort;
 }): void {
   params.dispatchQuery({ requestId: params.requestId, type: "start" });
-  void params
+  void params.containerContents
     .searchDocuments({
       ...params.queryInput,
       limit: params.limit,
@@ -213,22 +213,22 @@ function useSearchQueryExecution(
 
     if (trimmed.length === 0) {
       startEmptySearchRefresh({
+        containerContents: tearleads.containerContents,
         dispatchQuery,
         isCurrent,
         queryInput: baseInput,
-        searchDocuments: tearleads.containerContents.searchDocuments,
       });
     } else {
       startActiveSearchRequest({
+        containerContents: tearleads.containerContents,
         dispatchQuery,
         isCurrent,
         limit: params.limit,
-        logError: appData.util.logError,
+        logError: (message, error) => appData.util.logError(message, error),
         offset: params.offset,
         query: trimmed,
         queryInput: baseInput,
         requestId,
-        searchDocuments: tearleads.containerContents.searchDocuments,
         sort: params.sort,
       });
     }
