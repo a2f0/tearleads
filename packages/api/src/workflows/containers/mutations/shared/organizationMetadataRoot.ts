@@ -1,21 +1,24 @@
 import type { DatabaseTransaction } from "@tearleads/api-shared/postgres";
 import { organizations } from "@tearleads/api-shared/schema";
 import type { ContainerAccessManifestState } from "@tearleads/crypto";
-import { deriveOrganizationMetadataContainerSystemSlot } from "@tearleads/validators/containerSystemSlot";
+import {
+  deriveOrganizationMetadataContainerSystemSlot,
+  organizationRosterProfileContainerSystemSlot,
+} from "@tearleads/validators/containerSystemSlot";
 import { eq } from "drizzle-orm";
 import { ContainerMutationError } from "../errors";
+import type { OrganizationBuiltinGrantSubjects } from "../types";
 
-/** The organization facts that decide every built-in container grant. */
-export interface OrganizationBuiltinGrantSubjects {
-  readonly adminGroupId: string;
-  readonly memberGroupId: string;
-  readonly rootContainerId: string;
-}
+export type { OrganizationBuiltinGrantSubjects };
 
 export async function loadOrganizationBuiltinGrantSubjects(
   executor: DatabaseTransaction,
   organizationId: string,
+  cache?: Map<string, OrganizationBuiltinGrantSubjects | null>,
 ): Promise<OrganizationBuiltinGrantSubjects | null> {
+  if (cache?.has(organizationId)) {
+    return cache.get(organizationId) ?? null;
+  }
   const [organization] = await executor
     .select({
       adminGroupId: organizations.adminGroupId,
@@ -25,7 +28,9 @@ export async function loadOrganizationBuiltinGrantSubjects(
     .from(organizations)
     .where(eq(organizations.id, organizationId))
     .limit(1);
-  return organization ?? null;
+  const resolved = organization ?? null;
+  cache?.set(organizationId, resolved);
+  return resolved;
 }
 
 export async function isOrganizationMetadataRootState(
@@ -36,6 +41,16 @@ export async function isOrganizationMetadataRootState(
     (await deriveOrganizationMetadataContainerSystemSlot({
       organizationId: state.organizationId,
     }))
+  );
+}
+
+export function isOrganizationRosterProfileContainerState(
+  state: ContainerAccessManifestState,
+): boolean {
+  return (
+    state.systemSlot !== null &&
+    state.systemSlot ===
+      organizationRosterProfileContainerSystemSlot(state.organizationId)
   );
 }
 
@@ -63,6 +78,28 @@ export function assertOrganizationMetadataRoot(
   ) {
     throw new ContainerMutationError(
       "Organization metadata requires only reserved Admins and Members grants on an independent root",
+      403,
+    );
+  }
+}
+
+/** The reserved roster-profile container stays under root with Admins-only access. */
+export function assertOrganizationRosterProfileContainer(
+  organization: OrganizationBuiltinGrantSubjects | null,
+  state: ContainerAccessManifestState,
+): void {
+  if (
+    !organization ||
+    state.parentContainerId !== organization.rootContainerId ||
+    state.directGrants.some(
+      (grant) =>
+        grant.subjectType !== "group" ||
+        grant.subjectId !== organization.adminGroupId ||
+        grant.accessLevel !== "admin",
+    )
+  ) {
+    throw new ContainerMutationError(
+      "Organization roster profiles container must stay under the organization root with Admins-only access",
       403,
     );
   }

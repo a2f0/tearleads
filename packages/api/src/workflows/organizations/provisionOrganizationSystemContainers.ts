@@ -51,6 +51,7 @@ export async function createProvisioningVerifiedContext(input: {
   const containerMutationContext: ContainerMutationContext = {
     executor: input.tx,
     manifestHeadByContainerId: new Map(),
+    organizationBuiltinGrantSubjectsById: new Map(),
     verifiedLiveContainerOrgs: new Map(),
     verifiedManifestByHash: new Map([
       [input.rootManifest.manifestHash, input.rootManifest],

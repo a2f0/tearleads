@@ -1,4 +1,3 @@
-import { organizationRosterProfileContainerSystemSlot } from "@tearleads/validators/containerSystemSlot";
 import { MAX_CONTAINER_PARENT_LANES } from "@tearleads/validators/request";
 import {
   createPrincipalPolicyOperation,
@@ -96,23 +95,10 @@ async function oweServedDocumentLanes(
     host: RemoteContainerHydrationHost;
     isCurrent?: (() => boolean) | undefined;
   },
-  served: ReadonlyArray<
-    Pick<ListedRemoteContainerPageItem, "id" | "organizationId" | "systemSlot">
-  >,
+  served: ReadonlyArray<Pick<ListedRemoteContainerPageItem, "id">>,
 ): Promise<boolean> {
   if (input.fetchedPage.lane.membershipOnly) return true;
-  // Roster profile containers never return rows from document listings, so
-  // owing their document lane on tree hydration only causes wasted queries.
-  const listable = served.filter(
-    (item) =>
-      !item.systemSlot ||
-      !item.organizationId ||
-      item.systemSlot !==
-        organizationRosterProfileContainerSystemSlot(item.organizationId),
-  );
-  await input.host.requestDocumentLaneListings?.(
-    listable.map((item) => item.id),
-  );
+  await input.host.requestDocumentLaneListings?.(served.map((item) => item.id));
   return input.isCurrent?.() !== false;
 }
 

@@ -15,7 +15,10 @@ import type {
   VerifiedContainerAccessManifest,
 } from "@tearleads/crypto";
 import { createTestUser } from "@tearleads/test-utils";
-import { deriveOrganizationMetadataContainerSystemSlot } from "@tearleads/validators/containerSystemSlot";
+import {
+  deriveOrganizationMetadataContainerSystemSlot,
+  organizationRosterProfileContainerSystemSlot,
+} from "@tearleads/validators/containerSystemSlot";
 import { eq } from "drizzle-orm";
 import invariant from "invariant";
 import { storeChildContainerAccessManifest } from "../../../../../test/helpers/containerManifests";
@@ -33,8 +36,12 @@ interface ManifestInput {
   readonly body: Record<string, unknown>;
   readonly containerId: string;
   readonly directGrants: readonly Grant[];
-  readonly eventType: "container.grant" | "container.revoke";
+  readonly eventType:
+    | "container.create"
+    | "container.grant"
+    | "container.revoke";
   readonly organizationId: string;
+  readonly parentContainerId?: string | null;
   readonly systemSlot?: string | null;
 }
 
@@ -46,7 +53,7 @@ function manifest(input: ManifestInput): VerifiedContainerAccessManifest {
       containerId: input.containerId,
       directGrants: input.directGrants,
       organizationId: input.organizationId,
-      parentContainerId: null,
+      parentContainerId: input.parentContainerId ?? null,
       systemSlot: input.systemSlot ?? null,
     },
   } as unknown as VerifiedContainerAccessManifest;
@@ -267,6 +274,101 @@ test("the derived metadata grants are refused through the reserved-root check", 
       }),
     ),
   ).toBe(1);
+});
+
+test("the roster-profile container stays under root with Admins-only access", async () => {
+  const org = await registeredOrganization();
+  const rosterSlot = organizationRosterProfileContainerSystemSlot(
+    org.organizationId,
+  );
+  const rosterContainer = {
+    containerId: crypto.randomUUID(),
+    organizationId: org.organizationId,
+    parentContainerId: org.rootContainerId,
+    systemSlot: rosterSlot,
+  };
+  const admins: Grant = {
+    accessLevel: "admin",
+    subjectId: org.adminGroupId,
+    subjectType: "group",
+  };
+  const members: Grant = {
+    accessLevel: "read",
+    subjectId: org.memberGroupId,
+    subjectType: "group",
+  };
+
+  // Creating under root with inherited Admins access succeeds.
+  await guard(
+    manifest({
+      ...rosterContainer,
+      body: {},
+      directGrants: [],
+      eventType: "container.create",
+    }),
+    [],
+  );
+
+  // Granting Members or any direct user on the roster-profile container fails.
+  await expect(
+    guard(
+      manifest({
+        ...rosterContainer,
+        body: { grant: members },
+        directGrants: [members],
+        eventType: "container.grant",
+      }),
+      [],
+    ),
+  ).rejects.toThrow("Organization roster profiles container must stay under");
+  await expect(
+    guard(
+      manifest({
+        ...rosterContainer,
+        body: {
+          grant: {
+            accessLevel: "read",
+            subjectId: org.ownerId,
+            subjectType: "user",
+          },
+        },
+        directGrants: [
+          {
+            accessLevel: "read",
+            subjectId: org.ownerId,
+            subjectType: "user",
+          },
+        ],
+        eventType: "container.grant",
+      }),
+      [],
+    ),
+  ).rejects.toThrow("Organization roster profiles container must stay under");
+
+  // Placing the roster-profile slot under a non-root parent fails.
+  await expect(
+    guard(
+      manifest({
+        ...rosterContainer,
+        body: {},
+        directGrants: [],
+        eventType: "container.create",
+        parentContainerId: crypto.randomUUID(),
+      }),
+      [],
+    ),
+  ).rejects.toThrow("Organization roster profiles container must stay under");
+
+  // An explicit Admins-only admin grant remains allowed.
+  await guard(
+    manifest({
+      ...rosterContainer,
+      body: { grant: admins },
+      directGrants: [admins],
+      eventType: "container.grant",
+    }),
+    [],
+  );
 });
 
 test("reserved groups on an ordinary container list as not built-in", async () => {

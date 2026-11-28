@@ -66,8 +66,7 @@ export function isNullableContainerSystemSlot(
 }
 
 /**
- * The slot of an organization's roster profile container, whose documents
- * are the ones a document listing never serves.
+ * The slot of an organization's Admins-scoped roster profile container.
  */
 export function organizationRosterProfileContainerSystemSlot(
   organizationId: string,

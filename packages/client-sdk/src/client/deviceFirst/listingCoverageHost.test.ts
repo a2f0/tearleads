@@ -169,7 +169,7 @@ test("the catch-up asks the scope's tree crawl whether it vouches", async () => 
   expect(await settled).toBe(true);
 });
 
-test("no listing vouches for the documents of a lane that never shows them", () => {
+test("listing coverage includes reconcilable system containers, including roster profiles", () => {
   const organizationId = "organization-1";
   const node = (id: string, systemSlot: string | null) => ({
     effectiveAccessLevel: "admin",
@@ -187,6 +187,13 @@ test("no listing vouches for the documents of a lane that never shows them", () 
           "roster-profiles",
           organizationRosterProfileContainerSystemSlot(organizationId),
         ),
+        {
+          effectiveAccessLevel: "admin",
+          id: "local-only",
+          metadataDocumentId: null,
+          organizationId,
+          systemSlot: null,
+        },
       ],
     }),
   } as unknown as LocalProjectionStore;
@@ -205,8 +212,7 @@ test("no listing vouches for the documents of a lane that never shows them", () 
 
   expect(coverage.coversContainer("folder")).toBe(true);
   expect(coverage.coversContainer("contacts")).toBe(true);
-  // The server serves no roster profile document in any listing, so a store
-  // of one probes on its own.
-  expect(coverage.coversContainer("roster-profiles")).toBe(false);
+  expect(coverage.coversContainer("roster-profiles")).toBe(true);
+  expect(coverage.coversContainer("local-only")).toBe(false);
   remove();
 });

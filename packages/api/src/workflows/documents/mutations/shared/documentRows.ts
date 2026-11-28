@@ -4,11 +4,9 @@ import {
   containerMetadataDocuments,
   containers,
   documents,
-  organizationRosterEntries,
 } from "@tearleads/api-shared/schema";
 import type { VerifiedDocumentLinkSetManifest } from "@tearleads/crypto";
-import { organizationRosterProfileContainerSystemSlot } from "@tearleads/validators/containerSystemSlot";
-import { and, eq, inArray, sql } from "drizzle-orm";
+import { eq, inArray, sql } from "drizzle-orm";
 import {
   getCurrentAccessManifestHead,
   type StoredAccessManifestHead,
@@ -278,10 +276,8 @@ export async function touchContainers(
 }
 
 /**
- * Republishes the containers a document write affects, skipping roster-profile
- * document writes whose rows document listings always withhold. A container's
- * own metadata document always republishes its container, even for the roster
- * profile container itself.
+ * Republishes the containers a document write affects so container tree
+ * hydration observes that each container's document lane moved.
  */
 export async function touchContainersForDocument(
   executor: DatabaseTransaction,
@@ -292,37 +288,7 @@ export async function touchContainersForDocument(
     readonly updatedAt?: Date;
   },
 ): Promise<void> {
-  const uniqueContainerIds = [...new Set(input.linkedContainerIds)];
-  if (uniqueContainerIds.length === 0) {
-    return;
-  }
-
-  const updatedAt = input.updatedAt ?? new Date();
-  const rosterProfileSlot = organizationRosterProfileContainerSystemSlot(
-    input.organizationId,
-  );
-  const shouldRepublishContainer = sql`(
-    exists (
-      select 1
-      from ${containerMetadataDocuments} cmd
-      where cmd.document_id = ${input.documentId}
-    )
-    or (
-      ${containers.systemSlot} is distinct from ${rosterProfileSlot}
-      and not exists (
-        select 1
-        from ${organizationRosterEntries} ore
-        where ore.profile_document_id = ${input.documentId}
-      )
-    )
-  )`;
-
-  await executor
-    .update(containers)
-    .set({ updatedAt })
-    .where(
-      and(inArray(containers.id, uniqueContainerIds), shouldRepublishContainer),
-    );
+  await touchContainers(executor, input.linkedContainerIds, input.updatedAt);
 }
 
 export async function touchDocumentAndLinkedContainers(

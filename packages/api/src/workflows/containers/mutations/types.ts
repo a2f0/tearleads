@@ -15,6 +15,13 @@ import type { getCurrentAccessManifestHead } from "../../../access/read/accessMa
 import type { ContainerWriterProjectionContext } from "../writerProjection/types";
 
 export type { ApiDatabase };
+
+/** The organization facts that decide every built-in container grant. */
+export interface OrganizationBuiltinGrantSubjects {
+  readonly adminGroupId: string;
+  readonly memberGroupId: string;
+  readonly rootContainerId: string;
+}
 // 503 covers transient failures bubbling up from the metadata-document write
 // inside a container create (wrapped from DocumentMutationError).
 export type ContainerMutationStatus = 400 | 403 | 404 | 409 | 503;
@@ -70,6 +77,10 @@ export interface ContainerMutationContext {
    */
   readonly mutatingGroupPrincipalId?: string | undefined;
   readonly manifestHeadByContainerId: Map<string, CurrentAccessManifestHead>;
+  /** Immutable organization facts cached within one write transaction. */
+  readonly organizationBuiltinGrantSubjectsById?:
+    | Map<string, OrganizationBuiltinGrantSubjects | null>
+    | undefined;
   /** Live container -> organizationId proved after the current lock boundary. */
   readonly verifiedLiveContainerOrgs?: Map<string, string> | undefined;
   /** Verified principal policies already proved under this transaction's locks. */

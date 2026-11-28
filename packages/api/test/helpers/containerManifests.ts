@@ -64,12 +64,13 @@ export async function storeChildContainerAccessManifest(input: {
   parentContainerId: string;
   parentManifestHash: string;
   referencedPrincipalHeads?: ContainerCreateAccessEventBody["referencedPrincipalHeads"];
+  systemSlot?: ContainerCreateAccessEventBody["systemSlot"];
 }) {
   const containerKeyEpochId = crypto.randomUUID();
   const body: ContainerCreateAccessEventBody = {
     containerKeyPublicKey:
       containerWrappingPublicKeyForTest(containerKeyEpochId),
-    systemSlot: null,
+    systemSlot: input.systemSlot ?? null,
     eventType: "container.create",
     parentContainerId: input.parentContainerId,
     parentManifestHash: input.parentManifestHash,
@@ -90,7 +91,7 @@ export async function storeChildContainerAccessManifest(input: {
   const state: ContainerAccessManifestState = {
     containerKeyPublicKey:
       containerWrappingPublicKeyForTest(containerKeyEpochId),
-    systemSlot: null,
+    systemSlot: input.systemSlot ?? null,
     version: 1,
     containerId: input.childContainerId,
     organizationId: input.organizationId,

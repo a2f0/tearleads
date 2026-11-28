@@ -343,7 +343,7 @@ test("the root lane's idsOnly membership listing falls back to a full listing on
   expect(rootWatermark?.id).toBe("next-root-saved");
 });
 
-test("a served roster-profile container does not owe its document lane a listing", async () => {
+test("a served roster-profile container owes its document lane a listing", async () => {
   const ROSTER_CONTAINER: RemoteContainer = {
     ...FOLDER,
     systemSlot: organizationRosterProfileContainerSystemSlot(
@@ -355,7 +355,7 @@ test("a served roster-profile container does not owe its document lane a listing
   );
 
   expect(steps.filter((step) => step.startsWith("owe "))).toEqual([
-    "owe nothing",
+    "owe container-1",
     "owe nothing",
   ]);
 });

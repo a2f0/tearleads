@@ -99,16 +99,12 @@ adding an update. The mechanism is the one
   before it applied. A lane the sweep cannot list also has every
   registered document probed at once, and keeps a force for its retry. The
   worst case is the earlier cost, never a refusal.
-- Lanes that never show their documents. The server serves no roster profile
-  document in any listing: profiles carry member data kept to an
-  organization's administrators, and reach a device by id from the roster. A
-  listing of the roster profile container therefore vouches for nothing, and
-  a store of a roster profile probes as before. Coverage is decided by the
-  container, not the document, because a bound profile lives in that
-  container alone: the roster binds a profile only to a document in its
-  organization's profile container, and the server refuses a link set that
-  moves a bound document out of it, so no listing of another container omits
-  one.
+- Roster profiles. Bound roster profiles live exclusively in an
+  organization's Admins-scoped `Roster Profiles` system container. The server
+  serves them when an admin lists that container and withholds them from
+  non-admins and from every other container, so an admin's listing of the
+  `Roster Profiles` container vouches for its documents like any other
+  reconcilable container.
 - Withheld cursors. A listing owes a read only to a row it is served, and a
   row behind its lane's watermark is not served again. A record that holds a
   [processed cursor its next pull withholds](./advisory-op-spans.md#the-processed-cursor)

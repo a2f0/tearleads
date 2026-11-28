@@ -75,7 +75,7 @@ test("ordinary metadata touches leave attribution revision unchanged", async () 
   expect(await readAttributionRevision(document.id)).toBe(5);
 });
 
-test("roster profile writes suppress republishing the roster profile container, while container metadata writes still publish", async () => {
+test("roster profile and metadata writes republish the roster profile container", async () => {
   const organizationId = crypto.randomUUID();
   const rosterContainerId = crypto.randomUUID();
   const regularContainerId = crypto.randomUUID();
@@ -83,7 +83,9 @@ test("roster profile writes suppress republishing the roster profile container, 
   const rosterMetadataDocId = crypto.randomUUID();
   const regularDocId = crypto.randomUUID();
   const initialStamp = new Date("2025-01-01T00:00:00.000Z");
-  const nextStamp = new Date("2025-01-02T00:00:00.000Z");
+  const firstStamp = new Date("2025-01-02T00:00:00.000Z");
+  const secondStamp = new Date("2025-01-03T00:00:00.000Z");
+  const thirdStamp = new Date("2025-01-04T00:00:00.000Z");
 
   await db.insert(containers).values([
     {
@@ -122,45 +124,46 @@ test("roster profile writes suppress republishing the roster profile container, 
     return row?.updatedAt.toISOString();
   };
 
-  // Writing a roster profile document does not republish its roster container.
+  // Writing a roster profile document republishes its roster container so
+  // admin devices discover new and updated roster profiles in the background.
   await db.transaction((tx) =>
     touchContainersForDocument(tx, {
       documentId: rosterProfileDocId,
       linkedContainerIds: [rosterContainerId],
       organizationId,
-      updatedAt: nextStamp,
+      updatedAt: firstStamp,
     }),
   );
   expect(await readContainerUpdatedAt(rosterContainerId)).toBe(
-    initialStamp.toISOString(),
+    firstStamp.toISOString(),
   );
 
-  // Writing an ordinary document republishes an ordinary container, not a roster slot.
+  // Writing an ordinary document republishes every linked container.
   await db.transaction((tx) =>
     touchContainersForDocument(tx, {
       documentId: regularDocId,
       linkedContainerIds: [rosterContainerId, regularContainerId],
       organizationId,
-      updatedAt: nextStamp,
+      updatedAt: secondStamp,
     }),
   );
   expect(await readContainerUpdatedAt(rosterContainerId)).toBe(
-    initialStamp.toISOString(),
+    secondStamp.toISOString(),
   );
   expect(await readContainerUpdatedAt(regularContainerId)).toBe(
-    nextStamp.toISOString(),
+    secondStamp.toISOString(),
   );
 
-  // Updating the roster container's own metadata document still republishes it.
+  // Updating the roster container's own metadata document republishes it too.
   await db.transaction((tx) =>
     touchContainersForDocument(tx, {
       documentId: rosterMetadataDocId,
       linkedContainerIds: [rosterContainerId],
       organizationId,
-      updatedAt: nextStamp,
+      updatedAt: thirdStamp,
     }),
   );
   expect(await readContainerUpdatedAt(rosterContainerId)).toBe(
-    nextStamp.toISOString(),
+    thirdStamp.toISOString(),
   );
 });

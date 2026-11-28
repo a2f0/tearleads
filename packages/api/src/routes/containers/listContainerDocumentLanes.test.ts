@@ -1,7 +1,9 @@
 import { expect, test } from "bun:test";
 import { db } from "@tearleads/api-shared/postgres";
 import {
+  accessManifestHeads,
   containerDocumentSyncTombstones,
+  containerMetadataDocuments,
   containers,
   documents,
   organizationRosterEntries,
@@ -9,6 +11,7 @@ import {
 } from "@tearleads/api-shared/schema";
 import { toFingerprint } from "@tearleads/crypto";
 import { createTestUser } from "@tearleads/test-utils";
+import { organizationRosterProfileContainerSystemSlot } from "@tearleads/validators/containerSystemSlot";
 import { eq } from "drizzle-orm";
 import invariant from "invariant";
 import { authenticate } from "../../../test/helpers/authenticate";
@@ -18,8 +21,10 @@ import {
   readContainerDocumentLaneResults,
   requestContainerDocumentLanes,
 } from "../../../test/helpers/containerDocumentLaneQuery";
+import { storeChildContainerAccessManifest } from "../../../test/helpers/containerManifests";
 import { createCurrentDocumentProjection } from "../../../test/helpers/currentProtocolProjection";
 import { expectedDiscoveryId } from "../../../test/helpers/discoveryTimestamp";
+import { addMemberGroupUser } from "../../../test/helpers/organizationMember";
 import { registerUser } from "../../../test/helpers/registerUser";
 
 async function getContainerOrganizationId(containerId: string) {
@@ -96,6 +101,99 @@ test("POST /containers/documents/query hides roster profile documents", async ()
     nextWatermark: null,
     tombstones: [],
   });
+});
+
+test("POST /containers/documents/query serves bound roster profile documents to admins listing the roster profile container and withholds them from non-admins", async () => {
+  const owner = createTestUser();
+  const member = createTestUser();
+  await registerUser(owner);
+  await authenticate(owner);
+  await registerUser(member);
+  await authenticate(member);
+  const organizationId = await getContainerOrganizationId(
+    owner.rootContainerId,
+  );
+  await addMemberGroupUser({
+    actor: owner,
+    memberUserId: member.userId,
+    organizationId,
+  });
+
+  const [rootHead] = await db
+    .select({ manifestHash: accessManifestHeads.manifestHash })
+    .from(accessManifestHeads)
+    .where(eq(accessManifestHeads.objectId, owner.rootContainerId));
+  invariant(rootHead, "expected root manifest head");
+
+  // Store a Roster Profiles container with a synthetic direct read grant for
+  // `member` to prove listing still withholds bound roster profiles from
+  // non-admins as defense-in-depth even if container read access existed.
+  const rosterContainerId = crypto.randomUUID();
+  const metadataDocumentId = crypto.randomUUID();
+  const rosterSlot =
+    organizationRosterProfileContainerSystemSlot(organizationId);
+  await db.insert(containers).values({
+    depth: 1,
+    id: rosterContainerId,
+    organizationId,
+    parentId: owner.rootContainerId,
+    systemSlot: rosterSlot,
+  });
+  await storeChildContainerAccessManifest({
+    childContainerId: rosterContainerId,
+    dependencyManifestHashes: [rootHead.manifestHash],
+    directGrants: [
+      {
+        accessLevel: "read",
+        subjectId: member.userId,
+        subjectType: "user",
+      },
+    ],
+    metadataDocumentId,
+    organizationId,
+    owner,
+    parentContainerId: owner.rootContainerId,
+    parentManifestHash: rootHead.manifestHash,
+    referencedPrincipalHeads: [],
+    systemSlot: rosterSlot,
+  });
+  const ownerFingerprint = await toFingerprint(owner.signing.signingPublicKey);
+  await createCurrentDocumentProjection({
+    containerIds: [rosterContainerId],
+    createdByFingerprint: ownerFingerprint,
+    documentId: metadataDocumentId,
+    epoch: 1,
+    manifestHash: `document-manifest:${crypto.randomUUID()}`,
+    organizationId,
+  });
+  await db.insert(containerMetadataDocuments).values({
+    containerId: rosterContainerId,
+    documentId: metadataDocumentId,
+  });
+  const profileDocument = await createCurrentDocumentProjection({
+    containerIds: [rosterContainerId],
+    createdByFingerprint: ownerFingerprint,
+    epoch: 1,
+    manifestHash: `document-manifest:${crypto.randomUUID()}`,
+    organizationId,
+  });
+  await db
+    .update(organizationRosterEntries)
+    .set({ profileDocumentId: profileDocument.id })
+    .where(eq(organizationRosterEntries.userId, owner.userId));
+
+  // Admin listing the Roster Profiles container discovers the bound profile
+  // while the container's own metadata document stays excluded.
+  const adminPage = await listContainerDocumentPage(owner.token, {
+    containerId: rosterContainerId,
+  });
+  expect(adminPage.items.map((item) => item.id)).toEqual([profileDocument.id]);
+
+  // Non-admin listing the same container still sees no bound roster profiles.
+  const memberPage = await listContainerDocumentPage(member.token, {
+    containerId: rosterContainerId,
+  });
+  expect(memberPage.items).toEqual([]);
 });
 
 test("POST /containers/documents/query serves the organization profile document", async () => {
