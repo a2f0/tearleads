@@ -123,7 +123,7 @@ export function sqlConnectionIdentity(execSql: ExecSql): object {
 // contexts racing the same key both run the (idempotent) work instead of one
 // awaiting a promise that can only settle after the lock the other context is
 // already holding.
-const completedConnectionOnceKeys = new WeakMap<ExecSql, Set<string>>();
+const completedConnectionOnceKeys = new WeakMap<object, Set<string>>();
 
 // Keys first completed inside each open transaction scope on a connection,
 // innermost scope last. A rolled-back scope undid that schema work, so it
@@ -206,12 +206,6 @@ export async function runOncePerConnection(
   markCompletedConnectionOnce(execSql, key);
 }
 
-/**
- * Forget every completed once-per-connection key for this connection. Required
- * after an operation that rebuilds the schema out from under the runtime (the
- * local backup restore drops and recreates all user tables) so the next query
- * re-runs its schema ensures.
- */
 // Connections created by `createExecSql`, whose statements all pass through
 // `recordSqlTableMutation` and raw transaction depth tracking.
 const trackedSqlConnections = new WeakSet<ExecSql>();
@@ -229,8 +223,15 @@ export function isInOpenSqlTransaction(execSql: ExecSql): boolean {
   );
 }
 
+/**
+ * Forget every completed once-per-connection key and SQL table read-cache
+ * epoch for this connection, sibling connections in this realm, and sibling
+ * tabs listening on the schema-reset channel. Required after an operation that
+ * rebuilds the schema out from under the runtime (such as a local backup
+ * restore) so subsequent queries re-run their schema ensures.
+ */
 function resetSingleConnectionSchemaMemo(connection: object): void {
-  completedConnectionOnceKeys.delete(connection as ExecSql);
+  completedConnectionOnceKeys.delete(connection);
   invalidateAllSqlTableReadCaches(connection);
 }
 

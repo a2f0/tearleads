@@ -359,8 +359,8 @@ export async function restoreBackupDatabase(input: {
         } finally {
           // The restore rebuilt every user table, so completed schema-ensure
           // memos and read caches across this tab and sibling tabs are stale.
-          // Reset before releasing the cross-tab lock so waiting tabs observe
-          // the invalidation before resuming.
+          // Broadcast invalidation before releasing the cross-tab lock; other
+          // tabs apply it once their BroadcastChannel message is delivered.
           resetConnectionSchemaMemo(input.execSql);
         }
       });

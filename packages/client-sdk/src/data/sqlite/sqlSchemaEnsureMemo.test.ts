@@ -288,15 +288,22 @@ test("resetConnectionSchemaMemo invalidates sibling connections and BroadcastCha
     );
     await tabB("DROP TABLE memo_cross_tab");
     const remoteChannel = new BroadcastChannel("tearleads-sqlite-schema-reset");
+    const probeChannel = new BroadcastChannel("tearleads-sqlite-schema-reset");
     try {
+      const delivered = new Promise<void>((resolve) => {
+        probeChannel.addEventListener("message", () => resolve(), {
+          once: true,
+        });
+      });
       remoteChannel.postMessage({ type: "schema-reset" });
-      await Bun.sleep(20);
+      await delivered;
       expect(currentSqlTableEpoch(tabA, "principal_history_prefixes")).not.toBe(
         epochAfterFirstReset,
       );
       await ensureSqlTables(tabA, [lazyTable]);
       expect(await tableExists(tabA, "memo_cross_tab")).toBe(true);
     } finally {
+      probeChannel.close();
       remoteChannel.close();
     }
   } finally {

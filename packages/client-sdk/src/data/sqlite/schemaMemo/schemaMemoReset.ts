@@ -11,11 +11,21 @@ interface SharedSchemaMemoResetRegistry {
   readonly resetters: Set<() => void>;
 }
 
+function isSharedSchemaMemoResetRegistry(
+  value: unknown,
+): value is SharedSchemaMemoResetRegistry {
+  if (typeof value !== "object" || value === null) {
+    return false;
+  }
+  return (
+    Reflect.get(value, "channelsByCtor") instanceof WeakMap &&
+    Reflect.get(value, "resetters") instanceof Set
+  );
+}
+
 function getSharedRegistry(): SharedSchemaMemoResetRegistry {
-  const existing = Reflect.get(globalThis, SHARED_REGISTRY_SYMBOL) as
-    | SharedSchemaMemoResetRegistry
-    | undefined;
-  if (existing) {
+  const existing: unknown = Reflect.get(globalThis, SHARED_REGISTRY_SYMBOL);
+  if (isSharedSchemaMemoResetRegistry(existing)) {
     return existing;
   }
   const created: SharedSchemaMemoResetRegistry = {
