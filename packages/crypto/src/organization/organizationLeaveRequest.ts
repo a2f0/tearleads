@@ -1,4 +1,4 @@
-import { base64ToBytes, bytesToBase64 } from "@tearleads/encoding";
+import { bytesToBase64 } from "@tearleads/encoding";
 import {
   type OrganizationLeaveRequest,
   OrganizationLeaveRequestSchema,
@@ -6,7 +6,7 @@ import {
 import { serializeKeyingCanonicalJson } from "../keying/core/canonical";
 import type { SigningKeyPair } from "../signing/generateKeyPair";
 import { sign } from "../signing/sign";
-import { verify } from "../signing/verify";
+import { decodeCanonicalSignature, verify } from "../signing/verify";
 
 type LeaveRequestPayload = Omit<OrganizationLeaveRequest, "signature">;
 
@@ -57,12 +57,8 @@ export function isValidOrganizationLeaveRequest(
 ): value is OrganizationLeaveRequest {
   const parsed = OrganizationLeaveRequestSchema.safeParse(value);
   if (!parsed.success) return false;
-  let signature: Uint8Array;
-  try {
-    signature = base64ToBytes(parsed.data.signature);
-  } catch {
-    return false;
-  }
+  const signature = decodeCanonicalSignature(parsed.data.signature);
+  if (!signature) return false;
   return verify(
     signature,
     organizationLeaveRequestSigningBytes(parsed.data),

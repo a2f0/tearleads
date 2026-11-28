@@ -42,3 +42,38 @@ export async function assertStoredDocumentPathLineage(input: {
       );
   }
 }
+
+/**
+ * Every cited container head must descend from any head of that same container
+ * already cited by an earlier signed manifest in this document's history.
+ */
+export async function assertStoredDocumentContainerLineageFloors(input: {
+  readonly citedByContainerId: ReadonlyMap<
+    string,
+    VerifiedContainerAccessManifest
+  >;
+  readonly floorByContainerId: ReadonlyMap<
+    string,
+    VerifiedContainerAccessManifest
+  >;
+  readonly loadManifest: LoadManifest;
+  readonly lineageByHash: StoredManifestLineage;
+}): Promise<void> {
+  for (const [containerId, selected] of input.citedByContainerId) {
+    const floor = input.floorByContainerId.get(containerId);
+    if (!floor || selected.manifestHash === floor.manifestHash) continue;
+    if (
+      !(await storedManifestDescendsFrom({
+        selected,
+        floor,
+        loadManifest: input.loadManifest,
+        lineageByHash: input.lineageByHash,
+      }))
+    ) {
+      throw new KeyingVerificationError(
+        "rollback",
+        "document event cites a container head that does not descend from the head an earlier signed document statement already proved current",
+      );
+    }
+  }
+}

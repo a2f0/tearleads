@@ -169,12 +169,45 @@ function targetContainerManifestHash(
   return target.data.containerManifestHash;
 }
 
+async function resolvePreviousFloorByContainerId(input: {
+  readonly context: ContainerWriterProjectionContext;
+  readonly floorsByDocumentHash: Map<
+    string,
+    Map<string, VerifiedContainerAccessManifest>
+  >;
+  readonly previousManifest: VerifiedDocumentLinkSetManifest | null;
+}): Promise<Map<string, VerifiedContainerAccessManifest>> {
+  const previous = input.previousManifest;
+  if (!previous) return new Map();
+  const cached = input.floorsByDocumentHash.get(previous.manifestHash);
+  if (cached) return cached;
+  // When the predecessor hit a verification marker, seed the floor map from
+  // its signed citations once; transitive transitions maintain it in O(1).
+  const seeded = new Map<string, VerifiedContainerAccessManifest>();
+  for (const hash of previous.event.event.dependencyManifestHashes) {
+    const bundle = await loadContainerManifestBundleByHash(input.context, hash);
+    const verified = await verifyStoredContainerManifest({
+      bundle,
+      context: input.context,
+      loadBundle: (dependencyHash) =>
+        loadContainerManifestBundleByHash(input.context, dependencyHash),
+    });
+    seeded.set(verified.state.containerId, verified);
+  }
+  input.floorsByDocumentHash.set(previous.manifestHash, seeded);
+  return seeded;
+}
+
 async function loadContainerPaths(input: {
   readonly context: ContainerWriterProjectionContext;
   readonly event: VerifiedAccessEvent;
+  readonly floorByContainerId?:
+    | ReadonlyMap<string, VerifiedContainerAccessManifest>
+    | undefined;
 }): Promise<VerifiedContainerAccessManifest[][]> {
   return loadCitedDocumentContainerPaths({
     dependencyManifestHashes: input.event.event.dependencyManifestHashes,
+    floorByContainerId: input.floorByContainerId,
     lineageByHash: input.context.manifestLineageByHash,
     loadManifest: async (manifestHash) => {
       const bundle = await loadContainerManifestBundleByHash(
@@ -196,6 +229,10 @@ async function loadContainerPaths(input: {
 }
 
 type PreparedDocumentInput = StoredDocumentManifestVerificationInput & {
+  readonly floorsByDocumentHash: Map<
+    string,
+    Map<string, VerifiedContainerAccessManifest>
+  >;
   readonly verifiedByHash: Map<string, VerifiedDocumentLinkSetManifest>;
 };
 
@@ -216,9 +253,15 @@ async function verifyPreparedBundle(
   { parsed, event, signerPublicKey }: PreparedDocumentBundle,
   previousManifest: VerifiedDocumentLinkSetManifest | null,
 ): Promise<VerifiedDocumentLinkSetManifest> {
+  const previousFloors = await resolvePreviousFloorByContainerId({
+    context: input.containerContext,
+    floorsByDocumentHash: input.floorsByDocumentHash,
+    previousManifest,
+  });
   const containerPaths = await loadContainerPaths({
     context: input.containerContext,
     event,
+    floorByContainerId: previousFloors,
   });
   const targetHash = targetContainerManifestHash(parsed);
   const targetContainerPath = containerPaths.find(
@@ -249,6 +292,13 @@ async function verifyPreparedBundle(
     throw integrityError("stored state does not match the signed transition");
   }
   input.verifiedByHash.set(input.bundle.manifestHash, result.value);
+  const nextFloors = new Map(previousFloors);
+  for (const path of containerPaths) {
+    for (const head of path) {
+      nextFloors.set(head.state.containerId, head);
+    }
+  }
+  input.floorsByDocumentHash.set(input.bundle.manifestHash, nextFloors);
   // Every dependency was verified (or marked) first, so the marker attests
   // this manifest's whole history.
   await recordAccessManifestVerificationMarker(
@@ -303,6 +353,10 @@ export async function verifyStoredDocumentManifest(
 ): Promise<VerifiedDocumentLinkSetManifest> {
   try {
     const verifiedByHash = input.verifiedByHash ?? new Map();
+    const floorsByDocumentHash = new Map<
+      string,
+      Map<string, VerifiedContainerAccessManifest>
+    >();
     const cached = verifiedByHash.get(input.bundle.manifestHash);
     if (cached) return cached;
     const verified = await verifyStoredManifestGraph({
@@ -323,6 +377,7 @@ export async function verifyStoredDocumentManifest(
           bundle,
           containerContext: input.containerContext,
           documentMarkers: input.documentMarkers,
+          floorsByDocumentHash,
           verifiedByHash,
         });
       },

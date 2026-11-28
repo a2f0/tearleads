@@ -1,7 +1,8 @@
-import { base64ToBytes, bytesToBase64 } from "@tearleads/encoding";
+import { bytesToBase64 } from "@tearleads/encoding";
 import { toFingerprint } from "../../primitives/fingerprint";
 import { sign } from "../../signing/sign";
 import { verifyHistorySignature as verify } from "../../signing/verifiedHistorySignature";
+import { decodeCanonicalSignature } from "../../signing/verify";
 import {
   computeKeyingDomainHash,
   encodeDomainPayload,
@@ -247,10 +248,8 @@ export async function verifySignedAccessEvent({
       );
     }
 
-    let signature: Uint8Array;
-    try {
-      signature = base64ToBytes(normalizedEvent.signature);
-    } catch {
+    const signature = decodeCanonicalSignature(normalizedEvent.signature);
+    if (!signature) {
       throwVerification("signature_mismatch", "access event signature invalid");
     }
 

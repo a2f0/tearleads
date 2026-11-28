@@ -1,4 +1,4 @@
-import { base64ToBytes, bytesToBase64 } from "@tearleads/encoding";
+import { bytesToBase64 } from "@tearleads/encoding";
 import { isPlainObject } from "@tearleads/validators/isPlainObject";
 import type { OrganizationProvisioningRequest } from "@tearleads/validators/request";
 import {
@@ -10,7 +10,7 @@ import { KeyingVerificationError } from "../keying/core/verificationError";
 import { computePrincipalStateHash } from "../principalState/principalState";
 import type { SigningKeyPair } from "../signing/generateKeyPair";
 import { sign } from "../signing/sign";
-import { verify } from "../signing/verify";
+import { decodeCanonicalSignature, verify } from "../signing/verify";
 
 type AuthorizationPayload = Omit<
   OrganizationReplacementAuthorization,
@@ -174,11 +174,12 @@ export function verifyOrganizationReplacementAuthorization(
   if (!parsed.success)
     invalid("Organization replacement authorization is missing or malformed");
   const authorization = parsed.data;
-  let signature: Uint8Array;
-  try {
-    signature = base64ToBytes(authorization.signature);
-  } catch {
-    invalid("Organization replacement signature is malformed");
+  const signature = decodeCanonicalSignature(authorization.signature);
+  if (!signature) {
+    throw new KeyingVerificationError(
+      "signature_mismatch",
+      "Organization replacement signature is invalid",
+    );
   }
   if (
     !verify(

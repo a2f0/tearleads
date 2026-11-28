@@ -7,7 +7,10 @@ import type {
   DocumentContentKeyBundleResponse,
   DocumentSyncResponse,
 } from "@tearleads/validators/response";
-import { resolveEventContainerPaths } from "../../../keyingProjectionVerification";
+import {
+  collectDocumentManifestFloorHashes,
+  resolveEventContainerPaths,
+} from "../../../keyingProjectionVerification";
 import { sortDocumentTargets, targetEnvelopeReference } from "../readers";
 import type { DocumentSyncPlan } from "./documentSyncTypes";
 
@@ -82,6 +85,11 @@ export async function documentWriteAuthorizationForHeader(input: {
   const { dependencyContainerPaths } = resolveEventContainerPaths({
     containerPathByManifestHash: source.containerPathByManifestHash,
     dependencyManifestHashes: input.dependencyManifestHashes,
+    floorManifestHashes: collectDocumentManifestFloorHashes({
+      headManifest: documentManifest,
+      verifiedByHash: source.documentManifestByHash,
+    }),
+    label: "Document sync write header",
   });
   // A writer needs one committed target, and can be unable to read another
   // linked container. Validate the targets that are cited without inventing

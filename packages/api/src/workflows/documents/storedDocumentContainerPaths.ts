@@ -4,11 +4,17 @@ import {
 } from "@tearleads/crypto";
 import { MAX_CONTAINER_PATH_LENGTH } from "@tearleads/validators/util";
 import type { StoredManifestLineage } from "../containers/writerProjection/storedManifestLineage";
-import { assertStoredDocumentPathLineage } from "./storedDocumentPathLineage";
+import {
+  assertStoredDocumentContainerLineageFloors,
+  assertStoredDocumentPathLineage,
+} from "./storedDocumentPathLineage";
 
 /** The loader must verify each exact stored head before returning it. */
 export async function loadCitedDocumentContainerPaths(input: {
   readonly dependencyManifestHashes: readonly string[];
+  readonly floorByContainerId?:
+    | ReadonlyMap<string, VerifiedContainerAccessManifest>
+    | undefined;
   readonly lineageByHash: StoredManifestLineage;
   readonly loadManifest: (
     hash: string,
@@ -75,6 +81,14 @@ export async function loadCitedDocumentContainerPaths(input: {
     }
     return reversed.reverse();
   });
+  if (input.floorByContainerId?.size) {
+    await assertStoredDocumentContainerLineageFloors({
+      citedByContainerId: cited,
+      floorByContainerId: input.floorByContainerId,
+      loadManifest,
+      lineageByHash: input.lineageByHash,
+    });
+  }
   for (const path of paths) {
     await assertStoredDocumentPathLineage({
       path,

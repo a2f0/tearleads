@@ -1,4 +1,3 @@
-import { base64ToBytes } from "@tearleads/encoding";
 import {
   encodeUnsignedPrincipalState,
   normalizeUnsignedPrincipalState,
@@ -6,6 +5,7 @@ import {
 } from "../../principalState/principalState";
 import { verifyHistorySignature } from "../../signing/verifiedHistorySignature";
 import { createSignatureHistoryVerifier } from "../../signing/verifiedSignatureHistory";
+import { decodeCanonicalSignature } from "../../signing/verify";
 import { throwVerification } from "../core/shared";
 import type { NormalizedPrincipalPolicyStateChainEntry } from "./principalPolicyTypes";
 
@@ -28,10 +28,8 @@ export async function verifyPrincipalPolicyChainSignatures(input: {
       const normalized = await normalizeUnsignedPrincipalState(
         toUnsignedPrincipalState(state),
       );
-      let signature: Uint8Array;
-      try {
-        signature = base64ToBytes(state.signature);
-      } catch {
+      const signature = decodeCanonicalSignature(state.signature);
+      if (!signature) {
         throwVerification(
           "signature_mismatch",
           "principal policy state signature verification failed",

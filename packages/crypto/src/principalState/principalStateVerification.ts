@@ -1,9 +1,9 @@
-import { base64ToBytes } from "@tearleads/encoding";
 import {
   KeyingVerificationError,
   type KeyingVerificationResult,
 } from "../keying/core/verificationError";
 import { verifyHistorySignature as verify } from "../signing/verifiedHistorySignature";
+import { decodeCanonicalSignature } from "../signing/verify";
 import {
   encodeUnsignedPrincipalState,
   normalizeUnsignedPrincipalState,
@@ -22,14 +22,6 @@ function signatureMismatch(): KeyingVerificationResult<UnsignedPrincipalState> {
       "Principal state signature verification failed",
     ),
   };
-}
-
-function decodeSignature(signature: string): Uint8Array | null {
-  try {
-    return base64ToBytes(signature);
-  } catch {
-    return null;
-  }
 }
 
 /**
@@ -57,7 +49,7 @@ export async function verifySignedPrincipalStateResult(
       ),
     };
   }
-  const signature = decodeSignature(state.signature);
+  const signature = decodeCanonicalSignature(state.signature);
   if (
     !signature ||
     !verify(signature, encodeUnsignedPrincipalState(normalizedState), publicKey)
