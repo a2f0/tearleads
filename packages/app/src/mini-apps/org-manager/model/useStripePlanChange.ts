@@ -108,21 +108,30 @@ export function useStripePlanChange(input: {
       generation.current = opened + 1;
     };
   }, [input.organizationId]);
-  // The plans offered cover the roster; a roster that changed elsewhere
-  // offers a different set, so they are read again.
-  const shownRoster = useRef(input.rosterSeatCount);
-  useEffect(() => {
-    if (shownRoster.current !== input.rosterSeatCount) {
-      shownRoster.current = input.rosterSeatCount;
-      reload();
-    }
-  }, [input.rosterSeatCount, reload]);
   const send = useCallback((event: StripePlanChangeEvent) => {
     const next = transitionStripePlanChange(machine.current, event);
     machine.current = next;
     setState(next);
     return next;
   }, []);
+  // The plans offered cover the roster; a roster that changed elsewhere
+  // offers a different set, so they are read again and any under-capacity
+  // confirmation is dismissed.
+  const shownRoster = useRef(input.rosterSeatCount);
+  useEffect(() => {
+    if (shownRoster.current !== input.rosterSeatCount) {
+      shownRoster.current = input.rosterSeatCount;
+      reload();
+    }
+    const current = machine.current;
+    if (
+      current.kind === "confirming" &&
+      input.rosterSeatCount !== null &&
+      current.option.seatLimit < input.rosterSeatCount
+    ) {
+      send({ type: "dismiss" });
+    }
+  }, [input.rosterSeatCount, reload, send]);
   const { organizationId, refresh, seatCount } = input;
   const choose = useCallback(
     (option: StripeSyncOptionResponse) => {

@@ -15,11 +15,16 @@ export function usePausedOrganizationIds(): ReadonlySet<string> {
 
   useEffect(() => {
     let active = true;
+    let loadSeq = 0;
+    setPausedOrganizationIds(EMPTY_IDS);
     const membershipConduit = tearleads.organizations.memberships;
     const reload = () => {
+      const seq = ++loadSeq;
       void membershipConduit.loadPausedOrganizationIds().then(
         (ids) => {
-          if (active) setPausedOrganizationIds(new Set(ids));
+          if (active && seq === loadSeq) {
+            setPausedOrganizationIds(new Set(ids));
+          }
         },
         // A read that fails, such as while the database closes, keeps the
         // last set; the next change to the pauses reads it again.

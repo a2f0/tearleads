@@ -14,6 +14,10 @@ test("billing targets follow the current authenticated session", async () => {
   const replacementOrganizationId = "replacement-org";
   const requests: Array<{ operation: string; organizationId: string }> = [];
   const apiClient = createMockApiClient({
+    cancelStripeSubscription: async (organizationId) => {
+      requests.push({ operation: "cancel", organizationId });
+      return { cancelAt: null };
+    },
     createStripeCheckout: async (organizationId) => {
       requests.push({ operation: "checkout", organizationId });
       return {
@@ -24,6 +28,14 @@ test("billing targets follow the current authenticated session", async () => {
     createStripeCheckoutSession: async (organizationId) => {
       requests.push({ operation: "hosted-checkout", organizationId });
       return { data: { url: null }, ok: true };
+    },
+    getOrganizationBillingHistory: async (organizationId) => {
+      requests.push({ operation: "history", organizationId });
+      return { entries: [], organizationId };
+    },
+    getOrganizationBillingManagementUrl: async (organizationId) => {
+      requests.push({ operation: "management-url", organizationId });
+      return { managementUrl: null };
     },
     getStripeCheckoutOptions: async (organizationId) => {
       requests.push({ operation: "options", organizationId });
@@ -56,6 +68,9 @@ test("billing targets follow the current authenticated session", async () => {
         organizationId,
       ),
       organizations.startTrial(organizationId),
+      organizations.loadBillingHistory(organizationId),
+      organizations.loadBillingManagementUrl(organizationId),
+      organizations.cancelStripeSubscription(organizationId),
     ]);
   }
 
@@ -70,10 +85,24 @@ test("billing targets follow the current authenticated session", async () => {
         organizationId: replacementOrganizationId,
       },
       { operation: "trial", organizationId: replacementOrganizationId },
+      { operation: "history", organizationId: replacementOrganizationId },
+      {
+        operation: "management-url",
+        organizationId: replacementOrganizationId,
+      },
+      { operation: "cancel", organizationId: replacementOrganizationId },
     ]);
 
-    await expect(runBilling("")).resolves.toEqual([null, null, null, null]);
-    expect(requests).toHaveLength(4);
+    await expect(runBilling("")).resolves.toEqual([
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+    ]);
+    expect(requests).toHaveLength(7);
 
     requests.length = 0;
     await runBilling();
@@ -82,6 +111,9 @@ test("billing targets follow the current authenticated session", async () => {
       { operation: "checkout", organizationId: activeOrganizationId },
       { operation: "hosted-checkout", organizationId: activeOrganizationId },
       { operation: "trial", organizationId: activeOrganizationId },
+      { operation: "history", organizationId: activeOrganizationId },
+      { operation: "management-url", organizationId: activeOrganizationId },
+      { operation: "cancel", organizationId: activeOrganizationId },
     ]);
 
     workflowInput = {
@@ -101,6 +133,12 @@ test("billing targets follow the current authenticated session", async () => {
         organizationId: replacementOrganizationId,
       },
       { operation: "trial", organizationId: replacementOrganizationId },
+      { operation: "history", organizationId: replacementOrganizationId },
+      {
+        operation: "management-url",
+        organizationId: replacementOrganizationId,
+      },
+      { operation: "cancel", organizationId: replacementOrganizationId },
     ]);
 
     for (const auth of [
@@ -113,8 +151,19 @@ test("billing targets follow the current authenticated session", async () => {
         auth: { ...workflowInput.auth, ...auth },
       };
       requests.length = 0;
-      await expect(runBilling()).resolves.toEqual([null, null, null, null]);
+      await expect(runBilling()).resolves.toEqual([
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+      ]);
       await expect(runBilling(replacementOrganizationId)).resolves.toEqual([
+        null,
+        null,
+        null,
         null,
         null,
         null,

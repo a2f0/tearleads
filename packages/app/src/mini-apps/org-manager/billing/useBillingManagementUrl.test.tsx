@@ -356,3 +356,66 @@ test("useOpenSubscriptionManagement refuses invalid URLs without calling window.
   );
   expect(logged).toHaveLength(1);
 });
+
+test("forwards explicit organizationId to management URL and billing history loads", async () => {
+  const loadBillingManagementUrl = mock((_organizationId?: string) =>
+    Promise.resolve({ managementUrl: "https://rc.example/manage" }),
+  );
+  const loadBillingHistory = mock((organizationId?: string) =>
+    Promise.resolve({
+      entries: [],
+      organizationId: organizationId ?? "org-1",
+    }),
+  );
+  stubOrganizations({ loadBillingHistory, loadBillingManagementUrl });
+
+  renderHook(() => useBillingManagementUrl("org-explicit", true));
+  renderHook(() => useBillingHistory("org-explicit", true));
+
+  await waitFor(() =>
+    expect(loadBillingManagementUrl).toHaveBeenCalledWith("org-explicit"),
+  );
+  await waitFor(() =>
+    expect(loadBillingHistory).toHaveBeenCalledWith("org-explicit"),
+  );
+});
+
+test("useOpenSubscriptionManagement clears errors and drops stale callbacks on scope change", async () => {
+  let rejectOpen: ((cause: unknown) => void) | undefined;
+  const openSubscriptionManagement: OpenSubscriptionManagementFn = () =>
+    new Promise((_resolve, reject) => {
+      rejectOpen = reject;
+    });
+  const onNativeManagementClosed = mock(() => undefined);
+  stubLog();
+  const hostConfig = createAppHostConfig({
+    apiBaseUrl: "http://localhost",
+    openSubscriptionManagement,
+    wsUrl: "ws://localhost",
+  });
+  function Wrapper({ children }: PropsWithChildren) {
+    return (
+      <AppHostConfigProvider value={hostConfig}>
+        {children}
+      </AppHostConfigProvider>
+    );
+  }
+  const { result, rerender } = renderHook(
+    ({ organizationId }: { organizationId: string }) =>
+      useOpenSubscriptionManagement(onNativeManagementClosed, organizationId),
+    { initialProps: { organizationId: "org-1" }, wrapper: Wrapper },
+  );
+
+  act(() =>
+    result.current.open("https://apps.apple.com/account/subscriptions"),
+  );
+  rerender({ organizationId: "org-2" });
+
+  await act(async () => {
+    rejectOpen?.(new Error("late failure"));
+    await Promise.resolve();
+  });
+
+  expect(result.current.error).toBeNull();
+  expect(onNativeManagementClosed).not.toHaveBeenCalled();
+});

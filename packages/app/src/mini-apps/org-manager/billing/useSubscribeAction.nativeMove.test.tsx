@@ -443,3 +443,49 @@ test.each([
     await waitFor(() => expect(flow.state().actionError).toBe(label));
   },
 );
+
+test("completes restore after activation switches scope to the restored organization", async () => {
+  const scopeRef = { current: SCOPE };
+  const complete = mock(() => Promise.resolve(true));
+  let state: BillingActionState = emptyActionState(SCOPE);
+  const updateActionState: UpdateActionState = (_scope, update) => {
+    state = update(state);
+  };
+  const view = renderHook(
+    ({ nativePurchaseAllowed }: { nativePurchaseAllowed: boolean }) =>
+      useNativeSubscriptionMove({
+        activateRestoredOrganization: async (organization) => {
+          scopeRef.current = {
+            generation: 2,
+            organizationId: organization.organizationId,
+            userId: SCOPE.userId,
+          };
+        },
+        checkNativePurchaseEligibility: () =>
+          Promise.resolve({ eligible: true, reason: null }),
+        claimNativeSubscription: () => Promise.resolve(true),
+        completeRestoreOrganization: complete,
+        createRestoreOrganization: () => Promise.resolve(RESTORED_ORGANIZATION),
+        currentScope: SCOPE,
+        nativePurchaseAllowed,
+        purchases: purchases(() =>
+          Promise.resolve({ syncEntitlementActive: true }),
+        ),
+        scopeRef,
+        updateActionState,
+        userId: SCOPE.userId,
+      }),
+    {
+      initialProps: { nativePurchaseAllowed: true },
+      wrapper: ({ children }: PropsWithChildren) => (
+        <LogProvider>{children}</LogProvider>
+      ),
+    },
+  );
+
+  startMove(view);
+  await waitFor(() =>
+    expect(complete).toHaveBeenCalledWith(RESTORED_ORGANIZATION.organizationId),
+  );
+  expect(state.actionError).toBeNull();
+});

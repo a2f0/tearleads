@@ -1,13 +1,14 @@
 import type { OrganizationBillingView } from "@tearleads/client-sdk";
 import type { NativeSubscriptionStore } from "@tearleads/validators/billing";
 import { useWindowRefreshMenuItem } from "@tearleads/windowing";
-import { type FormEvent, useCallback, useId } from "react";
+import { type FormEvent, useCallback, useId, useRef, useState } from "react";
 import {
   MiniAppActions,
   MiniAppButton,
   MiniAppModalBackdrop,
   MiniAppModalForm,
   MiniAppModalPanel,
+  useModalEscapeAndFocusRestore,
 } from "../../../components/mini-app/MiniAppLayout";
 import { useOrganizationBilling } from "../../../providers/billing/BillingProvider";
 import { useIdentity } from "../../../providers/identity/IdentityProvider";
@@ -52,28 +53,21 @@ export function allowsNativePurchase(input: {
   );
 }
 
-function billingActionSnapshot(view: OrganizationBillingView | null) {
-  return {
-    billingIsActive: view?.isActive ?? false,
-    billingPendingSeatCount: view?.pendingSeatCount ?? null,
-    billingSeatCount: view?.seatCount ?? null,
-  };
-}
-
 function BillingSubscriptionMoveDialog({
   busy,
-  open,
   onCancel,
   onConfirm,
 }: {
   readonly busy: boolean;
-  readonly open: boolean;
   readonly onCancel: () => void;
   readonly onConfirm: () => void;
 }) {
   const titleId = useId();
   const messageId = useId();
-  if (!open) return null;
+  const cancelRef = useRef<HTMLButtonElement | null>(null);
+  useModalEscapeAndFocusRestore(() => {
+    if (!busy) onCancel();
+  }, cancelRef);
   const submit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     if (!busy) onConfirm();
@@ -94,7 +88,12 @@ function BillingSubscriptionMoveDialog({
             {ORG_MANAGER_LABELS.billingSubscriptionMoveMessage}
           </p>
           <MiniAppActions>
-            <MiniAppButton disabled={busy} onClick={onCancel} type="button">
+            <MiniAppButton
+              disabled={busy}
+              onClick={onCancel}
+              ref={cancelRef}
+              type="button"
+            >
               {ORG_MANAGER_LABELS.cancel}
             </MiniAppButton>
             <MiniAppButton disabled={busy} type="submit">
@@ -109,19 +108,7 @@ function BillingSubscriptionMoveDialog({
   );
 }
 
-/**
- * Container for the org-manager billing view: wires the billing snapshot
- * ({@link useOrganizationBilling}), the purchase orchestration
- * ({@link useBillingActions}), and — for org admins — the billing lifecycle
- * history ({@link useBillingHistory}). The presentational {@link BillingView}
- * and {@link BillingHistory} stay prop-driven and unit-testable.
- */
-
-/**
- * The direct-checkout + cancel wiring, split out so {@link BillingPanel} stays
- * within the per-function line budget. Derives the render gate, the purchase
- * cross-lock, and the cancel flow from the billing snapshot.
- */
+/** Direct-checkout, cancel, and plan-change wiring for {@link BillingPanel}. */
 function useDirectCheckoutWiring(input: {
   readonly isOrgAdmin: boolean;
   readonly organizationId: string;
@@ -133,11 +120,14 @@ function useDirectCheckoutWiring(input: {
   readonly recoveryActive: boolean;
 }) {
   const { view } = input;
-  const cancel = useCancelSubscription({ refresh: input.refresh });
+  const [planChanging, setPlanChanging] = useState(false);
+  const cancel = useCancelSubscription({
+    organizationId: input.organizationId,
+    refresh: input.refresh,
+    userId: input.userId,
+  });
   // Ownership comes from persisted server billing, so a Stripe renewal that
   // arrives after the paid period ends never offers a competing checkout.
-  // Flipping this gate off also tears down an in-flight payment element.
-  // isActive keeps checkout available during a free trial; canSync would hide it.
   const checkoutEnabled = Boolean(
     input.isOrgAdmin &&
       view !== null &&
@@ -146,41 +136,34 @@ function useDirectCheckoutWiring(input: {
       view.subscriptionSource !== "stripe",
   );
   const checkout = useDirectCheckoutFlow({
-    // Native actions.canSubscribe includes PurchasesCapability availability;
-    // direct checkout has its own capability and must remain independent.
     canSubscribe: input.isOrgAdmin && input.userId !== null,
     enabled: checkoutEnabled,
     organizationId: input.organizationId,
     onPaid: input.onPaid,
   });
-  // While our own checkout is collecting or confirming, the provider-hosted
-  // subscribe/trial/restore actions must not start a competing purchase — the
-  // same cross-lock `busy` already provides among those actions.
   const checkoutActive =
     checkout.phase.kind === "collecting" ||
     checkout.phase.kind === "confirming" ||
+    checkout.phase.kind === "opening-stripe" ||
     checkout.phase.kind === "starting";
-  // The snapshot retains cancellation independently of native ownership, so
-  // a quarantined Stripe subscription remains reachable without a URL lookup.
   const showInlineCancel =
     input.isOrgAdmin &&
     !input.recoveryActive &&
     (view?.canCancelDirectly ?? false);
-  // After Subscribe the payment form is its own screen: the rest of the
-  // billing panel steps aside until the buyer pays or cancels.
   const checkoutScreenOpen = checkoutEnabled && isCheckoutScreenOpen(checkout);
   return {
     cancel,
     checkout,
     checkoutActive,
     checkoutEnabled,
-    // The checkout's loading panel fills the panel, like other loading screens.
     panelClassName:
       checkoutScreenOpen && isCheckoutLoading(checkout)
         ? "org-manager-billing--checkout-loading"
         : undefined,
     checkoutScreenOpen,
     managementUrl: input.managementUrl,
+    planChanging,
+    setPlanChanging,
     showInlineCancel,
   };
 }
@@ -192,6 +175,7 @@ interface BillingPanelControlsInput {
   readonly isOrgAdmin: boolean;
   readonly isPersonalOrganization: boolean | null;
   readonly nativePurchaseAllowed: boolean;
+  readonly onRetryBilling: () => void;
   readonly organizationId: string;
   readonly subscriptionManagement: ReturnType<
     typeof useOpenSubscriptionManagement
@@ -207,7 +191,9 @@ function BillingPanelSummary(input: BillingPanelControlsInput) {
     input.nativePurchaseAllowed &&
     !direct.checkout.available;
   const purchaseSectionHidden =
-    (billing.view?.isActive ?? false) && !nativePurchaseAvailable;
+    ((billing.view?.isActive ?? false) && !nativePurchaseAvailable) ||
+    (billing.view !== null &&
+      !allowsPurchaseForBillingStatus(billing.view.status));
   return (
     <BillingView
       actionError={managementError ?? actions.actionError}
@@ -232,6 +218,7 @@ function BillingPanelSummary(input: BillingPanelControlsInput) {
       }
       onManageSubscription={input.subscriptionManagement.open}
       onRestore={actions.requestSubscriptionMove}
+      onRetryBilling={input.onRetryBilling}
       onRetryOptions={actions.retryOptions}
       onStartTrial={actions.startTrial}
       onSubscribe={actions.subscribe}
@@ -252,19 +239,18 @@ function BillingPanelSummary(input: BillingPanelControlsInput) {
 
 function BillingPanelSubscriptionControls(input: BillingPanelControlsInput) {
   const { actions, direct } = input;
-  // Siblings of the checkout render `null` rather than unmounting the whole
-  // fragment, so `BillingDirectCheckout` keeps its place in the tree and the
-  // provider element's host node survives the switch to the checkout screen.
+  // Siblings render `null` so `BillingDirectCheckout` keeps its host node.
   const screen = direct.checkoutScreenOpen;
   return (
     <>
       {screen ? null : <BillingPanelSummary {...input} />}
-      <BillingSubscriptionMoveDialog
-        busy={actions.busy === "restore"}
-        onCancel={actions.dismissSubscriptionMove}
-        onConfirm={actions.confirmSubscriptionMove}
-        open={actions.subscriptionMoveOpen}
-      />
+      {actions.subscriptionMoveOpen ? (
+        <BillingSubscriptionMoveDialog
+          busy={actions.busy === "restore"}
+          onCancel={actions.dismissSubscriptionMove}
+          onConfirm={actions.confirmSubscriptionMove}
+        />
+      ) : null}
       {direct.checkoutEnabled ? (
         <BillingDirectCheckout
           checkout={direct.checkout}
@@ -274,13 +260,16 @@ function BillingPanelSubscriptionControls(input: BillingPanelControlsInput) {
       {direct.showInlineCancel && !screen ? (
         <BillingCancelSubscription
           cancel={direct.cancel}
-          disabled={actions.busy !== null}
+          disabled={actions.busy !== null || direct.planChanging}
         />
       ) : null}
       {direct.showInlineCancel && direct.checkout.available && !screen ? (
         <BillingStripePlanSwitcher
           billing={input.billing}
-          disabled={actions.busy !== null}
+          disabled={
+            actions.busy !== null || direct.cancel.phase.kind === "cancelling"
+          }
+          onBusyChange={direct.setPlanChanging}
           organizationId={input.organizationId}
         />
       ) : null}
@@ -366,14 +355,37 @@ interface BillingPanelProps {
   readonly userId: string | null;
 }
 
-function useBillingPanelRecovery(props: BillingPanelProps) {
+function useBillingPanelContext(props: BillingPanelProps) {
   const sourceBilling = useOrganizationBilling();
-  return usePurgedOrganizationRecovery({
+  const recovery = usePurgedOrganizationRecovery({
     enabled: props.isOrgAdmin && props.isPersonalOrganization === true,
     organizationId: props.organizationId,
     sourceBilling,
     userId: props.userId,
   });
+  const billing = recovery.billing;
+  const billingOrganizationId =
+    recovery.replacement?.organizationId ?? props.organizationId;
+  const isPersonal = recovery.active
+    ? true
+    : (props.isPersonalOrganization ?? null);
+  const refresh = recovery.active ? recovery.refresh : billing.refresh;
+  const nativePurchaseAllowed =
+    billing.view !== null &&
+    allowsNativePurchase({
+      isActive: billing.view.isActive,
+      isPersonalOrganization: isPersonal,
+      status: billing.view.status,
+      subscriptionSource: billing.view.subscriptionSource,
+    });
+  return {
+    billing,
+    billingOrganizationId,
+    isPersonal,
+    nativePurchaseAllowed,
+    recovery,
+    refresh,
+  };
 }
 
 // Billing owns the window's Refresh while visible, outranking the roster-wide
@@ -388,7 +400,8 @@ function useBillingWindowRefresh(
   const busy =
     actions.busy !== null ||
     direct.checkoutActive ||
-    direct.cancel.phase.kind === "cancelling";
+    direct.cancel.phase.kind === "cancelling" ||
+    direct.planChanging;
   const onRefresh = useCallback(() => void refresh(), [refresh]);
   useWindowRefreshMenuItem({
     disabled: busy || refreshing,
@@ -399,46 +412,31 @@ function useBillingWindowRefresh(
   return onRefresh;
 }
 
-export function BillingPanel({
-  isOrgAdmin,
-  isPersonalOrganization = null,
-  organizationId,
-  userId,
-}: BillingPanelProps) {
-  const recovery = useBillingPanelRecovery({
-    isOrgAdmin,
-    isPersonalOrganization,
-    organizationId,
-    userId,
-  });
-  const billing = recovery.billing;
-  const billingOrganizationId =
-    recovery.replacement?.organizationId ?? organizationId;
+export function BillingPanel(props: BillingPanelProps) {
+  const { isOrgAdmin, userId } = props;
+  const {
+    billing,
+    billingOrganizationId,
+    isPersonal,
+    nativePurchaseAllowed,
+    recovery,
+    refresh,
+  } = useBillingPanelContext(props);
   const restoreOrganization = useRestoreOrganizationWiring(
     billingOrganizationId,
     recovery,
   );
-  const refresh = recovery.active ? recovery.refresh : billing.refresh;
-  // Only the native store link needs a separate lookup. Ownership and direct
-  // cancellation availability come from the billing snapshot itself.
   const management = useBillingManagementUrl(
     billingOrganizationId,
     isOrgAdmin &&
       !recovery.active &&
-      billing.view !== null &&
-      billing.view.subscriptionSource === "native",
+      billing.view?.subscriptionSource === "native",
     billing.billing,
   );
-  const nativePurchaseAllowed =
-    billing.view !== null &&
-    allowsNativePurchase({
-      isActive: billing.view.isActive,
-      isPersonalOrganization: recovery.active ? true : isPersonalOrganization,
-      status: billing.view.status,
-      subscriptionSource: billing.view.subscriptionSource,
-    });
   const actions = useBillingActions({
-    ...billingActionSnapshot(billing.view),
+    billingIsActive: billing.view?.isActive ?? false,
+    billingPendingSeatCount: billing.view?.pendingSeatCount ?? null,
+    billingSeatCount: billing.view?.seatCount ?? null,
     ...restoreOrganization,
     isOrgAdmin,
     nativePurchaseAllowed,
@@ -447,7 +445,6 @@ export function BillingPanel({
     startTrial: billing.startTrial,
     userId,
   });
-  // A billing refresh also refetches history after a purchase.
   const history = useBillingHistory(
     billingOrganizationId,
     isOrgAdmin && !recovery.active,
@@ -469,7 +466,10 @@ export function BillingPanel({
     refresh,
     refreshing: billing.loading || recovery.recovering || history.loading,
   });
-  const subscriptionManagement = useOpenSubscriptionManagement(handleRefresh);
+  const subscriptionManagement = useOpenSubscriptionManagement(
+    handleRefresh,
+    billingOrganizationId,
+  );
 
   return (
     <div className={direct.panelClassName}>
@@ -481,8 +481,9 @@ export function BillingPanel({
         billing={billing}
         direct={direct}
         isOrgAdmin={isOrgAdmin}
-        isPersonalOrganization={recovery.active ? true : isPersonalOrganization}
+        isPersonalOrganization={isPersonal}
         nativePurchaseAllowed={nativePurchaseAllowed}
+        onRetryBilling={handleRefresh}
         organizationId={billingOrganizationId}
         subscriptionManagement={subscriptionManagement}
       />

@@ -1,5 +1,5 @@
 import type { OrganizationBillingManagementUrl } from "@tearleads/client-sdk";
-import { useCallback, useState } from "react";
+import { useCallback, useLayoutEffect, useRef, useState } from "react";
 import { useAppHostConfig } from "../../../providers/host/AppHostConfigProvider";
 import { useLog } from "../../../providers/logging/LogProvider";
 import { useTearleads } from "../../../providers/sdk/TearleadsProvider";
@@ -38,7 +38,10 @@ export function useBillingManagementUrl(
     enabled,
     load: async () => {
       try {
-        const result = await tearleads.organizations.loadBillingManagementUrl();
+        const result =
+          await tearleads.organizations.loadBillingManagementUrl(
+            organizationId,
+          );
         const url = result?.managementUrl ?? null;
         return {
           managementUrl: url && isValidBillingManagementUrl(url) ? url : null,
@@ -73,40 +76,69 @@ function openProviderSubscriptionManagement(managementUrl: string): void {
 /** Opens the shell's native subscription UI, falling back to the provider URL. */
 export function useOpenSubscriptionManagement(
   onNativeManagementClosed: () => void,
+  scopeKey?: string,
 ): {
   readonly error: string | null;
   readonly open: (url: string) => void;
 } {
   const { openSubscriptionManagement } = useAppHostConfig();
   const { logError } = useLog();
-  const [error, setError] = useState<string | null>(null);
+  const [scopedError, setScopedError] = useState<{
+    readonly message: string | null;
+    readonly scopeKey: string | undefined;
+  }>({ message: null, scopeKey });
+  const generationRef = useRef(0);
+
+  useLayoutEffect(() => {
+    generationRef.current += 1;
+    setScopedError((current) =>
+      current.scopeKey === scopeKey && current.message === null
+        ? current
+        : { message: null, scopeKey },
+    );
+    return () => {
+      generationRef.current += 1;
+    };
+  }, [scopeKey]);
 
   const open = useCallback(
     (managementUrl: string) => {
-      setError(null);
+      setScopedError({ message: null, scopeKey });
       if (!isValidBillingManagementUrl(managementUrl)) {
         logError(
           "Refused invalid subscription management URL",
           new Error("Invalid subscription management URL"),
         );
-        setError(ORG_MANAGER_LABELS.billingManageSubscriptionFailed);
+        setScopedError({
+          message: ORG_MANAGER_LABELS.billingManageSubscriptionFailed,
+          scopeKey,
+        });
         return;
       }
       if (!openSubscriptionManagement) {
         openProviderSubscriptionManagement(managementUrl);
         return;
       }
+      const requestGeneration = generationRef.current;
       void openSubscriptionManagement(managementUrl).then(
         (result) => {
+          if (generationRef.current !== requestGeneration) return;
           if (result === "native-closed") onNativeManagementClosed();
         },
         (cause: unknown) => {
+          if (generationRef.current !== requestGeneration) return;
           logError("Failed to open subscription management", cause);
-          setError(ORG_MANAGER_LABELS.billingManageSubscriptionFailed);
+          setScopedError({
+            message: ORG_MANAGER_LABELS.billingManageSubscriptionFailed,
+            scopeKey,
+          });
         },
       );
     },
-    [logError, onNativeManagementClosed, openSubscriptionManagement],
+    [logError, onNativeManagementClosed, openSubscriptionManagement, scopeKey],
   );
-  return { error, open };
+  return {
+    error: scopedError.scopeKey === scopeKey ? scopedError.message : null,
+    open,
+  };
 }
