@@ -19,7 +19,6 @@ import { useIdentity } from "../../../providers/identity/IdentityProvider";
 import { useLog } from "../../../providers/logging/LogProvider";
 import { unknownErrorMessage } from "../../../utils/unknownErrorMessage";
 import {
-  IDENTITY_MANAGER_RECOVERY_KEY_OPTIONS,
   normalizeRecoveryKeyBackupOptions,
   RECOVERY_KEY_DISCLOSURES,
   type RecoveryKeyBackupOption,
@@ -27,6 +26,7 @@ import {
 } from "./recoveryKeyDisclosure";
 import {
   createInitialDisclosureState,
+  hidesVisibleDisclosure,
   type RecoveryKeyDisclosureEvent,
   reconcileDisclosureState,
   transitionDisclosureState,
@@ -244,7 +244,7 @@ function useDisclosureCompletionGuard(
 export function useRecoveryKeyDisclosure(
   feedback: RecoveryKeyFeedback,
   active: boolean,
-  options: readonly RecoveryKeyBackupOption[] = IDENTITY_MANAGER_RECOVERY_KEY_OPTIONS,
+  options: readonly RecoveryKeyBackupOption[],
 ) {
   const { seedPhrase, signingFingerprint } = useIdentity();
   const exportRecoveryKey = useRecoveryKeyExport();
@@ -273,27 +273,32 @@ export function useRecoveryKeyDisclosure(
   );
   if (reconciled) {
     completionGuard.markIdentity(signingFingerprint);
-    dispatch({ next: reconciled.next, type: "replace" });
-    if (active && reconciled.clearError) feedback.setError(null);
-    if (active && reconciled.clearStatus) feedback.setStatus(null);
+    dispatch({
+      optionByAction,
+      seedPhrase,
+      signingFingerprint,
+      type: "reconcile",
+    });
+    if (active && reconciled.clearFeedback) {
+      feedback.setError(null);
+      feedback.setStatus(null);
+    }
   }
 
   /** Hides the passphrase, the QR code, or (by default) both. */
   const hide = (shown: "reveal" | "qr" | "all" = "all") => {
-    const hidesKey = shown !== "qr";
-    const hidesQr = shown !== "reveal";
     if (shown === "all") discardRecoveryKeyPrint();
     dispatch({ shown, type: "hide" });
     // The status line reports the last disclosure, so it must not keep
     // claiming a key that is back off screen.
-    if ((hidesKey && state.revealed) || (hidesQr && state.qrRevealed)) {
+    if (hidesVisibleDisclosure(state, shown)) {
       feedback.setStatus(null);
     }
   };
   useRecoveryKeyPrivacy(() => {
     discardRecoveryKeyPrint();
     dispatch({ type: "privacyHide" });
-    if (state.revealed || state.qrRevealed) feedback.setStatus(null);
+    if (hidesVisibleDisclosure(state, "all")) feedback.setStatus(null);
   });
 
   const runDisclosure = (disclosure: RecoveryKeyDisclosure) => {

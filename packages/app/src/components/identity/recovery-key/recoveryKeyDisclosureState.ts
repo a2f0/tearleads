@@ -24,8 +24,13 @@ export type RecoveryKeyDisclosureEvent =
     }
   | { readonly type: "privacyHide" }
   | {
-      readonly next: RecoveryKeyDisclosureStateValue;
-      readonly type: "replace";
+      readonly optionByAction: ReadonlyMap<
+        RecoveryKeyDisclosure,
+        RecoveryKeyBackupOption
+      >;
+      readonly seedPhrase: string | null;
+      readonly signingFingerprint: string | null;
+      readonly type: "reconcile";
     }
   | {
       readonly disclosure: "reveal" | "qr";
@@ -48,49 +53,14 @@ export function createInitialDisclosureState(
   };
 }
 
-export function transitionDisclosureState(
+/** Whether hiding `shown` conceals a currently visible passphrase or QR code. */
+export function hidesVisibleDisclosure(
   state: RecoveryKeyDisclosureStateValue,
-  event: RecoveryKeyDisclosureEvent,
-): RecoveryKeyDisclosureStateValue {
-  switch (event.type) {
-    case "cancel":
-      return { ...state, pendingDisclosure: null };
-    case "clearFeedback":
-      return { ...state, lastFeedbackAction: null };
-    case "feedback":
-      return { ...state, lastFeedbackAction: event.disclosure };
-    case "hide": {
-      const hidesKey = event.shown !== "qr";
-      const hidesQr = event.shown !== "reveal";
-      const clearedVisible =
-        (hidesKey && state.revealed) || (hidesQr && state.qrRevealed);
-      return {
-        ...state,
-        lastFeedbackAction: clearedVisible ? null : state.lastFeedbackAction,
-        qrRevealed: hidesQr ? false : state.qrRevealed,
-        revealed: hidesKey ? false : state.revealed,
-      };
-    }
-    case "privacyHide":
-      return {
-        ...state,
-        lastFeedbackAction:
-          state.revealed || state.qrRevealed ? null : state.lastFeedbackAction,
-        pendingDisclosure: null,
-        qrRevealed: false,
-        revealed: false,
-      };
-    case "replace":
-      return event.next;
-    case "revealed":
-      return event.disclosure === "qr"
-        ? { ...state, qrRevealed: true }
-        : { ...state, revealed: true };
-    case "setPending":
-      return { ...state, pendingDisclosure: event.disclosure };
-    default:
-      return event satisfies never;
-  }
+  shown: "reveal" | "qr" | "all",
+): boolean {
+  const hidesKey = shown !== "qr";
+  const hidesQr = shown !== "reveal";
+  return (hidesKey && state.revealed) || (hidesQr && state.qrRevealed);
 }
 
 function reconcileOptions(
@@ -110,13 +80,12 @@ function reconcileOptions(
   if (!clearsPending && !hidesReveal && !hidesQr && !clearsFeedback) {
     return null;
   }
-  const clearMessages = hidesReveal || hidesQr || clearsFeedback;
+  const clearFeedback = hidesReveal || hidesQr || clearsFeedback;
   return {
-    clearError: clearMessages,
-    clearStatus: clearMessages,
+    clearFeedback,
     next: {
       authorizedIdentity: state.authorizedIdentity,
-      lastFeedbackAction: clearMessages ? null : state.lastFeedbackAction,
+      lastFeedbackAction: clearFeedback ? null : state.lastFeedbackAction,
       pendingDisclosure: clearsPending ? null : state.pendingDisclosure,
       qrRevealed: hidesQr ? false : state.qrRevealed,
       revealed: hidesReveal ? false : state.revealed,
@@ -130,8 +99,7 @@ export function reconcileDisclosureState(
   seedPhrase: string | null,
   optionByAction: ReadonlyMap<RecoveryKeyDisclosure, RecoveryKeyBackupOption>,
 ): {
-  readonly clearError: boolean;
-  readonly clearStatus: boolean;
+  readonly clearFeedback: boolean;
   readonly next: RecoveryKeyDisclosureStateValue;
 } | null {
   const identityChanged = state.authorizedIdentity !== signingFingerprint;
@@ -145,10 +113,61 @@ export function reconcileDisclosureState(
     // discarding on *any* change stops an A → B → A round trip from silently
     // re-granting A's reveal.
     return {
-      clearError: true,
-      clearStatus: true,
+      clearFeedback: true,
       next: createInitialDisclosureState(signingFingerprint),
     };
   }
   return reconcileOptions(state, optionByAction);
+}
+
+export function transitionDisclosureState(
+  state: RecoveryKeyDisclosureStateValue,
+  event: RecoveryKeyDisclosureEvent,
+): RecoveryKeyDisclosureStateValue {
+  switch (event.type) {
+    case "cancel":
+      return { ...state, pendingDisclosure: null };
+    case "clearFeedback":
+      return { ...state, lastFeedbackAction: null };
+    case "feedback":
+      return { ...state, lastFeedbackAction: event.disclosure };
+    case "hide": {
+      const hidesKey = event.shown !== "qr";
+      const hidesQr = event.shown !== "reveal";
+      const clearedVisible = hidesVisibleDisclosure(state, event.shown);
+      return {
+        ...state,
+        lastFeedbackAction: clearedVisible ? null : state.lastFeedbackAction,
+        qrRevealed: hidesQr ? false : state.qrRevealed,
+        revealed: hidesKey ? false : state.revealed,
+      };
+    }
+    case "privacyHide":
+      return {
+        ...state,
+        lastFeedbackAction: hidesVisibleDisclosure(state, "all")
+          ? null
+          : state.lastFeedbackAction,
+        pendingDisclosure: null,
+        qrRevealed: false,
+        revealed: false,
+      };
+    case "reconcile":
+      return (
+        reconcileDisclosureState(
+          state,
+          event.signingFingerprint,
+          event.seedPhrase,
+          event.optionByAction,
+        )?.next ?? state
+      );
+    case "revealed":
+      return event.disclosure === "qr"
+        ? { ...state, qrRevealed: true }
+        : { ...state, revealed: true };
+    case "setPending":
+      return { ...state, pendingDisclosure: event.disclosure };
+    default:
+      return event satisfies never;
+  }
 }

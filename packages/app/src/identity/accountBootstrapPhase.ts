@@ -174,7 +174,7 @@ const ACCOUNT_BOOTSTRAP_COPY: {
   "confirming-backup": {
     title: "Back up your recovery key",
     description:
-      "Anyone with this key can decrypt your data and impersonate you, and it is the only way to restore this identity. Save it somewhere safe before continuing; keep it off shared screens, clipboards, and plaintext files, and note password managers may sync it.",
+      "Anyone with this key can decrypt your data and impersonate you, and it is the only way to restore this identity. Save it somewhere safe before continuing, clear any temporary copy or download afterward, and note password managers may sync it.",
     phase: "confirming-backup",
   },
   "entering-passphrase": {
