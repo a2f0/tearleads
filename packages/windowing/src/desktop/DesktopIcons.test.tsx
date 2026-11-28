@@ -334,3 +334,23 @@ test("a remounted desktop reads after the writes still pending", async () => {
     expect(icon(remounted, "Explorer").style.left).toBe(`${originX + 60}px`),
   );
 });
+
+test("desktop icons open their context menu on Shift+F10 and Alt+Enter", async () => {
+  const storage = createMemoryDesktopStateStorage();
+  const view = await renderLoadedDesktop({
+    appIds: ["explorer"],
+    storage,
+  });
+  const explorerIcon = icon(view, "Explorer");
+  explorerIcon.focus();
+
+  fireEvent.keyDown(explorerIcon, { key: "F10", shiftKey: true });
+  const openMenuItem = await view.findByRole("button", { name: "Open" });
+  expect(openMenuItem).toBeTruthy();
+
+  fireEvent.keyDown(openMenuItem, { key: "Escape" });
+  expect(view.queryByRole("button", { name: "Open" })).toBeNull();
+
+  fireEvent.keyDown(explorerIcon, { altKey: true, key: "Enter" });
+  expect(await view.findByRole("button", { name: "Open" })).toBeTruthy();
+});

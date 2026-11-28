@@ -9,6 +9,7 @@ import {
   MiniAppItemGridHeader,
   MiniAppItemTile,
 } from "../../../components/mini-app/item-view/MiniAppItemGrid";
+import { useKeyboardGridNavigation } from "../../../components/mini-app/keyboard/useKeyboardGridNavigation";
 import { MiniAppTableFrame } from "../../../components/mini-app/MiniAppTable";
 import { getMiniAppVirtualFrameStyle } from "../../../components/mini-app/virtual/MiniAppVirtual";
 import { classNames } from "../../../components/shared/classNames";
@@ -21,6 +22,7 @@ export interface SearchResultGridProps {
   readonly avatarUrlByLocalId: AvatarUrlById;
   readonly columns: number;
   readonly contextRowLocalId: string | null;
+  readonly frame?: HTMLDivElement | null | undefined;
   readonly frameRef: Ref<HTMLDivElement>;
   readonly isSearching: boolean;
   readonly onOpenDocument: (row: DocumentSearchResultRow) => void;
@@ -29,6 +31,7 @@ export interface SearchResultGridProps {
     row: DocumentSearchResultRow,
   ) => void;
   readonly onSort: (key: DocumentSearchSortKey) => void;
+  readonly resetKey?: string | undefined;
   readonly rowHeight: number;
   readonly rowOffset: number;
   readonly rows: ReadonlyArray<DocumentSearchResultRow>;
@@ -37,6 +40,18 @@ export interface SearchResultGridProps {
 }
 
 export function SearchResultGrid(props: SearchResultGridProps) {
+  const keyboard = useKeyboardGridNavigation({
+    columns: props.columns,
+    frame: props.frame,
+    getItemKey: (row) => row.localId,
+    items: props.rows,
+    offset: props.rowOffset,
+    primary: true,
+    resetKey: props.resetKey,
+    rowHeight: props.rowHeight,
+    totalCount: props.totalCount,
+  });
+
   return (
     <MiniAppTableFrame
       aria-busy={props.isSearching}
@@ -53,36 +68,43 @@ export function SearchResultGrid(props: SearchResultGridProps) {
       <MiniAppItemGridHeader>
         <SearchCompactSortHeader onSort={props.onSort} sort={props.sort} />
       </MiniAppItemGridHeader>
-      <MiniAppItemGrid
-        aria-label={SEARCH_LABELS.resultsTableLabel}
-        columns={props.columns}
-        getItemKey={(row) => row.localId}
-        itemOffset={props.rowOffset}
-        items={props.rows}
-        renderItem={(row) => (
-          <MiniAppItemTile
-            data-document-local-id={row.localId}
-            label={row.title}
-            onClick={() => props.onOpenDocument(row)}
-            onContextMenu={(event) => props.onRowContextMenu(event, row)}
-            selected={props.contextRowLocalId === row.localId}
-            visual={renderSharedItemVisual(
-              {
-                avatarUrlByLocalId: props.avatarUrlByLocalId,
-                row: {
-                  documentKind: row.documentKind,
-                  itemKind: "document",
-                  localId: row.localId,
-                  name: row.title,
+      <div {...keyboard.containerProps} ref={keyboard.setContainerNode}>
+        <MiniAppItemGrid
+          aria-label={SEARCH_LABELS.resultsTableLabel}
+          columns={props.columns}
+          getItemKey={(row) => row.localId}
+          itemOffset={props.rowOffset}
+          items={props.rows}
+          renderItem={(row, localIndex) => (
+            <MiniAppItemTile
+              {...keyboard.getItemProps({
+                index: props.rowOffset + localIndex,
+                key: row.localId,
+                onActivate: () => props.onOpenDocument(row),
+              })}
+              data-document-local-id={row.localId}
+              label={row.title}
+              onClick={() => props.onOpenDocument(row)}
+              onContextMenu={(event) => props.onRowContextMenu(event, row)}
+              selected={props.contextRowLocalId === row.localId}
+              visual={renderSharedItemVisual(
+                {
+                  avatarUrlByLocalId: props.avatarUrlByLocalId,
+                  row: {
+                    documentKind: row.documentKind,
+                    itemKind: "document",
+                    localId: row.localId,
+                    name: row.title,
+                  },
                 },
-              },
-              "fill",
-            )}
-          />
-        )}
-        status={null}
-        totalCount={props.totalCount}
-      />
+                "fill",
+              )}
+            />
+          )}
+          status={null}
+          totalCount={props.totalCount}
+        />
+      </div>
     </MiniAppTableFrame>
   );
 }

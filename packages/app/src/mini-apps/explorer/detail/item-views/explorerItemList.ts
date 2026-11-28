@@ -4,7 +4,7 @@ import type {
   ContainerItemSortKey,
   ContainerNode,
 } from "@tearleads/client-sdk";
-import type { DragEvent, MouseEvent } from "react";
+import { type DragEvent, type MouseEvent, useEffect } from "react";
 import type { AvatarUrlById } from "../../../../document-types/shared/avatar/useAvatarUrls";
 import { explorerDocumentRouteContainerId } from "../../../../stores/explorer/orphanedDocuments";
 import type { ExplorerContextMenuTarget } from "../../context-menu/ExplorerContextMenu";
@@ -23,6 +23,7 @@ export interface ExplorerItemListProps {
   dragDisabled: boolean;
   emptyLabel: string;
   error: string | null;
+  frame?: HTMLDivElement | null | undefined;
   frameRef: (frame: HTMLDivElement | null) => void;
   handleDragEnter: (event: DragEvent<HTMLElement>) => void;
   handleDragLeave: (event: DragEvent<HTMLElement>) => void;
@@ -30,6 +31,7 @@ export interface ExplorerItemListProps {
   handleDrop: (event: DragEvent<HTMLElement>) => void;
   isImporting: boolean;
   isLoading: boolean;
+  onKeyboardOpenContainer?: ((containerId: string) => void) | undefined;
   online: boolean;
   onBlankContextMenu:
     | ((event: MouseEvent<HTMLElement>, containerId: string) => void)
@@ -39,6 +41,7 @@ export interface ExplorerItemListProps {
     row: ContainerItemRow,
   ) => void;
   onSort: (key: ContainerItemSortKey) => void;
+  resetKey?: string | undefined;
   rows: ReadonlyArray<ContainerItemRow>;
   // The pitch the detail pane's window math used: a table row, or a line of
   // grid tiles.
@@ -47,6 +50,8 @@ export interface ExplorerItemListProps {
   selectedNode: ContainerNode;
   selectDocumentProjection: (documentId: string, containerId: string) => void;
   setSelectedId: (id: string | null) => void;
+  shouldAutoFocusList?: boolean | undefined;
+  onAutoFocusListConsumed?: (() => void) | undefined;
   sort: ContainerItemSort;
   totalCount: number;
 }
@@ -168,4 +173,71 @@ export function getExplorerItemListFrameHandlers(
     onDragOver: dragDisabled ? undefined : params.handleDragOver,
     onDrop: dragDisabled ? undefined : params.handleDrop,
   };
+}
+
+function shouldAbortExplorerAutoFocus(
+  frame: HTMLElement | null | undefined,
+): boolean {
+  const doc = frame?.ownerDocument ?? document;
+  const active = doc.activeElement;
+  if (!(active instanceof HTMLElement) || active === doc.body) {
+    return false;
+  }
+  if (
+    active.closest(
+      '[role="dialog"], [role="alertdialog"], [role="menu"], .menu',
+    ) !== null
+  ) {
+    return true;
+  }
+  const contentPane = frame?.closest('[data-keyboard-pane="content"]') ?? null;
+  return contentPane !== null && !contentPane.contains(active);
+}
+
+/**
+ * One-shot focus handoff when the user drills into a subfolder via Enter/Space
+ * from the right pane: waits until loading completes, consumes the request, and
+ * focuses the first item (or the scroll frame when empty) unless focus moved to
+ * a dialog, popup menu, or another pane while loading.
+ */
+export function useExplorerItemAutoFocus(params: {
+  focusIndex: (index: number) => void;
+  frame: HTMLElement | null | undefined;
+  isLoading: boolean;
+  onAutoFocusListConsumed?: (() => void) | undefined;
+  rowCount: number;
+  rowOffset: number;
+  shouldAutoFocusList?: boolean | undefined;
+}): void {
+  const {
+    focusIndex,
+    frame,
+    isLoading,
+    onAutoFocusListConsumed,
+    rowCount,
+    rowOffset,
+    shouldAutoFocusList,
+  } = params;
+  useEffect(() => {
+    if (!shouldAutoFocusList || isLoading) {
+      return;
+    }
+    onAutoFocusListConsumed?.();
+    if (shouldAbortExplorerAutoFocus(frame)) {
+      return;
+    }
+    if (rowCount > 0) {
+      focusIndex(rowOffset);
+    } else {
+      frame?.focus({ preventScroll: true });
+    }
+  }, [
+    focusIndex,
+    frame,
+    isLoading,
+    onAutoFocusListConsumed,
+    rowCount,
+    rowOffset,
+    shouldAutoFocusList,
+  ]);
 }

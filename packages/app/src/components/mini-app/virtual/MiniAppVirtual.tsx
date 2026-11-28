@@ -341,24 +341,28 @@ export const MiniAppVirtualListFrame = forwardRef<
   );
 });
 
-export function MiniAppVirtualList({
-  bottomPadding,
-  children,
-  className,
-  topPadding,
-  ...props
-}: HTMLAttributes<HTMLDivElement> & {
-  bottomPadding: number;
-  topPadding: number;
-}) {
+export const MiniAppVirtualList = forwardRef<
+  HTMLDivElement,
+  HTMLAttributes<HTMLDivElement> & {
+    bottomPadding: number;
+    topPadding: number;
+  }
+>(function MiniAppVirtualList(
+  { bottomPadding, children, className, topPadding, ...props },
+  ref,
+) {
   return (
-    <div {...props} className={classNames("mini-app-virtual-list", className)}>
+    <div
+      {...props}
+      className={classNames("mini-app-virtual-list", className)}
+      ref={ref}
+    >
       <MiniAppVirtualBlockSpacer height={topPadding} />
       {children}
       <MiniAppVirtualBlockSpacer height={bottomPadding} />
     </div>
   );
-}
+});
 
 export function MiniAppVirtualListRow({
   className,

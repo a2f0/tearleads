@@ -1,6 +1,7 @@
 import type { SyncLaneSnapshot } from "@tearleads/client-sdk";
 import { useRoutedLayoutTier } from "@tearleads/windowing";
-import { useMemo } from "react";
+import { type KeyboardEvent as ReactKeyboardEvent, useMemo } from "react";
+import { useKeyboardListNavigation } from "../../../../components/mini-app/keyboard/useKeyboardListNavigation";
 import {
   addMiniAppTableHeaderAction,
   getVisibleMiniAppTableColumnIds,
@@ -139,12 +140,23 @@ function buildSyncLaneColumn(
   };
 }
 
+function getSyncLaneKey(lane: SyncLaneSnapshot): string {
+  return lane.key;
+}
+
 function renderSyncLaneCell(params: {
   columnId: SyncLaneListColumnId;
+  keyboardRowProps?: {
+    "data-keyboard-item-index": number;
+    "data-keyboard-item-key": string;
+    onFocus: () => void;
+    onKeyDown: (event: ReactKeyboardEvent<HTMLElement>) => void;
+    tabIndex: number;
+  };
   lane: SyncLaneSnapshot;
   onOpenLaneDetail: (laneKey: string) => void;
 }) {
-  const { columnId, lane, onOpenLaneDetail } = params;
+  const { columnId, keyboardRowProps, lane, onOpenLaneDetail } = params;
 
   switch (columnId) {
     case "lane": {
@@ -156,6 +168,7 @@ function renderSyncLaneCell(params: {
       return (
         <MiniAppTableCell key="lane" title={`${lane.label}\n${lane.key}`}>
           <MiniAppTableActionButton
+            {...keyboardRowProps}
             aria-label={`${EXPLORER_LABELS.syncLanesOpenLaneAction}: ${lane.label}`}
             onClick={() => onOpenLaneDetail(lane.key)}
             title={lane.lastError ?? undefined}
@@ -218,15 +231,7 @@ function renderSyncLaneCell(params: {
   }
 }
 
-export function ExplorerSyncLaneList(params: {
-  // Reads differently for "there are no lanes at all" and "the active overview
-  // filter hides every lane", so the caller — which owns the filter — supplies
-  // it rather than the list guessing.
-  emptyMessage: string;
-  lanes: ReadonlyArray<SyncLaneSnapshot>;
-  onOpenLaneDetail: (laneKey: string) => void;
-}) {
-  const compact = useRoutedLayoutTier() === "mobile";
+function useSyncLaneTableColumns(compact: boolean) {
   const columnVisibility = useMiniAppColumnVisibility<SyncLaneListColumnId>({
     storageKey: SYNC_LANE_COLUMN_STORAGE_KEY,
     toggleableColumnIds: SYNC_LANE_TOGGLEABLE_COLUMN_IDS,
@@ -243,8 +248,6 @@ export function ExplorerSyncLaneList(params: {
     () =>
       addMiniAppTableHeaderAction(
         visibleColumnIds.map((id) => buildSyncLaneColumn(id, compact)),
-        // The column menu only toggles the wide-layout columns, which the
-        // compact tier drops entirely, so hide it there.
         compact ? null : (
           <MiniAppColumnMenuButton
             ariaLabel={EXPLORER_LABELS.columnsMenuButton}
@@ -265,13 +268,6 @@ export function ExplorerSyncLaneList(params: {
       visibleColumnIds,
     ],
   );
-  // Floor the table at the sum of its visible columns' fixed widths so a narrow
-  // pane scrolls horizontally (within the frame) instead of crushing the
-  // columns. Computed here rather than with CSS `min-width: max-content` because
-  // Firefox derives a table's `max-content` from cell *content* — ignoring the
-  // `table-layout: fixed` column widths — which stretched the columns far past
-  // their rem widths and forced a huge horizontal scroll. The compact tier has
-  // only two columns and its lane column flexes, so it needs no floor.
   const tableMinWidth = useMemo(
     () =>
       compact
@@ -282,12 +278,33 @@ export function ExplorerSyncLaneList(params: {
           )}rem`,
     [compact, visibleColumnIds],
   );
+  return { columns, tableMinWidth, visibleColumnIds };
+}
+
+export function ExplorerSyncLaneList(params: {
+  // Reads differently for "there are no lanes at all" and "the active overview
+  // filter hides every lane", so the caller — which owns the filter — supplies
+  // it rather than the list guessing.
+  emptyMessage: string;
+  lanes: ReadonlyArray<SyncLaneSnapshot>;
+  onOpenLaneDetail: (laneKey: string) => void;
+}) {
+  const compact = useRoutedLayoutTier() === "mobile";
+  const { columns, tableMinWidth, visibleColumnIds } =
+    useSyncLaneTableColumns(compact);
+  const keyboard = useKeyboardListNavigation({
+    getItemKey: getSyncLaneKey,
+    items: params.lanes,
+    primary: true,
+  });
 
   return (
     <MiniAppTableFrame className="explorer-sync-lane-table-wrap mini-app-table-frame--bleed mini-app-table-frame--edges">
       <MiniAppTable
+        {...keyboard.containerProps}
         aria-label={EXPLORER_LABELS.syncLanesTitle}
         columns={columns}
+        ref={keyboard.setContainerNode}
         style={tableMinWidth ? { minWidth: tableMinWidth } : undefined}
       >
         {params.lanes.length === 0 ? (
@@ -295,22 +312,30 @@ export function ExplorerSyncLaneList(params: {
             {params.emptyMessage}
           </MiniAppTableEmptyRow>
         ) : (
-          params.lanes.map((lane) => (
-            <MiniAppTableRow
-              className="explorer-sync-lane-table-row"
-              interactive
-              key={lane.key}
-              onActivate={() => params.onOpenLaneDetail(lane.key)}
-            >
-              {visibleColumnIds.map((columnId) =>
-                renderSyncLaneCell({
-                  columnId,
-                  lane,
-                  onOpenLaneDetail: params.onOpenLaneDetail,
-                }),
-              )}
-            </MiniAppTableRow>
-          ))
+          params.lanes.map((lane, index) => {
+            const keyboardRowProps = keyboard.getItemProps({
+              index,
+              key: lane.key,
+              onActivate: () => params.onOpenLaneDetail(lane.key),
+            });
+            return (
+              <MiniAppTableRow
+                className="explorer-sync-lane-table-row"
+                interactive
+                key={lane.key}
+                onActivate={() => params.onOpenLaneDetail(lane.key)}
+              >
+                {visibleColumnIds.map((columnId) =>
+                  renderSyncLaneCell({
+                    columnId,
+                    keyboardRowProps,
+                    lane,
+                    onOpenLaneDetail: params.onOpenLaneDetail,
+                  }),
+                )}
+              </MiniAppTableRow>
+            );
+          })
         )}
       </MiniAppTable>
     </MiniAppTableFrame>

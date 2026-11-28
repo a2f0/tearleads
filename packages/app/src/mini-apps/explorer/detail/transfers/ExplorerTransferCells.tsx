@@ -1,5 +1,6 @@
 import type { SyncLaneStatus } from "@tearleads/client-sdk";
 import type { ReactNode } from "react";
+import type { KeyboardRovingItemProps } from "../../../../components/mini-app/keyboard/useKeyboardListNavigation";
 import {
   MiniAppTableActionButton,
   MiniAppTableCell,
@@ -49,6 +50,7 @@ export function ExplorerTransferNameCell(params: {
   children: ReactNode;
   /** Muted lines under the name, such as an object's type and id. */
   details?: ReadonlyArray<string> | undefined;
+  keyboardProps?: KeyboardRovingItemProps | undefined;
   open?: ExplorerTransferOpenAction | null | undefined;
   title?: string | undefined;
   transfer: ExplorerTransferProgress;
@@ -74,6 +76,7 @@ export function ExplorerTransferNameCell(params: {
       <span className="explorer-transfer-name">
         {params.open ? (
           <MiniAppTableActionButton
+            {...params.keyboardProps}
             aria-label={params.open.label}
             onClick={params.open.onOpen}
           >

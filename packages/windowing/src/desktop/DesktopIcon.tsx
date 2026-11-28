@@ -1,5 +1,6 @@
 import type { KeyboardEvent, MouseEvent } from "react";
 import type { WindowingIcon } from "../icons/windowingIcon";
+import { triggerKeyboardContextMenu } from "../keyboard/paneNavigation";
 import type { DesktopIconPosition } from "./desktopState";
 import {
   type ClampDesktopIcon,
@@ -61,7 +62,39 @@ export function DesktopIcon({
   });
 
   const handleKeyDown = (event: KeyboardEvent<HTMLButtonElement>) => {
-    if (event.key === "Enter") {
+    if (event.defaultPrevented) {
+      return;
+    }
+    if (
+      (event.key === "ContextMenu" &&
+        !event.altKey &&
+        !event.ctrlKey &&
+        !event.metaKey &&
+        !event.shiftKey) ||
+      (event.key === "F10" &&
+        event.shiftKey &&
+        !event.altKey &&
+        !event.ctrlKey &&
+        !event.metaKey) ||
+      (event.key === "Enter" &&
+        event.altKey &&
+        !event.shiftKey &&
+        !event.ctrlKey &&
+        !event.metaKey)
+    ) {
+      event.preventDefault();
+      event.stopPropagation();
+      triggerKeyboardContextMenu(event.currentTarget);
+      return;
+    }
+    if (
+      event.key === "Enter" &&
+      !event.repeat &&
+      !event.shiftKey &&
+      !event.altKey &&
+      !event.ctrlKey &&
+      !event.metaKey
+    ) {
       event.preventDefault();
       onOpen();
       return;

@@ -1,6 +1,6 @@
 import { MagnifyingGlassIcon } from "@phosphor-icons/react/dist/csr/MagnifyingGlass";
 import { XIcon } from "@phosphor-icons/react/dist/csr/X";
-import { useId, useMemo, useRef } from "react";
+import { type KeyboardEvent, useId, useMemo, useRef } from "react";
 import { MiniAppButton } from "../../../components/mini-app/controls/MiniAppButton";
 import { MiniAppCheckbox } from "../../../components/mini-app/controls/MiniAppCheckbox";
 import { MiniAppInput } from "../../../components/mini-app/controls/MiniAppFormControls";
@@ -26,6 +26,7 @@ interface SearchToolbarProps {
   readonly onChangeQuery: (value: string) => void;
   readonly onChangeScopeKind: (kind: "folder" | "global") => void;
   readonly onChangeSelectedFolderId: (containerId: string) => void;
+  readonly onFocusResults?: (() => boolean) | undefined;
   readonly query: string;
   readonly scopeKind: "folder" | "global";
   readonly selectedFolderId: string | null;
@@ -34,9 +35,31 @@ interface SearchToolbarProps {
 
 function SearchQueryInput(props: {
   readonly onChangeQuery: (value: string) => void;
+  readonly onFocusResults?: (() => boolean) | undefined;
   readonly query: string;
 }) {
   const inputRef = useRef<HTMLInputElement>(null);
+
+  function handleKeyDown(event: KeyboardEvent<HTMLInputElement>) {
+    if (
+      event.key === "ArrowDown" &&
+      !event.altKey &&
+      !event.ctrlKey &&
+      !event.metaKey &&
+      !event.shiftKey
+    ) {
+      if (props.onFocusResults?.()) {
+        event.preventDefault();
+      }
+      return;
+    }
+
+    if (event.key === "Escape" && props.query.length > 0) {
+      event.preventDefault();
+      event.stopPropagation();
+      props.onChangeQuery("");
+    }
+  }
 
   return (
     <div className="search-query-row">
@@ -52,6 +75,7 @@ function SearchQueryInput(props: {
           autoFocus
           className="search-query-input"
           onChange={(event) => props.onChangeQuery(event.target.value)}
+          onKeyDown={handleKeyDown}
           placeholder={SEARCH_LABELS.queryInputPlaceholder}
           ref={inputRef}
           type="search"
@@ -162,6 +186,7 @@ export function SearchToolbar(props: SearchToolbarProps) {
     <div className="search-toolbar">
       <SearchQueryInput
         onChangeQuery={props.onChangeQuery}
+        onFocusResults={props.onFocusResults}
         query={props.query}
       />
       <div className="search-controls-row">

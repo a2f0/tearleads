@@ -1,5 +1,6 @@
 import { type ComponentProps, type ReactNode, useCallback } from "react";
 import { useWindowingIcons } from "../icons/WindowingIcons";
+import { useRovingToolbar } from "../keyboard/rovingToolbar";
 import { Menu } from "../menu/Menu";
 import { MenuItem } from "../menu/MenuItem";
 import { useContextMenuPositionState } from "../menu/useContextMenuState";
@@ -47,6 +48,7 @@ export function WindowTitleBar({
   const { closeContextMenu, contextMenu, openContextMenuAt } =
     useContextMenuPositionState();
   const icons = useWindowingIcons();
+  const rovingToolbar = useRovingToolbar<HTMLDivElement>();
 
   const handlePointerDown = useCallback(
     (e: React.PointerEvent<HTMLDivElement>) => {
@@ -62,9 +64,12 @@ export function WindowTitleBar({
 
   return (
     <div
+      ref={rovingToolbar.ref}
       role="toolbar"
       aria-label="Window controls"
       className="window-titlebar"
+      onFocusCapture={rovingToolbar.onFocusCapture}
+      onKeyDown={rovingToolbar.onKeyDown}
       onPointerDown={handlePointerDown}
       onContextMenu={(event) => {
         event.preventDefault();

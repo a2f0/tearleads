@@ -3,8 +3,10 @@ import {
   type DocumentSummary,
   getUntitledDocumentTitle,
 } from "@tearleads/client-sdk";
-import { type MouseEvent, useEffect } from "react";
+import { focusSiblingPane } from "@tearleads/windowing";
+import { type KeyboardEvent, type MouseEvent, useEffect } from "react";
 import { AccountBootstrapLoadingPanel } from "../../components/identity/AccountBootstrapLoadingPanel";
+import { useKeyboardListNavigation } from "../../components/mini-app/keyboard/useKeyboardListNavigation";
 import {
   MiniAppSidebar,
   MiniAppStatus,
@@ -66,6 +68,25 @@ function getNoteModifiedLabel(note: DocumentSummary): string {
   )}`;
 }
 
+function handleNotesSidebarArrowRight(
+  event: KeyboardEvent<HTMLElement>,
+): boolean {
+  if (
+    event.key === "ArrowRight" &&
+    !event.altKey &&
+    !event.ctrlKey &&
+    !event.metaKey &&
+    !event.shiftKey &&
+    event.currentTarget.closest('[data-keyboard-pane="sidebar"]') !== null &&
+    focusSiblingPane(event.currentTarget, "content")
+  ) {
+    event.preventDefault();
+    event.stopPropagation();
+    return true;
+  }
+  return false;
+}
+
 function NotesList({
   bleed = false,
   createNote,
@@ -85,87 +106,101 @@ function NotesList({
     rowHeight,
     rows: notes,
   });
+  const keyboard = useKeyboardListNavigation({
+    defaultActiveKey: selectedNoteId,
+    frame: virtualNotes.frame,
+    getItemKey: (note) => note.id,
+    items: virtualNotes.rows,
+    offset: virtualNotes.offset,
+    primary: true,
+    rowHeight,
+    stickyHeaderSelector: undefined,
+    totalCount: virtualNotes.totalCount,
+  });
   useEffect(() => {
     if (ready) primeVisibleNotes(virtualNotes.rows);
   }, [primeVisibleNotes, ready, virtualNotes.rows]);
 
+  if (!ready) {
+    return bleed ? (
+      <AccountBootstrapLoadingPanel
+        description={NOTES_LABELS.loadingDescription}
+        title={NOTES_LABELS.emptyStateLoading}
+      />
+    ) : (
+      <MiniAppStatus busy className="notes-sidebar-status">
+        {NOTES_LABELS.emptyStateLoading}
+      </MiniAppStatus>
+    );
+  }
+  if (notes.length === 0) {
+    return (
+      <NotesEmptyTile
+        createNote={createNote}
+        onContextMenu={handleAreaContextMenu}
+        rowHeight={rowHeight}
+        showFullLabel={showFullLabel}
+      />
+    );
+  }
+
   return (
-    <>
-      {!ready ? (
-        bleed ? (
-          <AccountBootstrapLoadingPanel
-            description={NOTES_LABELS.loadingDescription}
-            title={NOTES_LABELS.emptyStateLoading}
-          />
-        ) : (
-          <MiniAppStatus busy className="notes-sidebar-status">
-            {NOTES_LABELS.emptyStateLoading}
-          </MiniAppStatus>
-        )
-      ) : notes.length === 0 ? (
-        // Deliberately not bled like the populated list below: a dashed tile
-        // reads as a placed object, so it keeps the surface's own inset rather
-        // than running edge-to-edge.
-        <NotesEmptyTile
-          createNote={createNote}
-          onContextMenu={handleAreaContextMenu}
-          rowHeight={rowHeight}
-          showFullLabel={showFullLabel}
-        />
-      ) : (
-        <MiniAppVirtualListFrame
-          className={classNames(
-            bleed && "mini-app-virtual-list-frame--bleed",
-            // The list home fills its route, so it also bleeds its bottom edge
-            // to sit flush against the mobile task bar.
-            bleed && "mini-app-virtual-list-frame--bleed-block-end",
-          )}
-          ref={virtualNotes.frameRef}
-          rowHeight={rowHeight}
-        >
-          <MiniAppVirtualList
-            bottomPadding={virtualNotes.bottomPadding}
-            className={divided ? "mini-app-virtual-list--divided" : undefined}
-            topPadding={virtualNotes.topPadding}
-          >
-            {virtualNotes.rows.map((note) => {
-              const title = getNoteTitle(note);
-              return (
-                <MiniAppVirtualListRow
-                  className="mini-app-virtual-list-row--actions"
-                  key={note.id}
-                >
-                  <MiniAppRowButton
-                    onClick={() => selectNote(note.id)}
-                    onContextMenu={(event) =>
-                      handleNoteContextMenu(event, note.id)
-                    }
-                    selected={selectedNoteId === note.id}
-                  >
-                    {showMetadata ? (
-                      <MiniAppRowStack>
-                        <MiniAppRowText>{title}</MiniAppRowText>
-                        <MiniAppRowText muted>
-                          {getNoteModifiedLabel(note)}
-                        </MiniAppRowText>
-                      </MiniAppRowStack>
-                    ) : (
-                      <MiniAppRowText>{title}</MiniAppRowText>
-                    )}
-                  </MiniAppRowButton>
-                  <MiniAppRowActionsKebab
-                    openContextMenu={(event) =>
-                      handleNoteContextMenu(event, note.id)
-                    }
-                    rowName={title}
-                  />
-                </MiniAppVirtualListRow>
-              );
-            })}
-          </MiniAppVirtualList>
-        </MiniAppVirtualListFrame>
+    <MiniAppVirtualListFrame
+      className={classNames(
+        bleed && "mini-app-virtual-list-frame--bleed",
+        bleed && "mini-app-virtual-list-frame--bleed-block-end",
       )}
-    </>
+      ref={virtualNotes.frameRef}
+      rowHeight={rowHeight}
+    >
+      <MiniAppVirtualList
+        {...keyboard.containerProps}
+        bottomPadding={virtualNotes.bottomPadding}
+        className={divided ? "mini-app-virtual-list--divided" : undefined}
+        ref={keyboard.setContainerNode}
+        topPadding={virtualNotes.topPadding}
+      >
+        {virtualNotes.rows.map((note, localIndex) => {
+          const title = getNoteTitle(note);
+          return (
+            <MiniAppVirtualListRow
+              className="mini-app-virtual-list-row--actions"
+              key={note.id}
+            >
+              <MiniAppRowButton
+                {...keyboard.getItemProps({
+                  index: virtualNotes.offset + localIndex,
+                  key: note.id,
+                  onActivate: () => selectNote(note.id),
+                  onUnhandledKeyDown: handleNotesSidebarArrowRight,
+                })}
+                onClick={() => selectNote(note.id)}
+                onContextMenu={(event) => handleNoteContextMenu(event, note.id)}
+                selected={selectedNoteId === note.id}
+              >
+                {showMetadata ? (
+                  <MiniAppRowStack>
+                    <MiniAppRowText>{title}</MiniAppRowText>
+                    <MiniAppRowText muted>
+                      {getNoteModifiedLabel(note)}
+                    </MiniAppRowText>
+                  </MiniAppRowStack>
+                ) : (
+                  <MiniAppRowText>{title}</MiniAppRowText>
+                )}
+              </MiniAppRowButton>
+              <MiniAppRowActionsKebab
+                openContextMenu={(event) =>
+                  handleNoteContextMenu(event, note.id)
+                }
+                rowName={title}
+                tabIndex={-1}
+              />
+            </MiniAppVirtualListRow>
+          );
+        })}
+      </MiniAppVirtualList>
+    </MiniAppVirtualListFrame>
   );
 }
 

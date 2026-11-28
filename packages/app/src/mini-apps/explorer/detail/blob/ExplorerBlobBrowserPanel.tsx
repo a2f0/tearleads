@@ -117,6 +117,7 @@ function BlobBrowserBrowseScreen(params: {
           columns={data.columns}
           compact={data.compact}
           downloadMessage={downloadMessage}
+          frame={data.frame}
           frameRef={data.frameRef}
           isWindowPending={data.isWindowPending}
           itemView={data.itemView}
@@ -128,6 +129,7 @@ function BlobBrowserBrowseScreen(params: {
           organizationNamesById={params.organizationNamesById}
           query={data.query}
           renderSyncCell={renderExplorerSyncCell}
+          resetKey={data.resetKey}
           rowHeight={data.rowHeight}
           rowOffset={data.rowOffset}
           rows={data.rows}

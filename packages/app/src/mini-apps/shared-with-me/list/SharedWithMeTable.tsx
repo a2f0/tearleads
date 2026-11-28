@@ -2,6 +2,10 @@ import { BuildingOfficeIcon } from "@phosphor-icons/react/dist/csr/BuildingOffic
 import { FolderIcon } from "@phosphor-icons/react/dist/csr/Folder";
 import type { MouseEvent } from "react";
 import {
+  type KeyboardRovingItemProps,
+  useKeyboardListNavigation,
+} from "../../../components/mini-app/keyboard/useKeyboardListNavigation";
+import {
   MiniAppCompactTableCell,
   MiniAppRowActionsCell,
   MiniAppTable,
@@ -32,6 +36,7 @@ interface RowParams {
   changing: boolean;
   compact: boolean;
   detailColumnIds: ReadonlyArray<SharedWithMeDetailColumnId>;
+  keyboardProps: KeyboardRovingItemProps;
   onOpenFolder: (folderId: string) => void;
   onRowContextMenu: (event: MouseEvent<HTMLElement>, rowKey: string) => void;
   row: SharedWithMeRow;
@@ -70,7 +75,10 @@ function RowName({
   if (row.kind !== "folder") return content;
   const folderId = row.folder.id;
   return (
-    <MiniAppTableActionButton onClick={() => onOpenFolder(folderId)}>
+    <MiniAppTableActionButton
+      onClick={() => onOpenFolder(folderId)}
+      tabIndex={-1}
+    >
       {content}
     </MiniAppTableActionButton>
   );
@@ -140,11 +148,13 @@ function RowCells(params: RowParams) {
 }
 
 function SharedWithMeTableRow(params: RowParams) {
-  const { onOpenFolder, onRowContextMenu, row, selected } = params;
+  const { keyboardProps, onOpenFolder, onRowContextMenu, row, selected } =
+    params;
   const openMenu = (event: MouseEvent<HTMLElement>) =>
     onRowContextMenu(event, row.key);
   return (
     <MiniAppTableRow
+      {...keyboardProps}
       className="shared-with-me-row"
       interactive
       onActivate={
@@ -183,6 +193,12 @@ export function SharedWithMeTable({
 }) {
   const { compact, frameRef, rowHeight } = useMiniAppCompactTableFrame();
   const { columns, detailColumnIds } = useSharedWithMeColumns(compact);
+  const keyboard = useKeyboardListNavigation({
+    getItemKey: (row) => row.key,
+    items: rows,
+    primary: true,
+    rowHeight,
+  });
   return (
     <MiniAppTableFrame
       className={classNames(
@@ -196,8 +212,13 @@ export function SharedWithMeTable({
       ref={frameRef}
       style={getMiniAppVirtualFrameStyle(rowHeight)}
     >
-      <MiniAppTable aria-label={SHARED_WITH_ME_LABELS.title} columns={columns}>
-        {rows.map((row) => (
+      <MiniAppTable
+        {...keyboard.containerProps}
+        aria-label={SHARED_WITH_ME_LABELS.title}
+        columns={columns}
+        ref={keyboard.setContainerNode}
+      >
+        {rows.map((row, index) => (
           <SharedWithMeTableRow
             changing={
               changingOrganizationId === row.organization.organizationId
@@ -205,6 +226,14 @@ export function SharedWithMeTable({
             compact={compact}
             detailColumnIds={detailColumnIds}
             key={row.key}
+            keyboardProps={keyboard.getItemProps({
+              index,
+              key: row.key,
+              onActivate:
+                row.kind === "folder"
+                  ? () => onOpenFolder(row.folder.id)
+                  : undefined,
+            })}
             onOpenFolder={onOpenFolder}
             onRowContextMenu={onRowContextMenu}
             row={row}

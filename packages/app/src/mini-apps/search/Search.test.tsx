@@ -358,4 +358,132 @@ describe("Search UI components", () => {
       "<script>alert(1)</script>",
     );
   });
+
+  test("SearchToolbar ArrowDown focuses results and Escape clears query", () => {
+    const queryChanges: string[] = [];
+    let focusedResults = 0;
+
+    const view = render(
+      <SearchToolbar
+        currentFolderName="Work"
+        documentKindFilter={ALL_DOCUMENT_TYPES_FILTER}
+        folderOptions={[]}
+        hasQuery
+        includeSubfolders
+        includeTrash={false}
+        onChangeDocumentKindFilter={() => undefined}
+        onChangeIncludeSubfolders={() => undefined}
+        onChangeIncludeTrash={() => undefined}
+        onChangeQuery={(value) => queryChanges.push(value)}
+        onChangeScopeKind={() => undefined}
+        onChangeSelectedFolderId={() => undefined}
+        onFocusResults={() => {
+          focusedResults += 1;
+          return true;
+        }}
+        query="budget"
+        scopeKind="global"
+        selectedFolderId={null}
+        totalCount={1}
+      />,
+    );
+
+    const input = view.getByRole("searchbox", {
+      name: SEARCH_LABELS.queryInputLabel,
+    });
+    expect(fireEvent.keyDown(input, { key: "ArrowDown" })).toBe(false);
+    expect(focusedResults).toBe(1);
+
+    fireEvent.keyDown(input, { key: "Escape" });
+    expect(queryChanges).toEqual([""]);
+
+    // When no result can be focused (onFocusResults returns false), ArrowDown
+    // must not call preventDefault so native text-input movement stays intact.
+    view.rerender(
+      <SearchToolbar
+        currentFolderName="Work"
+        documentKindFilter={ALL_DOCUMENT_TYPES_FILTER}
+        folderOptions={[]}
+        hasQuery
+        includeSubfolders
+        includeTrash={false}
+        onChangeDocumentKindFilter={() => undefined}
+        onChangeIncludeSubfolders={() => undefined}
+        onChangeIncludeTrash={() => undefined}
+        onChangeQuery={(value) => queryChanges.push(value)}
+        onChangeScopeKind={() => undefined}
+        onChangeSelectedFolderId={() => undefined}
+        onFocusResults={() => false}
+        query="budget"
+        scopeKind="global"
+        selectedFolderId={null}
+        totalCount={0}
+      />,
+    );
+    expect(fireEvent.keyDown(input, { key: "ArrowDown" })).toBe(true);
+  });
+
+  test("SearchResultTable supports roving arrow navigation, Enter open, and Shift+F10 context menu", () => {
+    const secondResult: DocumentSearchResultRow = {
+      ...SAMPLE_RESULT,
+      documentId: "remote-2",
+      localId: "doc-roadmap",
+      title: "Roadmap",
+      titleSegments: [{ highlighted: false, text: "Roadmap" }],
+    };
+    const openedDocs: string[] = [];
+    const contextDocs: string[] = [];
+
+    const view = render(
+      <SearchResultTable
+        avatarUrlByLocalId={{}}
+        compact={false}
+        contextRowLocalId={null}
+        frameRef={createRef<HTMLDivElement>()}
+        isSearching={false}
+        nodesById={
+          new Map([
+            [ROOT_NODE.id, ROOT_NODE],
+            [WORK_NODE.id, WORK_NODE],
+          ])
+        }
+        onOpenDocument={(row) => openedDocs.push(row.localId)}
+        onRowContextMenu={(event, row) => {
+          event.preventDefault();
+          contextDocs.push(row.localId);
+        }}
+        onSort={() => undefined}
+        online
+        rowHeight={56}
+        rowOffset={0}
+        rows={[SAMPLE_RESULT, secondResult]}
+        sort={{ direction: "asc", key: "relevance" }}
+        totalCount={2}
+        view="rows"
+      />,
+    );
+
+    const budgetBtn = view.container.querySelector<HTMLButtonElement>(
+      '[data-document-local-id="doc-budget"]',
+    );
+    const roadmapBtn = view.container.querySelector<HTMLButtonElement>(
+      '[data-document-local-id="doc-roadmap"]',
+    );
+    if (!budgetBtn || !roadmapBtn) {
+      throw new Error("Expected two search result row buttons.");
+    }
+
+    expect(budgetBtn.tabIndex).toBe(0);
+    expect(roadmapBtn.tabIndex).toBe(-1);
+
+    budgetBtn.focus();
+    fireEvent.keyDown(budgetBtn, { key: "ArrowDown" });
+    expect(document.activeElement).toBe(roadmapBtn);
+
+    fireEvent.keyDown(roadmapBtn, { key: "Enter" });
+    expect(openedDocs).toEqual(["doc-roadmap"]);
+
+    fireEvent.keyDown(roadmapBtn, { key: "F10", shiftKey: true });
+    expect(contextDocs).toEqual(["doc-roadmap"]);
+  });
 });

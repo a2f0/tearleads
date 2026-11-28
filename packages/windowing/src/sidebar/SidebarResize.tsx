@@ -214,6 +214,7 @@ export function SidebarResizeHandle({
       aria-valuemin={MIN_WIDTH}
       aria-valuenow={currentWidth}
       className={`sidebar-resize-handle ${className}`}
+      data-keyboard-pane-resizer="true"
       onKeyDown={onKeyDown}
       onPointerDown={onPointerDown}
       tabIndex={0}

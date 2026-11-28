@@ -58,6 +58,7 @@ const MINI_APP_ROW_ACTIONS_LABEL_PREFIX = "Actions for";
 export function MiniAppRowActionsKebab(params: {
   openContextMenu: (event: MouseEvent<HTMLElement>) => void;
   rowName: string;
+  tabIndex?: number | undefined;
 }) {
   const label = `${MINI_APP_ROW_ACTIONS_LABEL_PREFIX} ${params.rowName}`;
   function open(event: MouseEvent<HTMLButtonElement>) {
@@ -70,6 +71,7 @@ export function MiniAppRowActionsKebab(params: {
       aria-label={label}
       onClick={open}
       onContextMenu={open}
+      tabIndex={params.tabIndex}
       title={label}
     />
   );

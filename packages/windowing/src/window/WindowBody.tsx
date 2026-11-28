@@ -24,7 +24,12 @@ export function WindowBody({
           {children}
         </WindowSidebar>
       ) : (
-        <div className="window-body-content" ref={contentRef} tabIndex={-1}>
+        <div
+          className="window-body-content"
+          data-keyboard-pane="content"
+          ref={contentRef}
+          tabIndex={-1}
+        >
           <div className="window-body-content-scroll">{children}</div>
         </div>
       )}

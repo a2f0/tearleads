@@ -23,8 +23,10 @@ export function WindowSidebar({
     <div className="window-sidebar-layout">
       <div
         className="window-sidebar"
+        data-keyboard-pane="sidebar"
         ref={resize.sidebarRef}
         style={{ width: resize.width ?? defaultWidth }}
+        tabIndex={-1}
       >
         {sidebar}
       </div>
@@ -37,7 +39,12 @@ export function WindowSidebar({
       />
       {/* Focusable only to script, like `.window-body-content`: the overlay host
           is where focus lands when an overlay outlives the control that opened it. */}
-      <div className="window-sidebar-content" ref={contentRef} tabIndex={-1}>
+      <div
+        className="window-sidebar-content"
+        data-keyboard-pane="content"
+        ref={contentRef}
+        tabIndex={-1}
+      >
         <div className="window-sidebar-content-scroll">{children}</div>
       </div>
     </div>

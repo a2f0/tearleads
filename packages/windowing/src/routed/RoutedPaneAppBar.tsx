@@ -2,6 +2,7 @@ import { CaretLeftIcon } from "@phosphor-icons/react/dist/csr/CaretLeft";
 import { CaretRightIcon } from "@phosphor-icons/react/dist/csr/CaretRight";
 import { SidebarSimpleIcon } from "@phosphor-icons/react/dist/csr/SidebarSimple";
 import type { RefObject } from "react";
+import { useRovingToolbar } from "../keyboard/rovingToolbar";
 import {
   useLauncherNavigationActions,
   useLauncherNavigationState,
@@ -35,6 +36,7 @@ export function RoutedPaneAppBar({
   const { definition, history } = useLauncherNavigationState();
   const backAction = useWindowBackActionValue();
   const toolbarActions = useWindowTitleBarActions();
+  const rovingToolbar = useRovingToolbar<HTMLDivElement>();
   // Both hosts draw the same registered refresh action beside app actions.
   const refreshItem = useWindowRefreshMenuItemValue();
   const backLabel = backAction?.label ?? "Back";
@@ -92,6 +94,9 @@ export function RoutedPaneAppBar({
         <div
           aria-label="Toolbar"
           className="routed-pane-toolbar"
+          onFocusCapture={rovingToolbar.onFocusCapture}
+          onKeyDown={rovingToolbar.onKeyDown}
+          ref={rovingToolbar.ref}
           role="toolbar"
         >
           <WindowTitleBarActionButtons

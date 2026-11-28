@@ -10,6 +10,10 @@ import {
 import { useWindowRefreshMenuItem } from "@tearleads/windowing";
 import { useCallback, useMemo, useState } from "react";
 import {
+  type KeyboardRovingItemProps,
+  useKeyboardListNavigation,
+} from "../../../../components/mini-app/keyboard/useKeyboardListNavigation";
+import {
   MiniAppButton,
   MiniAppPanel,
   MiniAppStatus,
@@ -172,6 +176,7 @@ function DownloadRow(params: {
   destinations: ExplorerDownloadDestinations;
   entry: DownloadHistoryEntry;
   isAuthenticated: boolean;
+  keyboardProps?: KeyboardRovingItemProps | undefined;
   lanes: ReadonlyMap<string, SyncLaneSnapshot>;
   online: boolean;
 }) {
@@ -200,6 +205,7 @@ function DownloadRow(params: {
       onActivate={open ? open.onOpen : undefined}
     >
       <ExplorerTransferNameCell
+        keyboardProps={params.keyboardProps}
         open={open}
         title={item.documentId}
         transfer={transfer}
@@ -212,6 +218,81 @@ function DownloadRow(params: {
       </ExplorerTransferNameCell>
       <ExplorerTransferStatusCell transfer={transfer} />
     </MiniAppTableRow>
+  );
+}
+
+function ExplorerDownloadsTable(params: {
+  destinations: ExplorerDownloadDestinations;
+  entries: ReadonlyArray<DownloadHistoryEntry>;
+  isAuthenticated: boolean;
+  lanes: ReadonlyMap<string, SyncLaneSnapshot>;
+  limit: number;
+  onShowMore: () => void;
+  online: boolean;
+  ready: boolean;
+}) {
+  const { destinations, entries, limit } = params;
+  const visibleEntries = useMemo(
+    () => entries.slice(0, limit),
+    [entries, limit],
+  );
+  const canFocusEntry = useCallback(
+    (entry: DownloadHistoryEntry) =>
+      getDownloadOpenAction(entry, destinations) !== null,
+    [destinations],
+  );
+  const keyboard = useKeyboardListNavigation({
+    canFocusItem: canFocusEntry,
+    getItemKey: (entry) => getDownloadHistoryKey(entry.item),
+    items: visibleEntries,
+    primary: true,
+  });
+
+  return (
+    <MiniAppTableFrame className="mini-app-table-frame--bleed mini-app-table-frame--edges">
+      <MiniAppTable
+        {...keyboard.containerProps}
+        aria-label={EXPLORER_LABELS.downloadsTitle}
+        columns={COLUMNS}
+        ref={keyboard.setContainerNode}
+      >
+        {visibleEntries.map((entry, index) => {
+          const key = getDownloadHistoryKey(entry.item);
+          const open = getDownloadOpenAction(entry, destinations);
+          return (
+            <DownloadRow
+              destinations={destinations}
+              entry={entry}
+              isAuthenticated={params.isAuthenticated}
+              key={key}
+              keyboardProps={
+                open
+                  ? keyboard.getItemProps({
+                      index,
+                      key,
+                      onActivate: open.onOpen,
+                    })
+                  : undefined
+              }
+              lanes={params.lanes}
+              online={params.online}
+            />
+          );
+        })}
+        {params.ready && entries.length === 0 ? (
+          <MiniAppTableEmptyRow colSpan={COLUMNS.length}>
+            {EXPLORER_LABELS.downloadsEmpty}
+          </MiniAppTableEmptyRow>
+        ) : null}
+        {entries.length > limit ? (
+          <MiniAppTableEmptyRow colSpan={COLUMNS.length}>
+            <MiniAppButton onClick={params.onShowMore}>
+              {EXPLORER_LABELS.downloadsShowMoreAction}
+            </MiniAppButton>
+          </MiniAppTableEmptyRow>
+        ) : null}
+      </MiniAppTable>
+    </MiniAppTableFrame>
   );
 }
 
@@ -253,14 +334,12 @@ export function ExplorerDownloadsPanel(params: {
     );
     readNow();
   }, [documents, domainScope, entries, limit, readNow]);
-  // Overrides Explorer's reconciliation Refresh while this view is open, as
-  // Sync Lanes does. It stays enabled with work pending, since re-requesting
-  // the lanes is the retry.
   useWindowRefreshMenuItem({
     disabled: !online || !isAuthenticated,
     onRefresh: handleRefresh,
     priority: 200,
   });
+
   return (
     <MiniAppPanel className="explorer-detail explorer-detail--incoming" scroll>
       {state.status === "failed" ? (
@@ -274,39 +353,16 @@ export function ExplorerDownloadsPanel(params: {
             : getExplorerDownloadsCountLabel(pendingCount)}
         </MiniAppStatus>
       )}
-      <MiniAppTableFrame className="mini-app-table-frame--bleed mini-app-table-frame--edges">
-        <MiniAppTable
-          aria-label={EXPLORER_LABELS.downloadsTitle}
-          columns={COLUMNS}
-        >
-          {entries.slice(0, limit).map((entry) => (
-            <DownloadRow
-              destinations={params.destinations}
-              entry={entry}
-              isAuthenticated={isAuthenticated}
-              key={getDownloadHistoryKey(entry.item)}
-              lanes={lanes}
-              online={online}
-            />
-          ))}
-          {state.status === "ready" && entries.length === 0 ? (
-            <MiniAppTableEmptyRow colSpan={COLUMNS.length}>
-              {EXPLORER_LABELS.downloadsEmpty}
-            </MiniAppTableEmptyRow>
-          ) : null}
-          {entries.length > limit ? (
-            <MiniAppTableEmptyRow colSpan={COLUMNS.length}>
-              <MiniAppButton
-                onClick={() =>
-                  setLimit((current) => current + DOWNLOADS_ROW_LIMIT)
-                }
-              >
-                {EXPLORER_LABELS.downloadsShowMoreAction}
-              </MiniAppButton>
-            </MiniAppTableEmptyRow>
-          ) : null}
-        </MiniAppTable>
-      </MiniAppTableFrame>
+      <ExplorerDownloadsTable
+        destinations={params.destinations}
+        entries={entries}
+        isAuthenticated={isAuthenticated}
+        lanes={lanes}
+        limit={limit}
+        onShowMore={() => setLimit((current) => current + DOWNLOADS_ROW_LIMIT)}
+        online={online}
+        ready={state.status === "ready"}
+      />
     </MiniAppPanel>
   );
 }

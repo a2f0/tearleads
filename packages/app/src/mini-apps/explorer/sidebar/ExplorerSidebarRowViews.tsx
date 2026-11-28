@@ -1,4 +1,10 @@
-import type { MouseEvent } from "react";
+import { focusSiblingPane } from "@tearleads/windowing";
+import {
+  type MouseEvent,
+  type KeyboardEvent as ReactKeyboardEvent,
+  useCallback,
+} from "react";
+import { useKeyboardListNavigation } from "../../../components/mini-app/keyboard/useKeyboardListNavigation";
 import {
   MiniAppRow,
   MiniAppRowButton,
@@ -30,17 +36,33 @@ function getExplorerSidebarRowStyle(depth: number): {
   };
 }
 
+function getSidebarRowKey(row: ExplorerSidebarVirtualRow): string {
+  return row.key;
+}
+
+function isSidebarRowFocusable(row: ExplorerSidebarVirtualRow): boolean {
+  return row.kind === "container";
+}
+
 function ExplorerTreeContainerRow(
   props: ExplorerSidebarRowProps & {
     depth: number;
     entry: ExplorerTreeEntry;
     isCollapsed: boolean;
+    keyboardProps: {
+      "data-keyboard-item-index": number;
+      "data-keyboard-item-key": string;
+      onFocus: () => void;
+      onKeyDown: (event: ReactKeyboardEvent<HTMLElement>) => void;
+      tabIndex: number;
+    };
   },
 ) {
   const {
     depth,
     entry,
     isCollapsed,
+    keyboardProps,
     onContextMenu,
     onSelectContainer,
     onToggleCollapsed,
@@ -68,6 +90,7 @@ function ExplorerTreeContainerRow(
           className="explorer-node-toggle"
           aria-label={isCollapsed ? "Expand container" : "Collapse container"}
           aria-expanded={!isCollapsed}
+          tabIndex={-1}
           onClick={() => onToggleCollapsed(entry.node.id)}
         >
           <span
@@ -83,6 +106,8 @@ function ExplorerTreeContainerRow(
         <span className="explorer-node-spacer" aria-hidden="true" />
       )}
       <MiniAppRowButton
+        {...keyboardProps}
+        aria-expanded={hasChildren ? !isCollapsed : undefined}
         className="explorer-sidebar-item"
         onClick={() => onSelectContainer(entry.node.id)}
         onContextMenu={(event) => {
@@ -124,50 +149,178 @@ function ExplorerSidebarSectionLabelRow(props: { label: string }) {
   );
 }
 
-function ExplorerSidebarVirtualRowView(
-  props: ExplorerSidebarRowProps & {
-    row: ExplorerSidebarVirtualRow;
-  },
-) {
-  const { row } = props;
+type ExplorerContainerRow = Extract<
+  ExplorerSidebarVirtualRow,
+  { kind: "container" }
+>;
 
-  if (row.kind === "section-label") {
-    return <ExplorerSidebarSectionLabelRow label={row.label} />;
+function handleTreeArrowRight(params: {
+  allRows: ReadonlyArray<ExplorerSidebarVirtualRow>;
+  event: ReactKeyboardEvent<HTMLElement>;
+  focusIndex: (index: number, key?: string | null) => void;
+  globalIndex: number;
+  onToggleCollapsed: (id: string) => void;
+  row: ExplorerContainerRow;
+}): boolean {
+  const { allRows, event, focusIndex, globalIndex, onToggleCollapsed, row } =
+    params;
+  if (row.entry.children.length === 0) {
+    if (focusSiblingPane(event.currentTarget, "content")) {
+      event.preventDefault();
+      event.stopPropagation();
+      return true;
+    }
+    return false;
   }
+  event.preventDefault();
+  event.stopPropagation();
+  if (row.isCollapsed) {
+    onToggleCollapsed(row.entry.node.id);
+    return true;
+  }
+  const nextRow = allRows[globalIndex + 1];
+  if (nextRow?.kind === "container") {
+    focusIndex(globalIndex + 1, nextRow.key);
+  }
+  return true;
+}
 
-  return (
-    <ExplorerTreeContainerRow
-      {...props}
-      depth={row.depth}
-      entry={row.entry}
-      isCollapsed={row.isCollapsed}
-    />
+function handleTreeArrowLeft(params: {
+  allRows: ReadonlyArray<ExplorerSidebarVirtualRow>;
+  event: ReactKeyboardEvent<HTMLElement>;
+  focusIndex: (index: number, key?: string | null) => void;
+  onToggleCollapsed: (id: string) => void;
+  row: ExplorerContainerRow;
+}): boolean {
+  const { allRows, event, focusIndex, onToggleCollapsed, row } = params;
+  if (row.entry.children.length > 0 && !row.isCollapsed) {
+    event.preventDefault();
+    event.stopPropagation();
+    onToggleCollapsed(row.entry.node.id);
+    return true;
+  }
+  const parentId = row.entry.node.parentId;
+  if (!parentId) {
+    return false;
+  }
+  const parentKey = `container:${parentId}`;
+  const parentIndex = allRows.findIndex(
+    (candidate) => candidate.key === parentKey,
   );
+  if (parentIndex < 0) {
+    return false;
+  }
+  event.preventDefault();
+  event.stopPropagation();
+  focusIndex(parentIndex, parentKey);
+  return true;
+}
+
+function dispatchTreeHorizontalKey(params: {
+  allRows: ReadonlyArray<ExplorerSidebarVirtualRow>;
+  event: ReactKeyboardEvent<HTMLElement>;
+  focusIndex: (index: number, key?: string | null) => void;
+  globalIndex: number;
+  onToggleCollapsed: (id: string) => void;
+  row: ExplorerContainerRow;
+}): boolean {
+  const { event } = params;
+  if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) {
+    return false;
+  }
+  if (event.key === "ArrowRight") {
+    return handleTreeArrowRight(params);
+  }
+  if (event.key === "ArrowLeft") {
+    return handleTreeArrowLeft(params);
+  }
+  return false;
 }
 
 export function ExplorerSidebarVirtualTree(
   props: ExplorerSidebarRowProps & {
+    allRows?: ReadonlyArray<ExplorerSidebarVirtualRow> | undefined;
+    frame?: HTMLDivElement | null | undefined;
     offset: number;
+    rowHeight?: number | undefined;
     rows: ReadonlyArray<ExplorerSidebarVirtualRow>;
     totalRows: number;
   },
 ) {
-  // Match the touch-bumped pitch the sidebar window hook uses (via
-  // useMiniAppVirtualWindow) so the spacer padding lines the visible rows up
-  // with their scroll offset; the CSS row height tracks the same value.
-  const rowHeight = useTouchRowHeight(EXPLORER_SIDEBAR_ROW_HEIGHT);
-  const topPadding = props.offset * rowHeight;
+  const defaultRowHeight = useTouchRowHeight(EXPLORER_SIDEBAR_ROW_HEIGHT);
+  const rowHeight = props.rowHeight ?? defaultRowHeight;
+  const allRows = props.allRows ?? props.rows;
+  const { frame = null, offset, onSelectContainer, onToggleCollapsed } = props;
+  const activeContainerId = props.selectedId ?? props.activeContainerId;
+  const keyboard = useKeyboardListNavigation({
+    canFocusItem: isSidebarRowFocusable,
+    defaultActiveKey: activeContainerId
+      ? `container:${activeContainerId}`
+      : null,
+    frame,
+    getItemKey: getSidebarRowKey,
+    items: props.rows,
+    offset,
+    primary: true,
+    rowHeight,
+    stickyHeaderSelector: undefined,
+    totalCount: props.totalRows,
+  });
+
+  const handleHorizontalKey = useCallback(
+    (
+      event: ReactKeyboardEvent<HTMLElement>,
+      row: ExplorerContainerRow,
+      globalIndex: number,
+    ) =>
+      dispatchTreeHorizontalKey({
+        allRows,
+        event,
+        focusIndex: keyboard.focusIndex,
+        globalIndex,
+        onToggleCollapsed,
+        row,
+      }),
+    [allRows, keyboard.focusIndex, onToggleCollapsed],
+  );
+
+  const topPadding = offset * rowHeight;
   const bottomPadding =
-    Math.max(0, props.totalRows - props.offset - props.rows.length) * rowHeight;
+    Math.max(0, props.totalRows - offset - props.rows.length) * rowHeight;
 
   return (
-    <div className="explorer-sidebar-virtual-space">
+    <div
+      {...keyboard.containerProps}
+      className="explorer-sidebar-virtual-space"
+      ref={keyboard.setContainerNode}
+    >
       {topPadding > 0 ? (
         <MiniAppVirtualBlockSpacer height={topPadding} />
       ) : null}
-      {props.rows.map((row) => (
-        <ExplorerSidebarVirtualRowView key={row.key} {...props} row={row} />
-      ))}
+      {props.rows.map((row, localIndex) => {
+        if (row.kind === "section-label") {
+          return (
+            <ExplorerSidebarSectionLabelRow key={row.key} label={row.label} />
+          );
+        }
+        const globalIndex = offset + localIndex;
+        return (
+          <ExplorerTreeContainerRow
+            key={row.key}
+            {...props}
+            depth={row.depth}
+            entry={row.entry}
+            isCollapsed={row.isCollapsed}
+            keyboardProps={keyboard.getItemProps({
+              index: globalIndex,
+              key: row.key,
+              onActivate: () => onSelectContainer(row.entry.node.id),
+              onUnhandledKeyDown: (event) =>
+                handleHorizontalKey(event, row, globalIndex),
+            })}
+          />
+        );
+      })}
       {bottomPadding > 0 ? (
         <MiniAppVirtualBlockSpacer height={bottomPadding} />
       ) : null}

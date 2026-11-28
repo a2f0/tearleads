@@ -403,3 +403,29 @@ test("an active roster user without an assigned seat is marked as unable to sync
 
   expect(view.getByText(ORG_MANAGER_LABELS.syncSeatUnavailable)).toBeTruthy();
 });
+
+test("directory rows stay interactive when only a row context menu is wired", () => {
+  const contextMenuUserIds: string[] = [];
+  const view = render(
+    <DirectoryTable
+      directory={directory}
+      openRosterUserContextMenu={(event, userId) => {
+        event.preventDefault();
+        contextMenuUserIds.push(userId);
+      }}
+      pending={false}
+      selectedUserId={null}
+    />,
+  );
+
+  const row = view.container.querySelector<HTMLTableRowElement>(
+    "tbody tr.mini-app-table-row",
+  );
+  expect(row?.classList.contains("mini-app-table-row--interactive")).toBe(true);
+  if (!row) {
+    throw new Error("Expected a roster table row.");
+  }
+  row.focus();
+  fireEvent.keyDown(row, { key: "F10", shiftKey: true });
+  expect(contextMenuUserIds).toEqual([rosterUser.userId]);
+});

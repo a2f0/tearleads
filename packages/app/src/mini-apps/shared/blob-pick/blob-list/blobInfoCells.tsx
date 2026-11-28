@@ -6,6 +6,7 @@ import {
 } from "@tearleads/client-sdk";
 import type { ReactNode } from "react";
 import { MiniAppItemThumb } from "../../../../components/mini-app/item-view/MiniAppItemThumb";
+import type { KeyboardRovingItemProps } from "../../../../components/mini-app/keyboard/useKeyboardListNavigation";
 import {
   MiniAppCompactTableCell,
   type MiniAppCompactTableField,
@@ -108,13 +109,16 @@ function BlobIdentityButton(params: {
   blob: BlobInfo;
   blobStore: BlobStore;
   compact: boolean;
+  keyboardProps?: KeyboardRovingItemProps | undefined;
   onSelectBlob: (blob: BlobInfo) => void;
   selectable: boolean;
 }) {
-  const { blob, blobStore, compact, onSelectBlob, selectable } = params;
+  const { blob, blobStore, compact, keyboardProps, onSelectBlob, selectable } =
+    params;
 
   return (
     <MiniAppTableActionButton
+      {...keyboardProps}
       aria-label={getBlobIdentity(blob)}
       className={classNames(
         "explorer-blob-browser-row-button",
@@ -144,6 +148,7 @@ function BlobIdentityButton(params: {
 function BlobIdentityCell(params: {
   blob: BlobInfo;
   blobStore: BlobStore;
+  keyboardProps?: KeyboardRovingItemProps | undefined;
   onSelectBlob: (blob: BlobInfo) => void;
   selectable: boolean;
 }) {
@@ -155,6 +160,7 @@ function BlobIdentityCell(params: {
         blob={params.blob}
         blobStore={params.blobStore}
         compact={false}
+        keyboardProps={params.keyboardProps}
         onSelectBlob={params.onSelectBlob}
         selectable={params.selectable}
       />
@@ -178,6 +184,7 @@ export function renderBlobInfoCell(params: {
   blob: BlobInfo;
   blobStore: BlobStore;
   columnId: BlobInfoColumnId;
+  keyboardProps?: KeyboardRovingItemProps | undefined;
   online: boolean;
   onSelectBlob: (blob: BlobInfo) => void;
   organizationNamesById: ReadonlyMap<string, string>;
@@ -188,6 +195,7 @@ export function renderBlobInfoCell(params: {
     blob,
     blobStore,
     columnId,
+    keyboardProps,
     online,
     onSelectBlob,
     organizationNamesById,
@@ -202,6 +210,7 @@ export function renderBlobInfoCell(params: {
           blob={blob}
           blobStore={blobStore}
           key="blob"
+          keyboardProps={keyboardProps}
           onSelectBlob={onSelectBlob}
           selectable={selectable}
         />
@@ -326,6 +335,7 @@ export function BlobSummaryCell(params: {
   blob: BlobInfo;
   blobStore: BlobStore;
   columnIds: ReadonlyArray<BlobInfoCompactFieldColumnId>;
+  keyboardProps?: KeyboardRovingItemProps | undefined;
   online: boolean;
   onSelectBlob: (blob: BlobInfo) => void;
   organizationNamesById: ReadonlyMap<string, string>;
@@ -351,6 +361,7 @@ export function BlobSummaryCell(params: {
             blob={params.blob}
             blobStore={params.blobStore}
             compact
+            keyboardProps={params.keyboardProps}
             onSelectBlob={params.onSelectBlob}
             selectable={params.selectable}
           />

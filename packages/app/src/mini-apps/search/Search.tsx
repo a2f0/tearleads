@@ -1,7 +1,7 @@
 import { MagnifyingGlassIcon } from "@phosphor-icons/react/dist/csr/MagnifyingGlass";
 import type { DocumentSearchResultRow } from "@tearleads/client-sdk";
 import { useContextMenuState } from "@tearleads/windowing";
-import { type MouseEvent, type Ref, useEffect, useState } from "react";
+import { type MouseEvent, type Ref, useEffect, useRef, useState } from "react";
 import { MiniAppProgressBar } from "../../components/mini-app/controls/MiniAppProgressBar";
 import {
   getMiniAppItemGridColumns,
@@ -13,7 +13,6 @@ import {
 } from "../../components/mini-app/item-view/miniAppItemView";
 import { useMiniAppItemViewLayout } from "../../components/mini-app/item-view/useMiniAppItemViewLayout";
 import {
-  MiniAppPanel,
   MiniAppRoot,
   MiniAppStatePanel,
   MiniAppStatus,
@@ -129,6 +128,7 @@ function SearchResultsBody(props: {
   readonly compact: boolean;
   readonly contextRowLocalId: string | null;
   readonly displayedTotalCount: number | null;
+  readonly frame: HTMLDivElement | null;
   readonly frameRef: Ref<HTMLDivElement>;
   readonly hasQuery: boolean;
   readonly model: SearchModel;
@@ -136,6 +136,7 @@ function SearchResultsBody(props: {
     event: MouseEvent<HTMLElement>,
     row: DocumentSearchResultRow,
   ) => void;
+  readonly resetKey: string;
   readonly rowHeight: number;
   readonly rows: ReadonlyArray<DocumentSearchResultRow>;
   readonly servedOffset: number;
@@ -170,11 +171,13 @@ function SearchResultsBody(props: {
         avatarUrlByLocalId={props.avatarUrlByLocalId}
         columns={props.columns}
         contextRowLocalId={props.contextRowLocalId}
+        frame={props.frame}
         frameRef={props.frameRef}
         isSearching={model.queryState.status === "searching"}
         onOpenDocument={model.openDocument}
         onRowContextMenu={props.onRowContextMenu}
         onSort={model.toggleSort}
+        resetKey={props.resetKey}
         rowHeight={props.rowHeight}
         rowOffset={props.servedOffset}
         rows={props.rows}
@@ -188,6 +191,7 @@ function SearchResultsBody(props: {
       avatarUrlByLocalId={props.avatarUrlByLocalId}
       compact={props.compact}
       contextRowLocalId={props.contextRowLocalId}
+      frame={props.frame}
       frameRef={props.frameRef}
       isSearching={model.queryState.status === "searching"}
       nodesById={model.nodesById}
@@ -195,6 +199,7 @@ function SearchResultsBody(props: {
       onRowContextMenu={props.onRowContextMenu}
       onSort={model.toggleSort}
       online={model.online}
+      resetKey={props.resetKey}
       rowHeight={props.rowHeight}
       rowOffset={props.servedOffset}
       rows={props.rows}
@@ -287,9 +292,11 @@ function useSearchViewport(scope: SearchScopeModel) {
     columns,
     compact,
     effectiveRowHeight,
+    frame,
     frameRef,
     itemRange,
     itemView,
+    resetKey,
   };
 }
 
@@ -297,6 +304,7 @@ function SearchToolbarFromModel(props: {
   readonly displayedTotalCount: number | null;
   readonly hasQuery: boolean;
   readonly model: SearchModel;
+  readonly onFocusResults: () => boolean;
 }) {
   const { displayedTotalCount, hasQuery, model } = props;
   return (
@@ -313,6 +321,7 @@ function SearchToolbarFromModel(props: {
       onChangeQuery={model.setQuery}
       onChangeScopeKind={model.setScopeKind}
       onChangeSelectedFolderId={model.setSelectedFolderId}
+      onFocusResults={props.onFocusResults}
       query={model.query}
       scopeKind={model.scopeKind}
       selectedFolderId={model.selectedFolderId}
@@ -322,6 +331,7 @@ function SearchToolbarFromModel(props: {
 }
 
 function SearchContent() {
+  const panelRef = useRef<HTMLDivElement | null>(null);
   const scope = useSearchScopeState();
   const viewport = useSearchViewport(scope);
   const model = useSearchModel({
@@ -347,13 +357,25 @@ function SearchContent() {
     useContextMenuState<DocumentSearchResultRow>();
   const contextRow = contextMenu?.id ?? null;
 
+  function focusFirstResult(): boolean {
+    const target = panelRef.current?.querySelector<HTMLElement>(
+      '[data-keyboard-item-key][tabindex="0"]:not(:disabled)',
+    );
+    if (!target) {
+      return false;
+    }
+    target.focus();
+    return true;
+  }
+
   return (
     <MiniAppRoot className="search">
-      <MiniAppPanel className="search-panel">
+      <div className="search-panel mini-app-panel" ref={panelRef}>
         <SearchToolbarFromModel
           displayedTotalCount={displayedTotalCount}
           hasQuery={hasQuery}
           model={model}
+          onFocusResults={focusFirstResult}
         />
         <SearchStatusBanners
           backfillState={model.backfillState}
@@ -365,17 +387,19 @@ function SearchContent() {
           compact={viewport.compact}
           contextRowLocalId={contextRow?.localId ?? null}
           displayedTotalCount={displayedTotalCount}
+          frame={viewport.frame}
           frameRef={viewport.frameRef}
           hasQuery={hasQuery}
           model={model}
           onRowContextMenu={openContextMenu}
+          resetKey={viewport.resetKey}
           rowHeight={viewport.effectiveRowHeight}
           rows={rows}
           servedOffset={servedOffset}
           totalCount={totalCount}
           view={viewport.itemView.view}
         />
-      </MiniAppPanel>
+      </div>
       {contextMenu && contextRow ? (
         <SearchContextMenu
           onClose={closeContextMenu}

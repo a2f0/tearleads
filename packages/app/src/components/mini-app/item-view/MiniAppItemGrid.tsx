@@ -1,4 +1,7 @@
-import { useLongPress } from "@tearleads/windowing";
+import {
+  KEYBOARD_COMPOSITE_HEADER_ATTR,
+  useLongPress,
+} from "@tearleads/windowing";
 import type {
   ButtonHTMLAttributes,
   CSSProperties,
@@ -95,7 +98,7 @@ export function MiniAppItemGrid<TItem>(props: {
   getItemKey: (item: TItem) => string;
   itemOffset: number;
   items: ReadonlyArray<TItem>;
-  renderItem: (item: TItem) => ReactNode;
+  renderItem: (item: TItem, index: number) => ReactNode;
   // Shown under the empty list while there is nothing to draw: loading, a
   // failure, or an empty container.
   status: ReactNode;
@@ -129,7 +132,7 @@ export function MiniAppItemGrid<TItem>(props: {
                 : undefined
             }
           >
-            {props.renderItem(item)}
+            {props.renderItem(item, index)}
           </li>
         ))}
       </ul>
@@ -151,6 +154,7 @@ export function MiniAppItemGridHeader({
   return (
     <div
       {...props}
+      {...{ [KEYBOARD_COMPOSITE_HEADER_ATTR]: "true" }}
       className={classNames("mini-app-item-grid-header", className)}
     />
   );

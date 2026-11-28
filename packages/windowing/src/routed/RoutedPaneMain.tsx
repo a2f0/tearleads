@@ -42,7 +42,12 @@ export function RoutedPaneMain({
   // setter itself as the ref keeps its identity stable across renders — an
   // inline callback would detach and reattach the host on every one.
   return (
-    <main className="routed-pane-main" ref={setOverlayHost} tabIndex={-1}>
+    <main
+      className="routed-pane-main"
+      data-keyboard-pane="content"
+      ref={setOverlayHost}
+      tabIndex={-1}
+    >
       <RoutedPaneOverlayHostProvider value={overlayHostValue}>
         {contentTop}
         {ActiveMiniApp && (

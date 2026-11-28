@@ -2,7 +2,11 @@ import type {
   OrganizationDirectory,
   OrganizationDirectoryUser,
 } from "@tearleads/client-sdk";
-import type { KeyboardEvent, MouseEvent, ReactNode } from "react";
+import type { MouseEvent, ReactNode } from "react";
+import {
+  type KeyboardRovingItemProps,
+  useKeyboardListNavigation,
+} from "../../../components/mini-app/keyboard/useKeyboardListNavigation";
 import {
   MiniAppStatePanel,
   MiniAppStatus,
@@ -25,7 +29,6 @@ import {
   MiniAppVirtualTableSpacerRow,
 } from "../../../components/mini-app/virtual/MiniAppVirtual";
 import { formatMiniAppDate } from "../../../utils/formatMiniAppDate";
-import { isKeyboardActivationKey } from "../../../utils/keyboardActivation";
 import { EMPTY_PROFILE_DISPLAY_NAMES, getRosterUserLabel } from "../display";
 import { ORG_MANAGER_LABELS } from "../labels";
 import { useOrgManagerTableColumns } from "../orgManagerTableColumns";
@@ -189,6 +192,7 @@ const DIRECTORY_TABLE_COLUMNS_CONFIG = {
 
 function DirectoryUserRow({
   compact,
+  keyboardProps,
   openRosterUserContextMenu,
   profileDisplayNamesByUserId,
   selectedUserId,
@@ -199,6 +203,7 @@ function DirectoryUserRow({
   visibleColumnIds,
 }: {
   compact: boolean;
+  keyboardProps?: KeyboardRovingItemProps | undefined;
   openRosterUserContextMenu?: RosterUserContextMenuHandler | undefined;
   profileDisplayNamesByUserId: ReadonlyMap<string, string>;
   selectedUserId?: string | null | undefined;
@@ -217,26 +222,19 @@ function DirectoryUserRow({
       user,
     }),
   );
-  const handleUserRowKeyDown = (event: KeyboardEvent<HTMLTableRowElement>) => {
-    if (selectUser && isKeyboardActivationKey(event.key)) {
-      event.preventDefault();
-      openUserDetail();
-    }
-  };
 
   return (
     <MiniAppTableRow
+      {...keyboardProps}
       aria-selected={selectUser ? isSelected : undefined}
-      interactive={Boolean(selectUser)}
+      interactive={Boolean(selectUser || openRosterUserContextMenu)}
       onClick={selectUser ? openUserDetail : undefined}
       onContextMenu={
         openRosterUserContextMenu
           ? (event) => openRosterUserContextMenu(event, user.userId)
           : undefined
       }
-      onKeyDown={selectUser ? handleUserRowKeyDown : undefined}
       selected={isSelected}
-      tabIndex={selectUser ? 0 : undefined}
     >
       {compact ? (
         <MiniAppCompactTableCell
@@ -287,6 +285,17 @@ export function DirectoryTable({
   const users = directory?.users ?? [];
   const virtualUsers = useMiniAppCompactTableRows({ rows: users });
   const { compact, rowHeight } = virtualUsers;
+  const isRowInteractive = Boolean(selectUser || openRosterUserContextMenu);
+  const keyboard = useKeyboardListNavigation({
+    defaultActiveKey: selectedUserId ?? null,
+    frame: virtualUsers.frame,
+    getItemKey: (user) => user.userId,
+    items: virtualUsers.rows,
+    offset: virtualUsers.offset,
+    primary: isRowInteractive,
+    rowHeight,
+    totalCount: virtualUsers.totalCount,
+  });
   const { columns, showActions, visibleColumnIds } = useOrgManagerTableColumns(
     DIRECTORY_TABLE_COLUMNS_CONFIG,
     { compact, openRowContextMenu: openRosterUserContextMenu },
@@ -318,15 +327,31 @@ export function DirectoryTable({
       ref={virtualUsers.frameRef}
       style={getMiniAppVirtualFrameStyle(rowHeight)}
     >
-      <MiniAppTable aria-label={ORG_MANAGER_LABELS.directory} columns={columns}>
+      <MiniAppTable
+        {...(isRowInteractive ? keyboard.containerProps : undefined)}
+        aria-label={ORG_MANAGER_LABELS.directory}
+        columns={columns}
+        ref={isRowInteractive ? keyboard.setContainerNode : undefined}
+      >
         <MiniAppVirtualTableSpacerRow
           colSpan={columns.length}
           height={virtualUsers.topPadding}
         />
-        {virtualUsers.rows.map((user) => (
+        {virtualUsers.rows.map((user, localIndex) => (
           <DirectoryUserRow
             compact={compact}
             key={user.userId}
+            keyboardProps={
+              isRowInteractive
+                ? keyboard.getItemProps({
+                    index: virtualUsers.offset + localIndex,
+                    key: user.userId,
+                    onActivate: selectUser
+                      ? () => selectUser(user.userId)
+                      : undefined,
+                  })
+                : undefined
+            }
             openRosterUserContextMenu={openRosterUserContextMenu}
             profileDisplayNamesByUserId={profileDisplayNamesByUserId}
             selectedUserId={selectedUserId}

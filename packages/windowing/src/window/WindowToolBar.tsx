@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { useWindowingIcons } from "../icons/WindowingIcons";
+import { useRovingToolbar } from "../keyboard/rovingToolbar";
 import "./WindowToolBar.css";
 import { WindowTitleBarActionButtons } from "./WindowChromeActions";
 import {
@@ -67,6 +68,7 @@ export function WindowToolBar({
   showHistoryBack?: boolean;
 } = {}) {
   const { back: BackIcon } = useWindowingIcons();
+  const rovingToolbar = useRovingToolbar<HTMLDivElement>();
   const backAction = useWindowBackActionValue();
   const actions = useWindowTitleBarActions();
   const refreshItem = useWindowRefreshMenuItemValue();
@@ -100,7 +102,14 @@ export function WindowToolBar({
   const backLabel = backAction?.label ?? "Back";
 
   return (
-    <div aria-label="Toolbar" className="window-toolbar" role="toolbar">
+    <div
+      aria-label="Toolbar"
+      className="window-toolbar"
+      onFocusCapture={rovingToolbar.onFocusCapture}
+      onKeyDown={rovingToolbar.onKeyDown}
+      ref={rovingToolbar.ref}
+      role="toolbar"
+    >
       <div className="window-toolbar-primary">
         {showBack && (
           <button

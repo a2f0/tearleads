@@ -1,5 +1,9 @@
 import type { RootIdentity } from "@tearleads/client-sdk";
 import {
+  type KeyboardRovingItemProps,
+  useKeyboardListNavigation,
+} from "../../../components/mini-app/keyboard/useKeyboardListNavigation";
+import {
   MiniAppTable,
   MiniAppTableActionButton,
   MiniAppTableCell,
@@ -21,15 +25,18 @@ const IDENTITY_COLUMNS: ReadonlyArray<MiniAppTableColumn> = [
 
 function IdentityRow({
   identity,
+  keyboardProps,
   onSelect,
 }: {
   identity: RootIdentity;
+  keyboardProps: KeyboardRovingItemProps;
   onSelect: (userId: string) => void;
 }) {
   return (
     <MiniAppTableRow interactive onActivate={() => onSelect(identity.userId)}>
       <MiniAppTableCell>
         <MiniAppTableActionButton
+          {...keyboardProps}
           aria-label={`Open identity ${identity.signingKeyFingerprint}`}
           onClick={() => onSelect(identity.userId)}
           title={identity.signingKeyFingerprint}
@@ -70,18 +77,34 @@ export function IdentitiesTable({
   loading: boolean;
   onSelect: (userId: string) => void;
 }) {
+  const keyboard = useKeyboardListNavigation({
+    getItemKey: (identity) => identity.userId,
+    items: identities,
+    primary: true,
+  });
+
   return (
     <MiniAppTableFrame className="mini-app-table-frame--bleed mini-app-table-frame--edges">
-      <MiniAppTable aria-label="Identities" columns={IDENTITY_COLUMNS}>
+      <MiniAppTable
+        {...keyboard.containerProps}
+        aria-label="Identities"
+        columns={IDENTITY_COLUMNS}
+        ref={keyboard.setContainerNode}
+      >
         {identities.length === 0 ? (
           <MiniAppTableEmptyRow colSpan={IDENTITY_COLUMNS.length}>
             {loading ? "Loading identities..." : "No identities found."}
           </MiniAppTableEmptyRow>
         ) : (
-          identities.map((identity) => (
+          identities.map((identity, index) => (
             <IdentityRow
               identity={identity}
               key={identity.userId}
+              keyboardProps={keyboard.getItemProps({
+                index,
+                key: identity.userId,
+                onActivate: () => onSelect(identity.userId),
+              })}
               onSelect={onSelect}
             />
           ))

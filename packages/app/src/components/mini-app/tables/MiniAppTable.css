@@ -24,6 +24,10 @@
   );
 }
 
+.mini-app-table-frame:focus {
+  outline: none;
+}
+
 /*
  * Separate (zero-spaced) borders, not collapsed: a collapsed border belongs to
  * the table's grid rather than to the cell, so it stays in the flow while a
@@ -115,9 +119,23 @@
 }
 
 .mini-app-table-row--selected .mini-app-table-cell,
-.mini-app-table-row--interactive:focus-visible .mini-app-table-cell {
+.mini-app-table-row--interactive:focus-visible .mini-app-table-cell,
+.mini-app-table-row--interactive:has(
+    .mini-app-table-action:focus-visible,
+    [data-keyboard-item-key]:focus-visible
+  )
+  .mini-app-table-cell {
   background: var(--emphasis-surface);
   color: var(--emphasis-text);
+}
+
+.mini-app-table-row--interactive:focus-visible {
+  outline: none;
+}
+
+.mini-app-table-row--interactive
+  :is(.mini-app-table-action, [data-keyboard-item-key]):focus-visible {
+  outline: none;
 }
 
 @media (hover: hover) {

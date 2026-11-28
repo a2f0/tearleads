@@ -75,9 +75,11 @@ function RoutedPaneTabletSidebar({ children }: { children: ReactNode }) {
     <div className="routed-pane-sidebar-frame">
       <div
         className="routed-pane-sidebar"
+        data-keyboard-pane="sidebar"
         id={ROUTED_PANE_SIDEBAR_ID}
         ref={resize.sidebarRef}
         style={resize.width === null ? undefined : { width: resize.width }}
+        tabIndex={-1}
       >
         {children}
       </div>

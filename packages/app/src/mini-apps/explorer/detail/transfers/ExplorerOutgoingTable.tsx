@@ -1,7 +1,11 @@
 import type { PendingWriteQueueItem } from "@tearleads/client-sdk";
 import { useRoutedLayoutTier } from "@tearleads/windowing";
-import { type ReactNode, useState } from "react";
+import { type ReactNode, useCallback, useMemo, useState } from "react";
 import { useClipboardCopy } from "../../../../components/mini-app/controls/MiniAppButton";
+import {
+  type KeyboardRovingItemProps,
+  useKeyboardListNavigation,
+} from "../../../../components/mini-app/keyboard/useKeyboardListNavigation";
 import { MiniAppButton } from "../../../../components/mini-app/MiniAppLayout";
 import {
   MiniAppTable,
@@ -193,9 +197,10 @@ function OutgoingWriteColumns(params: {
 function OutgoingTableRow(params: {
   actions: OutgoingRowActions;
   compact: boolean;
+  keyboardProps?: KeyboardRovingItemProps | undefined;
   row: OutgoingRow;
 }) {
-  const { actions, compact, row } = params;
+  const { actions, compact, keyboardProps, row } = params;
   const write = row.kind === "file" ? null : row.write;
   const name = getRowName(row);
   const open = getRowOpenAction(row, name, actions);
@@ -209,6 +214,7 @@ function OutgoingTableRow(params: {
           getRowIdentity(row),
           ...(compact && operations ? [operations] : []),
         ]}
+        keyboardProps={keyboardProps}
         open={open}
         title={write ? (write.remoteId ?? write.localId) : undefined}
         transfer={row.transfer}
@@ -247,26 +253,52 @@ export function ExplorerOutgoingTable(params: {
   emptyMessage: ReactNode;
   rows: ReadonlyArray<OutgoingRow>;
 }) {
-  const { rows } = params;
+  const { actions, rows } = params;
   const compact = useRoutedLayoutTier() === "mobile";
   const columns = compact ? OUTGOING_COMPACT_COLUMNS : OUTGOING_COLUMNS;
   const [rowLimit, setRowLimit] = useState(OUTGOING_ROW_LIMIT);
+  const visibleRows = useMemo(() => rows.slice(0, rowLimit), [rowLimit, rows]);
+  const canFocusRow = useCallback(
+    (row: OutgoingRow) =>
+      getRowOpenAction(row, getRowName(row), actions) !== null,
+    [actions],
+  );
+  const keyboard = useKeyboardListNavigation({
+    canFocusItem: canFocusRow,
+    getItemKey: (row) => row.key,
+    items: visibleRows,
+    primary: true,
+  });
 
   return (
     <MiniAppTableFrame className="explorer-outgoing-table mini-app-table-frame--bleed mini-app-table-frame--edges">
       <MiniAppTable
+        {...keyboard.containerProps}
         aria-label={EXPLORER_LABELS.outgoingAction}
         columns={columns}
+        ref={keyboard.setContainerNode}
         style={compact ? undefined : { minWidth: "66rem" }}
       >
-        {rows.slice(0, rowLimit).map((row) => (
-          <OutgoingTableRow
-            actions={params.actions}
-            compact={compact}
-            key={row.key}
-            row={row}
-          />
-        ))}
+        {visibleRows.map((row, index) => {
+          const open = getRowOpenAction(row, getRowName(row), actions);
+          return (
+            <OutgoingTableRow
+              actions={actions}
+              compact={compact}
+              key={row.key}
+              keyboardProps={
+                open
+                  ? keyboard.getItemProps({
+                      index,
+                      key: row.key,
+                      onActivate: open.onOpen,
+                    })
+                  : undefined
+              }
+              row={row}
+            />
+          );
+        })}
         {rows.length === 0 ? (
           <MiniAppTableEmptyRow colSpan={columns.length}>
             {params.emptyMessage}

@@ -16,6 +16,7 @@ import type { RoutedLayoutTier } from "../launcher/useRoutedLayoutTier";
 import { classNames } from "./classNames";
 import type { LauncherPlacement } from "./launcherPlacement";
 import { RoutedPanePlacementButton } from "./RoutedPanePlacementButton";
+import { handleNavListKeyDown } from "./routedPaneNavKeyboard";
 import { useMobileSheetDrag } from "./useMobileSheetDrag";
 import "./RoutedPaneNav.css";
 
@@ -148,7 +149,14 @@ function RoutedPaneNavPanel({
 }) {
   const visibleNavItems = useRoutedPaneNavItems(appIds);
   return (
-    <nav aria-label="Apps" className="routed-pane-nav-panel" id={id}>
+    <nav
+      aria-label="Apps"
+      className="routed-pane-nav-panel"
+      id={id}
+      onKeyDown={(event) =>
+        handleNavListKeyDown(event, "a.routed-pane-nav-link", false)
+      }
+    >
       {visibleNavItems.map(({ appId, icon, label }) => (
         <RoutedPaneNavLink
           key={appId}
@@ -244,7 +252,13 @@ function RoutedPaneMobileNav({
   const visibleNavItems = useRoutedPaneNavItems(appIds);
 
   return (
-    <nav aria-label="Apps" className="routed-pane-sheet-grid">
+    <nav
+      aria-label="Apps"
+      className="routed-pane-sheet-grid"
+      onKeyDown={(event) =>
+        handleNavListKeyDown(event, "a.routed-pane-sheet-tile", true)
+      }
+    >
       {visibleNavItems.map(({ appId, icon, label }) => (
         <RoutedPaneMobileNavTile
           key={appId}

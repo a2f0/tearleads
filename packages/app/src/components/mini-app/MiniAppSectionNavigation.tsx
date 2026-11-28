@@ -1,10 +1,12 @@
 import type { Icon } from "@phosphor-icons/react";
 import { CaretRightIcon } from "@phosphor-icons/react/dist/csr/CaretRight";
 import {
+  focusSiblingPane,
   useRegisteredWindowSidebar,
   useWindowSidebar,
 } from "@tearleads/windowing";
-import { type MouseEvent, useMemo } from "react";
+import { type KeyboardEvent, type MouseEvent, useMemo } from "react";
+import { useKeyboardListNavigation } from "./keyboard/useKeyboardListNavigation";
 import { MiniAppSidebar } from "./MiniAppLayout";
 import { MiniAppRowButton, MiniAppRowText } from "./rows/MiniAppRow";
 import "./MiniAppSectionNavigation.css";
@@ -51,9 +53,40 @@ export function MiniAppSectionNavigation<
     TContextMenuTarget
   >,
 ) {
+  const keyboard = useKeyboardListNavigation({
+    defaultActiveKey: props.variant === "sidebar" ? props.selectedView : null,
+    getItemKey: (section) => section.view,
+    items: props.sections,
+    primary: true,
+    stickyHeaderSelector: undefined,
+  });
+
+  function handleUnhandledKeyDown(event: KeyboardEvent<HTMLElement>): boolean {
+    if (
+      props.variant === "sidebar" &&
+      event.key === "ArrowRight" &&
+      !event.altKey &&
+      !event.ctrlKey &&
+      !event.metaKey &&
+      !event.shiftKey &&
+      focusSiblingPane(event.currentTarget, "content")
+    ) {
+      event.preventDefault();
+      event.stopPropagation();
+      return true;
+    }
+    return false;
+  }
+
   const rows = props.sections.map(
-    ({ contextMenuTarget, icon: SectionIcon, label, view }) => (
+    ({ contextMenuTarget, icon: SectionIcon, label, view }, index) => (
       <MiniAppRowButton
+        {...keyboard.getItemProps({
+          index,
+          key: view,
+          onActivate: () => props.setView(view),
+          onUnhandledKeyDown: handleUnhandledKeyDown,
+        })}
         key={view}
         onClick={() => props.setView(view)}
         onContextMenu={
@@ -82,13 +115,25 @@ export function MiniAppSectionNavigation<
 
   if (props.variant === "menu") {
     return (
-      <nav aria-label={props.ariaLabel} className="mini-app-section-menu">
+      <nav
+        {...keyboard.containerProps}
+        aria-label={props.ariaLabel}
+        className="mini-app-section-menu"
+        ref={keyboard.setContainerNode}
+      >
         {rows}
       </nav>
     );
   }
 
-  return <MiniAppSidebar>{rows}</MiniAppSidebar>;
+  return (
+    <MiniAppSidebar
+      {...keyboard.containerProps}
+      ref={keyboard.setContainerNode}
+    >
+      {rows}
+    </MiniAppSidebar>
+  );
 }
 
 export function useMiniAppSectionSidebarPanel<
