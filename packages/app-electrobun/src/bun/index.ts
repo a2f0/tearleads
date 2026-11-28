@@ -2,13 +2,14 @@ import { stat } from "node:fs/promises";
 import { isAbsolute, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { serve } from "bun";
-import { BrowserWindow, Utils } from "electrobun/bun";
+import Electrobun, { BrowserWindow, Utils } from "electrobun/bun";
 import pdfjsPackage from "pdfjs-dist/package.json" with { type: "json" };
 import { configureMainProcessDiagnostics } from "../diagnostics/mainProcess";
 import { createRendererBuildConfig } from "../rendererEnvironment";
 import { planSaveFileRequest } from "../saveFileHandler";
 import { planTelemetryConsentRequest } from "../telemetryConsentHandler";
 import { installApplicationMenu } from "./applicationMenu";
+import { handleNewWindowOpen } from "./externalLinks";
 import { resolvePdfAssetPath } from "./pdfAssetPaths";
 
 const packageDirEnvName = "TEARLEADS_ELECTROBUN_PACKAGE_DIR";
@@ -311,7 +312,7 @@ console.log(`Electrobun app server running at ${appServer.url}`);
 
 installApplicationMenu(TEARLEADS_ELECTROBUN_APP_NAME);
 
-new BrowserWindow({
+const mainWindow = new BrowserWindow({
   title: TEARLEADS_ELECTROBUN_APP_NAME,
   url: appServer.url.href,
   frame: {
@@ -320,4 +321,13 @@ new BrowserWindow({
     width: 1200,
     height: 800,
   },
+});
+
+const onNewWindowOpen = (event: unknown) => {
+  handleNewWindowOpen(event, (url) => Utils.openExternal(url));
+};
+const newWindowOpenEvent = `new-window-open-${mainWindow.webview.id}`;
+Electrobun.events.on(newWindowOpenEvent, onNewWindowOpen);
+mainWindow.on("close", () => {
+  Electrobun.events.off(newWindowOpenEvent, onNewWindowOpen);
 });

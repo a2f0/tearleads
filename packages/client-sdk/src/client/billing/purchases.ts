@@ -84,6 +84,7 @@ export interface PurchasesCapability {
   purchaseSync(input: {
     organizationId: string;
     packageId: string;
+    expectedAppUserId?: string;
     abortSignal?: AbortSignal;
     /** Providers must call this synchronously when their UI becomes impossible to dismiss. */
     onProviderPresented?: () => void;
@@ -145,6 +146,7 @@ export interface RevenueCatBackend {
    */
   purchasePackage(input: {
     packageId: string;
+    expectedAppUserId?: string;
     abortSignal?: AbortSignal;
     preparedPurchase?: unknown;
     onProviderPresented?: () => void;
@@ -267,9 +269,15 @@ export function createRevenueCatPurchases(
       const info = await identity
         .runCheckout({
           ...(input.abortSignal ? { abortSignal: input.abortSignal } : {}),
+          ...(input.expectedAppUserId !== undefined
+            ? { expectedAppUserId: input.expectedAppUserId }
+            : {}),
           operation: () =>
             backend.purchasePackage({
               packageId: input.packageId,
+              ...(input.expectedAppUserId !== undefined
+                ? { expectedAppUserId: input.expectedAppUserId }
+                : {}),
               ...(preparedPurchase === undefined ? {} : { preparedPurchase }),
               ...(input.abortSignal ? { abortSignal: input.abortSignal } : {}),
               ...providerPresentedInput(input.onProviderPresented),

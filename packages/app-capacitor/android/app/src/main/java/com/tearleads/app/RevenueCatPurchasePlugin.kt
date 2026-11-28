@@ -16,6 +16,7 @@ import com.revenuecat.purchases.interfaces.PurchaseCallback
 import com.revenuecat.purchases.interfaces.ReceiveOfferingsCallback
 import com.revenuecat.purchases.models.StoreReplacementMode
 import com.revenuecat.purchases.models.StoreTransaction
+import java.util.concurrent.atomic.AtomicLong
 
 internal class PreparedPackageCache<T> {
     private val entries = HashMap<String, T>()
@@ -81,12 +82,16 @@ internal fun findRevenueCatPackage(
 }
 
 internal interface RevenueCatPurchaseClient {
+    fun appUserId(): String
+
     fun getOfferings(callback: ReceiveOfferingsCallback)
 
     fun purchase(params: PurchaseParams, callback: PurchaseCallback)
 }
 
 private object SharedRevenueCatPurchaseClient : RevenueCatPurchaseClient {
+    override fun appUserId(): String = Purchases.sharedInstance.appUserID
+
     override fun getOfferings(callback: ReceiveOfferingsCallback) {
         Purchases.sharedInstance.getOfferings(callback)
     }
@@ -103,6 +108,8 @@ class RevenueCatPurchasePlugin internal constructor(
     private val activityProvider: (() -> Activity?)?,
     private val purchaseClient: RevenueCatPurchaseClient = SharedRevenueCatPurchaseClient,
 ) : Plugin() {
+    private val prepareGeneration = AtomicLong(0)
+
     constructor() : this(
         PreparedPackageCache(),
         { Purchases.isConfigured },
@@ -120,6 +127,7 @@ class RevenueCatPurchasePlugin internal constructor(
 
     @PluginMethod
     fun preparePackage(call: PluginCall) {
+        val generation = prepareGeneration.incrementAndGet()
         preparedPackages.clear()
         if (!purchasesConfigured()) {
             rejectBridgeValidation(call)
@@ -134,6 +142,10 @@ class RevenueCatPurchasePlugin internal constructor(
 
         purchaseClient.getOfferings(object : ReceiveOfferingsCallback {
             override fun onReceived(offerings: com.revenuecat.purchases.Offerings) {
+                if (generation != prepareGeneration.get()) {
+                    rejectBridgeValidation(call)
+                    return
+                }
                 val prepared = findRevenueCatPackage(
                     offerings.current?.availablePackages.orEmpty(),
                     packageId,
@@ -155,6 +167,7 @@ class RevenueCatPurchasePlugin internal constructor(
 
     @PluginMethod
     fun purchasePackage(call: PluginCall) {
+        prepareGeneration.incrementAndGet()
         if (!purchasesConfigured()) {
             preparedPackages.clear()
             rejectBridgeValidation(call)
@@ -163,6 +176,15 @@ class RevenueCatPurchasePlugin internal constructor(
         val packageId = call.getString("packageId")
         val productId = call.getString("productId")
         if (packageId.isNullOrEmpty() || productId.isNullOrEmpty()) {
+            preparedPackages.clear()
+            rejectBridgeValidation(call)
+            return
+        }
+        val expectedAppUserId = call.getString("expectedAppUserId")
+        if (
+            !expectedAppUserId.isNullOrEmpty() &&
+            purchaseClient.appUserId() != expectedAppUserId
+        ) {
             preparedPackages.clear()
             rejectBridgeValidation(call)
             return
@@ -187,11 +209,11 @@ class RevenueCatPurchasePlugin internal constructor(
             return
         }
         val activity = if (activityProvider == null) {
-            bridge.activity
+            bridge?.activity
         } else {
             activityProvider.invoke()
         }
-        if (activity == null) {
+        if (activity == null || activity.isFinishing || activity.isDestroyed) {
             preparedPackages.clear()
             rejectBridgeValidation(call)
             return

@@ -87,7 +87,12 @@ export function fakeStripe(options?: {
         },
       };
     },
-    confirmPayment: async (input: unknown) => {
+    confirmPayment: async (
+      input: unknown,
+    ): Promise<{
+      error?: { type?: string; message?: string } | undefined;
+      paymentIntent?: { status?: string } | undefined;
+    }> => {
       confirmInputs.push(input);
       options?.onConfirm?.();
       return { error: options?.confirmError };

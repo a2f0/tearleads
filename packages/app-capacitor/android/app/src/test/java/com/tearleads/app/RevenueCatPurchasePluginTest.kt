@@ -1,218 +1,21 @@
 package com.tearleads.app
 
 import android.app.Activity
-import com.getcapacitor.JSObject
-import com.getcapacitor.PluginCall
 import com.getcapacitor.PluginMethod
 import com.getcapacitor.annotation.CapacitorPlugin
-import com.revenuecat.purchases.CustomerInfo
-import com.revenuecat.purchases.EntitlementInfo
-import com.revenuecat.purchases.EntitlementInfos
 import com.revenuecat.purchases.Offering
 import com.revenuecat.purchases.Offerings
-import com.revenuecat.purchases.OwnershipType
 import com.revenuecat.purchases.Package
-import com.revenuecat.purchases.PackageType
-import com.revenuecat.purchases.PeriodType
-import com.revenuecat.purchases.PresentedOfferingContext
-import com.revenuecat.purchases.ProductType
-import com.revenuecat.purchases.PurchaseParams
 import com.revenuecat.purchases.PurchasesError
 import com.revenuecat.purchases.PurchasesErrorCode
-import com.revenuecat.purchases.Store
-import com.revenuecat.purchases.VerificationResult
-import com.revenuecat.purchases.interfaces.PurchaseCallback
-import com.revenuecat.purchases.interfaces.ReceiveOfferingsCallback
-import com.revenuecat.purchases.models.Price
-import com.revenuecat.purchases.models.PurchaseState
-import com.revenuecat.purchases.models.PurchaseType
-import com.revenuecat.purchases.models.StoreProduct
 import com.revenuecat.purchases.models.StoreReplacementMode
-import com.revenuecat.purchases.models.StoreTransaction
-import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
-import java.lang.reflect.Proxy
-import java.util.Date
 
 class RevenueCatPurchasePluginTest {
-    private class RecordingPluginCall(
-        methodName: String,
-        data: JSObject = JSObject(),
-    ) : PluginCall(
-        null,
-        "RevenueCatPurchase",
-        "callback",
-        methodName,
-        data,
-    ) {
-        var rejectionCode: String? = null
-        var rejectionData: JSObject? = null
-        var resolution: JSObject? = null
-        var resolved = false
-
-        override fun reject(message: String?, code: String?, data: JSObject?) {
-            rejectionCode = code
-            rejectionData = data
-        }
-
-        override fun resolve(data: JSObject?) {
-            resolution = data
-            resolved = true
-        }
-
-        override fun resolve() {
-            resolved = true
-        }
-    }
-
-    private class RecordingPurchaseClient(
-        private val offerings: Offerings,
-        private val offeringsError: PurchasesError? = null,
-    ) : RevenueCatPurchaseClient {
-        var purchaseParams: PurchaseParams? = null
-        private var purchaseCallback: PurchaseCallback? = null
-
-        override fun getOfferings(callback: ReceiveOfferingsCallback) {
-            offeringsError?.let {
-                callback.onError(it)
-                return
-            }
-            callback.onReceived(offerings)
-        }
-
-        override fun purchase(params: PurchaseParams, callback: PurchaseCallback) {
-            purchaseParams = params
-            purchaseCallback = callback
-        }
-
-        fun complete(customerInfo: CustomerInfo) {
-            requireNotNull(purchaseCallback).onCompleted(
-                storeTransaction(),
-                customerInfo,
-            )
-        }
-
-        fun fail(error: PurchasesError, userCancelled: Boolean) {
-            requireNotNull(purchaseCallback).onError(error, userCancelled)
-        }
-    }
-
-    companion object {
-        private fun storeTransaction(): StoreTransaction = StoreTransaction(
-            "order-1",
-            listOf("team-product"),
-            ProductType.SUBS,
-            0,
-            "purchase-token",
-            PurchaseState.PURCHASED,
-            true,
-            "signature",
-            JSONObject(),
-            PresentedOfferingContext("offering"),
-            null,
-            PurchaseType.GOOGLE_PURCHASE,
-            null,
-            null,
-            null,
-        )
-    }
-
-    private fun fakePackage(packageId: String, productId: String): Package {
-        lateinit var product: StoreProduct
-        product = Proxy.newProxyInstance(
-            StoreProduct::class.java.classLoader,
-            arrayOf(StoreProduct::class.java),
-        ) { _, method, _ ->
-            when (method.name) {
-                "getId", "getSku" -> productId
-                "getName", "getTitle", "getDescription" -> "Test product"
-                "getPresentedOfferingIdentifier" -> "offering"
-                "getType" -> ProductType.SUBS
-                "getPrice" -> Price("\$5.00", 5_000_000, "USD")
-                "copyWithOfferingId", "copyWithPresentedOfferingContext" -> product
-                "hashCode" -> System.identityHashCode(product)
-                "toString" -> "FakeStoreProduct($productId)"
-                else -> null
-            }
-        } as StoreProduct
-        return Package(
-            packageId,
-            PackageType.MONTHLY,
-            product,
-            PresentedOfferingContext("offering"),
-        )
-    }
-
-    private fun configuredPlugin(
-        cache: PreparedPackageCache<Package> = PreparedPackageCache(),
-    ): RevenueCatPurchasePlugin = RevenueCatPurchasePlugin(
-        cache,
-        { true },
-        { null },
-    )
-
-    private fun purchaseCall(
-        packageId: String? = "team",
-        productId: String? = "team-product",
-        oldProductIdentifier: String? = null,
-        replacementMode: String? = null,
-    ): RecordingPluginCall {
-        val data = JSObject()
-        packageId?.let { data.put("packageId", it) }
-        productId?.let { data.put("productId", it) }
-        oldProductIdentifier?.let { data.put("oldProductIdentifier", it) }
-        replacementMode?.let { data.put("replacementMode", it) }
-        return RecordingPluginCall("purchasePackage", data)
-    }
-
-    private fun prepareCall(
-        packageId: String = "team",
-        productId: String = "team-product",
-    ): RecordingPluginCall = RecordingPluginCall(
-        "preparePackage",
-        JSObject().put("packageId", packageId).put("productId", productId),
-    )
-
-    private fun customerInfo(vararg entitlementIds: String): CustomerInfo {
-        val date = Date(0)
-        val entitlements = entitlementIds.associateWith { entitlementId ->
-            EntitlementInfo(
-                entitlementId,
-                true,
-                true,
-                PeriodType.NORMAL,
-                date,
-                date,
-                Date(Long.MAX_VALUE),
-                Store.PLAY_STORE,
-                "team-product",
-                null,
-                true,
-                null,
-                null,
-                OwnershipType.PURCHASED,
-                JSONObject(),
-                VerificationResult.NOT_REQUESTED,
-            )
-        }
-        return CustomerInfo(
-            EntitlementInfos(entitlements, VerificationResult.NOT_REQUESTED),
-            emptyMap(),
-            emptyMap(),
-            date,
-            3,
-            date,
-            "user-1",
-            null,
-            null,
-            JSONObject().put("subscriber", JSONObject()),
-        )
-    }
-
     @Test
     fun preparedPackagesAreValidatedAndConsumedOnce() {
         val cache = PreparedPackageCache<String>()
@@ -487,5 +290,33 @@ class RevenueCatPurchasePluginTest {
         )
         assertNull(findRevenueCatPackage(packages, "team", "stale-product"))
         assertNull(findRevenueCatPackage(packages, "missing", "team-product"))
+    }
+
+    @Test
+    fun purchaseRejectsMismatchedExpectedAppUserId() {
+        val prepared = fakePackage("team", "team-product")
+        val offering = Offering(
+            "current",
+            "Test offering",
+            emptyMap(),
+            listOf(prepared),
+        )
+        val purchaseClient = RecordingPurchaseClient(
+            Offerings(offering, mapOf(offering.identifier to offering)),
+            currentAppUserId = "user-other",
+        )
+        val plugin = RevenueCatPurchasePlugin(
+            PreparedPackageCache(),
+            { true },
+            { Activity() },
+            purchaseClient,
+        )
+        val purchase = purchaseCall(expectedAppUserId = "user-1")
+
+        plugin.preparePackage(prepareCall())
+        plugin.purchasePackage(purchase)
+
+        assertEquals("bridge-invalid", purchase.rejectionCode)
+        assertNull(purchaseClient.purchaseParams)
     }
 }

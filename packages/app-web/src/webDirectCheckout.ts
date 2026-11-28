@@ -8,11 +8,11 @@ import type { Stripe, StripeElements } from "@stripe/stripe-js";
 import { loadStripe } from "@stripe/stripe-js/pure";
 import {
   createUnavailableDirectCheckout,
-  type DirectCheckoutAppearance,
   type DirectCheckoutCapability,
   type DirectCheckoutConfirmation,
   type DirectCheckoutSession,
 } from "@tearleads/client-sdk";
+import { toStripeAppearance } from "./stripeAppearance";
 import {
   INITIAL_STRIPE_FORM_LOAD,
   type StripeFormElement,
@@ -38,134 +38,27 @@ function readPublishableKey(): string | undefined {
   return typeof value === "string" && value.length > 0 ? value : undefined;
 }
 
-/**
- * Whether the resolved surface is dark, so the Payment Element's BASE theme can
- * match. Classifies the computed `rgb(...)`/`rgba(...)` form via a Rec. 601 luma
- * threshold. Callers pass the value through {@link toStripeColor} first, so an
- * sRGB `color(srgb …)` surface arrives here already converted to `rgb(...)`; any
- * form that conversion leaves untouched — the `#ffffff` fallback, or a non-sRGB
- * `oklch(...)`/`lab(...)` — does not match and falls back to light rather than
- * being misread by the numeric channel extraction.
- */
-function isDarkSurface(colorBackground: string): boolean {
-  if (!/^rgba?\(/i.test(colorBackground.trim())) {
-    return false;
-  }
-  const channels = colorBackground.match(/[\d.]+/g);
-  if (!channels || channels.length < 3) {
-    return false;
-  }
-  // A fully transparent surface (`rgba(0, 0, 0, 0)`, e.g. an unresolved token)
-  // has no colour of its own; reading its r/g/b would misread it as black-dark,
-  // so treat alpha 0 as light.
-  if (channels.length >= 4 && Number(channels[3]) === 0) {
-    return false;
-  }
-  const r = Number(channels[0]);
-  const g = Number(channels[1]);
-  const b = Number(channels[2]);
-  return 0.299 * r + 0.587 * g + 0.114 * b < 128;
+interface ConfirmOutcome {
+  readonly error?: { type?: string; message?: string } | undefined;
+  readonly paymentIntent?: { readonly status?: string } | undefined;
 }
 
-/**
- * Stripe's Appearance API parses only the legacy colour forms — hex, `rgb()`,
- * `rgba()`. Recent browsers serialize `color-mix()` / `color()` tokens as
- * `color(srgb r g b[ / a])` with 0–1 channels, and Stripe rejects that value
- * outright: it dropped the input border AND knocked the card-number icon back
- * onto the light base theme despite `theme: "night"` (dark-on-dark). Our tokens
- * all resolve in the sRGB space (`color-mix(in srgb, …)` over hex), so convert
- * that one modern form back to `rgb()` / `rgba()`. Anything already in a legacy
- * form, or in a colour space we do not convert (oklch, lab, display-p3), passes
- * through untouched — Stripe would still reject the latter, but no token
- * produces it today.
- */
-function toStripeColor(value: string): string {
-  const trimmed = value.trim();
-  const srgb =
-    /^color\(\s*srgb\s+([\d.]+)\s+([\d.]+)\s+([\d.]+)\s*(?:\/\s*([\d.]+)\s*)?\)$/i.exec(
-      trimmed,
-    );
-  if (!srgb) {
-    return trimmed;
-  }
-  // A successful match guarantees groups 1–3, so `raw` is never actually
-  // undefined; the `| undefined` only satisfies noUncheckedIndexedAccess (an
-  // absent group would clamp to NaN, which no serialization produces).
-  const channel = (raw: string | undefined): number =>
-    Math.round(Math.min(1, Math.max(0, Number(raw))) * 255);
-  const r = channel(srgb[1]);
-  const g = channel(srgb[2]);
-  const b = channel(srgb[3]);
-  if (srgb[4] === undefined) {
-    return `rgb(${r}, ${g}, ${b})`;
-  }
-  const alpha = Math.min(1, Math.max(0, Number(srgb[4])));
-  return `rgba(${r}, ${g}, ${b}, ${Math.round(alpha * 100) / 100})`;
-}
-
-/**
- * Maps the app's resolved theme tokens onto Stripe's Appearance API. Values
- * must be concrete CSS (not `var(--…)`) because the element renders in a
- * cross-origin iframe that cannot read this document's custom properties, and
- * every colour is run through {@link toStripeColor} so a `color(srgb …)` token
- * never reaches Stripe as an unparseable value.
- */
-function toStripeAppearance(appearance: DirectCheckoutAppearance) {
-  const colorBackground = toStripeColor(appearance.colorBackground);
-  const colorText = toStripeColor(appearance.colorText);
-  const colorTextSecondary = toStripeColor(appearance.colorTextSecondary);
-  const colorDanger = toStripeColor(appearance.colorDanger);
-  const colorPrimary = toStripeColor(appearance.colorPrimary);
-  const colorBorder = toStripeColor(appearance.colorBorder);
-  return {
-    // Base theme by mode. The Payment Element's built-in defaults come from
-    // this base, and our variable overrides only refine on top. Keeping
-    // "stripe" (a LIGHT base) on a dark surface left the card icon dark-on-dark;
-    // "night" gives it the light-tuned defaults a dark surface needs.
-    theme: isDarkSurface(colorBackground)
-      ? ("night" as const)
-      : ("stripe" as const),
-    variables: {
-      colorBackground,
-      colorText,
-      colorTextSecondary,
-      colorDanger,
-      colorPrimary,
-      // Pin the icon colour explicitly. The card-number field's icon comes from
-      // the base theme, and it stayed dark even under "night"; tying it to the
-      // text colour makes it track the surface in both modes rather than
-      // trusting the theme default.
-      colorIcon: colorText,
-      fontFamily: appearance.fontFamily,
-      fontSizeBase: appearance.fontSizeBase,
-      borderRadius: appearance.borderRadius,
-    },
-    rules: {
-      ".Input": {
-        border: `1px solid ${colorBorder}`,
-        paddingTop: appearance.inputPaddingBlock,
-        paddingBottom: appearance.inputPaddingBlock,
-        boxShadow: "none",
-      },
-      ".Input:focus": {
-        border: `1px solid ${colorPrimary}`,
-        outline: "none",
-        boxShadow: "none",
-      },
-      ".Label": { color: colorTextSecondary },
-    },
-  };
-}
+const ACCEPTED_INTENT_STATUSES = new Set(["processing", "succeeded"]);
 
 /**
  * Normalizes a confirm outcome. Stripe reports buyer-facing problems
  * (`card_error`, `validation_error`) as a resolved error rather than a throw;
  * everything else is a real failure the caller should surface as such.
  */
-function toConfirmation(
-  error: { type?: string; message?: string } | undefined,
-): DirectCheckoutConfirmation {
+function toConfirmation(outcome: ConfirmOutcome): DirectCheckoutConfirmation {
+  const { error, paymentIntent } = outcome;
   if (!error) {
+    if (
+      paymentIntent?.status !== undefined &&
+      !ACCEPTED_INTENT_STATUSES.has(paymentIntent.status)
+    ) {
+      throw new Error("The payment could not be completed.");
+    }
     return { kind: "succeeded" };
   }
   if (error.type === "card_error" || error.type === "validation_error") {
@@ -301,9 +194,9 @@ async function confirmStartedPayment(
   elements: StripeElements,
   clientSecret: string,
   email: string,
-): Promise<{ type?: string; message?: string } | undefined> {
+): Promise<ConfirmOutcome> {
   const returnUrl = currentReturnUrl();
-  const { error } = await stripe.confirmPayment({
+  const result = await stripe.confirmPayment({
     elements,
     clientSecret,
     // Stay in the panel: only redirect for payment methods that require it,
@@ -319,7 +212,65 @@ async function confirmStartedPayment(
       ...(returnUrl ? { return_url: returnUrl } : {}),
     },
   });
-  return error;
+  return {
+    error: result.error,
+    paymentIntent: result.paymentIntent,
+  };
+}
+
+async function submitMountedElements(
+  elements: StripeElements,
+  isUnmounted: () => boolean,
+): Promise<
+  | { readonly kind: "ok" }
+  | {
+      readonly kind: "result";
+      readonly confirmation: DirectCheckoutConfirmation;
+    }
+> {
+  try {
+    const { error } = await elements.submit();
+    if (isUnmounted()) {
+      return { kind: "result", confirmation: CANCELLED };
+    }
+    if (error) {
+      return { kind: "result", confirmation: toConfirmation({ error }) };
+    }
+    return { kind: "ok" };
+  } catch (submitError) {
+    if (isUnmounted()) {
+      return { kind: "result", confirmation: CANCELLED };
+    }
+    throw submitError;
+  }
+}
+
+async function confirmWithUnmountGuard(
+  stripe: Stripe,
+  elements: StripeElements,
+  clientSecret: string,
+  email: string,
+  isUnmounted: () => boolean,
+): Promise<DirectCheckoutConfirmation> {
+  try {
+    const outcome = await confirmStartedPayment(
+      stripe,
+      elements,
+      clientSecret,
+      email,
+    );
+    // Check unmount BEFORE mapping: `toConfirmation` throws for non-buyer
+    // errors. A confirm that already charged the card is still reported.
+    if (isUnmounted() && outcome.error) {
+      return CANCELLED;
+    }
+    return toConfirmation(outcome);
+  } catch (confirmError) {
+    if (isUnmounted()) {
+      return CANCELLED;
+    }
+    throw confirmError;
+  }
 }
 
 function createSession(
@@ -328,6 +279,7 @@ function createSession(
   mounted: ReturnType<typeof mountElements>,
 ): DirectCheckoutSession {
   let unmounted = false;
+  const isUnmounted = () => unmounted;
   return {
     async confirm(startPayment) {
       if (unmounted) {
@@ -341,13 +293,9 @@ function createSession(
       }
       // Stripe validates the form before anything starts on the server, so
       // an incomplete card never creates a subscription.
-      const { error: invalid } = await elements.submit();
-      // A buyer who walked away during validation must not start one either.
-      if (unmounted) {
-        return CANCELLED;
-      }
-      if (invalid) {
-        return toConfirmation(invalid);
+      const submitted = await submitMountedElements(elements, isUnmounted);
+      if (submitted.kind === "result") {
+        return submitted.confirmation;
       }
       const clientSecret = await startPayment();
       // A buyer who walked away while the server started the subscription
@@ -355,25 +303,13 @@ function createSession(
       if (unmounted) {
         return CANCELLED;
       }
-      const error = await confirmStartedPayment(
+      return confirmWithUnmountGuard(
         stripe,
         elements,
         clientSecret,
         email,
+        isUnmounted,
       );
-      // Check the unmount BEFORE mapping: `toConfirmation` throws for a
-      // non-buyer error, which would reject instead of honoring the
-      // cancelled-on-unmount contract. An unmount racing a confirm normally
-      // means the buyer walked away, so every error outcome becomes a
-      // cancellation. A confirm that already CHARGED the card is the one
-      // case that must still be reported — saying "cancelled" would be a lie
-      // about money. The caller's own staleness check may still drop it,
-      // which is safe because the webhook, not this return value, is what
-      // grants the entitlement.
-      if (unmounted && error) {
-        return CANCELLED;
-      }
-      return toConfirmation(error);
     },
     updatePrice(price) {
       if (unmounted) {

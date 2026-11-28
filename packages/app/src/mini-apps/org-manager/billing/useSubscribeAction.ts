@@ -236,8 +236,10 @@ function startProviderPurchase(input: {
   readonly option: SyncSubscriptionOption;
   readonly purchases: PurchasesCapability;
   readonly scope: BillingActionScope;
+  readonly userId: string;
 }) {
   return input.purchases.purchaseSync({
+    expectedAppUserId: input.userId,
     organizationId: input.scope.organizationId,
     packageId: input.option.packageId,
     abortSignal: input.abortSignal,
@@ -333,6 +335,7 @@ async function purchaseForOrganization({
       option,
       purchases,
       scope,
+      userId,
     });
     observeAbandonedPurchase(purchase, cancellation.isCancelled, traceError);
     const result = await Promise.race([purchase, cancellation.signal]);

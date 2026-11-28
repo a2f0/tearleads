@@ -4,6 +4,7 @@ import { useAppHostConfig } from "../../../providers/host/AppHostConfigProvider"
 import { useLog } from "../../../providers/logging/LogProvider";
 import { useTearleads } from "../../../providers/sdk/TearleadsProvider";
 import { ORG_MANAGER_LABELS } from "../labels";
+import { isValidBillingManagementUrl } from "../model/billingUrlValidation";
 import { useScopedOrganizationLoad } from "./useScopedOrganizationLoad";
 
 type ManagementUrlSnapshot = Pick<
@@ -38,8 +39,9 @@ export function useBillingManagementUrl(
     load: async () => {
       try {
         const result = await tearleads.organizations.loadBillingManagementUrl();
+        const url = result?.managementUrl ?? null;
         return {
-          managementUrl: result?.managementUrl ?? null,
+          managementUrl: url && isValidBillingManagementUrl(url) ? url : null,
         };
       } catch (loadError) {
         // A background read: offline, the fetch failure is expected, not a
@@ -61,8 +63,12 @@ export function useBillingManagementUrl(
   return snapshot ?? NO_MANAGEMENT_URL;
 }
 
-function openProviderSubscriptionManagement(managementUrl: string): void {
+function openProviderSubscriptionManagement(managementUrl: string): boolean {
+  if (!isValidBillingManagementUrl(managementUrl)) {
+    return false;
+  }
   window.open(managementUrl, "_blank", "noopener,noreferrer");
+  return true;
 }
 
 /** Opens the shell's native subscription UI, falling back to the provider URL. */
@@ -79,6 +85,14 @@ export function useOpenSubscriptionManagement(
   const open = useCallback(
     (managementUrl: string) => {
       setError(null);
+      if (!isValidBillingManagementUrl(managementUrl)) {
+        logError(
+          "Refused invalid subscription management URL",
+          new Error("Invalid subscription management URL"),
+        );
+        setError(ORG_MANAGER_LABELS.billingManageSubscriptionFailed);
+        return;
+      }
       if (!openSubscriptionManagement) {
         openProviderSubscriptionManagement(managementUrl);
         return;

@@ -54,3 +54,35 @@ test("a completed logout closes only the dialog that submitted it", () => {
     unmount();
   }
 });
+
+test("runConfirmedLogout resets purchases identity and tolerates reset failures", async () => {
+  let resetCalls = 0;
+  const loggedErrors: string[] = [];
+
+  const result = await runConfirmedLogout({
+    getSigningFingerprint: () => "identity-a",
+    keepLocalData: true,
+    log: () => undefined,
+    logError: (message) => {
+      loggedErrors.push(message);
+    },
+    purgeWorker: async () => undefined,
+    resetPurchases: async () => {
+      resetCalls += 1;
+      throw new Error("provider unavailable");
+    },
+    session: {
+      logoutRemote: async (onLocalLogout) => {
+        await onLocalLogout?.(() => true);
+        return true;
+      },
+    },
+    signingFingerprint: "identity-a",
+  });
+
+  expect(result).toBe(true);
+  expect(resetCalls).toBe(1);
+  expect(loggedErrors).toEqual([
+    "Failed to reset purchases identity on logout",
+  ]);
+});

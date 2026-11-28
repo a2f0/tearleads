@@ -88,12 +88,20 @@ test("keeps the provider URL behavior on other platforms", async () => {
   expect(fixture.openedUrls).toEqual([url]);
 });
 
-test("does not send malformed provider URLs to StoreKit", async () => {
+test("rejects malformed and non-HTTPS provider URLs without invoking StoreKit or opening them", async () => {
   const fixture = setup("ios");
 
-  const result = await fixture.manage("not-a-url");
-
-  expect(result).toBe("external-opened");
+  for (const unsafe of [
+    "not-a-url",
+    "javascript:alert(1)",
+    "http://apps.apple.com/account/subscriptions",
+    "https://user:pass@apps.apple.com/account/subscriptions",
+    "tel:+15551234567",
+  ]) {
+    await expect(fixture.manage(unsafe)).rejects.toThrow(
+      "Invalid subscription management URL",
+    );
+  }
   expect(fixture.nativeCalls).toEqual([]);
-  expect(fixture.openedUrls).toEqual(["not-a-url"]);
+  expect(fixture.openedUrls).toEqual([]);
 });

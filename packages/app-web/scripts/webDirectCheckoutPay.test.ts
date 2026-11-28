@@ -1,4 +1,5 @@
 import { expect, mock, test } from "bun:test";
+import { stripStripeRedirectParams } from "../src/stripeRedirectParams";
 import { createWebDirectCheckout } from "../src/webDirectCheckout";
 import {
   APPEARANCE,
@@ -155,4 +156,69 @@ test("a declined card can be retried with another Pay", async () => {
   });
   expect(await session.confirm(startPayment)).toEqual({ kind: "succeeded" });
   expect(confirmInputs).toHaveLength(2);
+});
+
+test("confirmPayment rejects non-terminal PaymentIntent statuses and allows processing", async () => {
+  const { stripe } = fakeStripe();
+  stripe.confirmPayment = async () => ({
+    paymentIntent: { status: "requires_action" },
+  });
+  const session = await mountWith(stripe);
+  await expect(
+    session.confirm(() => Promise.resolve("pi_action")),
+  ).rejects.toThrow("The payment could not be completed.");
+
+  stripe.confirmPayment = async () => ({
+    paymentIntent: { status: "processing" },
+  });
+  expect(await session.confirm(() => Promise.resolve("pi_processing"))).toEqual(
+    { kind: "succeeded" },
+  );
+});
+
+test("rejections thrown after unmount during submit or confirm resolve as cancelled", async () => {
+  const submitDeferred = Promise.withResolvers<never>();
+  const { stripe } = fakeStripe();
+  const origElements = stripe.elements;
+  stripe.elements = (opts: unknown) => {
+    const els = origElements(opts);
+    return { ...els, submit: () => submitDeferred.promise };
+  };
+  const session = await mountWith(stripe);
+  const promise = session.confirm(() => Promise.resolve("pi_secret"));
+  session.unmount();
+  submitDeferred.reject(new Error("Element destroyed"));
+  expect(await promise).toEqual({ kind: "cancelled" });
+
+  const confirmDeferred = Promise.withResolvers<never>();
+  const { stripe: stripe2 } = fakeStripe();
+  stripe2.confirmPayment = () => confirmDeferred.promise;
+  const session2 = await mountWith(stripe2);
+  const entered = Promise.withResolvers<void>();
+  const promise2 = session2.confirm(() => {
+    entered.resolve();
+    return Promise.resolve("pi_secret");
+  });
+  await entered.promise;
+  await Promise.resolve();
+  session2.unmount();
+  confirmDeferred.reject(new Error("Element destroyed during confirm"));
+  expect(await promise2).toEqual({ kind: "cancelled" });
+});
+
+test("stripStripeRedirectParams removes sensitive Stripe query parameters via replaceState", () => {
+  const replaced: string[] = [];
+  const status = stripStripeRedirectParams(
+    {
+      href: "https://app.example/billing?tab=plans&payment_intent=pi_1&payment_intent_client_secret=pi_1_secret_abc&redirect_status=succeeded#top",
+    },
+    {
+      replaceState: (_state, _unused, url) => {
+        replaced.push(String(url));
+      },
+      state: null,
+    },
+  );
+  expect(status).toBe("succeeded");
+  expect(replaced).toEqual(["/billing?tab=plans#top"]);
 });

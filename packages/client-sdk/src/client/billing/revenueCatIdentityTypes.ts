@@ -35,6 +35,7 @@ export interface RevenueCatIdentityCoordinator {
   runProviderOperation<T>(input: RevenueCatProviderOperation<T>): Promise<T>;
   runCheckout<T>(input: {
     readonly abortSignal?: AbortSignal;
+    readonly expectedAppUserId?: string;
     readonly operation: () => Promise<T>;
     readonly prepare?: () => Promise<void>;
   }): Promise<T>;

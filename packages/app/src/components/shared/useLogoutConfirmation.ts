@@ -18,6 +18,7 @@ interface ConfirmedLogoutInput extends LogoutOptions {
   readonly onAfterLocalLogout?: () => void;
   readonly onRemoteLogoutFailure?: () => void;
   readonly purgeWorker: (current: () => boolean) => Promise<void>;
+  readonly resetPurchases?: () => Promise<void>;
   readonly session: Pick<Session, "logoutRemote">;
   readonly signingFingerprint: string | null;
 }
@@ -73,6 +74,16 @@ export async function runConfirmedLogout(
           return;
         cleanupCurrent = current;
         input.onAfterLocalLogout?.();
+        if (input.resetPurchases) {
+          try {
+            await input.resetPurchases();
+          } catch (error: unknown) {
+            input.logError(
+              "Failed to reset purchases identity on logout",
+              error,
+            );
+          }
+        }
         if (!input.keepLocalData && current())
           await destroyLocalSessionData({ ...input, current });
       },

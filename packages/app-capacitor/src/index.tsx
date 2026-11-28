@@ -62,7 +62,12 @@ const hostConfig = createAppHostConfig({
   // storage: decrypted share and preview copies and camera captures. The
   // browser dev shell's Filesystem lives in IndexedDB, which the reset clears.
   clearNativeCache: Capacitor.isNativePlatform()
-    ? deleteStagedNativeFiles
+    ? async () => {
+        await deleteStagedNativeFiles();
+        await createCapacitorPurchases()
+          .reset()
+          .catch(() => undefined);
+      }
     : undefined,
   // Capacitor runs inside a WebView (Android System WebView / iOS WKWebView).
   // The default browser keyring persists its wrapping key as a live,

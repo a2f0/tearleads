@@ -12,6 +12,7 @@ final class RevenueCatPurchasePlugin: CAPPlugin, CAPBridgedPlugin {
         CAPPluginMethod(name: "purchasePackage", returnType: CAPPluginReturnPromise)
     ]
     @MainActor private let preparedPackages = RevenueCatPreparedPackageStore<Package>()
+    @MainActor private var prepareGeneration: UInt64 = 0
 
     @objc func assertConfigured(_ call: CAPPluginCall) {
         guard Purchases.isConfigured else {
@@ -23,6 +24,8 @@ final class RevenueCatPurchasePlugin: CAPPlugin, CAPBridgedPlugin {
 
     @objc func preparePackage(_ call: CAPPluginCall) {
         Task { @MainActor in
+            self.prepareGeneration &+= 1
+            let generation = self.prepareGeneration
             self.preparedPackages.clear()
             guard Purchases.isConfigured else {
                 Self.rejectBridgeValidation(call)
@@ -35,6 +38,10 @@ final class RevenueCatPurchasePlugin: CAPPlugin, CAPBridgedPlugin {
             }
             do {
                 let offerings = try await Purchases.shared.offerings()
+                guard generation == self.prepareGeneration else {
+                    Self.rejectBridgeValidation(call)
+                    return
+                }
                 guard let package = offerings.current?.package(identifier: packageId),
                       self.preparedPackages.replaceIfExact(
                           requestedPackageId: packageId,
@@ -55,6 +62,7 @@ final class RevenueCatPurchasePlugin: CAPPlugin, CAPBridgedPlugin {
 
     @objc func purchasePackage(_ call: CAPPluginCall) {
         Task { @MainActor in
+            self.prepareGeneration &+= 1
             guard Purchases.isConfigured else {
                 self.rejectPreparedPackage(call)
                 return
@@ -64,6 +72,12 @@ final class RevenueCatPurchasePlugin: CAPPlugin, CAPBridgedPlugin {
                 return
             }
             guard let productId = call.getString("productId"), !productId.isEmpty else {
+                self.rejectPreparedPackage(call)
+                return
+            }
+            if let expectedAppUserId = call.getString("expectedAppUserId"),
+               !expectedAppUserId.isEmpty,
+               Purchases.shared.appUserID != expectedAppUserId {
                 self.rejectPreparedPackage(call)
                 return
             }

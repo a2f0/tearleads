@@ -216,6 +216,13 @@ test.each(["staging", "production"] as const)(
           "*.map\n",
         );
         const headers = await readFile(join(published, "_headers"), "utf8");
+        expect(headers).toContain("Content-Security-Policy:");
+        expect(headers).toContain("frame-ancestors 'none'");
+        expect(headers).toContain("X-Frame-Options: DENY");
+        expect(headers).toContain("X-Content-Type-Options: nosniff");
+        expect(headers).toContain(
+          "Referrer-Policy: strict-origin-when-cross-origin",
+        );
         expect(headers).toContain("/index.html\n  Cache-Control: no-cache");
         expect(headers).toContain("/sw.js\n  Cache-Control: no-cache");
         expect(headers).toContain(
