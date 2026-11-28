@@ -12,8 +12,9 @@ import {
 import {
   allowsRevenueCatSandboxEvents,
   isSafeRevenueCatManagementUrl,
-  parseSafeRevenueCatNextPagePath,
+  parseSafeRevenueCatNextPageCursor,
   REVENUECAT_API_ORIGIN,
+  type RevenueCatNextPageCursor,
   readRevenueCatV2Credentials,
 } from "./revenueCatConfig";
 
@@ -105,9 +106,10 @@ function readSafeManagementUrl(value: unknown): string | null {
   return raw !== null && isSafeRevenueCatManagementUrl(raw) ? raw : null;
 }
 
-function readSafeNextPagePath(value: unknown): string | null {
-  const raw = readProviderField(subscriptionPageCursorSchema, value)?.next_page;
-  return raw ? parseSafeRevenueCatNextPagePath(raw) : "";
+function readSafeNextPageCursor(value: unknown): RevenueCatNextPageCursor {
+  return parseSafeRevenueCatNextPageCursor(
+    readProviderField(subscriptionPageCursorSchema, value)?.next_page,
+  );
 }
 
 function isAllowedRevenueCatEnvironment(
@@ -175,9 +177,9 @@ async function searchSubscriptionsByStoreIdentifier(input: {
     }
     const parsed = parseSubscriptionPage(await response.json());
     items.push(...parsed.subscriptions);
-    if (parsed.nextPage === null) return { complete: false, items };
-    if (!parsed.nextPage) return { complete: true, items };
-    path = parsed.nextPage;
+    if (parsed.nextPage.kind === "invalid") return { complete: false, items };
+    if (parsed.nextPage.kind === "done") return { complete: true, items };
+    path = parsed.nextPage.path;
   }
   return { complete: false, items };
 }
@@ -288,14 +290,14 @@ async function fetchProductStoreIdentifier(input: {
 /** Extracts the subscriptions and the next-page path from one list response. */
 function parseSubscriptionPage(body: unknown): {
   subscriptions: ResolvedSubscription[];
-  nextPage: string | null;
+  nextPage: RevenueCatNextPageCursor;
 } {
   return {
     subscriptions:
       readProviderField(subscriptionPageItemsSchema, body)?.items.map(
         readSubscription,
       ) ?? [],
-    nextPage: readSafeNextPagePath(body),
+    nextPage: readSafeNextPageCursor(body),
   };
 }
 
@@ -366,13 +368,13 @@ async function fetchCustomerSubscriptions(
     }
     const parsed = parseSubscriptionPage(await response.json());
     subscriptions.push(...parsed.subscriptions);
-    if (parsed.nextPage === null) {
+    if (parsed.nextPage.kind === "invalid") {
       return { subscriptions, complete: false, customerMissing: false };
     }
-    if (!parsed.nextPage) {
+    if (parsed.nextPage.kind === "done") {
       return { subscriptions, complete: true, customerMissing: false };
     }
-    path = parsed.nextPage;
+    path = parsed.nextPage.path;
   }
   return { subscriptions, complete: false, customerMissing: false };
 }

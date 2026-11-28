@@ -1,10 +1,15 @@
 import { expect, test } from "bun:test";
 import { db } from "@tearleads/api-shared/postgres";
-import { revenuecatWebhookEvents } from "@tearleads/api-shared/schema";
+import {
+  organizationBilling,
+  revenuecatWebhookEvents,
+} from "@tearleads/api-shared/schema";
 import { createTestUser } from "@tearleads/test-utils";
+import { eq } from "drizzle-orm";
 import { setTestOrganizationBillingLocal } from "../../../test/helpers/organizationBilling";
 import { registerAndAuthenticateWithOrganization } from "../../../test/helpers/registerUser";
 import { workersFetch } from "../../../test/helpers/workersFetch";
+import { classifyRevenueCatEvent } from "../../billing/revenuecatWebhook";
 import { processRevenueCatWebhook } from "../../services/billing/revenuecatWebhook";
 import { getDefaultApiServiceRuntime } from "../../services/runtime";
 import { runRevenueCatWebhookWorkflow } from "../../workflows/billing/revenuecatWebhook";
@@ -90,6 +95,37 @@ test("webhook route accepts nullable entitlement_ids/subscriber_attributes and r
     });
     expect(blankIdResponse.status).toBe(400);
 
+    const blankUserResponse = await app.request("/billing/revenuecat/webhook", {
+      method: "POST",
+      headers: {
+        Authorization: TEST_AUTH,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        api_version: "1.0",
+        event: {
+          app_user_id: "   ",
+          event_timestamp_ms: now + 2100,
+          id: crypto.randomUUID(),
+          type: "EXPIRATION",
+        },
+      }),
+    });
+    expect(blankUserResponse.status).toBe(400);
+    expect(
+      classifyRevenueCatEvent(
+        {
+          app_user_id: "   ",
+          event_timestamp_ms: now + 2100,
+          id: crypto.randomUUID(),
+          product_id: "sync_solo_monthly",
+          store: "APP_STORE",
+          type: "INITIAL_PURCHASE",
+        },
+        new Date(now + 2100),
+      ),
+    ).toEqual({ kind: "ignore", reason: "Event carried no app user id" });
+
     // TRANSFER events use loosePlainObject; extra app_user_id: null or "" must not 500/400.
     for (const extraAppUserId of [null, ""]) {
       const transferId = `transfer_extra_${crypto.randomUUID()}`;
@@ -173,4 +209,140 @@ test("already-claimed TRANSFER redelivery short-circuits before calling RevenueC
     },
   );
   expect(outcome).toEqual({ status: "duplicate" });
+});
+
+test("distinct promotional subscription ids cannot revoke another org, and new purchase does not inherit expired tokenless period", async () => {
+  const { organizationId, user } = await registerPersonalOrg();
+  const now = Date.now();
+  const promoSubA = `promo_sub_a_${crypto.randomUUID()}`;
+  const promoSubB = `promo_sub_b_${crypto.randomUUID()}`;
+  await runRevenueCatWebhookWorkflow(
+    db,
+    {
+      app_user_id: user.userId,
+      entitlement_ids: ["sync"],
+      event_timestamp_ms: now,
+      expiration_at_ms: now + 30 * 24 * 60 * 60 * 1_000,
+      id: crypto.randomUUID(),
+      original_transaction_id: promoSubA,
+      product_id: "sync_solo_monthly",
+      purchased_at_ms: now,
+      store: "PROMOTIONAL",
+      subscriber_attributes: { orgId: { value: organizationId } },
+      type: "INITIAL_PURCHASE",
+    },
+    new Date(now),
+  );
+  expect(
+    await runRevenueCatWebhookWorkflow(
+      db,
+      {
+        app_user_id: user.userId,
+        event_timestamp_ms: now + 1_000,
+        id: crypto.randomUUID(),
+        original_transaction_id: promoSubB,
+        product_id: "sync_solo_monthly",
+        store: "PROMOTIONAL",
+        subscriber_attributes: { orgId: { value: organizationId } },
+        type: "EXPIRATION",
+      },
+      new Date(now + 1_000),
+    ),
+  ).toEqual({
+    reason: "Promotional revoke does not match a bound promotional entitlement",
+    status: "ignored",
+  });
+
+  // Tokenless expired promotional grant followed by a new NON_RENEWING_PURCHASE with its own id does not inherit expired end.
+  const second = await registerPersonalOrg();
+  await db
+    .update(organizationBilling)
+    .set({
+      currentPeriodEndsAt: new Date(now - 60_000),
+      currentPeriodStartsAt: new Date(now - 31 * 24 * 60 * 60 * 1_000),
+      provider: "revenuecat",
+      providerCustomerId: second.user.userId,
+      providerProductId: "promotional:sync_solo_monthly",
+      providerSubscriptionId: null,
+      seatCount: 0,
+      status: "disabled",
+    })
+    .where(eq(organizationBilling.organizationId, second.organizationId));
+  expect(
+    await runRevenueCatWebhookWorkflow(
+      db,
+      {
+        app_user_id: second.user.userId,
+        entitlement_ids: ["sync"],
+        event_timestamp_ms: now + 2_000,
+        id: crypto.randomUUID(),
+        original_transaction_id: `nrp_${crypto.randomUUID()}`,
+        product_id: "sync_solo_monthly",
+        purchased_at_ms: now + 2_000,
+        store: "PROMOTIONAL",
+        subscriber_attributes: { orgId: { value: second.organizationId } },
+        type: "NON_RENEWING_PURCHASE",
+      },
+      new Date(now + 2_000),
+    ),
+  ).toEqual({
+    billingStatus: "active",
+    organizationId: second.organizationId,
+    status: "applied",
+  });
+
+  // A renewal carrying a newer purchased_at_ms without expiration_at_ms does not inherit the prior expired end.
+  const third = await registerPersonalOrg();
+  const thirdSub = `app_renew_${crypto.randomUUID()}`;
+  await runRevenueCatWebhookWorkflow(
+    db,
+    {
+      app_user_id: third.user.userId,
+      entitlement_ids: ["sync"],
+      event_timestamp_ms: now,
+      expiration_at_ms: now + 1_000,
+      id: crypto.randomUUID(),
+      original_transaction_id: thirdSub,
+      product_id: "sync_solo_monthly",
+      purchased_at_ms: now - 10_000,
+      store: "APP_STORE",
+      subscriber_attributes: { orgId: { value: third.organizationId } },
+      type: "INITIAL_PURCHASE",
+    },
+    new Date(now),
+  );
+  await runRevenueCatWebhookWorkflow(
+    db,
+    {
+      app_user_id: third.user.userId,
+      event_timestamp_ms: now + 1_500,
+      id: crypto.randomUUID(),
+      original_transaction_id: thirdSub,
+      product_id: "sync_solo_monthly",
+      store: "APP_STORE",
+      type: "EXPIRATION",
+    },
+    new Date(now + 1_500),
+  );
+  expect(
+    await runRevenueCatWebhookWorkflow(
+      db,
+      {
+        app_user_id: third.user.userId,
+        entitlement_ids: ["sync"],
+        event_timestamp_ms: now + 5_000,
+        id: crypto.randomUUID(),
+        original_transaction_id: thirdSub,
+        product_id: "sync_solo_monthly",
+        purchased_at_ms: now + 5_000,
+        store: "APP_STORE",
+        type: "RENEWAL",
+      },
+      new Date(now + 5_000),
+    ),
+  ).toEqual({
+    billingStatus: "active",
+    organizationId: third.organizationId,
+    status: "applied",
+  });
 });

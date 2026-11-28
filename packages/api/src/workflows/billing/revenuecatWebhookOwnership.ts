@@ -11,6 +11,7 @@ import {
 } from "../../billing/databaseErrors";
 import { resolveRevenueCatFinancialAuditFields } from "../../billing/revenuecatFinancials";
 import {
+  normalizeRevenueCatOptionalString,
   type RevenueCatBillingTransition,
   resolveRevenueCatRecordedProductId,
 } from "../../billing/revenuecatWebhook";
@@ -65,7 +66,9 @@ async function ignoreLifecycleEventForMovedSubscription(input: {
             ? null
             : new Date(input.event.expiration_at_ms),
         organizationId: input.organizationId,
-        originalTransactionId: input.event.original_transaction_id ?? null,
+        originalTransactionId: normalizeRevenueCatOptionalString(
+          input.event.original_transaction_id,
+        ),
         outcome: "ignored",
         productId: resolveRevenueCatRecordedProductId(input.event),
         store: input.event.store?.toUpperCase() ?? null,
@@ -74,7 +77,9 @@ async function ignoreLifecycleEventForMovedSubscription(input: {
           input.event.purchased_at_ms == null
             ? null
             : new Date(input.event.purchased_at_ms),
-        transactionId: input.event.transaction_id ?? null,
+        transactionId: normalizeRevenueCatOptionalString(
+          input.event.transaction_id,
+        ),
       })
       .onConflictDoNothing({ target: revenuecatWebhookEvents.eventId })
       .returning({ id: revenuecatWebhookEvents.id });

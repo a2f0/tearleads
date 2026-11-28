@@ -73,16 +73,26 @@ export function isSafeRevenueCatManagementUrl(raw: string): boolean {
   }
 }
 
+export type RevenueCatNextPageCursor =
+  | { readonly kind: "done" }
+  | { readonly kind: "invalid" }
+  | { readonly kind: "next"; readonly path: string };
+
 /** Validates a RevenueCat v2 relative `next_page` cursor against API origin and `/v2/`. */
-export function parseSafeRevenueCatNextPagePath(raw: string): string | null {
-  if (!raw.startsWith("/v2/") || hasUnsafeUrlChar(raw)) return null;
+export function parseSafeRevenueCatNextPageCursor(
+  raw: string | undefined,
+): RevenueCatNextPageCursor {
+  if (!raw) return { kind: "done" };
+  if (!raw.startsWith("/v2/") || hasUnsafeUrlChar(raw)) {
+    return { kind: "invalid" };
+  }
   try {
     const parsed = new URL(raw, REVENUECAT_API_ORIGIN);
     return parsed.origin === REVENUECAT_API_ORIGIN &&
       parsed.pathname.startsWith("/v2/")
-      ? `${parsed.pathname}${parsed.search}`
-      : null;
+      ? { kind: "next", path: `${parsed.pathname}${parsed.search}` }
+      : { kind: "invalid" };
   } catch {
-    return null;
+    return { kind: "invalid" };
   }
 }

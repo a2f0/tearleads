@@ -194,6 +194,16 @@ function matchesBoundPromotionalEntitlement(
   ) {
     return false;
   }
+  const eventSubId = normalizeRevenueCatOptionalString(
+    event.original_transaction_id,
+  );
+  if (
+    billing.providerSubscriptionId !== null &&
+    eventSubId !== null &&
+    billing.providerSubscriptionId !== eventSubId
+  ) {
+    return false;
+  }
   const eventProductId = normalizeRevenueCatOptionalString(event.product_id);
   return (
     eventProductId === null ||

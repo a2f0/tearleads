@@ -217,21 +217,30 @@ export function preserveContinuationPeriodBounds(input: {
   const eventSubId = input.transition.fields.providerSubscriptionId;
   const boundSubId = input.billing.providerSubscriptionId;
   const sameSubscription =
-    boundSubId === null ||
-    eventSubId === null ||
     boundSubId === eventSubId ||
-    input.billing.providerTransactionId === eventSubId ||
-    (input.matchedIdentifiers?.includes(boundSubId) === true &&
+    (eventSubId !== null &&
+      input.billing.providerTransactionId === eventSubId) ||
+    (boundSubId !== null &&
+      eventSubId !== null &&
+      input.matchedIdentifiers?.includes(boundSubId) === true &&
       input.matchedIdentifiers.includes(eventSubId));
   if (!sameSubscription) {
     return input.transition;
   }
+  const incomingStartsAt = input.transition.fields.currentPeriodStartsAt;
+  const startsNewerPeriod =
+    incomingStartsAt !== null &&
+    ((input.billing.currentPeriodStartsAt !== null &&
+      incomingStartsAt.getTime() >
+        input.billing.currentPeriodStartsAt.getTime()) ||
+      (input.billing.currentPeriodEndsAt !== null &&
+        incomingStartsAt.getTime() >=
+          input.billing.currentPeriodEndsAt.getTime()));
   const currentPeriodStartsAt =
-    input.transition.fields.currentPeriodStartsAt ??
-    input.billing.currentPeriodStartsAt;
+    incomingStartsAt ?? input.billing.currentPeriodStartsAt;
   const currentPeriodEndsAt =
     input.transition.fields.currentPeriodEndsAt ??
-    input.billing.currentPeriodEndsAt;
+    (startsNewerPeriod ? null : input.billing.currentPeriodEndsAt);
   if (
     currentPeriodEndsAt !== null &&
     currentPeriodEndsAt.getTime() <= input.now.getTime()

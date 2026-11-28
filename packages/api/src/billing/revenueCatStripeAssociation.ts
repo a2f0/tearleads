@@ -42,8 +42,8 @@ export interface RevenueCatAssociationDeps {
 
 /** A RevenueCat association call failed and the webhook should be retried. */
 export class RevenueCatAssociationError extends Error {
-  constructor(operation: string, status: number) {
-    super(`RevenueCat ${operation} failed with status ${status}`);
+  constructor(operation: string, status: number, options?: ErrorOptions) {
+    super(`RevenueCat ${operation} failed with status ${status}`, options);
     this.name = "RevenueCatAssociationError";
   }
 }
@@ -82,8 +82,8 @@ async function postJson(input: {
       body: JSON.stringify(input.body),
       signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
     });
-  } catch {
-    throw new RevenueCatAssociationError(input.operation, 0);
+  } catch (cause) {
+    throw new RevenueCatAssociationError(input.operation, 0, { cause });
   }
   if (response.ok || input.tolerateStatuses?.includes(response.status)) {
     return;
