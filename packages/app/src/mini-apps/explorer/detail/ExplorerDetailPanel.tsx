@@ -12,7 +12,7 @@ import type {
   OrganizationDirectoryAndGroups,
 } from "@tearleads/client-sdk";
 import type { ContainerSystemSlot } from "@tearleads/validators/containerSystemSlot";
-import { type MouseEvent, useCallback, useRef } from "react";
+import { type MouseEvent, useCallback, useState } from "react";
 import { ContainerDocumentView } from "../../../document-types/container-views/ContainerDocumentView";
 import { ContainerPrimaryDocumentField } from "../../../document-types/container-views/ContainerPrimaryDocumentField";
 import type { DocumentAvatarSource } from "../../../document-types/shared/avatar/documentAvatarSource";
@@ -219,19 +219,39 @@ function isContainerReadOnly(
 }
 
 export function ExplorerDetailPanel(params: ExplorerDetailPanelProps) {
-  const autoFocusNextContainerRef = useRef(false);
-  const handleKeyboardOpenContainer = useCallback(() => {
-    autoFocusNextContainerRef.current = true;
-  }, []);
+  const [pendingAutoFocus, setPendingAutoFocus] = useState<{
+    originId: string | null;
+    targetId: string;
+  } | null>(null);
+  const selectedId = params.selectedNode?.id ?? null;
+
+  if (
+    pendingAutoFocus !== null &&
+    (params.selectedDocument !== undefined ||
+      params.route.view !== "selection" ||
+      (selectedId !== null &&
+        selectedId !== pendingAutoFocus.targetId &&
+        selectedId !== pendingAutoFocus.originId))
+  ) {
+    setPendingAutoFocus(null);
+  }
+
+  const handleKeyboardOpenContainer = useCallback(
+    (containerId: string) => {
+      setPendingAutoFocus({ originId: selectedId, targetId: containerId });
+    },
+    [selectedId],
+  );
   const handleAutoFocusListConsumed = useCallback(() => {
-    autoFocusNextContainerRef.current = false;
+    setPendingAutoFocus(null);
   }, []);
 
   return renderExplorerRouteDetail({
     ...params,
     onAutoFocusListConsumed: handleAutoFocusListConsumed,
     onKeyboardOpenContainer: handleKeyboardOpenContainer,
-    shouldAutoFocusList: autoFocusNextContainerRef.current,
+    shouldAutoFocusList:
+      pendingAutoFocus !== null && selectedId === pendingAutoFocus.targetId,
   });
 }
 
@@ -239,7 +259,7 @@ export function ExplorerDetailPanel(params: ExplorerDetailPanelProps) {
 function renderExplorerRouteDetail(
   params: ExplorerDetailPanelProps & {
     onAutoFocusListConsumed: () => void;
-    onKeyboardOpenContainer: () => void;
+    onKeyboardOpenContainer: (containerId: string) => void;
     shouldAutoFocusList: boolean;
   },
 ) {

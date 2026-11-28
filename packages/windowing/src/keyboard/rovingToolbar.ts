@@ -36,6 +36,25 @@ function syncRovingTabIndex(
   }
 }
 
+function getNextToolbarControlIndex(
+  key: string,
+  current: number,
+  count: number,
+): number | null {
+  switch (key) {
+    case "ArrowRight":
+      return (current + 1) % count;
+    case "ArrowLeft":
+      return (current - 1 + count) % count;
+    case "Home":
+      return 0;
+    case "End":
+      return count - 1;
+    default:
+      return null;
+  }
+}
+
 /**
  * WAI-ARIA `role="toolbar"` roving tabindex: the entire toolbar occupies a
  * single Tab stop, and Left/Right/Home/End move focus across its enabled
@@ -50,9 +69,7 @@ export function useRovingToolbar<
   const activeRef = useRef<HTMLElement | null>(null);
 
   useEffect(() => {
-    if (!container) {
-      return;
-    }
+    if (!container) return;
     const sync = () => {
       const focused =
         document.activeElement instanceof HTMLElement &&
@@ -78,6 +95,7 @@ export function useRovingToolbar<
       if (
         !container ||
         !(target instanceof HTMLElement) ||
+        !container.contains(target) ||
         !target.matches(TOOLBAR_CONTROL_SELECTOR)
       ) {
         return;
@@ -90,46 +108,28 @@ export function useRovingToolbar<
 
   const onKeyDown = useCallback(
     (event: ReactKeyboardEvent<TElement>) => {
-      if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) {
-        return;
-      }
-      if (!container) {
+      if (
+        event.altKey ||
+        event.ctrlKey ||
+        event.metaKey ||
+        event.shiftKey ||
+        !container
+      ) {
         return;
       }
       const controls = getEnabledToolbarControls(container);
-      if (controls.length <= 1) {
-        return;
-      }
       const current =
         event.target instanceof HTMLElement
           ? controls.indexOf(event.target)
           : -1;
-      if (current < 0) {
-        return;
-      }
-
-      let nextIndex: number;
-      switch (event.key) {
-        case "ArrowRight":
-          nextIndex = (current + 1) % controls.length;
-          break;
-        case "ArrowLeft":
-          nextIndex = (current - 1 + controls.length) % controls.length;
-          break;
-        case "Home":
-          nextIndex = 0;
-          break;
-        case "End":
-          nextIndex = controls.length - 1;
-          break;
-        default:
-          return;
-      }
-
-      const next = controls[nextIndex];
-      if (!next) {
-        return;
-      }
+      if (controls.length <= 1 || current < 0) return;
+      const nextIndex = getNextToolbarControlIndex(
+        event.key,
+        current,
+        controls.length,
+      );
+      const next = nextIndex !== null ? controls[nextIndex] : undefined;
+      if (!next) return;
       event.preventDefault();
       event.stopPropagation();
       activeRef.current = next;

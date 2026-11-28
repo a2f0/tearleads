@@ -93,6 +93,14 @@ export function findTabbableElements(container: HTMLElement): HTMLElement[] {
   return results;
 }
 
+function isCompositeHeaderChrome(element: HTMLElement): boolean {
+  const header = element.closest("thead, .mini-app-item-grid-header");
+  return (
+    header !== null &&
+    header.closest(`[${KEYBOARD_COMPOSITE_ATTR}="true"]`) !== null
+  );
+}
+
 function findActiveRovingItem(container: HTMLElement): HTMLElement | null {
   const active = container.querySelector<HTMLElement>(
     `[${KEYBOARD_ITEM_ATTR}][tabindex="0"]:not(:disabled)`,
@@ -122,7 +130,9 @@ export function focusPaneTarget(pane: HTMLElement): boolean {
       primary.focus();
       return true;
     }
-    const primaryTarget = findTabbableElements(primary)[0];
+    const primaryTarget = findTabbableElements(primary).find(
+      (element) => !isCompositeHeaderChrome(element),
+    );
     if (primaryTarget) {
       primaryTarget.focus();
       return true;
@@ -204,38 +214,6 @@ export function triggerKeyboardContextMenu(element: HTMLElement): boolean {
   return contextEvent.defaultPrevented;
 }
 
-function hasTabbableAfterComposite(
-  pane: HTMLElement,
-  composite: HTMLElement,
-): boolean {
-  const tabbables = findTabbableElements(pane);
-  let lastInside = -1;
-  for (let index = 0; index < tabbables.length; index += 1) {
-    const item = tabbables[index];
-    if (item && composite.contains(item)) {
-      lastInside = index;
-    }
-  }
-  return lastInside >= 0 && lastInside < tabbables.length - 1;
-}
-
-function findEditableBeforeComposite(
-  pane: HTMLElement,
-  composite: HTMLElement,
-): HTMLElement | null {
-  const tabbables = findTabbableElements(pane);
-  let lastEditableBefore: HTMLElement | null = null;
-  for (const element of tabbables) {
-    if (composite.contains(element)) {
-      break;
-    }
-    if (isEditableKeyboardTarget(element)) {
-      lastEditableBefore = element;
-    }
-  }
-  return lastEditableBefore;
-}
-
 function handleSidebarForwardTab(
   event: ReactKeyboardEvent<HTMLElement>,
   sidebar: HTMLElement,
@@ -253,84 +231,98 @@ function handleSidebarForwardTab(
     : false;
 }
 
-function handleContentForwardTab(
+function focusNeighborSkippingHeaderChrome(
   event: ReactKeyboardEvent<HTMLElement>,
-  content: HTMLElement,
-  sidebar: HTMLElement | null,
-  target: HTMLElement,
+  allTabbables: HTMLElement[],
+  currentAllIndex: number,
+  neighbor: HTMLElement,
+  direction: -1 | 1,
 ): boolean {
-  const primaryComposite = target.closest<HTMLElement>(
-    `[${KEYBOARD_PANE_PRIMARY_ATTR}="true"][${KEYBOARD_COMPOSITE_ATTR}="true"]`,
-  );
-  if (!primaryComposite && isEditableKeyboardTarget(target)) {
-    const contentPrimary = content.querySelector<HTMLElement>(
-      `[${KEYBOARD_PANE_PRIMARY_ATTR}="true"][${KEYBOARD_COMPOSITE_ATTR}="true"]`,
-    );
-    const activeItem =
-      contentPrimary &&
-      !isHiddenOrInert(contentPrimary) &&
-      findEditableBeforeComposite(content, contentPrimary) === target
-        ? findActiveRovingItem(contentPrimary)
-        : null;
-    if (activeItem) {
-      activeItem.focus();
-      return consumeKeyEvent(event);
-    }
+  if (allTabbables[currentAllIndex + direction] === neighbor) {
     return false;
   }
-
-  const isPrimaryRovingItem =
-    primaryComposite !== null &&
-    (target.closest(`[${KEYBOARD_ITEM_ATTR}]`) !== null ||
-      !primaryComposite.querySelector(`[${KEYBOARD_ITEM_ATTR}]`));
-  if (
-    sidebar &&
-    primaryComposite &&
-    isPrimaryRovingItem &&
-    !hasTabbableAfterComposite(content, primaryComposite) &&
-    focusPaneTarget(sidebar)
-  ) {
-    return consumeKeyEvent(event);
-  }
-  return false;
+  neighbor.focus();
+  return consumeKeyEvent(event);
 }
 
-function handleContentBackwardTab(
+function focusSidebarFallback(
+  event: ReactKeyboardEvent<HTMLElement>,
+  sidebar: HTMLElement | null,
+): boolean {
+  return sidebar && focusPaneTarget(sidebar) ? consumeKeyEvent(event) : false;
+}
+
+function handleContentBoundaryTab(params: {
+  allIndex: number;
+  allTabbables: HTMLElement[];
+  event: ReactKeyboardEvent<HTMLElement>;
+  flowIndex: number;
+  flowTabbables: HTMLElement[];
+  sidebar: HTMLElement | null;
+  target: HTMLElement;
+}): boolean {
+  const {
+    allIndex,
+    allTabbables,
+    event,
+    flowIndex,
+    flowTabbables,
+    sidebar,
+    target,
+  } = params;
+  const direction: -1 | 1 = event.shiftKey ? -1 : 1;
+  const neighbor = flowTabbables[flowIndex + direction];
+  if (neighbor) {
+    return focusNeighborSkippingHeaderChrome(
+      event,
+      allTabbables,
+      allIndex,
+      neighbor,
+      direction,
+    );
+  }
+  if (event.shiftKey) {
+    return focusSidebarFallback(event, sidebar);
+  }
+  const insidePrimaryComposite =
+    target.closest(
+      `[${KEYBOARD_PANE_PRIMARY_ATTR}="true"][${KEYBOARD_COMPOSITE_ATTR}="true"]`,
+    ) !== null;
+  return insidePrimaryComposite ? focusSidebarFallback(event, sidebar) : false;
+}
+
+function handleContentTab(
   event: ReactKeyboardEvent<HTMLElement>,
   content: HTMLElement,
   sidebar: HTMLElement | null,
   target: HTMLElement,
 ): boolean {
-  const primaryComposite = target.closest<HTMLElement>(
-    `[${KEYBOARD_PANE_PRIMARY_ATTR}="true"][${KEYBOARD_COMPOSITE_ATTR}="true"]`,
+  const allTabbables = findTabbableElements(content);
+  const flowTabbables = allTabbables.filter(
+    (element) => !isCompositeHeaderChrome(element),
   );
-  const isPrimaryRovingItem =
-    primaryComposite !== null &&
-    target.closest(`[${KEYBOARD_ITEM_ATTR}]`) !== null;
-  if (primaryComposite && isPrimaryRovingItem) {
-    const leadingEditable = findEditableBeforeComposite(
-      content,
-      primaryComposite,
-    );
-    if (leadingEditable) {
-      leadingEditable.focus();
-      return consumeKeyEvent(event);
-    }
-    return sidebar && focusPaneTarget(sidebar) ? consumeKeyEvent(event) : false;
+
+  // Programmatically focused pane or empty scroll frame (`tabIndex={-1}`).
+  if (target === content || target.tabIndex < 0) {
+    return event.shiftKey || flowTabbables.length === 0
+      ? focusSidebarFallback(event, sidebar)
+      : false;
   }
 
-  if (!sidebar) {
+  const flowIndex = flowTabbables.indexOf(target);
+  if (flowIndex < 0) {
+    // Focus is inside table header chrome (`thead`); keep native Tab traversal.
     return false;
   }
-  const contentTabbables = findTabbableElements(content);
-  const isFirstInContent =
-    target === content ||
-    target.tabIndex < 0 ||
-    contentTabbables.length === 0 ||
-    contentTabbables[0] === target;
-  return isFirstInContent && focusPaneTarget(sidebar)
-    ? consumeKeyEvent(event)
-    : false;
+  return handleContentBoundaryTab({
+    allIndex: allTabbables.indexOf(target),
+    allTabbables,
+    event,
+    flowIndex,
+    flowTabbables,
+    sidebar,
+    target,
+  });
 }
 
 function handleTabPaneSwitch(
@@ -354,9 +346,7 @@ function handleTabPaneSwitch(
     return handleSidebarForwardTab(event, sidebar, content, target);
   }
   if (content?.contains(target)) {
-    return event.shiftKey
-      ? handleContentBackwardTab(event, content, sidebar, target)
-      : handleContentForwardTab(event, content, sidebar, target);
+    return handleContentTab(event, content, sidebar, target);
   }
   return false;
 }
@@ -416,7 +406,8 @@ function handleF6PaneCycle(
 /**
  * Window- and routed-shell-level keyboard navigation:
  * - `Tab` / `Shift+Tab` glides cleanly between sidebar and content panes
- *   without snagging on resize separators or walking every row/header control.
+ *   without snagging on resize separators or table header chrome, while keeping
+ *   every toolbar control, sibling table, and trailing row action reachable.
  * - `F6` / `Shift+F6` cycles between visible panes from anywhere in the host,
  *   including inside forms and document editors.
  * - `Alt+ArrowLeft` / `Alt+ArrowRight` trigger Back / Forward navigation when

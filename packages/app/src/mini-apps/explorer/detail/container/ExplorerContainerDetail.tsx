@@ -145,7 +145,7 @@ interface ExplorerContainerDetailProps {
     event: MouseEvent<HTMLElement>,
     row: ContainerItemRow,
   ) => void;
-  onKeyboardOpenContainer?: (() => void) | undefined;
+  onKeyboardOpenContainer?: ((containerId: string) => void) | undefined;
   refreshError: string | null;
   selectDocumentProjection: (documentId: string, containerId: string) => void;
   selectedNode: ContainerNode;

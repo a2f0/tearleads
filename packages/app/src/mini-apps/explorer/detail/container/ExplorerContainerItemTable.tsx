@@ -1,5 +1,5 @@
 import type { ContainerItemRow } from "@tearleads/client-sdk";
-import { useEffect, useMemo } from "react";
+import { useMemo } from "react";
 import type { MiniAppItemView } from "../../../../components/mini-app/item-view/miniAppItemView";
 import { useKeyboardListNavigation } from "../../../../components/mini-app/keyboard/useKeyboardListNavigation";
 import {
@@ -26,6 +26,7 @@ import {
   getExplorerItemListStatus,
   isExplorerContainerItemContextTarget,
   openExplorerItem,
+  useExplorerItemAutoFocus,
 } from "../item-views/explorerItemList";
 import { EXPLORER_COLUMN_WIDTHS_STORAGE_KEY } from "./explorerColumnPreferences";
 import {
@@ -240,54 +241,6 @@ function getExplorerItemTableFrameClassName(params: {
   );
 }
 
-function useExplorerItemTableAutoFocus(params: {
-  focusIndex: (index: number) => void;
-  frame: HTMLElement | null | undefined;
-  isLoading: boolean;
-  onAutoFocusListConsumed?: (() => void) | undefined;
-  rowCount: number;
-  rowOffset: number;
-  shouldAutoFocusList?: boolean | undefined;
-}) {
-  const {
-    focusIndex,
-    frame,
-    isLoading,
-    onAutoFocusListConsumed,
-    rowCount,
-    rowOffset,
-    shouldAutoFocusList,
-  } = params;
-  useEffect(() => {
-    if (!shouldAutoFocusList || isLoading) {
-      return;
-    }
-    onAutoFocusListConsumed?.();
-    const active = frame?.ownerDocument.activeElement ?? document.activeElement;
-    if (
-      active instanceof HTMLElement &&
-      active !== document.body &&
-      active.closest('[role="dialog"], [role="alertdialog"], [role="menu"]') !==
-        null
-    ) {
-      return;
-    }
-    if (rowCount > 0) {
-      focusIndex(rowOffset);
-    } else {
-      frame?.focus({ preventScroll: true });
-    }
-  }, [
-    focusIndex,
-    frame,
-    isLoading,
-    onAutoFocusListConsumed,
-    rowCount,
-    rowOffset,
-    shouldAutoFocusList,
-  ]);
-}
-
 function activateExplorerTableRow(
   params: Pick<
     ItemTableProps,
@@ -295,7 +248,7 @@ function activateExplorerTableRow(
   >,
   row: ContainerItemRow,
 ) {
-  if (row.itemKind === "container") params.onKeyboardOpenContainer?.();
+  if (row.itemKind === "container") params.onKeyboardOpenContainer?.(row.id);
   openExplorerItem({
     row,
     selectDocumentProjection: params.selectDocumentProjection,
@@ -320,7 +273,7 @@ export function ExplorerContainerItemTable(params: ItemTableProps) {
     totalCount: params.totalCount,
   });
 
-  useExplorerItemTableAutoFocus({
+  useExplorerItemAutoFocus({
     focusIndex: keyboard.focusIndex,
     frame,
     isLoading: params.isLoading,

@@ -3,10 +3,17 @@ import {
   type RefObject,
   useCallback,
   useEffect,
+  useReducer,
   useRef,
-  useState,
 } from "react";
 import "./WindowMenuBar.css";
+import {
+  INITIAL_WINDOW_MENU_BAR_STATE,
+  transitionWindowMenuBar,
+  type WindowMenuBarEvent,
+  type WindowMenuBarState,
+  type WindowMenuFocusEdge,
+} from "./windowMenuBarMachine";
 
 export interface WindowMenuItem {
   disabled?: boolean;
@@ -53,14 +60,14 @@ function handleMenuTriggerKeyDown(params: {
   event: ReactKeyboardEvent<HTMLButtonElement>;
   focusTrigger: (index: number) => void;
   index: number;
+  isOpen: boolean;
   menuCount: number;
-  moveTrigger: (fromIndex: number, delta: number, openMoved: boolean) => void;
-  openIndex: number | null;
-  openMenuAt: (index: number, focusEdge: "first" | "last") => void;
+  moveTrigger: (fromIndex: number, delta: -1 | 1, openMoved: boolean) => void;
+  openMenuAt: (index: number, focusEdge: WindowMenuFocusEdge) => void;
 }): void {
-  const { close, event, focusTrigger, index, menuCount, moveTrigger } = params;
+  const { close, event, focusTrigger, index, isOpen, menuCount, moveTrigger } =
+    params;
   if (event.altKey || event.ctrlKey || event.metaKey) return;
-  const isOpen = params.openIndex !== null;
 
   switch (event.key) {
     case "ArrowRight":
@@ -118,7 +125,7 @@ function handleMenuDropdownKeyDown(params: {
   event: ReactKeyboardEvent<HTMLDivElement>;
   focusTrigger: (index: number) => void;
   menuIndex: number;
-  moveTrigger: (fromIndex: number, delta: number, openMoved: boolean) => void;
+  moveTrigger: (fromIndex: number, delta: -1 | 1, openMoved: boolean) => void;
 }): void {
   const { close, dropdown, event, focusTrigger, menuIndex, moveTrigger } =
     params;
@@ -188,11 +195,11 @@ function WindowMenuBarDropdown(params: {
 
 function useMenuBarOutsideDismiss(
   barRef: RefObject<HTMLDivElement | null>,
-  openIndex: number | null,
+  isOpen: boolean,
   close: () => void,
 ): void {
   useEffect(() => {
-    if (openIndex === null) return;
+    if (!isOpen) return;
     function handleMouseDown(e: MouseEvent) {
       const target = e.target;
       if (
@@ -204,11 +211,13 @@ function useMenuBarOutsideDismiss(
     }
     document.addEventListener("mousedown", handleMouseDown);
     return () => document.removeEventListener("mousedown", handleMouseDown);
-  }, [barRef, openIndex, close]);
+  }, [barRef, isOpen, close]);
 }
 
 function WindowMenuBarItem(params: {
+  anyOpen: boolean;
   close: () => void;
+  dispatch: (event: WindowMenuBarEvent) => void;
   dropdownRef: RefObject<HTMLDivElement | null>;
   focusTrigger: (index: number) => void;
   index: number;
@@ -216,14 +225,11 @@ function WindowMenuBarItem(params: {
   isTabbable: boolean;
   menu: WindowMenu;
   menuCount: number;
-  moveTrigger: (fromIndex: number, delta: number, openMoved: boolean) => void;
-  openIndex: number | null;
-  openMenuAt: (index: number, focusEdge: "first" | "last") => void;
-  setActiveIndex: (index: number) => void;
-  setOpenIndex: (index: number | null) => void;
+  moveTrigger: (fromIndex: number, delta: -1 | 1, openMoved: boolean) => void;
+  openMenuAt: (index: number, focusEdge: WindowMenuFocusEdge) => void;
   setTriggerRef: (element: HTMLButtonElement | null) => void;
 }) {
-  const { index, isOpen, menu } = params;
+  const { dispatch, index, isOpen, menu } = params;
   return (
     <div className="window-menubar-item">
       <button
@@ -238,29 +244,21 @@ function WindowMenuBarItem(params: {
             ? "window-menubar-trigger window-menubar-trigger--active"
             : "window-menubar-trigger"
         }
-        onClick={() => {
-          params.setActiveIndex(index);
-          params.setOpenIndex(isOpen ? null : index);
-        }}
-        onFocus={() => params.setActiveIndex(index)}
+        onClick={() => dispatch({ index, type: "toggle-trigger" })}
+        onFocus={() => dispatch({ index, type: "focus-trigger" })}
         onKeyDown={(event) =>
           handleMenuTriggerKeyDown({
             close: params.close,
             event,
             focusTrigger: params.focusTrigger,
             index,
+            isOpen: params.anyOpen,
             menuCount: params.menuCount,
             moveTrigger: params.moveTrigger,
-            openIndex: params.openIndex,
             openMenuAt: params.openMenuAt,
           })
         }
-        onMouseEnter={() => {
-          if (params.openIndex !== null) {
-            params.setActiveIndex(index);
-            params.setOpenIndex(index);
-          }
-        }}
+        onMouseEnter={() => dispatch({ index, type: "hover-trigger" })}
       >
         {menu.label}
       </button>
@@ -286,57 +284,65 @@ function WindowMenuBarItem(params: {
 }
 
 export function WindowMenuBar({ menus }: { menus: WindowMenu[] }) {
-  const [openIndex, setOpenIndex] = useState<number | null>(null);
-  const [activeIndex, setActiveIndex] = useState(0);
+  const [state, dispatch] = useReducer(
+    (current: WindowMenuBarState, event: WindowMenuBarEvent) =>
+      transitionWindowMenuBar(current, event, menus.length),
+    INITIAL_WINDOW_MENU_BAR_STATE,
+  );
   const barRef = useRef<HTMLDivElement>(null);
   const triggerRefs = useRef<Array<HTMLButtonElement | null>>([]);
   const dropdownRef = useRef<HTMLDivElement>(null);
-  const pendingFocusEdgeRef = useRef<"first" | "last" | null>(null);
 
-  const close = useCallback(() => setOpenIndex(null), []);
+  const close = useCallback(() => dispatch({ type: "close" }), []);
   const focusTrigger = useCallback((index: number) => {
-    setActiveIndex(index);
+    dispatch({ index, type: "focus-trigger" });
     triggerRefs.current[index]?.focus();
   }, []);
   const openMenuAt = useCallback(
-    (index: number, focusEdge: "first" | "last" | null = null) => {
-      pendingFocusEdgeRef.current = focusEdge;
-      setActiveIndex(index);
-      setOpenIndex(index);
+    (index: number, focusEdge: WindowMenuFocusEdge) => {
+      dispatch({ focusEdge, index, type: "open-menu" });
     },
     [],
   );
-
-  useEffect(() => {
-    if (openIndex === null) return;
-    const focusEdge = pendingFocusEdgeRef.current;
-    pendingFocusEdgeRef.current = null;
-    if (focusEdge) {
-      const items = getEnabledMenuButtons(dropdownRef.current);
-      const target = focusEdge === "last" ? items[items.length - 1] : items[0];
-      target?.focus();
-    }
-  }, [openIndex]);
-
-  useMenuBarOutsideDismiss(barRef, openIndex, close);
-
   const moveTrigger = useCallback(
-    (fromIndex: number, delta: number, openMoved: boolean) => {
+    (fromIndex: number, delta: -1 | 1, openMoved: boolean) => {
       if (menus.length === 0) return;
-      const nextIndex = (fromIndex + delta + menus.length) % menus.length;
-      if (openMoved) openMenuAt(nextIndex, "first");
-      else focusTrigger(nextIndex);
+      dispatch({ delta, fromIndex, openMoved, type: "move-trigger" });
+      if (!openMoved) {
+        const nextIndex = (fromIndex + delta + menus.length) % menus.length;
+        triggerRefs.current[nextIndex]?.focus();
+      }
     },
-    [focusTrigger, menus.length, openMenuAt],
+    [menus.length],
   );
 
-  const tabbableIndex = Math.min(activeIndex, Math.max(0, menus.length - 1));
+  const openIndex = state.status === "open" ? state.openIndex : null;
+  const focusEdge = state.status === "open" ? state.focusEdge : null;
+  const focusRequestId = state.status === "open" ? state.focusRequestId : 0;
+
+  useEffect(() => {
+    if (openIndex === null || focusEdge === null || focusRequestId <= 0) {
+      return;
+    }
+    const items = getEnabledMenuButtons(dropdownRef.current);
+    const target = focusEdge === "last" ? items[items.length - 1] : items[0];
+    target?.focus();
+  }, [focusEdge, focusRequestId, openIndex]);
+
+  useMenuBarOutsideDismiss(barRef, state.status === "open", close);
+
+  const tabbableIndex = Math.min(
+    state.activeIndex,
+    Math.max(0, menus.length - 1),
+  );
 
   return (
     <div ref={barRef} className="window-menubar" role="menubar">
       {menus.map((menu, i) => (
         <WindowMenuBarItem
+          anyOpen={state.status === "open"}
           close={close}
+          dispatch={dispatch}
           dropdownRef={dropdownRef}
           focusTrigger={focusTrigger}
           index={i}
@@ -346,10 +352,7 @@ export function WindowMenuBar({ menus }: { menus: WindowMenu[] }) {
           menu={menu}
           menuCount={menus.length}
           moveTrigger={moveTrigger}
-          openIndex={openIndex}
           openMenuAt={openMenuAt}
-          setActiveIndex={setActiveIndex}
-          setOpenIndex={setOpenIndex}
           setTriggerRef={(element) => {
             triggerRefs.current[i] = element;
           }}

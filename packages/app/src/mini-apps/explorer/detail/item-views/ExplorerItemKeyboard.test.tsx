@@ -68,7 +68,7 @@ function RenderedWindows() {
 
 test("container item table navigates items with arrows, opens with Enter, triggers context menu, and keeps kebabs out of Tab order", () => {
   const openedContainers: Array<string | null> = [];
-  const keyboardOpenedContainers = mock(() => {});
+  const keyboardOpenedContainers = mock((_containerId: string) => {});
   const openedDocuments: Array<[string, string]> = [];
   const contextItems: string[] = [];
 
@@ -115,7 +115,7 @@ test("container item table navigates items with arrows, opens with Enter, trigge
   expect(document.activeElement).toBe(docsButton);
   fireEvent.keyDown(docsButton, { key: "Enter" });
   expect(openedContainers).toEqual(["docs-container"]);
-  expect(keyboardOpenedContainers).toHaveBeenCalledTimes(1);
+  expect(keyboardOpenedContainers.mock.calls).toEqual([["docs-container"]]);
 
   // Shift+F10 and Alt+Enter open the highlighted item's context menu.
   fireEvent.keyDown(docsButton, { key: "F10", shiftKey: true });
@@ -133,7 +133,9 @@ test("Explorer window lets the user Tab from left sidebar into right item table,
       function ExplorerPaneApp() {
         const { setSidebar } = useWindowSidebar();
         const [selectedId, setSelectedId] = useState("root-container");
-        const [autoFocus, setAutoFocus] = useState(false);
+        const [autoFocusContainerId, setAutoFocusContainerId] = useState<
+          string | null
+        >(null);
 
         const sidebarRows = useMemo(
           () => [
@@ -202,10 +204,12 @@ test("Explorer window lets the user Tab from left sidebar into right item table,
             isImporting={false}
             isLoading={false}
             key={selectedId}
-            onAutoFocusListConsumed={() => setAutoFocus(false)}
+            onAutoFocusListConsumed={() => setAutoFocusContainerId(null)}
             onBlankContextMenu={() => {}}
             onItemContextMenu={() => {}}
-            onKeyboardOpenContainer={() => setAutoFocus(true)}
+            onKeyboardOpenContainer={(containerId) =>
+              setAutoFocusContainerId(containerId)
+            }
             onSort={() => {}}
             online
             rowHeight={36}
@@ -218,7 +222,7 @@ test("Explorer window lets the user Tab from left sidebar into right item table,
             setSelectedId={(id) => {
               if (id) setSelectedId(id);
             }}
-            shouldAutoFocusList={autoFocus}
+            shouldAutoFocusList={autoFocusContainerId === selectedId}
             sort={{ direction: "asc", key: "name" }}
             toggleColumn={() => {}}
             totalCount={rows.length}
@@ -350,4 +354,77 @@ test("container item grid navigates in 2D and opens highlighted tile on Enter", 
 
   fireEvent.keyDown(docsTile, { key: "F10", shiftKey: true });
   expect(contextItems).toEqual(["docs-container"]);
+});
+
+test("container item grid auto-focuses tile 0 once after loading finishes and does not steal focus on later re-renders", async () => {
+  function AutoFocusGridHarness() {
+    const [loading, setLoading] = useState(true);
+    const [shouldAutoFocus, setShouldAutoFocus] = useState(true);
+    const [tick, setTick] = useState(0);
+
+    return (
+      <div>
+        <button onClick={() => setLoading(false)} type="button">
+          Finish loading
+        </button>
+        <button onClick={() => setTick((n) => n + 1)} type="button">
+          Rerender ({tick})
+        </button>
+        <ExplorerContainerItemGrid
+          avatarUrlByLocalId={{}}
+          columns={2}
+          contextTarget={null}
+          currentSelfContactLocalId={null}
+          currentSigningFingerprint={null}
+          currentUserId={null}
+          dragActive={false}
+          dragDisabled={false}
+          emptyLabel={EXPLORER_LABELS.itemTableEmpty}
+          error={null}
+          frameRef={() => {}}
+          handleDragEnter={() => {}}
+          handleDragLeave={() => {}}
+          handleDragOver={() => {}}
+          handleDrop={() => {}}
+          isImporting={false}
+          isLoading={loading}
+          onAutoFocusListConsumed={() => setShouldAutoFocus(false)}
+          onBlankContextMenu={() => {}}
+          onItemContextMenu={() => {}}
+          onSort={() => {}}
+          online
+          rowHeight={136}
+          rowOffset={0}
+          rows={loading ? [] : [archiveRow, noteRow, docsRow]}
+          selectDocumentProjection={() => {}}
+          selectedNode={rootNode}
+          setSelectedId={() => {}}
+          shouldAutoFocusList={shouldAutoFocus}
+          sort={{ direction: "asc", key: "name" }}
+          totalCount={loading ? 0 : 3}
+        />
+      </div>
+    );
+  }
+
+  const view = render(<AutoFocusGridHarness />);
+  fireEvent.click(view.getByRole("button", { name: "Finish loading" }));
+
+  const archiveTile = await view.findByRole("button", { name: "Archive" });
+  const noteTile = view.getByRole("button", { name: "Note" });
+  await waitFor(() => {
+    expect(document.activeElement).toBe(archiveTile);
+  });
+
+  // Move to Note and trigger an unrelated parent re-render: focus must stay on
+  // Note instead of snapping back to Archive.
+  fireEvent.keyDown(archiveTile, { key: "ArrowRight" });
+  expect(document.activeElement).toBe(noteTile);
+  fireEvent.click(view.getByRole("button", { name: "Rerender (0)" }));
+  noteTile.focus();
+  fireEvent.click(view.getByRole("button", { name: "Rerender (1)" }));
+  await waitFor(() => {
+    expect(view.getByRole("button", { name: "Rerender (2)" })).toBeTruthy();
+  });
+  expect(document.activeElement).not.toBe(archiveTile);
 });

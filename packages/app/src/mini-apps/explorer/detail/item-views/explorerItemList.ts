@@ -4,7 +4,7 @@ import type {
   ContainerItemSortKey,
   ContainerNode,
 } from "@tearleads/client-sdk";
-import type { DragEvent, MouseEvent } from "react";
+import { type DragEvent, type MouseEvent, useEffect } from "react";
 import type { AvatarUrlById } from "../../../../document-types/shared/avatar/useAvatarUrls";
 import { explorerDocumentRouteContainerId } from "../../../../stores/explorer/orphanedDocuments";
 import type { ExplorerContextMenuTarget } from "../../context-menu/ExplorerContextMenu";
@@ -31,7 +31,7 @@ export interface ExplorerItemListProps {
   handleDrop: (event: DragEvent<HTMLElement>) => void;
   isImporting: boolean;
   isLoading: boolean;
-  onKeyboardOpenContainer?: (() => void) | undefined;
+  onKeyboardOpenContainer?: ((containerId: string) => void) | undefined;
   online: boolean;
   onBlankContextMenu:
     | ((event: MouseEvent<HTMLElement>, containerId: string) => void)
@@ -173,4 +173,58 @@ export function getExplorerItemListFrameHandlers(
     onDragOver: dragDisabled ? undefined : params.handleDragOver,
     onDrop: dragDisabled ? undefined : params.handleDrop,
   };
+}
+
+/**
+ * One-shot focus handoff when the user drills into a subfolder via Enter/Space
+ * from the right pane: waits until loading completes, consumes the request, and
+ * focuses the first item (or the scroll frame when empty) unless focus moved to
+ * a dialog or popup menu.
+ */
+export function useExplorerItemAutoFocus(params: {
+  focusIndex: (index: number) => void;
+  frame: HTMLElement | null | undefined;
+  isLoading: boolean;
+  onAutoFocusListConsumed?: (() => void) | undefined;
+  rowCount: number;
+  rowOffset: number;
+  shouldAutoFocusList?: boolean | undefined;
+}): void {
+  const {
+    focusIndex,
+    frame,
+    isLoading,
+    onAutoFocusListConsumed,
+    rowCount,
+    rowOffset,
+    shouldAutoFocusList,
+  } = params;
+  useEffect(() => {
+    if (!shouldAutoFocusList || isLoading) {
+      return;
+    }
+    onAutoFocusListConsumed?.();
+    const active = frame?.ownerDocument.activeElement ?? document.activeElement;
+    if (
+      active instanceof HTMLElement &&
+      active !== document.body &&
+      active.closest('[role="dialog"], [role="alertdialog"], [role="menu"]') !==
+        null
+    ) {
+      return;
+    }
+    if (rowCount > 0) {
+      focusIndex(rowOffset);
+    } else {
+      frame?.focus({ preventScroll: true });
+    }
+  }, [
+    focusIndex,
+    frame,
+    isLoading,
+    onAutoFocusListConsumed,
+    rowCount,
+    rowOffset,
+    shouldAutoFocusList,
+  ]);
 }

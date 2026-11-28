@@ -4,7 +4,7 @@ const DEFAULT_PAGE_STEP = 10;
 
 type KeyboardShortcutEvent = Pick<
   KeyboardEvent | ReactKeyboardEvent,
-  "altKey" | "ctrlKey" | "key" | "metaKey" | "shiftKey"
+  "altKey" | "ctrlKey" | "key" | "metaKey" | "repeat" | "shiftKey"
 >;
 
 /**
@@ -26,10 +26,12 @@ export function isContextMenuShortcut(event: KeyboardShortcutEvent): boolean {
 }
 
 /**
- * True for unmodified Enter or Space activation (never Alt+Enter or Ctrl+Enter).
+ * True for unmodified, non-repeating Enter or Space activation (never Alt+Enter,
+ * Ctrl+Enter, or held key-repeat events).
  */
 export function isPlainActivationKey(event: KeyboardShortcutEvent): boolean {
   return (
+    !event.repeat &&
     !event.altKey &&
     !event.ctrlKey &&
     !event.metaKey &&
@@ -225,4 +227,141 @@ export function findKeyboardItemByIndex(
   return container.querySelector<HTMLElement>(
     `[data-keyboard-item-index="${index}"]`,
   );
+}
+
+export interface PendingFocusTarget {
+  direction: -1 | 1;
+  index: number;
+  key: string | null;
+  reversed?: boolean | undefined;
+}
+
+export function findNextFocusableIndex<TItem>(params: {
+  canFocusItem: ((item: TItem) => boolean) | undefined;
+  direction: -1 | 1;
+  host?: HTMLElement | null | undefined;
+  items: ReadonlyArray<TItem>;
+  offset: number;
+  requireMountedInWindow?: boolean | undefined;
+  startIndex: number;
+  totalCount: number;
+}): number | null {
+  const {
+    canFocusItem,
+    direction,
+    host,
+    items,
+    offset,
+    requireMountedInWindow = false,
+    startIndex,
+    totalCount,
+  } = params;
+  if (totalCount <= 0 || startIndex < 0 || startIndex >= totalCount) {
+    return null;
+  }
+  if (!canFocusItem && !requireMountedInWindow) {
+    return startIndex;
+  }
+  for (
+    let candidate = startIndex;
+    candidate >= 0 && candidate < totalCount;
+    candidate += direction
+  ) {
+    const item = items[candidate - offset];
+    if (item === undefined) {
+      return candidate;
+    }
+    if (canFocusItem && !canFocusItem(item)) {
+      continue;
+    }
+    if (
+      requireMountedInWindow &&
+      !findKeyboardItemByIndex(host ?? null, candidate)
+    ) {
+      continue;
+    }
+    return candidate;
+  }
+  return null;
+}
+
+export function resolvePendingFocusFallback<TItem>(params: {
+  canFocusItem: ((item: TItem) => boolean) | undefined;
+  host: HTMLElement | null;
+  items: ReadonlyArray<TItem>;
+  offset: number;
+  pendingFocus: PendingFocusTarget;
+  totalCount: number;
+}): { direction: -1 | 1; index: number; reversed: boolean } | null {
+  const { canFocusItem, host, items, offset, pendingFocus, totalCount } =
+    params;
+  const forward = findNextFocusableIndex({
+    canFocusItem,
+    direction: pendingFocus.direction,
+    host,
+    items,
+    offset,
+    requireMountedInWindow: true,
+    startIndex: pendingFocus.index + pendingFocus.direction,
+    totalCount,
+  });
+  if (forward !== null) {
+    return {
+      direction: pendingFocus.direction,
+      index: forward,
+      reversed: Boolean(pendingFocus.reversed),
+    };
+  }
+  if (pendingFocus.reversed) {
+    return null;
+  }
+  const reverseDir: -1 | 1 = pendingFocus.direction === 1 ? -1 : 1;
+  const reverseStart = Math.min(
+    totalCount - 1,
+    Math.max(0, pendingFocus.index + reverseDir),
+  );
+  const reverse = findNextFocusableIndex({
+    canFocusItem,
+    direction: reverseDir,
+    host,
+    items,
+    offset,
+    requireMountedInWindow: true,
+    startIndex: reverseStart,
+    totalCount,
+  });
+  return reverse !== null
+    ? { direction: reverseDir, index: reverse, reversed: true }
+    : null;
+}
+
+export function resolveCompositeActiveKey<TItem>(params: {
+  canFocusItem: ((item: TItem) => boolean) | undefined;
+  chosenKey: string | null;
+  defaultActiveKey?: string | null | undefined;
+  getItemKey: (item: TItem) => string;
+  items: ReadonlyArray<TItem>;
+}): string | null {
+  let firstFocusable: string | null = null;
+  const renderedKeys = new Set<string>();
+  for (const item of params.items) {
+    if (!params.canFocusItem || params.canFocusItem(item)) {
+      const key = params.getItemKey(item);
+      if (firstFocusable === null) {
+        firstFocusable = key;
+      }
+      renderedKeys.add(key);
+    }
+  }
+  if (params.chosenKey !== null && renderedKeys.has(params.chosenKey)) {
+    return params.chosenKey;
+  }
+  if (
+    params.defaultActiveKey !== undefined &&
+    params.defaultActiveKey !== null &&
+    renderedKeys.has(params.defaultActiveKey)
+  ) {
+    return params.defaultActiveKey;
+  }
+  return firstFocusable;
 }

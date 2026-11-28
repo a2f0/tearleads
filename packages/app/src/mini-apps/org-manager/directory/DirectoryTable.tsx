@@ -227,7 +227,7 @@ function DirectoryUserRow({
     <MiniAppTableRow
       {...keyboardProps}
       aria-selected={selectUser ? isSelected : undefined}
-      interactive={Boolean(selectUser)}
+      interactive={Boolean(selectUser || openRosterUserContextMenu)}
       onClick={selectUser ? openUserDetail : undefined}
       onContextMenu={
         openRosterUserContextMenu

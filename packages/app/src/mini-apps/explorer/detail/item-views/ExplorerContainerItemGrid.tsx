@@ -1,5 +1,5 @@
 import type { ContainerItemRow } from "@tearleads/client-sdk";
-import { type KeyboardEvent as ReactKeyboardEvent, useEffect } from "react";
+import type { KeyboardEvent as ReactKeyboardEvent } from "react";
 import {
   MiniAppItemGrid,
   MiniAppItemGridHeader,
@@ -18,6 +18,7 @@ import {
   getExplorerItemListStatus,
   isExplorerContainerItemContextTarget,
   openExplorerItem,
+  useExplorerItemAutoFocus,
 } from "./explorerItemList";
 import {
   getExplorerContainerItemName,
@@ -78,35 +79,15 @@ export function ExplorerContainerItemGrid(
     totalCount: params.totalCount,
   });
 
-  useEffect(() => {
-    if (!params.shouldAutoFocusList || params.isLoading) {
-      return;
-    }
-    params.onAutoFocusListConsumed?.();
-    const active =
-      params.frame?.ownerDocument.activeElement ?? document.activeElement;
-    if (
-      active instanceof HTMLElement &&
-      active !== document.body &&
-      active.closest('[role="dialog"], [role="alertdialog"], [role="menu"]') !==
-        null
-    ) {
-      return;
-    }
-    if (params.rows.length > 0) {
-      keyboard.focusIndex(params.rowOffset);
-    } else {
-      params.frame?.focus({ preventScroll: true });
-    }
-  }, [
-    keyboard,
-    params.frame,
-    params.isLoading,
-    params.onAutoFocusListConsumed,
-    params.rowOffset,
-    params.rows.length,
-    params.shouldAutoFocusList,
-  ]);
+  useExplorerItemAutoFocus({
+    focusIndex: keyboard.focusIndex,
+    frame: params.frame,
+    isLoading: params.isLoading,
+    onAutoFocusListConsumed: params.onAutoFocusListConsumed,
+    rowCount: params.rows.length,
+    rowOffset: params.rowOffset,
+    shouldAutoFocusList: params.shouldAutoFocusList,
+  });
 
   return (
     <MiniAppTableFrame
@@ -142,7 +123,7 @@ export function ExplorerContainerItemGrid(
                 key: getExplorerContainerItemRowKey(row),
                 onActivate: () => {
                   if (row.itemKind === "container") {
-                    params.onKeyboardOpenContainer?.();
+                    params.onKeyboardOpenContainer?.(row.id);
                   }
                   openExplorerItem({
                     row,

@@ -104,9 +104,11 @@ test("useKeyboardListNavigation supports roving tabindex, skipping disabled item
   fireEvent.keyDown(delta, { key: "Home" });
   expect(document.activeElement).toBe(alpha);
 
-  // Plain Enter & Space activate once; Ctrl+Enter does not activate.
+  // Plain Enter & Space activate once; repeated or modified keys do not.
   fireEvent.keyDown(alpha, { key: "Enter" });
   fireEvent.keyDown(alpha, { key: " " });
+  fireEvent.keyDown(alpha, { key: "Enter", repeat: true });
+  fireEvent.keyDown(alpha, { key: " ", repeat: true });
   fireEvent.keyDown(alpha, { ctrlKey: true, key: "Enter" });
   expect(activated).toEqual(["a", "a"]);
 
@@ -247,4 +249,160 @@ test("useKeyboardGridNavigation moves in 2D across columns, skips disabled tiles
 
   fireEvent.keyDown(tile1, { key: "Enter" });
   expect(onActivate.mock.calls).toEqual([["1"]]);
+});
+
+test("useKeyboardListNavigation skips disabled virtualized targets once mounted and cancels pending focus on external focus", async () => {
+  const allItems: ReadonlyArray<DemoItem> = Array.from(
+    { length: 40 },
+    (_, index) => ({
+      disabled: index === 39,
+      id: `row-${index}`,
+      label: `Row ${index}`,
+    }),
+  );
+
+  function VirtualFallbackHarness() {
+    const [offset, setOffset] = useState(0);
+    const [frame, setFrame] = useState<HTMLDivElement | null>(null);
+    const windowRows = allItems.slice(offset, offset + 10);
+    const keyboard = useKeyboardListNavigation({
+      canFocusItem: (item) => !item.disabled,
+      frame,
+      getItemKey: (item) => item.id,
+      items: windowRows,
+      offset,
+      rowHeight: 36,
+      totalCount: allItems.length,
+    });
+
+    return (
+      <div>
+        <button type="button">External Button</button>
+        <button onClick={() => setOffset(30)} type="button">
+          Load tail
+        </button>
+        <button onClick={() => setOffset(0)} type="button">
+          Load head
+        </button>
+        <div ref={setFrame} style={{ height: "180px", overflow: "auto" }}>
+          <div {...keyboard.containerProps} ref={keyboard.setContainerNode}>
+            {windowRows.map((item, localIndex) => (
+              <button
+                {...(item.disabled
+                  ? undefined
+                  : keyboard.getItemProps({
+                      index: offset + localIndex,
+                      key: item.id,
+                    }))}
+                disabled={item.disabled}
+                key={item.id}
+                type="button"
+              >
+                {item.label}
+              </button>
+            ))}
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  const view = render(<VirtualFallbackHarness />);
+  const row0 = view.getByRole("button", { name: "Row 0" });
+  const externalButton = view.getByRole("button", { name: "External Button" });
+  row0.focus();
+
+  // Pressing End targets Row 39 (disabled once the tail slice mounts); pending
+  // focus advances monotonically in the End direction (-1) to Row 38.
+  fireEvent.keyDown(row0, { key: "End" });
+  fireEvent.click(view.getByRole("button", { name: "Load tail" }));
+  const row38 = await view.findByRole("button", { name: "Row 38" });
+  await waitFor(() => {
+    expect(document.activeElement).toBe(row38);
+  });
+
+  // Start another pending jump back to Home (Row 0), then focus an external
+  // button before the head slice mounts; mounting must NOT steal focus back.
+  fireEvent.keyDown(row38, { key: "Home" });
+  externalButton.focus();
+  expect(document.activeElement).toBe(externalButton);
+  fireEvent.click(view.getByRole("button", { name: "Load head" }));
+  await view.findByRole("button", { name: "Row 0" });
+  expect(document.activeElement).toBe(externalButton);
+});
+
+test("useKeyboardGridNavigation skips disabled virtualized targets once mounted and cancels on external focus", async () => {
+  const allItems: ReadonlyArray<DemoItem> = Array.from(
+    { length: 24 },
+    (_, index) => ({
+      disabled: index === 23,
+      id: `tile-${index}`,
+      label: `Tile ${index}`,
+    }),
+  );
+
+  function VirtualGridHarness() {
+    const [offset, setOffset] = useState(0);
+    const [frame, setFrame] = useState<HTMLDivElement | null>(null);
+    const windowTiles = allItems.slice(offset, offset + 8);
+    const keyboard = useKeyboardGridNavigation({
+      canFocusItem: (item) => !item.disabled,
+      columns: 4,
+      frame,
+      getItemKey: (item) => item.id,
+      items: windowTiles,
+      offset,
+      rowHeight: 100,
+      totalCount: allItems.length,
+    });
+
+    return (
+      <div>
+        <button type="button">Outside Grid</button>
+        <button onClick={() => setOffset(16)} type="button">
+          Load tail tiles
+        </button>
+        <button onClick={() => setOffset(0)} type="button">
+          Load head tiles
+        </button>
+        <div ref={setFrame} style={{ height: "200px", overflow: "auto" }}>
+          <div {...keyboard.containerProps} ref={keyboard.setContainerNode}>
+            {windowTiles.map((item, localIndex) => (
+              <button
+                {...(item.disabled
+                  ? undefined
+                  : keyboard.getItemProps({
+                      index: offset + localIndex,
+                      key: item.id,
+                    }))}
+                disabled={item.disabled}
+                key={item.id}
+                type="button"
+              >
+                {item.label}
+              </button>
+            ))}
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  const view = render(<VirtualGridHarness />);
+  const tile0 = view.getByRole("button", { name: "Tile 0" });
+  const outside = view.getByRole("button", { name: "Outside Grid" });
+  tile0.focus();
+
+  fireEvent.keyDown(tile0, { key: "End" });
+  fireEvent.click(view.getByRole("button", { name: "Load tail tiles" }));
+  const tile22 = await view.findByRole("button", { name: "Tile 22" });
+  await waitFor(() => {
+    expect(document.activeElement).toBe(tile22);
+  });
+
+  fireEvent.keyDown(tile22, { key: "Home" });
+  outside.focus();
+  fireEvent.click(view.getByRole("button", { name: "Load head tiles" }));
+  await view.findByRole("button", { name: "Tile 0" });
+  expect(document.activeElement).toBe(outside);
 });
