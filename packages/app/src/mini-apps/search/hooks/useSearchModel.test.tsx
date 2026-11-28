@@ -220,11 +220,16 @@ describe("useSearchModel, useSearchScopeState, and useSearchIndexBackfill", () =
       const scope = useSearchScopeState();
       useSearchModel({ limit: 50, offset: 0, scope });
       return (
-        <div
-          data-folder-ids={scope.folderOptions.map((o) => o.id).join(",")}
-          data-scope={JSON.stringify(scope.searchScope)}
-          data-testid="probe"
-        />
+        <div>
+          <button onClick={() => scope.setScopeKind("folder")} type="button">
+            Reclick Folder Scope
+          </button>
+          <div
+            data-folder-ids={scope.folderOptions.map((o) => o.id).join(",")}
+            data-scope={JSON.stringify(scope.searchScope)}
+            data-testid="probe"
+          />
+        </div>
       );
     }
 
@@ -242,6 +247,15 @@ describe("useSearchModel, useSearchScopeState, and useSearchIndexBackfill", () =
       containerId: "folder-work",
       includeSubfolders: true,
       kind: "folder",
+      trashContainerIds: [],
+    });
+    // Clicking the already-active folder scope button must not jump folders.
+    fireEvent.click(view.getByRole("button", { name: "Reclick Folder Scope" }));
+    expect(JSON.parse(probe.getAttribute("data-scope") ?? "{}")).toEqual({
+      containerId: "folder-work",
+      includeSubfolders: true,
+      kind: "folder",
+      trashContainerIds: [],
     });
     // Roster Profiles and child-of-unhydrated must never appear in folderOptions.
     expect(probe.getAttribute("data-folder-ids")).toBe("contacts,root");
@@ -249,6 +263,7 @@ describe("useSearchModel, useSearchScopeState, and useSearchIndexBackfill", () =
       containerId: "folder-work",
       includeSubfolders: true,
       kind: "folder",
+      trashContainerIds: [],
     });
     expect(calls[0]?.visibleSystemSlots).toEqual([
       "contacts-slot",

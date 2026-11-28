@@ -65,36 +65,61 @@ function buildFolderScopedContainersCte(
   readonly bind: (string | number)[];
   readonly cteSql: string;
 } {
+  const trashIds = Array.from(new Set(scope.trashContainerIds ?? []));
+  const explicitTrashRootIds = trashIds.includes(scope.containerId)
+    ? [scope.containerId]
+    : [];
+  const rootSlotFilter = buildContainerSystemSlotFilter(
+    "c",
+    visibility,
+    explicitTrashRootIds,
+  );
   const includeSubfolders = scope.includeSubfolders !== false;
   if (!includeSubfolders) {
     return {
-      bind: [scope.containerId],
+      bind: [scope.containerId, ...rootSlotFilter.bind],
       cteSql: `
         scoped_containers(id) AS (
           SELECT c.id
           FROM containers c
           WHERE c.id = ?
             AND ${hydratedProjectionSql("c.id", "container-metadata")}
+            AND ${rootSlotFilter.sql}
         )
       `,
     };
   }
 
+  const excludedChildTrashIds = trashIds.filter(
+    (id) => id !== scope.containerId,
+  );
   const childSlotFilter = buildContainerSystemSlotFilter("child", visibility);
+  const childTrashExclusionSql =
+    excludedChildTrashIds.length > 0
+      ? `AND child.id NOT IN (${excludedChildTrashIds.map(() => "?").join(", ")})`
+      : "";
+
   return {
-    bind: [scope.containerId, ...childSlotFilter.bind],
+    bind: [
+      scope.containerId,
+      ...rootSlotFilter.bind,
+      ...childSlotFilter.bind,
+      ...excludedChildTrashIds,
+    ],
     cteSql: `
       scoped_containers(id) AS (
         SELECT c.id
         FROM containers c
         WHERE c.id = ?
           AND ${hydratedProjectionSql("c.id", "container-metadata")}
+          AND ${rootSlotFilter.sql}
         UNION
         SELECT child.id
         FROM containers child
         INNER JOIN scoped_containers parent ON child.parent_id = parent.id
         WHERE ${hydratedProjectionSql("child.id", "container-metadata")}
           AND ${childSlotFilter.sql}
+          ${childTrashExclusionSql}
       )
     `,
   };

@@ -14,6 +14,8 @@ export type DocumentSearchScope =
       readonly containerId: string;
       /** Defaults to true (searches the folder and all descendant subfolders). */
       readonly includeSubfolders?: boolean | undefined;
+      /** Root container ids of Trash folders to skip when recursing from a non-Trash folder. */
+      readonly trashContainerIds?: ReadonlyArray<string> | undefined;
     };
 
 export type DocumentSearchSortKey = "relevance" | "modified" | "name" | "type";

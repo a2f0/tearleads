@@ -15,6 +15,7 @@ import {
 import { parseHybridSearchQuery } from "./searchQueryParser";
 import {
   buildDocumentSearchSnippet,
+  foldSearchText,
   highlightSearchText,
 } from "./searchSnippets";
 import type {
@@ -106,6 +107,98 @@ function mapSearchResultRow(
   };
 }
 
+function matchesAllFoldedShortTerms(
+  row: SqlRow,
+  foldedShortTerms: ReadonlyArray<string>,
+): boolean {
+  if (readNumber(row, "match_tier") === 0) {
+    return true;
+  }
+  const haystack = foldSearchText(
+    `${readString(row, "title")} ${readString(row, "structured_text")} ${readString(row, "attachment_text")} ${readString(row, "body_text")}`,
+  );
+  return foldedShortTerms.every((term) => haystack.includes(term));
+}
+
+const MATCHED_DOCUMENT_SELECT_SQL = `
+  SELECT
+    m.local_id AS local_id,
+    m.document_id AS document_id,
+    m.container_id AS container_id,
+    m.linked_container_count AS linked_container_count,
+    m.document_kind AS document_kind,
+    m.title AS title,
+    m.updated_at AS updated_at,
+    m.structured_text AS structured_text,
+    m.attachment_text AS attachment_text,
+    m.body_text AS body_text,
+    m.match_tier AS match_tier,
+    m.rank_score AS rank_score,
+    COALESCE(document_updates.pending_update_count, 0) AS pending_update_count,
+    COALESCE(document_attachments.pending_attachment_count, 0) AS pending_attachment_count,
+    COALESCE(document_attachments.pending_attachment_bytes, 0) AS pending_attachment_bytes,
+    NULL AS sync_last_error
+  FROM matched_documents m
+  LEFT JOIN document_pending_update_counts document_updates
+    ON document_updates.local_id = m.local_id
+  LEFT JOIN document_pending_attachment_counts document_attachments
+    ON document_attachments.local_id = m.local_id
+`;
+
+async function queryPagedMatchedRows(params: {
+  readonly execSql: ExecSql;
+  readonly foldedShortTerms: ReadonlyArray<string>;
+  readonly limit: number;
+  readonly offset: number;
+  readonly sharedBind: ReadonlyArray<string | number>;
+  readonly sharedCtes: string;
+  readonly sort: DocumentSearchSort;
+}): Promise<{ readonly pageRows: SqlRow[]; readonly totalCount: number }> {
+  const { execSql, foldedShortTerms, limit, offset, sharedBind, sharedCtes } =
+    params;
+  const orderBySql = buildOrderBySql(params.sort);
+
+  // When a query combines 1-2 char short terms with >=3 char trigram terms,
+  // apply Unicode diacritic/case-folded matching in JS because SQLite LOWER()
+  // only folds ASCII A-Z.
+  if (foldedShortTerms.length > 0) {
+    const allRows = await execSql(
+      `${sharedCtes},
+       ${getContainerContentsDocumentPendingStateCtes()}
+       ${MATCHED_DOCUMENT_SELECT_SQL}
+       ORDER BY ${orderBySql}`,
+      [...sharedBind],
+    );
+    const filtered = allRows.filter((row) =>
+      matchesAllFoldedShortTerms(row, foldedShortTerms),
+    );
+    return {
+      pageRows: limit === 0 ? [] : filtered.slice(offset, offset + limit),
+      totalCount: filtered.length,
+    };
+  }
+
+  const countRows = await execSql(
+    `${sharedCtes}
+     SELECT COUNT(*) AS total_count FROM matched_documents`,
+    [...sharedBind],
+  );
+  const totalCount = readNumber(countRows[0], "total_count");
+  if (limit === 0 || offset >= totalCount) {
+    return { pageRows: [], totalCount };
+  }
+
+  const pageRows = await execSql(
+    `${sharedCtes},
+     ${getContainerContentsDocumentPendingStateCtes()}
+     ${MATCHED_DOCUMENT_SELECT_SQL}
+     ORDER BY ${orderBySql}
+     LIMIT ? OFFSET ?`,
+    [...sharedBind, limit, offset],
+  );
+  return { pageRows, totalCount };
+}
+
 /**
  * Search hydrated local Loro documents using the encrypted hybrid SQLite FTS5
  * index (`unicode61` word/prefix matches ranked ahead of `trigram` mid-token
@@ -144,25 +237,12 @@ export async function searchLocalDocuments(
     return { rows: [], totalCount: 0, unhydratedDocumentCount };
   }
 
-  const limit = normalizeLimit(input.limit);
-  const offset = normalizeOffset(input.offset);
-  const sort = normalizeSort(input.sort);
   const candidates = buildScopeCandidatesSql(
     input.scope,
     documentKinds,
     visibility,
   );
   const matches = buildHybridMatchesCte(parsed);
-  const trigramShortTermChecks = parsed.shortTerms.map(
-    () =>
-      "INSTR(LOWER(sc.title || ' ' || sc.structured_text || ' ' || sc.attachment_text || ' ' || sc.body_text), ?) > 0",
-  );
-  const trigramShortTermFilterSql =
-    parsed.trigramMatchExpr !== null && trigramShortTermChecks.length > 0
-      ? `AND (hm.match_tier = 0 OR (${trigramShortTermChecks.join(" AND ")}))`
-      : "";
-  const trigramShortTermBind =
-    parsed.trigramMatchExpr !== null ? parsed.shortTerms : [];
   const sharedCtes = `
     WITH RECURSIVE
       ${candidates.ctesSql},
@@ -186,54 +266,22 @@ export async function searchLocalDocuments(
         INNER JOIN scoped_documents sd ON sd.local_id = sc.local_id
         INNER JOIN document_projection d ON d.local_id = sd.local_id
         WHERE ${hydratedProjectionSql("d.local_id", "documents")}
-          ${trigramShortTermFilterSql}
       )
   `;
-  const sharedBind = [
-    ...candidates.bind,
-    ...matches.bind,
-    ...trigramShortTermBind,
-  ];
+  const foldedShortTerms =
+    parsed.trigramMatchExpr !== null
+      ? parsed.shortTerms.map((term) => foldSearchText(term))
+      : [];
 
-  const countRows = await execSql(
-    `${sharedCtes}
-     SELECT COUNT(*) AS total_count FROM matched_documents`,
-    sharedBind,
-  );
-  const totalCount = readNumber(countRows[0], "total_count");
-  if (limit === 0 || offset >= totalCount) {
-    return { rows: [], totalCount, unhydratedDocumentCount };
-  }
-
-  const pageRows = await execSql(
-    `${sharedCtes},
-     ${getContainerContentsDocumentPendingStateCtes()}
-     SELECT
-       m.local_id AS local_id,
-       m.document_id AS document_id,
-       m.container_id AS container_id,
-       m.linked_container_count AS linked_container_count,
-       m.document_kind AS document_kind,
-       m.title AS title,
-       m.updated_at AS updated_at,
-       m.structured_text AS structured_text,
-       m.attachment_text AS attachment_text,
-       m.body_text AS body_text,
-       m.match_tier AS match_tier,
-       m.rank_score AS rank_score,
-       COALESCE(document_updates.pending_update_count, 0) AS pending_update_count,
-       COALESCE(document_attachments.pending_attachment_count, 0) AS pending_attachment_count,
-       COALESCE(document_attachments.pending_attachment_bytes, 0) AS pending_attachment_bytes,
-       NULL AS sync_last_error
-     FROM matched_documents m
-     LEFT JOIN document_pending_update_counts document_updates
-       ON document_updates.local_id = m.local_id
-     LEFT JOIN document_pending_attachment_counts document_attachments
-       ON document_attachments.local_id = m.local_id
-     ORDER BY ${buildOrderBySql(sort)}
-     LIMIT ? OFFSET ?`,
-    [...sharedBind, limit, offset],
-  );
+  const { pageRows, totalCount } = await queryPagedMatchedRows({
+    execSql,
+    foldedShortTerms,
+    limit: normalizeLimit(input.limit),
+    offset: normalizeOffset(input.offset),
+    sharedBind: [...candidates.bind, ...matches.bind],
+    sharedCtes,
+    sort: normalizeSort(input.sort),
+  });
 
   return {
     rows: pageRows.map((row) => mapSearchResultRow(row, parsed.highlightTerms)),

@@ -37,12 +37,15 @@ function foldWithIndexMap(input: string): {
   return { folded, originalIndexByFolded };
 }
 
-function foldTerm(term: string): string {
-  return term
+export function foldSearchText(text: string): string {
+  return text
     .normalize("NFD")
     .replaceAll(/\p{Diacritic}/gu, "")
-    .toLowerCase()
-    .trim();
+    .toLowerCase();
+}
+
+function foldTerm(term: string): string {
+  return foldSearchText(term).trim();
 }
 
 function expandTrailingDiacritics(text: string, initialEnd: number): number {

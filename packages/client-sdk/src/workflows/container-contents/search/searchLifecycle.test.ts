@@ -334,14 +334,20 @@ describe("hybrid FTS5 index lifecycle & lazy backfill", () => {
         }
       }
 
-      // A pre-aborted lone caller stops immediately before indexing anything.
+      // A pre-aborted lone caller stops immediately before indexing or emitting progress.
       const preAborted = new AbortController();
       preAborted.abort();
+      const preAbortedProgress: Array<{
+        indexedCount: number;
+        totalCount: number;
+      }> = [];
       const abortedStatus = await backfillDocumentSearchIndex(execSql, {
+        onProgress: (progress) => preAbortedProgress.push(progress),
         signal: preAborted.signal,
       });
       expect(abortedStatus.aborted).toBe(true);
       expect(abortedStatus.indexedThisRun).toBe(0);
+      expect(preAbortedProgress).toEqual([]);
 
       // Two concurrent callers share one single-flight run; aborting only one
       // lets the active caller complete cleanly.
@@ -405,6 +411,21 @@ describe("hybrid FTS5 index lifecycle & lazy backfill", () => {
 
       const postSaveBackfill = await backfillDocumentSearchIndex(execSql);
       expect(postSaveBackfill.indexedThisRun).toBe(0);
+
+      // Even on an already-indexed database, a pre-aborted caller returns
+      // aborted: true without emitting progress.
+      const alreadyIndexedAbort = new AbortController();
+      alreadyIndexedAbort.abort();
+      const alreadyIndexedProgress: Array<{
+        indexedCount: number;
+        totalCount: number;
+      }> = [];
+      const alreadyIndexedStatus = await backfillDocumentSearchIndex(execSql, {
+        onProgress: (progress) => alreadyIndexedProgress.push(progress),
+        signal: alreadyIndexedAbort.signal,
+      });
+      expect(alreadyIndexedStatus.aborted).toBe(true);
+      expect(alreadyIndexedProgress).toEqual([]);
       expect(
         (
           await searchLocalDocuments({

@@ -263,10 +263,19 @@ async function runBackfillLoop(input: {
   readonly shouldAbort: () => boolean;
 }): Promise<DocumentSearchBackfillStatus> {
   const { documentProjectors, emitProgress, execSql, shouldAbort } = input;
+  if (shouldAbort()) {
+    return { aborted: true, indexedCount: 0, indexedThisRun: 0, totalCount: 0 };
+  }
   await sqlDocumentsPersistence.ensureSchema(execSql);
   await ensureDocumentSearchSchema(execSql);
+  if (shouldAbort()) {
+    return { aborted: true, indexedCount: 0, indexedThisRun: 0, totalCount: 0 };
+  }
 
   const initialCounts = await readSearchIndexCounts(execSql);
+  if (shouldAbort()) {
+    return { ...initialCounts, aborted: true, indexedThisRun: 0 };
+  }
   emitProgress(initialCounts);
   if (initialCounts.indexedCount >= initialCounts.totalCount) {
     return { ...initialCounts, aborted: false, indexedThisRun: 0 };

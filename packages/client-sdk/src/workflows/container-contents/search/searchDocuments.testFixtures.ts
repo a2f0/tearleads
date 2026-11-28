@@ -3,8 +3,8 @@ import {
   createDocument,
   encodeVersionVector,
   exportFullHistorySnapshot,
-  LoroMap,
 } from "@tearleads/loro";
+import { addDocumentAttachments } from "../../../data/documents/documentContent";
 import { initializeStoredDocumentKind } from "../../../data/documents/documentKinds";
 import { extractStoredDocumentSearchProjection } from "../../../data/documents/documentSearchExtractor";
 import { sqlDocumentsPersistence } from "../../../data/persistence/documents/documentsPersistence";
@@ -33,11 +33,17 @@ export async function createNoteDoc(input: {
   const content = input.body ? `${input.title}\n${input.body}` : input.title;
   text.insert(0, content);
   if (input.attachmentNames && input.attachmentNames.length > 0) {
-    const attachments = doc.getMap("attachments");
-    for (const [index, name] of input.attachmentNames.entries()) {
-      const slot = attachments.setContainer(`slot-${index}`, new LoroMap());
-      slot.set("name", name);
-    }
+    addDocumentAttachments(
+      doc,
+      input.attachmentNames.map((name, index) => ({
+        byteLength: 1024,
+        contentSha256: `${index}`.repeat(64).slice(0, 64),
+        mimeType: "application/pdf",
+        name,
+        order: index,
+        slotId: `slot-${index}`,
+      })),
+    );
   }
   doc.commit();
   return doc;

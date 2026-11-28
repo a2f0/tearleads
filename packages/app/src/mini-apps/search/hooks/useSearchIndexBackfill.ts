@@ -30,8 +30,8 @@ export function useSearchIndexBackfill(): {
   );
 
   useEffect(() => {
+    dispatchBackfill({ type: "reset" });
     if (appData.infra.dbStatus !== "ready") {
-      dispatchBackfill({ type: "reset" });
       return;
     }
     const controller = new AbortController();
@@ -52,6 +52,10 @@ export function useSearchIndexBackfill(): {
       })
       .then((status) => {
         if (!active) {
+          return;
+        }
+        if (status.aborted) {
+          dispatchBackfill({ type: "reset" });
           return;
         }
         dispatchBackfill({

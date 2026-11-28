@@ -293,6 +293,7 @@ function useDerivedSearchScope(params: {
         containerId: params.scopeState.containerId,
         includeSubfolders: params.scopeState.includeSubfolders,
         kind: "folder",
+        trashContainerIds: params.trashContainerIds,
       };
     }
     return {
@@ -316,14 +317,19 @@ function useDerivedSearchScope(params: {
 }
 
 function useSearchScopeActions(params: {
+  readonly currentScopeKind: "folder" | "global";
   readonly defaultFolderTargetId: string | null;
   readonly dispatchScope: Dispatch<SearchScopeEvent>;
   readonly syncRoute: (nextRoute: SearchRoute) => void;
 }) {
-  const { defaultFolderTargetId, dispatchScope, syncRoute } = params;
+  const { currentScopeKind, defaultFolderTargetId, dispatchScope, syncRoute } =
+    params;
 
   const setScopeKind = useCallback(
     (nextKind: "folder" | "global") => {
+      if (nextKind === currentScopeKind) {
+        return;
+      }
       if (nextKind === "folder") {
         if (!defaultFolderTargetId) {
           return;
@@ -338,7 +344,7 @@ function useSearchScopeActions(params: {
       dispatchScope({ type: "select-global" });
       syncRoute({ kind: "global" });
     },
-    [defaultFolderTargetId, dispatchScope, syncRoute],
+    [currentScopeKind, defaultFolderTargetId, dispatchScope, syncRoute],
   );
 
   const setSelectedFolderId = useCallback(
@@ -423,6 +429,7 @@ export function useSearchScopeState() {
   });
 
   const actions = useSearchScopeActions({
+    currentScopeKind: scopeState.status,
     defaultFolderTargetId: derived.defaultFolderTargetId,
     dispatchScope,
     syncRoute,

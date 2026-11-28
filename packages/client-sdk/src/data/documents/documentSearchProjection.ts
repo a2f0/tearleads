@@ -1,4 +1,15 @@
 import type { DocumentRowSummary } from "./documentRowList";
+import {
+  ENV_FILE_DOCUMENT_KIND,
+  ENV_FILE_VARIABLE_VALUE_FIELD,
+} from "./envFile";
+
+const DEFAULT_EXCLUDED_STRUCTURED_FIELDS: Readonly<
+  Record<string, ReadonlySet<string>>
+> = {
+  credit_card: new Set(["cardNumber", "cvvCode"]),
+  passcode: new Set(["otp", "password"]),
+};
 
 export const DOCUMENT_SEARCH_INDEX_VERSION = 1;
 export const DOCUMENT_SEARCH_MAX_BODY_CHARS = 65_536;
@@ -84,18 +95,51 @@ export function capDocumentSearchProjection(
   };
 }
 
+const PASSCODE_PROTECTED_FIELD_KEY = "protected";
+
+function shouldSkipDefaultRowField(
+  documentKind: string,
+  row: DocumentRowSummary,
+  key: string,
+): boolean {
+  if (key === "recordType") {
+    return true;
+  }
+  if (
+    documentKind === ENV_FILE_DOCUMENT_KIND &&
+    key === ENV_FILE_VARIABLE_VALUE_FIELD
+  ) {
+    return true;
+  }
+  if (
+    documentKind === "passcode" &&
+    key === "value" &&
+    row.fields[PASSCODE_PROTECTED_FIELD_KEY] === "true"
+  ) {
+    return true;
+  }
+  return false;
+}
+
 export function extractDefaultDocumentSearchProjection(
   input: DocumentSearchProjectionInput,
 ): DocumentSearchProjection {
+  const excludedFields = DEFAULT_EXCLUDED_STRUCTURED_FIELDS[input.documentKind];
   const structuredParts: string[] = [];
-  for (const value of Object.values(input.structuredFields)) {
+  for (const [key, value] of Object.entries(input.structuredFields)) {
+    if (excludedFields?.has(key)) {
+      continue;
+    }
     if (typeof value === "string" && value.trim().length > 0) {
       structuredParts.push(value);
     }
   }
   for (const row of input.rows ?? []) {
     for (const [key, value] of Object.entries(row.fields)) {
-      if (key === "recordType" || value.trim().length === 0) {
+      if (
+        shouldSkipDefaultRowField(input.documentKind, row, key) ||
+        value.trim().length === 0
+      ) {
         continue;
       }
       structuredParts.push(value);
