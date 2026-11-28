@@ -89,9 +89,9 @@ export function useOtherOrganizationBillingBlocked(input: {
   // unrelated organization's block must not re-read this one, and StrictMode's
   // double invoke must not double-read any of them.
   const requestedRef = useRef<Set<string>>(new Set());
-  // The session a read was started under, so a result arriving after a logout
-  // or an identity switch is dropped rather than applied to the next session.
-  const identityRef = useRef(identityKey);
+  // Monotonic session generation, so a read from a previous session (including
+  // an A -> B -> A switch back to the same identity) is dropped.
+  const sessionGenerationRef = useRef(0);
 
   useEffect(
     () => gate.subscribe(() => setBlockRevision((revision) => revision + 1)),
@@ -102,9 +102,12 @@ export function useOtherOrganizationBillingBlocked(input: {
   // rather than inheriting the previous one's. Declared before the resolving
   // effect so the clear lands first when both run.
   useEffect(() => {
-    identityRef.current = identityKey;
+    sessionGenerationRef.current += 1;
     requestedRef.current = new Set();
     setResolutions(new Map());
+    return () => {
+      sessionGenerationRef.current += 1;
+    };
   }, [identityKey]);
 
   const blockedOrganizationIds =
@@ -134,11 +137,11 @@ export function useOtherOrganizationBillingBlocked(input: {
     for (const organizationId of unread) {
       requestedRef.current.add(organizationId);
     }
-    const identity = identityKey;
+    const sessionGeneration = sessionGenerationRef.current;
     void (async () => {
       for (const organizationId of unread) {
         const billing = await loadBilling(organizationId).catch(() => null);
-        if (identityRef.current !== identity) {
+        if (sessionGenerationRef.current !== sessionGeneration) {
           return;
         }
         // A read that fails or names another organization stays unresolved, so

@@ -412,3 +412,39 @@ test("Subscribe moves the payment form to its own screen and Cancel returns", as
     view.getByRole("button", { name: ORG_MANAGER_LABELS.billingSubscribe }),
   ).toBeDefined();
 });
+
+test("restore subscription move dialog focuses Cancel, closes on Escape, and restores focus", async () => {
+  stubEnvironment(true, {
+    canCancelDirectly: false,
+    isActive: true,
+    managementUrl: "https://rc.example/manage",
+    subscriptionSource: "native",
+  });
+  const view = render(
+    <BillingPanel
+      isOrgAdmin
+      isPersonalOrganization
+      organizationId="org-1"
+      userId="user-1"
+    />,
+    { wrapper: wrapperWith(true, { directCheckoutAvailable: false }) },
+  );
+  const restoreButton = await view.findByRole("button", {
+    name: ORG_MANAGER_LABELS.billingRestore,
+  });
+  restoreButton.focus();
+
+  fireEvent.click(restoreButton);
+  const cancelButton = await view.findByRole("button", {
+    name: ORG_MANAGER_LABELS.cancel,
+  });
+  expect(document.activeElement).toBe(cancelButton);
+
+  fireEvent.keyDown(document, { key: "Escape" });
+  await waitFor(() =>
+    expect(
+      view.queryByText(ORG_MANAGER_LABELS.billingSubscriptionMoveMessage),
+    ).toBeNull(),
+  );
+  expect(document.activeElement).toBe(restoreButton);
+});

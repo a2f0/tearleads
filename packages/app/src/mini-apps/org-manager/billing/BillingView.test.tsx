@@ -7,6 +7,7 @@ import { cleanup, fireEvent, render } from "@testing-library/react";
 import { ORG_MANAGER_LABELS } from "../labels";
 import { allowsNativePurchase } from "./BillingPanel";
 import { BillingView, type BillingViewProps } from "./BillingView";
+import { BILLING_STATUS_COPY } from "./checkoutCopy";
 
 afterEach(() => cleanup());
 
@@ -331,5 +332,52 @@ test.each(["deleting", "purged"] as const)(
         subscriptionSource: null,
       }),
     ).toBe(false);
+  },
+);
+
+test("shows error message and retry button when initial billing load failed", () => {
+  let retries = 0;
+  const view = render(
+    <BillingView
+      {...props({
+        error: "Failed to load organization billing.",
+        loading: false,
+        onRetryBilling: () => {
+          retries += 1;
+        },
+        view: null,
+      })}
+    />,
+  );
+  expect(view.getByText("Failed to load organization billing.")).toBeDefined();
+  fireEvent.click(
+    view.getByRole("button", { name: BILLING_STATUS_COPY.retryLoad }),
+  );
+  expect(retries).toBe(1);
+});
+
+test.each([
+  ["disabled", BILLING_STATUS_COPY.syncDisabled, false],
+  ["deleting", BILLING_STATUS_COPY.syncDeleting, true],
+  ["purged", BILLING_STATUS_COPY.syncPurged, true],
+  ["trialing", BILLING_STATUS_COPY.syncTrialEnded, false],
+] as const)(
+  "renders accurate non-sync copy for %s billing status",
+  (status, expectedLabel, hidesPurchaseUnavailable) => {
+    const view = render(
+      <BillingView
+        {...props({
+          purchaseAvailable: false,
+          view: billingView({ canSync: false, isLocal: false, status }),
+        })}
+      />,
+    );
+    expect(view.getByText(expectedLabel)).toBeDefined();
+    expect(view.queryByText(ORG_MANAGER_LABELS.billingSyncOff)).toBeNull();
+    if (hidesPurchaseUnavailable) {
+      expect(
+        view.queryByText(ORG_MANAGER_LABELS.billingPurchaseUnavailable),
+      ).toBeNull();
+    }
   },
 );

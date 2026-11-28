@@ -72,3 +72,17 @@ test("resolves app control border and radius tokens when defined", () => {
   expect(appearance.colorBorder).toBe("rgb(12, 34, 56)");
   expect(appearance.borderRadius).toBe("4px");
 });
+
+test("uses the high-contrast foreground token for colorPrimary instead of emphasis-surface", () => {
+  const host = mountHost(`
+    :root {
+      --color-light: rgb(18, 18, 18);
+      --color-dark: rgb(229, 229, 229);
+      --emphasis-surface: rgb(58, 58, 58);
+    }
+  `);
+
+  const appearance = readCheckoutAppearance(host);
+
+  expect(appearance.colorPrimary).toBe("rgb(229, 229, 229)");
+});

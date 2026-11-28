@@ -149,12 +149,18 @@ function applyLoadedBilling(
   next: LoadedBilling,
 ): void {
   const validBilling = next?.organizationId === organizationId ? next : null;
-  setState({
-    organizationId,
-    billing: validBilling,
-    loading: false,
-    error: validBilling ? null : BILLING_LABELS.failedLoadBilling,
-  });
+  if (validBilling) {
+    setState({
+      organizationId,
+      billing: validBilling,
+      loading: false,
+      error: null,
+    });
+    return;
+  }
+  setState(
+    retainBillingState(organizationId, false, BILLING_LABELS.failedLoadBilling),
+  );
 }
 
 function applyFailedBillingLoad(params: {
@@ -168,12 +174,13 @@ function applyFailedBillingLoad(params: {
   if (params.client.network.online) {
     params.logError("Failed to load organization billing", params.loadError);
   }
-  params.setState({
-    organizationId: params.organizationId,
-    billing: null,
-    loading: false,
-    error: BILLING_LABELS.failedLoadBilling,
-  });
+  params.setState(
+    retainBillingState(
+      params.organizationId,
+      false,
+      BILLING_LABELS.failedLoadBilling,
+    ),
+  );
 }
 
 function useBillingRefresh(

@@ -86,17 +86,26 @@ function useStartTrialAction(
   startTrialRequest: () => Promise<boolean>,
   updateActionState: UpdateActionState,
 ): () => void {
+  const inFlightScopeRef = useRef<BillingActionScope | null>(null);
   return useCallback(() => {
     const scope = currentScope;
-    if (!scopeMatches(scopeRef.current, scope)) {
+    if (
+      !scopeMatches(scopeRef.current, scope) ||
+      (inFlightScopeRef.current !== null &&
+        scopeMatches(inFlightScopeRef.current, scope))
+    ) {
       return;
     }
+    inFlightScopeRef.current = scope;
     updateActionState(scope, (current) => ({
       ...current,
       busy: "trial",
       actionError: null,
     }));
     void startTrialRequest().finally(() => {
+      if (inFlightScopeRef.current === scope) {
+        inFlightScopeRef.current = null;
+      }
       updateActionState(scope, (current) => ({ ...current, busy: null }));
     });
   }, [currentScope, scopeRef, startTrialRequest, updateActionState]);

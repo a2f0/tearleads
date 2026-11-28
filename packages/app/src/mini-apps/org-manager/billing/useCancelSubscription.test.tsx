@@ -166,3 +166,65 @@ test("the scheduled phase carries the period-end date for display", async () => 
   const { phase } = result.current;
   expect(phase.kind === "scheduled" && phase.cancelAt).toBe(1893456000);
 });
+
+test("a synchronous double confirm sends only one cancellation request", async () => {
+  let resolveCancel: ((value: { cancelAt: number | null }) => void) | undefined;
+  const cancelStripeSubscription = mock(
+    (_organizationId?: string) =>
+      new Promise<{ cancelAt: number | null }>((resolve) => {
+        resolveCancel = resolve;
+      }),
+  );
+  stubCancel(cancelStripeSubscription);
+  const { result } = renderHook(() =>
+    useCancelSubscription({
+      organizationId: "org-1",
+      refresh: () => Promise.resolve(),
+      userId: "user-1",
+    }),
+  );
+
+  act(() => result.current.ask());
+  act(() => {
+    result.current.confirm();
+    result.current.confirm();
+  });
+
+  expect(cancelStripeSubscription).toHaveBeenCalledTimes(1);
+  expect(cancelStripeSubscription).toHaveBeenCalledWith("org-1");
+  await act(async () => resolveCancel?.({ cancelAt: 1893456000 }));
+  await waitFor(() => expect(result.current.phase.kind).toBe("scheduled"));
+});
+
+test("switching organization resets cancel state and drops an in-flight response", async () => {
+  let resolveCancel: ((value: { cancelAt: number | null }) => void) | undefined;
+  const refresh = mock(() => Promise.resolve());
+  const cancelStripeSubscription = mock(
+    () =>
+      new Promise<{ cancelAt: number | null }>((resolve) => {
+        resolveCancel = resolve;
+      }),
+  );
+  stubCancel(cancelStripeSubscription);
+  const { result, rerender } = renderHook(
+    ({ organizationId }: { organizationId: string }) =>
+      useCancelSubscription({ organizationId, refresh, userId: "user-1" }),
+    { initialProps: { organizationId: "org-1" } },
+  );
+
+  act(() => result.current.ask());
+  act(() => result.current.confirm());
+  expect(result.current.phase.kind).toBe("cancelling");
+
+  rerender({ organizationId: "org-2" });
+  expect(result.current.phase.kind).toBe("idle");
+
+  await act(async () => {
+    resolveCancel?.({ cancelAt: 1893456000 });
+    await Promise.resolve();
+  });
+
+  expect(result.current.phase.kind).toBe("idle");
+  expect(result.current.error).toBeNull();
+  expect(refresh).not.toHaveBeenCalled();
+});

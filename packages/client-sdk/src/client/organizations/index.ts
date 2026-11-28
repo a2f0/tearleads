@@ -217,17 +217,19 @@ class OrganizationsService implements Organizations {
     );
   }
 
-  loadBillingHistory() {
+  loadBillingHistory(organizationId?: string) {
     return runForOrganization(
       this.runtimeService,
       loadOrganizationBillingHistory,
+      organizationId,
     );
   }
 
-  loadBillingManagementUrl() {
+  loadBillingManagementUrl(organizationId?: string) {
     return runForOrganization(
       this.runtimeService,
       loadOrganizationBillingManagementUrl,
+      organizationId,
     );
   }
 
@@ -259,8 +261,12 @@ class OrganizationsService implements Organizations {
     );
   }
 
-  cancelStripeSubscription() {
-    return runForOrganization(this.runtimeService, cancelStripeSubscription);
+  cancelStripeSubscription(organizationId?: string) {
+    return runForOrganization(
+      this.runtimeService,
+      cancelStripeSubscription,
+      organizationId,
+    );
   }
 
   changeStripePlan(

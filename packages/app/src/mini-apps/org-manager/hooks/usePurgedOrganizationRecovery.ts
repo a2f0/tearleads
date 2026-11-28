@@ -4,31 +4,29 @@ import {
 } from "@tearleads/client-sdk";
 import {
   type Dispatch,
-  type SetStateAction,
   useCallback,
   useEffect,
   useMemo,
+  useReducer,
   useRef,
-  useState,
 } from "react";
 import { useOrganizationBillingState } from "../../../providers/billing/BillingProvider";
 import { useIdentity } from "../../../providers/identity/IdentityProvider";
 import { useLog } from "../../../providers/logging/LogProvider";
 import { useTearleads } from "../../../providers/sdk/TearleadsProvider";
 import { ORG_MANAGER_LABELS } from "../labels";
-
-interface RecoveryTarget {
-  readonly containerId: string;
-  readonly organizationId: string;
-}
-
-interface ScopedRecoveryState {
-  readonly error: string | null;
-  readonly persistencePending: boolean;
-  readonly recovering: boolean;
-  readonly scopeKey: string;
-  readonly target: RecoveryTarget | null;
-}
+import {
+  idlePurgeRecoveryState,
+  isPurgeRecoveryPersistencePending,
+  isPurgeRecoveryRunning,
+  type PurgeRecoveryEvent,
+  type PurgeRecoveryState,
+  purgeRecoveryError,
+  purgeRecoveryStateForScope,
+  purgeRecoveryTarget,
+  type RecoveryTarget,
+  transitionPurgeRecovery,
+} from "../model/purgeRecoveryMachine";
 
 interface RecoveryAttempt {
   completionScopeKey: string | null;
@@ -37,36 +35,25 @@ interface RecoveryAttempt {
   readonly token: symbol;
 }
 
-type RecoveryStateSetter = Dispatch<SetStateAction<ScopedRecoveryState>>;
+type RecoveryDispatch = Dispatch<PurgeRecoveryEvent>;
 type LogError = (message: string | Error, cause?: unknown) => void;
 
-function emptyRecoveryState(scopeKey: string): ScopedRecoveryState {
-  return {
-    error: null,
-    persistencePending: false,
-    recovering: false,
-    scopeKey,
-    target: null,
-  };
-}
-
-function stateForScope(
-  state: ScopedRecoveryState,
-  scopeKey: string,
-): ScopedRecoveryState {
-  return state.scopeKey === scopeKey ? state : emptyRecoveryState(scopeKey);
-}
-
-function recoveryMessage(state: ScopedRecoveryState): string | null {
-  if (state.persistencePending) {
-    return state.recovering ? ORG_MANAGER_LABELS.purgeRecoveryFinalizing : null;
+function recoveryMessage(state: PurgeRecoveryState): string | null {
+  switch (state.status) {
+    case "preparing":
+      return ORG_MANAGER_LABELS.purgeRecoveryPreparing;
+    case "awaiting-billing":
+      return ORG_MANAGER_LABELS.purgeRecoveryBillingRequired;
+    case "finalizing":
+      return ORG_MANAGER_LABELS.purgeRecoveryFinalizing;
+    case "failed":
+      if (state.persistencePending) return null;
+      return state.target
+        ? ORG_MANAGER_LABELS.purgeRecoveryBillingRequired
+        : null;
+    case "idle":
+      return null;
   }
-  if (state.target) {
-    return state.recovering
-      ? ORG_MANAGER_LABELS.purgeRecoveryFinalizing
-      : ORG_MANAGER_LABELS.purgeRecoveryBillingRequired;
-  }
-  return state.recovering ? ORG_MANAGER_LABELS.purgeRecoveryPreparing : null;
 }
 
 function useReplacementBilling(
@@ -106,38 +93,33 @@ function useReplacementBilling(
 }
 
 function handleRecoveryError(input: {
+  readonly dispatch: RecoveryDispatch;
   readonly error: unknown;
   readonly logError: LogError;
   readonly persistencePending: boolean;
   readonly scopeIsCurrent: boolean;
   readonly scopeKey: string;
-  readonly setState: RecoveryStateSetter;
   readonly target: RecoveryTarget | null;
 }): boolean {
   if (!input.scopeIsCurrent) return false;
   if (input.error instanceof PurgedOrganizationRecoveryBillingRequiredError) {
-    input.setState({
-      error: null,
-      persistencePending: false,
-      recovering: false,
+    input.dispatch({
       scopeKey: input.scopeKey,
       target: {
         containerId: input.error.replacementContainerId,
         organizationId: input.error.replacementOrganizationId,
       },
+      type: "billing-required",
     });
     return false;
   }
   input.logError("Failed to recover purged organization", input.error);
-  input.setState((current) => {
-    const scoped = stateForScope(current, input.scopeKey);
-    return {
-      ...scoped,
-      error: ORG_MANAGER_LABELS.purgeRecoveryFailed,
-      persistencePending: input.persistencePending,
-      recovering: false,
-      target: input.target ?? scoped.target,
-    };
+  input.dispatch({
+    error: ORG_MANAGER_LABELS.purgeRecoveryFailed,
+    persistencePending: input.persistencePending,
+    scopeKey: input.scopeKey,
+    target: input.target,
+    type: "failed",
   });
   return false;
 }
@@ -157,12 +139,13 @@ function attemptCoversScope(
 }
 
 interface RecoveryAttemptInput {
+  readonly billingReady: boolean;
+  readonly dispatch: RecoveryDispatch;
   readonly logError: LogError;
   readonly organizationId: string;
   readonly persistenceTarget: RecoveryTarget | null;
   readonly persistSession: () => Promise<boolean>;
   readonly scopeKey: string;
-  readonly setState: RecoveryStateSetter;
   readonly tearleads: ReturnType<typeof useTearleads>;
   readonly userId: string | null;
 }
@@ -198,12 +181,10 @@ async function resolveRecoveryExecution(
   if (!attemptCoversScope(input.attempt, input.scopeKeyRef.current))
     return null;
   const target: RecoveryTarget = recovered;
-  input.setState({
-    error: null,
-    persistencePending: true,
-    recovering: true,
+  input.dispatch({
     scopeKey: stateScopeKey,
     target,
+    type: "persistence-pending",
   });
   return { stateScopeKey, target };
 }
@@ -212,26 +193,32 @@ async function executeRecoveryAttempt(
   input: RecoveryAttemptRuntime,
 ): Promise<boolean> {
   let execution: RecoveryExecution | null = null;
-  input.setState((current) => ({
-    ...stateForScope(current, input.scopeKey),
-    error: null,
-    recovering: true,
-  }));
+  input.dispatch({
+    billingReady: input.billingReady,
+    scopeKey: input.scopeKey,
+    type: "start",
+  });
   try {
     execution = await resolveRecoveryExecution(input);
-    if (!execution) return false;
+    if (!execution) {
+      if (attemptCoversScope(input.attempt, input.scopeKeyRef.current)) {
+        input.dispatch({ scopeKey: input.scopeKey, type: "aborted" });
+      }
+      return false;
+    }
     if (!(await input.persistSession())) {
       throw new Error("Recovered organization session was not persisted");
     }
     if (!attemptCoversScope(input.attempt, input.scopeKeyRef.current)) {
       return false;
     }
-    input.setState(emptyRecoveryState(execution.stateScopeKey));
+    input.dispatch({ scopeKey: execution.stateScopeKey, type: "completed" });
     return true;
   } catch (error) {
     const stateScopeKey = execution?.stateScopeKey ?? input.scopeKey;
     const target = execution?.target ?? input.persistenceTarget;
     return handleRecoveryError({
+      dispatch: input.dispatch,
       error,
       logError: input.logError,
       persistencePending: target !== null,
@@ -240,19 +227,11 @@ async function executeRecoveryAttempt(
         input.scopeKeyRef.current,
       ),
       scopeKey: stateScopeKey,
-      setState: input.setState,
       target,
     });
   } finally {
     if (input.attemptRef.current?.token === input.attempt.token) {
       input.attemptRef.current = null;
-    }
-    if (attemptCoversScope(input.attempt, input.scopeKeyRef.current)) {
-      const stateScopeKey = execution?.stateScopeKey ?? input.scopeKey;
-      input.setState((current) => ({
-        ...stateForScope(current, stateScopeKey),
-        recovering: false,
-      }));
     }
   }
 }
@@ -286,15 +265,15 @@ function useRecoveryAttempt(input: RecoveryAttemptInput) {
 }
 
 function resolveAutomaticRecoverySignal(input: {
-  readonly currentState: ScopedRecoveryState;
+  readonly currentState: PurgeRecoveryState;
   readonly enabled: boolean;
   readonly replacementBilling: ReturnType<typeof useReplacementBilling>;
   readonly sourceBilling: unknown;
   readonly sourceIsPurged: boolean;
   readonly userId: string | null;
 }): unknown {
-  if (input.currentState.persistencePending) return null;
-  if (input.currentState.target) {
+  if (isPurgeRecoveryPersistencePending(input.currentState)) return null;
+  if (purgeRecoveryTarget(input.currentState)) {
     return input.replacementBilling.view?.canSync
       ? input.replacementBilling.billing
       : null;
@@ -305,48 +284,52 @@ function resolveAutomaticRecoverySignal(input: {
 }
 
 function useRecoveryAttemptInput(params: {
-  readonly currentState: ScopedRecoveryState;
+  readonly billingReady: boolean;
+  readonly currentState: PurgeRecoveryState;
+  readonly dispatch: RecoveryDispatch;
   readonly logError: RecoveryAttemptInput["logError"];
   readonly organizationId: string;
   readonly persistSession: RecoveryAttemptInput["persistSession"];
   readonly scopeKey: string;
-  readonly setState: RecoveryStateSetter;
   readonly tearleads: RecoveryAttemptInput["tearleads"];
   readonly userId: string | null;
 }): RecoveryAttemptInput {
   const {
+    billingReady,
     currentState,
+    dispatch,
     logError,
     organizationId,
     persistSession,
     scopeKey,
-    setState,
     tearleads,
     userId,
   } = params;
+  const persistenceTarget = isPurgeRecoveryPersistencePending(currentState)
+    ? purgeRecoveryTarget(currentState)
+    : null;
   return useMemo(
     () => ({
+      billingReady,
+      dispatch,
       logError,
       organizationId,
-      persistenceTarget: currentState.persistencePending
-        ? currentState.target
-        : null,
+      persistenceTarget,
       persistSession,
       scopeKey,
-      setState,
       tearleads,
       userId,
     }),
     [
-      currentState.persistencePending,
-      currentState.target,
-      organizationId,
-      userId,
+      billingReady,
+      dispatch,
       logError,
+      organizationId,
+      persistenceTarget,
       persistSession,
       scopeKey,
-      setState,
       tearleads,
+      userId,
     ],
   );
 }
@@ -374,11 +357,14 @@ export function usePurgedOrganizationRecovery(input: {
     input.userId ?? "signed-out",
     input.organizationId,
   );
-  const [state, setState] = useState<ScopedRecoveryState>(() =>
-    emptyRecoveryState(scopeKey),
+  const [state, dispatch] = useReducer(
+    transitionPurgeRecovery,
+    scopeKey,
+    idlePurgeRecoveryState,
   );
-  const currentState = stateForScope(state, scopeKey);
-  const targetOrganizationId = currentState.target?.organizationId ?? null;
+  const currentState = purgeRecoveryStateForScope(state, scopeKey);
+  const target = purgeRecoveryTarget(currentState);
+  const targetOrganizationId = target?.organizationId ?? null;
   const replacementBilling = useReplacementBilling(
     targetOrganizationId,
     tearleads,
@@ -387,12 +373,13 @@ export function usePurgedOrganizationRecovery(input: {
   const attemptedSignalRef = useRef<unknown>(null);
   const runRecovery = useRecoveryAttempt(
     useRecoveryAttemptInput({
+      billingReady: replacementBilling.view?.canSync ?? false,
       currentState,
+      dispatch,
       logError,
       organizationId: input.organizationId,
       persistSession,
       scopeKey,
-      setState,
       tearleads,
       userId: input.userId,
     }),
@@ -410,9 +397,7 @@ export function usePurgedOrganizationRecovery(input: {
 
   useEffect(() => {
     attemptedSignalRef.current = null;
-    setState((current) =>
-      current.scopeKey === scopeKey ? current : emptyRecoveryState(scopeKey),
-    );
+    dispatch({ scopeKey, type: "reset" });
   }, [scopeKey]);
 
   useEffect(() => {
@@ -426,7 +411,7 @@ export function usePurgedOrganizationRecovery(input: {
   const retry = useCallback(() => {
     void runRecovery();
   }, [runRecovery]);
-  const billingRefresh = currentState.target
+  const billingRefresh = target
     ? replacementBilling.refresh
     : input.sourceBilling.refresh;
   const refresh = useCallback(async () => {
@@ -434,17 +419,16 @@ export function usePurgedOrganizationRecovery(input: {
     await runRecovery();
   }, [billingRefresh, runRecovery]);
 
-  const active =
-    currentState.target !== null || (input.enabled && sourceIsPurged);
+  const active = target !== null || (input.enabled && sourceIsPurged);
   return {
     active,
-    billing: currentState.target ? replacementBilling : input.sourceBilling,
-    error: currentState.error,
+    billing: target ? replacementBilling : input.sourceBilling,
+    error: purgeRecoveryError(currentState),
     finalize: runRecovery,
     message: recoveryMessage(currentState),
-    recovering: currentState.recovering,
+    recovering: isPurgeRecoveryRunning(currentState),
     refresh,
-    replacement: currentState.target,
+    replacement: target,
     retry,
   };
 }

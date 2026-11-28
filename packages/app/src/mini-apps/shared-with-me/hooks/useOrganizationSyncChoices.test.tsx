@@ -89,3 +89,51 @@ test("a leave request that settles after an identity switch changes nothing", as
     runtimeSpy.mockRestore();
   }
 });
+
+test("ignores synchronous concurrent membership changes while one is in flight", async () => {
+  let calls = 0;
+  let settle: ((result: { readonly status: "updated" }) => void) | undefined;
+  const memberships = {
+    loadPausedOrganizationIds: async () => new Set<string>(),
+    refresh: async () => [],
+    setSyncPaused: () => {
+      calls += 1;
+      return new Promise<{ readonly status: "updated" }>((resolve) => {
+        settle = resolve;
+      });
+    },
+    subscribeToMemberships: () => () => undefined,
+    subscribeToSyncPauses: () => () => undefined,
+  };
+  const tearleads = {
+    organizations: { memberships },
+  } as unknown as ReturnType<typeof TearleadsProvider.useTearleads>;
+  const runtime = runtimeIn({});
+  const tearleadsSpy = spyOn(TearleadsProvider, "useTearleads").mockReturnValue(
+    tearleads,
+  );
+  const runtimeSpy = spyOn(
+    TearleadsProvider,
+    "useTearleadsRuntime",
+  ).mockReturnValue(runtime);
+
+  try {
+    const view = renderHook(() => useOrganizationSyncChoices());
+    let first: Promise<void> = Promise.resolve();
+    let second: Promise<void> = Promise.resolve();
+    act(() => {
+      first = view.result.current.setSyncPaused(ORGANIZATION_ID, true);
+      second = view.result.current.setSyncPaused(ORGANIZATION_ID, false);
+    });
+    expect(calls).toBe(1);
+
+    await act(async () => {
+      settle?.({ status: "updated" });
+      await Promise.all([first, second]);
+    });
+    expect(view.result.current.changingOrganizationId).toBeNull();
+  } finally {
+    tearleadsSpy.mockRestore();
+    runtimeSpy.mockRestore();
+  }
+});

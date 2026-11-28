@@ -9,7 +9,7 @@ import {
   type SyncSubscriptionOption,
 } from "@tearleads/client-sdk";
 import type { NativeSubscriptionStore } from "@tearleads/validators/billing";
-import { type RefObject, useCallback } from "react";
+import { type RefObject, useCallback, useLayoutEffect, useRef } from "react";
 import { useLog } from "../../../providers/logging/LogProvider";
 import {
   formatBillingPurchaseFailure,
@@ -88,12 +88,32 @@ export function useSubscribeAction({
   onAlreadyOwned: () => void;
 }): (option: SyncSubscriptionOption) => void {
   const { log, logError } = useLog();
+  const inFlightAttemptRef = useRef<{
+    readonly scope: BillingActionScope;
+  } | null>(null);
+  useLayoutEffect(() => {
+    if (!canSubscribe) {
+      inFlightAttemptRef.current = null;
+    }
+    return () => {
+      inFlightAttemptRef.current = null;
+    };
+  }, [canSubscribe, currentScope]);
+
   return useCallback(
     (option) => {
       const scope = currentScope;
-      if (!scopeMatches(scopeRef.current, scope) || !canSubscribe || !userId) {
+      if (
+        !scopeMatches(scopeRef.current, scope) ||
+        !canSubscribe ||
+        !userId ||
+        (inFlightAttemptRef.current !== null &&
+          scopeMatches(inFlightAttemptRef.current.scope, scope))
+      ) {
         return;
       }
+      const attempt = { scope };
+      inFlightAttemptRef.current = attempt;
       updateActionState(scope, (current) => ({
         ...current,
         busy: `subscribe:${option.packageId}`,
@@ -113,6 +133,10 @@ export function useSubscribeAction({
         updateActionState,
         userId,
         onAlreadyOwned,
+      }).finally(() => {
+        if (inFlightAttemptRef.current === attempt) {
+          inFlightAttemptRef.current = null;
+        }
       });
     },
     [

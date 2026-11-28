@@ -94,10 +94,12 @@ export interface Organizations {
   loadBillingForOrganization: (
     organizationId: string,
   ) => ReturnType<typeof loadOrganizationBilling>;
-  loadBillingHistory: () => ReturnType<typeof loadOrganizationBillingHistory>;
-  loadBillingManagementUrl: () => ReturnType<
-    typeof loadOrganizationBillingManagementUrl
-  >;
+  loadBillingHistory: (
+    organizationId?: string,
+  ) => ReturnType<typeof loadOrganizationBillingHistory>;
+  loadBillingManagementUrl: (
+    organizationId?: string,
+  ) => ReturnType<typeof loadOrganizationBillingManagementUrl>;
   /** Direct Stripe checkout (issue #1654): options, start at Pay, and cancel. */
   loadStripeCheckoutOptions: (
     organizationId?: string,
@@ -121,7 +123,9 @@ export interface Organizations {
     returnUrl: string,
     organizationId?: string,
   ) => Promise<StripeCheckoutSessionResponse | null>;
-  cancelStripeSubscription: () => ReturnType<typeof cancelStripeSubscription>;
+  cancelStripeSubscription: (
+    organizationId?: string,
+  ) => ReturnType<typeof cancelStripeSubscription>;
   /**
    * Changes the active Stripe subscription from the plan at
    * `currentSeatCount` (the one the admin saw) to the plan with `priceId`: a

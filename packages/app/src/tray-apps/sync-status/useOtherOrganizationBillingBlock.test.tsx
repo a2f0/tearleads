@@ -215,3 +215,33 @@ test("does not warn for another organization still inside its trial", async () =
   await waitFor(() => expect(gate.isBlocked).toBe(true));
   expect(result.current).toBe(false);
 });
+
+test("drops a stale billing response across an A -> B -> A session switch", async () => {
+  const gate = new SyncBillingGate();
+  const resolvers: Array<(value: OrganizationBilling | null) => void> = [];
+  const { result, rerender } = renderBlocked(
+    gate,
+    () =>
+      new Promise<OrganizationBilling | null>((resolve) => {
+        resolvers.push(resolve);
+      }),
+    "user-a",
+  );
+
+  act(() => gate.notifyPaymentRequired("custom-org"));
+  await waitFor(() => expect(resolvers).toHaveLength(1));
+
+  rerender({ identityKey: "user-b" });
+  await waitFor(() => expect(resolvers).toHaveLength(2));
+  rerender({ identityKey: "user-a" });
+  await waitFor(() => expect(resolvers).toHaveLength(3));
+
+  // Resolving the first session's stale "disabled" response must not poison
+  // the new user-a session, whose own read resolves as "local".
+  await act(async () => {
+    resolvers[2]?.(billing("custom-org", "local"));
+    resolvers[0]?.(billing("custom-org", "disabled"));
+  });
+
+  expect(result.current).toBe(false);
+});

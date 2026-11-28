@@ -7,6 +7,7 @@ import {
   getSyncBillingTierForSeatCount,
 } from "@tearleads/validators/billing";
 import type { StripeSyncOptionResponse } from "@tearleads/validators/response";
+import { useEffect } from "react";
 import {
   MiniAppActions,
   MiniAppButton,
@@ -261,9 +262,11 @@ const CONFIRM_LABELS: Readonly<Record<StripePlanDirection, string>> = {
 
 /** The confirmation an upgrade's charge, or a scheduled change, needs first. */
 function StripePlanConfirmation({
+  disabled,
   flow,
   renewsAtMs,
 }: {
+  readonly disabled: boolean;
   readonly flow: StripePlanChangeFlow;
   readonly renewsAtMs: number | null;
 }) {
@@ -288,10 +291,10 @@ function StripePlanConfirmation({
         {stripePlanNotice(state, renewsAtMs)}
       </MiniAppStatus>
       <MiniAppActions>
-        <MiniAppButton disabled={changing} onClick={flow.dismiss}>
+        <MiniAppButton disabled={disabled || changing} onClick={flow.dismiss}>
           {PLAN_CHANGE_LABELS.cancel}
         </MiniAppButton>
-        <MiniAppButton disabled={changing} onClick={flow.confirm}>
+        <MiniAppButton disabled={disabled || changing} onClick={flow.confirm}>
           {changing
             ? ORG_MANAGER_LABELS.billingChangingPlan
             : CONFIRM_LABELS[state.direction]}
@@ -332,6 +335,7 @@ function StripePlanRows({
 interface StripePlanSwitcherProps {
   readonly disabled: boolean;
   readonly minimumSeatCount: number | null;
+  readonly onBusyChange?: ((busy: boolean) => void) | undefined;
   readonly organizationId: string;
   readonly pendingSeatCount: number | null;
   readonly refresh: () => Promise<void>;
@@ -348,6 +352,7 @@ interface StripePlanSwitcherProps {
 export function BillingStripePlanSwitcher({
   billing,
   disabled,
+  onBusyChange,
   organizationId,
 }: {
   readonly billing: {
@@ -356,6 +361,7 @@ export function BillingStripePlanSwitcher({
     readonly view: OrganizationBillingView | null;
   };
   readonly disabled: boolean;
+  readonly onBusyChange?: (busy: boolean) => void;
   readonly organizationId: string;
 }) {
   const { view } = billing;
@@ -369,6 +375,7 @@ export function BillingStripePlanSwitcher({
       disabled={disabled}
       key={organizationId}
       minimumSeatCount={billing.billing?.activeMemberCount ?? null}
+      onBusyChange={onBusyChange}
       organizationId={organizationId}
       pendingSeatCount={view.pendingSeatCount}
       refresh={billing.refresh}
@@ -386,6 +393,7 @@ export function BillingStripePlanSwitcher({
 function StripePlanSwitcher({
   disabled,
   minimumSeatCount,
+  onBusyChange,
   organizationId,
   pendingSeatCount,
   refresh,
@@ -398,6 +406,13 @@ function StripePlanSwitcher({
     rosterSeatCount: minimumSeatCount,
     seatCount,
   });
+  const changing = flow.state.kind === "changing";
+  useEffect(() => {
+    onBusyChange?.(changing);
+    return () => {
+      onBusyChange?.(false);
+    };
+  }, [changing, onBusyChange]);
   const { offer } = flow;
   if (offer.status === "off" || offer.status === "loading") {
     return <MiniAppStatePanel busy title={ORG_MANAGER_LABELS.loadingBilling} />;
@@ -433,7 +448,11 @@ function StripePlanSwitcher({
         flow={flow}
         options={offer.options}
       />
-      <StripePlanConfirmation flow={flow} renewsAtMs={renewsAtMs} />
+      <StripePlanConfirmation
+        disabled={disabled}
+        flow={flow}
+        renewsAtMs={renewsAtMs}
+      />
     </>
   );
 }

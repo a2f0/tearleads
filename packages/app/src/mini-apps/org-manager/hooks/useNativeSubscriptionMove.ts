@@ -219,30 +219,73 @@ type NativeSubscriptionMoveExecution = Pick<
   readonly scope: BillingActionScope;
 };
 
+function nativeMoveCanCompleteActivation(input: {
+  readonly restoredOrganizationId: string;
+  readonly scope: BillingActionScope;
+  readonly scopeRef: BillingScopeRef;
+}): boolean {
+  const current = input.scopeRef.current;
+  return (
+    current.userId === input.scope.userId &&
+    (current.organizationId === input.scope.organizationId ||
+      current.organizationId === input.restoredOrganizationId)
+  );
+}
+
+function reportNativeMoveError(
+  input: NativeSubscriptionMoveExecution,
+  activatingOrganizationId: string | null,
+  error: unknown,
+): void {
+  const canReport =
+    nativeMoveIsCurrent(input) ||
+    (activatingOrganizationId !== null &&
+      nativeMoveCanCompleteActivation({
+        restoredOrganizationId: activatingOrganizationId,
+        scope: input.scope,
+        scopeRef: input.scopeRef,
+      }));
+  if (!canReport) return;
+  input.logError(formatBillingPurchaseFailure(error, false));
+  const targetScope = scopeMatches(input.scopeRef.current, input.scope)
+    ? input.scope
+    : input.scopeRef.current;
+  input.updateActionState(targetScope, (current) => ({
+    ...current,
+    actionError: nativeSubscriptionClaimErrorLabel(error),
+  }));
+}
+
 async function runNativeSubscriptionMove(
   input: NativeSubscriptionMoveExecution,
 ): Promise<void> {
+  let activatingOrganizationId: string | null = null;
   try {
     const restoredOrganization =
       await restoreClaimAndBindNativeSubscription(input);
-    if (!restoredOrganization) return;
-    if (nativeMoveIsCurrent(input)) {
-      await input.activateRestoredOrganization(restoredOrganization);
-      if (!nativeMoveIsCurrent(input)) return;
-      const completed = await input.completeRestoreOrganization(
-        restoredOrganization.organizationId,
-      );
-      if (!completed) {
-        throw new Error("Native subscription restore completion was lost");
-      }
+    if (!restoredOrganization || !nativeMoveIsCurrent(input)) return;
+    activatingOrganizationId = restoredOrganization.organizationId;
+    await input.activateRestoredOrganization(restoredOrganization);
+    // Activating switches the session to the restored organization and loads
+    // its billing, which updates scopeRef.organizationId and clears
+    // nativePurchaseAllowed. Completion must still run for the same user.
+    if (
+      !nativeMoveCanCompleteActivation({
+        restoredOrganizationId: restoredOrganization.organizationId,
+        scope: input.scope,
+        scopeRef: input.scopeRef,
+      })
+    ) {
+      return;
+    }
+    const completed = await input.completeRestoreOrganization(
+      restoredOrganization.organizationId,
+    );
+    if (!completed) {
+      throw new Error("Native subscription restore completion was lost");
     }
   } catch (error) {
-    if (!nativeMoveIsCurrent(input)) return;
-    input.logError(formatBillingPurchaseFailure(error, false));
-    input.updateActionState(input.scope, (current) => ({
-      ...current,
-      actionError: nativeSubscriptionClaimErrorLabel(error),
-    }));
+    reportNativeMoveError(input, activatingOrganizationId, error);
   } finally {
     if (input.attemptRef.current === input.attempt) {
       input.attemptRef.current = null;

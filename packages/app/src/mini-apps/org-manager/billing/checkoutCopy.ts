@@ -1,6 +1,19 @@
 import { BILLING_ERROR_CODES } from "@tearleads/validators/billing";
 import { ORG_MANAGER_LABELS } from "../labels";
 
+/** Copy for non-sync billing states and load retries in {@link BillingView}. */
+export const BILLING_STATUS_COPY = {
+  retryLoad: "Retry",
+  syncDeleting:
+    "Sync is off while this organization's remote data is being deleted.",
+  syncDisabled:
+    "Sync is paused because billing is inactive. Subscribe to resume syncing across devices.",
+  syncPurged:
+    "Remote sync data was permanently deleted. Local data stays on this device.",
+  syncTrialEnded:
+    "The free trial has ended. Subscribe to resume syncing across devices.",
+} as const;
+
 /**
  * The inline checkout's copy, and the mapping from the server's refusals to
  * it. Roster-policy copy stays in `ORG_MANAGER_LABELS`, which the native plan
@@ -78,7 +91,9 @@ export const PLAN_CHANGE_LABELS = {
   confirmKeep: "Keep this plan",
   confirmUpgrade: "Pay and upgrade",
   downgradeNotice: (name: string, renewsOn: string) =>
-    `Switch to ${name} at renewal on ${renewsOn}? You keep your current plan until then, with no credit for the rest of this period.`,
+    renewsOn
+      ? `Switch to ${name} at renewal on ${renewsOn}? You keep your current plan until then, with no credit for the rest of this period.`
+      : `Switch to ${name} at renewal? You keep your current plan until then, with no credit for the rest of this period.`,
   failed: "The plan could not be changed. Try again.",
   keepNotice: (name: string) =>
     `Keep ${name}? The smaller plan scheduled for renewal is cancelled.`,

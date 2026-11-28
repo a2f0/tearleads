@@ -1,7 +1,13 @@
-import { useCallback, useState } from "react";
+import { useCallback, useLayoutEffect, useRef, useState } from "react";
 import { useLog } from "../../../providers/logging/LogProvider";
 import { useTearleads } from "../../../providers/sdk/TearleadsProvider";
 import { ORG_MANAGER_LABELS } from "../labels";
+import {
+  type CancelSubscriptionEvent,
+  type CancelSubscriptionMachineState,
+  IDLE_CANCEL_SUBSCRIPTION,
+  transitionCancelSubscription,
+} from "../model/cancelSubscriptionMachine";
 
 /**
  * Cancels the org's sync subscription from inside the panel (issue #1654).
@@ -38,60 +44,146 @@ export interface CancelSubscriptionState {
   readonly confirm: () => void;
 }
 
+function projectCancelPhase(
+  state: CancelSubscriptionMachineState,
+): CancelPhase {
+  switch (state.status) {
+    case "idle":
+      return { kind: "idle" };
+    case "confirming":
+      return { kind: "confirming" };
+    case "cancelling":
+      return { kind: "cancelling" };
+    case "scheduled":
+      return { cancelAt: state.cancelAt, kind: "scheduled" };
+  }
+}
+
+async function executeStripeCancellation(input: {
+  readonly generationRef: { readonly current: number };
+  readonly logError: (message: string, cause?: unknown) => void;
+  readonly organizationId: string | undefined;
+  readonly refresh: () => Promise<void>;
+  readonly requestGeneration: number;
+  readonly send: (
+    event: CancelSubscriptionEvent,
+  ) => CancelSubscriptionMachineState;
+  readonly tearleads: ReturnType<typeof useTearleads>;
+}): Promise<void> {
+  try {
+    const result =
+      input.organizationId === undefined
+        ? await input.tearleads.organizations.cancelStripeSubscription()
+        : await input.tearleads.organizations.cancelStripeSubscription(
+            input.organizationId,
+          );
+    if (input.generationRef.current !== input.requestGeneration) {
+      return;
+    }
+    if (!result) {
+      input.send({
+        error: ORG_MANAGER_LABELS.billingCancelFailed,
+        type: "failed",
+      });
+      return;
+    }
+    input.send({ cancelAt: result.cancelAt, type: "scheduled" });
+  } catch (cancelError) {
+    if (input.generationRef.current !== input.requestGeneration) {
+      return;
+    }
+    input.logError("Failed to cancel the subscription", cancelError);
+    input.send({
+      error: ORG_MANAGER_LABELS.billingCancelFailed,
+      type: "failed",
+    });
+    return;
+  }
+  try {
+    await input.refresh();
+  } catch (refreshError) {
+    if (input.generationRef.current === input.requestGeneration) {
+      input.logError("Failed to refresh after cancelling", refreshError);
+    }
+  }
+}
+
 export function useCancelSubscription(input: {
+  readonly organizationId?: string;
   /** Re-reads billing so the panel reflects the scheduled end. */
   readonly refresh: () => Promise<void>;
+  readonly userId?: string | null;
 }): CancelSubscriptionState {
   const tearleads = useTearleads();
   const { logError } = useLog();
-  const [phase, setPhase] = useState<CancelPhase>({ kind: "idle" });
-  const [error, setError] = useState<string | null>(null);
-  const { refresh } = input;
+  const { organizationId, refresh, userId } = input;
+  const scopeKey = `${userId ?? ""}:${organizationId ?? ""}`;
+  const [scopedState, setScopedState] = useState<{
+    readonly scopeKey: string;
+    readonly state: CancelSubscriptionMachineState;
+  }>(() => ({ scopeKey, state: IDLE_CANCEL_SUBSCRIPTION }));
+  const machineRef = useRef<CancelSubscriptionMachineState>(
+    IDLE_CANCEL_SUBSCRIPTION,
+  );
+  const generationRef = useRef(0);
+
+  const send = useCallback(
+    (event: CancelSubscriptionEvent) => {
+      const next = transitionCancelSubscription(machineRef.current, event);
+      machineRef.current = next;
+      setScopedState({ scopeKey, state: next });
+      return next;
+    },
+    [scopeKey],
+  );
+
+  useLayoutEffect(() => {
+    generationRef.current += 1;
+    machineRef.current = IDLE_CANCEL_SUBSCRIPTION;
+    setScopedState((current) =>
+      current.scopeKey === scopeKey && current.state.status === "idle"
+        ? current
+        : { scopeKey, state: IDLE_CANCEL_SUBSCRIPTION },
+    );
+    return () => {
+      generationRef.current += 1;
+    };
+  }, [scopeKey]);
 
   const ask = useCallback(() => {
-    setPhase({ kind: "confirming" });
-    setError(null);
-  }, []);
+    send({ type: "ask" });
+  }, [send]);
 
   const dismiss = useCallback(() => {
-    setPhase({ kind: "idle" });
-    setError(null);
-  }, []);
+    send({ type: "dismiss" });
+  }, [send]);
 
   const confirm = useCallback(() => {
-    setPhase({ kind: "cancelling" });
-    setError(null);
-    void (async () => {
-      try {
-        const result = await tearleads.organizations.cancelStripeSubscription();
-        if (!result) {
-          // 404 / unconfigured: nothing to cancel for this org. Surfacing the
-          // generic failure is right — the admin cannot act on the difference,
-          // and silently returning to idle would look like the click was lost.
-          setPhase({ kind: "confirming" });
-          setError(ORG_MANAGER_LABELS.billingCancelFailed);
-          return;
-        }
-        // Cancelled. Move to the terminal state BEFORE refreshing: the
-        // cancellation has already succeeded, so a failing refresh (a read)
-        // must not fall into the catch and report the cancel as failed.
-        setPhase({ kind: "scheduled", cancelAt: result.cancelAt });
-      } catch (cancelError) {
-        logError("Failed to cancel the subscription", cancelError);
-        // Stay on the confirm step so the button they pressed is still there.
-        setPhase({ kind: "confirming" });
-        setError(ORG_MANAGER_LABELS.billingCancelFailed);
-        return;
-      }
-      // Access continues to period end, so the panel must re-read to reflect
-      // the scheduled end; its failure is not the cancel's failure.
-      try {
-        await refresh();
-      } catch (refreshError) {
-        logError("Failed to refresh after cancelling", refreshError);
-      }
-    })();
-  }, [logError, refresh, tearleads]);
+    const before = machineRef.current;
+    const next = send({ type: "confirm" });
+    if (before.status !== "confirming" || next.status !== "cancelling") {
+      return;
+    }
+    void executeStripeCancellation({
+      generationRef,
+      logError,
+      organizationId,
+      refresh,
+      requestGeneration: generationRef.current,
+      send,
+      tearleads,
+    });
+  }, [logError, organizationId, refresh, send, tearleads]);
 
-  return { phase, error, ask, dismiss, confirm };
+  const current =
+    scopedState.scopeKey === scopeKey
+      ? scopedState.state
+      : IDLE_CANCEL_SUBSCRIPTION;
+  return {
+    ask,
+    confirm,
+    dismiss,
+    error: current.status === "confirming" ? current.error : null,
+    phase: projectCancelPhase(current),
+  };
 }

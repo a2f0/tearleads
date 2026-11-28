@@ -27,6 +27,7 @@ import {
 } from "../labels";
 import "./BillingCheckout.css";
 import { BillingPlanSwitcher } from "./BillingPlanSwitcher";
+import { BILLING_STATUS_COPY } from "./checkoutCopy";
 
 /** Which action is currently in flight (`subscribe:<packageId>` while purchasing). */
 export type BillingBusyAction =
@@ -107,6 +108,7 @@ export interface BillingViewProps {
   readonly onStartTrial: () => void;
   readonly onSubscribe: (option: SyncSubscriptionOption) => void;
   readonly onRestore: () => void;
+  readonly onRetryBilling?: () => void;
   readonly onRetryOptions: () => void;
 }
 
@@ -129,7 +131,19 @@ function resolveBillingSyncLabel(view: OrganizationBillingView): string {
   if (view.syncSeatUnavailable) {
     return ORG_MANAGER_LABELS.billingSyncSeatUnavailable;
   }
-  return ORG_MANAGER_LABELS.billingSyncOff;
+  switch (view.status) {
+    case "deleting":
+      return BILLING_STATUS_COPY.syncDeleting;
+    case "purged":
+      return BILLING_STATUS_COPY.syncPurged;
+    case "disabled":
+    case "active":
+      return BILLING_STATUS_COPY.syncDisabled;
+    case "trialing":
+      return BILLING_STATUS_COPY.syncTrialEnded;
+    case "local":
+      return ORG_MANAGER_LABELS.billingSyncOff;
+  }
 }
 
 function BillingSeatSummary({ view }: { view: OrganizationBillingView }) {
@@ -305,6 +319,11 @@ function BillingAdminActions({
         {...props}
         currentSeatCount={view.isActive ? view.seatCount : null}
         pendingSeatCount={view.pendingSeatCount}
+        purchaseSectionHidden={
+          props.purchaseSectionHidden ||
+          view.status === "deleting" ||
+          view.status === "purged"
+        }
       />
 
       <MiniAppActions>
@@ -346,12 +365,27 @@ function BillingAdminActions({
 
 export function BillingView({ loading, view, ...rest }: BillingViewProps) {
   if (!view) {
-    return loading ? (
-      <MiniAppStatePanel busy title={ORG_MANAGER_LABELS.loadingBilling} />
-    ) : (
-      <MiniAppStatus className="org-manager-hint">
-        {ORG_MANAGER_LABELS.billingUnavailable}
-      </MiniAppStatus>
+    if (loading) {
+      return (
+        <MiniAppStatePanel busy title={ORG_MANAGER_LABELS.loadingBilling} />
+      );
+    }
+    return (
+      <MiniAppSection>
+        <MiniAppStatus
+          className={rest.error ? undefined : "org-manager-hint"}
+          tone={rest.error ? "error" : undefined}
+        >
+          {rest.error ?? ORG_MANAGER_LABELS.billingUnavailable}
+        </MiniAppStatus>
+        {rest.onRetryBilling ? (
+          <MiniAppActions>
+            <MiniAppButton onClick={rest.onRetryBilling} type="button">
+              {BILLING_STATUS_COPY.retryLoad}
+            </MiniAppButton>
+          </MiniAppActions>
+        ) : null}
+      </MiniAppSection>
     );
   }
 

@@ -59,7 +59,6 @@ export function readCheckoutAppearance(
   probe.style.borderColor = "var(--app-control-border, var(--color-hairline))";
   probe.style.borderTopLeftRadius = "var(--app-radius-control, 0px)";
   probe.style.outlineColor = "var(--color-danger)";
-  probe.style.caretColor = "var(--emphasis-surface)";
   probe.style.fontFamily = "var(--tearleads-font-family)";
   probe.style.fontSize = "var(--font-size-md)";
   probe.style.paddingTop = "var(--control-padding-block)";
@@ -83,7 +82,10 @@ export function readCheckoutAppearance(
       // secondary styling apply.
       colorTextSecondary: text,
       colorDanger: firstNonEmpty(computed.outlineColor, FALLBACK.colorDanger),
-      colorPrimary: firstNonEmpty(computed.caretColor, FALLBACK.colorPrimary),
+      // `--emphasis-surface` is a subtle low-contrast background chip in dark
+      // and dusk themes; use the high-contrast foreground color so Stripe's
+      // focus rings, active tabs, and interactive accents remain legible.
+      colorPrimary: text,
       colorBorder: firstNonEmpty(computed.borderTopColor, FALLBACK.colorBorder),
       fontFamily: firstNonEmpty(computed.fontFamily, FALLBACK.fontFamily),
       fontSizeBase: firstNonEmpty(computed.fontSize, FALLBACK.fontSizeBase),

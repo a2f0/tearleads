@@ -92,8 +92,10 @@ function useScopedChange(scopeKey: unknown) {
   >(null);
   const [error, setError] = useState<string | null>(null);
   const scopeRef = useRef(scopeKey);
+  const inFlightAttemptRef = useRef<symbol | null>(null);
   useEffect(() => {
     scopeRef.current = scopeKey;
+    inFlightAttemptRef.current = null;
     setChangingOrganizationId(null);
     setError(null);
   }, [scopeKey]);
@@ -103,6 +105,9 @@ function useScopedChange(scopeKey: unknown) {
       organizationId: string,
       change: (isCurrent: () => boolean) => Promise<string | null>,
     ) => {
+      if (inFlightAttemptRef.current !== null) return;
+      const attempt = Symbol("org-sync-choice");
+      inFlightAttemptRef.current = attempt;
       const startedIn = scopeRef.current;
       const isCurrent = () => scopeRef.current === startedIn;
       setChangingOrganizationId(organizationId);
@@ -112,6 +117,10 @@ function useScopedChange(scopeKey: unknown) {
         message = await change(isCurrent);
       } catch {
         message = SHARED_WITH_ME_LABELS.syncChangeFailed;
+      } finally {
+        if (inFlightAttemptRef.current === attempt) {
+          inFlightAttemptRef.current = null;
+        }
       }
       if (!isCurrent()) return;
       setError(message);

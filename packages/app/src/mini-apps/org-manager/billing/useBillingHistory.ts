@@ -33,7 +33,8 @@ export function useBillingHistory(
     enabled,
     load: async () => {
       try {
-        const history = await tearleads.organizations.loadBillingHistory();
+        const history =
+          await tearleads.organizations.loadBillingHistory(organizationId);
         const scoped =
           history?.organizationId === organizationId ? history : null;
         return {
