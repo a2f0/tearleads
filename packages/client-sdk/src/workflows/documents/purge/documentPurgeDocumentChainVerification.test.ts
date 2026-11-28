@@ -131,7 +131,9 @@ test("signed purge history uses retained group evidence after group deletion", a
         resolveUserKey,
       }),
     ).resolves.toMatchObject({
-      manifestHash: fixture.proof.documentManifest.manifestHash,
+      documentManifest: {
+        manifestHash: fixture.proof.documentManifest.manifestHash,
+      },
     });
   } finally {
     close();

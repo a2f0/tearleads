@@ -6,6 +6,7 @@ import {
 import type { DecryptDocumentAttachmentBlobInput } from "../../../data/blobs/attachments/types";
 import { readCanonicalRecord } from "../../../data/keying/canonicalJson";
 import {
+  collectDocumentManifestFloorHashes,
   type DocumentWriterProjectionAuthorization,
   type ProjectionUserKeyResolver,
   readAccessEvent,
@@ -66,6 +67,11 @@ export async function assertAttachmentBindingVerified(input: {
     dependencyManifestHashes: event.dependencyManifestHashes.filter(
       (hash) => hash !== input.binding.documentManifestHash,
     ),
+    floorManifestHashes: collectDocumentManifestFloorHashes({
+      headManifest: documentManifest,
+      verifiedByHash: input.authorization.documentManifestByHash,
+    }),
+    label: "Attachment binding event",
   });
   const verified = await verifyAttachmentBindingEvent({
     authorizationMembership: "referenced",

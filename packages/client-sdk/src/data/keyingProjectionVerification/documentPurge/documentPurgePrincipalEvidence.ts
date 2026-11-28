@@ -13,6 +13,7 @@ import type { DocumentPurgeProofResponse } from "@tearleads/validators/response"
 import { parseOrganizationAuthorityDescriptor } from "../../principalContracts/organizationAuthorityDescriptor";
 import { verifyStandaloneAccessEventBundle } from "../checkpoints/bundleVerification";
 import type { ProjectionCheckpointContext } from "../checkpoints/checkpointContext";
+import { assertContainerHeadsDescendFromFloors } from "../document/documentDependencyPaths";
 import type { PrincipalPolicyCache, ProjectionUserKeyResolver } from "../types";
 import { verifyPurgeDocumentManifest } from "./documentPurgeDocumentChainVerification";
 
@@ -107,6 +108,7 @@ async function authenticateDocumentPurgeEvent(input: {
   readonly documentManifest:
     | VerifiedDocumentLinkSetManifest
     | VerifiedDocumentLinkSetSnapshot;
+  readonly documentManifestFloorHashes: readonly string[];
   readonly expectedDocumentId: string;
   readonly purgeEvent: DocumentPurgeProofResponse["purgeEvent"];
   readonly policyEvidence: DocumentPurgeProofResponse["policyEvidence"];
@@ -142,6 +144,19 @@ async function authenticateDocumentPurgeEvent(input: {
     principalPolicies,
   });
   if (!verified.ok) throw verified.error;
+  if (input.documentManifestFloorHashes.length > 0) {
+    assertContainerHeadsDescendFromFloors({
+      citedByContainerId: new Map(
+        input.authorizingContainerPath.map((head) => [
+          head.state.containerId,
+          head,
+        ]),
+      ),
+      floorManifestHashes: input.documentManifestFloorHashes,
+      label: "Document purge event",
+      manifestsByHash: input.verifiedContainerManifests,
+    });
+  }
   return {
     principalPolicies: [...input.authorizationEvidence],
     purgeEventHash: verified.value.eventHash,
@@ -170,22 +185,24 @@ export async function authenticateDocumentPurgeArtifacts(input: {
     string,
     VerifiedContainerAccessManifest
   >();
-  const documentManifest = await verifyPurgeDocumentManifest({
-    authorizationEvidence: input.authorizationEvidence,
-    checkpointContext: input.checkpointContext,
-    containerPathByManifestHash: input.containerPathByManifestHash,
-    enforceLocalCheckpoints: input.enforceLocalCheckpoints,
-    principalPolicyCache: input.principalPolicyCache,
-    proof: input.proof,
-    resolveUserKey: input.resolveUserKey,
-    usedContainerManifests,
-  });
+  const { documentManifest, floorManifestHashes } =
+    await verifyPurgeDocumentManifest({
+      authorizationEvidence: input.authorizationEvidence,
+      checkpointContext: input.checkpointContext,
+      containerPathByManifestHash: input.containerPathByManifestHash,
+      enforceLocalCheckpoints: input.enforceLocalCheckpoints,
+      principalPolicyCache: input.principalPolicyCache,
+      proof: input.proof,
+      resolveUserKey: input.resolveUserKey,
+      usedContainerManifests,
+    });
   return {
     documentManifest,
     ...(await authenticateDocumentPurgeEvent({
       authorizationEvidence: input.authorizationEvidence,
       authorizingContainerPath: input.authorizingContainerPath,
       documentManifest,
+      documentManifestFloorHashes: floorManifestHashes,
       expectedDocumentId: input.expectedDocumentId,
       purgeEvent: input.proof.purgeEvent,
       policyEvidence: input.proof.policyEvidence,

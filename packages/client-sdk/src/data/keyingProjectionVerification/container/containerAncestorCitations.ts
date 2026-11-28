@@ -198,7 +198,7 @@ export function verifiedCitedHead(input: {
  * predecessor of a verified manifest was verified with it, so a hop that is
  * not in the verified set means the chain was not served.
  */
-function descendsFrom(
+export function descendsFrom(
   verifiedByHash: ReadonlyMap<string, VerifiedContainerAccessManifest>,
   head: VerifiedContainerAccessManifest,
   floor: VerifiedContainerAccessManifest,

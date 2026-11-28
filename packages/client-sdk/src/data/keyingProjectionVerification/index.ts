@@ -1,7 +1,10 @@
 import { requireTrustedUserIdentityResolver } from "../trustedUserIdentity";
 import type { ProjectionUserKeyResolver } from "./types";
 
-export { resolveEventContainerPaths } from "./document/documentDependencyPaths";
+export {
+  collectDocumentManifestFloorHashes,
+  resolveEventContainerPaths,
+} from "./document/documentDependencyPaths";
 export {
   readAccessEvent,
   readRecordString,

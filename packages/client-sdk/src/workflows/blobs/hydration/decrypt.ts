@@ -36,12 +36,12 @@ import type { DocumentWriterProjectionAuthorization } from "../../../data/keying
 import {
   readRecordString,
   requireProjectionUserKeyResolver,
-  resolveEventContainerPaths,
 } from "../../../data/keyingProjectionVerification";
 
 import { assertAttachmentBindingVerified } from "../verification/attachmentBindingVerification";
 import { assertBlobWrapScopeVerified } from "../verification/verifiedWrapScope";
 import { decryptBlobChunks } from "./blobChunkDecryption";
+import { resolveAnchoredBlobWriteContainerPaths } from "./blobWriteAuthorizationAnchor";
 
 async function assertBlobEncryptionMetadata(input: {
   readonly contentKeyBundle: DecryptDocumentAttachmentBlobInput["binding"]["contentKeyBundle"];
@@ -149,6 +149,7 @@ export async function prepareDocumentAttachmentBlobDecryption({
   await assertBlobWriteHeaderVerified({
     authorization: documentAuthorization,
     binding,
+    documentId,
     encrypted,
     organizationId,
     resolveProjectionUserKey: requiredResolveProjectionUserKey,
@@ -332,6 +333,7 @@ function writeAuthorizationWithTargets(
 async function assertBlobWriteHeaderVerified(input: {
   readonly authorization: DocumentWriterProjectionAuthorization | undefined;
   readonly binding: DecryptDocumentAttachmentBlobInput["binding"];
+  readonly documentId: string;
   readonly encrypted: BlobEncryptedBytesHeader;
   readonly organizationId: string;
   readonly resolveProjectionUserKey: ReturnType<
@@ -373,11 +375,13 @@ async function assertBlobWriteHeaderVerified(input: {
   const verified = await verifyWriteHeader({
     authorizationMembership: "referenced",
     blobAuthorization: {
-      authorizingContainerPaths: resolveEventContainerPaths({
-        containerPathByManifestHash:
-          input.authorization.containerPathByManifestHash,
+      authorizingContainerPaths: resolveAnchoredBlobWriteContainerPaths({
+        authorization: input.authorization,
+        blobKekTargets,
         dependencyManifestHashes: header.dependencyManifestHashes,
-      }).dependencyContainerPaths,
+        documentId: input.documentId,
+        organizationId: input.organizationId,
+      }),
       blobKekTargets,
       principalPolicies: input.authorization.principalPolicies,
     },

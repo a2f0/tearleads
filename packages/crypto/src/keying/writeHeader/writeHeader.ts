@@ -1,7 +1,7 @@
-import { base64ToBytes, bytesToBase64 } from "@tearleads/encoding";
+import { bytesToBase64 } from "@tearleads/encoding";
 import { toFingerprint } from "../../primitives/fingerprint";
 import { sign } from "../../signing/sign";
-import { verify } from "../../signing/verify";
+import { decodeCanonicalSignature, verify } from "../../signing/verify";
 import {
   computeKeyingDomainHash,
   encodeDomainPayload,
@@ -384,13 +384,8 @@ export async function verifyWriteHeader({
     // A signature is its bytes in canonical base64 and nothing more. The
     // decoder forgives whitespace, which would let a header that verifies
     // carry any amount of it.
-    let signature: Uint8Array;
-    try {
-      signature = base64ToBytes(normalizedHeader.signature);
-    } catch {
-      throwVerification("signature_mismatch", "write header signature invalid");
-    }
-    if (bytesToBase64(signature) !== normalizedHeader.signature) {
+    const signature = decodeCanonicalSignature(normalizedHeader.signature);
+    if (!signature) {
       throwVerification("signature_mismatch", "write header signature invalid");
     }
 

@@ -32,7 +32,10 @@ import type {
   ProjectionUserKeyResolver,
   ReferencedPrincipalPolicyWarmer,
 } from "../types";
-import { resolveEventContainerPaths } from "./documentDependencyPaths";
+import {
+  collectDocumentManifestFloorHashes,
+  resolveEventContainerPaths,
+} from "./documentDependencyPaths";
 import {
   collectDocumentManifestPrincipalPolicies,
   recordUsedDocumentContainerManifests,
@@ -69,6 +72,9 @@ export async function verifyDocumentManifestBundle(input: {
   >;
   readonly checkpointContext: ProjectionCheckpointContext;
   readonly enforceLocalCheckpoint: boolean;
+  readonly floorsByDocumentHash?:
+    | Map<string, Map<string, VerifiedContainerAccessManifest>>
+    | undefined;
   readonly label: string;
   readonly principalPolicyCache: PrincipalPolicyCache;
   readonly resolveUserKey: ProjectionUserKeyResolver;
@@ -115,6 +121,113 @@ export async function verifyDocumentManifestBundle(input: {
   return verified;
 }
 
+function seedFallbackDocumentFloors(input: {
+  readonly containerPathByManifestHash: ReadonlyMap<
+    string,
+    readonly VerifiedContainerAccessManifest[]
+  >;
+  readonly fallbackFloorManifestHashes: readonly string[];
+  readonly target: Map<string, VerifiedContainerAccessManifest>;
+}): void {
+  const manifestsByHash = new Map<string, VerifiedContainerAccessManifest>();
+  for (const path of input.containerPathByManifestHash.values()) {
+    for (const manifest of path) {
+      manifestsByHash.set(manifest.manifestHash, manifest);
+    }
+  }
+  // `fallbackFloorManifestHashes` walks from newest manifest back to genesis,
+  // so keeping the first head seen per container preserves the highest floor.
+  for (const hash of input.fallbackFloorManifestHashes) {
+    const head = manifestsByHash.get(hash);
+    if (!head) {
+      throw new KeyingVerificationError(
+        "missing_dependency",
+        `Document manifest history is missing container manifest ${hash} required to seed lineage floors`,
+      );
+    }
+    if (!input.target.has(head.state.containerId)) {
+      input.target.set(head.state.containerId, head);
+    }
+  }
+}
+
+function recordDocumentManifestFloors(input: {
+  readonly containerPathByManifestHash: ReadonlyMap<
+    string,
+    readonly VerifiedContainerAccessManifest[]
+  >;
+  readonly dependencyContainerPaths: readonly (readonly VerifiedContainerAccessManifest[])[];
+  readonly fallbackFloorManifestHashes?: readonly string[] | undefined;
+  readonly floorsByDocumentHash:
+    | Map<string, Map<string, VerifiedContainerAccessManifest>>
+    | undefined;
+  readonly manifestHash: string;
+  readonly previousFloors:
+    | ReadonlyMap<string, VerifiedContainerAccessManifest>
+    | undefined;
+}): void {
+  if (!input.floorsByDocumentHash) return;
+  const nextFloors = new Map(input.previousFloors);
+  if (!input.previousFloors && input.fallbackFloorManifestHashes?.length) {
+    seedFallbackDocumentFloors({
+      containerPathByManifestHash: input.containerPathByManifestHash,
+      fallbackFloorManifestHashes: input.fallbackFloorManifestHashes,
+      target: nextFloors,
+    });
+  }
+  // Each cited dependency hash produces one path ending at that cited head,
+  // matching the exact directly-cited set walked by collectDocumentManifestFloorHashes.
+  for (const path of input.dependencyContainerPaths) {
+    const leaf = path.at(-1);
+    if (leaf) {
+      nextFloors.set(leaf.state.containerId, leaf);
+    }
+  }
+  input.floorsByDocumentHash.set(input.manifestHash, nextFloors);
+}
+
+function resolveDocumentEventContainerPaths(input: {
+  readonly body: ReturnType<typeof readDocumentAccessEventBody>;
+  readonly bundleInput: Parameters<typeof verifyDocumentManifestBundle>[0];
+  readonly dependencyManifestHashes: readonly string[];
+  readonly previousManifest: ReturnType<
+    typeof requireVerifiedDocumentPredecessor
+  >;
+}) {
+  const verifiedPrevious = input.previousManifest
+    ? input.bundleInput.verifiedByHash.get(input.previousManifest.manifestHash)
+    : undefined;
+  // Look up seeded floors by previousManifest.manifestHash directly so a
+  // checkpoint-pinned predecessor in trustedPredecessorByHash also enforces
+  // its cited container head floors on successors.
+  const previousFloors = input.previousManifest
+    ? input.bundleInput.floorsByDocumentHash?.get(
+        input.previousManifest.manifestHash,
+      )
+    : undefined;
+  const floorManifestHashes =
+    !previousFloors && verifiedPrevious
+      ? collectDocumentManifestFloorHashes({
+          headManifest: verifiedPrevious,
+          trustedPredecessorByHash: input.bundleInput.trustedPredecessorByHash,
+          verifiedByHash: input.bundleInput.verifiedByHash,
+        })
+      : undefined;
+  return {
+    floorManifestHashes,
+    previousFloors,
+    ...resolveEventContainerPaths({
+      containerPathByManifestHash:
+        input.bundleInput.containerPathByManifestHash,
+      dependencyManifestHashes: input.dependencyManifestHashes,
+      floorByContainerId: previousFloors,
+      floorManifestHashes,
+      label: input.bundleInput.label,
+      targetManifestHash: input.body.containerManifestHash,
+    }),
+  };
+}
+
 async function verifyFreshDocumentManifestBundle(
   input: Parameters<typeof verifyDocumentManifestBundle>[0],
 ): Promise<VerifiedDocumentLinkSetManifest> {
@@ -133,12 +246,17 @@ async function verifyFreshDocumentManifestBundle(
     event.body,
     `${input.label} event body`,
   );
-  const { dependencyContainerPaths, targetContainerPath } =
-    resolveEventContainerPaths({
-      containerPathByManifestHash: input.containerPathByManifestHash,
-      dependencyManifestHashes: event.event.dependencyManifestHashes,
-      targetManifestHash: body.containerManifestHash,
-    });
+  const {
+    dependencyContainerPaths,
+    floorManifestHashes,
+    previousFloors,
+    targetContainerPath,
+  } = resolveDocumentEventContainerPaths({
+    body,
+    bundleInput: input,
+    dependencyManifestHashes: event.event.dependencyManifestHashes,
+    previousManifest,
+  });
   const principalPolicies = await collectDocumentManifestPrincipalPolicies({
     authorizationEvidence: input.authorizationEvidence,
     checkpointContext: input.checkpointContext,
@@ -184,6 +302,14 @@ async function verifyFreshDocumentManifestBundle(
   });
   assertVerifiedState(input, verified.value);
   input.verifiedByHash.set(input.bundle.manifestHash, verified.value);
+  recordDocumentManifestFloors({
+    containerPathByManifestHash: input.containerPathByManifestHash,
+    dependencyContainerPaths,
+    fallbackFloorManifestHashes: floorManifestHashes,
+    floorsByDocumentHash: input.floorsByDocumentHash,
+    manifestHash: input.bundle.manifestHash,
+    previousFloors,
+  });
   recordVerifiedBundleBytes(verified.value, input.bundle);
 
   return verified.value;
@@ -231,6 +357,10 @@ export async function verifyDocumentProjectionManifests(
   }
 
   const verifiedByHash = new Map<string, VerifiedDocumentLinkSetManifest>();
+  const floorsByDocumentHash = new Map<
+    string,
+    Map<string, VerifiedContainerAccessManifest>
+  >();
   for (let index = history.length - 1; index >= 0; index -= 1) {
     const bundle = history[index];
     if (!bundle) {
@@ -247,6 +377,7 @@ export async function verifyDocumentProjectionManifests(
       checkpointContext: input.checkpointContext,
       containerPathByManifestHash: input.containerPathByManifestHash,
       enforceLocalCheckpoint: false,
+      floorsByDocumentHash,
       label: `Document writer projection manifest history[${index}]`,
       principalPolicyCache: input.principalPolicyCache,
       resolveUserKey: input.resolveUserKey,
@@ -263,6 +394,7 @@ export async function verifyDocumentProjectionManifests(
     checkpointContext: input.checkpointContext,
     containerPathByManifestHash: input.containerPathByManifestHash,
     enforceLocalCheckpoint: true,
+    floorsByDocumentHash,
     label: "Document writer projection",
     principalPolicyCache: input.principalPolicyCache,
     resolveUserKey: input.resolveUserKey,

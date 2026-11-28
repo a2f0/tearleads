@@ -1,9 +1,121 @@
 import {
   KeyingVerificationError,
   type VerifiedContainerAccessManifest,
+  type VerifiedDocumentLinkSetManifest,
+  type VerifiedDocumentLinkSetSnapshot,
 } from "@tearleads/crypto";
 import { MAX_CONTAINER_PATH_LENGTH } from "@tearleads/validators/util";
-import { assertCitedAncestorsDoNotRegress } from "../container/containerAncestorCitations";
+import {
+  assertCitedAncestorsDoNotRegress,
+  descendsFrom,
+} from "../container/containerAncestorCitations";
+
+/**
+ * Collects every container manifest hash cited by `headManifest` and any of
+ * its verified predecessors in `verifiedByHash`. Each such hash is a signed
+ * statement proving that container head already existed at or before this
+ * document manifest, so later transitions, writes, bindings, and purges
+ * cannot regress that container to an older epoch or a same-epoch fork.
+ */
+export function collectDocumentManifestFloorHashes(input: {
+  readonly headManifest: Pick<
+    VerifiedDocumentLinkSetManifest,
+    "manifestHash" | "state" | "event"
+  >;
+  readonly trustedPredecessorByHash?:
+    | ReadonlyMap<string, VerifiedDocumentLinkSetSnapshot>
+    | undefined;
+  readonly verifiedByHash: ReadonlyMap<string, VerifiedDocumentLinkSetManifest>;
+}): string[] {
+  const floors = new Set<string>();
+  const visited = new Set<string>();
+  let current:
+    | Pick<VerifiedDocumentLinkSetManifest, "manifestHash" | "state" | "event">
+    | undefined = input.headManifest;
+  while (current && !visited.has(current.manifestHash)) {
+    visited.add(current.manifestHash);
+    for (const hash of current.event.event.dependencyManifestHashes) {
+      floors.add(hash);
+    }
+    const previousHash: string | null = current.state.previousManifestHash;
+    if (previousHash === null) {
+      break;
+    }
+    const previous = input.verifiedByHash.get(previousHash);
+    if (!previous) {
+      if (input.trustedPredecessorByHash?.has(previousHash)) {
+        break;
+      }
+      throw new KeyingVerificationError(
+        "missing_dependency",
+        `Document manifest history is missing predecessor ${previousHash} required to verify lineage floors`,
+      );
+    }
+    current = previous;
+  }
+  return [...floors];
+}
+
+function assertHeadDescendsFromFloor(input: {
+  readonly citedHead: VerifiedContainerAccessManifest | undefined;
+  readonly floor: VerifiedContainerAccessManifest | undefined;
+  readonly label: string;
+  readonly manifestsByHash: ReadonlyMap<
+    string,
+    VerifiedContainerAccessManifest
+  >;
+}): void {
+  const { citedHead, floor } = input;
+  if (!citedHead || !floor || citedHead.manifestHash === floor.manifestHash) {
+    return;
+  }
+  if (!descendsFrom(input.manifestsByHash, citedHead, floor)) {
+    throw new KeyingVerificationError(
+      "rollback",
+      `${input.label} cites a head of container ${citedHead.state.containerId} that does not descend from the head an earlier signed document statement already proved current`,
+    );
+  }
+}
+
+export function assertContainerHeadsDescendFromFloors(input: {
+  readonly citedByContainerId: ReadonlyMap<
+    string,
+    VerifiedContainerAccessManifest
+  >;
+  readonly floorByContainerId?:
+    | ReadonlyMap<string, VerifiedContainerAccessManifest>
+    | undefined;
+  readonly floorManifestHashes?: readonly string[] | undefined;
+  readonly label: string;
+  readonly manifestsByHash: ReadonlyMap<
+    string,
+    VerifiedContainerAccessManifest
+  >;
+}): void {
+  for (const [containerId, citedHead] of input.citedByContainerId) {
+    assertHeadDescendsFromFloor({
+      citedHead,
+      floor: input.floorByContainerId?.get(containerId),
+      label: input.label,
+      manifestsByHash: input.manifestsByHash,
+    });
+  }
+  for (const floorHash of input.floorManifestHashes ?? []) {
+    const floor = input.manifestsByHash.get(floorHash);
+    if (!floor) {
+      throw new KeyingVerificationError(
+        "missing_dependency",
+        `${input.label} is missing container manifest ${floorHash} required to verify lineage floors`,
+      );
+    }
+    assertHeadDescendsFromFloor({
+      citedHead: input.citedByContainerId.get(floor.state.containerId),
+      floor,
+      label: input.label,
+      manifestsByHash: input.manifestsByHash,
+    });
+  }
+}
 
 /**
  * Rebuild historical authorization from the event's signed heads, not from
@@ -19,6 +131,11 @@ export function resolveEventContainerPaths(input: {
     readonly VerifiedContainerAccessManifest[]
   >;
   readonly dependencyManifestHashes: readonly string[];
+  readonly floorByContainerId?:
+    | ReadonlyMap<string, VerifiedContainerAccessManifest>
+    | undefined;
+  readonly floorManifestHashes?: readonly string[] | undefined;
+  readonly label?: string | undefined;
   readonly targetManifestHash?: string;
 }): {
   dependencyContainerPaths: VerifiedContainerAccessManifest[][];
@@ -46,6 +163,15 @@ export function resolveEventContainerPaths(input: {
       );
     }
     cited.set(manifest.state.containerId, manifest);
+  }
+  if (input.floorByContainerId?.size || input.floorManifestHashes?.length) {
+    assertContainerHeadsDescendFromFloors({
+      citedByContainerId: cited,
+      floorByContainerId: input.floorByContainerId,
+      floorManifestHashes: input.floorManifestHashes,
+      label: input.label ?? "Document event",
+      manifestsByHash: manifests,
+    });
   }
   const dependencyContainerPaths = [...cited.values()].map((leaf) => {
     const reversed: VerifiedContainerAccessManifest[] = [];

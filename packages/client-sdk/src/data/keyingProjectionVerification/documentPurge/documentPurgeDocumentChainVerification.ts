@@ -23,6 +23,7 @@ import {
   type ProjectionCheckpointContext,
 } from "../checkpoints/checkpointContext";
 import { loadManifestCheckpointVerification } from "../checkpoints/manifestCheckpointVerification";
+import { collectDocumentManifestFloorHashes } from "../document/documentDependencyPaths";
 import { verifyDocumentManifestBundle } from "../document/documentManifestVerification";
 import { readAccessManifest, readDocumentAccessEventBody } from "../readers";
 import type { PrincipalPolicyCache, ProjectionUserKeyResolver } from "../types";
@@ -75,20 +76,19 @@ async function verifyPinnedChainEndpoint(input: {
 }
 
 async function recordSnapshotContainerEvidence(input: {
+  readonly bundle: AccessManifestBundleWireResponse;
   readonly containerPathByManifestHash: ReadonlyMap<
     string,
     readonly VerifiedContainerAccessManifest[]
   >;
   readonly manifest: VerifiedDocumentLinkSetSnapshot;
-  readonly proof: DocumentPurgeProofResponse;
   readonly resolveUserKey: ProjectionUserKeyResolver;
   readonly usedContainerManifests?:
     | Map<string, VerifiedContainerAccessManifest>
     | undefined;
-}): Promise<void> {
-  if (!input.usedContainerManifests) return;
+}): Promise<string[]> {
   const event = await verifyAccessEventBundle({
-    bundle: input.proof.documentManifest,
+    bundle: input.bundle,
     label: "Document purge manifest snapshot",
     resolveUserKey: input.resolveUserKey,
   });
@@ -106,16 +106,49 @@ async function recordSnapshotContainerEvidence(input: {
     ...event.event.dependencyManifestHashes,
     body.containerManifestHash,
   ];
-  for (const manifestHash of manifestHashes) {
-    for (const containerManifest of input.containerPathByManifestHash.get(
-      manifestHash,
-    ) ?? []) {
-      input.usedContainerManifests.set(
-        containerManifest.manifestHash,
-        containerManifest,
-      );
+  if (input.usedContainerManifests) {
+    for (const manifestHash of manifestHashes) {
+      for (const containerManifest of input.containerPathByManifestHash.get(
+        manifestHash,
+      ) ?? []) {
+        input.usedContainerManifests.set(
+          containerManifest.manifestHash,
+          containerManifest,
+        );
+      }
     }
   }
+  // Snapshot/checkpoint endpoints intentionally truncate earlier predecessors
+  // already verified by this device when the local checkpoint was recorded;
+  // floors on this path therefore anchor at the pinned snapshot's citations.
+  return [...event.event.dependencyManifestHashes];
+}
+
+function buildFloorMapFromHashes(input: {
+  readonly containerPathByManifestHash: ReadonlyMap<
+    string,
+    readonly VerifiedContainerAccessManifest[]
+  >;
+  readonly floorHashes: readonly string[];
+}): Map<string, VerifiedContainerAccessManifest> {
+  const manifestsByHash = new Map<string, VerifiedContainerAccessManifest>();
+  for (const path of input.containerPathByManifestHash.values()) {
+    for (const manifest of path) {
+      manifestsByHash.set(manifest.manifestHash, manifest);
+    }
+  }
+  const floors = new Map<string, VerifiedContainerAccessManifest>();
+  for (const hash of input.floorHashes) {
+    const head = manifestsByHash.get(hash);
+    if (!head) {
+      throw new KeyingVerificationError(
+        "missing_dependency",
+        `Document purge checkpoint endpoint is missing container manifest ${hash} required for lineage floors`,
+      );
+    }
+    floors.set(head.state.containerId, head);
+  }
+  return floors;
 }
 
 async function verifyPurgeChainEndpoint(
@@ -124,6 +157,10 @@ async function verifyPurgeChainEndpoint(
     readonly bundlesByHash: ReadonlyMap<
       string,
       AccessManifestBundleWireResponse
+    >;
+    readonly floorsByDocumentHash: Map<
+      string,
+      Map<string, VerifiedContainerAccessManifest>
     >;
     readonly verifiedByHash: Map<string, VerifiedDocumentLinkSetManifest>;
   },
@@ -155,6 +192,67 @@ async function verifyPurgeChainEndpoint(
   });
 }
 
+function indexPurgeManifestBundles(
+  proof: DocumentPurgeProofResponse,
+): Map<string, AccessManifestBundleWireResponse> {
+  const bundlesByHash = new Map<string, AccessManifestBundleWireResponse>();
+  addBundleByHash(
+    bundlesByHash,
+    proof.documentManifest,
+    "Document purge manifest",
+  );
+  for (const [index, bundle] of proof.documentManifestPredecessors.entries()) {
+    addBundleByHash(
+      bundlesByHash,
+      bundle,
+      `Document purge predecessor[${index}]`,
+    );
+  }
+  return bundlesByHash;
+}
+
+async function seedPinnedEndpointFloors(input: {
+  readonly containerPathByManifestHash: ReadonlyMap<
+    string,
+    readonly VerifiedContainerAccessManifest[]
+  >;
+  readonly endpoint: AccessManifestBundleWireResponse;
+  readonly floorsByDocumentHash: Map<
+    string,
+    Map<string, VerifiedContainerAccessManifest>
+  >;
+  readonly resolveUserKey: ProjectionUserKeyResolver;
+  readonly trustedPredecessorByHash: Map<
+    string,
+    VerifiedDocumentLinkSetSnapshot
+  >;
+  readonly usedContainerManifests?:
+    | Map<string, VerifiedContainerAccessManifest>
+    | undefined;
+  readonly verifiedEndpoint: VerifiedDocumentLinkSetSnapshot;
+}): Promise<void> {
+  input.trustedPredecessorByHash.set(
+    input.verifiedEndpoint.manifestHash,
+    input.verifiedEndpoint,
+  );
+  // Seed container floors from the authenticated checkpoint endpoint's own
+  // citations so successors after the local checkpoint cannot regress them.
+  const endpointFloorHashes = await recordSnapshotContainerEvidence({
+    bundle: input.endpoint,
+    containerPathByManifestHash: input.containerPathByManifestHash,
+    manifest: input.verifiedEndpoint,
+    resolveUserKey: input.resolveUserKey,
+    usedContainerManifests: input.usedContainerManifests,
+  });
+  input.floorsByDocumentHash.set(
+    input.verifiedEndpoint.manifestHash,
+    buildFloorMapFromHashes({
+      containerPathByManifestHash: input.containerPathByManifestHash,
+      floorHashes: endpointFloorHashes,
+    }),
+  );
+}
+
 async function verifySignedPurgeDocumentManifestChain(input: {
   readonly authorizationEvidence: readonly PrincipalPolicyAuthorization[];
   readonly checkpointContext: ProjectionCheckpointContext;
@@ -169,28 +267,20 @@ async function verifySignedPurgeDocumentManifestChain(input: {
   readonly usedContainerManifests?:
     | Map<string, VerifiedContainerAccessManifest>
     | undefined;
-}): Promise<VerifiedDocumentLinkSetManifest> {
-  const bundlesByHash = new Map<string, AccessManifestBundleWireResponse>();
-  addBundleByHash(
-    bundlesByHash,
-    input.proof.documentManifest,
-    "Document purge manifest",
-  );
-  for (const [
-    index,
-    bundle,
-  ] of input.proof.documentManifestPredecessors.entries()) {
-    addBundleByHash(
-      bundlesByHash,
-      bundle,
-      `Document purge predecessor[${index}]`,
-    );
-  }
+}): Promise<{
+  readonly documentManifest: VerifiedDocumentLinkSetManifest;
+  readonly floorManifestHashes: string[];
+}> {
+  const bundlesByHash = indexPurgeManifestBundles(input.proof);
 
   const endpoint =
     input.proof.documentManifestPredecessors.at(-1) ??
     input.proof.documentManifest;
   const verifiedByHash = new Map<string, VerifiedDocumentLinkSetManifest>();
+  const floorsByDocumentHash = new Map<
+    string,
+    Map<string, VerifiedContainerAccessManifest>
+  >();
   const trustedPredecessorByHash = new Map<
     string,
     VerifiedDocumentLinkSetSnapshot
@@ -199,19 +289,26 @@ async function verifySignedPurgeDocumentManifestChain(input: {
     ...input,
     endpoint,
     bundlesByHash,
+    floorsByDocumentHash,
     verifiedByHash,
   });
   if (verifiedEndpoint) {
-    trustedPredecessorByHash.set(
-      verifiedEndpoint.manifestHash,
+    await seedPinnedEndpointFloors({
+      containerPathByManifestHash: input.containerPathByManifestHash,
+      endpoint,
+      floorsByDocumentHash,
+      resolveUserKey: input.resolveUserKey,
+      trustedPredecessorByHash,
+      usedContainerManifests: input.usedContainerManifests,
       verifiedEndpoint,
-    );
+    });
   }
 
   const verificationInput = {
     ...input,
     authorizationMembership: "referenced" as const,
     bundlesByHash,
+    floorsByDocumentHash,
     requireAuthorizationEvidence: true,
     trustedPredecessorByHash,
     verifiedByHash,
@@ -245,7 +342,17 @@ async function verifySignedPurgeDocumentManifestChain(input: {
     verifiedHeads: [head],
     verifiedManifests: [...verifiedByHash.values()],
   });
-  return head;
+  const headFloors = floorsByDocumentHash.get(head.manifestHash);
+  return {
+    documentManifest: head,
+    floorManifestHashes: headFloors
+      ? [...headFloors.values()].map((manifest) => manifest.manifestHash)
+      : collectDocumentManifestFloorHashes({
+          headManifest: head,
+          trustedPredecessorByHash,
+          verifiedByHash,
+        }),
+  };
 }
 
 export async function verifyPurgeDocumentManifest(input: {
@@ -262,7 +369,12 @@ export async function verifyPurgeDocumentManifest(input: {
   readonly usedContainerManifests?:
     | Map<string, VerifiedContainerAccessManifest>
     | undefined;
-}): Promise<VerifiedDocumentLinkSetManifest | VerifiedDocumentLinkSetSnapshot> {
+}): Promise<{
+  readonly documentManifest:
+    | VerifiedDocumentLinkSetManifest
+    | VerifiedDocumentLinkSetSnapshot;
+  readonly floorManifestHashes: string[];
+}> {
   const verifiedByHash = new Map<string, VerifiedAccessManifestSnapshot>();
   const manifest = readAccessManifest(
     input.proof.documentManifest.manifest,
@@ -297,10 +409,10 @@ export async function verifyPurgeDocumentManifest(input: {
   });
   if (!verified.ok) throw verified.error;
   const documentManifest = verified.value;
-  await recordSnapshotContainerEvidence({
+  const floorManifestHashes = await recordSnapshotContainerEvidence({
+    bundle: input.proof.documentManifest,
     containerPathByManifestHash: input.containerPathByManifestHash,
     manifest: documentManifest,
-    proof: input.proof,
     resolveUserKey: input.resolveUserKey,
     usedContainerManifests: input.usedContainerManifests,
   });
@@ -308,5 +420,5 @@ export async function verifyPurgeDocumentManifest(input: {
     verifiedHeads: [documentManifest],
     verifiedManifests: [...verifiedByHash.values()],
   });
-  return documentManifest;
+  return { documentManifest, floorManifestHashes };
 }
