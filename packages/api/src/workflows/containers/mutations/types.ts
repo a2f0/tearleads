@@ -79,7 +79,7 @@ export interface ContainerMutationContext {
   readonly manifestHeadByContainerId: Map<string, CurrentAccessManifestHead>;
   /** Immutable organization facts cached within one write transaction. */
   readonly organizationBuiltinGrantSubjectsById?:
-    | Map<string, OrganizationBuiltinGrantSubjects | null>
+    | Map<string, OrganizationBuiltinGrantSubjects>
     | undefined;
   /** Live container -> organizationId proved after the current lock boundary. */
   readonly verifiedLiveContainerOrgs?: Map<string, string> | undefined;

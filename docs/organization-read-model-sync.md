@@ -297,17 +297,16 @@ for that container nor treat its empty listing as coverage. If a caller is
 later promoted to `admin`, the `Roster Profiles` container becomes reconcilable
 in the local projection and catches up through normal reconciliation (with Org
 Manager's missing-profile fallback covering any profile not yet pulled). When
-Org Manager mounts
-for an admin before background sync has persisted every profile, it still
-falls back to pulling missing rows (one at a time, at most 32 per roster
-load), binding each beneath the existing roster-profile container without
-provisioning it, and never opens or synchronizes a profile this device already
-holds merely to render the roster. Non-admins never read or hydrate roster
-profiles. Explorer preserves the local-only behavior
-for non-admins. For an organization admin viewing document attribution,
-Explorer may open and probe only contributor profile documents already named
-by the organization projection and already located beneath the existing
-roster-profile container; it never provisions that container. Hydration is
+Org Manager mounts for an admin before background sync has persisted every
+profile, it still falls back to pulling missing rows (one at a time, at most 32
+per roster load), binding each beneath the existing roster-profile container
+without provisioning it, and never opens or synchronizes a profile this device
+already holds merely to render the roster. Non-admins never read or hydrate
+roster profiles. Explorer preserves the local-only behavior for non-admins. For
+an organization admin viewing document attribution, Explorer may open and probe
+only contributor profile documents already named by the organization projection
+and already located beneath the existing roster-profile container; it never
+provisions that container. Hydration is
 disabled-first, cumulatively capped at a sticky 32 contributors per document
 across at most 32 recently viewed documents, attempts each probe at most three
 times, and is cancelled when the authenticated organization scope changes.

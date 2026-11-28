@@ -107,7 +107,7 @@ export async function assertContainerBuiltinGrantPolicyPreserved(input: {
   readonly executor: DatabaseTransaction;
   readonly manifest: VerifiedContainerAccessManifest;
   readonly organizationBuiltinGrantSubjectsById?:
-    | Map<string, OrganizationBuiltinGrantSubjects | null>
+    | Map<string, OrganizationBuiltinGrantSubjects>
     | undefined;
   readonly previousManifest: VerifiedContainerAccessManifest | null;
 }): Promise<void> {

@@ -18,10 +18,11 @@ export type { OrganizationBuiltinGrantSubjects };
 export async function loadOrganizationBuiltinGrantSubjects(
   executor: DatabaseTransaction,
   organizationId: string,
-  cache?: Map<string, OrganizationBuiltinGrantSubjects | null>,
+  cache?: Map<string, OrganizationBuiltinGrantSubjects>,
 ): Promise<OrganizationBuiltinGrantSubjects | null> {
-  if (cache?.has(organizationId)) {
-    return cache.get(organizationId) ?? null;
+  const cached = cache?.get(organizationId);
+  if (cached) {
+    return cached;
   }
   const [organization] = await executor
     .select({
@@ -32,9 +33,11 @@ export async function loadOrganizationBuiltinGrantSubjects(
     .from(organizations)
     .where(eq(organizations.id, organizationId))
     .limit(1);
-  const resolved = organization ?? null;
-  cache?.set(organizationId, resolved);
-  return resolved;
+  if (organization) {
+    cache?.set(organizationId, organization);
+    return organization;
+  }
+  return null;
 }
 
 export async function isOrganizationMetadataRootState(
