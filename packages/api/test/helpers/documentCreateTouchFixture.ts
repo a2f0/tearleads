@@ -3,11 +3,9 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import { db } from "@tearleads/api-shared/postgres";
 import {
   accessManifestDocumentLinkProjection,
-  containerMetadataDocuments,
   containers,
   documents,
 } from "@tearleads/api-shared/schema";
-import { organizationRosterProfileContainerSystemSlot } from "@tearleads/validators/containerSystemSlot";
 import { eq } from "drizzle-orm";
 import type { Logger } from "drizzle-orm/logger";
 
@@ -91,16 +89,9 @@ export async function seedTouchCounts(
     expect(
       new Date(String(finalTouch.params[0])).getTime(),
     ).toBeGreaterThanOrEqual(document.updatedAt.getTime());
-    const [metadataBinding] = await db
-      .select({ documentId: containerMetadataDocuments.documentId })
-      .from(containerMetadataDocuments)
-      .where(eq(containerMetadataDocuments.documentId, documentId))
-      .limit(1);
     const linked = await db
       .select({
         id: containers.id,
-        organizationId: containers.organizationId,
-        systemSlot: containers.systemSlot,
         updatedAt: containers.updatedAt,
       })
       .from(accessManifestDocumentLinkProjection)
@@ -112,15 +103,6 @@ export async function seedTouchCounts(
     expect(linked.length).toBeGreaterThan(0);
     for (const container of linked) {
       expect(finalTouch.params).toContain(container.id);
-      const suppressedRosterProfileWrite =
-        !metadataBinding &&
-        container.systemSlot ===
-          organizationRosterProfileContainerSystemSlot(
-            container.organizationId,
-          );
-      if (suppressedRosterProfileWrite) {
-        continue;
-      }
       // A later seed or structure write may touch the same container again.
       expect(container.updatedAt.getTime()).toBeGreaterThanOrEqual(
         document.updatedAt.getTime(),

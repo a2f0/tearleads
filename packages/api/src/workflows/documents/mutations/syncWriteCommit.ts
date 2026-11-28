@@ -19,7 +19,7 @@ import {
   takeCreatedDocumentSeed,
 } from "./shared/createdDocumentSeed";
 import type { LockedContainerHeadRows } from "./shared/currentContainerPaths";
-import { touchContainersForDocument } from "./shared/documentRows";
+import { touchContainers } from "./shared/documentRows";
 import { verifySyncWriteAuthorizationProof } from "./shared/verification";
 import {
   ensureSyncDocumentAccess,
@@ -63,13 +63,10 @@ export async function touchAcceptedSyncTargets(input: {
   // `count_document_updates` already incremented `update_count` and
   // `attribution_revision`, stamped `updated_at`, and enqueued deferred
   // discovery publication on `documents`; only linked containers remain.
-  await touchContainersForDocument(input.executor, {
-    documentId: input.documentId,
-    linkedContainerIds: input.currentTargets.targets.map(
-      (target) => target.containerId,
-    ),
-    organizationId: input.currentTargets.organizationId,
-  });
+  await touchContainers(
+    input.executor,
+    input.currentTargets.targets.map((target) => target.containerId),
+  );
 }
 
 // The wire schema deliberately accepts any non-empty container id, so the

@@ -108,14 +108,16 @@ interface RosterProfileHydrationInput {
 }
 
 /**
- * Pulls, one at a time, the roster profiles this device holds no row for.
- * Profiles never reach a device through container discovery, so without this
- * an admin's new device shows user IDs. Rows persist, so a later load only
- * hydrates what is still missing. Each pulled profile reaches the caller
- * through `documents.subscribe`. A profile that fails to pull is logged and
- * skipped, and later loads try it after the others (`rosterProfilePullLedger`).
- * A profile still refused behind another tab's transaction ends the pass and
- * keeps its place, and the pass resumes there after a pause.
+ * Pulls, one at a time, any roster profiles this device still holds no row
+ * for. Admin devices discover and pull roster profiles in the background via
+ * the Roster Profiles container, so this fallback only runs if Org Manager
+ * opens before background sync has persisted every profile. Rows persist, so
+ * a later load only hydrates what is still missing. Each pulled profile
+ * reaches the caller through `documents.subscribe`. A profile that fails to
+ * pull is logged and skipped, and later loads try it after the others
+ * (`rosterProfilePullLedger`). A profile still refused behind another tab's
+ * transaction ends the pass and keeps its place, and the pass resumes there
+ * after a pause.
  */
 async function hydrateMissingRosterProfiles(
   input: RosterProfileHydrationInput & {

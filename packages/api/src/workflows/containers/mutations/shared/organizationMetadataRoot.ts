@@ -1,21 +1,29 @@
 import type { DatabaseTransaction } from "@tearleads/api-shared/postgres";
 import { organizations } from "@tearleads/api-shared/schema";
-import type { ContainerAccessManifestState } from "@tearleads/crypto";
-import { deriveOrganizationMetadataContainerSystemSlot } from "@tearleads/validators/containerSystemSlot";
+import type {
+  ContainerAccessManifestState,
+  ContainerDirectGrant,
+  VerifiedContainerAccessManifest,
+} from "@tearleads/crypto";
+import {
+  deriveOrganizationMetadataContainerSystemSlot,
+  organizationRosterProfileContainerSystemSlot,
+} from "@tearleads/validators/containerSystemSlot";
 import { eq } from "drizzle-orm";
 import { ContainerMutationError } from "../errors";
+import type { OrganizationBuiltinGrantSubjects } from "../types";
 
-/** The organization facts that decide every built-in container grant. */
-export interface OrganizationBuiltinGrantSubjects {
-  readonly adminGroupId: string;
-  readonly memberGroupId: string;
-  readonly rootContainerId: string;
-}
+export type { OrganizationBuiltinGrantSubjects };
 
 export async function loadOrganizationBuiltinGrantSubjects(
   executor: DatabaseTransaction,
   organizationId: string,
+  cache?: Map<string, OrganizationBuiltinGrantSubjects>,
 ): Promise<OrganizationBuiltinGrantSubjects | null> {
+  const cached = cache?.get(organizationId);
+  if (cached) {
+    return cached;
+  }
   const [organization] = await executor
     .select({
       adminGroupId: organizations.adminGroupId,
@@ -25,7 +33,11 @@ export async function loadOrganizationBuiltinGrantSubjects(
     .from(organizations)
     .where(eq(organizations.id, organizationId))
     .limit(1);
-  return organization ?? null;
+  if (organization) {
+    cache?.set(organizationId, organization);
+    return organization;
+  }
+  return null;
 }
 
 export async function isOrganizationMetadataRootState(
@@ -36,6 +48,15 @@ export async function isOrganizationMetadataRootState(
     (await deriveOrganizationMetadataContainerSystemSlot({
       organizationId: state.organizationId,
     }))
+  );
+}
+
+export function isOrganizationRosterProfileContainerState(
+  state: ContainerAccessManifestState,
+): boolean {
+  return (
+    state.systemSlot ===
+    organizationRosterProfileContainerSystemSlot(state.organizationId)
   );
 }
 
@@ -66,4 +87,90 @@ export function assertOrganizationMetadataRoot(
       403,
     );
   }
+}
+
+function nonCompliantRosterProfileDirectGrantKeys(
+  organization: OrganizationBuiltinGrantSubjects,
+  directGrants: readonly ContainerDirectGrant[],
+): string[] {
+  return directGrants.flatMap((grant) =>
+    grant.subjectType === "group" &&
+    grant.subjectId === organization.adminGroupId &&
+    grant.accessLevel === "admin"
+      ? []
+      : [`${grant.subjectType}:${grant.subjectId}:${grant.accessLevel}`],
+  );
+}
+
+function isRosterProfileComplianceRevoke(input: {
+  readonly manifest: VerifiedContainerAccessManifest;
+  readonly organization: OrganizationBuiltinGrantSubjects;
+  readonly previousManifest: VerifiedContainerAccessManifest | null;
+}): boolean {
+  const { manifest, organization, previousManifest } = input;
+  if (
+    manifest.event.event.eventType !== "container.revoke" ||
+    previousManifest === null ||
+    previousManifest.state.parentContainerId !== organization.rootContainerId
+  ) {
+    return false;
+  }
+  const previousKeys = new Set(
+    nonCompliantRosterProfileDirectGrantKeys(
+      organization,
+      previousManifest.state.directGrants,
+    ),
+  );
+  const nextKeys = nonCompliantRosterProfileDirectGrantKeys(
+    organization,
+    manifest.state.directGrants,
+  );
+  // A container.revoke removes one grant per mutation; allowing any revoke
+  // that strictly shrinks the non-compliant set prevents containers with
+  // multiple pre-policy stray grants from wedging permanently.
+  return (
+    nextKeys.length < previousKeys.size &&
+    nextKeys.every((key) => previousKeys.has(key))
+  );
+}
+
+/**
+ * The reserved roster-profile container stays under the organization root
+ * with no direct grants other than the Admins group at admin. Grants placed
+ * on the organization root still inherit down the container tree; container
+ * `admin` access governs listing bound roster profiles.
+ */
+export function assertOrganizationRosterProfileContainer(
+  organization: OrganizationBuiltinGrantSubjects | null,
+  manifest: VerifiedContainerAccessManifest,
+  previousManifest: VerifiedContainerAccessManifest | null,
+): void {
+  const { state } = manifest;
+  if (
+    !organization ||
+    state.parentContainerId !== organization.rootContainerId
+  ) {
+    throw new ContainerMutationError(
+      "Organization roster profiles container must stay under the organization root with no direct grants other than the Admins group at admin",
+      403,
+    );
+  }
+  const nextNonCompliant = nonCompliantRosterProfileDirectGrantKeys(
+    organization,
+    state.directGrants,
+  );
+  if (
+    nextNonCompliant.length === 0 ||
+    isRosterProfileComplianceRevoke({
+      manifest,
+      organization,
+      previousManifest,
+    })
+  ) {
+    return;
+  }
+  throw new ContainerMutationError(
+    "Organization roster profiles container must stay under the organization root with no direct grants other than the Admins group at admin",
+    403,
+  );
 }

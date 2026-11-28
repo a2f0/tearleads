@@ -1,15 +1,18 @@
 import { afterEach, expect, test } from "bun:test";
 import type { ContainerContentsStore, Tearleads } from "@tearleads/client-sdk";
-import { cleanup } from "@testing-library/react";
+import { cleanup, fireEvent, within } from "@testing-library/react";
 import { settleAppTestRuntimeInAct } from "../../../../test/helpers/appRuntimeIdle";
 import { ContainerTreeProbe } from "../../../../test/helpers/dual-pane/ContainerTreeProbe";
 import {
   DUAL_PANE_ATTACHMENT_TEST_TIMEOUT_MS,
   getPaneRoot,
   getPaneUserId,
+  interact,
   POST_SHARE_NETWORK_IDLE_QUIET_MS,
   POST_SHARE_SYNC_SETTLE_TIMEOUT_MS,
+  readPaneRecoveryKey,
   renderDualPane,
+  restorePaneFromRecoveryKey,
   waitForDualPaneProvisioning,
 } from "../../../../test/helpers/dual-pane/dualPaneCore";
 import {
@@ -25,8 +28,14 @@ import {
   rowShowsStatus,
   sharedWithMeShowsFolder,
 } from "../../../../test/helpers/dual-pane/dualPaneSharedWithMeKit";
-import { shareContainerWithPeer } from "../../../../test/helpers/dual-pane/dualPaneSharingKit";
 import {
+  openOrgManager,
+  shareContainerWithPeer,
+} from "../../../../test/helpers/dual-pane/dualPaneSharingKit";
+import { requestPath } from "../../../../test/helpers/dualPaneRequestSummary";
+import { createPeerIdentityLink } from "../../../../test/helpers/identityLinkFixtures";
+import {
+  listProxiedApiRequests,
   MOCK_SERVER_RESET_TIMEOUT_MS,
   resetMockServer,
   useTestApiAppHandlers,
@@ -165,6 +174,104 @@ test(
         `Resuming did not pull the note added while paused. documents=${describeDocuments(documents)}`,
       SYNC_TIMEOUT_MS,
     );
+  },
+  DUAL_PANE_ATTACHMENT_TEST_TIMEOUT_MS * 2,
+);
+
+test(
+  "a second admin session pulls seeded roster profile names in the background without opening Org Manager",
+  async () => {
+    useTestApiAppHandlers();
+    const sdks = new Map<PaneSide, Tearleads>();
+    const view = renderDualPane({
+      children: <SdkProbe sdks={sdks} />,
+    });
+    const seedSessionPane = getPaneRoot(view, "left");
+    const browserPane = getPaneRoot(view, "right");
+    await waitForDualPaneProvisioning(seedSessionPane, browserPane);
+    await waitForPersonalBootstrap(2);
+
+    const founderUserId = getPaneUserId(seedSessionPane);
+    const memberUserId = getPaneUserId(browserPane);
+    const memberLink = await createPeerIdentityLink(memberUserId);
+
+    // Switch the right pane to the same founder identity (matching a browser
+    // session running alongside a CLI `tearleads seed --roster` session).
+    const recoveryKey = await readPaneRecoveryKey(seedSessionPane);
+    await interact(() => {
+      fireEvent.click(
+        within(seedSessionPane).getByRole("button", { name: "Close window" }),
+      );
+    });
+    await restorePaneFromRecoveryKey(browserPane, recoveryKey);
+    await waitForCondition(
+      () => getPaneUserId(browserPane) === founderUserId,
+      "Browser pane did not restore the founder identity.",
+      SYNC_TIMEOUT_MS,
+    );
+    await waitForCondition(
+      () =>
+        within(browserPane)
+          .getByRole("rowheader", { name: "Web Socket" })
+          .closest("tr")
+          ?.querySelector("td")
+          ?.textContent?.trim() === "connected",
+      "Browser pane websocket did not reconnect after identity restore.",
+      SYNC_TIMEOUT_MS,
+    );
+    expect(await settleSync()).toBe(true);
+
+    // Seed a member onto the roster from the first session while the browser
+    // pane has never opened Org Manager.
+    await importPeerIntoRoster(seedSessionPane, memberUserId, {
+      identityLink: memberLink,
+      names: { firstName: "Ada", lastName: "Lovelace" },
+    });
+
+    // The browser pane discovers and pulls the roster profile document in the
+    // background via the Roster Profiles container lane.
+    let contactTitles: string[] = [];
+    await waitForCondition(
+      async () => {
+        const sdk = sdks.get("right");
+        if (!sdk) return false;
+        const contacts = await sdk.documents.list({ documentKind: "contact" });
+        contactTitles = contacts?.rows.map((row) => row.title) ?? [];
+        return contactTitles.includes("Ada Lovelace");
+      },
+      () =>
+        `Browser pane did not pull the seeded roster profile in the background. titles=${JSON.stringify(contactTitles)}`,
+      SYNC_TIMEOUT_MS,
+    );
+    expect(await settleSync()).toBe(true);
+
+    // Opening Org Manager on the browser pane reconciles the directory read
+    // model and renders the roster name immediately with zero profile syncs.
+    const requestCountBeforeOrgManager = listProxiedApiRequests().length;
+    await openOrgManager(browserPane);
+    await waitForCondition(
+      () => {
+        const rosterTable = within(browserPane).queryByRole("table", {
+          name: "Roster",
+        });
+        return (
+          rosterTable !== null &&
+          within(rosterTable).queryByText("Ada Lovelace") !== null
+        );
+      },
+      "Org Manager did not render the background-synced roster profile name.",
+      SYNC_TIMEOUT_MS,
+    );
+    expect(await settleSync()).toBe(true);
+
+    const orgManagerDocumentSyncs = listProxiedApiRequests()
+      .slice(requestCountBeforeOrgManager)
+      .filter(
+        (request) =>
+          request.method === "POST" &&
+          /^\/documents\/[^/]+\/sync$/u.test(requestPath(request.url)),
+      );
+    expect(orgManagerDocumentSyncs).toEqual([]);
   },
   DUAL_PANE_ATTACHMENT_TEST_TIMEOUT_MS * 2,
 );

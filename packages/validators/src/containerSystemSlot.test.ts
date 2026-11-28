@@ -5,6 +5,8 @@ import {
   deriveOrganizationTrashSystemSlot,
   formatContainerSystemSlot,
   isContainerSystemSlot,
+  listsContainerHeldDocuments,
+  organizationRosterProfileContainerSystemSlot,
 } from "./containerSystemSlot";
 
 const ORGANIZATION_ID = "00000000-0000-4000-8000-000000000001";
@@ -42,4 +44,37 @@ test("system slot formatting rejects non-SHA-256 digest lengths", () => {
   expect(() => formatContainerSystemSlot(new Uint8Array(33))).toThrow(
     "exactly 32 bytes",
   );
+});
+
+test("listsContainerHeldDocuments gates roster-profile listings on admin access", () => {
+  const rosterSlot =
+    organizationRosterProfileContainerSystemSlot(ORGANIZATION_ID);
+  expect(
+    listsContainerHeldDocuments({
+      effectiveAccessLevel: "admin",
+      organizationId: ORGANIZATION_ID,
+      systemSlot: rosterSlot,
+    }),
+  ).toBe(true);
+  expect(
+    listsContainerHeldDocuments({
+      effectiveAccessLevel: "write",
+      organizationId: ORGANIZATION_ID,
+      systemSlot: rosterSlot,
+    }),
+  ).toBe(false);
+  expect(
+    listsContainerHeldDocuments({
+      effectiveAccessLevel: "read",
+      organizationId: ORGANIZATION_ID,
+      systemSlot: rosterSlot,
+    }),
+  ).toBe(false);
+  expect(
+    listsContainerHeldDocuments({
+      effectiveAccessLevel: "read",
+      organizationId: ORGANIZATION_ID,
+      systemSlot: null,
+    }),
+  ).toBe(true);
 });

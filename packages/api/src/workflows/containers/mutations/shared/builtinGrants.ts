@@ -7,7 +7,9 @@ import { z } from "zod";
 import { ContainerMutationError } from "../errors";
 import {
   assertOrganizationMetadataRoot,
+  assertOrganizationRosterProfileContainer,
   isOrganizationMetadataRootState,
+  isOrganizationRosterProfileContainerState,
   loadOrganizationBuiltinGrantSubjects,
   type OrganizationBuiltinGrantSubjects,
 } from "./organizationMetadataRoot";
@@ -104,23 +106,39 @@ function builtinContainerGrantAccessLevel(input: {
 export async function assertContainerBuiltinGrantPolicyPreserved(input: {
   readonly executor: DatabaseTransaction;
   readonly manifest: VerifiedContainerAccessManifest;
+  readonly organizationBuiltinGrantSubjectsById?:
+    | Map<string, OrganizationBuiltinGrantSubjects>
+    | undefined;
   readonly previousManifest: VerifiedContainerAccessManifest | null;
 }): Promise<void> {
   const { state } = input.manifest;
   const isMetadataRoot = await isOrganizationMetadataRootState(state);
+  const isRosterProfileContainer =
+    !isMetadataRoot && isOrganizationRosterProfileContainerState(state);
   const mutation = readBuiltinGrantMutation(input.manifest);
   // Built-in subjects are always groups, so only a group grant or revoke, or
-  // any metadata-root mutation, reads the organization's facts.
-  if (!isMetadataRoot && mutation?.subjectType !== "group") {
+  // a reserved system-container mutation, reads the organization's facts.
+  if (
+    !isMetadataRoot &&
+    !isRosterProfileContainer &&
+    mutation?.subjectType !== "group"
+  ) {
     return;
   }
 
   const organization = await loadOrganizationBuiltinGrantSubjects(
     input.executor,
     state.organizationId,
+    input.organizationBuiltinGrantSubjectsById,
   );
   if (isMetadataRoot) {
     assertOrganizationMetadataRoot(organization, state);
+  } else if (isRosterProfileContainer) {
+    assertOrganizationRosterProfileContainer(
+      organization,
+      input.manifest,
+      input.previousManifest,
+    );
   }
   if (!mutation || !organization) {
     return;

@@ -66,8 +66,10 @@ export function isNullableContainerSystemSlot(
 }
 
 /**
- * The slot of an organization's roster profile container, whose documents
- * are the ones a document listing never serves.
+ * The slot of an organization's roster profile container (kept under the
+ * organization root with no direct grants other than the Admins group at
+ * admin; its document listing serves bound roster profiles only to callers
+ * with container `admin` access).
  */
 export function organizationRosterProfileContainerSystemSlot(
   organizationId: string,
@@ -76,6 +78,28 @@ export function organizationRosterProfileContainerSystemSlot(
     namespace: "tearleads.organization-roster-profiles",
     organizationId,
   });
+}
+
+/**
+ * Whether a container's document listing serves the documents held inside it
+ * for a caller with `effectiveAccessLevel`.
+ *
+ * Bound roster profiles live in an organization's `Roster Profiles` container
+ * and are served only when the caller holds container `admin` access; `read`
+ * and `write` callers receive an empty listing for those profiles.
+ */
+export function listsContainerHeldDocuments(input: {
+  readonly effectiveAccessLevel?: string | null | undefined;
+  readonly organizationId?: string | null | undefined;
+  readonly systemSlot?: string | null | undefined;
+}): boolean {
+  return (
+    !input.systemSlot ||
+    !input.organizationId ||
+    input.systemSlot !==
+      organizationRosterProfileContainerSystemSlot(input.organizationId) ||
+    input.effectiveAccessLevel === "admin"
+  );
 }
 
 export async function deriveOrganizationRosterProfileContainerSystemSlot(input: {

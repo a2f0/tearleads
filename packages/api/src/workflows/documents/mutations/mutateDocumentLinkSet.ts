@@ -334,7 +334,6 @@ async function commitLinkSetSideEffects(input: {
     incrementAttributionRevision:
       input.mutation.eventType === "document.unlink",
     linkedContainerIds: manifest.state.linkedContainerIds,
-    organizationId: manifest.state.organizationId,
     previousLinkedContainerIds: input.previousManifest.state.linkedContainerIds,
     ...(insertedUpdateIds.length > 0 ? { skipDocumentTouch: true } : {}),
   });
