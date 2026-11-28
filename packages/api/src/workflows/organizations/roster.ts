@@ -157,11 +157,10 @@ async function disableOrganizationRosterEntries(input: {
       status: "disabled",
       disabledAt: now,
       disabledByUserId: input.disabledByUserId,
-      // A member's own choices and org-scoped requirements end with their
-      // membership: rejoining starts syncing again without stale flags.
+      // A member's own choices end with their membership: rejoining starts
+      // syncing again, and a fulfilled leave request is cleared.
       syncPausedAt: null,
       leaveRequest: null,
-      twoFactorRequired: false,
       updatedAt: now,
     })
     .where(

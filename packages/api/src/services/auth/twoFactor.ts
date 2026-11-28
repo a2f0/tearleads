@@ -208,14 +208,11 @@ async function rejectFailedEnrollment(input: {
         TWO_FACTOR_ERROR_CODES.alreadyEnabled,
       );
     }
-    if (latest && latest.secretCiphertext !== input.record.secretCiphertext) {
-      throw invalidCode();
-    }
   }
   const lockedUntil = await recordFailedCode(input.runtime.db, {
     expectedSecretCiphertext: input.record.secretCiphertext,
     now: input.now,
-    onlyPending: true,
+    phase: "pending",
     userId: input.userId,
   });
   throw lockedUntil ? lockedOut() : invalidCode();

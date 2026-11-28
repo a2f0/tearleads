@@ -78,6 +78,19 @@ function createTwoFactorStatusStore(session: TwoFactorSession) {
   };
 }
 
+function isSameTwoFactorOwner(
+  snapshot: TwoFactorSession["snapshot"],
+  started: {
+    readonly authToken: string | null;
+    readonly userId: string | null | undefined;
+  },
+): boolean {
+  if (started.userId != null) {
+    return snapshot.userId === started.userId;
+  }
+  return snapshot.authToken === started.authToken;
+}
+
 /**
  * The remembered-device token lives with the session the host persists.
  * `onSessionVerified` runs once `enable` makes this session pass a second
@@ -104,7 +117,10 @@ export function createTwoFactor(
       return dataOrThrow(await api.beginTwoFactorSetupResult());
     },
     async enable(code, options = {}) {
-      const startedWith = session.snapshot.authToken;
+      const started = {
+        authToken: session.snapshot.authToken,
+        userId: session.snapshot.userId,
+      };
       const enabled = await store.track(
         async () =>
           dataOrThrow(
@@ -120,23 +136,29 @@ export function createTwoFactor(
           sessionVerified: true,
         }),
       );
-      if (session.snapshot.authToken === startedWith) {
-        if (enabled.deviceToken) {
-          session.setContext({ twoFactorDeviceToken: enabled.deviceToken });
-        }
+      if (
+        enabled.deviceToken &&
+        isSameTwoFactorOwner(session.snapshot, started)
+      ) {
+        session.setContext({ twoFactorDeviceToken: enabled.deviceToken });
+      }
+      if (session.snapshot.authToken === started.authToken) {
         hooks.onSessionVerified();
       }
       return enabled.recoveryCodes;
     },
     async disable(answer: TwoFactorAnswer) {
-      const startedWith = session.snapshot.authToken;
+      const started = {
+        authToken: session.snapshot.authToken,
+        userId: session.snapshot.userId,
+      };
       // The server signs this session out too; its renewal starts afresh.
       await store.track(
         async () =>
           dataOrThrow(await api.disableTwoFactorResult({ ...answer })),
         (status) => status,
       );
-      if (session.snapshot.authToken === startedWith) {
+      if (isSameTwoFactorOwner(session.snapshot, started)) {
         session.setContext({ twoFactorDeviceToken: null });
       }
     },

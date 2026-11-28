@@ -14,7 +14,7 @@ function ok<T>(data: T): RequestResult<T> {
   return { data, ok: true } as RequestResult<T>;
 }
 
-function fakeSession(authToken: string) {
+function fakeSession(authToken: string, userId: string | null = "user-1") {
   const listeners = new Set<() => void>();
   const contexts: SessionContext[] = [];
   const session = {
@@ -22,9 +22,12 @@ function fakeSession(authToken: string) {
     setContext(context: SessionContext) {
       contexts.push(context);
     },
-    snapshot: { authToken } as SessionSnapshot,
-    signIn(token: string) {
-      session.snapshot = { authToken: token } as SessionSnapshot;
+    snapshot: { authToken, userId } as SessionSnapshot,
+    signIn(token: string, nextUserId?: string | null) {
+      session.snapshot = {
+        authToken: token,
+        userId: nextUserId === undefined ? session.snapshot.userId : nextUserId,
+      } as SessionSnapshot;
       for (const listener of listeners) listener();
     },
     subscribe(listener: () => void) {
@@ -138,24 +141,44 @@ test("enabling reports the verified session, not one that replaced it", async ()
   expect(verified).toBe(1);
 });
 
-test("in-flight enable and disable never overwrite a newer session's device token", async () => {
-  const session = fakeSession("token-1");
+test("in-flight enable and disable protect another identity's device token while allowing same-user refresh", async () => {
+  const session = fakeSession("token-1", "user-1");
   const api = fakeApi(async () => ok(UNVERIFIED));
   const twoFactor = createTwoFactor(api, session, {
     onSessionVerified: () => {},
   });
 
+  // Same-user token refresh preserves device-token updates.
   const enable = api.enableTwoFactorResult;
   api.enableTwoFactorResult = async (body) => {
-    session.signIn("token-2");
+    session.signIn("token-1-refreshed", "user-1");
+    return enable(body);
+  };
+  await twoFactor.enable("123456", { rememberDevice: true });
+  expect(session.contexts).toEqual([{ twoFactorDeviceToken: "device-1" }]);
+
+  const disable = api.disableTwoFactorResult;
+  api.disableTwoFactorResult = async (body) => {
+    session.signIn("token-1-renewed", "user-1");
+    return disable(body);
+  };
+  await twoFactor.disable({ code: "123456", method: "totp" });
+  expect(session.contexts).toEqual([
+    { twoFactorDeviceToken: "device-1" },
+    { twoFactorDeviceToken: null },
+  ]);
+
+  // Switching to another identity never overwrites or clears their device token.
+  session.contexts.length = 0;
+  api.enableTwoFactorResult = async (body) => {
+    session.signIn("token-2", "user-2");
     return enable(body);
   };
   await twoFactor.enable("123456", { rememberDevice: true });
   expect(session.contexts).toEqual([]);
 
-  const disable = api.disableTwoFactorResult;
   api.disableTwoFactorResult = async (body) => {
-    session.signIn("token-3");
+    session.signIn("token-3", "user-3");
     return disable(body);
   };
   await twoFactor.disable({ code: "123456", method: "totp" });

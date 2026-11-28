@@ -107,17 +107,26 @@ function stepIsFresh(step: number) {
   );
 }
 
+export type TwoFactorRecordPhase = "enabled" | "pending";
+
+function matchesPhase(phase: TwoFactorRecordPhase) {
+  return phase === "pending"
+    ? isNull(userTwoFactor.enabledAt)
+    : isNotNull(userTwoFactor.enabledAt);
+}
+
 /**
  * Records an accepted authenticator code. The step guard makes acceptance
  * atomic: of two requests carrying the same code, only one advances the step,
- * and the other is refused as a replay. `enabling` turns on a pending row.
+ * and the other is refused as a replay. `phase: "pending"` turns on a pending
+ * row bound to `expectedSecretCiphertext`.
  */
 export async function acceptTotpStep(
   executor: DatabaseSession,
   input: {
-    readonly enabling: boolean;
     readonly expectedSecretCiphertext: string;
     readonly now: Date;
+    readonly phase: TwoFactorRecordPhase;
     readonly step: number;
     readonly userId: string;
   },
@@ -130,14 +139,12 @@ export async function acceptTotpStep(
       lastUsedStep: input.step,
       lockedUntil: null,
       updatedAt: input.now,
-      ...(input.enabling ? { enabledAt: input.now } : {}),
+      ...(input.phase === "pending" ? { enabledAt: input.now } : {}),
     })
     .where(
       and(
         eq(userTwoFactor.userId, input.userId),
-        input.enabling
-          ? isNull(userTwoFactor.enabledAt)
-          : isNotNull(userTwoFactor.enabledAt),
+        matchesPhase(input.phase),
         eq(userTwoFactor.secretCiphertext, input.expectedSecretCiphertext),
         stepIsFresh(input.step),
         notLockedAt(input.now),
@@ -195,12 +202,13 @@ export async function consumeRecoveryCode(
 export async function recordFailedCode(
   executor: DatabaseSession,
   input: {
-    readonly expectedSecretCiphertext?: string | undefined;
+    readonly expectedSecretCiphertext: string;
     readonly now: Date;
-    readonly onlyPending?: boolean | undefined;
+    readonly phase: TwoFactorRecordPhase;
     readonly userId: string;
   },
 ): Promise<Date | null> {
+  if (!input.expectedSecretCiphertext) return null;
   const reachesLimit = sql`${userTwoFactor.failedAttempts} + 1 >= ${MAX_FAILED_ATTEMPTS}`;
   const lockedUntil = new Date(input.now.getTime() + LOCKOUT_MS);
   const [row] = await executor
@@ -213,10 +221,8 @@ export async function recordFailedCode(
     .where(
       and(
         eq(userTwoFactor.userId, input.userId),
-        ...(input.expectedSecretCiphertext !== undefined
-          ? [eq(userTwoFactor.secretCiphertext, input.expectedSecretCiphertext)]
-          : []),
-        ...(input.onlyPending ? [isNull(userTwoFactor.enabledAt)] : []),
+        matchesPhase(input.phase),
+        eq(userTwoFactor.secretCiphertext, input.expectedSecretCiphertext),
       ),
     )
     .returning({ lockedUntil: userTwoFactor.lockedUntil });
@@ -282,9 +288,9 @@ export function confirmTwoFactorEnrollment(
 ): Promise<Date | null> {
   return db.transaction(async (tx) => {
     const enabledAt = await acceptTotpStep(tx, {
-      enabling: true,
       expectedSecretCiphertext: input.expectedSecretCiphertext,
       now: input.now,
+      phase: "pending",
       step: input.step,
       userId: input.userId,
     });

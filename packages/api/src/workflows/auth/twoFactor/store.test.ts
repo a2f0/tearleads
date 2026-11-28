@@ -52,9 +52,9 @@ test("a lockout refuses a correct code checked against a record read before it",
 
   expect(
     await acceptTotpStep(db, {
-      enabling: false,
       expectedSecretCiphertext: "sealed",
       now: during,
+      phase: "enabled",
       step: 7,
       userId,
     }),
@@ -71,9 +71,9 @@ test("a lockout refuses a correct code checked against a record read before it",
   const after = new Date(lockedUntil.getTime() + 1_000);
   expect(
     await acceptTotpStep(db, {
-      enabling: false,
       expectedSecretCiphertext: "sealed",
       now: after,
+      phase: "enabled",
       step: 7,
       userId,
     }),
@@ -137,7 +137,7 @@ test("confirmTwoFactorEnrollment rejects a stale pending secret without mutating
     await recordFailedCode(db, {
       expectedSecretCiphertext: "sealed-s1",
       now,
-      onlyPending: true,
+      phase: "pending",
       userId: user.id,
     }),
   ).toBeNull();

@@ -17,7 +17,10 @@ import {
   twoFactorRequest,
 } from "../../../test/helpers/twoFactor";
 import { routeApp } from "../../routeApp";
-import { syncOrganizationRosterFromMemberReachability } from "../../workflows/organizations/roster";
+import {
+  syncOrganizationRosterFromMemberReachability,
+  upsertActiveOrganizationRosterEntries,
+} from "../../workflows/organizations/roster";
 
 async function organizationWithMember(): Promise<{
   readonly actor: TestUser;
@@ -207,7 +210,7 @@ test("disabled roster members are excluded from two-factor standing and cannot b
     200,
   );
 
-  // Former org admin cannot toggle twoFactorRequired or revoke the disabled user's session.
+  // Org admin cannot toggle twoFactorRequired or revoke a disabled user's session.
   for (const required of [true, false]) {
     expect(
       (
@@ -225,7 +228,7 @@ test("disabled roster members are excluded from two-factor standing and cannot b
   }
 });
 
-test("disabling a roster member clears twoFactorRequired", async () => {
+test("disabling suspends two-factor standing and re-activating preserves the admin requirement", async () => {
   const { actor, member, organizationId } = await organizationWithMember();
   expect(
     (
@@ -253,18 +256,33 @@ test("disabling a roster member clears twoFactorRequired", async () => {
     organizationId,
   });
 
-  const [entry] = await db
-    .select({
-      status: organizationRosterEntries.status,
-      twoFactorRequired: organizationRosterEntries.twoFactorRequired,
-    })
-    .from(organizationRosterEntries)
-    .where(
-      and(
-        eq(organizationRosterEntries.organizationId, organizationId),
-        eq(organizationRosterEntries.userId, member.userId),
-      ),
-    )
-    .limit(1);
-  expect(entry).toEqual({ status: "disabled", twoFactorRequired: false });
+  await authenticate(member);
+  expect(await (await twoFactorRequest(member.token, "")).json()).toMatchObject(
+    {
+      enabled: false,
+      requiredByOrganizationIds: [],
+      sessionVerified: false,
+    },
+  );
+
+  // Re-activating the member restores the organization admin's two-factor requirement.
+  await upsertActiveOrganizationRosterEntries({
+    executor: db,
+    organizationId,
+    userIds: [member.userId],
+  });
+  await authenticate(member);
+  expect(await (await twoFactorRequest(member.token, "")).json()).toMatchObject(
+    {
+      enabled: false,
+      requiredByOrganizationIds: [organizationId],
+      sessionVerified: false,
+    },
+  );
+  const refused = await readModel(organizationId, member.token);
+  expect(refused.status).toBe(403);
+  expect(await refused.json()).toMatchObject({
+    code: ORGANIZATION_TWO_FACTOR_ERROR_CODES.required,
+    organizationId,
+  });
 });
