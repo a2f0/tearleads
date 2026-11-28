@@ -1,0 +1,301 @@
+import { afterEach, describe, expect, test } from "bun:test";
+import {
+  type ContainerNode,
+  type DocumentSearchResultRow,
+  syncedContainerDocumentObjectSyncState,
+} from "@tearleads/client-sdk";
+import { cleanup, fireEvent, render } from "@testing-library/react";
+import { createRef } from "react";
+import { SearchContextMenu } from "./context-menu/SearchContextMenu";
+import { SEARCH_LABELS } from "./labels";
+import { SearchResultGrid } from "./results/SearchResultGrid";
+import { SearchResultTable } from "./results/SearchResultTable";
+import { SearchHighlightedText } from "./results/SearchSnippet";
+import {
+  ALL_DOCUMENT_TYPES_FILTER,
+  SearchToolbar,
+} from "./results/SearchToolbar";
+import { formatSearchRouteSegments, parseSearchRouteSegments } from "./routes";
+
+afterEach(() => cleanup());
+
+const ROOT_NODE: ContainerNode = {
+  createdAt: "2026-01-01T00:00:00.000Z",
+  effectiveAccessLevel: "admin",
+  icon: null,
+  id: "root-folder",
+  kind: "container",
+  metadataDocumentId: null,
+  name: "Home",
+  organizationId: "org-1",
+  parentId: null,
+  syncState: syncedContainerDocumentObjectSyncState,
+  systemSlot: null,
+  updatedAt: "2026-01-01T00:00:00.000Z",
+};
+
+const WORK_NODE: ContainerNode = {
+  ...ROOT_NODE,
+  id: "work-folder",
+  name: "Work",
+  parentId: "root-folder",
+};
+
+const SAMPLE_RESULT: DocumentSearchResultRow = {
+  containerId: "work-folder",
+  documentId: "remote-1",
+  documentKind: "note",
+  linkedContainerCount: 2,
+  localId: "doc-budget",
+  matchSource: "word",
+  snippet: {
+    field: "body",
+    segments: [
+      { highlighted: false, text: "Review " },
+      { highlighted: true, text: "budget" },
+      { highlighted: false, text: " numbers for Q4." },
+    ],
+  },
+  syncState: syncedContainerDocumentObjectSyncState,
+  title: "Q4 Budget Plan",
+  titleSegments: [
+    { highlighted: false, text: "Q4 " },
+    { highlighted: true, text: "Budget" },
+    { highlighted: false, text: " Plan" },
+  ],
+  updatedAt: "2026-02-01T12:00:00.000Z",
+};
+
+describe("Search routes", () => {
+  test("parses and formats global and folder-scoped routes", () => {
+    expect(parseSearchRouteSegments([])).toEqual({ kind: "global" });
+    expect(parseSearchRouteSegments(["containers", "work-folder"])).toEqual({
+      containerId: "work-folder",
+      kind: "folder",
+    });
+    expect(formatSearchRouteSegments({ kind: "global" })).toEqual([]);
+    expect(
+      formatSearchRouteSegments({ containerId: "work-folder", kind: "folder" }),
+    ).toEqual(["containers", "work-folder"]);
+  });
+});
+
+describe("Search UI components", () => {
+  test("SearchToolbar switches between global and current-folder scope with matching controls", () => {
+    const scopeChanges: Array<"folder" | "global"> = [];
+    const folderChanges: string[] = [];
+    const queryChanges: string[] = [];
+    const trashChanges: boolean[] = [];
+
+    const view = render(
+      <SearchToolbar
+        currentFolderName="Work"
+        documentKindFilter={ALL_DOCUMENT_TYPES_FILTER}
+        folderOptions={[
+          { icon: null, id: "root-folder", label: "Home" },
+          {
+            icon: null,
+            id: "work-folder",
+            label: "Work",
+            secondaryLabel: "Home",
+          },
+        ]}
+        hasQuery
+        includeSubfolders
+        includeTrash={false}
+        onChangeDocumentKindFilter={() => undefined}
+        onChangeIncludeSubfolders={() => undefined}
+        onChangeIncludeTrash={(checked) => trashChanges.push(checked)}
+        onChangeQuery={(value) => queryChanges.push(value)}
+        onChangeScopeKind={(kind) => scopeChanges.push(kind)}
+        onChangeSelectedFolderId={(id) => folderChanges.push(id)}
+        query="budget"
+        scopeKind="global"
+        selectedFolderId="work-folder"
+        totalCount={1}
+      />,
+    );
+
+    expect(view.getByText("1 match")).toBeTruthy();
+    fireEvent.click(
+      view.getByRole("button", { name: "Current folder (Work)" }),
+    );
+    expect(scopeChanges).toEqual(["folder"]);
+
+    fireEvent.click(view.getByLabelText(SEARCH_LABELS.includeTrashLabel));
+    expect(trashChanges).toEqual([true]);
+
+    fireEvent.click(
+      view.getByRole("button", { name: SEARCH_LABELS.clearQueryAction }),
+    );
+    expect(queryChanges).toEqual([""]);
+
+    view.rerender(
+      <SearchToolbar
+        currentFolderName="Work"
+        documentKindFilter={ALL_DOCUMENT_TYPES_FILTER}
+        folderOptions={[
+          { icon: null, id: "root-folder", label: "Home" },
+          {
+            icon: null,
+            id: "work-folder",
+            label: "Work",
+            secondaryLabel: "Home",
+          },
+        ]}
+        hasQuery
+        includeSubfolders
+        includeTrash={false}
+        onChangeDocumentKindFilter={() => undefined}
+        onChangeIncludeSubfolders={() => undefined}
+        onChangeIncludeTrash={() => undefined}
+        onChangeQuery={() => undefined}
+        onChangeScopeKind={() => undefined}
+        onChangeSelectedFolderId={(id) => folderChanges.push(id)}
+        query="budget"
+        scopeKind="folder"
+        selectedFolderId="work-folder"
+        totalCount={1}
+      />,
+    );
+
+    expect(
+      view.getByLabelText(SEARCH_LABELS.includeSubfoldersLabel),
+    ).toBeTruthy();
+    const folderSelect = view.getByRole("combobox", {
+      name: SEARCH_LABELS.folderPickerLabel,
+    });
+    fireEvent.click(folderSelect);
+    fireEvent.click(view.getByRole("option", { name: "Home" }));
+    expect(folderChanges).toEqual(["root-folder"]);
+  });
+
+  test("SearchResultTable renders highlighted title, snippet, folder path, and opens documents", () => {
+    const opened: DocumentSearchResultRow[] = [];
+    const contextRows: DocumentSearchResultRow[] = [];
+    const nodesById = new Map<string, ContainerNode>([
+      [ROOT_NODE.id, ROOT_NODE],
+      [WORK_NODE.id, WORK_NODE],
+    ]);
+
+    const view = render(
+      <SearchResultTable
+        avatarUrlByLocalId={{}}
+        compact={false}
+        contextRowLocalId={null}
+        frameRef={createRef<HTMLDivElement>()}
+        isSearching={false}
+        nodesById={nodesById}
+        onOpenDocument={(row) => opened.push(row)}
+        onRowContextMenu={(_event, row) => contextRows.push(row)}
+        onSort={() => undefined}
+        online
+        rowHeight={56}
+        rowOffset={0}
+        rows={[SAMPLE_RESULT]}
+        sort={{ direction: "asc", key: "relevance" }}
+        totalCount={1}
+        view="rows"
+      />,
+    );
+
+    const marks = Array.from(view.container.querySelectorAll("mark")).map(
+      (element) => element.textContent,
+    );
+    expect(marks).toEqual(["Budget", "budget"]);
+    expect(view.getByText("Home / Work")).toBeTruthy();
+    expect(view.getByText("+1")).toBeTruthy();
+
+    const rowButton = view.container.querySelector(
+      '[data-document-local-id="doc-budget"]',
+    );
+    if (!rowButton) {
+      throw new Error("Expected search result row button.");
+    }
+    fireEvent.click(rowButton);
+    expect(opened.map((row) => row.localId)).toEqual(["doc-budget"]);
+
+    fireEvent.click(
+      view.getByRole("button", {
+        name: `${SEARCH_LABELS.actionsButtonPrefix} Q4 Budget Plan`,
+      }),
+    );
+    expect(contextRows.map((row) => row.localId)).toEqual(["doc-budget"]);
+  });
+
+  test("SearchResultGrid and SearchContextMenu dispatch open and folder actions", () => {
+    const openedDocs: string[] = [];
+    const openedFolders: string[] = [];
+    const scopedFolders: string[] = [];
+    let closedCount = 0;
+
+    const view = render(
+      <>
+        <SearchResultGrid
+          avatarUrlByLocalId={{}}
+          columns={2}
+          contextRowLocalId={null}
+          frameRef={createRef<HTMLDivElement>()}
+          isSearching={false}
+          onOpenDocument={(row) => openedDocs.push(row.localId)}
+          onRowContextMenu={() => undefined}
+          onSort={() => undefined}
+          rowHeight={136}
+          rowOffset={0}
+          rows={[SAMPLE_RESULT]}
+          sort={{ direction: "asc", key: "relevance" }}
+          totalCount={1}
+        />
+        <SearchContextMenu
+          onClose={() => {
+            closedCount += 1;
+          }}
+          onOpenContainingFolder={(id) => openedFolders.push(id)}
+          onOpenDocument={(row) => openedDocs.push(row.localId)}
+          onSearchInFolder={(id) => scopedFolders.push(id)}
+          position={{ x: 10, y: 20 }}
+          row={SAMPLE_RESULT}
+        />
+      </>,
+    );
+
+    const tile = view.container.querySelector(
+      '[data-document-local-id="doc-budget"]',
+    );
+    if (!tile) {
+      throw new Error("Expected grid tile.");
+    }
+    fireEvent.click(tile);
+    expect(openedDocs).toEqual(["doc-budget"]);
+
+    fireEvent.click(
+      view.getByRole("button", {
+        name: SEARCH_LABELS.openContainingFolderAction,
+      }),
+    );
+    expect(openedFolders).toEqual(["work-folder"]);
+    expect(closedCount).toBe(1);
+
+    fireEvent.click(
+      view.getByRole("button", {
+        name: SEARCH_LABELS.searchInContainingFolderAction,
+      }),
+    );
+    expect(scopedFolders).toEqual(["work-folder"]);
+  });
+
+  test("SearchHighlightedText renders literal text safely without HTML injection", () => {
+    const view = render(
+      <SearchHighlightedText
+        segments={[
+          { highlighted: true, text: "<script>alert(1)</script>" },
+          { highlighted: false, text: " plain" },
+        ]}
+      />,
+    );
+    expect(view.container.querySelector("script")).toBeNull();
+    expect(view.container.querySelector("mark")?.textContent).toBe(
+      "<script>alert(1)</script>",
+    );
+  });
+});

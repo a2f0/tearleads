@@ -22,6 +22,10 @@ import {
 } from "./documentProjectionSchema";
 import { documents, documentTables } from "./documentRecordSchema";
 import {
+  documentSearchContent,
+  documentSearchTables,
+} from "./documentSearchSchema";
+import {
   accessManifestCheckpoints,
   documentPurgeCheckpoints,
   keyingCheckpointTables,
@@ -122,6 +126,7 @@ export const clientSqlTables: ReadonlyArray<SqlTableSchema> = [
   ...documentContainerProjectionTables,
   ...documentPlacementIntentTables,
   ...documentProjectionTables,
+  ...documentSearchTables,
   ...containerSyncWatermarkTables,
   ...organizationReadModelTables,
   ...organizationDataUsage.organizationDataUsageTables,
@@ -152,6 +157,7 @@ export const clientSQLiteSchema = {
   localIntents,
   documentIntentLinkTargets,
   documentProjection,
+  documentSearchContent,
   documentPendingAttachments,
   documentAttachmentBlobProjection,
   documentOrphanBlobReclaims: documentOrphanBlobReclaims,

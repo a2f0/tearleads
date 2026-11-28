@@ -5,6 +5,7 @@ import { BuildingsIcon } from "@phosphor-icons/react/dist/csr/Buildings";
 import { FolderIcon } from "@phosphor-icons/react/dist/csr/Folder";
 import { FolderUserIcon } from "@phosphor-icons/react/dist/csr/FolderUser";
 import { IdentificationCardIcon } from "@phosphor-icons/react/dist/csr/IdentificationCard";
+import { MagnifyingGlassIcon } from "@phosphor-icons/react/dist/csr/MagnifyingGlass";
 import { MonitorIcon } from "@phosphor-icons/react/dist/csr/Monitor";
 import { NoteIcon } from "@phosphor-icons/react/dist/csr/Note";
 import { ShieldCheckIcon } from "@phosphor-icons/react/dist/csr/ShieldCheck";
@@ -25,6 +26,7 @@ export const MINI_APP_TITLES: Readonly<Record<MiniAppId, string>> = {
   notes: "Notes",
   "org-manager": "Org Manager",
   root: "Root",
+  search: "Search",
   "shared-with-me": "Shared with Me",
   "system-monitor": "System Monitor",
 };
@@ -41,6 +43,7 @@ export const MINI_APP_ICONS: Readonly<Record<MiniAppId, Icon>> = {
   notes: NoteIcon,
   "org-manager": BuildingsIcon,
   root: ShieldCheckIcon,
+  search: MagnifyingGlassIcon,
   "shared-with-me": FolderUserIcon,
   "system-monitor": SystemMonitorIcon,
 };
@@ -53,6 +56,7 @@ interface MiniAppMenuItem {
 // is left out of the menu order.
 export const MINI_APP_ORDER = [
   "explorer",
+  "search",
   "contacts",
   "shared-with-me",
   "org-manager",

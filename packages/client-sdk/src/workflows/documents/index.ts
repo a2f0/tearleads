@@ -161,6 +161,13 @@ export {
   type DocumentsWorkflowRuntimeInputGroups,
   type DocumentsWorkflowRuntimeSnapshot,
 } from "./runtime";
+export {
+  backfillDocumentSearchIndex,
+  type DocumentSearchBackfillOptions,
+  type DocumentSearchBackfillProgress,
+  type DocumentSearchBackfillStatus,
+  ensureDocumentSearchSchema,
+} from "./search/documentSearchBackfill";
 export { documentCreateSeedCandidate } from "./sync/initialSync";
 export {
   type DocumentListingRevalidation,

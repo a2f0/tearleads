@@ -30,7 +30,20 @@ import type {
 } from "../../workflows/container-contents/info/documentInfo";
 import type { ContainerContentsProjectionUserKeyResolver } from "../../workflows/container-contents/projectionKeys";
 import type { ContainerContentsWorkflowRuntime } from "../../workflows/container-contents/runtime";
-import type { DocumentsWorkflowRuntime } from "../../workflows/documents";
+import type {
+  DocumentSearchInput,
+  DocumentSearchResult,
+} from "../../workflows/container-contents/search";
+import type {
+  DocumentSearchBackfillOptions,
+  DocumentSearchBackfillStatus,
+  DocumentsWorkflowRuntime,
+} from "../../workflows/documents";
+
+export type EnsureDocumentSearchIndexOptions = Omit<
+  DocumentSearchBackfillOptions,
+  "documentProjectors"
+>;
 
 /**
  * Selects the container to inspect.
@@ -293,6 +306,21 @@ export interface ContainerContents {
    * has been synced.
    */
   loadContainerInfo(input: ContainerInfoInput): Promise<ContainerInfo>;
+
+  /**
+   * Ensure the encrypted local hybrid FTS5 document search index exists and
+   * backfill any hydrated documents created before search indexing existed.
+   * Single-flights per database so concurrent callers share one pass.
+   */
+  ensureDocumentSearchIndex(
+    options?: EnsureDocumentSearchIndexOptions | undefined,
+  ): Promise<DocumentSearchBackfillStatus>;
+
+  /**
+   * Search hydrated local Loro documents using the encrypted hybrid FTS5 index,
+   * scoped globally across accessible folders or to one container subtree.
+   */
+  searchDocuments(input: DocumentSearchInput): Promise<DocumentSearchResult>;
 
   /**
    * Create a workflow runtime for advanced container-content workflows.

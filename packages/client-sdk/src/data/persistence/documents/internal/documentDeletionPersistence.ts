@@ -28,6 +28,7 @@ import {
 import type { StoredDocumentRecord } from "../types";
 import { sameCanonicalDocumentSecurityIdentity } from "./documentRecordIdentity";
 import { getDocumentScope } from "./documentRows";
+import { deleteDocumentSearchIndexInTransaction } from "./documentSearchIndexPersistence";
 import { queueDocumentAttachmentBlobReclaims } from "./orphanSideRows";
 
 async function deleteStoredDocumentRows(input: {
@@ -51,6 +52,7 @@ async function deleteStoredDocumentRows(input: {
     .delete(documentProjectionText)
     .where(eq(documentProjectionText.localId, localId))
     .run();
+  await deleteDocumentSearchIndexInTransaction(lockedExecSql, localId);
   await tx
     .delete(documentPendingAttachments)
     .where(eq(documentPendingAttachments.localId, localId))

@@ -1,6 +1,11 @@
 import { CreditCardIcon } from "@phosphor-icons/react/dist/csr/CreditCard";
 import {
+  DOCUMENT_SEARCH_MAX_ATTACHMENT_CHARS,
+  DOCUMENT_SEARCH_MAX_STRUCTURED_CHARS,
   type DocumentFieldValidationIssue,
+  type DocumentSearchProjection,
+  type DocumentSearchProjectionInput,
+  joinDocumentSearchParts,
   readStringDocumentField,
   type StoredDocumentKind,
   type ValidatedDocumentFields,
@@ -84,10 +89,30 @@ export function readCreditCardFieldsFromRecord(
   return { fields, issues };
 }
 
+function extractCreditCardSearchText(
+  input: DocumentSearchProjectionInput,
+): DocumentSearchProjection {
+  const { fields } = readCreditCardFieldsFromRecord(input.structuredFields);
+  // Exclude full cardNumber and cvvCode; last 4 digits remain searchable via title.
+  return {
+    attachmentText: joinDocumentSearchParts(
+      input.attachments.map((attachment) => attachment.name),
+      DOCUMENT_SEARCH_MAX_ATTACHMENT_CHARS,
+    ),
+    bodyText: input.text,
+    structuredText: joinDocumentSearchParts(
+      [fields.issuer, fields.nameOnCard, fields.expirationDate],
+      DOCUMENT_SEARCH_MAX_STRUCTURED_CHARS,
+    ),
+    title: input.title,
+  };
+}
+
 export const creditCardDocumentProjectorDefinition: AppDocumentProjectorDefinition =
   {
     createIcon: CreditCardIcon,
     createLabel: "Credit Card",
+    extractSearchText: extractCreditCardSearchText,
     kind: CREDIT_CARD_DOCUMENT_KIND,
     label: "credit card",
     project: structuredFieldsProjector(

@@ -27,6 +27,56 @@ function classifyExistingBirth(
   };
 }
 
+async function writeBirthSideRowsInTransaction(params: {
+  readonly historyCheckpoint: Parameters<
+    DocumentsPersistence["createDocumentWithHistoryCheckpoint"]
+  >[2];
+  readonly localId: string;
+  readonly options: Parameters<
+    DocumentsPersistence["createDocumentWithHistoryCheckpoint"]
+  >[3];
+  readonly tx: Parameters<
+    Parameters<
+      ReturnType<typeof getClientSQLitePersistenceRuntime>["transaction"]
+    >[0]
+  >[0];
+  readonly updatedAt: string;
+}): Promise<void> {
+  const { historyCheckpoint, localId, options, tx, updatedAt } = params;
+  const revision = crypto.randomUUID();
+  await tx
+    .insert(documentHistoryCheckpoints)
+    .values({
+      appKind: DOCUMENTS_APP_KIND,
+      localId,
+      snapshot: historyCheckpoint.snapshot,
+      endVersionVector: historyCheckpoint.endVersionVector,
+      revision,
+      updatedAt,
+    })
+    .onConflictDoUpdate({
+      target: [
+        documentHistoryCheckpoints.appKind,
+        documentHistoryCheckpoints.localId,
+      ],
+      set: {
+        snapshot: historyCheckpoint.snapshot,
+        endVersionVector: historyCheckpoint.endVersionVector,
+        revision,
+        updatedAt,
+      },
+    })
+    .run();
+  if (options?.pendingUpdate) {
+    await insertDocumentPendingUpdateWithHistoryInTransaction({
+      createdAt: new Date().toISOString(),
+      pendingUpdate: options.pendingUpdate,
+      scope: { appKind: DOCUMENTS_APP_KIND, localId },
+      tx,
+    });
+  }
+}
+
 export async function createStoredDocumentWithHistoryCheckpoint(
   execSql: Parameters<
     DocumentsPersistence["createDocumentWithHistoryCheckpoint"]
@@ -88,38 +138,13 @@ export async function createStoredDocumentWithHistoryCheckpoint(
           updatedAt,
         });
         if (!created) return null;
-        const revision = crypto.randomUUID();
-        await tx
-          .insert(documentHistoryCheckpoints)
-          .values({
-            appKind: DOCUMENTS_APP_KIND,
-            localId: document.id,
-            snapshot: historyCheckpoint.snapshot,
-            endVersionVector: historyCheckpoint.endVersionVector,
-            revision,
-            updatedAt,
-          })
-          .onConflictDoUpdate({
-            target: [
-              documentHistoryCheckpoints.appKind,
-              documentHistoryCheckpoints.localId,
-            ],
-            set: {
-              snapshot: historyCheckpoint.snapshot,
-              endVersionVector: historyCheckpoint.endVersionVector,
-              revision,
-              updatedAt,
-            },
-          })
-          .run();
-        if (options?.pendingUpdate) {
-          await insertDocumentPendingUpdateWithHistoryInTransaction({
-            createdAt: new Date().toISOString(),
-            pendingUpdate: options.pendingUpdate,
-            scope: { appKind: DOCUMENTS_APP_KIND, localId: document.id },
-            tx,
-          });
-        }
+        await writeBirthSideRowsInTransaction({
+          historyCheckpoint,
+          localId: document.id,
+          options,
+          tx,
+          updatedAt,
+        });
         await saveClientProjection(lockedExecSql, updatedAt);
         return updatedAt;
       },

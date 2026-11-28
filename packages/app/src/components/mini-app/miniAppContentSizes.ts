@@ -20,6 +20,7 @@ export const MINI_APP_CONTENT_SIZES = {
   notes: DOCUMENT,
   "org-manager": DOCUMENT,
   root: DIAGNOSTICS,
+  search: DOCUMENT,
   "shared-with-me": DOCUMENT,
   "system-monitor": DIAGNOSTICS,
 } as const satisfies Record<MiniAppId, WindowSize | undefined>;

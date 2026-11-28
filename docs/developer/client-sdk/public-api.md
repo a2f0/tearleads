@@ -510,6 +510,22 @@ must prevent later presentation; there is no capability flag or conservative
 provider-start fallback. Keep restore/claim/bind atomic. See
 [revenuecat-billing.md](../revenuecat-billing.md).
 
+### Local document search
+
+`tearleads.containerContents.ensureDocumentSearchIndex(options?)` initializes
+the encrypted SQLite search backing table (`document_search_content`) and its
+external-content hybrid FTS5 virtual tables (`document_search_fts_word` with
+`unicode61` and `document_search_fts_trigram` with `trigram`), incrementally
+syncing hydrated local documents whose `snapshot_end_version` or index version
+changed in bounded batches and single-flighting per database.
+`tearleads.containerContents.searchDocuments(input)` (and the lower-level
+`searchLocalDocuments` workflow) searches hydrated local documents globally or
+within a folder subtree, ranking word/prefix matches ahead of mid-token trigram
+substring matches, excluding hidden document kinds, hidden tombstone holds, and
+unhydrated remote discovery shells (reported in `unhydratedDocumentCount`).
+Document projector definitions may supply `extractSearchText` to exclude
+sensitive fields from indexed text and snippets.
+
 ### Two-factor sign-in
 
 The root entry point exports the `tearleads.twoFactor` facade's types

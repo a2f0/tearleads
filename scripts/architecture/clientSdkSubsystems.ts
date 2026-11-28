@@ -70,6 +70,8 @@ export const clientSdkSubsystems: readonly Subsystem[] = [
       `${sdk}/data/documents/documentKinds.ts`,
       `${sdk}/data/documents/documentRestore.ts`,
       `${sdk}/data/documents/documentRowList.ts`,
+      `${sdk}/data/documents/documentSearchExtractor.ts`,
+      `${sdk}/data/documents/documentSearchProjection.ts`,
       `${sdk}/data/documents/documentSummary.ts`,
       `${sdk}/data/documents/documentSync.ts`,
       `${sdk}/data/documents/editAttribution.ts`,

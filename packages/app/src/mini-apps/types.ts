@@ -4,6 +4,7 @@ import type {
 } from "@tearleads/windowing";
 import type { ContactsMiniAppMessage } from "./contacts/messages";
 import type { OrgManagerMiniAppMessage } from "./org-manager/messages";
+import type { SearchMiniAppMessage } from "./search/messages";
 
 const MINI_APP_IDS = [
   "backup-restore",
@@ -14,6 +15,7 @@ const MINI_APP_IDS = [
   "notes",
   "org-manager",
   "root",
+  "search",
   "shared-with-me",
   "system-monitor",
 ] as const;
@@ -37,7 +39,10 @@ export interface MiniAppWindowPosition {
 }
 
 // Each mini-app owns the messages it accepts; the bus carries their union.
-export type MiniAppMessage = ContactsMiniAppMessage | OrgManagerMiniAppMessage;
+export type MiniAppMessage =
+  | ContactsMiniAppMessage
+  | OrgManagerMiniAppMessage
+  | SearchMiniAppMessage;
 
 // The launcher's open request, plus a message the bus delivers to the app.
 export interface OpenMiniAppRequest

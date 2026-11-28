@@ -53,13 +53,6 @@ export function getExplorerDownloadsCountLabel(value: number): string {
   });
 }
 
-export function getExplorerSyncBlobCountLabel(value: number): string {
-  return formatExplorerCountLabel(value, {
-    one: EXPLORER_LABELS.syncStateBlobCountOne,
-    other: EXPLORER_LABELS.syncStateBlobCountOther,
-  });
-}
-
 export function getExplorerWriteQueueAttachmentLabel(
   count: number,
   byteLength: number,
@@ -100,25 +93,6 @@ export function getExplorerWriteQueueUpdateLabel(count: number): string {
     one: EXPLORER_LABELS.writeQueueUpdateCountOne,
     other: EXPLORER_LABELS.writeQueueUpdateCountOther,
   });
-}
-
-export function getExplorerSyncPendingUpdateCountLabel(value: number): string {
-  return formatExplorerCountLabel(value, {
-    one: EXPLORER_LABELS.syncStatePendingUpdateCountOne,
-    other: EXPLORER_LABELS.syncStatePendingUpdateCountOther,
-  });
-}
-
-export function getExplorerSyncPendingBlobCountLabel(
-  value: number,
-  byteLength: number,
-): string {
-  const label = formatExplorerCountLabel(value, {
-    one: EXPLORER_LABELS.syncStatePendingBlobCountOne,
-    other: EXPLORER_LABELS.syncStatePendingBlobCountOther,
-  });
-
-  return byteLength > 0 ? `${label} (${formatByteLength(byteLength)})` : label;
 }
 
 export function getExplorerSyncLaneCountLabel(input: {

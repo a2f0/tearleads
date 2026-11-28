@@ -98,6 +98,7 @@ function BlobBackHarness({
     historyCanGoBack,
     itemView: { cycleView: () => undefined, nextView: "large-rows" },
     model,
+    openSearchInContainer: () => undefined,
     openStructuredDocumentGrid: () => undefined,
     triggerUpload: () => undefined,
   });

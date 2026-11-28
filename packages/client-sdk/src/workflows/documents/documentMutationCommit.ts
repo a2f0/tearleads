@@ -414,33 +414,19 @@ async function commitOnePreparedDocumentMutation(input: {
       attachmentNames: serializeDocumentAttachmentNames(
         persistInput.currentDoc,
       ),
+      attachmentRemoval: persistInput.attachmentRemoval,
+      attachmentStaging: persistInput.attachmentStaging,
       clearSyncFailure: persistInput.clearSyncFailure,
       committedVersions: persistInput.committedVersions,
-      ...(persistInput.attachmentRemoval
-        ? { attachmentRemoval: persistInput.attachmentRemoval }
-        : {}),
-      ...(persistInput.attachmentStaging
-        ? { attachmentStaging: persistInput.attachmentStaging }
-        : {}),
       document: record,
       expectedRecord: mutation.mutationCurrentRecord,
-      ...(persistInput.historyCheckpoint
-        ? { historyCheckpoint: persistInput.historyCheckpoint }
-        : {}),
-      ...(persistInput.historyUpdateOrigin
-        ? { historyUpdateOrigin: persistInput.historyUpdateOrigin }
-        : {}),
-      ...(persistInput.historyUpdates
-        ? { historyUpdates: persistInput.historyUpdates }
-        : {}),
-      ...(persistInput.pendingUpdate
-        ? { pendingUpdate: persistInput.pendingUpdate }
-        : {}),
+      historyCheckpoint: persistInput.historyCheckpoint,
+      historyUpdateOrigin: persistInput.historyUpdateOrigin,
+      historyUpdates: persistInput.historyUpdates,
+      pendingUpdate: persistInput.pendingUpdate,
       settleAcceptedPendingOnConflict:
         persistInput.expectedSyncState !== undefined,
-      ...(persistInput.canStartDurableMutation
-        ? { stillCurrent: persistInput.canStartDurableMutation }
-        : {}),
+      stillCurrent: persistInput.canStartDurableMutation,
     },
     async (transactionExecSql, updatedAt) => {
       await saveClientProjection(transactionExecSql, updatedAt);

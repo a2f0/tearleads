@@ -6,6 +6,7 @@ import { FilePlusIcon } from "@phosphor-icons/react/dist/csr/FilePlus";
 import { FolderPlusIcon } from "@phosphor-icons/react/dist/csr/FolderPlus";
 import { InfoIcon } from "@phosphor-icons/react/dist/csr/Info";
 import { LinkSimpleIcon } from "@phosphor-icons/react/dist/csr/LinkSimple";
+import { MagnifyingGlassIcon } from "@phosphor-icons/react/dist/csr/MagnifyingGlass";
 import { PencilSimpleIcon } from "@phosphor-icons/react/dist/csr/PencilSimple";
 import { TrashIcon } from "@phosphor-icons/react/dist/csr/Trash";
 import { UploadSimpleIcon } from "@phosphor-icons/react/dist/csr/UploadSimple";
@@ -157,6 +158,7 @@ interface ExplorerContainerContextMenuProps {
   openNewStructuredDocumentRoute: (containerId: string) => void;
   openPurgeModal: (containerId: string) => void;
   openRenameModal: (containerId: string) => void;
+  openSearchInContainer: (containerId: string) => void;
 }
 
 type ExplorerContactsContainerContextMenuProps = Pick<
@@ -166,6 +168,7 @@ type ExplorerContactsContainerContextMenuProps = Pick<
   | "contextMenu"
   | "openContainerInfoRoute"
   | "openNewContactDocument"
+  | "openSearchInContainer"
 >;
 
 function ExplorerContactsContainerContextMenu(
@@ -177,6 +180,7 @@ function ExplorerContactsContainerContextMenu(
     contextMenu,
     openContainerInfoRoute,
     openNewContactDocument,
+    openSearchInContainer,
   } = params;
   const containerId = contextMenu.id.containerId;
 
@@ -186,6 +190,14 @@ function ExplorerContactsContainerContextMenu(
       onClose={closeContextMenu}
       direction="down"
     >
+      <MenuItem
+        icon={MagnifyingGlassIcon}
+        label={EXPLORER_LABELS.searchFolderAction}
+        onClick={() => {
+          closeContextMenu();
+          openSearchInContainer(containerId);
+        }}
+      />
       <MenuItem
         icon={InfoIcon}
         label={EXPLORER_LABELS.documentInfoGetInfoAction}
@@ -254,6 +266,7 @@ function ExplorerContainerEditMenuItems(
     openMoveModal,
     openNewStructuredDocumentRoute,
     openRenameModal,
+    openSearchInContainer,
   } = params;
   const containerId = contextMenu.id.containerId;
   const optionalActionProps = { closeContextMenu };
@@ -299,6 +312,14 @@ function ExplorerContainerEditMenuItems(
         diagnosticAction="move"
         disabled={!canMoveContextMenuNode}
         onSelect={() => openMoveModal(containerId)}
+      />
+      <MenuItem
+        icon={MagnifyingGlassIcon}
+        label={EXPLORER_LABELS.searchFolderAction}
+        onClick={() => {
+          closeContextMenu();
+          openSearchInContainer(containerId);
+        }}
       />
       <MenuItem
         icon={InfoIcon}
@@ -386,6 +407,7 @@ function ExplorerContainerContextMenu(
         contextMenu={params.contextMenu}
         openContainerInfoRoute={params.openContainerInfoRoute}
         openNewContactDocument={params.openNewContactDocument}
+        openSearchInContainer={params.openSearchInContainer}
       />
     );
   }
@@ -419,6 +441,7 @@ export function ExplorerContextMenuLayer(params: {
   openNewStructuredDocumentRoute: (containerId: string) => void;
   openPurgeModal: (containerId: string) => void;
   openRenameModal: (containerId: string) => void;
+  openSearchInContainer: (containerId: string) => void;
   purgeDocument: (localId: string, containerId: string) => Promise<unknown>;
   triggerUpload: (containerId: string) => void;
 }) {

@@ -47,6 +47,7 @@ export function ExplorerContextMenuLayerHarness(params: {
   openNewContactDocument?: (containerId: string) => void;
   openNewStructuredDocumentRoute?: (containerId: string) => void;
   openPurgeModal?: (containerId: string) => void;
+  openSearchInContainer?: (containerId: string) => void;
   purgeDocument?: (localId: string, containerId: string) => Promise<unknown>;
 }) {
   const [contextMenu, setContextMenu] =
@@ -111,6 +112,7 @@ export function ExplorerContextMenuLayerHarness(params: {
         }
         openPurgeModal={params.openPurgeModal ?? (() => {})}
         openRenameModal={() => {}}
+        openSearchInContainer={params.openSearchInContainer ?? (() => {})}
         purgeDocument={params.purgeDocument ?? (async () => null)}
         triggerUpload={params.triggerUpload ?? (() => {})}
       />

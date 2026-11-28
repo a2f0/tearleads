@@ -1,11 +1,16 @@
 import { FileCodeIcon } from "@phosphor-icons/react/dist/csr/FileCode";
 import type { ENV_FILE_DOCUMENT_KIND as SDK_ENV_FILE_DOCUMENT_KIND } from "@tearleads/client-sdk";
 import {
+  DOCUMENT_SEARCH_MAX_ATTACHMENT_CHARS,
+  DOCUMENT_SEARCH_MAX_STRUCTURED_CHARS,
   type DocumentFieldValidationIssue,
   type DocumentRowSummary,
+  type DocumentSearchProjection,
+  type DocumentSearchProjectionInput,
   ENV_FILE_NAME_FIELD,
   ENV_FILE_VARIABLE_KEY_FIELD,
   isValidEnvFileVariableName,
+  joinDocumentSearchParts,
   readStringDocumentField,
 } from "@tearleads/client-sdk";
 import type { AppDocumentProjectorDefinition } from "../types";
@@ -44,10 +49,39 @@ function validateEnvFileRows(
   });
 }
 
+function extractEnvFileSearchText(
+  input: DocumentSearchProjectionInput,
+): DocumentSearchProjection {
+  const issues: DocumentFieldValidationIssue[] = [];
+  const fileName = readStringDocumentField(
+    input.structuredFields,
+    ENV_FILE_NAME_FIELD,
+    issues,
+  );
+  // Index variable keys and filename, excluding variable values which commonly
+  // hold API tokens and credentials.
+  const variableKeys = (input.rows ?? []).map(
+    (row) => row.fields[ENV_FILE_VARIABLE_KEY_FIELD] ?? "",
+  );
+  return {
+    attachmentText: joinDocumentSearchParts(
+      input.attachments.map((attachment) => attachment.name),
+      DOCUMENT_SEARCH_MAX_ATTACHMENT_CHARS,
+    ),
+    bodyText: "",
+    structuredText: joinDocumentSearchParts(
+      [fileName, ...variableKeys],
+      DOCUMENT_SEARCH_MAX_STRUCTURED_CHARS,
+    ),
+    title: input.title,
+  };
+}
+
 export const envFileDocumentProjectorDefinition: AppDocumentProjectorDefinition =
   {
     createIcon: FileCodeIcon,
     createLabel: ".env File",
+    extractSearchText: extractEnvFileSearchText,
     kind: ENV_FILE_DOCUMENT_KIND,
     label: ".env file",
     project: ({ rows, structuredFields }) => {
