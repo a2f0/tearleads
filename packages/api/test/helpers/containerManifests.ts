@@ -4,7 +4,6 @@ import {
   type AccessEvent,
   type ContainerAccessManifestState,
   type ContainerCreateAccessEventBody,
-  type ContainerGrantAccessEventBody,
   type ContainerKeyEpoch,
   type ContainerKeyWrap,
   type ContainerUserRecipientKey,
@@ -17,6 +16,7 @@ import {
   type UnsignedAccessEvent,
   type VerifiedContainerAccessManifest,
   type VerifiedContainerKekState,
+  verifyContainerAccessManifest,
   verifyContainerKekState,
   verifySignedAccessEvent,
 } from "@tearleads/crypto";
@@ -159,6 +159,7 @@ export async function organizationIdForContainer(
  * policy guards to seed pre-policy state for rejection/recovery tests.
  */
 export async function storeLegacyDirectUserGrantMutation(input: {
+  readonly containerManifestHistory?: readonly AccessManifestBundleWire[];
   readonly parent: AccessManifestBundleWire;
   readonly parentKekState: VerifiedContainerKekState;
   readonly previous: AccessManifestBundleWire;
@@ -170,6 +171,9 @@ export async function storeLegacyDirectUserGrantMutation(input: {
 }> {
   const previousManifest = asVerifiedContainerManifest(input.previous);
   const parentManifest = asVerifiedContainerManifest(input.parent);
+  const containerManifestHistory = (
+    input.containerManifestHistory ?? [input.previous]
+  ).map(asVerifiedContainerManifest);
   const principalPolicies = await loadPrincipalPoliciesForContainerPaths([
     [input.parent, input.previous],
   ]);
@@ -179,25 +183,23 @@ export async function storeLegacyDirectUserGrantMutation(input: {
     signerPublicKey: input.signer.signing.signingPublicKey,
   });
   invariant(verifiedEvent.ok, "expected valid signed grant event");
-  const body = input.request.body as ContainerGrantAccessEventBody;
-  const state: ContainerAccessManifestState = {
-    ...previousManifest.state,
-    directGrants: [...previousManifest.state.directGrants, body.grant],
-    epoch: previousManifest.state.epoch + 1,
-    eventHash: verifiedEvent.value.eventHash,
-    previousManifestHash: input.previous.manifestHash,
-  };
-  const manifest = await deriveContainerAccessManifest(state);
-  const manifestHash = await computeAccessManifestHash(manifest);
-  const verifiedManifest = {
+  const verifiedManifestResult = await verifyContainerAccessManifest({
     event: verifiedEvent.value,
-    manifest,
-    manifestHash,
-    state,
-  } as VerifiedContainerAccessManifest;
+    expectedManifestHash: input.request.expectedManifestHash,
+    previousContainerPath: [parentManifest, previousManifest],
+    previousManifest,
+    principalPolicies,
+  });
+  invariant(
+    verifiedManifestResult.ok,
+    verifiedManifestResult.ok
+      ? ""
+      : `expected valid container manifest: ${verifiedManifestResult.error.message}`,
+  );
+  const verifiedManifest = verifiedManifestResult.value;
   const verifiedKek = await verifyContainerKekState({
     containerManifest: verifiedManifest,
-    containerManifestHistory: [previousManifest],
+    containerManifestHistory,
     keyEpoch: input.request.keyEpoch as unknown as ContainerKeyEpoch,
     parentKekState: input.parentKekState,
     parentManifestHistory: [parentManifest],
@@ -226,10 +228,10 @@ export async function storeLegacyDirectUserGrantMutation(input: {
   );
   return {
     bundle: {
-      event: verifiedEvent.value as unknown as Record<string, unknown>,
-      manifest: manifest as unknown as Record<string, unknown>,
-      manifestHash,
-      state: state as unknown as Record<string, unknown>,
+      event: verifiedManifest.event as unknown as Record<string, unknown>,
+      manifest: verifiedManifest.manifest as unknown as Record<string, unknown>,
+      manifestHash: verifiedManifest.manifestHash,
+      state: verifiedManifest.state as unknown as Record<string, unknown>,
     },
     kekState: verifiedKek.value,
   };

@@ -1,4 +1,4 @@
-import { organizationRosterProfileContainerSystemSlot } from "@tearleads/validators/containerSystemSlot";
+import { listsContainerHeldDocuments } from "@tearleads/validators/containerSystemSlot";
 import type { ContainerNode } from "../types";
 
 /**
@@ -19,32 +19,6 @@ export function isRemoteBackedContainerNode(
   return (
     typeof node.metadataDocumentId === "string" &&
     node.metadataDocumentId.length > 0
-  );
-}
-
-/**
- * Whether the server's container-document listing serves documents held in
- * this container for this device's effective access level.
- *
- * The server serves bound roster profiles only when the caller holds `admin`
- * access on the organization's `Roster Profiles` container. A non-admin who
- * inherited `read` or `write` from the organization root always receives an
- * empty listing for those profiles, so listing coverage must not vouch for
- * them and reconciliation should not list that lane until access reaches
- * `admin`.
- */
-function listsHeldDocuments(
-  node: Pick<
-    ContainerNode,
-    "effectiveAccessLevel" | "organizationId" | "systemSlot"
-  >,
-): boolean {
-  return (
-    !node.systemSlot ||
-    !node.organizationId ||
-    node.systemSlot !==
-      organizationRosterProfileContainerSystemSlot(node.organizationId) ||
-    node.effectiveAccessLevel === "admin"
   );
 }
 
@@ -77,7 +51,7 @@ export function isReconcilableContainerNode(
     return false;
   }
 
-  if (!listsHeldDocuments(node)) {
+  if (!listsContainerHeldDocuments(node)) {
     return false;
   }
 

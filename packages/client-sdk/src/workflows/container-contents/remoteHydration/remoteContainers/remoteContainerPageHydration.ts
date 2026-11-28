@@ -1,4 +1,4 @@
-import { organizationRosterProfileContainerSystemSlot } from "@tearleads/validators/containerSystemSlot";
+import { listsContainerHeldDocuments } from "@tearleads/validators/containerSystemSlot";
 import { MAX_CONTAINER_PARENT_LANES } from "@tearleads/validators/request";
 import {
   createPrincipalPolicyOperation,
@@ -81,21 +81,6 @@ async function checkpointPage(input: {
   });
 }
 
-function listsServedDocumentLane(
-  item: Pick<
-    ListedRemoteContainerPageItem,
-    "effectiveAccessLevel" | "organizationId" | "systemSlot"
-  >,
-): boolean {
-  return (
-    !item.systemSlot ||
-    !item.organizationId ||
-    item.systemSlot !==
-      organizationRosterProfileContainerSystemSlot(item.organizationId) ||
-    item.effectiveAccessLevel === "admin"
-  );
-}
-
 /**
  * The server republishes a container's row with every write that changes
  * what its document lane returns, so each row a lane serves past its
@@ -119,7 +104,7 @@ async function oweServedDocumentLanes(
   >,
 ): Promise<boolean> {
   if (input.fetchedPage.lane.membershipOnly) return true;
-  const listable = served.filter(listsServedDocumentLane);
+  const listable = served.filter(listsContainerHeldDocuments);
   await input.host.requestDocumentLaneListings?.(
     listable.map((item) => item.id),
   );

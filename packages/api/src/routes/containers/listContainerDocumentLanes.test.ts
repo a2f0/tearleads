@@ -103,19 +103,27 @@ test("POST /containers/documents/query hides roster profile documents", async ()
   });
 });
 
-test("POST /containers/documents/query serves bound roster profile documents to admins listing the roster profile container and withholds them from non-admins", async () => {
+test("POST /containers/documents/query serves bound roster profile documents to admins listing the roster profile container and withholds them from read/write callers", async () => {
   const owner = createTestUser();
-  const member = createTestUser();
+  const reader = createTestUser();
+  const writer = createTestUser();
   await registerUser(owner);
   await authenticate(owner);
-  await registerUser(member);
-  await authenticate(member);
+  await registerUser(reader);
+  await authenticate(reader);
+  await registerUser(writer);
+  await authenticate(writer);
   const organizationId = await getContainerOrganizationId(
     owner.rootContainerId,
   );
   await addMemberGroupUser({
     actor: owner,
-    memberUserId: member.userId,
+    memberUserId: reader.userId,
+    organizationId,
+  });
+  await addMemberGroupUser({
+    actor: owner,
+    memberUserId: writer.userId,
     organizationId,
   });
 
@@ -125,9 +133,9 @@ test("POST /containers/documents/query serves bound roster profile documents to 
     .where(eq(accessManifestHeads.objectId, owner.rootContainerId));
   invariant(rootHead, "expected root manifest head");
 
-  // Store a Roster Profiles container with a synthetic direct read grant for
-  // `member` to prove listing still withholds bound roster profiles from
-  // non-admins as defense-in-depth even if container read access existed.
+  // Store a Roster Profiles container with synthetic read and write grants to
+  // prove listing still withholds bound roster profiles from non-admin callers
+  // as defense-in-depth even when container access exists.
   const rosterContainerId = crypto.randomUUID();
   const metadataDocumentId = crypto.randomUUID();
   const rosterSlot =
@@ -145,7 +153,12 @@ test("POST /containers/documents/query serves bound roster profile documents to 
     directGrants: [
       {
         accessLevel: "read",
-        subjectId: member.userId,
+        subjectId: reader.userId,
+        subjectType: "user",
+      },
+      {
+        accessLevel: "write",
+        subjectId: writer.userId,
         subjectType: "user",
       },
     ],
@@ -189,11 +202,16 @@ test("POST /containers/documents/query serves bound roster profile documents to 
   });
   expect(adminPage.items.map((item) => item.id)).toEqual([profileDocument.id]);
 
-  // Non-admin listing the same container still sees no bound roster profiles.
-  const memberPage = await listContainerDocumentPage(member.token, {
+  // Read-level and write-level callers listing the same container see no bound
+  // roster profiles.
+  const readerPage = await listContainerDocumentPage(reader.token, {
     containerId: rosterContainerId,
   });
-  expect(memberPage.items).toEqual([]);
+  expect(readerPage.items).toEqual([]);
+  const writerPage = await listContainerDocumentPage(writer.token, {
+    containerId: rosterContainerId,
+  });
+  expect(writerPage.items).toEqual([]);
 });
 
 test("POST /containers/documents/query serves the organization profile document", async () => {

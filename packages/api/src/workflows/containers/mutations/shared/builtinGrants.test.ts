@@ -86,6 +86,8 @@ function guard(next: VerifiedContainerAccessManifest, previous: Grant[]) {
         directGrants: previous,
         eventType: "container.grant",
         organizationId: next.state.organizationId,
+        parentContainerId: next.state.parentContainerId,
+        systemSlot: next.state.systemSlot,
       }),
     }),
   );
@@ -369,6 +371,35 @@ test("the roster-profile container stays under root without non-Admins direct gr
     }),
     [],
   );
+
+  // Revoking one of two pre-policy stray grants strictly shrinks the
+  // non-compliant set and is allowed; a revoke that leaves the stray set
+  // unchanged or introduces a different stray grant is refused.
+  const strayUser: Grant = {
+    accessLevel: "read",
+    subjectId: org.ownerId,
+    subjectType: "user",
+  };
+  await guard(
+    manifest({
+      ...rosterContainer,
+      body: { subjectId: org.memberGroupId, subjectType: "group" },
+      directGrants: [strayUser],
+      eventType: "container.revoke",
+    }),
+    [members, strayUser],
+  );
+  await expect(
+    guard(
+      manifest({
+        ...rosterContainer,
+        body: { subjectId: org.adminGroupId, subjectType: "group" },
+        directGrants: [members, strayUser],
+        eventType: "container.revoke",
+      }),
+      [admins, members, strayUser],
+    ),
+  ).rejects.toThrow("Organization roster profiles container must stay under");
 });
 
 test("reserved groups on an ordinary container list as not built-in", async () => {

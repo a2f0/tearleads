@@ -188,7 +188,6 @@ export async function recordDocumentLinkSetChange(input: {
   readonly executor: DatabaseTransaction;
   readonly incrementAttributionRevision?: boolean;
   readonly linkedContainerIds: readonly string[];
-  readonly organizationId: string;
   readonly previousLinkedContainerIds: readonly string[];
   /** True when the transaction inserts updates right after (trigger touches documents). */
   readonly skipDocumentTouch?: boolean | undefined;
@@ -233,7 +232,6 @@ export async function recordDocumentLinkSetChange(input: {
       ? { incrementAttributionRevision: true }
       : {}),
     linkedContainerIds: affectedContainerIds,
-    organizationId: input.organizationId,
     updatedAt,
   });
 }
@@ -276,7 +274,6 @@ export async function touchDocumentAndLinkedContainers(
     readonly documentId: string;
     readonly incrementAttributionRevision?: boolean;
     readonly linkedContainerIds: readonly string[];
-    readonly organizationId: string;
     readonly updatedAt?: Date;
   },
 ): Promise<void> {

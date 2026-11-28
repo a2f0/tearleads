@@ -280,16 +280,24 @@ reconcile as a cold-miss fallback; the latched demand catch-up above is the one
 network owner and repaints consumers after the atomic projection update.
 Roster and attribution display names are joined only from already-persisted
 local contact summaries. Roster profiles carry member PII: the
-`Roster Profiles` system container stays under the organization root without
-non-Admins direct grants (grants on the organization root still inherit down
-the container tree), and container document listings serve bound roster
-profiles only when a caller with container `admin` access lists that container
-itself (withholding them from `read`/`write` callers and from every other
-container).
-Admin devices therefore discover and pull new and updated roster profiles in
-the background through normal container-document sync, while non-admin
-`read`/`write` callers neither owe document-lane listings for that container
-nor treat its empty listing as coverage. When Org Manager mounts
+`Roster Profiles` system container stays under the organization root with no
+direct grants other than the Admins group at admin (grants placed on the
+organization root still inherit down the container tree). Container document
+listings serve bound roster profiles only when a caller with container `admin`
+access (`effectiveAccessLevel === "admin"`, covering Admins group members and
+any direct `admin` grant on the organization root) lists that container itself,
+withholding bound profiles from `read`/`write` callers and from every other
+container. Writing a roster profile republishes the `Roster Profiles` container
+row's `updatedAt` (a coarse write-time signal visible to callers with inherited
+root access, while bound profile ids and contents remain withheld from
+`read`/`write` callers). Admin devices therefore discover and pull new and
+updated roster profiles in the background through normal container-document
+sync, while non-admin `read`/`write` callers neither owe document-lane listings
+for that container nor treat its empty listing as coverage. If a caller is
+later promoted to `admin`, the `Roster Profiles` container becomes reconcilable
+in the local projection and catches up through normal reconciliation (with Org
+Manager's missing-profile fallback covering any profile not yet pulled). When
+Org Manager mounts
 for an admin before background sync has persisted every profile, it still
 falls back to pulling missing rows (one at a time, at most 32 per roster
 load), binding each beneath the existing roster-profile container without

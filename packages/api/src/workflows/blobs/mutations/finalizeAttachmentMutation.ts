@@ -8,7 +8,6 @@ export async function finalizeAttachmentMutation(input: {
   readonly documentId: string;
   readonly executor: DatabaseTransaction;
   readonly linkedContainerIds: readonly string[];
-  readonly organizationId: string;
   /** True when a carried document sync already touched the document and containers. */
   readonly skipTargetsTouch?: boolean | undefined;
 }): Promise<void> {
@@ -16,7 +15,6 @@ export async function finalizeAttachmentMutation(input: {
     await touchDocumentAndLinkedContainers(input.executor, {
       documentId: input.documentId,
       linkedContainerIds: input.linkedContainerIds,
-      organizationId: input.organizationId,
     });
   }
   if (input.dereferencedBlobId !== undefined) {

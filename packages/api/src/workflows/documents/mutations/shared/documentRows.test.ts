@@ -33,19 +33,16 @@ test("touching an accepted sync atomically advances attribution revision", async
     throw new Error("Failed to create document");
   }
 
-  const organizationId = crypto.randomUUID();
   await db.transaction(async (tx) => {
     await touchDocumentAndLinkedContainers(tx, {
       documentId: document.id,
       incrementAttributionRevision: true,
       linkedContainerIds: [],
-      organizationId,
     });
     await touchDocumentAndLinkedContainers(tx, {
       documentId: document.id,
       incrementAttributionRevision: true,
       linkedContainerIds: [],
-      organizationId,
     });
   });
 
@@ -68,7 +65,6 @@ test("ordinary metadata touches leave attribution revision unchanged", async () 
     touchDocumentAndLinkedContainers(tx, {
       documentId: document.id,
       linkedContainerIds: [],
-      organizationId: crypto.randomUUID(),
     }),
   );
 
@@ -86,6 +82,7 @@ test("roster profile and metadata writes republish the roster profile container"
   const firstStamp = new Date("2025-01-02T00:00:00.000Z");
   const secondStamp = new Date("2025-01-03T00:00:00.000Z");
   const thirdStamp = new Date("2025-01-04T00:00:00.000Z");
+  const fourthStamp = new Date("2025-01-05T00:00:00.000Z");
 
   await db.insert(containers).values([
     {
@@ -130,7 +127,6 @@ test("roster profile and metadata writes republish the roster profile container"
     touchDocumentAndLinkedContainers(tx, {
       documentId: rosterProfileDocId,
       linkedContainerIds: [rosterContainerId],
-      organizationId,
       updatedAt: firstStamp,
     }),
   );
@@ -143,7 +139,6 @@ test("roster profile and metadata writes republish the roster profile container"
     touchDocumentAndLinkedContainers(tx, {
       documentId: regularDocId,
       linkedContainerIds: [rosterContainerId, regularContainerId],
-      organizationId,
       updatedAt: secondStamp,
     }),
   );
@@ -167,11 +162,10 @@ test("roster profile and metadata writes republish the roster profile container"
     touchDocumentAndLinkedContainers(tx, {
       documentId: rosterMetadataDocId,
       linkedContainerIds: [rosterContainerId],
-      organizationId,
-      updatedAt: firstStamp,
+      updatedAt: fourthStamp,
     }),
   );
   expect(await readContainerUpdatedAt(rosterContainerId)).toBe(
-    firstStamp.toISOString(),
+    fourthStamp.toISOString(),
   );
 });

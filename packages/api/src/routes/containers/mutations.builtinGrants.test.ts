@@ -166,7 +166,7 @@ test("POST /containers/:containerId/revoke rejects built-in grants", async () =>
 });
 
 const ROSTER_POLICY_ERROR =
-  "Organization roster profiles container must stay under the organization root without non-Admins direct grants";
+  "Organization roster profiles container must stay under the organization root with no direct grants other than the Admins group at admin";
 
 test("roster-profile container allows rekey under root and rejects move or direct user grant", async () => {
   const owner = createTestUser();
@@ -272,11 +272,13 @@ test("roster-profile container allows rekey under root and rejects move or direc
   expect(await shareResponse.json()).toEqual({ error: ROSTER_POLICY_ERROR });
 });
 
-test("a pre-existing roster-profile container with a stray direct grant rejects rekey until revoked", async () => {
+test("a pre-existing roster-profile container with multiple stray direct grants recovers via sequential revokes", async () => {
   const owner = createTestUser();
-  const recipient = createTestUser();
+  const firstRecipient = createTestUser();
+  const secondRecipient = createTestUser();
   await registerAndAuthenticate(owner);
-  await registerAndAuthenticate(recipient);
+  await registerAndAuthenticate(firstRecipient);
+  await registerAndAuthenticate(secondRecipient);
   const root = await bootstrapRoot(owner);
   const organizationId = await organizationIdForContainer(
     owner.rootContainerId,
@@ -296,48 +298,104 @@ test("a pre-existing roster-profile container with a stray direct grant rejects 
     }),
   );
   const rosterBundle = accessManifestFromResponse(roster);
-  const strayGrantRequest = await buildGrantRequest({
+  const firstGrantRequest = await buildGrantRequest({
     parentKekState: root.kekState,
     previous: rosterBundle,
     previousContainerPath: [root.bundle, rosterBundle],
     previousKekState: kekStateFromResponse(roster),
-    recipient,
+    recipient: firstRecipient,
     signer: owner,
   });
-  // Persist the stray direct user grant directly, simulating pre-policy state.
-  const violating = await storeLegacyDirectUserGrantMutation({
+  const firstViolating = await storeLegacyDirectUserGrantMutation({
+    containerManifestHistory: [rosterBundle],
     parent: root.bundle,
     parentKekState: root.kekState,
     previous: rosterBundle,
-    request: strayGrantRequest,
+    request: firstGrantRequest,
+    signer: owner,
+  });
+  const secondGrantRequest = await buildGrantRequest({
+    parentKekState: root.kekState,
+    previous: firstViolating.bundle,
+    previousContainerPath: [root.bundle, firstViolating.bundle],
+    previousKekState: firstViolating.kekState,
+    recipient: secondRecipient,
+    signer: owner,
+  });
+  // Seed two stray direct user grants directly, simulating pre-policy state.
+  const twoStrayGrants = await storeLegacyDirectUserGrantMutation({
+    containerManifestHistory: [rosterBundle, firstViolating.bundle],
+    parent: root.bundle,
+    parentKekState: root.kekState,
+    previous: firstViolating.bundle,
+    request: secondGrantRequest,
     signer: owner,
   });
 
-  // Rekeying while the stray direct grant remains is rejected with 403.
-  const blockedRekey = await postMutation({
+  // Rekeying while stray direct grants remain is rejected with 403.
+  const blockedRekeyTwo = await postMutation({
     path: `/containers/${roster.containerId}/rekey`,
     request: await buildRekeyRequest({
       parentKekState: root.kekState,
-      previous: violating.bundle,
-      previousContainerPath: [root.bundle, violating.bundle],
-      previousKekState: violating.kekState,
+      previous: twoStrayGrants.bundle,
+      previousContainerPath: [root.bundle, twoStrayGrants.bundle],
+      previousKekState: twoStrayGrants.kekState,
       signer: owner,
     }),
     token: owner.token,
   });
-  expect(blockedRekey.status).toBe(403);
-  expect(await blockedRekey.json()).toEqual({ error: ROSTER_POLICY_ERROR });
+  expect({
+    body: await blockedRekeyTwo.json(),
+    status: blockedRekeyTwo.status,
+  }).toEqual({
+    body: { error: ROSTER_POLICY_ERROR },
+    status: 403,
+  });
 
-  // Revoking the stray direct grant succeeds and restores compliance for rekeys.
-  const revoked = await expectMutationSuccess(
+  // Revoking the first stray grant shrinks the non-compliant set (2 -> 1)
+  // and succeeds rather than wedging the container.
+  const firstRevoke = await expectMutationSuccess(
     await postMutation({
       path: `/containers/${roster.containerId}/revoke`,
       request: await buildRevokeRequest({
         parentKekState: root.kekState,
-        previous: violating.bundle,
-        previousContainerPath: [root.bundle, violating.bundle],
-        previousKekState: violating.kekState,
-        revokedUser: recipient,
+        previous: twoStrayGrants.bundle,
+        previousContainerPath: [root.bundle, twoStrayGrants.bundle],
+        previousKekState: twoStrayGrants.kekState,
+        revokedUser: firstRecipient,
+        signer: owner,
+      }),
+      token: owner.token,
+    }),
+  );
+  const afterFirstRevokeBundle = accessManifestFromResponse(firstRevoke);
+  const afterFirstRevokeKek = kekStateFromResponse(firstRevoke);
+
+  // Rekeying is still blocked while the second stray grant remains.
+  const blockedRekeyOne = await postMutation({
+    path: `/containers/${roster.containerId}/rekey`,
+    request: await buildRekeyRequest({
+      parentKekState: root.kekState,
+      previous: afterFirstRevokeBundle,
+      previousContainerPath: [root.bundle, afterFirstRevokeBundle],
+      previousKekState: afterFirstRevokeKek,
+      signer: owner,
+    }),
+    token: owner.token,
+  });
+  expect(blockedRekeyOne.status).toBe(403);
+  expect(await blockedRekeyOne.json()).toEqual({ error: ROSTER_POLICY_ERROR });
+
+  // Revoking the final stray grant restores compliance so rekeys succeed.
+  const secondRevoke = await expectMutationSuccess(
+    await postMutation({
+      path: `/containers/${roster.containerId}/revoke`,
+      request: await buildRevokeRequest({
+        parentKekState: root.kekState,
+        previous: afterFirstRevokeBundle,
+        previousContainerPath: [root.bundle, afterFirstRevokeBundle],
+        previousKekState: afterFirstRevokeKek,
+        revokedUser: secondRecipient,
         signer: owner,
       }),
       token: owner.token,
@@ -348,16 +406,16 @@ test("a pre-existing roster-profile container with a stray direct grant rejects 
       path: `/containers/${roster.containerId}/rekey`,
       request: await buildRekeyRequest({
         parentKekState: root.kekState,
-        previous: accessManifestFromResponse(revoked),
+        previous: accessManifestFromResponse(secondRevoke),
         previousContainerPath: [
           root.bundle,
-          accessManifestFromResponse(revoked),
+          accessManifestFromResponse(secondRevoke),
         ],
-        previousKekState: kekStateFromResponse(revoked),
+        previousKekState: kekStateFromResponse(secondRevoke),
         signer: owner,
       }),
       token: owner.token,
     }),
   );
-  expect(recoveredRekey.manifestHead.epoch).toBe(4);
+  expect(recoveredRekey.manifestHead.epoch).toBe(6);
 });

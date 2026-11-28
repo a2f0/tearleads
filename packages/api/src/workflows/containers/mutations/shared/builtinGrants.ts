@@ -134,7 +134,11 @@ export async function assertContainerBuiltinGrantPolicyPreserved(input: {
   if (isMetadataRoot) {
     assertOrganizationMetadataRoot(organization, state);
   } else if (isRosterProfileContainer) {
-    assertOrganizationRosterProfileContainer(organization, state);
+    assertOrganizationRosterProfileContainer(
+      organization,
+      input.manifest,
+      input.previousManifest,
+    );
   }
   if (!mutation || !organization) {
     return;

@@ -1,6 +1,10 @@
 import type { DatabaseTransaction } from "@tearleads/api-shared/postgres";
 import { organizations } from "@tearleads/api-shared/schema";
-import type { ContainerAccessManifestState } from "@tearleads/crypto";
+import type {
+  ContainerAccessManifestState,
+  ContainerDirectGrant,
+  VerifiedContainerAccessManifest,
+} from "@tearleads/crypto";
 import {
   deriveOrganizationMetadataContainerSystemSlot,
   organizationRosterProfileContainerSystemSlot,
@@ -82,29 +86,88 @@ export function assertOrganizationMetadataRoot(
   }
 }
 
+function nonCompliantRosterProfileDirectGrantKeys(
+  organization: OrganizationBuiltinGrantSubjects,
+  directGrants: readonly ContainerDirectGrant[],
+): string[] {
+  return directGrants.flatMap((grant) =>
+    grant.subjectType === "group" &&
+    grant.subjectId === organization.adminGroupId &&
+    grant.accessLevel === "admin"
+      ? []
+      : [`${grant.subjectType}:${grant.subjectId}:${grant.accessLevel}`],
+  );
+}
+
+function isRosterProfileComplianceRevoke(input: {
+  readonly manifest: VerifiedContainerAccessManifest;
+  readonly organization: OrganizationBuiltinGrantSubjects;
+  readonly previousManifest: VerifiedContainerAccessManifest | null;
+}): boolean {
+  const { manifest, organization, previousManifest } = input;
+  if (
+    manifest.event.event.eventType !== "container.revoke" ||
+    previousManifest === null ||
+    previousManifest.state.parentContainerId !== organization.rootContainerId
+  ) {
+    return false;
+  }
+  const previousKeys = new Set(
+    nonCompliantRosterProfileDirectGrantKeys(
+      organization,
+      previousManifest.state.directGrants,
+    ),
+  );
+  const nextKeys = nonCompliantRosterProfileDirectGrantKeys(
+    organization,
+    manifest.state.directGrants,
+  );
+  // A container.revoke removes one grant per mutation; allowing any revoke
+  // that strictly shrinks the non-compliant set prevents containers with
+  // multiple pre-policy stray grants from wedging permanently.
+  return (
+    nextKeys.length < previousKeys.size &&
+    nextKeys.every((key) => previousKeys.has(key))
+  );
+}
+
 /**
  * The reserved roster-profile container stays under the organization root
- * without non-Admins direct grants. Grants placed on the organization root
- * still inherit down the container tree; container `admin` access governs
- * listing bound roster profiles.
+ * with no direct grants other than the Admins group at admin. Grants placed
+ * on the organization root still inherit down the container tree; container
+ * `admin` access governs listing bound roster profiles.
  */
 export function assertOrganizationRosterProfileContainer(
   organization: OrganizationBuiltinGrantSubjects | null,
-  state: ContainerAccessManifestState,
+  manifest: VerifiedContainerAccessManifest,
+  previousManifest: VerifiedContainerAccessManifest | null,
 ): void {
+  const { state } = manifest;
   if (
     !organization ||
-    state.parentContainerId !== organization.rootContainerId ||
-    state.directGrants.some(
-      (grant) =>
-        grant.subjectType !== "group" ||
-        grant.subjectId !== organization.adminGroupId ||
-        grant.accessLevel !== "admin",
-    )
+    state.parentContainerId !== organization.rootContainerId
   ) {
     throw new ContainerMutationError(
-      "Organization roster profiles container must stay under the organization root without non-Admins direct grants",
+      "Organization roster profiles container must stay under the organization root with no direct grants other than the Admins group at admin",
       403,
     );
   }
+  const nextNonCompliant = nonCompliantRosterProfileDirectGrantKeys(
+    organization,
+    state.directGrants,
+  );
+  if (
+    nextNonCompliant.length === 0 ||
+    isRosterProfileComplianceRevoke({
+      manifest,
+      organization,
+      previousManifest,
+    })
+  ) {
+    return;
+  }
+  throw new ContainerMutationError(
+    "Organization roster profiles container must stay under the organization root with no direct grants other than the Admins group at admin",
+    403,
+  );
 }
