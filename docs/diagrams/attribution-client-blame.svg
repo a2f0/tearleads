@@ -53,7 +53,7 @@
   <text x="26" y="219" class="name">Note text · per character</text>
   <text x="26" y="238" class="meta">Code point → exact (peerId, counter)</text>
   <text x="26" y="256" class="meta">Binary-search segments → char counts</text>
-  <text x="26" y="274" class="meta">and prose highlights (50,000 char cap)</text>
+  <text x="26" y="274" class="meta">and highlights (50,000 UTF-16 unit cap)</text>
 
   <rect x="16" y="298" width="328" height="88" rx="4" class="box"/>
   <text x="26" y="319" class="name">Fields &amp; rows · per peer</text>

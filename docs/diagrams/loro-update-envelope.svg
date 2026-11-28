@@ -1,6 +1,6 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="360" height="640" viewBox="0 0 360 640" font-family="ui-sans-serif, -apple-system, Segoe UI, Helvetica, Arial, sans-serif">
+<svg xmlns="http://www.w3.org/2000/svg" width="360" height="694" viewBox="0 0 360 694" font-family="ui-sans-serif, -apple-system, Segoe UI, Helvetica, Arial, sans-serif">
   <title>Anatomy of a signed Loro update</title>
-  <desc>Local edits produce Loro operations identified by peer and counter. Before upload, the client encrypts the update payload under a per-record key derived from the document key and signs a write header over the ciphertext hash, version-vector spans, dependency vector, and writer identity. The server verifies the signature, peer ownership, and dependencies without decrypting the payload, and stores the ciphertext, spans, and signed header in one transaction.</desc>
+  <desc>Local edits produce Loro operations identified by peer and counter, and each change records a commit timestamp. Before upload, the client encrypts the update payload under a per-record key derived from the document key and signs a write header over the ciphertext hash, version-vector spans, dependency vector, and writer identity. The server verifies the signature, peer ownership, and dependencies without decrypting the payload, and commits document_updates, document_update_spans, document_peer_owners, and document_content_write_headers in one transaction.</desc>
   <defs>
     <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" class="arrowhead"/></marker>
     <style>
@@ -27,45 +27,48 @@
       }
     </style>
   </defs>
-  <rect width="360" height="640" class="canvas"/>
+  <rect width="360" height="694" class="canvas"/>
   <text x="16" y="24" class="colhead">ON THE WRITER'S DEVICE</text>
 
-  <rect x="16" y="36" width="328" height="70" rx="4" class="box"/>
+  <rect x="16" y="36" width="328" height="88" rx="4" class="box"/>
   <text x="26" y="57" class="name">Local Loro edits</text>
-  <text x="26" y="76" class="meta">Each op has a (peerId, counter) and time</text>
-  <text x="26" y="94" class="meta">Queued local edits can merge on upload</text>
+  <text x="26" y="76" class="meta">Ops carry (peerId, counter)</text>
+  <text x="26" y="94" class="meta">Each change records a commit timestamp</text>
+  <text x="26" y="112" class="meta">Queued local edits can merge on upload</text>
 
-  <path d="M47 106 V136" class="edge" marker-end="url(#arrow)"/>
-  <text x="62" y="126" class="meta">Seal and sign one upload</text>
+  <path d="M47 124 V154" class="edge" marker-end="url(#arrow)"/>
+  <text x="62" y="144" class="meta">Seal and sign one upload</text>
 
-  <rect x="16" y="138" width="328" height="216" rx="4" class="box"/>
-  <text x="26" y="159" class="name">One synced Loro update</text>
-  <text x="26" y="178" class="mono">POST /documents/:id/sync</text>
+  <rect x="16" y="156" width="328" height="216" rx="4" class="box"/>
+  <text x="26" y="177" class="name">One synced Loro update</text>
+  <text x="26" y="196" class="mono">POST /documents/:id/sync</text>
 
-  <rect x="32" y="192" width="296" height="70" rx="4" class="kbox"/>
-  <text x="44" y="213" class="name">Encrypted payload (AES-256-GCM)</text>
-  <text x="44" y="232" class="meta">Per-record key from the document DEK</text>
-  <text x="44" y="250" class="meta">Loro ops &amp; times; server cannot read</text>
+  <rect x="32" y="210" width="296" height="70" rx="4" class="kbox"/>
+  <text x="44" y="231" class="name">Encrypted payload (AES-256-GCM)</text>
+  <text x="44" y="250" class="meta">Per-record key from the document DEK</text>
+  <text x="44" y="268" class="meta">Loro ops &amp; times; server cannot read</text>
 
-  <rect x="32" y="272" width="296" height="70" rx="4" class="box"/>
-  <text x="44" y="293" class="name">Visible signed metadata</text>
-  <text x="44" y="312" class="meta">Start, end, and dependency vectors</text>
-  <text x="44" y="330" class="meta">writeHeader: writer, key, epoch, hashes</text>
+  <rect x="32" y="290" width="296" height="70" rx="4" class="box"/>
+  <text x="44" y="311" class="name">Visible signed metadata</text>
+  <text x="44" y="330" class="meta">Start, end, and dependency vectors</text>
+  <text x="44" y="348" class="meta">writeHeader: writer, key, epoch, hashes</text>
 
-  <text x="298" y="376" text-anchor="end" class="meta">Verify signature, owners, dependencies</text>
+  <text x="298" y="394" text-anchor="end" class="meta">Verify signature, owners, dependencies</text>
 
-  <rect y="390" width="360" height="194" class="band"/>
-  <text x="16" y="412" class="colhead">POSTGRES (PLAINTEXT-BLIND)</text>
-  <rect x="16" y="424" width="328" height="146" rx="4" class="box"/>
-  <text x="26" y="445" class="name">Committed in one transaction</text>
-  <text x="26" y="466" class="mono">document_updates</text>
-  <text x="26" y="483" class="meta">Ciphertext, receive sequence, createdAt</text>
-  <text x="26" y="503" class="mono">document_update_spans</text>
-  <text x="26" y="520" class="meta">Per-peer [start, end) + peer owner rows</text>
-  <text x="26" y="540" class="mono">document_content_write_headers</text>
-  <text x="26" y="557" class="meta">Signed writer, key fingerprint, hashes</text>
-  <path d="M312 354 V422" class="edge" marker-end="url(#arrow)"/>
+  <rect y="408" width="360" height="230" class="band"/>
+  <text x="16" y="430" class="colhead">POSTGRES (PLAINTEXT-BLIND)</text>
+  <rect x="16" y="442" width="328" height="182" rx="4" class="box"/>
+  <text x="26" y="463" class="name">Committed in one transaction</text>
+  <text x="26" y="484" class="mono">document_updates</text>
+  <text x="26" y="501" class="meta">Ciphertext, receive sequence, createdAt</text>
+  <text x="26" y="521" class="mono">document_update_spans</text>
+  <text x="26" y="538" class="meta">Per-peer [startCounter, endCounter)</text>
+  <text x="26" y="558" class="mono">document_peer_owners</text>
+  <text x="26" y="575" class="meta">First writer claims unowned peers</text>
+  <text x="26" y="595" class="mono">document_content_write_headers</text>
+  <text x="26" y="612" class="meta">Signed writer, key fingerprint, hashes</text>
+  <path d="M312 372 V440" class="edge" marker-end="url(#arrow)"/>
 
-  <text x="16" y="606" class="meta">Declared spans are advisory; each reader</text>
-  <text x="16" y="624" class="meta">decrypts the payload and checks them.</text>
+  <text x="16" y="660" class="meta">Declared spans are advisory; each reader</text>
+  <text x="16" y="678" class="meta">decrypts the payload and checks them.</text>
 </svg>

@@ -87,12 +87,12 @@
   <rect x="16" y="402" width="328" height="94" rx="4" class="box"/>
   <text x="26" y="422" class="name">Compact segments</text>
   <text x="26" y="439" class="mono">GET .../attribution</text>
-  <rect x="26" y="450" width="212" height="34" rx="3" class="box"/>
-  <text x="132" y="465" text-anchor="middle" class="meta">P1 · Alice [0, 14) direct</text>
-  <text x="132" y="479" text-anchor="middle" class="meta">adjacent same-authority merged</text>
-  <rect x="242" y="450" width="90" height="34" rx="3" class="kbox"/>
-  <text x="287" y="465" text-anchor="middle" class="meta">P2 · Bob</text>
-  <text x="287" y="479" text-anchor="middle" class="meta">baseline</text>
+  <rect x="26" y="450" width="198" height="34" rx="3" class="box"/>
+  <text x="125" y="465" text-anchor="middle" class="meta">P1 · Alice [0, 14) direct</text>
+  <text x="125" y="479" text-anchor="middle" class="meta">same-authority merged</text>
+  <rect x="228" y="450" width="104" height="34" rx="3" class="kbox"/>
+  <text x="280" y="465" text-anchor="middle" class="meta">P2 · Bob [0, 6)</text>
+  <text x="280" y="479" text-anchor="middle" class="meta">baseline</text>
 
   <text x="16" y="534" class="meta">If a reader voided an update locally,</text>
   <text x="16" y="552" class="meta">the SDK drops its ranges and rebuilds</text>

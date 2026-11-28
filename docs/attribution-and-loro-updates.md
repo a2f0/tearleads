@@ -9,8 +9,8 @@ edited a structured field or row, and when a history stop reached the server.
 ## How Loro updates carry operations
 
 Every local edit appends CRDT operations to the document's Loro operation log.
-Each operation carries a unique `(peerId, counter)` pair and a self-reported
-commit timestamp recorded inside the encrypted log
+Each operation carries a unique `(peerId, counter)` pair, and each change
+records a self-reported commit timestamp inside the encrypted log
 ([change timestamps](../packages/loro/src/changeTimestamps.ts)).
 
 Each writer derives a separate 64-bit numeric `peerId` per user and document
