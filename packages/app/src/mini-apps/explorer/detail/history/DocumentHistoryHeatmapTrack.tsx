@@ -30,8 +30,10 @@ function thumbHalfWidthPx(element: HTMLElement): number {
     : DEFAULT_THUMB_HALF_WIDTH_PX;
 }
 
-function cssCustomProperty(name: string, value: string): CSSProperties {
-  return { [name]: value } as CSSProperties;
+interface HeatmapStyle extends CSSProperties {
+  "--history-hover"?: string;
+  "--history-progress"?: string;
+  "--history-run-fill"?: string;
 }
 
 function mixInkColor(intensity: number, maxInkPercent: number): string {
@@ -43,7 +45,7 @@ function runStyle(
   run: DocumentHistoryActivityRun,
   binCount: number,
   maxInkPercent: number,
-): CSSProperties {
+): HeatmapStyle {
   const span = run.endBin - run.startBin + 1;
   const left = `${(run.startBin / binCount) * 100}%`;
   const width = `${(span / binCount) * 100}%`;
@@ -62,7 +64,7 @@ function runStyle(
           .join(", ")})`;
 
   return {
-    ...cssCustomProperty("--history-run-fill", fill),
+    "--history-run-fill": fill,
     left,
     width,
   };
@@ -75,33 +77,33 @@ function writerLaneLabel(
   const [firstFingerprint] = lane.writerKeyFingerprints;
   const userLabel = resolveUserLabel?.(lane.writerUserId)?.trim() ?? "";
   const extraKeys = lane.writerKeyFingerprints.length - 1;
-
-  if (lane.writerKeyFingerprints.length <= 1) {
-    const identity = {
-      writerKeyFingerprint: firstFingerprint,
-      writerUserId: lane.writerUserId,
-    };
-    const text =
-      getExplorerAttributionWriterLabel(identity, resolveUserLabel) ||
-      EXPLORER_LABELS.documentHistoryUnattributedLane;
-    return {
-      text,
-      title: getExplorerAttributionWriterTitle(identity, resolveUserLabel),
-    };
-  }
-
-  const baseLabel =
+  const fallbackLabel =
     userLabel.length > 0
       ? userLabel
       : getExplorerAttributionWriterLabel({
           writerKeyFingerprint: firstFingerprint,
           writerUserId: lane.writerUserId,
         });
+
+  if (lane.writerKeyFingerprints.length <= 1) {
+    const title = getExplorerAttributionWriterTitle(
+      {
+        writerKeyFingerprint: firstFingerprint,
+        writerUserId: lane.writerUserId,
+      },
+      userLabel.length > 0 ? () => userLabel : undefined,
+    );
+    return {
+      text: fallbackLabel || EXPLORER_LABELS.documentHistoryUnattributedLane,
+      title,
+    };
+  }
+
   const text =
     userLabel.length > 0
       ? userLabel
-      : baseLabel.length > 0
-        ? `${baseLabel} (+${extraKeys})`
+      : fallbackLabel.length > 0
+        ? `${fallbackLabel} (+${extraKeys})`
         : EXPLORER_LABELS.documentHistoryUnattributedLane;
   const fingerprints = lane.writerKeyFingerprints.join(", ");
   const title =
@@ -270,6 +272,14 @@ export function DocumentHistoryHeatmapTrack(params: {
       ? `${position}, ${activeLane.text}`
       : position;
 
+  const scrubberStyle: HeatmapStyle = {
+    "--history-progress": String(progress),
+  };
+  const hoverStyle: HeatmapStyle | undefined =
+    !disabled && hoverProgress !== null
+      ? { "--history-hover": String(hoverProgress) }
+      : undefined;
+
   return (
     <div
       className="explorer-document-history-heatmap"
@@ -278,14 +288,14 @@ export function DocumentHistoryHeatmapTrack(params: {
       <HeatmapLabels activeLaneIndex={activeLaneIndex} lanes={resolvedLanes} />
       <div
         className="explorer-document-history-heatmap-scrubber"
-        style={cssCustomProperty("--history-progress", String(progress))}
+        style={scrubberStyle}
       >
         <HeatmapLanes activeLaneIndex={activeLaneIndex} activity={activity} />
-        {!disabled && hoverProgress !== null ? (
+        {hoverStyle !== undefined ? (
           <span
             aria-hidden="true"
             className="explorer-document-history-heatmap-hover"
-            style={cssCustomProperty("--history-hover", String(hoverProgress))}
+            style={hoverStyle}
           />
         ) : null}
         <span
@@ -301,6 +311,7 @@ export function DocumentHistoryHeatmapTrack(params: {
           min={0}
           onBlur={() => setHoverProgress(null)}
           onChange={(event) => onSeek(Number(event.target.value))}
+          onPointerCancel={() => setHoverProgress(null)}
           onPointerLeave={() => setHoverProgress(null)}
           onPointerMove={(event) => {
             if (!disabled) {

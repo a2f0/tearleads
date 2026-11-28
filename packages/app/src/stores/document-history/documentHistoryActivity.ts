@@ -96,7 +96,14 @@ function binForStop(
   stopCount: number,
   binCount: number,
 ): number {
-  return Math.min(binCount - 1, Math.floor((stopIndex * binCount) / stopCount));
+  if (stopCount <= 1 || binCount <= 1) return 0;
+  if (binCount === stopCount) return stopIndex;
+  // Aligns bucket boundaries with playhead progress `stopIndex / (stopCount - 1)`
+  // so every stop's playhead sits inside the bin carrying that stop.
+  return Math.min(
+    binCount - 1,
+    Math.floor((stopIndex * binCount) / (stopCount - 1)),
+  );
 }
 
 function normalizeIntensity(ops: number, maxBinOps: number): number {

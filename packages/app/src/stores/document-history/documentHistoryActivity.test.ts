@@ -214,3 +214,33 @@ test("long histories bucket stops into maxBins columns and sum ops per lane per 
   expect(activity.lanes[1]?.runs[0]?.startBin).toBe(0);
   expect(activity.lanes[1]?.runs[0]?.endBin).toBe(9);
 });
+
+test("every stop's playhead progress lands inside the bin carrying that stop when bucketed", () => {
+  // 100 stops bucketed into 72 bins; isolate one writer on stop 90 (near the end)
+  // and verify its bin contains playhead progress 90 / 99.
+  const stops = Array.from({ length: 100 }, (_, index) =>
+    index === 90 ? stop("solo", 0, 5) : stop("main", index, index + 1),
+  );
+  const segments = [
+    segment({ endCounter: 200, peerId: "main", writerUserId: "ada" }),
+    segment({
+      endCounter: 5,
+      peerId: "solo",
+      writerKeyFingerprint: "fp-bob",
+      writerUserId: "bob",
+    }),
+  ];
+
+  const activity = buildDocumentHistoryActivity(stops, segments, {
+    maxBins: 72,
+  });
+  const bobLane = activity.lanes.find(
+    (lane) => lane.kind === "writer" && lane.writerUserId === "bob",
+  );
+  const run = bobLane?.runs[0];
+  expect(run).toBeDefined();
+  if (!run) return;
+  const progress = 90 / 99;
+  expect(progress).toBeGreaterThanOrEqual(run.startBin / activity.binCount);
+  expect(progress).toBeLessThanOrEqual((run.endBin + 1) / activity.binCount);
+});
