@@ -1,6 +1,7 @@
 import type { DatabaseSession } from "@tearleads/api-shared/postgres";
 import {
   organizationBilling,
+  organizationBillingStripeSeats,
   revenuecatWebhookEvents,
 } from "@tearleads/api-shared/schema";
 import {
@@ -15,6 +16,7 @@ import {
   type RevenueCatBillingTransition,
 } from "../../billing/revenuecatWebhook";
 import { resolveRevenueCatBuyerIgnoredReason } from "./revenuecatBuyerPolicy";
+import { preserveContinuationPeriodBounds } from "./revenuecatGrantCapacity";
 import type { VerifiedPlayReplacement } from "./revenuecatPlayReplacement";
 import type {
   ImmutableStripeStoreOrgResolution,
@@ -103,18 +105,20 @@ export function isStripeEventSupersededByNative(
  * Safely keeps a known subscription alive after its configured Price rotates.
  * A new purchase or changed identity still fails closed; only lifecycle events
  * that exactly match the locked, previously applied Stripe binding may reuse
- * its already licensed fixed-tier capacity.
+ * its already licensed fixed-tier capacity (including from the durable Stripe
+ * seat row when a prior revoke reset `organization_billing.seat_count` to 0).
  */
-export function resolveLockedStripeTierFallback(input: {
+export async function resolveLockedStripeTierFallback(input: {
   readonly allowSandboxEvents: boolean;
   readonly billing: LockedBillingIdentity | undefined;
   readonly event: RevenueCatWebhookEvent;
+  readonly executor: DatabaseSession;
   readonly now: Date;
   readonly resolution: Extract<
     ImmutableStripeStoreOrgResolution,
     { kind: "resolved" }
   >;
-}): RevenueCatBillingTransition | null {
+}): Promise<RevenueCatBillingTransition | null> {
   const { billing } = input;
   if (
     billing?.provider !== "revenuecat" ||
@@ -123,15 +127,54 @@ export function resolveLockedStripeTierFallback(input: {
     billing.providerProductId !== input.resolution.priceId ||
     billing.providerSubscriptionId === null ||
     !input.resolution.identifiers.includes(billing.providerSubscriptionId) ||
-    !getSyncBillingTierForSeatCount(billing.seatCount) ||
     !REUSABLE_STRIPE_TIER_EVENT_TYPES.has(input.event.type)
   ) {
     return null;
   }
-  return classifyRevenueCatEvent(input.event, input.now, {
+  let fallbackSeatCount: number | null = getSyncBillingTierForSeatCount(
+    billing.seatCount,
+  )
+    ? billing.seatCount
+    : null;
+  if (
+    fallbackSeatCount === null &&
+    billing.status === "disabled" &&
+    billing.seatCount === 0
+  ) {
+    const [seats] = await input.executor
+      .select({
+        appliedPaidCapacity: organizationBillingStripeSeats.appliedPaidCapacity,
+        priceId: organizationBillingStripeSeats.priceId,
+      })
+      .from(organizationBillingStripeSeats)
+      .where(
+        eq(
+          organizationBillingStripeSeats.organizationId,
+          input.resolution.organizationId,
+        ),
+      )
+      .limit(1);
+    if (
+      seats &&
+      seats.priceId === billing.providerProductId &&
+      getSyncBillingTierForSeatCount(seats.appliedPaidCapacity)
+    ) {
+      fallbackSeatCount = seats.appliedPaidCapacity;
+    }
+  }
+  if (fallbackSeatCount === null) {
+    return null;
+  }
+  const classified = classifyRevenueCatEvent(input.event, input.now, {
     allowSandboxEvents: input.allowSandboxEvents,
     stripePriceId: billing.providerProductId,
-    stripeSeatCount: billing.seatCount,
+    stripeSeatCount: fallbackSeatCount,
+  });
+  return preserveContinuationPeriodBounds({
+    billing,
+    event: input.event,
+    now: input.now,
+    transition: classified,
   });
 }
 

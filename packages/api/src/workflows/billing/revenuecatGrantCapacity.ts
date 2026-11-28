@@ -53,15 +53,24 @@ function classifyBoundLifecycleGrant(input: {
   const { isPromotional, productId } =
     resolveBoundNativeProduct(storedProductId);
   const tier = getSyncBillingTierForNativeProduct(productId);
-  if (!tier || (!isPromotional && input.billing.seatCount !== tier.seatLimit)) {
+  const pausedWithReleasedSeats =
+    input.billing.status === "disabled" && input.billing.seatCount === 0;
+  if (
+    !tier ||
+    (!isPromotional &&
+      !pausedWithReleasedSeats &&
+      input.billing.seatCount !== tier.seatLimit)
+  ) {
     return { kind: "ignore", reason: UNCONFIGURED_SYNC_BILLING_TIER_REASON };
   }
+  const boundNativeSeatCount =
+    isPromotional && input.billing.seatCount > 0
+      ? input.billing.seatCount
+      : tier.seatLimit;
   const classified = classifyRevenueCatEvent(input.event, input.now, {
     allowSandboxEvents: input.allowSandboxEvents,
     boundNativeProductId: productId,
-    boundNativeSeatCount: isPromotional
-      ? input.billing.seatCount
-      : tier.seatLimit,
+    boundNativeSeatCount,
     ...(input.billing.providerSubscriptionId
       ? { boundProviderSubscriptionId: input.billing.providerSubscriptionId }
       : {}),
@@ -190,7 +199,7 @@ export function resolveBoundRevenueCatTransition(input: {
   });
 }
 
-function preserveContinuationPeriodBounds(input: {
+export function preserveContinuationPeriodBounds(input: {
   readonly billing: LockedBillingIdentity | undefined;
   readonly event: RevenueCatWebhookEvent;
   readonly now: Date;

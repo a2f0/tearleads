@@ -9,6 +9,7 @@ import {
   type RevenueCatApiDeps,
   verifyRevenueCatPlaySubscriptionReplacement,
 } from "../../billing/revenueCatApi";
+import { normalizeRevenueCatOptionalString } from "../../billing/revenuecatWebhook";
 
 export interface VerifiedPlayReplacement {
   readonly appUserId: string;
@@ -150,11 +151,15 @@ export async function resolveVerifiedWebhookPlayReplacement(input: {
   readonly event: RevenueCatWebhookEvent;
 }): Promise<VerifiedPlayReplacement | null | "unavailable"> {
   const { event } = input;
+  const replacementSubscriptionId = normalizeRevenueCatOptionalString(
+    event.original_transaction_id,
+  );
+  const productId = normalizeRevenueCatOptionalString(event.product_id);
   if (
     (event.type !== "INITIAL_PURCHASE" && event.type !== "RENEWAL") ||
     event.store?.toUpperCase() !== "PLAY_STORE" ||
-    !event.original_transaction_id ||
-    !event.product_id
+    !replacementSubscriptionId ||
+    !productId
   ) {
     return null;
   }
@@ -162,8 +167,8 @@ export async function resolveVerifiedWebhookPlayReplacement(input: {
     appUserId: event.app_user_id,
     db: input.db,
     ...(input.deps ? { deps: input.deps } : {}),
-    productId: event.product_id,
-    replacementSubscriptionId: event.original_transaction_id,
+    productId,
+    replacementSubscriptionId,
   });
   if (resolution.kind === "unavailable") {
     return "unavailable";

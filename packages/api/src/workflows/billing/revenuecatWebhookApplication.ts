@@ -122,6 +122,7 @@ export async function applyRevenueCatTransition(input: {
   // only the later effective store event may alter capacity or paid dates.
   if (input.transition.kind !== "schedule") {
     const clearStripeCheckoutAttempt =
+      input.transition.kind === "grant" &&
       input.event.store?.toUpperCase() === "STRIPE";
     await input.executor
       .update(organizationBilling)

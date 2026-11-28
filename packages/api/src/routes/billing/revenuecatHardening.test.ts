@@ -89,6 +89,47 @@ test("webhook route accepts nullable entitlement_ids/subscriber_attributes and r
       }),
     });
     expect(blankIdResponse.status).toBe(400);
+
+    // TRANSFER events use loosePlainObject; extra app_user_id: null or "" must not 500/400.
+    for (const extraAppUserId of [null, ""]) {
+      const transferId = `transfer_extra_${crypto.randomUUID()}`;
+      await db.insert(revenuecatWebhookEvents).values({
+        appUserId: user.userId,
+        eventId: transferId,
+        eventTimestamp: new Date(now + 3000),
+        eventType: "TRANSFER",
+        organizationId,
+        outcome: "applied",
+        store: "PLAY_STORE",
+      });
+      const transferResponse = await app.request(
+        "/billing/revenuecat/webhook",
+        {
+          method: "POST",
+          headers: {
+            Authorization: TEST_AUTH,
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify({
+            api_version: "1.0",
+            event: {
+              app_user_id: extraAppUserId,
+              event_timestamp_ms: now + 3000,
+              id: transferId,
+              store: "PLAY_STORE",
+              transferred_from: [crypto.randomUUID()],
+              transferred_to: [user.userId],
+              type: "TRANSFER",
+            },
+          }),
+        },
+      );
+      expect(transferResponse.status).toBe(200);
+      expect(await transferResponse.json()).toEqual({
+        outcome: "duplicate",
+        received: true,
+      });
+    }
   } finally {
     if (previousAuth === undefined) {
       delete process.env[WEBHOOK_AUTH_ENV];

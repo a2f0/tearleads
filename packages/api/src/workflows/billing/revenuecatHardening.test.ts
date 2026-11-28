@@ -4,6 +4,7 @@ import {
   organizationBilling,
   organizationBillingSeatAssignments,
   organizationBillingSeatEvents,
+  organizationBillingStripeSeats,
 } from "@tearleads/api-shared/schema";
 import { createTestUser } from "@tearleads/test-utils";
 import { and, eq, isNull } from "drizzle-orm";
@@ -312,5 +313,159 @@ test("continuation grants preserve stored period bounds and paid revoke releases
       { eventType: "licensed_seat_count_reset", quantityDelta: -1 },
       { eventType: "seat_released", quantityDelta: 0 },
     ]),
+  );
+
+  // A paused/lapsed native org with seatCount = 0 recovers on a product-less continuation.
+  const resumed = await runRevenueCatWebhookWorkflow(
+    db,
+    {
+      app_user_id: user.userId,
+      event_timestamp_ms: now + 3_000,
+      expiration_at_ms: periodEnd + 30 * 24 * 60 * 60 * 1_000,
+      id: crypto.randomUUID(),
+      original_transaction_id: subId,
+      purchased_at_ms: now + 3_000,
+      store: "APP_STORE",
+      type: "RENEWAL",
+    },
+    new Date(now + 3_000),
+  );
+  expect(resumed).toEqual({
+    billingStatus: "active",
+    organizationId,
+    status: "applied",
+  });
+});
+
+test("whitespace original_transaction_id cannot bypass tokenless native purchase guard", async () => {
+  const { organizationId, user } = await registerPersonalOrg();
+  const now = Date.now();
+  const outcome = await runRevenueCatWebhookWorkflow(
+    db,
+    {
+      app_user_id: user.userId,
+      entitlement_ids: ["sync"],
+      event_timestamp_ms: now,
+      expiration_at_ms: now + 30 * 24 * 60 * 60 * 1_000,
+      id: crypto.randomUUID(),
+      original_transaction_id: "   ",
+      product_id: "sync_solo_monthly",
+      purchased_at_ms: now,
+      store: "APP_STORE",
+      subscriber_attributes: { orgId: { value: organizationId } },
+      type: "INITIAL_PURCHASE",
+    },
+    new Date(now),
+  );
+  expect(outcome).toEqual({
+    reason: "Native purchase is missing a subscription identifier",
+    status: "retry",
+  });
+});
+
+test("rotated-price Stripe org recovers after revoke preserving period bounds, and revoke preserves checkoutAttempt", async () => {
+  const { organizationId, user } = await registerPersonalOrg();
+  const now = new Date();
+  const periodStart = new Date(now.getTime() - 60_000);
+  const periodEnd = new Date(now.getTime() + 30 * 24 * 60 * 60 * 1_000);
+  const subId = `sub_rot_${crypto.randomUUID()}`;
+  const itemId = `si_rot_${crypto.randomUUID()}`;
+  const inFlightAttemptId = crypto.randomUUID();
+  await db
+    .delete(organizationBillingStripeSeats)
+    .where(eq(organizationBillingStripeSeats.organizationId, organizationId));
+  await db.insert(organizationBillingStripeSeats).values({
+    appliedPaidCapacity: 5,
+    billingPeriodEndsAt: periodEnd,
+    billingPeriodStartsAt: periodStart,
+    desiredPaidCapacity: 5,
+    desiredRenewalQuantity: 5,
+    organizationId,
+    priceId: "price_rotated_old",
+    subscriptionId: subId,
+    subscriptionItemId: itemId,
+  });
+  await db
+    .update(organizationBilling)
+    .set({
+      checkoutAttemptExpiresAt: new Date(now.getTime() + 60 * 60 * 1_000),
+      checkoutAttemptId: inFlightAttemptId,
+      currentPeriodEndsAt: periodEnd,
+      currentPeriodStartsAt: periodStart,
+      provider: "revenuecat",
+      providerCustomerId: user.userId,
+      providerProductId: "price_rotated_old",
+      providerSubscriptionId: subId,
+      seatCount: 5,
+      status: "active",
+    })
+    .where(eq(organizationBilling.organizationId, organizationId));
+
+  // Revoke resets seatCount to 0 without wiping an in-flight re-subscription attempt.
+  const revoked = await runRevenueCatWebhookWorkflow(
+    db,
+    {
+      app_user_id: user.userId,
+      event_timestamp_ms: now.getTime(),
+      id: crypto.randomUUID(),
+      original_transaction_id: subId,
+      store: "STRIPE",
+      transaction_id: itemId,
+      type: "EXPIRATION",
+    },
+    now,
+    { stripe: { env: { STRIPE_SYNC_TEAM_5_PRICE_ID: "price_rotated_new" } } },
+  );
+  expect(revoked).toEqual({
+    billingStatus: "disabled",
+    organizationId,
+    status: "applied",
+  });
+  const [afterRevoke] = await db
+    .select({
+      checkoutAttemptId: organizationBilling.checkoutAttemptId,
+      seatCount: organizationBilling.seatCount,
+    })
+    .from(organizationBilling)
+    .where(eq(organizationBilling.organizationId, organizationId));
+  expect(afterRevoke).toEqual({
+    checkoutAttemptId: inFlightAttemptId,
+    seatCount: 0,
+  });
+
+  // Rotated-price Stripe continuation omitting period bounds recovers capacity & keeps dates.
+  const recovered = await runRevenueCatWebhookWorkflow(
+    db,
+    {
+      app_user_id: user.userId,
+      event_timestamp_ms: now.getTime() + 1_000,
+      id: crypto.randomUUID(),
+      original_transaction_id: subId,
+      store: "STRIPE",
+      transaction_id: itemId,
+      type: "UNCANCELLATION",
+    },
+    new Date(now.getTime() + 1_000),
+    { stripe: { env: { STRIPE_SYNC_TEAM_5_PRICE_ID: "price_rotated_new" } } },
+  );
+  expect(recovered).toEqual({
+    billingStatus: "active",
+    organizationId,
+    status: "applied",
+  });
+  const [afterRecover] = await db
+    .select({
+      currentPeriodEndsAt: organizationBilling.currentPeriodEndsAt,
+      currentPeriodStartsAt: organizationBilling.currentPeriodStartsAt,
+      seatCount: organizationBilling.seatCount,
+    })
+    .from(organizationBilling)
+    .where(eq(organizationBilling.organizationId, organizationId));
+  expect(afterRecover?.seatCount).toBe(5);
+  expect(afterRecover?.currentPeriodStartsAt?.getTime()).toBe(
+    periodStart.getTime(),
+  );
+  expect(afterRecover?.currentPeriodEndsAt?.getTime()).toBe(
+    periodEnd.getTime(),
   );
 });

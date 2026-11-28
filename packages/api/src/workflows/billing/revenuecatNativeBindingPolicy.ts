@@ -1,7 +1,10 @@
 import type { DatabaseSession } from "@tearleads/api-shared/postgres";
 import { getSyncBillingTierForNativeProduct } from "@tearleads/validators/billing";
 import type { RevenueCatWebhookEvent } from "@tearleads/validators/request";
-import type { RevenueCatBillingTransition } from "../../billing/revenuecatWebhook";
+import {
+  normalizeRevenueCatOptionalString,
+  type RevenueCatBillingTransition,
+} from "../../billing/revenuecatWebhook";
 import {
   matchesLockedNativeStore,
   matchesLockedNativeSubscription,
@@ -116,16 +119,19 @@ export async function resolveNativeGrantDisposition(input: {
     !matchesNativeLifecycle &&
     (hasLiveNativeBinding(input.billing) ||
       !isNativePurchaseEventType(input.event.type));
+  const originalTransactionId = normalizeRevenueCatOptionalString(
+    input.event.original_transaction_id,
+  );
   const tokenlessNativePurchase =
     input.transition.kind === "grant" &&
     isNativeRevenueCatStore(input.event.store) &&
     isNativePurchaseEventType(input.event.type) &&
-    !input.event.original_transaction_id &&
+    !originalTransactionId &&
     !matchesNativeLifecycle;
   const nativeRevokeConflict =
     input.transition.kind === "revoke" &&
     isNativeRevenueCatStore(input.event.store) &&
-    (!input.event.original_transaction_id || !matchesNativeLifecycle);
+    (!originalTransactionId || !matchesNativeLifecycle);
   const conflictReason = nativeConflictReason({
     existingSubscriptionConflict: nativeBindingConflict || nativeRevokeConflict,
     nativeStripeConflict,

@@ -6,6 +6,7 @@ import {
 } from "@tearleads/validators/billing";
 import type { RevenueCatWebhookEvent } from "@tearleads/validators/request";
 import { and, desc, eq, isNull, or } from "drizzle-orm";
+import { normalizeRevenueCatOptionalString } from "../../billing/revenuecatWebhook";
 import {
   matchesVerifiedPlayReplacement,
   type VerifiedPlayReplacement,
@@ -159,19 +160,20 @@ export async function matchesLockedNativeSubscription(input: {
   readonly verifiedReplacement?: VerifiedPlayReplacement | null | undefined;
 }): Promise<boolean> {
   if (!(await matchesLockedNativeStore(input))) return false;
-  if (!input.event.original_transaction_id) {
+  const originalTransactionId = normalizeRevenueCatOptionalString(
+    input.event.original_transaction_id,
+  );
+  const productId = normalizeRevenueCatOptionalString(input.event.product_id);
+  if (!originalTransactionId) {
     // A grant continuation may omit its token on the one store-bound chain
     // selected by routing. Purchases and destructive events must still provide
     // the exact immutable subscription identity.
     return (
       TOKENLESS_NATIVE_GRANT_CONTINUATION_EVENT_TYPES.has(input.event.type) &&
-      (!input.event.product_id ||
-        input.billing.providerProductId === input.event.product_id)
+      (!productId || input.billing.providerProductId === productId)
     );
   }
-  if (
-    input.billing.providerSubscriptionId === input.event.original_transaction_id
-  ) {
+  if (input.billing.providerSubscriptionId === originalTransactionId) {
     return true;
   }
   return hasAcceptedPlayReplacement({
@@ -179,9 +181,9 @@ export async function matchesLockedNativeSubscription(input: {
     currentSubscriptionId: input.billing.providerSubscriptionId,
     executor: input.executor,
     organizationId: input.organizationId,
-    productId: input.event.product_id ?? null,
+    productId,
     store: input.event.store ?? null,
-    subscriptionId: input.event.original_transaction_id ?? null,
+    subscriptionId: originalTransactionId,
     verifiedReplacement: input.verifiedReplacement,
   });
 }

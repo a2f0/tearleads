@@ -5,7 +5,10 @@ import {
   type RevenueCatWebhookHeaders,
   receiveRevenueCatWebhookOperation,
 } from "@tearleads/validators/operation";
-import type { RevenueCatWebhookRequest } from "@tearleads/validators/request";
+import {
+  isRevenueCatTransferWebhookEvent,
+  type RevenueCatWebhookRequest,
+} from "@tearleads/validators/request";
 import { Hono, type MiddlewareHandler } from "hono";
 import { readRevenueCatWebhookAuthToken } from "../../billing/revenuecatWebhook";
 import type { SessionEnv } from "../../middleware/session";
@@ -78,7 +81,7 @@ function revenueCatWebhookRequestValidator(): MiddlewareHandler<
     if (
       !result.success ||
       !result.data.event.id.trim() ||
-      ("app_user_id" in result.data.event &&
+      (!isRevenueCatTransferWebhookEvent(result.data.event) &&
         !result.data.event.app_user_id.trim())
     ) {
       return c.json({ error: "Invalid webhook payload" }, 400);

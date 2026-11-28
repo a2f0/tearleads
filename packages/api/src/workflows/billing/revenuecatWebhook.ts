@@ -170,7 +170,9 @@ async function nativeBindingChanged(
   input: RevenueCatPreclaimInput,
   billing: LockedBillingIdentity | undefined,
 ): Promise<boolean> {
-  const subscriptionId = input.event.original_transaction_id;
+  const subscriptionId = normalizeRevenueCatOptionalString(
+    input.event.original_transaction_id,
+  );
   if (
     !billing ||
     input.organizationId === null ||
@@ -257,10 +259,11 @@ async function resolvePreclaimDisposition(
     input.stripeTierUnresolved &&
     input.stripeResolution.kind === "resolved"
   ) {
-    const fallback = resolveLockedStripeTierFallback({
+    const fallback = await resolveLockedStripeTierFallback({
       allowSandboxEvents: input.allowSandboxEvents,
       billing,
       event: input.event,
+      executor: input.executor,
       now: input.now,
       resolution: input.stripeResolution,
     });
