@@ -2,18 +2,16 @@ import type { ContainerContentsPersistence } from "./containerPersistence";
 import type { ContainerMetadataWriter } from "./metadata/containerMetadataDocument";
 import type { ContainerState } from "./remoteHydration";
 import { hydrateOfflineSessionRoles } from "./remoteHydration/destination/destinationRoleCache";
-import type { ContainerContentsWorkflowSqlRuntime } from "./runtime";
+import type {
+  ContainerContentsWorkflowRuntimeUtil,
+  ContainerContentsWorkflowSqlRuntime,
+} from "./runtime";
 import { hydrateStoredContainerState } from "./storedContainerState";
 
 type LocalContainerStateRuntime = ContainerContentsWorkflowSqlRuntime &
   ContainerMetadataWriter & {
     readonly util?:
-      | {
-          readonly log?: ((message: string) => void) | undefined;
-          readonly logError?:
-            | ((message: string | Error, cause?: unknown) => void)
-            | undefined;
-        }
+      | Partial<Pick<ContainerContentsWorkflowRuntimeUtil, "log" | "logError">>
       | undefined;
   };
 

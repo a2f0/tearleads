@@ -34,10 +34,11 @@ export interface ProvisionedContainerSeed {
 
 /**
  * Remembers the destination roles of the containers a provisioning request
- * created, so the device's first hydration of them needs no writer-projection
- * read to learn what it signed. It is bound to the provisioning scope: the
- * database the bootstrap committed to and the identity that signed it. Failure
- * leaves the online path.
+ * created (and persists eligible session roots and direct system children to
+ * `verified_session_roots` for offline cold starts), so the device's first
+ * hydration of them needs no writer-projection read to learn what it signed.
+ * It is bound to the provisioning scope: the database the bootstrap committed
+ * to and the identity that signed it. Failure leaves the online path.
  */
 export type ProvisionedContainerSeeder = (input: {
   readonly containers: readonly ProvisionedContainerSeed[];
@@ -51,7 +52,7 @@ export type ProvisionedContainerSeeder = (input: {
   readonly userId: string;
 }) => Promise<void>;
 
-/** The runtime seams seeding reads; none of them writes durable state. */
+/** The runtime seams seeding reads; durable writes go through `verified_session_roots`. */
 interface ProvisionedContainerSeedRuntime {
   /** The runtime executor, only while `database` is its ready database. */
   readonly execSqlFor: (database: ExecSqlClientLike) => ExecSql | null;

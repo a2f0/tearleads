@@ -28,7 +28,10 @@ function recordReportedReconcileIncident(execSql: ExecSql, key: string): void {
     reported = new Set<string>();
     reportedReconcileIncidents.set(canonical, reported);
   }
-  if (reported.size >= 256) reported.clear();
+  if (reported.size >= 256 && !reported.has(key)) {
+    const oldest = reported.values().next().value;
+    if (oldest !== undefined) reported.delete(oldest);
+  }
   reported.add(key);
 }
 

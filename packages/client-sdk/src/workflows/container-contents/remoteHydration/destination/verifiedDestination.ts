@@ -275,6 +275,16 @@ async function persistVerifiedSessionRoleBestEffort(input: {
   readonly runtime: RemoteContainerHydrationState["runtime"];
 }): Promise<void> {
   const { listed, resetEpoch, role, runtime } = input;
+  const sessionUserId = runtime.auth.userId;
+  // Only persist roles created by the active session user; other users' shared
+  // roots can never satisfy the session-root check and must not grow the table.
+  if (
+    !sessionUserId ||
+    role.createSignerUserId !== sessionUserId ||
+    role.rootCreateSignerUserId !== sessionUserId
+  ) {
+    return;
+  }
   try {
     await persistVerifiedSessionRole(
       runtime.infra.execSql,

@@ -182,7 +182,7 @@ export async function reconcileLocalOnlyRootContainers(input: {
       isLocalOnlyRootContainerState(containerState),
   );
   // The unsigned login answer names the root; only the verified root created
-  // by the session user may absorb local content (see verifiedDestination).
+  // by the session user may absorb local content (see rootFold/reconciliationTargets).
   // Checked only when there is local root content to merge, from the cached
   // role alone, so a local refresh never waits on the network.
   if (
