@@ -136,24 +136,29 @@ method instead of calling the low-level reset directly.
 
 Each recreated document's seed is the durable history of the device that runs
 the recovery. If that device had not pulled everything the server committed,
-the recreated document lacks those operations. Their committed frontiers are
-then lower than before the purge: zero on a
-[peer](../../glossary/sync.md#peer-owner) the copy lacks, which is left unowned,
-and part-way on a peer the copy holds part of, which the seed claims for the
-owner. Other devices still hold the lost operations. The purge deletes
-container tombstones instead of sending them, so a member's device keeps its
-local copy, and a re-shared folder rebinds with its history and queue.
+the recreated document lacks those operations, so its committed frontier starts
+lower than before the purge. Before deleting document rows, the purge snapshots
+every document's `document_peer_owners` rows and highest committed counters into
+`purged_document_peer_owners` (taking `GREATEST` across repeated purges). When
+the owner recreates a reserved document id, the server atomically restores each
+pre-purge peer's original `owner_user_id` and `restorable_end_counter` (with
+`allow_member_restore = false`), so a stale recreation never leaves a pre-purge
+peer unowned or hijacks another member's peer. Other devices still hold the lost
+operations. The purge deletes container tombstones instead of sending them, so a
+member's device keeps its local copy, and a re-shared folder rebinds with its
+history and queue.
 
 - Another device of the owner that adopts the replacement queues its whole
-  history from counter zero, which restores what it holds under the original
-  ids.
+  history from counter zero, restoring pre-purge spans up to
+  `restorable_end_counter` under their original ids without transferring peer
+  ownership.
 - A device whose record was not reset, such as a member's, learns of the loss
   only when an edit of its own depends on a lost operation and the server
-  refuses it. It then sends the lost operations again under their own ids, or,
-  where the seed claimed the peer for the owner, keeps its queue and waits for a
-  device of the owner to restore the peer ([peer
-  ownership](../../sync/peer-ownership.md#after-a-stale-recreation)). It never
-  writes a committed operation again under a fresh peer.
+  refuses it. Because each peer keeps its rightful `owner_user_id`, the member's
+  own devices can restore their own lost operations and continue extending their
+  peer without rebasing, while other members cannot claim or extend someone
+  else's peer ([peer ownership](../../sync/peer-ownership.md#after-a-stale-recreation)).
+  No device ever writes a committed operation again under a fresh peer.
 - A device with nothing queued sends nothing, so an operation only it holds
   stays off the server until it next edits the document.
 

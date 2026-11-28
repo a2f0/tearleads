@@ -45,22 +45,36 @@ the plans loaded, or its Price was retired, Pay gets a 409
 `billing_checkout_plan_unavailable`: nothing is charged, the form closes, and
 the panel reloads the plans, offering none until they arrive. Switching plans
 after a declined Pay replaces the unpaid subscription at the next Pay. A
-decline leaves the element mounted for correction, and the next Pay for the
-same plan resumes the same subscription; cancel unmounts it.
+decline (including a `requires_payment_method` PaymentIntent outcome) leaves
+the element mounted for correction, and the next Pay for the same plan resumes
+the same subscription; cancel or unmount discards in-flight mount work. On boot
+after a 3-D Secure redirect, the web shell strips Stripe's redirect query
+parameters (`payment_intent`, `payment_intent_client_secret`,
+`redirect_status`) from the URL. The web shell also ships strict Content
+Security Policy `_headers` via
+[`deployAppWeb.sh`](../../../packages/app-web/scripts/deployAppWeb.sh)
+allowing Stripe's script, frame, and API origins (`https://js.stripe.com`,
+`https://*.js.stripe.com`, `https://hooks.stripe.com`,
+`https://api.stripe.com`), and validates hosted Checkout URLs strictly to
+`https://checkout.stripe.com` before navigation.
 
-The surrounding Tearleads form requires a billing email before inline checkout.
-Confirmation sends it as the PaymentMethod billing email while the embedded
-Payment Element hides its duplicate email field. On the first paid invoice, the
-server first applies the entitlement, then copies the saved payment-method
-address onto the Stripe Customer before acknowledging the webhook. Hosted
-Checkout collects a missing Customer email itself. This address is billing
-recovery data; it is not part of the key-derived Tearleads identity.
+Stripe's Contact Details Element mounts above the Payment Element inside the
+same Stripe Elements group to collect the required billing email while the
+Payment Element hides its duplicate email field. Confirmation sends that email
+as the PaymentMethod billing email. On the first paid invoice (`invoice.paid`),
+the server first persists the subscription binding and associates the receipt
+with RevenueCat, then promotes the saved payment-method address onto the Stripe
+Customer before acknowledging the webhook. Hosted Checkout collects a missing
+Customer email itself. This address is billing recovery data; it is not part of
+the key-derived Tearleads identity.
 
 The payment fields remain Stripe-hosted for PCI SAQ A.
 [`checkoutAppearance.ts`](../../../packages/app/src/mini-apps/org-manager/billing/checkoutAppearance.ts)
 feeds the Appearance API computed Tearleads theme values, resolving actual
-colors and sizes because an iframe cannot dereference app CSS variables. The
-Stripe base theme is `night` for dark surfaces and `stripe` for light surfaces.
+colors and sizes because an iframe cannot dereference app CSS variables (using
+the high-contrast foreground `--color-dark` for `colorPrimary` across all
+themes). The Stripe base theme is `night` for dark surfaces and `stripe` for
+light surfaces.
 
 The "Pay on Stripe instead" fallback (behind the `stripe-hosted-checkout`
 feature flag) sits under the open form and creates a hosted Checkout Session
@@ -84,7 +98,11 @@ Return URLs share the portal route's origin validation.
 
 ## Subscription management
 
-Stripe cancellation is inline. `POST /organizations/:id/billing/stripe/cancel`
+Stripe cancellation is inline, driven by an explicit state machine
+([`model/cancelSubscriptionMachine.ts`](../../../packages/app/src/mini-apps/org-manager/model/cancelSubscriptionMachine.ts))
+scoped to the active organization and user, and cross-locked with Stripe plan
+switching so only one billing mutation runs at a time.
+`POST /organizations/:id/billing/stripe/cancel`
 sets `cancel_at_period_end`; sync continues through the paid period, and
 RevenueCat later sends the entitlement loss. The billing snapshot exposes
 `canCancelDirectly` on every app surface, so a web purchase can also be

@@ -1263,7 +1263,7 @@ export type paths = {
         get?: never;
         put?: never;
         /**
-         * Create an embedded Stripe checkout session
+         * Create a hosted Stripe checkout session
          * @description Creates a Stripe-hosted checkout session for the chosen plan's `priceId` as a fallback to the inline form and returns its URL, or null when Stripe checkout is not configured; an ineligible organization gets an error instead, and a plan that is no longer offered (the roster has outgrown it, or its Price is not configured or no longer active) gets 409 `billing_checkout_plan_unavailable`. Only organization administrators may call it, and `returnUrl` must be on an approved app origin. It shares the inline checkout's attempt, so identical retries are safe. The same buyer's unpaid checkout for another plan or the inline form is retired first (its subscription's first invoice voided, or its session expired); a different buyer's unpaid checkout, or one that has already been paid, returns 409.
          */
         post: operations["organizations.billing.stripe.checkoutSession.create"];
@@ -1889,8 +1889,8 @@ export type paths = {
             cookie?: never;
         };
         /**
-         * Report billing maintenance trouble
-         * @description Reports billing maintenance trouble across organizations: failing or overdue Stripe seat syncs, failed or overdue trial expiries, overdue purges, and trials and purges coming due. Only root operators may call it, and each request is recorded in the root audit trail.
+         * Report billing and storage maintenance health
+         * @description Reports billing and storage maintenance health across organizations: failing or overdue Stripe seat syncs, failed or overdue trial expiries, overdue purges, trials and purges coming due, and document update-count drift (`documentUpdateCounts`) plus trigger presence. Only root operators may call it, and each request is recorded in the root audit trail.
          */
         get: operations["root.reports.opsHealth.get"];
         put?: never;
@@ -4814,7 +4814,7 @@ export type components = {
             product_id?: string | null;
             purchased_at_ms?: number | null;
             store?: string | null;
-            /** @description RevenueCat subscriber attributes; the server does not trust them to choose an organization. */
+            /** @description RevenueCat subscriber attributes; never trusted for Stripe-store events, and used only for initial native-store personal-organization attribution. */
             subscriber_attributes?: {
                 [key: string]: components["schemas"]["RevenueCatSubscriberAttribute"];
             } | null;

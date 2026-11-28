@@ -63,8 +63,9 @@ user-confirmed recovery flow instead:
 RevenueCat `TRANSFER` webhooks use the same verified claim workflow. Transfer
 events do not include `app_user_id`; the server resolves the registered
 Tearleads user from `transferred_to`, then queries RevenueCat before changing
-billing. Billing history shows `TRANSFER_OUT` on the source and `TRANSFER_IN`
-on the destination.
+billing. Events older than 24 hours are ignored without claiming, so stale
+delayed transfers cannot displace a newer binding. Billing history shows
+`TRANSFER_OUT` on the source and `TRANSFER_IN` on the destination.
 
 The PostgreSQL schema enforces one owner per provider subscription with a unique
 index. One store subscription funds one organization even when Apple or Google
@@ -173,8 +174,11 @@ checkout attempt, non-native billing identity, or durable Stripe identity.
 Resolve the conflict and redeliver the event. Ordinary native renewals bypass
 this new-purchase guard. Promotional grants must cite one of the same tier
 stems. The server stores them as `promotional:<stem>` so they remain non-native,
-then derives their capacity from the canonical active-roster tiers rather than
-imposing a store-purchase cap.
+never allows them to overwrite an active Stripe binding, and derives their
+capacity from the canonical active-roster tiers rather than imposing a
+store-purchase cap. Promotional revokes disable sync only when the
+organization is currently bound to a promotional entitlement; RevenueCat Web
+Billing (`RC_BILLING`) grants and revokes are both ignored.
 
 RevenueCat Web Billing grants are unsupported and are recorded as ignored; web
 enrollment must arrive through the Stripe integration. A valid native grant is
@@ -182,8 +186,8 @@ never discarded after payment if the roster changed between option display and
 the store callback: the purchased tier is activated, the mismatch is logged,
 seat reconciliation is deferred, and later roster growth remains blocked until
 the admin upgrades or reduces the roster. An oversized Stripe grant is claimed,
-applied without seat reconciliation, and logged for operator repair instead of
-returning an unbounded 503.
+renews the billing period while bounding seat assignments to the licensed
+capacity, and logs an operator alert instead of returning an unbounded 503.
 
 - The server value comes from `.secrets/<tier>/shared.env` and is synced as a
   Worker secret by
@@ -204,6 +208,12 @@ offers every fixed Price whose capacity covers the authoritative roster,
 charges the one the buyer chooses, and leaves RevenueCat responsible for
 mirroring the resulting entitlement lifecycle:
 
+- Core billing and native routes live alongside the Stripe endpoints:
+  `GET /organizations/:id/billing`, `POST /organizations/:id/billing/trial`
+  (7-day free trial covering 10 seats),
+  `GET /organizations/:id/billing/management-url`,
+  `GET /organizations/:id/billing/native-purchase-eligibility`, and
+  `POST /organizations/:id/billing/native/:store/claim`.
 - `GET /organizations/:id/billing/stripe/options` (every covering plan,
   smallest first, also for a subscribed organization choosing a new plan),
   `POST /organizations/:id/billing/stripe/checkout`
@@ -211,11 +221,15 @@ mirroring the resulting entitlement lifecycle:
   subscription and returns the PaymentIntent client secret the deferred-mode
   Payment Element confirms), `POST
   /organizations/:id/billing/stripe/checkout-session` (hosted fallback, also
-  given the chosen `priceId`), `POST /organizations/:id/billing/stripe/plan`
+  given the chosen `priceId`, returning `200 { url: null }` when Stripe
+  checkout is unconfigured), `POST /organizations/:id/billing/stripe/plan`
   ([plan changes](#changing-plans)), `POST
   /organizations/:id/billing/stripe/cancel`, and `POST
   /organizations/:id/billing/stripe/portal` live in
   [`stripeCheckout.ts`](../../../packages/api/src/routes/billing/stripeCheckout.ts).
+  Return URLs for hosted checkout and portal sessions are validated against
+  `API_BILLING_RETURN_ORIGINS` (required when `NODE_ENV=production`, `http(s)`
+  origins only).
 - The client does not supply a seat count. The checkout eligibility workflow
   counts unique users reachable through the organization's current `Members`
   group in the same server transaction as the admin and duplicate-subscription
@@ -248,11 +262,14 @@ mirroring the resulting entitlement lifecycle:
   replaced meanwhile retires nothing and gets a 409, voiding the subscription
   or expiring the Session it had already created. So a buyer who leaves
   Stripe's page, or cancels before it opens, can pay in the form at once.
-  Inline attempts rotate after 24 hours. Hosted Sessions expire after 45
-  minutes with a five-minute overlap guard; a hosted retry with less than
-  Stripe's 30-minute `expires_at` minimum left rotates to a new Session.
-  Another buyer's incomplete subscription also blocks hosted checkout,
-  preventing a late inline payment from coexisting.
+  Inline attempts rotate after 22 hours (before Stripe's 23-hour incomplete
+  subscription expiry). Hosted Sessions expire after 45 minutes with a
+  five-minute overlap guard (50-minute total attempt window); a hosted retry
+  with 31 minutes or less remaining (above Stripe's 30-minute `expires_at`
+  minimum) or a changed `returnUrl` rotates to a new Session. Another buyer's
+  incomplete subscription also blocks hosted checkout, preventing a late inline
+  payment from coexisting. While an unpaid checkout attempt is active, purge
+  maintenance defers claiming that organization until the attempt expires.
 - `POST /billing/stripe/webhook` verifies Stripe's signature over the raw
   body and consumes `invoice.paid` for both `subscription_create` and
   `subscription_cycle`. It always fetches the subscription from Stripe and

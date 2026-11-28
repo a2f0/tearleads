@@ -222,7 +222,7 @@ describeSchema(
     app_user_id:
       "RevenueCat App User ID, which is the Tearleads user id that made the purchase.",
     subscriber_attributes:
-      "RevenueCat subscriber attributes; the server does not trust them to choose an organization.",
+      "RevenueCat subscriber attributes; never trusted for Stripe-store events, and used only for initial native-store personal-organization attribution.",
   },
 );
 
