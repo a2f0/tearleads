@@ -43,8 +43,70 @@
   padding: 0;
   box-shadow: none;
   position: static;
-  min-width: 12rem;
+  min-width: max(12rem, var(--mini-app-select-menu-trigger-width, 0px));
+  max-width: min(34rem, calc(100vw - 2 * var(--space-md)));
   border: 0;
+}
+
+.mini-app-select-menu-popover--portal.mini-app-select-menu-popover--searchable {
+  min-width: max(14rem, var(--mini-app-select-menu-trigger-width, 0px));
+}
+
+.mini-app-select-menu-search {
+  position: relative;
+  display: flex;
+  align-items: center;
+  margin-bottom: var(--space-xs);
+}
+
+.mini-app-select-menu-search-icon {
+  position: absolute;
+  left: var(--space-sm);
+  pointer-events: none;
+  opacity: var(--opacity-muted);
+}
+
+.mini-app-select-menu-search-input {
+  width: 100%;
+  min-width: 0;
+  min-height: var(--control-height);
+  padding: 0 1.75rem 0 calc(var(--space-sm) + 1.15rem);
+  box-sizing: border-box;
+  border: var(--border);
+  border-color: var(--app-control-border);
+  border-radius: var(--app-radius-control);
+  background: var(--color-light);
+  color: inherit;
+  font: inherit;
+  font-size: var(--font-size-sm);
+}
+
+.mini-app-select-menu-search-clear {
+  position: absolute;
+  right: var(--space-2xs);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 1.4rem;
+  height: 1.4rem;
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: inherit;
+  opacity: var(--opacity-muted);
+  cursor: pointer;
+}
+
+.mini-app-select-menu-search-clear:hover,
+.mini-app-select-menu-search-clear:focus-visible {
+  opacity: 1;
+}
+
+.mini-app-select-menu-empty {
+  padding: var(--space-sm);
+  font-size: var(--font-size-sm);
+  opacity: var(--opacity-muted);
+  text-align: center;
 }
 
 .mini-app-select-menu-list {
@@ -98,10 +160,24 @@
 }
 
 .mini-app-select-menu-option-secondary {
-  flex: 0 0 auto;
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
   opacity: var(--opacity-muted);
   font-size: var(--font-size-xs);
   font-weight: 400;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.mini-app-select-menu-option mark {
+  background: var(
+    --color-accent-subtle,
+    color-mix(in srgb, currentColor 16%, transparent)
+  );
+  color: inherit;
+  border-radius: 2px;
+  padding-inline: 1px;
 }
 
 .mini-app-select-menu-icon,

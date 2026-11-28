@@ -7,10 +7,13 @@ interface ContainerSelectProps {
   ariaLabel: string;
   className?: string | undefined;
   disabled?: boolean | undefined;
+  emptySearchLabel?: string | undefined;
   onChange: (value: string) => void;
   options: ReadonlyArray<ContainerSelectOption>;
   placeholder?: string | undefined;
   portaled?: boolean | undefined;
+  searchable?: boolean | undefined;
+  searchPlaceholder?: string | undefined;
   selectRef?: RefObject<HTMLButtonElement | null> | undefined;
   value: string;
 }
@@ -37,9 +40,12 @@ export function ContainerSelect(props: ContainerSelectProps) {
   return (
     <MiniAppSelectMenu
       ariaLabel={props.ariaLabel}
+      emptySearchLabel={props.emptySearchLabel ?? "No matching folders"}
       onChange={props.onChange}
       options={options}
       placeholder={props.placeholder ?? "Choose folder"}
+      searchable={props.searchable ?? true}
+      searchPlaceholder={props.searchPlaceholder ?? "Search folders…"}
       value={props.value}
       {...(props.className !== undefined ? { className: props.className } : {})}
       {...(props.disabled !== undefined ? { disabled: props.disabled } : {})}

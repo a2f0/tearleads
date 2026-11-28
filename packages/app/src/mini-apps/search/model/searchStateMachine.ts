@@ -186,6 +186,8 @@ export const INITIAL_SEARCH_QUERY_STATE: SearchQueryState = {
   unhydratedDocumentCount: 0,
 };
 
+const EMPTY_SEARCH_ROWS: ReadonlyArray<DocumentSearchResultRow> = [];
+
 function currentDisplayRows(state: SearchQueryState): {
   readonly offset: number;
   readonly rows: ReadonlyArray<DocumentSearchResultRow>;
@@ -206,7 +208,7 @@ function currentDisplayRows(state: SearchQueryState): {
         totalCount: state.previousTotalCount,
       };
     case "idle":
-      return { offset: 0, rows: [], totalCount: 0 };
+      return { offset: 0, rows: EMPTY_SEARCH_ROWS, totalCount: 0 };
   }
 }
 

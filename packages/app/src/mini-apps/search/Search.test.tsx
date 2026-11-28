@@ -166,8 +166,23 @@ describe("Search UI components", () => {
       name: SEARCH_LABELS.folderPickerLabel,
     });
     fireEvent.click(folderSelect);
+    const folderFilter = view.getByRole("textbox", {
+      name: SEARCH_LABELS.folderSearchPlaceholder,
+    });
+    fireEvent.change(folderFilter, { target: { value: "home" } });
     fireEvent.click(view.getByRole("option", { name: "Home" }));
     expect(folderChanges).toEqual(["root-folder"]);
+
+    // Both folder and type dropdowns portal to document.body so long labels fit.
+    const typeSelect = view.getByRole("combobox", {
+      name: SEARCH_LABELS.documentTypeFilterLabel,
+    });
+    fireEvent.click(typeSelect);
+    expect(
+      document.body.querySelector(
+        ".menu .mini-app-select-menu-popover--portal",
+      ),
+    ).not.toBeNull();
   });
 
   test("SearchResultTable renders highlighted title, snippet, folder path, and opens documents", () => {

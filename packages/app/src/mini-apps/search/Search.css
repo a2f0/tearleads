@@ -79,12 +79,15 @@
 }
 
 .search-folder-select {
-  min-width: 11rem;
-  max-width: 18rem;
+  width: max-content;
+  min-width: 12rem;
+  max-width: min(26rem, 100%);
 }
 
 .search-type-select {
-  min-width: 9rem;
+  width: max-content;
+  min-width: 11rem;
+  max-width: 100%;
 }
 
 .search-checkbox-label {

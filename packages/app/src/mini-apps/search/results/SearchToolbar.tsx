@@ -96,9 +96,12 @@ function SearchScopeOptionControls(props: {
           ariaLabel={SEARCH_LABELS.folderPickerLabel}
           className="search-folder-select"
           disabled={props.folderOptions.length === 0}
+          emptySearchLabel={SEARCH_LABELS.folderSearchEmpty}
           onChange={props.onChangeSelectedFolderId}
           options={props.folderOptions}
           placeholder={SEARCH_LABELS.folderPickerPlaceholder}
+          portaled
+          searchPlaceholder={SEARCH_LABELS.folderSearchPlaceholder}
           value={props.selectedFolderId ?? ""}
         />
         <label className="search-checkbox-label" htmlFor={subfoldersId}>
@@ -201,6 +204,7 @@ export function SearchToolbar(props: SearchToolbarProps) {
           className="search-type-select"
           onChange={props.onChangeDocumentKindFilter}
           options={documentTypeOptions}
+          portaled
           value={props.documentKindFilter}
         />
 

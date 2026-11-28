@@ -10,6 +10,7 @@ import {
   type Dispatch,
   useCallback,
   useEffect,
+  useMemo,
   useReducer,
   useRef,
 } from "react";
@@ -121,6 +122,59 @@ interface SearchQueryExecutionParams {
   readonly visibleSystemSlots: ReadonlyArray<string>;
 }
 
+interface SearchQueryInputs {
+  readonly containersReady: boolean;
+  readonly currentOrganizationId: string | null;
+  readonly documentKindsFilterList:
+    | ReadonlyArray<StoredDocumentKind>
+    | undefined;
+  readonly effectiveQuery: string;
+  readonly refreshRevision: number;
+  readonly searchScope: DocumentSearchScope;
+  readonly sort: DocumentSearchSort;
+  readonly tearleads: ReturnType<typeof useTearleads>;
+  readonly visibleForeignSystemContainerNames: ReadonlyArray<string>;
+  readonly visibleSystemSlots: ReadonlyArray<string>;
+}
+
+interface ResolvedSearchWindow {
+  readonly inputs: SearchQueryInputs;
+  readonly offset: number;
+  readonly rowCount: number;
+  readonly totalCount: number;
+}
+
+function sameSearchQueryInputs(
+  left: SearchQueryInputs,
+  right: SearchQueryInputs,
+): boolean {
+  return (
+    left.containersReady === right.containersReady &&
+    left.currentOrganizationId === right.currentOrganizationId &&
+    left.documentKindsFilterList === right.documentKindsFilterList &&
+    left.effectiveQuery === right.effectiveQuery &&
+    left.refreshRevision === right.refreshRevision &&
+    left.searchScope === right.searchScope &&
+    left.sort === right.sort &&
+    left.tearleads === right.tearleads &&
+    left.visibleForeignSystemContainerNames ===
+      right.visibleForeignSystemContainerNames &&
+    left.visibleSystemSlots === right.visibleSystemSlots
+  );
+}
+
+function isWindowCoveredByResolved(
+  resolved: ResolvedSearchWindow,
+  offset: number,
+  limit: number,
+): boolean {
+  if (offset < resolved.offset) {
+    return false;
+  }
+  const resolvedEnd = resolved.offset + resolved.rowCount;
+  return resolvedEnd >= resolved.totalCount || offset + limit <= resolvedEnd;
+}
+
 function startActiveSearchRequest(params: {
   readonly containerContents: ReturnType<
     typeof useTearleads
@@ -130,6 +184,8 @@ function startActiveSearchRequest(params: {
   readonly limit: number;
   readonly logError: (message: string, error: unknown) => void;
   readonly offset: number;
+  readonly onFailed: () => void;
+  readonly onResolved: (rowCount: number, totalCount: number) => void;
   readonly query: string;
   readonly queryInput: {
     readonly currentOrganizationId: string | null;
@@ -152,6 +208,7 @@ function startActiveSearchRequest(params: {
     })
     .then((result) => {
       if (params.isCurrent()) {
+        params.onResolved(result.rows.length, result.totalCount);
         params.dispatchQuery({
           offset: params.offset,
           requestId: params.requestId,
@@ -164,6 +221,7 @@ function startActiveSearchRequest(params: {
     })
     .catch((error) => {
       if (params.isCurrent()) {
+        params.onFailed();
         params.logError("Search: local document search failed.", error);
         params.dispatchQuery({
           message: unknownErrorMessage(error),
@@ -174,64 +232,178 @@ function startActiveSearchRequest(params: {
     });
 }
 
+function isSearchScopeReady(
+  dbStatus: string,
+  containersReady: boolean,
+  searchScope: DocumentSearchScope,
+): boolean {
+  return (
+    dbStatus === "ready" &&
+    (containersReady ||
+      (searchScope.kind === "folder" &&
+        searchScope.includeSubfolders === false))
+  );
+}
+
+function runSearchQueryEffect(params: {
+  readonly currentInputs: SearchQueryInputs;
+  readonly dispatchQuery: Dispatch<SearchQueryEvent>;
+  readonly isCurrent: () => boolean;
+  readonly lastResolvedRef: { current: ResolvedSearchWindow | null };
+  readonly limit: number;
+  readonly logError: (message: string, error: unknown) => void;
+  readonly offset: number;
+  readonly requestId: number;
+}): void {
+  const { currentInputs, dispatchQuery, isCurrent, lastResolvedRef } = params;
+  const baseInput = {
+    currentOrganizationId: currentInputs.currentOrganizationId,
+    documentKinds: currentInputs.documentKindsFilterList,
+    scope: currentInputs.searchScope,
+    visibleForeignSystemContainerNames:
+      currentInputs.visibleForeignSystemContainerNames,
+    visibleSystemSlots: currentInputs.visibleSystemSlots,
+  };
+
+  if (currentInputs.effectiveQuery.length === 0) {
+    lastResolvedRef.current = null;
+    startEmptySearchRefresh({
+      containerContents: currentInputs.tearleads.containerContents,
+      dispatchQuery,
+      isCurrent,
+      queryInput: baseInput,
+    });
+    return;
+  }
+
+  const previousResolved = lastResolvedRef.current;
+  if (
+    previousResolved === null ||
+    !sameSearchQueryInputs(previousResolved.inputs, currentInputs)
+  ) {
+    lastResolvedRef.current = null;
+  }
+  startActiveSearchRequest({
+    containerContents: currentInputs.tearleads.containerContents,
+    dispatchQuery,
+    isCurrent,
+    limit: params.limit,
+    logError: params.logError,
+    offset: params.offset,
+    onFailed: () => {
+      lastResolvedRef.current = null;
+    },
+    onResolved: (rowCount, totalCount) => {
+      lastResolvedRef.current = {
+        inputs: currentInputs,
+        offset: params.offset,
+        rowCount,
+        totalCount,
+      };
+    },
+    query: currentInputs.effectiveQuery,
+    queryInput: baseInput,
+    requestId: params.requestId,
+    sort: currentInputs.sort,
+  });
+}
+
+function useSearchQueryInputs(
+  params: SearchQueryExecutionParams,
+  tearleads: ReturnType<typeof useTearleads>,
+): SearchQueryInputs {
+  const {
+    containersReady,
+    currentOrganizationId,
+    documentKindsFilterList,
+    effectiveQuery,
+    refreshRevision,
+    searchScope,
+    sort,
+    visibleForeignSystemContainerNames,
+    visibleSystemSlots,
+  } = params;
+  const trimmed = effectiveQuery.trim();
+
+  return useMemo<SearchQueryInputs>(
+    () => ({
+      containersReady,
+      currentOrganizationId,
+      documentKindsFilterList,
+      effectiveQuery: trimmed,
+      refreshRevision,
+      searchScope,
+      sort,
+      tearleads,
+      visibleForeignSystemContainerNames,
+      visibleSystemSlots,
+    }),
+    [
+      containersReady,
+      currentOrganizationId,
+      documentKindsFilterList,
+      refreshRevision,
+      searchScope,
+      sort,
+      tearleads,
+      trimmed,
+      visibleForeignSystemContainerNames,
+      visibleSystemSlots,
+    ],
+  );
+}
+
 function useSearchQueryExecution(
   params: SearchQueryExecutionParams,
 ): SearchQueryState {
+  const { limit, offset } = params;
   const appData = useTearleadsRuntime();
   const tearleads = useTearleads();
+  const currentInputs = useSearchQueryInputs(params, tearleads);
   const [queryState, dispatchQuery] = useReducer(
     transitionSearchQueryState,
     INITIAL_SEARCH_QUERY_STATE,
   );
   const requestIdRef = useRef(0);
+  const lastResolvedRef = useRef<ResolvedSearchWindow | null>(null);
 
   useEffect(() => {
-    const scopeReady =
-      appData.infra.dbStatus === "ready" &&
-      (params.containersReady ||
-        (params.searchScope.kind === "folder" &&
-          params.searchScope.includeSubfolders === false));
-    if (!scopeReady) {
+    if (
+      !isSearchScopeReady(
+        appData.infra.dbStatus,
+        currentInputs.containersReady,
+        currentInputs.searchScope,
+      )
+    ) {
+      lastResolvedRef.current = null;
       requestIdRef.current += 1;
       dispatchQuery({ type: "clear", unhydratedDocumentCount: 0 });
+      return;
+    }
+
+    const previousResolved = lastResolvedRef.current;
+    if (
+      currentInputs.effectiveQuery.length > 0 &&
+      previousResolved !== null &&
+      sameSearchQueryInputs(previousResolved.inputs, currentInputs) &&
+      isWindowCoveredByResolved(previousResolved, offset, limit)
+    ) {
       return;
     }
 
     let cancelled = false;
     const requestId = requestIdRef.current + 1;
     requestIdRef.current = requestId;
-    const isCurrent = () => !cancelled && requestIdRef.current === requestId;
-    const trimmed = params.effectiveQuery.trim();
-    const baseInput = {
-      currentOrganizationId: params.currentOrganizationId,
-      documentKinds: params.documentKindsFilterList,
-      scope: params.searchScope,
-      visibleForeignSystemContainerNames:
-        params.visibleForeignSystemContainerNames,
-      visibleSystemSlots: params.visibleSystemSlots,
-    };
-
-    if (trimmed.length === 0) {
-      startEmptySearchRefresh({
-        containerContents: tearleads.containerContents,
-        dispatchQuery,
-        isCurrent,
-        queryInput: baseInput,
-      });
-    } else {
-      startActiveSearchRequest({
-        containerContents: tearleads.containerContents,
-        dispatchQuery,
-        isCurrent,
-        limit: params.limit,
-        logError: (message, error) => appData.util.logError(message, error),
-        offset: params.offset,
-        query: trimmed,
-        queryInput: baseInput,
-        requestId,
-        sort: params.sort,
-      });
-    }
+    runSearchQueryEffect({
+      currentInputs,
+      dispatchQuery,
+      isCurrent: () => !cancelled && requestIdRef.current === requestId,
+      lastResolvedRef,
+      limit,
+      logError: (message, error) => appData.util.logError(message, error),
+      offset,
+      requestId,
+    });
 
     return () => {
       cancelled = true;
@@ -239,18 +411,9 @@ function useSearchQueryExecution(
   }, [
     appData.infra.dbStatus,
     appData.util.logError,
-    params.containersReady,
-    params.currentOrganizationId,
-    params.documentKindsFilterList,
-    params.effectiveQuery,
-    params.limit,
-    params.offset,
-    params.refreshRevision,
-    params.searchScope,
-    params.sort,
-    params.visibleForeignSystemContainerNames,
-    params.visibleSystemSlots,
-    tearleads,
+    currentInputs,
+    limit,
+    offset,
   ]);
 
   return queryState;

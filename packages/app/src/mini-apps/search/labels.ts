@@ -27,6 +27,8 @@ export const SEARCH_LABELS = {
   folderColumn: "Folder",
   folderPickerLabel: "Folder to search",
   folderPickerPlaceholder: "Choose folder",
+  folderSearchEmpty: "No matching folders",
+  folderSearchPlaceholder: "Search folders…",
   globalScope: "All folders",
   includeSubfoldersLabel: "Include subfolders",
   includeTrashLabel: "Include Trash",
