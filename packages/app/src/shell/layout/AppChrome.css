@@ -83,7 +83,7 @@
 
 :root[data-navigation-mode]
   :is(.pane-footer-tray, .routed-pane-taskbar-end)
-  .tearleads-action-button:focus-visible {
+  .tearleads-action-button:is(:focus-visible, [aria-expanded="true"]) {
   background: var(--emphasis-surface);
   color: var(--emphasis-text);
 }

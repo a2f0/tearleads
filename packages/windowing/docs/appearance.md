@@ -154,6 +154,46 @@ each app's state and turn apps on and off. Define the definition once,
 outside render, and mount one provider above every taskbar that shares the
 choice.
 
+## Keyboard shortcuts
+
+`KeyboardShortcutsButton` is a ready-made system-tray control that opens a
+popover listing the keyboard shortcuts available in the current layout mode
+(`windowed` or `routed`). It includes `@tearleads/windowing`'s built-in pane
+navigation and chrome shortcuts (`WINDOWING_KEYBOARD_SHORTCUTS`) by default,
+prepends the active mini-app's `keyboardShortcuts` (from
+`MiniAppDefinition`), and renders any host sections supplied by the nearest
+`KeyboardShortcutsProvider`:
+
+```tsx
+const SHORTCUTS: KeyboardShortcutsDefinition = {
+  sections: [
+    {
+      id: "lists",
+      shortcuts: [
+        {
+          chords: [["ArrowUp"], ["ArrowDown"]],
+          description: "Move between rows",
+          id: "rows",
+        },
+      ],
+      title: "Lists",
+    },
+  ],
+};
+
+<KeyboardShortcutsProvider definition={SHORTCUTS}>
+  <Desktop />
+  <footer className="taskbar">
+    <SystemTray />
+  </footer>
+</KeyboardShortcutsProvider>;
+```
+
+Outside text inputs, open menus, and the screensaver, pressing `?` (configurable
+via `shortcutKey`, or `null` to disable) toggles the popover and restores focus
+on `Escape`. Use `KeyboardShortcutsPanel` directly to render the same resolved
+sections inside a custom dialog or help window.
+
 ## Styles
 
 Each component imports its own stylesheet, so a bundler that handles CSS imports

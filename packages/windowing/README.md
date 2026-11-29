@@ -69,6 +69,7 @@ desktop surface must be a positioned container.
   - [Themes](./docs/appearance.md#themes)
   - [Wallpapers and Display Properties](./docs/appearance.md#wallpapers-and-display-properties)
   - [System tray](./docs/appearance.md#system-tray)
+  - [Keyboard shortcuts](./docs/appearance.md#keyboard-shortcuts)
   - [Styles](./docs/appearance.md#styles)
 - [Pluggable screensavers, lasers, and PIN unlock](./docs/screensavers.md)
 - [Publishing](./docs/publishing.md)
