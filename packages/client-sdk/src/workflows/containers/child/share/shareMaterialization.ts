@@ -1,11 +1,13 @@
-import type {
-  ContainerAccessLevel,
-  ContainerAccessManifestState,
-  ContainerDirectGrant,
-  ContainerGrantAccessEventBody,
-  ContainerKekRecipientTarget,
-  ContainerKeyWrap,
-  ContainerUserRecipientKey,
+import {
+  type ContainerAccessLevel,
+  type ContainerAccessManifestState,
+  type ContainerDirectGrant,
+  type ContainerGrantAccessEventBody,
+  type ContainerKekRecipientTarget,
+  type ContainerKeyWrap,
+  type ContainerUserRecipientKey,
+  KeyingVerificationError,
+  type VerifiedContainerAccessManifest,
 } from "@tearleads/crypto";
 import type {
   ContainerKekResponse,
@@ -21,17 +23,21 @@ import {
   wrapContainerKeyToManagedPrincipal,
   wrapContainerKeyToRootUser,
 } from "../../../../data/containers/shared/projection";
-import { readContainerKeyWraps } from "../../../../data/containers/shared/readers";
+import {
+  readContainerKeyEpoch,
+  readContainerKeyWraps,
+} from "../../../../data/containers/shared/readers";
 import type {
   ContainerMutationAuthor,
   MaterializedContainerSharePlan,
 } from "../../../../data/containers/shared/types";
 import { unwrapContainerKekPath } from "../../../../data/documents/shared/projection";
 import { projectionVerificationOptions } from "../../../../data/documents/shared/projection/projectionVerificationOptions";
-import type {
-  PrincipalPolicyCache,
-  ProjectionUserKeyResolver,
-  ReferencedPrincipalPolicyWarmer,
+import {
+  type PrincipalPolicyCache,
+  type ProjectionUserKeyResolver,
+  type ReferencedPrincipalPolicyWarmer,
+  verifyContainerKekProjectionKeyring,
 } from "../../../../data/keyingProjectionVerification";
 import type { ExecSql } from "../../../../data/sqlite/sqlSchema";
 import { requireUnwrappedKek } from "../rotation/rotationContext";
@@ -196,9 +202,39 @@ async function collectAuthorizedSharePolicies(
   return principalPolicies;
 }
 
+async function verifyShareTargetKeyring(input: {
+  readonly target: ReturnType<typeof getTargetContainerContext>;
+  readonly verifiedByHash: ReadonlyMap<string, VerifiedContainerAccessManifest>;
+}): Promise<void> {
+  const verifiedTargetManifest = input.verifiedByHash.get(
+    input.target.manifest.manifestHash,
+  );
+  if (!verifiedTargetManifest) {
+    throw new KeyingVerificationError(
+      "missing_dependency",
+      "Container share target verified manifest is missing",
+    );
+  }
+  await verifyContainerKekProjectionKeyring({
+    keyEpoch: readContainerKeyEpoch(
+      input.target.kek.keyEpoch,
+      "Container share key epoch",
+    ),
+    keyring: input.target.kek.keyring,
+    label: "Container share target KEK",
+    verifiedKekManifestHistory: [...input.verifiedByHash.values()].filter(
+      (manifest) =>
+        manifest.state.containerId === input.target.kek.containerId &&
+        manifest.manifestHash !== input.target.manifest.manifestHash,
+    ),
+    verifiedManifest: verifiedTargetManifest,
+  });
+}
+
 export async function buildMaterializedContainerSharePlan(
   input: BuildMaterializedContainerSharePlanInput,
 ): Promise<MaterializedContainerSharePlan> {
+  const verifiedByHash = new Map<string, VerifiedContainerAccessManifest>();
   const keksByEpochId = await unwrapContainerKekPath({
     execSql: input.execSql,
     knownContainerKeks: input.knownContainerKeks,
@@ -206,10 +242,12 @@ export async function buildMaterializedContainerSharePlan(
     principalPolicyCache: input.principalPolicyCache,
     projection: input.previousProjection,
     secretKey: input.targetSecretKey,
+    verifiedByHash,
     ...projectionVerificationOptions(input),
   });
   const principalPolicies = await collectAuthorizedSharePolicies(input);
   const target = getTargetContainerContext(input.previousProjection);
+  await verifyShareTargetKeyring({ target, verifiedByHash });
   const {
     body,
     event,

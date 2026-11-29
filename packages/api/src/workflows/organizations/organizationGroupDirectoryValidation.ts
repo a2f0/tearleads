@@ -1,6 +1,9 @@
 import type { DatabaseSession } from "@tearleads/api-shared/postgres";
 import { groups } from "@tearleads/api-shared/schema";
-import type { PrincipalProjectionMember } from "@tearleads/crypto";
+import {
+  compareCanonicalStrings,
+  type PrincipalProjectionMember,
+} from "@tearleads/crypto";
 import { asc, eq } from "drizzle-orm";
 import { getCurrentPrincipalStates } from "../../access/read/principalStateStore";
 import { PrincipalPolicyError } from "../principals/shared";
@@ -47,7 +50,7 @@ export function principalProjectionsEqual(
   const normalize = (projection: readonly PrincipalProjectionMember[]) =>
     [...projection]
       .map(({ role, userId }) => ({ role, userId }))
-      .sort((a, b) => a.userId.localeCompare(b.userId));
+      .sort((a, b) => compareCanonicalStrings(a.userId, b.userId));
   return JSON.stringify(normalize(left)) === JSON.stringify(normalize(right));
 }
 

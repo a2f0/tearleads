@@ -259,6 +259,14 @@ export const subsystems: readonly Subsystem[] = [
     paths: [`${app}/mini-apps/explorer/`, `${app}/stores/explorer/`],
   },
   {
+    name: "Favorites",
+    package: "app",
+    responsibility:
+      "The favorites mini-app and its local favorites store: Explorer-styled pinned folder and document listing with row, large-row, and grid views.",
+    seam: "mini-apps/favorites; stores/favorites",
+    paths: [`${app}/mini-apps/favorites/`, `${app}/stores/favorites/`],
+  },
+  {
     name: "Search",
     package: "app",
     responsibility:

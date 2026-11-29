@@ -44,6 +44,7 @@ import {
   generationGuardedPrincipalPolicyWarmer,
   withGenerationGuardedPolicyWarmer,
 } from "../types";
+import { isContainerKekProjectionKeyringVerified } from "./containerKekKeyringVerification";
 import { verifyContainerManifestBundle } from "./containerManifestVerification";
 import { verifyContainerManifestPath } from "./containerPathVerification";
 
@@ -100,6 +101,7 @@ function containerKekManifestHistory(input: {
 
 async function verifyContainerKekProjection(input: {
   readonly authorizationEvidence: readonly PrincipalPolicyAuthorization[];
+  readonly checkpointContext: ProjectionCheckpointContext;
   readonly kek: ContainerWriterProjectionResponse["containerKeks"][number];
   readonly label: string;
   readonly parentKekState: VerifiedContainerKekState | null;
@@ -168,6 +170,17 @@ async function verifyContainerKekProjection(input: {
       input.kek.parentContainerKeyEpochId
   ) {
     throw new Error(`${input.label} identity mismatch`);
+  }
+  if (
+    !(await isContainerKekProjectionKeyringVerified({
+      keyEpoch,
+      keyring: input.kek.keyring,
+      label: input.label,
+      verifiedKekManifestHistory,
+      verifiedManifest: input.verifiedManifest,
+    }))
+  ) {
+    input.checkpointContext.unverifiedKekLevels.add(input.kek);
   }
 
   return verified.value;
@@ -287,6 +300,7 @@ export async function verifyContainerWriterProjectionWithContext(
 
     const verifiedKekState = await verifyContainerKekProjection({
       authorizationEvidence,
+      checkpointContext,
       kek,
       label: `Container writer projection KEK[${index}]`,
       parentKekState: index > 0 ? (verifiedKekStates[index - 1] ?? null) : null,

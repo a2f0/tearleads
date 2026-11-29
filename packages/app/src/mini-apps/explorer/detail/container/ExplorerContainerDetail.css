@@ -4,54 +4,6 @@
   gap: var(--space-sm);
 }
 
-.explorer-item-summary {
-  display: grid;
-  grid-template-columns: auto minmax(0, 1fr);
-  align-items: center;
-  gap: var(--space-sm);
-  min-width: 0;
-}
-
-.explorer-item-summary-visual {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  width: 32px;
-  height: 32px;
-}
-
-/* A large row's square sets its own size (MiniAppItemView.css). */
-[data-item-view="large-rows"] .explorer-item-summary-visual {
-  width: auto;
-  height: auto;
-}
-
-.explorer-item-summary-copy {
-  display: grid;
-  gap: var(--space-2xs);
-  min-width: 0;
-}
-
-.explorer-item-summary-type {
-  min-width: 0;
-  overflow: hidden;
-  opacity: var(--opacity-muted);
-  font-size: var(--font-size-xs);
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.explorer-item-summary-field-label {
-  position: absolute;
-  width: 1px;
-  height: 1px;
-  padding: 0;
-  margin: -1px;
-  border: 0;
-  overflow: hidden;
-  clip-path: inset(50%);
-  white-space: nowrap;
-}
-
-/* The folded item list's sort menu takes the shared header chrome — see
-   MiniAppTableSort.css. */
+/* The item list's summary cell and row-button styles live in
+   mini-apps/shared/explorer-items/ExplorerItemList.css so Explorer and
+   Favorites stay visually identical. */

@@ -344,7 +344,7 @@ export function getExplorerDetachLinkedContainerConfirmTitle(
  * ("Remove this credit card?"); a label that starts a cell or a line is
  * capitalized, matching the "Folder" type beside it.
  */
-export function capitalizeExplorerLabel(label: string): string {
+function capitalizeExplorerLabel(label: string): string {
   return label.charAt(0).toUpperCase() + label.slice(1);
 }
 

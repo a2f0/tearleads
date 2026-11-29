@@ -26,6 +26,7 @@ import {
   requireProjectionUserKeyResolver,
 } from "../../../../data/keyingProjectionVerification";
 import { ProjectionDependencyUnavailableError } from "../../../../data/shared/dependencyUnavailable";
+import { reportAndRethrowKeyingVerificationError } from "../../../../data/shared/securityIncidents";
 import {
   requireTrustedUserIdentityResolver,
   type TrustedUserIdentityResolver,
@@ -181,6 +182,16 @@ async function shareRemoteContainerOnce(
         error instanceof ProjectionDependencyUnavailableError)
     )
       return STALE_PATH;
+    await reportAndRethrowKeyingVerificationError(
+      error,
+      input.reportSecurityIncident,
+      {
+        objectId: input.containerId,
+        objectKind: "container",
+        operation: "container.share",
+        organizationId: input.author.organizationId,
+      },
+    );
     throw error;
   }
   if (!materializedPlan) return null;

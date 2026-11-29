@@ -1,6 +1,7 @@
 import { EXPLORER_ITEM_LABELS } from "./itemLabelCatalog";
 
 export const EXPLORER_LABELS = {
+  addToFavoritesAction: "Add to Favorites",
   columnsMenuButton: "Columns",
   columnsMenuStateOff: "Off",
   columnsMenuStateOn: "On",
@@ -49,6 +50,7 @@ export const EXPLORER_LABELS = {
   purgeProgressPartialFailure: "Some items could not be permanently deleted.",
   purgeProgressPreparingStatus: "Preparing…",
   purgeProgressStopAction: "Stop",
+  removeFromFavoritesAction: "Remove from Favorites",
   retry: "Retry",
   searchFolderAction: "Search in this folder",
   searchToolbarAction: "Search",

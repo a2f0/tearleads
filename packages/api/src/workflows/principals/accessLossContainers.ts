@@ -4,6 +4,7 @@ import {
   accessManifestHeads,
   containers,
 } from "@tearleads/api-shared/schema";
+import { compareCanonicalStrings } from "@tearleads/crypto";
 import { and, eq, inArray } from "drizzle-orm";
 import { uniqueSortedStrings } from "../../utils/array";
 import type { PrincipalReference } from "./accessLossPrincipals";
@@ -100,7 +101,7 @@ export async function loadCandidateContainersForPrincipals(input: {
     executor: input.executor,
   });
   return [...containersById.values()].sort((left, right) =>
-    left.containerId.localeCompare(right.containerId),
+    compareCanonicalStrings(left.containerId, right.containerId),
   );
 }
 
