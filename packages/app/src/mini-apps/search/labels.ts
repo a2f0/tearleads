@@ -13,6 +13,7 @@ export const SEARCH_LABELS = {
   actionsButtonPrefix: "Actions for",
   actionsColumn: "Actions",
   allDocumentTypesOption: "All types",
+  backfillProgressLabel: "Indexing local documents",
   clearQueryAction: "Clear search",
   columnSortedAscending: "sorted ascending",
   columnSortedDescending: "sorted descending",
@@ -62,7 +63,7 @@ export function getSearchBackfillProgressLabel(input: {
   indexedCount: number;
   totalCount: number;
 }): string {
-  return `Indexing local documents (${COUNT_FORMATTER.format(input.indexedCount)} of ${COUNT_FORMATTER.format(input.totalCount)})…`;
+  return `Indexing ${COUNT_FORMATTER.format(input.indexedCount)} of ${COUNT_FORMATTER.format(input.totalCount)}…`;
 }
 
 export function getSearchUnhydratedNotice(unhydratedCount: number): string {

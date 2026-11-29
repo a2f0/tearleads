@@ -6,14 +6,14 @@ import { openWindowedDesktop } from "./windowedDesktop";
  * Search renders a toolbar above its results or empty-state panel. Before any
  * search runs (and on a zero-match query), the empty state should fill the
  * space left below the toolbar without pushing the host scroll container past
- * its viewport into an empty scrollbar.
+ * its viewport into an empty scrollbar. Indexing and sync status ride in the
+ * host's status bar below the scroller, which Search keeps claimed so status
+ * coming and going never moves the empty state.
  */
 
 type Host = "phone" | "tablet" | "window";
 
 interface SearchEmptyStateLayout {
-  readonly footerBottom: number | null;
-  readonly footerTop: number | null;
   readonly panelBottom: number;
   readonly panelTop: number;
   readonly scrollerBottom: number;
@@ -22,7 +22,8 @@ interface SearchEmptyStateLayout {
   readonly scrollerScrollHeight: number;
   readonly scrollerScrollWidth: number;
   readonly searchPanelBottom: number;
-  readonly searchPanelGap: number;
+  readonly statusBarHeight: number;
+  readonly statusBarTop: number;
   readonly toolbarBottom: number;
 }
 
@@ -93,24 +94,24 @@ function measureSearchEmptyState(
     const statePanel = container.querySelector<HTMLElement>(
       ".mini-app-state-panel",
     );
-    const statusFooter = container.querySelector<HTMLElement>(
-      ".search-status-footer",
-    );
-    if (!scroller || !searchPanel || !toolbar || !statePanel) {
+    // The window's bar sits inside its region; the routed shell's is a
+    // sibling of the content pane.
+    const statusBar = isWindow
+      ? container.querySelector<HTMLElement>(".window-statusbar--shown")
+      : (container.parentElement?.querySelector<HTMLElement>(
+          ":scope > .routed-pane-statusbar",
+        ) ?? null);
+    if (!scroller || !searchPanel || !toolbar || !statePanel || !statusBar) {
       throw new Error(
-        "Expected Search scroller, panel, toolbar, and empty state panel.",
+        "Expected Search scroller, panel, toolbar, empty state, and status bar.",
       );
     }
     const scrollerBox = scroller.getBoundingClientRect();
     const searchPanelBox = searchPanel.getBoundingClientRect();
     const toolbarBox = toolbar.getBoundingClientRect();
     const panelBox = statePanel.getBoundingClientRect();
-    const footerBox = statusFooter?.getBoundingClientRect() ?? null;
-    const searchPanelGap =
-      Number.parseFloat(getComputedStyle(searchPanel).rowGap) || 0;
+    const statusBarBox = statusBar.getBoundingClientRect();
     return {
-      footerBottom: footerBox?.bottom ?? null,
-      footerTop: footerBox?.top ?? null,
       panelBottom: panelBox.bottom,
       panelTop: panelBox.top,
       scrollerBottom: scrollerBox.bottom,
@@ -119,7 +120,8 @@ function measureSearchEmptyState(
       scrollerScrollHeight: scroller.scrollHeight,
       scrollerScrollWidth: scroller.scrollWidth,
       searchPanelBottom: searchPanelBox.bottom,
-      searchPanelGap,
+      statusBarHeight: statusBarBox.height,
+      statusBarTop: statusBarBox.top,
       toolbarBottom: toolbarBox.bottom,
     };
   }, host === "window");
@@ -127,7 +129,6 @@ function measureSearchEmptyState(
 
 function expectEmptyStateFits(
   layout: SearchEmptyStateLayout,
-  host: Host,
   label: string,
 ): void {
   expect(
@@ -142,33 +143,23 @@ function expectEmptyStateFits(
     layout.toolbarBottom,
   );
   // The state panel still flex-grows to fill the remaining height below the
-  // toolbar (above the bottom status footer when indexing or sync notices are
-  // active) so its copy stays vertically centered in the open pane.
-  if (layout.footerTop !== null && layout.footerBottom !== null) {
-    expect(
-      layout.panelBottom + layout.searchPanelGap,
-      `${label} fills remaining pane above status footer`,
-    ).toBeCloseTo(layout.footerTop, 0);
-    expect(
-      layout.footerBottom,
-      `${label} status footer docks at bottom`,
-    ).toBeCloseTo(
-      host === "phone" ? layout.scrollerBottom : layout.searchPanelBottom,
-      0,
-    );
-    expect(
-      layout.footerBottom,
-      `${label} status footer within scroller`,
-    ).toBeLessThanOrEqual(layout.scrollerBottom + 0.5);
-  } else {
-    expect(layout.panelBottom, `${label} fills remaining pane`).toBeCloseTo(
-      layout.searchPanelBottom,
-      0,
-    );
-    expect(layout.panelBottom, `${label} within scroller`).toBeLessThanOrEqual(
-      layout.scrollerBottom + 0.5,
-    );
-  }
+  // toolbar so its copy stays vertically centered in the open pane.
+  expect(layout.panelBottom, `${label} fills remaining pane`).toBeCloseTo(
+    layout.searchPanelBottom,
+    0,
+  );
+  expect(layout.panelBottom, `${label} within scroller`).toBeLessThanOrEqual(
+    layout.scrollerBottom + 0.5,
+  );
+  // The status bar is on screen whether or not indexing is running, below the
+  // scroller rather than inside it.
+  expect(layout.statusBarHeight, `${label} status bar shown`).toBeGreaterThan(
+    0,
+  );
+  expect(
+    layout.statusBarTop,
+    `${label} status bar below scroller`,
+  ).toBeGreaterThanOrEqual(layout.scrollerBottom - 0.5);
 }
 
 for (const host of ["window", "tablet", "phone"] as const) {
@@ -178,11 +169,8 @@ for (const host of ["window", "tablet", "phone"] as const) {
     test.setTimeout(90_000);
     const scope = await openSearch(page, host);
 
-    expectEmptyStateFits(
-      await measureSearchEmptyState(scope, host),
-      host,
-      `${host} initial`,
-    );
+    const initial = await measureSearchEmptyState(scope, host);
+    expectEmptyStateFits(initial, `${host} initial`);
 
     const searchBox = scope.getByRole("searchbox", {
       name: "Search documents",
@@ -193,10 +181,16 @@ for (const host of ["window", "tablet", "phone"] as const) {
     ).toBeVisible({ timeout: 30_000 });
     await settleAnimations(page);
 
-    expectEmptyStateFits(
-      await measureSearchEmptyState(scope, host),
-      host,
-      `${host} no-matches`,
+    const noMatches = await measureSearchEmptyState(scope, host);
+    expectEmptyStateFits(noMatches, `${host} no-matches`);
+    // Neither the bar nor the pane above it moved between the two states.
+    expect(noMatches.statusBarTop, `${host} status bar holds`).toBeCloseTo(
+      initial.statusBarTop,
+      0,
+    );
+    expect(noMatches.scrollerBottom, `${host} pane holds`).toBeCloseTo(
+      initial.scrollerBottom,
+      0,
     );
   });
 }

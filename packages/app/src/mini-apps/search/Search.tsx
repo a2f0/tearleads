@@ -42,10 +42,8 @@ import { SEARCH_LABELS } from "./labels";
 import type { SearchQueryState } from "./model/searchStateMachine";
 import { SearchResultGrid } from "./results/SearchResultGrid";
 import { SearchResultTable } from "./results/SearchResultTable";
-import {
-  SearchErrorBanners,
-  SearchStatusFooter,
-} from "./results/SearchStatusBanners";
+import { SearchErrorBanners } from "./results/SearchStatusBanners";
+import { useSearchStatusBar } from "./results/SearchStatusBar";
 import { SearchToolbar } from "./results/SearchToolbar";
 import { useSearchRoutedChromeActions } from "./SearchRoutedChrome";
 import "./Search.css";
@@ -337,6 +335,7 @@ function SearchContent() {
     nextView: viewport.itemView.nextView,
     showItemViewSwitch: hasQuery && totalCount > 0,
   });
+  useSearchStatusBar(model.backfillState, model.queryState);
 
   const avatarUrlByLocalId = useDocumentRowAvatarUrls(
     model.documentAvatarSource,
@@ -387,10 +386,6 @@ function SearchContent() {
           servedOffset={servedOffset}
           totalCount={totalCount}
           view={viewport.itemView.view}
-        />
-        <SearchStatusFooter
-          backfillState={model.backfillState}
-          queryState={model.queryState}
         />
       </div>
       {contextMenu && contextRow ? (

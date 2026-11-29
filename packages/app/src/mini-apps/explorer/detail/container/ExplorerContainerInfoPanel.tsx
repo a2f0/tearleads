@@ -291,7 +291,7 @@ export function ExplorerContainerInfoPanel(
       />
       {isSubmitting ? <ExplorerContainerInfoSharingProgress /> : null}
       {/* Keep the General field's save owner mounted during sharing. */}
-      <div hidden={isSubmitting}>
+      <div className="explorer-info-frame" hidden={isSubmitting}>
         <div className="explorer-info">
           <ExplorerContainerInfoTabs
             activeTab={activeTab}

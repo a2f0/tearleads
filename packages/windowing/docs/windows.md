@@ -50,8 +50,33 @@ and a window on a hidden surface fits once the surface shows.
   window layer only stores and compares it; the host interprets it.
 
 Windows register their own menu items, title-bar actions, a Back action, a
-sidebar, a background, and a natural size through the `useWindow*` hooks, from
-inside the window's content.
+sidebar, a status bar, a background, and a natural size through the
+`useWindow*` hooks, from inside the window's content.
+
+## Status bar
+
+The status bar is the band below the body. Unclaimed, it shows only the
+window's brief messages (such as Copied or the keyboard move instructions) and
+collapses between them, so an idle window sits flush on the taskbar.
+
+Content claims the bar with `useWindowStatusBar(content)`. While the caller is
+mounted the bar stays shown at its fixed one-line height, even while `content`
+is `null`, so status that comes and goes, such as a progress bar, never resizes
+the body above it. The window's brief messages follow the claimed content in
+the same bar. Keep `content` reference-stable, for example with `useMemo`:
+
+```tsx
+const content = useMemo(
+  () => (progress === null ? null : <IndexingProgress {...progress} />),
+  [progress],
+);
+useWindowStatusBar(content);
+```
+
+The routed shell draws the same claim in a row above its taskbar. The content
+renders in the host's chrome, outside the app's `ContentBoundary`, so it must
+not read context only the app's content provides. View > Hide Status Bar hides
+the claimed content with the band.
 
 ## Toolbar
 
