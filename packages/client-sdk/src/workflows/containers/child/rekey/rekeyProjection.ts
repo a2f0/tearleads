@@ -1,5 +1,6 @@
 import {
   type ContainerKekRecipientTarget,
+  compareCanonicalStrings,
   computeContainerKekRecipientTargetHash,
   computeContainerKeyEpochHash,
 } from "@tearleads/crypto";
@@ -53,10 +54,8 @@ function recipientTargets(
       recipientKind: wrap.recipientKind,
     }))
     .sort((left, right) =>
-      canonicalKeyingJsonString(
-        left,
-        "Container rekey recipient",
-      ).localeCompare(
+      compareCanonicalStrings(
+        canonicalKeyingJsonString(left, "Container rekey recipient"),
         canonicalKeyingJsonString(right, "Container rekey recipient"),
       ),
     );

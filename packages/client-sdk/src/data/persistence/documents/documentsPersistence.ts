@@ -17,7 +17,10 @@ import {
 } from "./internal/containerDocumentTombstones";
 import { createStoredDocumentWithHistoryCheckpoint } from "./internal/createDocumentWithHistoryCheckpoint";
 import { discardStoredDocumentToShell } from "./internal/discardDocument";
-import { upsertDiscoveredDocumentsInTransaction } from "./internal/discoveredDocumentUpsert";
+import {
+  type UpsertedDiscoveredDocuments,
+  upsertDiscoveredDocumentsInTransaction,
+} from "./internal/discoveredDocumentUpsert";
 import {
   deleteStoredDocument,
   deleteStoredDocumentIfMatches,
@@ -70,6 +73,7 @@ import type {
 
 export { DOCUMENTS_APP_KIND } from "../../documents/documentConstants";
 export type { DocumentPlacementCleanup } from "./documentDeletionPort";
+export type { UpsertedDiscoveredDocuments } from "./internal/discoveredDocumentUpsert";
 export type { PendingUpdateRecord, QueuedPendingUpdateRecord } from "./records";
 export type {
   AttachmentRemovalMarkerObservation,
@@ -137,11 +141,11 @@ async function relinkPersistedDocumentWithExec(
   );
 }
 
-export async function upsertDiscoveredDocuments(
+export async function upsertDiscoveredDocumentsWithDeferredIds(
   execSql: ExecSql,
   inputs: ReadonlyArray<DiscoveredDocumentInput>,
   assertCurrent?: () => void,
-): Promise<DocumentSummary[]> {
+): Promise<UpsertedDiscoveredDocuments> {
   return runSerializedSqlMutation(execSql, async (lockedExecSql) => {
     await sqlDocumentsPersistence.ensureSchema(lockedExecSql);
     return getClientSQLitePersistenceRuntime(lockedExecSql).transaction(
@@ -159,6 +163,19 @@ export async function upsertDiscoveredDocuments(
       { behavior: "immediate" },
     );
   });
+}
+
+export async function upsertDiscoveredDocuments(
+  execSql: ExecSql,
+  inputs: ReadonlyArray<DiscoveredDocumentInput>,
+  assertCurrent?: () => void,
+): Promise<DocumentSummary[]> {
+  const { summaries } = await upsertDiscoveredDocumentsWithDeferredIds(
+    execSql,
+    inputs,
+    assertCurrent,
+  );
+  return [...summaries];
 }
 
 export async function applyContainerDocumentTombstones(

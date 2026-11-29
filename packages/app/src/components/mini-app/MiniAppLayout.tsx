@@ -39,6 +39,7 @@ export {
   MiniAppModalBusyOverlay,
   MiniAppModalForm,
   MiniAppModalHighlight,
+  type MiniAppModalLayer,
   MiniAppModalPanel,
 } from "./overlays/MiniAppModal";
 export { useModalEscapeAndFocusRestore } from "./overlays/useModalEscapeAndFocusRestore";

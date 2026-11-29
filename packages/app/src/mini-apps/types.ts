@@ -11,6 +11,7 @@ const MINI_APP_IDS = [
   "contacts",
   "display-properties",
   "explorer",
+  "favorites",
   "identity-manager",
   "notes",
   "org-manager",

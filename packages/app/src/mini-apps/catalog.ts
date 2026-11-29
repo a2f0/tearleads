@@ -9,6 +9,7 @@ import { MagnifyingGlassIcon } from "@phosphor-icons/react/dist/csr/MagnifyingGl
 import { MonitorIcon } from "@phosphor-icons/react/dist/csr/Monitor";
 import { NoteIcon } from "@phosphor-icons/react/dist/csr/Note";
 import { ShieldCheckIcon } from "@phosphor-icons/react/dist/csr/ShieldCheck";
+import { StarIcon } from "@phosphor-icons/react/dist/csr/Star";
 import { SystemMonitorIcon } from "./system-monitor/icon";
 import type { MiniAppId } from "./types";
 
@@ -22,6 +23,7 @@ export const MINI_APP_TITLES: Readonly<Record<MiniAppId, string>> = {
   // Keep the route ID stable for existing links.
   "display-properties": "Settings",
   explorer: "Explorer",
+  favorites: "Favorites",
   "identity-manager": "Identity Manager",
   notes: "Notes",
   "org-manager": "Org Manager",
@@ -39,6 +41,7 @@ export const MINI_APP_ICONS: Readonly<Record<MiniAppId, Icon>> = {
   contacts: AddressBookIcon,
   "display-properties": MonitorIcon,
   explorer: FolderIcon,
+  favorites: StarIcon,
   "identity-manager": IdentificationCardIcon,
   notes: NoteIcon,
   "org-manager": BuildingsIcon,
@@ -56,6 +59,7 @@ interface MiniAppMenuItem {
 // is left out of the menu order.
 export const MINI_APP_ORDER = [
   "explorer",
+  "favorites",
   "search",
   "contacts",
   "shared-with-me",

@@ -1,5 +1,8 @@
 import { expect, test } from "./appTest";
-import { openWindowedDesktop } from "./windowedDesktop";
+import {
+  openWindowedDesktop,
+  switchToWindowedDesktop,
+} from "./windowedDesktop";
 
 test("bottom launcher closes with Escape and returns focus to Menu", async ({
   page,
@@ -93,4 +96,62 @@ test("Tab leaves a popover through its trigger without cycling through a closed 
     .locator(".pane:not(.pane-hidden) .pane-footer-end button")
     .first();
   await expect(next).toBeFocused();
+});
+
+test("keyboard shortcuts tray opens via click and ?, fits the viewport, and restores focus on Escape", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto("/");
+  await switchToWindowedDesktop(page);
+
+  const trayButton = page
+    .locator(".pane:not(.pane-hidden)")
+    .getByRole("button", { name: "Keyboard shortcuts" });
+  await expect(trayButton).toBeVisible({ timeout: 30_000 });
+
+  await trayButton.click();
+  const dialog = page.getByRole("dialog", { name: "Keyboard Shortcuts" });
+  await expect(dialog).toBeVisible();
+  await expect(dialog.getByText("Explorer")).toBeVisible();
+  await expect(dialog.getByText("Current app")).toBeVisible();
+  await expect(dialog.getByText("Panes & Navigation")).toBeVisible();
+  await expect(dialog.getByText("Lists, Tables & Grids")).toBeVisible();
+
+  const dialogBox = await dialog.boundingBox();
+  if (!dialogBox) {
+    throw new Error("Expected visible keyboard shortcuts popover.");
+  }
+  expect(dialogBox.x).toBeGreaterThanOrEqual(0);
+  expect(dialogBox.y).toBeGreaterThanOrEqual(0);
+  expect(dialogBox.x + dialogBox.width).toBeLessThanOrEqual(1440);
+  expect(dialogBox.y + dialogBox.height).toBeLessThanOrEqual(900);
+
+  await page.keyboard.press("Escape");
+  await expect(dialog).toHaveCount(0);
+  await expect(trayButton).toBeFocused();
+
+  await page.keyboard.press("?");
+  await expect(dialog).toBeVisible();
+  await page.keyboard.press("?");
+  await expect(dialog).toHaveCount(0);
+  await expect(trayButton).toBeFocused();
+
+  // Routed mobile layout keeps the popover inside the narrow viewport without
+  // horizontal overflow.
+  await page.setViewportSize({ width: 390, height: 844 });
+  const routedTrayButton = page.getByRole("button", {
+    name: "Keyboard shortcuts",
+  });
+  await expect(routedTrayButton).toBeVisible();
+  await routedTrayButton.click();
+  await expect(dialog).toBeVisible();
+  const mobileBox = await dialog.boundingBox();
+  if (!mobileBox) {
+    throw new Error("Expected visible mobile keyboard shortcuts popover.");
+  }
+  expect(mobileBox.x).toBeGreaterThanOrEqual(0);
+  expect(mobileBox.x + mobileBox.width).toBeLessThanOrEqual(390);
+  await page.keyboard.press("Escape");
+  await expect(dialog).toHaveCount(0);
 });

@@ -12,6 +12,7 @@ import {
 import { createPortal } from "react-dom";
 import "./Menu.css";
 import {
+  MenuPositioned,
   menuContainsTarget,
   ParentMenu,
   registerMenuParent,
@@ -276,7 +277,11 @@ export function Menu({
       style={menuStyle}
       tabIndex={-1}
     >
-      <ParentMenu.Provider value={menuRef}>{children}</ParentMenu.Provider>
+      <ParentMenu.Provider value={menuRef}>
+        <MenuPositioned.Provider value={placementMatchesAnchor}>
+          {children}
+        </MenuPositioned.Provider>
+      </ParentMenu.Provider>
     </div>,
     document.body,
   );

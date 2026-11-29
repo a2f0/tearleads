@@ -5,6 +5,9 @@ import { createContext, type RefObject } from "react";
 export const ParentMenu =
   createContext<RefObject<HTMLDivElement | null> | null>(null);
 
+// True once the enclosing Menu has cleared its initial hidden measurement pass.
+export const MenuPositioned = createContext<boolean>(true);
+
 const parents = new WeakMap<Element, RefObject<HTMLDivElement | null>>();
 
 export function registerMenuParent(

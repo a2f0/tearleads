@@ -1,6 +1,7 @@
 import { useMemo } from "react";
 import { recoveryKeyQrSvg } from "../../../identity/recoveryKeyQr";
 import { MiniAppStatus } from "../../mini-app/MiniAppLayout";
+import "./RecoveryKeyQrCode.css";
 
 export function RecoveryKeyQrCode({ seedPhrase }: { seedPhrase: string }) {
   const image = useMemo(

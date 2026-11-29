@@ -59,7 +59,10 @@ for (const scenario of [
       replaceDocumentLinksBatch: async () => {},
       // Local summaries are intentionally empty: only the raw complete listing
       // can prove presence, never a filtered projection or a tombstone summary.
-      upsertDiscoveredDocuments: async () => [],
+      upsertDiscoveredDocuments: async () => ({
+        deferredDocumentIds: new Set(),
+        summaries: [],
+      }),
       oweListedDocumentReads: async () => [],
       recordContainerDocumentListing: async () => {
         if (scenario === "persistence-failure")
@@ -96,7 +99,10 @@ test("an empty full listing is usable absence evidence", async () => {
       tombstones: [],
     })),
     replaceDocumentLinksBatch: async () => {},
-    upsertDiscoveredDocuments: async () => [],
+    upsertDiscoveredDocuments: async () => ({
+      deferredDocumentIds: new Set(),
+      summaries: [],
+    }),
     onFullListing: (ids) => {
       listings.push(ids);
     },
@@ -120,7 +126,10 @@ test.each([false, true])(
         };
       }),
       replaceDocumentLinksBatch: async () => {},
-      upsertDiscoveredDocuments: async () => [],
+      upsertDiscoveredDocuments: async () => ({
+        deferredDocumentIds: new Set(),
+        summaries: [],
+      }),
     });
     await expect(result).rejects.toThrow(
       "Document listing for container container is unavailable",
@@ -143,7 +152,10 @@ test.each([false, true])(
         };
       }),
       replaceDocumentLinksBatch: async () => {},
-      upsertDiscoveredDocuments: async () => [],
+      upsertDiscoveredDocuments: async () => ({
+        deferredDocumentIds: new Set(),
+        summaries: [],
+      }),
     });
     await expect(result).rejects.toThrow(
       "Document listing for container container is unavailable",

@@ -3,6 +3,7 @@ import { DemoPeerBootstrap } from "../demo/DemoPeerBootstrap";
 import type { AppHostConfig } from "../host/AppHostConfig";
 import { IdentityAutopilot } from "../identity/IdentityAutopilot";
 import { DeviceFirstProvider } from "../stores/device-first/DeviceFirstProvider";
+import { FavoritesProvider } from "../stores/favorites/FavoritesProvider";
 import { BillingProvider } from "./billing/BillingProvider";
 import { CryptoSessionProvider } from "./crypto/CryptoSessionProvider";
 import { DatabaseProvider } from "./db/DatabaseProvider";
@@ -52,25 +53,27 @@ export function AppRuntimeProvider({
                           <CryptoSessionProvider>
                             <UserSystemContainersProvider>
                               <DeviceFirstProvider>
-                                <SystemBootstrapProvider
-                                  enabled={autoProvisionEnabled}
-                                >
-                                  <IdentityAutopilot
+                                <FavoritesProvider>
+                                  <SystemBootstrapProvider
                                     enabled={autoProvisionEnabled}
                                   >
-                                    {hostConfig.profile.features
-                                      .seedPeerIdentities && (
-                                      <DemoPeerBootstrap
-                                        enabled={autoProvisionEnabled}
-                                      />
-                                    )}
-                                    <BillingProvider>
-                                      <IdentityLinkResolverProvider>
-                                        {children}
-                                      </IdentityLinkResolverProvider>
-                                    </BillingProvider>
-                                  </IdentityAutopilot>
-                                </SystemBootstrapProvider>
+                                    <IdentityAutopilot
+                                      enabled={autoProvisionEnabled}
+                                    >
+                                      {hostConfig.profile.features
+                                        .seedPeerIdentities && (
+                                        <DemoPeerBootstrap
+                                          enabled={autoProvisionEnabled}
+                                        />
+                                      )}
+                                      <BillingProvider>
+                                        <IdentityLinkResolverProvider>
+                                          {children}
+                                        </IdentityLinkResolverProvider>
+                                      </BillingProvider>
+                                    </IdentityAutopilot>
+                                  </SystemBootstrapProvider>
+                                </FavoritesProvider>
                               </DeviceFirstProvider>
                             </UserSystemContainersProvider>
                           </CryptoSessionProvider>

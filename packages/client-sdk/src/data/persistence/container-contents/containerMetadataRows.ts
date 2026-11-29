@@ -1,6 +1,10 @@
 import { base64ToBytes } from "@tearleads/encoding";
 import { getImportBlobMetadata } from "@tearleads/loro";
 import { and, eq } from "drizzle-orm";
+import {
+  NO_CREATE_INTENT_HOLD,
+  transitionCreateIntentHold,
+} from "../../containers/shared/createIntentHoldMachine";
 import { documentVerdictJudge } from "../../documents/shared/sync/documentUpdateVerdict";
 import { serializeDocumentSyncPullContinuation } from "../../documents/shared/sync/pullContinuation";
 import { containers } from "../../sqlite/schema";
@@ -189,6 +193,14 @@ export async function saveContainerContentsContainerRows(input: {
     await saveContainerCreateIntent({
       containerId: container.id,
       createIntent,
+      ...(createIntent.awaitParentListing
+        ? {
+            hold: transitionCreateIntentHold(NO_CREATE_INTENT_HOLD, {
+              since: localUpdatedAt,
+              type: "rehomedSystemSlot",
+            }),
+          }
+        : {}),
       tx,
       updatedAt: localUpdatedAt,
     });

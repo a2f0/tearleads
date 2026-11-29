@@ -7,6 +7,7 @@ import {
   defaultContainerContentsPersistence,
 } from "../../../workflows/container-contents/containerPersistence";
 import type { ContainerState } from "../../../workflows/container-contents/remoteHydration";
+import { rememberDestinationRole } from "../../../workflows/container-contents/remoteHydration/destination/destinationRoleCache";
 import type { ContainerContentsStoreWorkflowRuntime } from "../../../workflows/container-contents/runtime";
 import { primeStoreDocuments, recoverStoreStaleRoot } from "./documentRecovery";
 
@@ -149,10 +150,20 @@ test("stale root recovery logs the result and re-arms document priming", async (
   const logs: string[] = [];
   let adoptionCount = 0;
   let reassignmentCount = 0;
+  const execSql = (() => Promise.resolve([])) as ExecSql;
+  const root = remoteRoot("remote-root");
+  rememberDestinationRole(execSql, root.container, {
+    createSignerUserId: "user-1",
+    metadataDocumentId: "remote-root-metadata",
+    parentId: null,
+    rootContainerId: "remote-root",
+    rootCreateManifestHash: "remote-root-genesis",
+    rootCreateSignerUserId: "user-1",
+    rootMetadataDocumentId: "remote-root-metadata",
+    systemSlot: null,
+  });
   const state = {
-    containersById: new Map<string, ContainerState>([
-      ["remote-root", remoteRoot("remote-root")],
-    ]),
+    containersById: new Map<string, ContainerState>([["remote-root", root]]),
     documentStoresNeedPriming: false,
     persistence: {
       ...defaultContainerContentsPersistence,
@@ -174,12 +185,15 @@ test("stale root recovery logs the result and re-arms document priming", async (
         organizationId: "organization-1",
         userId: "user-1",
       },
-      infra: { execSql: (() => Promise.resolve([])) as ExecSql },
+      infra: { execSql },
       state: {
         containerId: "stale-root",
         domainScope: createDomainScope(),
       },
-      util: { log: (message: string) => logs.push(message) },
+      util: {
+        log: (message: string) => logs.push(message),
+        reportSecurityIncident: async () => undefined,
+      },
     } as unknown as ContainerContentsStoreWorkflowRuntime,
   };
 
@@ -355,6 +369,18 @@ test("stale root recovery rethrows database-unavailable failures", async () => {
 
 test("stale root recovery retries a rejected adoption only after a runtime update", async () => {
   let reassignmentCount = 0;
+  const execSql = (() => Promise.resolve([])) as ExecSql;
+  const root = remoteRoot("remote-root");
+  rememberDestinationRole(execSql, root.container, {
+    createSignerUserId: "user-1",
+    metadataDocumentId: "remote-root-metadata",
+    parentId: null,
+    rootContainerId: "remote-root",
+    rootCreateManifestHash: "remote-root-genesis",
+    rootCreateSignerUserId: "user-1",
+    rootMetadataDocumentId: "remote-root-metadata",
+    systemSlot: null,
+  });
   const runtime = {
     adoptRootContainer: () => false,
     auth: {
@@ -364,17 +390,18 @@ test("stale root recovery retries a rejected adoption only after a runtime updat
       organizationId: "organization-1",
       userId: "user-1",
     },
-    infra: { execSql: (() => Promise.resolve([])) as ExecSql },
+    infra: { execSql },
     state: {
       containerId: "stale-root",
       domainScope: createDomainScope(),
     },
-    util: { log: () => {} },
+    util: {
+      log: () => {},
+      reportSecurityIncident: async () => undefined,
+    },
   } as unknown as ContainerContentsStoreWorkflowRuntime;
   const state = {
-    containersById: new Map<string, ContainerState>([
-      ["remote-root", remoteRoot("remote-root")],
-    ]),
+    containersById: new Map<string, ContainerState>([["remote-root", root]]),
     documentStoresNeedPriming: false,
     persistence: {
       ...defaultContainerContentsPersistence,

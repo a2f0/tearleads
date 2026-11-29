@@ -74,6 +74,7 @@ export async function sharedReplacementBindingFixture(execSql: ExecSql) {
       systemSlot: null,
       rootContainerId,
       rootCreateManifestHash: proof.rootManifestHash,
+      rootCreateSignerUserId: userId,
       rootMetadataDocumentId: proof.rootMetadataDocumentId,
     },
     runtime: {

@@ -2,6 +2,8 @@ import { describe, expect, test } from "bun:test";
 import { createTestExecSql } from "@tearleads/test-utils";
 import { DocumentContainerProjectionRepository } from "../../../data/persistence/container-contents/documentContainerProjectionPersistence";
 import { sqlDocumentsPersistence } from "../../../data/persistence/documents/documentsPersistence";
+import { backfillDocumentSearchIndex } from "../../documents/search/documentSearchBackfill";
+import { BACKFILL_BATCH_SIZE } from "../../documents/search/documentSearchBackfillWorker";
 import { saveTestContainer } from "../documentQueries/documentQueries.testFixtures";
 import { searchLocalDocuments } from "./searchDocuments";
 import {
@@ -368,6 +370,121 @@ describe("searchLocalDocuments & hybrid FTS5 index", () => {
         scope: { containerId: "folder-b", kind: "folder" },
       });
       expect(afterHold.rows).toEqual([]);
+    } finally {
+      close();
+    }
+  });
+
+  test("serves partial matches cleanly while multi-batch backfill is concurrently indexing", async () => {
+    const { close, execSql } = await createTestExecSql(
+      "search-concurrent-backfill",
+    );
+    try {
+      await ensureSearchTestSchemas(execSql);
+      await saveTestContainer({
+        execSql,
+        id: "folder-a",
+        name: "Notes",
+        parentId: null,
+        timestamp: "2026-01-01T00:00:00.000Z",
+      });
+
+      const docCount = BACKFILL_BATCH_SIZE + 4;
+      for (let index = 0; index < docCount; index += 1) {
+        const padded = String(index).padStart(2, "0");
+        const doc = await createNoteDoc({
+          body: `Concurrent quarterly ledger entry ${padded}`,
+          title: `Ledger ${padded}`,
+        });
+        try {
+          await createPersistedDocument({
+            containerId: "folder-a",
+            doc,
+            execSql,
+            localId: `doc-${padded}`,
+            projectSearch: false,
+            title: `Ledger ${padded}`,
+            updatedAt: "2026-01-05T00:00:00.000Z",
+          });
+        } finally {
+          doc.free();
+        }
+      }
+
+      const midRunSearches: Promise<{
+        readonly indexedCount: number;
+        readonly rowCount: number;
+        readonly totalCount: number;
+      }>[] = [];
+
+      const status = await backfillDocumentSearchIndex(execSql, {
+        onProgress: ({ indexedCount, totalCount }) => {
+          if (indexedCount > 0 && indexedCount < totalCount) {
+            midRunSearches.push(
+              searchLocalDocuments({
+                execSql,
+                limit: 50,
+                query: "ledger",
+                scope: { kind: "global" },
+              }).then((result) => ({
+                indexedCount,
+                rowCount: result.rows.length,
+                totalCount: result.totalCount,
+              })),
+            );
+          }
+        },
+      });
+
+      const observed = await Promise.all(midRunSearches);
+      expect(status.indexedCount).toBe(docCount);
+      expect(observed.length).toBeGreaterThanOrEqual(1);
+      for (const sample of observed) {
+        expect(sample.rowCount).toBeGreaterThanOrEqual(sample.indexedCount);
+        expect(sample.totalCount).toBeGreaterThanOrEqual(sample.rowCount);
+      }
+
+      const finalResult = await searchLocalDocuments({
+        execSql,
+        limit: 50,
+        query: "ledger",
+        scope: { kind: "global" },
+      });
+      expect(finalResult.totalCount).toBe(docCount);
+      expect(finalResult.rows.length).toBe(docCount);
+
+      // Deterministic single-statement check: paginated search computes totalCount
+      // and page rows in one matched_documents SELECT, so concurrent indexing
+      // cannot split COUNT and LIMIT/OFFSET across two snapshots.
+      let matchedQueries = 0;
+      const countingExecSql = ((sql, bind, options) => {
+        if (sql.includes("matched_documents")) {
+          matchedQueries += 1;
+        }
+        return execSql(sql, bind, options);
+      }) as typeof execSql;
+      const page = await searchLocalDocuments({
+        execSql: countingExecSql,
+        limit: 5,
+        offset: 5,
+        query: "ledger",
+        scope: { kind: "global" },
+      });
+      expect(matchedQueries).toBe(1);
+      expect(page.totalCount).toBe(docCount);
+      expect(page.rows.length).toBe(5);
+
+      const pastEnd = await searchLocalDocuments({
+        execSql,
+        limit: 5,
+        offset: docCount + 5,
+        query: "ledger",
+        scope: { kind: "global" },
+      });
+      expect(pastEnd.totalCount).toBe(docCount);
+      expect(pastEnd.rows).toEqual([]);
+
+      await assertFtsIntegrity(execSql);
     } finally {
       close();
     }

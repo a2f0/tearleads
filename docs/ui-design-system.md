@@ -272,10 +272,10 @@ surface the way a tab strip does, through the shared
 
 ### Resizable columns
 
-A table with sortable headings (Explorer's item list, the blob list, the
-tracker index tables) lets its reader drag the edge between two columns. Pass
-`MiniAppTable` the control from `useMiniAppColumnWidths(storageKey)` as
-`columnWidths`, and give each resizable column a `resizeLabel`
+A table with sortable headings (Explorer's item list, Search's results, the
+blob list, the tracker index tables) lets its reader drag the edge between two
+columns. Pass `MiniAppTable` the control from `useMiniAppColumnWidths(storageKey)`
+as `columnWidths`, and give each resizable column a `resizeLabel`
 ([`MiniAppColumnResize.tsx`](../packages/app/src/components/mini-app/tables/MiniAppColumnResize.tsx)):
 
 - An edge gets a handle when the columns on both sides carry a `resizeLabel`.

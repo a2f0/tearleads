@@ -1,3 +1,5 @@
+import { compareCanonicalStrings } from "@tearleads/crypto";
+
 interface FairBlobWorkCandidate {
   readonly blobId: string;
   readonly queuedAt: Date;
@@ -9,7 +11,7 @@ function compareQueued(
 ): number {
   return (
     left.queuedAt.getTime() - right.queuedAt.getTime() ||
-    left.blobId.localeCompare(right.blobId)
+    compareCanonicalStrings(left.blobId, right.blobId)
   );
 }
 

@@ -16,7 +16,10 @@ import {
   asContainerMutationFixture,
   createTestExecSql,
 } from "@tearleads/test-utils";
-import type { ContainerMutationRequest } from "@tearleads/validators/request";
+import {
+  type ContainerMutationRequest,
+  ContainerMutationRequestSchema,
+} from "@tearleads/validators/request";
 import type {
   ContainerMutationResponse,
   ContainerWriterProjectionResponse,
@@ -29,6 +32,8 @@ import {
 } from "../../../../../test/helpers/data/containerFixtures";
 import { createTestTrustedUserIdentity } from "../../../../../test/helpers/data/trustedUserIdentity";
 import { createContainerMutationServiceFixture } from "../../../../../test/helpers/workflows/containerMutationServiceFixture";
+import { containerManifestRef } from "../../../../data/containers/shared/projection";
+import { shareManifestHistory } from "./sharePlanCore";
 
 test("repeated shares submit every same-container manifest needed by retained wraps", async () => {
   const parent = await createParentProjection();
@@ -178,4 +183,48 @@ test("repeated shares submit every same-container manifest needed by retained wr
   } finally {
     close();
   }
+});
+
+test("shareManifestHistory excludes prior KEK epochs so rotations never overflow MAX_CONTAINER_MANIFEST_HISTORY_REFS", async () => {
+  const parent = await createParentProjection();
+  const targetManifest = parent.projection.path[0];
+  const targetKek = parent.projection.containerKeks[0];
+  if (!targetManifest || !targetKek) {
+    throw new Error("Expected target manifest and KEK");
+  }
+
+  const priorEpochHistory = Array.from({ length: 4096 }, (_, index) => ({
+    ...targetManifest,
+    manifestHash: index.toString(16).padStart(64, "0"),
+    state: {
+      ...targetManifest.state,
+      containerKeyEpochId: `old-kek-epoch-${index + 1}`,
+      epoch: index + 1,
+    },
+  }));
+
+  const history = shareManifestHistory({
+    containerId: parent.projection.containerId,
+    targetKek: {
+      ...targetKek,
+      containerManifestHistory: priorEpochHistory,
+    },
+    targetManifest,
+  });
+  expect(history.map((entry) => entry.manifestHash)).toEqual([
+    targetManifest.manifestHash,
+  ]);
+  expect(
+    ContainerMutationRequestSchema.safeParse({
+      body: { eventType: "container.grant" },
+      containerManifestHistoryRefs: history.map(containerManifestRef),
+      event: { eventType: "container.grant" },
+      expectedManifestHash: targetManifest.manifestHash,
+      keyEpoch: targetKek.keyEpoch,
+      keyring: null,
+      predecessorBridge: null,
+      principalPolicyRefs: [],
+      wraps: [],
+    }).success,
+  ).toBe(true);
 });

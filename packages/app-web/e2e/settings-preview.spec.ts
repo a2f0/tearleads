@@ -115,7 +115,11 @@ test("the initial window fits every wallpaper, theme, and tray switch without sc
   await display.getByRole("tab", { name: "System tray" }).click();
   await expectControlsToFit(display);
   const tray = display.getByRole("group", { name: "System Tray" });
-  await expect(tray.getByRole("switch")).toHaveCount(4);
+  await expect(tray.getByRole("switch")).toHaveCount(6);
+  await expect(
+    tray.getByRole("switch", { name: "Keyboard Shortcuts" }),
+  ).toBeChecked();
+  await expect(tray.getByRole("switch", { name: "Pair Device" })).toBeChecked();
   await expect(
     tray.getByRole("switch", { name: "Network Control" }),
   ).not.toBeChecked();

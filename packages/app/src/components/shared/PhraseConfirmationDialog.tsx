@@ -11,6 +11,7 @@ import {
   MiniAppButton,
   MiniAppModalBackdrop,
   MiniAppModalForm,
+  type MiniAppModalLayer,
   MiniAppModalPanel,
   MiniAppStatus,
   useModalEscapeAndFocusRestore,
@@ -20,12 +21,16 @@ import {
   PhraseConfirmationField,
 } from "./PhraseConfirmationField";
 
+export type ConfirmationDialogLayer = Exclude<MiniAppModalLayer, "section">;
+
 interface PhraseConfirmationDialogProps {
   readonly busy?: boolean;
   readonly error?: string | null;
   /** Label of the submit button, enabled only once `phrase` is typed. */
   readonly confirmLabel: string;
   readonly isOpen: boolean;
+  /** Backdrop stacking layer; defaults to `raised` inside a pane or window. */
+  readonly layer?: ConfirmationDialogLayer | undefined;
   readonly onCancel: () => void;
   readonly onConfirm: () => void;
   /**
@@ -41,6 +46,7 @@ function PhraseConfirmationDialogContent({
   busy = false,
   error,
   confirmLabel,
+  layer = "raised",
   onCancel,
   onConfirm,
   phrase,
@@ -71,7 +77,11 @@ function PhraseConfirmationDialogContent({
   };
 
   return (
-    <MiniAppModalBackdrop layer="raised" role="presentation">
+    <MiniAppModalBackdrop
+      layer={layer}
+      onContextMenu={(event) => event.stopPropagation()}
+      role="presentation"
+    >
       <MiniAppModalPanel
         role="dialog"
         aria-labelledby={titleId}

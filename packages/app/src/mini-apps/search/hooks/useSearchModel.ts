@@ -14,6 +14,7 @@ import {
   useMemo,
   useReducer,
   useRef,
+  useState,
 } from "react";
 import {
   type DocumentAvatarSource,
@@ -118,6 +119,7 @@ interface SearchQueryExecutionParams {
   readonly effectiveQuery: string;
   readonly limit: number;
   readonly offset: number;
+  readonly progressRefreshRevision: number;
   readonly refreshRevision: number;
   readonly searchScope: DocumentSearchScope;
   readonly sort: DocumentSearchSort;
@@ -132,6 +134,7 @@ interface SearchQueryInputs {
     | ReadonlyArray<StoredDocumentKind>
     | undefined;
   readonly effectiveQuery: string;
+  readonly progressRefreshRevision: number;
   readonly queryToken: SearchQueryToken;
   readonly refreshRevision: number;
   readonly searchScope: DocumentSearchScope;
@@ -255,6 +258,7 @@ function runSearchQueryEffect(params: {
 
 function useSearchQueryInputs(
   params: SearchQueryExecutionParams,
+  settledProgressRefreshRevision: number,
   tearleads: ReturnType<typeof useTearleads>,
 ): SearchQueryInputs {
   const {
@@ -269,6 +273,8 @@ function useSearchQueryInputs(
     visibleSystemSlots,
   } = params;
   const trimmed = effectiveQuery.trim();
+  const activeProgressRefreshRevision =
+    trimmed.length > 0 ? settledProgressRefreshRevision : 0;
 
   return useMemo<SearchQueryInputs>(
     () => ({
@@ -276,6 +282,7 @@ function useSearchQueryInputs(
       currentOrganizationId,
       documentKindsFilterList,
       effectiveQuery: trimmed,
+      progressRefreshRevision: activeProgressRefreshRevision,
       queryToken: Symbol("search-query"),
       refreshRevision,
       searchScope,
@@ -285,6 +292,7 @@ function useSearchQueryInputs(
       visibleSystemSlots,
     }),
     [
+      activeProgressRefreshRevision,
       containersReady,
       currentOrganizationId,
       documentKindsFilterList,
@@ -305,10 +313,26 @@ function useSearchQueryExecution(
   const { limit, offset } = params;
   const appData = useTearleadsRuntime();
   const tearleads = useTearleads();
-  const currentInputs = useSearchQueryInputs(params, tearleads);
   const [queryState, dispatchQuery] = useReducer(
     transitionSearchQueryState,
     INITIAL_SEARCH_QUERY_STATE,
+  );
+  // Defer intermediate backfill progress refreshes while a search is already in
+  // flight or errored so slow queries do not pile up on the SQLite worker and
+  // failing queries do not repeatedly log on every indexing tick.
+  const [settledProgressRefreshRevision, setSettledProgressRefreshRevision] =
+    useState(params.progressRefreshRevision);
+  if (
+    queryState.status !== "searching" &&
+    queryState.status !== "error" &&
+    settledProgressRefreshRevision !== params.progressRefreshRevision
+  ) {
+    setSettledProgressRefreshRevision(params.progressRefreshRevision);
+  }
+  const currentInputs = useSearchQueryInputs(
+    params,
+    settledProgressRefreshRevision,
+    tearleads,
   );
   const requestIdRef = useRef(0);
   const isCurrentWindowCovered = useEffectEvent(
@@ -381,7 +405,8 @@ export function useSearchModel(params: {
     appData,
     documentQueries,
   );
-  const { backfillState, refreshRevision } = useSearchIndexBackfill();
+  const { backfillState, progressRefreshRevision, refreshRevision } =
+    useSearchIndexBackfill();
   const queryState = useSearchQueryExecution({
     containersReady: scope.containersReady,
     currentOrganizationId: scope.currentOrganizationId,
@@ -389,6 +414,7 @@ export function useSearchModel(params: {
     effectiveQuery: scope.effectiveQuery,
     limit: params.limit,
     offset: params.offset,
+    progressRefreshRevision,
     refreshRevision,
     searchScope: scope.searchScope,
     sort: scope.sort,

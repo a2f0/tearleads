@@ -3,25 +3,38 @@ import { createDomainScope } from "../../../data/shared/domainScope";
 import type { ExecSql } from "../../../data/sqlite/sqlSchema";
 import type { ContainerContentsPersistence } from "../containerPersistence";
 import type { ContainerState } from "../remoteHydration";
+import { rememberDestinationRole } from "../remoteHydration/destination/destinationRoleCache";
 import { recoverStaleSessionRoot } from "./staleRootRecovery";
 
 test("stale root recovery cannot adopt after its generation changes", async () => {
   let current = true;
   let capturedGuard: (() => boolean) | undefined;
   let adoptionCount = 0;
+  const execSql = (async () => []) as ExecSql;
+  const remoteRootContainer = {
+    effectiveAccessLevel: "admin",
+    id: "remote-root",
+    metadataDocumentId: "remote-root-metadata",
+    organizationId: "organization",
+    parentId: null,
+    systemSlot: null,
+  };
+  rememberDestinationRole(execSql, remoteRootContainer, {
+    createSignerUserId: "user",
+    metadataDocumentId: "remote-root-metadata",
+    parentId: null,
+    rootContainerId: "remote-root",
+    rootCreateManifestHash: "remote-root-genesis",
+    rootCreateSignerUserId: "user",
+    rootMetadataDocumentId: "remote-root-metadata",
+    systemSlot: null,
+  });
   const state = {
     containersById: new Map<string, ContainerState>([
       [
         "remote-root",
         {
-          container: {
-            effectiveAccessLevel: "admin",
-            id: "remote-root",
-            metadataDocumentId: "remote-root-metadata",
-            organizationId: "organization",
-            parentId: null,
-            systemSlot: null,
-          },
+          container: remoteRootContainer,
           record: {
             accessStateHash: "remote-root-access",
             documentId: "remote-root-metadata",
@@ -52,10 +65,13 @@ test("stale root recovery cannot adopt after its generation changes", async () =
         organizationId: "organization",
         userId: "user",
       },
-      infra: { execSql: (async () => []) as ExecSql },
+      infra: { execSql },
       state: {
         containerId: "stale-root",
         domainScope: createDomainScope(),
+      },
+      util: {
+        reportSecurityIncident: async () => undefined,
       },
     },
   };

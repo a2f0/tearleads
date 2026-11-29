@@ -39,6 +39,8 @@ export interface ProjectionCheckpointContext {
   organizationId?: string | undefined;
   readonly policies: PrincipalPolicyCheckpointEvidence[];
   readonly authorizationPolicies: VerifiedPrincipalPolicySelection[];
+  /** KEK levels whose keyring failed verification; never persisted for `k:` citation. */
+  readonly unverifiedKekLevels: WeakSet<object>;
   // Served bundles whose manifests verified, and KEK levels of verified
   // paths, stored at finalization.
   readonly verifiedBundles: VerifiedManifestBundle[];
@@ -66,6 +68,7 @@ export function createProjectionCheckpointContext(input: {
     organizationId: input.organizationId,
     policies: [],
     authorizationPolicies: [],
+    unverifiedKekLevels: new WeakSet(),
     verifiedBundles: [],
     verifiedHeads: [],
     verifiedManifests: [],
@@ -124,11 +127,13 @@ export function observeVerifiedKekLevels(
   paths: readonly ContainerKeyingPathResponse[],
 ): void {
   for (const path of paths)
-    for (const kek of path.containerKeks)
+    for (const kek of path.containerKeks) {
+      if (context.unverifiedKekLevels.has(kek)) continue;
       context.verifiedBundles.push({
         kekLevel: containerKekWireLevel(kek),
         organizationId: path.organizationId,
       });
+    }
 }
 
 export function observePrincipalPolicy(

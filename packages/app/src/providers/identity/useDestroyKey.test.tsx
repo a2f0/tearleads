@@ -9,6 +9,7 @@ import { act, cleanup, renderHook } from "@testing-library/react";
 import { createDeferred } from "../../../test/helpers/databaseRuntimeFactories";
 import { installIdentityDataTestStorage } from "../../../test/helpers/identityDataTestStorage";
 import { createSharedMemoryLocalKeyringFactory } from "../../../test/helpers/sharedMemoryLocalKeyring";
+import { getFavoritesStorageKey } from "../../stores/favorites/localFavoritesStorage";
 import {
   clearPersistedCryptoSessionForIdentity,
   localCryptoSessionStorageKey,
@@ -75,6 +76,10 @@ async function createFixture() {
     localStorage.setItem(
       localCryptoSessionStorageKey("destroy-test", fp),
       "saved-session",
+    );
+    localStorage.setItem(
+      getFavoritesStorageKey(fp),
+      JSON.stringify([{ id: "container-1", kind: "container" }]),
     );
   }
   return {
@@ -150,6 +155,16 @@ test("destroy awaits the data wipe, removes only its identity, and stays keyless
         ),
       ),
     ).toBe("saved-session");
+    expect(
+      localStorage.getItem(
+        getFavoritesStorageKey(identityA.signingFingerprint),
+      ),
+    ).toBeNull();
+    expect(
+      localStorage.getItem(
+        getFavoritesStorageKey(identityB.signingFingerprint),
+      ),
+    ).toBe(JSON.stringify([{ id: "container-1", kind: "container" }]));
     expect((await repository.load()).activeSigningFingerprint).toBe(
       identityB.signingFingerprint,
     );

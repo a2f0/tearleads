@@ -259,6 +259,14 @@ export const subsystems: readonly Subsystem[] = [
     paths: [`${app}/mini-apps/explorer/`, `${app}/stores/explorer/`],
   },
   {
+    name: "Favorites",
+    package: "app",
+    responsibility:
+      "The favorites mini-app and its local favorites store: Explorer-styled pinned folder and document listing with row, large-row, and grid views.",
+    seam: "mini-apps/favorites; stores/favorites",
+    paths: [`${app}/mini-apps/favorites/`, `${app}/stores/favorites/`],
+  },
+  {
     name: "Search",
     package: "app",
     responsibility:
@@ -354,7 +362,7 @@ export const subsystems: readonly Subsystem[] = [
     name: "Tray Apps",
     package: "app",
     responsibility:
-      "The system tray's apps and their registry for windowing's SystemTray: the theme switch, layout switch, sync status, and network control, plus the tray the shells mount with its Settings menu item. Tray apps import no mini-app, and mini-apps import no tray app.",
+      "The system tray's apps and their registry for windowing's SystemTray: theme, layout, keyboard shortcuts, pair device, sync status, and network control, plus the shell tray with its Settings menu item. Tray apps import no mini-app, and mini-apps import no tray app.",
     seam: "tray-apps/registry; tray-apps/AppSystemTray",
     paths: [`${app}/tray-apps/`],
     surface: [

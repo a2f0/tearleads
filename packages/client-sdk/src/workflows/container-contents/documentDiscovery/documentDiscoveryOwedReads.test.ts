@@ -136,7 +136,7 @@ function discover(input: {
       // record held, so whatever the listing owes must be durable by now.
       input.steps.push(`applied:${(await owedDocumentIds()).join(",")}`);
       await execSql("UPDATE documents SET content_key_bundle = NULL");
-      return [];
+      return { deferredDocumentIds: new Set(), summaries: [] };
     },
     ...input.lane,
   };

@@ -98,6 +98,11 @@ async function verifyContainerDestinationProjectionOnce(
     bundlesByHash,
     verifiedByHash,
   );
+  for (const kek of input.projection.containerKeks) {
+    if ((kek.containerKeyEpoch === 1) !== (kek.keyring === null)) {
+      checkpointContext.unverifiedKekLevels.add(kek);
+    }
+  }
   // Destination roles never unwrap these levels; a citation refills them only
   // where the API's current level has the same digest, and the reading
   // verification then checks them like served bytes.

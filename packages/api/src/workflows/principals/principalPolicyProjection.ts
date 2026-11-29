@@ -5,7 +5,10 @@ import type {
   ReferencedPrincipalHead,
   VerifiedContainerAccessManifest,
 } from "@tearleads/crypto";
-import { principalPolicyMatchesReference } from "@tearleads/crypto";
+import {
+  compareCanonicalStrings,
+  principalPolicyMatchesReference,
+} from "@tearleads/crypto";
 import {
   getCurrentPrincipalStates,
   principalStateReferenceKey,
@@ -46,7 +49,8 @@ export function collectReferencedPrincipalHeads(
   }
 
   return Array.from(headsByReference.values()).sort((left, right) =>
-    principalStateReferenceKey(left).localeCompare(
+    compareCanonicalStrings(
+      principalStateReferenceKey(left),
       principalStateReferenceKey(right),
     ),
   );
@@ -62,7 +66,8 @@ function dedupeReferencedPrincipalHeads(
     });
   }
   return Array.from(headsByReference.values()).sort((left, right) =>
-    principalStateReferenceKey(left).localeCompare(
+    compareCanonicalStrings(
+      principalStateReferenceKey(left),
       principalStateReferenceKey(right),
     ),
   );
@@ -189,7 +194,8 @@ export async function loadPrincipalPoliciesForReferences(
   }
 
   return policies.sort((left, right) =>
-    principalStateReferenceKey(left).localeCompare(
+    compareCanonicalStrings(
+      principalStateReferenceKey(left),
       principalStateReferenceKey(right),
     ),
   );

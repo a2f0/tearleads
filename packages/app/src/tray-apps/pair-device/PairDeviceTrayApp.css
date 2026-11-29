@@ -1,0 +1,7 @@
+.pair-device-dialog {
+  text-align: start;
+}
+
+.pair-device-dialog .recovery-key-qr-image {
+  justify-self: center;
+}

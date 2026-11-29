@@ -22,6 +22,8 @@
  * cryptographic proof that this exact member typed these characters.
  */
 
+import { compareCanonicalStrings } from "@tearleads/crypto";
+
 export type EditAttributionAuthorityKind = "direct" | "baseline";
 
 export interface AttributionSpanInput {
@@ -287,7 +289,7 @@ export function resolveEditAttribution(
   }
   return segments.sort(
     (left, right) =>
-      left.peerId.localeCompare(right.peerId) ||
+      compareCanonicalStrings(left.peerId, right.peerId) ||
       left.startCounter - right.startCounter,
   );
 }

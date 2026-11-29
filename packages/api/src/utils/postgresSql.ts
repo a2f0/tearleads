@@ -1,5 +1,15 @@
 import { type SQL, type SQLWrapper, sql } from "drizzle-orm";
 
+const CANONICAL_LOWERCASE_UUID_PATTERN =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+
+/** Maximum signed 32-bit integer accepted by PostgreSQL `integer` (`int4`). */
+export const MAX_POSTGRES_INT4 = 2_147_483_647;
+
+export function isCanonicalLowercaseUuid(value: string): boolean {
+  return CANONICAL_LOWERCASE_UUID_PATTERN.test(value);
+}
+
 export function textExpression(expression: SQL): SQL {
   return sql`${expression}::text`;
 }

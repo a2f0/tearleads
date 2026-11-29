@@ -7,6 +7,7 @@ import {
   type IdentityLinkResolver,
   IdentityLinkResolverContext,
 } from "../../../providers/identity-links/IdentityLinkResolverProvider";
+import { FavoritesStorageProvider } from "../../../stores/favorites/FavoritesProvider";
 import type { ExplorerContextMenuModel } from "../hooks/explorerPanelStateTypes";
 import type {
   ExplorerContainerContextMenuVariant,
@@ -41,6 +42,7 @@ export function ExplorerContextMenuLayerHarness(params: {
   identityLinks?: Readonly<Record<string, string>>;
   deleteDocument?: (localId: string, containerId: string) => Promise<unknown>;
   downloadDocument?: (localId: string) => void;
+  favoritesScopeId?: string;
   triggerUpload?: (containerId: string) => void;
   moveContainerToTrash?: (containerId: string) => Promise<unknown>;
   openContainerInfoRoute?: (containerId: string) => void;
@@ -83,39 +85,45 @@ export function ExplorerContextMenuLayerHarness(params: {
   };
 
   return (
-    <IdentityLinkResolverContext.Provider value={resolver}>
-      <ExplorerContextMenuLayer
-        canEditContextMenuContact={params.canEditContextMenuContact ?? false}
-        editContact={params.editContact ?? (() => {})}
-        canDeleteSelectedDocument={params.canDeleteSelectedDocument ?? false}
-        canDownloadSelectedDocument={
-          params.canDownloadSelectedDocument ?? false
-        }
-        canLinkSelectedDocument={false}
-        canMoveSelectedDocument={false}
-        canPurgeSelectedDocument={params.canPurgeSelectedDocument ?? false}
-        contextMenuContactUserId={params.contextMenuContactUserId ?? null}
-        contextMenuState={contextMenuState}
-        deleteDocument={params.deleteDocument ?? (async () => null)}
-        downloadDocument={params.downloadDocument ?? (() => {})}
-        moveContainerToTrash={params.moveContainerToTrash ?? (async () => null)}
-        openContainerInfoRoute={params.openContainerInfoRoute ?? (() => {})}
-        openCreateChildModal={() => {}}
-        openDocumentInfoRoute={() => {}}
-        openEmptyTrashModal={() => {}}
-        openLinkDocumentModal={() => {}}
-        openMoveDocumentModal={() => {}}
-        openMoveModal={() => {}}
-        openNewContactDocument={params.openNewContactDocument ?? (() => {})}
-        openNewStructuredDocumentRoute={
-          params.openNewStructuredDocumentRoute ?? (() => {})
-        }
-        openPurgeModal={params.openPurgeModal ?? (() => {})}
-        openRenameModal={() => {}}
-        openSearchInContainer={params.openSearchInContainer ?? (() => {})}
-        purgeDocument={params.purgeDocument ?? (async () => null)}
-        triggerUpload={params.triggerUpload ?? (() => {})}
-      />
-    </IdentityLinkResolverContext.Provider>
+    <FavoritesStorageProvider
+      scopeId={params.favoritesScopeId ?? "explorer-context-menu-test"}
+    >
+      <IdentityLinkResolverContext.Provider value={resolver}>
+        <ExplorerContextMenuLayer
+          canEditContextMenuContact={params.canEditContextMenuContact ?? false}
+          editContact={params.editContact ?? (() => {})}
+          canDeleteSelectedDocument={params.canDeleteSelectedDocument ?? false}
+          canDownloadSelectedDocument={
+            params.canDownloadSelectedDocument ?? false
+          }
+          canLinkSelectedDocument={false}
+          canMoveSelectedDocument={false}
+          canPurgeSelectedDocument={params.canPurgeSelectedDocument ?? false}
+          contextMenuContactUserId={params.contextMenuContactUserId ?? null}
+          contextMenuState={contextMenuState}
+          deleteDocument={params.deleteDocument ?? (async () => null)}
+          downloadDocument={params.downloadDocument ?? (() => {})}
+          moveContainerToTrash={
+            params.moveContainerToTrash ?? (async () => null)
+          }
+          openContainerInfoRoute={params.openContainerInfoRoute ?? (() => {})}
+          openCreateChildModal={() => {}}
+          openDocumentInfoRoute={() => {}}
+          openEmptyTrashModal={() => {}}
+          openLinkDocumentModal={() => {}}
+          openMoveDocumentModal={() => {}}
+          openMoveModal={() => {}}
+          openNewContactDocument={params.openNewContactDocument ?? (() => {})}
+          openNewStructuredDocumentRoute={
+            params.openNewStructuredDocumentRoute ?? (() => {})
+          }
+          openPurgeModal={params.openPurgeModal ?? (() => {})}
+          openRenameModal={() => {}}
+          openSearchInContainer={params.openSearchInContainer ?? (() => {})}
+          purgeDocument={params.purgeDocument ?? (async () => null)}
+          triggerUpload={params.triggerUpload ?? (() => {})}
+        />
+      </IdentityLinkResolverContext.Provider>
+    </FavoritesStorageProvider>
   );
 }

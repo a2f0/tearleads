@@ -299,9 +299,6 @@
 
 /* === Bottom taskbar (both tiers) === */
 
-/* Three columns keep the logo optically centered regardless of the corner
-   controls' width: an empty balancing column, the centered logo, then the
-   end-aligned system tray (the mode switch). */
 /* The host's strip (renderAboveTaskbar) rides in its own row directly above
    the taskbar, spanning the same columns; empty, it collapses the row to
    nothing. */
@@ -310,10 +307,15 @@
   min-width: 0;
 }
 
+/* Three columns keep the logo optically centered while the corner tray fits
+   inside half the bar, and reserve the tray's natural width once it grows past
+   half (e.g. four touch-sized tray buttons on a narrow phone) so the tray
+   never overlaps the Start button. */
 .routed-pane-taskbar {
   grid-area: taskbar;
   display: grid;
-  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  grid-template-columns: minmax(0, 1fr) auto minmax(max-content, 1fr);
+  column-gap: var(--space-xs);
   align-items: center;
   padding: var(--space-xs) calc(var(--space-sm) + var(--safe-area-right))
     max(var(--space-xs), var(--safe-area-bottom)) var(--space-sm);

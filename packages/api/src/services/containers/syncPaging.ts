@@ -1,3 +1,4 @@
+import { compareCanonicalStrings } from "@tearleads/crypto";
 import type { SyncWatermark } from "@tearleads/validators/response";
 import { type SQL, sql } from "drizzle-orm";
 import { normalizeSyncTimestamp } from "./syncTimestamp";
@@ -60,7 +61,7 @@ export function compareDiscoveryOrder(
 ): number {
   if (left.discoveryOrder !== right.discoveryOrder)
     return left.discoveryOrder < right.discoveryOrder ? -1 : 1;
-  return left.id.localeCompare(right.id);
+  return compareCanonicalStrings(left.id, right.id);
 }
 
 export function watermarkPredicate(
