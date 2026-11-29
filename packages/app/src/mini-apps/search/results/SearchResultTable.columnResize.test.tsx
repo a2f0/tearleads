@@ -13,6 +13,7 @@ import {
   SearchResultTable,
   type SearchResultTableProps,
 } from "./SearchResultTable";
+import { SEARCH_HIDDEN_COLUMNS_STORAGE_KEY } from "./searchResultColumns";
 
 const ROOT_NODE: ContainerNode = {
   createdAt: "2026-01-01T00:00:00.000Z",
@@ -46,7 +47,8 @@ const SAMPLE_RESULT: DocumentSearchResultRow = {
   updatedAt: "2026-02-01T12:00:00.000Z",
 };
 
-const DEFAULT_HEADER_WIDTHS = [360, 192, 128, 210, 40, 36];
+// Sync is hidden by default, so the kebab follows Modified.
+const DEFAULT_HEADER_WIDTHS = [360, 192, 128, 210, 36];
 
 function renderSearchTable(overrides: Partial<SearchResultTableProps> = {}) {
   return render(
@@ -140,11 +142,10 @@ describe("SearchResultTable column resizing", () => {
       "12rem",
       "8rem",
       MINI_APP_TABLE_DATE_COLUMN_WIDTH,
-      "2.5rem",
       "var(--mini-app-row-actions-column-width, 2.25rem)",
     ]);
     expect(view.getByRole("table").style.minWidth).toBe(
-      `calc(14rem + 12rem + 8rem + ${MINI_APP_TABLE_DATE_COLUMN_WIDTH} + 2.5rem + var(--mini-app-row-actions-column-width, 2.25rem))`,
+      `calc(14rem + 12rem + 8rem + ${MINI_APP_TABLE_DATE_COLUMN_WIDTH} + var(--mini-app-row-actions-column-width, 2.25rem))`,
     );
 
     for (const name of [
@@ -174,7 +175,6 @@ describe("SearchResultTable column resizing", () => {
       "232px",
       "88px",
       MINI_APP_TABLE_DATE_COLUMN_WIDTH,
-      "2.5rem",
       "var(--mini-app-row-actions-column-width, 2.25rem)",
     ]);
     expect(
@@ -226,7 +226,6 @@ describe("SearchResultTable column resizing", () => {
       "240px",
       "8rem",
       "180px",
-      "2.5rem",
       "var(--mini-app-row-actions-column-width, 2.25rem)",
     ]);
   });
@@ -253,5 +252,87 @@ describe("SearchResultTable column resizing", () => {
 
     expect(view.queryAllByRole("separator")).toEqual([]);
     expect(view.getByRole("table").style.minWidth).toBe("");
+  });
+});
+
+describe("SearchResultTable column menu", () => {
+  function toggleColumn(
+    view: ReturnType<typeof renderSearchTable>,
+    name: string,
+  ) {
+    fireEvent.click(
+      view.getByRole("button", { name: SEARCH_LABELS.columnsMenuButton }),
+    );
+    fireEvent.click(view.getByRole("checkbox", { name }));
+  }
+
+  test("hides Sync by default and carries the gear in the kebab heading", () => {
+    const view = renderSearchTable();
+    const lastHeaderCell = Array.from(
+      view.container.querySelectorAll("thead th"),
+    ).at(-1);
+
+    expect(view.container.querySelectorAll("thead th")).toHaveLength(5);
+    expect(view.container.querySelector(".search-sync-badge")).toBeNull();
+    expect(
+      lastHeaderCell?.classList.contains("mini-app-row-actions-column"),
+    ).toBe(true);
+    expect(
+      lastHeaderCell?.contains(
+        view.getByRole("button", { name: SEARCH_LABELS.columnsMenuButton }),
+      ),
+    ).toBe(true);
+  });
+
+  test("turning Sync on shows its badge column and remembers the choice", () => {
+    const view = renderSearchTable();
+
+    toggleColumn(
+      view,
+      `${SEARCH_LABELS.syncColumn} ${SEARCH_LABELS.columnsMenuStateOff}`,
+    );
+
+    expect(view.container.querySelector(".search-sync-badge")).not.toBeNull();
+    expect(colWidths(view.container).at(-2)).toBe("2.5rem");
+    expect(
+      JSON.parse(
+        globalThis.localStorage.getItem(SEARCH_HIDDEN_COLUMNS_STORAGE_KEY) ??
+          "null",
+      ),
+    ).toEqual([]);
+
+    view.unmount();
+    const remounted = renderSearchTable();
+    expect(
+      remounted.container.querySelector(".search-sync-badge"),
+    ).not.toBeNull();
+  });
+
+  test("turning Folder off drops its heading and cells", () => {
+    const view = renderSearchTable();
+
+    toggleColumn(
+      view,
+      `${SEARCH_LABELS.folderColumn} ${SEARCH_LABELS.columnsMenuStateOn}`,
+    );
+
+    expect(
+      view.queryByRole("columnheader", { name: SEARCH_LABELS.folderColumn }),
+    ).toBeNull();
+    expect(view.container.querySelector(".search-result-folder")).toBeNull();
+    expect(colWidths(view.container)).toEqual([
+      "",
+      "8rem",
+      MINI_APP_TABLE_DATE_COLUMN_WIDTH,
+      "var(--mini-app-row-actions-column-width, 2.25rem)",
+    ]);
+  });
+
+  test("folded search table has no column menu", () => {
+    const view = renderSearchTable({ compact: true });
+
+    expect(
+      view.queryByRole("button", { name: SEARCH_LABELS.columnsMenuButton }),
+    ).toBeNull();
   });
 });
