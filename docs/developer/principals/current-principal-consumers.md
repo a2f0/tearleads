@@ -248,7 +248,7 @@ profile projection read that bootstrap no longer makes).
 The root attachment-sharing fixture in
 [`DualPaneProvider.sharing.test.tsx`](../../../packages/app/src/shell/pane/tests/DualPaneProvider.sharing.test.tsx)
 permits 46 requests, with body ceilings of 104,700 request bytes and 345,000
-response bytes (about 0.34 MB measured). Container mutation
+response bytes (about 0.32 MB measured). Container mutation
 acknowledgements carry hashes and policy acknowledgements carry heads rather
 than echoes, which keeps the Admins policy commit at about 3.5 KB (73 KB with
 echoed policies). Container mutations cite stored
