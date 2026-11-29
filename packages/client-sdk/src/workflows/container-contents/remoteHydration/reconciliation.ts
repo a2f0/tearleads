@@ -1,13 +1,14 @@
 import type { LocalRootDescendantReparentInput } from "../containerPersistence";
 import {
-  isSessionRootState,
-  isVerifiedLocalRootReconciliationTarget,
-} from "./destination/verifiedDestination";
-import {
   moveIndexedContainerChild,
   removeIndexedContainerChild,
 } from "./lanes/childIndex";
 import { buildLocalRootDescendantReparents } from "./rootFold/descendantReparents";
+import {
+  isSessionRootState,
+  isVerifiedLocalRootReconciliationTarget,
+  isVerifiedLocalSystemReconciliationTarget,
+} from "./rootFold/reconciliationTargets";
 import type {
   ContainerChildIndex,
   ContainerState,
@@ -181,7 +182,7 @@ export async function reconcileLocalOnlyRootContainers(input: {
       isLocalOnlyRootContainerState(containerState),
   );
   // The unsigned login answer names the root; only the verified root created
-  // by the session user may absorb local content (see verifiedDestination).
+  // by the session user may absorb local content (see rootFold/reconciliationTargets).
   // Checked only when there is local root content to merge, from the cached
   // role alone, so a local refresh never waits on the network.
   if (
@@ -395,10 +396,42 @@ export async function reconcileLocalOnlySystemContainers(input: {
   if (input.isCurrent?.() === false) {
     return 0;
   }
-  const localSystemStates = findLocalOnlySystemContainerStates({
+  const candidates = findLocalOnlySystemContainerStates({
     remoteSystemState,
     state,
   });
+  // Pre-auth candidates (`organizationId === ""`) always require a live
+  // in-memory verified creator role. Same-org local twins already living under
+  // the verified session root also accept a durable `verified_session_roots`
+  // role on cold start so post-merge folds complete without re-listing children.
+  const isUnderSessionRoot =
+    Boolean(state.runtime.auth.rootContainerId) &&
+    remoteSystemState.container.parentId === state.runtime.auth.rootContainerId;
+  const hasPreAuth = candidates.some(
+    (candidate) => candidate.container.organizationId === "",
+  );
+  const hasSameOrgUnderSessionRoot =
+    isUnderSessionRoot &&
+    candidates.some((candidate) => candidate.container.organizationId !== "");
+  const canFoldPreAuth =
+    hasPreAuth &&
+    (await isVerifiedLocalSystemReconciliationTarget({
+      remoteSystemState,
+      state,
+    }));
+  const canFoldSameOrgUnderSessionRoot =
+    hasSameOrgUnderSessionRoot &&
+    (canFoldPreAuth ||
+      (await isVerifiedLocalSystemReconciliationTarget({
+        allowDurableSessionRole: true,
+        remoteSystemState,
+        state,
+      })));
+  const localSystemStates = candidates.filter((candidate) =>
+    candidate.container.organizationId === ""
+      ? canFoldPreAuth
+      : !isUnderSessionRoot || canFoldSameOrgUnderSessionRoot,
+  );
 
   let reconciledSystemContainerCount = 0;
   for (const localSystemState of localSystemStates) {

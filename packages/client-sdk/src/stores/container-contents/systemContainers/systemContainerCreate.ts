@@ -5,6 +5,7 @@ import {
 } from "../../../workflows/container-contents/container-state/create/createChild";
 import { withPlannedMetadataDocumentId } from "../../../workflows/container-contents/container-state/create/createIntentSeed";
 import { getContainerContentsStoreLogLabel } from "../logLabel";
+import { isRemoteBackedContainerState } from "../remoteEvents/remoteBackedContainerState";
 import type { ContainerWriteGuard } from "../remoteWrites/writeGeneration";
 import type {
   ContainerContentsStoreSyncAgent,
@@ -65,11 +66,18 @@ export async function createSystemContainer(input: {
       isCurrent,
     });
   };
-  if (!createRemote) return create();
   const containerId = await deriveSystemContainerId({
     parentContainerId: rootState.container.id,
     systemSlot,
   });
+  if (!isCurrent()) return null;
+  // Never overwrite an already-hydrated remote container occupying the
+  // deterministic slot id (whether verification is pending or rejected).
+  const existingAtSlotId = state.containersById.get(containerId);
+  if (existingAtSlotId && isRemoteBackedContainerState(existingAtSlotId)) {
+    return null;
+  }
+  if (!createRemote) return create();
   return withPlannedMetadataDocumentId(
     state.plannedMetadataDocumentIds,
     containerId,

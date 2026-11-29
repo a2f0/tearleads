@@ -5,7 +5,9 @@ import type {
 import { deriveOrganizationMetadataContainerSystemSlot } from "@tearleads/validators/containerSystemSlot";
 import type { ExecSql, ExecSqlClientLike } from "../../data/sqlite/sqlSchema";
 import {
+  captureSessionRoleResetEpoch,
   type DestinationRole,
+  persistVerifiedSessionRole,
   rememberDestinationRole,
 } from "../container-contents/remoteHydration/destination/destinationRoleCache";
 
@@ -32,10 +34,11 @@ export interface ProvisionedContainerSeed {
 
 /**
  * Remembers the destination roles of the containers a provisioning request
- * created, so the device's first hydration of them needs no writer-projection
- * read to learn what it signed. It is bound to the provisioning scope: the
- * database the bootstrap committed to and the identity that signed it. Failure
- * leaves the online path.
+ * created (and persists eligible session roots and direct system children to
+ * `verified_session_roots` for offline cold starts), so the device's first
+ * hydration of them needs no writer-projection read to learn what it signed.
+ * It is bound to the provisioning scope: the database the bootstrap committed
+ * to and the identity that signed it. Failure leaves the online path.
  */
 export type ProvisionedContainerSeeder = (input: {
   readonly containers: readonly ProvisionedContainerSeed[];
@@ -49,7 +52,7 @@ export type ProvisionedContainerSeeder = (input: {
   readonly userId: string;
 }) => Promise<void>;
 
-/** The runtime seams seeding reads; none of them writes durable state. */
+/** The runtime seams seeding reads; durable writes go through `verified_session_roots`. */
 interface ProvisionedContainerSeedRuntime {
   /** The runtime executor, only while `database` is its ready database. */
   readonly execSqlFor: (database: ExecSqlClientLike) => ExecSql | null;
@@ -107,6 +110,7 @@ function provisionedDestinationRole(input: {
     parentId: state.parentContainerId,
     rootContainerId: pathRoot.plan.containerId,
     rootCreateManifestHash: pathRoot.plan.manifestHash,
+    rootCreateSignerUserId: pathRoot.plan.event.signerUserId,
     rootMetadataDocumentId: pathRoot.plan.state.metadataDocumentId,
     systemSlot: state.systemSlot,
   };
@@ -141,18 +145,42 @@ async function seedInProvisioningScope(
   );
   const [organizationId] = organizationIds;
   if (!organizationId || organizationIds.size !== 1) return;
+  const resetEpoch = captureSessionRoleResetEpoch(execSql, organizationId);
   const metadataSlot = await deriveOrganizationMetadataContainerSystemSlot({
     organizationId,
   });
-  if (!scopeCurrent()) return;
+  if (
+    !scopeCurrent() ||
+    captureSessionRoleResetEpoch(execSql, organizationId) !== resetEpoch
+  ) {
+    return;
+  }
+  const seeded: Array<{
+    readonly identity: { readonly id: string; readonly organizationId: string };
+    readonly role: DestinationRole;
+  }> = [];
   for (const seed of acknowledged) {
     const role = provisionedDestinationRole({ metadataSlot, root, seed });
     if (!role) continue;
-    rememberDestinationRole(
-      execSql,
-      { id: seed.plan.containerId, organizationId },
-      role,
-    );
+    const identity = { id: seed.plan.containerId, organizationId };
+    rememberDestinationRole(execSql, identity, role);
+    seeded.push({ identity, role });
+  }
+  for (const entry of seeded) {
+    if (!scopeCurrent()) return;
+    try {
+      await persistVerifiedSessionRole(
+        execSql,
+        entry.identity,
+        entry.role,
+        resetEpoch,
+      );
+    } catch (error) {
+      runtime.logError(
+        "Provisioned container role was not persisted; hydration verifies it online",
+        error,
+      );
+    }
   }
 }
 

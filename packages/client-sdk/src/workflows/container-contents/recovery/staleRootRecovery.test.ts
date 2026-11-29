@@ -11,6 +11,7 @@ import {
 import { primeDocumentsForLoadedRoots } from "../documentPriming";
 import { saveTestDocument } from "../documentQueries/documentQueries.testFixtures";
 import type { ContainerState } from "../remoteHydration";
+import { rememberDestinationRole } from "../remoteHydration/destination/destinationRoleCache";
 import type {
   ContainerContentsRootAdopter,
   ContainerContentsRootAdoptionInput,
@@ -46,6 +47,22 @@ function remoteRoot(input: {
   } as unknown as ContainerState;
 }
 
+function seedOwnRootRole(
+  execSql: ExecSql,
+  container: ContainerState["container"],
+) {
+  rememberDestinationRole(execSql, container, {
+    createSignerUserId: "user-1",
+    metadataDocumentId: `${container.id}-metadata`,
+    parentId: null,
+    rootContainerId: container.id,
+    rootCreateManifestHash: `${container.id}-genesis`,
+    rootCreateSignerUserId: "user-1",
+    rootMetadataDocumentId: `${container.id}-metadata`,
+    systemSlot: null,
+  });
+}
+
 function createFixture() {
   const domainScope = createDomainScope();
   const reassignments: Array<{
@@ -60,9 +77,12 @@ function createFixture() {
     return adoptionResult;
   };
   let containerExistsEffect: () => void = () => undefined;
+  const execSql = (() => Promise.resolve([])) as ExecSql;
+  const defaultRemoteRoot = remoteRoot({ id: "remote-root" });
+  seedOwnRootRole(execSql, defaultRemoteRoot.container);
   const state = {
     containersById: new Map<string, ContainerState>([
-      ["remote-root", remoteRoot({ id: "remote-root" })],
+      ["remote-root", defaultRemoteRoot],
     ]),
     persistence: {
       containerExists: async (_execSql: ExecSql, containerId: string) => {
@@ -89,8 +109,9 @@ function createFixture() {
         organizationId: ORGANIZATION_ID,
         userId: "user-1",
       },
-      infra: { execSql: (() => Promise.resolve([])) as ExecSql },
+      infra: { execSql },
       state: { containerId: "deleted-local-root", domainScope },
+      util: { reportSecurityIncident: async () => undefined },
     },
   };
 
@@ -392,8 +413,10 @@ test("durable orphan recovery makes the document primeable on relaunch", async (
         (intent) => intent.syncStatus,
       ),
     ).toEqual(["blocked"]);
+    const primedRemoteRoot = remoteRoot({ id: "remote-root" });
+    seedOwnRootRole(execSql, primedRemoteRoot.container);
     const containersById = new Map<string, ContainerState>([
-      ["remote-root", remoteRoot({ id: "remote-root" })],
+      ["remote-root", primedRemoteRoot],
     ]);
     const recovery = await recoverStaleSessionRoot({
       containersById,
@@ -412,6 +435,9 @@ test("durable orphan recovery makes the document primeable on relaunch", async (
         state: {
           containerId: "deleted-local-root",
           domainScope: createDomainScope(),
+        },
+        util: {
+          reportSecurityIncident: async () => undefined,
         },
       },
     });

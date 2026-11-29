@@ -131,22 +131,24 @@ export async function applyListedContainerDocuments(
   );
   if (owedDocumentIds === null) return SUPERSEDED;
   const verifiedInputs = verification.inputs;
-  const discoveredDocuments = verifiedInputs.length
-    ? await upsertDiscoveredDocuments(verifiedInputs, verification.isCurrent)
-    : [];
+  const { deferredDocumentIds, summaries: discoveredDocuments } =
+    verifiedInputs.length
+      ? await upsertDiscoveredDocuments(verifiedInputs, verification.isCurrent)
+      : { deferredDocumentIds: new Set<string>(), summaries: [] };
 
-  if (verifiedInputs.length)
+  if (verifiedInputs.length) {
     await options.replaceDocumentLinksBatch(
-      await withoutDeferredDocumentLinks(
+      withoutDeferredDocumentLinks(
         verifiedInputs.map((document) => ({
           documentId: document.documentId,
           accessEpoch: document.accessEpoch,
           containerIds: document.linkedContainerIds,
         })),
-        discoveredDocuments,
+        deferredDocumentIds,
       ),
       verification.isCurrent,
     );
+  }
 
   const tombstoneDocumentSummaries = await settleContainerDocumentTombstones({
     containerIds: [containerId],

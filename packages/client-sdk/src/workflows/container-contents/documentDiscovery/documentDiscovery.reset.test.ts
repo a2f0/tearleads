@@ -39,15 +39,16 @@ for (const phase of ["listing", "head", "commit"] as const) {
       const saveWatermark = mock(async () => {});
       const upsert = mock<
         DiscoverContainerDocumentsOptions["upsertDiscoveredDocuments"]
-      >(async (inputs) =>
-        inputs.map((input) => ({
+      >(async (inputs) => ({
+        deferredDocumentIds: new Set(),
+        summaries: inputs.map((input) => ({
           id: input.documentId,
           documentId: input.documentId,
           containerId: input.containerId,
           title: "doc",
           updatedAt: at,
         })),
-      );
+      }));
       const replaceLinks = mock(async () => {});
       const options: DiscoverContainerDocumentsOptions = {
         ...nullContainerDocumentWatermarks,

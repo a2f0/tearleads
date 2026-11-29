@@ -21,6 +21,7 @@ export function cachedContainerHydrationRuntime(
       createSignerUserId: "fixture-user",
       rootContainerId: "fixture-root",
       rootCreateManifestHash: "fixture-root-genesis",
+      rootCreateSignerUserId: "fixture-user",
       rootMetadataDocumentId: "fixture-root-metadata",
       metadataDocumentId: container.metadataDocumentId,
       systemSlot: null,

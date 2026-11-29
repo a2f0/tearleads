@@ -1,7 +1,7 @@
 import type { ContainerSystemSlot } from "@tearleads/validators/containerSystemSlot";
 import {
   findOrganizationSystemRootState,
-  findSystemContainerStateForRoot,
+  findStructuralSystemContainerStateForRoot,
 } from "../systemContainers/systemContainerLookup";
 import type { ContainerContentsStoreState } from "../types";
 import { isContainerInSubtree } from "../utils";
@@ -30,7 +30,7 @@ function resolveWriteRootId(
   const root = state.containersById.get(scope.rootId);
   if (!root) return undefined;
   return (
-    findSystemContainerStateForRoot(state, scope.systemSlot, root) ??
+    findStructuralSystemContainerStateForRoot(state, scope.systemSlot, root) ??
     findOrganizationSystemRootState(
       state,
       root.container.organizationId || state.runtime.auth.organizationId || "",
