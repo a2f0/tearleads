@@ -60,7 +60,10 @@ export type CrossTabConnectionEvent =
   | { readonly type: "transactionRevoked"; readonly detail: string }
   // The owner worker that served this tab is gone: this tab took the owner
   // lock from it, or the owner worker crashed.
-  | { readonly type: "ownerGone" };
+  | { readonly type: "ownerGone" }
+  // A remote request on an open database timed out; the owner may have run it
+  // or left a transaction open, so this client must not continue on that port.
+  | { readonly type: "requestTimedOut" };
 
 export const UNBOUND_CONNECTION: CrossTabConnectionState = {
   status: "unbound",
@@ -85,6 +88,7 @@ function transitionOpenConnection(
       return UNBOUND_CONNECTION;
     case "databaseMissing":
     case "ownerGone":
+    case "requestTimedOut":
       return state.status === "bound" ? LOST_CONNECTION : state;
     case "transactionRevoked":
       return state.status === "bound"

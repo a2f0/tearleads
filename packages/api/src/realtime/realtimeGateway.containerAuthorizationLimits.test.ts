@@ -5,6 +5,7 @@ import {
   fixture,
 } from "../../test/helpers/realtimeContainerAuthorization";
 import * as sentry from "../diagnostics/sentry";
+import { MAX_PATH_CONTAINERS_PER_AUTHORIZATION } from "./containerInterestAccess";
 
 test("completed declarations release capacity for later updates", async () => {
   const f = fixture({ authorize: async (_user, ids) => ids });
@@ -137,6 +138,66 @@ test("installed roots per socket are capped at MAX_WS_INTEREST_CONTAINER_IDS acr
   expect(f.router.interestedSocketCount(extraB)).toBe(0);
   expect(f.sent.at(-1)).toMatchObject({
     containerIds: [extraA],
+    type: "known_containers_ack",
+  });
+  f.gateway.stop();
+});
+
+test("cumulative installed path containers stay within MAX_PATH_CONTAINERS_PER_AUTHORIZATION across add frames", async () => {
+  const pathDepth = 16;
+  const maxRootsAtDepth = Math.floor(
+    MAX_PATH_CONTAINERS_PER_AUTHORIZATION / pathDepth,
+  );
+  const admittedRoots = Array.from({ length: maxRootsAtDepth }, () =>
+    crypto.randomUUID(),
+  );
+  const overflowRoot = crypto.randomUUID();
+  const paths: Record<string, string[]> = Object.fromEntries(
+    [...admittedRoots, overflowRoot].map((containerId) => [
+      containerId,
+      [
+        ...Array.from({ length: pathDepth - 1 }, () => crypto.randomUUID()),
+        containerId,
+      ],
+    ]),
+  );
+  const f = fixture({
+    authorize: async (_user, ids) => ids,
+    paths,
+  });
+  f.gateway.websocket.open(f.socket);
+
+  // Add in 4 batches of 16 roots (each with path length 16 => 64 * 16 = 1,024).
+  const batchSize = maxRootsAtDepth / 4;
+  for (let batch = 0; batch < 4; batch++) {
+    await f.declare(
+      "known_containers.add",
+      admittedRoots.slice(batch * batchSize, (batch + 1) * batchSize),
+    );
+  }
+  expect(f.router.interestOf(f.socket)).toHaveLength(maxRootsAtDepth);
+
+  // Adding one more deep root would push total path containers past 1,024;
+  // it must be refused and omitted from known_containers_ack, while refreshing
+  // an already-held root still succeeds.
+  const firstRoot = admittedRoots[0];
+  if (!firstRoot) throw new Error("Expected first root");
+  f.sent.length = 0;
+  await f.declare("known_containers.add", [firstRoot, overflowRoot]);
+  expect(f.router.interestOf(f.socket)).toHaveLength(maxRootsAtDepth);
+  expect(f.router.interestedSocketCount(overflowRoot)).toBe(0);
+  expect(f.sent.at(-1)).toMatchObject({
+    containerIds: [firstRoot],
+    type: "known_containers_ack",
+  });
+
+  // Removing one deep root frees 16 path slots, admitting the overflow root.
+  await f.declare("known_containers.remove", [firstRoot]);
+  f.sent.length = 0;
+  await f.declare("known_containers.add", [overflowRoot]);
+  expect(f.router.interestedSocketCount(overflowRoot)).toBe(1);
+  expect(f.sent.at(-1)).toMatchObject({
+    containerIds: [overflowRoot],
     type: "known_containers_ack",
   });
   f.gateway.stop();

@@ -11,7 +11,10 @@ import { storeVerifiedAccessManifestInTransaction } from "../../../access/write/
 import { storeDocumentContentKeyBundleInTransaction } from "../../../access/write/documentContentKeyStore";
 import { recordDocumentManifestObservationInTransaction } from "../../../access/write/documentManifestObservationStore";
 import { assertOrganizationCanSync } from "../../billing/organizationSyncEligibility";
-import { applyContainerRekeys } from "../../containers/mutations";
+import {
+  type AppliedContainerRekey,
+  applyContainerRekeys,
+} from "../../containers/mutations";
 import { assertOrganizationProfileBindingPreserved } from "../../organizations/organizationProfileBindingInvariant";
 import { appendOrganizationReadModelChangeInTransaction } from "../../organizations/readModelChanges";
 import {
@@ -52,6 +55,7 @@ import type { MutateDocumentLinkSetInput } from "./types";
 
 export interface DocumentLinkSetMutationWorkflowResult {
   readonly containerPaths: Readonly<Record<string, readonly string[]>>;
+  readonly containerRekeys: readonly AppliedContainerRekey[];
   readonly insertedUpdateIds: readonly string[];
   /** The document's KEK target containers after the mutation. */
   readonly linkedContainerIds: readonly string[];
@@ -94,6 +98,7 @@ function requireMutationRotationBaseline(input: {
 }
 
 async function toDocumentLinkSetMutationResult(input: {
+  readonly containerRekeys: readonly AppliedContainerRekey[];
   readonly contentKeyBundle: Awaited<
     ReturnType<typeof storeDocumentContentKeyBundleInTransaction>
   >;
@@ -114,6 +119,7 @@ async function toDocumentLinkSetMutationResult(input: {
   }
   return {
     containerPaths,
+    containerRekeys: input.containerRekeys,
     insertedUpdateIds: input.insertedUpdateIds,
     linkedContainerIds: input.contentKeyBundle.currentTargets.targets.map(
       (target) => target.containerId,
@@ -385,7 +391,7 @@ async function mutateDocumentLinkSetWithExecutor(
     // Rekeys and the document organization share one group -> sorted-org lock
     // plan. Locking the document organization after independently sorted rekey
     // organizations permits opposing cross-organization requests to deadlock.
-    await applyContainerRekeys({
+    const containerRekeys = await applyContainerRekeys({
       additionalOrganizationIds: [organizationId],
       executor: input.executor,
       fingerprint: input.fingerprint,
@@ -433,6 +439,7 @@ async function mutateDocumentLinkSetWithExecutor(
     return {
       organizationId: contentKeyBundle.currentTargets.organizationId,
       result: await toDocumentLinkSetMutationResult({
+        containerRekeys,
         contentKeyBundle,
         documentId: input.documentId,
         insertedUpdateIds,

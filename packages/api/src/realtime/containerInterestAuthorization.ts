@@ -3,6 +3,7 @@ import {
   serializeWsServerMessage,
 } from "@tearleads/validators/realtime";
 import { reportBackgroundFailure } from "../diagnostics/reportBackgroundFailure";
+import { MAX_PATH_CONTAINERS_PER_AUTHORIZATION } from "./containerInterestAccess";
 import { ContainerInterestQueries } from "./containerInterestQueries";
 import type { ProofAgePolicy } from "./containerInterestRevalidation";
 import type {
@@ -25,12 +26,26 @@ const MAX_INSTALLED_CONTAINER_IDS = MAX_WS_INTEREST_CONTAINER_IDS;
 function admitDeclarationIds(
   kind: Interest["kind"],
   ids: readonly string[],
-  currentlyHeld: readonly string[],
+  heldProofs: readonly VerifiedContainerInterest[],
 ): string[] {
   if (kind === "remove") return [...ids];
   if (kind === "replace") return ids.slice(0, MAX_INSTALLED_CONTAINER_IDS);
-  const held = new Set(currentlyHeld);
-  let remainingNewSlots = Math.max(0, MAX_INSTALLED_CONTAINER_IDS - held.size);
+  const requested = new Set(ids);
+  const held = new Set(heldProofs.map((proof) => proof.containerId));
+  let usedByOtherHeldPaths = 0;
+  for (const proof of heldProofs) {
+    if (!requested.has(proof.containerId)) {
+      usedByOtherHeldPaths += proof.pathContainerIds.length;
+    }
+  }
+  const remainingPathSlots = Math.max(
+    0,
+    MAX_PATH_CONTAINERS_PER_AUTHORIZATION - usedByOtherHeldPaths,
+  );
+  let remainingNewSlots = Math.min(
+    Math.max(0, MAX_INSTALLED_CONTAINER_IDS - held.size),
+    remainingPathSlots,
+  );
   const admitted: string[] = [];
   for (const id of ids) {
     if (held.has(id)) {
@@ -40,6 +55,39 @@ function admitDeclarationIds(
     if (remainingNewSlots <= 0) continue;
     remainingNewSlots--;
     admitted.push(id);
+  }
+  return admitted;
+}
+
+/**
+ * Bound cumulative installed ancestor-path slots per socket to
+ * `MAX_PATH_CONTAINERS_PER_AUTHORIZATION` so incremental `add` frames cannot
+ * accumulate more path containers than a single `revalidate()` pass can verify.
+ */
+function admitProofsWithinPathBudget(
+  kind: Interest["kind"],
+  appliedIds: readonly string[],
+  proofs: readonly VerifiedContainerInterest[],
+  heldProofs: readonly VerifiedContainerInterest[],
+): VerifiedContainerInterest[] {
+  if (kind === "remove") return [];
+  let usedPathContainers = 0;
+  if (kind === "add") {
+    const replaced = new Set(appliedIds);
+    for (const proof of heldProofs) {
+      if (!replaced.has(proof.containerId)) {
+        usedPathContainers += proof.pathContainerIds.length;
+      }
+    }
+  }
+  const admitted: VerifiedContainerInterest[] = [];
+  for (const proof of proofs) {
+    const cost = proof.pathContainerIds.length;
+    if (usedPathContainers + cost > MAX_PATH_CONTAINERS_PER_AUTHORIZATION) {
+      continue;
+    }
+    usedPathContainers += cost;
+    admitted.push(proof);
   }
   return admitted;
 }
@@ -317,17 +365,23 @@ export class ContainerInterestAuthorizer {
         const admittedIds = admitDeclarationIds(
           declaration.kind,
           ids,
-          this.router.interestOf(ws),
+          this.router.snapshotProofs(ws),
         );
         const appliedDeclaration: Interest =
           admittedIds.length === declaration.containerIds.length
             ? declaration
             : { ...declaration, containerIds: admittedIds };
         const install = (proofs: VerifiedContainerInterest[]): void => {
+          const acceptedProofs = admitProofsWithinPathBudget(
+            declaration.kind,
+            admittedIds,
+            proofs,
+            this.router.snapshotProofs(ws),
+          );
           this.router.applyAuthorizedContainerInterest(
             ws,
             appliedDeclaration,
-            proofs,
+            acceptedProofs,
           );
           // A replace leaves only proofs verified just now installed.
           const state = this.states.get(ws);
@@ -342,7 +396,7 @@ export class ContainerInterestAuthorizer {
                 containerIds:
                   declaration.kind === "remove"
                     ? ids
-                    : proofs.map((proof) => proof.containerId),
+                    : acceptedProofs.map((proof) => proof.containerId),
                 declarationId: declaration.declarationId,
               }),
             );

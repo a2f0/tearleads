@@ -23,6 +23,23 @@ import {
 } from "../readers";
 import type { DocumentLinkSetMutationOperation } from "../types";
 
+/**
+ * Thrown when a content-key re-wrap needs a linked container's current KEK
+ * that this writer's projection does not provide (e.g., a multi-container
+ * document whose stale bundle requires a member spanning every linked
+ * container to heal).
+ */
+export class DocumentRewrapKekUnavailableError extends Error {
+  constructor(
+    readonly containerId: string,
+    readonly containerKeyEpochId: string,
+    message: string,
+  ) {
+    super(message);
+    this.name = "DocumentRewrapKekUnavailableError";
+  }
+}
+
 export function deriveDocumentCreateTargets(
   projection: ContainerKeyingPathResponse,
 ): DocumentContentKeyTarget[] {
@@ -193,7 +210,9 @@ export function verifiedDocumentWrapTargets(input: {
         return verified;
       }
       if (!verifiedContainerIds.has(target.containerId)) {
-        throw new Error(
+        throw new DocumentRewrapKekUnavailableError(
+          target.containerId,
+          target.containerKeyEpochId,
           `Document content-key re-wrap KEK is unavailable for ${describeDocumentTargetKek(target)}`,
         );
       }

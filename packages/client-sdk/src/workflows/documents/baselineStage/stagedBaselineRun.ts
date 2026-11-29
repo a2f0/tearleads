@@ -112,25 +112,13 @@ function requestOptions(run: StagedBaselineRun) {
 /** Refusals that ask the caller to come back: a timeout, and a throttle. */
 const TRANSIENT_STATUSES: ReadonlySet<number> = new Set([408, 429]);
 
-/**
- * Whether a failed stage request says nothing about the upload: it got no
- * answer, the API failed, or the API asked the writer to come back later.
- * The stage is then left for the next run. Any other refusal without a
- * stage code is one a retry would meet again: access and billing (`403`,
- * `402`), a request the API will not take (`400`, `413`), and the
- * document's own refusal, an uncoded `409`, which a stage route sends when
- * the document is gone or takes no write as it stands.
- */
+/** Failed stage requests that say nothing about the upload (network, 5xx, 408/429). */
 function saysNothing(failure: DocumentBaselineStageFailure): boolean {
   const { status } = failure;
   return status === null || status >= 500 || TRANSIENT_STATUSES.has(status);
 }
 
-/**
- * Whether `run` is still the document's live upload and its current run:
- * neither another attempt of this upload nor a replacement upload for a
- * different key has taken the document over.
- */
+/** Whether `run` is still the document's live upload and current attempt. */
 function isCurrent(run: StagedBaselineRun): boolean {
   return (
     run.context.uploads.get(run.upload.documentId) === run.upload &&
@@ -139,20 +127,17 @@ function isCurrent(run: StagedBaselineRun): boolean {
 }
 
 /**
- * A refused stage request. Its coded refusal moves the machine. Any other
- * failure ends the run: one the API gave on purpose gives the upload up,
- * and a stage the writer gives up is deleted, so it does not hold one of
- * the user's open stages until it expires.
+ * Handle a refused stage request. Coded refusals move the machine; uncoded
+ * failures or coded refusals that are no-ops in the current state drop the
+ * stage (unless transient) and abort the run rather than looping forever.
  */
 async function refuse(
   run: StagedBaselineRun,
   failure: DocumentBaselineStageFailure,
 ): Promise<void> {
-  // The answer is to a run a later one took over: it is nobody's failure,
-  // and the upload it would give up is the later run's.
   if (!isCurrent(run)) return;
-  if (!isDocumentBaselineStageErrorCode(failure.code)) {
-    if (!saysNothing(failure)) {
+  const abortRun = async (dropStage: boolean): Promise<never> => {
+    if (dropStage) {
       run.upload.dispatch({ attempt: run.attempt, type: "released" });
       await dropStagedBaselineUpload(run.context, run.upload);
     }
@@ -161,8 +146,17 @@ async function refuse(
       failure.code,
       failure.status,
     );
+  };
+  if (!isDocumentBaselineStageErrorCode(failure.code)) {
+    return abortRun(!saysNothing(failure));
   }
-  run.upload.dispatch(stagedBaselineRefusalEvent(failure.code, run.attempt));
+  const previous = run.upload.state;
+  const next = run.upload.dispatch(
+    stagedBaselineRefusalEvent(failure.code, run.attempt),
+  );
+  if (next === previous) {
+    return abortRun(true);
+  }
 }
 
 async function openStage(

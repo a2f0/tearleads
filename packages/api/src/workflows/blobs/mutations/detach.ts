@@ -12,6 +12,7 @@ import {
   containerPathsFromVerifiedPaths,
   resolveMissingContainerAncestorPaths,
 } from "../../containers/containerAncestorPaths";
+import type { AppliedContainerRekey } from "../../containers/mutations";
 import { loadSignerPublicKey } from "../../signerPublicKey";
 import {
   applyAttachmentContainerRekeys,
@@ -41,6 +42,7 @@ async function commitVerifiedAttachmentDetach(input: {
     readonly blobId: string;
     readonly id: string;
   };
+  readonly containerRekeys: readonly AppliedContainerRekey[];
   readonly executor: DatabaseTransaction;
   readonly proof: Awaited<
     ReturnType<typeof verifyAttachmentAuthorizationProof>
@@ -86,6 +88,7 @@ async function commitVerifiedAttachmentDetach(input: {
 
   return {
     containerPaths,
+    containerRekeys: input.containerRekeys,
     linkedContainerIds: proof.documentManifest.state.linkedContainerIds,
     response: {
       bindingId: verifiedDetach.bindingId,
@@ -111,7 +114,7 @@ async function detachBlobAttachmentTransaction(
     throw new BlobMutationError("Attachment binding is not active", 409);
   }
 
-  await applyAttachmentContainerRekeys({
+  const containerRekeys = await applyAttachmentContainerRekeys({
     executor: tx,
     fingerprint: input.fingerprint,
     request: input.request,
@@ -170,6 +173,7 @@ async function detachBlobAttachmentTransaction(
 
   return commitVerifiedAttachmentDetach({
     activeBinding,
+    containerRekeys,
     executor: tx,
     proof,
     verifiedDetach: verifiedDetach.value,

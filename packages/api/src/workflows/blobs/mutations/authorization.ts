@@ -22,7 +22,10 @@ import {
 import { listCurrentContainerKekTargetClosureIdsMapped } from "../../../access/read/containerKekTargets";
 import { uniqueSortedStrings } from "../../../utils/array";
 import { assertOrganizationCanSync } from "../../billing/organizationSyncEligibility";
-import { applyContainerRekeys } from "../../containers/mutations";
+import {
+  type AppliedContainerRekey,
+  applyContainerRekeys,
+} from "../../containers/mutations";
 import {
   assertCurrentContainerPathRefGroups,
   loadCurrentDocumentManifest,
@@ -427,16 +430,16 @@ export async function lockAttachmentAuthorizationForShare(input: {
   return lockedHeads.containerHeads;
 }
 
-export async function applyAttachmentContainerRekeys(input: {
+export function applyAttachmentContainerRekeys(input: {
   readonly executor: DatabaseTransaction;
   readonly fingerprint: string;
   readonly request: BlobAttachmentBindRequest | BlobAttachmentDetachRequest;
   readonly userId: string;
-}): Promise<void> {
+}): Promise<AppliedContainerRekey[]> {
   // Attachment writes accept signed container.rekey payloads before reading
   // current authorization paths or KEK targets, so stale key material can be
   // repaired in the same transaction as the blob write.
-  await applyContainerRekeys({
+  return applyContainerRekeys({
     executor: input.executor,
     fingerprint: input.fingerprint,
     requests: input.request.containerRekeys,

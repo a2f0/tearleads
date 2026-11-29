@@ -2,6 +2,7 @@ import type { VerifiedManifestCitations } from "@tearleads/api-client";
 import { toFingerprint } from "@tearleads/crypto";
 import type {
   HeldDirectoryCitation,
+  HeldKekLevelUsed,
   HeldProjectionCitation,
   WriterProjectionTarget,
 } from "@tearleads/validators/response";
@@ -309,7 +310,9 @@ export async function loadVerifiedManifestCitations(
       limit,
       heldDirectories,
     ).then((cited) =>
-      cited.filter((citation) => citable(citation, loadGeneration)),
+      cited
+        .filter(({ key }) => citableKey(key, loadGeneration))
+        .map(({ citation }) => citation),
     );
   } finally {
     citationLoadsInFlight -= 1;
@@ -322,7 +325,9 @@ async function loadCitableManifestCitations(
   target: WriterProjectionTarget,
   limit: number,
   heldDirectories: HeldDirectorySource | undefined,
-): Promise<HeldProjectionCitation[]> {
+): Promise<
+  { readonly key: string; readonly citation: HeldProjectionCitation }[]
+> {
   const startedAt = performance.now();
   await ensureSqlTables(execSql, [
     ...verifiedManifestBundleTables,
@@ -335,7 +340,7 @@ async function loadCitableManifestCitations(
   const objects = await citedObjects(db, target);
   const organizationId = await targetOrganization(db, target, objects);
   if (organizationId === null) return [];
-  const { cited, damaged } = await collectVerifiedManifestCitations(
+  const { citedEntries, damaged } = await collectVerifiedManifestCitations(
     db,
     organizationId,
     objects,
@@ -344,82 +349,78 @@ async function loadCitableManifestCitations(
   );
   if (damaged.length > 0)
     await dropVerifiedManifestBundles(execSql, damaged).catch(() => undefined);
-  // Directories are cited beside the manifest quota, never in its place,
-  // and read only after the manifest citations, with the time left.
+  const directories = await directoriesBeforeDeadline(
+    heldDirectories,
+    execSql,
+    organizationId,
+    startedAt,
+  );
   return [
-    ...cited,
-    ...(await directoriesBeforeDeadline(
-      heldDirectories,
-      execSql,
-      organizationId,
-      startedAt,
-    )),
+    ...citedEntries,
+    ...directories.map((citation) => ({
+      citation,
+      key: citation.directoryState.stateHash,
+    })),
   ];
 }
 
-// Manifest hashes whose held rows a refused read is dropping: no read cites
-// them meanwhile, so none can be rebuilt from the bytes being dropped. Each
-// eviction also advances a generation, so a citation load that started
-// before it never returns the rows it read: they may already be gone.
+// Citation keys (manifest hashes, KEK level digests, directory state hashes)
+// whose held rows a refused read is dropping or suppressing.
 const suppressedCitations = new Map<string, number>();
 const evictedInGeneration = new Map<string, number>();
 let evictionGeneration = 0;
-// Loads in flight; once none overlap, the eviction log has nothing to guard.
 let citationLoadsInFlight = 0;
 
-/** Keeps these held bundles out of citations until the release runs. */
+/** Keeps these held citation keys out of citations until the release runs. */
 export function suppressHeldCitations(
-  manifestHashes: readonly string[],
+  citationKeys: readonly string[],
 ): () => void {
   evictionGeneration += 1;
-  for (const hash of manifestHashes) {
-    suppressedCitations.set(hash, (suppressedCitations.get(hash) ?? 0) + 1);
-    evictedInGeneration.set(hash, evictionGeneration);
+  for (const key of citationKeys) {
+    suppressedCitations.set(key, (suppressedCitations.get(key) ?? 0) + 1);
+    evictedInGeneration.set(key, evictionGeneration);
   }
   return () => {
-    // The drop is complete: a load that started before now may hold the
-    // dropped bytes, so it is newer than none of them.
     evictionGeneration += 1;
-    for (const hash of manifestHashes) {
-      evictedInGeneration.set(hash, evictionGeneration);
-      const count = (suppressedCitations.get(hash) ?? 1) - 1;
-      if (count > 0) suppressedCitations.set(hash, count);
-      else suppressedCitations.delete(hash);
+    for (const key of citationKeys) {
+      evictedInGeneration.set(key, evictionGeneration);
+      const count = (suppressedCitations.get(key) ?? 1) - 1;
+      if (count > 0) suppressedCitations.set(key, count);
+      else suppressedCitations.delete(key);
     }
   };
 }
 
-function citable(
-  citation: HeldProjectionCitation,
-  loadGeneration: number,
-): boolean {
-  if (!("manifestHash" in citation)) return true;
-  const { manifestHash } = citation;
+function citableKey(key: string, loadGeneration: number): boolean {
   return (
-    !suppressedCitations.has(manifestHash) &&
-    (evictedInGeneration.get(manifestHash) ?? 0) <= loadGeneration
+    !suppressedCitations.has(key) &&
+    (evictedInGeneration.get(key) ?? 0) <= loadGeneration
   );
 }
 
 /**
- * Drops the stored rows of held bundles a projection that cited them failed
- * to verify with, so the next read fetches them from the server. Only a row
- * still holding the exact bytes cited goes, so a newer verified copy written
- * meanwhile stays; nothing is dropped once `stillCurrent` turns false.
- * Resolves whether the drop committed.
+ * Drops stored bundle and KEK-level rows a refused projection cited, matching
+ * their exact stored digest so newer verified rows stay.
  */
 export async function dropHeldManifestBundles(
   execSql: ExecSql,
   heldBundles: readonly ServedAccessManifestBundleWireResponse[],
   stillCurrent?: () => boolean,
+  heldKekLevels: readonly HeldKekLevelUsed[] = [],
 ): Promise<boolean> {
-  if (heldBundles.length === 0) return true;
-  const cited = await Promise.all(
-    heldBundles.map(async (bundle) => ({
-      manifestHash: bundle.manifestHash,
-      bundleDigest: await sha256Hex(JSON.stringify(bundle)),
+  if (heldBundles.length === 0 && heldKekLevels.length === 0) return true;
+  const cited = [
+    ...(await Promise.all(
+      heldBundles.map(async (bundle) => ({
+        manifestHash: bundle.manifestHash,
+        bundleDigest: await sha256Hex(JSON.stringify(bundle)),
+      })),
+    )),
+    ...heldKekLevels.map((entry) => ({
+      manifestHash: entry.levelDigest,
+      bundleDigest: entry.levelDigest,
     })),
-  );
+  ];
   await ensureSqlTables(execSql, verifiedManifestBundleTables);
   const runtime = getClientSQLitePersistenceRuntime(execSql);
   const drop = async (tx: ClientSQLiteTransactionScope) => {

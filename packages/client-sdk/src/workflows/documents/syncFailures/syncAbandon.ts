@@ -1,4 +1,5 @@
 import type { ContainerKekRepairInaccessibleError } from "../../../data/documents/shared/containerKek/containerKekCurrency";
+import type { DocumentRewrapKekUnavailableError } from "../../../data/documents/shared/projection";
 import type { DocumentSyncSubmitFailure } from "../../../data/documents/shared/sync/syncSubmitFailure";
 import type {
   DocumentRotationBaselineStageError,
@@ -98,6 +99,32 @@ export async function abandonInaccessibleAncestorRepair(
     input,
     new DocumentAncestorRepairAbandonedError("inaccessible"),
   );
+}
+
+/**
+ * A stale content-key bundle requires re-wrapping to every linked container,
+ * and one refetch has already confirmed another member has not healed it yet.
+ * Keep writes queued and record a durable terminal failure rather than leaving
+ * an unhandled exception or wedged cached projection.
+ */
+export async function abandonInaccessibleStaleHeal(
+  input: AbandonedSyncInput,
+  error: DocumentRewrapKekUnavailableError,
+): Promise<null> {
+  await input.onTerminalSubmitFailure?.({
+    code: "document_stale_bundle_heal_inaccessible",
+    message: error.message,
+    ok: false,
+    report: () => undefined,
+    status: null,
+  });
+  input.onSyncTrace?.(
+    `document sync stale bundle heal inaccessible document=${input.documentId} container=${error.containerId}`,
+  );
+  input.onSyncAbandoned?.(
+    "stale content-key bundle requires a member spanning all linked containers to heal",
+  );
+  return null;
 }
 
 export function abandonAfterRetryableConflicts(

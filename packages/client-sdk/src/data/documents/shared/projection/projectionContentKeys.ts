@@ -40,6 +40,7 @@ import {
   deriveDocumentContentKeyCommitment,
 } from "../sync/contentKeyCommitment";
 import {
+  DocumentRewrapKekUnavailableError,
   deriveDocumentCreateTargets,
   describeProjectionTargetKek,
   readLinkedContainerIdsFromDocumentManifest,
@@ -431,7 +432,9 @@ export async function buildRotatedDocumentContentKeyBundle(input: {
       target.containerKeyEpochId,
     );
     if (!containerKek) {
-      throw new Error(
+      throw new DocumentRewrapKekUnavailableError(
+        target.containerId,
+        target.containerKeyEpochId,
         `Document content-key re-wrap KEK is unavailable for ${describeDocumentTargetKek(target)}`,
       );
     }

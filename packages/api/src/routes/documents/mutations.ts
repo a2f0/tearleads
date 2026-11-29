@@ -135,12 +135,23 @@ async function respondWithDocumentCreate(
   const session = c.get("session");
 
   try {
-    const { containerPaths, insertedUpdateIds, linkedContainerIds, response } =
-      await createDocument(input.runtime, {
-        fingerprint: session.fingerprint,
-        request: input.request,
-        userId: session.userId,
-      });
+    const {
+      containerPaths,
+      containerRekeys,
+      insertedUpdateIds,
+      linkedContainerIds,
+      response,
+    } = await createDocument(input.runtime, {
+      fingerprint: session.fingerprint,
+      request: input.request,
+      userId: session.userId,
+    });
+    const origin = { sessionId: session.id, userId: session.userId };
+    await publishDocumentSyncContainerRekeyEvents({
+      containerRekeys,
+      origin,
+      publish: input.publish,
+    });
     // A seeded create stands in for the first sync, so it carries that sync's
     // update hint; peers learn of the new document from it.
     if (insertedUpdateIds.length > 0) {
@@ -148,7 +159,7 @@ async function respondWithDocumentCreate(
         containerIds: linkedContainerIds,
         containerPaths,
         documentId: response.id,
-        origin: { sessionId: session.id, userId: session.userId },
+        origin,
         publish: input.publish,
         updateIds: insertedUpdateIds,
       });
@@ -180,15 +191,25 @@ async function respondWithDocumentLinkSetMutation(
   const session = c.get("session");
 
   try {
-    const { containerPaths, insertedUpdateIds, linkedContainerIds, response } =
-      await mutateDocumentLinkSet(input.runtime, {
-        documentId,
-        eventType: input.eventType,
-        fingerprint: session.fingerprint,
-        request: input.request,
-        userId: session.userId,
-      });
+    const {
+      containerPaths,
+      containerRekeys,
+      insertedUpdateIds,
+      linkedContainerIds,
+      response,
+    } = await mutateDocumentLinkSet(input.runtime, {
+      documentId,
+      eventType: input.eventType,
+      fingerprint: session.fingerprint,
+      request: input.request,
+      userId: session.userId,
+    });
     const origin = { sessionId: session.id, userId: session.userId };
+    await publishDocumentSyncContainerRekeyEvents({
+      containerRekeys,
+      origin,
+      publish: input.publish,
+    });
     await publishDocumentMutationCreatedEvent({
       containerPaths,
       documentId,
@@ -253,12 +274,8 @@ async function respondWithDocumentSync(
       publish: input.publish,
     });
 
-    // Broadcast only when this sync inserted new content. An idempotent retry
-    // re-acknowledges updates that already exist (they stay in the response's
-    // acceptedOutgoingUpdateIds for the caller's own reconciliation), but
-    // inserts nothing new, so re-pinging peers would be a redundant pull. The
-    // updates were already broadcast when first inserted; a peer that missed
-    // that hint recovers on its next reconcile, per the lossy-hint contract.
+    // Broadcast only when this sync inserted new content; idempotent retries
+    // re-acknowledge already-stored updates without re-pinging peers.
     if (insertedUpdateIds.length > 0) {
       await publishDocumentUpdateCreatedEvent({
         containerIds: linkedContainerIds,

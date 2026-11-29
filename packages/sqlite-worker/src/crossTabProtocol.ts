@@ -8,8 +8,13 @@ type CrossTabEnvelope =
   | {
       readonly type: "request";
       readonly clientId: string;
+      readonly expiresAt?: number;
       readonly hasClientLock?: boolean;
       readonly request: unknown;
+    }
+  | {
+      readonly type: "disconnect";
+      readonly clientId: string;
     }
   | {
       readonly type: "response";
@@ -102,7 +107,7 @@ export function isCrossTabEnvelope(value: unknown): value is CrossTabEnvelope {
     return false;
   }
 
-  if (type === "request") {
+  if (type === "request" || type === "disconnect") {
     return true;
   }
 

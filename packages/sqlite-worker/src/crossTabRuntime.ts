@@ -5,6 +5,7 @@ import {
   createLocalClient,
   dispatchCrashToLocalClient,
   dispatchResponseToLocalClient,
+  expireLocalClientRequest,
   isOpenLocalClient,
   type LocalClient,
   releaseLocalClient,
@@ -101,34 +102,9 @@ class CrossTabCoordinator {
   }
 
   /**
-   * Tear down a possibly-wedged owner on abrupt runtime teardown.
-   *
-   * `this.owner` is normally cleared only when the dedicated worker answers a
-   * `close`/`delete` (→ {@link CrossTabOwner.stop} via `handleWorkerResponse`). A
-   * worker hung inside OPFS never answers, so that path never runs and the plain
-   * client `close()` (just {@link unregisterLocalClient}) leaves `this.owner`
-   * pinned to the dead worker — every later boot then routes its `init` straight
-   * into it over the untimed local path and hangs. Because the coordinator is a
-   * per-URL module singleton, that pins EVERY database, not just the one that
-   * wedged.
-   *
-   * So on abrupt teardown, after unregistering the client, stop the owner —
-   * `stop()` terminates the worker, releases the owner lock, and (via the release
-   * callback) nulls `this.owner` + resets the gate, so the next `createWorker()`
-   * re-contends and constructs a fresh owner. Gated to stay multi-tab-safe: only
-   * when this tab has no other open local client AND the owner serves no other
-   * (remote) client, so it can never strand a sibling tab still routing here.
-   *
-   * The remote-client half of the gate reads the owner's `activeClientIds`, which
-   * is coarse: a wedged local client that was force-torn-down without a close
-   * response leaves a *stale* id there (only a close-response or the liveness sweep
-   * removes it). So if TWO local clients on one coordinator were wedged and torn
-   * down in the same tick, the second would see the first's stale id and decline to
-   * stop — leaving the wedge unhealed. That cannot happen here: the app drives a
-   * single runtime at a time (`useManagedSQLiteRuntime` holds one runtimeRef and
-   * defers each spawn on the prior release), so a coordinator never has two live
-   * local clients. The gate therefore errs, at worst, toward NOT stopping — which
-   * only ever risks a missed heal, never wrongly stranding a real remote tab.
+   * Tear down a possibly-wedged owner on abrupt runtime teardown when no other
+   * local or remote client depends on it, so a later boot re-contends for a
+   * fresh owner instead of routing into a hung worker.
    */
   private forceStopOwnerFor(clientId: string): void {
     // A lost client's database died with an earlier owner; the current owner
@@ -221,12 +197,21 @@ class CrossTabCoordinator {
     hasClientLock: boolean,
   ): void {
     const id = requestId(request);
+    const expiresAt = Date.now() + CROSS_TAB_REQUEST_TIMEOUT_MS;
     if (id !== null) {
       const localClient = this.localClientsById.get(clientId);
       localClient?.pendingRemoteRequestIds.add(id);
       const timeoutId = setTimeout(() => {
-        localClient?.timeoutsByRequestId.delete(id);
-        localClient?.pendingRemoteRequestIds.delete(id);
+        this.channel.postMessage({ type: "disconnect", clientId });
+        const currentClient = this.localClientsById.get(clientId);
+        if (currentClient) {
+          expireLocalClientRequest(
+            currentClient,
+            id,
+            "Timed out waiting for the database owner tab.",
+          );
+          return;
+        }
         this.dispatchLocalResponse(
           clientId,
           errorResponse(id, "Timed out waiting for the database owner tab."),
@@ -238,6 +223,7 @@ class CrossTabCoordinator {
     this.channel.postMessage({
       type: "request",
       clientId,
+      expiresAt,
       hasClientLock,
       request,
     });
@@ -291,8 +277,16 @@ class CrossTabCoordinator {
 
     if (envelope.type === "request") {
       this.owner?.route(envelope.clientId, envelope.request, {
+        ...(typeof envelope.expiresAt === "number"
+          ? { expiresAt: envelope.expiresAt }
+          : {}),
         hasClientLock: envelope.hasClientLock === true,
       });
+      return;
+    }
+
+    if (envelope.type === "disconnect") {
+      this.owner?.disconnectClient(envelope.clientId);
       return;
     }
 

@@ -208,3 +208,24 @@ export function releaseLocalClient(localClient: LocalClient): void {
   }
   localClient.liveness.release();
 }
+
+/**
+ * Retire a timed-out remote request. On a bound connection the owner may still
+ * have executed the statement or left an open transaction on its worker port,
+ * so the connection transitions to lost and fails every pending request. On an
+ * unbound or closing connection only the timed-out request fails.
+ */
+export function expireLocalClientRequest(
+  localClient: LocalClient,
+  id: number,
+  message: string,
+): void {
+  localClient.timeoutsByRequestId.delete(id);
+  localClient.pendingRemoteRequestIds.delete(id);
+  localClient.methodsByRequestId.delete(id);
+  if (applyConnectionEvent(localClient, { type: "requestTimedOut" })) {
+    crashLocalClient(localClient, new DatabaseConnectionLostError());
+    return;
+  }
+  localClient.dispatch(errorResponse(id, message));
+}

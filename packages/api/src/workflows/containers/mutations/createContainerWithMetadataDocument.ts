@@ -13,6 +13,7 @@ import {
 } from "../writerProjection/context";
 import { createContainerOutcome } from "./createContainer";
 import { ContainerMutationError, toMutationError } from "./errors";
+import type { AppliedContainerRekey } from "./index";
 import type { ApiDatabase } from "./types";
 
 export interface CreateContainerWithMetadataDocumentInput {
@@ -26,6 +27,7 @@ export interface ContainerCreateWithMetadataDocumentWorkflowResult {
   /** Metadata seed update ids this create inserted, for the update broadcast. */
   readonly insertedMetadataUpdateIds: readonly string[];
   readonly metadataContainerPaths: Readonly<Record<string, readonly string[]>>;
+  readonly metadataContainerRekeys: readonly AppliedContainerRekey[];
   /** The metadata document's linked containers, for the update broadcast. */
   readonly metadataLinkedContainerIds: readonly string[];
   readonly response: ContainerCreateWithMetadataDocumentResponse;
@@ -51,6 +53,7 @@ async function finalizeCreateContainerWithMetadataResult(
     readonly metadataContainerPaths: Readonly<
       Record<string, readonly string[]>
     >;
+    readonly metadataContainerRekeys: readonly AppliedContainerRekey[];
     readonly metadataLinkedContainerIds: readonly string[];
     readonly response: ContainerCreateWithMetadataDocumentResponse;
     readonly seed: Awaited<
@@ -61,6 +64,7 @@ async function finalizeCreateContainerWithMetadataResult(
   const {
     containerAncestorIds,
     metadataContainerPaths,
+    metadataContainerRekeys,
     metadataLinkedContainerIds,
     response,
     seed,
@@ -70,6 +74,7 @@ async function finalizeCreateContainerWithMetadataResult(
       containerAncestorIds,
       insertedMetadataUpdateIds: [],
       metadataContainerPaths,
+      metadataContainerRekeys,
       metadataLinkedContainerIds,
       response,
     };
@@ -78,6 +83,7 @@ async function finalizeCreateContainerWithMetadataResult(
     containerAncestorIds,
     insertedMetadataUpdateIds: seed.insertedUpdateIds,
     metadataContainerPaths,
+    metadataContainerRekeys,
     metadataLinkedContainerIds,
     response: {
       ...response,
@@ -121,6 +127,7 @@ export async function runCreateContainerWithMetadataDocumentWorkflow(
 
       const {
         containerPaths: metadataContainerPaths,
+        containerRekeys: metadataContainerRekeys,
         created: metadataDocument,
         linkedContainerIds,
         lockedContainerHeads,
@@ -150,6 +157,7 @@ export async function runCreateContainerWithMetadataDocumentWorkflow(
       return {
         containerAncestorIds,
         metadataContainerPaths,
+        metadataContainerRekeys,
         metadataLinkedContainerIds: linkedContainerIds,
         response: { container, metadataDocument },
         seed: await commitDocumentCreateSeedInTransaction({

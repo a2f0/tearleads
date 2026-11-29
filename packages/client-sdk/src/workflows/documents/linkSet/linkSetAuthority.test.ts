@@ -135,3 +135,46 @@ for (const side of ["source", "target"] as const) {
     },
   );
 }
+
+test("unlinking refuses before signing when the author only has write access on the container being unlinked", async () => {
+  const fixture = await createFixture("read", "source");
+  try {
+    // Document is linked in both the read-only source container and the
+    // author's writable target container; unlinking the writable target leaves
+    // only the read-only container, which cannot authorize the unlink.
+    const readContainer =
+      fixture.input.writerProjection.authorizingContainerPaths[0];
+    if (!readContainer) throw new Error("Expected read-only linked container");
+    const writableTarget = fixture.input.targetContainerProjection;
+    const baseState = fixture.input.writerProjection.documentManifest
+      .state as Record<string, unknown>;
+    const multiContainerWriterProjection = {
+      ...fixture.input.writerProjection,
+      authorizingContainerPaths: [readContainer, writableTarget],
+      documentManifest: {
+        ...fixture.input.writerProjection.documentManifest,
+        state: {
+          ...baseState,
+          linkedContainerIds: [
+            readContainer.containerId,
+            writableTarget.containerId,
+          ].sort(),
+        },
+      },
+    };
+    const { assertDocumentLinkAuthorAccess } = await import(
+      "./linkSetAuthority"
+    );
+    expect(() =>
+      assertDocumentLinkAuthorAccess({
+        author: fixture.input.author,
+        operation: "unlink",
+        principalPolicies: [],
+        targetContainerProjection: writableTarget,
+        writerProjection: multiContainerWriterProjection,
+      }),
+    ).toThrow("remaining linked container");
+  } finally {
+    fixture.close();
+  }
+});

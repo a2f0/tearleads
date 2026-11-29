@@ -1,5 +1,6 @@
 import type { DocumentWriterProjectionResponse } from "@tearleads/validators/response";
 import { ContainerKekRepairInaccessibleError } from "../../../data/documents/shared/containerKek/containerKekCurrency";
+import { DocumentRewrapKekUnavailableError } from "../../../data/documents/shared/projection";
 import { assertDocumentManifestBundleConsistent } from "../../../data/documents/shared/readers";
 import { isDocumentSyncRequestLimitError } from "../../../data/documents/shared/sync/documentSyncOutgoingBatch";
 import { pullPageRequest } from "../../../data/documents/shared/sync/pullContinuation";
@@ -19,6 +20,7 @@ import {
   abandonBlockedSync,
   abandonEndedBaselineUpload,
   abandonInaccessibleAncestorRepair,
+  abandonInaccessibleStaleHeal,
   abandonOversizedSyncPlan,
   abandonRefusedBaselineStage,
   isPullUnderWay,
@@ -101,6 +103,9 @@ function abandonUnplannedSyncAttempt(
   }
   if (error instanceof ContainerKekRepairInaccessibleError) {
     return abandonInaccessibleAncestorRepair(sync, error);
+  }
+  if (error instanceof DocumentRewrapKekUnavailableError) {
+    return abandonInaccessibleStaleHeal(sync, error);
   }
   if (error instanceof DocumentRotationBaselineUploadEndedError) {
     return abandonEndedBaselineUpload(sync, error);

@@ -11,7 +11,10 @@ import {
   type ProjectionVerificationOptions,
   resolveProjectionVerifier,
 } from "../../../data/documents/shared/projection/projectionVerificationOptions";
-import type { DocumentCreateAuthor } from "../../../data/documents/shared/types";
+import type {
+  DocumentCreateAuthor,
+  DocumentLinkSetMutationOperation,
+} from "../../../data/documents/shared/types";
 import {
   collectContainerWriterProjectionPrincipalPolicies,
   type PrincipalPolicyCache,
@@ -25,6 +28,7 @@ import type { ExecSql } from "../../../data/sqlite/sqlSchema";
 /** Both paths have been verified; a readable proof does not authorize a link. */
 export function assertDocumentLinkAuthorAccess(input: {
   author: DocumentCreateAuthor;
+  operation: DocumentLinkSetMutationOperation;
   principalPolicies: readonly PrincipalPolicyCheckpointEvidence[];
   targetContainerProjection: ContainerWriterProjectionResponse;
   writerProjection: DocumentWriterProjectionResponse;
@@ -49,6 +53,15 @@ export function assertDocumentLinkAuthorAccess(input: {
     input.writerProjection,
   )) {
     if (!linked.includes(projection.containerId)) continue;
+    // Unlinking requires write access through a REMAINING linked container
+    // (parity with `verifyDocumentLinkSetManifest`), never only the container
+    // being unlinked.
+    if (
+      input.operation === "unlink" &&
+      projection.containerId === input.targetContainerProjection.containerId
+    ) {
+      continue;
+    }
     try {
       assertContainerAuthorAccess({ ...permission, projection });
       return;
@@ -57,7 +70,9 @@ export function assertDocumentLinkAuthorAccess(input: {
     }
   }
   throw new ContainerAuthorAccessError(
-    "Document signer lacks write access through a linked container",
+    input.operation === "unlink"
+      ? "Document signer lacks write access through a remaining linked container"
+      : "Document signer lacks write access through a linked container",
   );
 }
 

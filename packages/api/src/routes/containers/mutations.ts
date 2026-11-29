@@ -224,6 +224,7 @@ async function createContainerWithMetadataDocumentResponse(input: {
     containerAncestorIds,
     insertedMetadataUpdateIds,
     metadataContainerPaths,
+    metadataContainerRekeys,
     metadataLinkedContainerIds,
     response,
   } = await createContainerWithMetadataDocument(input.runtime, {
@@ -240,6 +241,16 @@ async function createContainerWithMetadataDocumentResponse(input: {
     request: input.request.container,
     response: response.container,
   });
+  for (const rekey of metadataContainerRekeys) {
+    await publishContainerMutationCreated({
+      ancestorIds: rekey.ancestorIds,
+      expectedEventType: "container.rekey",
+      origin,
+      publish: input.publish,
+      request: rekey.request,
+      response: rekey.response,
+    });
+  }
   // A seeded create stands in for the metadata document's first sync, so it
   // carries that sync's update hint.
   if (insertedMetadataUpdateIds.length > 0) {

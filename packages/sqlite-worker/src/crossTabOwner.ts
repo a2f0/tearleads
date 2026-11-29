@@ -19,6 +19,7 @@ export interface ModuleWorkerConstructor {
 }
 
 interface CrossTabRouteOptions {
+  readonly expiresAt?: number | undefined;
   readonly hasClientLock: boolean;
 }
 
@@ -91,6 +92,15 @@ export class CrossTabOwner {
     if (this.stopped) {
       return;
     }
+    if (
+      typeof options.expiresAt === "number" &&
+      Date.now() >= options.expiresAt
+    ) {
+      // Request already timed out on the sender tab; tear down its port so no
+      // late statement can execute or leave a zombie transaction open.
+      this.closeClient(clientId);
+      return;
+    }
 
     const port = this.ensurePort(clientId);
     this.rememberMethod(clientId, request);
@@ -104,6 +114,13 @@ export class CrossTabOwner {
     // path, and the periodic interval sweep already reaps crashed clients within a
     // second — fast enough, since a dropped client only needs cleanup, not an
     // instant response.
+  }
+
+  disconnectClient(clientId: string): void {
+    if (this.stopped) {
+      return;
+    }
+    this.closeClient(clientId);
   }
 
   stop(): void {

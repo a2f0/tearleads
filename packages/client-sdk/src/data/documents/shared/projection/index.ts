@@ -47,6 +47,7 @@ export {
   authorizingContainerPathRefsForLinkSet,
   containerPathRefs,
   currentDocumentTargets,
+  DocumentRewrapKekUnavailableError,
   deriveDocumentCreateTargets,
   deriveDocumentTargetFromProjection,
   mergeTargetEnvelopes,

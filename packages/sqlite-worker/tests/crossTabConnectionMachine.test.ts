@@ -31,6 +31,7 @@ const closeRequested: CrossTabConnectionEvent = { type: "closeRequested" };
 const databaseMissing: CrossTabConnectionEvent = { type: "databaseMissing" };
 const databaseDeleted: CrossTabConnectionEvent = { type: "databaseDeleted" };
 const ownerGone: CrossTabConnectionEvent = { type: "ownerGone" };
+const requestTimedOut: CrossTabConnectionEvent = { type: "requestTimedOut" };
 const transactionRevoked: CrossTabConnectionEvent = {
   detail: revokedDetail,
   type: "transactionRevoked",
@@ -42,24 +43,28 @@ test.each([
   [unbound, databaseMissing, unbound],
   [unbound, databaseDeleted, unbound],
   [unbound, ownerGone, unbound],
+  [unbound, requestTimedOut, unbound],
   [unbound, transactionRevoked, unbound],
   [bound, opened, bound],
   [bound, closeRequested, closing],
   [bound, databaseMissing, lost],
   [bound, databaseDeleted, unbound],
   [bound, ownerGone, lost],
+  [bound, requestTimedOut, lost],
   [bound, transactionRevoked, revoked],
   [closing, opened, closing],
   [closing, closeRequested, closing],
   [closing, databaseMissing, closing],
   [closing, databaseDeleted, closing],
   [closing, ownerGone, lost],
+  [closing, requestTimedOut, closing],
   [closing, transactionRevoked, closing],
   [lost, opened, lost],
   [lost, closeRequested, lost],
   [lost, databaseMissing, lost],
   [lost, databaseDeleted, lost],
   [lost, ownerGone, lost],
+  [lost, requestTimedOut, lost],
   [lost, transactionRevoked, lost],
   [revoked, ownerGone, revoked],
 ] as const)("%o on %o becomes %o", (state, event, next) => {
