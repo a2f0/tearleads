@@ -217,9 +217,12 @@ export function todoParentCandidates(
   const item = model.itemsById.get(id);
   if (!item || (model.rootIdOf(id) === null && subtasksOf(model, item).length))
     return [];
-  // A completed item takes no subtasks: open work would fold under Done.
+  // A completed item takes no new subtasks: open work would fold under Done.
+  // The current parent stays listed so the picker shows it and can un-nest.
+  const rootId = model.rootIdOf(id);
   return topLevelItems(model).filter(
-    (candidate) => candidate.id !== id && !candidate.completed,
+    (candidate) =>
+      candidate.id !== id && (!candidate.completed || candidate.id === rootId),
   );
 }
 

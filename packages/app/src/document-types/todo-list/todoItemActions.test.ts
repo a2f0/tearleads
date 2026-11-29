@@ -253,3 +253,20 @@ test("making a completed item recur reopens it", () => {
     [TODO_ITEM_FIELDS.repeat]: "daily",
   });
 });
+
+test("a subtask of a completed item still lists that item as its parent", () => {
+  const done = "2026-11-27T08:00:00.000Z";
+  const model = todoModel([
+    todoRow("p", { completedAt: done, order: "G", text: "Pack" }),
+    todoRow("s", { completedAt: done, order: "G", parentId: "p" }),
+    todoRow("r", { completedAt: done, order: "V", text: "Return keys" }),
+  ]);
+  expect(todoParentCandidates(model, "s").map((item) => item.id)).toEqual([
+    "p",
+  ]);
+  // Un-nesting still works from there.
+  expect(updates(planSetParent(model, "s", ""))[0]).toEqual([
+    "s",
+    expect.objectContaining({ [TODO_ITEM_FIELDS.parentId]: "" }),
+  ]);
+});
