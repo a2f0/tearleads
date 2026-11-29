@@ -4,6 +4,7 @@ import type { VerifiedContainerAccessManifest } from "@tearleads/crypto";
 import { deriveOrganizationMetadataContainerSystemSlot } from "@tearleads/validators/containerSystemSlot";
 import { eq, sql } from "drizzle-orm";
 import { intExpression, uuidValue } from "../../../../utils/postgresSql";
+import type { LiveContainerRow } from "../../liveContainerRows";
 import {
   ContainerMutationError,
   containerManifestAlreadyExists,
@@ -43,11 +44,16 @@ async function loadContainerRow(
   return row ?? null;
 }
 
+/**
+ * `liveParent` is the parent's row as this transaction read it under the
+ * organization lock, when its path check did; otherwise the row is loaded.
+ */
 async function persistCreatedContainerStructure(
   executor: DatabaseTransaction,
   state: VerifiedContainerAccessState,
   updatedAt: Date,
   requesterUserId: string,
+  liveParent: LiveContainerRow | undefined,
 ): Promise<StoredContainerRow> {
   const isMetadataRoot =
     state.parentContainerId === null &&
@@ -58,7 +64,8 @@ async function persistCreatedContainerStructure(
   if (state.parentContainerId === null && !isMetadataRoot)
     throw new ContainerMutationError("container create requires a parent", 400);
   const parent = state.parentContainerId
-    ? await loadContainerRow(executor, state.parentContainerId)
+    ? (liveParent ??
+      (await loadContainerRow(executor, state.parentContainerId)))
     : null;
   if (!parent && !isMetadataRoot) {
     throw new ContainerMutationError("Parent container not found", 404);
@@ -147,6 +154,8 @@ export async function persistContainerStructure(
   manifest: VerifiedContainerAccessManifest,
   updatedAt: Date,
   requesterUserId: string,
+  /** `ContainerMutationContext.verifiedLiveContainers`, when the caller has it. */
+  verifiedLiveContainers?: ReadonlyMap<string, LiveContainerRow>,
 ): Promise<StoredContainerRow> {
   const state = manifest.state;
 
@@ -156,6 +165,9 @@ export async function persistContainerStructure(
       state,
       updatedAt,
       requesterUserId,
+      state.parentContainerId
+        ? verifiedLiveContainers?.get(state.parentContainerId)
+        : undefined,
     );
   }
 

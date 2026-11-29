@@ -115,9 +115,11 @@ for (const full of [false, true]) {
     // insert forgot every locked principal's current state, 307 / 163 while
     // the founder's identity row was read once per policy check, and
     // 300 / 156 while each seeded document's create re-read its stored head,
-    // its absent latest epoch, and the bundle targets it had inserted.
+    // its absent latest epoch, and the bundle targets it had inserted. The
+    // full shape measured 282 while each container create loaded its parent
+    // row a second time.
     expect(counter.statements).toBeLessThanOrEqual(
-      (full ? 282 : 150) + (getDefaultApiDatabaseKind() === "postgres" ? 2 : 0),
+      (full ? 280 : 150) + (getDefaultApiDatabaseKind() === "postgres" ? 2 : 0),
     );
   });
 }

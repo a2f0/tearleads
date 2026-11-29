@@ -52,7 +52,7 @@ export async function createProvisioningVerifiedContext(input: {
     executor: input.tx,
     manifestHeadByContainerId: new Map(),
     organizationBuiltinGrantSubjectsById: new Map(),
-    verifiedLiveContainerOrgs: new Map(),
+    verifiedLiveContainers: new Map(),
     verifiedManifestByHash: new Map([
       [input.rootManifest.manifestHash, input.rootManifest],
     ]),

@@ -13,6 +13,7 @@ import type {
 } from "@tearleads/validators/request";
 import type { ContainerMutationResponse } from "@tearleads/validators/response";
 import type { getCurrentAccessManifestHead } from "../../../access/read/accessManifestStore";
+import type { LiveContainerRow } from "../liveContainerRows";
 import type { ContainerWriterProjectionContext } from "../writerProjection/types";
 
 export type { ApiDatabase };
@@ -88,8 +89,12 @@ export interface ContainerMutationContext {
   readonly organizationBuiltinGrantSubjectsById?:
     | Map<string, OrganizationBuiltinGrantSubjects>
     | undefined;
-  /** Live container -> organizationId proved after the current lock boundary. */
-  readonly verifiedLiveContainerOrgs?: Map<string, string> | undefined;
+  /**
+   * Live container rows (organization and depth) read after the current lock
+   * boundary. The organization lock every structural mutation takes keeps
+   * them current until this transaction changes the tree itself.
+   */
+  readonly verifiedLiveContainers?: Map<string, LiveContainerRow> | undefined;
   /** Verified principal policies already proved under this transaction's locks. */
   readonly verifiedPrincipalPolicies?:
     | readonly PrincipalPolicyAuthorization[]

@@ -7,7 +7,7 @@ path has depths zero through 99.
 
 | Model action or predicate | Production seam |
 | --- | --- |
-| `Create` / `GuardCreateDepth` | `persistCreatedContainerStructure` checks `assertContainerDepth` before insertion |
+| `Create` / `GuardCreateDepth` | `persistCreatedContainerStructure` checks `assertContainerDepth` before insertion, against the parent row the transaction read under the organization lock |
 | `Move` / `GuardMoveDepth` | `persistContainerStructure` checks the destination in `assertContainerMoveDepth` |
 | `Subtree` / `GuardSubtreeDepth` | `assertContainerMoveDepth` walks descendants and checks the deepest resulting depth |
 | `HonestReadsAvailable` | `MAX_CONTAINER_PATH_LENGTH` bounds `loadContainerAccessPath` and `assertContainerChildPathFits` |

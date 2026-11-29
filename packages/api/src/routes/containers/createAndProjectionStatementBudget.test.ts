@@ -68,10 +68,11 @@ test("container create and writer projections stay within their statement budget
     // re-read the organization state; 19 / 21 / 21, 33 / 35 / 35, and
     // 44 / 46 / 46 after.
     // Acknowledged by hash, so no KEK history read (Postgres 47 -> 46).
-    // The create now measures 32 on PGlite and two more on Postgres: 33 while
-    // it read its stored manifest back for the verification marker.
+    // The create now measures 31 on PGlite and two more on Postgres: 33 while
+    // it read its stored manifest back for the verification marker, and 32
+    // while it loaded the parent row its path check had read under the lock.
     expect(create.statements).toBeLessThanOrEqual(
-      32 + (getDefaultApiDatabaseKind() === "postgres" ? 2 : 0),
+      31 + (getDefaultApiDatabaseKind() === "postgres" ? 2 : 0),
     );
     console.info("writer-projections", {
       create: create.statements,

@@ -94,14 +94,15 @@ test.each([false, true])(
       // 60 / 54 (seeded / not) while the container and its metadata document
       // each read their stored manifest back for the verification marker;
       // 58 / 52 while the metadata document's create re-read its stored
-      // head, its absent latest epoch, and the bundle targets it inserted.
+      // head, its absent latest epoch, and the bundle targets it inserted;
+      // 55 / 49 while the container create loaded its parent row again.
       expect(counter.statements).toBeLessThanOrEqual(
-        55 + (getDefaultApiDatabaseKind() === "postgres" ? 2 : 0),
+        54 + (getDefaultApiDatabaseKind() === "postgres" ? 2 : 0),
       );
     } else {
       expect(await unseededTouchCount(queries, document.id)).toBe(1);
       expect(counter.statements).toBeLessThanOrEqual(
-        49 + (getDefaultApiDatabaseKind() === "postgres" ? 2 : 0),
+        48 + (getDefaultApiDatabaseKind() === "postgres" ? 2 : 0),
       );
     }
   },
