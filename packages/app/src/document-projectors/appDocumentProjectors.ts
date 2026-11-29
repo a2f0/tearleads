@@ -18,6 +18,7 @@ import { noteDocumentProjectorDefinition } from "../document-types/note/noteDocu
 import { passcodeDocumentProjectorDefinition } from "../document-types/passcode/passcodeDocumentDefinition";
 import { passportDocumentProjectorDefinition } from "../document-types/passport/passportDocumentDefinition";
 import { pdfDocumentProjectorDefinition } from "../document-types/pdf/pdfDocumentDefinition";
+import { todoListDocumentProjectorDefinition } from "../document-types/todo-list/todoListDocumentDefinition";
 import { toolDocumentProjectorDefinition } from "../document-types/tool/toolDocumentDefinition";
 import type { AppDocumentProjectorDefinition } from "../document-types/types";
 import { vehicleDocumentProjectorDefinition } from "../document-types/vehicle/vehicleDocumentDefinition";
@@ -62,6 +63,7 @@ export const APP_DOCUMENT_TYPE_PROJECTOR_DEFINITIONS: ReadonlyArray<AppDocumentP
     eyeglassPrescriptionDocumentProjectorDefinition,
     medicationDocumentProjectorDefinition,
     weightDocumentProjectorDefinition,
+    todoListDocumentProjectorDefinition,
     toolDocumentProjectorDefinition,
     applianceDocumentProjectorDefinition,
     vehicleDocumentProjectorDefinition,

@@ -270,7 +270,7 @@
     "src/stores/documents/documentStore/rows.store.test.ts": 167,
     "src/providers/db/localBackupCrossTab.test.ts": 163,
     "src/mini-apps/explorer/detail/ExplorerAttributionHydrationLedger.test.tsx": 159,
-    "src/mini-apps/explorer/hooks/useExplorerOrganizationReadModelDemand.test.tsx": 159,
+    "src/providers/sdk/useOrganizationReadModelDemand.test.tsx": 159,
     "src/stores/contacts/useCurrentSelfContactIdentity.test.tsx": 159,
     "src/stores/documents/documentStore/sync.poisonAttachment.test.ts": 159,
     "src/mini-apps/contacts/ContactsSidebar.test.tsx": 157,

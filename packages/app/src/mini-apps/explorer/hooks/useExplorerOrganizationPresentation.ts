@@ -9,6 +9,10 @@ import {
 import { type RefObject, useCallback, useLayoutEffect, useRef } from "react";
 import type { RuntimeSnapshot } from "../../../providers/sdk/TearleadsProvider";
 import { useTearleads } from "../../../providers/sdk/TearleadsProvider";
+import {
+  type OrganizationReadModelDemandScope,
+  useOrganizationReadModelDemand,
+} from "../../../providers/sdk/useOrganizationReadModelDemand";
 import { useTearleadsExternalStoreSnapshot } from "../../../providers/sdk/useTearleadsSubscription";
 import { useDeviceFirstContainerContents } from "../../../stores/device-first/DeviceFirstProvider";
 import {
@@ -22,10 +26,6 @@ import {
   selectExplorerAttributionHydrationTargetsForDocument,
 } from "./explorerAttributionReadModel";
 import { useExplorerAttributionUserLabels } from "./useExplorerAttributionUserLabels";
-import {
-  type ExplorerOrganizationReadModelScope,
-  useExplorerOrganizationReadModelDemand,
-} from "./useExplorerOrganizationReadModelDemand";
 
 interface AttributionHydrationScope {
   readonly active: boolean;
@@ -455,7 +455,7 @@ export function useExplorerOrganizationPresentation(input: {
     typeof useExplorerAttributionUserLabels
   >;
   readonly revision: number;
-  readonly scope: ExplorerOrganizationReadModelScope | null;
+  readonly scope: OrganizationReadModelDemandScope | null;
 } {
   // Roster profile names label writers in document info and history, and
   // share recipients and user grants in container info.
@@ -463,7 +463,7 @@ export function useExplorerOrganizationPresentation(input: {
     input.view === "container-info" ||
     input.view === "document-info" ||
     input.view === "document-history";
-  const demand = useExplorerOrganizationReadModelDemand({
+  const demand = useOrganizationReadModelDemand({
     appData: input.appData,
     enabled: labelsPeople,
   });
