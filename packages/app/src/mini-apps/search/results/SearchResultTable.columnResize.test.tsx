@@ -362,6 +362,32 @@ describe("SearchResultTable column menu", () => {
     ).not.toBeNull();
   });
 
+  test("turning Type off drops its heading and cells and remembers the choice", () => {
+    const view = renderSearchTable();
+    expect(view.getByText("Note")).toBeTruthy();
+
+    toggleColumn(
+      view,
+      `${SEARCH_LABELS.typeColumn} ${SEARCH_LABELS.columnsMenuStateOn}`,
+    );
+
+    expect(
+      view.queryByRole("columnheader", { name: SEARCH_LABELS.typeColumn }),
+    ).toBeNull();
+    expect(view.queryByText("Note")).toBeNull();
+    expect(colWidths(view.container)).toEqual([
+      "",
+      MINI_APP_TABLE_DATE_COLUMN_WIDTH,
+      "var(--mini-app-row-actions-column-width, 2.25rem)",
+    ]);
+    expect(
+      JSON.parse(
+        globalThis.localStorage.getItem(SEARCH_HIDDEN_COLUMNS_STORAGE_KEY) ??
+          "null",
+      ),
+    ).toEqual(["folder", "sync", "type"]);
+  });
+
   test("folded search table has no column menu", () => {
     const view = renderSearchTable({ compact: true });
 
