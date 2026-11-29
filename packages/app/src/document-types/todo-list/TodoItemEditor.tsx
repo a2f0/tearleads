@@ -179,7 +179,7 @@ export function TodoItemEditor(props: TodoItemEditorProps) {
           />
         </EditorField>
       </div>
-      {props.isSubtask ? null : (
+      {props.isSubtask || item.completed ? null : (
         <TodoQuickAdd
           disabled={false}
           label={`New subtask of ${item.text || "this item"}`}

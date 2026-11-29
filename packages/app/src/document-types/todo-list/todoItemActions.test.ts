@@ -211,3 +211,26 @@ test("clearing completed items keeps open work", () => {
       .sort(),
   ).toEqual(["done-sub", "p"]);
 });
+
+test("no open work is put under a completed item", () => {
+  const done = "2026-11-27T08:00:00.000Z";
+  const model = todoModel([
+    todoRow("p", { completedAt: done, order: "V", text: "Pack" }),
+    todoRow("s", {
+      completedAt: done,
+      order: "G",
+      parentId: "p",
+      text: "Socks",
+    }),
+    todoRow("q", { order: "k", text: "Water plants" }),
+  ]);
+  // Reopening a subtask of a done item reopens the item with it.
+  expect(updates(planToggleCompletion(model, "s", NOW))).toEqual([
+    ["s", { completedAt: "" }],
+    ["p", { completedAt: "" }],
+  ]);
+  // A done item is neither a parent to nest under nor one to add beneath.
+  expect(todoParentCandidates(model, "q")).toEqual([]);
+  expect(planSetParent(model, "q", "p")).toEqual([]);
+  expect(planAddItem(model, { parentId: "p", text: "Charger" })).toBeNull();
+});

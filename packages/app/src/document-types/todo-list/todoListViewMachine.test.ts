@@ -27,10 +27,17 @@ const access = (canWrite: boolean): TodoListViewEvent => ({
   canWrite,
   type: "write-access-changed",
 });
+// One item stays completed unless a case says otherwise.
 const items = (...ids: string[]): TodoListViewEvent => ({
+  completedCount: 1,
   itemIds: new Set(ids),
   type: "items-changed",
 });
+const nothingCompleted: TodoListViewEvent = {
+  completedCount: 0,
+  itemIds: new Set(["a"]),
+  type: "items-changed",
+};
 
 test("the view starts locked without write access", () => {
   expect(initialTodoListViewState(true)).toEqual(BROWSING);
@@ -53,6 +60,7 @@ test("legal transitions follow the table", () => {
     [CLEARING, settled, BROWSING],
     [EDITING_A, items("b"), BROWSING],
     [DELETING_A, items("b"), BROWSING],
+    [CLEARING, nothingCompleted, BROWSING],
     [BROWSING, access(false), LOCKED],
     [EDITING_A, access(false), LOCKED],
     [DELETING_A, access(false), LOCKED],
@@ -84,6 +92,8 @@ test("events that do not apply leave the state as it is", () => {
     [CLEARING, open("a")],
     [CLEARING, deleteA],
     [CLEARING, items()],
+    [EDITING_A, nothingCompleted],
+    [DELETING_A, nothingCompleted],
   ];
   for (const [state, event] of ignored) {
     expect(transitionTodoListView(state, event)).toBe(state);

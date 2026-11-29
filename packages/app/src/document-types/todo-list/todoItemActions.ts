@@ -63,7 +63,16 @@ export function planToggleCompletion(
   const item = model.itemsById.get(id);
   if (!item) return [];
   if (item.completed) {
-    return [update(id, { [TODO_ITEM_FIELDS.completedAt]: "" })];
+    // Reopening a subtask of a done item reopens the item too, so the open
+    // subtask does not stay folded under Done.
+    const rootId = model.rootIdOf(id);
+    const root = rootId === null ? undefined : model.itemsById.get(rootId);
+    return [
+      update(id, { [TODO_ITEM_FIELDS.completedAt]: "" }),
+      ...(root?.completed
+        ? [update(root.id, { [TODO_ITEM_FIELDS.completedAt]: "" })]
+        : []),
+    ];
   }
 
   const completedAt = now.toISOString();
@@ -101,7 +110,8 @@ const NEW_ITEM_PLACEHOLDER_ID = "\0new";
 /**
  * A new item at the end of its siblings: the top-level items, or the subtasks
  * of `parentId` when that names a top-level item. A parent that is itself a
- * subtask (or gone) is refused so the list stays one level deep. `after` is
+ * subtask (or gone) is refused so the list stays one level deep, and so is a
+ * completed parent, so no open work is added under Done. `after` is
  * the last key this view handed out among those siblings: an add whose row has
  * not reached the model yet must still sort before the next one.
  */
@@ -118,7 +128,10 @@ export function planAddItem(
   if (text.length === 0) return null;
   const parentId = input.parentId ?? "";
   const parent = model.itemsById.get(parentId);
-  if (parentId !== "" && (!parent || model.rootIdOf(parentId) !== null)) {
+  if (
+    parentId !== "" &&
+    (!parent || parent.completed || model.rootIdOf(parentId) !== null)
+  ) {
     return null;
   }
   const siblings = parent ? subtasksOf(model, parent) : topLevelItems(model);
@@ -191,7 +204,10 @@ export function todoParentCandidates(
   const item = model.itemsById.get(id);
   if (!item || (model.rootIdOf(id) === null && subtasksOf(model, item).length))
     return [];
-  return topLevelItems(model).filter((candidate) => candidate.id !== id);
+  // A completed item takes no subtasks: open work would fold under Done.
+  return topLevelItems(model).filter(
+    (candidate) => candidate.id !== id && !candidate.completed,
+  );
 }
 
 /**

@@ -63,7 +63,7 @@ export function useTodoListController(input: {
   const { applyWrites, canWrite, currentAuthorId, model } = todo;
   const assignees = useTodoAssigneeRoster(currentAuthorId);
   const isEditing = useListEditing(canWrite, todo.ready, input.initialEditing);
-  const [view, dispatch] = useTodoListView(canWrite, model.itemsById);
+  const [view, dispatch] = useTodoListView(canWrite, model);
   const fields = useMemo(
     () => readTodoListFieldValues(todo.structuredFields),
     [todo.structuredFields],

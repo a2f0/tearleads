@@ -11,15 +11,16 @@
  * open in the editor while a confirmation for another is up, and an item
  * deleted by another peer closes whatever pointed at it. A confirmation reads
  * its counts from the live list, so what it says is what confirming removes
- * even after another peer changes the list behind it.
+ * even after another peer changes the list behind it, and a clear
+ * confirmation closes once nothing is left to clear.
  *
- * | state \ event     | edit-opened | edit-closed | delete-requested  | clear-requested  | confirmation-settled | items-changed (target gone) | write access gained | write access lost |
- * | ----------------- | ----------- | ----------- | ----------------- | ---------------- | -------------------- | --------------------------- | ------------------- | ----------------- |
- * | locked            | (same)      | (same)      | (same)            | (same)           | (same)               | (same)                      | browsing            | (same)            |
- * | browsing          | editing     | (same)      | confirming-delete | confirming-clear | (same)               | (same)                      | (same)              | locked            |
- * | editing           | editing     | browsing    | confirming-delete | confirming-clear | (same)               | browsing                    | (same)              | locked            |
- * | confirming-delete | (same)      | (same)      | (same)            | (same)           | browsing             | browsing                    | (same)              | locked            |
- * | confirming-clear  | (same)      | (same)      | (same)            | (same)           | browsing             | (same)                      | (same)              | locked            |
+ * | state \ event     | edit-opened | edit-closed | delete-requested  | clear-requested  | confirmation-settled | items-changed                | write access gained | write access lost |
+ * | ----------------- | ----------- | ----------- | ----------------- | ---------------- | -------------------- | ---------------------------- | ------------------- | ----------------- |
+ * | locked            | (same)      | (same)      | (same)            | (same)           | (same)               | (same)                       | browsing            | (same)            |
+ * | browsing          | editing     | (same)      | confirming-delete | confirming-clear | (same)               | (same)                       | (same)              | locked            |
+ * | editing           | editing     | browsing    | confirming-delete | confirming-clear | (same)               | browsing if the item is gone | (same)              | locked            |
+ * | confirming-delete | (same)      | (same)      | (same)            | (same)           | browsing             | browsing if the item is gone | (same)              | locked            |
+ * | confirming-clear  | (same)      | (same)      | (same)            | (same)           | browsing             | browsing if none completed   | (same)              | locked            |
  */
 export type TodoListViewState =
   | { readonly status: "browsing" }
@@ -35,6 +36,7 @@ export type TodoListViewEvent =
   | { readonly type: "edit-closed" }
   | { readonly itemId: string; readonly type: "edit-opened" }
   | {
+      readonly completedCount: number;
       readonly itemIds: ReadonlySet<string>;
       readonly type: "items-changed";
     }
@@ -81,7 +83,11 @@ function onEditOpened(
 function onItemsChanged(
   state: TodoListViewState,
   itemIds: ReadonlySet<string>,
+  completedCount: number,
 ): TodoListViewState {
+  if (state.status === "confirming-clear") {
+    return completedCount === 0 ? BROWSING : state;
+  }
   const target =
     state.status === "editing" || state.status === "confirming-delete"
       ? state.itemId
@@ -110,7 +116,7 @@ export function transitionTodoListView(
     case "confirmation-settled":
       return isConfirming(state) ? BROWSING : state;
     case "items-changed":
-      return onItemsChanged(state, event.itemIds);
+      return onItemsChanged(state, event.itemIds, event.completedCount);
     default: {
       const unreachable: never = event;
       throw new Error(`Unknown to-do list view event ${String(unreachable)}`);
