@@ -40,10 +40,10 @@ store/query contracts; there is no new package entry point or schema column.
 
 ## Document icons
 
-`DocumentStore.setIcon(icon, options)` writes or clears the optional custom icon
-slug in the document's Loro `metadata` map (`null` deletes the key so kind
-defaults are never stored) and projects it onto `document_projections.icon`
-(local SQLite schema migration v19). `DocumentSnapshot.icon`,
+`DocumentStore.setIcon(icon, options)` sets or clears the optional icon id
+(`<pack>:<name>`; bare slugs read as none) in Loro `metadata` (`null` deletes
+the key: defaults are never stored) and projects it onto
+`document_projections.icon` (local SQLite migration v19). `DocumentSnapshot.icon`,
 `DocumentSummary.icon`, `ContainerItemRow`, `ContainerDocumentSidebarRow`,
 `DocumentSearchResultRow`, `DocumentInfo.local`, and `BlobInfoDocumentReference`
 expose the projected icon. Adding required `setIcon` on `DocumentStore` and

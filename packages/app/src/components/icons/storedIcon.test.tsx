@@ -49,9 +49,9 @@ describe("themed icons", () => {
     expect(phosphor.container.querySelector("svg path")).not.toBeNull();
     phosphor.unmount();
 
-    const test = render(withActivePack(TEST_PACK, <TrashIcon size={12} />));
-    expect(drawn(test)).toEqual({ glyph: "trash", pack: "test" });
-    expect(test.container.querySelector("svg")?.getAttribute("width")).toBe(
+    const testView = render(withActivePack(TEST_PACK, <TrashIcon size={12} />));
+    expect(drawn(testView)).toEqual({ glyph: "trash", pack: "test" });
+    expect(testView.container.querySelector("svg")?.getAttribute("width")).toBe(
       "12",
     );
   });

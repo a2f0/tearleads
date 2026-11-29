@@ -1,13 +1,14 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { RocketLaunchIcon } from "@phosphor-icons/react/dist/csr/RocketLaunch";
 import { cleanup, render } from "@testing-library/react";
+import type { ReactElement } from "react";
 import { filterIconCatalog, loadIconCatalog } from "../../iconCatalog";
 import { ICON_NAMES } from "../../iconNames";
 import { PHOSPHOR_ICON_PACK } from "./phosphorPack";
 
 afterEach(cleanup);
 
-function renderedPath(element: React.ReactElement): string | null | undefined {
+function renderedPath(element: ReactElement): string | null | undefined {
   const view = render(element);
   const path = view.container.querySelector("svg path")?.getAttribute("d");
   view.unmount();
