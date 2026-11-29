@@ -455,9 +455,7 @@ test("non-admins see a read-only icon tab without icon editing controls", async 
     expect(view.getByText("Local Details")).toBeTruthy();
   });
   openIconTab(view);
-  expect(
-    view.getByText("Only folder admins can change this folder's icon."),
-  ).toBeTruthy();
+  expect(view.getByText("This folder's icon cannot be changed.")).toBeTruthy();
   expect(view.queryByRole("searchbox", { name: "Search icons" })).toBeNull();
   expect(view.queryByRole("button", { name: "Use Default" })).toBeNull();
 });

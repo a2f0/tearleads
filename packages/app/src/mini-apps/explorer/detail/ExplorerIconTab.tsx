@@ -49,6 +49,7 @@ export function ExplorerIconTab(props: ExplorerIconTabProps) {
     loadingCatalog: EXPLORER_LABELS.iconPickerLoadingStatus,
     readOnlyNotice: props.readOnlyNotice,
     resetAction: EXPLORER_LABELS.iconPickerResetAction,
+    retryAction: EXPLORER_LABELS.iconPickerRetryAction,
     savingStatus: EXPLORER_LABELS.iconPickerSavingStatus,
     searchLabel: EXPLORER_LABELS.iconPickerSearchLabel,
     searchPlaceholder: EXPLORER_LABELS.iconPickerSearchPlaceholder,

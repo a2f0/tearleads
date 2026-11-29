@@ -5,11 +5,15 @@ import type {
   DocumentSnapshot,
   DocumentStore,
 } from "@tearleads/client-sdk";
-import { cleanup, fireEvent, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, waitFor } from "@testing-library/react";
+import { createElement } from "react";
 import type { DocumentAvatarSource } from "../../../../document-types/shared/avatar/documentAvatarSource";
+import type { SetExplorerDocumentIconResult } from "../../../../stores/explorer/useSetExplorerDocumentIcon";
+import { ExplorerDocumentInfoPanel } from "./ExplorerDocumentInfoPanel";
 import {
   documentInfo,
   documentSummary,
+  panelProps,
   renderDocumentInfoPanel,
 } from "./ExplorerDocumentInfoPanel.testFixtures";
 
@@ -197,9 +201,7 @@ test("read-only and trashed documents show a read-only icon tab", async () => {
   await readOnlyView.findByText("General Details");
   openIconTab(readOnlyView);
   expect(
-    readOnlyView.getByText(
-      "You do not have permission to change this document's icon.",
-    ),
+    readOnlyView.getByText("This document's icon cannot be changed."),
   ).toBeTruthy();
   expect(
     readOnlyView.queryByRole("searchbox", { name: "Search icons" }),
@@ -222,9 +224,7 @@ test("read-only and trashed documents show a read-only icon tab", async () => {
   await trashedView.findByText("General Details");
   openIconTab(trashedView);
   expect(
-    trashedView.getByText(
-      "You do not have permission to change this document's icon.",
-    ),
+    trashedView.getByText("This document's icon cannot be changed."),
   ).toBeTruthy();
   expect(
     trashedView.queryByRole("searchbox", { name: "Search icons" }),
@@ -325,4 +325,57 @@ test("photo-capable document without an avatar renders its custom icon in the in
       "This document has an avatar photo, which takes precedence over its assigned icon.",
     ),
   ).toBeNull();
+});
+
+test("a stale icon save resolving after navigating A -> B -> A does not override A's icon", async () => {
+  const pendingSave = Promise.withResolvers<SetExplorerDocumentIconResult>();
+  const summaryA = { ...documentSummary, icon: null, id: "local-doc-a" };
+  const summaryB = { ...documentSummary, icon: "star", id: "local-doc-b" };
+  const setDocumentIcon = () => pendingSave.promise;
+
+  const view = renderDocumentInfoPanel({
+    fallbackDocumentSummary: summaryA,
+    loadDocumentSummary: async () => summaryA,
+    localId: "local-doc-a",
+    setDocumentIcon,
+  });
+
+  await view.findByText("General Details");
+  openIconTab(view);
+  await pickBundledIcon(view, "rocket launch", "Rocket Launch");
+
+  // Navigate A -> B -> A while the first save is still in flight.
+  view.rerender(
+    createElement(
+      ExplorerDocumentInfoPanel,
+      panelProps({
+        fallbackDocumentSummary: summaryB,
+        loadDocumentSummary: async () => summaryB,
+        localId: "local-doc-b",
+        setDocumentIcon,
+      }),
+    ),
+  );
+  view.rerender(
+    createElement(
+      ExplorerDocumentInfoPanel,
+      panelProps({
+        fallbackDocumentSummary: summaryA,
+        loadDocumentSummary: async () => summaryA,
+        localId: "local-doc-a",
+        setDocumentIcon,
+      }),
+    ),
+  );
+
+  // Resolve the stale save from the earlier A visit; A's header must stay at "note".
+  await act(async () => {
+    pendingSave.resolve({
+      icon: "rocket-launch",
+      saved: true,
+      summary: { ...summaryA, icon: "rocket-launch" },
+    });
+  });
+
+  expect(getHeaderIcon(view)).toBe("note");
 });

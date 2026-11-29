@@ -1,12 +1,15 @@
-// The root package's postinstall. After `bun install`, it installs the tracked
-// Git hooks in a checkout that has none of them, so a fresh clone gets the
-// push gate without a separate setup step.
+// The root package's postinstall. After `bun install`, it generates the
+// gitignored app bundled icon catalog in every checkout (including CI) and
+// installs the tracked Git hooks in a local checkout that has none, so a fresh
+// clone gets icon build artifacts and the push gate without a separate setup
+// step.
 //
-// It never replaces installed hooks: they can come from a newer branch, and
-// reinstalling from an older one can restore a hook that predates a push-gate
-// guard. Installed hooks that differ from this branch's, and hooks that block
-// an install, get a warning instead. It never fails the install; CI, a copy
-// without its own Git directory, and an install without agent-tool skip it.
+// Hook installation never replaces installed hooks: they can come from a newer
+// branch, and reinstalling from an older one can restore a hook that predates a
+// push-gate guard. Installed hooks that differ from this branch's, and hooks
+// that block an install, get a warning instead. Hook installation skips CI,
+// copies without their own Git directory, and installs without agent-tool, and
+// postinstall never fails the install.
 
 import { existsSync } from "node:fs";
 import { join } from "node:path";

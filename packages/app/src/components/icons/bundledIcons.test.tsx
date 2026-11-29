@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
+import { RocketLaunchIcon } from "@phosphor-icons/react/dist/csr/RocketLaunch";
 import { cleanup, render, waitFor } from "@testing-library/react";
 import {
   BundledIconGlyph,
@@ -53,12 +54,28 @@ describe("bundledIcons", () => {
     expect(getBundledIconComponent("rocket-launch")).toBe(RocketIcon);
     expect(getBundledIconComponent("missing-slug")).toBeNull();
 
+    const realRegular = render(<RocketLaunchIcon size={20} weight="regular" />);
+    const expectedRegularPath = realRegular.container
+      .querySelector("svg path")
+      ?.getAttribute("d");
+    realRegular.unmount();
+
+    const realLight = render(<RocketLaunchIcon size={32} weight="light" />);
+    const expectedLightPath = realLight.container
+      .querySelector("svg path")
+      ?.getAttribute("d");
+    realLight.unmount();
+
+    expect(expectedRegularPath).toBeTruthy();
+    expect(expectedLightPath).toBeTruthy();
+    expect(expectedRegularPath).not.toBe(expectedLightPath);
+
     const regularRender = render(<RocketIcon size={20} weight="regular" />);
     await waitFor(() => {
       const regularPath = regularRender.container
         .querySelector("svg path")
         ?.getAttribute("d");
-      expect(regularPath).toBe(descriptor.regularPath);
+      expect(regularPath).toBe(expectedRegularPath);
     });
     regularRender.unmount();
 
@@ -73,7 +90,7 @@ describe("bundledIcons", () => {
     const lightPath = lightRender.container
       .querySelector("svg path")
       ?.getAttribute("d");
-    expect(lightPath).toBe(descriptor.lightPath);
+    expect(lightPath).toBe(expectedLightPath);
     expect(lightRender.container.querySelector("svg title")?.textContent).toBe(
       "Rocket Launch",
     );

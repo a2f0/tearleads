@@ -13,14 +13,10 @@ const CATALOG_OUTPUT_ARTIFACT = new URL(
   "../src/components/icons/generatedBundledIcons.ts",
   import.meta.url,
 );
-const CATALOG_OUTPUT_LABEL =
-  "packages/app/src/components/icons/generatedBundledIcons.ts";
 const SLUGS_OUTPUT_ARTIFACT = new URL(
   "../src/components/icons/generatedBundledIconSlugs.ts",
   import.meta.url,
 );
-const SLUGS_OUTPUT_LABEL =
-  "packages/app/src/components/icons/generatedBundledIconSlugs.ts";
 
 function compareAscii(left: string, right: string): number {
   if (left < right) return -1;
@@ -137,9 +133,8 @@ function renderGeneratedSlugsSource(
   ].join("\n");
 }
 
-const args = process.argv.slice(2);
-if (args.length > 1 || (args.length === 1 && args[0] !== "--check")) {
-  throw new Error("Usage: bun scripts/generateBundledIcons.ts [--check]");
+if (process.argv.slice(2).length > 0) {
+  throw new Error("Usage: bun scripts/generateBundledIcons.ts");
 }
 
 const entries = loadPhosphorEntries();
@@ -147,41 +142,26 @@ const outputs = [
   {
     artifact: CATALOG_OUTPUT_ARTIFACT,
     expectedSource: renderGeneratedSource(entries),
-    label: CATALOG_OUTPUT_LABEL,
   },
   {
     artifact: SLUGS_OUTPUT_ARTIFACT,
     expectedSource: renderGeneratedSlugsSource(entries),
-    label: SLUGS_OUTPUT_LABEL,
   },
 ];
 
-if (args[0] === "--check") {
-  for (const output of outputs) {
-    const file = Bun.file(output.artifact);
-    const actual = (await file.exists()) ? await file.text() : undefined;
-    if (actual !== output.expectedSource) {
-      console.error(
-        `${output.label} stale; run \`bun run generate:icons\` to regenerate it.`,
-      );
-      process.exitCode = 1;
-    }
+let wroteCount = 0;
+for (const output of outputs) {
+  const file = Bun.file(output.artifact);
+  const actual = (await file.exists()) ? await file.text() : undefined;
+  if (actual !== output.expectedSource) {
+    await Bun.write(output.artifact, output.expectedSource);
+    wroteCount += 1;
   }
+}
+if (wroteCount === 0) {
+  console.log(`Bundled icon artifacts up to date (${entries.length} icons)`);
 } else {
-  let wroteCount = 0;
-  for (const output of outputs) {
-    const file = Bun.file(output.artifact);
-    const actual = (await file.exists()) ? await file.text() : undefined;
-    if (actual !== output.expectedSource) {
-      await Bun.write(output.artifact, output.expectedSource);
-      wroteCount += 1;
-    }
-  }
-  if (wroteCount === 0) {
-    console.log(`Bundled icon artifacts up to date (${entries.length} icons)`);
-  } else {
-    console.log(
-      `Generated ${wroteCount} bundled icon artifact(s) (${entries.length} icons)`,
-    );
-  }
+  console.log(
+    `Generated ${wroteCount} bundled icon artifact(s) (${entries.length} icons)`,
+  );
 }

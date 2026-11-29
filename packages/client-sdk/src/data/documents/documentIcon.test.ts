@@ -11,8 +11,19 @@ import {
 } from "./documentIcon";
 import { createPendingUpdateFields } from "./documentSync";
 
-test("normalizeStoredDocumentIcon trims non-empty strings and clears blank values", () => {
-  expect(normalizeStoredDocumentIcon("  star  ")).toBe("star");
+test("normalizeStoredDocumentIcon normalizes valid slugs and rejects invalid or oversized values", () => {
+  expect(normalizeStoredDocumentIcon("  Star  ")).toBe("star");
+  expect(normalizeStoredDocumentIcon("  Rocket-Launch ")).toBe("rocket-launch");
+  expect(normalizeStoredDocumentIcon("number-circle-1")).toBe(
+    "number-circle-1",
+  );
+  expect(normalizeStoredDocumentIcon("a".repeat(64))).toBe("a".repeat(64));
+  expect(normalizeStoredDocumentIcon("a".repeat(65))).toBeNull();
+  expect(normalizeStoredDocumentIcon("has spaces")).toBeNull();
+  expect(normalizeStoredDocumentIcon("bad/slug")).toBeNull();
+  expect(normalizeStoredDocumentIcon("-leading-dash")).toBeNull();
+  expect(normalizeStoredDocumentIcon("double--dash")).toBeNull();
+  expect(normalizeStoredDocumentIcon("<svg>")).toBeNull();
   expect(normalizeStoredDocumentIcon("")).toBeNull();
   expect(normalizeStoredDocumentIcon("   ")).toBeNull();
   expect(normalizeStoredDocumentIcon(null)).toBeNull();

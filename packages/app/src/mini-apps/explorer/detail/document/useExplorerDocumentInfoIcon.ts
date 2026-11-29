@@ -20,7 +20,6 @@ type SavedIconOverrideState =
   | {
       readonly baseStoredIcon: string | null;
       readonly icon: string | null;
-      readonly requestId: number;
       readonly status: "override";
     };
 
@@ -30,7 +29,6 @@ type SavedIconOverrideEvent =
       readonly baseStoredIcon: string | null;
       readonly currentStoredIcon: string | null;
       readonly icon: string | null;
-      readonly requestId: number;
       readonly type: "commit";
     }
   | { readonly storedIcon: string | null; readonly type: "sync-stored" };
@@ -54,7 +52,6 @@ function transitionSavedIconOverride(
       return {
         baseStoredIcon: event.baseStoredIcon,
         icon: event.icon,
-        requestId: event.requestId,
         status: "override",
       };
     case "sync-stored":
@@ -107,7 +104,6 @@ function useSavedIconOverrideState(localId: string, storedIcon: string | null) {
         baseStoredIcon: input.baseStoredIcon,
         currentStoredIcon: storedIconRef.current,
         icon: input.icon,
-        requestId: input.requestId,
         type: "commit",
       });
     },

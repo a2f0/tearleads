@@ -1,12 +1,26 @@
 import { expect, test } from "bun:test";
+import {
+  createDocument,
+  encodeVersionVector,
+  exportAllUpdates,
+  exportUpdatesSince,
+} from "@tearleads/loro";
 import { createTestExecSql } from "@tearleads/test-utils";
+import { writeStoredDocumentIcon } from "../../../../data/documents/documentIcon";
 import type { DocumentSummary } from "../../../../data/documents/documentSummary";
 import { sqlContainerContentsPersistence } from "../../../../data/persistence/container-contents/containerContentsPersistence";
 import { sqlDocumentsPersistence } from "../../../../data/persistence/documents/documentsPersistence";
 import { createContainerDocumentQueriesFromRuntime } from "../../../../workflows/container-contents/documentQueries";
 import { loadDocumentInfo } from "../../../../workflows/container-contents/info/documentInfo";
+import { searchLocalDocuments } from "../../../../workflows/container-contents/search/searchDocuments";
+import {
+  backfillDocumentSearchIndex,
+  ensureDocumentSearchSchema,
+} from "../../../../workflows/documents";
 import { openHistoryTestStore as openStore } from "../history/historyDurability.testFixtures";
-import { listPendingUpdates } from "../persistence";
+import { setDocumentText } from "../mutations";
+import { listPendingUpdates, persistDocument } from "../persistence";
+import { captureDocumentStoreSyncGeneration } from "../sync/syncGeneration";
 import { setDocumentStoreIcon } from "./iconMutation";
 
 const noop = () => undefined;
@@ -21,6 +35,19 @@ async function withDatabase(
   try {
     await sqlContainerContentsPersistence.ensureSchema(execSql);
     await sqlDocumentsPersistence.ensureSchema(execSql);
+    await sqlContainerContentsPersistence.saveContainer(
+      execSql,
+      {
+        effectiveAccessLevel: "admin",
+        icon: null,
+        id: "container",
+        metadataDocumentId: null,
+        name: "Root",
+        organizationId: "org-1",
+        parentId: null,
+      },
+      null,
+    );
     await run(execSql);
   } finally {
     close();
@@ -115,5 +142,128 @@ test("setDocumentStoreIcon refuses when read-only or when stillCurrent returns f
     }
     expect(await setDocumentStoreIcon(state, noop, "star")).toBe(false);
     expect(state.snapshot.icon).toBeNull();
+  });
+});
+
+test("unrelated text writes preserve an existing custom icon across projection and search", async () => {
+  await withDatabase("document-icon-unrelated-write", async (execSql) => {
+    await ensureDocumentSearchSchema(execSql);
+    const state = await openStore(
+      execSql,
+      "note-preserve",
+      sqlDocumentsPersistence,
+      "Launch plan\nInitial body",
+    );
+
+    expect(await setDocumentStoreIcon(state, noop, "rocket-launch")).toBe(true);
+    expect(state.snapshot.icon).toBe("rocket-launch");
+
+    // An ordinary text edit (which omits patch.icon) must preserve the stored icon.
+    await setDocumentText(state, noop, "Launch plan\nUpdated body after icon");
+    await state.writeChain;
+
+    expect(state.snapshot.icon).toBe("rocket-launch");
+    const queries = createContainerDocumentQueriesFromRuntime({
+      infra: { execSql },
+    });
+    expect((await queries.loadDocumentSummary("note-preserve"))?.icon).toBe(
+      "rocket-launch",
+    );
+    await backfillDocumentSearchIndex(execSql);
+    const search = await searchLocalDocuments({
+      execSql,
+      query: "Launch",
+      scope: { kind: "global" },
+    });
+    expect(search.rows).toHaveLength(1);
+    expect(search.rows[0]?.icon).toBe("rocket-launch");
+    const items = await queries.listContainerItemWindow({
+      containerId: "container",
+      limit: 10,
+      offset: 0,
+      sort: { direction: "asc", key: "name" },
+    });
+    const docRow = items.rows.find((row) => row.itemKind === "document");
+    expect(docRow?.icon).toBe("rocket-launch");
+  });
+});
+
+test("pulled peer updates setting and clearing metadata.icon update SQLite projections and search", async () => {
+  await withDatabase("document-icon-peer-sync", async (execSql) => {
+    await ensureDocumentSearchSchema(execSql);
+    const state = await openStore(
+      execSql,
+      "note-peer-sync",
+      sqlDocumentsPersistence,
+      "Orbital checklist\nStage one",
+    );
+    const localDoc = state.doc;
+    if (!localDoc) {
+      throw new Error("Expected initialized local Loro document.");
+    }
+
+    const peerDoc = await createDocument("peer-device");
+    try {
+      peerDoc.import(exportAllUpdates(localDoc));
+      const baseVersion = encodeVersionVector(peerDoc);
+
+      // Peer device sets a custom icon and exports the Loro delta.
+      expect(writeStoredDocumentIcon(peerDoc, "star")).toBe(true);
+      peerDoc.commit();
+      const setIconDelta = exportUpdatesSince(peerDoc, baseVersion);
+
+      // Local device imports the peer update and persists the projected record.
+      localDoc.import(setIconDelta);
+      const setGeneration = captureDocumentStoreSyncGeneration(state, localDoc);
+      if (!setGeneration) {
+        throw new Error("Expected active document store sync generation.");
+      }
+      await persistDocument(state, localDoc, {}, {}, setGeneration);
+
+      expect(state.snapshot.icon).toBe("star");
+      const queries = createContainerDocumentQueriesFromRuntime({
+        infra: { execSql },
+      });
+      expect((await queries.loadDocumentSummary("note-peer-sync"))?.icon).toBe(
+        "star",
+      );
+      await backfillDocumentSearchIndex(execSql);
+      const afterSetSearch = await searchLocalDocuments({
+        execSql,
+        query: "Orbital",
+        scope: { kind: "global" },
+      });
+      expect(afterSetSearch.rows[0]?.icon).toBe("star");
+
+      // Peer device clears the icon back to default (deletes metadata.icon).
+      const afterSetVersion = encodeVersionVector(peerDoc);
+      expect(writeStoredDocumentIcon(peerDoc, null)).toBe(true);
+      peerDoc.commit();
+      const clearIconDelta = exportUpdatesSince(peerDoc, afterSetVersion);
+
+      localDoc.import(clearIconDelta);
+      const clearGeneration = captureDocumentStoreSyncGeneration(
+        state,
+        localDoc,
+      );
+      if (!clearGeneration) {
+        throw new Error("Expected active document store sync generation.");
+      }
+      await persistDocument(state, localDoc, {}, {}, clearGeneration);
+
+      expect(state.snapshot.icon).toBeNull();
+      expect((await queries.loadDocumentSummary("note-peer-sync"))?.icon).toBe(
+        null,
+      );
+      await backfillDocumentSearchIndex(execSql);
+      const afterClearSearch = await searchLocalDocuments({
+        execSql,
+        query: "Orbital",
+        scope: { kind: "global" },
+      });
+      expect(afterClearSearch.rows[0]?.icon).toBeNull();
+    } finally {
+      peerDoc.free();
+    }
   });
 });

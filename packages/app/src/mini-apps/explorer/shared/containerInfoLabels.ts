@@ -3,8 +3,7 @@ export const EXPLORER_CONTAINER_INFO_LABELS = {
   // trigger apart from a same-named child row's.
   containerHeaderActionsLabel: "Folder actions",
   containerIconHeading: "Icon",
-  containerIconReadOnlyNotice:
-    "Only folder admins can change this folder's icon.",
+  containerIconReadOnlyNotice: "This folder's icon cannot be changed.",
   containerIconUpdateFailure: "Failed to update the folder icon.",
   containerInfoChooseGroupError: "Choose a group.",
   containerInfoChooseUserError: "Choose a user.",
@@ -97,6 +96,7 @@ export const EXPLORER_CONTAINER_INFO_LABELS = {
   iconPickerLoadFailure: "Failed to load the icon catalog.",
   iconPickerLoadingStatus: "Loading icons...",
   iconPickerResetAction: "Use Default",
+  iconPickerRetryAction: "Retry",
   iconPickerSavingStatus: "Saving icon...",
   iconPickerSearchLabel: "Search icons",
   iconPickerSearchPlaceholder: "Search icons...",

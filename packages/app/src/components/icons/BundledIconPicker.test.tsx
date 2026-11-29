@@ -18,6 +18,7 @@ const TEST_LABELS: BundledIconPickerLabels = {
   loadingCatalog: "Loading icons...",
   readOnlyNotice: "Icon is read-only.",
   resetAction: "Use Default",
+  retryAction: "Retry",
   savingStatus: "Saving icon...",
   searchLabel: "Search icons",
   searchPlaceholder: "Search icons...",

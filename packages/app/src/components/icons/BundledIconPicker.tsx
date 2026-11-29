@@ -24,6 +24,7 @@ import {
   BundledIconGlyph,
   filterBundledIcons,
   formatBundledIconLabel,
+  loadBundledIconCatalog,
   useBundledIconCatalog,
 } from "./bundledIcons";
 import "./BundledIconPicker.css";
@@ -49,6 +50,7 @@ export interface BundledIconPickerLabels {
   readonly loadingCatalog: string;
   readonly readOnlyNotice: string;
   readonly resetAction: string;
+  readonly retryAction: string;
   readonly savingStatus: string;
   readonly searchLabel: string;
   readonly searchPlaceholder: string;
@@ -292,9 +294,17 @@ function BundledIconCatalogEditor(props: {
 
   if (catalogState.status === "error") {
     return (
-      <MiniAppStatus role="alert" tone="error">
-        {labels.loadCatalogFailure}
-      </MiniAppStatus>
+      <>
+        <MiniAppStatus role="alert" tone="error">
+          {labels.loadCatalogFailure}
+        </MiniAppStatus>
+        <MiniAppButton
+          onClick={() => void loadBundledIconCatalog().catch(() => undefined)}
+          type="button"
+        >
+          {labels.retryAction}
+        </MiniAppButton>
+      </>
     );
   }
   if (catalogState.status !== "ready") {

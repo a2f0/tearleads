@@ -2,8 +2,7 @@ export const EXPLORER_DOCUMENT_INFO_LABELS = {
   documentIconAvatarPrecedenceNotice:
     "This document has an avatar photo, which takes precedence over its assigned icon.",
   documentIconHeading: "Icon",
-  documentIconReadOnlyNotice:
-    "You do not have permission to change this document's icon.",
+  documentIconReadOnlyNotice: "This document's icon cannot be changed.",
   documentIconUpdateFailure: "Failed to update the document icon.",
   documentInfoAccessEpochRow: "Access Epoch",
   documentInfoAccessStateHashRow: "Access State Hash",

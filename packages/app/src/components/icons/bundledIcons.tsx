@@ -110,7 +110,8 @@ export function useBundledIconCatalog(): BundledIconCatalogState {
     const sync = () => setState(getBundledIconCatalogSnapshot());
     const unsubscribe = subscribeBundledIconCatalog(sync);
     sync();
-    if (getBundledIconCatalogSnapshot().status === "idle") {
+    const currentStatus = getBundledIconCatalogSnapshot().status;
+    if (currentStatus === "idle" || currentStatus === "error") {
       void loadBundledIconCatalog().catch(() => undefined);
     }
     return unsubscribe;

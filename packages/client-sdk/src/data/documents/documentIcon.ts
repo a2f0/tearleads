@@ -2,14 +2,23 @@ import type { StructuredDocumentShape } from "./documentKinds";
 
 const DOCUMENT_METADATA_MAP_KEY = "metadata";
 const DOCUMENT_ICON_KEY = "icon";
+const MAX_DOCUMENT_ICON_LENGTH = 64;
+const DOCUMENT_ICON_SLUG_PATTERN = /^[a-z0-9]+(?:-[a-z0-9]+)*$/u;
 
 export function normalizeStoredDocumentIcon(value: unknown): string | null {
   if (typeof value !== "string") {
     return null;
   }
 
-  const normalized = value.trim();
-  return normalized.length > 0 ? normalized : null;
+  const normalized = value.trim().toLowerCase();
+  if (
+    normalized.length === 0 ||
+    normalized.length > MAX_DOCUMENT_ICON_LENGTH ||
+    !DOCUMENT_ICON_SLUG_PATTERN.test(normalized)
+  ) {
+    return null;
+  }
+  return normalized;
 }
 
 export function readStoredDocumentIcon(
