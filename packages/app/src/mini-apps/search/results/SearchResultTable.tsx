@@ -13,6 +13,7 @@ import {
 } from "../../../components/mini-app/keyboard/useKeyboardListNavigation";
 import {
   getMiniAppTableSortAria,
+  MINI_APP_TABLE_DATE_COLUMN_WIDTH,
   MiniAppRowActionsButton,
   MiniAppTable,
   MiniAppTableCell,
@@ -22,6 +23,7 @@ import {
   MiniAppTableSortButton,
   MiniAppTableText,
   miniAppRowActionsColumn,
+  useMiniAppColumnWidths,
 } from "../../../components/mini-app/MiniAppTable";
 import {
   getMiniAppVirtualFrameStyle,
@@ -40,8 +42,10 @@ import { SearchCompactSortHeader } from "./SearchCompactSortHeader";
 import { SearchHighlightedText } from "./SearchSnippet";
 import "../../../components/mini-app/item-view/MiniAppItemView.css";
 
-const SEARCH_DATE_COLUMN_WIDTH =
-  "calc(13.5 * var(--font-size-sm) + 2 * var(--space-sm))";
+// The widths the reader dragged the search results columns to, kept as a
+// device display preference like Explorer's item list.
+export const SEARCH_COLUMN_WIDTHS_STORAGE_KEY =
+  "tearleads.search:column-widths";
 
 function formatDocumentTypeLabel(documentKind: string): string {
   const raw = getStoredDocumentTypeLabel(
@@ -81,21 +85,32 @@ function buildSearchTableColumns(params: {
       ariaSort: getMiniAppTableSortAria(sort, "name"),
       header: sortableHeader("name", SEARCH_LABELS.nameColumn),
       id: "name",
+      // No width: the document column takes whatever the measured columns
+      // leave, which is also what lets the reader resize them.
       minWidth: "14rem",
+      resizeLabel: SEARCH_LABELS.nameColumn,
     },
-    { header: SEARCH_LABELS.folderColumn, id: "folder", width: "12rem" },
+    {
+      header: <MiniAppTableText>{SEARCH_LABELS.folderColumn}</MiniAppTableText>,
+      id: "folder",
+      resizeLabel: SEARCH_LABELS.folderColumn,
+      width: "12rem",
+    },
     {
       ariaSort: getMiniAppTableSortAria(sort, "type"),
       header: sortableHeader("type", SEARCH_LABELS.typeColumn),
       id: "type",
+      resizeLabel: SEARCH_LABELS.typeColumn,
       width: "8rem",
     },
     {
       ariaSort: getMiniAppTableSortAria(sort, "modified"),
       header: sortableHeader("modified", SEARCH_LABELS.modifiedColumn),
       id: "modified",
-      width: SEARCH_DATE_COLUMN_WIDTH,
+      resizeLabel: SEARCH_LABELS.modifiedColumn,
+      width: MINI_APP_TABLE_DATE_COLUMN_WIDTH,
     },
+    // Fixed-width glyph column: takes no resizeLabel, matching the kebab.
     { header: "", id: "sync", width: "2.5rem" },
     miniAppRowActionsColumn(SEARCH_LABELS.actionsColumn),
   ];
@@ -295,6 +310,7 @@ export function SearchResultTable(props: SearchResultTableProps) {
     () => buildSearchTableColumns({ compact, onSort, sort }),
     [compact, onSort, sort],
   );
+  const columnWidths = useMiniAppColumnWidths(SEARCH_COLUMN_WIDTHS_STORAGE_KEY);
   const keyboard = useKeyboardListNavigation({
     frame: props.frame,
     getItemKey: (row) => row.localId,
@@ -330,6 +346,8 @@ export function SearchResultTable(props: SearchResultTableProps) {
         {...keyboard.containerProps}
         aria-label={SEARCH_LABELS.resultsTableLabel}
         columns={columns}
+        // A folded list has one summary column and nothing to resize.
+        columnWidths={compact ? undefined : columnWidths}
         ref={keyboard.setContainerNode}
       >
         {topPadding > 0 ? (

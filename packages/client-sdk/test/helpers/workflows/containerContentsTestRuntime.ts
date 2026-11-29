@@ -60,6 +60,7 @@ export function createContainerContentsTestRuntime(input: {
   dbStatus?:
     | ContainerContentsWorkflowRuntimeInput["infra"]["dbStatus"]
     | undefined;
+  defaultOrganizationId?: string | null | undefined;
   domainScope: ContainerContentsWorkflowRuntimeInput["state"]["domainScope"];
   encapsulationKeyPair?:
     | ContainerContentsWorkflowRuntimeInput["crypto"]["encapsulationKeyPair"]
@@ -85,6 +86,9 @@ export function createContainerContentsTestRuntime(input: {
       input.apiClient ??
       ({} as ContainerContentsWorkflowRuntimeInput["apiClient"]),
     auth: {
+      ...(input.defaultOrganizationId !== undefined
+        ? { defaultOrganizationId: input.defaultOrganizationId }
+        : {}),
       rootContainerId: input.rootContainerId ?? input.containerId ?? null,
       isAuthenticated,
       organizationId: authenticatedDefault(

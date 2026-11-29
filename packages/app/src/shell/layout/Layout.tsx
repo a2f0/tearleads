@@ -1,5 +1,6 @@
 import { TearleadsFrame } from "@tearleads/ui";
 import {
+  KeyboardShortcutsProvider,
   NavigationModeOverrideProvider,
   StartMenuPreferencesProvider,
   SystemTrayProvider,
@@ -8,6 +9,7 @@ import {
   useNavigationModeOverride,
 } from "@tearleads/windowing";
 import { type PropsWithChildren, useMemo } from "react";
+import { APP_KEYBOARD_SHORTCUTS } from "../../components/mini-app/keyboard/appKeyboardShortcuts";
 import type { AppHostConfig } from "../../host/AppHostConfig";
 import { MINI_APP_LAUNCHER } from "../../mini-apps/registry";
 import { MiniAppLauncherProvider } from "../../mini-apps/shared/launcher/miniAppLauncher";
@@ -184,15 +186,17 @@ export function Layout({ hostConfig }: LayoutProps) {
             definition={TRAY_APPS}
             storageKey={TRAY_DISABLED_APPS_STORAGE_KEY}
           >
-            <NavigationModeOverrideProvider
-              storageKey={NAVIGATION_MODE_STORAGE_KEY}
-            >
-              <DeveloperModeProvider>
-                <AppFeatureFlagsProvider>
-                  <FeatureFlaggedWorkspaceLayout hostConfig={hostConfig} />
-                </AppFeatureFlagsProvider>
-              </DeveloperModeProvider>
-            </NavigationModeOverrideProvider>
+            <KeyboardShortcutsProvider definition={APP_KEYBOARD_SHORTCUTS}>
+              <NavigationModeOverrideProvider
+                storageKey={NAVIGATION_MODE_STORAGE_KEY}
+              >
+                <DeveloperModeProvider>
+                  <AppFeatureFlagsProvider>
+                    <FeatureFlaggedWorkspaceLayout hostConfig={hostConfig} />
+                  </AppFeatureFlagsProvider>
+                </DeveloperModeProvider>
+              </NavigationModeOverrideProvider>
+            </KeyboardShortcutsProvider>
           </SystemTrayProvider>
         </StartMenuPreferencesProvider>
       </WallpaperProvider>

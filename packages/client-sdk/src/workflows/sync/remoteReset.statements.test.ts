@@ -113,6 +113,7 @@ test("remote reset rewrites server identity once per batch", async () => {
   // per-row updates took 59 / 170 / 283 statements. Folding node liveness and
   // policy ownership into their tables saved one read and one delete (was
   // 58 / 71 / 86); one policy bundle table and root ownership on stage and
-  // prefix rows saved two more deletes (was 56 / 69 / 84).
-  expect(counts).toEqual({ children1: 54, children51: 67, children101: 82 });
+  // prefix rows saved two more deletes (was 56 / 69 / 84); clearing durable
+  // `verified_session_roots` per organization adds one delete (55 / 68 / 83).
+  expect(counts).toEqual({ children1: 55, children51: 68, children101: 83 });
 });

@@ -8,7 +8,7 @@ import { DocumentMoveIntentRepository } from "../../../data/persistence/containe
 import {
   applyContainerDocumentTombstones,
   sqlDocumentsPersistence as documents,
-  upsertDiscoveredDocuments,
+  upsertDiscoveredDocumentsWithDeferredIds,
 } from "../../../data/persistence/documents/documentsPersistence";
 import { getClientSQLitePersistenceRuntime } from "../../../data/sqlite/sqlitePersistenceRuntime";
 import {
@@ -141,7 +141,7 @@ test.each([
         replaceDocumentLinksBatch: (inputs) =>
           new Links(execSql).replaceDocumentLinksBatch(inputs),
         upsertDiscoveredDocuments: (inputs) =>
-          upsertDiscoveredDocuments(execSql, inputs),
+          upsertDiscoveredDocumentsWithDeferredIds(execSql, inputs),
       };
       for (const containerId of [first, second]) {
         await discoverContainerDocuments({ ...options, containerId });
@@ -193,7 +193,7 @@ test("discovery cannot return sequentially trashed documents to root", async () 
       replaceDocumentLinksBatch: (inputs) =>
         new Links(execSql).replaceDocumentLinksBatch(inputs),
       upsertDiscoveredDocuments: (inputs) =>
-        upsertDiscoveredDocuments(execSql, inputs),
+        upsertDiscoveredDocumentsWithDeferredIds(execSql, inputs),
     };
     const discover = () => discoverContainerDocuments(options);
     const rootIds = async () =>

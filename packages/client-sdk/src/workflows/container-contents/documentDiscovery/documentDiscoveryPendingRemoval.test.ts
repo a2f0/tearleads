@@ -54,7 +54,10 @@ test("discovery drops only pending hints for a tombstoned listing lane", async (
       })),
       listKnownContainerDocumentPlacements: async () => [],
       applyContainerDocumentTombstones: applyTombstones,
-      upsertDiscoveredDocuments: async () => [],
+      upsertDiscoveredDocuments: async () => ({
+        deferredDocumentIds: new Set(),
+        summaries: [],
+      }),
       replaceDocumentLinksBatch: async () => {},
     };
     const result = await discoverContainerDocuments(options);

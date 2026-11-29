@@ -1,11 +1,20 @@
 import type { ContainerContentsPersistence } from "./containerPersistence";
 import type { ContainerMetadataWriter } from "./metadata/containerMetadataDocument";
 import type { ContainerState } from "./remoteHydration";
-import type { ContainerContentsWorkflowSqlRuntime } from "./runtime";
+import { hydrateOfflineSessionRoles } from "./remoteHydration/destination/destinationRoleCache";
+import type {
+  ContainerContentsWorkflowRuntimeUtil,
+  ContainerContentsWorkflowSqlRuntime,
+} from "./runtime";
 import { hydrateStoredContainerState } from "./storedContainerState";
+import { isDatabaseUnavailableError } from "./syncLane";
 
 type LocalContainerStateRuntime = ContainerContentsWorkflowSqlRuntime &
-  ContainerMetadataWriter;
+  ContainerMetadataWriter & {
+    readonly util?:
+      | Partial<Pick<ContainerContentsWorkflowRuntimeUtil, "log" | "logError">>
+      | undefined;
+  };
 
 export async function loadLocalContainerStates(input: {
   isCurrent?: (() => boolean) | undefined;
@@ -29,6 +38,22 @@ export async function loadLocalContainerStates(input: {
         writer: runtime,
       }),
     );
+  }
+  if (input.isCurrent?.() !== false) {
+    try {
+      await hydrateOfflineSessionRoles(execSql);
+    } catch (error) {
+      if (input.isCurrent?.() === false || isDatabaseUnavailableError(error)) {
+        return containerStates;
+      }
+      const message =
+        "Container contents: failed to load offline verified session roles";
+      if (runtime.util?.logError) {
+        runtime.util.logError(message, error);
+      } else {
+        runtime.util?.log?.(message);
+      }
+    }
   }
 
   return containerStates;

@@ -101,7 +101,7 @@
     },
     "scripts/architecture/subsystems.ts": {
       "lines": 604,
-      "bytes": 23272
+      "bytes": 23257
     }
   },
   "suppressions": {

@@ -110,13 +110,16 @@ async function createHarness(execSql: ExecSql): Promise<Harness> {
         containerId,
         documentIds: inputs.map((input) => input.documentId),
       });
-      return inputs.map((input) => ({
-        containerId: input.containerId,
-        documentId: input.documentId,
-        id: input.documentId,
-        title: "doc",
-        updatedAt: AT,
-      }));
+      return {
+        deferredDocumentIds: new Set(),
+        summaries: inputs.map((input) => ({
+          containerId: input.containerId,
+          documentId: input.documentId,
+          id: input.documentId,
+          title: "doc",
+          updatedAt: AT,
+        })),
+      };
     },
     verifyDiscoveredDocuments: createDiscoveredDocumentVerifier(
       "org",

@@ -127,7 +127,7 @@ test("document discovery loads shared container notes", async () => {
         title: "Peer shared note",
         updatedAt: input.createdAt,
       }));
-      return summaries;
+      return { deferredDocumentIds: new Set(), summaries };
     },
   });
 
@@ -220,13 +220,16 @@ test("container document discovery resumes from stored watermark and advances af
     },
     upsertDiscoveredDocuments: async (inputs) => {
       applyOrder.push("upsert-documents");
-      return inputs.map<DocumentSummary>((input) => ({
-        id: `document-${input.documentId}`,
-        containerId: input.containerId,
-        documentId: input.documentId,
-        title: input.documentId,
-        updatedAt: input.createdAt,
-      }));
+      return {
+        deferredDocumentIds: new Set(),
+        summaries: inputs.map<DocumentSummary>((input) => ({
+          id: `document-${input.documentId}`,
+          containerId: input.containerId,
+          documentId: input.documentId,
+          title: input.documentId,
+          updatedAt: input.createdAt,
+        })),
+      };
     },
   });
 
@@ -357,7 +360,7 @@ test("container document discovery applies tombstones before advancing watermark
     },
     upsertDiscoveredDocuments: async () => {
       applyOrder.push("upsert-documents");
-      return [];
+      return { deferredDocumentIds: new Set(), summaries: [] };
     },
   });
 
@@ -424,7 +427,10 @@ test("container document discovery does not advance watermark when tombstone app
       recordContainerDocumentListing: async (_containerId, listing) => {
         recordedListings.push(listing);
       },
-      upsertDiscoveredDocuments: async () => [],
+      upsertDiscoveredDocuments: async () => ({
+        deferredDocumentIds: new Set(),
+        summaries: [],
+      }),
     }),
   ).rejects.toThrow("tombstone apply failed");
 
@@ -464,7 +470,10 @@ test("discovery caches each referenced principal state once per listing", async 
       ),
     ),
     replaceDocumentLinksBatch: async () => {},
-    upsertDiscoveredDocuments: async () => [],
+    upsertDiscoveredDocuments: async () => ({
+      deferredDocumentIds: new Set(),
+      summaries: [],
+    }),
   });
 
   expect(cachedPrincipalReferences).toEqual([[referencedPrincipal]]);

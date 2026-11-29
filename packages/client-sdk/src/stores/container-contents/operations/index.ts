@@ -34,7 +34,8 @@ import { createSystemContainer } from "../systemContainers/systemContainerCreate
 import { probeExistingSystemContainer } from "../systemContainers/systemContainerHydration";
 import {
   findRootContainerState,
-  findSystemContainerStateForRoot,
+  lookupSystemContainerStateForRoot,
+  type SystemContainerLookupResult,
 } from "../systemContainers/systemContainerLookup";
 import { hasAdvancedManagedPrincipalReference } from "../systemContainers/systemContainerPromotion";
 import type {
@@ -109,15 +110,15 @@ async function findOrHydrateSystemContainer(input: {
   state: ContainerContentsStoreState;
   syncAgent: ContainerContentsStoreSyncAgent;
   systemSlot: ContainerSystemSlot;
-}): Promise<ContainerState | null> {
+}): Promise<SystemContainerLookupResult> {
   const { isCurrent, state, syncAgent, systemSlot } = input;
-  const existing = findSystemContainerStateForRoot(
+  const existing = lookupSystemContainerStateForRoot(
     state,
     systemSlot,
     findRootContainerState(state),
   );
   if (
-    existing ||
+    existing.status === "found" ||
     !state.runtime.auth.isAuthenticated ||
     !state.runtime.state.online
   ) {
@@ -131,12 +132,12 @@ async function findOrHydrateSystemContainer(input: {
     systemSlot,
   });
   return isCurrent()
-    ? findSystemContainerStateForRoot(
+    ? lookupSystemContainerStateForRoot(
         state,
         systemSlot,
         findRootContainerState(state),
       )
-    : null;
+    : { status: "absent" };
 }
 
 function canCreateSystemContainer(
@@ -207,20 +208,23 @@ async function ensureChildSystemContainer(
         syncAgent,
         systemSlot,
       })
-    : findSystemContainerStateForRoot(
+    : lookupSystemContainerStateForRoot(
         state,
         systemSlot,
         findRootContainerState(state),
       );
   if (!isCurrent()) return null;
-  if (existing) {
+  if (existing.status === "found") {
     return updateExistingSystemContainer(
       state,
       syncAgent,
-      existing,
+      existing.containerState,
       options,
       isCurrent,
     );
+  }
+  if (existing.status === "pending") {
+    return null;
   }
 
   const rootState = findRootContainerState(state);
