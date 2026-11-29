@@ -307,3 +307,63 @@ test("finalizeCreatedSystemContainer rebases onto a verified root and inserts lo
     },
   ]);
 });
+
+test("finalizeCreatedSystemContainer inserts synchronously after rebase save without a microtask gap", async () => {
+  const observedInsertedBeforeNextMicrotask: boolean[] = [];
+  const fixture = buildPostCreateFixture({
+    onRebaseSave: (state) => {
+      // M1 runs before `rebaseCreatedSystemContainerOntoRemoteRoot` resumes;
+      // M2 runs after it resolves; M3 runs immediately after the resumption
+      // turn of `finalizeRebasedSystemContainer`, so it observes the inserted
+      // candidate if and only if find -> verdict -> insert had zero extra awaits.
+      queueMicrotask(() => {
+        queueMicrotask(() => {
+          queueMicrotask(() => {
+            observedInsertedBeforeNextMicrotask.push(
+              state.containersById.has("local-sync-rebase"),
+            );
+            state.containersById.delete(ROOT_ID);
+          });
+        });
+      });
+    },
+  });
+  const remoteRoot = createTestContainerState({
+    id: ROOT_ID,
+    organizationId: ORG_ID,
+    parentId: null,
+  });
+  rememberDestinationRole(fixture.execSql, remoteRoot.container, {
+    createSignerUserId: "victim-user",
+    metadataDocumentId: `${ROOT_ID}-metadata`,
+    parentId: null,
+    rootContainerId: ROOT_ID,
+    rootCreateManifestHash: "root-genesis",
+    rootCreateSignerUserId: "victim-user",
+    rootMetadataDocumentId: `${ROOT_ID}-metadata`,
+    systemSlot: null,
+  });
+  fixture.state.containersById.set(ROOT_ID, remoteRoot);
+
+  const localCandidate = createTestContainerState({
+    id: "local-sync-rebase",
+    organizationId: "",
+    parentId: "local-root",
+    synced: false,
+  });
+  localCandidate.container.systemSlot = SLOT;
+
+  const result = await finalizeCreatedSystemContainer({
+    created: {
+      containerState: localCandidate,
+      initialUpdate: new Uint8Array(),
+      shouldRequestSync: true,
+    },
+    logLabel: "test",
+    state: fixture.state,
+    syncAgent: fixture.syncAgent,
+    systemSlot: SLOT,
+  });
+  expect(result?.adopted).toBe(false);
+  expect(observedInsertedBeforeNextMicrotask).toEqual([true]);
+});

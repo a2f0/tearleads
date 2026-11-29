@@ -24,6 +24,7 @@ import {
   cachedDestinationRole,
   captureSessionRoleResetEpoch,
   type DestinationRole,
+  needsDurableSessionRolePersist,
   persistVerifiedSessionRole,
   rememberDestinationRole,
 } from "./destinationRoleCache";
@@ -336,7 +337,11 @@ async function finalizeVerifiedDestinationRole(input: {
     rememberDestinationRole(runtime.infra.execSql, listed, role);
   }
   assertAcknowledgedRootSigner({ listed, role, runtime });
-  if (resolved.freshlyVerified && epochCurrent) {
+  if (
+    epochCurrent &&
+    (resolved.freshlyVerified ||
+      needsDurableSessionRolePersist(runtime.infra.execSql, listed, role))
+  ) {
     await persistVerifiedSessionRoleBestEffort({
       listed,
       resetEpoch,

@@ -294,3 +294,28 @@ test("findRootContainerState gates an unacknowledged single root in the default 
   });
   expect(findRootContainerState(state)).toBe(foreignRoot);
 });
+
+test("findSystemContainerStateForRoot finds a joined non-default org remote system child when rootState and rootContainerId are null", () => {
+  const slot = "sys_v1_joinedorg0000000000000000000000000000000000";
+  const runtime = createContainerContentsTestRuntime({
+    defaultOrganizationId: "personal-org",
+    domainScope: createDomainScope(),
+    execSql: async () => [],
+    organizationId: "joined-org",
+    rootContainerId: null,
+    userId: "victim-user",
+  });
+  const state = createContainerContentsStoreState(
+    runtime,
+    defaultContainerContentsPersistence,
+  );
+  const joinedSystem = createTestContainerState({
+    id: "joined-system",
+    organizationId: "joined-org",
+    parentId: "joined-root",
+  });
+  joinedSystem.container.systemSlot = slot;
+  state.containersById.set(joinedSystem.container.id, joinedSystem);
+
+  expect(findSystemContainerStateForRoot(state, slot, null)).toBe(joinedSystem);
+});

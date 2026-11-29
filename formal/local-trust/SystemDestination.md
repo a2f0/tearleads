@@ -13,10 +13,8 @@ create a decoy.
 | `SelectView` / `PreserveSessionAcknowledgment` | `restoreSessionRoots` restores identity-bound acknowledgements independently of view selections |
 | `Hydrate` / `VerifyDestination` | `verifyRemoteContainerDestination` verifies the projection and reads its signed fields |
 | `MergeRoot` / `RequireSessionRoot` / `RequireRootScope` | `isSessionRootState` checks the session root identity and organization at the reconciliation boundary, after `verifyRemoteContainerDestination` checks its signed organization |
-| `Hydrate` / `RequireRootCreator` | `assertVerifiedSessionRootRole` requires the acknowledged root's epoch-1 create, found by `verifiedContainerCreateManifest`, to be signed by the session user; `assertAcknowledgedRootSigner` enforces it on hydration |
-| `MergeRoot` / `RequireRootCreator` | Pre-auth root/system merges and stale-root recovery (`verifyLocalRootReconciliationTarget`, `isVerifiedLocalRootReconciliationTarget`, `isVerifiedLocalSystemReconciliationTarget`) require a live in-memory verified role (`cachedDestinationRole`) |
-| `UseSystem` / `RequireRootCreator` | Local destination lookups (`isVerifiedSessionRootContainer`, `isVerifiedSessionSystemContainer`, `lookupSystemContainerStateForRoot`) and post-merge same-org system folds also accept durable `verified_session_roots` roles written exclusively after full cryptographic verification or provisioning |
-| `Hydrate` / `VerifyDestination` | `inspectStartupHydration`, `acknowledgedRootNeedsVerification`, and `sessionRootChildLaneNeedsVerification` force unwatermarked root and child-lane verification whenever an online session lacks a verified role |
+| `MergeRoot` / `RequireRootCreator` | `assertVerifiedSessionRootRole` requires the acknowledged root's epoch-1 create, found by `verifiedContainerCreateManifest`, to be signed by the session user; `assertAcknowledgedRootSigner` enforces it on hydration, and pre-auth root/system merges plus stale-root recovery (`verifyLocalRootReconciliationTarget`, `isVerifiedLocalRootReconciliationTarget`, `isVerifiedLocalSystemReconciliationTarget`) require a live in-memory verified role (`cachedDestinationRole`) |
+| Local destination lookup and restart self-healing (boundary assumption) | Local destination lookups (`isVerifiedSessionRootContainer`, `isVerifiedSessionSystemContainer`, `lookupSystemContainerStateForRoot`) and post-merge same-org system folds also accept durable `verified_session_roots` roles written exclusively after full cryptographic verification or provisioning; `inspectStartupHydration`, `acknowledgedRootNeedsVerification`, and `sessionRootChildLaneNeedsVerification` force unwatermarked root and child-lane listings when an online session lacks a verified role |
 | `Login` / `RefuseRootSwap` | `acknowledgeSessionRoot` refuses a different root id for an already acknowledged organization; `commitSessionRootAcknowledgment` decides and commits it against the live snapshot and records the incident |
 | `RestoreBackup` / `PreserveAcknowledgmentsOnRestore` | `prepareForRestoreReload` rewrites the session with `restoreReloadCryptoSessionContext`, signed out but keeping its acknowledgements (from the saved record when the live session has not loaded it), and `clearRestoredLocalCaches` leaves sessions in place |
 | `MoveDestination` / `PreserveDestinationIdentity` | `deriveContainerMoveManifestState` forbids moves of roots and system containers |
@@ -50,12 +48,16 @@ authorization matrix separately covers an additional direct recipient.
 
 The SDK caches the immutable role and metadata id of every verified container,
 with a bounded per-database cache scoped by organization and container identity.
-Only roots and system containers also cache their fixed parent. Grant, key and
-ordinary-container parent state are never cached by this classifier. Ordinary
-children require signed metadata bindings before hydration. The model covers
-root/system classification and immutability for reuse; metadata-target
-authentication, the locally held organization/metadata binding
-and cache eviction are covered by runtime tests, not by this model.
+Only roots and system containers also cache their fixed parent, and verified
+personal roots and direct root system children are additionally persisted in
+`verified_session_roots` for cold-start destination lookups and post-merge
+same-org folds (pre-auth merges and stale-root recovery continue to require a
+live in-memory verified role). Grant, key and ordinary-container parent state
+are never cached by this classifier. Ordinary children require signed metadata
+bindings before hydration. The model covers root/system classification and
+immutability for reuse; metadata-target authentication, the locally held
+organization/metadata binding, durable restart roles, and cache eviction are
+covered by runtime tests, not by this model.
 
 Session root acknowledgements are stored separately from the local root
 awaiting reconciliation. The first login for an organization records the

@@ -141,18 +141,14 @@ function matchesStructuralSystemContainerForRoot(input: {
 function isSessionRootSystemScope(input: {
   readonly expectedRootId: string | null | undefined;
   readonly organizationId: string | null | undefined;
-  readonly rootState: ContainerState | null;
   readonly state: ContainerContentsStoreState;
 }): boolean {
-  const { expectedRootId, organizationId, rootState, state } = input;
-  return (
-    !rootState ||
-    (Boolean(state.runtime.auth.rootContainerId) &&
-      expectedRootId === state.runtime.auth.rootContainerId) ||
-    (!state.runtime.auth.rootContainerId &&
-      Boolean(organizationId) &&
-      organizationId === state.runtime.auth.defaultOrganizationId)
-  );
+  const { expectedRootId, organizationId, state } = input;
+  const { defaultOrganizationId, rootContainerId } = state.runtime.auth;
+  if (rootContainerId) {
+    return expectedRootId === rootContainerId;
+  }
+  return Boolean(organizationId) && organizationId === defaultOrganizationId;
 }
 
 /**
@@ -243,7 +239,6 @@ export function lookupSystemContainerStateForRoot(
   const sessionScope = isSessionRootSystemScope({
     expectedRootId,
     organizationId,
-    rootState,
     state,
   });
   let pendingCandidate: ContainerState | null = null;

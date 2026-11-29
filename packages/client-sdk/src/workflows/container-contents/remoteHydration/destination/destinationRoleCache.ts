@@ -168,6 +168,17 @@ function isEligibleDurableSessionRole(
   };
 }
 
+export function needsDurableSessionRolePersist(
+  execSql: ExecSql,
+  listed: DestinationIdentity,
+  role: DestinationRole,
+): boolean {
+  return (
+    isEligibleDurableSessionRole(listed, role) !== null &&
+    cachedDurableSessionRole(execSql, listed) === undefined
+  );
+}
+
 export function rememberDestinationRole(
   execSql: ExecSql,
   listed: DestinationIdentity,

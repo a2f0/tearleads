@@ -188,66 +188,44 @@ function insertLocalCreatedSystemContainer(input: {
   return { adopted: false, containerState: created.containerState };
 }
 
-type RebasePostCreateResult =
+type PostRebaseAction =
   | {
-      readonly adopted: true;
-      readonly containerState: ContainerState;
+      readonly kind: "adopt";
+      readonly remoteTarget: ContainerState;
     }
+  | { readonly kind: "defer" }
   | {
-      readonly adopted: false;
-      readonly deferredForUncachedTarget?: boolean | undefined;
-      readonly rejectedTarget?: ContainerState | undefined;
-    };
+      readonly kind: "reject";
+      readonly remoteTarget: ContainerState;
+    }
+  | { readonly kind: "insert" };
 
-async function rebaseAndAdoptCreatedSystemContainer(input: {
-  readonly created: CreatedChildContainerState;
+function resolvePostRebaseAction(input: {
+  readonly created: ContainerState;
   readonly deferCreateIntent: boolean;
-  readonly isCurrent: ContainerWriteGuard;
-  readonly remoteRoot: ContainerState;
   readonly state: ContainerContentsStoreState;
   readonly systemSlot: ContainerSystemSlot;
-}): Promise<RebasePostCreateResult | null> {
-  const {
-    created,
-    deferCreateIntent,
-    isCurrent,
-    remoteRoot,
-    state,
-    systemSlot,
-  } = input;
-  await rebaseCreatedSystemContainerOntoRemoteRoot({
-    created,
-    deferCreateIntent,
-    isCurrent,
-    remoteRoot,
-    state,
-  });
-  if (!isCurrent()) return null;
+}): PostRebaseAction {
   const remoteTarget = findSystemContainerCreatedAfterRemoteHydrationTarget(
-    state,
-    systemSlot,
-    created.containerState,
+    input.state,
+    input.systemSlot,
+    input.created,
   );
   if (!remoteTarget) {
-    return { adopted: false, deferredForUncachedTarget: deferCreateIntent };
+    return input.deferCreateIntent ? { kind: "defer" } : { kind: "insert" };
   }
   const verdict = checkAdoptCreatedSystemContainerSync({
-    created: created.containerState,
+    created: input.created,
     remoteTarget,
-    state,
+    state: input.state,
   });
-  if (verdict !== "verified") {
-    return verdict === "rejected"
-      ? { adopted: false, rejectedTarget: remoteTarget }
-      : { adopted: false, deferredForUncachedTarget: true };
+  if (verdict === "verified") {
+    return { kind: "adopt", remoteTarget };
   }
-  await reconcileCreatedSystemContainerIntoTarget({
-    created,
-    isCurrent,
-    remoteTarget,
-    state,
-  });
-  return isCurrent() ? { adopted: true, containerState: remoteTarget } : null;
+  if (verdict === "rejected") {
+    return { kind: "reject", remoteTarget };
+  }
+  return { kind: "defer" };
 }
 
 async function reportRejectedSystemPostCreateMatches(input: {
@@ -301,33 +279,49 @@ async function finalizeRebasedSystemContainer(input: {
     syncAgent,
     systemSlot,
   } = input;
-  const rebaseResult = await rebaseAndAdoptCreatedSystemContainer({
+  await rebaseCreatedSystemContainerOntoRemoteRoot({
     created,
     deferCreateIntent,
     isCurrent,
     remoteRoot,
     state,
+  });
+  if (!isCurrent()) return null;
+  // Keep post-rebase lookup, verdict, and local insertion in one synchronous
+  // turn so hydration cannot mutate or remove the rebased root in a microtask
+  // gap between deciding not to adopt and inserting into `containersById`.
+  const action = resolvePostRebaseAction({
+    created: created.containerState,
+    deferCreateIntent,
+    state,
     systemSlot,
   });
-  if (!rebaseResult) return null;
-  if (rebaseResult.adopted) return rebaseResult;
-  if (!isCurrent()) return null;
+  if (action.kind === "adopt") {
+    await reconcileCreatedSystemContainerIntoTarget({
+      created,
+      isCurrent,
+      remoteTarget: action.remoteTarget,
+      state,
+    });
+    return isCurrent()
+      ? { adopted: true, containerState: action.remoteTarget }
+      : null;
+  }
   const inserted = insertLocalCreatedSystemContainer({
     created,
-    deferSync: Boolean(rebaseResult.deferredForUncachedTarget),
+    deferSync: action.kind === "defer",
     logLabel,
     state,
     syncAgent,
     systemSlot,
   });
-  if (rebaseResult.deferredForUncachedTarget) {
+  if (action.kind === "defer") {
     state.containerParentIdsNeedingHydration.add(remoteRoot.container.id);
     syncAgent.scheduleRemoteHydration?.();
-  }
-  if (rebaseResult.rejectedTarget) {
+  } else if (action.kind === "reject") {
     await reportRejectedSystemPostCreateMatches({
       remoteRoot: null,
-      remoteTarget: rebaseResult.rejectedTarget,
+      remoteTarget: action.remoteTarget,
       rootVerdict: null,
       state,
       targetVerdict: "rejected",

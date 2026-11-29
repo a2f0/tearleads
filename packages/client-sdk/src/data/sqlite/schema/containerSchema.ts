@@ -151,11 +151,12 @@ export const containerMetadataRevalidations = sqliteTable(
  * Durable verified creator roles for the session user's personal roots and
  * direct system children. Written exclusively after full cryptographic
  * destination verification or local provisioning acknowledgement (never
- * backfilled from unverified local rows). Read only into the offline-only
- * session lookup store on cold start so returning users who have verified once
- * keep offline access without bypassing online destination verification; an
- * upgraded database whose table is still empty fails closed offline until the
- * first online root-lane verification populates it.
+ * backfilled from unverified local rows). Loaded into the durable session
+ * lookup cache on cold start and consulted by local destination lookups and
+ * post-merge same-org system folds until live verification runs (pre-auth
+ * merges and stale-root recovery still require a live in-memory verified
+ * role). An upgraded database whose table is still empty fails closed offline
+ * until the first online root/child-lane verification populates it.
  */
 export const verifiedSessionRoots = sqliteTable(
   "verified_session_roots",
