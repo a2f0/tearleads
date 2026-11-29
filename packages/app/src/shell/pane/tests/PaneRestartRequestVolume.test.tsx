@@ -263,10 +263,12 @@ test("a pane restart reconciles its persisted tree without replaying writes", as
   // Local policy history and read-path warmers satisfy policy checks without
   // extra organization-policy or history HTTP reads. Allow up to 3 document
   // listings (Explorer open + initial probe + catch-up) when Explorer opens
-  // before the probe settles on slower runners (measured 10-11, down from 16).
+  // before the probe settles, as it does more often on slower runners:
+  // measured 9 with two listings and 10 with three (down from 16). Both syncs
+  // read the self contact, and the projection is its container's.
   await measureRestart({
     budget: {
-      total: 11,
+      total: 10,
       byRequest: {
         "POST /auth/ws-ticket": 1,
         "GET /organization-memberships": 1,
@@ -278,7 +280,7 @@ test("a pane restart reconciles its persisted tree without replaying writes", as
         "GET /principals/history": 0,
         "GET /containers/:containerId/writer-projection": 1,
         "GET /documents/:documentId/writer-projection": 0,
-        "POST /documents/:documentId/sync": 3,
+        "POST /documents/:documentId/sync": 2,
       },
     },
     label: "persisted pane restart",
@@ -294,11 +296,11 @@ test("a pane restart reconciles its persisted tree without replaying writes", as
 // before the acknowledgement: the lanes a regain queues and the startup probes
 // of the documents it opens wait for it, and its catch-up covers them. Up to
 // two listings cover the lane Explorer opens (if ahead of the probe) and one
-// unwatermarked batch for the initial probe; one sync probes the document no
-// listing names, and one tree crawl lists up to 32 parent lanes at once
-// (measured 6-7, down from 10).
+// unwatermarked batch for the initial probe; no document is synced, and one
+// tree crawl lists up to 32 parent lanes at once (measured 5, and 6 when
+// Explorer opens ahead of the probe; down from 10).
 const SETTLED_RESTART_BUDGET: ProxiedApiRequestBudget = {
-  total: 7,
+  total: 6,
   byRequest: {
     "POST /auth/ws-ticket": 1,
     "GET /organization-memberships": 1,
@@ -310,7 +312,7 @@ const SETTLED_RESTART_BUDGET: ProxiedApiRequestBudget = {
     "GET /principals/history": 0,
     "GET /containers/:containerId/writer-projection": 0,
     "GET /documents/:documentId/writer-projection": 0,
-    "POST /documents/:documentId/sync": 1,
+    "POST /documents/:documentId/sync": 0,
   },
 };
 
@@ -323,18 +325,22 @@ const SETTLED_RESTART_BUDGET: ProxiedApiRequestBudget = {
  * folders.
  *
  * `measured` below is the bytes of the five requests the runs behind these
- * ceilings sent. The count budget above allows seven, and records six and
- * seven from the orderings a slower runner takes, so each ceiling covers the
- * largest set it allows, the five and:
+ * ceilings sent. The count budget above allows six, for the ordering a slower
+ * runner takes more often, so each ceiling covers the largest set it allows,
+ * the five and:
  *
  * - a second listing. The one seen in this file is Explorer's listing of
  *   the empty root lane ahead of the probe (111 request, 104 response
  *   bytes, in the first restart). The ceilings cover the largest listing of
  *   one lane this fixture has instead: a folder's lane from its watermark,
  *   in full rows (283 request bytes, and 915 response bytes with one note:
- *   275 around the rows and 640 for each);
- * - one sync that reads nothing new (384 request, 297 response bytes);
+ *   275 around the rows and 640 for each). When that second listing is
+ *   the root lane's, the probe's batch leaves the lane out, and the two
+ *   orderings measure within 5 bytes of each other;
  * - about 100 bytes for generated ids and timestamps.
+ *
+ * These ceilings no longer carry a sync's 384 request and 297 response
+ * bytes: the count budget stopped allowing one when every run measured none.
  */
 function settledRestartBudget(input: {
   readonly measured: NonNullable<ProxiedApiRequestBudget["bodyBytes"]>;
@@ -345,16 +351,16 @@ function settledRestartBudget(input: {
   return {
     ...SETTLED_RESTART_BUDGET,
     bodyBytes: {
-      request: measured.request + 283 + 384 + 100,
-      response: measured.response + 275 + 640 * notesPerFolder + 297 + 100,
+      request: measured.request + 283 + 100,
+      response: measured.response + 275 + 640 * notesPerFolder + 100,
     },
   };
 }
 
 test("a settled restart costs the same requests whatever the number of notes, and a head for each", async () => {
   // Six more notes cost six more heads: 1,062 more response bytes, where
-  // full rows cost 3,840 more. The ceilings are 2,747 request bytes at both
-  // sizes, and 6,142 and 9,124 response bytes.
+  // full rows cost 3,840 more. The ceilings are 2,363 request bytes at both
+  // sizes, and 5,845 and 8,827 response bytes.
   for (const [notesPerFolder, response] of [
     [1, 4_830],
     [4, 5_892],
@@ -377,8 +383,8 @@ test("a settled restart costs the same with two folders and with eight", async (
   // lane's unwatermarked listing in one batch, the tree crawl lists every
   // parent lane in one request, and no folder's row moved, so the catch-up
   // lists no document lane. Each folder adds its lanes to the two batched
-  // requests and its rows to their answers: the ceilings are 4,036 request
-  // and 9,399 response bytes.
+  // requests and its rows to their answers: the ceilings are 3,652 request
+  // and 9,102 response bytes.
   await measureRestart({
     budget: settledRestartBudget({
       measured: { request: 3_269, response: 8_087 },
@@ -396,10 +402,10 @@ test("a root refresh before the crawl answers costs a settled restart no listing
   // lists the root lane (one more tree request) and leaves the document lanes
   // to the catch-up, which the crawl then tells that nothing moved. Explorer
   // opens once the probe has listed the lane it shows, so the probe is the
-  // one document listing.
+  // one document listing (measured 6 in every run).
   await measureRestart({
     budget: {
-      total: 7,
+      total: 6,
       byRequest: {
         ...SETTLED_RESTART_BUDGET.byRequest,
         "POST /containers/parent-lanes/query": 2,
@@ -416,13 +422,13 @@ test("a root refresh before the crawl answers costs a settled restart no listing
 test("the first restart after a local edit owes that note no read", async () => {
   // The edit republished the note's folder, so the tree crawl is served that
   // folder's row and the catch-up lists its document lane: one more listing
-  // than a settled restart (measured 7-8, down from 12). The device's own
-  // accepted update is behind its cursor, so the listing owes no read: the
-  // sync is the same system-container document, and the note is neither
-  // synced nor has its head read.
+  // than a settled restart (measured 6, and 7 when Explorer opens ahead of
+  // the probe; down from 12). The device's own accepted update is behind its
+  // cursor, so the listing owes no read: no document is synced, and the note
+  // does not have its head read.
   await measureRestart({
     budget: {
-      total: 8,
+      total: 7,
       byRequest: {
         ...SETTLED_RESTART_BUDGET.byRequest,
         "POST /containers/documents/query": 3,

@@ -46,19 +46,19 @@ test("group creation and adding a peer have separate request budgets", async () 
       label: `create ${group} organization group`,
       operation: () => createOrganizationGroup(pane, `Budget ${group} group`),
       budget: {
-        // Measured 4/3 requests (down from 6/4 before held-history and
-        // read-path policy warmers): the create's response carries the
-        // read-model delta, and locally held policy history eliminates
-        // `GET /principals/history` and group-policy reads. Keep one call of
-        // phase headroom.
-        total: group === "first" ? 5 : 4,
+        // Measured 4/3 requests in every run (down from 6/4 before
+        // held-history and read-path policy warmers): the create's response
+        // carries the read-model delta, and locally held policy history
+        // eliminates `GET /principals/history` and group-policy reads. No
+        // read moved across the phase boundary, so there is no headroom.
+        total: group === "first" ? 4 : 3,
         byRequest: {
           "GET /principals/history": 0,
           "GET /containers/:containerId/writer-projection":
             group === "first" ? 2 : 1,
           "GET /organizations/:organizationId/read-model": 0,
           "GET /principals/group/:groupId/policy": 0,
-          "GET /principals/organization/:organizationId/policy": 2,
+          "GET /principals/organization/:organizationId/policy": 1,
           "POST /organizations/:organizationId/groups": 1,
         },
       },
@@ -103,22 +103,24 @@ test("group creation and adding a peer have separate request budgets", async () 
       budget: {
         // The first add enrolls the peer in Members and the custom group in
         // one write, including metadata discovery, read-only sync, and billing.
-        // The second add reuses the roster membership. Measured 20/4 calls
-        // (down from 28/5 before held-history and read-path policy warmers);
-        // keep 3 calls of dual-pane headroom on first add and 1 on later adds.
-        total: group === "first" ? 23 : 5,
+        // The second add reuses the roster membership. Measured 20/4 calls in
+        // every run (down from 28/5 before held-history and read-path policy
+        // warmers), both panes' requests the same each time. The first add
+        // keeps the one call named below; later adds have no headroom.
+        total: group === "first" ? 21 : 4,
         byRequest: {
           "GET /principals/history": 0,
           "GET /containers/:containerId/writer-projection":
-            group === "first" ? 3 : 1,
-          "GET /organizations/:organizationId/read-model":
-            group === "first" ? 1 : 0,
-          "GET /principals/group/:groupId/policy": group === "first" ? 3 : 0,
+            group === "first" ? 2 : 1,
+          // The commit's response carries the delta, on a first add too.
+          "GET /organizations/:organizationId/read-model": 0,
+          "GET /principals/group/:groupId/policy": group === "first" ? 2 : 0,
           "GET /auth/user-identity/:userId": group === "first" ? 2 : 0,
           "GET /principals/organization/:organizationId/policy":
-            group === "first" ? 6 : 3,
+            group === "first" ? 4 : 2,
           "PUT /organizations/:organizationId/groups/:groupId/policy-commit": 1,
-          // A concurrent policy advance can require a fresh post-create proof.
+          // Measured 2. A concurrent policy advance can require a fresh
+          // post-create proof, which is the first add's one call of headroom.
           "GET /documents/:documentId/writer-projection":
             group === "first" ? 3 : 0,
           "POST /documents/:documentId/sync": group === "first" ? 2 : 0,
@@ -126,7 +128,7 @@ test("group creation and adding a peer have separate request budgets", async () 
           "POST /containers/documents/query": group === "first" ? 1 : 0,
           "GET /organizations/:organizationId/billing":
             group === "first" ? 1 : 0,
-          "GET /organizations/:organizationId/groups/:groupId/members": 1,
+          "GET /organizations/:organizationId/groups/:groupId/members": 0,
         },
       },
       mutations: [
@@ -148,14 +150,17 @@ test("group creation and adding a peer have separate request budgets", async () 
     const body: unknown = JSON.parse(commit.requestBody);
     if (group === "first") expect(body).toHaveProperty("memberPolicy");
     else expect(body).not.toHaveProperty("memberPolicy");
-    // The first pair adds private metadata-root authority reads. Phase margins
-    // cannot accumulate across creation and membership changes.
+    // The first pair adds private metadata-root authority reads. Each pair's
+    // ceiling is the sum of its phases' (measured 24/7, plus the first add's
+    // one call of headroom), so it limits nothing the phase budgets do not:
+    // it only catches a request sent outside the two measured windows, after
+    // the create's closes and before the add's opens.
     const combined = listProxiedApiRequests().slice(pairStart);
     profileProxiedApiRequests(
       `create and add peer to ${group} group`,
       pairStart,
     );
-    expect(combined.length).toBeLessThanOrEqual(group === "first" ? 27 : 8);
+    expect(combined.length).toBeLessThanOrEqual(group === "first" ? 25 : 7);
     expect(
       combined.filter(
         (request) =>

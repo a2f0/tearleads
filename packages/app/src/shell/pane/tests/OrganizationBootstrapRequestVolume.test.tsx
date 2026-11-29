@@ -116,13 +116,15 @@ test(
         { method: "POST", path: /^\/documents$/u, count: 1 },
       ],
       budget: {
-        // Held-history recovery and read-path policy warmers drop bootstrap from
-        // 20 to 17 measured calls (275.8 KB sent, 25.5 KB received); keep one
-        // call of scheduling headroom for a second root-lane sync pass.
-        total: 18,
+        // Held-history recovery and read-path policy warmers dropped bootstrap
+        // from 20 calls, and it now measures 16 in every run (275.6 KB sent,
+        // 26.8 KB received); keep one call of scheduling headroom for a second
+        // root-lane sync pass, which no measured run took.
+        total: 17,
         bodyBytes: { request: 280_000, response: 27_500 },
         byRequest: {
-          "GET /principals/organization/:organizationId/policy": 3,
+          // Measured 2.
+          "GET /principals/organization/:organizationId/policy": 2,
           "GET /principals/group/:groupId/policy": 0,
           // Founding policy history is already held locally at registration.
           "GET /principals/history": 0,
@@ -132,10 +134,10 @@ test(
           // crawl was served, those included: a listing sent before the
           // crawl served a row cannot answer for it.
           "POST /containers/documents/query": 3,
-          // Measured 4 (6 before the provisioning commit position): the root
-          // twice, as a second root-lane pass can sync it again, and the self
-          // contact's read and write.
-          "POST /documents/:documentId/sync": 5,
+          // Measured 3 (6 before the provisioning commit position): the first
+          // read of the founder's roster profile, and the self contact's read
+          // and write. A second root-lane pass can sync a document again.
+          "POST /documents/:documentId/sync": 4,
           // Measured 1: a crawl lists every parent lane in one request.
           "POST /containers/parent-lanes/query": 1,
           "GET /containers/:containerId/writer-projection": 1,

@@ -49,7 +49,8 @@ const EXPLORER_SINGLE_FILE_UPLOAD_REQUEST_BUDGET: ProxiedApiRequestBudget = {
   // update, so neither that sync nor its directory discovery read is sent
   // (measured 8 before, 6 after). The create and the attachment upload run in
   // one sync drain and share its policy operation, so one discovery read
-  // serves both (measured 5). Keep one request of scheduling headroom.
+  // serves both (measured 5 in every run). The sixth request is the root
+  // projection read allowed below, for the ordering its comment names.
   total: 6,
   // Each discovery read names the held directory head and receives that head
   // alone. The carried update moves the sync's 9.7 KB into the bind request.
@@ -84,9 +85,16 @@ const EXPLORER_SINGLE_FILE_UPLOAD_REQUEST_BUDGET: ProxiedApiRequestBudget = {
     // be the first writer to need the root container projection in this settled
     // test window.
     "GET /containers/:containerId/writer-projection": 1,
-    // Device-first reconciliation re-discovers the active container once after
-    // the new document lands so the explorer view reflects it.
-    "POST /containers/documents/query": 1,
+    // Nothing lists the active container after this session's own upload.
+    // A hint for the document was what listed it, and none reaches the
+    // author: the bind's `document_update_created` names its origin session,
+    // `WsEventRouter.routeHint` skips that session's socket, and
+    // `enqueueReconciliationForEvents` would drop a first echo through
+    // `consumeOriginatedDocument`. The reconciler's other triggers are a
+    // regained or acknowledged connection, which this settled window has
+    // none of, and hydration or navigation, which `enqueueContainer` drops
+    // for a lane already discovered this session (measured 0 in every run).
+    "POST /containers/documents/query": 0,
   },
 };
 
