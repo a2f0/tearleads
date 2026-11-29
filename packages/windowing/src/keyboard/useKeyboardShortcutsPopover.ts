@@ -11,11 +11,57 @@ import type { MenuPosition } from "../menu/Menu";
 import { useOptionalScreensaver } from "../screensaver/ScreensaverProvider";
 import {
   INITIAL_KEYBOARD_SHORTCUTS_POPOVER_STATE,
+  isShortcutsTriggerHidden,
   shouldHandleShortcutToggleKeyDown,
   transitionKeyboardShortcutsPopover,
 } from "./keyboardShortcutsMachine";
 
 const SCROLL_STEP_PX = 48;
+
+// Coordinates multiple mounted KeyboardShortcutsButtons (for example in
+// split-pane or multi-workspace layouts): only one popover may be open at a
+// time, and `?` pressed on `document.body` targets the pane that last held
+// focus.
+let activeCloser: (() => void) | null = null;
+let lastFocusedApplicationScope: HTMLElement | null = null;
+let mountedButtonCount = 0;
+
+function handleTrackedFocusIn(event: FocusEvent): void {
+  const scope =
+    event.target instanceof Element
+      ? event.target.closest<HTMLElement>('[role="application"]')
+      : null;
+  if (scope && !isShortcutsTriggerHidden(scope)) {
+    lastFocusedApplicationScope = scope;
+  }
+}
+
+function subscribeApplicationFocusTracker(): () => void {
+  if (mountedButtonCount === 0) {
+    document.addEventListener("focusin", handleTrackedFocusIn, true);
+  }
+  mountedButtonCount += 1;
+  return () => {
+    mountedButtonCount = Math.max(0, mountedButtonCount - 1);
+    if (mountedButtonCount === 0) {
+      document.removeEventListener("focusin", handleTrackedFocusIn, true);
+      lastFocusedApplicationScope = null;
+    }
+  };
+}
+
+function claimActivePopover(closeSelf: () => void): void {
+  if (activeCloser && activeCloser !== closeSelf) {
+    activeCloser();
+  }
+  activeCloser = closeSelf;
+}
+
+function releaseActivePopover(closeSelf: () => void): void {
+  if (activeCloser === closeSelf) {
+    activeCloser = null;
+  }
+}
 
 function getButtonAnchorPosition(button: HTMLElement): MenuPosition {
   const rect = button.getBoundingClientRect();
@@ -86,15 +132,15 @@ function handleDialogTabOrScrollKey(params: {
   readonly closeButton: HTMLElement | null;
   readonly dialog: HTMLElement | null;
   readonly event: ReactKeyboardEvent<HTMLElement>;
-  readonly previousFocus: HTMLElement | null;
+  readonly restoreFocusTo: HTMLElement | null;
 }): void {
-  const { body, button, close, closeButton, dialog, event, previousFocus } =
+  const { body, button, close, closeButton, dialog, event, restoreFocusTo } =
     params;
   if (event.key === "Tab") {
     const atCloseButton = event.target === closeButton;
     const atDialog = event.target === dialog;
     if (atCloseButton || (event.shiftKey && atDialog)) {
-      if (!restoreElementFocus(previousFocus, button)) {
+      if (!restoreElementFocus(restoreFocusTo, button)) {
         event.preventDefault();
       }
       close();
@@ -147,6 +193,7 @@ function useKeyboardShortcutsGlobalKeys(params: {
           button: buttonRef.current,
           event,
           isOpen,
+          lastFocusedScope: lastFocusedApplicationScope,
           popover: popoverRef.current,
           screensaverActive,
           shortcutKey,
@@ -179,78 +226,56 @@ function useKeyboardShortcutsGlobalKeys(params: {
   ]);
 }
 
-/**
- * Manages open/closed state, global `?` / `Escape` handling, scroll keys,
- * screensaver dismissal, and focus restoration for {@link KeyboardShortcutsButton}.
- */
-export function useKeyboardShortcutsPopover(shortcutKey: string | null) {
-  const buttonRef = useRef<HTMLButtonElement>(null);
-  const dialogRef = useRef<HTMLElement>(null);
-  const bodyRef = useRef<HTMLDivElement>(null);
-  const closeButtonRef = useRef<HTMLButtonElement>(null);
-  const previousFocusRef = useRef<HTMLElement | null>(null);
-  const screensaverActive = useOptionalScreensaver()?.isActive ?? false;
-
-  const [state, dispatch] = useReducer(
-    transitionKeyboardShortcutsPopover,
-    INITIAL_KEYBOARD_SHORTCUTS_POPOVER_STATE,
+function usePopoverCoordinationEffects(params: {
+  readonly buttonRef: RefObject<HTMLButtonElement | null>;
+  readonly closeWithoutFocusRestore: () => void;
+  readonly closeWithRestore: () => void;
+  readonly dialogRef: RefObject<HTMLElement | null>;
+  readonly isOpen: boolean;
+  readonly openFromShortcut: (button: HTMLButtonElement) => void;
+  readonly screensaverActive: boolean;
+  readonly shortcutKey: string | null;
+}) {
+  const { closeWithoutFocusRestore, isOpen, screensaverActive } = params;
+  useEffect(() => subscribeApplicationFocusTracker(), []);
+  useEffect(
+    () => () => releaseActivePopover(closeWithoutFocusRestore),
+    [closeWithoutFocusRestore],
   );
-  const isOpen = state.status === "open";
-
-  const closeWithoutFocusRestore = useCallback(() => {
-    dispatch({ type: "close" });
-  }, []);
-
-  const closeWithRestore = useCallback(() => {
-    dispatch({ type: "close" });
-    restoreElementFocus(previousFocusRef.current, buttonRef.current);
-  }, []);
-
-  const openFromShortcut = useCallback((button: HTMLButtonElement) => {
-    previousFocusRef.current =
-      document.activeElement instanceof HTMLElement
-        ? document.activeElement
-        : button;
-    dispatch({
-      position: getButtonAnchorPosition(button),
-      trigger: "shortcut",
-      type: "open",
-    });
-  }, []);
-
-  const handleToggleClick = useCallback(
-    (event: ReactMouseEvent<HTMLButtonElement>) => {
-      if (isOpen) {
-        closeWithRestore();
-        return;
-      }
-      previousFocusRef.current = event.currentTarget;
-      dispatch({
-        position: getButtonAnchorPosition(event.currentTarget),
-        trigger: "button",
-        type: "toggle",
-      });
-    },
-    [closeWithRestore, isOpen],
-  );
-
   useEffect(() => {
     if (screensaverActive && isOpen) {
-      dispatch({ type: "close" });
+      closeWithoutFocusRestore();
     }
-  }, [isOpen, screensaverActive]);
+  }, [closeWithoutFocusRestore, isOpen, screensaverActive]);
 
   useKeyboardShortcutsGlobalKeys({
-    buttonRef,
-    closeWithRestore,
+    buttonRef: params.buttonRef,
+    closeWithRestore: params.closeWithRestore,
     isOpen,
-    openFromShortcut,
-    popoverRef: dialogRef,
+    openFromShortcut: params.openFromShortcut,
+    popoverRef: params.dialogRef,
     screensaverActive,
-    shortcutKey,
+    shortcutKey: params.shortcutKey,
   });
+}
 
-  const handleDialogKeyDown = useCallback(
+function usePopoverDialogKeyDown(params: {
+  readonly bodyRef: RefObject<HTMLDivElement | null>;
+  readonly buttonRef: RefObject<HTMLButtonElement | null>;
+  readonly closeButtonRef: RefObject<HTMLButtonElement | null>;
+  readonly closeWithoutFocusRestore: () => void;
+  readonly dialogRef: RefObject<HTMLElement | null>;
+  readonly restoreFocusTo: HTMLElement | null;
+}) {
+  const {
+    bodyRef,
+    buttonRef,
+    closeButtonRef,
+    closeWithoutFocusRestore,
+    dialogRef,
+    restoreFocusTo,
+  } = params;
+  return useCallback(
     (event: ReactKeyboardEvent<HTMLElement>) => {
       handleDialogTabOrScrollKey({
         body: bodyRef.current,
@@ -259,11 +284,100 @@ export function useKeyboardShortcutsPopover(shortcutKey: string | null) {
         closeButton: closeButtonRef.current,
         dialog: dialogRef.current,
         event,
-        previousFocus: previousFocusRef.current,
+        restoreFocusTo,
+      });
+    },
+    [
+      bodyRef,
+      buttonRef,
+      closeButtonRef,
+      closeWithoutFocusRestore,
+      dialogRef,
+      restoreFocusTo,
+    ],
+  );
+}
+
+/**
+ * Manages open/closed state, single-open cross-pane coordination, global `?` /
+ * `Escape` handling, scroll keys, screensaver dismissal, and focus restoration
+ * for {@link KeyboardShortcutsButton}.
+ */
+export function useKeyboardShortcutsPopover(shortcutKey: string | null) {
+  const buttonRef = useRef<HTMLButtonElement>(null);
+  const dialogRef = useRef<HTMLElement>(null);
+  const bodyRef = useRef<HTMLDivElement>(null);
+  const closeButtonRef = useRef<HTMLButtonElement>(null);
+  const screensaverActive = useOptionalScreensaver()?.isActive ?? false;
+
+  const [state, dispatch] = useReducer(
+    transitionKeyboardShortcutsPopover,
+    INITIAL_KEYBOARD_SHORTCUTS_POPOVER_STATE,
+  );
+  const isOpen = state.status === "open";
+  const restoreFocusTo = isOpen ? state.restoreFocusTo : null;
+
+  const closeWithoutFocusRestore = useCallback(() => {
+    releaseActivePopover(closeWithoutFocusRestore);
+    dispatch({ type: "close" });
+  }, []);
+
+  const openPopover = useCallback(
+    (button: HTMLButtonElement, targetToRestore: HTMLElement | null) => {
+      claimActivePopover(closeWithoutFocusRestore);
+      dispatch({
+        position: getButtonAnchorPosition(button),
+        restoreFocusTo: targetToRestore,
+        type: "open",
       });
     },
     [closeWithoutFocusRestore],
   );
+
+  const closeWithRestore = useCallback(() => {
+    releaseActivePopover(closeWithoutFocusRestore);
+    dispatch({ type: "close" });
+    restoreElementFocus(restoreFocusTo, buttonRef.current);
+  }, [closeWithoutFocusRestore, restoreFocusTo]);
+
+  const openFromShortcut = useCallback(
+    (button: HTMLButtonElement) => {
+      const active = document.activeElement;
+      openPopover(button, active instanceof HTMLElement ? active : button);
+    },
+    [openPopover],
+  );
+
+  const handleToggleClick = useCallback(
+    (event: ReactMouseEvent<HTMLButtonElement>) => {
+      if (isOpen) {
+        closeWithRestore();
+      } else {
+        openPopover(event.currentTarget, event.currentTarget);
+      }
+    },
+    [closeWithRestore, isOpen, openPopover],
+  );
+
+  usePopoverCoordinationEffects({
+    buttonRef,
+    closeWithoutFocusRestore,
+    closeWithRestore,
+    dialogRef,
+    isOpen,
+    openFromShortcut,
+    screensaverActive,
+    shortcutKey,
+  });
+
+  const handleDialogKeyDown = usePopoverDialogKeyDown({
+    bodyRef,
+    buttonRef,
+    closeButtonRef,
+    closeWithoutFocusRestore,
+    dialogRef,
+    restoreFocusTo,
+  });
 
   return {
     bodyRef,

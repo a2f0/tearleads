@@ -21,13 +21,23 @@ function ShortcutChord({ chord }: { readonly chord: KeyboardShortcutChord }) {
                 +
               </span>
             )}
-            <kbd
-              aria-label={display.accessibleLabel}
-              className="keyboard-shortcuts-key"
-              title={display.accessibleLabel}
-            >
-              {display.label}
-            </kbd>
+            {display.kind === "hint" ? (
+              <span className="keyboard-shortcuts-hint-token">
+                {display.label}
+              </span>
+            ) : display.accessibleLabel ? (
+              <kbd
+                className="keyboard-shortcuts-key"
+                title={display.accessibleLabel}
+              >
+                <span aria-hidden="true">{display.label}</span>
+                <span className="keyboard-shortcuts-sr-only">
+                  {display.accessibleLabel}
+                </span>
+              </kbd>
+            ) : (
+              <kbd className="keyboard-shortcuts-key">{display.label}</kbd>
+            )}
           </Fragment>
         );
       })}

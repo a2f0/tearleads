@@ -59,30 +59,37 @@ export interface KeyboardShortcutsDefinition {
   readonly sections: ReadonlyArray<KeyboardShortcutSection>;
 }
 
-/** Display and accessible labels for one keycap in a shortcut chord. */
+/** Display and accessible labels for one keycap or descriptive hint in a chord. */
 export interface KeyboardShortcutKeyDisplay {
   readonly accessibleLabel?: string | undefined;
+  readonly kind: "hint" | "key";
   readonly label: string;
 }
 
 const KEY_DISPLAY_MAP: Readonly<Record<string, KeyboardShortcutKeyDisplay>> = {
-  " ": { label: "Space" },
-  ArrowDown: { accessibleLabel: "Down arrow", label: "↓" },
-  ArrowLeft: { accessibleLabel: "Left arrow", label: "←" },
-  ArrowRight: { accessibleLabel: "Right arrow", label: "→" },
-  ArrowUp: { accessibleLabel: "Up arrow", label: "↑" },
-  ContextMenu: { accessibleLabel: "Context menu key", label: "Menu" },
-  Escape: { accessibleLabel: "Escape", label: "Esc" },
-  PageDown: { accessibleLabel: "Page Down", label: "PgDn" },
-  PageUp: { accessibleLabel: "Page Up", label: "PgUp" },
-  Space: { label: "Space" },
+  " ": { kind: "key", label: "Space" },
+  ArrowDown: { accessibleLabel: "Down arrow", kind: "key", label: "↓" },
+  ArrowLeft: { accessibleLabel: "Left arrow", kind: "key", label: "←" },
+  ArrowRight: { accessibleLabel: "Right arrow", kind: "key", label: "→" },
+  Arrows: { kind: "hint", label: "Arrow keys" },
+  ArrowUp: { accessibleLabel: "Up arrow", kind: "key", label: "↑" },
+  ContextMenu: {
+    accessibleLabel: "Context menu key",
+    kind: "key",
+    label: "Menu",
+  },
+  Escape: { accessibleLabel: "Escape", kind: "key", label: "Esc" },
+  PageDown: { accessibleLabel: "Page Down", kind: "key", label: "PgDn" },
+  PageUp: { accessibleLabel: "Page Up", kind: "key", label: "PgUp" },
+  Space: { kind: "key", label: "Space" },
+  Type: { kind: "hint", label: "Type to filter" },
 };
 
-/** Maps a canonical key name (such as `"ArrowLeft"` or `"Escape"`) to its keycap label. */
+/** Maps a canonical key name (such as `"ArrowLeft"` or `"Escape"`) to its keycap or hint label. */
 export function formatKeyboardShortcutKey(
   key: string,
 ): KeyboardShortcutKeyDisplay {
-  return KEY_DISPLAY_MAP[key] ?? { label: key };
+  return KEY_DISPLAY_MAP[key] ?? { kind: "key", label: key };
 }
 
 /** Built-in `@tearleads/windowing` pane and focus-navigation shortcuts. */

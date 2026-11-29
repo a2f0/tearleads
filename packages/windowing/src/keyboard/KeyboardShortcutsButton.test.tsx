@@ -216,9 +216,84 @@ test("toggles with ? outside inputs, restores prior focus on Escape, and isolate
   expect(
     view.getByRole("dialog", { name: "Keyboard Shortcuts" }),
   ).toBeDefined();
+
+  // Moving focus into Pane 2 without clicking and pressing ? closes Pane 1's
+  // popover so only a single shortcuts popover is open at any time.
+  const pane2Button = view.getByRole("button", { name: "Pane 2 Focus" });
+  pane2Button.focus();
+  fireEvent.keyDown(pane2Button, { key: "?" });
+  expect(
+    view.getAllByRole("dialog", { name: "Keyboard Shortcuts" }),
+  ).toHaveLength(1);
+  expect(
+    within(view.getByTestId("pane-1"))
+      .getByRole("button", { name: "Keyboard shortcuts" })
+      .getAttribute("aria-expanded"),
+  ).toBe("false");
+  expect(
+    within(view.getByTestId("pane-2"))
+      .getByRole("button", { name: "Keyboard shortcuts" })
+      .getAttribute("aria-expanded"),
+  ).toBe("true");
+
   fireEvent.keyDown(document, { key: "Escape" });
   expect(view.queryByRole("dialog")).toBeNull();
-  expect(document.activeElement).toBe(pane1Button);
+  expect(document.activeElement).toBe(pane2Button);
+
+  // Pressing ? on document.body targets the pane that last held focus (Pane 2).
+  pane2Button.blur();
+  fireEvent.keyDown(document.body, { key: "?" });
+  expect(
+    view.getAllByRole("dialog", { name: "Keyboard Shortcuts" }),
+  ).toHaveLength(1);
+  expect(
+    within(view.getByTestId("pane-2"))
+      .getByRole("button", { name: "Keyboard shortcuts" })
+      .getAttribute("aria-expanded"),
+  ).toBe("true");
+  expect(
+    within(view.getByTestId("pane-1"))
+      .getByRole("button", { name: "Keyboard shortcuts" })
+      .getAttribute("aria-expanded"),
+  ).toBe("false");
+  fireEvent.keyDown(document, { key: "Escape" });
+  expect(view.queryByRole("dialog")).toBeNull();
+});
+
+test("renders hints distinctly from keycaps and exposes visually hidden key labels", () => {
+  const view = render(
+    <KeyboardShortcutsButton
+      definition={{
+        includeWindowingDefaults: false,
+        sections: [
+          {
+            id: "a11y",
+            shortcuts: [
+              {
+                chords: [["Alt", "ArrowLeft"]],
+                description: "Go back",
+                id: "back",
+              },
+              {
+                chords: [["Type"]],
+                description: "Filter options",
+                id: "filter",
+              },
+            ],
+            title: "Accessibility",
+          },
+        ],
+      }}
+    />,
+  );
+
+  fireEvent.click(view.getByRole("button", { name: "Keyboard shortcuts" }));
+  const dialog = view.getByRole("dialog", { name: "Keyboard Shortcuts" });
+  const srOnly = dialog.querySelector(".keyboard-shortcuts-sr-only");
+  expect(srOnly?.textContent).toBe("Left arrow");
+  const hint = dialog.querySelector(".keyboard-shortcuts-hint-token");
+  expect(hint?.textContent).toBe("Type to filter");
+  expect(hint?.tagName).toBe("SPAN");
 });
 
 test("closes its popover when right-clicked inside SystemTray so the tray menu takes over", () => {

@@ -13,29 +13,45 @@ import {
 
 afterEach(cleanup);
 
-test("formatKeyboardShortcutKey normalizes canonical key names and preserves others", () => {
+test("formatKeyboardShortcutKey normalizes keys, preserves custom keys, and distinguishes hints", () => {
   expect(formatKeyboardShortcutKey("ArrowUp")).toEqual({
     accessibleLabel: "Up arrow",
+    kind: "key",
     label: "↑",
   });
   expect(formatKeyboardShortcutKey("ArrowLeft")).toEqual({
     accessibleLabel: "Left arrow",
+    kind: "key",
     label: "←",
   });
   expect(formatKeyboardShortcutKey("Escape")).toEqual({
     accessibleLabel: "Escape",
+    kind: "key",
     label: "Esc",
   });
   expect(formatKeyboardShortcutKey("PageDown")).toEqual({
     accessibleLabel: "Page Down",
+    kind: "key",
     label: "PgDn",
   });
   expect(formatKeyboardShortcutKey("ContextMenu")).toEqual({
     accessibleLabel: "Context menu key",
+    kind: "key",
     label: "Menu",
   });
-  expect(formatKeyboardShortcutKey(" ")).toEqual({ label: "Space" });
-  expect(formatKeyboardShortcutKey("F6")).toEqual({ label: "F6" });
+  expect(formatKeyboardShortcutKey(" ")).toEqual({
+    kind: "key",
+    label: "Space",
+  });
+  expect(formatKeyboardShortcutKey("F6")).toEqual({ kind: "key", label: "F6" });
+  expect(formatKeyboardShortcutKey("Arrows")).toEqual({
+    kind: "hint",
+    label: "Arrow keys",
+  });
+  expect(formatKeyboardShortcutKey("Type")).toEqual({
+    kind: "hint",
+    label: "Type to filter",
+  });
 });
 
 test("resolveKeyboardShortcutSections filters by mode and prepends the active app", () => {
@@ -148,44 +164,26 @@ test("resolveKeyboardShortcutSections honors includeWindowingDefaults: false", (
   expect(WINDOWING_KEYBOARD_SHORTCUTS.length).toBeGreaterThan(0);
 });
 
-test("transitionKeyboardShortcutsPopover transitions cleanly between closed and open", () => {
+test("transitionKeyboardShortcutsPopover stores restoreFocusTo in the open state", () => {
   const closed = INITIAL_KEYBOARD_SHORTCUTS_POPOVER_STATE;
   expect(transitionKeyboardShortcutsPopover(closed, { type: "close" })).toBe(
     closed,
   );
 
+  const trigger = document.createElement("button");
   const opened = transitionKeyboardShortcutsPopover(closed, {
     position: { x: 100, y: 200 },
-    trigger: "button",
-    type: "toggle",
+    restoreFocusTo: trigger,
+    type: "open",
   });
   expect(opened).toEqual({
     position: { x: 100, y: 200 },
+    restoreFocusTo: trigger,
     status: "open",
-    trigger: "button",
   });
-
-  expect(
-    transitionKeyboardShortcutsPopover(opened, {
-      position: { x: 100, y: 200 },
-      trigger: "button",
-      type: "toggle",
-    }),
-  ).toEqual(closed);
-
-  const viaShortcut = transitionKeyboardShortcutsPopover(closed, {
-    position: { x: 10, y: 20 },
-    trigger: "shortcut",
-    type: "open",
-  });
-  expect(viaShortcut).toEqual({
-    position: { x: 10, y: 20 },
-    status: "open",
-    trigger: "shortcut",
-  });
-  expect(
-    transitionKeyboardShortcutsPopover(viaShortcut, { type: "close" }),
-  ).toEqual(closed);
+  expect(transitionKeyboardShortcutsPopover(opened, { type: "close" })).toEqual(
+    closed,
+  );
 });
 
 test("shouldHandleShortcutToggleKeyDown guards editable targets, menus, hidden panes, and sibling panes", () => {
@@ -239,6 +237,30 @@ test("shouldHandleShortcutToggleKeyDown guards editable targets, menus, hidden p
       shortcutKey: "?",
     }),
   ).toBe(false);
+
+  // Focus on document.body follows the last focused visible pane.
+  expect(
+    shouldHandleShortcutToggleKeyDown({
+      button: buttonOne,
+      event: { ...baseEvent, target: document.body },
+      isOpen: false,
+      lastFocusedScope: paneTwo,
+      popover: null,
+      screensaverActive: false,
+      shortcutKey: "?",
+    }),
+  ).toBe(false);
+  expect(
+    shouldHandleShortcutToggleKeyDown({
+      button: buttonTwo,
+      event: { ...baseEvent, target: document.body },
+      isOpen: false,
+      lastFocusedScope: paneTwo,
+      popover: null,
+      screensaverActive: false,
+      shortcutKey: "?",
+    }),
+  ).toBe(true);
 
   // Editable inputs and open menus suppress `?`.
   expect(

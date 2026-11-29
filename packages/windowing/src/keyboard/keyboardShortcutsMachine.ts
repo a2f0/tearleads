@@ -1,27 +1,20 @@
 import type { MenuPosition } from "../menu/Menu";
 import { isEditableKeyboardTarget, isModalOrMenuTarget } from "./paneTargets";
 
-export type KeyboardShortcutsPopoverTrigger = "button" | "shortcut";
-
 export type KeyboardShortcutsPopoverState =
   | { readonly status: "closed" }
   | {
       readonly position: MenuPosition;
+      readonly restoreFocusTo: HTMLElement | null;
       readonly status: "open";
-      readonly trigger: KeyboardShortcutsPopoverTrigger;
     };
 
 export type KeyboardShortcutsPopoverEvent =
   | { readonly type: "close" }
   | {
       readonly position: MenuPosition;
-      readonly trigger: KeyboardShortcutsPopoverTrigger;
+      readonly restoreFocusTo: HTMLElement | null;
       readonly type: "open";
-    }
-  | {
-      readonly position: MenuPosition;
-      readonly trigger: KeyboardShortcutsPopoverTrigger;
-      readonly type: "toggle";
     };
 
 export const INITIAL_KEYBOARD_SHORTCUTS_POPOVER_STATE: KeyboardShortcutsPopoverState =
@@ -40,17 +33,9 @@ export function transitionKeyboardShortcutsPopover(
     case "open":
       return {
         position: event.position,
+        restoreFocusTo: event.restoreFocusTo,
         status: "open",
-        trigger: event.trigger,
       };
-    case "toggle":
-      return state.status === "open"
-        ? INITIAL_KEYBOARD_SHORTCUTS_POPOVER_STATE
-        : {
-            position: event.position,
-            status: "open",
-            trigger: event.trigger,
-          };
   }
 }
 
@@ -58,7 +43,7 @@ export function transitionKeyboardShortcutsPopover(
  * True when `element` or any ancestor hides it from layout or interaction
  * (for example an inactive workspace pane with `display: none`).
  */
-function isElementHidden(element: HTMLElement): boolean {
+export function isShortcutsTriggerHidden(element: HTMLElement): boolean {
   let current: HTMLElement | null = element;
   while (current) {
     if (
@@ -77,11 +62,54 @@ function isElementHidden(element: HTMLElement): boolean {
   return false;
 }
 
+function isOpenToggleTarget(
+  target: EventTarget | null,
+  popover: HTMLElement | null,
+  buttonScope: Element | null,
+): boolean {
+  if (popover && target instanceof Node && popover.contains(target)) {
+    return true;
+  }
+  if (!buttonScope || !(target instanceof Node)) {
+    return true;
+  }
+  return (
+    buttonScope.contains(target) ||
+    target === document.body ||
+    target === document.documentElement
+  );
+}
+
+function matchesClosedToggleScope(
+  target: EventTarget | null,
+  buttonScope: Element | null,
+  lastFocusedScope: Element | null,
+): boolean {
+  if (isModalOrMenuTarget(target)) {
+    return false;
+  }
+  const targetApp =
+    target instanceof Element ? target.closest('[role="application"]') : null;
+  if (targetApp !== null) {
+    return buttonScope === targetApp;
+  }
+  if (
+    buttonScope &&
+    lastFocusedScope instanceof HTMLElement &&
+    lastFocusedScope.isConnected &&
+    !isShortcutsTriggerHidden(lastFocusedScope)
+  ) {
+    return buttonScope === lastFocusedScope;
+  }
+  return true;
+}
+
 /**
  * Decides whether a document-level `keydown` event should toggle this
  * keyboard-shortcuts button's popover. Scopes presses inside an application
- * pane (`[role="application"]`) to that pane's own tray button so split panes
- * and hidden workspaces never open duplicate popovers.
+ * pane (`[role="application"]`) to that pane's own tray button, and when focus
+ * sits outside any pane (such as `document.body`), defers to the pane that
+ * last held focus when known and visible.
  */
 export function shouldHandleShortcutToggleKeyDown(params: {
   readonly button: HTMLElement | null;
@@ -90,12 +118,20 @@ export function shouldHandleShortcutToggleKeyDown(params: {
     "altKey" | "ctrlKey" | "defaultPrevented" | "key" | "metaKey" | "repeat"
   > & { readonly target: EventTarget | null };
   readonly isOpen: boolean;
+  readonly lastFocusedScope?: Element | null | undefined;
   readonly popover: HTMLElement | null;
   readonly screensaverActive: boolean;
   readonly shortcutKey: string | null;
 }): boolean {
-  const { button, event, isOpen, popover, screensaverActive, shortcutKey } =
-    params;
+  const {
+    button,
+    event,
+    isOpen,
+    lastFocusedScope = null,
+    popover,
+    screensaverActive,
+    shortcutKey,
+  } = params;
   if (
     !button ||
     !shortcutKey ||
@@ -106,41 +142,14 @@ export function shouldHandleShortcutToggleKeyDown(params: {
     event.metaKey ||
     event.altKey ||
     event.key !== shortcutKey ||
-    isElementHidden(button)
+    isShortcutsTriggerHidden(button) ||
+    isEditableKeyboardTarget(event.target)
   ) {
     return false;
   }
 
-  const target = event.target;
-  if (isEditableKeyboardTarget(target)) {
-    return false;
-  }
-
-  if (isOpen) {
-    if (popover && target instanceof Node && popover.contains(target)) {
-      return true;
-    }
-    const buttonScope = button.closest('[role="application"]');
-    if (buttonScope && target instanceof Node) {
-      return (
-        buttonScope.contains(target) ||
-        target === document.body ||
-        target === document.documentElement
-      );
-    }
-    return true;
-  }
-
-  if (isModalOrMenuTarget(target)) {
-    return false;
-  }
-
-  const targetApp =
-    target instanceof Element ? target.closest('[role="application"]') : null;
   const buttonScope = button.closest('[role="application"]');
-  if (targetApp !== null) {
-    return buttonScope === targetApp;
-  }
-
-  return true;
+  return isOpen
+    ? isOpenToggleTarget(event.target, popover, buttonScope)
+    : matchesClosedToggleScope(event.target, buttonScope, lastFocusedScope);
 }

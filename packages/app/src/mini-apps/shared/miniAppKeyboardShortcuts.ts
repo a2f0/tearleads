@@ -6,9 +6,7 @@ import type { MiniAppId } from "../types";
  * Shown as the leading "Current app" section in the Keyboard Shortcuts tray
  * popover while that mini-app is active.
  */
-export const MINI_APP_KEYBOARD_SHORTCUTS: Partial<
-  Readonly<Record<MiniAppId, ReadonlyArray<KeyboardShortcutEntry>>>
-> = {
+export const MINI_APP_KEYBOARD_SHORTCUTS = {
   contacts: [
     {
       chords: [["ArrowRight"]],
@@ -73,4 +71,6 @@ export const MINI_APP_KEYBOARD_SHORTCUTS: Partial<
       id: "search-folder-picker",
     },
   ],
-};
+} as const satisfies Partial<
+  Readonly<Record<MiniAppId, ReadonlyArray<KeyboardShortcutEntry>>>
+>;
