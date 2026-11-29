@@ -10,6 +10,7 @@ const DIAGNOSTIC_AREAS = [
   "contacts",
   "display-properties",
   "explorer",
+  "favorites",
   "identity-manager",
   "notes",
   "org-manager",

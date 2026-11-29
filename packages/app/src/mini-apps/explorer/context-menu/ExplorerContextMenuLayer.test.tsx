@@ -12,7 +12,10 @@ import {
   rootNode,
 } from "./ExplorerContextMenuLayer.testUtils";
 
-afterEach(() => cleanup());
+afterEach(() => {
+  cleanup();
+  globalThis.localStorage.clear();
+});
 
 test("container upload delegates the target to the shared upload trigger", () => {
   const uploadContainerIds: string[] = [];
@@ -168,7 +171,7 @@ test("container context menu opens Search scoped to the folder", () => {
   ).toBeNull();
 });
 
-test("contacts container context menu only shows search, get info, and new contact", () => {
+test("contacts container context menu only shows search, get info, favorite, and new contact", () => {
   const openedContactContainers: string[] = [];
   const view = render(
     <ExplorerContextMenuLayerHarness
@@ -184,6 +187,7 @@ test("contacts container context menu only shows search, get info, and new conta
   ).toEqual([
     EXPLORER_LABELS.searchFolderAction,
     EXPLORER_LABELS.documentInfoGetInfoAction,
+    EXPLORER_LABELS.addToFavoritesAction,
     EXPLORER_LABELS.newContactAction,
   ]);
 
@@ -237,6 +241,7 @@ test("system container context menu hides unavailable actions", () => {
   ).toEqual([
     EXPLORER_LABELS.searchFolderAction,
     EXPLORER_LABELS.documentInfoGetInfoAction,
+    EXPLORER_LABELS.addToFavoritesAction,
   ]);
   expect(
     view.queryByRole("button", {
@@ -327,7 +332,10 @@ test("document context menu hides unavailable actions", () => {
   expect(view.queryByRole("button", { name: "Edit" })).toBeNull();
   expect(
     view.getAllByRole("button").map((button) => button.textContent),
-  ).toEqual([EXPLORER_LABELS.documentInfoGetInfoAction]);
+  ).toEqual([
+    EXPLORER_LABELS.documentInfoGetInfoAction,
+    EXPLORER_LABELS.addToFavoritesAction,
+  ]);
   expect(
     view.queryByRole("button", {
       name: EXPLORER_LABELS.documentLinkAction,
@@ -444,7 +452,10 @@ for (const [name, userId] of [
       await flushIdentityLinkResolution();
       expect(
         view.getAllByRole("button").map((button) => button.textContent),
-      ).toEqual([EXPLORER_LABELS.documentInfoGetInfoAction]);
+      ).toEqual([
+        EXPLORER_LABELS.documentInfoGetInfoAction,
+        EXPLORER_LABELS.addToFavoritesAction,
+      ]);
     } finally {
       clipboard.restore();
     }

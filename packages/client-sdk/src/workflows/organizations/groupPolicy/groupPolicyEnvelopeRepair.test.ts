@@ -145,3 +145,128 @@ for (const forgedPublicPart of [false, true]) {
     },
   );
 }
+
+test("corrupted AES-GCM group member envelope reports incident and rotates instead of throwing", async () => {
+  const adminKem = generateKemSeedAndKeyPair();
+  const memberKem = generateKemSeedAndKeyPair();
+  const signingKeyPair = generateSigningSeedAndKeyPair();
+  const signingFingerprint = await toFingerprint(
+    signingKeyPair.signingPublicKey,
+  );
+  const groupKem = generateKemSeedAndKeyPair();
+  const [validEnvelope] = await wrapDekForRecipients(groupKem.secretKey, [
+    adminKem.publicKey,
+  ]);
+  if (!validEnvelope) throw new Error("Expected an envelope");
+  const corruptedWrappedKey = validEnvelope.wrappedKey.slice();
+  corruptedWrappedKey[0] = (corruptedWrappedKey[0] ?? 0) ^ 0xff;
+
+  const identity = async (userId: string, publicKey: Uint8Array) =>
+    createTestTrustedUserIdentity({
+      userId,
+      encapsulationPublicKey: publicKey,
+      encapsulationKeyFingerprint: await toFingerprint(publicKey),
+      signingPublicKey: signingKeyPair.signingPublicKey,
+      signingKeyFingerprint: signingFingerprint,
+    });
+  const admin = await identity("sole-admin", adminKem.publicKey);
+  const newAdmin = await identity("new-admin", memberKem.publicKey);
+
+  const currentPolicy = await policyBundleFromInitialRequest({
+    groupId: "admins-group",
+    initialGroupPolicy: await signedGroupPolicyRequest({
+      encapsulationPublicKey: bytesToBase64(groupKem.publicKey),
+      externalAuthority: null,
+      grants: [],
+      keyEpoch: 1,
+      keyFingerprint: await toFingerprint(groupKem.publicKey),
+      memberEnvelopes: [
+        {
+          userId: admin.userId,
+          memberKeyFingerprint: admin.encapsulationKeyFingerprint,
+          kemCipherText: bytesToBase64(validEnvelope.kemCipherText),
+          wrappedKey: bytesToBase64(corruptedWrappedKey),
+        },
+      ],
+      payloadCiphertext: await encryptGroupMetadata({
+        key: testGroupMetadataKey(),
+        groupId: "admins-group",
+        name: "Admins",
+      }),
+      principalId: "admins-group",
+      projection: [
+        {
+          userId: admin.userId,
+          role: "admin",
+          identityBundleFingerprint:
+            await computeUserIdentityBundleFingerprint(admin),
+        },
+      ],
+      signedAt: new Date().toISOString(),
+      signerUserId: admin.userId,
+      signingFingerprint,
+      signingKeyPair,
+    }),
+  });
+  const incidents: Array<{ error: unknown; context: unknown }> = [];
+  const signerPublicKeys = [
+    {
+      userId: admin.userId,
+      signingKeyFingerprint: signingFingerprint,
+      signingPublicKey: signingKeyPair.signingPublicKey,
+    },
+  ];
+
+  // An invalid local secret-key length is caller corruption, never envelope
+  // corruption, so it must still throw without reporting or rotating.
+  await expect(
+    buildAddGroupUserPolicyRequest({
+      currentPolicy,
+      currentPolicySignerPublicKeys: signerPublicKeys,
+      currentUsers: [admin],
+      currentUserSecretKey: new Uint8Array(16),
+      isOrganizationAdminsGroup: true,
+      reportSecurityIncident: async (error, context) => {
+        incidents.push({ context, error });
+      },
+      signerUserId: admin.userId,
+      signingFingerprint,
+      signingKeyPair,
+      stillCurrent: () => true,
+      targetUser: newAdmin,
+    }),
+  ).rejects.toThrow("ML-KEM-1024 secret key has invalid length");
+  expect(incidents).toHaveLength(0);
+
+  const request = await buildAddGroupUserPolicyRequest({
+    currentPolicy,
+    currentPolicySignerPublicKeys: signerPublicKeys,
+    currentUsers: [admin],
+    currentUserSecretKey: adminKem.secretKey,
+    isOrganizationAdminsGroup: true,
+    reportSecurityIncident: async (error, context) => {
+      incidents.push({ context, error });
+    },
+    signerUserId: admin.userId,
+    signingFingerprint,
+    signingKeyPair,
+    stillCurrent: () => true,
+    targetUser: newAdmin,
+  });
+
+  expect(request.state.keyEpoch).toBe(2);
+  expect(incidents).toHaveLength(1);
+  expect(incidents[0]?.error).toMatchObject({
+    code: "object_mismatch",
+    name: "KeyingVerificationError",
+  });
+  expect(incidents[0]?.context).toMatchObject({
+    objectId: "admins-group",
+    objectKind: "principal",
+    operation: "group.policy.envelope_mismatch",
+  });
+  const entries = toRecipientEntries(request.memberEnvelopes);
+  const adminSecret = await unwrapDek(entries, adminKem.secretKey);
+  const newAdminSecret = await unwrapDek(entries, memberKem.secretKey);
+  expect(newAdminSecret).toEqual(adminSecret);
+});

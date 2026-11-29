@@ -1,5 +1,6 @@
 import type { DatabaseSession } from "@tearleads/api-shared/postgres";
 import { organizations } from "@tearleads/api-shared/schema";
+import { compareCanonicalStrings } from "@tearleads/crypto";
 import type { OrganizationDirectoryResponse } from "@tearleads/validators/response";
 import { eq } from "drizzle-orm";
 import { OrganizationManagerError } from "./errors";
@@ -17,7 +18,7 @@ function compareOrganizationDirectoryUsers(
   left: OrganizationDirectoryUser,
   right: OrganizationDirectoryUser,
 ): number {
-  return left.userId.localeCompare(right.userId);
+  return compareCanonicalStrings(left.userId, right.userId);
 }
 
 async function loadOrganizationProfileDocumentId(input: {

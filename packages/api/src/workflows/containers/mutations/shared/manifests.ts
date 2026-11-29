@@ -9,6 +9,7 @@ import type {
   ContainerMutationRequest,
 } from "@tearleads/validators/request";
 import { getCurrentAccessManifestHead } from "../../../../access/read/accessManifestStore";
+import { isCanonicalLowercaseUuid } from "../../../../utils/postgresSql";
 import { loadLiveContainerOrganizations } from "../../liveContainerRows";
 import {
   ContainerMutationError,
@@ -217,6 +218,21 @@ export async function verifyContainerManifestFromRequest(
 
   if (!result.ok) {
     throw result.error;
+  }
+
+  if (result.value.event.event.eventType === "container.create") {
+    if (!isCanonicalLowercaseUuid(result.value.state.containerId)) {
+      throw new ContainerMutationError(
+        "Container id must be a canonical lowercase UUID",
+        400,
+      );
+    }
+    if (!isCanonicalLowercaseUuid(result.value.state.metadataDocumentId)) {
+      throw new ContainerMutationError(
+        "Container metadataDocumentId must be a canonical lowercase UUID",
+        400,
+      );
+    }
   }
 
   return result.value;

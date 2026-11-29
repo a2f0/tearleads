@@ -16,6 +16,7 @@ export const MINI_APP_CONTENT_SIZES = {
   contacts: FORM,
   "display-properties": undefined,
   explorer: DOCUMENT,
+  favorites: DOCUMENT,
   "identity-manager": FORM,
   notes: DOCUMENT,
   "org-manager": DOCUMENT,

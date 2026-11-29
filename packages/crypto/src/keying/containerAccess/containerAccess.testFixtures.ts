@@ -32,6 +32,7 @@ export async function createContainerManifestFixture(input: {
   readonly referencedPrincipalHeads?: ContainerAccessManifestState["referencedPrincipalHeads"];
   readonly signer?: ReturnType<typeof generateSigningSeedAndKeyPair>;
   readonly signerUserId?: string;
+  readonly systemSlot?: string | null;
 }): Promise<VerifiedContainerAccessManifest> {
   const organizationId = input.organizationId ?? "organization-1";
   const signer = input.signer ?? generateSigningSeedAndKeyPair();
@@ -42,11 +43,12 @@ export async function createContainerManifestFixture(input: {
   const parentContainerId = input.parentContainerId ?? null;
   const previousManifestHash = input.previousManifestHash ?? null;
   const referencedPrincipalHeads = input.referencedPrincipalHeads ?? [];
+  const systemSlot = input.systemSlot ?? null;
   const body: ContainerCreateAccessEventBody = {
     containerKeyPublicKey:
       input.containerKeyPublicKey ??
       containerWrappingPublicKeyForTest(containerKeyEpochId),
-    systemSlot: null,
+    systemSlot,
     eventType: "container.create",
     parentContainerId,
     parentManifestHash,
@@ -68,7 +70,7 @@ export async function createContainerManifestFixture(input: {
     }));
   const state: ContainerAccessManifestState = {
     containerKeyPublicKey: body.containerKeyPublicKey,
-    systemSlot: null,
+    systemSlot,
     version: 1,
     containerId: input.containerId,
     organizationId,

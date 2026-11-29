@@ -112,16 +112,34 @@ async function buildRotatedKeyGroupPolicyRequest(
   });
 }
 
+function isCorruptGroupEnvelopeUnwrapError(error: unknown): boolean {
+  if (!(error instanceof Error)) return false;
+  if (error.name === "OperationError") return true;
+  return (
+    error.message === "Recipient KEM ciphertext has invalid length" ||
+    error.message === "Wrapped key ciphertext is too short" ||
+    error.message === "Wrapped key material is empty"
+  );
+}
+
 async function buildDirectAdminAddGroupUserPolicyRequest(
   input: BuildAddGroupUserPolicyInput,
   projection: ReadonlyArray<PrincipalProjectionMemberRequest>,
   targetKey: string,
 ): Promise<PutPrincipalPolicyRequest> {
-  const groupSecretKey = await unwrapDek(
-    toRecipientEntries(input.currentPolicy.currentMemberEnvelopes.envelopes),
-    input.currentUserSecretKey,
-  );
+  let groupSecretKey: Uint8Array | null = null;
+  try {
+    groupSecretKey = await unwrapDek(
+      toRecipientEntries(input.currentPolicy.currentMemberEnvelopes.envelopes),
+      input.currentUserSecretKey,
+    );
+  } catch (error) {
+    if (!isCorruptGroupEnvelopeUnwrapError(error)) {
+      throw error;
+    }
+  }
   if (
+    groupSecretKey === null ||
     !(await principalSecretKeyMatchesState(
       groupSecretKey,
       input.currentPolicy.currentState,

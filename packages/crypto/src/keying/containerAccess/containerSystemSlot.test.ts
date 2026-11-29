@@ -189,3 +189,59 @@ for (const accessLevel of ["write", "admin"] as const) {
     });
   }
 }
+
+test("a system slot child cannot be created under a metadata root", async () => {
+  const signer = generateSigningSeedAndKeyPair();
+  const directGrants = [
+    { subjectType: "user", subjectId: "owner", accessLevel: "admin" },
+  ] as const;
+  const metadataRoot = await createContainerManifestFixture({
+    containerId: "metadata-root",
+    directGrants,
+    signer,
+    signerUserId: "owner",
+    systemSlot: `sys_v1_${"m".repeat(43)}`,
+  });
+  const body: ContainerCreateAccessEventBody = {
+    containerKeyPublicKey: containerWrappingPublicKeyForTest("key-1"),
+    eventType: "container.create",
+    systemSlot: SLOT,
+    containerKeyEpochId: "key-1",
+    metadataDocumentId: "metadata",
+    parentContainerId: metadataRoot.state.containerId,
+    parentManifestHash: metadataRoot.manifestHash,
+    directGrants: [...directGrants],
+    referencedPrincipalHeads: [],
+  };
+  const event = await createVerifiedContainerAccessEvent({
+    body,
+    objectId: "system-under-metadata",
+    organizationId: metadataRoot.state.organizationId,
+    previousManifestHash: null,
+    signer,
+    signerUserId: "owner",
+  });
+  const { eventType: _eventType, ...fields } = body;
+  const manifest = await deriveContainerAccessManifest({
+    ...fields,
+    version: 1,
+    containerId: "system-under-metadata",
+    organizationId: metadataRoot.state.organizationId,
+    epoch: 1,
+    previousManifestHash: null,
+    eventHash: event.eventHash,
+  });
+  const result = await verifyContainerAccessManifest({
+    event,
+    manifest,
+    expectedManifestHash: await computeAccessManifestHash(manifest),
+    parentContainerPath: [metadataRoot],
+  });
+  expect(result.ok).toBe(false);
+  if (!result.ok) {
+    expect(result.error.code).toBe("invalid_shape");
+    expect(result.error.message).toBe(
+      "system container parent must be a data root",
+    );
+  }
+});

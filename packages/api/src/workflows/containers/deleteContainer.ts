@@ -14,7 +14,7 @@ import {
   hasCurrentDocumentLink,
 } from "../../access/read/currentDocumentLinks";
 import { uniqueSortedStrings } from "../../utils/array";
-import { uuidValue } from "../../utils/postgresSql";
+import { isCanonicalLowercaseUuid, uuidValue } from "../../utils/postgresSql";
 import { assertOrganizationCanSync } from "../billing/organizationSyncEligibility";
 import { lockDocumentLifecycleInTransaction } from "../documents/mutations/documentLifecycleLock";
 import { teardownContainerMetadataDocument } from "../documents/mutations/purgeDocument";
@@ -363,6 +363,15 @@ export async function deleteContainer(
     readonly userId: string;
   },
 ): Promise<DeleteContainerOutcome> {
+  if (!isCanonicalLowercaseUuid(input.containerId)) {
+    throw new DeleteContainerError("Invalid containerId", 400);
+  }
+  if (
+    input.requiredAncestorId !== undefined &&
+    !isCanonicalLowercaseUuid(input.requiredAncestorId)
+  ) {
+    throw new DeleteContainerError("Invalid requiredAncestorId", 400);
+  }
   return db.transaction((tx) =>
     deleteContainerWithExecutor({
       ...input,
