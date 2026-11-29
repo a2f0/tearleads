@@ -14,6 +14,7 @@ import {
   runDetachBlobAttachmentWorkflow,
 } from "../../workflows/blobs/mutations";
 import { loadOwnedActiveBlobStage } from "../../workflows/blobs/stageAccess";
+import { publishAppliedContainerRekeyEvents } from "../containers/rekeyEvents";
 import type { ApiServiceRuntime } from "../runtime";
 import {
   createDeferredEnvelopeReader,
@@ -191,11 +192,18 @@ export async function bindBlobAttachment(
     ...input,
     prevalidatedMultipartStage,
   });
+  const origin = { sessionId: input.sessionId, userId: input.userId };
+  await publishAppliedContainerRekeyEvents({
+    containerRekeys: result.containerRekeys,
+    label: "attachment container rekey notification",
+    origin,
+    publish: runtime.eventPublisher.publish,
+  });
   await publishAttachmentDocumentEvent({
     event: createAttachmentBindDocumentEvent({
       containerIds: result.linkedContainerIds,
       containerPaths: result.containerPaths,
-      origin: { sessionId: input.sessionId, userId: input.userId },
+      origin,
       response: result.response,
     }),
     publish: runtime.eventPublisher.publish,
@@ -208,11 +216,18 @@ export async function detachBlobAttachment(
   input: DetachBlobAttachmentInput,
 ): Promise<BlobAttachmentDetachResponse> {
   const result = await runDetachBlobAttachmentWorkflow(runtime.db, input);
+  const origin = { sessionId: input.sessionId, userId: input.userId };
+  await publishAppliedContainerRekeyEvents({
+    containerRekeys: result.containerRekeys,
+    label: "attachment container rekey notification",
+    origin,
+    publish: runtime.eventPublisher.publish,
+  });
   await publishAttachmentDocumentEvent({
     event: createAttachmentDetachDocumentEvent({
       containerIds: result.linkedContainerIds,
       containerPaths: result.containerPaths,
-      origin: { sessionId: input.sessionId, userId: input.userId },
+      origin,
       response: result.response,
     }),
     publish: runtime.eventPublisher.publish,

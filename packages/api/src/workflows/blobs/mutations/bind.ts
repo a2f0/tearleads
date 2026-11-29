@@ -8,7 +8,6 @@ import {
   verifyAttachmentBindingEvent,
   verifyWriteHeader,
 } from "@tearleads/crypto";
-import type { BlobAttachmentBindResponse } from "@tearleads/validators/response";
 import { listBlobContentWriteHeaders } from "../../../access/read/blobContentKeyStore";
 import { storeVerifiedAttachmentBindingInTransaction } from "../../../access/write/attachmentBindingStore";
 import {
@@ -53,6 +52,8 @@ import {
 } from "./records";
 import {
   type BindBlobAttachmentInput,
+  type BindBlobAttachmentWorkflowResult,
+  type BindTransactionResult,
   BlobMutationError,
   type PrevalidatedMultipartBlobStage,
 } from "./types";
@@ -292,19 +293,6 @@ function storeBindingKeys(
   );
 }
 
-interface BindTransactionResult {
-  readonly acceptedOutgoingUpdateIds: readonly string[] | null;
-  readonly containerPaths: Readonly<Record<string, readonly string[]>>;
-  readonly linkedContainerIds: readonly string[];
-  readonly response: BlobAttachmentBindResponse;
-}
-
-export interface BindBlobAttachmentWorkflowResult {
-  readonly containerPaths: Readonly<Record<string, readonly string[]>>;
-  readonly linkedContainerIds: readonly string[];
-  readonly response: BlobAttachmentBindResponse;
-}
-
 /**
  * Commits any carried document sync after the binding row (so no reader sees
  * content naming an unbound attachment), then runs `finalizeAttachmentMutation`
@@ -357,7 +345,7 @@ async function bindBlobAttachmentTransaction(
   tx: DatabaseTransaction,
 ): Promise<BindTransactionResult> {
   const { bindBody, event } = readBindRequestSession(input);
-  await applyAttachmentContainerRekeys({
+  const containerRekeys = await applyAttachmentContainerRekeys({
     executor: tx,
     fingerprint: input.fingerprint,
     request: input.request,
@@ -442,6 +430,7 @@ async function bindBlobAttachmentTransaction(
   return {
     acceptedOutgoingUpdateIds,
     containerPaths: currentTargets.containerPaths,
+    containerRekeys,
     linkedContainerIds: currentTargets.targets.map((t) => t.containerId),
     response: toBindResponse({
       binding: verifiedBinding,
@@ -466,6 +455,7 @@ export async function runBindBlobAttachmentWorkflow(
     const {
       acceptedOutgoingUpdateIds,
       containerPaths,
+      containerRekeys,
       linkedContainerIds,
       response,
     } = await db.transaction((tx) =>
@@ -479,10 +469,11 @@ export async function runBindBlobAttachmentWorkflow(
       ),
     );
     if (acceptedOutgoingUpdateIds === null) {
-      return { containerPaths, linkedContainerIds, response };
+      return { containerPaths, containerRekeys, linkedContainerIds, response };
     }
     return {
       containerPaths,
+      containerRekeys,
       linkedContainerIds,
       response: {
         ...response,

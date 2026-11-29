@@ -34,6 +34,7 @@ import {
   createContainerWithMetadataDocument,
   mutateContainer,
 } from "../../services/containers/mutations";
+import { publishAppliedContainerRekeyEvents } from "../../services/containers/rekeyEvents";
 import { listGroupMemberUserIds } from "../../services/principals/listGroupMemberUserIds";
 import type { ApiServiceRuntime } from "../../services/runtime";
 import { jsonRequestValidator } from "../../validators/jsonRequest";
@@ -224,6 +225,7 @@ async function createContainerWithMetadataDocumentResponse(input: {
     containerAncestorIds,
     insertedMetadataUpdateIds,
     metadataContainerPaths,
+    metadataContainerRekeys,
     metadataLinkedContainerIds,
     response,
   } = await createContainerWithMetadataDocument(input.runtime, {
@@ -232,6 +234,12 @@ async function createContainerWithMetadataDocumentResponse(input: {
     userId: input.userId,
   });
   const origin = { sessionId: input.sessionId, userId: input.userId };
+  await publishAppliedContainerRekeyEvents({
+    containerRekeys: metadataContainerRekeys,
+    label: "container mutation notification",
+    origin,
+    publish: input.publish,
+  });
   await publishContainerMutationCreated({
     ancestorIds: containerAncestorIds,
     expectedEventType: "container.create",

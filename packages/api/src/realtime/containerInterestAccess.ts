@@ -12,16 +12,10 @@ import {
 import { uuidValue } from "../utils/postgresSql";
 import {
   type AuthorizeContainerAccess,
+  MAX_PATH_CONTAINERS_PER_AUTHORIZATION,
   principalInterestKey,
   type VerifiedContainerInterest,
 } from "./containerInterestTypes";
-
-/**
- * Total ancestor-path containers admitted in one authorization pass
- * (`SUM(depth + 1)` across admitted roots). Keeps worst-case work bounded
- * even when a socket declares many deeply nested direct grants.
- */
-const MAX_PATH_CONTAINERS_PER_AUTHORIZATION = 1_024;
 
 const containerDepthRowSchema = z.object({
   depth: z.coerce.number().int().nonnegative(),

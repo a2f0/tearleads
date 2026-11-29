@@ -5,9 +5,10 @@ import {
 import { reportBackgroundFailure } from "../diagnostics/reportBackgroundFailure";
 import { ContainerInterestQueries } from "./containerInterestQueries";
 import type { ProofAgePolicy } from "./containerInterestRevalidation";
-import type {
-  AuthorizeContainerAccess,
-  VerifiedContainerInterest,
+import {
+  type AuthorizeContainerAccess,
+  MAX_PATH_CONTAINERS_PER_AUTHORIZATION,
+  type VerifiedContainerInterest,
 } from "./containerInterestTypes";
 import { closeSafely, sendSafely, type WsConnection } from "./wsConnection";
 import type { AppliedInterest, WsEventRouter } from "./wsRouting";
@@ -18,19 +19,32 @@ const MAX_PENDING_CONTAINER_IDS = 512;
 const MAX_INSTALLED_CONTAINER_IDS = MAX_WS_INTEREST_CONTAINER_IDS;
 
 /**
- * Admit declared subtree roots in order up to the per-socket installed cap.
- * Existing holds keep their slots when re-added so refreshes succeed while
- * excess new roots are refused (omitted from authorization and ack).
+ * Admit declared subtree roots in order up to the per-socket installed cap
+ * (`MAX_INSTALLED_CONTAINER_IDS`) and cumulative ancestor-path budget
+ * (`MAX_PATH_CONTAINERS_PER_AUTHORIZATION`). Existing holds keep their slots
+ * when re-added so refreshes succeed while excess new roots are refused
+ * (omitted from authorization and ack).
  */
 function admitDeclarationIds(
   kind: Interest["kind"],
   ids: readonly string[],
-  currentlyHeld: readonly string[],
+  heldProofs: readonly VerifiedContainerInterest[],
 ): string[] {
   if (kind === "remove") return [...ids];
   if (kind === "replace") return ids.slice(0, MAX_INSTALLED_CONTAINER_IDS);
-  const held = new Set(currentlyHeld);
-  let remainingNewSlots = Math.max(0, MAX_INSTALLED_CONTAINER_IDS - held.size);
+  const held = new Set(heldProofs.map((proof) => proof.containerId));
+  let usedByAllHeldPaths = 0;
+  for (const proof of heldProofs) {
+    usedByAllHeldPaths += proof.pathContainerIds.length;
+  }
+  const remainingPathSlots = Math.max(
+    0,
+    MAX_PATH_CONTAINERS_PER_AUTHORIZATION - usedByAllHeldPaths,
+  );
+  let remainingNewSlots = Math.min(
+    Math.max(0, MAX_INSTALLED_CONTAINER_IDS - held.size),
+    remainingPathSlots,
+  );
   const admitted: string[] = [];
   for (const id of ids) {
     if (held.has(id)) {
@@ -42,6 +56,75 @@ function admitDeclarationIds(
     admitted.push(id);
   }
   return admitted;
+}
+
+/**
+ * Bound cumulative installed ancestor-path slots per socket to
+ * `MAX_PATH_CONTAINERS_PER_AUTHORIZATION` so incremental `add` frames cannot
+ * accumulate more path containers than a single `revalidate()` pass can verify.
+ * On `add`, refreshed proofs for already-held roots are admitted before new
+ * roots so a new root cannot displace an existing subscription. If a held
+ * root's own refreshed path grew past the budget and had to be dropped, the
+ * caller sends `resync_required` for it.
+ */
+function admitProofsWithinPathBudget(
+  kind: Interest["kind"],
+  appliedIds: readonly string[],
+  proofs: readonly VerifiedContainerInterest[],
+  heldProofs: readonly VerifiedContainerInterest[],
+): VerifiedContainerInterest[] {
+  if (kind === "remove") return [];
+  let usedPathContainers = 0;
+  const previouslyHeldIds = new Set(
+    heldProofs.map((proof) => proof.containerId),
+  );
+  if (kind === "add") {
+    const replaced = new Set(appliedIds);
+    for (const proof of heldProofs) {
+      if (!replaced.has(proof.containerId)) {
+        usedPathContainers += proof.pathContainerIds.length;
+      }
+    }
+  }
+  const ordered =
+    kind === "add"
+      ? [
+          ...proofs.filter((proof) => previouslyHeldIds.has(proof.containerId)),
+          ...proofs.filter(
+            (proof) => !previouslyHeldIds.has(proof.containerId),
+          ),
+        ]
+      : proofs;
+  const admitted: VerifiedContainerInterest[] = [];
+  for (const proof of ordered) {
+    const cost = proof.pathContainerIds.length;
+    if (usedPathContainers + cost > MAX_PATH_CONTAINERS_PER_AUTHORIZATION) {
+      continue;
+    }
+    usedPathContainers += cost;
+    admitted.push(proof);
+  }
+  return admitted;
+}
+
+function droppedHeldIdsOnAdd(
+  previousHeld: readonly VerifiedContainerInterest[],
+  proofs: readonly VerifiedContainerInterest[],
+  acceptedProofs: readonly VerifiedContainerInterest[],
+): string[] {
+  const previouslyHeldIds = new Set(previousHeld.map((p) => p.containerId));
+  const acceptedIds = new Set(acceptedProofs.map((p) => p.containerId));
+  return proofs
+    .map((p) => p.containerId)
+    .filter((id) => previouslyHeldIds.has(id) && !acceptedIds.has(id));
+}
+
+function sendResyncRequired(ws: WsConnection, containerIds: string[]): void {
+  if (containerIds.length === 0) return;
+  sendSafely(
+    ws,
+    serializeWsServerMessage({ type: "resync_required", containerIds }),
+  );
 }
 
 interface SocketState {
@@ -263,10 +346,7 @@ export class ContainerInterestAuthorizer {
       { kind: "replace", containerIds: [] },
       [],
     );
-    sendSafely(
-      ws,
-      serializeWsServerMessage({ type: "resync_required", containerIds: ids }),
-    );
+    sendResyncRequired(ws, ids);
     state.resyncAll = false;
     this.confirm(ws, state);
   }
@@ -299,12 +379,53 @@ export class ContainerInterestAuthorizer {
     );
     const resync = state.resyncAll ? ids : refused;
     state.resyncAll = false;
-    if (resync.length > 0)
+    sendResyncRequired(ws, resync);
+  }
+
+  private installDeclaration(
+    ws: WsConnection,
+    declaration: Interest,
+    ids: string[],
+    admittedIds: string[],
+    proofs: VerifiedContainerInterest[],
+  ): void {
+    const previousHeld = this.router.snapshotProofs(ws);
+    const acceptedProofs = admitProofsWithinPathBudget(
+      declaration.kind,
+      admittedIds,
+      proofs,
+      previousHeld,
+    );
+    const appliedDeclaration: Interest =
+      admittedIds.length === declaration.containerIds.length
+        ? declaration
+        : { ...declaration, containerIds: admittedIds };
+    this.router.applyAuthorizedContainerInterest(
+      ws,
+      appliedDeclaration,
+      acceptedProofs,
+    );
+    if (declaration.kind === "add") {
+      sendResyncRequired(
+        ws,
+        droppedHeldIdsOnAdd(previousHeld, proofs, acceptedProofs),
+      );
+    }
+    // A replace leaves only proofs verified just now installed.
+    const state = this.states.get(ws);
+    if (state && declaration.kind === "replace") this.confirm(ws, state);
+    // An acknowledgement means processing is complete, including denials.
+    // It lets reconnect reconciliation remove stale local IDs over HTTP.
+    if (declaration.declarationId)
       sendSafely(
         ws,
         serializeWsServerMessage({
-          type: "resync_required",
-          containerIds: resync,
+          type: "known_containers_ack",
+          containerIds:
+            declaration.kind === "remove"
+              ? ids
+              : acceptedProofs.map((proof) => proof.containerId),
+          declarationId: declaration.declarationId,
         }),
       );
   }
@@ -317,36 +438,10 @@ export class ContainerInterestAuthorizer {
         const admittedIds = admitDeclarationIds(
           declaration.kind,
           ids,
-          this.router.interestOf(ws),
+          this.router.snapshotProofs(ws),
         );
-        const appliedDeclaration: Interest =
-          admittedIds.length === declaration.containerIds.length
-            ? declaration
-            : { ...declaration, containerIds: admittedIds };
-        const install = (proofs: VerifiedContainerInterest[]): void => {
-          this.router.applyAuthorizedContainerInterest(
-            ws,
-            appliedDeclaration,
-            proofs,
-          );
-          // A replace leaves only proofs verified just now installed.
-          const state = this.states.get(ws);
-          if (state && declaration.kind === "replace") this.confirm(ws, state);
-          // An acknowledgement means processing is complete, including denials.
-          // It lets reconnect reconciliation remove stale local IDs over HTTP.
-          if (declaration.declarationId)
-            sendSafely(
-              ws,
-              serializeWsServerMessage({
-                type: "known_containers_ack",
-                containerIds:
-                  declaration.kind === "remove"
-                    ? ids
-                    : proofs.map((proof) => proof.containerId),
-                declarationId: declaration.declarationId,
-              }),
-            );
-        };
+        const install = (proofs: VerifiedContainerInterest[]): void =>
+          this.installDeclaration(ws, declaration, ids, admittedIds, proofs);
         if (declaration.kind === "remove") install([]);
         else
           await this.queries.run(

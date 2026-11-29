@@ -4,9 +4,9 @@ import type {
 } from "@tearleads/validators/request";
 import type { ContainerMutationResponse } from "@tearleads/validators/response";
 import type { PublishedRealtimeEvent } from "../../realtime/publishedRealtimeEvents";
+import { publishAppliedContainerRekeyEvents } from "../../services/containers/rekeyEvents";
 import { uniqueSortedStrings } from "../../utils/array";
 import { publishBestEffort } from "../../utils/publishBestEffort";
-import { publishContainerMutationCreated } from "../containers/mutationEvents";
 
 type DocumentLinkSetEventType = "document.link" | "document.unlink";
 type DocumentMutationOrigin = {
@@ -116,16 +116,12 @@ export async function publishDocumentSyncContainerRekeyEvents(input: {
   readonly origin: DocumentMutationOrigin;
   readonly publish: Publish;
 }): Promise<void> {
-  for (const { ancestorIds, request, response } of input.containerRekeys) {
-    await publishContainerMutationCreated({
-      ancestorIds,
-      expectedEventType: "container.rekey",
-      origin: input.origin,
-      publish: input.publish,
-      request,
-      response,
-    });
-  }
+  await publishAppliedContainerRekeyEvents({
+    containerRekeys: input.containerRekeys,
+    label: "container mutation notification",
+    origin: input.origin,
+    publish: input.publish,
+  });
 }
 
 export function createDocumentPurgeEvent(input: {

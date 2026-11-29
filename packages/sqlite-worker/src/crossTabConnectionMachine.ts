@@ -41,6 +41,7 @@ export type CrossTabConnectionState =
   | { readonly status: "bound" }
   | { readonly status: "closing" }
   | { readonly status: "lost"; readonly reason: "ownerGone" }
+  | { readonly status: "lost"; readonly reason: "requestTimedOut" }
   | {
       readonly status: "lost";
       readonly reason: "transactionRevoked";
@@ -60,7 +61,14 @@ export type CrossTabConnectionEvent =
   | { readonly type: "transactionRevoked"; readonly detail: string }
   // The owner worker that served this tab is gone: this tab took the owner
   // lock from it, or the owner worker crashed.
-  | { readonly type: "ownerGone" };
+  | { readonly type: "ownerGone" }
+  // A remote request on an open database timed out; the owner may have run it
+  // or left a transaction open, so this client must not continue on that port.
+  | { readonly type: "requestTimedOut" }
+  // The owner retired this client's port after an expired request arrived late;
+  // it will drop every later post from this clientId, so the client is lost
+  // regardless of whether it was unbound, bound, or closing.
+  | { readonly type: "ownerRetired" };
 
 export const UNBOUND_CONNECTION: CrossTabConnectionState = {
   status: "unbound",
@@ -70,6 +78,10 @@ const CLOSING_CONNECTION: CrossTabConnectionState = { status: "closing" };
 const LOST_CONNECTION: CrossTabConnectionState = {
   status: "lost",
   reason: "ownerGone",
+};
+const TIMED_OUT_CONNECTION: CrossTabConnectionState = {
+  status: "lost",
+  reason: "requestTimedOut",
 };
 
 function transitionOpenConnection(
@@ -86,6 +98,10 @@ function transitionOpenConnection(
     case "databaseMissing":
     case "ownerGone":
       return state.status === "bound" ? LOST_CONNECTION : state;
+    case "requestTimedOut":
+      return state.status === "bound" ? TIMED_OUT_CONNECTION : state;
+    case "ownerRetired":
+      return TIMED_OUT_CONNECTION;
     case "transactionRevoked":
       return state.status === "bound"
         ? { status: "lost", reason: "transactionRevoked", detail: event.detail }
@@ -101,9 +117,11 @@ export function transitionCrossTabConnection(
     case "lost":
       return state;
     case "closing":
-      // Its requests to a vanished owner can never be answered; fail them as
-      // lost so the teardown does not wait on them, or retry them elsewhere.
-      return event.type === "ownerGone" ? LOST_CONNECTION : state;
+      // Its requests to a vanished owner or retired port can never be answered;
+      // fail them as lost so the teardown does not wait on them or retry them.
+      if (event.type === "ownerGone") return LOST_CONNECTION;
+      if (event.type === "ownerRetired") return TIMED_OUT_CONNECTION;
+      return state;
     case "unbound":
     case "bound":
       return transitionOpenConnection(state, event);

@@ -9,6 +9,7 @@ import {
 } from "./workerCrash";
 
 const CROSS_TAB_CLIENT_SWEEP_INTERVAL_MS = 1_000;
+const MAX_RETIRED_CLIENT_IDS = 256;
 
 export interface ModuleWorkerLike extends WorkerLike {
   terminate(): void;
@@ -19,6 +20,7 @@ export interface ModuleWorkerConstructor {
 }
 
 interface CrossTabRouteOptions {
+  readonly expiresAt?: number | undefined;
   readonly hasClientLock: boolean;
 }
 
@@ -41,6 +43,7 @@ export class CrossTabOwner {
     Map<number, string>
   >();
   private readonly portsByClientId = new Map<string, MessagePort>();
+  private readonly retiredClientIds = new Set<string>();
   private readonly sweepIntervalId: ReturnType<typeof setInterval>;
   private readonly trackableClientIds = new Set<string>();
   private readonly worker: ModuleWorkerLike;
@@ -91,6 +94,28 @@ export class CrossTabOwner {
     if (this.stopped) {
       return;
     }
+    if (this.retiredClientIds.has(clientId)) {
+      // This client's port was already retired after a timeout/disconnect; do
+      // not open a fresh uninitialized port behind a throttled sender tab.
+      this.channel.postMessage({ type: "disconnected", clientId });
+      return;
+    }
+    if (
+      typeof options.expiresAt === "number" &&
+      Date.now() >= options.expiresAt
+    ) {
+      // Request already timed out on the sender tab; if this client had an open
+      // port, retire it (rolling back any open transaction, and stopping the
+      // owner if an expired close/delete left it idle) and notify the sender so
+      // it transitions to lost immediately from any open/closing state.
+      if (this.portsByClientId.has(clientId)) {
+        const method = requestMethod(request);
+        this.retireClient(clientId, {
+          stopWhenIdle: method === "close" || method === "delete",
+        });
+      }
+      return;
+    }
 
     const port = this.ensurePort(clientId);
     this.rememberMethod(clientId, request);
@@ -106,6 +131,14 @@ export class CrossTabOwner {
     // instant response.
   }
 
+  disconnectClient(clientId: string): void {
+    if (this.stopped) {
+      return;
+    }
+    this.rememberRetiredClient(clientId);
+    this.closeClient(clientId);
+  }
+
   stop(): void {
     if (this.stopped) {
       return;
@@ -117,11 +150,32 @@ export class CrossTabOwner {
       port.close();
     }
     this.portsByClientId.clear();
+    this.retiredClientIds.clear();
     this.activeClientIds.clear();
     this.trackableClientIds.clear();
     this.methodsByClientRequestId.clear();
     this.worker.terminate();
     this.release();
+  }
+
+  private rememberRetiredClient(clientId: string): void {
+    this.retiredClientIds.delete(clientId);
+    this.retiredClientIds.add(clientId);
+    if (this.retiredClientIds.size > MAX_RETIRED_CLIENT_IDS) {
+      const [oldest] = this.retiredClientIds;
+      if (oldest !== undefined) {
+        this.retiredClientIds.delete(oldest);
+      }
+    }
+  }
+
+  private retireClient(
+    clientId: string,
+    options: { stopWhenIdle: boolean } = { stopWhenIdle: false },
+  ): void {
+    this.rememberRetiredClient(clientId);
+    this.closeClient(clientId, options);
+    this.channel.postMessage({ type: "disconnected", clientId });
   }
 
   private ensurePort(clientId: string): MessagePort {

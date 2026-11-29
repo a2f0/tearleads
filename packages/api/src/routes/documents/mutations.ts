@@ -15,7 +15,6 @@ import type {
 } from "@tearleads/validators/request";
 import {
   DOCUMENT_NOT_FOUND_ERROR_CODE,
-  DOCUMENT_SYNC_ERROR_CODES,
   type DocumentCreateResponse,
   type DocumentLinkSetMutationResponse,
   type DocumentMutationFailureResponse,
@@ -24,7 +23,6 @@ import {
   type DocumentPurgeResponse,
   type DocumentSyncErrorResponse,
   type DocumentSyncResponse,
-  isDocumentSyncErrorCode,
 } from "@tearleads/validators/response";
 import { MAX_DOCUMENT_SYNC_REQUEST_BYTES } from "@tearleads/validators/util";
 import type { Context, MiddlewareHandler } from "hono";
@@ -33,7 +31,6 @@ import type { SessionEnv } from "../../middleware/session";
 import type { PublishedRealtimeEvent } from "../../realtime/publishedRealtimeEvents";
 import {
   createDocument,
-  DocumentMutationError,
   getDocumentPurgeProof,
   mutateDocumentLinkSet,
   purgeDocument,
@@ -49,11 +46,18 @@ import { pathParamsValidator } from "../../validators/pathParams";
 import { queryParamsValidator } from "../../validators/queryParams";
 import { toPrincipalHistoryPreparationResponse } from "../principals/preparationResponse";
 import {
+  documentMutationErrorBody,
+  documentSyncErrorBody,
+  handleDocumentMutationError,
+} from "./mutationErrorResponses";
+import {
   publishDocumentMutationCreatedEvent,
   publishDocumentPurgeEvent,
   publishDocumentSyncContainerRekeyEvents,
   publishDocumentUpdateCreatedEvent,
 } from "./mutationEvents";
+
+export { documentSyncErrorBody } from "./mutationErrorResponses";
 
 interface DocumentMutationsRouteDeps {
   readonly publish: (event: PublishedRealtimeEvent) => Promise<void>;
@@ -63,66 +67,6 @@ interface DocumentMutationsRouteDeps {
 
 type DocumentRouteContext = Context<SessionEnv>;
 type DocumentLinkSetEventType = "document.link" | "document.unlink";
-function handleDocumentMutationError(error: unknown) {
-  if (error instanceof DocumentMutationError) {
-    return {
-      code: error.code,
-      details: error.details,
-      error: error.message,
-      status: error.status,
-    };
-  }
-
-  throw error;
-}
-
-/** Why a staged baseline's stage refused the commit, when it did. */
-function baselineStageCodeField(
-  error: ReturnType<typeof handleDocumentMutationError>,
-) {
-  const baselineStageCode = error.details?.baselineStageCode;
-  return baselineStageCode === undefined ? {} : { baselineStageCode };
-}
-
-function documentMutationErrorBody(
-  error: ReturnType<typeof handleDocumentMutationError>,
-): DocumentMutationFailureResponse {
-  return {
-    ...baselineStageCodeField(error),
-    ...(error.code === undefined ? {} : { code: error.code }),
-    error: error.error,
-  };
-}
-
-export function documentSyncErrorBody(
-  error: ReturnType<typeof handleDocumentMutationError>,
-): DocumentSyncErrorResponse {
-  const code = isDocumentSyncErrorCode(error.code)
-    ? error.code
-    : DOCUMENT_SYNC_ERROR_CODES.conflict;
-  if (code === DOCUMENT_SYNC_ERROR_CODES.stateStale) {
-    return {
-      code,
-      error: error.error,
-      ...(error.details?.principalHeads
-        ? { principalHeads: [...error.details.principalHeads] }
-        : {}),
-    };
-  }
-  if (
-    code === DOCUMENT_SYNC_ERROR_CODES.peerOwned ||
-    code === DOCUMENT_SYNC_ERROR_CODES.dependencyUncommitted
-  ) {
-    return {
-      code,
-      error: error.error,
-      ...(error.details?.peerFrontiers
-        ? { peerFrontiers: [...error.details.peerFrontiers] }
-        : {}),
-    };
-  }
-  return { ...baselineStageCodeField(error), code, error: error.error };
-}
 
 async function respondWithDocumentCreate(
   c: DocumentRouteContext,
@@ -135,12 +79,23 @@ async function respondWithDocumentCreate(
   const session = c.get("session");
 
   try {
-    const { containerPaths, insertedUpdateIds, linkedContainerIds, response } =
-      await createDocument(input.runtime, {
-        fingerprint: session.fingerprint,
-        request: input.request,
-        userId: session.userId,
-      });
+    const {
+      containerPaths,
+      containerRekeys,
+      insertedUpdateIds,
+      linkedContainerIds,
+      response,
+    } = await createDocument(input.runtime, {
+      fingerprint: session.fingerprint,
+      request: input.request,
+      userId: session.userId,
+    });
+    const origin = { sessionId: session.id, userId: session.userId };
+    await publishDocumentSyncContainerRekeyEvents({
+      containerRekeys,
+      origin,
+      publish: input.publish,
+    });
     // A seeded create stands in for the first sync, so it carries that sync's
     // update hint; peers learn of the new document from it.
     if (insertedUpdateIds.length > 0) {
@@ -148,7 +103,7 @@ async function respondWithDocumentCreate(
         containerIds: linkedContainerIds,
         containerPaths,
         documentId: response.id,
-        origin: { sessionId: session.id, userId: session.userId },
+        origin,
         publish: input.publish,
         updateIds: insertedUpdateIds,
       });
@@ -180,15 +135,25 @@ async function respondWithDocumentLinkSetMutation(
   const session = c.get("session");
 
   try {
-    const { containerPaths, insertedUpdateIds, linkedContainerIds, response } =
-      await mutateDocumentLinkSet(input.runtime, {
-        documentId,
-        eventType: input.eventType,
-        fingerprint: session.fingerprint,
-        request: input.request,
-        userId: session.userId,
-      });
+    const {
+      containerPaths,
+      containerRekeys,
+      insertedUpdateIds,
+      linkedContainerIds,
+      response,
+    } = await mutateDocumentLinkSet(input.runtime, {
+      documentId,
+      eventType: input.eventType,
+      fingerprint: session.fingerprint,
+      request: input.request,
+      userId: session.userId,
+    });
     const origin = { sessionId: session.id, userId: session.userId };
+    await publishDocumentSyncContainerRekeyEvents({
+      containerRekeys,
+      origin,
+      publish: input.publish,
+    });
     await publishDocumentMutationCreatedEvent({
       containerPaths,
       documentId,

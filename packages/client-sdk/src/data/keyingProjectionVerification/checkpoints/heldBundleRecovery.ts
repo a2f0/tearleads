@@ -2,11 +2,15 @@ import { KeyingVerificationError } from "@tearleads/crypto";
 import {
   acceptDecodedProjection,
   heldBundlesUsedBy,
+  heldDirectoriesUsedBy,
+  heldKekLevelsUsedBy,
   rejectDecodedProjection,
 } from "@tearleads/validators/response";
 import {
   dropHeldManifestBundles,
+  releaseHeldDirectoryCitations,
   suppressHeldCitations,
+  suppressHeldDirectoryCitations,
 } from "../../persistence/verifiedManifestBundlePersistence";
 import { ProjectionDependencyUnavailableError } from "../../shared/dependencyUnavailable";
 import type { ExecSql } from "../../sqlite/sqlSchema";
@@ -44,15 +48,72 @@ export function verifyWithHeldBundleRecovery<T>(
 }
 
 /**
- * The same recovery for a check of a projection's own consistency that runs
- * before verification (such as a document head's hashes before a queued
- * write): any refusal of a projection that took held bundles drops them.
+ * The same recovery for a pure consistency check on a projection that runs
+ * before verification (such as adoption scope/signer or a document head's
+ * hashes before a queued write): any refusal marks the projection rejected so
+ * caches evict it, and drops/suppresses any held citations it took.
  */
 export function checkWithHeldBundleRecovery<T>(
   input: HeldBundleRecoveryInput,
   check: () => Promise<T>,
 ): Promise<T> {
   return runWithHeldBundleRecovery(input, check, () => true, false);
+}
+
+async function recoverRefusedProjection(
+  input: HeldBundleRecoveryInput,
+): Promise<void> {
+  // Always reject the refused projection — even when uncited — so caches
+  // such as CitingProjectionCache evict tampered/unusable responses.
+  rejectDecodedProjection(input.projection);
+  const held = heldBundlesUsedBy(input.projection);
+  const heldLevels = heldKekLevelsUsedBy(input.projection);
+  const heldDirectories = heldDirectoriesUsedBy(input.projection);
+  if (heldDirectories.length > 0) {
+    // Directory payloads live in policy bundles rather than the manifest
+    // cache; stop citing these state hashes (bounded FIFO) until a subsequent
+    // verification succeeds so reads fetch them inline from the server.
+    suppressHeldDirectoryCitations(
+      heldDirectories.map((entry) => entry.stateHash),
+    );
+  }
+  if (held.length === 0 && heldLevels.length === 0) return;
+  const release = suppressHeldCitations([
+    ...held.map((bundle) => bundle.manifestHash),
+    ...heldLevels.map((entry) => entry.levelDigest),
+  ]);
+  const dropped = await dropHeldManifestBundles(
+    input.execSql,
+    held,
+    input.stillCurrent,
+    heldLevels,
+  ).catch(() => false);
+  if (dropped) release();
+}
+
+function readProperty(value: unknown, key: string): unknown {
+  return typeof value === "object" && value !== null
+    ? Reflect.get(value, key)
+    : undefined;
+}
+
+function directoryStateHashesInProjection(projection: object): string[] {
+  const hashes = new Set(
+    heldDirectoriesUsedBy(projection).map((entry) => entry.stateHash),
+  );
+  const orgPayloads = readProperty(
+    readProperty(projection, "policyEvidence"),
+    "organizationPayloads",
+  );
+  if (!Array.isArray(orgPayloads)) return [...hashes];
+  for (const entry of orgPayloads) {
+    const stateHash = readProperty(
+      readProperty(entry, "reference"),
+      "stateHash",
+    );
+    if (typeof stateHash === "string") hashes.add(stateHash);
+  }
+  return [...hashes];
 }
 
 async function runWithHeldBundleRecovery<T>(
@@ -65,32 +126,17 @@ async function runWithHeldBundleRecovery<T>(
     const result = await run();
     // Only a full, current verification vouches for every held byte it used;
     // a consistency check covers one bundle and accepts nothing.
-    if (verifies && input.stillCurrent?.() !== false)
+    if (verifies && input.stillCurrent?.() !== false) {
       acceptDecodedProjection(input.projection);
+      releaseHeldDirectoryCitations(
+        directoryStateHashesInProjection(input.projection),
+      );
+    }
     return result;
   } catch (error) {
-    const held = heldBundlesUsedBy(input.projection);
     // A superseded request changes no shared cache state.
-    if (
-      held.length > 0 &&
-      input.stillCurrent?.() !== false &&
-      recovers(error)
-    ) {
-      // No read cites these rows while they are dropped, and no cache serves
-      // this projection again, so the next read fetches the bundles.
-      const release = suppressHeldCitations(
-        held.map((bundle) => bundle.manifestHash),
-      );
-      rejectDecodedProjection(input.projection);
-      // Released only once the rows are gone: a drop that failed or was
-      // superseded keeps them out of this process's citations rather than
-      // citing the same bytes again.
-      const dropped = await dropHeldManifestBundles(
-        input.execSql,
-        held,
-        input.stillCurrent,
-      ).catch(() => false);
-      if (dropped) release();
+    if (input.stillCurrent?.() !== false && recovers(error)) {
+      await recoverRefusedProjection(input);
     }
     throw error;
   }

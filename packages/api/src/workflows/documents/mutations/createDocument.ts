@@ -25,7 +25,10 @@ import {
   releasePurgedObjectReservation,
   restorePurgedDocumentPeerOwners,
 } from "../../billing/purgedObjectReservations";
-import { applyContainerRekeys } from "../../containers/mutations";
+import {
+  type AppliedContainerRekey,
+  applyContainerRekeys,
+} from "../../containers/mutations";
 import type { ContainerWriterProjectionContext } from "../../containers/writerProjection/types";
 
 import { loadSignerPublicKey } from "../../signerPublicKey";
@@ -59,6 +62,7 @@ import type { CreateDocumentInput } from "./types";
 
 export interface DocumentCreateWorkflowResult {
   readonly containerPaths: Readonly<Record<string, readonly string[]>>;
+  readonly containerRekeys: readonly AppliedContainerRekey[];
   /** Seed update ids this create inserted, for the update broadcast. */
   readonly insertedUpdateIds: readonly string[];
   /** The containers the new document is linked to, for the broadcast. */
@@ -69,6 +73,7 @@ export interface DocumentCreateWorkflowResult {
 /** A create committed in the caller's transaction, and its link set. */
 export interface DocumentCreatedInTransaction {
   readonly containerPaths: Readonly<Record<string, readonly string[]>>;
+  readonly containerRekeys: readonly AppliedContainerRekey[];
   readonly createdDocumentSeed: CreatedDocumentSeed;
   readonly created: DocumentCreateResponse;
   readonly linkedContainerIds: readonly string[];
@@ -129,45 +134,58 @@ export async function runCreateDocumentWorkflow(
   input: CreateDocumentInput,
 ): Promise<DocumentCreateWorkflowResult> {
   try {
-    const { containerPaths, created, linkedContainerIds, seed } =
-      await db.transaction(async (tx) => {
-        const {
-          containerPaths,
-          created,
-          linkedContainerIds,
-          organizationId,
-          lockedContainerHeads,
-          createdDocumentSeed,
-        } = await createDocumentInTransaction({
-          executor: tx,
-          fingerprint: input.fingerprint,
-          request: input.request,
-          userId: input.userId,
-        });
-        // Public boundary: registration bootstraps its documents via
-        // createDocumentWithExecutor directly, so gate only here.
-        await assertOrganizationCanSync(tx, organizationId, input.userId);
-        const seed = await commitDocumentCreateSeedInTransaction({
-          documentId: created.id,
-          executor: tx,
-          fingerprint: input.fingerprint,
-          create: input.request,
-          seed: input.request.initialSync,
-          createdDocumentSeed,
-          lockedContainerHeads,
-          syncEligibleOrganizationId: organizationId,
-          userId: input.userId,
-        });
-        // Touch the linked containers just before commit; a seed that inserted
-        // its update already touched them, last.
-        if ((seed?.insertedUpdateIds.length ?? 0) === 0) {
-          await touchContainers(tx, linkedContainerIds);
-        }
-        return { containerPaths, created, linkedContainerIds, seed };
+    const {
+      containerPaths,
+      containerRekeys,
+      created,
+      linkedContainerIds,
+      seed,
+    } = await db.transaction(async (tx) => {
+      const {
+        containerPaths,
+        containerRekeys,
+        created,
+        linkedContainerIds,
+        organizationId,
+        lockedContainerHeads,
+        createdDocumentSeed,
+      } = await createDocumentInTransaction({
+        executor: tx,
+        fingerprint: input.fingerprint,
+        request: input.request,
+        userId: input.userId,
       });
+      // Public boundary: registration bootstraps its documents via
+      // createDocumentWithExecutor directly, so gate only here.
+      await assertOrganizationCanSync(tx, organizationId, input.userId);
+      const seed = await commitDocumentCreateSeedInTransaction({
+        documentId: created.id,
+        executor: tx,
+        fingerprint: input.fingerprint,
+        create: input.request,
+        seed: input.request.initialSync,
+        createdDocumentSeed,
+        lockedContainerHeads,
+        syncEligibleOrganizationId: organizationId,
+        userId: input.userId,
+      });
+      // Touch the linked containers just before commit; a seed that inserted
+      // its update already touched them, last.
+      if ((seed?.insertedUpdateIds.length ?? 0) === 0) {
+        await touchContainers(tx, linkedContainerIds);
+      }
+      return {
+        containerPaths,
+        containerRekeys,
+        created,
+        linkedContainerIds,
+        seed,
+      };
+    });
     if (!seed) {
       return {
         containerPaths,
+        containerRekeys,
         insertedUpdateIds: [],
         linkedContainerIds,
         response: created,
@@ -175,6 +193,7 @@ export async function runCreateDocumentWorkflow(
     }
     return {
       containerPaths,
+      containerRekeys,
       insertedUpdateIds: seed.insertedUpdateIds,
       linkedContainerIds,
       response: {
@@ -233,6 +252,7 @@ export async function createDocumentWithExecutor(
 ): Promise<DocumentCreatedInTransaction> {
   const {
     containerPaths,
+    containerRekeys,
     created,
     linkedContainerIds,
     lockedContainerHeads,
@@ -243,6 +263,7 @@ export async function createDocumentWithExecutor(
   }
   return {
     containerPaths,
+    containerRekeys,
     created,
     linkedContainerIds,
     lockedContainerHeads,
@@ -324,6 +345,7 @@ async function createDocumentInTransaction(
   input: CreateDocumentWithExecutorInput,
 ): Promise<{
   readonly containerPaths: Readonly<Record<string, readonly string[]>>;
+  readonly containerRekeys: readonly AppliedContainerRekey[];
   readonly created: DocumentCreateResponse;
   readonly linkedContainerIds: readonly string[];
   readonly organizationId: string;
@@ -342,7 +364,7 @@ async function createDocumentInTransaction(
     // Optional rekeys are key maintenance, not document authorization. Apply
     // them before path/target validation so this write may reference the new
     // container head that it just committed in the same transaction.
-    await applyContainerRekeys({
+    const containerRekeys = await applyContainerRekeys({
       executor: input.executor,
       fingerprint: input.fingerprint,
       requests: input.request.containerRekeys,
@@ -391,6 +413,7 @@ async function createDocumentInTransaction(
 
     return {
       containerPaths: contentKeyBundle.currentTargets.containerPaths,
+      containerRekeys,
       created: {
         id: document.id,
         createdAt: document.createdAt.toISOString(),

@@ -340,6 +340,7 @@ export function createExecSql(client: ExecSqlClientLike): ExecSql {
   const execSql = defineExecSql(async (sql, bind, options) => {
     const activeMutation = activeMutationStats.get(execSql);
     if (activeMutation) activeMutation.statements += 1;
+    const wasInTransaction = isInOpenSqlTransaction(execSql);
     const tracking = beginSqlExecutionTracking(execSql, sql);
     let succeeded = false;
     try {
@@ -354,6 +355,9 @@ export function createExecSql(client: ExecSqlClientLike): ExecSql {
       return rows;
     } finally {
       finishSqlExecutionTracking(execSql, tracking, succeeded);
+      if (!succeeded && (wasInTransaction || tracking.boundaries.length > 0)) {
+        invalidateAllSqlTableReadCaches(execSql);
+      }
     }
   });
 

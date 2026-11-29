@@ -10,6 +10,7 @@ import {
   type StagedBaselineEvent,
   type StagedBaselineFailureReason,
   type StagedBaselineState,
+  type StagedBaselineUnexpectedRefusal,
 } from "./stagedBaselineState";
 
 const REFUSAL_EVENT_TYPES = {
@@ -32,7 +33,13 @@ const REFUSAL_EVENT_TYPES = {
 export function stagedBaselineRefusalEvent(
   code: DocumentBaselineStageErrorCode,
   attempt: number,
+  refusal?: StagedBaselineUnexpectedRefusal,
 ): StagedBaselineEvent {
+  if (code === DOCUMENT_BASELINE_STAGE_ERROR_CODES.headersStale) {
+    return refusal
+      ? { attempt, refusal, type: "headersStale" }
+      : { attempt, type: "headersStale" };
+  }
   return { attempt, type: REFUSAL_EVENT_TYPES[code] };
 }
 
@@ -76,11 +83,27 @@ function abandon(
 
 function fail(
   state: StagedState,
-  reason: StagedBaselineFailureReason,
+  reason: Exclude<StagedBaselineFailureReason, "unexpected_refusal">,
 ): StagedBaselineState {
   const { attempt, baselineId } = state;
   const stageStands = state.status !== "opening";
   return { attempt, baselineId, reason, stageStands, status: "failed" };
+}
+
+function failUnexpectedRefusal(
+  state: StagedState,
+  refusal: StagedBaselineUnexpectedRefusal | undefined,
+): StagedBaselineState {
+  const { attempt, baselineId } = state;
+  const stageStands = state.status !== "opening";
+  return {
+    attempt,
+    baselineId,
+    reason: "unexpected_refusal",
+    ...(refusal === undefined ? {} : { refusal }),
+    stageStands,
+    status: "failed",
+  };
 }
 
 function staging(
@@ -256,13 +279,19 @@ function afterSegment(
 }
 
 /**
- * A step forward. Each state takes only the event its own effect raises, so
- * an answer that arrives for a state the upload has left changes nothing.
+ * A step forward. Each state takes only the progress event its own effect
+ * raises, so a late answer for a state the upload has left changes nothing —
+ * except `headersStale`, which is a coded API refusal that only applies at
+ * commit and explicitly fails the upload (`unexpected_refusal`) if returned
+ * during an earlier stage request so the run does not retry forever.
  */
 function advance(
   state: StagedState,
   event: ProgressEvent,
 ): StagedBaselineState {
+  if (event.type === "headersStale" && state.status !== "committing") {
+    return failUnexpectedRefusal(state, event.refusal);
+  }
   switch (state.status) {
     case "opening": {
       if (event.type !== "stageOpened") return state;

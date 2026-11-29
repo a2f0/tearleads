@@ -10,12 +10,15 @@ import type { ContainerWriterProjectionResponse } from "./container";
 import type { DocumentWriterProjectionResponse } from "./documentMutation";
 import {
   acceptDecodedProjection,
+  containerKekWireLevel,
   decodeContainerWriterProjection,
   decodeDocumentWriterProjection,
   deriveDecodedProjection,
   encodeContainerWriterProjection,
   encodeDocumentWriterProjection,
   heldBundlesUsedBy,
+  heldDirectoriesUsedBy,
+  heldKekLevelsUsedBy,
   isRejectedDecodedProjection,
   rejectDecodedProjection,
 } from "./writerProjectionWire";
@@ -314,6 +317,69 @@ test("refusing a projection refuses others rebuilt from the same held bytes", ()
   rejectDecodedProjection(first);
   expect(isRejectedDecodedProjection(second)).toBe(true);
   // Once a read verifies with those bytes again, others may reuse them.
+  const third = decode();
+  if (!third) throw new Error("projection did not decode");
+  acceptDecodedProjection(third);
+  expect(isRejectedDecodedProjection(decode())).toBe(false);
+});
+
+test("held KEK levels and directories track usage, derivation, rejection, and acceptance", () => {
+  const base = containerProjection();
+  const [kek0] = base.containerKeks;
+  if (!kek0) throw new Error("fixture KEK missing");
+  const levelDigest = "a".repeat(64);
+  const heldLevel = containerKekWireLevel(kek0);
+  const dirStateHash = "b".repeat(64);
+  const heldDirectoryPayload = { ciphertext: "directory-bbbb" };
+  const withDir: ContainerWriterProjectionResponse = {
+    ...base,
+    policyEvidence: {
+      groups: [],
+      organization: null,
+      organizationPayloads: [
+        {
+          payload: heldDirectoryPayload,
+          reference: {
+            keyEpoch: 1,
+            keyFingerprint: "fingerprint",
+            principalId: base.organizationId,
+            principalType: "organization",
+            stateHash: dirStateHash,
+            version: 1,
+          },
+        },
+      ],
+    },
+  };
+  const wire = encodeContainerWriterProjection(
+    withDir,
+    new Set(),
+    (kek) => (kek === kek0 ? levelDigest : null),
+    new Set([dirStateHash]),
+  );
+  const decode = () =>
+    decodeContainerWriterProjection(
+      jsonRoundTrip(wire),
+      new Map(),
+      new Map([[levelDigest, structuredClone(heldLevel)]]),
+      new Map([[dirStateHash, structuredClone(heldDirectoryPayload)]]),
+    );
+  const first = decode();
+  const second = decode();
+  if (!first || !second) throw new Error("projection did not decode");
+  expect(heldKekLevelsUsedBy(first)).toEqual([
+    { level: heldLevel, levelDigest },
+  ]);
+  expect(heldDirectoriesUsedBy(first)).toEqual([
+    { payload: heldDirectoryPayload, stateHash: dirStateHash },
+  ]);
+  const derived = deriveDecodedProjection(first, { ...first });
+  expect(heldKekLevelsUsedBy(derived)).toHaveLength(1);
+  expect(heldDirectoriesUsedBy(derived)).toHaveLength(1);
+  expect(isRejectedDecodedProjection(second)).toBe(false);
+  rejectDecodedProjection(derived);
+  expect(isRejectedDecodedProjection(first)).toBe(true);
+  expect(isRejectedDecodedProjection(second)).toBe(true);
   const third = decode();
   if (!third) throw new Error("projection did not decode");
   acceptDecodedProjection(third);

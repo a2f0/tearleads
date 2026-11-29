@@ -1,11 +1,7 @@
 import { startDocumentBaselineSegmentsDigest } from "@tearleads/crypto";
 import type { HistorySegmentSizes } from "@tearleads/loro";
-import { isDocumentBaselineStageErrorCode } from "@tearleads/validators/response";
 import { MAX_DOCUMENT_STAGED_BASELINE_SEGMENTS } from "@tearleads/validators/util";
-import type {
-  DocumentBaselineStageApi,
-  DocumentBaselineStageFailure,
-} from "../../../data/documents/shared/sync/baselineStageApi";
+import type { DocumentBaselineStageApi } from "../../../data/documents/shared/sync/baselineStageApi";
 import { isDocumentSyncRequestLimitError } from "../../../data/documents/shared/sync/documentSyncOutgoingBatch";
 import type { DocumentSyncPreparedUpdate } from "../../../data/documents/shared/sync/documentSyncTypes";
 import {
@@ -30,8 +26,11 @@ import {
   resignStagedSegmentHeader,
 } from "./rotationBaselineSigner";
 import type { RotationHistory } from "./rotationHistory";
-import { stagedBaselineRefusalEvent } from "./stagedBaselineMachine";
 import { openPastOrphanedStages } from "./stagedBaselineOrphans";
+import {
+  isCurrentStagedBaselineRun as isCurrent,
+  refuseStagedBaselineRequest as refuse,
+} from "./stagedBaselineRunRefusal";
 import {
   type StagedBaselineAbandonReason,
   type StagedBaselineState,
@@ -107,62 +106,6 @@ function requestOptions(run: StagedBaselineRun) {
     reportErrors: false,
     stillCurrent: run.context.stillCurrent,
   };
-}
-
-/** Refusals that ask the caller to come back: a timeout, and a throttle. */
-const TRANSIENT_STATUSES: ReadonlySet<number> = new Set([408, 429]);
-
-/**
- * Whether a failed stage request says nothing about the upload: it got no
- * answer, the API failed, or the API asked the writer to come back later.
- * The stage is then left for the next run. Any other refusal without a
- * stage code is one a retry would meet again: access and billing (`403`,
- * `402`), a request the API will not take (`400`, `413`), and the
- * document's own refusal, an uncoded `409`, which a stage route sends when
- * the document is gone or takes no write as it stands.
- */
-function saysNothing(failure: DocumentBaselineStageFailure): boolean {
-  const { status } = failure;
-  return status === null || status >= 500 || TRANSIENT_STATUSES.has(status);
-}
-
-/**
- * Whether `run` is still the document's live upload and its current run:
- * neither another attempt of this upload nor a replacement upload for a
- * different key has taken the document over.
- */
-function isCurrent(run: StagedBaselineRun): boolean {
-  return (
-    run.context.uploads.get(run.upload.documentId) === run.upload &&
-    run.upload.state.attempt === run.attempt
-  );
-}
-
-/**
- * A refused stage request. Its coded refusal moves the machine. Any other
- * failure ends the run: one the API gave on purpose gives the upload up,
- * and a stage the writer gives up is deleted, so it does not hold one of
- * the user's open stages until it expires.
- */
-async function refuse(
-  run: StagedBaselineRun,
-  failure: DocumentBaselineStageFailure,
-): Promise<void> {
-  // The answer is to a run a later one took over: it is nobody's failure,
-  // and the upload it would give up is the later run's.
-  if (!isCurrent(run)) return;
-  if (!isDocumentBaselineStageErrorCode(failure.code)) {
-    if (!saysNothing(failure)) {
-      run.upload.dispatch({ attempt: run.attempt, type: "released" });
-      await dropStagedBaselineUpload(run.context, run.upload);
-    }
-    throw new DocumentRotationBaselineStageError(
-      failure.message,
-      failure.code,
-      failure.status,
-    );
-  }
-  run.upload.dispatch(stagedBaselineRefusalEvent(failure.code, run.attempt));
 }
 
 async function openStage(
@@ -392,6 +335,14 @@ async function endRun(
 ): Promise<StagedBaselineRunResult> {
   await dropStagedBaselineUpload(run.context, run.upload);
   if (state.status === "failed") {
+    if (state.reason === "unexpected_refusal") {
+      throw new DocumentRotationBaselineStageError(
+        state.refusal?.message ??
+          "Document rotation baseline stage received an unexpected refusal",
+        state.refusal?.code,
+        state.refusal?.status ?? null,
+      );
+    }
     throw state.reason === "open_stage_limit"
       ? new DocumentRotationBaselineStageLimitError()
       : new DocumentRotationBaselineLimitError(state.reason);

@@ -170,5 +170,12 @@ export async function collectVerifiedManifestCitations(
     await collector.collect([row], readStoredKekLevel);
   await collectObjects(db, organizationId, objects, collector);
   await collectRecent(db, organizationId, collector, limit);
-  return { cited: [...collector.cited.values()], damaged: collector.damaged };
+  return {
+    cited: [...collector.cited.values()],
+    citedEntries: [...collector.cited.entries()].map(([key, citation]) => ({
+      citation,
+      key,
+    })),
+    damaged: collector.damaged,
+  };
 }

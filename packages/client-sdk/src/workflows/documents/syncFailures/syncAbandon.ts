@@ -1,11 +1,15 @@
 import type { ContainerKekRepairInaccessibleError } from "../../../data/documents/shared/containerKek/containerKekCurrency";
+import type { DocumentRewrapKekUnavailableError } from "../../../data/documents/shared/projection";
 import type { DocumentSyncSubmitFailure } from "../../../data/documents/shared/sync/syncSubmitFailure";
 import type {
   DocumentRotationBaselineStageError,
   DocumentRotationBaselineUploadEndedError,
 } from "../baselineStage/rotationBaselineErrors";
 import type { RemoteDocumentSyncPass } from "../sync/remoteDocumentSyncPass";
-import { traceAncestorRepairAbandoned } from "../sync/syncTrace";
+import {
+  traceAncestorRepairAbandoned,
+  traceHealBlocked,
+} from "../sync/syncTrace";
 import { DocumentAncestorRepairAbandonedError } from "./syncRepairAbandon";
 
 /** The ways a sync pass gives up without failing: writes stay queued. */
@@ -98,6 +102,32 @@ export async function abandonInaccessibleAncestorRepair(
     input,
     new DocumentAncestorRepairAbandonedError("inaccessible"),
   );
+}
+
+/**
+ * A content-key re-wrap requires the current KEK of every linked container,
+ * and one refetch has already confirmed another member has not healed or
+ * unlinked it yet. Keep writes queued, record a durable terminal failure, emit
+ * the closed-vocabulary heal-blocked trace, and park via `"inaccessible"` so
+ * `parkForAncestorRepair` re-arms on mid-pass or subsequent projection hints.
+ */
+export async function abandonInaccessibleRewrapKek(
+  input: AbandonedSyncInput,
+  error: DocumentRewrapKekUnavailableError,
+): Promise<null> {
+  await input.onTerminalSubmitFailure?.({
+    code: "document_rewrap_kek_inaccessible",
+    message: error.message,
+    ok: false,
+    report: () => undefined,
+    status: null,
+  });
+  traceHealBlocked(input.onSyncTrace, {
+    documentId: input.documentId,
+    error,
+  });
+  input.onSyncAbandoned?.("inaccessible");
+  return null;
 }
 
 export function abandonAfterRetryableConflicts(

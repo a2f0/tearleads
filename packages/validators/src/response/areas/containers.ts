@@ -95,8 +95,12 @@ export {
   deriveDecodedProjection,
   encodeContainerWriterProjection,
   encodeDocumentWriterProjection,
+  type HeldDirectoryUsed,
   type HeldKekLevelDigest,
+  type HeldKekLevelUsed,
   heldBundlesUsedBy,
+  heldDirectoriesUsedBy,
+  heldKekLevelsUsedBy,
   isRejectedDecodedProjection,
   rejectDecodedProjection,
 } from "../writerProjectionWire";

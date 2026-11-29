@@ -3,20 +3,21 @@ import {
   admitLocalClientRequest,
   assertLocalClientConnected,
   createLocalClient,
+  disconnectLocalClient,
   dispatchCrashToLocalClient,
   dispatchResponseToLocalClient,
+  expireLocalClientRequest,
   isOpenLocalClient,
   type LocalClient,
   releaseLocalClient,
   releaseLocalClientFromPreviousOwner,
 } from "./crossTabLocalClient";
-import {
-  canUseCrossTabPrimitives,
-  type LockManagerLike,
-  lockManager,
-} from "./crossTabLocks";
+import { canUseCrossTabPrimitives, lockManager } from "./crossTabLocks";
 import { CrossTabOwner, type ModuleWorkerConstructor } from "./crossTabOwner";
-import { isOwnerLockHeld, pollForOwner } from "./crossTabOwnership";
+import {
+  anotherTabHoldsOwnerLock,
+  observeOwnerLock,
+} from "./crossTabOwnership";
 import {
   errorResponse,
   isCrossTabEnvelope,
@@ -26,7 +27,7 @@ import { DatabaseWorkerCrashError } from "./workerCrash";
 
 const CROSS_TAB_CHANNEL_NAME = "tearleads-sqlite-worker";
 const CROSS_TAB_OWNER_LOCK_NAME = "tearleads-sqlite-worker-owner";
-const CROSS_TAB_REQUEST_TIMEOUT_MS = 10_000;
+export const CROSS_TAB_REQUEST_TIMEOUT_MS = 10_000;
 
 interface CrossTabDatabaseWorker extends WorkerLike {
   close(): void;
@@ -186,7 +187,13 @@ class CrossTabCoordinator {
       // If another tab has since become a healthy owner, fall back to it; only
       // surface the construction error when no owner exists anywhere, so a single
       // tab whose worker cannot start fails fast instead of hanging on the timeout.
-      if (this.ownerError && !(await this.anotherTabOwns())) {
+      if (
+        this.ownerError &&
+        !(await anotherTabHoldsOwnerLock(
+          this.owner !== null,
+          CROSS_TAB_OWNER_LOCK_NAME,
+        ))
+      ) {
         throw this.ownerError;
       }
 
@@ -221,16 +228,22 @@ class CrossTabCoordinator {
     hasClientLock: boolean,
   ): void {
     const id = requestId(request);
+    const expiresAt = Date.now() + CROSS_TAB_REQUEST_TIMEOUT_MS;
     if (id !== null) {
       const localClient = this.localClientsById.get(clientId);
       localClient?.pendingRemoteRequestIds.add(id);
       const timeoutId = setTimeout(() => {
-        localClient?.timeoutsByRequestId.delete(id);
-        localClient?.pendingRemoteRequestIds.delete(id);
-        this.dispatchLocalResponse(
-          clientId,
-          errorResponse(id, "Timed out waiting for the database owner tab."),
-        );
+        const currentClient = this.localClientsById.get(clientId);
+        const lostBoundConnection = currentClient
+          ? expireLocalClientRequest(
+              currentClient,
+              id,
+              "Timed out waiting for the database owner tab.",
+            )
+          : false;
+        if (lostBoundConnection) {
+          this.channel.postMessage({ type: "disconnect", clientId });
+        }
       }, CROSS_TAB_REQUEST_TIMEOUT_MS);
       localClient?.timeoutsByRequestId.set(id, timeoutId);
     }
@@ -238,6 +251,7 @@ class CrossTabCoordinator {
     this.channel.postMessage({
       type: "request",
       clientId,
+      expiresAt,
       hasClientLock,
       request,
     });
@@ -291,8 +305,24 @@ class CrossTabCoordinator {
 
     if (envelope.type === "request") {
       this.owner?.route(envelope.clientId, envelope.request, {
+        ...(typeof envelope.expiresAt === "number"
+          ? { expiresAt: envelope.expiresAt }
+          : {}),
         hasClientLock: envelope.hasClientLock === true,
       });
+      return;
+    }
+
+    if (envelope.type === "disconnect") {
+      this.owner?.disconnectClient(envelope.clientId);
+      return;
+    }
+
+    if (envelope.type === "disconnected") {
+      const localClient = this.localClientsById.get(envelope.clientId);
+      if (localClient) {
+        disconnectLocalClient(localClient);
+      }
       return;
     }
 
@@ -328,7 +358,12 @@ class CrossTabCoordinator {
     // A non-owner tab's blocking bid stays queued (never enters its callback)
     // until the current owner dies, so it cannot settle the routing gate on its
     // own. Settle it from here as soon as ownership is known either way.
-    this.observeExistingOwner(locks, generation);
+    observeOwnerLock({
+      locks,
+      lockName: CROSS_TAB_OWNER_LOCK_NAME,
+      hasOwner: () => this.owner !== null,
+      settle: () => this.settleOwnership(generation),
+    });
 
     let releasedNormally = false;
 
@@ -410,34 +445,6 @@ class CrossTabCoordinator {
     return false;
   }
 
-  /**
-   * Settle the initial routing gate on a tab that did NOT win ownership. Runs
-   * concurrently with the blocking bid above; whichever resolves first settles the
-   * gate (the bid settles it on the tab that becomes owner, this settles it on
-   * every other tab). See {@link pollForOwner} for why this polls.
-   *
-   * Falls back to settling immediately when the lock manager cannot be queried, so
-   * routing is never blocked indefinitely.
-   */
-  private observeExistingOwner(
-    locks: LockManagerLike,
-    generation: number,
-  ): void {
-    if (!locks.query) {
-      // No query support: cannot observe another tab's owner without contending
-      // for the lock (which would steal it). Settle so routing proceeds remotely.
-      this.settleOwnership(generation);
-      return;
-    }
-
-    void pollForOwner({
-      locks,
-      lockName: CROSS_TAB_OWNER_LOCK_NAME,
-      hasOwner: () => this.owner !== null,
-      settle: () => this.settleOwnership(generation),
-    });
-  }
-
   private resetOwnershipGate(): void {
     this.ownershipGeneration += 1;
     this.ownershipSettled = new Promise((resolve) => {
@@ -451,22 +458,6 @@ class CrossTabCoordinator {
     }
 
     this.settleOwnershipGate();
-  }
-
-  /**
-   * Whether some other tab currently holds the owner lock. Used by routing to
-   * decide, when this tab's own owner failed to construct, between surfacing that
-   * error (no owner anywhere) and falling back to a healthy remote owner. Returns
-   * false when the lock cannot be queried, so routing posts remotely and lets the
-   * request/timeout path decide rather than throwing a possibly-stale error.
-   */
-  private async anotherTabOwns(): Promise<boolean> {
-    if (this.owner) {
-      return false;
-    }
-
-    const locks = lockManager();
-    return locks ? isOwnerLockHeld(locks, CROSS_TAB_OWNER_LOCK_NAME) : false;
   }
 
   // Called when this tab takes the owner lock: the owner its clients had been
