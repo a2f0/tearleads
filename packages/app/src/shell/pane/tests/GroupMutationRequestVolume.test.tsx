@@ -151,8 +151,10 @@ test("group creation and adding a peer have separate request budgets", async () 
     if (group === "first") expect(body).toHaveProperty("memberPolicy");
     else expect(body).not.toHaveProperty("memberPolicy");
     // The first pair adds private metadata-root authority reads. Each pair's
-    // ceiling is the sum of its phases': the first add's one call of headroom
-    // is the only margin (measured 24/7).
+    // ceiling is the sum of its phases' (measured 24/7, plus the first add's
+    // one call of headroom), so it limits nothing the phase budgets do not:
+    // it only catches a request sent outside the two measured windows, after
+    // the create's closes and before the add's opens.
     const combined = listProxiedApiRequests().slice(pairStart);
     profileProxiedApiRequests(
       `create and add peer to ${group} group`,

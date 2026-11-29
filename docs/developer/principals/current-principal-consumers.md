@@ -178,8 +178,11 @@ below, together with per-route limits and mutation-count assertions. They are
 local fixed-cardinality measurements, not production benchmarks.
 
 [`OrganizationBootstrapRequestVolume.test.tsx`](../../../packages/app/src/shell/pane/tests/OrganizationBootstrapRequestVolume.test.tsx)
-caps personal bootstrap at 21 requests and creating and activating another
-organization at 6. Provisioning seeds discovery
+caps personal bootstrap and the creation and activation of another
+organization; both ceilings are in the
+[budget table](../../sync/request-budgets.md#operation-budgets). Bootstrap is
+capped at two organization-policy reads and the additional organization at
+none, and neither reads public history. Provisioning seeds discovery
 evidence for the profile documents it signed, the destination roles of the
 containers it created, and recovery of the founding policy heads, so neither
 flow fetches those documents' writer projections, verifies the provisioned
@@ -196,42 +199,44 @@ no read
 ([`DualPaneProvider.activePeerRequestVolume.test.tsx`](../../../packages/app/src/shell/pane/tests/DualPaneProvider.activePeerRequestVolume.test.tsx)).
 
 [`PaneRestartRequestVolume.test.tsx`](../../../packages/app/src/shell/pane/tests/PaneRestartRequestVolume.test.tsx)
-caps the first persisted-database pane restart after local creates at 19
-requests, including two organization-policy reads and one public history
-read, a settled restart at 10 (one organization-policy read, no history
-read; 11 when a root refresh arrives before the tree crawl answers), and the
-first restart after a local edit at 12.
+caps a persisted-database pane restart in three cases: the first restart
+after local creates, a settled restart (also when a root refresh arrives
+before the tree crawl answers), and the first restart after a local edit.
 [`PaneReconnectRequestVolume.test.tsx`](../../../packages/app/src/shell/pane/tests/PaneReconnectRequestVolume.test.tsx)
-caps an unchanged reconnect at 12 requests (two organization-policy reads)
-and discovery of one peer-created folder at 18 (three organization-policy
-reads). Both reconnects measured one memberships read and one WebSocket ticket
-request, with no public history or group-policy reads; these are upper bounds,
-not required minimum counts. All three fixtures contain two user folders and
+caps an unchanged reconnect and the discovery of one peer-created folder.
+Every one of these cases pins organization-policy, group-policy and public
+history reads at zero. Each reconnect makes one memberships read and one
+WebSocket ticket request. The ceilings are upper bounds, not required minimum
+counts; they and the per-route table are in
+[restart and reconnect](../../sync/request-budgets.md#restart-and-reconnect),
+with the persistence boundary. All three fixtures contain two user folders and
 two notes and exclude pending mutations. Only the reconnect slices await the
 real acknowledged reconnect sweep; restart uses the initial connection and
 checks for late requests after network quiet. The unchanged and peer-create
 reconnects use different host profiles, so their totals are not an incremental
-cost comparison. See the
-[per-route budgets and persistence boundary](../../sync/request-budgets.md#restart-and-reconnect).
+cost comparison.
 
 [`GroupMutationRequestVolume.test.tsx`](../../../packages/app/src/shell/pane/tests/GroupMutationRequestVolume.test.tsx)
-measures 6 requests for creating the first group and 4 for a later one (zero
-read-model reads — the create response carries the read-model delta, and the
-hint naming the post-mutation cursor costs none), with ceilings of 9 and 7; the
-first create reads the roster profile container's projection and its Admins
-history, which bootstrap no longer reads. First enrollment of a peer measures
-34 requests, its group create included (28 for the add itself), with a ceiling
-of 41 for the add; a later addition measures 5 and is capped at 8. The
-creation/addition pairs are capped at 46 and 12 requests, with at most
-11 and 3 public history reads. First addition permits 10 organization-policy and
-3 group-policy reads. Creation receives no rollback preparation response:
+caps creating the first group and a later one, adding a peer to each, and
+each creation/addition pair; the ceilings are in the
+[budget table](../../sync/request-budgets.md#operation-budgets). No phase
+reads the read model or public history: the create's and the commit's
+responses carry the read-model delta, the hint naming the post-mutation cursor
+costs none, and locally held policy history replaces `GET /principals/history`.
+A create is capped at one organization-policy read; the first create also
+reads the roster profile container's projection, which bootstrap no longer
+reads. The first addition, which enrolls the peer in Members in the same
+commit, is capped at 4 organization-policy and 2 group-policy reads, and a
+later addition at 2 organization-policy reads and no group-policy read.
+Creation receives no rollback preparation response:
 registration and each Admins successor publish the stored Admins head's strict
 authority progress, which the first create used to prepare through a 202 round
 that resent its 27.8 KB body. Policy writes acknowledge
 heads rather than echoing policies, so a group create receives about 0.8 KB
 (17–18 KB before) and a group policy commit 0.7–1.9 KB (36–60 KB before): the
-first creation/addition pair receives 372 KB (452 KB before) and a later pair
-37 KB (90 KB before).
+first creation/addition pair then received 372 KB (452 KB before) and a later
+pair 37 KB (90 KB before). Later changes brought them to about 212 KB and
+18 KB.
 
 The Admins enrollment fixture in
 [`DualPaneProvider.groupsRequestVolume.test.tsx`](../../../packages/app/src/shell/pane/tests/DualPaneProvider.groupsRequestVolume.test.tsx)
