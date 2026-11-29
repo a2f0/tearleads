@@ -5,8 +5,8 @@ import {
   useEffect,
   useState,
 } from "react";
-import { AccountBootstrapProgressContext } from "../components/identity/AccountBootstrapLoadingPanel";
-import { AccountBootstrapProgressPanel } from "../components/identity/AccountBootstrapProgressPanel";
+import { AccountBootstrapProgressContext } from "../../../components/identity/AccountBootstrapLoadingPanel";
+import { AccountBootstrapProgressPanel } from "../../../components/identity/AccountBootstrapProgressPanel";
 import {
   MiniAppButton,
   MiniAppField,
@@ -17,12 +17,12 @@ import {
   MiniAppStatePanel,
   MiniAppStatus,
   MiniAppToolbar,
-} from "../components/mini-app/MiniAppLayout";
-import { ResetDeviceConfirmationDialog } from "../components/shared/ResetDeviceConfirmationDialog";
-import { useAutoProvisioningStatus } from "../identity/autoProvisioningStatus";
-import { useAccountBootstrapProgress } from "../identity/useAccountBootstrapProgress";
-import { useIdentity } from "../providers/identity/IdentityProvider";
-import { useLocalKeyringLock } from "../providers/local-keyring/LocalKeyringLockProvider";
+} from "../../../components/mini-app/MiniAppLayout";
+import { ResetDeviceConfirmationDialog } from "../../../components/shared/ResetDeviceConfirmationDialog";
+import { useAutoProvisioningStatus } from "../../../identity/autoProvisioningStatus";
+import { useAccountBootstrapProgress } from "../../../identity/useAccountBootstrapProgress";
+import { useIdentity } from "../../../providers/identity/IdentityProvider";
+import { useLocalKeyringLock } from "../../../providers/local-keyring/LocalKeyringLockProvider";
 import "./LocalKeyringUnlockGate.css";
 
 type MiniAppAccessGateState = "loading" | "ready" | "setup" | "unlock";

@@ -14,14 +14,14 @@ import {
   DEFAULT_DOCUMENT_ID,
   DocumentsProvider,
 } from "../../stores/documents/DocumentsProvider";
-import { LocalKeyringUnlockGate } from "../LocalKeyringUnlockGate";
-import { SystemBootstrapGate } from "../SystemBootstrapGate";
 import {
   BlobPickProvider,
   useBlobPick,
 } from "../shared/blob-pick/BlobPickProvider";
 import { BlobPickSurface } from "../shared/blob-pick/blob-list/BlobListScreen";
 import { useBlobOrganizationNames } from "../shared/blob-pick/blob-list/useBlobOrganizationNames";
+import { LocalKeyringUnlockGate } from "../shared/gates/LocalKeyringUnlockGate";
+import { SystemBootstrapGate } from "../shared/gates/SystemBootstrapGate";
 import { NotesContextMenuLayer } from "./context-menu/NotesContextMenu";
 import { useNotesAppModel } from "./hooks/useNotesAppModel";
 import { NOTES_LABELS } from "./labels";

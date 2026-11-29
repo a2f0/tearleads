@@ -27,7 +27,7 @@ import {
   useFavorites,
 } from "../../../stores/favorites/FavoritesProvider";
 import { unknownErrorMessage } from "../../../utils/unknownErrorMessage";
-import { useMiniAppBusActions } from "../../bus";
+import { useMiniAppBusActions } from "../../shared/bus/bus";
 import { getNextSharedItemSort } from "../../shared/explorer-items/itemColumnIds";
 import {
   type FavoriteDocumentRow,

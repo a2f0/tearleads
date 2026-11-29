@@ -17,7 +17,7 @@ import { createMiniApps } from "../../../../test/helpers/miniAppBusFixtures";
 import { AppNavigationProvider } from "../../../navigation/AppNavigationProvider";
 import * as TearleadsProvider from "../../../providers/sdk/TearleadsProvider";
 import * as UserSystemContainersProvider from "../../../providers/system-bootstrap/UserSystemContainersProvider";
-import { MiniAppBusProvider } from "../../bus";
+import { MiniAppBusProvider } from "../../shared/bus/bus";
 import { useSearchModel } from "./useSearchModel";
 import { useSearchScopeState } from "./useSearchScopeState";
 

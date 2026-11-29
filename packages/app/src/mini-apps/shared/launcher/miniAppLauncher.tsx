@@ -9,7 +9,7 @@ import {
   useRef,
   useState,
 } from "react";
-import type { MiniAppId, OpenMiniAppRequest } from "./types";
+import type { MiniAppId, OpenMiniAppRequest } from "../../types";
 
 type AppRouteState = LauncherRoute<MiniAppId>;
 

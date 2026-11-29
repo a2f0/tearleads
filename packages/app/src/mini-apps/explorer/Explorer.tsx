@@ -22,12 +22,12 @@ import {
 } from "../../providers/sdk/TearleadsProvider";
 import { usePeerUserId } from "../../shell/pane/dual-pane";
 import { useExplorer } from "../../stores/explorer/ExplorerProvider";
-import { useMiniAppBusActions } from "../bus";
-import { SystemBootstrapGate } from "../SystemBootstrapGate";
 import {
   BlobPickProvider,
   useBlobPick,
 } from "../shared/blob-pick/BlobPickProvider";
+import { useMiniAppBusActions } from "../shared/bus/bus";
+import { SystemBootstrapGate } from "../shared/gates/SystemBootstrapGate";
 import { ExplorerContextMenuLayer } from "./context-menu/ExplorerContextMenuLayer";
 import type { ExplorerAttributionUserLabelResolver } from "./detail/attributionDisplay";
 import { ExplorerDetailPanel } from "./detail/ExplorerDetailPanel";

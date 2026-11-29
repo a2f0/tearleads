@@ -1,5 +1,5 @@
-import { AppWindow } from "../AppWindow";
-import { LocalKeyringUnlockGate } from "../LocalKeyringUnlockGate";
+import { AppWindow } from "../shared/gates/AppWindow";
+import { LocalKeyringUnlockGate } from "../shared/gates/LocalKeyringUnlockGate";
 import { SEARCH_LABELS } from "./labels";
 import { Search } from "./Search";
 

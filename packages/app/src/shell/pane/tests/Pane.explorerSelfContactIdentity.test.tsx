@@ -15,9 +15,9 @@ import {
   PANE_LONG_ASYNC_TEST_TIMEOUT_MS,
   renderPane,
 } from "../../../../test/helpers/paneTestUtils";
-import { MiniAppBusProvider } from "../../../mini-apps/bus";
 import { useExplorerModel } from "../../../mini-apps/explorer/hooks/useExplorerModel";
 import { MINI_APP_LAUNCHER } from "../../../mini-apps/registry";
+import { MiniAppBusProvider } from "../../../mini-apps/shared/bus/bus";
 import { AppNavigationProvider } from "../../../navigation/AppNavigationProvider";
 import {
   useTearleads,

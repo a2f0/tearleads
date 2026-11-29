@@ -9,10 +9,10 @@ import {
   MiniAppTabList,
   MiniAppTabPanel,
 } from "../../components/mini-app/layout/MiniAppTabs";
-import { AppWindow } from "../AppWindow";
+import { AppWindow } from "../shared/gates/AppWindow";
 import "./SettingsApp.css";
 import { MINI_APP_MENU_ITEMS } from "../catalog";
-import { useVisibleMiniAppItems } from "../useVisibleMiniAppItems";
+import { useVisibleMiniAppItems } from "../shared/launcher/useVisibleMiniAppItems";
 import { GeneralSettings } from "./GeneralSettings";
 import { NetworkSettings } from "./NetworkSettings";
 

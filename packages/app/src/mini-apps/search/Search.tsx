@@ -1,8 +1,10 @@
 import { MagnifyingGlassIcon } from "@phosphor-icons/react/dist/csr/MagnifyingGlass";
 import type { DocumentSearchResultRow } from "@tearleads/client-sdk";
-import { useContextMenuState } from "@tearleads/windowing";
+import {
+  useContextMenuState,
+  useMiniAppRouteSegments,
+} from "@tearleads/windowing";
 import { type MouseEvent, type Ref, useEffect, useRef, useState } from "react";
-import { MiniAppProgressBar } from "../../components/mini-app/controls/MiniAppProgressBar";
 import {
   getMiniAppItemGridColumns,
   getMiniAppItemGridItemWindow,
@@ -15,7 +17,6 @@ import { useMiniAppItemViewLayout } from "../../components/mini-app/item-view/us
 import {
   MiniAppRoot,
   MiniAppStatePanel,
-  MiniAppStatus,
 } from "../../components/mini-app/MiniAppLayout";
 import { shouldFoldCompactRows } from "../../components/mini-app/MiniAppTable";
 import {
@@ -23,25 +24,28 @@ import {
   useMiniAppVirtualWindow,
 } from "../../components/mini-app/virtual/MiniAppVirtual";
 import type { AvatarUrlById } from "../../document-types/shared/avatar/useAvatarUrls";
-import { SystemBootstrapGate } from "../SystemBootstrapGate";
+import { useTearleadsRuntime } from "../../providers/sdk/TearleadsProvider";
 import { useDocumentRowAvatarUrls } from "../shared/explorer-items/documentAvatar";
+import { SystemBootstrapGate } from "../shared/gates/SystemBootstrapGate";
+import type { MiniAppId } from "../types";
 import { SearchContextMenu } from "./context-menu/SearchContextMenu";
+import {
+  useApplySearchScrollRestore,
+  usePendingSearchScrollRestore,
+} from "./hooks/useSearchHistorySync";
 import { type SearchModel, useSearchModel } from "./hooks/useSearchModel";
 import {
   type SearchScopeModel,
   useSearchScopeState,
 } from "./hooks/useSearchScopeState";
-import {
-  getSearchBackfillProgressLabel,
-  getSearchUnhydratedNotice,
-  SEARCH_LABELS,
-} from "./labels";
-import type {
-  SearchBackfillState,
-  SearchQueryState,
-} from "./model/searchStateMachine";
+import { SEARCH_LABELS } from "./labels";
+import type { SearchQueryState } from "./model/searchStateMachine";
 import { SearchResultGrid } from "./results/SearchResultGrid";
 import { SearchResultTable } from "./results/SearchResultTable";
+import {
+  SearchErrorBanners,
+  SearchStatusFooter,
+} from "./results/SearchStatusBanners";
 import { SearchToolbar } from "./results/SearchToolbar";
 import { useSearchRoutedChromeActions } from "./SearchRoutedChrome";
 import "./Search.css";
@@ -78,73 +82,6 @@ function readDisplayedResults(queryState: SearchQueryState): {
     servedOffset: 0,
     totalCount: 0,
   };
-}
-
-function SearchErrorBanners(props: {
-  readonly backfillState: SearchBackfillState;
-  readonly queryState: SearchQueryState;
-}) {
-  const { backfillState, queryState } = props;
-
-  return (
-    <>
-      {backfillState.status === "error" ? (
-        <MiniAppStatus role="alert" tone="error">
-          {backfillState.message}
-        </MiniAppStatus>
-      ) : null}
-      {queryState.status === "error" ? (
-        <MiniAppStatus role="alert" tone="error">
-          {queryState.message}
-        </MiniAppStatus>
-      ) : null}
-    </>
-  );
-}
-
-function hasSearchStatusFooter(
-  backfillState: SearchBackfillState,
-  queryState: SearchQueryState,
-): boolean {
-  return (
-    backfillState.status === "indexing" ||
-    queryState.unhydratedDocumentCount > 0
-  );
-}
-
-function SearchStatusFooter(props: {
-  readonly backfillState: SearchBackfillState;
-  readonly queryState: SearchQueryState;
-}) {
-  const { backfillState, queryState } = props;
-  if (!hasSearchStatusFooter(backfillState, queryState)) {
-    return null;
-  }
-
-  return (
-    <div className="search-status-footer">
-      {backfillState.status === "indexing" ? (
-        <div className="search-backfill-status">
-          <MiniAppStatus tone="muted">
-            {getSearchBackfillProgressLabel(backfillState)}
-          </MiniAppStatus>
-          <MiniAppProgressBar
-            label={getSearchBackfillProgressLabel(backfillState)}
-            percent={Math.round(
-              (backfillState.indexedCount /
-                Math.max(1, backfillState.totalCount)) *
-                100,
-            )}
-          />
-        </div>
-      ) : null}
-      {queryState.unhydratedDocumentCount > 0 ? (
-        <MiniAppStatus tone="muted">
-          {getSearchUnhydratedNotice(queryState.unhydratedDocumentCount)}
-        </MiniAppStatus>
-      ) : null}
-    </div>
-  );
 }
 
 function SearchResultsBody(props: {
@@ -272,11 +209,24 @@ function useSearchViewport(scope: SearchScopeModel) {
       ? Math.max(rowHeight, compact ? 72 : 56)
       : rowHeight;
   const resetKey = buildSearchResetKey(scope, itemView.view);
-  const { frame, frameRef, frameWidth, limit, offset, viewportHeight } =
-    useMiniAppVirtualWindow({
-      resetKey,
-      rowHeight: effectiveRowHeight,
-    });
+  const {
+    frame,
+    frameRef,
+    frameWidth,
+    limit,
+    offset,
+    scrollTop,
+    viewportHeight,
+  } = useMiniAppVirtualWindow({
+    resetKey,
+    rowHeight: effectiveRowHeight,
+  });
+  const scrollRestore = usePendingSearchScrollRestore({
+    frame,
+    resetKey,
+    restoredSnapshot: scope.restoredSnapshot,
+    scrollTop,
+  });
 
   useEffect(() => {
     setNarrowFrame((current) => shouldFoldCompactRows(frameWidth, current));
@@ -323,9 +273,12 @@ function useSearchViewport(scope: SearchScopeModel) {
     effectiveRowHeight,
     frame,
     frameRef,
+    getScrollTop: scrollRestore.getScrollTop,
     itemRange,
     itemView,
+    pendingRestoreScrollTopRef: scrollRestore.pendingRestoreScrollTopRef,
     resetKey,
+    scrollTop,
   };
 }
 
@@ -364,13 +317,20 @@ function SearchContent() {
   const scope = useSearchScopeState();
   const viewport = useSearchViewport(scope);
   const model = useSearchModel({
+    getScrollTop: viewport.getScrollTop,
     limit: viewport.itemRange.limit,
     offset: viewport.itemRange.offset,
     scope,
+    scrollTop: viewport.scrollTop,
   });
 
   const { displayedTotalCount, rows, servedOffset, totalCount } =
     readDisplayedResults(model.queryState);
+  useApplySearchScrollRestore({
+    frame: viewport.frame,
+    pendingRestoreScrollTopRef: viewport.pendingRestoreScrollTopRef,
+    totalCount,
+  });
   const hasQuery = model.effectiveQuery.trim().length > 0;
   useSearchRoutedChromeActions({
     cycleView: viewport.itemView.cycleView,
@@ -447,10 +407,25 @@ function SearchContent() {
   );
 }
 
+function SearchRouteBoundary() {
+  const {
+    state: { domainScope },
+  } = useTearleadsRuntime();
+  const { historyEntryKey } = useMiniAppRouteSegments(
+    "search" satisfies MiniAppId,
+  );
+  // Key by (domainScope, historyEntryKey) so Back/Forward between two Search
+  // entries and DomainScope rotations always take the synchronous mount/unmount
+  // restore path with no multi-pass stale-row or scroll-restore drift.
+  return (
+    <SearchContent key={`${domainScope.id}:${historyEntryKey ?? "windowed"}`} />
+  );
+}
+
 export function Search() {
   return (
     <SystemBootstrapGate message="Setting up your workspace">
-      <SearchContent />
+      <SearchRouteBoundary />
     </SystemBootstrapGate>
   );
 }

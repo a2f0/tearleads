@@ -20,7 +20,7 @@ import * as DatabaseProvider from "../../providers/db/DatabaseProvider";
 import * as TearleadsProvider from "../../providers/sdk/TearleadsProvider";
 import * as SystemBootstrapProvider from "../../providers/system-bootstrap/SystemBootstrapProvider";
 import * as UserSystemContainersProvider from "../../providers/system-bootstrap/UserSystemContainersProvider";
-import { MiniAppBusProvider } from "../bus";
+import { MiniAppBusProvider } from "../shared/bus/bus";
 import { SEARCH_LABELS } from "./labels";
 import { Search } from "./Search";
 

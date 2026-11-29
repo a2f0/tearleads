@@ -1,5 +1,5 @@
 import type { OrganizationBillingView } from "@tearleads/client-sdk";
-import { useActiveMiniAppRoute } from "../../mini-apps/miniAppLauncher";
+import { useActiveMiniAppRoute } from "../../mini-apps/shared/launcher/miniAppLauncher";
 import { useOrganizationBilling } from "../../providers/billing/BillingProvider";
 import { BILLING_LABELS } from "../../providers/billing/billingLabels";
 import "./BillingBanner.css";

@@ -26,11 +26,11 @@ import {
 } from "../../components/mini-app/MiniAppLayout";
 import { shouldFoldCompactRows } from "../../components/mini-app/MiniAppTable";
 import { useMiniAppVirtualWindow } from "../../components/mini-app/virtual/MiniAppVirtual";
-import { SystemBootstrapGate } from "../SystemBootstrapGate";
 import {
   type DocumentAvatarCandidate,
   useDocumentRowAvatarUrls,
 } from "../shared/explorer-items/documentAvatar";
+import { SystemBootstrapGate } from "../shared/gates/SystemBootstrapGate";
 import { FavoritesContextMenu } from "./context-menu/FavoritesContextMenu";
 import { useFavoritesRoutedChromeActions } from "./FavoritesRoutedChrome";
 import { useFavoritesColumnVisibility } from "./hooks/useFavoritesColumnVisibility";

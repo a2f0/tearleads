@@ -9,7 +9,7 @@ import {
 } from "react";
 import type { useLog } from "../../../providers/logging/LogProvider";
 import type { useContacts } from "../../../stores/contacts/ContactsProvider";
-import { useMiniAppMessage } from "../../bus";
+import { useMiniAppMessage } from "../../shared/bus/bus";
 
 // Roster messages import only users whose identity a verified identity link (or
 // this device's own keys) established. A pin observed on first sight is not

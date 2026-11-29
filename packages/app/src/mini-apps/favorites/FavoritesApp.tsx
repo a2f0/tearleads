@@ -1,5 +1,5 @@
-import { AppWindow } from "../AppWindow";
-import { LocalKeyringUnlockGate } from "../LocalKeyringUnlockGate";
+import { AppWindow } from "../shared/gates/AppWindow";
+import { LocalKeyringUnlockGate } from "../shared/gates/LocalKeyringUnlockGate";
 import { Favorites } from "./Favorites";
 import { FAVORITES_LABELS } from "./labels";
 

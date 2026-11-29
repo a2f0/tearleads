@@ -26,7 +26,7 @@ import {
   FavoritesStorageProvider,
   useFavorites,
 } from "../../stores/favorites/FavoritesProvider";
-import { MiniAppBusProvider } from "../bus";
+import { MiniAppBusProvider } from "../shared/bus/bus";
 import { Favorites } from "./Favorites";
 import { FAVORITES_LABELS } from "./labels";
 

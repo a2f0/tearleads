@@ -11,8 +11,8 @@ import {
 import { type PropsWithChildren, useMemo } from "react";
 import { APP_KEYBOARD_SHORTCUTS } from "../../components/mini-app/keyboard/appKeyboardShortcuts";
 import type { AppHostConfig } from "../../host/AppHostConfig";
-import { MiniAppLauncherProvider } from "../../mini-apps/miniAppLauncher";
 import { MINI_APP_LAUNCHER } from "../../mini-apps/registry";
+import { MiniAppLauncherProvider } from "../../mini-apps/shared/launcher/miniAppLauncher";
 import { AppRuntimeProvider } from "../../providers/AppRuntimeProvider";
 import { DeveloperModeProvider } from "../../providers/developer-mode/DeveloperModeProvider";
 import {
