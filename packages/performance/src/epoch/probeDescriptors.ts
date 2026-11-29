@@ -10,7 +10,12 @@ import {
 } from "./descriptorPickers";
 import type { MetricDescriptor } from "./metricDescriptor";
 
-/** The scaled probes' rows of the scorecard: one actor, so exact counts. */
+/**
+ * The scaled probes' rows of the scorecard: one actor, so exact counts. The
+ * bytes PostgreSQL returned are here because a read that selects a wider row
+ * moves them and no statement count: epoch 3 caught a signer read that had
+ * grown an unread public key only through the hub's bytes.
+ */
 export const probeMetricDescriptors: readonly MetricDescriptor[] = [
   {
     key: "reload.settled.requests",
@@ -39,6 +44,24 @@ export const probeMetricDescriptors: readonly MetricDescriptor[] = [
       const pair = sharedSettledReload(b, a);
       const before = pair?.[0].medianResponseBytes;
       const after = pair?.[1].medianResponseBytes;
+      return before !== undefined && after !== undefined
+        ? [before, after]
+        : undefined;
+    },
+  },
+  {
+    key: "reload.settled.pgBytesReturned",
+    dimension: "Reload",
+    label: "Settled reload PG bytes returned",
+    unit: "B",
+    direction: "lower-is-better",
+    // A repeat of one revision moved this by two bytes in 587,356.
+    noiseThresholdPct: 0.1,
+    pick: (s) => settledReloadRow(s)?.medianPgBytesReturned,
+    pickPair: (b, a) => {
+      const pair = sharedSettledReload(b, a);
+      const before = pair?.[0].medianPgBytesReturned;
+      const after = pair?.[1].medianPgBytesReturned;
       return before !== undefined && after !== undefined
         ? [before, after]
         : undefined;
@@ -112,6 +135,25 @@ export const probeMetricDescriptors: readonly MetricDescriptor[] = [
       const pair = sharedRotationPhase(b, a, "group-shrink");
       return pair
         ? [pair[0].medianPgStatements, pair[1].medianPgStatements]
+        : undefined;
+    },
+  },
+  {
+    key: "rotations.freshReader.pgBytesReturned",
+    dimension: "Rotations",
+    label: "Rotation fresh-reader PG bytes returned",
+    unit: "B",
+    direction: "lower-is-better",
+    // The largest read path a probe drives: a repeat moved it 0.0004%.
+    noiseThresholdPct: 0.1,
+    pick: (s) =>
+      largestRotationPhase(s, "fresh-reader-hydration")?.medianPgBytesReturned,
+    pickPair: (b, a) => {
+      const pair = sharedRotationPhase(b, a, "fresh-reader-hydration");
+      const before = pair?.[0].medianPgBytesReturned;
+      const after = pair?.[1].medianPgBytesReturned;
+      return before !== undefined && after !== undefined
+        ? [before, after]
         : undefined;
     },
   },

@@ -62,11 +62,13 @@ Baseline `200b32be7` -> Latest `d7d0adf0d` (2 checkpoints recorded).
 | Scenarios | Bob-and-Alice client SQLite | 268,653 stmts | 238,783 stmts | -29,870 (-11.1%) | improved |
 | Reload | Settled reload requests (shared max tier) | 2 reqs | 2 reqs | 0 | unchanged |
 | Reload | Settled reload response bytes | 71,238 B | 71,238 B | 0 | unchanged |
+| Reload | Settled reload PG bytes returned | 587,356 B | 587,356 B | 0 | unchanged |
 | Reload | Settled reload API statements | 61 stmts | 61 stmts | 0 | unchanged |
 | Reload | Settled reload client SQLite | 161 stmts | 161 stmts | 0 | unchanged |
 | Realtime | Realtime hub auth statements | 10 stmts | 10 stmts | 0 | unchanged |
 | Realtime | Realtime hub auth PG bytes | 115,393 B | 115,391 B | -2 (0%) | unchanged |
 | Rotations | Rotation group-shrink PG statements | 584 stmts | 584 stmts | 0 | unchanged |
+| Rotations | Rotation fresh-reader PG bytes returned | 14,219,925 B | 14,219,977 B | +52 (+0%) | unchanged |
 | Baselines | Baseline first-unlink PG statements | 101 stmts | 101 stmts | 0 | unchanged |
 
 ## Checkpoints
@@ -74,4 +76,4 @@ Baseline `200b32be7` -> Latest `d7d0adf0d` (2 checkpoints recorded).
 | Checkpoint | Kind | Revision | PR | Issues | Label | Step Summary |
 | --- | --- | --- | --- | --- | --- | --- |
 | `000-baseline` | baseline | `200b32be7` | — | — | Clean main baseline (200b32be7) | Epoch baseline |
-| `001-client-sqlite-set-reads` | checkpoint | `d7d0adf0d` | — | — | Client SQLite set reads and no-op skips | 5 improved, 0 regressed, 0 tradeoffs |
+| `001-client-sqlite-set-reads` | checkpoint | `d7d0adf0d` | #3470 | — | Client SQLite set reads and no-op skips | 5 improved, 0 regressed, 0 tradeoffs |

@@ -1,4 +1,5 @@
 import { readFile } from "node:fs/promises";
+import { median } from "../median";
 import { loadScenarioReport } from "../scenarios/report";
 import type {
   EpochBaselineRow,
@@ -10,7 +11,8 @@ import type {
 } from "./schema";
 import {
   isObject,
-  optionalResponseBytes,
+  optionalPgBytesReturned,
+  optionalReloadBytes,
   requireBoolean,
   requireFiniteNumber,
   requireNullableString,
@@ -54,6 +56,40 @@ async function readCompleteProbeSummary(
   return summary.map((row, index) =>
     requireObject(row, `${path} summary[${index}]`),
   );
+}
+
+async function readProbeMeasurements(
+  path: string,
+): Promise<readonly Record<string, unknown>[]> {
+  const parsed: unknown = JSON.parse(await readFile(path, "utf8"));
+  const measurements = isObject(parsed)
+    ? Reflect.get(parsed, "measurements")
+    : undefined;
+  return Array.isArray(measurements) ? measurements.filter(isObject) : [];
+}
+
+/**
+ * The median bytes PostgreSQL returned across a reload row's samples, read
+ * from the report's measurements: its summary carries statement counts only.
+ */
+function measuredPgBytes(
+  measurements: readonly Record<string, unknown>[],
+  row: Record<string, unknown>,
+): { readonly medianPgBytesReturned?: number } {
+  const bytes = measurements
+    .filter((measurement) =>
+      ["documents", "folders", "reload"].every(
+        (field) => Reflect.get(measurement, field) === Reflect.get(row, field),
+      ),
+    )
+    .map((measurement) => {
+      const database = Reflect.get(measurement, "database");
+      return isObject(database)
+        ? Reflect.get(database, "bytesReturned")
+        : undefined;
+    })
+    .filter((value): value is number => typeof value === "number");
+  return bytes.length > 0 ? { medianPgBytesReturned: median(bytes) } : {};
 }
 
 /** Extracts multi-party bob-and-alice scenario totals from `perf:scenarios`. */
@@ -166,6 +202,7 @@ export async function extractReloadMetrics(
   path: string,
 ): Promise<readonly EpochReloadRow[]> {
   const summary = await readCompleteProbeSummary(path, "document-reload");
+  const measurements = await readProbeMeasurements(path);
   return summary.map((row) => ({
     documents: requireFiniteNumber(row, "documents", path),
     folders: requireFiniteNumber(row, "folders", path),
@@ -178,7 +215,8 @@ export async function extractReloadMetrics(
       "medianLocalStatements",
       path,
     ),
-    ...optionalResponseBytes(row, path),
+    ...optionalReloadBytes(row, path),
+    ...measuredPgBytes(measurements, row),
   }));
 }
 
@@ -218,6 +256,7 @@ export async function extractRotationMetrics(
     maxConflicts: requireFiniteNumber(row, "maxConflicts", path),
     medianPgStatements: requireFiniteNumber(row, "medianPgStatements", path),
     medianLocalSqlCalls: requireFiniteNumber(row, "medianLocalSqlCalls", path),
+    ...optionalPgBytesReturned(row, path),
   }));
 }
 

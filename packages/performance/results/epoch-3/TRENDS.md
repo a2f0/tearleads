@@ -9,7 +9,7 @@ across greenfield optimization PRs. Started 2026-11-29T18:29:52.344Z.
 | Checkpoint | Kind | Revision | PR | Issues | Label | Step Summary |
 | --- | --- | --- | --- | --- | --- | --- |
 | `000-baseline` | baseline | `200b32be7` | — | — | Clean main baseline (200b32be7) | Epoch baseline |
-| `001-client-sqlite-set-reads` | checkpoint | `d7d0adf0d` | — | — | Client SQLite set reads and no-op skips | 5 improved, 0 regressed, 0 tradeoffs |
+| `001-client-sqlite-set-reads` | checkpoint | `d7d0adf0d` | #3470 | — | Client SQLite set reads and no-op skips | 5 improved, 0 regressed, 0 tradeoffs |
 
 ## Cumulative Scorecard (`000-baseline` -> `001-client-sqlite-set-reads`)
 
@@ -43,11 +43,13 @@ across greenfield optimization PRs. Started 2026-11-29T18:29:52.344Z.
 | Scenarios | Bob-and-Alice client SQLite | 268,653 stmts | 238,783 stmts | -29,870 (-11.1%) | improved |
 | Reload | Settled reload requests (shared max tier) | 2 reqs | 2 reqs | 0 | unchanged |
 | Reload | Settled reload response bytes | 71,238 B | 71,238 B | 0 | unchanged |
+| Reload | Settled reload PG bytes returned | 587,356 B | 587,356 B | 0 | unchanged |
 | Reload | Settled reload API statements | 61 stmts | 61 stmts | 0 | unchanged |
 | Reload | Settled reload client SQLite | 161 stmts | 161 stmts | 0 | unchanged |
 | Realtime | Realtime hub auth statements | 10 stmts | 10 stmts | 0 | unchanged |
 | Realtime | Realtime hub auth PG bytes | 115,393 B | 115,391 B | -2 (0%) | unchanged |
 | Rotations | Rotation group-shrink PG statements | 584 stmts | 584 stmts | 0 | unchanged |
+| Rotations | Rotation fresh-reader PG bytes returned | 14,219,925 B | 14,219,977 B | +52 (+0%) | unchanged |
 | Baselines | Baseline first-unlink PG statements | 101 stmts | 101 stmts | 0 | unchanged |
 
 ## Step-by-Step Deltas & Tradeoffs
@@ -110,14 +112,14 @@ rows compare.
 
 ## Latest Reload Scaling
 
-| Docs | Folders | Reload | Reqs | Settled ms | API Stmts | Client SQL | Response B |
-| ---: | ---: | --- | ---: | ---: | ---: | ---: | ---: |
-| 10 | 1 | first | 3 | 259 | 41 | 392 | 11,227 |
-| 10 | 1 | settled | 2 | 173.5 | 34 | 97 | 10,442 |
-| 13 | 1 | peer-edited | 12 | 516 | 271 | 775 | 82,413 |
-| 100 | 10 | first | 3 | 555 | 68 | 2,561 | 78,212 |
-| 100 | 10 | settled | 2 | 261.5 | 61 | 161 | 71,238 |
-| 103 | 10 | peer-edited | 12 | 527 | 298 | 884 | 143,226 |
+| Docs | Folders | Reload | Reqs | Settled ms | API Stmts | Client SQL | Response B | PG B |
+| ---: | ---: | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 10 | 1 | first | 3 | 259 | 41 | 392 | 11,227 | 377,847 |
+| 10 | 1 | settled | 2 | 173.5 | 34 | 97 | 10,442 | 316,104 |
+| 13 | 1 | peer-edited | 12 | 516 | 271 | 775 | 82,413 | 1,584,979 |
+| 100 | 10 | first | 3 | 555 | 68 | 2,561 | 78,212 | 653,386 |
+| 100 | 10 | settled | 2 | 261.5 | 61 | 161 | 71,238 | 587,356 |
+| 103 | 10 | peer-edited | 12 | 527 | 298 | 884 | 143,226 | 1,856,218 |
 
 ## Latest Realtime Hub Scaling
 
@@ -128,24 +130,24 @@ rows compare.
 
 ## Latest Rotation & Revocation Scaling
 
-| Phase | Rotations | Depth | Reqs | 409s | PG Stmts | Local SQL | Wall ms |
-| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| `group-share` | 1 | 3 | 8 | 0 | 342 | 578 | 1,156 |
-| `group-share` | 4 | 3 | 8 | 0 | 342 | 578 | 1,034 |
-| `group-shrink` | 1 | 3 | 10 | 1 | 583 | 934 | 1,501 |
-| `group-shrink` | 4 | 3 | 10 | 1 | 584 | 932 | 1,649 |
-| `stale-writer-repair` | 1 | 3 | 12 | 2 | 349 | 491 | 708 |
-| `stale-writer-repair` | 4 | 3 | 12 | 2 | 371 | 504 | 777 |
-| `direct-revoke` | 1 | 3 | 9 | 1 | 358 | 566 | 891 |
-| `direct-revoke` | 4 | 3 | 9 | 1 | 360 | 573 | 939 |
-| `grantee-subtree-repair` | 1 | 3 | 7 | 1 | 265 | 483 | 752 |
-| `grantee-subtree-repair` | 4 | 3 | 7 | 1 | 275 | 500 | 892 |
-| `subtree-move` | 1 | 3 | 5 | 0 | 171 | 330 | 492 |
-| `subtree-move` | 4 | 3 | 5 | 0 | 171 | 330 | 544 |
-| `fresh-reader-hydration` | 1 | 3 | 57 | 0 | 1,366 | 2,857 | 2,771 |
-| `fresh-reader-hydration` | 4 | 3 | 57 | 0 | 1,370 | 2,879 | 2,994 |
-| `roster-vouched-share` | 1 | 3 | 21 | 0 | 594 | 888 | 1,088 |
-| `roster-vouched-share` | 4 | 3 | 20 | 0 | 599 | 855 | 1,143 |
+| Phase | Rotations | Depth | Reqs | 409s | PG Stmts | PG B | Local SQL | Wall ms |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| `group-share` | 1 | 3 | 8 | 0 | 342 | 2,499,972 | 578 | 1,156 |
+| `group-share` | 4 | 3 | 8 | 0 | 342 | 2,499,407 | 578 | 1,034 |
+| `group-shrink` | 1 | 3 | 10 | 1 | 583 | 4,754,862 | 934 | 1,501 |
+| `group-shrink` | 4 | 3 | 10 | 1 | 584 | 5,126,064 | 932 | 1,649 |
+| `stale-writer-repair` | 1 | 3 | 12 | 2 | 349 | 3,171,876 | 491 | 708 |
+| `stale-writer-repair` | 4 | 3 | 12 | 2 | 371 | 4,215,726 | 504 | 777 |
+| `direct-revoke` | 1 | 3 | 9 | 1 | 358 | 3,576,019 | 566 | 891 |
+| `direct-revoke` | 4 | 3 | 9 | 1 | 360 | 3,802,581 | 573 | 939 |
+| `grantee-subtree-repair` | 1 | 3 | 7 | 1 | 265 | 2,536,063 | 483 | 752 |
+| `grantee-subtree-repair` | 4 | 3 | 7 | 1 | 275 | 3,233,516 | 500 | 892 |
+| `subtree-move` | 1 | 3 | 5 | 0 | 171 | 1,531,552 | 330 | 492 |
+| `subtree-move` | 4 | 3 | 5 | 0 | 171 | 1,832,724 | 330 | 544 |
+| `fresh-reader-hydration` | 1 | 3 | 57 | 0 | 1,366 | 12,416,472 | 2,857 | 2,771 |
+| `fresh-reader-hydration` | 4 | 3 | 57 | 0 | 1,370 | 14,219,977 | 2,879 | 2,994 |
+| `roster-vouched-share` | 1 | 3 | 21 | 0 | 594 | 4,689,895 | 888 | 1,088 |
+| `roster-vouched-share` | 4 | 3 | 20 | 0 | 599 | 5,490,853 | 855 | 1,143 |
 
 ## Latest Rotation Baseline Scaling
 

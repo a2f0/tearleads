@@ -148,18 +148,45 @@ export function requireRealtimePass(
   return pass;
 }
 
+/** A number a report or snapshot may lack; anything else there is refused. */
+export function optionalFiniteNumber(
+  record: Record<string, unknown>,
+  field: string,
+  path: string,
+): number | undefined {
+  const value = Reflect.get(record, field);
+  if (value === undefined) return undefined;
+  if (typeof value !== "number" || !Number.isFinite(value)) {
+    throw new Error(`${path} has invalid numeric field '${field}'.`);
+  }
+  return value;
+}
+
 /**
- * A reload row's response bytes, when its report or snapshot has them:
- * `perf:reload` did not count bytes on the wire before epoch 3.
+ * A reload row's byte counts, when its report or snapshot has them:
+ * `perf:reload` did not count response bytes before epoch 3, and the ledger
+ * did not keep the bytes PostgreSQL returned before its third checkpoint.
  */
-export function optionalResponseBytes(
+export function optionalReloadBytes(
   record: Record<string, unknown>,
   path: string,
-): { readonly medianResponseBytes?: number } {
-  const value = Reflect.get(record, "medianResponseBytes");
-  if (value === undefined) return {};
-  if (typeof value !== "number" || !Number.isFinite(value)) {
-    throw new Error(`${path} has invalid numeric field 'medianResponseBytes'.`);
-  }
-  return { medianResponseBytes: value };
+): {
+  readonly medianResponseBytes?: number;
+  readonly medianPgBytesReturned?: number;
+} {
+  const response = optionalFiniteNumber(record, "medianResponseBytes", path);
+  const returned = optionalFiniteNumber(record, "medianPgBytesReturned", path);
+  return {
+    ...(response !== undefined ? { medianResponseBytes: response } : {}),
+    ...(returned !== undefined ? { medianPgBytesReturned: returned } : {}),
+  };
+}
+
+/** A rotation row's PostgreSQL bytes, when its report or snapshot has them. */
+export function optionalPgBytesReturned(
+  record: Record<string, unknown>,
+  path: string,
+): { readonly medianPgBytesReturned?: number } {
+  const returned = optionalFiniteNumber(record, "medianPgBytesReturned", path);
+  return returned !== undefined ? { medianPgBytesReturned: returned } : {};
 }
