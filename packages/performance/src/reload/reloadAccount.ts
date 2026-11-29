@@ -28,7 +28,10 @@ export interface ReloadOutcome {
 
 /** The browser profile a reload keeps: its database and keyring. */
 export interface ReloadProfile {
+  /** Where the SDK sends its requests: the API, or a proxy in front of it. */
   readonly origin: string;
+  /** The API's own origin, which the identity trusts whatever carries it. */
+  readonly trustOrigin: string;
   readonly databaseId: string;
   readonly client: ExecSqlClientLike;
   /** The app derives this from its local keyring; it survives a reload. */
@@ -63,6 +66,7 @@ function defaultOpenSdk(profile: ReloadProfile): OpenedReloadSdk {
     profile.client,
     {
       apiRequestMetrics: metrics,
+      identityTrustDomain: profile.trustOrigin,
       // Stored principal history stays trusted across launches only under the
       // same key. A fresh copy per call: the SDK clears the key it is given.
       principalHistoryKeyProvider: async () => profile.historyKey.slice(),
@@ -188,8 +192,16 @@ async function start(
 ): Promise<ReloadOutcome> {
   const { sdk } = opened;
   await sdk.identity.importKeyPackage(restored.keyPackage);
-  sdk.session.setContext(restored.session);
+  // The app mounts the device-first view before it restores the session, so
+  // the view sees sync prerequisites regained when it is next bound. That
+  // regain is what arms the initial document probe and its backfill of
+  // every known lane.
   const { view } = sdk.deviceFirst.open();
+  sdk.session.setContext(restored.session);
+  // The app's connection loop is asking for a socket by now. The regain's
+  // backfill waits for that attempt, so the acknowledgement's catch-up
+  // decides which lanes to list, as it does in the app.
+  sdk.events.beginConnectAttempt();
   view.updateRuntime(sdk.containerContents.workflowRuntime());
   // The explorer shows the root after a reload.
   view.setActiveContainer(restored.rootId);
@@ -280,6 +292,7 @@ async function createNotesRange(input: {
 
 async function runPeerEdits(input: {
   readonly origin: string;
+  readonly trustOrigin: string;
   readonly restored: Restored;
   readonly folderId: string;
   readonly startPosition: number;
@@ -295,6 +308,7 @@ async function runPeerEdits(input: {
   try {
     peerOpened = input.openSdk({
       origin: input.origin,
+      trustOrigin: input.trustOrigin,
       databaseId: crypto.randomUUID(),
       client: peerDb.client,
       historyKey: crypto.getRandomValues(new Uint8Array(32)),
@@ -328,6 +342,7 @@ export async function openReloadAccount(
   origin: string,
   quietMs: number,
   services: ReloadAccountServices = {},
+  trustOrigin: string = origin,
 ) {
   const openDb = services.openLocalDatabase ?? openLocalDatabase;
   const openSdk = services.openSdk ?? defaultOpenSdk;
@@ -336,6 +351,7 @@ export async function openReloadAccount(
   const local = await openDb();
   const profile: ReloadProfile = {
     origin,
+    trustOrigin,
     databaseId: crypto.randomUUID(),
     client: local.client,
     historyKey: crypto.getRandomValues(new Uint8Array(32)),
@@ -389,6 +405,7 @@ export async function openReloadAccount(
       if (count <= 0) return;
       await runPeerEdits({
         origin,
+        trustOrigin,
         restored,
         folderId: folders[0] ?? restored.rootId,
         startPosition: documents,

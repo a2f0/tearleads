@@ -252,12 +252,12 @@ in batches of 25, each note synced before the next batch starts.
 
 A reload keeps what a browser profile keeps: the local SQLite database and
 the key the app derives from its keyring for stored principal history. It
-disposes the SDK and builds a new one over that database, restores the
-identity and session, binds the device-first view to the root, as the
-explorer does, and marks the server-events connection acknowledged, which
-starts the HTTP catch-up. No socket is opened. The reload is counted until
-the SDK's sync coordinator is idle and no request has started or finished for
-`--quiet-ms` (default 1000).
+disposes the SDK and builds a new one over that database, then launches as
+the app does: it opens the device-first view, restores the session, begins a
+connect attempt, binds the view to the root, and marks the connection
+acknowledged, which starts the HTTP catch-up. That order arms the initial
+document probe, so its listing is counted. No socket is opened. The reload is
+counted until the SDK is idle and no request has moved for `--quiet-ms` (1000).
 
 Each size gets one `first` reload, the first after its notes were created,
 then `--samples` (default 3) `settled` reloads with nothing changed. Growing
@@ -267,14 +267,14 @@ against the first reload.
 | Field | What it measures |
 | --- | --- |
 | `requests`, `byRoute` | The SDK's API requests, by route template, from `ApiRequestMetrics` |
+| `http` | Requests on the wire with request and response body bytes per route, from a loopback counting proxy |
 | `settledMs` | From building the SDK until a request was last seen starting, running or finishing; the probe looks 25 ms after each time the sync coordinator is idle |
 | `database` | PostgreSQL traffic through the counting proxy, as in the realtime probes |
 | `localSql` | Client SQLite statement count, top normalized queries, mutation-lock waits/holds, and `EXPLAIN QUERY PLAN` scan/temp-B-tree warnings |
 
-Pass `--ack-delay-ms <ms>` to delay marking the server-events connection
-acknowledged (exposing pre-ack startup polling), and `--peer-edits <n>` to
-apply `n` remote note edits from a second client before each settled reload so
-incremental catch-up is measured at scale.
+Pass `--ack-delay-ms <ms>` to delay marking the connection acknowledged
+(exposing pre-ack startup polling), and `--peer-edits <n>` to apply `n` remote
+note edits from a second client so incremental catch-up is measured at scale.
 
 Request counts should repeat on any machine; times will not, and against a
 local API with no network they are lower bounds. The app shell's own startup
