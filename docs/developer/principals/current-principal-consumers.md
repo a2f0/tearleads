@@ -240,15 +240,15 @@ pair 37 KB (90 KB before). Later changes brought them to about 212 KB and
 
 The Admins enrollment fixture in
 [`DualPaneProvider.groupsRequestVolume.test.tsx`](../../../packages/app/src/shell/pane/tests/DualPaneProvider.groupsRequestVolume.test.tsx)
-measures 46 completed requests; its ceiling is 49, plus explicitly counted
-validated preparation continuations. It caps organization-policy reads at 10,
-group-policy reads at 3 and public history reads at 7, with body ceilings of
-132,000 request bytes and 490,000 response bytes (about 0.49 MB measured,
-including the roster profile projection read that bootstrap no longer makes).
+permits 41 completed requests, plus explicitly counted validated preparation
+continuations. It caps organization-policy reads at 7, group-policy reads at
+3 and public history reads at 0, with body ceilings of 132,000 request bytes
+and 475,000 response bytes (about 0.47 MB measured, including the roster
+profile projection read that bootstrap no longer makes).
 The root attachment-sharing fixture in
 [`DualPaneProvider.sharing.test.tsx`](../../../packages/app/src/shell/pane/tests/DualPaneProvider.sharing.test.tsx)
-measures 47 requests and permits 55, with body ceilings of 104,700 request
-bytes and 350,000 response bytes (about 0.34 MB measured). Container mutation
+permits 46 requests, with body ceilings of 104,700 request bytes and 345,000
+response bytes (about 0.34 MB measured). Container mutation
 acknowledgements carry hashes and policy acknowledgements carry heads rather
 than echoes, which keeps the Admins policy commit at about 3.5 KB (73 KB with
 echoed policies). Container mutations cite stored
@@ -274,8 +274,8 @@ sets these ceilings, which include private current-policy reads:
 | Link document | 2 |
 | Unlink document | 5 |
 | Trash document | 4 |
-| Trash folder | 10 |
-| Restore folder | 11 |
+| Trash folder | 4 |
+| Restore folder | 6 |
 
 The folder workflows, whose heads are all completed locally, permit no public
 history or group-policy reads. Sharing discovery reads across passes would need
