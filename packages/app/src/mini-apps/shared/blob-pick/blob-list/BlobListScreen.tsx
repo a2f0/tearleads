@@ -190,6 +190,7 @@ export function BlobListScreen(params: {
             frameRef={params.frameRef}
             isLoading={isLoading}
             isRowSelectable={params.isRowSelectable}
+            largeRows={view === "large-rows"}
             online={params.online}
             onRowContextMenu={params.onRowContextMenu}
             onSelectBlob={params.onSelectBlob}

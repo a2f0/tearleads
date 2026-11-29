@@ -3,6 +3,8 @@ import {
   type KeyboardEvent as ReactKeyboardEvent,
   useCallback,
   useEffect,
+  useLayoutEffect,
+  useRef,
   useState,
 } from "react";
 import { useKeyboardGridNavigation } from "../../../../components/mini-app/keyboard/useKeyboardGridNavigation";
@@ -123,6 +125,7 @@ export function ExplorerNewStructuredDocumentPanel(params: Props) {
   const { onCreateDocument, selectedNode } = params;
   const [query, setQuery] = useState("");
   const [gridNode, setGridNode] = useState<HTMLDivElement | null>(null);
+  const searchInputRef = useRef<HTMLInputElement>(null);
   const normalizedQuery = query.trim().toLowerCase();
   const documentTypes = normalizedQuery
     ? CREATABLE_DOCUMENT_TYPE_DEFINITIONS.filter((definition) =>
@@ -138,6 +141,13 @@ export function ExplorerNewStructuredDocumentPanel(params: Props) {
     primary: true,
     resetKey: normalizedQuery,
   });
+
+  // Focus in a layout effect so opening from a context menu moves focus onto
+  // the search input before the closing menu's passive cleanup restores it to
+  // the triggering control.
+  useLayoutEffect(() => {
+    searchInputRef.current?.focus({ preventScroll: true });
+  }, []);
 
   const handleGridRef = useCallback(
     (node: HTMLDivElement | null) => {
@@ -168,6 +178,7 @@ export function ExplorerNewStructuredDocumentPanel(params: Props) {
         <MiniAppField>
           <span>{EXPLORER_LABELS.newStructuredDocumentSearchLabel}</span>
           <MiniAppInput
+            ref={searchInputRef}
             type="search"
             value={query}
             onChange={(event) => setQuery(event.currentTarget.value)}

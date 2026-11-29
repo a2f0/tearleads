@@ -1,4 +1,5 @@
 import { afterEach, expect, test } from "bun:test";
+import { FileTextIcon } from "@phosphor-icons/react/dist/csr/FileText";
 import type { BlobInfo, BlobStore } from "@tearleads/client-sdk";
 import { cleanup, fireEvent, render } from "@testing-library/react";
 import type { ComponentProps } from "react";
@@ -55,6 +56,7 @@ function renderBlobInfoTable(overrides: Partial<BlobInfoTableProps> = {}) {
       error={null}
       frameRef={() => undefined}
       isLoading={false}
+      largeRows={false}
       online
       onSelectBlob={() => undefined}
       onSort={() => undefined}
@@ -163,6 +165,13 @@ function getVisualTitle(view: ReturnType<typeof render>): string | null {
   return titled?.getAttribute("title") ?? null;
 }
 
+function fileTextIconPath(weight: "light" | "regular"): string | null {
+  const probe = render(<FileTextIcon weight={weight} />);
+  const d = probe.container.querySelector("path")?.getAttribute("d") ?? null;
+  probe.unmount();
+  return d;
+}
+
 test("folded blob row covers both lines with the thumbnail", () => {
   const view = renderFoldedBlobInfoTable();
   const visual = view.container.querySelector(".mini-app-compact-table-visual");
@@ -179,7 +188,23 @@ test("folded blob row covers both lines with the thumbnail", () => {
   expect(identityButton.querySelector("svg")?.getAttribute("width")).toBe(
     "100%",
   );
+  // Folded regular rows keep the regular stroke weight, matching Explorer.
+  expect(identityButton.querySelector("svg path")?.getAttribute("d")).toBe(
+    fileTextIconPath("regular"),
+  );
   expect(getVisualTitle(view)).toBe("blob-1");
+});
+
+test("folded large blob rows switch the thumbnail icon to the light weight", () => {
+  const view = renderFoldedBlobInfoTable({ largeRows: true, rowHeight: 96 });
+  const identityButton = view.getByRole("button", { name: "blob-1" });
+
+  expect(identityButton.querySelector("svg")?.getAttribute("width")).toBe(
+    "100%",
+  );
+  expect(identityButton.querySelector("svg path")?.getAttribute("d")).toBe(
+    fileTextIconPath("light"),
+  );
 });
 
 test("folded blob row hints why a non-image row cannot be picked", () => {

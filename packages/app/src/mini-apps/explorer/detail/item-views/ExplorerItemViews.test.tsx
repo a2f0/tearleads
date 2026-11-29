@@ -1,4 +1,5 @@
 import { afterEach, expect, test } from "bun:test";
+import { NoteIcon } from "@phosphor-icons/react/dist/csr/Note";
 import type {
   ContainerDocumentQueries,
   ContainerItemRow,
@@ -73,6 +74,13 @@ async function renderDetailInView(
   return { requests, result };
 }
 
+function noteIconPath(weight: "light" | "regular"): string | null {
+  const probe = render(<NoteIcon weight={weight} />);
+  const d = probe.container.querySelector("path")?.getAttribute("d") ?? null;
+  probe.unmount();
+  return d;
+}
+
 test("the grid fetches whole lines of the tiles its measured frame fits", async () => {
   // A 390px frame fits three tiles across.
   mockFrameWidth(390);
@@ -92,7 +100,11 @@ test("the grid fetches whole lines of the tiles its measured frame fits", async 
   });
   expect(grid.children).toHaveLength(2);
   expect(result.getByRole("button", { name: archiveRow.name })).toBeTruthy();
-  expect(result.getByRole("button", { name: alphaNoteRow.name })).toBeTruthy();
+  const noteTile = result.getByRole("button", { name: alphaNoteRow.name });
+  expect(noteTile).toBeTruthy();
+  expect(
+    noteTile.querySelector(".explorer-item-icon path")?.getAttribute("d"),
+  ).toBe(noteIconPath("light"));
   // The grid keeps sorting in its pinned header.
   expect(
     result.getByRole("combobox", {
@@ -119,6 +131,9 @@ test("large rows publish the shared large-row pitch on the item table frame", as
   );
   const nameButton = result.getByRole("button", { name: alphaNoteRow.name });
   expect(nameButton.querySelector(".mini-app-item-thumb")).toBeTruthy();
+  expect(
+    nameButton.querySelector(".explorer-item-icon path")?.getAttribute("d"),
+  ).toBe(noteIconPath("light"));
 });
 
 test("the dense rows keep their small inline visual", () => {
@@ -129,6 +144,9 @@ test("the dense rows keep their small inline visual", () => {
   const nameButton = view.getByRole("button", { name: noteRow.name });
   expect(nameButton.querySelector(".mini-app-item-thumb")).toBeNull();
   expect(nameButton.querySelector(".explorer-item-icon")).toBeTruthy();
+  expect(
+    nameButton.querySelector(".explorer-item-icon path")?.getAttribute("d"),
+  ).toBe(noteIconPath("regular"));
 });
 
 test("a grid tile opens, right-clicks, and highlights like a row", () => {

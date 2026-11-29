@@ -48,6 +48,7 @@ test("BlobInfoTable skips unselectable rows with arrows and activates selectable
       frameRef={() => undefined}
       isLoading={false}
       isRowSelectable={(blob) => blob.blobId !== "2"}
+      largeRows={false}
       online
       onSelectBlob={(blob) => selected.push(blob.key)}
       onSort={() => undefined}
