@@ -12,6 +12,7 @@ import { ArrowsOutSimpleIcon } from "@phosphor-icons/react/dist/csr/ArrowsOutSim
 import { ArrowUpIcon } from "@phosphor-icons/react/dist/csr/ArrowUp";
 import { BookOpenUserIcon } from "@phosphor-icons/react/dist/csr/BookOpenUser";
 import { BracketsCurlyIcon } from "@phosphor-icons/react/dist/csr/BracketsCurly";
+import { BroomIcon } from "@phosphor-icons/react/dist/csr/Broom";
 import { BuildingOfficeIcon } from "@phosphor-icons/react/dist/csr/BuildingOffice";
 import { BuildingsIcon } from "@phosphor-icons/react/dist/csr/Buildings";
 import { CarIcon } from "@phosphor-icons/react/dist/csr/Car";
@@ -68,6 +69,7 @@ import { LayoutIcon } from "@phosphor-icons/react/dist/csr/Layout";
 import { LinkBreakIcon } from "@phosphor-icons/react/dist/csr/LinkBreak";
 import { LinkSimpleIcon } from "@phosphor-icons/react/dist/csr/LinkSimple";
 import { ListIcon } from "@phosphor-icons/react/dist/csr/List";
+import { ListChecksIcon } from "@phosphor-icons/react/dist/csr/ListChecks";
 import { ListMagnifyingGlassIcon } from "@phosphor-icons/react/dist/csr/ListMagnifyingGlass";
 import { LockIcon } from "@phosphor-icons/react/dist/csr/Lock";
 import { LockOpenIcon } from "@phosphor-icons/react/dist/csr/LockOpen";
@@ -139,6 +141,7 @@ export const PHOSPHOR_GLYPHS: Readonly<Record<IconName, IconGlyph>> = {
   "arrows-out-simple": ArrowsOutSimpleIcon,
   "book-open-user": BookOpenUserIcon,
   "brackets-curly": BracketsCurlyIcon,
+  broom: BroomIcon,
   "building-office": BuildingOfficeIcon,
   buildings: BuildingsIcon,
   car: CarIcon,
@@ -195,6 +198,7 @@ export const PHOSPHOR_GLYPHS: Readonly<Record<IconName, IconGlyph>> = {
   "link-break": LinkBreakIcon,
   "link-simple": LinkSimpleIcon,
   list: ListIcon,
+  "list-checks": ListChecksIcon,
   "list-magnifying-glass": ListMagnifyingGlassIcon,
   lock: LockIcon,
   "lock-open": LockOpenIcon,
