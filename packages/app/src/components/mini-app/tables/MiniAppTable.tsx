@@ -74,6 +74,16 @@ type MiniAppTableRowProps = HTMLAttributes<HTMLTableRowElement> & {
 };
 
 /**
+ * Fits the longest `formatMiniAppDateTime` string ("Sep 30, 2026, 12:59 PM",
+ * 22 characters) on one line in a fixed-layout table where another column
+ * absorbs slack. Cells use the app's monospace face at `--font-size-sm`, which
+ * a touch layout enlarges, so the width tracks it: 0.6em a character, plus the
+ * cell's horizontal padding.
+ */
+export const MINI_APP_TABLE_DATE_COLUMN_WIDTH =
+  "calc(13.5 * var(--font-size-sm) + 2 * var(--space-sm))";
+
+/**
  * Descendants that own their activation: a click on one of these belongs to it,
  * not to the row.
  */

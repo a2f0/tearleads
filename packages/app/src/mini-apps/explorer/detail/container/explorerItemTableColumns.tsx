@@ -11,6 +11,7 @@ import type {
 } from "react";
 import {
   getMiniAppTableSortAria,
+  MINI_APP_TABLE_DATE_COLUMN_WIDTH,
   MiniAppRowActionsButton,
   MiniAppTableCell,
   type MiniAppTableColumn,
@@ -31,14 +32,6 @@ import {
 } from "../item-views/explorerItemVisual";
 import type { ExplorerItemColumnId } from "./explorerItemColumnIds";
 import "./ExplorerContainerDetail.css";
-
-// Fits the longest date the list formats ("Sep 30, 2026, 12:59 PM", 22
-// characters) on one line: the name column takes the table's slack, so a date
-// column is drawn at exactly this width and has no spare room to borrow. Cells
-// are set in the app's monospace face at `--font-size-sm`, which a touch layout
-// enlarges, so the width follows it: 0.6em a character, plus the cell padding.
-const EXPLORER_DATE_COLUMN_WIDTH =
-  "calc(13.5 * var(--font-size-sm) + 2 * var(--space-sm))";
 
 interface ColumnBuildContext {
   columnMenu?: ReactNode;
@@ -89,7 +82,7 @@ function buildExplorerItemColumn(
         id,
         header: sortableHeader("created", EXPLORER_LABELS.dateCreatedColumn),
         resizeLabel: EXPLORER_LABELS.dateCreatedColumn,
-        width: EXPLORER_DATE_COLUMN_WIDTH,
+        width: MINI_APP_TABLE_DATE_COLUMN_WIDTH,
       };
     case "modified":
       return {
@@ -97,7 +90,7 @@ function buildExplorerItemColumn(
         id,
         header: sortableHeader("modified", EXPLORER_LABELS.dateModifiedColumn),
         resizeLabel: EXPLORER_LABELS.dateModifiedColumn,
-        width: EXPLORER_DATE_COLUMN_WIDTH,
+        width: MINI_APP_TABLE_DATE_COLUMN_WIDTH,
       };
     case "sync":
       return {

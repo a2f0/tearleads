@@ -25,6 +25,7 @@ export {
 export { MiniAppRowActionsButton } from "./tables/MiniAppRowActionsButton";
 export {
   addMiniAppTableHeaderAction,
+  MINI_APP_TABLE_DATE_COLUMN_WIDTH,
   MiniAppInfoRow,
   MiniAppInfoTable,
   MiniAppRowActionsCell,
