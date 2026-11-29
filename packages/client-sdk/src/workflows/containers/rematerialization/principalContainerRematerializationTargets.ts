@@ -1,5 +1,8 @@
 import type { ApiClient } from "@tearleads/api-client";
-import type { PrincipalContainerGrant } from "@tearleads/crypto";
+import {
+  compareCanonicalStrings,
+  type PrincipalContainerGrant,
+} from "@tearleads/crypto";
 import type { ContainerWriterProjectionResponse } from "@tearleads/validators/response";
 import { MAX_ROTATION_CONTAINER_REKEYS } from "@tearleads/validators/util";
 import { isContainerNotFoundFailure } from "../../../data/containers/shared/mutationFailures";
@@ -56,7 +59,10 @@ export function orderRematerializationsParentFirst<
   return [...batch].sort(
     (left, right) =>
       left.projection.path.length - right.projection.path.length ||
-      left.projection.containerId.localeCompare(right.projection.containerId),
+      compareCanonicalStrings(
+        left.projection.containerId,
+        right.projection.containerId,
+      ),
   );
 }
 
@@ -113,7 +119,7 @@ export async function loadRematerializationTargets(input: {
   const targets: RematerializationTarget[] = [];
   const retiredContainerIds: string[] = [];
   for (const containerId of [...grantByContainerId.keys(), ...carried].sort(
-    (left, right) => left.localeCompare(right),
+    compareCanonicalStrings,
   )) {
     const grantRow = grantByContainerId.get(containerId) ?? null;
     const result = await input.apiClient.getContainerWriterProjectionResult(

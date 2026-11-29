@@ -4,6 +4,7 @@ import {
   documentUpdateSpans,
   documentUpdates,
 } from "@tearleads/api-shared/schema";
+import { compareCanonicalStrings } from "@tearleads/crypto";
 import { decodeVersionVector } from "@tearleads/loro";
 
 import { and, desc, eq, inArray, sql } from "drizzle-orm";
@@ -83,7 +84,9 @@ function buildClientFrontierRows(
     throw new DocumentUpdateReadError("Invalid local version vector", 400);
   }
 
-  return rows.sort((left, right) => left.peerId.localeCompare(right.peerId));
+  return rows.sort((left, right) =>
+    compareCanonicalStrings(left.peerId, right.peerId),
+  );
 }
 
 function buildClientFrontierJson(localVersionVector: string | null): string {

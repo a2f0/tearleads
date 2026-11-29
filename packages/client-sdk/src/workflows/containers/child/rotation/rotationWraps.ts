@@ -1,10 +1,11 @@
-import type {
-  ContainerAccessManifestState,
-  ContainerDirectGrant,
-  ContainerGrantPrincipalHead,
-  ContainerKeyWrap,
-  ContainerUserRecipientKey,
-  ReferencedPrincipalHead,
+import {
+  type ContainerAccessManifestState,
+  type ContainerDirectGrant,
+  type ContainerGrantPrincipalHead,
+  type ContainerKeyWrap,
+  type ContainerUserRecipientKey,
+  compareCanonicalStrings,
+  type ReferencedPrincipalHead,
 } from "@tearleads/crypto";
 import type { ContainerKekResponse } from "@tearleads/validators/response";
 import {
@@ -137,10 +138,11 @@ export async function buildContainerRotationWraps(input: {
 
   return {
     userRecipientKeys: userRecipientKeys.sort((left, right) =>
-      left.userId.localeCompare(right.userId),
+      compareCanonicalStrings(left.userId, right.userId),
     ),
     wraps: wraps.sort((left, right) =>
-      `${left.recipientKind}:${left.recipientId}`.localeCompare(
+      compareCanonicalStrings(
+        `${left.recipientKind}:${left.recipientId}`,
         `${right.recipientKind}:${right.recipientId}`,
       ),
     ),

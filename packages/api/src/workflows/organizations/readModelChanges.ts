@@ -9,6 +9,7 @@ import {
   organizationReadModelHeads,
   organizationRosterEntries,
 } from "@tearleads/api-shared/schema";
+import { compareCanonicalStrings } from "@tearleads/crypto";
 import { and, eq, inArray, type SQL, sql } from "drizzle-orm";
 import {
   recordTransactionLock,
@@ -101,7 +102,7 @@ export async function collectOrganizationReadModelChanges<T>(
         : [],
     )
     .sort((left, right) =>
-      left.organizationId.localeCompare(right.organizationId),
+      compareCanonicalStrings(left.organizationId, right.organizationId),
     );
   return { observedChanges, result };
 }

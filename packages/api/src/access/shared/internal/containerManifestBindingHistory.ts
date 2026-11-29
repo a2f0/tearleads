@@ -1,5 +1,6 @@
 import type { DatabaseSession } from "@tearleads/api-shared/postgres";
 import { accessManifests } from "@tearleads/api-shared/schema";
+import { compareCanonicalStrings } from "@tearleads/crypto";
 import { sql } from "drizzle-orm";
 import { z } from "zod";
 import { jsonTextProperty, uuidExpression } from "../../../utils/postgresSql";
@@ -95,7 +96,7 @@ export async function loadSameEpochContainerManifestBindingHistories(input: {
   readonly targetByContainerId: ReadonlyMap<string, ContainerManifestTarget>;
 }): Promise<Map<string, ContainerManifestBindingHistory>> {
   const targets = [...input.targetByContainerId.values()].sort((left, right) =>
-    left.containerId.localeCompare(right.containerId),
+    compareCanonicalStrings(left.containerId, right.containerId),
   );
 
   if (targets.length === 0) {

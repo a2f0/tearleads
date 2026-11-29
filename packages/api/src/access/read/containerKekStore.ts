@@ -17,3 +17,4 @@ export {
   toContainerKeyEpoch,
   toContainerKeyWrap,
 } from "../shared/internal/containerKekStoreRecords";
+export { MAX_SAME_EPOCH_MANIFEST_HISTORY } from "../shared/internal/containerManifestBindingHistory";

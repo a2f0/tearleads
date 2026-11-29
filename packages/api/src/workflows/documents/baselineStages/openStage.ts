@@ -28,6 +28,7 @@ import {
   readDocumentBaselineStageRow,
 } from "../../../documents/documentBaselineStageStore";
 import { isLockNotAvailable } from "../../../utils/databaseErrors";
+import { MAX_POSTGRES_INT4 } from "../../../utils/postgresSql";
 import {
   acquireTransactionLock,
   advisoryLockKey,
@@ -369,6 +370,16 @@ export async function openDocumentBaselineStage(
   db: ApiDatabase,
   input: OpenDocumentBaselineStageInput,
 ): Promise<DocumentBaselineStageStatusResponse> {
+  if (
+    !Number.isSafeInteger(input.request.contentKeyEpoch) ||
+    input.request.contentKeyEpoch < 1 ||
+    input.request.contentKeyEpoch > MAX_POSTGRES_INT4
+  ) {
+    throw new DocumentBaselineStageError(
+      "contentKeyEpoch is out of range",
+      400,
+    );
+  }
   const now = input.now ?? new Date();
   try {
     await db.transaction((executor) =>
