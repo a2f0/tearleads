@@ -11,7 +11,7 @@ import { switchToWindowedDesktop } from "./windowedDesktop";
  *
  * Measured from what the browser draws: the grid's scrollport against the panel
  * that holds it, for Document Info and Container Info, as the routed pane and a
- * desktop window change height.
+ * desktop window change height, down to a pane too short for the grid's floor.
  */
 
 const FOLDER_NAME = "Icon Layout Folder";
@@ -74,7 +74,7 @@ const openContainerIcon: Opener = async (scope) => {
 
 async function measureIconTab(
   scope: Page | Locator,
-): Promise<DrawnIconTab & { gridHeight: number }> {
+): Promise<DrawnIconTab & { gridFloor: number; gridHeight: number }> {
   const grid = scope.getByRole("group", { name: "Bundled icons" });
   await expect(grid.getByRole("button").first()).toBeVisible({
     timeout: 30_000,
@@ -94,6 +94,7 @@ async function measureIconTab(
     const box = viewport.getBoundingClientRect();
     return {
       fills: Math.abs(contentBottom - box.bottom) <= 1,
+      gridFloor: Number.parseFloat(getComputedStyle(viewport).minHeight),
       gridHeight: Math.round(box.height),
       gridScrolls: viewport.scrollHeight > viewport.clientHeight,
       panelScrolls: panel.scrollHeight > panel.clientHeight + 1,
@@ -101,14 +102,29 @@ async function measureIconTab(
   });
 }
 
-async function expectFilled(scope: Page | Locator): Promise<number> {
+/**
+ * Waits for the grid to fill its panel above its floor (at the floor the panel
+ * scrolls instead, and the height says nothing about the space it had left),
+ * and for `settled` to accept its height, then returns that height. After a
+ * resize the old layout still fills, so `settled` is what waits out the reflow.
+ */
+async function expectFilled(
+  scope: Page | Locator,
+  settled: (gridHeight: number) => boolean | Promise<boolean> = () => true,
+): Promise<number> {
+  let height = 0;
   await expect
     .poll(async () => {
-      const { gridHeight: _gridHeight, ...drawn } = await measureIconTab(scope);
-      return drawn;
+      const { gridFloor, gridHeight, ...drawn } = await measureIconTab(scope);
+      height = gridHeight;
+      return {
+        ...drawn,
+        aboveFloor: gridHeight > gridFloor + 1,
+        settled: await settled(gridHeight),
+      };
     })
-    .toEqual(FILLED);
-  return (await measureIconTab(scope)).gridHeight;
+    .toEqual({ ...FILLED, aboveFloor: true, settled: true });
+  return height;
 }
 
 for (const [subject, open] of [
@@ -129,8 +145,22 @@ for (const [subject, open] of [
 
     // Every pixel the pane gains goes to the grid.
     await page.setViewportSize({ width: 1280, height: 1100 });
-    const tall = await expectFilled(page);
-    expect(tall - short).toBe(380);
+    await expectFilled(page, (tall) => Math.abs(tall - short - 380) <= 1);
+
+    // A pane too short for it keeps the grid at its two-row floor, and the
+    // panel scrolls to reach it.
+    await page.setViewportSize({ width: 1280, height: 400 });
+    await expect
+      .poll(async () => {
+        const { gridFloor, gridHeight, gridScrolls, panelScrolls } =
+          await measureIconTab(page);
+        return {
+          atFloor: Math.abs(gridHeight - gridFloor) <= 1,
+          gridScrolls,
+          panelScrolls,
+        };
+      })
+      .toEqual({ atFloor: true, gridScrolls: true, panelScrolls: true });
   });
 
   test(`${subject} info icon grid fills a phone screen`, async ({ page }) => {
@@ -146,7 +176,8 @@ for (const [subject, open] of [
   });
 }
 
-// A desktop window: resizing it by its corner resizes the grid with it.
+// A desktop window: whatever height dragging its corner adds (the desktop
+// clamps the window to its own edges) goes to the grid.
 test("document info icon grid follows a resized window", async ({ page }) => {
   await page.setViewportSize({ width: 1400, height: 900 });
   await page.goto("/");
@@ -156,6 +187,7 @@ test("document info icon grid follows a resized window", async ({ page }) => {
   await expect(explorer).toBeVisible({ timeout: 30_000 });
   await openDocumentIcon(explorer);
   const before = await expectFilled(explorer);
+  const windowBefore = (await explorer.boundingBox())?.height ?? 0;
 
   const handle = await explorer.locator(".window-resize--se").boundingBox();
   if (!handle) {
@@ -165,9 +197,11 @@ test("document info icon grid follows a resized window", async ({ page }) => {
   const y = handle.y + handle.height / 2;
   await page.mouse.move(x, y);
   await page.mouse.down();
-  await page.mouse.move(x, y - 120, { steps: 8 });
+  await page.mouse.move(x, y + 120, { steps: 8 });
   await page.mouse.up();
 
-  const after = await expectFilled(explorer);
-  expect(before - after).toBe(120);
+  await expectFilled(explorer, async (after) => {
+    const grown = ((await explorer.boundingBox())?.height ?? 0) - windowBefore;
+    return grown > 40 && Math.abs(after - before - grown) <= 1;
+  });
 });

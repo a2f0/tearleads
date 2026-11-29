@@ -1,3 +1,5 @@
+/* Grows into its host, which must stack it in a flex column for the grid
+   below to fill the space. */
 .bundled-icon-picker {
   display: flex;
   flex: 1 0 auto;
@@ -82,11 +84,14 @@
  * The grid scrolls the catalog and fills whatever height the picker is given.
  * Its basis is zero, so the catalog's full scroll height never counts as the
  * picker's own content; it grows into the free space instead. The minimum
- * keeps two rows in view in a short window, where the host scrolls.
+ * keeps two rows in view in a short window, where the host scrolls. Its size
+ * does not follow the results, so the box holds still while a search narrows.
  */
 .bundled-icon-picker-viewport {
   flex: 1 1 0px;
-  min-height: 10rem;
+  /* Two 70px tile rows and the 6px gap between them (the tiles are sized in
+     px in BundledIconPicker.tsx), inside the padding and border. */
+  min-height: calc(146px + 2 * (var(--space-xs) + var(--border-width)));
   overflow-y: auto;
   padding: var(--space-xs);
   border: var(--border);
