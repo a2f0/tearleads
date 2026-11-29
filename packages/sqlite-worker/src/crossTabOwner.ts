@@ -105,10 +105,14 @@ export class CrossTabOwner {
       Date.now() >= options.expiresAt
     ) {
       // Request already timed out on the sender tab; if this client had an open
-      // port, retire it (rolling back any open transaction) and notify the
-      // sender so it transitions to lost even if its local timer is throttled.
+      // port, retire it (rolling back any open transaction, and stopping the
+      // owner if an expired close/delete left it idle) and notify the sender so
+      // it transitions to lost immediately from any open/closing state.
       if (this.portsByClientId.has(clientId)) {
-        this.retireClient(clientId);
+        const method = requestMethod(request);
+        this.retireClient(clientId, {
+          stopWhenIdle: method === "close" || method === "delete",
+        });
       }
       return;
     }
@@ -165,9 +169,12 @@ export class CrossTabOwner {
     }
   }
 
-  private retireClient(clientId: string): void {
+  private retireClient(
+    clientId: string,
+    options: { stopWhenIdle: boolean } = { stopWhenIdle: false },
+  ): void {
     this.rememberRetiredClient(clientId);
-    this.closeClient(clientId);
+    this.closeClient(clientId, options);
     this.channel.postMessage({ type: "disconnected", clientId });
   }
 

@@ -48,9 +48,10 @@ export function verifyWithHeldBundleRecovery<T>(
 }
 
 /**
- * The same recovery for a check of a projection's own consistency that runs
- * before verification (such as a document head's hashes before a queued
- * write): any refusal of a projection that took held bundles drops them.
+ * The same recovery for a pure consistency check on a projection that runs
+ * before verification (such as adoption scope/signer or a document head's
+ * hashes before a queued write): any refusal marks the projection rejected so
+ * caches evict it, and drops/suppresses any held citations it took.
  */
 export function checkWithHeldBundleRecovery<T>(
   input: HeldBundleRecoveryInput,

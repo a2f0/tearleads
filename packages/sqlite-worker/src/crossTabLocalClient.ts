@@ -244,13 +244,14 @@ export function expireLocalClientRequest(
 }
 
 /**
- * The owner retired this client's port after an expired request arrived late.
- * Transition a bound connection to lost immediately instead of waiting for a
- * potentially throttled sender timer.
+ * The owner retired this client's port after an expired request arrived late
+ * and will drop any later request for this clientId. Transition the connection
+ * to lost from any non-lost state (`unbound`, `bound`, or `closing`) so pending
+ * and follow-up requests fail immediately rather than waiting out the timeout.
  */
 export function disconnectLocalClient(localClient: LocalClient): void {
   if (
-    applyConnectionEvent(localClient, { type: "requestTimedOut" }) &&
+    applyConnectionEvent(localClient, { type: "ownerRetired" }) &&
     localClient.connection.status === "lost"
   ) {
     crashLocalClient(localClient, lostConnectionError(localClient.connection));

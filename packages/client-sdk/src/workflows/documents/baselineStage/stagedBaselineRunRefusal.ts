@@ -76,15 +76,11 @@ export async function refuseStagedBaselineRequest(
       failure.status,
     );
   }
-  const next = run.upload.dispatch(
-    stagedBaselineRefusalEvent(failure.code, run.attempt),
+  run.upload.dispatch(
+    stagedBaselineRefusalEvent(failure.code, run.attempt, {
+      code: failure.code,
+      message: failure.message,
+      status: failure.status,
+    }),
   );
-  if (next.status === "failed" && next.reason === "unexpected_refusal") {
-    await dropStagedBaselineUpload(run.context, run.upload);
-    throw new DocumentRotationBaselineStageError(
-      failure.message,
-      failure.code,
-      failure.status,
-    );
-  }
 }

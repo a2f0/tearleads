@@ -264,3 +264,102 @@ test("remote request timeout on an unbound client does not disconnect the owner 
     }
   });
 });
+
+test("owner retiring an unbound client on an expired request transitions the sender to lost immediately", async () => {
+  const locks = new MockLockManager();
+  await withCrossTabGlobals(locks, async () => {
+    PortAwareWorker.lastConstructed = null;
+    const ownerTab = requireCrossTabWorker(
+      createCrossTabDatabaseWorker(uniqueWorkerUrl("owner3"), PortAwareWorker),
+    );
+    const ownerPing = waitForMessage(ownerTab);
+    ownerTab.postMessage({ id: 1, method: "ping", params: undefined });
+    expect(await ownerPing).toEqual({ id: 1, result: { ok: true } });
+
+    const remoteTab = requireCrossTabWorker(
+      createCrossTabDatabaseWorker(uniqueWorkerUrl("remote3"), PortAwareWorker),
+    );
+    try {
+      // A `ping` opens a worker port on the owner while leaving `remoteTab`
+      // in `unbound` (no `init` has succeeded yet).
+      const firstPing = waitForMessage(remoteTab);
+      remoteTab.postMessage({ id: 1, method: "ping", params: undefined });
+      expect(await firstPing).toEqual({ id: 1, result: { ok: true } });
+
+      // Simulate clock jump / throttled sender timer so the next request
+      // arrives at the owner already expired while the sender is still unbound.
+      const errors: unknown[] = [];
+      remoteTab.addEventListener("error", (event) => {
+        errors.push((event as ErrorEvent).error);
+      });
+      const realNow = Date.now;
+      const baseNow = realNow();
+      let calls = 0;
+      Date.now = () => {
+        calls += 1;
+        // First call computes expiresAt = baseNow + 10_000 on the sender;
+        // subsequent calls on the owner observe time past expiresAt.
+        return calls === 1
+          ? baseNow
+          : baseNow + CROSS_TAB_REQUEST_TIMEOUT_MS + 1;
+      };
+      try {
+        remoteTab.postMessage({ id: 2, method: "init", params: {} });
+        await waitUntil(() => errors.length === 1);
+      } finally {
+        Date.now = realNow;
+      }
+
+      expect(errors[0]).toBeInstanceOf(DatabaseConnectionLostError);
+
+      // Follow-up requests (including a re-`init`) fail immediately locally
+      // instead of hanging until the 10 s cross-tab timeout.
+      const followUp = waitForMessage(remoteTab);
+      remoteTab.postMessage({ id: 3, method: "init", params: {} });
+      expect(await followUp).toMatchObject({
+        id: 3,
+        result: { ok: false },
+      });
+    } finally {
+      remoteTab.close();
+      ownerTab.close();
+    }
+  });
+});
+
+test("CrossTabOwner stops when an expired close retires its last client", async () => {
+  const locks = new MockLockManager();
+  await withCrossTabGlobals(locks, async () => {
+    const channel = new BroadcastChannel("test-expired-close-owner");
+    const localResponses: unknown[] = [];
+    let released = false;
+    const owner = new CrossTabOwner(
+      uniqueWorkerUrl("expired-close-owner"),
+      PortAwareWorker,
+      channel,
+      (_clientId, response) => localResponses.push(response),
+      () => undefined,
+      () => {
+        released = true;
+      },
+    );
+    try {
+      owner.route(
+        "client-only",
+        { id: 1, method: "init", params: {} },
+        { expiresAt: Date.now() + 10_000, hasClientLock: false },
+      );
+      await waitUntil(() => localResponses.length === 1);
+
+      owner.route(
+        "client-only",
+        { id: 2, method: "close", params: undefined },
+        { expiresAt: Date.now() - 1, hasClientLock: false },
+      );
+      expect(released).toBe(true);
+    } finally {
+      owner.stop();
+      channel.close();
+    }
+  });
+});

@@ -35,6 +35,7 @@ const closeRequested: CrossTabConnectionEvent = { type: "closeRequested" };
 const databaseMissing: CrossTabConnectionEvent = { type: "databaseMissing" };
 const databaseDeleted: CrossTabConnectionEvent = { type: "databaseDeleted" };
 const ownerGone: CrossTabConnectionEvent = { type: "ownerGone" };
+const ownerRetired: CrossTabConnectionEvent = { type: "ownerRetired" };
 const requestTimedOut: CrossTabConnectionEvent = { type: "requestTimedOut" };
 const transactionRevoked: CrossTabConnectionEvent = {
   detail: revokedDetail,
@@ -47,6 +48,7 @@ test.each([
   [unbound, databaseMissing, unbound],
   [unbound, databaseDeleted, unbound],
   [unbound, ownerGone, unbound],
+  [unbound, ownerRetired, timedOut],
   [unbound, requestTimedOut, unbound],
   [unbound, transactionRevoked, unbound],
   [bound, opened, bound],
@@ -54,6 +56,7 @@ test.each([
   [bound, databaseMissing, lost],
   [bound, databaseDeleted, unbound],
   [bound, ownerGone, lost],
+  [bound, ownerRetired, timedOut],
   [bound, requestTimedOut, timedOut],
   [bound, transactionRevoked, revoked],
   [closing, opened, closing],
@@ -61,6 +64,7 @@ test.each([
   [closing, databaseMissing, closing],
   [closing, databaseDeleted, closing],
   [closing, ownerGone, lost],
+  [closing, ownerRetired, timedOut],
   [closing, requestTimedOut, closing],
   [closing, transactionRevoked, closing],
   [lost, opened, lost],
@@ -68,9 +72,11 @@ test.each([
   [lost, databaseMissing, lost],
   [lost, databaseDeleted, lost],
   [lost, ownerGone, lost],
+  [lost, ownerRetired, lost],
   [lost, requestTimedOut, lost],
   [lost, transactionRevoked, lost],
   [revoked, ownerGone, revoked],
+  [revoked, ownerRetired, revoked],
 ] as const)("%o on %o becomes %o", (state, event, next) => {
   expect(transitionCrossTabConnection(state, event)).toEqual(next);
 });

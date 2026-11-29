@@ -236,6 +236,7 @@ async function createContainerWithMetadataDocumentResponse(input: {
   const origin = { sessionId: input.sessionId, userId: input.userId };
   await publishAppliedContainerRekeyEvents({
     containerRekeys: metadataContainerRekeys,
+    label: "container mutation notification",
     origin,
     publish: input.publish,
   });

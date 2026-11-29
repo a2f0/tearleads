@@ -337,9 +337,10 @@ async function endRun(
   if (state.status === "failed") {
     if (state.reason === "unexpected_refusal") {
       throw new DocumentRotationBaselineStageError(
-        "Document rotation baseline stage received an unexpected refusal",
-        undefined,
-        null,
+        state.refusal?.message ??
+          "Document rotation baseline stage received an unexpected refusal",
+        state.refusal?.code,
+        state.refusal?.status ?? null,
       );
     }
     throw state.reason === "open_stage_limit"
