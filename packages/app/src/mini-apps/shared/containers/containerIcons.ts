@@ -18,14 +18,15 @@ export interface ResolvedContainerIcon {
 
 // A container stores a namespaced icon id (see components/icons/storedIcon),
 // or null for the theme's folder. An id nothing installed can draw falls back
-// to the folder too, but stays stored so the picker can offer a reset.
+// to the folder too, open or closed, but stays stored so the picker can offer
+// a reset.
 export function getContainerIcon(params: {
   icon: string | null | undefined;
   isOpen: boolean;
 }): ResolvedContainerIcon {
   const DefaultGlyph = params.isOpen ? FolderOpenIcon : FolderIcon;
   const containerIcon = normalizeStoredIcon(params.icon);
-  const Stored = getStoredIconComponent(containerIcon, FolderIcon);
+  const Stored = getStoredIconComponent(containerIcon, DefaultGlyph);
   if (containerIcon && Stored) {
     return { Component: Stored, containerIcon, name: containerIcon };
   }
