@@ -1,0 +1,21 @@
+{
+  "schemaVersion": 1,
+  "epoch": 3,
+  "title": "Greenfield Protocol, Database & Realtime Optimization Pass",
+  "startedAt": "2026-11-29T18:29:52.344Z",
+  "description": "Structured longitudinal performance snapshots capturing schema, wire, API DB, client SQLite, query plan, multi-party scenario, and scaling probe metrics across greenfield optimization PRs.",
+  "entries": [
+    {
+      "id": "000-baseline",
+      "seq": 0,
+      "label": "Clean main baseline (200b32be7)",
+      "kind": "baseline",
+      "recordedAt": "2026-11-29T18:29:52.343Z",
+      "revision": "200b32be7660641bf3a8d9ee4afa7689b07a48bb",
+      "dirty": false,
+      "issues": [],
+      "snapshotFile": "snapshots/000-baseline.json",
+      "notes": "Epoch 3 baseline: clean main at the merge of the sweep tooling (#3464, #3467), swept on an idle machine. Since the epoch 2 final sweep (a753e3f19): 47 merged PRs, among them FTS5 search, favorites, the pair-device tray, and billing and security hardening. Two measurement changes separate this epoch from epoch 2, so an epoch 2 to epoch 3 comparison of these rows shows the method, not the product: the plan screen explains raw statements (three hot statements it used to skip now plan, adding two sorts, a materialize, and an empty-table seq scan), and the reload probe runs the launch's initial document probe (a settled reload is 2 requests, not 1) and counts response bytes."
+    }
+  ]
+}
