@@ -179,17 +179,23 @@ test("cumulative installed path containers stay within MAX_PATH_CONTAINERS_PER_A
 
   // Adding one more deep root would push total path containers past 1,024;
   // it must be refused and omitted from known_containers_ack, while refreshing
-  // an already-held root still succeeds.
+  // an already-held root still succeeds in EITHER declaration order.
   const firstRoot = admittedRoots[0];
   if (!firstRoot) throw new Error("Expected first root");
-  f.sent.length = 0;
-  await f.declare("known_containers.add", [firstRoot, overflowRoot]);
-  expect(f.router.interestOf(f.socket)).toHaveLength(maxRootsAtDepth);
-  expect(f.router.interestedSocketCount(overflowRoot)).toBe(0);
-  expect(f.sent.at(-1)).toMatchObject({
-    containerIds: [firstRoot],
-    type: "known_containers_ack",
-  });
+  for (const order of [
+    [firstRoot, overflowRoot],
+    [overflowRoot, firstRoot],
+  ] as const) {
+    f.sent.length = 0;
+    await f.declare("known_containers.add", [...order]);
+    expect(f.router.interestOf(f.socket)).toHaveLength(maxRootsAtDepth);
+    expect(f.router.interestedSocketCount(firstRoot)).toBe(1);
+    expect(f.router.interestedSocketCount(overflowRoot)).toBe(0);
+    expect(f.sent.at(-1)).toMatchObject({
+      containerIds: [firstRoot],
+      type: "known_containers_ack",
+    });
+  }
 
   // Removing one deep root frees 16 path slots, admitting the overflow root.
   await f.declare("known_containers.remove", [firstRoot]);

@@ -107,12 +107,19 @@ export function assertLocalClientConnected(localClient: LocalClient): void {
   }
 }
 
+const REQUEST_TIMED_OUT_DETAIL =
+  "The database request timed out and the connection was closed. Open the database again.";
+
 function lostConnectionError(
   connection: Extract<CrossTabConnectionState, { status: "lost" }>,
 ): DatabaseConnectionLostError {
-  return connection.reason === "transactionRevoked"
-    ? new DatabaseTransactionRevokedError(connection.detail)
-    : new DatabaseConnectionLostError();
+  if (connection.reason === "transactionRevoked") {
+    return new DatabaseTransactionRevokedError(connection.detail);
+  }
+  if (connection.reason === "requestTimedOut") {
+    return new DatabaseConnectionLostError(REQUEST_TIMED_OUT_DETAIL);
+  }
+  return new DatabaseConnectionLostError();
 }
 
 /** Whether the client still needs an owner to serve it. */
@@ -223,8 +230,11 @@ export function expireLocalClientRequest(
   localClient.timeoutsByRequestId.delete(id);
   localClient.pendingRemoteRequestIds.delete(id);
   localClient.methodsByRequestId.delete(id);
-  if (applyConnectionEvent(localClient, { type: "requestTimedOut" })) {
-    crashLocalClient(localClient, new DatabaseConnectionLostError());
+  if (
+    applyConnectionEvent(localClient, { type: "requestTimedOut" }) &&
+    localClient.connection.status === "lost"
+  ) {
+    crashLocalClient(localClient, lostConnectionError(localClient.connection));
     return;
   }
   localClient.dispatch(errorResponse(id, message));

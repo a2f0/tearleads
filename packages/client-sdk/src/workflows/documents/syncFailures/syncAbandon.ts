@@ -6,7 +6,10 @@ import type {
   DocumentRotationBaselineUploadEndedError,
 } from "../baselineStage/rotationBaselineErrors";
 import type { RemoteDocumentSyncPass } from "../sync/remoteDocumentSyncPass";
-import { traceAncestorRepairAbandoned } from "../sync/syncTrace";
+import {
+  traceAncestorRepairAbandoned,
+  traceHealBlocked,
+} from "../sync/syncTrace";
 import { DocumentAncestorRepairAbandonedError } from "./syncRepairAbandon";
 
 /** The ways a sync pass gives up without failing: writes stay queued. */
@@ -102,28 +105,28 @@ export async function abandonInaccessibleAncestorRepair(
 }
 
 /**
- * A stale content-key bundle requires re-wrapping to every linked container,
- * and one refetch has already confirmed another member has not healed it yet.
- * Keep writes queued and record a durable terminal failure rather than leaving
- * an unhandled exception or wedged cached projection.
+ * A content-key re-wrap requires the current KEK of every linked container,
+ * and one refetch has already confirmed another member has not healed or
+ * unlinked it yet. Keep writes queued, record a durable terminal failure, emit
+ * the closed-vocabulary heal-blocked trace, and park via `"inaccessible"` so
+ * `parkForAncestorRepair` re-arms on mid-pass or subsequent projection hints.
  */
-export async function abandonInaccessibleStaleHeal(
+export async function abandonInaccessibleRewrapKek(
   input: AbandonedSyncInput,
   error: DocumentRewrapKekUnavailableError,
 ): Promise<null> {
   await input.onTerminalSubmitFailure?.({
-    code: "document_stale_bundle_heal_inaccessible",
+    code: "document_rewrap_kek_inaccessible",
     message: error.message,
     ok: false,
     report: () => undefined,
     status: null,
   });
-  input.onSyncTrace?.(
-    `document sync stale bundle heal inaccessible document=${input.documentId} container=${error.containerId}`,
-  );
-  input.onSyncAbandoned?.(
-    "stale content-key bundle requires a member spanning all linked containers to heal",
-  );
+  traceHealBlocked(input.onSyncTrace, {
+    documentId: input.documentId,
+    error,
+  });
+  input.onSyncAbandoned?.("inaccessible");
   return null;
 }
 

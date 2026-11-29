@@ -20,7 +20,7 @@ import {
   abandonBlockedSync,
   abandonEndedBaselineUpload,
   abandonInaccessibleAncestorRepair,
-  abandonInaccessibleStaleHeal,
+  abandonInaccessibleRewrapKek,
   abandonOversizedSyncPlan,
   abandonRefusedBaselineStage,
   isPullUnderWay,
@@ -105,7 +105,7 @@ function abandonUnplannedSyncAttempt(
     return abandonInaccessibleAncestorRepair(sync, error);
   }
   if (error instanceof DocumentRewrapKekUnavailableError) {
-    return abandonInaccessibleStaleHeal(sync, error);
+    return abandonInaccessibleRewrapKek(sync, error);
   }
   if (error instanceof DocumentRotationBaselineUploadEndedError) {
     return abandonEndedBaselineUpload(sync, error);

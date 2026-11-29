@@ -8,7 +8,9 @@ import {
 } from "@tearleads/validators/response";
 import {
   dropHeldManifestBundles,
+  releaseHeldDirectoryCitations,
   suppressHeldCitations,
+  suppressHeldDirectoryCitations,
 } from "../../persistence/verifiedManifestBundlePersistence";
 import { ProjectionDependencyUnavailableError } from "../../shared/dependencyUnavailable";
 import type { ExecSql } from "../../sqlite/sqlSchema";
@@ -68,9 +70,11 @@ async function recoverRefusedProjection(
   const heldDirectories = heldDirectoriesUsedBy(input.projection);
   if (heldDirectories.length > 0) {
     // Directory payloads live in policy bundles rather than the manifest
-    // cache; stop citing these state hashes so subsequent reads fetch them
-    // inline from the server.
-    suppressHeldCitations(heldDirectories.map((entry) => entry.stateHash));
+    // cache; stop citing these state hashes (bounded FIFO) until a subsequent
+    // verification succeeds so reads fetch them inline from the server.
+    suppressHeldDirectoryCitations(
+      heldDirectories.map((entry) => entry.stateHash),
+    );
   }
   if (held.length === 0 && heldLevels.length === 0) return;
   const release = suppressHeldCitations([
@@ -86,6 +90,31 @@ async function recoverRefusedProjection(
   if (dropped) release();
 }
 
+function readProperty(value: unknown, key: string): unknown {
+  return typeof value === "object" && value !== null
+    ? Reflect.get(value, key)
+    : undefined;
+}
+
+function directoryStateHashesInProjection(projection: object): string[] {
+  const hashes = new Set(
+    heldDirectoriesUsedBy(projection).map((entry) => entry.stateHash),
+  );
+  const orgPayloads = readProperty(
+    readProperty(projection, "policyEvidence"),
+    "organizationPayloads",
+  );
+  if (!Array.isArray(orgPayloads)) return [...hashes];
+  for (const entry of orgPayloads) {
+    const stateHash = readProperty(
+      readProperty(entry, "reference"),
+      "stateHash",
+    );
+    if (typeof stateHash === "string") hashes.add(stateHash);
+  }
+  return [...hashes];
+}
+
 async function runWithHeldBundleRecovery<T>(
   input: HeldBundleRecoveryInput,
   run: () => Promise<T>,
@@ -96,8 +125,12 @@ async function runWithHeldBundleRecovery<T>(
     const result = await run();
     // Only a full, current verification vouches for every held byte it used;
     // a consistency check covers one bundle and accepts nothing.
-    if (verifies && input.stillCurrent?.() !== false)
+    if (verifies && input.stillCurrent?.() !== false) {
       acceptDecodedProjection(input.projection);
+      releaseHeldDirectoryCitations(
+        directoryStateHashesInProjection(input.projection),
+      );
+    }
     return result;
   } catch (error) {
     // A superseded request changes no shared cache state.

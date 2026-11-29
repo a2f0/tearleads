@@ -14,7 +14,7 @@ import {
   runDetachBlobAttachmentWorkflow,
 } from "../../workflows/blobs/mutations";
 import { loadOwnedActiveBlobStage } from "../../workflows/blobs/stageAccess";
-import type { AppliedContainerRekey } from "../../workflows/containers/mutations";
+import { publishAppliedContainerRekeyEvents } from "../containers/rekeyEvents";
 import type { ApiServiceRuntime } from "../runtime";
 import {
   createDeferredEnvelopeReader,
@@ -99,28 +99,6 @@ export async function publishAttachmentDocumentEvent(input: {
     input.event,
     "attachment document event",
   );
-}
-
-async function publishAttachmentContainerRekeyEvents(input: {
-  readonly containerRekeys: readonly AppliedContainerRekey[];
-  readonly origin: AttachmentMutationOrigin;
-  readonly publish: ApiServiceRuntime["eventPublisher"]["publish"];
-}): Promise<void> {
-  for (const { ancestorIds, response } of input.containerRekeys) {
-    await publishBestEffort(
-      input.publish,
-      {
-        type: "container_mutation_created",
-        ancestorIds: [...ancestorIds],
-        containerId: response.containerId,
-        eventType: "container.rekey",
-        origin: input.origin,
-        parentId: response.parentId,
-        updatedAt: response.updatedAt,
-      },
-      "attachment container rekey notification",
-    );
-  }
 }
 
 // Binding completes the stage: the parts the store holds are assembled and the
@@ -215,8 +193,9 @@ export async function bindBlobAttachment(
     prevalidatedMultipartStage,
   });
   const origin = { sessionId: input.sessionId, userId: input.userId };
-  await publishAttachmentContainerRekeyEvents({
+  await publishAppliedContainerRekeyEvents({
     containerRekeys: result.containerRekeys,
+    label: "attachment container rekey notification",
     origin,
     publish: runtime.eventPublisher.publish,
   });
@@ -238,8 +217,9 @@ export async function detachBlobAttachment(
 ): Promise<BlobAttachmentDetachResponse> {
   const result = await runDetachBlobAttachmentWorkflow(runtime.db, input);
   const origin = { sessionId: input.sessionId, userId: input.userId };
-  await publishAttachmentContainerRekeyEvents({
+  await publishAppliedContainerRekeyEvents({
     containerRekeys: result.containerRekeys,
+    label: "attachment container rekey notification",
     origin,
     publish: runtime.eventPublisher.publish,
   });

@@ -4,6 +4,7 @@ import type {
   BlobAttachmentDetachRequest,
 } from "@tearleads/validators/request";
 import type {
+  BlobAttachmentBindResponse,
   BlobAttachmentDetachResponse,
   BlobMutationErrorCode,
 } from "@tearleads/validators/response";
@@ -57,6 +58,18 @@ export interface DetachBlobAttachmentInput {
   /** Used to suppress the committed detach hint on the authoring session. */
   readonly sessionId: string;
   readonly userId: string;
+}
+
+export interface BindBlobAttachmentWorkflowResult {
+  readonly containerPaths: Readonly<Record<string, readonly string[]>>;
+  readonly containerRekeys: readonly AppliedContainerRekey[];
+  readonly linkedContainerIds: readonly string[];
+  readonly response: BlobAttachmentBindResponse;
+}
+
+export interface BindTransactionResult
+  extends BindBlobAttachmentWorkflowResult {
+  readonly acceptedOutgoingUpdateIds: readonly string[] | null;
 }
 
 export interface DetachBlobAttachmentWorkflowResult {

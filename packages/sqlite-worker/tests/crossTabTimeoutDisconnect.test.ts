@@ -1,6 +1,9 @@
 import { expect, test } from "bun:test";
 import { CrossTabOwner } from "../src/crossTabOwner";
-import { createCrossTabDatabaseWorker } from "../src/crossTabRuntime";
+import {
+  CROSS_TAB_REQUEST_TIMEOUT_MS,
+  createCrossTabDatabaseWorker,
+} from "../src/crossTabRuntime";
 import { WORKER_DISCONNECT_PORT_MESSAGE_TYPE } from "../src/types";
 import { DatabaseConnectionLostError } from "../src/workerCrash";
 import {
@@ -81,74 +84,81 @@ test("remote request timeout on a bound client transitions it to lost and discon
     const remoteTab = requireCrossTabWorker(
       createCrossTabDatabaseWorker(uniqueWorkerUrl("remote"), PortAwareWorker),
     );
-    // Open the database so `remoteTab` transitions to `bound`.
-    const initReply = waitForMessage(remoteTab);
-    remoteTab.postMessage({ id: 1, method: "init", params: {} });
-    expect(await initReply).toEqual({ id: 1, result: { ok: true } });
-
-    const ownerWorker =
-      PortAwareWorker.lastConstructed as PortAwareWorker | null;
-    if (!ownerWorker) throw new Error("Expected owner worker");
-    expect(ownerWorker.ports).toHaveLength(2);
-
-    // Intercept setTimeout to fire the 10s cross-tab timeout immediately while
-    // the owner channel is suspended, then resume so the disconnect reaches the owner.
-    const suspended = suspendFirstCrossTabChannel();
-    const errors: unknown[] = [];
-    remoteTab.addEventListener("error", (event) => {
-      errors.push((event as ErrorEvent).error);
-    });
-
-    const originalSetTimeout = globalThis.setTimeout;
-    const timeoutCallbacks: (() => void)[] = [];
-    globalThis.setTimeout = ((
-      fn: (...args: unknown[]) => void,
-      ms?: number,
-    ) => {
-      if (ms === 10_000) {
-        timeoutCallbacks.push(() => fn());
-        return 0 as unknown as ReturnType<typeof setTimeout>;
-      }
-      return originalSetTimeout(fn, ms);
-    }) as typeof setTimeout;
-
     try {
-      remoteTab.postMessage({
-        id: 2,
-        method: "exec",
-        params: { sql: "BEGIN IMMEDIATE" },
+      // Open the database so `remoteTab` transitions to `bound`.
+      const initReply = waitForMessage(remoteTab);
+      remoteTab.postMessage({ id: 1, method: "init", params: {} });
+      expect(await initReply).toEqual({ id: 1, result: { ok: true } });
+
+      const ownerWorker =
+        PortAwareWorker.lastConstructed as PortAwareWorker | null;
+      if (!ownerWorker) throw new Error("Expected owner worker");
+      expect(ownerWorker.ports).toHaveLength(2);
+
+      // Intercept setTimeout to fire the cross-tab timeout immediately while
+      // the owner channel is suspended, then resume so the disconnect reaches the owner.
+      const suspended = suspendFirstCrossTabChannel();
+      const errors: unknown[] = [];
+      remoteTab.addEventListener("error", (event) => {
+        errors.push((event as ErrorEvent).error);
       });
-      await waitUntil(() => timeoutCallbacks.length === 1);
-      timeoutCallbacks[0]?.();
+
+      const originalSetTimeout = globalThis.setTimeout;
+      const timeoutCallbacks: (() => void)[] = [];
+      globalThis.setTimeout = ((
+        fn: (...args: unknown[]) => void,
+        ms?: number,
+      ) => {
+        if (ms === CROSS_TAB_REQUEST_TIMEOUT_MS) {
+          timeoutCallbacks.push(() => fn());
+          return 0 as unknown as ReturnType<typeof setTimeout>;
+        }
+        return originalSetTimeout(fn, ms);
+      }) as typeof setTimeout;
+
+      try {
+        remoteTab.postMessage({
+          id: 2,
+          method: "exec",
+          params: { sql: "BEGIN IMMEDIATE" },
+        });
+        await waitUntil(() => timeoutCallbacks.length === 1);
+        timeoutCallbacks[0]?.();
+      } finally {
+        globalThis.setTimeout = originalSetTimeout;
+      }
+
+      // Bound client must transition to lost (DatabaseConnectionLostError with
+      // timeout diagnostic) and refuse follow-up statements instead of continuing
+      // on a zombie transaction.
+      expect(errors).toHaveLength(1);
+      expect(errors[0]).toBeInstanceOf(DatabaseConnectionLostError);
+      expect(String(errors[0])).toContain("timed out");
+
+      const followUp = waitForMessage(remoteTab);
+      remoteTab.postMessage({
+        id: 3,
+        method: "exec",
+        params: { sql: "SELECT 1" },
+      });
+      expect(await followUp).toMatchObject({
+        id: 3,
+        result: { ok: false },
+      });
+
+      // When the channel resumes, the owner drops the expired request AND
+      // disconnects the remote client's port instead of running the late BEGIN.
+      suspended.resume();
+      await waitUntil(() =>
+        (ownerWorker.portMessages[1] ?? []).some(
+          (msg) =>
+            Reflect.get(Object(msg), "type") ===
+            WORKER_DISCONNECT_PORT_MESSAGE_TYPE,
+        ),
+      );
     } finally {
-      globalThis.setTimeout = originalSetTimeout;
+      remoteTab.close();
+      ownerTab.close();
     }
-
-    // Bound client must transition to lost (DatabaseConnectionLostError) and
-    // refuse follow-up statements instead of continuing on a zombie transaction.
-    expect(errors).toHaveLength(1);
-    expect(errors[0]).toBeInstanceOf(DatabaseConnectionLostError);
-
-    const followUp = waitForMessage(remoteTab);
-    remoteTab.postMessage({
-      id: 3,
-      method: "exec",
-      params: { sql: "SELECT 1" },
-    });
-    expect(await followUp).toMatchObject({
-      id: 3,
-      result: { ok: false },
-    });
-
-    // When the channel resumes, the owner drops the expired request AND
-    // disconnects the remote client's port instead of running the late BEGIN.
-    suspended.resume();
-    await waitUntil(() =>
-      (ownerWorker.portMessages[1] ?? []).some(
-        (msg) =>
-          Reflect.get(Object(msg), "type") ===
-          WORKER_DISCONNECT_PORT_MESSAGE_TYPE,
-      ),
-    );
   });
 });

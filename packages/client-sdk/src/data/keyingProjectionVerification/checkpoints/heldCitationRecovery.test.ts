@@ -176,6 +176,26 @@ test("verifyWithHeldBundleRecovery rejects uncited projections, drops refused KE
           citation.directoryState.stateHash === dirStateHash,
       ),
     ).toBe(false);
+
+    // Once a subsequent full verification carrying that directory succeeds,
+    // the suppression clears (preventing permanent process-wide suppression).
+    await verifyWithHeldBundleRecovery(
+      { execSql: database.execSql, projection: withDir },
+      async () => "ok",
+    );
+    const recoveredCitations = await loadVerifiedManifestCitations(
+      database.execSql,
+      target,
+      undefined,
+      directorySource,
+    );
+    expect(
+      recoveredCitations.some(
+        (citation) =>
+          "directoryState" in citation &&
+          citation.directoryState.stateHash === dirStateHash,
+      ),
+    ).toBe(true);
   } finally {
     database.close();
   }

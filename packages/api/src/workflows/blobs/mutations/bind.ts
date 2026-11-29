@@ -8,7 +8,6 @@ import {
   verifyAttachmentBindingEvent,
   verifyWriteHeader,
 } from "@tearleads/crypto";
-import type { BlobAttachmentBindResponse } from "@tearleads/validators/response";
 import { listBlobContentWriteHeaders } from "../../../access/read/blobContentKeyStore";
 import { storeVerifiedAttachmentBindingInTransaction } from "../../../access/write/attachmentBindingStore";
 import {
@@ -17,7 +16,6 @@ import {
 } from "../../../access/write/blobContentKeyStore";
 import { readCommitCheckpoint } from "../../../documents/commitLsn";
 import type { ParsedDocumentVersionFrontier } from "../../../documents/documentUpdateStore";
-import type { AppliedContainerRekey } from "../../containers/mutations";
 import { appendAttachmentBindDocumentSync } from "../../documents/mutations";
 import { loadSignerPublicKey } from "../../signerPublicKey";
 import {
@@ -54,6 +52,8 @@ import {
 } from "./records";
 import {
   type BindBlobAttachmentInput,
+  type BindBlobAttachmentWorkflowResult,
+  type BindTransactionResult,
   BlobMutationError,
   type PrevalidatedMultipartBlobStage,
 } from "./types";
@@ -293,22 +293,12 @@ function storeBindingKeys(
   );
 }
 
-interface BindTransactionResult {
-  readonly acceptedOutgoingUpdateIds: readonly string[] | null;
-  readonly containerPaths: Readonly<Record<string, readonly string[]>>;
-  readonly containerRekeys: readonly AppliedContainerRekey[];
-  readonly linkedContainerIds: readonly string[];
-  readonly response: BlobAttachmentBindResponse;
-}
-
-export interface BindBlobAttachmentWorkflowResult {
-  readonly containerPaths: Readonly<Record<string, readonly string[]>>;
-  readonly containerRekeys: readonly AppliedContainerRekey[];
-  readonly linkedContainerIds: readonly string[];
-  readonly response: BlobAttachmentBindResponse;
-}
-
-/** Commit any carried document sync after the binding row, then finalize. */
+/**
+ * Commits any carried document sync after the binding row (so no reader sees
+ * content naming an unbound attachment), then runs `finalizeAttachmentMutation`
+ * after all projection locks while skipping duplicate document/container
+ * touches when the carried sync inserted updates.
+ */
 async function appendCarriedSyncAndFinalizeBind(input: {
   readonly activeBinding: Awaited<
     ReturnType<typeof requireSingleActiveAttachmentBindingForSlot>
@@ -372,7 +362,9 @@ async function bindBlobAttachmentTransaction(
     signingPublicKey,
     tx,
   });
-  // Verified under the document head lock so unauthorized callers learn nothing.
+  // Only once the signed bind is verified, so a caller without write access
+  // learns nothing about the document's updates; still under the document
+  // head lock taken above, so no update commits after it.
   await assertAttachmentDocumentVersionCurrent({
     documentId: bindBody.documentId,
     executor: tx,
@@ -389,7 +381,9 @@ async function bindBlobAttachmentTransaction(
     userId: input.userId,
   });
   if (!input.request.stagedBlob) {
-    // Repeat ownership check after row-locking the blob.
+    // An absent blob cannot be row-locked during the earlier authorization
+    // checks. ensureBlobExists above has now locked the row, so repeat the
+    // ownership check in case another organization created it in that window.
     await assertStoredBlobOrganizationMatches({
       blobId: input.blobId,
       executor: tx,
@@ -400,6 +394,8 @@ async function bindBlobAttachmentTransaction(
   await storeVerifiedAttachmentBindingInTransaction(verifiedBinding, tx, {
     bindDocumentVersion: input.documentVersion.frontierJson,
   });
+  // The blob now has an active binding again; clear any prior purge soft-delete
+  // so the GC sweep does not reclaim a blob this bind just re-referenced.
   await reviveBlobIfDereferenced({ blobId: input.blobId, executor: tx });
   const contentKeyBundle = await storeBindingKeys(input, verifiedBinding, tx);
   const { currentTargets } = contentKeyBundle;
@@ -413,7 +409,9 @@ async function bindBlobAttachmentTransaction(
     stagedBlob,
     userId: input.userId,
   });
-  // Legacy blobs without a persisted signed write header cannot be re-bound.
+  // Intentional verification flag day: a legacy blob without a persisted
+  // signed write header cannot be re-bound because the receiving client would
+  // have no independent proof of who wrote its ciphertext.
   const storedWriteHeader = await requireBlobWriteHeader(input.blobId, tx);
   await registerAttachmentBlobs({
     blobIds: [verifiedBinding.blobId, activeBinding?.blobId ?? null],

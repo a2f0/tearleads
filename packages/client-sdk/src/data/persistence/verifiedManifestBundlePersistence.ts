@@ -33,10 +33,24 @@ import {
   targetOrganization,
 } from "./verifiedCitations/citationScope";
 import {
+  beginCitationLoad,
+  citableKey,
+  endCitationLoad,
+  releaseHeldDirectoryCitations,
+  suppressHeldCitations,
+  suppressHeldDirectoryCitations,
+} from "./verifiedCitations/citationSuppression";
+import {
   KEK_LEVEL_OBJECT_KIND,
   kekLevelRow,
   type VerifiedKekLevel,
 } from "./verifiedCitations/kekLevelCitations";
+
+export {
+  releaseHeldDirectoryCitations,
+  suppressHeldCitations,
+  suppressHeldDirectoryCitations,
+};
 
 /**
  * Bounds local bytes (a bundle is ~10–20 KB). Evicting the least recently
@@ -301,8 +315,7 @@ export async function loadVerifiedManifestCitations(
 ): Promise<HeldProjectionCitation[]> {
   const limit = Math.min(KNOWN_MANIFEST_HINT_LIMIT, Math.floor(requestedLimit));
   if (!(limit > 0)) return [];
-  const loadGeneration = evictionGeneration;
-  citationLoadsInFlight += 1;
+  const loadGeneration = beginCitationLoad();
   try {
     return await loadCitableManifestCitations(
       execSql,
@@ -315,8 +328,7 @@ export async function loadVerifiedManifestCitations(
         .map(({ citation }) => citation),
     );
   } finally {
-    citationLoadsInFlight -= 1;
-    if (citationLoadsInFlight === 0) evictedInGeneration.clear();
+    endCitationLoad();
   }
 }
 
@@ -349,6 +361,8 @@ async function loadCitableManifestCitations(
   );
   if (damaged.length > 0)
     await dropVerifiedManifestBundles(execSql, damaged).catch(() => undefined);
+  // Directories are cited beside the manifest quota, never in its place,
+  // and read only after the manifest citations, with the time left.
   const directories = await directoriesBeforeDeadline(
     heldDirectories,
     execSql,
@@ -364,43 +378,12 @@ async function loadCitableManifestCitations(
   ];
 }
 
-// Citation keys (manifest hashes, KEK level digests, directory state hashes)
-// whose held rows a refused read is dropping or suppressing.
-const suppressedCitations = new Map<string, number>();
-const evictedInGeneration = new Map<string, number>();
-let evictionGeneration = 0;
-let citationLoadsInFlight = 0;
-
-/** Keeps these held citation keys out of citations until the release runs. */
-export function suppressHeldCitations(
-  citationKeys: readonly string[],
-): () => void {
-  evictionGeneration += 1;
-  for (const key of citationKeys) {
-    suppressedCitations.set(key, (suppressedCitations.get(key) ?? 0) + 1);
-    evictedInGeneration.set(key, evictionGeneration);
-  }
-  return () => {
-    evictionGeneration += 1;
-    for (const key of citationKeys) {
-      evictedInGeneration.set(key, evictionGeneration);
-      const count = (suppressedCitations.get(key) ?? 1) - 1;
-      if (count > 0) suppressedCitations.set(key, count);
-      else suppressedCitations.delete(key);
-    }
-  };
-}
-
-function citableKey(key: string, loadGeneration: number): boolean {
-  return (
-    !suppressedCitations.has(key) &&
-    (evictedInGeneration.get(key) ?? 0) <= loadGeneration
-  );
-}
-
 /**
- * Drops stored bundle and KEK-level rows a refused projection cited, matching
- * their exact stored digest so newer verified rows stay.
+ * Drops the stored rows of held bundles and KEK levels a projection that cited
+ * them failed to verify with, so the next read fetches them from the server.
+ * Only a row still holding the exact bytes cited goes, so a newer verified copy
+ * written meanwhile stays; nothing is dropped once `stillCurrent` turns false.
+ * Resolves whether the drop committed.
  */
 export async function dropHeldManifestBundles(
   execSql: ExecSql,

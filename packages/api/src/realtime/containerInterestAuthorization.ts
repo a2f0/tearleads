@@ -19,9 +19,11 @@ const MAX_PENDING_CONTAINER_IDS = 512;
 const MAX_INSTALLED_CONTAINER_IDS = MAX_WS_INTEREST_CONTAINER_IDS;
 
 /**
- * Admit declared subtree roots in order up to the per-socket installed cap.
- * Existing holds keep their slots when re-added so refreshes succeed while
- * excess new roots are refused (omitted from authorization and ack).
+ * Admit declared subtree roots in order up to the per-socket installed cap
+ * (`MAX_INSTALLED_CONTAINER_IDS`) and cumulative ancestor-path budget
+ * (`MAX_PATH_CONTAINERS_PER_AUTHORIZATION`). Existing holds keep their slots
+ * when re-added so refreshes succeed while excess new roots are refused
+ * (omitted from authorization and ack).
  */
 function admitDeclarationIds(
   kind: Interest["kind"],
@@ -30,17 +32,14 @@ function admitDeclarationIds(
 ): string[] {
   if (kind === "remove") return [...ids];
   if (kind === "replace") return ids.slice(0, MAX_INSTALLED_CONTAINER_IDS);
-  const requested = new Set(ids);
   const held = new Set(heldProofs.map((proof) => proof.containerId));
-  let usedByOtherHeldPaths = 0;
+  let usedByAllHeldPaths = 0;
   for (const proof of heldProofs) {
-    if (!requested.has(proof.containerId)) {
-      usedByOtherHeldPaths += proof.pathContainerIds.length;
-    }
+    usedByAllHeldPaths += proof.pathContainerIds.length;
   }
   const remainingPathSlots = Math.max(
     0,
-    MAX_PATH_CONTAINERS_PER_AUTHORIZATION - usedByOtherHeldPaths,
+    MAX_PATH_CONTAINERS_PER_AUTHORIZATION - usedByAllHeldPaths,
   );
   let remainingNewSlots = Math.min(
     Math.max(0, MAX_INSTALLED_CONTAINER_IDS - held.size),
@@ -63,6 +62,9 @@ function admitDeclarationIds(
  * Bound cumulative installed ancestor-path slots per socket to
  * `MAX_PATH_CONTAINERS_PER_AUTHORIZATION` so incremental `add` frames cannot
  * accumulate more path containers than a single `revalidate()` pass can verify.
+ * On `add`, refreshed proofs for already-held roots are admitted before new
+ * roots so a declaration listing `[newRoot, heldRoot]` never evicts an existing
+ * subscription.
  */
 function admitProofsWithinPathBudget(
   kind: Interest["kind"],
@@ -72,6 +74,9 @@ function admitProofsWithinPathBudget(
 ): VerifiedContainerInterest[] {
   if (kind === "remove") return [];
   let usedPathContainers = 0;
+  const previouslyHeldIds = new Set(
+    heldProofs.map((proof) => proof.containerId),
+  );
   if (kind === "add") {
     const replaced = new Set(appliedIds);
     for (const proof of heldProofs) {
@@ -80,8 +85,17 @@ function admitProofsWithinPathBudget(
       }
     }
   }
+  const ordered =
+    kind === "add"
+      ? [
+          ...proofs.filter((proof) => previouslyHeldIds.has(proof.containerId)),
+          ...proofs.filter(
+            (proof) => !previouslyHeldIds.has(proof.containerId),
+          ),
+        ]
+      : proofs;
   const admitted: VerifiedContainerInterest[] = [];
-  for (const proof of proofs) {
+  for (const proof of ordered) {
     const cost = proof.pathContainerIds.length;
     if (usedPathContainers + cost > MAX_PATH_CONTAINERS_PER_AUTHORIZATION) {
       continue;

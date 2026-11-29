@@ -13,8 +13,7 @@ import {
 } from "../writerProjection/context";
 import { createContainerOutcome } from "./createContainer";
 import { ContainerMutationError, toMutationError } from "./errors";
-import type { AppliedContainerRekey } from "./index";
-import type { ApiDatabase } from "./types";
+import type { ApiDatabase, AppliedContainerRekey } from "./types";
 
 export interface CreateContainerWithMetadataDocumentInput {
   readonly fingerprint: string;

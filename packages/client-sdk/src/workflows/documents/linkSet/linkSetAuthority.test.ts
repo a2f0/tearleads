@@ -14,6 +14,7 @@ import { createRemoteDocumentServiceFixture } from "../../../../test/helpers/wor
 import { documentContainerProjections } from "../../../data/keyingProjectionVerification/document/documentContainerProjections";
 import { buildMaterializedDocumentCreatePlan } from "../create";
 import { buildMaterializedDocumentLinkSetMutationPlan } from "./index";
+import { assertDocumentLinkAuthorAccess } from "./linkSetAuthority";
 
 async function createFixture(
   accessLevel: "read" | "write",
@@ -162,9 +163,6 @@ test("unlinking refuses before signing when the author only has write access on 
         },
       },
     };
-    const { assertDocumentLinkAuthorAccess } = await import(
-      "./linkSetAuthority"
-    );
     expect(() =>
       assertDocumentLinkAuthorAccess({
         author: fixture.input.author,

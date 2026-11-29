@@ -23,6 +23,7 @@ import {
 } from "./shared/mutationRunner";
 import type {
   ApiDatabase,
+  AppliedContainerRekey,
   ContainerMutationContext,
   MutateContainerInput,
   MutateContainerRotationInput,
@@ -30,7 +31,7 @@ import type {
 } from "./types";
 
 export { assertContainerPathEdges } from "./shared/manifests";
-export type { MutateContainerRotationInput };
+export type { AppliedContainerRekey, MutateContainerRotationInput };
 export { ContainerMutationError };
 
 /**
@@ -46,12 +47,6 @@ export interface ContainerRotationOutcome {
   readonly previousParentId: string | null | undefined;
   readonly readModel?: OrganizationReadModelDeltaResponse | undefined;
   readonly response: ContainerRotationResponse;
-}
-
-export interface AppliedContainerRekey {
-  readonly ancestorIds: readonly string[];
-  readonly request: ContainerMutationRequest;
-  readonly response: ContainerMutationResponse;
 }
 
 export async function applyContainerRekeys(input: {

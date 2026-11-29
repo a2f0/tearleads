@@ -11,10 +11,17 @@ import type {
   ContainerMutationRequest,
   ContainerRotationRequest,
 } from "@tearleads/validators/request";
+import type { ContainerMutationResponse } from "@tearleads/validators/response";
 import type { getCurrentAccessManifestHead } from "../../../access/read/accessManifestStore";
 import type { ContainerWriterProjectionContext } from "../writerProjection/types";
 
 export type { ApiDatabase };
+
+export interface AppliedContainerRekey {
+  readonly ancestorIds: readonly string[];
+  readonly request: ContainerMutationRequest;
+  readonly response: ContainerMutationResponse;
+}
 
 /** The organization facts that decide every built-in container grant. */
 export interface OrganizationBuiltinGrantSubjects {

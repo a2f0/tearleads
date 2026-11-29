@@ -11,13 +11,12 @@ import {
   releaseLocalClient,
   releaseLocalClientFromPreviousOwner,
 } from "./crossTabLocalClient";
-import {
-  canUseCrossTabPrimitives,
-  type LockManagerLike,
-  lockManager,
-} from "./crossTabLocks";
+import { canUseCrossTabPrimitives, lockManager } from "./crossTabLocks";
 import { CrossTabOwner, type ModuleWorkerConstructor } from "./crossTabOwner";
-import { isOwnerLockHeld, pollForOwner } from "./crossTabOwnership";
+import {
+  anotherTabHoldsOwnerLock,
+  observeOwnerLock,
+} from "./crossTabOwnership";
 import {
   errorResponse,
   isCrossTabEnvelope,
@@ -27,7 +26,7 @@ import { DatabaseWorkerCrashError } from "./workerCrash";
 
 const CROSS_TAB_CHANNEL_NAME = "tearleads-sqlite-worker";
 const CROSS_TAB_OWNER_LOCK_NAME = "tearleads-sqlite-worker-owner";
-const CROSS_TAB_REQUEST_TIMEOUT_MS = 10_000;
+export const CROSS_TAB_REQUEST_TIMEOUT_MS = 10_000;
 
 interface CrossTabDatabaseWorker extends WorkerLike {
   close(): void;
@@ -102,9 +101,34 @@ class CrossTabCoordinator {
   }
 
   /**
-   * Tear down a possibly-wedged owner on abrupt runtime teardown when no other
-   * local or remote client depends on it, so a later boot re-contends for a
-   * fresh owner instead of routing into a hung worker.
+   * Tear down a possibly-wedged owner on abrupt runtime teardown.
+   *
+   * `this.owner` is normally cleared only when the dedicated worker answers a
+   * `close`/`delete` (→ {@link CrossTabOwner.stop} via `handleWorkerResponse`). A
+   * worker hung inside OPFS never answers, so that path never runs and the plain
+   * client `close()` (just {@link unregisterLocalClient}) leaves `this.owner`
+   * pinned to the dead worker — every later boot then routes its `init` straight
+   * into it over the untimed local path and hangs. Because the coordinator is a
+   * per-URL module singleton, that pins EVERY database, not just the one that
+   * wedged.
+   *
+   * So on abrupt teardown, after unregistering the client, stop the owner —
+   * `stop()` terminates the worker, releases the owner lock, and (via the release
+   * callback) nulls `this.owner` + resets the gate, so the next `createWorker()`
+   * re-contends and constructs a fresh owner. Gated to stay multi-tab-safe: only
+   * when this tab has no other open local client AND the owner serves no other
+   * (remote) client, so it can never strand a sibling tab still routing here.
+   *
+   * The remote-client half of the gate reads the owner's `activeClientIds`, which
+   * is coarse: a wedged local client that was force-torn-down without a close
+   * response leaves a *stale* id there (only a close-response or the liveness sweep
+   * removes it). So if TWO local clients on one coordinator were wedged and torn
+   * down in the same tick, the second would see the first's stale id and decline to
+   * stop — leaving the wedge unhealed. That cannot happen here: the app drives a
+   * single runtime at a time (`useManagedSQLiteRuntime` holds one runtimeRef and
+   * defers each spawn on the prior release), so a coordinator never has two live
+   * local clients. The gate therefore errs, at worst, toward NOT stopping — which
+   * only ever risks a missed heal, never wrongly stranding a real remote tab.
    */
   private forceStopOwnerFor(clientId: string): void {
     // A lost client's database died with an earlier owner; the current owner
@@ -162,7 +186,13 @@ class CrossTabCoordinator {
       // If another tab has since become a healthy owner, fall back to it; only
       // surface the construction error when no owner exists anywhere, so a single
       // tab whose worker cannot start fails fast instead of hanging on the timeout.
-      if (this.ownerError && !(await this.anotherTabOwns())) {
+      if (
+        this.ownerError &&
+        !(await anotherTabHoldsOwnerLock(
+          this.owner !== null,
+          CROSS_TAB_OWNER_LOCK_NAME,
+        ))
+      ) {
         throw this.ownerError;
       }
 
@@ -210,12 +240,7 @@ class CrossTabCoordinator {
             id,
             "Timed out waiting for the database owner tab.",
           );
-          return;
         }
-        this.dispatchLocalResponse(
-          clientId,
-          errorResponse(id, "Timed out waiting for the database owner tab."),
-        );
       }, CROSS_TAB_REQUEST_TIMEOUT_MS);
       localClient?.timeoutsByRequestId.set(id, timeoutId);
     }
@@ -322,7 +347,12 @@ class CrossTabCoordinator {
     // A non-owner tab's blocking bid stays queued (never enters its callback)
     // until the current owner dies, so it cannot settle the routing gate on its
     // own. Settle it from here as soon as ownership is known either way.
-    this.observeExistingOwner(locks, generation);
+    observeOwnerLock({
+      locks,
+      lockName: CROSS_TAB_OWNER_LOCK_NAME,
+      hasOwner: () => this.owner !== null,
+      settle: () => this.settleOwnership(generation),
+    });
 
     let releasedNormally = false;
 
@@ -404,34 +434,6 @@ class CrossTabCoordinator {
     return false;
   }
 
-  /**
-   * Settle the initial routing gate on a tab that did NOT win ownership. Runs
-   * concurrently with the blocking bid above; whichever resolves first settles the
-   * gate (the bid settles it on the tab that becomes owner, this settles it on
-   * every other tab). See {@link pollForOwner} for why this polls.
-   *
-   * Falls back to settling immediately when the lock manager cannot be queried, so
-   * routing is never blocked indefinitely.
-   */
-  private observeExistingOwner(
-    locks: LockManagerLike,
-    generation: number,
-  ): void {
-    if (!locks.query) {
-      // No query support: cannot observe another tab's owner without contending
-      // for the lock (which would steal it). Settle so routing proceeds remotely.
-      this.settleOwnership(generation);
-      return;
-    }
-
-    void pollForOwner({
-      locks,
-      lockName: CROSS_TAB_OWNER_LOCK_NAME,
-      hasOwner: () => this.owner !== null,
-      settle: () => this.settleOwnership(generation),
-    });
-  }
-
   private resetOwnershipGate(): void {
     this.ownershipGeneration += 1;
     this.ownershipSettled = new Promise((resolve) => {
@@ -445,22 +447,6 @@ class CrossTabCoordinator {
     }
 
     this.settleOwnershipGate();
-  }
-
-  /**
-   * Whether some other tab currently holds the owner lock. Used by routing to
-   * decide, when this tab's own owner failed to construct, between surfacing that
-   * error (no owner anywhere) and falling back to a healthy remote owner. Returns
-   * false when the lock cannot be queried, so routing posts remotely and lets the
-   * request/timeout path decide rather than throwing a possibly-stale error.
-   */
-  private async anotherTabOwns(): Promise<boolean> {
-    if (this.owner) {
-      return false;
-    }
-
-    const locks = lockManager();
-    return locks ? isOwnerLockHeld(locks, CROSS_TAB_OWNER_LOCK_NAME) : false;
   }
 
   // Called when this tab takes the owner lock: the owner its clients had been

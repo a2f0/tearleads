@@ -19,6 +19,10 @@ const unbound: CrossTabConnectionState = { status: "unbound" };
 const bound: CrossTabConnectionState = { status: "bound" };
 const closing: CrossTabConnectionState = { status: "closing" };
 const lost: CrossTabConnectionState = { reason: "ownerGone", status: "lost" };
+const timedOut: CrossTabConnectionState = {
+  reason: "requestTimedOut",
+  status: "lost",
+};
 const revokedDetail = `${DATABASE_TRANSACTION_REVOKED_MESSAGE} (database a.db, idle 3000 ms, 1 statement(s) waiting)`;
 const revoked: CrossTabConnectionState = {
   detail: revokedDetail,
@@ -50,7 +54,7 @@ test.each([
   [bound, databaseMissing, lost],
   [bound, databaseDeleted, unbound],
   [bound, ownerGone, lost],
-  [bound, requestTimedOut, lost],
+  [bound, requestTimedOut, timedOut],
   [bound, transactionRevoked, revoked],
   [closing, opened, closing],
   [closing, closeRequested, closing],
@@ -76,6 +80,7 @@ test("only an unbound or bound client still needs an owner", () => {
   expect(isOpenCrossTabConnection(bound)).toBe(true);
   expect(isOpenCrossTabConnection(closing)).toBe(false);
   expect(isOpenCrossTabConnection(lost)).toBe(false);
+  expect(isOpenCrossTabConnection(timedOut)).toBe(false);
   expect(isOpenCrossTabConnection(revoked)).toBe(false);
 });
 

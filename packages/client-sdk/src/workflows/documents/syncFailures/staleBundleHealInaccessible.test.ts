@@ -9,6 +9,7 @@ import {
 import { normalizeDocumentKekTargetResponse } from "../../../data/documents/shared/readers";
 import { emptyDocumentSyncImportVerdicts } from "../../../data/documents/shared/sync/documentUpdateVerdict";
 import { planDocumentSyncAttempt } from "../sync/syncAttemptPlanning";
+import { DOCUMENT_SYNC_TRACE_PATTERN } from "../sync/syncTrace";
 import { retrySyncPlan } from "./index";
 import { shouldRetrySyncWithFreshWriterProjection } from "./syncFailureClassification";
 
@@ -50,6 +51,7 @@ test("inaccessible multi-container stale bundle heal refreshes once and abandons
     const terminalFailures: { code?: string | undefined; message: string }[] =
       [];
     const abandonedReasons: string[] = [];
+    const traces: string[] = [];
 
     await expect(
       retrySyncPlan({
@@ -123,6 +125,9 @@ test("inaccessible multi-container stale bundle heal refreshes once and abandons
         onSyncAbandoned: (reason) => {
           abandonedReasons.push(reason);
         },
+        onSyncTrace: (line) => {
+          traces.push(line);
+        },
         onTerminalSubmitFailure: (failure) => {
           terminalFailures.push({
             code: failure.code,
@@ -138,10 +143,12 @@ test("inaccessible multi-container stale bundle heal refreshes once and abandons
     });
     expect(planned).toBeNull();
     expect(terminalFailures).toHaveLength(1);
-    expect(terminalFailures[0]?.code).toBe(
-      "document_stale_bundle_heal_inaccessible",
-    );
-    expect(abandonedReasons).toHaveLength(1);
+    expect(terminalFailures[0]?.code).toBe("document_rewrap_kek_inaccessible");
+    expect(abandonedReasons).toEqual(["inaccessible"]);
+    expect(traces.length).toBeGreaterThan(0);
+    for (const line of traces) {
+      expect(DOCUMENT_SYNC_TRACE_PATTERN.test(line)).toBe(true);
+    }
   } finally {
     database.close();
   }

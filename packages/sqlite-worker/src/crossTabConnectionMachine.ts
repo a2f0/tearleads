@@ -41,6 +41,7 @@ export type CrossTabConnectionState =
   | { readonly status: "bound" }
   | { readonly status: "closing" }
   | { readonly status: "lost"; readonly reason: "ownerGone" }
+  | { readonly status: "lost"; readonly reason: "requestTimedOut" }
   | {
       readonly status: "lost";
       readonly reason: "transactionRevoked";
@@ -74,6 +75,10 @@ const LOST_CONNECTION: CrossTabConnectionState = {
   status: "lost",
   reason: "ownerGone",
 };
+const TIMED_OUT_CONNECTION: CrossTabConnectionState = {
+  status: "lost",
+  reason: "requestTimedOut",
+};
 
 function transitionOpenConnection(
   state: CrossTabConnectionState,
@@ -88,8 +93,9 @@ function transitionOpenConnection(
       return UNBOUND_CONNECTION;
     case "databaseMissing":
     case "ownerGone":
-    case "requestTimedOut":
       return state.status === "bound" ? LOST_CONNECTION : state;
+    case "requestTimedOut":
+      return state.status === "bound" ? TIMED_OUT_CONNECTION : state;
     case "transactionRevoked":
       return state.status === "bound"
         ? { status: "lost", reason: "transactionRevoked", detail: event.detail }

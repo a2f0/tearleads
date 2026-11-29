@@ -34,6 +34,7 @@ import {
   createContainerWithMetadataDocument,
   mutateContainer,
 } from "../../services/containers/mutations";
+import { publishAppliedContainerRekeyEvents } from "../../services/containers/rekeyEvents";
 import { listGroupMemberUserIds } from "../../services/principals/listGroupMemberUserIds";
 import type { ApiServiceRuntime } from "../../services/runtime";
 import { jsonRequestValidator } from "../../validators/jsonRequest";
@@ -233,6 +234,11 @@ async function createContainerWithMetadataDocumentResponse(input: {
     userId: input.userId,
   });
   const origin = { sessionId: input.sessionId, userId: input.userId };
+  await publishAppliedContainerRekeyEvents({
+    containerRekeys: metadataContainerRekeys,
+    origin,
+    publish: input.publish,
+  });
   await publishContainerMutationCreated({
     ancestorIds: containerAncestorIds,
     expectedEventType: "container.create",
@@ -241,16 +247,6 @@ async function createContainerWithMetadataDocumentResponse(input: {
     request: input.request.container,
     response: response.container,
   });
-  for (const rekey of metadataContainerRekeys) {
-    await publishContainerMutationCreated({
-      ancestorIds: rekey.ancestorIds,
-      expectedEventType: "container.rekey",
-      origin,
-      publish: input.publish,
-      request: rekey.request,
-      response: rekey.response,
-    });
-  }
   // A seeded create stands in for the metadata document's first sync, so it
   // carries that sync's update hint.
   if (insertedMetadataUpdateIds.length > 0) {
