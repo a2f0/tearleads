@@ -7,7 +7,7 @@ import {
   verifyAttachmentDetachEvent,
 } from "@tearleads/crypto";
 import { storeVerifiedAttachmentDetachInTransaction } from "../../../access/write/attachmentBindingStore";
-import type { DocumentVersionFrontier } from "../../../documents/documentUpdateStore";
+import type { ParsedDocumentVersionFrontier } from "../../../documents/documentUpdateStore";
 import {
   containerPathsFromVerifiedPaths,
   resolveMissingContainerAncestorPaths,
@@ -98,7 +98,7 @@ async function commitVerifiedAttachmentDetach(input: {
 
 async function detachBlobAttachmentTransaction(
   input: DetachBlobAttachmentInput & {
-    readonly documentVersion: DocumentVersionFrontier;
+    readonly documentVersion: ParsedDocumentVersionFrontier;
   },
   tx: DatabaseTransaction,
 ): Promise<DetachBlobAttachmentWorkflowResult> {
@@ -153,10 +153,9 @@ async function detachBlobAttachmentTransaction(
   }
   // As a bind does, only once the signed detach is verified and under the
   // document head lock taken above: the client read the slot removed at this
-  // version, which must hold every committed op, and any uncommitted counter
-  // the binding was bound at holds detach through the bounded grace window so
-  // an in-flight restore commits without letting an abandoned counter wedge
-  // detach forever.
+  // version, which must hold every committed op, and every op the binding was
+  // bound at must be committed, so a restore that is committed or still on
+  // its way keeps it.
   await assertAttachmentDocumentVersionCurrent({
     documentId: activeBinding.documentId,
     executor: tx,
@@ -165,10 +164,8 @@ async function detachBlobAttachmentTransaction(
   });
   await assertBindVersionCommitted({
     bindVersion: { frontierJson: activeBinding.bindDocumentVersion },
-    boundAt: activeBinding.createdAt,
     documentId: activeBinding.documentId,
     executor: tx,
-    observedNow: activeBinding.observedNow,
   });
 
   return commitVerifiedAttachmentDetach({

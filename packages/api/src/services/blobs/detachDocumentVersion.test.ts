@@ -10,7 +10,7 @@ import {
   mergeVersionVectors,
 } from "@tearleads/loro";
 import { BLOB_MUTATION_ERROR_CODES } from "@tearleads/validators/response";
-import { eq, sql } from "drizzle-orm";
+import { eq } from "drizzle-orm";
 import {
   activeBoundBlobIds,
   commitOtherDeviceUpdate,
@@ -27,7 +27,6 @@ import { committedDocumentVersionVector } from "../../../test/helpers/committedD
 import { createSignedDocumentSyncRequest } from "../../../test/helpers/documentUpdateRequests";
 import { postDocumentSync } from "../../../test/helpers/staleBundleHealKit";
 import { routeApp } from "../../routeApp";
-import { BIND_UNCOMMITTED_VERSION_HOLD_MS } from "../../workflows/blobs/mutations/documentVersionPrecondition";
 
 async function boundAtCommittedVersion(fixture: DocumentVersionFixture) {
   const bound = await stagedBind(fixture);
@@ -196,61 +195,55 @@ test("the detach route names a refused version's code for the client to pull", a
   expect(await activeBoundBlobIds(fixture.document.id)).toEqual([blobId]);
 }, 20_000);
 
-test("an abandoned uncommitted bind_document_version unblocks detach after the bounded hold window", async () => {
-  const fixture = await documentWithRoot();
-  const { binding, blobId, request } = await stagedBind(fixture);
-  const abandonedPeer = encodeVersionVectorCounters({ "777001": 3 });
-  await bindForTest({
-    blobId,
-    owner: fixture.owner,
-    request: {
-      ...request,
-      documentVersionVector: mergeVersionVectors([
-        request.documentVersionVector,
-        abandonedPeer,
-      ]),
-    },
-  });
-
-  // Immediately after bind, detach stays held while the uploader's sync may still arrive.
-  await expect(detach(fixture, binding)).rejects.toMatchObject(documentChanged);
-
-  // Once the bounded hold window elapses without the abandoned counter committing,
-  // detach succeeds cleanly against the latest committed document version.
-  const expiredOffsetMs = BIND_UNCOMMITTED_VERSION_HOLD_MS + 1_000;
-  await db
-    .update(attachmentBindings)
-    .set({
-      createdAt: sql`${attachmentBindings.createdAt} - ${expiredOffsetMs} * interval '1 millisecond'`,
-    })
-    .where(eq(attachmentBindings.id, binding.bindingId));
-
-  await detach(fixture, binding);
-  expect(await activeBoundBlobIds(fixture.document.id)).toEqual([]);
-}, 20_000);
-
-test("bind refuses uncommitted counters on a peer owned by another user", async () => {
+test("bind refuses uncommitted counters past another user's peer frontier while allowing post-purge restorable counters", async () => {
   const fixture = await documentWithRoot();
   const peerId = "555002";
+  // Simulate a post-purge foreign peer whose pre-purge frontier was 5, with
+  // member restore disabled (`allowMemberRestore: false`) and another user as
+  // recovery owner.
   await db.insert(documentPeerOwners).values({
+    allowMemberRestore: false,
     documentId: fixture.document.id,
     ownerUserId: crypto.randomUUID(),
     peerId,
+    recoveryOwnerUserId: crypto.randomUUID(),
+    restorableEndCounter: 5,
   });
 
-  const { blobId, request } = await stagedBind(fixture);
-  const forgedForeignPeer = encodeVersionVectorCounters({ [peerId]: 5 });
+  // 1. Forging a counter past the foreign peer's known committed/restorable
+  //    frontier (6 > 5) is refused with a terminal 400.
+  const refused = await stagedBind(fixture);
+  const forgedForeignPeer = encodeVersionVectorCounters({ [peerId]: 6 });
   await expect(
     bindForTest({
-      blobId,
+      blobId: refused.blobId,
       owner: fixture.owner,
       request: {
-        ...request,
+        ...refused.request,
         documentVersionVector: mergeVersionVectors([
-          request.documentVersionVector,
+          refused.request.documentVersionVector,
           forgedForeignPeer,
         ]),
       },
     }),
   ).rejects.toMatchObject({ status: 400 });
+
+  // 2. An honest member whose local document still holds pre-purge ops within
+  //    `restorableEndCounter` (5 <= 5) is NOT refused at bind time.
+  const allowed = await stagedBind(fixture);
+  const restorableForeignPeer = encodeVersionVectorCounters({ [peerId]: 5 });
+  await bindForTest({
+    blobId: allowed.blobId,
+    owner: fixture.owner,
+    request: {
+      ...allowed.request,
+      documentVersionVector: mergeVersionVectors([
+        allowed.request.documentVersionVector,
+        restorableForeignPeer,
+      ]),
+    },
+  });
+  expect(await activeBoundBlobIds(fixture.document.id)).toEqual([
+    allowed.blobId,
+  ]);
 }, 20_000);

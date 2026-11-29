@@ -40,13 +40,18 @@ export interface ContainerManifestBindingHistory {
 }
 
 function assertBindingHistoryRowCurrent(input: {
+  readonly isSiblingContainer?: ((containerId: string) => boolean) | undefined;
   readonly row: ContainerManifestBindingHistoryRow;
   readonly targetByContainerId: ReadonlyMap<string, ContainerManifestTarget>;
 }): void {
+  const isSibling = input.isSiblingContainer?.(input.row.containerId) ?? false;
   if (input.row.depth >= MAX_SAME_EPOCH_MANIFEST_HISTORY) {
     throw new ContainerKekTargetError(
-      `Container same-epoch manifest history exceeds maximum depth for ${input.row.containerId}; rekey required`,
+      isSibling
+        ? "Container same-epoch manifest history exceeds maximum depth for a sibling binding target"
+        : `Container same-epoch manifest history exceeds maximum depth for ${input.row.containerId}; rekey required`,
       409,
+      false,
     );
   }
 
@@ -74,7 +79,13 @@ function assertBindingHistoryRowCurrent(input: {
     state: input.row.state,
   });
   if (targetState.containerKeyEpochId !== input.row.containerKeyEpochId) {
-    throw staleContainerKekEpochError(input.row.containerId);
+    throw isSibling
+      ? new ContainerKekTargetError(
+          "Container KEK epoch is inconsistent for a sibling binding target",
+          409,
+          false,
+        )
+      : staleContainerKekEpochError(input.row.containerId);
   }
 
   const previous = statePreviousManifestSchema.safeParse(
@@ -93,6 +104,7 @@ function assertBindingHistoryRowCurrent(input: {
 
 export async function loadSameEpochContainerManifestBindingHistories(input: {
   readonly executor: DatabaseSession;
+  readonly isSiblingContainer?: ((containerId: string) => boolean) | undefined;
   readonly targetByContainerId: ReadonlyMap<string, ContainerManifestTarget>;
 }): Promise<Map<string, ContainerManifestBindingHistory>> {
   const targets = [...input.targetByContainerId.values()].sort((left, right) =>
@@ -167,47 +179,85 @@ export async function loadSameEpochContainerManifestBindingHistories(input: {
     from manifest_path
     order by container_id asc, depth asc
   `);
+  return buildBindingHistoriesFromRows({
+    isSiblingContainer: input.isSiblingContainer,
+    rows: result.rows,
+    targetByContainerId: input.targetByContainerId,
+    targets,
+  });
+}
+
+function recordBindingHistoryRow(input: {
+  readonly historyByContainerId: Map<string, ContainerManifestBindingHistory>;
+  readonly isSiblingContainer?: ((containerId: string) => boolean) | undefined;
+  readonly targetByContainerId: ReadonlyMap<string, ContainerManifestTarget>;
+  readonly value: unknown;
+}): void {
+  const parsed = containerManifestBindingHistoryRowSchema.safeParse(
+    input.value,
+  );
+  if (!parsed.success) {
+    throw new ContainerKekTargetError(
+      "Unexpected row shape from container manifest binding history",
+      409,
+    );
+  }
+  const row = parsed.data;
+  assertBindingHistoryRowCurrent({
+    isSiblingContainer: input.isSiblingContainer,
+    row,
+    targetByContainerId: input.targetByContainerId,
+  });
+
+  const history = input.historyByContainerId.get(row.containerId) ?? {
+    eventHashByManifestHash: new Map<string, string>(),
+    manifestHashes: new Set<string>(),
+  };
+  if (history.manifestHashes.has(row.manifestHash)) {
+    const isSibling = input.isSiblingContainer?.(row.containerId) ?? false;
+    throw new ContainerKekTargetError(
+      isSibling
+        ? "Container manifest history cycle detected for a sibling binding target"
+        : `Container manifest history cycle detected at container ${row.containerId}`,
+      409,
+      false,
+    );
+  }
+  history.manifestHashes.add(row.manifestHash);
+  history.eventHashByManifestHash.set(row.manifestHash, row.eventHash);
+  input.historyByContainerId.set(row.containerId, history);
+}
+
+function buildBindingHistoriesFromRows(input: {
+  readonly isSiblingContainer?: ((containerId: string) => boolean) | undefined;
+  readonly rows: readonly unknown[];
+  readonly targetByContainerId: ReadonlyMap<string, ContainerManifestTarget>;
+  readonly targets: readonly ContainerManifestTarget[];
+}): Map<string, ContainerManifestBindingHistory> {
   const historyByContainerId = new Map<
     string,
     ContainerManifestBindingHistory
   >();
-
-  for (const value of result.rows) {
-    const parsed = containerManifestBindingHistoryRowSchema.safeParse(value);
-    if (!parsed.success) {
-      throw new ContainerKekTargetError(
-        "Unexpected row shape from container manifest binding history",
-        409,
-      );
-    }
-    const row = parsed.data;
-
-    assertBindingHistoryRowCurrent({
-      row,
+  for (const value of input.rows) {
+    recordBindingHistoryRow({
+      historyByContainerId,
+      isSiblingContainer: input.isSiblingContainer,
       targetByContainerId: input.targetByContainerId,
+      value,
     });
-
-    const history = historyByContainerId.get(row.containerId) ?? {
-      eventHashByManifestHash: new Map<string, string>(),
-      manifestHashes: new Set<string>(),
-    };
-    if (history.manifestHashes.has(row.manifestHash)) {
-      throw new ContainerKekTargetError(
-        `Container manifest history cycle detected at container ${row.containerId}`,
-        409,
-      );
-    }
-    history.manifestHashes.add(row.manifestHash);
-    history.eventHashByManifestHash.set(row.manifestHash, row.eventHash);
-    historyByContainerId.set(row.containerId, history);
   }
-
-  for (const target of targets) {
+  for (const target of input.targets) {
     const history = historyByContainerId.get(target.containerId);
     if (!history?.manifestHashes.has(target.containerManifestHash)) {
-      throw staleContainerKekEpochError(target.containerId);
+      const isSibling = input.isSiblingContainer?.(target.containerId) ?? false;
+      throw isSibling
+        ? new ContainerKekTargetError(
+            "Container KEK epoch is inconsistent for a sibling binding target",
+            409,
+            false,
+          )
+        : staleContainerKekEpochError(target.containerId);
     }
   }
-
   return historyByContainerId;
 }

@@ -313,6 +313,7 @@ async function resolveCurrentContainerKekTargetsWithPaths(
   const targetByContainerId = await loadCurrentContainerManifestTargetClosure({
     containerIds: uniqueContainerIds,
     executor,
+    strictContainerIds,
   });
   const keyEpochById = await getContainerKeyEpochsById(
     [...targetByContainerId.values()].map(
@@ -333,6 +334,8 @@ async function resolveCurrentContainerKekTargetsWithPaths(
   const historyByContainerId =
     await loadSameEpochContainerManifestBindingHistories({
       executor,
+      isSiblingContainer: (containerId) =>
+        isSiblingContainerTarget(mode, containerId),
       targetByContainerId,
     });
   assertContainerKekManifestBindingsCurrent({

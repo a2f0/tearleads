@@ -1,6 +1,9 @@
 import { expect, test } from "bun:test";
 import { db } from "@tearleads/api-shared/postgres";
-import { containerKeyEpochs } from "@tearleads/api-shared/schema";
+import {
+  accessManifests,
+  containerKeyEpochs,
+} from "@tearleads/api-shared/schema";
 import {
   computeAccessManifestHash,
   type DocumentLinkAccessEventBody,
@@ -411,25 +414,29 @@ test("shared blob with stale parent KEK in Alice-only sibling C2 allows Bob to l
       };
     },
   );
-  const { res: corruptSiblingRes } = await postBobLink({
-    alice,
-    bob,
-    c1Bundle,
-    c1Fixture,
-    doc: d1AfterLink,
-    epoch: 3,
-    linkedContainerIds: [c1.containerId, c3.containerId, c4.containerId],
-    organizationId: d1Manifest.state.organizationId,
-    previousManifestHash: bobLinkManifestHash,
-    rewraps: rewrapsC4,
-    root,
-    target: c4,
-    targetBundle: c4Bundle,
-  });
-  expect(corruptSiblingRes.status).toBe(409);
-  const corruptSiblingText = await corruptSiblingRes.text();
-  expect(corruptSiblingText).not.toContain(c2.containerId);
-  expect(corruptSiblingText).not.toContain(p2Raw.containerId);
+  async function assertSanitized(res: Response, status: number) {
+    expect(res.status).toBe(status);
+    const text = await res.text();
+    expect(text).not.toContain(c2.containerId);
+    expect(text).not.toContain(p2Raw.containerId);
+  }
+  const linkToC4 = () =>
+    postBobLink({
+      alice,
+      bob,
+      c1Bundle,
+      c1Fixture,
+      doc: d1AfterLink,
+      epoch: 3,
+      linkedContainerIds: [c1.containerId, c3.containerId, c4.containerId],
+      organizationId: d1Manifest.state.organizationId,
+      previousManifestHash: bobLinkManifestHash,
+      rewraps: rewrapsC4,
+      root,
+      target: c4,
+      targetBundle: c4Bundle,
+    });
+  await assertSanitized((await linkToC4()).res, 409);
 
   // 4. Negative: corrupt sibling C2 on the bind route (lock-plan discovery via
   //    resolveExistingBlobTargetsForLock) MUST also sanitize 409 without leaking C2/P2.
@@ -441,13 +448,32 @@ test("shared blob with stale parent KEK in Alice-only sibling C2 allows Bob to l
     root: c3Fixture,
     slotId: "corrupt-sibling-bind-slot",
   });
-  const corruptBindRes = await postAuthedJson(
-    `/blobs/${blobId}/attachment-bindings`,
-    bob,
-    corruptBind.request,
-  );
-  expect(corruptBindRes.status).toBe(409);
-  const corruptBindText = await corruptBindRes.text();
-  expect(corruptBindText).not.toContain(c2.containerId);
-  expect(corruptBindText).not.toContain(p2Raw.containerId);
+  const bindCorrupt = () =>
+    postAuthedJson(
+      `/blobs/${blobId}/attachment-bindings`,
+      bob,
+      corruptBind.request,
+    );
+  await assertSanitized(await bindCorrupt(), 409);
+
+  // 5. Negative: a manifest-history cycle in Alice-only sibling C2 inside
+  //    loadSameEpochContainerManifestBindingHistories MUST also sanitize 409
+  //    on BOTH Bob's link route and Bob's bind route without leaking C2/P2.
+  const [c2ManifestRow] = await db
+    .select({ state: accessManifests.state })
+    .from(accessManifests)
+    .where(eq(accessManifests.manifestHash, c2Bundle.manifestHash));
+  if (!c2ManifestRow) throw new Error("Expected C2 manifest row");
+  await db
+    .update(accessManifests)
+    .set({
+      previousManifestHash: c2Bundle.manifestHash,
+      state: {
+        ...(c2ManifestRow.state as Record<string, unknown>),
+        previousManifestHash: c2Bundle.manifestHash,
+      },
+    })
+    .where(eq(accessManifests.manifestHash, c2Bundle.manifestHash));
+  await assertSanitized((await linkToC4()).res, 409);
+  await assertSanitized(await bindCorrupt(), 409);
 }, 30_000);

@@ -224,10 +224,10 @@ detach below).
 models both interleavings.
 
 `BlobAttachmentBindRequest` also refuses with a terminal `400` when its
-`documentVersionVector` names uncommitted counters past the committed frontier
-of a peer owned by another user (outside a permitted post-purge restore window
-under `judgeDocumentPeerSpans`), preventing a writer from forging foreign-peer
-counters into `bind_document_version`.
+`documentVersionVector` names uncommitted counters past the committed and
+post-purge restorable frontier of a peer owned by another user
+(`namesUncommittedForeignPeerCounter`), preventing a writer from forging
+foreign-peer counters into `bind_document_version`.
 
 Detach uses:
 
@@ -242,19 +242,15 @@ active binding, signed event, document manifest, authorizing paths, and
 referenced principal policies. Then, still under the document head lock, it
 refuses the detach with `409 attachment_document_changed` when a committed
 update holds an op that version lacks (the bind's check) or when the version
-the binding was bound at holds an op no committed update declares within the
-24-hour uncommitted bind hold window (`BIND_UNCOMMITTED_VERSION_HOLD_MS`). A
-bind stores the version it checked with the binding for that second check:
-normal uploads carry `documentSync` atomically in the bind so no counter stays
-uncommitted, while a non-carried bind whose restore update is still in flight
-is protected through that grace window. Once the update commits, the first
-check makes the detaching client read it, or have voided it, like any other
-committed op, so the detach version need not hold the bind version's ops. A
-bind version that names ops every reader voided therefore never holds its
-binding, and bounding the uncommitted hold to 24 hours prevents a crashed,
-rebased, or revoked uploader from permanently wedging detach and pinning
-organization storage with a counter that never commits (while blob GC retains
-dereferenced bytes for an additional 48-hour grace period).
+the binding was bound at holds an op no committed update declares. A bind
+stores the version it checked with the binding for that second check: an
+uploader may bind before pushing the update that records its slot, and until
+that update commits, the slot may still ask for these bytes. Once it commits,
+the first check makes the detaching client read it, or have voided it, like
+any other committed op, so the detach version need not hold the bind
+version's ops. A bind version that names ops every reader voided therefore
+never holds its binding, and one that names a counter no update ever commits
+holds only its own binding, whose bytes stay reachable through it alone.
 
 A client detaches a listed binding once its synced document holds no entry
 for the slot, readable or not: a device that held the bytes settles its

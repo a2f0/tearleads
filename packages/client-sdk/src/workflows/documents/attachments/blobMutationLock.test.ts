@@ -116,6 +116,9 @@ test("blob mutations serialize per key without blocking other keys", async () =>
   expect(sameKeyStarted).toBe(true);
 });
 
+// Without Web Locks (non-browser runtimes and isolated per-test databases),
+// each SQLite connection owns its own blob store so distinct connections must
+// not contend; multi-tab browsers sharing OPFS serialize via `navigator.locks`.
 test("independent database connections do not contend on the same storage key without Web Locks", async () => {
   const originalNavigator = Object.getOwnPropertyDescriptor(
     globalThis,

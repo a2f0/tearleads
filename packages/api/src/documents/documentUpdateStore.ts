@@ -291,16 +291,20 @@ export async function hasMissingDocumentUpdatesThroughSequence(
   return candidates.length > 0;
 }
 
-/** A client version vector, decoded before its caller takes any lock. */
+/** A client version vector serialized for frontier SQL queries. */
 export interface DocumentVersionFrontier {
   readonly frontierJson: string;
-  readonly spans?: readonly DocumentPeerSpan[] | undefined;
+}
+
+/** A decoded client version vector carrying both SQL JSON and peer spans. */
+export interface ParsedDocumentVersionFrontier extends DocumentVersionFrontier {
+  readonly spans: readonly DocumentPeerSpan[];
 }
 
 /** Throws `DocumentUpdateReadError` (400) for a malformed version vector. */
 export function parseDocumentVersionFrontier(
   versionVector: string,
-): DocumentVersionFrontier {
+): ParsedDocumentVersionFrontier {
   const rows = buildClientFrontierRows(versionVector);
   return {
     frontierJson: serializeClientFrontierRows(rows),
