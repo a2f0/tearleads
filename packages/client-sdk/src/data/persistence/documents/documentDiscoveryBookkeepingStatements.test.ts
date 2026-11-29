@@ -53,12 +53,17 @@ test("discovery bookkeeping runs in a fixed number of statements", async () => {
     const acknowledge = await f.counted.count(() =>
       f.evidence.acknowledge(candidates, generation),
     );
+    const acknowledgeNothing = await f.counted.count(() =>
+      f.evidence.acknowledge([], generation),
+    );
     // Links: BEGIN, the intent and epoch reads, two 50-pair hold deletes for
     // 64 placements, the link delete and insert, COMMIT (was 5 + N = 37).
     // Stage and acknowledge: the generation check, BEGIN, one multi-row
-    // statement, COMMIT (each was 3 + N = 35).
-    expect({ acknowledge, links, stage }).toEqual({
+    // statement, COMMIT (each was 3 + N = 35). Acknowledging nothing removes
+    // nothing, so it issues no statement (was the check, BEGIN and COMMIT).
+    expect({ acknowledge, acknowledgeNothing, links, stage }).toEqual({
       acknowledge: 4,
+      acknowledgeNothing: 0,
       links: 7,
       stage: 4,
     });
