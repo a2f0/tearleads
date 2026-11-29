@@ -313,26 +313,16 @@ export function joinDocumentStoreOpen(
   openJoins.get(store)?.(open);
 }
 
-export function createDocumentStoreFacade(
+function createFacadeSnapshotReader(
   targetStore: DocumentStore,
-): DocumentStoreFacade {
-  const listeners = new Set<() => void>();
-  let superseded = false;
+  isSuperseded: () => boolean,
+): () => DocumentSnapshot {
   let supersededSource: DocumentSnapshot | null = null;
   let supersededSnapshot: DocumentSnapshot | null = null;
-
-  const emitFacade = () => {
-    for (const listener of listeners) {
-      listener();
-    }
-  };
-
-  targetStore.subscribe(emitFacade);
-
   // Stable per source snapshot, as external-store readers require.
-  const getSnapshot = (): DocumentSnapshot => {
+  return () => {
     const snapshot = targetStore.getSnapshot();
-    if (!superseded) return snapshot;
+    if (!isSuperseded()) return snapshot;
     if (snapshot !== supersededSource || !supersededSnapshot) {
       supersededSource = snapshot;
       supersededSnapshot = {
@@ -344,6 +334,20 @@ export function createDocumentStoreFacade(
     }
     return supersededSnapshot;
   };
+}
+
+export function createDocumentStoreFacade(
+  targetStore: DocumentStore,
+): DocumentStoreFacade {
+  const listeners = new Set<() => void>();
+  let superseded = false;
+  const emitFacade = () => {
+    for (const listener of listeners) {
+      listener();
+    }
+  };
+  targetStore.subscribe(emitFacade);
+  const getSnapshot = createFacadeSnapshotReader(targetStore, () => superseded);
 
   const facade: DocumentStoreFacade = {
     addRow: (fields, options) =>
@@ -379,6 +383,8 @@ export function createDocumentStoreFacade(
     },
     restoreContent: async (content, options) =>
       !superseded && (await targetStore.restoreContent(content, options)),
+    setIcon: async (icon, options) =>
+      !superseded && (await targetStore.setIcon(icon, options)),
     setStructuredFields: (kind, patch, options) =>
       superseded
         ? refuseWrite()

@@ -11,6 +11,7 @@ import {
   useContextMenuState,
 } from "@tearleads/windowing";
 import { type MouseEvent, useMemo } from "react";
+import { getBundledIconComponent } from "../../../../components/icons/bundledIcons";
 import {
   type KeyboardRovingItemProps,
   useKeyboardListNavigation,
@@ -31,8 +32,8 @@ import {
 } from "../../../../components/mini-app/MiniAppTable";
 import { getMiniAppVirtualFrameStyle } from "../../../../components/mini-app/virtual/MiniAppVirtual";
 import { classNames } from "../../../../components/shared/classNames";
-import { getDocumentTypeIcon } from "../../../../document-types/registry";
 import { getBlobDisplayName } from "../../../shared/blob-pick/blob-list/blobListState";
+import { resolveDocumentIcon } from "../../../shared/explorer-items/documentIcons";
 import {
   EXPLORER_LABELS,
   getExplorerDocumentInfoAttachmentKindLabel,
@@ -213,19 +214,30 @@ function getBlobReferenceSecondaryField(
   };
 }
 
-/** The document's kind glyph, or the generic file glyph when it is unknown. */
+/** The document's custom or kind glyph, or the generic file glyph when unknown. */
 function BlobReferenceDocumentIcon(params: {
+  documentIcon?: BlobInfoDocumentReference["documentIcon"];
   documentKind: BlobInfoDocumentReference["documentKind"];
 }) {
-  const Glyph = params.documentKind
-    ? getDocumentTypeIcon(params.documentKind)
-    : FileIcon;
+  const resolved = params.documentKind
+    ? resolveDocumentIcon({
+        documentKind: params.documentKind,
+        icon: params.documentIcon,
+      })
+    : null;
+  const fallbackCustom = resolved
+    ? null
+    : getBundledIconComponent(params.documentIcon);
+  const Glyph = resolved?.Component ?? fallbackCustom ?? FileIcon;
+  const iconName =
+    resolved?.name ??
+    (fallbackCustom ? (params.documentIcon ?? undefined) : undefined);
 
   return (
     <Glyph
       aria-hidden="true"
       className="explorer-blob-reference-icon"
-      data-icon={params.documentKind ?? undefined}
+      data-icon={iconName}
       focusable="false"
       size={32}
       weight="regular"
@@ -302,7 +314,10 @@ function BlobReferenceRow(params: {
           ]}
           secondary={[getBlobReferenceSecondaryField(reference, containerName)]}
           visual={
-            <BlobReferenceDocumentIcon documentKind={reference.documentKind} />
+            <BlobReferenceDocumentIcon
+              documentIcon={reference.documentIcon}
+              documentKind={reference.documentKind}
+            />
           }
         />
       ) : (

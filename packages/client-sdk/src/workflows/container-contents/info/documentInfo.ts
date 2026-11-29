@@ -237,6 +237,7 @@ async function loadLocalDocumentInfo(input: {
       hasContentKeyBundle: false,
       hasDocumentKekTargets: false,
       hasDocumentManifestBundle: false,
+      icon: null,
       lastCommitLsn: null,
       localDocumentManifestHash: null,
       localId: input.localId,
@@ -299,6 +300,7 @@ async function loadLocalDocumentInfo(input: {
       hasContentKeyBundle: Boolean(document.contentKeyBundle),
       hasDocumentKekTargets: Boolean(document.documentKekTargets),
       hasDocumentManifestBundle: Boolean(document.documentManifestBundle),
+      icon: document.icon ?? null,
       lastCommitLsn: document.lastCommitLsn ?? null,
       localDocumentManifestHash: readStoredManifestHash(
         document.documentManifestBundle,

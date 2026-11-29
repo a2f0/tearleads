@@ -38,6 +38,7 @@ import { removeAttachmentFromDocumentStore } from "./attachments/attachmentRemov
 import { checkHeldAttachmentCopies } from "./attachments/heldCopyCheckRun";
 import { discardDocumentStoreLocalState } from "./discard";
 import { restoreDocumentStoreContent } from "./history/restoreContent";
+import { setDocumentStoreIcon } from "./icon/iconMutation";
 import {
   ensureDocumentStoreInitialized,
   ensureDocumentStoreReady,
@@ -311,6 +312,8 @@ function createBackingDocumentStore(
       ),
     relink: (input) =>
       withLiveSyncLane(() => relinkDocumentStore(state, input, scheduleSync)),
+    setIcon: (icon, options) =>
+      liveWrite(() => setDocumentStoreIcon(state, scheduleSync, icon, options)),
     setStructuredFields: (kind, patch, options) =>
       liveWrite(() =>
         setDocumentStructuredFields(state, scheduleSync, kind, patch, options),

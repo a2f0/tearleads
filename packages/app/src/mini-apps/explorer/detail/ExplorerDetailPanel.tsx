@@ -19,6 +19,7 @@ import type { DocumentAvatarSource } from "../../../document-types/shared/avatar
 import type { ExplorerBlobInfoLoader } from "../../../stores/explorer/blobInfo";
 import type { ExplorerDocumentAttributionRangesLoader } from "../../../stores/explorer/documentInfo";
 import { isContainerUnderTrash } from "../../../stores/explorer/ExplorerSystemContainers";
+import type { SetExplorerDocumentIcon } from "../../../stores/explorer/useSetExplorerDocumentIcon";
 import type { BlobPickTarget } from "../../shared/blob-pick/BlobPickProvider";
 import type { ExplorerContextMenuTarget } from "../context-menu/ExplorerContextMenu";
 import type { ExplorerAttributionProfileHydrationRequester } from "../hooks/explorerAttributionReadModel";
@@ -177,6 +178,7 @@ interface ExplorerDetailPanelProps {
     containerId: string,
     icon: string | null,
   ) => Promise<ContainerNode | null>;
+  setDocumentIcon: SetExplorerDocumentIcon;
   setSelectedId: (id: string | null) => void;
   // Edit ranges are raw attribution trace data, so the Get Info section stays
   // behind the developer feature flag rather than shipping to every viewer.
@@ -322,8 +324,12 @@ function renderExplorerRouteDetail(
     return (
       <ExplorerContainerInfoPanel
         // Only a container admin may change the icon, and app-managed system
-        // folders (Trash, Contacts) keep their fixed icons, so gate those out.
-        canManageIcon={canAdminContainerNode(infoNode) && !infoNode?.systemSlot}
+        // folders (Trash, Contacts) or trashed folders keep their icons read-only.
+        canManageIcon={
+          canAdminContainerNode(infoNode) &&
+          !infoNode?.systemSlot &&
+          !isContainerReadOnly(params, infoNode?.id)
+        }
         containerIcon={infoNode?.icon ?? null}
         containerId={route.containerId}
         containerName={infoNode?.name}
@@ -372,6 +378,7 @@ function renderExplorerRouteDetail(
         attributionUserLabelResolver={params.attributionUserLabelResolver}
         canActivateLinkedContainer={params.canActivateLinkedContainer}
         canMutateDocumentLinks={params.canMutateDocumentLinks}
+        documentAvatarSource={params.documentAvatarSource}
         documentSummaries={params.documentSummaries}
         linkedContainerIdsByDocumentId={params.linkedContainerIdsByDocumentId}
         loadDocumentAttributionRanges={params.loadDocumentAttributionRanges}
@@ -388,6 +395,7 @@ function renderExplorerRouteDetail(
         }
         route={route}
         selectedDocument={selectedDocument}
+        setDocumentIcon={params.setDocumentIcon}
         setSelectedId={params.setSelectedId}
         showDocumentEditRanges={params.showDocumentEditRanges}
         showLinkedDocumentActivationControls={

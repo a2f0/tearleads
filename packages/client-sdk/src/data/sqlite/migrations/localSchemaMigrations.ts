@@ -413,6 +413,30 @@ export const localSchemaMigrations: ReadonlyArray<LocalSchemaMigration> = [
     },
     version: 18,
   },
+  {
+    // Project each document's optional custom icon slug from its Loro metadata
+    // map so listings, search results, and info panels can render it without
+    // opening every document snapshot. Nullable and unindexed.
+    name: "add_document_projection_icon",
+    up: async (execSql, context) => {
+      if (!(await context.hasTable("document_projection"))) return;
+      const columns = new Set(
+        (
+          await execSql(
+            "SELECT name FROM pragma_table_info('document_projection')",
+          )
+        )
+          .map(({ name }) => name)
+          .filter((name): name is string => typeof name === "string"),
+      );
+      if (!columns.has("icon")) {
+        await execSql(
+          'ALTER TABLE "document_projection" ADD COLUMN "icon" TEXT',
+        );
+      }
+    },
+    version: 19,
+  },
 ];
 
 const STEP_NAME_PATTERN = /^[a-z0-9_]+$/;

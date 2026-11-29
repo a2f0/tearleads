@@ -116,6 +116,7 @@ export type DocumentContextValue = DocumentSnapshot &
     | "requestRemoteSync"
     | "requestSync"
     | "restoreContent"
+    | "setIcon"
     | "setStructuredFields"
     | "setText"
     | "updateRowFields"
@@ -133,6 +134,7 @@ export interface DocumentSnapshot {
   documentKind: StoredDocumentKind;
   effectiveAccessLevel: ContainerAccessLevel;
   fieldValidationIssues: ReadonlyArray<DocumentFieldValidationIssue>;
+  icon: string | null;
   ready: boolean;
   rows: ReadonlyArray<DocumentRow>;
   structuredFields: Readonly<Record<string, string>>;
@@ -211,6 +213,16 @@ export interface DocumentStore {
   ) => Promise<boolean>;
   requestSync: () => void;
   relink: (input: DocumentStoreRelinkInput) => Promise<DocumentSummary | null>;
+  /**
+   * Set or clear the document's custom bundled icon slug in CRDT metadata.
+   * Pass null to remove any custom icon so the document uses its kind default.
+   * Resolves true when the document durably holds the icon, false when the
+   * write was refused or did not persist.
+   */
+  setIcon: (
+    icon: string | null,
+    options?: DocumentMutationGuard | undefined,
+  ) => Promise<boolean>;
   setStructuredFields: (
     kind: Exclude<StoredDocumentKind, "note">,
     patch: DocumentStructuredFieldPatch,

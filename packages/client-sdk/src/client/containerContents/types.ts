@@ -87,6 +87,7 @@ export type MergeDocumentSummary = (nextDocument: DocumentSummary) => void;
 
 export interface OpenContainerDocumentInput {
   readonly containerId: string | null;
+  readonly createIfMissing?: DocumentStoreOpenOptions["createIfMissing"];
   /** A file attach follows creation and carries the birth; see the store. */
   readonly deferInitialUpdate?: boolean | undefined;
   readonly documentId?: string | null | undefined;
@@ -96,6 +97,7 @@ export interface OpenContainerDocumentInput {
   readonly initialStructuredFields?: DocumentStoreOpenOptions["initialStructuredFields"];
   readonly initialText?: string | undefined;
   readonly localId: string;
+  readonly remoteSyncMode?: DocumentStoreOpenOptions["remoteSyncMode"];
 }
 
 export interface ContainerDocumentLinkInput {

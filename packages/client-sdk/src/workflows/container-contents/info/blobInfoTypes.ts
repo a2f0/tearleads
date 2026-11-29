@@ -15,6 +15,7 @@ export interface BlobInfoDocumentReference {
   readonly byteLength: number;
   readonly containerId: string | null;
   readonly createdAt: string | null;
+  readonly documentIcon?: string | null | undefined;
   readonly documentId: string | null;
   readonly documentKind: StoredDocumentKind | null;
   readonly documentTitle: string | null;

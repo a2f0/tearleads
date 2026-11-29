@@ -154,6 +154,7 @@ export function mapContainerItemRow(
     documentKind: parseContainerContentsContainerItemDocumentKind(
       readContainerContentsContainerItemString(row, "document_kind"),
     ),
+    icon: readContainerContentsContainerItemNullableString(row, "icon"),
     itemKind: "document",
     localId: readContainerContentsContainerItemString(row, "item_id"),
     name: readContainerContentsContainerItemString(row, "name"),
@@ -191,6 +192,7 @@ export function mapContainerDocumentSidebarRow(
     documentKind: parseContainerContentsContainerItemDocumentKind(
       readContainerContentsContainerItemString(row, "document_kind"),
     ),
+    icon: readContainerContentsContainerItemNullableString(row, "icon"),
     localId: readContainerContentsContainerItemString(row, "local_id"),
     syncState: readContainerDocumentObjectSyncState(row, {
       localOnly: !readContainerContentsContainerItemNullableString(
@@ -237,6 +239,7 @@ export function mapContainerContentsDocumentSummaryRow(
     documentKind: parseContainerContentsContainerItemDocumentKind(
       readContainerContentsContainerItemString(row, "document_kind"),
     ),
+    icon: readContainerContentsContainerItemNullableString(row, "icon"),
     title: readContainerContentsContainerItemString(row, "title"),
     updatedAt: readContainerContentsContainerItemString(row, "updated_at"),
   };

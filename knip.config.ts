@@ -67,7 +67,7 @@ const baseConfig = {
     },
     "packages/app": {
       entry: ["src/**/*.test.{ts,tsx}"],
-      project: ["src/**/*.{ts,tsx}", "test/**/*.{ts,tsx}"],
+      project: ["scripts/**/*.ts", "src/**/*.{ts,tsx}", "test/**/*.{ts,tsx}"],
       includeEntryExports: true,
     },
     "packages/app-web": {

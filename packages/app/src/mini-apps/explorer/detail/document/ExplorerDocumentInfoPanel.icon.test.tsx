@@ -1,0 +1,304 @@
+import { afterEach, expect, test } from "bun:test";
+import type {
+  BlobStore,
+  DocumentAttachment,
+  DocumentSnapshot,
+  DocumentStore,
+} from "@tearleads/client-sdk";
+import { cleanup, fireEvent, waitFor } from "@testing-library/react";
+import type { DocumentAvatarSource } from "../../../../document-types/shared/avatar/documentAvatarSource";
+import {
+  documentInfo,
+  documentSummary,
+  renderDocumentInfoPanel,
+} from "./ExplorerDocumentInfoPanel.testFixtures";
+
+afterEach(() => cleanup());
+
+function openIconTab(view: ReturnType<typeof renderDocumentInfoPanel>) {
+  fireEvent.click(view.getByRole("tab", { name: "Icon" }));
+}
+
+function getHeaderIcon(view: ReturnType<typeof renderDocumentInfoPanel>) {
+  return view.container
+    .querySelector(".mini-app-header .explorer-detail-header-icon")
+    ?.getAttribute("data-icon");
+}
+
+function getCurrentPickerIconName(
+  view: ReturnType<typeof renderDocumentInfoPanel>,
+) {
+  return view.container.querySelector(".bundled-icon-picker-current-name")
+    ?.textContent;
+}
+
+async function pickBundledIcon(
+  view: ReturnType<typeof renderDocumentInfoPanel>,
+  query: string,
+  label: string,
+) {
+  const search = view.getByRole("searchbox", { name: "Search icons" });
+  fireEvent.change(search, { target: { value: query } });
+  const tile = await view.findByRole("button", { name: label });
+  fireEvent.click(tile);
+}
+
+function createLoadedAvatarSource(
+  localId: string,
+  storageKey: string,
+): DocumentAvatarSource {
+  const photo: DocumentAttachment = {
+    byteLength: 4,
+    contentSha256: "1".repeat(64),
+    mimeType: "image/png",
+    name: "drill.png",
+    slotId: "equipment-photos:one",
+  };
+  const snapshot: DocumentSnapshot = {
+    attachments: [photo],
+    attachmentStatusBySlotId: {},
+    attachmentStorageKeyBySlotId: { [photo.slotId]: storageKey },
+    canAttach: true,
+    canWrite: true,
+    currentAuthorId: "user-1",
+    documentId: "document-1",
+    documentKind: "tool",
+    effectiveAccessLevel: "admin",
+    fieldValidationIssues: [],
+    icon: "star",
+    ready: true,
+    rows: [],
+    structuredFields: { avatarPhotoSlotId: photo.slotId },
+    syncing: false,
+    text: "",
+    title: "Drill",
+  };
+  const store = {
+    ensureInitialized: async () => true,
+    getSnapshot: () => snapshot,
+    subscribe: () => () => undefined,
+  } as unknown as DocumentStore;
+  const blobStore = {
+    openByteSource: async (key: string) => {
+      if (key !== storageKey) {
+        return null;
+      }
+      const bytes = new Uint8Array([1, 2, 3, 4]);
+      return {
+        byteLength: bytes.byteLength,
+        read: async () => bytes,
+      };
+    },
+  } as unknown as BlobStore;
+  return {
+    blobStore,
+    openDocument: async (doc) => (doc.localId === localId ? store : null),
+    openedDocument: (id) => (id === localId ? store : null),
+  };
+}
+
+test("document info icon tab updates custom icon and clears storage when reset to default", async () => {
+  const calls: Array<{
+    containerId: string | null;
+    documentId: string | null;
+    documentKind: string;
+    icon: string | null;
+    localId: string;
+  }> = [];
+  const view = renderDocumentInfoPanel({
+    fallbackDocumentSummary: { ...documentSummary, icon: null },
+    setDocumentIcon: async (input) => {
+      calls.push(input);
+      return { ...documentSummary, icon: input.icon };
+    },
+  });
+
+  await view.findByText("General Details");
+  expect(getHeaderIcon(view)).toBe("note");
+
+  openIconTab(view);
+  expect(getCurrentPickerIconName(view)).toBe("Note");
+  expect(
+    (view.getByRole("button", { name: "Use Default" }) as HTMLButtonElement)
+      .disabled,
+  ).toBe(true);
+
+  await pickBundledIcon(view, "rocket launch", "Rocket Launch");
+  await waitFor(() => {
+    expect(calls).toEqual([
+      {
+        containerId: "container-1",
+        documentId: "document-1",
+        documentKind: "note",
+        icon: "rocket-launch",
+        localId: "local-document-1",
+      },
+    ]);
+  });
+  expect(getCurrentPickerIconName(view)).toBe("Rocket Launch");
+  expect(getHeaderIcon(view)).toBe("rocket-launch");
+
+  // Resetting to the document kind's default icon stores null, not "note".
+  fireEvent.click(view.getByRole("button", { name: "Use Default" }));
+  await waitFor(() => {
+    expect(calls).toHaveLength(2);
+  });
+  expect(calls[1]?.icon).toBeNull();
+  expect(getCurrentPickerIconName(view)).toBe("Note");
+  expect(getHeaderIcon(view)).toBe("note");
+});
+
+test("selecting a document kind's default icon directly from the grid stores null", async () => {
+  const savedIcons: Array<string | null> = [];
+  const view = renderDocumentInfoPanel({
+    fallbackDocumentSummary: {
+      ...documentSummary,
+      documentKind: "note",
+      icon: "star",
+    },
+    setDocumentIcon: async (input) => {
+      savedIcons.push(input.icon);
+      return { ...documentSummary, documentKind: "note", icon: input.icon };
+    },
+  });
+
+  await view.findByText("General Details");
+  expect(getHeaderIcon(view)).toBe("star");
+
+  openIconTab(view);
+  await pickBundledIcon(view, "note", "Note");
+  await waitFor(() => {
+    expect(savedIcons).toEqual([null]);
+  });
+});
+
+test("read-only and trashed documents show a read-only icon tab", async () => {
+  const readOnlyView = renderDocumentInfoPanel({
+    fallbackDocumentSummary: {
+      ...documentSummary,
+      effectiveAccessLevel: "read",
+      icon: "star",
+    },
+    setDocumentIcon: async () => documentSummary,
+  });
+
+  await readOnlyView.findByText("General Details");
+  openIconTab(readOnlyView);
+  expect(
+    readOnlyView.getByText(
+      "You do not have permission to change this document's icon.",
+    ),
+  ).toBeTruthy();
+  expect(
+    readOnlyView.queryByRole("searchbox", { name: "Search icons" }),
+  ).toBeNull();
+  expect(
+    readOnlyView.queryByRole("button", { name: "Use Default" }),
+  ).toBeNull();
+  readOnlyView.unmount();
+
+  const trashedView = renderDocumentInfoPanel({
+    fallbackDocumentSummary: { ...documentSummary, icon: "star" },
+    isContainerReadOnly: () => true,
+    setDocumentIcon: async () => documentSummary,
+  });
+
+  await trashedView.findByText("General Details");
+  openIconTab(trashedView);
+  expect(
+    trashedView.getByText(
+      "You do not have permission to change this document's icon.",
+    ),
+  ).toBeTruthy();
+  expect(
+    trashedView.queryByRole("searchbox", { name: "Search icons" }),
+  ).toBeNull();
+});
+
+test("document avatar takes precedence over custom icon in info header and displays notice on icon tab", async () => {
+  const avatarSource = createLoadedAvatarSource(
+    "local-document-1",
+    "blob-avatar-1",
+  );
+  const view = renderDocumentInfoPanel({
+    documentAvatarSource: avatarSource,
+    fallbackDocumentSummary: {
+      ...documentSummary,
+      documentKind: "tool",
+      icon: "star",
+    },
+    loadDocumentInfo: async () => ({
+      ...documentInfo,
+      local: {
+        ...documentInfo.local,
+        documentKind: "tool",
+        icon: "star",
+      },
+    }),
+    loadDocumentSummary: async () => ({
+      ...documentSummary,
+      documentKind: "tool",
+      icon: "star",
+    }),
+    setDocumentIcon: async (input) => ({
+      ...documentSummary,
+      documentKind: "tool",
+      icon: input.icon,
+    }),
+  });
+
+  await waitFor(() => {
+    const img = view.container.querySelector(".mini-app-header img");
+    expect(img).toBeTruthy();
+    expect(img?.getAttribute("src")).toMatch(/^blob:/u);
+  });
+  expect(getHeaderIcon(view)).toBeUndefined();
+
+  openIconTab(view);
+  expect(
+    view.getByText(
+      "This document has an avatar photo, which takes precedence over its assigned icon.",
+    ),
+  ).toBeTruthy();
+  expect(getCurrentPickerIconName(view)).toBe("Star");
+});
+
+test("photo-capable document without an avatar renders its custom icon in the info header", async () => {
+  const view = renderDocumentInfoPanel({
+    documentAvatarSource: null,
+    fallbackDocumentSummary: {
+      ...documentSummary,
+      documentKind: "tool",
+      icon: "star",
+    },
+    loadDocumentInfo: async () => ({
+      ...documentInfo,
+      local: {
+        ...documentInfo.local,
+        documentKind: "tool",
+        icon: "star",
+      },
+    }),
+    loadDocumentSummary: async () => ({
+      ...documentSummary,
+      documentKind: "tool",
+      icon: "star",
+    }),
+    setDocumentIcon: async (input) => ({
+      ...documentSummary,
+      documentKind: "tool",
+      icon: input.icon,
+    }),
+  });
+
+  await view.findByText("General Details");
+  expect(view.container.querySelector(".mini-app-header img")).toBeNull();
+  expect(getHeaderIcon(view)).toBe("star");
+
+  openIconTab(view);
+  expect(
+    view.queryByText(
+      "This document has an avatar photo, which takes precedence over its assigned icon.",
+    ),
+  ).toBeNull();
+});

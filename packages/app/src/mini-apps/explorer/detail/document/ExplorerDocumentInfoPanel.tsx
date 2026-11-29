@@ -12,7 +12,10 @@ import {
   MiniAppTabList,
   MiniAppTabPanel,
 } from "../../../../components/mini-app/MiniAppLayout";
+import { DocumentAvatarImage } from "../../../../document-types/shared/avatar/DocumentAvatarImage";
+import type { DocumentAvatarSource } from "../../../../document-types/shared/avatar/documentAvatarSource";
 import type { ExplorerDocumentAttributionRangesLoader } from "../../../../stores/explorer/documentInfo";
+import type { SetExplorerDocumentIcon } from "../../../../stores/explorer/useSetExplorerDocumentIcon";
 import type { ExplorerAttributionProfileHydrationRequester } from "../../hooks/explorerAttributionReadModel";
 import { EXPLORER_LABELS } from "../../labels";
 import { canWriteDocumentSummary } from "../../model/containerRules";
@@ -20,6 +23,7 @@ import { getDocumentLinkedContainerIds } from "../../model/targetOptions";
 import { ExplorerDocumentIcon } from "../../shared/ExplorerDocumentIcon";
 import type { ExplorerAttributionUserLabelResolver } from "../attributionDisplay";
 import { compactId } from "../compactId";
+import { ExplorerIconTab } from "../ExplorerIconTab";
 import { ExplorerInfoHeader } from "../ExplorerInfoHeader";
 import { ExplorerDocumentInfoAttachmentsSection } from "./ExplorerDocumentInfoAttachmentsSection";
 import {
@@ -38,10 +42,12 @@ import { ExplorerDocumentInfoSecurityTab } from "./ExplorerDocumentInfoSecurityS
 import { ExplorerLinkedContainerSection } from "./ExplorerLinkedContainers";
 import type { OpenBlobBrowserRoute } from "./explorerDocumentInfoAttachmentRows";
 import { useExplorerDocumentInfo } from "./useExplorerDocumentInfo";
+import { useExplorerDocumentInfoIcon } from "./useExplorerDocumentInfoIcon";
 import { useExplorerDocumentSummary } from "./useExplorerDocumentSummary";
 
 type DocumentInfoTabId =
   | "general"
+  | "icon"
   | "attribution"
   | "links"
   | "blobs"
@@ -51,6 +57,7 @@ const DOCUMENT_INFO_TABS: ReadonlyArray<
   MiniAppTabDescriptor<DocumentInfoTabId>
 > = [
   { id: "general", label: EXPLORER_LABELS.documentInfoGeneralTab },
+  { id: "icon", label: EXPLORER_LABELS.documentInfoIconTab },
   { id: "attribution", label: EXPLORER_LABELS.documentInfoAttributionTab },
   { id: "links", label: EXPLORER_LABELS.documentInfoLinksTab },
   { id: "blobs", label: EXPLORER_LABELS.documentInfoBlobsTab },
@@ -65,11 +72,13 @@ interface Props {
   canActivateLinkedContainer: boolean;
   canMutateDocumentLinks: boolean;
   containerId: string;
+  documentAvatarSource?: DocumentAvatarSource | null | undefined;
   documentTitle: string | undefined;
   attributionUserLabelResolver?:
     | ExplorerAttributionUserLabelResolver
     | undefined;
   fallbackDocumentSummary: DocumentSummary | null;
+  isContainerReadOnly?: ((containerId: string | null) => boolean) | undefined;
   linkedContainerIdsByDocumentId: ReadonlyMap<string, ReadonlyArray<string>>;
   loadDocumentAttributionRanges: ExplorerDocumentAttributionRangesLoader;
   loadDocumentInfo: (localId: string) => Promise<DocumentInfo>;
@@ -79,6 +88,7 @@ interface Props {
   nodes: ReadonlyArray<ContainerNode>;
   openBlobBrowserRoute: OpenBlobBrowserRoute;
   requestAttributionProfileHydration: ExplorerAttributionProfileHydrationRequester;
+  setDocumentIcon?: SetExplorerDocumentIcon | undefined;
   setSelectedId: (id: string | null) => void;
   showDocumentEditRanges: boolean;
   showLinkedDocumentActivationControls: boolean;
@@ -185,11 +195,15 @@ function ExplorerDocumentInfoTabPanel(params: {
     targetContainerId: string,
   ) => Promise<DocumentSummary | null>;
   canActivateLinkedContainer: boolean;
+  canManageIcon: boolean;
   canUnlinkLinkedContainer: boolean;
   containerName: string | null;
   containersById: ReadonlyMap<string, ContainerNode>;
+  defaultIconSlug: string;
   documentInfo: DocumentInfo | null;
   documentSummaryError: string | null;
+  handleSelectIcon: (slug: string) => Promise<boolean>;
+  hasAvatar: boolean;
   idPrefix: string;
   isLoadingDocumentSummary: boolean;
   linkedContainerIds: ReadonlyArray<string>;
@@ -199,6 +213,7 @@ function ExplorerDocumentInfoTabPanel(params: {
   nodes: ReadonlyArray<ContainerNode>;
   openBlobBrowserRoute: OpenBlobBrowserRoute;
   requestAttributionProfileHydration: ExplorerAttributionProfileHydrationRequester;
+  selectedIconSlug: string;
   setSelectedId: (id: string | null) => void;
   showDocumentEditRanges: boolean;
   showLinkedDocumentActivationControls: boolean;
@@ -218,6 +233,22 @@ function ExplorerDocumentInfoTabPanel(params: {
           containerName={params.containerName}
           documentInfo={params.documentInfo}
           localId={params.localId}
+        />
+      ) : null}
+      {params.activeTab === "icon" ? (
+        <ExplorerIconTab
+          avatarPrecedenceNotice={
+            EXPLORER_LABELS.documentIconAvatarPrecedenceNotice
+          }
+          canManageIcon={params.canManageIcon}
+          defaultSlug={params.defaultIconSlug}
+          hasAvatar={params.hasAvatar}
+          heading={EXPLORER_LABELS.documentIconHeading}
+          onSelectSlug={params.handleSelectIcon}
+          readOnlyNotice={EXPLORER_LABELS.documentIconReadOnlyNotice}
+          selectedSlug={params.selectedIconSlug}
+          subjectKey={params.localId}
+          updateFailureLabel={EXPLORER_LABELS.documentIconUpdateFailure}
         />
       ) : null}
       {params.activeTab === "attribution" ? (
@@ -272,6 +303,27 @@ function ExplorerDocumentInfoTabPanel(params: {
   );
 }
 
+function useDocumentAttributionProfileHydration(
+  documentInfo: DocumentInfo | null,
+  requestAttributionProfileHydration: ExplorerAttributionProfileHydrationRequester,
+) {
+  useEffect(() => {
+    if (!documentInfo?.remoteInfo) {
+      return;
+    }
+    const contributorUserIds = documentInfo.remoteInfo.contributors.map(
+      (contributor) => contributor.writerUserId,
+    );
+    if (contributorUserIds.length === 0) {
+      return;
+    }
+    requestAttributionProfileHydration({
+      contributorUserIds,
+      documentId: documentInfo.local.documentId ?? documentInfo.local.localId,
+    });
+  }, [documentInfo, requestAttributionProfileHydration]);
+}
+
 function useExplorerDocumentInfoPanelState(params: Props) {
   const tabIdPrefix = useId();
   const [activeTab, setActiveTab] = useState<DocumentInfoTabId>("general");
@@ -290,9 +342,7 @@ function useExplorerDocumentInfoPanelState(params: Props) {
   const containersById = useMemo(() => {
     const byId = new Map<string, ContainerNode>();
     for (const node of params.nodes) {
-      if (!byId.has(node.id)) {
-        byId.set(node.id, node);
-      }
+      if (!byId.has(node.id)) byId.set(node.id, node);
     }
     return byId;
   }, [params.nodes]);
@@ -303,8 +353,6 @@ function useExplorerDocumentInfoPanelState(params: Props) {
     params.documentTitle ??
     documentInfo?.local.title ??
     compactId(params.localId);
-  // The summary is at hand when Get Info opens from the document; a cold link
-  // shows the default glyph until the kind loads, so the header never shifts.
   const documentKind =
     documentSummary?.documentKind ??
     documentInfo?.local.documentKind ??
@@ -318,45 +366,43 @@ function useExplorerDocumentInfoPanelState(params: Props) {
     !!documentSummary?.documentId || !!documentInfo?.local.documentId;
   const activeContainerId =
     documentSummary?.containerId ?? documentInfo?.local.containerId ?? null;
-  const canActivateDocumentLink =
-    params.canActivateLinkedContainer && hasRemoteDocument;
-  const canUnlinkDocumentLink =
-    params.canMutateDocumentLinks &&
-    canWriteDocumentSummary(documentSummary) &&
-    hasRemoteDocument &&
-    linkedContainerIds.length > 1;
+  const iconState = useExplorerDocumentInfoIcon({
+    activeContainerId,
+    containerId: params.containerId,
+    documentAvatarSource: params.documentAvatarSource,
+    documentInfo,
+    documentKind,
+    documentSummary,
+    isContainerReadOnly: params.isContainerReadOnly,
+    localId: params.localId,
+    setDocumentIcon: params.setDocumentIcon,
+  });
 
   useEffect(() => {
     setActiveTab("general");
   }, [params.localId]);
-
-  useEffect(() => {
-    if (!documentInfo?.remoteInfo) {
-      return;
-    }
-    const contributorUserIds = documentInfo.remoteInfo.contributors.map(
-      (contributor) => contributor.writerUserId,
-    );
-    if (contributorUserIds.length === 0) {
-      return;
-    }
-    params.requestAttributionProfileHydration({
-      contributorUserIds,
-      documentId: documentInfo.local.documentId ?? documentInfo.local.localId,
-    });
-  }, [documentInfo, params.requestAttributionProfileHydration]);
+  useDocumentAttributionProfileHydration(
+    documentInfo,
+    params.requestAttributionProfileHydration,
+  );
 
   return {
     activeTab,
     activeContainerId,
-    canActivateDocumentLink,
-    canUnlinkDocumentLink,
+    canActivateDocumentLink:
+      params.canActivateLinkedContainer && hasRemoteDocument,
+    canUnlinkDocumentLink:
+      params.canMutateDocumentLinks &&
+      canWriteDocumentSummary(documentSummary) &&
+      hasRemoteDocument &&
+      linkedContainerIds.length > 1,
     containerName,
     containersById,
     documentInfo,
     documentInfoError,
     documentKind,
     documentSummaryError,
+    iconState,
     isLoadingDocumentInfo,
     isLoadingDocumentSummary,
     linkedContainerIds,
@@ -368,6 +414,21 @@ function useExplorerDocumentInfoPanelState(params: Props) {
 
 export function ExplorerDocumentInfoPanel(params: Props) {
   const model = useExplorerDocumentInfoPanelState(params);
+  const { iconState } = model;
+  const headerIcon =
+    iconState.avatarUrl && iconState.avatarFallbackIcon ? (
+      <DocumentAvatarImage
+        fallbackIcon={iconState.avatarFallbackIcon}
+        imageUrl={iconState.avatarUrl}
+        size="medium"
+      />
+    ) : (
+      <ExplorerDocumentIcon
+        className="explorer-detail-header-icon"
+        documentKind={model.documentKind}
+        icon={iconState.effectiveIcon}
+      />
+    );
 
   return (
     <MiniAppPanel
@@ -376,12 +437,7 @@ export function ExplorerDocumentInfoPanel(params: Props) {
       scroll
     >
       <ExplorerInfoHeader
-        icon={
-          <ExplorerDocumentIcon
-            className="explorer-detail-header-icon"
-            documentKind={model.documentKind}
-          />
-        }
+        icon={headerIcon}
         subject={model.title}
         title={EXPLORER_LABELS.documentInfoTitle}
       />
@@ -403,11 +459,15 @@ export function ExplorerDocumentInfoPanel(params: Props) {
           attributionUserLabelResolver={params.attributionUserLabelResolver}
           activateLinkedContainer={params.activateLinkedContainer}
           canActivateLinkedContainer={model.canActivateDocumentLink}
+          canManageIcon={iconState.canManageIcon}
           canUnlinkLinkedContainer={model.canUnlinkDocumentLink}
           containerName={model.containerName}
           containersById={model.containersById}
+          defaultIconSlug={iconState.defaultIconSlug}
           documentInfo={model.documentInfo}
           documentSummaryError={model.documentSummaryError}
+          handleSelectIcon={iconState.handleSelectIcon}
+          hasAvatar={iconState.hasAvatar}
           idPrefix={model.tabIdPrefix}
           isLoadingDocumentSummary={model.isLoadingDocumentSummary}
           linkedContainerIds={model.linkedContainerIds}
@@ -419,6 +479,7 @@ export function ExplorerDocumentInfoPanel(params: Props) {
           requestAttributionProfileHydration={
             params.requestAttributionProfileHydration
           }
+          selectedIconSlug={iconState.selectedIconSlug}
           setSelectedId={params.setSelectedId}
           showDocumentEditRanges={params.showDocumentEditRanges}
           showLinkedDocumentActivationControls={

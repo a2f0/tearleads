@@ -60,6 +60,7 @@ const documentContextStoreKeys = defineFacadeKeys<DocumentContextStoreFacade>()(
     "requestSync",
     "relink",
     "restoreContent",
+    "setIcon",
     "setStructuredFields",
     "setText",
     "updateRowFields",

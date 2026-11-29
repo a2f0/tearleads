@@ -34,6 +34,7 @@ export type ContainerItemRow =
       createdAt: string | null;
       documentId: string | null;
       documentKind: StoredDocumentKind;
+      icon?: string | null;
       itemKind: "document";
       localId: string;
       name: string;
@@ -50,6 +51,7 @@ export interface ContainerDocumentSidebarRow {
   containerId: string | null;
   documentId: string | null;
   documentKind: StoredDocumentKind;
+  icon?: string | null;
   localId: string;
   syncState: ContainerDocumentObjectSyncState;
   title: string;

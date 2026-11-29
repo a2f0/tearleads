@@ -61,6 +61,7 @@ const LIVE_SNAPSHOT: DocumentSnapshot = {
   documentKind: "note",
   effectiveAccessLevel: "read",
   fieldValidationIssues: [],
+  icon: null,
   ready: true,
   rows: [],
   structuredFields: {},

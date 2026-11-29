@@ -267,6 +267,7 @@ async function queryContainerContentsDocumentSummary(
         d.document_id AS document_id,
         d.container_id AS container_id,
         d.document_kind AS document_kind,
+        d.icon AS icon,
         d.title AS title,
         d.updated_at AS updated_at,
         stored.access_state_hash AS access_state_hash,

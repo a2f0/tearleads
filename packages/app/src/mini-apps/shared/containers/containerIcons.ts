@@ -1,53 +1,56 @@
-import type { Icon } from "@phosphor-icons/react";
 import { AddressBookIcon } from "@phosphor-icons/react/dist/csr/AddressBook";
 import { FolderIcon } from "@phosphor-icons/react/dist/csr/Folder";
 import { FolderOpenIcon } from "@phosphor-icons/react/dist/csr/FolderOpen";
 import { ImagesIcon } from "@phosphor-icons/react/dist/csr/Images";
-import { PlaylistIcon } from "@phosphor-icons/react/dist/csr/Playlist";
 import { TrashIcon } from "@phosphor-icons/react/dist/csr/Trash";
+import {
+  type BundledIconComponent,
+  getBundledIconComponent,
+  normalizeBundledIconSlug,
+} from "../../../components/icons/bundledIcons";
+
+export const DEFAULT_CONTAINER_ICON_SLUG = "folder";
 
 export interface ResolvedContainerIcon {
-  readonly Component: Icon;
+  readonly Component: BundledIconComponent;
   readonly containerIcon: string;
   readonly name: string;
 }
 
-// The container icons a user may pick for a folder they administer. The default
-// folder is represented as null in the metadata document (see
-// toStoredContainerIcon), so "folder" here is the picker's stand-in for "unset".
-export type SelectableContainerIconSlug = "album" | "folder" | "playlist";
-
-export const SELECTABLE_CONTAINER_ICON_SLUGS: readonly SelectableContainerIconSlug[] =
-  ["folder", "playlist", "album"];
-
-// Map a stored container icon value to the slug shown in the picker. Unset or
-// unrecognized icons (including containers without a stored icon and
-// app-managed slots) fall back to the default folder.
+// Map a stored container icon value to the canonical bundled slug shown in the
+// picker. Legacy aliases ("album", "contacts") map to their underlying Phosphor
+// glyphs; unset or unrecognized icons fall back to the default folder.
 export function toSelectableContainerIconSlug(
   icon: string | null | undefined,
-): SelectableContainerIconSlug {
-  const normalized = icon?.trim();
-  if (normalized === "playlist" || normalized === "album") {
-    return normalized;
+): string {
+  const normalized = icon?.trim().toLowerCase() ?? "";
+  if (normalized === "album") {
+    return "images";
   }
-  return "folder";
+  if (normalized === "contacts") {
+    return "address-book";
+  }
+  return normalizeBundledIconSlug(normalized) ?? DEFAULT_CONTAINER_ICON_SLUG;
 }
 
 // Convert a picked slug into the value persisted in container metadata. The
-// default folder is stored as null (unset) so it matches containers without a
-// stored icon and avoids a redundant metadata write when nothing effectively
-// changed.
+// default folder is stored as null (unset) so we never persist a type's default
+// icon and avoid redundant metadata writes when nothing effectively changed.
 export function toStoredContainerIcon(
-  slug: SelectableContainerIconSlug,
+  slug: string | null | undefined,
 ): string | null {
-  return slug === "folder" ? null : slug;
+  const normalized = normalizeBundledIconSlug(slug);
+  if (!normalized || normalized === DEFAULT_CONTAINER_ICON_SLUG) {
+    return null;
+  }
+  return normalized;
 }
 
 export function getContainerIcon(params: {
   icon: string | null | undefined;
   isOpen: boolean;
 }): ResolvedContainerIcon {
-  const containerIcon = params.icon?.trim() || "folder";
+  const containerIcon = params.icon?.trim().toLowerCase() || "folder";
 
   if (containerIcon === "trash") {
     return {
@@ -65,20 +68,23 @@ export function getContainerIcon(params: {
     };
   }
 
-  if (containerIcon === "playlist") {
-    return {
-      Component: PlaylistIcon,
-      containerIcon,
-      name: "playlist",
-    };
-  }
-
   if (containerIcon === "album") {
     return {
       Component: ImagesIcon,
       containerIcon,
       name: "album",
     };
+  }
+
+  if (containerIcon !== DEFAULT_CONTAINER_ICON_SLUG) {
+    const BundledComponent = getBundledIconComponent(containerIcon);
+    if (BundledComponent) {
+      return {
+        Component: BundledComponent,
+        containerIcon,
+        name: containerIcon,
+      };
+    }
   }
 
   return {

@@ -36,6 +36,7 @@ test("document store seeds initial note text before first persistence", async ()
     documentKind: "note",
     effectiveAccessLevel: "admin",
     fieldValidationIssues: [],
+    icon: null,
     ready: true,
     rows: [],
     structuredFields: {},

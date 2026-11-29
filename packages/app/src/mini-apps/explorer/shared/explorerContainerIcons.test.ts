@@ -1,18 +1,21 @@
 import { expect, test } from "bun:test";
 import {
+  DEFAULT_CONTAINER_ICON_SLUG,
   getExplorerContainerIcon,
-  SELECTABLE_CONTAINER_ICON_SLUGS,
   toSelectableContainerIconSlug,
   toStoredContainerIcon,
 } from "./explorerContainerIcons";
 
-test("the playlist and album slugs resolve to their own glyphs", () => {
+test("bundled icons and legacy album alias resolve to their own glyphs", () => {
   expect(
     getExplorerContainerIcon({ icon: "playlist", isOpen: false }).name,
   ).toBe("playlist");
   expect(getExplorerContainerIcon({ icon: "album", isOpen: false }).name).toBe(
     "album",
   );
+  expect(
+    getExplorerContainerIcon({ icon: "rocket-launch", isOpen: true }).name,
+  ).toBe("rocket-launch");
 });
 
 test("unset and unknown icons fall back to the folder glyph", () => {
@@ -42,26 +45,38 @@ test("the contacts slug resolves to the address-book glyph regardless of open st
   ).toBe("contacts");
 });
 
-test("stored icon values map to the picker slugs, defaulting to folder", () => {
-  expect(toSelectableContainerIconSlug(null)).toBe("folder");
-  expect(toSelectableContainerIconSlug(undefined)).toBe("folder");
-  expect(toSelectableContainerIconSlug("")).toBe("folder");
+test("stored icon values map to canonical bundled picker slugs, defaulting to folder", () => {
+  expect(toSelectableContainerIconSlug(null)).toBe(DEFAULT_CONTAINER_ICON_SLUG);
+  expect(toSelectableContainerIconSlug(undefined)).toBe(
+    DEFAULT_CONTAINER_ICON_SLUG,
+  );
+  expect(toSelectableContainerIconSlug("")).toBe(DEFAULT_CONTAINER_ICON_SLUG);
   expect(toSelectableContainerIconSlug("  playlist  ")).toBe("playlist");
-  expect(toSelectableContainerIconSlug("album")).toBe("album");
-  // trash is app-managed and not a user-selectable option, so it reads as folder.
-  expect(toSelectableContainerIconSlug("trash")).toBe("folder");
-  // contacts is likewise app-managed and not user-selectable.
-  expect(toSelectableContainerIconSlug("contacts")).toBe("folder");
+  expect(toSelectableContainerIconSlug("rocket-launch")).toBe("rocket-launch");
+  expect(toSelectableContainerIconSlug("album")).toBe("images");
+  expect(toSelectableContainerIconSlug("contacts")).toBe("address-book");
+  expect(toSelectableContainerIconSlug("trash")).toBe("trash");
+  expect(toSelectableContainerIconSlug("unknown-icon")).toBe(
+    DEFAULT_CONTAINER_ICON_SLUG,
+  );
 });
 
-test("the folder slug persists as null while others persist verbatim", () => {
+test("the default folder slug persists as null while other bundled slugs persist verbatim", () => {
   expect(toStoredContainerIcon("folder")).toBeNull();
+  expect(toStoredContainerIcon("not-a-bundled-icon")).toBeNull();
   expect(toStoredContainerIcon("playlist")).toBe("playlist");
-  expect(toStoredContainerIcon("album")).toBe("album");
+  expect(toStoredContainerIcon("rocket-launch")).toBe("rocket-launch");
+  expect(toStoredContainerIcon("images")).toBe("images");
 });
 
-test("every selectable slug round-trips back to itself", () => {
-  for (const slug of SELECTABLE_CONTAINER_ICON_SLUGS) {
+test("picked bundled slugs round-trip cleanly", () => {
+  for (const slug of [
+    "folder",
+    "playlist",
+    "images",
+    "rocket-launch",
+    "star",
+  ]) {
     expect(toSelectableContainerIconSlug(toStoredContainerIcon(slug))).toBe(
       slug,
     );

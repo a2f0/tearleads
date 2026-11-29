@@ -1,6 +1,8 @@
+import { sameDocumentAttachments } from "../../../data/documents/documentContent";
+import { sameDocumentRows } from "../../../data/documents/documentRowList";
 import type { DocumentSnapshot } from "../types";
 
-export function shallowEqualRecord<Value>(
+function shallowEqualRecord<Value>(
   left: Readonly<Record<string, Value>>,
   right: Readonly<Record<string, Value>>,
 ): boolean {
@@ -24,7 +26,7 @@ export function shallowEqualRecord<Value>(
   return leftKeyCount === rightKeyCount;
 }
 
-export function sameValidationIssues(
+function sameValidationIssues(
   left: DocumentSnapshot["fieldValidationIssues"],
   right: DocumentSnapshot["fieldValidationIssues"],
 ): boolean {
@@ -39,5 +41,41 @@ export function sameValidationIssues(
         Object.is(issue.value, nextIssue.value)
       );
     })
+  );
+}
+
+export function areDocumentSnapshotsEqual(
+  left: DocumentSnapshot,
+  right: DocumentSnapshot,
+): boolean {
+  return (
+    sameDocumentAttachments(left.attachments, right.attachments) &&
+    shallowEqualRecord(
+      left.attachmentStatusBySlotId,
+      right.attachmentStatusBySlotId,
+    ) &&
+    shallowEqualRecord(
+      left.attachmentStorageKeyBySlotId,
+      right.attachmentStorageKeyBySlotId,
+    ) &&
+    left.canAttach === right.canAttach &&
+    left.canWrite === right.canWrite &&
+    left.currentAuthorId === right.currentAuthorId &&
+    left.documentId === right.documentId &&
+    left.documentKind === right.documentKind &&
+    left.icon === right.icon &&
+    left.seedTag === right.seedTag &&
+    left.versionVector === right.versionVector &&
+    left.effectiveAccessLevel === right.effectiveAccessLevel &&
+    sameValidationIssues(
+      left.fieldValidationIssues,
+      right.fieldValidationIssues,
+    ) &&
+    left.ready === right.ready &&
+    sameDocumentRows(left.rows, right.rows) &&
+    shallowEqualRecord(left.structuredFields, right.structuredFields) &&
+    left.text === right.text &&
+    left.title === right.title &&
+    left.syncing === right.syncing
   );
 }

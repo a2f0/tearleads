@@ -25,6 +25,7 @@ import {
   type ImportExplorerDroppedFiles,
   useExplorerDroppedFileImport,
 } from "../../../stores/explorer/useExplorerDroppedFileImport";
+import { useSetExplorerDocumentIcon } from "../../../stores/explorer/useSetExplorerDocumentIcon";
 import { useBlobOrganizationNames } from "../../shared/blob-pick/blob-list/useBlobOrganizationNames";
 import { useOrganizationNames } from "../../shared/organizations/useOrganizationNames";
 import { useExplorerContextMenu } from "../context-menu/ExplorerContextMenu";
@@ -341,6 +342,14 @@ export function useExplorerPanelState(params: {
     rulesContext,
     selectExplorerDocument: routeState.selectExplorerDocument,
   });
+  const setDocumentIcon = useSetExplorerDocumentIcon({
+    bumpDocumentListRevision,
+    dbReady: appData.infra.dbStatus === "ready",
+    documentLinks: explorerDocumentLinks,
+    documentQueries,
+    domainScope: appData.state.domainScope,
+    mergeDocumentSummary,
+  });
   const deleteDocument = useCallback(
     async (documentId: string, currentContainerId: string) => {
       const selectSource = beginSelectionFollowUp();
@@ -482,6 +491,7 @@ export function useExplorerPanelState(params: {
       selectedNoteStructuralState.selectedDocumentLinkTargetOptions,
     selectedDocumentMoveTargetOptions:
       selectedNoteStructuralState.selectedDocumentMoveTargetOptions,
+    setDocumentIcon,
     unlinkDocument: selectedNoteStructuralState.unlinkDocument,
   };
 }

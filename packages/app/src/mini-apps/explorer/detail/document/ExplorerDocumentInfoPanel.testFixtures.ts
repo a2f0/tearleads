@@ -7,6 +7,8 @@ import type {
 import { syncedContainerDocumentObjectSyncState } from "@tearleads/client-sdk";
 import { type RenderResult, render } from "@testing-library/react";
 import { createElement } from "react";
+import type { DocumentAvatarSource } from "../../../../document-types/shared/avatar/documentAvatarSource";
+import type { SetExplorerDocumentIcon } from "../../../../stores/explorer/useSetExplorerDocumentIcon";
 import type { ExplorerAttributionProfileHydrationRequester } from "../../hooks/explorerAttributionReadModel";
 import { ExplorerDocumentInfoPanel } from "./ExplorerDocumentInfoPanel";
 
@@ -114,7 +116,9 @@ export interface DocumentInfoPanelTestInput {
     targetContainerId: string,
   ) => Promise<DocumentSummary | null>;
   canActivateLinkedContainer?: boolean | undefined;
+  documentAvatarSource?: DocumentAvatarSource | null | undefined;
   fallbackDocumentSummary: DocumentSummary | null;
+  isContainerReadOnly?: ((containerId: string | null) => boolean) | undefined;
   loadDocumentAttributionRanges?: () => Promise<DocumentAttributionRangesPage>;
   loadDocumentInfo?: (localId: string) => Promise<DocumentInfo>;
   loadDocumentSummary?: (localId: string) => Promise<DocumentSummary | null>;
@@ -123,6 +127,7 @@ export interface DocumentInfoPanelTestInput {
   requestAttributionProfileHydration?:
     | ExplorerAttributionProfileHydrationRequester
     | undefined;
+  setDocumentIcon?: SetExplorerDocumentIcon | undefined;
   setSelectedId?: ((id: string | null) => void) | undefined;
   showDocumentEditRanges?: boolean | undefined;
   showLinkedDocumentActivationControls?: boolean | undefined;
@@ -145,8 +150,10 @@ export function panelProps(input: DocumentInfoPanelTestInput) {
     canActivateLinkedContainer: input.canActivateLinkedContainer ?? true,
     canMutateDocumentLinks: true,
     containerId: "container-1",
+    documentAvatarSource: input.documentAvatarSource,
     documentTitle: undefined,
     fallbackDocumentSummary: input.fallbackDocumentSummary,
+    isContainerReadOnly: input.isContainerReadOnly,
     linkedContainerIdsByDocumentId: new Map([
       ["document-1", ["container-1", "archive-container"]],
     ]),
@@ -164,6 +171,7 @@ export function panelProps(input: DocumentInfoPanelTestInput) {
     openBlobBrowserRoute: () => undefined,
     requestAttributionProfileHydration:
       input.requestAttributionProfileHydration ?? (() => undefined),
+    setDocumentIcon: input.setDocumentIcon,
     setSelectedId: input.setSelectedId ?? (() => undefined),
     showDocumentEditRanges: input.showDocumentEditRanges ?? false,
     showLinkedDocumentActivationControls:

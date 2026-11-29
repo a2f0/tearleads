@@ -31,6 +31,9 @@ function createPendingBlobInfoReferencesSelect(db: ClientSQLiteDatabase) {
       createdAt: sql<string | null>`${documentPendingAttachments.createdAt}`.as(
         "created_at",
       ),
+      documentIcon: sql<string | null>`${documentProjection.icon}`.as(
+        "document_icon",
+      ),
       documentId: documentProjection.documentId,
       documentKind: documentProjection.documentKind,
       documentTitle: documentProjection.title,
@@ -93,6 +96,9 @@ function createLocalBlobInfoReferencesSelect(db: ClientSQLiteDatabase) {
         ),
       containerId: documentProjection.containerId,
       createdAt: sql<string | null>`NULL`.as("created_at"),
+      documentIcon: sql<string | null>`${documentProjection.icon}`.as(
+        "document_icon",
+      ),
       documentId: documentProjection.documentId,
       documentKind: documentProjection.documentKind,
       documentTitle: documentProjection.title,

@@ -31,6 +31,7 @@ run_fast_checks() {
   step_timings_run skill-placeholders bun run lint:skill-placeholders
   step_timings_run agent-skills bun run agents:check
   step_timings_run source-shape-worktree bun run lint:source-shape
+  step_timings_run bundled-icons bun run lint:icons
   step_timings_run openapi bun run lint:openapi
   step_timings_run openapi-compatibility bun run lint:openapi:compatibility
   step_timings_run api-migrations bun run lint:api-migrations

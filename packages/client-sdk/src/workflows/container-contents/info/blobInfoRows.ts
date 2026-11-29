@@ -10,6 +10,7 @@ interface BlobInfoReferenceRow {
   readonly byteLength: number;
   readonly containerId: string | null;
   readonly createdAt: string | null;
+  readonly documentIcon: string | null;
   readonly documentId: string | null;
   readonly documentKind: string | null;
   readonly documentTitle: string | null;
@@ -71,6 +72,7 @@ export function mapBlobInfoReferenceRow(
     byteLength: readRequiredNumber(row.byteLength, "byte_length"),
     containerId: readNullableString(row.containerId),
     createdAt: readNullableString(row.createdAt),
+    documentIcon: readNullableString(row.documentIcon),
     documentId: readNullableString(row.documentId),
     documentKind: readNullableString(row.documentKind),
     documentTitle: readNullableString(row.documentTitle),

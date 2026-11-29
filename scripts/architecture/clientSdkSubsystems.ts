@@ -67,6 +67,7 @@ export const clientSdkSubsystems: readonly Subsystem[] = [
       `${sdk}/data/documents/documentConstants.ts`,
       `${sdk}/data/documents/documentContent.ts`,
       `${sdk}/data/documents/documentHistoryImport.ts`,
+      `${sdk}/data/documents/documentIcon.ts`,
       `${sdk}/data/documents/documentKinds.ts`,
       `${sdk}/data/documents/documentRestore.ts`,
       `${sdk}/data/documents/documentRowList.ts`,

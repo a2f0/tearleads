@@ -29,6 +29,7 @@ const LIVE: DocumentSnapshot = {
   documentKind: "note",
   effectiveAccessLevel: "admin",
   fieldValidationIssues: [],
+  icon: null,
   ready: true,
   rows: [],
   structuredFields: {},

@@ -71,6 +71,7 @@ export function documentSummaryFromRecord(
     effectiveAccessLevel: normalizeEffectiveAccessLevel(
       record.effectiveAccessLevel,
     ),
+    icon: record.icon && record.icon.length > 0 ? record.icon : null,
     id: record.id,
     containerId: record.containerId,
     documentKind: record.documentKind ?? DEFAULT_DOCUMENT_KIND,

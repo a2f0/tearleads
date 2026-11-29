@@ -88,6 +88,7 @@ function mapSearchResultRow(
     containerId: readString(row, "container_id"),
     documentId: readNullableString(row, "document_id"),
     documentKind: readString(row, "document_kind"),
+    icon: readNullableString(row, "icon"),
     linkedContainerCount: Math.max(
       1,
       readNumber(row, "linked_container_count"),
@@ -127,6 +128,7 @@ const MATCHED_DOCUMENT_SELECT_SQL = `
     m.container_id AS container_id,
     m.linked_container_count AS linked_container_count,
     m.document_kind AS document_kind,
+    m.icon AS icon,
     m.title AS title,
     m.updated_at AS updated_at,
     m.structured_text AS structured_text,
@@ -272,6 +274,7 @@ export async function searchLocalDocuments(
           sd.container_id AS container_id,
           sd.linked_container_count AS linked_container_count,
           d.document_kind AS document_kind,
+          d.icon AS icon,
           d.title AS title,
           d.updated_at AS updated_at,
           sc.structured_text AS structured_text,

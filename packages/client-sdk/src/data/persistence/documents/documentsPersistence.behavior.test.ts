@@ -8,6 +8,7 @@ const emptyDocumentState = {
   documentKekTargets: null,
   documentManifestBundle: null,
   effectiveAccessLevel: "read" as const,
+  icon: null,
   recoveryGeneration: 0,
 };
 
@@ -97,6 +98,7 @@ test("upsertDiscoveredDocument reuses an existing local note bound to the remote
       documentKind: "note",
       documentId: "remote-document",
       effectiveAccessLevel: "read",
+      icon: null,
       title: "Existing local note",
       updatedAt: "2026-04-05T00:00:00.000Z",
     });
@@ -363,6 +365,7 @@ test("upsertDiscoveredDocument preserves the active local container when another
       documentKind: "note",
       documentId: "remote-document",
       effectiveAccessLevel: "read",
+      icon: null,
       title: "Existing local note",
       updatedAt: "2026-04-05T01:00:00.000Z",
     });
@@ -433,6 +436,7 @@ test("relinkPersistedDocument updates the stored container and clears stale bund
       documentKind: "note",
       documentId: "remote-document",
       effectiveAccessLevel: "read",
+      icon: null,
       title: "Existing local note",
       updatedAt: "2026-04-05T02:00:00.000Z",
     });

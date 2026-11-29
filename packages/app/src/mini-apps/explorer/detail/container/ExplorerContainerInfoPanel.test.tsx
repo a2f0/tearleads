@@ -157,22 +157,27 @@ function renderContainerInfoPanel(input: ContainerInfoPanelInput = {}) {
   return render(containerInfoPanelElement(input));
 }
 
-function getFolderIconPicker(view: ReturnType<typeof render>) {
-  return view.getByRole("combobox", {
-    name: "Folder icon",
-  }) as HTMLButtonElement;
+function openIconTab(view: ReturnType<typeof render>) {
+  fireEvent.click(view.getByRole("tab", { name: "Icon" }));
 }
 
-async function pickFolderIcon(view: ReturnType<typeof render>, label: string) {
-  fireEvent.click(getFolderIconPicker(view));
-  const option = (await view.findByText(label)).closest('[role="option"]');
-  if (!(option instanceof HTMLElement)) {
-    throw new Error(`Expected option for ${label}.`);
-  }
-  fireEvent.click(option);
+async function pickBundledIcon(
+  view: ReturnType<typeof render>,
+  query: string,
+  label: string,
+) {
+  const search = view.getByRole("searchbox", { name: "Search icons" });
+  fireEvent.change(search, { target: { value: query } });
+  const tile = await view.findByRole("button", { name: label });
+  fireEvent.click(tile);
 }
 
-test("container info tabs split general, sharing, security, and sync details", async () => {
+function getCurrentPickerIconName(view: ReturnType<typeof render>) {
+  return view.container.querySelector(".bundled-icon-picker-current-name")
+    ?.textContent;
+}
+
+test("container info tabs split general, icon, sharing, security, and sync details", async () => {
   const view = renderContainerInfoPanel();
 
   await waitFor(() => {
@@ -182,6 +187,12 @@ test("container info tabs split general, sharing, security, and sync details", a
     "container-1",
   );
   expect(view.queryByText("Principal Grants")).toBeNull();
+  expect(view.queryByLabelText("Folder icon")).toBeNull();
+
+  openIconTab(view);
+  expect(view.getByRole("heading", { name: "Icon" })).toBeTruthy();
+  expect(getCurrentPickerIconName(view)).toBe("Folder");
+  expect(view.queryByText("Local Details")).toBeNull();
 
   fireEvent.click(view.getByRole("tab", { name: "Sharing" }));
   expect(view.getByText("Principal Grants")).toBeTruthy();
@@ -360,7 +371,7 @@ test("the container info header shows the container's icon", () => {
   expect(headerIcon(renderContainerInfoPanel())).toBe("folder");
 });
 
-test("admins can change the folder icon from the general tab", async () => {
+test("admins can pick any bundled icon from the icon tab and reset to default", async () => {
   const calls: Array<{ containerId: string; icon: string | null }> = [];
   const view = renderContainerInfoPanel({
     canManageIcon: true,
@@ -374,45 +385,32 @@ test("admins can change the folder icon from the general tab", async () => {
   await waitFor(() => {
     expect(view.getByText("Local Details")).toBeTruthy();
   });
+  openIconTab(view);
 
-  const picker = getFolderIconPicker(view);
-  expect(picker.textContent).toContain("Folder");
+  expect(getCurrentPickerIconName(view)).toBe("Folder");
   expect(
-    picker
-      .closest(".mini-app-select-menu")
-      ?.classList.contains("explorer-container-icon-picker"),
-  ).toBe(true);
-  expect(
-    picker
-      .querySelector(".mini-app-select-menu-icon")
+    view.container
+      .querySelector(".bundled-icon-picker-current-glyph [data-icon]")
       ?.getAttribute("data-icon"),
   ).toBe("folder");
 
-  fireEvent.click(picker);
-  const playlistOption = (await view.findByText("Music Playlist")).closest(
-    '[role="option"]',
-  );
-  if (!(playlistOption instanceof HTMLElement)) {
-    throw new Error("Expected Music Playlist option.");
-  }
-  expect(
-    playlistOption
-      .querySelector(".mini-app-select-menu-icon")
-      ?.getAttribute("data-icon"),
-  ).toBe("playlist");
-  fireEvent.click(playlistOption);
-  await waitFor(() => {
-    expect(calls).toEqual([{ containerId: "container-1", icon: "playlist" }]);
-  });
-
-  // Selecting the default folder persists null (unset), not a "folder" slug.
-  await pickFolderIcon(view, "Folder");
+  await pickBundledIcon(view, "rocket launch", "Rocket Launch");
   await waitFor(() => {
     expect(calls).toEqual([
-      { containerId: "container-1", icon: "playlist" },
+      { containerId: "container-1", icon: "rocket-launch" },
+    ]);
+  });
+  expect(getCurrentPickerIconName(view)).toBe("Rocket Launch");
+
+  // Resetting to the default folder icon persists null (unset), not "folder".
+  fireEvent.click(view.getByRole("button", { name: "Use Default" }));
+  await waitFor(() => {
+    expect(calls).toEqual([
+      { containerId: "container-1", icon: "rocket-launch" },
       { containerId: "container-1", icon: null },
     ]);
   });
+  expect(getCurrentPickerIconName(view)).toBe("Folder");
 });
 
 test("the icon picker follows the stored icon after the optimistic pick settles", async () => {
@@ -424,15 +422,15 @@ test("the icon picker follows the stored icon after the optimistic pick settles"
   await waitFor(() => {
     expect(view.getByText("Local Details")).toBeTruthy();
   });
-  const picker = () => getFolderIconPicker(view);
+  openIconTab(view);
 
   // Optimistic local pick shows immediately, before the stored value updates.
-  await pickFolderIcon(view, "Music Playlist");
+  await pickBundledIcon(view, "playlist", "Playlist");
   await waitFor(() => {
-    expect(picker().textContent).toContain("Music Playlist");
+    expect(getCurrentPickerIconName(view)).toBe("Playlist");
   });
 
-  // The write lands: the stored icon prop catches up, clearing the optimistic
+  // The write lands: the stored icon prop catches up, clearing the settled
   // state so a later change from another device is no longer masked by it.
   view.rerender(
     containerInfoPanelElement({
@@ -444,17 +442,22 @@ test("the icon picker follows the stored icon after the optimistic pick settles"
     containerInfoPanelElement({ canManageIcon: true, containerIcon: "album" }),
   );
   await waitFor(() => {
-    expect(picker().textContent).toContain("Photo Album");
+    expect(getCurrentPickerIconName(view)).toBe("Images");
   });
 });
 
-test("non-admins do not see the folder icon picker", async () => {
+test("non-admins see a read-only icon tab without icon editing controls", async () => {
   const view = renderContainerInfoPanel({ canManageIcon: false });
 
   await waitFor(() => {
     expect(view.getByText("Local Details")).toBeTruthy();
   });
-  expect(view.queryByLabelText("Folder icon")).toBeNull();
+  openIconTab(view);
+  expect(
+    view.getByText("Only folder admins can change this folder's icon."),
+  ).toBeTruthy();
+  expect(view.queryByRole("searchbox", { name: "Search icons" })).toBeNull();
+  expect(view.queryByRole("button", { name: "Use Default" })).toBeNull();
 });
 
 test("container info remote tabs show an unavailable state for local-only containers", async () => {
@@ -465,6 +468,9 @@ test("container info remote tabs show an unavailable state for local-only contai
   await waitFor(() => {
     expect(view.getByText("Local Details")).toBeTruthy();
   });
+  openIconTab(view);
+  expect(view.queryByText("Remote container info is unavailable.")).toBeNull();
+
   fireEvent.click(view.getByRole("tab", { name: "Sharing" }));
 
   expect(view.getByText("Remote container info is unavailable.")).toBeTruthy();

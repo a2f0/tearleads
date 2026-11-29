@@ -75,7 +75,12 @@ export interface ExplorerContainerInfoPanelProps {
   shareScope: ExplorerShareScope;
 }
 
-export type ContainerInfoTabId = "general" | "sharing" | "security" | "sync";
+export type ContainerInfoTabId =
+  | "general"
+  | "icon"
+  | "sharing"
+  | "security"
+  | "sync";
 
 export type ExplorerShareSubjectType =
   ExplorerContainerInfoGrant["subjectType"];

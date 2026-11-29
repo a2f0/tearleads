@@ -126,6 +126,7 @@ function areSummaryListsEqual(
       leftSummary.documentId === rightSummary.documentId &&
       leftSummary.containerId === rightSummary.containerId &&
       leftSummary.documentKind === rightSummary.documentKind &&
+      (leftSummary.icon ?? null) === (rightSummary.icon ?? null) &&
       leftSummary.createdAt === rightSummary.createdAt &&
       leftSummary.effectiveAccessLevel === rightSummary.effectiveAccessLevel &&
       leftSummary.title === rightSummary.title &&

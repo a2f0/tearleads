@@ -396,22 +396,20 @@ its own.
 
 ### Host-controlled mutation admission
 
-`DocumentMutationGuard` and `DocumentMutationOptions` are named SDK root type
-exports. Pass `{ stillCurrent: () => current }` as the final optional argument
-to `addRow(fields, options)`, `updateRowFields(id, patch, options)`, or
-`removeRow(id, options)`. `setStructuredFields(kind, patch, options)` accepts the
-same guard alongside its existing `deferRemoteSync` option. Row methods accept
-only the admission guard; they do not acquire deferred-sync behavior.
+`DocumentMutationGuard` and `DocumentMutationOptions` are named SDK root types.
+Pass `{ stillCurrent: () => current }` as the optional final argument to
+`addRow(fields, options)`, `updateRowFields(id, patch, options)`,
+`removeRow(id, options)`, or `setIcon(icon, options)`. `setStructuredFields`
+takes the same guard with `deferRemoteSync`; the others take only the guard.
 
 `stillCurrent` must be synchronous and side-effect-free. The store checks it
-after readiness and again when its real local write queue admits the operation,
-before Loro mutation or a pending-delta flush, including an empty structured
-patch. False makes that operation a no-op. A thrown predicate also refuses,
-reports through existing write-failure diagnostics, and leaves the queue usable.
-`addRow` resolves `null` when refused or when store initialization fails, so a
-non-null id means the row was applied (a save failure after applying still
-returns the id and sets `hasUnsavedLocalEdits()`); the other methods resolve
-void as before. Store facades forward the guard unchanged.
+after readiness and when the local write queue admits the operation, before
+Loro mutation or a pending-delta flush, including an empty structured patch.
+False makes that operation a no-op; a thrown predicate refuses and reports via
+write-failure diagnostics while leaving the queue usable. `addRow` resolves
+`null` when refused or unready (a save failure after applying still returns the
+id and sets `hasUnsavedLocalEdits()`), `setIcon` resolves `boolean`, and the
+remaining methods resolve `void`. Store facades forward the guard unchanged.
 
 Guarded structured writes neither publish optimistically nor participate in
 field-write coalescing: a later refused write cannot suppress an earlier valid

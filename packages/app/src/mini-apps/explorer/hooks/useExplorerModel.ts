@@ -106,6 +106,7 @@ interface ExplorerModel {
   selectDocumentProjection: ExplorerPanelState["selectDocumentProjection"];
   selection: ExplorerSelectionState;
   selectedDocumentStartsInEditMode: boolean;
+  setDocumentIcon: ExplorerPanelState["setDocumentIcon"];
   unlinkDocument: ExplorerDocumentMutationAction;
 }
 
@@ -243,6 +244,7 @@ export function useExplorerModel(
     selectedDocumentLinkedContainerIds,
     selectedDocumentLinkTargetOptions,
     selectedDocumentMoveTargetOptions,
+    setDocumentIcon,
     unlinkDocument,
   } = useExplorerPanelState({
     folderState,
@@ -416,6 +418,7 @@ export function useExplorerModel(
     selectDocumentProjection,
     selection,
     selectedDocumentStartsInEditMode,
+    setDocumentIcon,
     unlinkDocument,
   };
 }

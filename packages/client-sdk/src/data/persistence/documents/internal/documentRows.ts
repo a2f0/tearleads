@@ -27,6 +27,7 @@ import { CLEARED_DOCUMENT_SYNC_FAILURE } from "../records/documentSyncFailurePer
 import type { StoredDocumentRecord } from "../types";
 import {
   getProjectionDocumentKind,
+  getProjectionIcon,
   getProjectionText,
   getProjectionTitle,
   getProjectionUpdatedAt,
@@ -109,6 +110,7 @@ async function saveDocumentProjectionRows(input: {
     documentId: document.documentId,
     containerId: document.containerId,
     documentKind: document.documentKind ?? DEFAULT_DOCUMENT_KIND,
+    icon: document.icon && document.icon.length > 0 ? document.icon : null,
     title: document.title ?? deriveStoredDocumentTitle(document.text),
     updatedAt,
   };
@@ -277,6 +279,7 @@ export async function saveDocumentRowsBatch(input: {
     documentId: document.documentId,
     containerId: document.containerId,
     documentKind: document.documentKind ?? DEFAULT_DOCUMENT_KIND,
+    icon: document.icon && document.icon.length > 0 ? document.icon : null,
     title: document.title ?? deriveStoredDocumentTitle(document.text),
     updatedAt,
   }));
@@ -321,16 +324,17 @@ export async function saveDocumentRowsBatch(input: {
 function didStoredDocumentContentChange(
   existing: Pick<
     StoredDocumentRecord,
-    "documentKind" | "snapshotEndVersion" | "text" | "title"
+    "documentKind" | "icon" | "snapshotEndVersion" | "text" | "title"
   > | null,
   next: Pick<
     StoredDocumentRecord,
-    "documentKind" | "snapshotEndVersion" | "text" | "title"
+    "documentKind" | "icon" | "snapshotEndVersion" | "text" | "title"
   >,
 ): boolean {
   return (
     existing === null ||
     existing.documentKind !== (next.documentKind ?? DEFAULT_DOCUMENT_KIND) ||
+    (existing.icon || null) !== (next.icon || null) ||
     existing.snapshotEndVersion !== next.snapshotEndVersion ||
     existing.text !== next.text ||
     existing.title !== (next.title ?? deriveStoredDocumentTitle(next.text))
@@ -353,6 +357,7 @@ export async function resolveDocumentSaveTimestamp(input: {
     .select({
       snapshotEndVersion: documents.snapshotEndVersion,
       documentKind: documentProjection.documentKind,
+      icon: documentProjection.icon,
       text: documentProjectionText.text,
       title: documentProjection.title,
       updatedAt: documentProjection.updatedAt,
@@ -382,6 +387,7 @@ export async function resolveDocumentSaveTimestamp(input: {
             existing.updatedAt != null
               ? {
                   documentKind: existing.documentKind,
+                  icon: existing.icon,
                   text: existing.text,
                   title: existing.title,
                   updatedAt: existing.updatedAt,
@@ -402,6 +408,7 @@ export function documentSaveTimestampFrom(
   existing: {
     projection: {
       documentKind: StoredDocumentKind;
+      icon: string | null;
       text: string | null;
       title: string;
       updatedAt: string;
@@ -416,6 +423,7 @@ export function documentSaveTimestampFrom(
     existing
       ? {
           documentKind: getProjectionDocumentKind(existingProjection),
+          icon: getProjectionIcon(existingProjection),
           snapshotEndVersion: existing.snapshotEndVersion,
           text: getProjectionText(existingProjection),
           title: getProjectionTitle(existingProjection),

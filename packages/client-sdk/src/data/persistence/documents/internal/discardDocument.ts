@@ -61,6 +61,9 @@ function buildDiscardShellDocument(
     ...(existingDocument.documentKind === undefined
       ? {}
       : { documentKind: existingDocument.documentKind }),
+    ...(existingDocument.icon === undefined
+      ? {}
+      : { icon: existingDocument.icon }),
     ...(existingDocument.title === undefined
       ? {}
       : { title: existingDocument.title }),

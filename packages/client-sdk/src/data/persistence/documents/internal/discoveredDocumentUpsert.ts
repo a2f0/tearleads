@@ -61,6 +61,7 @@ function nextDiscoveredDocument(
     id: localId,
     documentId: input.documentId,
     documentKind: existingDocument?.documentKind ?? DEFAULT_DOCUMENT_KIND,
+    icon: existingDocument?.icon ?? null,
     text: existingDocument?.text ?? "",
     title: existingDocument?.title ?? DISCOVERED_DOCUMENT_PLACEHOLDER_TITLE,
     snapshotEndVersion: existingDocument?.snapshotEndVersion ?? "",

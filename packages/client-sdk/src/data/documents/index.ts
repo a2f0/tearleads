@@ -2,6 +2,11 @@ export type { AttachmentRemovalMarker } from "./attachmentRemovalMarkerMachine";
 export * from "./documentConstants";
 export * from "./documentContent";
 export {
+  normalizeStoredDocumentIcon,
+  readStoredDocumentIcon,
+  writeStoredDocumentIcon,
+} from "./documentIcon";
+export {
   createDocumentProjectorRegistry,
   type DocumentClientProjectionDefinition,
   type DocumentClientProjectionDeleteInput,

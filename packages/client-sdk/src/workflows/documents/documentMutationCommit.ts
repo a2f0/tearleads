@@ -4,6 +4,7 @@ import {
   DEFAULT_DOCUMENT_KIND,
 } from "../../data/documents/documentConstants";
 import { serializeDocumentAttachmentNames } from "../../data/documents/documentContent";
+import { readStoredDocumentIcon } from "../../data/documents/documentIcon";
 import {
   type DocumentProjectorRegistry,
   type DocumentProjectorRegistryInput,
@@ -137,6 +138,15 @@ function resolveStoredDocumentPullState(input: {
   return { pullContinuation: input.currentRecord?.pullContinuation ?? null };
 }
 
+function resolveStoredDocumentIcon(
+  patch: Partial<StoredDocumentRecord>,
+  currentDoc: DocumentContentState,
+): string | null {
+  return Object.hasOwn(patch, "icon")
+    ? (patch.icon ?? null)
+    : readStoredDocumentIcon(currentDoc);
+}
+
 function buildStoredDocumentRecord(input: {
   containerId?: string | null | undefined;
   currentDoc: DocumentContentState;
@@ -186,6 +196,7 @@ function buildStoredDocumentRecord(input: {
       securityContextChanged,
     ),
     documentKind: patch.documentKind ?? documentState.documentKind,
+    icon: resolveStoredDocumentIcon(patch, currentDoc),
     documentManifestBundle: resolveNullableDocumentRuntimeField(
       patch,
       "documentManifestBundle",

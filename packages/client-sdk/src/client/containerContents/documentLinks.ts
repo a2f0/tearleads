@@ -83,9 +83,11 @@ function openContainerDocument(
     input.initialText,
     input.initialDocumentKind,
     {
+      createIfMissing: input.createIfMissing,
       deferInitialUpdate: input.deferInitialUpdate,
       initialRows: input.initialRows,
       initialStructuredFields: input.initialStructuredFields,
+      remoteSyncMode: input.remoteSyncMode,
     },
   );
 }
