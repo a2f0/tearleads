@@ -5,7 +5,7 @@ import type {
   DomainScope,
   StoredDocumentKind,
 } from "@tearleads/client-sdk";
-import { useCallback, useEffect, useRef } from "react";
+import { useCallback, useRef } from "react";
 
 export interface SetExplorerDocumentIconInput {
   readonly containerId: string | null;
@@ -44,10 +44,7 @@ export function useSetExplorerDocumentIcon(params: {
     mergeDocumentSummary,
   } = params;
   const domainScopeRef = useRef(domainScope);
-
-  useEffect(() => {
-    domainScopeRef.current = domainScope;
-  }, [domainScope]);
+  domainScopeRef.current = domainScope;
 
   return useCallback(
     async (

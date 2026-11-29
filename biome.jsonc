@@ -15,6 +15,7 @@
       // Generated, fully inlined, and neither formatted nor linted below: do
       // not read it at all rather than warn about its size as the API grows.
       "!!packages/validators/src/operation/generatedOpenApi.ts",
+      "!!packages/app/src/components/icons/generatedBundledIcons.json",
       "!!packages/app/src/components/icons/generatedBundledIcons.ts",
       "!!packages/app/src/components/icons/generatedBundledIconSlugs.ts"
     ]

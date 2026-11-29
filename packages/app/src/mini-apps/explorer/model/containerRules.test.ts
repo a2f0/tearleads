@@ -10,6 +10,7 @@ import {
   canCreateStructuredDocumentInContainerByRules,
   canLinkDocumentIntoContainerByRules,
   canLinkDocumentOutByRules,
+  canManageContainerIcon,
   canMoveContainerByRules,
   canMoveDocumentOutByRules,
   canRenameContainerByRules,
@@ -453,4 +454,37 @@ test("rules are disabled when the configuration flags are absent for a slot", ()
   expect(canUploadToContainerByRules(rulesContext, unknownSlotContainer)).toBe(
     true,
   );
+});
+
+test("canManageContainerIcon requires admin access on a non-system, non-read-only folder", () => {
+  const userFolder = containerNode({
+    effectiveAccessLevel: "admin",
+    id: "user-folder",
+  });
+  expect(canManageContainerIcon(userFolder, false)).toBe(true);
+  // Folders inside Trash (read-only) keep their icons immutable even for admins.
+  expect(canManageContainerIcon(userFolder, true)).toBe(false);
+  expect(
+    canManageContainerIcon(
+      containerNode({ effectiveAccessLevel: "write", id: "write-folder" }),
+      false,
+    ),
+  ).toBe(false);
+  expect(
+    canManageContainerIcon(
+      containerNode({ effectiveAccessLevel: "read", id: "read-folder" }),
+      false,
+    ),
+  ).toBe(false);
+  expect(
+    canManageContainerIcon(
+      containerNode({
+        effectiveAccessLevel: "admin",
+        id: "trash-folder",
+        systemSlot: TRASH_SLOT,
+      }),
+      false,
+    ),
+  ).toBe(false);
+  expect(canManageContainerIcon(undefined, false)).toBe(false);
 });

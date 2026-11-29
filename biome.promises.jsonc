@@ -23,6 +23,7 @@
       // Generated contracts are verified by lint:openapi. Exclude this file
       // from type scanning to avoid Biome's generated-type count limit.
       "!!packages/validators/src/operation/generatedOpenApi.ts",
+      "!!packages/app/src/components/icons/generatedBundledIcons.json",
       "!!packages/app/src/components/icons/generatedBundledIcons.ts",
       "!!packages/app/src/components/icons/generatedBundledIconSlugs.ts"
     ]

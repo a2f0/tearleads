@@ -62,5 +62,6 @@ packages/app-web/dist-demo/
 formal/lean/.lake/
 
 # Generated Phosphor icon catalog (built from @phosphor-icons/react)
+packages/app/src/components/icons/generatedBundledIcons.json
 packages/app/src/components/icons/generatedBundledIcons.ts
 packages/app/src/components/icons/generatedBundledIconSlugs.ts

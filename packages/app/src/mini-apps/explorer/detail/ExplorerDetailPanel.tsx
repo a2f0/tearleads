@@ -26,7 +26,7 @@ import type { ExplorerAttributionProfileHydrationRequester } from "../hooks/expl
 import type { ExplorerUploadManager } from "../hooks/useExplorerUploadManager";
 import type { OpenInlineDocument } from "../hooks/useInlineDocumentAction";
 import {
-  canAdminContainerNode,
+  canManageContainerIcon,
   canWriteContainerNode,
 } from "../model/containerRules";
 import type { ExplorerRoute } from "../routes";
@@ -323,13 +323,10 @@ function renderExplorerRouteDetail(
     );
     return (
       <ExplorerContainerInfoPanel
-        // Only a container admin may change the icon, and app-managed system
-        // folders (Trash, Contacts) or trashed folders keep their icons read-only.
-        canManageIcon={
-          canAdminContainerNode(infoNode) &&
-          !infoNode?.systemSlot &&
-          !isContainerReadOnly(params, infoNode?.id)
-        }
+        canManageIcon={canManageContainerIcon(
+          infoNode,
+          isContainerReadOnly(params, infoNode?.id),
+        )}
         containerIcon={infoNode?.icon ?? null}
         containerId={route.containerId}
         containerName={infoNode?.name}

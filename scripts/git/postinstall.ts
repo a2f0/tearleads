@@ -12,6 +12,7 @@
 // postinstall never fails the install.
 
 import { existsSync } from "node:fs";
+import { createRequire } from "node:module";
 import { join } from "node:path";
 
 interface HooksCheck {
@@ -143,11 +144,17 @@ function inCi(): boolean {
 function ensureAppBundledIcons(): void {
   const appDir = join(root, "packages/app");
   const generator = join(appDir, "scripts/generateBundledIcons.ts");
-  const phosphorPackage = join(
-    appDir,
-    "node_modules/@phosphor-icons/react/package.json",
-  );
-  if (!existsSync(generator) || !existsSync(phosphorPackage)) {
+  if (!existsSync(generator)) {
+    return;
+  }
+  try {
+    createRequire(join(appDir, "package.json")).resolve(
+      "@phosphor-icons/react/package.json",
+    );
+  } catch {
+    warn(
+      "skipping app bundled icon catalog generation because @phosphor-icons/react is not installed",
+    );
     return;
   }
   const result = Bun.spawnSync({
@@ -157,8 +164,15 @@ function ensureAppBundledIcons(): void {
     stderr: "pipe",
   });
   if (result.exitCode !== 0) {
+    const stderrTail = result.stderr
+      .toString()
+      .trim()
+      .split("\n")
+      .filter((line) => line.length > 0)
+      .slice(-5);
     warn(
       "generating the app bundled icon catalog failed; run bun run generate:icons",
+      stderrTail,
     );
   }
 }

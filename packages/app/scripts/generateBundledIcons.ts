@@ -9,6 +9,10 @@ interface GeneratedBundledIconEntry {
   readonly slug: string;
 }
 
+const CATALOG_JSON_ARTIFACT = new URL(
+  "../src/components/icons/generatedBundledIcons.json",
+  import.meta.url,
+);
 const CATALOG_OUTPUT_ARTIFACT = new URL(
   "../src/components/icons/generatedBundledIcons.ts",
   import.meta.url,
@@ -114,11 +118,28 @@ function renderGeneratedSource(
     "  lightPath: string,",
     "];",
     "",
-    "export const GENERATED_BUNDLED_ICONS: readonly GeneratedBundledIconTuple[] = [",
+    "const GENERATED_BUNDLED_ICONS: readonly GeneratedBundledIconTuple[] = [",
     ...rows,
     "];",
     "",
+    "export function loadGeneratedBundledIcons(): Promise<readonly GeneratedBundledIconTuple[]> {",
+    "  return Promise.resolve(GENERATED_BUNDLED_ICONS);",
+    "}",
+    "",
   ].join("\n");
+}
+
+function renderGeneratedJson(
+  entries: ReadonlyArray<GeneratedBundledIconEntry>,
+): string {
+  return JSON.stringify(
+    entries.map((entry) => [
+      entry.slug,
+      entry.label,
+      entry.regularPath,
+      entry.lightPath,
+    ]),
+  );
 }
 
 function renderGeneratedSlugsSource(
@@ -139,6 +160,10 @@ if (process.argv.slice(2).length > 0) {
 
 const entries = loadPhosphorEntries();
 const outputs = [
+  {
+    artifact: CATALOG_JSON_ARTIFACT,
+    expectedSource: renderGeneratedJson(entries),
+  },
   {
     artifact: CATALOG_OUTPUT_ARTIFACT,
     expectedSource: renderGeneratedSource(entries),

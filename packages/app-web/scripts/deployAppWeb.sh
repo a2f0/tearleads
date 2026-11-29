@@ -120,6 +120,8 @@ stage_assets() {
   Cache-Control: no-cache
 /chunk-*
   Cache-Control: public, max-age=31536000, immutable
+/bundled-icons-*.json
+  Cache-Control: public, max-age=31536000, immutable
 HEADERS
   # The app host names the iOS app for its saved passwords. Apple fetches the
   # file without redirects and reads it as JSON; it has no extension to give

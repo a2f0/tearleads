@@ -1,5 +1,6 @@
 import { IconContext, type IconProps } from "@phosphor-icons/react";
-import { type ComponentType, useContext, useEffect, useState } from "react";
+import { type ComponentType, useContext, useEffect } from "react";
+import { useTearleadsExternalValue } from "../../providers/sdk/useTearleadsSubscription";
 import { GENERATED_BUNDLED_ICON_SLUGS_CSV } from "./generatedBundledIconSlugs";
 import type { GeneratedBundledIconTuple } from "./generatedBundledIcons";
 
@@ -85,8 +86,9 @@ export function loadBundledIconCatalog(): Promise<BundledIconCatalog> {
   }
 
   const load = import("./generatedBundledIcons")
-    .then(({ GENERATED_BUNDLED_ICONS }) => {
-      const icons = GENERATED_BUNDLED_ICONS.map(toDescriptor);
+    .then(({ loadGeneratedBundledIcons }) => loadGeneratedBundledIcons())
+    .then((tuples) => {
+      const icons = tuples.map(toDescriptor);
       const bySlug = new Map(icons.map((icon) => [icon.slug, icon]));
       const catalog: BundledIconCatalog = { bySlug, icons };
       setCatalogState({ catalog, status: "ready" });
@@ -101,20 +103,17 @@ export function loadBundledIconCatalog(): Promise<BundledIconCatalog> {
 }
 
 export function useBundledIconCatalog(): BundledIconCatalogState {
-  const [state, setState] = useState<BundledIconCatalogState>(
+  const state = useTearleadsExternalValue(
+    subscribeBundledIconCatalog,
     getBundledIconCatalogSnapshot,
   );
 
   useEffect(() => {
-    const sync = () => setState(getBundledIconCatalogSnapshot());
-    const unsubscribe = subscribeBundledIconCatalog(sync);
-    sync();
     // Only auto-start from idle; a failed load stays in error until the user
     // explicitly retries so remounting virtual rows cannot hammer a failed chunk.
     if (getBundledIconCatalogSnapshot().status === "idle") {
       void loadBundledIconCatalog().catch(() => undefined);
     }
-    return unsubscribe;
   }, []);
 
   return state;
