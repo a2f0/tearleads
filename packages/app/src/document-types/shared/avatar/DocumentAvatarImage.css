@@ -1,5 +1,6 @@
 .document-avatar {
   --document-avatar-size: 32px;
+  --document-avatar-glyph-ratio: 0.6;
 
   display: inline-flex;
   flex: 0 0 auto;
@@ -15,7 +16,7 @@
   color: var(--color-dark);
   font-size: calc(
     var(--document-avatar-size) *
-    var(--mini-app-item-avatar-glyph-ratio, 0.6)
+    var(--document-avatar-glyph-ratio)
   );
 }
 

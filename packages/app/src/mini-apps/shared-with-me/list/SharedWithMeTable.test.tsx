@@ -254,6 +254,8 @@ test("applies shared inline and summary item icon classes in wide and folded lay
         "clientWidth",
         originalClientWidth,
       );
+    } else {
+      delete (HTMLElement.prototype as { clientWidth?: number }).clientWidth;
     }
   }
 });

@@ -12,7 +12,6 @@
 :root {
   --mini-app-item-icon-color: currentColor;
   --mini-app-item-icon-opacity: var(--opacity-icon, 0.6);
-  --mini-app-item-avatar-glyph-ratio: 0.6;
 
   /* Regular (`rows`) view: inline glyphs floor at 16px and row visuals
      (avatars, blob thumbnails) floor at 20px in windowed mode (where 1rem is
