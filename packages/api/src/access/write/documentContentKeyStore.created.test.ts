@@ -29,10 +29,8 @@ import {
   assertDocumentKekTargetsCurrent,
   resolveCurrentDocumentKekTargets,
 } from "../read/documentKekTargets";
-import {
-  getCurrentDocumentHeadWithLinks,
-  storedDocumentHeadWithLinks,
-} from "../shared/internal/accessManifestHeadReads";
+import { getCurrentDocumentHeadWithLinks } from "../shared/internal/accessManifestHeadReads";
+import { storedDocumentHeadWithLinks } from "../shared/internal/accessManifestStore";
 import {
   storeVerifiedAccessManifest,
   storeVerifiedAccessManifestInTransaction,
@@ -127,7 +125,7 @@ async function storeFirstBundle(
         linkSetManifestHash: targets.linkSetManifestHash,
         targetHash: targets.documentKeyTargetHash,
         targets: targetEnvelopes(targets),
-        ...(input.asCreate ? { documentInsertedInTransaction: true } : {}),
+        ...(input.asCreate ? { carried: { kind: "identifierInserted" } } : {}),
       },
       tx,
     ),

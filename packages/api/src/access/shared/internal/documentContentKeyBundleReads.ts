@@ -95,7 +95,9 @@ export async function loadLatestDocumentContentKeyEpochRow(
     rows.set(documentId, row);
   }
   try {
-    return await row;
+    // A copy per caller: nothing one reader does to its row reaches the next.
+    const kept = await row;
+    return kept && { ...kept };
   } catch (error) {
     // A failed read is not kept: the next reader selects again.
     if (rows.get(documentId) === row) rows.delete(documentId);

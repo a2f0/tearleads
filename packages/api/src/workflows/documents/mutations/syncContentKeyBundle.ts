@@ -57,7 +57,9 @@ export async function resolveSyncContentKeyBundle(input: {
             input.request.contentKeyBundle,
           ),
           resolvedTargets: input.lockedTargets,
-          createdBundle: input.createdBundle,
+          carried: input.createdBundle
+            ? { bundle: input.createdBundle, kind: "created" }
+            : { kind: "none" },
         },
         input.executor,
       ),

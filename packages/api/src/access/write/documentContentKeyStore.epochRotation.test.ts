@@ -203,7 +203,7 @@ test("storeDocumentContentKeyBundle requires a new content key epoch after conta
           targetHash: rekeyedTargets.documentKeyTargetHash,
           targets: rotatedEnvelopes,
           // A real older bundle is not the requested new epoch: read afresh.
-          createdBundle,
+          carried: { bundle: createdBundle, kind: "created" },
         },
         executor,
       ),

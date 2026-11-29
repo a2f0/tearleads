@@ -335,7 +335,7 @@ async function persistCreatedDocumentArtifacts(
       ),
       // `insertCreatedDocumentRow` inserted this document's row above, and
       // the manifest store kept the head and links it wrote for it.
-      documentInsertedInTransaction: true,
+      carried: { kind: "identifierInserted" },
     },
     input.executor,
   );

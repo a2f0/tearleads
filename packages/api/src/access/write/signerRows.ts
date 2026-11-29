@@ -1,1 +1,1 @@
-export { rememberInsertedUserIdentity } from "../shared/internal/signerRows";
+export { insertUserReturningIdentity } from "../shared/internal/signerRows";

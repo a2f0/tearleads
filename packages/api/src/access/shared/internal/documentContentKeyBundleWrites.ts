@@ -6,6 +6,7 @@ import {
 } from "@tearleads/api-shared/schema";
 import { DOCUMENT_SYNC_ERROR_CODES } from "@tearleads/validators/response";
 import { and, eq, notExists, sql } from "drizzle-orm";
+import type { ContentKeyStoreCarriedState } from "./contentKeyStoreTypes";
 import {
   documentContentKeyTargetColumns,
   forgetLatestDocumentContentKeyEpochs,
@@ -26,18 +27,25 @@ export interface StoreDocumentContentKeyBundleInput {
    * It opens a new epoch; at an existing epoch it must equal the stored one.
    */
   readonly contentKeyCommitment: string;
-  /** Genuine immediate-create result, with no intervening bundle writes. */
-  readonly createdBundle?: StoredDocumentContentKeyBundle | undefined;
-  readonly documentId: string;
   /**
-   * This transaction inserted the document's row, so the document should
-   * have no content-key epochs: purge deletes a document's epochs before its
-   * row, under the head lock, and every bundle write first resolves the
-   * document's head, which no other transaction can see before this one
-   * commits. The store checks rather than assumes it
-   * (`insertFirstDocumentContentKeyEpochRow`).
+   * What the caller's transaction already knows of the document's bundles;
+   * `none` when absent.
+   *
+   * `created`: the genuine immediate-create result, with no intervening
+   * bundle writes. One for another document is ignored.
+   *
+   * `identifierInserted`: this transaction inserted the document's row, so
+   * the document should have no content-key epochs: purge deletes a
+   * document's epochs before its row, under the head lock, and every bundle
+   * write first resolves the document's head, which no other transaction can
+   * see before this one commits. The store checks rather than assumes it
+   * (`insertFirstDocumentContentKeyEpochRow`), and resolves the targets from
+   * the head and links the transaction's manifest store kept.
    */
-  readonly documentInsertedInTransaction?: boolean | undefined;
+  readonly carried?:
+    | ContentKeyStoreCarriedState<StoredDocumentContentKeyBundle>
+    | undefined;
+  readonly documentId: string;
   readonly contentKeyEpoch: number;
   readonly linkSetManifestHash: string;
   /** Targets this transaction resolved under its locks; see `assertDocumentKekTargetsCurrent`. */

@@ -10,8 +10,8 @@ import {
 import {
   type DocumentHeadWithLinks,
   getCurrentDocumentHeadWithLinks,
-  storedDocumentHeadWithLinks,
 } from "./accessManifestHeadReads";
+import { storedDocumentHeadWithLinks } from "./accessManifestStore";
 import { resolveCurrentContainerKekTargetsWithPathsMapped } from "./containerKekTargets";
 import { assertExpectedTargetHashCurrent } from "./contentKeyTargetPolicy";
 

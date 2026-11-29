@@ -26,6 +26,7 @@ import {
 } from "../read/accessManifestStore";
 import {
   regenerateAccessManifestProjections,
+  storeVerifiedAccessEventInTransaction,
   storeVerifiedAccessManifest,
   storeVerifiedAccessManifestInTransaction,
 } from "./accessManifestStore";
@@ -287,4 +288,29 @@ test("a transaction reads back the manifest bundle it inserted without a stateme
   // The memoized bundle is the one a read of the stored rows converts.
   expect(inserted).toEqual(stored);
   expect(await readInTransaction(true)).toEqual(stored);
+});
+
+test("a manifest stored over an event another transaction stored is read back", async () => {
+  const verifiedManifest = await createVerifiedAccessManifest({
+    dependencyManifestHashes: [hashOfChar("6")],
+  });
+  const { manifestHash } = verifiedManifest;
+  // The event is committed first, as an attachment binding's event is.
+  await db.transaction((tx) =>
+    storeVerifiedAccessEventInTransaction(verifiedManifest.event, tx),
+  );
+
+  const read = await db.transaction(async (tx) => {
+    await storeVerifiedAccessManifestInTransaction({ verifiedManifest }, tx);
+    const counter = { statements: 0 };
+    const bundle = await withDatabaseStatementCounter(counter, () =>
+      getAccessManifestBundle(manifestHash, tx),
+    );
+    // The manifest row is this transaction's, the event row is not: a purge
+    // could delete it, so the bundle is not kept and the read selects.
+    expect(counter.statements).toBe(1);
+    return bundle;
+  });
+  expect(read?.event.eventHash).toBe(verifiedManifest.event.eventHash);
+  expect(read).toEqual(await getAccessManifestBundle(manifestHash, db));
 });

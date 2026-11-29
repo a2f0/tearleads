@@ -182,7 +182,7 @@ async function validateCurrentTargetsForBundle(
         documentId: input.documentId,
         expectedTargetHash: input.targetHash,
         // A create stored the document's head and links moments ago.
-        useStoredLinkSetHead: input.documentInsertedInTransaction,
+        useStoredLinkSetHead: input.carried?.kind === "identifierInserted",
       },
       executor,
       input.resolvedTargets,
@@ -313,16 +313,15 @@ export async function storeDocumentContentKeyBundleInTransaction(
   );
 }
 
-/** A create's own row insert takes precedence: it has no earlier bundle. */
+/** The input's carried state; a created bundle of another document is none. */
 function carriedState(
   input: StoreDocumentContentKeyBundleInput,
 ): ContentKeyStoreCarriedState<StoredDocumentContentKeyBundle> {
-  if (input.documentInsertedInTransaction) {
-    return { kind: "identifierInserted" };
-  }
-  return input.createdBundle?.documentId === input.documentId
-    ? { bundle: input.createdBundle, kind: "created" }
-    : { kind: "none" };
+  const carried = input.carried ?? { kind: "none" };
+  return carried.kind === "created" &&
+    carried.bundle.documentId !== input.documentId
+    ? { kind: "none" }
+    : carried;
 }
 
 /**

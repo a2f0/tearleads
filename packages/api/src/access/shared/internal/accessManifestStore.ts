@@ -7,13 +7,18 @@ import {
   accessManifestHeads,
   accessManifests,
 } from "@tearleads/api-shared/schema";
-import type {
-  AnyVerifiedAccessManifest,
-  VerifiedAccessEvent,
+import {
+  type AnyVerifiedAccessManifest,
+  compareCanonicalStrings,
+  type VerifiedAccessEvent,
+  type VerifiedDocumentLinkSetManifest,
 } from "@tearleads/crypto";
 import { eq, lt } from "drizzle-orm";
 import { canonicalJsonEquals } from "../../../utils/canonicalJson";
-import { recordTransactionLock } from "../../../utils/transactionLocks";
+import {
+  recordTransactionLock,
+  transactionHoldsLock,
+} from "../../../utils/transactionLocks";
 import { insertAccessEvent } from "./accessEventStore";
 import { rememberInsertedAccessManifestBundle } from "./accessManifestBundleReads";
 import {
@@ -22,9 +27,8 @@ import {
   toStoredAccessManifestHead,
 } from "./accessManifestHeadLocks";
 import {
-  forgetStoredDocumentHeads,
+  type DocumentHeadWithLinks,
   loadCurrentAccessManifestHead,
-  noteStoredDocumentHeadWithLinks,
 } from "./accessManifestHeadReads";
 import {
   accessManifestReferencedHeads,
@@ -39,6 +43,7 @@ import {
   replaceAccessManifestContainerGrantProjection,
   replaceAccessManifestDocumentLinkProjection,
 } from "./accessManifestProjections";
+import { isCanonicalStoredUuid } from "./canonicalStoredUuid";
 import { selectOneOrThrow } from "./selectOneOrThrow";
 
 interface StoreVerifiedAccessManifestInput {
@@ -219,6 +224,88 @@ async function advanceAccessManifestHead(
   }
 
   return currentHead;
+}
+
+const storedDocumentHeadsByTransaction = new WeakMap<
+  DatabaseSession,
+  Map<string, DocumentHeadWithLinks>
+>();
+
+/**
+ * Called once the store has written a document link-set manifest's links
+ * and head: keep what `getCurrentDocumentHeadWithLinks`
+ * would now read, or drop what was kept for that document. It is kept only
+ * when the head the store returned names the stored manifest and this
+ * transaction holds that head exclusively (it inserted or advanced the row,
+ * or locked it), so no other transaction can move it, and the manifest's
+ * link rows are the ones the store just wrote from its link set. UUID
+ * columns print canonically, so a link set spelled otherwise is not kept.
+ * Private to this module: only the store below can put a head here, and one
+ * is never carried from one transaction to another.
+ */
+function noteStoredDocumentHeadWithLinks(
+  executor: DatabaseSession,
+  manifestHash: string,
+  state: VerifiedDocumentLinkSetManifest["state"],
+  head: StoredAccessManifestHead,
+): void {
+  const { documentId, linkedContainerIds } = state;
+  let stored = storedDocumentHeadsByTransaction.get(executor);
+  if (
+    head.objectKind !== "document" ||
+    head.objectId !== documentId ||
+    head.manifestHash !== manifestHash ||
+    !linkedContainerIds.every(isCanonicalStoredUuid) ||
+    !transactionHoldsLock(
+      executor,
+      accessManifestHeadLockKey("document", documentId),
+      "exclusive",
+    )
+  ) {
+    stored?.delete(documentId);
+    return;
+  }
+  if (!stored) {
+    stored = new Map();
+    storedDocumentHeadsByTransaction.set(executor, stored);
+  }
+  stored.set(documentId, {
+    head,
+    links: linkedContainerIds
+      .map((containerId) => ({ manifestHash, documentId, containerId }))
+      .sort((left, right) =>
+        compareCanonicalStrings(left.containerId, right.containerId),
+      ),
+  });
+}
+
+/**
+ * The head and links this transaction's own manifest store wrote for the
+ * document, a copy per caller; `undefined` when it has to read them.
+ */
+export function storedDocumentHeadWithLinks(
+  executor: DatabaseSession,
+  documentId: string,
+): DocumentHeadWithLinks | undefined {
+  const stored = storedDocumentHeadsByTransaction
+    .get(executor)
+    ?.get(documentId);
+  return stored && { head: stored.head, links: [...stored.links] };
+}
+
+/**
+ * Call before a transaction writes or deletes document heads or link rows:
+ * what it kept of them (of one document, or of all) is stale from then on.
+ */
+export function forgetStoredDocumentHeads(
+  executor: DatabaseSession,
+  documentId?: string,
+): void {
+  if (documentId === undefined) {
+    storedDocumentHeadsByTransaction.delete(executor);
+  } else {
+    storedDocumentHeadsByTransaction.get(executor)?.delete(documentId);
+  }
 }
 
 export async function storeVerifiedAccessManifest(
