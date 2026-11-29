@@ -79,23 +79,24 @@ test("restore-matrix-secrets restores directories as folders, .env files and oth
     expect(requests).toBe(0);
     output.stderr.length = 0;
 
-    for (const extra of [[], ["--name", " Secrets "]]) {
+    // A second run never merges into the first; --name names the third.
+    for (const extra of [[], [], ["--name", " Secrets "]]) {
       const argv = ["restore-matrix-secrets", secrets, "--env", "staging"];
       expect(await runCli([...argv, ...extra], context)).toBe(0);
     }
     expect(output.stderr).toEqual([]);
     const leftOut =
       "Left out: 2 comment lines in .env files, 1 hidden entry, 1 symbolic link (not followed).";
-    expect(output.stdout).toEqual([
-      expect.stringMatching(
-        /^Restored 2 \.env files and 3 passcodes in 5 folders to "matrix-secrets" \([^)]+\) on staging\.$/u,
-      ),
-      leftOut,
-      expect.stringMatching(
-        /^Restored 2 \.env files and 3 passcodes in 5 folders to "Secrets" \([^)]+\) on staging\.$/u,
-      ),
-      leftOut,
-    ]);
+    // Each folder ID follows its quoted name.
+    const reports = output.stdout.map((line) =>
+      line.replace(/" \([^)]+\) on /u, '" (ID) on '),
+    );
+    expect(reports).toEqual(
+      ["matrix-secrets", "matrix-secrets (2)", "Secrets"].flatMap((name) => [
+        `Restored 2 .env files and 3 passcodes in 5 folders to "${name}" (ID) on staging.`,
+        leftOut,
+      ]),
+    );
 
     const restored = await readRestoredDocuments(
       apiBaseUrl,
@@ -103,7 +104,7 @@ test("restore-matrix-secrets restores directories as folders, .env files and oth
       rootContainerId,
     );
     expect(restored.folders).toEqual(
-      ["matrix-secrets", "Secrets"]
+      ["matrix-secrets", "matrix-secrets (2)", "Secrets"]
         .flatMap((name) => [
           name,
           `${name}/root`,
@@ -113,8 +114,9 @@ test("restore-matrix-secrets restores directories as folders, .env files and oth
         ])
         .sort(),
     );
-    const inFirst = restored.documents.filter(({ folder }) =>
-      folder.startsWith("matrix-secrets"),
+    const inFirst = restored.documents.filter(
+      ({ folder }) =>
+        folder === "matrix-secrets" || folder.startsWith("matrix-secrets/"),
     );
     expect(
       inFirst.map(({ folder, kind, title }) => `${folder}: ${title} (${kind})`),

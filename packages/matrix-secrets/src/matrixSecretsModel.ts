@@ -11,7 +11,7 @@ export interface MatrixSecretsTree {
 }
 
 export interface MatrixSecretsSkipped {
-  /** Entries named with a leading dot, such as `.DS_Store`, but not `.env`. */
+  /** Entries named with a leading dot: `.DS_Store`, `.git`, `.env`. */
   readonly hidden: number;
   /** Symbolic links, which the reader never follows. */
   readonly links: number;

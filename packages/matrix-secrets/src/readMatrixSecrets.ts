@@ -1,5 +1,5 @@
-import type { Stats } from "node:fs";
-import { lstat, readdir, readFile, realpath, stat } from "node:fs/promises";
+import { constants } from "node:fs";
+import { lstat, open, readdir, realpath, stat } from "node:fs/promises";
 import { basename, join } from "node:path";
 import { isEnvFileName } from "./envFileName";
 import type {
@@ -35,6 +35,8 @@ export interface MatrixSecretsReadOptions {
 }
 
 interface Walk {
+  /** Holds one file at a time: `maxFileBytes` and one byte to tell it grew. */
+  readonly buffer: Uint8Array;
   readonly directory: string;
   entries: number;
   readonly maxEntries: number;
@@ -63,27 +65,53 @@ function decodeText(bytes: Uint8Array): string | null {
   }
 }
 
+// A file swapped for a link after it was listed is refused rather than
+// followed, and a pipe swapped in is opened without waiting for a writer.
+const OPEN_LISTED_FILE =
+  constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK;
+
+/**
+ * Reads a listed file by its descriptor, which is the authority on what it
+ * is, and at most one byte past the limit, so one that grew since it was
+ * listed is caught without being read whole.
+ */
 async function readSecretFile(
   walk: Walk,
   absolute: string,
-  entry: { readonly info: Stats; readonly name: string; readonly path: string },
+  entry: { readonly name: string; readonly path: string },
 ): Promise<MatrixSecretsFile | null> {
-  const { info, name, path } = entry;
-  if (info.size > walk.maxFileBytes) {
-    walk.skipped.tooLarge += 1;
-    return null;
+  const { name, path } = entry;
+  const handle = await open(absolute, OPEN_LISTED_FILE);
+  try {
+    const info = await handle.stat();
+    if (!info.isFile()) {
+      walk.skipped.special += 1;
+      return null;
+    }
+    let length = 0;
+    while (length < walk.buffer.byteLength) {
+      const { bytesRead } = await handle.read(
+        walk.buffer,
+        length,
+        walk.buffer.byteLength - length,
+        null,
+      );
+      if (bytesRead === 0) break;
+      length += bytesRead;
+    }
+    if (length > walk.maxFileBytes) {
+      walk.skipped.tooLarge += 1;
+      return null;
+    }
+    const bytes = walk.buffer.slice(0, length);
+    const modifiedAt = info.mtime.toISOString();
+    const text = decodeText(bytes);
+    if (text === null) return { bytes, kind: "binary", modifiedAt, name, path };
+    const kind = isEnvFileName(name) ? "env" : "text";
+    return { kind, modifiedAt, name, path, text };
+  } finally {
+    await handle.close();
   }
-  const bytes = new Uint8Array(await readFile(absolute));
-  // The file can grow between the size check and the read.
-  if (bytes.byteLength > walk.maxFileBytes) {
-    walk.skipped.tooLarge += 1;
-    return null;
-  }
-  const modifiedAt = info.mtime.toISOString();
-  const text = decodeText(bytes);
-  if (text === null) return { bytes, kind: "binary", modifiedAt, name, path };
-  const kind = isEnvFileName(name) ? "env" : "text";
-  return { kind, modifiedAt, name, path, text };
 }
 
 interface FolderContents {
@@ -98,7 +126,9 @@ async function readEntry(
   name: string,
   into: FolderContents,
 ): Promise<void> {
-  if (name.startsWith(".") && !isEnvFileName(name)) {
+  // Every dot entry, a `.env` file too: metadata such as `._app.env` and
+  // editor swap files such as `.app.env.swp` are named like `.env` files.
+  if (name.startsWith(".")) {
     walk.skipped.hidden += 1;
     return;
   }
@@ -111,8 +141,10 @@ async function readEntry(
     into.folders.push(await readFolder(walk, absolute, name, path));
   } else if (!info.isFile()) {
     walk.skipped.special += 1;
+  } else if (info.size > walk.maxFileBytes) {
+    walk.skipped.tooLarge += 1;
   } else {
-    const file = await readSecretFile(walk, absolute, { info, name, path });
+    const file = await readSecretFile(walk, absolute, { name, path });
     if (file) into.files.push(file);
   }
 }
@@ -137,8 +169,18 @@ async function readFolder(
   return { ...contents, name, path };
 }
 
+function errorCode(error: unknown): unknown {
+  return error instanceof Error && "code" in error ? error.code : undefined;
+}
+
 async function resolveDirectory(directory: string): Promise<string> {
-  const resolved = await realpath(directory).catch(() => null);
+  // Only a missing path is "not found"; a permission or link-loop error
+  // reaches the person as it is.
+  const resolved = await realpath(directory).catch((error: unknown) => {
+    const code = errorCode(error);
+    if (code === "ENOENT" || code === "ENOTDIR") return null;
+    throw error;
+  });
   if (resolved === null) {
     throw new MatrixSecretsReadError(
       "not-found",
@@ -157,19 +199,21 @@ async function resolveDirectory(directory: string): Promise<string> {
 /**
  * Reads a matrix-secrets folder into a tree of folders and files, each
  * sorted by name. It follows a link to the folder itself, but no link inside
- * it, and leaves out hidden entries and files over `maxFileBytes`, counting
- * each in `skipped`.
+ * it, and leaves out every entry named with a leading dot and files over
+ * `maxFileBytes`, counting each in `skipped`.
  */
 export async function readMatrixSecrets(
   directory: string,
   options: MatrixSecretsReadOptions = {},
 ): Promise<MatrixSecretsTree> {
   const resolved = await resolveDirectory(directory);
+  const maxFileBytes = options.maxFileBytes ?? MATRIX_SECRETS_MAX_FILE_BYTES;
   const walk: Walk = {
+    buffer: new Uint8Array(maxFileBytes + 1),
     directory,
     entries: 0,
     maxEntries: options.maxEntries ?? MATRIX_SECRETS_MAX_ENTRIES,
-    maxFileBytes: options.maxFileBytes ?? MATRIX_SECRETS_MAX_FILE_BYTES,
+    maxFileBytes,
     skipped: { hidden: 0, links: 0, special: 0, tooLarge: 0 },
   };
   const root = await readFolder(walk, resolved, basename(resolved), "");

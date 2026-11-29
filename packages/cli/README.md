@@ -259,7 +259,8 @@ Every run makes a new folder; it never merges into an earlier restore. If a
 run stops partway, delete its folder and run the command again. The report
 counts what was left out: comment lines and any other line of a `.env` file
 that is not `NAME=value`, which a `.env` document has no place for, hidden
-entries such as `.DS_Store` or `.git`, symbolic links inside the folder (not
+entries (any name with a leading dot, such as `.DS_Store`, `.git`, or
+`.env`), symbolic links inside the folder (not
 followed), and files over 1 MiB. Reading is done by
 [`@tearleads/matrix-secrets`](../matrix-secrets/README.md).
 

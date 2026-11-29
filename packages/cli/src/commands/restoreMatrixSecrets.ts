@@ -18,6 +18,10 @@ import { createRestoreFolders, partialRestoreError } from "../restoreFolders";
 import { resolveSeedAccount } from "../seedAccount";
 import { apiLabel, requireRecoveryKey, withRecoveryKey } from "./account";
 
+// The root of `/` has no name, and a directory's can be all spaces.
+const DEFAULT_FOLDER_NAME = "matrix-secrets";
+const UNNAMED_FOLDER = "Untitled folder";
+
 interface TreeCounts {
   commentLines: number;
   envFiles: number;
@@ -117,7 +121,9 @@ export async function restoreMatrixSecrets(input: CommandInput): Promise<void> {
         "restore-matrix-secrets",
       );
       const folderName = uniqueFolderName(
-        options.folderName?.trim() || tree.root.name,
+        [options.folderName, tree.root.name]
+          .map((name) => name?.trim() ?? "")
+          .find((name) => name.length > 0) ?? DEFAULT_FOLDER_NAME,
         new Set(
           folders
             .filter((node) => node.parentId === rootId)
@@ -126,7 +132,7 @@ export async function restoreMatrixSecrets(input: CommandInput): Promise<void> {
       );
       try {
         const restored = await createRestoreFolders(session, {
-          childName: (folder) => folder.name,
+          childName: (folder) => folder.name.trim() || UNNAMED_FOLDER,
           children: (folder) => folder.folders,
           folderName,
           root: tree.root,
