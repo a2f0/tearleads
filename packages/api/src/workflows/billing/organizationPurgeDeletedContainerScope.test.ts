@@ -16,6 +16,7 @@ import {
   createOrganizationRequestBody,
   submitCreateOrganization,
 } from "../../../test/helpers/api";
+import { buildMetadataDocumentCreateRequest } from "../../../test/helpers/containerCreateRequests";
 import { buildChildCreateRequest } from "../../../test/helpers/containerMutationArtifactKit";
 import { loadPrincipalPoliciesForContainerPaths } from "../../../test/helpers/containerMutationRotations";
 import { createChildContainer } from "../../../test/helpers/keyingWriterProjectionChild";
@@ -190,4 +191,56 @@ test("shared organization purge clears deleted container key material while reta
   expect(
     await reservationsOf([deletedContainerId, deletedMetadataDocumentId]),
   ).toEqual([]);
+}, 60_000);
+
+test("purging an organization after deleting a folder with metadata document rows keeps its metadata ID retired without re-reserving it", async () => {
+  const owner = createTestUser();
+  await registerAndAuthenticateUsers(owner);
+  const ownerOrgId = await getDefaultOrganizationId(owner.userId);
+  const ownerRoot = await bootstrapRoot(owner);
+
+  const folderId = crypto.randomUUID();
+  const metadataDocumentId = crypto.randomUUID();
+  const containerReq = await buildChildCreateRequest({
+    containerId: folderId,
+    metadataDocumentId,
+    root: ownerRoot,
+    signer: owner,
+  });
+  const metadataReq = await buildMetadataDocumentCreateRequest({
+    containerId: folderId,
+    containerRequest: containerReq,
+    parent: ownerRoot.bundle,
+    signer: owner,
+  });
+  const created = await routeApp.request("/containers/with-metadata-document", {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${owner.token}`,
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify({
+      container: containerReq,
+      metadataDocument: metadataReq,
+    }),
+  });
+  expect(created.status).toBe(200);
+
+  await deleteContainer(db, { containerId: folderId, userId: owner.userId });
+  await purgeOrganization(ownerOrgId);
+
+  expect(
+    await db
+      .select({ id: containerKeyEpochs.id })
+      .from(containerKeyEpochs)
+      .where(eq(containerKeyEpochs.containerId, folderId)),
+  ).toEqual([]);
+  expect(
+    await db
+      .select({ containerId: containerMetadataDocuments.containerId })
+      .from(containerMetadataDocuments)
+      .where(eq(containerMetadataDocuments.documentId, metadataDocumentId)),
+  ).toHaveLength(1);
+  // Retired metadata ID is neither freed nor re-reserved in purged_object_reservations.
+  expect(await reservationsOf([folderId, metadataDocumentId])).toEqual([]);
 }, 60_000);

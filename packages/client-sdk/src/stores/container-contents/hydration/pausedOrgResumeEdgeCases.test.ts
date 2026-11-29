@@ -231,7 +231,8 @@ test("a refused page with hasMore=true still drains later paused-period pages an
       ),
     ).toBe(true);
 
-    // Pass 2: page 2 succeeds; paused-period container on page 2 is recovered
+    // Pass 2: page 2 succeeds; paused-period container on page 2 is recovered,
+    // the refused lane's persisted watermark is rewound behind the page-1 gap,
     // and the resume-reset marker clears cleanly.
     failPage2 = false;
     await hydrateRemoteContainers({ host, state });
@@ -240,6 +241,54 @@ test("a refused page with hasMore=true still drains later paused-period pages an
     expect(
       (await loadPendingOrganizationSyncResumeResets(execSql, scope)).size,
     ).toBe(0);
+    expect(
+      await watermarks.loadWatermark(containerParentSyncLane(pausedRootId)),
+    ).toBeNull();
+
+    // Pass 3: once page1Refused heals on the server, a normal routine crawl
+    // starts from the rewound null cursor (not the pause-era watermark) and
+    // recovers page1Refused and advances the watermark cleanly.
+    const healedRuntime = cachedContainerHydrationRuntime(
+      [page1Good, page1Refused, page2Paused],
+      execSql,
+    );
+    Object.assign(healedRuntime.auth, runtime.auth);
+    Object.assign(healedRuntime.state, runtime.state);
+    Object.assign(healedRuntime, {
+      apiClient: {
+        ...healedRuntime.apiClient,
+        listContainerParentLanes: async (
+          request: ListContainerParentLanesRequest,
+        ) => ({
+          results: request.lanes.map((lane) => ({
+            laneId: lane.laneId,
+            page: {
+              hasMore: false,
+              items:
+                lane.parentId === pausedRootId && !lane.watermark
+                  ? [
+                      { ...page1Good, depth: 1 },
+                      { ...page1Refused, depth: 1 },
+                      { ...page2Paused, depth: 1 },
+                    ]
+                  : [],
+              nextWatermark:
+                lane.parentId === pausedRootId ? page2Watermark : null,
+              tombstones: [],
+            },
+          })),
+        }),
+      },
+    });
+    const healedState = {
+      ...state,
+      runtime: healedRuntime,
+    } as unknown as RemoteContainerHydrationState;
+    await hydrateRemoteContainers({ host, state: healedState });
+    expect(healedState.containersById.has(page1Refused.id)).toBe(true);
+    expect(
+      await watermarks.loadWatermark(containerParentSyncLane(pausedRootId)),
+    ).toEqual(page2Watermark);
   });
 });
 

@@ -121,25 +121,24 @@ export async function deleteContainerWatermarksInTransaction(
   containerIds: ReadonlyArray<string>,
 ): Promise<void> {
   const uniqueContainerIds = Array.from(new Set(containerIds));
-  if (uniqueContainerIds.length === 0) {
-    return;
-  }
-  const parentLaneIds = uniqueContainerIds.map(containerParentLaneId);
-  const documentLaneIds = uniqueContainerIds;
+  if (uniqueContainerIds.length === 0) return;
   await tx
     .delete(containerSyncWatermarks)
     .where(
       or(
         and(
           eq(containerSyncWatermarks.laneKind, CONTAINER_PARENT_LANE),
-          inArray(containerSyncWatermarks.laneId, parentLaneIds),
+          inArray(
+            containerSyncWatermarks.laneId,
+            uniqueContainerIds.map(containerParentLaneId),
+          ),
         ),
         and(
           inArray(containerSyncWatermarks.laneKind, [
             CONTAINER_DOCUMENTS_LANE,
             CONTAINER_RESTORATION_LANE,
           ]),
-          inArray(containerSyncWatermarks.laneId, documentLaneIds),
+          inArray(containerSyncWatermarks.laneId, uniqueContainerIds),
         ),
       ),
     )
@@ -147,7 +146,7 @@ export async function deleteContainerWatermarksInTransaction(
   // A listing owed to a deleted container's lane has nothing left to list.
   await tx
     .delete(documentLaneRevalidations)
-    .where(inArray(documentLaneRevalidations.containerId, documentLaneIds))
+    .where(inArray(documentLaneRevalidations.containerId, uniqueContainerIds))
     .run();
 }
 
@@ -167,10 +166,7 @@ function mapSelectedWatermarkRecord(
     laneId: row.laneId,
     laneKind: row.laneKind,
     updatedAt: row.updatedAt,
-    watermark: {
-      id: row.watermarkId,
-      updatedAt: row.watermarkUpdatedAt,
-    },
+    watermark: { id: row.watermarkId, updatedAt: row.watermarkUpdatedAt },
   };
 }
 
@@ -234,54 +230,60 @@ function laneKeyString(input: { laneId: string; laneKind: string }): string {
 function uniqueLaneKeys(
   lanes: ReadonlyArray<ContainerSyncWatermarkLane>,
 ): Array<{ laneId: string; laneKind: string }> {
-  const seen = new Set<string>();
-  const laneKeys: Array<{ laneId: string; laneKind: string }> = [];
-
+  const byKey = new Map<string, { laneId: string; laneKind: string }>();
   for (const lane of lanes) {
     const laneKey = containerSyncWatermarkLaneKey(lane);
-    const key = laneKeyString(laneKey);
-    if (seen.has(key)) {
-      continue;
-    }
-    seen.add(key);
-    laneKeys.push(laneKey);
+    byKey.set(laneKeyString(laneKey), laneKey);
   }
-
-  return laneKeys;
+  return [...byKey.values()];
 }
 
-// The ONE batched lane-select shape for this file: both row readers must
-// chunk, because a caller may pass unboundedly many lanes and each lane
-// predicate binds two variables.
+function laneKeyPredicate(laneKey: { laneId: string; laneKind: string }): SQL {
+  return and(
+    eq(containerSyncWatermarks.laneKind, laneKey.laneKind),
+    eq(containerSyncWatermarks.laneId, laneKey.laneId),
+  ) as SQL;
+}
+
+async function runGuardedWatermarkMutation(
+  execSql: ExecSql,
+  mutate: (
+    db: ClientSQLiteDatabase | ClientSQLiteTransactionScope,
+  ) => Promise<void>,
+  options?: ContainerSyncMarkerMutationOptions,
+): Promise<boolean> {
+  const runtime = getClientSQLitePersistenceRuntime(execSql);
+  if (!options?.stillCurrent) {
+    await runtime.runMutation(mutate);
+    return true;
+  }
+  return (await runtime.guardedTransaction(mutate, options.stillCurrent))
+    .committed;
+}
+
+async function forEachLaneBatch(
+  lanes: ReadonlyArray<ContainerSyncWatermarkLane>,
+  onBatch: (whereClause: SQL) => Promise<void>,
+): Promise<void> {
+  const laneKeys = uniqueLaneKeys(lanes);
+  for (let i = 0; i < laneKeys.length; i += LANE_SELECT_BATCH_SIZE) {
+    const predicates = laneKeys
+      .slice(i, i + LANE_SELECT_BATCH_SIZE)
+      .map(laneKeyPredicate);
+    const whereClause =
+      predicates.length === 1 ? predicates[0] : or(...predicates);
+    if (whereClause) await onBatch(whereClause);
+  }
+}
+
 async function selectLaneRowsInBatches<TRow>(
   lanes: ReadonlyArray<ContainerSyncWatermarkLane>,
-  buildLanePredicate: (laneKey: {
-    laneId: string;
-    laneKind: string;
-  }) => SQL | undefined,
   selectBatch: (whereClause: SQL) => Promise<TRow[]>,
 ): Promise<TRow[]> {
-  const laneKeys = uniqueLaneKeys(lanes);
   const rows: TRow[] = [];
-
-  for (
-    let index = 0;
-    index < laneKeys.length;
-    index += LANE_SELECT_BATCH_SIZE
-  ) {
-    const lanePredicates = laneKeys
-      .slice(index, index + LANE_SELECT_BATCH_SIZE)
-      .map(buildLanePredicate)
-      .filter((predicate): predicate is SQL => predicate !== undefined);
-    const whereClause =
-      lanePredicates.length === 1 ? lanePredicates[0] : or(...lanePredicates);
-    if (!whereClause) {
-      continue;
-    }
-
+  await forEachLaneBatch(lanes, async (whereClause) => {
     rows.push(...(await selectBatch(whereClause)));
-  }
-
+  });
   return rows;
 }
 
@@ -291,26 +293,18 @@ async function selectWatermarkRows(
 ): Promise<SelectedContainerSyncWatermark[]> {
   await ensureSqlTables(execSql, containerSyncWatermarkTables);
   const { db } = getClientSQLitePersistenceRuntime(execSql);
-
-  return selectLaneRowsInBatches(
-    lanes,
-    ({ laneId, laneKind }) =>
-      and(
-        eq(containerSyncWatermarks.laneKind, laneKind),
-        eq(containerSyncWatermarks.laneId, laneId),
-      ),
-    (whereClause) =>
-      db
-        .select({
-          laneId: containerSyncWatermarks.laneId,
-          laneKind: containerSyncWatermarks.laneKind,
-          updatedAt: containerSyncWatermarks.updatedAt,
-          cursorFormat: containerSyncWatermarks.cursorFormat,
-          watermarkId: containerSyncWatermarks.watermarkId,
-          watermarkUpdatedAt: containerSyncWatermarks.watermarkUpdatedAt,
-        })
-        .from(containerSyncWatermarks)
-        .where(whereClause),
+  return selectLaneRowsInBatches(lanes, (whereClause) =>
+    db
+      .select({
+        laneId: containerSyncWatermarks.laneId,
+        laneKind: containerSyncWatermarks.laneKind,
+        updatedAt: containerSyncWatermarks.updatedAt,
+        cursorFormat: containerSyncWatermarks.cursorFormat,
+        watermarkId: containerSyncWatermarks.watermarkId,
+        watermarkUpdatedAt: containerSyncWatermarks.watermarkUpdatedAt,
+      })
+      .from(containerSyncWatermarks)
+      .where(whereClause),
   );
 }
 
@@ -320,27 +314,19 @@ async function selectCheckRows(
 ): Promise<ContainerSyncLaneCheckRecord[]> {
   await ensureSqlTables(execSql, containerSyncWatermarkTables);
   const { db } = getClientSQLitePersistenceRuntime(execSql);
-
-  return selectLaneRowsInBatches(
-    lanes,
-    ({ laneId, laneKind }) =>
-      and(
-        eq(containerSyncWatermarks.laneKind, laneKind),
-        eq(containerSyncWatermarks.laneId, laneId),
-      ),
-    async (whereClause) =>
-      (
-        await db
-          .select({
-            checkedAt: containerSyncWatermarks.checkedAt,
-            laneId: containerSyncWatermarks.laneId,
-            laneKind: containerSyncWatermarks.laneKind,
-          })
-          .from(containerSyncWatermarks)
-          .where(and(whereClause, isNotNull(containerSyncWatermarks.checkedAt)))
-      ).flatMap(({ checkedAt, laneId, laneKind }) =>
-        checkedAt === null ? [] : [{ checkedAt, laneId, laneKind }],
-      ),
+  return selectLaneRowsInBatches(lanes, async (whereClause) =>
+    (
+      await db
+        .select({
+          checkedAt: containerSyncWatermarks.checkedAt,
+          laneId: containerSyncWatermarks.laneId,
+          laneKind: containerSyncWatermarks.laneKind,
+        })
+        .from(containerSyncWatermarks)
+        .where(and(whereClause, isNotNull(containerSyncWatermarks.checkedAt)))
+    ).flatMap(({ checkedAt, laneId, laneKind }) =>
+      checkedAt === null ? [] : [{ checkedAt, laneId, laneKind }],
+    ),
   );
 }
 
@@ -369,34 +355,30 @@ export class ContainerSyncWatermarkRepository {
   async loadWatermarkRecords(
     lanes: ReadonlyArray<ContainerSyncWatermarkLane>,
   ): Promise<Array<ContainerSyncWatermarkRecord | null>> {
-    const rows = await selectWatermarkRows(this.execSql, lanes);
     const recordsByKey = new Map<string, ContainerSyncWatermarkRecord>();
-
-    for (const row of rows) {
+    for (const row of await selectWatermarkRows(this.execSql, lanes)) {
       const record = mapSelectedWatermarkRecord(row);
       if (record) recordsByKey.set(laneKeyString(record), record);
     }
-
-    return lanes.map((lane) => {
-      const laneKey = containerSyncWatermarkLaneKey(lane);
-      return recordsByKey.get(laneKeyString(laneKey)) ?? null;
-    });
+    return lanes.map(
+      (lane) =>
+        recordsByKey.get(laneKeyString(containerSyncWatermarkLaneKey(lane))) ??
+        null,
+    );
   }
 
   async loadCheckRecords(
     lanes: ReadonlyArray<ContainerSyncWatermarkLane>,
   ): Promise<Array<ContainerSyncLaneCheckRecord | null>> {
-    const rows = await selectCheckRows(this.execSql, lanes);
     const recordsByKey = new Map<string, ContainerSyncLaneCheckRecord>();
-
-    for (const row of rows) {
+    for (const row of await selectCheckRows(this.execSql, lanes)) {
       recordsByKey.set(laneKeyString(row), row);
     }
-
-    return lanes.map((lane) => {
-      const laneKey = containerSyncWatermarkLaneKey(lane);
-      return recordsByKey.get(laneKeyString(laneKey)) ?? null;
-    });
+    return lanes.map(
+      (lane) =>
+        recordsByKey.get(laneKeyString(containerSyncWatermarkLaneKey(lane))) ??
+        null,
+    );
   }
 
   /** Container ids whose document lane an applied listing settled. */
@@ -434,6 +416,32 @@ export class ContainerSyncWatermarkRepository {
     return this.recordLaneFetch(lane, { checked: false, watermark }, options);
   }
 
+  /** Rewinds saved cursors behind a gap while keeping freshness markers intact. */
+  async clearWatermarks(
+    lanes: ReadonlyArray<ContainerSyncWatermarkLane>,
+    options?: ContainerSyncMarkerMutationOptions,
+  ): Promise<boolean> {
+    if (lanes.length === 0) return true;
+    await ensureSqlTables(this.execSql, containerSyncWatermarkTables);
+    return runGuardedWatermarkMutation(
+      this.execSql,
+      async (db) => {
+        await forEachLaneBatch(lanes, async (whereClause) => {
+          await db
+            .update(containerSyncWatermarks)
+            .set({
+              updatedAt: null,
+              watermarkId: null,
+              watermarkUpdatedAt: null,
+            })
+            .where(whereClause)
+            .run();
+        });
+      },
+      options,
+    );
+  }
+
   /**
    * Upserts one lane row in a single statement: the cursor when `watermark`
    * is set and the freshness marker when `checked`; the other half is kept.
@@ -468,29 +476,24 @@ export class ContainerSyncWatermarkRepository {
       ...(fetch.checked ? { checkedAt: now } : {}),
     };
     const row = { ...containerSyncWatermarkLaneKey(lane), ...changed };
-    const record = async (
-      db: ClientSQLiteDatabase | ClientSQLiteTransactionScope,
-    ) => {
-      const insert = db.insert(containerSyncWatermarks);
-      await (lane.kind === CONTAINER_DOCUMENTS_LANE
-        ? insert.select(storedContainerLaneRow(db, row))
-        : insert.values(row)
-      )
-        .onConflictDoUpdate({
-          target: [
-            containerSyncWatermarks.laneKind,
-            containerSyncWatermarks.laneId,
-          ],
-          set: changed,
-        })
-        .run();
-    };
-    const runtime = getClientSQLitePersistenceRuntime(this.execSql);
-    if (!options?.stillCurrent) {
-      await runtime.runMutation(record);
-      return true;
-    }
-    return (await runtime.guardedTransaction(record, options.stillCurrent))
-      .committed;
+    return runGuardedWatermarkMutation(
+      this.execSql,
+      async (db) => {
+        const insert = db.insert(containerSyncWatermarks);
+        await (lane.kind === CONTAINER_DOCUMENTS_LANE
+          ? insert.select(storedContainerLaneRow(db, row))
+          : insert.values(row)
+        )
+          .onConflictDoUpdate({
+            target: [
+              containerSyncWatermarks.laneKind,
+              containerSyncWatermarks.laneId,
+            ],
+            set: changed,
+          })
+          .run();
+      },
+      options,
+    );
   }
 }

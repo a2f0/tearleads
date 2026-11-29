@@ -1,3 +1,7 @@
+import {
+  ContainerSyncWatermarkRepository,
+  containerParentSyncLane,
+} from "../../../../data/persistence/container-contents/containerSyncWatermarkPersistence";
 import type {
   HydrationOutcome,
   ReconnectCrawl,
@@ -6,6 +10,11 @@ import type {
 import { loadOrganizationSyncPausesForHydration } from "./organizationSyncPauseFilter";
 import { canHydrateRemoteContainers } from "./remoteContainerPageHydration";
 
+/**
+ * The root lane (`null`) lists root containers across every organization, so
+ * it must reset alongside a resumed organization's own parent lanes to pick up
+ * roots created while that organization was paused.
+ */
 function isParentInOrganizations(
   state: RemoteContainerHydrationState,
   parentId: string | null,
@@ -73,6 +82,36 @@ function clearableResumeResets(
   return clearable;
 }
 
+function collectRefusedParentLanes(input: {
+  readonly clearableOrgIds: Iterable<string>;
+  readonly refusedParentsByOrgId: ReadonlyMap<string, ReadonlySet<string>>;
+  readonly rootRefused: boolean;
+}): Array<string | null> {
+  const lanes: Array<string | null> = [];
+  if (input.rootRefused) lanes.push(null);
+  for (const orgId of input.clearableOrgIds) {
+    for (const parentId of input.refusedParentsByOrgId.get(orgId) ?? []) {
+      lanes.push(parentId);
+    }
+  }
+  return lanes;
+}
+
+async function rewindRefusedParentWatermarks(input: {
+  readonly execSql: RemoteContainerHydrationState["runtime"]["infra"]["execSql"];
+  readonly isStillCurrent: () => boolean;
+  readonly refusedParents: ReadonlyArray<string | null>;
+}): Promise<boolean> {
+  if (input.refusedParents.length === 0) return true;
+  const rewound = await new ContainerSyncWatermarkRepository(
+    input.execSql,
+  ).clearWatermarks(
+    input.refusedParents.map((parentId) => containerParentSyncLane(parentId)),
+    { stillCurrent: input.isStillCurrent },
+  );
+  return rewound && input.isStillCurrent();
+}
+
 export async function snapshotOwedResumeResets(
   state: RemoteContainerHydrationState,
   reconnect: ReconnectCrawl | undefined,
@@ -91,21 +130,38 @@ export async function snapshotOwedResumeResets(
     return { status: "none" };
   }
   let rootRetry = false;
+  let rootRefused = false;
   const retryOrgIds = new Set<string>();
+  const refusedParentsByOrgId = new Map<string, Set<string>>();
   return {
     clearEligible: async (isStillCurrent) => {
       if (rootRetry || !isStillCurrent()) return;
       const clearable = clearableResumeResets(snapshot, retryOrgIds);
       if (clearable.size === 0) return;
+      const refusedParents = collectRefusedParentLanes({
+        clearableOrgIds: clearable.keys(),
+        refusedParentsByOrgId,
+        rootRefused,
+      });
       try {
+        // Rewind any refused lane's persisted cursor behind the gap before
+        // clearing the resume marker, so a watermark that kept advancing during
+        // the pause cannot permanently hide the refused container once it heals.
+        const rewound = await rewindRefusedParentWatermarks({
+          execSql: state.runtime.infra.execSql,
+          isStillCurrent,
+          refusedParents,
+        });
+        if (!rewound) return;
         await syncPauses.clearResumeResets(
           state.runtime.infra.execSql,
           clearable,
           { stillCurrent: isStillCurrent },
         );
-      } catch {
+      } catch (error) {
+        const detail = error instanceof Error ? error.message : String(error);
         state.runtime.util.log(
-          "Sync: failed to clear organization sync resume resets",
+          `Sync: failed to clear organization sync resume resets: ${detail}`,
         );
       }
     },
@@ -114,14 +170,22 @@ export async function snapshotOwedResumeResets(
     mergeParentIds: (requested) =>
       mergeResumeResetParentIds(state, requested, snapshot),
     recordLaneOutcome: (parentId, outcome) => {
-      if (outcome !== "retry") return;
+      if (outcome === "complete") return;
       if (parentId === null) {
-        rootRetry = true;
+        if (outcome === "retry") rootRetry = true;
+        else rootRefused = true;
         return;
       }
       const orgId =
         state.containersById.get(parentId)?.container.organizationId;
-      if (orgId && snapshot.has(orgId)) retryOrgIds.add(orgId);
+      if (!orgId || !snapshot.has(orgId)) return;
+      if (outcome === "retry") {
+        retryOrgIds.add(orgId);
+        return;
+      }
+      const refused = refusedParentsByOrgId.get(orgId) ?? new Set<string>();
+      refused.add(parentId);
+      refusedParentsByOrgId.set(orgId, refused);
     },
     status: "owed",
   };
