@@ -258,15 +258,11 @@ describe("Search indexing status placement and live querying", () => {
     );
     expect(tableFrameWhileIndexing).not.toBeNull();
     expect(footerWithResults).not.toBeNull();
+    expect(tableFrameWhileIndexing?.nextElementSibling).toBe(footerWithResults);
     expect(panel?.lastElementChild).toBe(footerWithResults);
-    expect(
-      tableFrameWhileIndexing?.classList.contains(
-        "mini-app-table-frame--bleed-block-end",
-      ),
-    ).toBe(false);
 
     // Once indexing finishes and no unhydrated notice remains, the footer unmounts
-    // and the results frame restores bottom edge bleed.
+    // leaving the results frame as the last child of the panel.
     unhydratedCount = 0;
     await act(async () => {
       emitProgress?.({ indexedCount: 100, totalCount: 100 });
@@ -281,11 +277,9 @@ describe("Search indexing status placement and live querying", () => {
     await waitFor(() => {
       expect(view.container.querySelector(".search-status-footer")).toBeNull();
     });
-    expect(
-      view.container
-        .querySelector(".search-item-table-wrap")
-        ?.classList.contains("mini-app-table-frame--bleed-block-end"),
-    ).toBe(true);
+    expect(panel?.lastElementChild).toBe(
+      view.container.querySelector(".search-item-table-wrap"),
+    );
   });
 
   test("keeps error alerts at the top directly under the search toolbar", async () => {

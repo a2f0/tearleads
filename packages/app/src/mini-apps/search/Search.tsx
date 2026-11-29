@@ -149,7 +149,6 @@ function SearchStatusFooter(props: {
 
 function SearchResultsBody(props: {
   readonly avatarUrlByLocalId: AvatarUrlById;
-  readonly bleedBlockEnd: boolean;
   readonly columns: number;
   readonly compact: boolean;
   readonly contextRowLocalId: string | null;
@@ -199,7 +198,6 @@ function SearchResultsBody(props: {
     return (
       <SearchResultGrid
         avatarUrlByLocalId={props.avatarUrlByLocalId}
-        bleedBlockEnd={props.bleedBlockEnd}
         columns={props.columns}
         contextRowLocalId={props.contextRowLocalId}
         frame={props.frame}
@@ -220,7 +218,6 @@ function SearchResultsBody(props: {
   return (
     <SearchResultTable
       avatarUrlByLocalId={props.avatarUrlByLocalId}
-      bleedBlockEnd={props.bleedBlockEnd}
       compact={props.compact}
       contextRowLocalId={props.contextRowLocalId}
       frame={props.frame}
@@ -400,11 +397,6 @@ function SearchContent() {
     return true;
   }
 
-  const hasStatusFooter = hasSearchStatusFooter(
-    model.backfillState,
-    model.queryState,
-  );
-
   return (
     <MiniAppRoot className="search">
       <div className="search-panel mini-app-panel" ref={panelRef}>
@@ -420,7 +412,6 @@ function SearchContent() {
         />
         <SearchResultsBody
           avatarUrlByLocalId={avatarUrlByLocalId}
-          bleedBlockEnd={!hasStatusFooter}
           columns={viewport.columns}
           compact={viewport.compact}
           contextRowLocalId={contextRow?.localId ?? null}

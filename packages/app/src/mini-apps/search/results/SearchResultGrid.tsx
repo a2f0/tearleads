@@ -20,7 +20,6 @@ import { SearchCompactSortHeader } from "./SearchCompactSortHeader";
 
 export interface SearchResultGridProps {
   readonly avatarUrlByLocalId: AvatarUrlById;
-  readonly bleedBlockEnd?: boolean | undefined;
   readonly columns: number;
   readonly contextRowLocalId: string | null;
   readonly frame?: HTMLDivElement | null | undefined;
@@ -60,8 +59,7 @@ export function SearchResultGrid(props: SearchResultGridProps) {
         "search-item-grid-frame",
         "mini-app-table-frame--bleed",
         "mini-app-table-frame--edges",
-        props.bleedBlockEnd !== false &&
-          "mini-app-table-frame--bleed-block-end",
+        "mini-app-table-frame--bleed-block-end",
       )}
       data-item-view="grid"
       ref={props.frameRef}

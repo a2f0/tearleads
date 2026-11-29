@@ -134,8 +134,9 @@ interface SearchQueryInputs {
     | ReadonlyArray<StoredDocumentKind>
     | undefined;
   readonly effectiveQuery: string;
+  readonly progressRefreshRevision: number;
   readonly queryToken: SearchQueryToken;
-  readonly refreshRevision: string;
+  readonly refreshRevision: number;
   readonly searchScope: DocumentSearchScope;
   readonly sort: DocumentSearchSort;
   readonly tearleads: ReturnType<typeof useTearleads>;
@@ -272,9 +273,8 @@ function useSearchQueryInputs(
     visibleSystemSlots,
   } = params;
   const trimmed = effectiveQuery.trim();
-  const effectiveRefreshRevision = `${refreshRevision}:${
-    trimmed.length > 0 ? settledProgressRefreshRevision : 0
-  }`;
+  const activeProgressRefreshRevision =
+    trimmed.length > 0 ? settledProgressRefreshRevision : 0;
 
   return useMemo<SearchQueryInputs>(
     () => ({
@@ -282,8 +282,9 @@ function useSearchQueryInputs(
       currentOrganizationId,
       documentKindsFilterList,
       effectiveQuery: trimmed,
+      progressRefreshRevision: activeProgressRefreshRevision,
       queryToken: Symbol("search-query"),
-      refreshRevision: effectiveRefreshRevision,
+      refreshRevision,
       searchScope,
       sort,
       tearleads,
@@ -291,10 +292,11 @@ function useSearchQueryInputs(
       visibleSystemSlots,
     }),
     [
+      activeProgressRefreshRevision,
       containersReady,
       currentOrganizationId,
       documentKindsFilterList,
-      effectiveRefreshRevision,
+      refreshRevision,
       searchScope,
       sort,
       tearleads,
@@ -316,11 +318,13 @@ function useSearchQueryExecution(
     INITIAL_SEARCH_QUERY_STATE,
   );
   // Defer intermediate backfill progress refreshes while a search is already in
-  // flight so slow queries cannot pile up behind one another on the SQLite worker.
+  // flight or errored so slow queries do not pile up on the SQLite worker and
+  // failing queries do not repeatedly log on every indexing tick.
   const [settledProgressRefreshRevision, setSettledProgressRefreshRevision] =
     useState(params.progressRefreshRevision);
   if (
     queryState.status !== "searching" &&
+    queryState.status !== "error" &&
     settledProgressRefreshRevision !== params.progressRefreshRevision
   ) {
     setSettledProgressRefreshRevision(params.progressRefreshRevision);

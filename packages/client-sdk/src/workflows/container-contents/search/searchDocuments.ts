@@ -125,7 +125,7 @@ function buildMatchedDocumentSelectSql(
   includeTotalCount = false,
 ): string {
   const totalCountColumn = includeTotalCount
-    ? ",\n    m.total_count AS total_count"
+    ? ",\n    (SELECT COUNT(*) FROM matched_documents) AS total_count"
     : "";
   return `
   SELECT
@@ -223,15 +223,15 @@ async function queryPagedMatchedRows(params: {
     };
   }
 
-  // Compute total_count via COUNT(*) OVER () in the same statement as the page
-  // slice so concurrent indexing cannot mismatch page rows and totalCount. Only
-  // an empty page with offset > 0 falls back to a standalone COUNT(*).
+  // Compute total_count via a scalar subquery in the same statement as the
+  // top-N page slice so SQLite keeps bounded top-N sorting without buffering
+  // every matched body_text row, while concurrent indexing still cannot
+  // mismatch page rows and totalCount. Only an empty page with offset > 0
+  // falls back to a standalone COUNT(*).
   const pageRows = await execSql(
     `${sharedCtes},
      paged_matches AS (
-       SELECT
-         m.*,
-         COUNT(*) OVER () AS total_count
+       SELECT m.*
        FROM matched_documents m
        ORDER BY ${orderBySql}
        LIMIT ? OFFSET ?
