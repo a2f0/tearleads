@@ -31,10 +31,6 @@ export type SearchScopeEvent =
       readonly route: SearchRoute;
       readonly type: "reset";
     }
-  | {
-      readonly scopeState: SearchScopeState;
-      readonly type: "restore";
-    }
   | { readonly type: "reconcile-missing-folder" }
   | { readonly route: SearchRoute; readonly type: "sync-route" }
   | {
@@ -87,8 +83,6 @@ export function transitionSearchScopeState(
         activeExplorerContainerId: event.activeExplorerContainerId,
         route: event.route,
       });
-    case "restore":
-      return event.scopeState;
     case "reconcile-missing-folder":
       return {
         includeSubfolders: state.includeSubfolders,
@@ -178,10 +172,6 @@ export type SearchQueryEvent =
       readonly unhydratedDocumentCount?: number;
     }
   | {
-      readonly state: SearchQueryState;
-      readonly type: "restore";
-    }
-  | {
       readonly requestId: number;
       readonly type: "start";
     }
@@ -250,8 +240,6 @@ export function transitionSearchQueryState(
         unhydratedDocumentCount: nextUnhydratedCount,
       };
     }
-    case "restore":
-      return event.state;
     case "start": {
       const preserved = currentDisplayRows(state);
       return {

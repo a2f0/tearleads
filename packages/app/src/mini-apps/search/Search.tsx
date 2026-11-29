@@ -1,6 +1,9 @@
 import { MagnifyingGlassIcon } from "@phosphor-icons/react/dist/csr/MagnifyingGlass";
 import type { DocumentSearchResultRow } from "@tearleads/client-sdk";
-import { useContextMenuState } from "@tearleads/windowing";
+import {
+  useContextMenuState,
+  useMiniAppRouteSegments,
+} from "@tearleads/windowing";
 import { type MouseEvent, type Ref, useEffect, useRef, useState } from "react";
 import { MiniAppProgressBar } from "../../components/mini-app/controls/MiniAppProgressBar";
 import {
@@ -23,8 +26,10 @@ import {
   useMiniAppVirtualWindow,
 } from "../../components/mini-app/virtual/MiniAppVirtual";
 import type { AvatarUrlById } from "../../document-types/shared/avatar/useAvatarUrls";
+import { useTearleadsRuntime } from "../../providers/sdk/TearleadsProvider";
 import { useDocumentRowAvatarUrls } from "../shared/explorer-items/documentAvatar";
 import { SystemBootstrapGate } from "../shared/gates/SystemBootstrapGate";
+import type { MiniAppId } from "../types";
 import { SearchContextMenu } from "./context-menu/SearchContextMenu";
 import {
   useApplySearchScrollRestore,
@@ -262,7 +267,6 @@ function useSearchViewport(scope: SearchScopeModel) {
   const scrollRestore = usePendingSearchScrollRestore({
     frame,
     resetKey,
-    restoredRevision: scope.restoredRevision,
     restoredSnapshot: scope.restoredSnapshot,
     scrollTop,
   });
@@ -442,10 +446,25 @@ function SearchContent() {
   );
 }
 
+function SearchRouteBoundary() {
+  const {
+    state: { domainScope },
+  } = useTearleadsRuntime();
+  const { historyEntryKey } = useMiniAppRouteSegments(
+    "search" satisfies MiniAppId,
+  );
+  // Key by (domainScope, historyEntryKey) so Back/Forward between two Search
+  // entries and DomainScope rotations always take the synchronous mount/unmount
+  // restore path with no multi-pass stale-row or scroll-restore drift.
+  return (
+    <SearchContent key={`${domainScope.id}:${historyEntryKey ?? "windowed"}`} />
+  );
+}
+
 export function Search() {
   return (
     <SystemBootstrapGate message="Setting up your workspace">
-      <SearchContent />
+      <SearchRouteBoundary />
     </SystemBootstrapGate>
   );
 }

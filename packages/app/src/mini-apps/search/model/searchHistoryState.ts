@@ -30,10 +30,12 @@ export interface SearchHistorySnapshot {
 }
 
 // Stored strictly in memory and keyed by DomainScope (WeakMap) so locking the
-// keyring or switching identities/workspaces drops all cached queries and
-// results for GC, while keying each slot by the launcher's opaque
-// historyEntryKey binds restoration to exact browser Back/Forward entries
-// without exposing plaintext search queries in URLs or persistent history.state.
+// pane (usePaneLockMenuAction clears session, identity keys, and SQLite worker,
+// rotating Tearleads.domainScope), switching identities, or closing the runtime
+// drops all cached queries and plaintext result titles/snippets for GC, while
+// keying each slot by the launcher's opaque historyEntryKey binds restoration
+// to exact browser Back/Forward entries without exposing plaintext search
+// queries in URLs or persistent history.state.
 const snapshotsByDomainScope = new WeakMap<
   DomainScope,
   Map<string, SearchHistorySnapshot>

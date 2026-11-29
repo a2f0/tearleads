@@ -283,4 +283,73 @@ describe("LauncherNavigationProvider historyEntryKey", () => {
       harness.restore();
     }
   });
+
+  test("backfills and persists a key when popping a legacy entry that has a cursor but no entry key", async () => {
+    const harness = installBrowserHistoryHarness("/app/search");
+    try {
+      // Seed entry 0 with a navigation cursor + custom host state, without an entry key.
+      window.history.replaceState(
+        {
+          __tearleadsAppNavigation: { entries: 2, index: 0 },
+          host: "kept",
+        },
+        "",
+        "/app/search",
+      );
+      window.history.pushState(
+        {
+          __tearleadsAppNavigation: { entries: 2, index: 1 },
+          __tearleadsAppNavigationEntryKey: "entry-doc-1",
+        },
+        "",
+        "/app/explorer/containers/folder-1/documents/doc-1",
+      );
+
+      const view = render(
+        <WindowStateProvider>
+          <LauncherNavigationProvider
+            definition={TEST_DEFINITION}
+            mode="routed"
+          >
+            <Probe />
+          </LauncherNavigationProvider>
+        </WindowStateProvider>,
+      );
+      expect(view.getByTestId("explorer-key").textContent).toBe("entry-doc-1");
+
+      // Pop back onto entry 0 (has cursor, no entry key).
+      act(() => {
+        fireEvent.click(view.getByRole("button", { name: "Back" }));
+      });
+      await waitFor(() => {
+        expect(view.getByTestId("app").textContent).toBe("search");
+      });
+      const backfilledKey = view.getByTestId("search-key").textContent ?? "";
+      expect(backfilledKey).not.toBe("null");
+      expect(backfilledKey).not.toBe("entry-doc-1");
+      expect(window.history.state).toEqual({
+        __tearleadsAppNavigation: { entries: 2, index: 0 },
+        __tearleadsAppNavigationEntryKey: backfilledKey,
+        host: "kept",
+      });
+
+      // Forward -> Back preserves that exact backfilled key.
+      act(() => {
+        fireEvent.click(view.getByRole("button", { name: "Forward" }));
+      });
+      await waitFor(() => {
+        expect(view.getByTestId("explorer-key").textContent).toBe(
+          "entry-doc-1",
+        );
+      });
+      act(() => {
+        fireEvent.click(view.getByRole("button", { name: "Back" }));
+      });
+      await waitFor(() => {
+        expect(view.getByTestId("search-key").textContent).toBe(backfilledKey);
+      });
+    } finally {
+      harness.restore();
+    }
+  });
 });

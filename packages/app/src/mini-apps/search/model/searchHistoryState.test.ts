@@ -1,8 +1,12 @@
 import { describe, expect, test } from "bun:test";
-import type {
-  DocumentSearchResultRow,
-  DomainScope,
+import {
+  createMemoryBlobStore,
+  type DocumentSearchResultRow,
+  type DomainScope,
+  Tearleads,
 } from "@tearleads/client-sdk";
+import type { ExecSql } from "@tearleads/client-sdk/sqlite";
+import { createTestExecSql } from "@tearleads/test-utils";
 import {
   createRestoredSearchQueryState,
   extractSearchHistoryResults,
@@ -95,6 +99,78 @@ describe("searchHistoryState", () => {
     expect(readSearchHistorySnapshot(scope, "entry-24")?.query).toBe(
       "query-24",
     );
+  });
+
+  test("drops cached plaintext snapshots across a real Tearleads lock and same-identity unlock", async () => {
+    const database = await createTestExecSql("search-history-lock-boundary");
+    const execSql = database.execSql as ExecSql;
+    const tearleads = new Tearleads({
+      blobStoreFactory: () => createMemoryBlobStore(),
+      database: { execSql, id: "search-history-lock-boundary" },
+    });
+    try {
+      tearleads.session.setContext({
+        authToken: "token-1",
+        containerId: "folder-work",
+        defaultOrganizationId: "org-1",
+        isAuthenticated: true,
+        isRoot: false,
+        organizationId: "org-1",
+        userId: "user-1",
+      });
+      const beforeLockScope = tearleads.domainScope;
+      writeSearchHistorySnapshot(
+        beforeLockScope,
+        "entry-1",
+        makeSnapshot({ query: "secret passport" }),
+      );
+      expect(readSearchHistorySnapshot(beforeLockScope, "entry-1")?.query).toBe(
+        "secret passport",
+      );
+
+      // Perform the same SDK teardown sequence as usePaneLockMenuAction on lock.
+      tearleads.session.setContext({
+        authToken: null,
+        containerId: null,
+        defaultOrganizationId: null,
+        isAuthenticated: false,
+        isRoot: false,
+        organizationId: null,
+        userId: null,
+      });
+      await tearleads.identity.setKeyPairs({
+        encapsulationKeyPair: null,
+        signingKeyPair: null,
+      });
+      tearleads.database.clear("idle");
+
+      const lockedScope = tearleads.domainScope;
+      expect(lockedScope).not.toBe(beforeLockScope);
+      expect(lockedScope.id).not.toBe(beforeLockScope.id);
+      expect(readSearchHistorySnapshot(lockedScope, "entry-1")).toBeNull();
+
+      // Even after unlocking the same database and user, pre-lock plaintext must stay gone.
+      tearleads.database.configure({
+        execSql,
+        id: "search-history-lock-boundary",
+        status: "ready",
+      });
+      tearleads.session.setContext({
+        authToken: "token-2",
+        containerId: "folder-work",
+        defaultOrganizationId: "org-1",
+        isAuthenticated: true,
+        isRoot: false,
+        organizationId: "org-1",
+        userId: "user-1",
+      });
+      const unlockedScope = tearleads.domainScope;
+      expect(unlockedScope).not.toBe(beforeLockScope);
+      expect(readSearchHistorySnapshot(unlockedScope, "entry-1")).toBeNull();
+    } finally {
+      tearleads.dispose();
+      database.close();
+    }
   });
 
   test("extracts settled rows from ready, searching, and error query states", () => {

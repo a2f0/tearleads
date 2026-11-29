@@ -336,8 +336,6 @@ export function useSearchScopeState() {
 
   return {
     ...actions,
-    activeDomainScope: state.activeHistoryIdentity.domainScope,
-    activeHistoryEntryKey: state.activeHistoryIdentity.historyEntryKey,
     containersReady: folders.containersReady,
     currentFolderName: derived.currentFolderName,
     currentOrganizationId: folders.currentOrganizationId,
@@ -351,8 +349,7 @@ export function useSearchScopeState() {
     includeTrash: state.scopeState.includeTrash,
     nodesById: folders.nodesById,
     query: state.query,
-    restoredRevision: state.activeHistoryIdentity.revision,
-    restoredSnapshot: state.activeHistoryIdentity.restoredSnapshot,
+    restoredSnapshot: state.restoredSnapshot,
     scopeKind: state.scopeState.status,
     scopeState: state.scopeState,
     searchScope: derived.searchScope,

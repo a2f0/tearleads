@@ -24,6 +24,34 @@ function readSearchBoxValue(
   return (view.getByRole("searchbox") as HTMLInputElement).value;
 }
 
+function queryResultRow(
+  view: ReturnType<typeof renderRoutedSearchShell>,
+  docId: string,
+): Element | null {
+  return view.container.querySelector(`[data-document-local-id="${docId}"]`);
+}
+
+function setResultScrollTop(
+  view: ReturnType<typeof renderRoutedSearchShell>,
+  scrollTop: number,
+): void {
+  const frame = view.container.querySelector<HTMLDivElement>(
+    ".search-item-table-wrap",
+  );
+  expect(frame).not.toBeNull();
+  if (frame) {
+    frame.scrollTop = scrollTop;
+    fireEvent.scroll(frame);
+  }
+}
+
+function readResultScrollTop(
+  view: ReturnType<typeof renderRoutedSearchShell>,
+): number | undefined {
+  return view.container.querySelector<HTMLDivElement>(".search-item-table-wrap")
+    ?.scrollTop;
+}
+
 describe("Search routed Back/Forward restoration", () => {
   test("restores query, scope, filters, sort, and scroll position when drilling into a document and going Back", async () => {
     const history = installBrowserHistoryHarness("/app/search");
@@ -386,6 +414,66 @@ describe("Search routed Back/Forward restoration", () => {
           ),
         ).not.toBeNull();
       });
+    } finally {
+      view?.unmount();
+      sdk.dispose();
+      database.close();
+      history.restore();
+    }
+  });
+
+  test("restores distinct rows and scroll positions cleanly across Search -> Search Back/Forward with equal result counts", async () => {
+    const history = installBrowserHistoryHarness("/app/search");
+    const { database, sdk } = await createSearchShellFixture(
+      "search-restore-search-to-search",
+      activeSpies,
+    );
+    let view: ReturnType<typeof renderRoutedSearchShell> | null = null;
+    try {
+      const mounted = renderRoutedSearchShell();
+      view = mounted;
+
+      // Entry 1 (/app/search): 1 result (doc-roadmap), scrolled to 180.
+      fireEvent.change(mounted.getByRole("searchbox"), {
+        target: { value: "Roadmap" },
+      });
+      await waitFor(() => {
+        expect(queryResultRow(mounted, "doc-roadmap")).not.toBeNull();
+      });
+      setResultScrollTop(mounted, 180);
+
+      // Push a second Search entry directly while Search stays the active app.
+      fireEvent.click(
+        mounted.getByRole("button", { name: "Push Work Search" }),
+      );
+      expect(window.location.pathname).toBe(
+        "/app/search/containers/folder-work",
+      );
+      expect(readSearchBoxValue(mounted)).toBe("");
+      expect(queryResultRow(mounted, "doc-roadmap")).toBeNull();
+
+      // Entry 2 (/app/search/containers/folder-work): also 1 result (doc-budget), scrolled to 40.
+      fireEvent.change(mounted.getByRole("searchbox"), {
+        target: { value: "Budget" },
+      });
+      await waitFor(() => {
+        expect(queryResultRow(mounted, "doc-budget")).not.toBeNull();
+      });
+      setResultScrollTop(mounted, 40);
+
+      // Back to Entry 1: frame 0 shows Roadmap rows (never Budget's) and scrollTop 180.
+      clickHistoryButton(mounted, "Back");
+      expect(readSearchBoxValue(mounted)).toBe("Roadmap");
+      expect(queryResultRow(mounted, "doc-roadmap")).not.toBeNull();
+      expect(queryResultRow(mounted, "doc-budget")).toBeNull();
+      expect(readResultScrollTop(mounted)).toBe(180);
+
+      // Forward to Entry 2: Budget's snapshot was not clobbered, and scrollTop 40 restores.
+      clickHistoryButton(mounted, "Forward");
+      expect(readSearchBoxValue(mounted)).toBe("Budget");
+      expect(queryResultRow(mounted, "doc-budget")).not.toBeNull();
+      expect(queryResultRow(mounted, "doc-roadmap")).toBeNull();
+      expect(readResultScrollTop(mounted)).toBe(40);
     } finally {
       view?.unmount();
       sdk.dispose();

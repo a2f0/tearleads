@@ -196,8 +196,11 @@ export async function createSearchShellFixture(
     title: "Work Budget",
   });
   sdk.session.setContext({
+    authToken: "token-1",
     containerId: "folder-root",
+    isAuthenticated: true,
     organizationId: "org-1",
+    userId: "user-1",
   });
   sdk.deviceFirst
     .open()
@@ -216,7 +219,7 @@ export async function createSearchShellFixture(
       state: { ...runtimeInput.state, domainScope },
       util: { ...runtimeInput.util, logError: () => undefined },
     }) as unknown as ReturnType<typeof TearleadsProvider.useTearleadsRuntime>;
-  let runtimeSnapshot = buildSnapshot(runtimeInput.state.domainScope);
+  let runtimeSnapshot = buildSnapshot(sdk.domainScope);
 
   activeSpies.push(
     spyOn(DatabaseProvider, "useDatabase").mockReturnValue({
@@ -243,9 +246,16 @@ export async function createSearchShellFixture(
     database,
     execSql,
     rotateDomainScope: () => {
-      runtimeSnapshot = buildSnapshot(
-        {} as typeof runtimeInput.state.domainScope,
-      );
+      sdk.session.setContext({
+        authToken: null,
+        containerId: null,
+        defaultOrganizationId: null,
+        isAuthenticated: false,
+        isRoot: false,
+        organizationId: null,
+        userId: null,
+      });
+      runtimeSnapshot = buildSnapshot(sdk.domainScope);
     },
     sdk,
   };
@@ -287,6 +297,23 @@ function ExplorerProbe() {
   );
 }
 
+function ShellNavActions() {
+  const { openMiniApp } = useMiniAppBusActions();
+  return (
+    <button
+      onClick={() =>
+        openMiniApp({
+          appId: "search",
+          pathSegments: ["containers", "folder-work"],
+        })
+      }
+      type="button"
+    >
+      Push Work Search
+    </button>
+  );
+}
+
 export function renderRoutedSearchShell(): RenderResult {
   const apps = {
     ...createMiniApps(EmptyMiniApp),
@@ -300,6 +327,7 @@ export function renderRoutedSearchShell(): RenderResult {
         mode="routed"
       >
         <MiniAppBusProvider>
+          <ShellNavActions />
           <RoutedPane menuIcon={<span>M</span>} />
         </MiniAppBusProvider>
       </AppNavigationProvider>

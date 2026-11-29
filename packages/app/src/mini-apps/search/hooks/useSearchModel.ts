@@ -123,7 +123,6 @@ interface SearchQueryExecutionParams {
   readonly limit: number;
   readonly offset: number;
   readonly refreshRevision: number;
-  readonly restoredRevision: number;
   readonly restoredSnapshot: SearchHistorySnapshot | null;
   readonly searchScope: DocumentSearchScope;
   readonly sort: DocumentSearchSort;
@@ -269,7 +268,6 @@ function useSearchQueryInputs(
     documentKindsFilterList,
     effectiveQuery,
     refreshRevision,
-    restoredRevision,
     searchScope,
     sort,
     visibleForeignSystemContainerNames,
@@ -296,7 +294,6 @@ function useSearchQueryInputs(
       currentOrganizationId,
       documentKindsFilterList,
       refreshRevision,
-      restoredRevision,
       searchScope,
       sort,
       tearleads,
@@ -310,7 +307,7 @@ function useSearchQueryInputs(
 function useSearchQueryExecution(
   params: SearchQueryExecutionParams,
 ): SearchQueryState {
-  const { limit, offset, restoredRevision, restoredSnapshot } = params;
+  const { limit, offset, restoredSnapshot } = params;
   const appData = useTearleadsRuntime();
   const tearleads = useTearleads();
   const currentInputs = useSearchQueryInputs(params, tearleads);
@@ -320,7 +317,6 @@ function useSearchQueryExecution(
     createRestoredSearchQueryState,
   );
   const requestIdRef = useRef(0);
-  const lastRestoredRevisionRef = useRef(restoredRevision);
   const isCurrentWindowCovered = useEffectEvent(
     (queryToken: SearchQueryToken, nextOffset: number, nextLimit: number) =>
       isSearchQueryWindowCovered({
@@ -330,18 +326,6 @@ function useSearchQueryExecution(
         state: queryState,
       }),
   );
-
-  useEffect(() => {
-    if (lastRestoredRevisionRef.current === restoredRevision) {
-      return;
-    }
-    lastRestoredRevisionRef.current = restoredRevision;
-    requestIdRef.current += 1;
-    dispatchQuery({
-      state: createRestoredSearchQueryState(restoredSnapshot),
-      type: "restore",
-    });
-  }, [restoredRevision, restoredSnapshot]);
 
   useEffect(() => {
     if (
@@ -414,7 +398,6 @@ export function useSearchModel(params: {
     limit: params.limit,
     offset: params.offset,
     refreshRevision,
-    restoredRevision: scope.restoredRevision,
     restoredSnapshot: scope.restoredSnapshot,
     searchScope: scope.searchScope,
     sort: scope.sort,

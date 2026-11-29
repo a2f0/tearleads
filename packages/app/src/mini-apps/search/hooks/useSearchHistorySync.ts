@@ -1,8 +1,6 @@
 import type { DocumentSearchSort, DomainScope } from "@tearleads/client-sdk";
 import {
-  type Dispatch,
   type MutableRefObject,
-  type SetStateAction,
   useCallback,
   useEffect,
   useLayoutEffect,
@@ -20,7 +18,6 @@ import {
 import {
   DEFAULT_SEARCH_SORT,
   type SearchQueryState,
-  type SearchScopeEvent,
   type SearchScopeState,
   transitionSearchScopeState,
 } from "../model/searchStateMachine";
@@ -29,16 +26,7 @@ import type { SearchRoute } from "../routes";
 
 const SEARCH_DEBOUNCE_MS = 130;
 
-interface ActiveSearchHistoryIdentity {
-  readonly domainScope: DomainScope;
-  readonly historyEntryKey: string | null;
-  readonly restoredSnapshot: SearchHistorySnapshot | null;
-  readonly revision: number;
-}
-
 interface SearchHistoryPersistableScope {
-  readonly activeDomainScope: DomainScope;
-  readonly activeHistoryEntryKey: string | null;
   readonly documentKindFilter: string;
   readonly domainScope: DomainScope;
   readonly effectiveQuery: string;
@@ -62,78 +50,6 @@ function useInitialSearchHistorySnapshot(
     );
   }
   return initialSnapshotRef.current;
-}
-
-function useSearchHistoryRestoreSync(params: {
-  readonly activeExplorerContainerId: string | null;
-  readonly activeHistoryIdentity: ActiveSearchHistoryIdentity;
-  readonly dispatchScope: Dispatch<SearchScopeEvent>;
-  readonly domainScope: DomainScope;
-  readonly historyEntryKey: string | null;
-  readonly parsedRoute: SearchRoute;
-  readonly setActiveHistoryIdentity: Dispatch<
-    SetStateAction<ActiveSearchHistoryIdentity>
-  >;
-  readonly setDocumentKindFilter: Dispatch<SetStateAction<string>>;
-  readonly setImmediateQuery: (value: string) => void;
-  readonly setSort: Dispatch<SetStateAction<DocumentSearchSort>>;
-}) {
-  const {
-    activeExplorerContainerId,
-    activeHistoryIdentity,
-    dispatchScope,
-    domainScope,
-    historyEntryKey,
-    parsedRoute,
-    setActiveHistoryIdentity,
-    setDocumentKindFilter,
-    setImmediateQuery,
-    setSort,
-  } = params;
-
-  useEffect(() => {
-    if (
-      activeHistoryIdentity.domainScope === domainScope &&
-      activeHistoryIdentity.historyEntryKey === historyEntryKey
-    ) {
-      return;
-    }
-    const nextSnapshot = readSearchHistorySnapshot(
-      domainScope,
-      historyEntryKey,
-    );
-    dispatchScope({
-      scopeState: reconcileRestoredSearchScopeState({
-        activeExplorerContainerId,
-        route: parsedRoute,
-        snapshot: nextSnapshot,
-      }),
-      type: "restore",
-    });
-    setDocumentKindFilter(
-      nextSnapshot?.documentKindFilter ?? ALL_DOCUMENT_TYPES_FILTER,
-    );
-    setSort(nextSnapshot?.sort ?? DEFAULT_SEARCH_SORT);
-    setImmediateQuery(nextSnapshot?.query ?? "");
-    setActiveHistoryIdentity((current) => ({
-      domainScope,
-      historyEntryKey,
-      restoredSnapshot: nextSnapshot,
-      revision: current.revision + 1,
-    }));
-  }, [
-    activeExplorerContainerId,
-    activeHistoryIdentity.domainScope,
-    activeHistoryIdentity.historyEntryKey,
-    dispatchScope,
-    domainScope,
-    historyEntryKey,
-    parsedRoute,
-    setActiveHistoryIdentity,
-    setDocumentKindFilter,
-    setImmediateQuery,
-    setSort,
-  ]);
 }
 
 function useDebouncedSearchQuery(initialQuery: string) {
@@ -183,52 +99,32 @@ export function useHistoryBackedSearchState(params: {
     historyEntryKey,
     parsedRoute,
   } = params;
-  const initialSnapshot = useInitialSearchHistorySnapshot(
+  const restoredSnapshot = useInitialSearchHistorySnapshot(
     domainScope,
     historyEntryKey,
   );
-  const [activeHistoryIdentity, setActiveHistoryIdentity] =
-    useState<ActiveSearchHistoryIdentity>(() => ({
-      domainScope,
-      historyEntryKey,
-      restoredSnapshot: initialSnapshot,
-      revision: 0,
-    }));
   const [scopeState, dispatchScope] = useReducer(
     transitionSearchScopeState,
     {
       activeExplorerContainerId,
       route: parsedRoute,
-      snapshot: initialSnapshot,
+      snapshot: restoredSnapshot,
     },
     reconcileRestoredSearchScopeState,
   );
   const [documentKindFilter, setDocumentKindFilter] = useState<string>(
-    () => initialSnapshot?.documentKindFilter ?? ALL_DOCUMENT_TYPES_FILTER,
+    () => restoredSnapshot?.documentKindFilter ?? ALL_DOCUMENT_TYPES_FILTER,
   );
   const [sort, setSort] = useState<DocumentSearchSort>(
-    () => initialSnapshot?.sort ?? DEFAULT_SEARCH_SORT,
+    () => restoredSnapshot?.sort ?? DEFAULT_SEARCH_SORT,
   );
-  const queryState = useDebouncedSearchQuery(initialSnapshot?.query ?? "");
-
-  useSearchHistoryRestoreSync({
-    activeExplorerContainerId,
-    activeHistoryIdentity,
-    dispatchScope,
-    domainScope,
-    historyEntryKey,
-    parsedRoute,
-    setActiveHistoryIdentity,
-    setDocumentKindFilter,
-    setImmediateQuery: queryState.setImmediateQuery,
-    setSort,
-  });
+  const queryState = useDebouncedSearchQuery(restoredSnapshot?.query ?? "");
 
   return {
     ...queryState,
-    activeHistoryIdentity,
     dispatchScope,
     documentKindFilter,
+    restoredSnapshot,
     scopeState,
     setDocumentKindFilter,
     setSort,
@@ -245,54 +141,47 @@ export function useSearchHistoryPersistence(params: {
   readonly persistNow: () => void;
 } {
   const { getScrollTop, queryState, scope, scrollTop = 0 } = params;
+  // Bind to the mount identity so even a caller rendered without Search's
+  // keyed route boundary cannot write one entry's state into another slot.
+  const boundIdentityRef = useRef({
+    domainScope: scope.domainScope,
+    historyEntryKey: scope.historyEntryKey,
+  });
   const latestRef = useRef({ getScrollTop, queryState, scope, scrollTop });
   latestRef.current = { getScrollTop, queryState, scope, scrollTop };
 
-  const persistSnapshot = useCallback(
-    (override?: {
-      readonly domainScope: DomainScope;
-      readonly historyEntryKey: string | null;
-      readonly scrollTop?: number;
-    }) => {
-      const current = latestRef.current;
-      const targetScope = override?.domainScope ?? current.scope.domainScope;
-      const targetKey =
-        override?.historyEntryKey !== undefined
-          ? override.historyEntryKey
-          : current.scope.historyEntryKey;
-      // Never write state that still belongs to a departing history entry or
-      // domain scope into a newly entered entry before its restore runs.
-      if (
-        !targetKey ||
-        targetKey !== current.scope.activeHistoryEntryKey ||
-        targetScope !== current.scope.activeDomainScope
-      ) {
-        return;
-      }
+  const persistSnapshot = useCallback((overrideScrollTop?: number) => {
+    const current = latestRef.current;
+    const { domainScope, historyEntryKey } = boundIdentityRef.current;
+    if (
+      !historyEntryKey ||
+      current.scope.domainScope !== domainScope ||
+      current.scope.historyEntryKey !== historyEntryKey
+    ) {
+      return;
+    }
 
-      const trimmedQuery = current.scope.query.trim();
-      const hasMatchingResults =
-        trimmedQuery.length > 0 &&
-        trimmedQuery === current.scope.effectiveQuery.trim();
-      const rawScrollTop =
-        override?.scrollTop ?? current.getScrollTop?.() ?? current.scrollTop;
-      const normalizedScrollTop =
-        trimmedQuery.length > 0 && Number.isFinite(rawScrollTop)
-          ? Math.max(0, rawScrollTop)
-          : 0;
-      writeSearchHistorySnapshot(targetScope, targetKey, {
-        documentKindFilter: current.scope.documentKindFilter,
-        query: current.scope.query,
-        results: hasMatchingResults
-          ? extractSearchHistoryResults(current.queryState)
-          : null,
-        scopeState: current.scope.scopeState,
-        scrollTop: normalizedScrollTop,
-        sort: current.scope.sort,
-      });
-    },
-    [],
-  );
+    const trimmedQuery = current.scope.query.trim();
+    const hasMatchingResults =
+      trimmedQuery.length > 0 &&
+      trimmedQuery === current.scope.effectiveQuery.trim();
+    const rawScrollTop =
+      overrideScrollTop ?? current.getScrollTop?.() ?? current.scrollTop;
+    const normalizedScrollTop =
+      trimmedQuery.length > 0 && Number.isFinite(rawScrollTop)
+        ? Math.max(0, rawScrollTop)
+        : 0;
+    writeSearchHistorySnapshot(domainScope, historyEntryKey, {
+      documentKindFilter: current.scope.documentKindFilter,
+      query: current.scope.query,
+      results: hasMatchingResults
+        ? extractSearchHistoryResults(current.queryState)
+        : null,
+      scopeState: current.scope.scopeState,
+      scrollTop: normalizedScrollTop,
+      sort: current.scope.sort,
+    });
+  }, []);
 
   // Keep the active history entry's snapshot current whenever search inputs,
   // settled results, or scroll position change.
@@ -301,8 +190,6 @@ export function useSearchHistoryPersistence(params: {
   }, [
     persistSnapshot,
     queryState,
-    scope.activeDomainScope,
-    scope.activeHistoryEntryKey,
     scope.documentKindFilter,
     scope.domainScope,
     scope.effectiveQuery,
@@ -316,15 +203,10 @@ export function useSearchHistoryPersistence(params: {
   // Capture live scrollTop synchronously before unmount while the virtual
   // frame DOM element is still attached and measurable.
   useLayoutEffect(() => {
-    const boundDomainScope = scope.domainScope;
-    const boundHistoryEntryKey = scope.historyEntryKey;
     return () => {
-      persistSnapshot({
-        domainScope: boundDomainScope,
-        historyEntryKey: boundHistoryEntryKey,
-      });
+      persistSnapshot();
     };
-  }, [persistSnapshot, scope.domainScope, scope.historyEntryKey]);
+  }, [persistSnapshot]);
 
   return { persistNow: persistSnapshot };
 }
@@ -332,38 +214,26 @@ export function useSearchHistoryPersistence(params: {
 export function usePendingSearchScrollRestore(params: {
   readonly frame: HTMLDivElement | null;
   readonly resetKey: string;
-  readonly restoredRevision: number;
   readonly restoredSnapshot: SearchHistorySnapshot | null;
   readonly scrollTop: number;
 }): {
   readonly getScrollTop: () => number;
   readonly pendingRestoreScrollTopRef: MutableRefObject<number | null>;
 } {
-  const { frame, resetKey, restoredRevision, restoredSnapshot, scrollTop } =
-    params;
+  const { frame, resetKey, restoredSnapshot, scrollTop } = params;
   const pendingRestoreScrollTopRef = useRef<number | null>(
     restoredSnapshot && restoredSnapshot.scrollTop > 0
       ? restoredSnapshot.scrollTop
       : null,
   );
-  const lastRestoredRevisionRef = useRef(restoredRevision);
   const lastResetKeyRef = useRef(resetKey);
 
   useEffect(() => {
-    if (lastRestoredRevisionRef.current !== restoredRevision) {
-      lastRestoredRevisionRef.current = restoredRevision;
-      lastResetKeyRef.current = resetKey;
-      pendingRestoreScrollTopRef.current =
-        restoredSnapshot && restoredSnapshot.scrollTop > 0
-          ? restoredSnapshot.scrollTop
-          : null;
-      return;
-    }
     if (lastResetKeyRef.current !== resetKey) {
       lastResetKeyRef.current = resetKey;
       pendingRestoreScrollTopRef.current = null;
     }
-  }, [resetKey, restoredRevision, restoredSnapshot]);
+  }, [resetKey]);
 
   const getScrollTop = useCallback(
     () => pendingRestoreScrollTopRef.current ?? frame?.scrollTop ?? scrollTop,
