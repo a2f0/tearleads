@@ -29,8 +29,9 @@ referenced in the work item; queue uncovered models. Do not
 implement model changes, negative controls, trace fixtures, or documentation
 updates; recommend fixes or additions in your report for a separate task.
 
-Mission: find data-synchronization and security bugs at the client-sdk <-> API
-integration against two invariants.
+Mission: find data-synchronization, security, and data-integrity bugs across
+the client-sdk <-> API integration, local storage, and concurrency layers
+against three invariants.
 - A. An honest client detects a dishonest API. Server data that drives
   decryption, recipient wrapping, signing, local deletion or overwrite,
   checkpoint advancement, or authorization must be verified against signed
@@ -41,6 +42,12 @@ integration against two invariants.
   if the API accepts an artifact that honest client verifiers reject, one
   client can poison shared state and brick every device. If the API rejects
   what honest clients produce, that is a lower-priority availability bug.
+- C. Data integrity holds across storage, concurrency, recovery, and local
+  caches. Committed state must never be silently dropped, duplicated,
+  corrupted, wedged, or left split-brained by failed or timed-out
+  transactions, cross-tab or concurrent process races, backup/restore,
+  purge/reset/recreate, cache poisoning, missing realtime invalidation hints,
+  or unhandled state-machine refusals.
 
 Out of scope, do not report: <EXCLUSIONS>
 
@@ -92,11 +99,12 @@ longer evidence files rather than omitting evidence; the coordinator saves it
 as report.md in your scratch directory. Do not write the report file
 yourself. If any file write is refused, carry that content in the final
 message instead of working around the refusal. For each finding give:
-a title; direction (A, B, or Parity); severity (High, Medium, Low) and confidence
+a title; direction (A, B, C, or Parity); severity (High, Medium, Low) and confidence
 (Probed, Confirmed-by-trace, Plausible); file:line evidence; attacker precondition;
 a concrete step-by-step scenario; the impact; a suggested fix with a no-brick
 check; and whether it is model-shaped (a refusal rule, commit guard, lock,
-ordering, or recovery rule that a TLA+ model could express). For model-shaped
+ordering, state-machine transition, or recovery rule that a TLA+ model could
+express). For model-shaped
 findings, identify existing coverage, recommended model fixes or additions,
 and validation still needed. Report defects or coverage gaps in the existing
 models even when no production bug is confirmed; distinguish model evidence
@@ -201,3 +209,35 @@ earlier audit.
 - **Shared local resources.** Local storage keys or caches keyed by an id
   several slots, documents, or identities share, deleted or overwritten
   without a reference check.
+- **Cross-tab timeout zombie transactions and stale read caches.** A timed-out
+  cross-tab IPC request leaving an active worker transaction open, executing a
+  late expired statement, retiring a port without notifying the sender, or
+  failing to invalidate local SQLite read caches after a transaction failure or
+  rollback.
+- **Incomplete held-citation recovery and cache poisoning.** Cache rejection or
+  held-citation tracking covering manifest bundles while omitting KEK levels,
+  organization directories, or uncited tampered projections so poisoned entries
+  keep being served.
+- **Asymmetric incremental vs. revalidation budgets.** Incremental interest or
+  subscription frames accumulating more path containers or entries than a
+  single revalidation pass can verify, or declaration order displacing held
+  subscriptions without a resync signal.
+- **Inline mutation side effects missing realtime hints.** Secondary mutations
+  (such as inline `containerRekeys`) committed inside another route without
+  publishing their invalidation hints, leaving peer caches permanently stale.
+- **State-machine no-op refusals.** Coded server refusals ignored by the
+  current client state, causing infinite retry loops or silent data drops
+  instead of an explicit terminal failure or recovery transition.
+- **Sibling-scope leaks and over-broad freshness checks.** Shared-object lock,
+  error, or KEK checks leaking inaccessible sibling container identifiers or
+  failing a writer on a stale sibling ancestor it cannot read.
+- **Standing and session TOCTOU races.** Two-factor standing, suspension, or
+  grant checks performed outside the committing transaction's lock so
+  concurrent revocation or policy updates race past enforcement.
+- **Restore and cross-tab schema-memo drift.** Backup/restore, purge/reset, or
+  identity switch leaving stale per-connection schema memos, read caches, or
+  dropped security anchors.
+- **Version-vector and lineage floor overclaims.** Bind, detach, create, or
+  sync routes accepting forged version vectors past foreign peers' committed or
+  restorable frontiers, missing lineage floors, or checking unlink authority on
+  the container being removed.

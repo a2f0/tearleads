@@ -13,7 +13,7 @@ Client paths are under `packages/client-sdk/src` and API paths are under
 | `principals` | `data/principals`, `workflows/principals`, `workflows/organizations`, `client/organizations` | `workflows/principals`, `workflows/organizations`, matching routes and services |
 | `blobs` | `data/blobs`, `workflows/blobs`, attachment hydration in `stores/documents` | `workflows/blobs`, `routes/blobs`, `services/blobs`, `adapters` |
 | `sync-placement` | `workflows/container-contents` (except `container-state`), `stores/container-contents`, `stores/local-projection` | listing and feed routes, `access/read` |
-| `sync-runtime` | `sync`, `data/sync`, `workflows/sync`, `data/persistence`, outbox and pending-write paths in `stores/documents` | `realtime` |
+| `sync-runtime` | `sync`, `data/sync`, `workflows/sync`, `data/persistence`, `data/sqlite`, `packages/sqlite-worker`, outbox and pending-write paths in `stores/documents` | `realtime` |
 | `crypto` | `packages/crypto/src/keying` (except transparency), `packages/crypto/src/signing`, `packages/crypto/src/encapsulation`, `packages/encoding`, `packages/validators` | how both sides call the shared verifiers |
 | `identity` | `data/trustedUserIdentity`, `client/session`, `client/root`, `client/localKeyring`, `workflows/registration`, `packages/api-client`, `packages/app/src/providers/db/*Backup*` | `routes/auth`, `workflows/auth`, `services/auth`, `middleware`, root routes and services |
 | `api-writes` | none | every mutating route, `validators`, `packages/api-shared` schemas |
@@ -34,9 +34,13 @@ Client paths are under `packages/client-sdk/src` and API paths are under
 - Can a writer cite extra authorizing paths (another organization, unlinked
   leaves) that the API stores and readers must then resolve?
 - For a document linked into several containers, can a writer holding only one
-  link still heal a stale bundle and write after another link rotates?
+  link still heal a stale bundle and write after another link rotates, and does
+  unlink check write access on a remaining linked container?
 - Can a purge proof without predecessors, or with an ancestor the device has
   since pinned newer, advance or block the local checkpoint?
+- Data integrity (C): can a staged-baseline refusal leave the state machine in
+  a no-op loop, can an inline `containerRekeys` mutation skip its realtime
+  hint, or can a failed sync drop pending local updates?
 
 ## `containers`
 
@@ -91,6 +95,10 @@ Client paths are under `packages/client-sdk/src` and API paths are under
   served envelopes of other documents bound to it?
 - Are local byte stores keyed per slot, and does every delete check other
   references?
+- Data integrity (C): can bind/detach accept a version vector overclaiming
+  foreign peers' frontiers, can a shared blob's sibling stale parent block an
+  authorized writer or leak sibling container UUIDs, and do inline rekeys
+  publish realtime hints?
 
 The `sync` surface is split in two because of its size (about 49k non-test lines
 in September 2026). Keep both queued; split either into smaller work items
@@ -115,10 +123,16 @@ when necessary to fit a batch. Do not launch extra auditors to finish it now.
 - Does outbox replay re-verify current state before signing?
 - Can any path advance or erase a checkpoint from unverified data or on the
   server's say-so, including remote reset and organization replacement?
-- Direction B: realtime subscription authorization and revocation, ticket and
-  session liveness, and hint scoping.
+- Direction B: realtime subscription authorization and revocation, cumulative
+  path-budget enforcement across incremental declarations, ticket and session
+  liveness, and hint scoping.
 - Is there cross-identity or cross-organization contamination in shared
   executors and caches, and are they cleared on identity switch and reset?
+- Data integrity (C): do cross-tab SQLite timeouts roll back open transactions,
+  notify and retire affected ports cleanly without hanging unbound or closing
+  clients, and invalidate local SQLite read caches on transaction failure? Does
+  held-citation recovery reject uncited tampered projections and recover held
+  KEK levels and organization directories as well as manifest bundles?
 
 ## `crypto`
 
@@ -143,7 +157,10 @@ when necessary to fit a batch. Do not launch extra auditors to finish it now.
 - Direction B: registration invariants, retry adoption, session and
   organization scoping, and origin spoofing.
 - Do all security anchors survive backup restore and identity switch
-  (checkpoints, purge checkpoints, pins, incidents)?
+  (checkpoints, purge checkpoints, pins, incidents), and are cross-tab schema
+  memos and read caches reset after restore?
+- Are two-factor standing, suspension, and session revocation checks locked
+  against concurrent races before mutating state?
 - Are verification failures swallowed into retries or fallbacks, or
   availability failures recorded as incidents?
 - Organization replacement and purge recovery: what proves the adopted

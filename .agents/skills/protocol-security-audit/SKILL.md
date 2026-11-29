@@ -1,13 +1,14 @@
 ---
 name: protocol-security-audit
-description: Audit the client-sdk ↔ API trust boundary in both directions (an honest client detects a dishonest API; an honest API detects a dishonest or misconfigured client) with slice-by-slice auditing, independent probe verification, read-only TLA+ model auditing and recommendations, and a GitHub issue report. Use for a requested protocol security or sync-integrity audit, not a single-diff review.
+description: Audit the client-sdk ↔ API trust boundary and end-to-end data integrity in all directions (an honest client detects a dishonest API; an honest API detects a dishonest or misconfigured client; storage, concurrency, recovery, and local caches preserve committed state) with slice-by-slice auditing, independent probe verification, read-only TLA+ model auditing and recommendations, and a GitHub issue report. Use for a requested protocol security, sync-integrity, or data-integrity audit, not a single-diff review.
 ---
 
 # Protocol Security Audit
 
-Audit the Tearleads protocol boundary between `packages/client-sdk` and
-`packages/api`, including `packages/crypto`, `packages/api-client`, and the
-backup paths in `packages/app`, against two invariants:
+Audit the Tearleads protocol boundary and data-integrity guarantees across
+`packages/client-sdk`, `packages/api`, `packages/crypto`, `packages/validators`,
+`packages/api-client`, `packages/sqlite-worker`, and the backup paths in
+`packages/app`, against three invariants:
 
 - **A. An honest client detects a dishonest API.** Server data that drives
   decryption, recipient wrapping, signing, local deletion or overwrite,
@@ -16,10 +17,22 @@ backup paths in `packages/app`, against two invariants:
 - **B. An honest API detects a dishonest or misconfigured client.** The API
   rejects submissions that are unauthorized, malformed, or that honest clients
   would later refuse.
+- **C. Data integrity holds across storage, concurrency, recovery, and local
+  caches.** Committed state is never silently dropped, duplicated, corrupted,
+  wedged, or left split-brained by failed or timed-out transactions, cross-tab
+  or concurrent process races, backup/restore, purge/reset/recreate, cache
+  poisoning, missing realtime invalidation hints, or unhandled state-machine
+  refusals.
 
 A **parity** gap, where the API accepts what honest client verifiers refuse,
-breaks both invariants at once and violates the no-brick invariant. Parity gaps
-have produced the most severe past findings, so hunt for them first.
+breaks invariants A and B at once and violates the no-brick invariant. Parity
+gaps and silent data-integrity corruption have produced the most severe past
+findings, so hunt for them first.
+
+The three invariants, parity definition, bug-class checklist, no-brick rule,
+and severity rubric are shared across both `.agents/skills/protocol-security-audit`
+(Codex, Antigravity, OpenCode, Hermes) and `.claude/skills/protocol-security-audit`
+(Claude Code, which adds a Claude-specific batching policy).
 
 The deliverable is a verified findings report, including an audit of the
 existing TLA+ models and recommendations to fix or augment them, and a GitHub
@@ -116,11 +129,14 @@ checkpointing or exiting, and inspect bounded excerpts with
 
 ## 2. Work through the slices
 
-If this Codex session can spawn subagents, dispatch one read-only subagent per
-slice in parallel. Each prompt is the shared brief from
+If the active agent harness (Antigravity, Codex, OpenCode, or another
+multi-agent runtime) can spawn parallel read-only subagents, dispatch one
+read-only subagent per slice in parallel. Each prompt is the shared brief from
 [`references/auditor-brief.md`](references/auditor-brief.md) with its
 placeholders filled, followed by that slice's section. Verify each report as it
-arrives (step 3) instead of waiting for all of them.
+arrives (step 3) instead of waiting for all of them. Keep durable audit notes,
+probes, and reports outside the repository checkout (for example, in the
+harness's private artifact/scratch directory or a `mktemp -d` folder).
 
 When the harness caps children or runs them synchronously (Hermes one-shot
 `hermes -z` allows two delegate children per run through
@@ -148,10 +164,12 @@ report without a second look.
   guard gap is reachable by honest use only if the SDK never avoids it. For
   example, the SDK delete path does not revoke grants first.
 - Prefer a runtime probe. Write it in the scratch directory, import repository
-  modules by absolute path, and run
+  modules by absolute path, `cd` into the owning package directory, and run
   `<repo-root>/node_modules/.bin/agent-tool run -- bun test <absolute path>`
-  from the owning package directory so workspace imports resolve. Reuse
-  the `packages/crypto/src/keying/**/*.testFixtures.ts` modules and
+  so workspace imports and package-local `bunfig.toml` preloads (such as PGlite
+  schema setup in `packages/api`) resolve cleanly. Avoid `bun --cwd <pkg> test`
+  for single-file probes when that invokes the package's full `"test"` script.
+  Reuse the `packages/crypto/src/keying/**/*.testFixtures.ts` modules and
   `packages/client-sdk/test/helpers/`. Never add probe files to the checkout.
   Read what a probe asserts: one that calls a helper directly proves less than
   one that drives the production handler.
@@ -181,12 +199,14 @@ Label each surviving finding:
 
 Severity:
 
-- **High:** permanent lockout of shared data reachable by honest use or by any
-  single writer, or a key wrapped for an unauthorized recipient.
-- **Medium:** data loss, confidentiality steering that needs a malicious
+- **High:** permanent lockout or silent corruption/loss of committed shared or
+  local data reachable by honest use or by any single writer, cross-tab or
+  transaction split-brain, or a key wrapped for an unauthorized recipient.
+- **Medium:** scoped data loss, silent drop or sync wedge under concurrency or
+  recovery, confidentiality steering or cache poisoning that needs a malicious
   server, or lockout with a narrow trigger.
-- **Low:** metadata leaks, incident-ledger integrity, or attacks that need a
-  malicious server plus a colluding member.
+- **Low:** metadata or sibling-identifier leaks, incident-ledger integrity, or
+  attacks that need a malicious server plus a colluding member.
 
 A key wrapped for an unauthorized recipient is High even when it needs only a
 malicious server, as in #2158. It drops to Low when a colluding member must
@@ -221,9 +241,9 @@ Before publishing, save usage in durable private notes and follow
 Include the receipt in the issue body and verify the exact readback; keep the
 issue and receipt URLs in those durable notes.
 
-1. Print a summary grouped by invariant (parity, A, B) and ranked by severity.
-   Give each finding its label, a one-line mechanism, `file:line`, and TLA+
-   status. End with what looked sound and the recommended fix order.
+1. Print a summary grouped by invariant (Parity, A, B, C) and ranked by
+   severity. Give each finding its label, a one-line mechanism, `file:line`,
+   and TLA+ status. End with what looked sound and the recommended fix order.
 2. Draft the issue from
    [`references/issue-template.md`](references/issue-template.md) in the
    scratch directory. After confirmation, or if the user asked for an issue,

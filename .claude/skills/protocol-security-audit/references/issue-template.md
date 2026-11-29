@@ -1,6 +1,6 @@
 # Issue Template
 
-Title: `<Scope> audit: <n> sync/security findings (<k> High)`
+Title: `<Scope> audit: <n> security/integrity findings (<k> High)`
 
 Draft the consolidated issue after the requested audit coverage and candidate
 verification are complete. Each earlier batch updates its local checkpoint,
@@ -16,19 +16,19 @@ splitting overflow into comments; preserve its run marker on resume.
 
 Write the rest of the body in this order:
 
-1. **Scope.** State the two invariants, the parity definition, the exclusions,
-   the no-brick rule, and the audited revision. Pin every `file:line`
-   reference to that revision. Include completed, partial, pending, and
-   blocked slices/models from the checkpoint; do not present partial coverage
-   or unrun checks as a completed clean audit.
+1. **Scope.** State the three invariants (A, B, and C data integrity), the
+   parity definition, the exclusions, the no-brick rule, and the audited
+   revision. Pin every `file:line` reference to that revision. Include
+   completed, partial, pending, and blocked slices/models from the checkpoint;
+   do not present partial coverage or unrun checks as a completed clean audit.
    When coverage is partial (slices grouped, skipped, or not audited at full
    depth, or an interim `Partial` issue), add a coverage table with the
    columns `Slice`, `Covered`, and `Not covered at depth`: one row per
    requested slice and model, naming its auditor grouping and unrun checks.
 2. **Verification labels.** Define Probed, Verified, and Traced. Say which
    findings, if any, already have a regression test.
-3. **Summary table** with the columns `#`, `Finding`, `Dir`, `Sev`, `Status`,
-   and `TLA+`.
+3. **Summary table** with the columns `#`, `Finding`, `Dir` (`A`, `B`, `C`, or
+   `Parity`), `Sev`, `Status`, and `TLA+`.
 4. **Findings**, grouped as High, Medium, and Low. Each finding has:
    - its direction and verification label;
    - evidence as `file:line` bullets, one claim per bullet;

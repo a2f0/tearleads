@@ -15,8 +15,8 @@ run ID, add a batch ID, and never sum cumulative snapshots.
 
 - One queued work item: a slice or a smaller part, unfinished discovery,
   candidate verification, or outstanding formal-model review. Prioritize
-  pending High/parity verification, then unfinished work, then recent
-  security changes. Keep all unselected slices in the queue.
+  pending High, parity, and data-integrity (C) verification, then unfinished
+  work, then recent security changes. Keep all unselected slices in the queue.
 - For a fresh audit without a focus, start with parity-heavy domain slices
   (`containers`, `documents`, `principals`), then `blobs`, `sync-placement`,
   `sync-runtime`, `crypto`, and `identity`. Run `api-writes` last so it can

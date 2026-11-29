@@ -15,8 +15,9 @@ assumptions, properties, configurations, and production mappings. Do not
 implement model changes, negative controls, trace fixtures, or documentation
 updates; recommend fixes or additions in your report for a separate task.
 
-Mission: find data-synchronization and security bugs at the client-sdk <-> API
-integration against two invariants.
+Mission: find data-synchronization, security, and data-integrity bugs across
+the client-sdk <-> API integration, local storage, and concurrency layers
+against three invariants.
 - A. An honest client detects a dishonest API. Server data that drives
   decryption, recipient wrapping, signing, local deletion or overwrite,
   checkpoint advancement, or authorization must be verified against signed
@@ -27,6 +28,12 @@ integration against two invariants.
   if the API accepts an artifact that honest client verifiers reject, one
   client can poison shared state and brick every device. If the API rejects
   what honest clients produce, that is a lower-priority availability bug.
+- C. Data integrity holds across storage, concurrency, recovery, and local
+  caches. Committed state must never be silently dropped, duplicated,
+  corrupted, wedged, or left split-brained by failed or timed-out
+  transactions, cross-tab or concurrent process races, backup/restore,
+  purge/reset/recreate, cache poisoning, missing realtime invalidation hints,
+  or unhandled state-machine refusals.
 
 Out of scope, do not report: <EXCLUSIONS>
 
@@ -69,11 +76,12 @@ bun install, because a rebuild mid-run breaks other auditors' probes. Existing
 TLC results are in <SCRATCH_DIR>/formal/; do not re-run the whole suite.
 
 Output, under about 2,000 words. For each finding give: a title; direction (A,
-B, or Parity); severity (High, Medium, Low) and confidence (Probed,
+B, C, or Parity); severity (High, Medium, Low) and confidence (Probed,
 Confirmed-by-trace, Plausible); file:line evidence; the attacker precondition;
 a concrete step-by-step scenario; the impact; a suggested fix with a no-brick
 check; and whether it is model-shaped (a refusal rule, commit guard, lock,
-ordering, or recovery rule that a TLA+ model could express). For model-shaped
+ordering, state-machine transition, or recovery rule that a TLA+ model could
+express). For model-shaped
 findings, identify existing coverage, recommended model fixes or additions,
 and validation still needed. Report defects or coverage gaps in the existing
 models even when no production bug is confirmed; distinguish model evidence
@@ -170,6 +178,38 @@ earlier audit.
 - **Shared local resources.** Local storage keys or caches keyed by an id
   several slots, documents, or identities share, deleted or overwritten
   without a reference check.
+- **Cross-tab timeout zombie transactions and stale read caches.** A timed-out
+  cross-tab IPC request leaving an active worker transaction open, executing a
+  late expired statement, retiring a port without notifying the sender, or
+  failing to invalidate local SQLite read caches after a transaction failure or
+  rollback.
+- **Incomplete held-citation recovery and cache poisoning.** Cache rejection or
+  held-citation tracking covering manifest bundles while omitting KEK levels,
+  organization directories, or uncited tampered projections so poisoned entries
+  keep being served.
+- **Asymmetric incremental vs. revalidation budgets.** Incremental interest or
+  subscription frames accumulating more path containers or entries than a
+  single revalidation pass can verify, or declaration order displacing held
+  subscriptions without a resync signal.
+- **Inline mutation side effects missing realtime hints.** Secondary mutations
+  (such as inline `containerRekeys`) committed inside another route without
+  publishing their invalidation hints, leaving peer caches permanently stale.
+- **State-machine no-op refusals.** Coded server refusals ignored by the
+  current client state, causing infinite retry loops or silent data drops
+  instead of an explicit terminal failure or recovery transition.
+- **Sibling-scope leaks and over-broad freshness checks.** Shared-object lock,
+  error, or KEK checks leaking inaccessible sibling container identifiers or
+  failing a writer on a stale sibling ancestor it cannot read.
+- **Standing and session TOCTOU races.** Two-factor standing, suspension, or
+  grant checks performed outside the committing transaction's lock so
+  concurrent revocation or policy updates race past enforcement.
+- **Restore and cross-tab schema-memo drift.** Backup/restore, purge/reset, or
+  identity switch leaving stale per-connection schema memos, read caches, or
+  dropped security anchors.
+- **Version-vector and lineage floor overclaims.** Bind, detach, create, or
+  sync routes accepting forged version vectors past foreign peers' committed or
+  restorable frontiers, missing lineage floors, or checking unlink authority on
+  the container being removed.
 
 ## Slices
 
@@ -183,7 +223,7 @@ Client paths are under `packages/client-sdk/src` and API paths are under
 | `principals` | `data/principals`, `workflows/principals`, `workflows/organizations`, `client/organizations` | `workflows/principals`, `workflows/organizations`, matching routes and services |
 | `blobs` | `data/blobs`, `workflows/blobs`, attachment hydration in `stores/documents` | `workflows/blobs`, `routes/blobs`, `services/blobs`, `adapters` |
 | `sync-placement` | `workflows/container-contents` (except `container-state`), `stores/container-contents`, `stores/local-projection` | listing and feed routes, `access/read` |
-| `sync-runtime` | `sync`, `data/sync`, `workflows/sync`, `data/persistence`, outbox and pending-write paths in `stores/documents` | `realtime` |
+| `sync-runtime` | `sync`, `data/sync`, `workflows/sync`, `data/persistence`, `data/sqlite`, `packages/sqlite-worker`, outbox and pending-write paths in `stores/documents` | `realtime` |
 | `crypto` | `packages/crypto/src/keying` (except transparency), `packages/crypto/src/signing`, `packages/crypto/src/encapsulation`, `packages/encoding`, `packages/validators` | how both sides call the shared verifiers |
 | `identity` | `data/trustedUserIdentity`, `client/session`, `client/root`, `client/localKeyring`, `workflows/registration`, `packages/api-client`, `packages/app/src/providers/db/*Backup*` | `routes/auth`, `workflows/auth`, `services/auth`, `middleware`, root routes and services |
 | `api-writes` | none | every mutating route, `validators`, `packages/api-shared` schemas |
@@ -204,9 +244,13 @@ Client paths are under `packages/client-sdk/src` and API paths are under
 - Can a writer cite extra authorizing paths (another organization, unlinked
   leaves) that the API stores and readers must then resolve?
 - For a document linked into several containers, can a writer holding only one
-  link still heal a stale bundle and write after another link rotates?
+  link still heal a stale bundle and write after another link rotates, and does
+  unlink check write access on a remaining linked container?
 - Can a purge proof without predecessors, or with an ancestor the device has
   since pinned newer, advance or block the local checkpoint?
+- Data integrity (C): can a staged-baseline refusal leave the state machine in
+  a no-op loop, can an inline `containerRekeys` mutation skip its realtime
+  hint, or can a failed sync drop pending local updates?
 
 ### `containers`
 
@@ -261,6 +305,10 @@ Client paths are under `packages/client-sdk/src` and API paths are under
   served envelopes of other documents bound to it?
 - Are local byte stores keyed per slot, and does every delete check other
   references?
+- Data integrity (C): can bind/detach accept a version vector overclaiming
+  foreign peers' frontiers, can a shared blob's sibling stale parent block an
+  authorized writer or leak sibling container UUIDs, and do inline rekeys
+  publish realtime hints?
 
 The `sync` surface is split in two by default because it is the largest (about
 49k non-test lines in September 2026). Merge them only if a re-count shows the
@@ -285,10 +333,16 @@ combined slice is balanced with the others.
 - Does outbox replay re-verify current state before signing?
 - Can any path advance or erase a checkpoint from unverified data or on the
   server's say-so, including remote reset and organization replacement?
-- Direction B: realtime subscription authorization and revocation, ticket and
-  session liveness, and hint scoping.
+- Direction B: realtime subscription authorization and revocation, cumulative
+  path-budget enforcement across incremental declarations, ticket and session
+  liveness, and hint scoping.
 - Is there cross-identity or cross-organization contamination in shared
   executors and caches, and are they cleared on identity switch and reset?
+- Data integrity (C): do cross-tab SQLite timeouts roll back open transactions,
+  notify and retire affected ports cleanly without hanging unbound or closing
+  clients, and invalidate local SQLite read caches on transaction failure? Does
+  held-citation recovery reject uncited tampered projections and recover held
+  KEK levels and organization directories as well as manifest bundles?
 
 ### `crypto`
 
@@ -313,7 +367,10 @@ combined slice is balanced with the others.
 - Direction B: registration invariants, retry adoption, session and
   organization scoping, and origin spoofing.
 - Do all security anchors survive backup restore and identity switch
-  (checkpoints, purge checkpoints, pins, incidents)?
+  (checkpoints, purge checkpoints, pins, incidents), and are cross-tab schema
+  memos and read caches reset after restore?
+- Are two-factor standing, suspension, and session revocation checks locked
+  against concurrent races before mutating state?
 - Are verification failures swallowed into retries or fallbacks, or
   availability failures recorded as incidents?
 - Organization replacement and purge recovery: what proves the adopted
