@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
-import { BUNDLED_ICON_BY_SLUG } from "../../../components/icons/bundledIcons";
+import { FileIcon } from "@phosphor-icons/react/dist/csr/File";
+import { normalizeBundledIconSlug } from "../../../components/icons/bundledIcons";
 import { DOCUMENT_TYPE_DEFINITIONS } from "../../../document-types/registry";
 import {
   DEFAULT_FALLBACK_DOCUMENT_ICON_SLUG,
@@ -10,10 +11,13 @@ import {
 } from "./documentIcons";
 
 describe("documentIcons", () => {
-  test("every registered document kind maps to a bundled default icon slug and omits storing it", () => {
+  test("maps every registered document kind to its real Phosphor icon slug and never stores defaults", () => {
     for (const definition of DOCUMENT_TYPE_DEFINITIONS) {
       const defaultSlug = getDocumentTypeDefaultIconSlug(definition.kind);
-      expect(BUNDLED_ICON_BY_SLUG.has(defaultSlug)).toBe(true);
+      expect(normalizeBundledIconSlug(defaultSlug)).toBe(defaultSlug);
+      if (definition.createIcon !== FileIcon) {
+        expect(defaultSlug).not.toBe(DEFAULT_FALLBACK_DOCUMENT_ICON_SLUG);
+      }
       expect(toStoredDocumentIcon(definition.kind, defaultSlug)).toBeNull();
       expect(toSelectableDocumentIconSlug(definition.kind, null)).toBe(
         defaultSlug,
@@ -25,9 +29,14 @@ describe("documentIcons", () => {
         }).customIcon,
       ).toBeNull();
     }
+
+    expect(getDocumentTypeDefaultIconSlug("note")).toBe("note");
+    expect(getDocumentTypeDefaultIconSlug("contact")).toBe("address-book");
+    expect(getDocumentTypeDefaultIconSlug("passport")).toBe("book-open-user");
+    expect(getDocumentTypeDefaultIconSlug("tool")).toBe("wrench");
   });
 
-  test("unknown document kinds fall back to the generic file slug", () => {
+  test("falls back to the generic file slug for unknown document kinds", () => {
     expect(getDocumentTypeDefaultIconSlug("unknown_future_kind")).toBe(
       DEFAULT_FALLBACK_DOCUMENT_ICON_SLUG,
     );
@@ -42,7 +51,7 @@ describe("documentIcons", () => {
     );
   });
 
-  test("custom bundled icons resolve and round-trip while rejecting unknown slugs", () => {
+  test("normalizes custom bundled icon overrides and ignores invalid slugs", () => {
     expect(toStoredDocumentIcon("note", "  Rocket-Launch ")).toBe(
       "rocket-launch",
     );

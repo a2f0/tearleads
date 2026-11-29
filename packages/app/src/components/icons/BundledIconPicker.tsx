@@ -19,11 +19,12 @@ import {
   transitionBundledIconPicker,
 } from "./bundledIconPickerMachine";
 import {
-  BUNDLED_ICONS,
+  type BundledIconCatalogState,
   type BundledIconDescriptor,
   BundledIconGlyph,
   filterBundledIcons,
-  getBundledIconDescriptor,
+  formatBundledIconLabel,
+  useBundledIconCatalog,
 } from "./bundledIcons";
 import "./BundledIconPicker.css";
 
@@ -34,13 +35,18 @@ const GRID_GAP_PX = 6;
 const TILE_HEIGHT_PX = 70;
 const ROW_STRIDE_PX = TILE_HEIGHT_PX + GRID_GAP_PX;
 const OVERSCAN_ROWS = 2;
-const COUNT_FORMATTER = new Intl.NumberFormat();
 
 export interface BundledIconPickerLabels {
   readonly avatarPrecedenceNotice?: string | undefined;
   readonly defaultBadge: string;
   readonly emptySearch: string;
+  readonly formatIconCount: (
+    filteredCount: number,
+    totalCount: number,
+  ) => string;
   readonly gridLabel: string;
+  readonly loadCatalogFailure: string;
+  readonly loadingCatalog: string;
   readonly readOnlyNotice: string;
   readonly resetAction: string;
   readonly savingStatus: string;
@@ -69,16 +75,10 @@ function computeColumnsForWidth(width: number): number {
   );
 }
 
-function formatIconCount(filteredCount: number, totalCount: number): string {
-  const formattedFiltered = COUNT_FORMATTER.format(filteredCount);
-  if (filteredCount === totalCount) {
-    return `${formattedFiltered} icons`;
-  }
-  return `${formattedFiltered} of ${COUNT_FORMATTER.format(totalCount)} icons`;
-}
-
 function useIconGridViewport(resetKey: string) {
-  const viewportRef = useRef<HTMLDivElement | null>(null);
+  const [viewportElement, setViewportElement] = useState<HTMLDivElement | null>(
+    null,
+  );
   const [scrollTop, setScrollTop] = useState(0);
   const [viewportSize, setViewportSize] = useState({
     columns: DEFAULT_COLUMNS,
@@ -86,16 +86,15 @@ function useIconGridViewport(resetKey: string) {
   });
 
   useEffect(() => {
-    const element = viewportRef.current;
-    if (!element) {
+    if (!viewportElement) {
       return;
     }
 
     const measure = () => {
-      const nextColumns = computeColumnsForWidth(element.clientWidth);
+      const nextColumns = computeColumnsForWidth(viewportElement.clientWidth);
       const nextHeight =
-        element.clientHeight > 0
-          ? element.clientHeight
+        viewportElement.clientHeight > 0
+          ? viewportElement.clientHeight
           : DEFAULT_VIEWPORT_HEIGHT;
       setViewportSize((current) =>
         current.columns === nextColumns && current.height === nextHeight
@@ -109,32 +108,30 @@ function useIconGridViewport(resetKey: string) {
       return;
     }
     const observer = new ResizeObserver(measure);
-    observer.observe(element);
+    observer.observe(viewportElement);
     return () => observer.disconnect();
-  }, []);
+  }, [viewportElement]);
 
   useEffect(() => {
     void resetKey;
-    const element = viewportRef.current;
-    if (element) {
-      element.scrollTop = 0;
+    if (viewportElement) {
+      viewportElement.scrollTop = 0;
     }
     setScrollTop(0);
-  }, [resetKey]);
+  }, [resetKey, viewportElement]);
 
   const handleScroll = useCallback(() => {
-    const element = viewportRef.current;
-    if (element) {
-      setScrollTop(element.scrollTop);
+    if (viewportElement) {
+      setScrollTop(viewportElement.scrollTop);
     }
-  }, []);
+  }, [viewportElement]);
 
   return {
     columns: viewportSize.columns,
     handleScroll,
     scrollTop,
+    setViewportElement,
     viewportHeight: viewportSize.height,
-    viewportRef,
   };
 }
 
@@ -142,12 +139,15 @@ function BundledIconCurrentSummary(props: {
   readonly canEdit: boolean;
   readonly defaultBadge: string;
   readonly descriptor: BundledIconDescriptor | null;
+  readonly displayedSlug: string;
   readonly isDefault: boolean;
   readonly isSaving: boolean;
   readonly onReset: () => void;
   readonly resetAction: string;
 }) {
   const { descriptor } = props;
+  const label =
+    descriptor?.label ?? formatBundledIconLabel(props.displayedSlug);
   return (
     <div className="bundled-icon-picker-current">
       <div className="bundled-icon-picker-current-identity">
@@ -162,9 +162,7 @@ function BundledIconCurrentSummary(props: {
           ) : null}
         </span>
         <div className="bundled-icon-picker-current-copy">
-          <span className="bundled-icon-picker-current-name">
-            {descriptor?.label ?? ""}
-          </span>
+          <span className="bundled-icon-picker-current-name">{label}</span>
           {props.isDefault ? (
             <span className="bundled-icon-picker-current-meta">
               {props.defaultBadge}
@@ -218,7 +216,7 @@ function BundledIconGrid(props: {
     <div
       className="bundled-icon-picker-viewport"
       onScroll={viewport.handleScroll}
-      ref={viewport.viewportRef}
+      ref={viewport.setViewportElement}
     >
       {topSpacerHeight > 0 ? (
         <div aria-hidden="true" style={{ height: `${topSpacerHeight}px` }} />
@@ -259,6 +257,76 @@ function BundledIconGrid(props: {
         <div aria-hidden="true" style={{ height: `${bottomSpacerHeight}px` }} />
       ) : null}
     </div>
+  );
+}
+
+function BundledIconCatalogEditor(props: {
+  readonly catalogState: BundledIconCatalogState;
+  readonly displayedSlug: string;
+  readonly isSaving: boolean;
+  readonly labels: BundledIconPickerLabels;
+  readonly onSelectSlug: (slug: string) => void;
+  readonly query: string;
+  readonly setQuery: (query: string) => void;
+  readonly subjectKey: string;
+}) {
+  const { catalogState, labels, query, setQuery } = props;
+  const allIcons =
+    catalogState.status === "ready" ? catalogState.catalog.icons : [];
+  const filteredIcons = useMemo(
+    () => filterBundledIcons(allIcons, query),
+    [allIcons, query],
+  );
+
+  const handleSearchKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
+    if (event.key === "Enter") {
+      event.preventDefault();
+      return;
+    }
+    if (event.key === "Escape" && query.length > 0) {
+      event.preventDefault();
+      event.stopPropagation();
+      setQuery("");
+    }
+  };
+
+  if (catalogState.status === "error") {
+    return (
+      <MiniAppStatus role="alert" tone="error">
+        {labels.loadCatalogFailure}
+      </MiniAppStatus>
+    );
+  }
+  if (catalogState.status !== "ready") {
+    return <MiniAppStatus>{labels.loadingCatalog}</MiniAppStatus>;
+  }
+
+  return (
+    <>
+      <div className="bundled-icon-picker-toolbar">
+        <MiniAppInput
+          aria-label={labels.searchLabel}
+          className="bundled-icon-picker-search"
+          onChange={(event) => setQuery(event.target.value)}
+          onKeyDown={handleSearchKeyDown}
+          placeholder={labels.searchPlaceholder}
+          type="search"
+          value={query}
+        />
+        <span className="bundled-icon-picker-count">
+          {labels.formatIconCount(filteredIcons.length, allIcons.length)}
+        </span>
+      </div>
+      <BundledIconGrid
+        displayedSlug={props.displayedSlug}
+        emptySearch={labels.emptySearch}
+        gridLabel={labels.gridLabel}
+        icons={filteredIcons}
+        isSaving={props.isSaving}
+        onSelectSlug={props.onSelectSlug}
+        resetKey={`${props.subjectKey}:${query}`}
+      />
+    </>
   );
 }
 
@@ -336,6 +404,7 @@ export function BundledIconPicker(props: BundledIconPickerProps) {
     selectedSlug,
     subjectKey,
   } = props;
+  const catalogState = useBundledIconCatalog();
   const { commitSelection, displayedSlug, query, setQuery, state } =
     useBundledIconPickerController({
       canEdit,
@@ -345,23 +414,13 @@ export function BundledIconPicker(props: BundledIconPickerProps) {
       updateFailure: labels.updateFailure,
     });
   const currentDescriptor =
-    getBundledIconDescriptor(displayedSlug) ??
-    getBundledIconDescriptor(defaultSlug);
-  const filteredIcons = useMemo(() => filterBundledIcons(query), [query]);
+    catalogState.status === "ready"
+      ? (catalogState.catalog.bySlug.get(displayedSlug) ??
+        catalogState.catalog.bySlug.get(defaultSlug) ??
+        null)
+      : null;
   const isSaving = state.status === "saving";
   const isDefault = displayedSlug === defaultSlug;
-
-  const handleSearchKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
-    if (event.key === "Enter") {
-      event.preventDefault();
-      return;
-    }
-    if (event.key === "Escape" && query.length > 0) {
-      event.preventDefault();
-      event.stopPropagation();
-      setQuery("");
-    }
-  };
 
   return (
     <div className="bundled-icon-picker">
@@ -369,6 +428,7 @@ export function BundledIconPicker(props: BundledIconPickerProps) {
         canEdit={canEdit}
         defaultBadge={labels.defaultBadge}
         descriptor={currentDescriptor}
+        displayedSlug={displayedSlug}
         isDefault={isDefault}
         isSaving={isSaving}
         onReset={() => void commitSelection(defaultSlug)}
@@ -385,31 +445,16 @@ export function BundledIconPicker(props: BundledIconPickerProps) {
       ) : null}
       {isSaving ? <MiniAppStatus>{labels.savingStatus}</MiniAppStatus> : null}
       {canEdit ? (
-        <>
-          <div className="bundled-icon-picker-toolbar">
-            <MiniAppInput
-              aria-label={labels.searchLabel}
-              className="bundled-icon-picker-search"
-              onChange={(event) => setQuery(event.target.value)}
-              onKeyDown={handleSearchKeyDown}
-              placeholder={labels.searchPlaceholder}
-              type="search"
-              value={query}
-            />
-            <span className="bundled-icon-picker-count">
-              {formatIconCount(filteredIcons.length, BUNDLED_ICONS.length)}
-            </span>
-          </div>
-          <BundledIconGrid
-            displayedSlug={displayedSlug}
-            emptySearch={labels.emptySearch}
-            gridLabel={labels.gridLabel}
-            icons={filteredIcons}
-            isSaving={isSaving}
-            onSelectSlug={(slug) => void commitSelection(slug)}
-            resetKey={`${subjectKey}:${query}`}
-          />
-        </>
+        <BundledIconCatalogEditor
+          catalogState={catalogState}
+          displayedSlug={displayedSlug}
+          isSaving={isSaving}
+          labels={labels}
+          onSelectSlug={(slug) => void commitSelection(slug)}
+          query={query}
+          setQuery={setQuery}
+          subjectKey={subjectKey}
+        />
       ) : null}
     </div>
   );

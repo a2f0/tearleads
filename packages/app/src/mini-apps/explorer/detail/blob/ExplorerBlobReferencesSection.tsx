@@ -227,7 +227,7 @@ function BlobReferenceDocumentIcon(params: {
     : null;
   const fallbackCustom = resolved
     ? null
-    : getBundledIconComponent(params.documentIcon);
+    : getBundledIconComponent(params.documentIcon, FileIcon);
   const Glyph = resolved?.Component ?? fallbackCustom ?? FileIcon;
   const iconName =
     resolved?.name ??

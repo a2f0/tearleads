@@ -12,7 +12,6 @@ import {
   MiniAppTabList,
   MiniAppTabPanel,
 } from "../../../../components/mini-app/MiniAppLayout";
-import { DocumentAvatarImage } from "../../../../document-types/shared/avatar/DocumentAvatarImage";
 import type { DocumentAvatarSource } from "../../../../document-types/shared/avatar/documentAvatarSource";
 import type { ExplorerDocumentAttributionRangesLoader } from "../../../../stores/explorer/documentInfo";
 import type { SetExplorerDocumentIcon } from "../../../../stores/explorer/useSetExplorerDocumentIcon";
@@ -20,10 +19,12 @@ import type { ExplorerAttributionProfileHydrationRequester } from "../../hooks/e
 import { EXPLORER_LABELS } from "../../labels";
 import { canWriteDocumentSummary } from "../../model/containerRules";
 import { getDocumentLinkedContainerIds } from "../../model/targetOptions";
-import { ExplorerDocumentIcon } from "../../shared/ExplorerDocumentIcon";
 import type { ExplorerAttributionUserLabelResolver } from "../attributionDisplay";
 import { compactId } from "../compactId";
-import { ExplorerIconTab } from "../ExplorerIconTab";
+import {
+  ExplorerDocumentInfoHeaderVisual,
+  ExplorerIconTab,
+} from "../ExplorerIconTab";
 import { ExplorerInfoHeader } from "../ExplorerInfoHeader";
 import { ExplorerDocumentInfoAttachmentsSection } from "./ExplorerDocumentInfoAttachmentsSection";
 import {
@@ -353,6 +354,9 @@ function useExplorerDocumentInfoPanelState(params: Props) {
     params.documentTitle ??
     documentInfo?.local.title ??
     compactId(params.localId);
+  // The summary is at hand when Get Info opens from the document; a cold link
+  // shows the default glyph until the kind loads (and upgrades to an avatar
+  // photo if the document has one).
   const documentKind =
     documentSummary?.documentKind ??
     documentInfo?.local.documentKind ??
@@ -415,20 +419,6 @@ function useExplorerDocumentInfoPanelState(params: Props) {
 export function ExplorerDocumentInfoPanel(params: Props) {
   const model = useExplorerDocumentInfoPanelState(params);
   const { iconState } = model;
-  const headerIcon =
-    iconState.avatarUrl && iconState.avatarFallbackIcon ? (
-      <DocumentAvatarImage
-        fallbackIcon={iconState.avatarFallbackIcon}
-        imageUrl={iconState.avatarUrl}
-        size="medium"
-      />
-    ) : (
-      <ExplorerDocumentIcon
-        className="explorer-detail-header-icon"
-        documentKind={model.documentKind}
-        icon={iconState.effectiveIcon}
-      />
-    );
 
   return (
     <MiniAppPanel
@@ -437,7 +427,14 @@ export function ExplorerDocumentInfoPanel(params: Props) {
       scroll
     >
       <ExplorerInfoHeader
-        icon={headerIcon}
+        icon={
+          <ExplorerDocumentInfoHeaderVisual
+            avatarFallbackIcon={iconState.avatarFallbackIcon}
+            avatarUrl={iconState.avatarUrl}
+            documentKind={model.documentKind}
+            icon={iconState.effectiveIcon}
+          />
+        }
         subject={model.title}
         title={EXPLORER_LABELS.documentInfoTitle}
       />

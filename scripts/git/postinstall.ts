@@ -137,7 +137,31 @@ function inCi(): boolean {
   return !["", "0", "false"].includes(CI.toLowerCase());
 }
 
+function ensureAppBundledIcons(): void {
+  const appDir = join(root, "packages/app");
+  const generator = join(appDir, "scripts/generateBundledIcons.ts");
+  const phosphorPackage = join(
+    appDir,
+    "node_modules/@phosphor-icons/react/package.json",
+  );
+  if (!existsSync(generator) || !existsSync(phosphorPackage)) {
+    return;
+  }
+  const result = Bun.spawnSync({
+    cmd: [process.execPath, "scripts/generateBundledIcons.ts"],
+    cwd: appDir,
+    stdout: "pipe",
+    stderr: "pipe",
+  });
+  if (result.exitCode !== 0) {
+    warn(
+      "generating the app bundled icon catalog failed; run bun run generate:icons",
+    );
+  }
+}
+
 function main(): void {
+  ensureAppBundledIcons();
   if (inCi()) return;
   if (!existsSync(join(root, ".git"))) return;
   if (!existsSync(join(root, "node_modules/@a2f0/agent-tool/package.json"))) {

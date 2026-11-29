@@ -38,6 +38,19 @@ See [container views](container-views.md) for the app extension point,
 read-only behavior and fallback rules. These methods use existing root-exported
 store/query contracts; there is no new package entry point or schema column.
 
+## Document icons
+
+`DocumentStore.setIcon(icon, options)` writes or clears the optional custom icon
+slug in the document's Loro `metadata` map (`null` deletes the key so kind
+defaults are never stored) and projects it onto `document_projections.icon`
+(local SQLite schema migration v19). `DocumentSnapshot.icon`,
+`DocumentSummary.icon`, `ContainerItemRow`, `ContainerDocumentSidebarRow`,
+`DocumentSearchResultRow`, `DocumentInfo.local`, and `BlobInfoDocumentReference`
+expose the projected icon. Adding required `setIcon` on `DocumentStore` and
+`icon` on `DocumentSnapshot` is a source-level change for host-implemented
+stores and test doubles. `OpenContainerDocumentInput` also forwards optional
+`createIfMissing` and `remoteSyncMode` to the document store opener.
+
 ## Public API Entry Points
 
 Supported package entry points:

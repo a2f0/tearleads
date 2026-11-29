@@ -37,7 +37,7 @@ async function pickBundledIcon(
   query: string,
   label: string,
 ) {
-  const search = view.getByRole("searchbox", { name: "Search icons" });
+  const search = await view.findByRole("searchbox", { name: "Search icons" });
   fireEvent.change(search, { target: { value: query } });
   const tile = await view.findByRole("button", { name: label });
   fireEvent.click(tile);
@@ -109,7 +109,11 @@ test("document info icon tab updates custom icon and clears storage when reset t
     fallbackDocumentSummary: { ...documentSummary, icon: null },
     setDocumentIcon: async (input) => {
       calls.push(input);
-      return { ...documentSummary, icon: input.icon };
+      return {
+        icon: input.icon,
+        saved: true,
+        summary: { ...documentSummary, icon: input.icon },
+      };
     },
   });
 
@@ -158,7 +162,11 @@ test("selecting a document kind's default icon directly from the grid stores nul
     },
     setDocumentIcon: async (input) => {
       savedIcons.push(input.icon);
-      return { ...documentSummary, documentKind: "note", icon: input.icon };
+      return {
+        icon: input.icon,
+        saved: true,
+        summary: { ...documentSummary, documentKind: "note", icon: input.icon },
+      };
     },
   });
 
@@ -179,7 +187,11 @@ test("read-only and trashed documents show a read-only icon tab", async () => {
       effectiveAccessLevel: "read",
       icon: "star",
     },
-    setDocumentIcon: async () => documentSummary,
+    setDocumentIcon: async () => ({
+      icon: null,
+      saved: true,
+      summary: documentSummary,
+    }),
   });
 
   await readOnlyView.findByText("General Details");
@@ -200,7 +212,11 @@ test("read-only and trashed documents show a read-only icon tab", async () => {
   const trashedView = renderDocumentInfoPanel({
     fallbackDocumentSummary: { ...documentSummary, icon: "star" },
     isContainerReadOnly: () => true,
-    setDocumentIcon: async () => documentSummary,
+    setDocumentIcon: async () => ({
+      icon: null,
+      saved: true,
+      summary: documentSummary,
+    }),
   });
 
   await trashedView.findByText("General Details");
@@ -241,9 +257,13 @@ test("document avatar takes precedence over custom icon in info header and displ
       icon: "star",
     }),
     setDocumentIcon: async (input) => ({
-      ...documentSummary,
-      documentKind: "tool",
       icon: input.icon,
+      saved: true,
+      summary: {
+        ...documentSummary,
+        documentKind: "tool",
+        icon: input.icon,
+      },
     }),
   });
 
@@ -285,9 +305,13 @@ test("photo-capable document without an avatar renders its custom icon in the in
       icon: "star",
     }),
     setDocumentIcon: async (input) => ({
-      ...documentSummary,
-      documentKind: "tool",
       icon: input.icon,
+      saved: true,
+      summary: {
+        ...documentSummary,
+        documentKind: "tool",
+        icon: input.icon,
+      },
     }),
   });
 

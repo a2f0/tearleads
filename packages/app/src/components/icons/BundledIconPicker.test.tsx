@@ -11,7 +11,11 @@ const TEST_LABELS: BundledIconPickerLabels = {
   avatarPrecedenceNotice: "Avatar takes precedence over this icon.",
   defaultBadge: "Default",
   emptySearch: "No matching icons.",
+  formatIconCount: (filtered, total) =>
+    filtered === total ? `${total} icons` : `${filtered} of ${total} icons`,
   gridLabel: "Bundled icons",
+  loadCatalogFailure: "Failed to load icon catalog.",
+  loadingCatalog: "Loading icons...",
   readOnlyNotice: "Icon is read-only.",
   resetAction: "Use Default",
   savingStatus: "Saving icon...",
@@ -37,14 +41,17 @@ describe("BundledIconPicker", () => {
       />,
     );
 
-    expect(view.getByText("Folder")).toBeTruthy();
+    const search = await view.findByRole("searchbox", { name: "Search icons" });
+    expect(
+      view.container.querySelector(".bundled-icon-picker-current-name")
+        ?.textContent,
+    ).toBe("Folder");
     expect(view.getByText("Default")).toBeTruthy();
     expect(
       (view.getByRole("button", { name: "Use Default" }) as HTMLButtonElement)
         .disabled,
     ).toBe(true);
 
-    const search = view.getByRole("searchbox", { name: "Search icons" });
     fireEvent.change(search, { target: { value: "rocket launch" } });
 
     const rocketButton = await view.findByRole("button", {
@@ -70,6 +77,52 @@ describe("BundledIconPicker", () => {
     await waitFor(() => {
       expect(selected).toEqual(["rocket-launch", "folder"]);
     });
+  });
+
+  test("re-attaches ResizeObserver when clearing an empty search remounts the viewport", async () => {
+    const originalResizeObserver = globalThis.ResizeObserver;
+    const observedElements: Element[] = [];
+    let disconnectCount = 0;
+    globalThis.ResizeObserver = class MockResizeObserver {
+      observe(target: Element) {
+        observedElements.push(target);
+      }
+      unobserve() {}
+      disconnect() {
+        disconnectCount += 1;
+      }
+    } as unknown as typeof ResizeObserver;
+
+    try {
+      const view = render(
+        <BundledIconPicker
+          canEdit
+          defaultSlug="folder"
+          labels={TEST_LABELS}
+          onSelectSlug={async () => true}
+          selectedSlug="folder"
+          subjectKey="folder-resize"
+        />,
+      );
+
+      const search = await view.findByRole("searchbox", {
+        name: "Search icons",
+      });
+      await waitFor(() => expect(observedElements).toHaveLength(1));
+      const firstViewport = observedElements[0];
+
+      // Empty search unmounts the viewport and disconnects the observer.
+      fireEvent.change(search, { target: { value: "zzzz-no-such-icon" } });
+      expect(view.getByText("No matching icons.")).toBeTruthy();
+      expect(disconnectCount).toBeGreaterThanOrEqual(1);
+
+      // Clearing search remounts a new viewport element and re-observes it.
+      fireEvent.change(search, { target: { value: "" } });
+      await waitFor(() => expect(observedElements).toHaveLength(2));
+      expect(observedElements[1]).not.toBe(firstViewport);
+    } finally {
+      globalThis.ResizeObserver = originalResizeObserver;
+    }
   });
 
   test("shows avatar precedence notice and read-only view when editing is disabled", () => {
@@ -106,12 +159,15 @@ describe("BundledIconPicker", () => {
       />,
     );
 
-    const search = view.getByRole("searchbox", { name: "Search icons" });
+    const search = await view.findByRole("searchbox", { name: "Search icons" });
     fireEvent.change(search, { target: { value: "rocket launch" } });
     fireEvent.click(await view.findByRole("button", { name: "Rocket Launch" }));
 
     expect(await view.findByRole("alert")).toBeTruthy();
     expect(view.getByText("Failed to update icon.")).toBeTruthy();
-    expect(view.getByText("Note")).toBeTruthy();
+    expect(
+      view.container.querySelector(".bundled-icon-picker-current-name")
+        ?.textContent,
+    ).toBe("Note");
   });
 });

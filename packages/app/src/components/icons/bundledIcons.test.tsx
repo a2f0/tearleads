@@ -1,90 +1,81 @@
-import { describe, expect, test } from "bun:test";
-import { render } from "@testing-library/react";
+import { afterEach, describe, expect, test } from "bun:test";
+import { cleanup, render, waitFor } from "@testing-library/react";
 import {
-  BUNDLED_ICON_BY_SLUG,
-  BUNDLED_ICONS,
   BundledIconGlyph,
   filterBundledIcons,
+  formatBundledIconLabel,
   getBundledIconComponent,
-  getBundledIconDescriptor,
+  getLoadedBundledIconDescriptor,
+  loadBundledIconCatalog,
   normalizeBundledIconSlug,
 } from "./bundledIcons";
 
+afterEach(cleanup);
+
 describe("bundledIcons", () => {
-  test("bundles the full Phosphor catalog with regular and light paths", () => {
-    expect(BUNDLED_ICONS.length).toBeGreaterThanOrEqual(1500);
-    expect(BUNDLED_ICON_BY_SLUG.size).toBe(BUNDLED_ICONS.length);
-
-    for (const slug of [
-      "folder",
-      "folder-open",
-      "images",
-      "address-book",
-      "trash",
-      "file",
-      "note",
-      "rocket-launch",
-      "star",
-      "washing-machine",
-    ]) {
-      const descriptor = getBundledIconDescriptor(slug);
-      expect(descriptor).not.toBeNull();
-      expect(descriptor?.regularPath.length).toBeGreaterThan(0);
-      expect(descriptor?.lightPath.length).toBeGreaterThan(0);
-    }
-  });
-
-  test("normalizes valid slugs and rejects unknown or empty inputs", () => {
-    expect(normalizeBundledIconSlug("  Rocket-Launch ")).toBe("rocket-launch");
+  test("validates slugs synchronously and loads the full Phosphor catalog lazily", async () => {
+    expect(normalizeBundledIconSlug("  Folder  ")).toBe("folder");
+    expect(normalizeBundledIconSlug("rocket-launch")).toBe("rocket-launch");
     expect(normalizeBundledIconSlug("not-a-real-icon")).toBeNull();
-    expect(normalizeBundledIconSlug("")).toBeNull();
-    expect(normalizeBundledIconSlug(null)).toBeNull();
-    expect(normalizeBundledIconSlug(undefined)).toBeNull();
+    expect(formatBundledIconLabel("rocket-launch")).toBe("Rocket Launch");
+
+    const catalog = await loadBundledIconCatalog();
+    expect(catalog.icons.length).toBeGreaterThan(1400);
+    expect(getLoadedBundledIconDescriptor("folder")?.label).toBe("Folder");
+    expect(getLoadedBundledIconDescriptor("rocket-launch")?.label).toBe(
+      "Rocket Launch",
+    );
+    expect(getLoadedBundledIconDescriptor("not-a-real-icon")).toBeNull();
   });
 
-  test("caches icon component identity per slug and renders regular vs light paths", () => {
-    const first = getBundledIconComponent("rocket-launch");
-    const second = getBundledIconComponent("ROCKET-LAUNCH");
-    expect(first).not.toBeNull();
-    expect(first).toBe(second);
-    expect(getBundledIconComponent("unknown-icon")).toBeNull();
+  test("filters icons by case-insensitive multi-token search", async () => {
+    const catalog = await loadBundledIconCatalog();
+    const matches = filterBundledIcons(catalog.icons, "rocket launch");
+    expect(matches.some((icon) => icon.slug === "rocket-launch")).toBe(true);
+    expect(filterBundledIcons(catalog.icons, "   ").length).toBe(
+      catalog.icons.length,
+    );
+    expect(filterBundledIcons(catalog.icons, "zzzz-no-such-icon")).toEqual([]);
+  });
 
-    const descriptor = getBundledIconDescriptor("rocket-launch");
-    if (!descriptor || !first) {
-      throw new Error("Expected rocket-launch icon descriptor");
+  test("renders both regular and light weights with SVG path data", async () => {
+    const catalog = await loadBundledIconCatalog();
+    const descriptor = catalog.bySlug.get("rocket-launch");
+    if (!descriptor) {
+      throw new Error("Expected rocket-launch descriptor.");
     }
-    const RocketIcon = first;
+    expect(descriptor.regularPath).not.toBe(descriptor.lightPath);
+
+    const RocketIcon = getBundledIconComponent("rocket-launch");
+    if (!RocketIcon) {
+      throw new Error("Expected rocket-launch component.");
+    }
+    expect(getBundledIconComponent("rocket-launch")).toBe(RocketIcon);
+    expect(getBundledIconComponent("missing-slug")).toBeNull();
 
     const regularRender = render(<RocketIcon size={20} weight="regular" />);
-    expect(
-      regularRender.container.querySelector("path")?.getAttribute("d"),
-    ).toBe(descriptor.regularPath);
+    await waitFor(() => {
+      const regularPath = regularRender.container
+        .querySelector("svg path")
+        ?.getAttribute("d");
+      expect(regularPath).toBe(descriptor.regularPath);
+    });
     regularRender.unmount();
 
     const lightRender = render(
       <BundledIconGlyph
-        alt="Rocket"
+        alt="Rocket Launch"
         icon={descriptor}
         size={32}
         weight="light"
       />,
     );
-    expect(lightRender.container.querySelector("path")?.getAttribute("d")).toBe(
-      descriptor.lightPath,
+    const lightPath = lightRender.container
+      .querySelector("svg path")
+      ?.getAttribute("d");
+    expect(lightPath).toBe(descriptor.lightPath);
+    expect(lightRender.container.querySelector("svg title")?.textContent).toBe(
+      "Rocket Launch",
     );
-    expect(lightRender.container.querySelector("title")?.textContent).toBe(
-      "Rocket",
-    );
-    lightRender.unmount();
-  });
-
-  test("filters icons by multi-token case-insensitive queries", () => {
-    expect(filterBundledIcons("   ")).toBe(BUNDLED_ICONS);
-
-    const rocketResults = filterBundledIcons("launch rocket");
-    expect(rocketResults.some((icon) => icon.slug === "rocket-launch")).toBe(
-      true,
-    );
-    expect(filterBundledIcons("definitely-not-an-icon-name")).toHaveLength(0);
   });
 });

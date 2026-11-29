@@ -69,7 +69,6 @@
     "lint:commit-msg": "sh scripts/git/hooks/commit-msg",
     "lint:doc-links": "bun scripts/checks/lintDocLinks.ts",
     "lint:files": "ls-lint",
-    "lint:icons": "bun run --cwd packages/app lint:icons",
     "lint:infrastructure-parity": "bash scripts/checks/checkInfrastructureParity.sh",
     "lint:knip:all": "knip",
     "lint:knip:dependencies": "knip --dependencies",

@@ -2,6 +2,7 @@ import { AddressBookIcon } from "@phosphor-icons/react/dist/csr/AddressBook";
 import { FolderIcon } from "@phosphor-icons/react/dist/csr/Folder";
 import { FolderOpenIcon } from "@phosphor-icons/react/dist/csr/FolderOpen";
 import { ImagesIcon } from "@phosphor-icons/react/dist/csr/Images";
+import { PlaylistIcon } from "@phosphor-icons/react/dist/csr/Playlist";
 import { TrashIcon } from "@phosphor-icons/react/dist/csr/Trash";
 import {
   type BundledIconComponent,
@@ -10,6 +11,16 @@ import {
 } from "../../../components/icons/bundledIcons";
 
 export const DEFAULT_CONTAINER_ICON_SLUG = "folder";
+
+const BUILTIN_CONTAINER_ICONS: Readonly<Record<string, BundledIconComponent>> =
+  {
+    "address-book": AddressBookIcon,
+    album: ImagesIcon,
+    contacts: AddressBookIcon,
+    images: ImagesIcon,
+    playlist: PlaylistIcon,
+    trash: TrashIcon,
+  };
 
 export interface ResolvedContainerIcon {
   readonly Component: BundledIconComponent;
@@ -52,32 +63,17 @@ export function getContainerIcon(params: {
 }): ResolvedContainerIcon {
   const containerIcon = params.icon?.trim().toLowerCase() || "folder";
 
-  if (containerIcon === "trash") {
+  const builtin = BUILTIN_CONTAINER_ICONS[containerIcon];
+  if (builtin) {
     return {
-      Component: TrashIcon,
+      Component: builtin,
       containerIcon,
-      name: "trash",
-    };
-  }
-
-  if (containerIcon === "contacts") {
-    return {
-      Component: AddressBookIcon,
-      containerIcon,
-      name: "contacts",
-    };
-  }
-
-  if (containerIcon === "album") {
-    return {
-      Component: ImagesIcon,
-      containerIcon,
-      name: "album",
+      name: containerIcon,
     };
   }
 
   if (containerIcon !== DEFAULT_CONTAINER_ICON_SLUG) {
-    const BundledComponent = getBundledIconComponent(containerIcon);
+    const BundledComponent = getBundledIconComponent(containerIcon, FolderIcon);
     if (BundledComponent) {
       return {
         Component: BundledComponent,

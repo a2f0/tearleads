@@ -4,8 +4,12 @@
   "tasks": {
     "build": {
       "description": "Generate the bundled Phosphor regular and light icon catalog from @phosphor-icons/react.",
+      "dependsOn": [],
       "inputs": ["scripts/generateBundledIcons.ts", "package.json"],
-      "outputs": ["src/components/icons/generatedBundledIcons.ts"]
+      "outputs": [
+        "src/components/icons/generatedBundledIcons.ts",
+        "src/components/icons/generatedBundledIconSlugs.ts"
+      ]
     },
     "test": {
       "description": "The suite boots the API in-process from its source (test/helpers/msw/), so an API change must miss this cache.",

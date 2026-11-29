@@ -1,9 +1,7 @@
 import { IconContext, type IconProps } from "@phosphor-icons/react";
-import { type ComponentType, useContext } from "react";
-import {
-  GENERATED_BUNDLED_ICONS,
-  type GeneratedBundledIconTuple,
-} from "./generatedBundledIcons";
+import { type ComponentType, useContext, useEffect, useState } from "react";
+import { GENERATED_BUNDLED_ICON_SLUGS_CSV } from "./generatedBundledIconSlugs";
+import type { GeneratedBundledIconTuple } from "./generatedBundledIcons";
 
 export type BundledIconComponent = ComponentType<IconProps>;
 
@@ -13,6 +11,52 @@ export interface BundledIconDescriptor {
   readonly regularPath: string;
   readonly searchText: string;
   readonly slug: string;
+}
+
+export interface BundledIconCatalog {
+  readonly bySlug: ReadonlyMap<string, BundledIconDescriptor>;
+  readonly icons: ReadonlyArray<BundledIconDescriptor>;
+}
+
+export type BundledIconCatalogState =
+  | { readonly status: "idle" }
+  | { readonly status: "loading" }
+  | { readonly catalog: BundledIconCatalog; readonly status: "ready" }
+  | { readonly status: "error" };
+
+let slugSetCache: ReadonlySet<string> | null = null;
+let catalogState: BundledIconCatalogState = { status: "idle" };
+let pendingCatalogLoad: Promise<BundledIconCatalog> | null = null;
+const catalogListeners = new Set<() => void>();
+const fallbackComponentCache = new WeakMap<
+  BundledIconComponent,
+  Map<string, BundledIconComponent>
+>();
+const plainComponentCache = new Map<string, BundledIconComponent>();
+
+function getBundledIconSlugSet(): ReadonlySet<string> {
+  if (!slugSetCache) {
+    slugSetCache = new Set(GENERATED_BUNDLED_ICON_SLUGS_CSV.split(","));
+  }
+  return slugSetCache;
+}
+
+function setCatalogState(next: BundledIconCatalogState): void {
+  catalogState = next;
+  for (const listener of catalogListeners) {
+    listener();
+  }
+}
+
+function subscribeBundledIconCatalog(listener: () => void): () => void {
+  catalogListeners.add(listener);
+  return () => {
+    catalogListeners.delete(listener);
+  };
+}
+
+function getBundledIconCatalogSnapshot(): BundledIconCatalogState {
+  return catalogState;
 }
 
 function toDescriptor([
@@ -30,13 +74,50 @@ function toDescriptor([
   };
 }
 
-export const BUNDLED_ICONS: ReadonlyArray<BundledIconDescriptor> =
-  GENERATED_BUNDLED_ICONS.map(toDescriptor);
+export function loadBundledIconCatalog(): Promise<BundledIconCatalog> {
+  if (catalogState.status === "ready") {
+    return Promise.resolve(catalogState.catalog);
+  }
+  if (pendingCatalogLoad) {
+    return pendingCatalogLoad;
+  }
 
-export const BUNDLED_ICON_BY_SLUG: ReadonlyMap<string, BundledIconDescriptor> =
-  new Map(BUNDLED_ICONS.map((icon) => [icon.slug, icon]));
+  setCatalogState({ status: "loading" });
+  const load = import("./generatedBundledIcons")
+    .then(({ GENERATED_BUNDLED_ICONS }) => {
+      const icons = GENERATED_BUNDLED_ICONS.map(toDescriptor);
+      const bySlug = new Map(icons.map((icon) => [icon.slug, icon]));
+      const catalog: BundledIconCatalog = { bySlug, icons };
+      pendingCatalogLoad = null;
+      setCatalogState({ catalog, status: "ready" });
+      return catalog;
+    })
+    .catch((error: unknown) => {
+      pendingCatalogLoad = null;
+      setCatalogState({ status: "error" });
+      throw error;
+    });
+  pendingCatalogLoad = load;
+  return load;
+}
 
-const componentCache = new Map<string, BundledIconComponent>();
+export function useBundledIconCatalog(): BundledIconCatalogState {
+  const [state, setState] = useState<BundledIconCatalogState>(
+    getBundledIconCatalogSnapshot,
+  );
+
+  useEffect(() => {
+    const sync = () => setState(getBundledIconCatalogSnapshot());
+    const unsubscribe = subscribeBundledIconCatalog(sync);
+    sync();
+    if (getBundledIconCatalogSnapshot().status === "idle") {
+      void loadBundledIconCatalog().catch(() => undefined);
+    }
+    return unsubscribe;
+  }, []);
+
+  return state;
+}
 
 export function normalizeBundledIconSlug(
   slug: string | null | undefined,
@@ -46,18 +127,32 @@ export function normalizeBundledIconSlug(
   }
 
   const normalized = slug.trim().toLowerCase();
-  if (normalized.length === 0 || !BUNDLED_ICON_BY_SLUG.has(normalized)) {
+  if (normalized.length === 0 || !getBundledIconSlugSet().has(normalized)) {
     return null;
   }
 
   return normalized;
 }
 
-export function getBundledIconDescriptor(
+export function formatBundledIconLabel(slug: string): string {
+  return slug
+    .split("-")
+    .map((word) =>
+      word.length > 0 ? `${word.charAt(0).toUpperCase()}${word.slice(1)}` : "",
+    )
+    .join(" ");
+}
+
+export function getLoadedBundledIconDescriptor(
   slug: string | null | undefined,
 ): BundledIconDescriptor | null {
+  if (catalogState.status !== "ready") {
+    return null;
+  }
   const normalized = normalizeBundledIconSlug(slug);
-  return normalized ? (BUNDLED_ICON_BY_SLUG.get(normalized) ?? null) : null;
+  return normalized
+    ? (catalogState.catalog.bySlug.get(normalized) ?? null)
+    : null;
 }
 
 export interface BundledIconGlyphProps extends IconProps {
@@ -117,29 +212,89 @@ export function BundledIconGlyph({
   );
 }
 
+function getComponentCache(
+  fallbackComponent: BundledIconComponent | undefined,
+): Map<string, BundledIconComponent> {
+  if (!fallbackComponent) {
+    return plainComponentCache;
+  }
+  const existing = fallbackComponentCache.get(fallbackComponent);
+  if (existing) {
+    return existing;
+  }
+  const created = new Map<string, BundledIconComponent>();
+  fallbackComponentCache.set(fallbackComponent, created);
+  return created;
+}
+
 export function getBundledIconComponent(
   slug: string | null | undefined,
+  fallbackComponent?: BundledIconComponent | undefined,
 ): BundledIconComponent | null {
-  const descriptor = getBundledIconDescriptor(slug);
-  if (!descriptor) {
+  const normalized = normalizeBundledIconSlug(slug);
+  if (!normalized) {
     return null;
   }
 
-  const cached = componentCache.get(descriptor.slug);
+  const cache = getComponentCache(fallbackComponent);
+  const cached = cache.get(normalized);
   if (cached) {
     return cached;
   }
 
-  const resolvedDescriptor = descriptor;
+  const resolvedSlug = normalized;
+  const Fallback = fallbackComponent;
   function BundledIcon(props: IconProps) {
-    return <BundledIconGlyph {...props} icon={resolvedDescriptor} />;
+    const state = useBundledIconCatalog();
+    const descriptor =
+      state.status === "ready"
+        ? (state.catalog.bySlug.get(resolvedSlug) ?? null)
+        : null;
+    if (descriptor) {
+      return <BundledIconGlyph {...props} icon={descriptor} />;
+    }
+    if (Fallback) {
+      return <Fallback {...props} />;
+    }
+    const {
+      alt,
+      children,
+      color,
+      mirrored,
+      size,
+      weight: _weight,
+      ...svgProps
+    } = props;
+    const sharedSvgProps = {
+      fill: color ?? "currentColor",
+      height: size,
+      transform: mirrored ? "scale(-1, 1)" : undefined,
+      viewBox: "0 0 256 256",
+      width: size,
+      xmlns: "http://www.w3.org/2000/svg",
+      ...svgProps,
+    };
+    if (alt) {
+      return (
+        <svg {...sharedSvgProps}>
+          <title>{alt}</title>
+          {children}
+        </svg>
+      );
+    }
+    return (
+      <svg aria-hidden="true" {...sharedSvgProps}>
+        {children}
+      </svg>
+    );
   }
-  BundledIcon.displayName = `BundledIcon(${resolvedDescriptor.slug})`;
-  componentCache.set(resolvedDescriptor.slug, BundledIcon);
+  BundledIcon.displayName = `BundledIcon(${resolvedSlug})`;
+  cache.set(resolvedSlug, BundledIcon);
   return BundledIcon;
 }
 
 export function filterBundledIcons(
+  icons: ReadonlyArray<BundledIconDescriptor>,
   query: string,
 ): ReadonlyArray<BundledIconDescriptor> {
   const tokens = query
@@ -148,10 +303,10 @@ export function filterBundledIcons(
     .split(/\s+/u)
     .filter((token) => token.length > 0);
   if (tokens.length === 0) {
-    return BUNDLED_ICONS;
+    return icons;
   }
 
-  return BUNDLED_ICONS.filter((icon) =>
+  return icons.filter((icon) =>
     tokens.every((token) => icon.searchText.includes(token)),
   );
 }

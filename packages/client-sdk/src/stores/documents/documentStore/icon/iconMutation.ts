@@ -6,6 +6,7 @@ import { requestDocumentStoreSync } from "../../registry";
 import type { DocumentMutationGuard } from "../../types";
 import { ensureDocumentStoreReady } from "../initialization";
 import { chainQueuedWrite } from "../localWriteQueue";
+import { revalidateDocumentMutationIdentity } from "../mutationIdentityRevalidation";
 import { settleDocumentLocalWrite } from "../mutations";
 import {
   advancePendingBaseVersion,
@@ -67,12 +68,26 @@ async function persistDocumentIcon(
   }
 
   const changed = writeStoredDocumentIcon(currentDoc, icon);
+  if (!changed && !state.unsavedLocalEdits) {
+    await revalidateDocumentMutationIdentity({ currentDoc, generation, state });
+    return (
+      isDocumentStoreSyncGenerationCurrent(state, generation) &&
+      options.stillCurrent?.() !== false
+    );
+  }
   if (changed) {
     currentDoc.commit();
   }
   const update = pendingDeltaSinceBase(state, currentDoc);
   const pendingUpdate =
     update.byteLength === 0 ? null : createPendingUpdateFields(update);
+  if (!pendingUpdate) {
+    await revalidateDocumentMutationIdentity({ currentDoc, generation, state });
+    return (
+      isDocumentStoreSyncGenerationCurrent(state, generation) &&
+      options.stillCurrent?.() !== false
+    );
+  }
   const saveOptions: SaveDocumentRecordOptions = {
     preserveSnapshotStructuredFields: true,
     preserveSnapshotText: true,
@@ -94,14 +109,6 @@ async function persistDocumentIcon(
           options.stillCurrent?.() !== false,
       },
     );
-
-  if (!pendingUpdate) {
-    return isPersistedAndCurrent(
-      state,
-      generation,
-      await persistWithBusyRetry({}, saveOptions),
-    );
-  }
 
   const coveredVersion = encodeVersionVector(currentDoc);
   state.unsavedLocalEdits = true;

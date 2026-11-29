@@ -15,9 +15,17 @@ export interface SetExplorerDocumentIconInput {
   readonly localId: string;
 }
 
+export type SetExplorerDocumentIconResult =
+  | { readonly saved: false }
+  | {
+      readonly icon: string | null;
+      readonly saved: true;
+      readonly summary: DocumentSummary | null;
+    };
+
 export type SetExplorerDocumentIcon = (
   input: SetExplorerDocumentIconInput,
-) => Promise<DocumentSummary | null>;
+) => Promise<SetExplorerDocumentIconResult>;
 
 export function useSetExplorerDocumentIcon(params: {
   readonly bumpDocumentListRevision: () => void;
@@ -42,9 +50,11 @@ export function useSetExplorerDocumentIcon(params: {
   }, [domainScope]);
 
   return useCallback(
-    async (input: SetExplorerDocumentIconInput) => {
+    async (
+      input: SetExplorerDocumentIconInput,
+    ): Promise<SetExplorerDocumentIconResult> => {
       if (!dbReady) {
-        return null;
+        return { saved: false };
       }
       const writeScope = domainScope;
       const store = documentLinks.openDocument({
@@ -59,20 +69,29 @@ export function useSetExplorerDocumentIcon(params: {
         stillCurrent: () => domainScopeRef.current === writeScope,
       });
       if (!saved || domainScopeRef.current !== writeScope) {
-        return null;
+        return { saved: false };
       }
 
-      const nextSummary = await documentQueries.loadDocumentSummary(
-        input.localId,
-      );
+      // The icon write has already committed durably; treat the summary refresh
+      // as best effort so a transient read failure never masks a saved icon.
+      let nextSummary: DocumentSummary | null = null;
+      try {
+        nextSummary = await documentQueries.loadDocumentSummary(input.localId);
+      } catch {
+        nextSummary = null;
+      }
       if (domainScopeRef.current !== writeScope) {
-        return null;
+        return { saved: false };
       }
       if (nextSummary) {
         mergeDocumentSummary(nextSummary);
       }
       bumpDocumentListRevision();
-      return nextSummary;
+      return {
+        icon: nextSummary ? (nextSummary.icon ?? null) : input.icon,
+        saved: true,
+        summary: nextSummary,
+      };
     },
     [
       bumpDocumentListRevision,

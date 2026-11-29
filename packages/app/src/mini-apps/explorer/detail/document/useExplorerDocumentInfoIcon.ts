@@ -3,7 +3,7 @@ import type {
   DocumentSummary,
   StoredDocumentKind,
 } from "@tearleads/client-sdk";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useReducer, useRef } from "react";
 import { getDocumentPhotoCapability } from "../../../../document-types/registry";
 import type { DocumentAvatarSource } from "../../../../document-types/shared/avatar/documentAvatarSource";
 import type { SetExplorerDocumentIcon } from "../../../../stores/explorer/useSetExplorerDocumentIcon";
@@ -15,32 +15,111 @@ import {
 } from "../../../shared/explorer-items/documentIcons";
 import { canWriteDocumentSummary } from "../../model/containerRules";
 
-function useSavedIconOverride(localId: string, storedIcon: string | null) {
-  const [savedIconOverride, setSavedIconOverride] = useState<{
-    readonly icon: string | null;
-    readonly localId: string;
-  } | null>(null);
+type SavedIconOverrideState =
+  | { readonly status: "idle" }
+  | {
+      readonly baseStoredIcon: string | null;
+      readonly icon: string | null;
+      readonly requestId: number;
+      readonly status: "override";
+    };
+
+type SavedIconOverrideEvent =
+  | { readonly type: "reset" }
+  | {
+      readonly baseStoredIcon: string | null;
+      readonly currentStoredIcon: string | null;
+      readonly icon: string | null;
+      readonly requestId: number;
+      readonly type: "commit";
+    }
+  | { readonly storedIcon: string | null; readonly type: "sync-stored" };
+
+const INITIAL_OVERRIDE_STATE: SavedIconOverrideState = { status: "idle" };
+
+function transitionSavedIconOverride(
+  state: SavedIconOverrideState,
+  event: SavedIconOverrideEvent,
+): SavedIconOverrideState {
+  switch (event.type) {
+    case "reset":
+      return INITIAL_OVERRIDE_STATE;
+    case "commit":
+      if (
+        event.currentStoredIcon === event.icon ||
+        event.currentStoredIcon !== event.baseStoredIcon
+      ) {
+        return INITIAL_OVERRIDE_STATE;
+      }
+      return {
+        baseStoredIcon: event.baseStoredIcon,
+        icon: event.icon,
+        requestId: event.requestId,
+        status: "override",
+      };
+    case "sync-stored":
+      if (
+        state.status === "override" &&
+        (event.storedIcon === state.icon ||
+          event.storedIcon !== state.baseStoredIcon)
+      ) {
+        return INITIAL_OVERRIDE_STATE;
+      }
+      return state;
+  }
+}
+
+function useSavedIconOverrideState(localId: string, storedIcon: string | null) {
+  const [overrideState, dispatchOverride] = useReducer(
+    transitionSavedIconOverride,
+    INITIAL_OVERRIDE_STATE,
+  );
+  const requestIdRef = useRef(0);
+  const storedIconRef = useRef(storedIcon);
+  storedIconRef.current = storedIcon;
 
   useEffect(() => {
     void localId;
-    setSavedIconOverride(null);
+    requestIdRef.current += 1;
+    dispatchOverride({ type: "reset" });
   }, [localId]);
 
   useEffect(() => {
-    if (
-      savedIconOverride &&
-      savedIconOverride.localId === localId &&
-      savedIconOverride.icon === storedIcon
-    ) {
-      setSavedIconOverride(null);
-    }
-  }, [localId, savedIconOverride, storedIcon]);
+    dispatchOverride({ storedIcon, type: "sync-stored" });
+  }, [storedIcon]);
 
-  const effectiveIcon =
-    savedIconOverride && savedIconOverride.localId === localId
-      ? savedIconOverride.icon
-      : storedIcon;
-  return { effectiveIcon, setSavedIconOverride };
+  const beginRequest = useCallback(() => {
+    requestIdRef.current += 1;
+    return {
+      baseStoredIcon: storedIconRef.current,
+      requestId: requestIdRef.current,
+    };
+  }, []);
+
+  const commitIfCurrent = useCallback(
+    (input: {
+      readonly baseStoredIcon: string | null;
+      readonly icon: string | null;
+      readonly requestId: number;
+    }) => {
+      if (requestIdRef.current !== input.requestId) return;
+      dispatchOverride({
+        baseStoredIcon: input.baseStoredIcon,
+        currentStoredIcon: storedIconRef.current,
+        icon: input.icon,
+        requestId: input.requestId,
+        type: "commit",
+      });
+    },
+    [],
+  );
+
+  return {
+    beginRequest,
+    commitIfCurrent,
+    effectiveIcon:
+      overrideState.status === "override" ? overrideState.icon : storedIcon,
+  };
 }
 
 export function useExplorerDocumentInfoIcon(params: {
@@ -81,10 +160,8 @@ export function useExplorerDocumentInfoIcon(params: {
     documentSummary?.icon !== undefined
       ? documentSummary.icon
       : (documentInfo?.local.icon ?? null);
-  const { effectiveIcon, setSavedIconOverride } = useSavedIconOverride(
-    localId,
-    storedIcon,
-  );
+  const { beginRequest, commitIfCurrent, effectiveIcon } =
+    useSavedIconOverrideState(localId, storedIcon);
   const isReadOnly =
     isContainerReadOnly?.(activeContainerId ?? containerId) ?? false;
   const canManageIcon =
@@ -95,7 +172,8 @@ export function useExplorerDocumentInfoIcon(params: {
   const handleSelectIcon = useCallback(
     async (slug: string): Promise<boolean> => {
       if (!setDocumentIcon) return false;
-      const updatedSummary = await setDocumentIcon({
+      const { baseStoredIcon, requestId } = beginRequest();
+      const result = await setDocumentIcon({
         containerId: activeContainerId ?? containerId,
         documentId:
           documentSummary?.documentId ?? documentInfo?.local.documentId ?? null,
@@ -103,19 +181,20 @@ export function useExplorerDocumentInfoIcon(params: {
         icon: toStoredDocumentIcon(documentKind, slug),
         localId,
       });
-      if (!updatedSummary) return false;
-      setSavedIconOverride({ icon: updatedSummary.icon ?? null, localId });
+      if (!result.saved) return false;
+      commitIfCurrent({ baseStoredIcon, icon: result.icon, requestId });
       return true;
     },
     [
       activeContainerId,
+      beginRequest,
+      commitIfCurrent,
       containerId,
       documentInfo?.local.documentId,
       documentKind,
       documentSummary?.documentId,
       localId,
       setDocumentIcon,
-      setSavedIconOverride,
     ],
   );
 

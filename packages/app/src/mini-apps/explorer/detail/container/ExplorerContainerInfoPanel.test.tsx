@@ -166,7 +166,7 @@ async function pickBundledIcon(
   query: string,
   label: string,
 ) {
-  const search = view.getByRole("searchbox", { name: "Search icons" });
+  const search = await view.findByRole("searchbox", { name: "Search icons" });
   fireEvent.change(search, { target: { value: query } });
   const tile = await view.findByRole("button", { name: label });
   fireEvent.click(tile);
@@ -388,11 +388,13 @@ test("admins can pick any bundled icon from the icon tab and reset to default", 
   openIconTab(view);
 
   expect(getCurrentPickerIconName(view)).toBe("Folder");
-  expect(
-    view.container
-      .querySelector(".bundled-icon-picker-current-glyph [data-icon]")
-      ?.getAttribute("data-icon"),
-  ).toBe("folder");
+  await waitFor(() => {
+    expect(
+      view.container
+        .querySelector(".bundled-icon-picker-current-glyph [data-icon]")
+        ?.getAttribute("data-icon"),
+    ).toBe("folder");
+  });
 
   await pickBundledIcon(view, "rocket launch", "Rocket Launch");
   await waitFor(() => {
