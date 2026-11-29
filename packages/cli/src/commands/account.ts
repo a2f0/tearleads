@@ -39,7 +39,10 @@ type SavedSessionOptions = Pick<
   "documentProjectors" | "verificationDeadline" | "automaticSessionRenewal"
 >;
 
-/** Runs `work` signed in with the saved recovery key for the target. */
+/**
+ * Runs `work` signed in with the target's saved recovery key, or with
+ * `--key-stdin` a one-time key read for this command.
+ */
 export async function withSavedSession<T>(
   input: CommandInput,
   work: (session: CliSession) => Promise<T>,
