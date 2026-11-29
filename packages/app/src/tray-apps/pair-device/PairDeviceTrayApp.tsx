@@ -43,7 +43,7 @@ function PairDeviceQrDialog({
         className="pair-device-dialog"
         role="dialog"
       >
-        <h2 id={titleId}>Pair Device</h2>
+        <h2 id={titleId}>Recovery key QR code</h2>
         <RecoveryKeyQrCode seedPhrase={seedPhrase} />
         <MiniAppActions>
           <MiniAppButton onClick={onClose} ref={closeButtonRef} type="button">
@@ -56,9 +56,8 @@ function PairDeviceQrDialog({
 }
 
 /**
- * The Pair Device trigger and its confirmation / QR dialogs, decoupled from
- * runtime providers so tests can drive availability and identity transitions
- * directly as well as through the full app runtime.
+ * Owns the Pair Device trigger button, disclosure state machine, privacy-hide
+ * subscription, and portaled acknowledgement / QR dialogs.
  */
 function PairDeviceTrayControl({
   available,
@@ -67,7 +66,7 @@ function PairDeviceTrayControl({
   signingFingerprint,
 }: {
   readonly available: boolean;
-  readonly onRevealed?: (() => void) | undefined;
+  readonly onRevealed: () => void;
   readonly seedPhrase: string | null;
   readonly signingFingerprint: string | null;
 }) {
@@ -110,20 +109,16 @@ function PairDeviceTrayControl({
   }, []);
 
   const confirm = useCallback(() => {
-    if (
-      !canDisclose ||
-      effectiveState.status !== "confirming" ||
-      effectiveState.authorizedIdentity !== signingFingerprint
-    ) {
-      dispatch({ type: "close" });
-      return;
-    }
-    dispatch({
+    const event = {
       available: canDisclose,
       signingFingerprint,
       type: "confirm",
-    });
-    onRevealed?.();
+    } as const;
+    const next = transitionPairDeviceState(effectiveState, event);
+    dispatch(event);
+    if (next.status === "revealed") {
+      onRevealed();
+    }
   }, [canDisclose, effectiveState, onRevealed, signingFingerprint]);
 
   if (!canDisclose) {

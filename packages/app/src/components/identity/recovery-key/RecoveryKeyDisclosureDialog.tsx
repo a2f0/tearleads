@@ -1,4 +1,7 @@
-import { PhraseConfirmationDialog } from "../../shared/PhraseConfirmationDialog";
+import {
+  type ConfirmationDialogLayer,
+  PhraseConfirmationDialog,
+} from "../../shared/PhraseConfirmationDialog";
 
 import {
   RECOVERY_KEY_ACKNOWLEDGEMENT_PHRASE,
@@ -12,7 +15,7 @@ export function RecoveryKeyDisclosureDialog({
   onConfirm,
   pendingDisclosure,
 }: {
-  readonly layer?: "raised" | "viewport" | undefined;
+  readonly layer?: ConfirmationDialogLayer | undefined;
   readonly onCancel: () => void;
   readonly onConfirm: () => void;
   readonly pendingDisclosure: RecoveryKeyDisclosure | null;

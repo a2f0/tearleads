@@ -14,7 +14,7 @@ import "./MiniAppModal.css";
  * - `raised` covers the same region above window menus and shell chrome.
  * - `viewport` covers the whole screen, for a dialog portaled to the body.
  */
-type MiniAppModalLayer = "section" | "raised" | "viewport";
+export type MiniAppModalLayer = "section" | "raised" | "viewport";
 
 /**
  * Blocks the region the modal covers. By default the modal takes that region
