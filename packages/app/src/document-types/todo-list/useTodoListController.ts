@@ -5,7 +5,6 @@ import {
 } from "../shared/StructuredDocument";
 import type { TodoRowContext } from "./TodoItemRow";
 import {
-  planAddItem,
   planClearCompleted,
   planMoveItem,
   planRemoveItem,
@@ -92,11 +91,7 @@ export function useTodoListController(input: {
   return {
     addItem: (text: string) => {
       const assignee = mineOnly && currentAuthorId ? currentAuthorId : "";
-      const write = planAddItem(model, {
-        fields: assignee ? { assignee } : undefined,
-        text,
-      });
-      if (write) applyWrites([write]);
+      todo.addItem({ fields: assignee ? { assignee } : undefined, text });
     },
     assignees,
     confirmClear: () => {

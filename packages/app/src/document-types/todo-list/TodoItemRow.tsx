@@ -1,6 +1,6 @@
 import { ArrowDownIcon } from "@phosphor-icons/react/dist/csr/ArrowDown";
 import { ArrowUpIcon } from "@phosphor-icons/react/dist/csr/ArrowUp";
-import type { KeyboardEvent, ReactNode } from "react";
+import { type KeyboardEvent, type ReactNode, useId } from "react";
 import {
   MiniAppButton,
   MiniAppCheckbox,
@@ -22,7 +22,7 @@ export interface TodoRowContext extends TodoItemLabels {
   readonly onMove: (id: string, direction: -1 | 1) => void;
   readonly onOpen: (id: string) => void;
   readonly onToggle: (id: string) => void;
-  readonly renderEditor: (item: TodoItem) => ReactNode;
+  readonly renderEditor: (item: TodoItem, editorId: string) => ReactNode;
 }
 
 function TodoItemMeta(params: {
@@ -119,6 +119,7 @@ export function TodoItemRow(params: {
   const text = item.text.trim().length > 0 ? item.text : "Untitled item";
   const editing = context.editingItemId === item.id;
   const canMove = context.canWrite && context.manualOrder && params.movable;
+  const editorId = useId();
   const overdue =
     !item.completed && todoDueStatus(item.dueDate, context.today) === "overdue";
   const move = (direction: -1 | 1) => context.onMove(item.id, direction);
@@ -152,6 +153,7 @@ export function TodoItemRow(params: {
         />
         <div className="todo-item-body">
           <button
+            aria-controls={editing ? editorId : undefined}
             aria-expanded={editing}
             className="todo-item-text"
             disabled={!context.canWrite}
@@ -173,7 +175,7 @@ export function TodoItemRow(params: {
           />
         ) : null}
       </div>
-      {editing ? context.renderEditor(item) : null}
+      {editing ? context.renderEditor(item, editorId) : null}
       {subtasks.length > 0 ? (
         <ul aria-label={`Subtasks of ${text}`} className="todo-subtasks">
           {subtasks.map((subtask, index) => (

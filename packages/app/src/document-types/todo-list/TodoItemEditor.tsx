@@ -15,6 +15,8 @@ import { TODO_REPEAT_OPTIONS } from "./todoRecurrence";
 
 export interface TodoItemEditorProps {
   readonly assignees: TodoAssigneeRoster;
+  /** The id the item's open button points at with `aria-controls`. */
+  readonly editorId?: string | undefined;
   readonly isSubtask: boolean;
   readonly item: TodoItem;
   readonly onAddSubtask: (text: string) => void;
@@ -87,7 +89,11 @@ export function TodoItemEditor(props: TodoItemEditorProps) {
     onChange({ [field]: value });
 
   return (
-    <section aria-label={`Edit ${item.text || "item"}`} className="todo-editor">
+    <section
+      aria-label={`Edit ${item.text || "item"}`}
+      className="todo-editor"
+      id={props.editorId}
+    >
       <div className="todo-editor-fields">
         <EditorField inputId={fieldId("text")} label="Item" wide>
           <MiniAppInput

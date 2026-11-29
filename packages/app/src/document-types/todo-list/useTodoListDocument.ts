@@ -1,39 +1,35 @@
 import { isDatabaseUnavailableError } from "@tearleads/client-sdk";
-import { useCallback, useMemo } from "react";
+import { useCallback, useMemo, useRef } from "react";
 import { useLog } from "../../providers/logging/LogProvider";
 import { useDocument } from "../../stores/documents/DocumentsProvider";
 import { useDocumentRowWriters } from "../../stores/documents/useDocumentRowWriters";
 import { useDocumentRowEditing } from "../shared/useDocumentRowEditing";
-import type { TodoRowWrite } from "./todoItemActions";
-import { buildTodoListModel, type TodoSortMode } from "./todoItems";
+import { planAddItem, type TodoRowWrite } from "./todoItemActions";
+import { TODO_ITEM_FIELDS } from "./todoItemFields";
+import {
+  buildTodoListModel,
+  type TodoListModel,
+  type TodoSortMode,
+} from "./todoItems";
 import {
   TODO_LIST_DOCUMENT_KIND,
   type TodoListDocumentFields,
 } from "./todoListDocumentDefinition";
 
-/**
- * The open to-do list: its items as a model read through the in-flight cell
- * overlay (a checkbox or a keystroke shows before the store write lands), and
- * one way to apply planned row writes. Writes start in plan order, so the
- * store queues them in that order; each is an independent merge-safe edit.
- * A write the store rejects is logged and its row's staged cells dropped, so
- * the list shows what was stored rather than an edit that never landed.
- */
-export function useTodoListDocument(sortMode: TodoSortMode) {
-  const document = useDocument();
-  const { canWrite } = document;
-  const { clearRow, readCell, stageCell } = useDocumentRowEditing(
-    document.rows,
-  );
-  const resolveRowWriter = useDocumentRowWriters(document.rows.length > 0);
-  const model = useMemo(
-    () => buildTodoListModel(document.rows, readCell, sortMode),
-    [document.rows, readCell, sortMode],
-  );
-  const { addRow, removeRow, setStructuredFields, updateRowFields } = document;
-  const { logError } = useLog();
+type TodoDocument = ReturnType<typeof useDocument>;
+type RowOverlay = ReturnType<typeof useDocumentRowEditing>;
 
-  const applyWrites = useCallback(
+/**
+ * Applies planned row writes. Writes start in plan order, so the store queues
+ * them in that order; each is an independent merge-safe edit. A write the
+ * store rejects is logged and the cells it staged dropped, so the list shows
+ * what was stored rather than an edit that never landed.
+ */
+function useTodoRowWrites(document: TodoDocument, overlay: RowOverlay) {
+  const { addRow, canWrite, removeRow, updateRowFields } = document;
+  const { clearRow, stageCell, unstageCells } = overlay;
+  const { logError } = useLog();
+  return useCallback(
     (writes: ReadonlyArray<TodoRowWrite>) => {
       if (!canWrite) return;
       for (const write of writes) {
@@ -58,7 +54,7 @@ export function useTodoListDocument(sortMode: TodoSortMode) {
           }
         }
         void pending.catch((error: unknown) => {
-          if (write.type === "update") clearRow(write.id);
+          if (write.type === "update") unstageCells(write.id, write.patch);
           // A database released by an identity switch is teardown, not a
           // failed edit.
           if (!isDatabaseUnavailableError(error)) {
@@ -74,9 +70,60 @@ export function useTodoListDocument(sortMode: TodoSortMode) {
       logError,
       removeRow,
       stageCell,
+      unstageCells,
       updateRowFields,
     ],
   );
+}
+
+/**
+ * Adds an item at the end of its siblings. A new row reaches the model only
+ * once its store write lands, so two quick adds would both plan "after the
+ * current last item" and tie; the last key handed out per parent is kept and
+ * the next add is planned after it.
+ */
+function useTodoAddItem(
+  model: TodoListModel,
+  applyWrites: (writes: ReadonlyArray<TodoRowWrite>) => void,
+) {
+  const lastAddedOrder = useRef(new Map<string, string>());
+  return useCallback(
+    (input: {
+      readonly fields?: Readonly<Record<string, string>> | undefined;
+      readonly parentId?: string | undefined;
+      readonly text: string;
+    }) => {
+      const parentKey = input.parentId ?? "";
+      const write = planAddItem(model, {
+        ...input,
+        after: lastAddedOrder.current.get(parentKey),
+      });
+      if (write?.type !== "add") return;
+      const order = write.fields[TODO_ITEM_FIELDS.order];
+      if (order) lastAddedOrder.current.set(parentKey, order);
+      applyWrites([write]);
+    },
+    [applyWrites, model],
+  );
+}
+
+/**
+ * The open to-do list: its items as a model read through the in-flight cell
+ * overlay (a checkbox or a keystroke shows before the store write lands), and
+ * the ways to change it.
+ */
+export function useTodoListDocument(sortMode: TodoSortMode) {
+  const document = useDocument();
+  const { canWrite, setStructuredFields } = document;
+  const overlay = useDocumentRowEditing(document.rows);
+  const { readCell } = overlay;
+  const resolveRowWriter = useDocumentRowWriters(document.rows.length > 0);
+  const model = useMemo(
+    () => buildTodoListModel(document.rows, readCell, sortMode),
+    [document.rows, readCell, sortMode],
+  );
+  const applyWrites = useTodoRowWrites(document, overlay);
+  const addItem = useTodoAddItem(model, applyWrites);
 
   const updateItem = useCallback(
     (id: string, patch: Readonly<Record<string, string>>) =>
@@ -94,6 +141,7 @@ export function useTodoListDocument(sortMode: TodoSortMode) {
   );
 
   return {
+    addItem,
     applyWrites,
     canWrite,
     currentAuthorId: document.currentAuthorId,

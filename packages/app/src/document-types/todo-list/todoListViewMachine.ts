@@ -9,7 +9,9 @@
  *
  * One editor or confirmation at a time is the point: an item can never be
  * open in the editor while a confirmation for another is up, and an item
- * deleted by another peer closes whatever pointed at it.
+ * deleted by another peer closes whatever pointed at it. A confirmation reads
+ * its counts from the live list, so what it says is what confirming removes
+ * even after another peer changes the list behind it.
  *
  * | state \ event     | edit-opened | edit-closed | delete-requested  | clear-requested  | confirmation-settled | items-changed (target gone) | write access gained | write access lost |
  * | ----------------- | ----------- | ----------- | ----------------- | ---------------- | -------------------- | --------------------------- | ------------------- | ----------------- |
@@ -21,23 +23,15 @@
  */
 export type TodoListViewState =
   | { readonly status: "browsing" }
-  | { readonly count: number; readonly status: "confirming-clear" }
-  | {
-      readonly itemId: string;
-      readonly status: "confirming-delete";
-      readonly subtaskCount: number;
-    }
+  | { readonly status: "confirming-clear" }
+  | { readonly itemId: string; readonly status: "confirming-delete" }
   | { readonly itemId: string; readonly status: "editing" }
   | { readonly status: "locked" };
 
 export type TodoListViewEvent =
   | { readonly count: number; readonly type: "clear-requested" }
   | { readonly type: "confirmation-settled" }
-  | {
-      readonly itemId: string;
-      readonly subtaskCount: number;
-      readonly type: "delete-requested";
-    }
+  | { readonly itemId: string; readonly type: "delete-requested" }
   | { readonly type: "edit-closed" }
   | { readonly itemId: string; readonly type: "edit-opened" }
   | {
@@ -47,6 +41,7 @@ export type TodoListViewEvent =
   | { readonly canWrite: boolean; readonly type: "write-access-changed" };
 
 const BROWSING: TodoListViewState = { status: "browsing" };
+const CLEARING: TodoListViewState = { status: "confirming-clear" };
 const LOCKED: TodoListViewState = { status: "locked" };
 
 export function initialTodoListViewState(canWrite: boolean): TodoListViewState {
@@ -108,16 +103,10 @@ export function transitionTodoListView(
       return state.status === "editing" ? BROWSING : state;
     case "delete-requested":
       return isInteractive(state)
-        ? {
-            itemId: event.itemId,
-            status: "confirming-delete",
-            subtaskCount: event.subtaskCount,
-          }
+        ? { itemId: event.itemId, status: "confirming-delete" }
         : state;
     case "clear-requested":
-      return isInteractive(state) && event.count > 0
-        ? { count: event.count, status: "confirming-clear" }
-        : state;
+      return isInteractive(state) && event.count > 0 ? CLEARING : state;
     case "confirmation-settled":
       return isConfirming(state) ? BROWSING : state;
     case "items-changed":

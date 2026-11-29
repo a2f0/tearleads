@@ -12,19 +12,14 @@ const EDITING_A: TodoListViewState = { itemId: "a", status: "editing" };
 const DELETING_A: TodoListViewState = {
   itemId: "a",
   status: "confirming-delete",
-  subtaskCount: 2,
 };
-const CLEARING: TodoListViewState = { count: 3, status: "confirming-clear" };
+const CLEARING: TodoListViewState = { status: "confirming-clear" };
 
 const open = (itemId: string): TodoListViewEvent => ({
   itemId,
   type: "edit-opened",
 });
-const deleteA: TodoListViewEvent = {
-  itemId: "a",
-  subtaskCount: 2,
-  type: "delete-requested",
-};
+const deleteA: TodoListViewEvent = { itemId: "a", type: "delete-requested" };
 const clear: TodoListViewEvent = { count: 3, type: "clear-requested" };
 const settled: TodoListViewEvent = { type: "confirmation-settled" };
 const closed: TodoListViewEvent = { type: "edit-closed" };

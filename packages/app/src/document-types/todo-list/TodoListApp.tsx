@@ -35,8 +35,12 @@ function TodoList(params: { initialEditing?: boolean | undefined }) {
   const { model } = todo;
   const context: TodoRowContext = {
     ...controller.context,
-    renderEditor: (item) => (
-      <TodoItemEditorPanel controller={controller} item={item} />
+    renderEditor: (item, editorId) => (
+      <TodoItemEditorPanel
+        controller={controller}
+        editorId={editorId}
+        item={item}
+      />
     ),
   };
 
@@ -82,6 +86,7 @@ function TodoList(params: { initialEditing?: boolean | undefined }) {
         openNodes={controller.openNodes}
       />
       <TodoListDialogs
+        model={model}
         onCancel={controller.settle}
         onConfirmClear={controller.confirmClear}
         onConfirmDelete={controller.confirmDelete}

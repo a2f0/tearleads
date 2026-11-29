@@ -4,7 +4,11 @@ import {
   type TodoItem,
   type TodoListModel,
 } from "./todoItems";
-import { planOrderPlacement } from "./todoOrder";
+import {
+  compareOrderKeys,
+  orderKeyBetween,
+  planOrderPlacement,
+} from "./todoOrder";
 import { localDateOnly, nextTodoOccurrence } from "./todoRecurrence";
 
 // Each user action is planned as plain row writes against the current model,
@@ -97,11 +101,14 @@ const NEW_ITEM_PLACEHOLDER_ID = "\0new";
 /**
  * A new item at the end of its siblings: the top-level items, or the subtasks
  * of `parentId` when that names a top-level item. A parent that is itself a
- * subtask (or gone) is refused so the list stays one level deep.
+ * subtask (or gone) is refused so the list stays one level deep. `after` is
+ * the last key this view handed out among those siblings: an add whose row has
+ * not reached the model yet must still sort before the next one.
  */
 export function planAddItem(
   model: TodoListModel,
   input: {
+    readonly after?: string | undefined;
     readonly fields?: Readonly<Record<string, string>> | undefined;
     readonly parentId?: string | undefined;
     readonly text: string;
@@ -120,10 +127,15 @@ export function planAddItem(
     siblings.length,
     NEW_ITEM_PLACEHOLDER_ID,
   );
+  const planned = placement?.order ?? "";
+  const order =
+    input.after !== undefined && compareOrderKeys(input.after, planned) >= 0
+      ? orderKeyBetween(input.after, null)
+      : planned;
   return {
     fields: {
       ...input.fields,
-      [TODO_ITEM_FIELDS.order]: placement?.order ?? "",
+      [TODO_ITEM_FIELDS.order]: order,
       [TODO_ITEM_FIELDS.parentId]: parentId,
       [TODO_ITEM_FIELDS.text]: text,
     },

@@ -15,12 +15,17 @@ import { TodoConfirmDialog } from "./TodoConfirmDialog";
 import { TodoItemEditor } from "./TodoItemEditor";
 import { TodoItemRow, type TodoRowContext } from "./TodoItemRow";
 import {
-  planAddItem,
+  planClearCompleted,
   planRemoveItem,
   planSetParent,
   todoParentCandidates,
 } from "./todoItemActions";
-import type { TodoItem, TodoNode, TodoSortMode } from "./todoItems";
+import type {
+  TodoItem,
+  TodoListModel,
+  TodoNode,
+  TodoSortMode,
+} from "./todoItems";
 import {
   TODO_LIST_FIELDS,
   type TodoListDocumentFields,
@@ -199,19 +204,25 @@ function plural(count: number, one: string, many: string): string {
 }
 
 export function TodoListDialogs(params: {
+  model: TodoListModel;
   onCancel: () => void;
   onConfirmClear: () => void;
   onConfirmDelete: (itemId: string) => void;
   view: TodoListViewState;
 }) {
-  const { onCancel, view } = params;
+  const { model, onCancel, view } = params;
   if (view.status === "confirming-delete") {
+    // Counted from the live list: exactly what confirming removes.
+    const subtaskCount = Math.max(
+      0,
+      planRemoveItem(model, view.itemId).length - 1,
+    );
     return (
       <TodoConfirmDialog
         confirmLabel="Delete"
         message={
-          view.subtaskCount > 0
-            ? `This deletes the item and its ${plural(view.subtaskCount, "subtask", "subtasks")}.`
+          subtaskCount > 0
+            ? `This deletes the item and its ${plural(subtaskCount, "subtask", "subtasks")}.`
             : "This deletes the item."
         }
         onCancel={onCancel}
@@ -224,7 +235,7 @@ export function TodoListDialogs(params: {
     return (
       <TodoConfirmDialog
         confirmLabel="Clear"
-        message={`This deletes ${plural(view.count, "completed item", "completed items")}. Open subtasks of a completed item are kept.`}
+        message={`This deletes ${plural(planClearCompleted(model).length, "completed item", "completed items")}. Open subtasks of a completed item are kept.`}
         onCancel={onCancel}
         onConfirm={params.onConfirmClear}
         title="Clear completed items?"
@@ -237,29 +248,23 @@ export function TodoListDialogs(params: {
 /** The editor for one item, wired to the list's planned writes. */
 export function TodoItemEditorPanel(params: {
   controller: TodoListController;
+  editorId: string;
   item: TodoItem;
 }) {
   const { controller, item } = params;
-  const { applyWrites, model, updateItem } = controller.todo;
+  const { addItem, applyWrites, model, updateItem } = controller.todo;
   const rootId = model.rootIdOf(item.id);
-  const subtaskCount = Math.max(0, planRemoveItem(model, item.id).length - 1);
   return (
     <TodoItemEditor
       assignees={controller.assignees}
+      editorId={params.editorId}
       isSubtask={rootId !== null}
       item={item}
-      onAddSubtask={(text) => {
-        const write = planAddItem(model, { parentId: item.id, text });
-        if (write) applyWrites([write]);
-      }}
+      onAddSubtask={(text) => addItem({ parentId: item.id, text })}
       onChange={(patch) => updateItem(item.id, patch)}
       onClose={() => controller.dispatch({ type: "edit-closed" })}
       onDelete={() =>
-        controller.dispatch({
-          itemId: item.id,
-          subtaskCount,
-          type: "delete-requested",
-        })
+        controller.dispatch({ itemId: item.id, type: "delete-requested" })
       }
       onSetParent={(parentId) =>
         applyWrites(planSetParent(model, item.id, parentId))

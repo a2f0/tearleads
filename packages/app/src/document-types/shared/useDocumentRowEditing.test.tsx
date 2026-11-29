@@ -79,3 +79,16 @@ test("staged cells for a vanished row clear automatically", () => {
   // The row is gone, so its overlay entry is dropped and read-through resumes.
   expect(result.current.readCell("r1", "key", "store")).toBe("store");
 });
+
+test("unstageCells drops only cells still holding the rejected value", () => {
+  const { result } = renderEditing([row("r1", { name: "old", note: "x" })]);
+  act(() => {
+    result.current.stageCell("r1", "name", "first");
+    result.current.stageCell("r1", "note", "kept");
+  });
+  // A newer keystroke replaced the rejected "first" before the failure landed.
+  act(() => result.current.stageCell("r1", "name", "second"));
+  act(() => result.current.unstageCells("r1", { name: "first", note: "kept" }));
+  expect(result.current.readCell("r1", "name", "old")).toBe("second");
+  expect(result.current.readCell("r1", "note", "x")).toBe("x");
+});
