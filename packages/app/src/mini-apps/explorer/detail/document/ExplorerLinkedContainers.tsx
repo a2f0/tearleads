@@ -1,7 +1,9 @@
-import { CheckCircleIcon } from "@phosphor-icons/react/dist/csr/CheckCircle";
-import { LinkBreakIcon } from "@phosphor-icons/react/dist/csr/LinkBreak";
 import type { ContainerNode, DocumentSummary } from "@tearleads/client-sdk";
 import { useState } from "react";
+import {
+  CheckCircleIcon,
+  LinkBreakIcon,
+} from "../../../../components/icons/themedIcons";
 import {
   MiniAppInfoSection,
   MiniAppStatus,

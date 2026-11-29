@@ -1,6 +1,7 @@
 import { afterEach, expect, test } from "bun:test";
 import { cleanup, fireEvent, render } from "@testing-library/react";
 import { useMemo } from "react";
+import { KeyboardShortcutsButton } from "../keyboard/KeyboardShortcutsButton";
 import {
   useWindowBackAction,
   WindowMenuProvider,
@@ -121,4 +122,26 @@ test("keeps the icons a nested provider leaves out", () => {
     "inner-up",
   );
   expect(menuIcon(view, "Move Backward")?.getAttribute("data-icon")).toBeNull();
+});
+
+test("draws every chrome role from the provider, and an explicit icon prop wins", () => {
+  const view = render(
+    <WindowingIconsProvider
+      icons={{ keyboardShortcuts: namedIcon("host-keyboard") }}
+    >
+      <KeyboardShortcutsButton label="Shortcuts" shortcutKey={null} />
+      <KeyboardShortcutsButton
+        icon={namedIcon("explicit")}
+        label="Explicit"
+        shortcutKey={null}
+      />
+    </WindowingIconsProvider>,
+  );
+
+  expect(menuIcon(view, "Shortcuts")?.getAttribute("data-icon")).toBe(
+    "host-keyboard",
+  );
+  expect(menuIcon(view, "Explicit")?.getAttribute("data-icon")).toBe(
+    "explicit",
+  );
 });

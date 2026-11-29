@@ -1,6 +1,8 @@
-import { HardDrivesIcon } from "@phosphor-icons/react/dist/csr/HardDrives";
-import { StackIcon } from "@phosphor-icons/react/dist/csr/Stack";
 import { useWindowTitleBarAction } from "@tearleads/windowing";
+import {
+  HardDrivesIcon,
+  StackIcon,
+} from "../../../components/icons/themedIcons";
 import type { useExplorerModel } from "../hooks/useExplorerModel";
 import { EXPLORER_LABELS } from "../labels";
 

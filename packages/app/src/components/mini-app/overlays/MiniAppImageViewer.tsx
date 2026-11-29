@@ -1,8 +1,3 @@
-import { ArrowsInSimpleIcon } from "@phosphor-icons/react/dist/csr/ArrowsInSimple";
-import { DownloadSimpleIcon } from "@phosphor-icons/react/dist/csr/DownloadSimple";
-import { MagnifyingGlassMinusIcon } from "@phosphor-icons/react/dist/csr/MagnifyingGlassMinus";
-import { MagnifyingGlassPlusIcon } from "@phosphor-icons/react/dist/csr/MagnifyingGlassPlus";
-import { XIcon } from "@phosphor-icons/react/dist/csr/X";
 import {
   useCurrentWindow,
   useRoutedPaneOverlayHost,
@@ -16,6 +11,13 @@ import {
   useRef,
 } from "react";
 import { createPortal } from "react-dom";
+import {
+  ArrowsInSimpleIcon,
+  DownloadSimpleIcon,
+  MagnifyingGlassMinusIcon,
+  MagnifyingGlassPlusIcon,
+  XIcon,
+} from "../../icons/themedIcons";
 import { classNames } from "../../shared/classNames";
 import "./MiniAppImageViewer.css";
 import { useImageViewerState } from "./useImageViewerState";

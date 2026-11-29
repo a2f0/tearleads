@@ -1,6 +1,8 @@
-import { MagnifyingGlassIcon } from "@phosphor-icons/react/dist/csr/MagnifyingGlass";
-import { XIcon } from "@phosphor-icons/react/dist/csr/X";
 import { type KeyboardEvent, useId, useMemo, useRef } from "react";
+import {
+  MagnifyingGlassIcon,
+  XIcon,
+} from "../../../components/icons/themedIcons";
 import { MiniAppButton } from "../../../components/mini-app/controls/MiniAppButton";
 import { MiniAppCheckbox } from "../../../components/mini-app/controls/MiniAppCheckbox";
 import { MiniAppInput } from "../../../components/mini-app/controls/MiniAppFormControls";

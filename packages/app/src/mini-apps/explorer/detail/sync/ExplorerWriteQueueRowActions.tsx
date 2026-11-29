@@ -1,9 +1,11 @@
-import { ArrowsClockwiseIcon } from "@phosphor-icons/react/dist/csr/ArrowsClockwise";
-import { ClipboardIcon } from "@phosphor-icons/react/dist/csr/Clipboard";
-import { CloudArrowDownIcon } from "@phosphor-icons/react/dist/csr/CloudArrowDown";
-import { InfoIcon } from "@phosphor-icons/react/dist/csr/Info";
 import { Menu, MenuItem, type MenuPosition } from "@tearleads/windowing";
 import { type MouseEvent, useCallback, useState } from "react";
+import {
+  ArrowsClockwiseIcon,
+  ClipboardIcon,
+  CloudArrowDownIcon,
+  InfoIcon,
+} from "../../../../components/icons/themedIcons";
 import {
   MiniAppRowActionsButton,
   MiniAppTableCell,

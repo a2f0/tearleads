@@ -1,4 +1,3 @@
-import { KeyboardIcon } from "@phosphor-icons/react/dist/csr/Keyboard";
 import {
   type KeyboardEvent as ReactKeyboardEvent,
   type MouseEvent as ReactMouseEvent,
@@ -8,6 +7,7 @@ import {
   useId,
   useMemo,
 } from "react";
+import { useWindowingIcons } from "../icons/WindowingIcons";
 import type { WindowingIcon } from "../icons/windowingIcon";
 import { useOptionalLauncherNavigationState } from "../launcher/LauncherNavigationProvider";
 import {
@@ -146,7 +146,7 @@ export interface KeyboardShortcutsButtonProps {
   readonly className?: string | undefined;
   /** Override the shortcut definition from {@link KeyboardShortcutsProvider}. */
   readonly definition?: KeyboardShortcutsDefinition | undefined;
-  /** The glyph; defaults to Phosphor's `KeyboardIcon`. */
+  /** The glyph; defaults to the `keyboardShortcuts` windowing icon. */
   readonly icon?: WindowingIcon | undefined;
   /** Accessible label and tooltip. Defaults to `"Keyboard shortcuts"`. */
   readonly label?: string | undefined;
@@ -166,10 +166,12 @@ export interface KeyboardShortcutsButtonProps {
 export function KeyboardShortcutsButton({
   className,
   definition: definitionProp,
-  icon: Icon = KeyboardIcon,
+  icon,
   label = DEFAULT_LABEL,
   shortcutKey = DEFAULT_SHORTCUT_KEY,
 }: KeyboardShortcutsButtonProps) {
+  const Icon = useWindowingIcons().keyboardShortcuts;
+  const ButtonIcon = icon ?? Icon;
   const dialogId = useId();
   const headingId = useId();
   const contextShortcuts = useOptionalKeyboardShortcuts();
@@ -212,7 +214,7 @@ export function KeyboardShortcutsButton({
         title={tooltip}
         type="button"
       >
-        <Icon aria-hidden="true" focusable="false" size={20} />
+        <ButtonIcon aria-hidden="true" focusable="false" size={20} />
       </button>
       {controller.state.status === "open" && (
         <Menu

@@ -1,13 +1,15 @@
-import { ArrowsClockwiseIcon } from "@phosphor-icons/react/dist/csr/ArrowsClockwise";
-import { DownloadSimpleIcon } from "@phosphor-icons/react/dist/csr/DownloadSimple";
-import { FileArrowUpIcon } from "@phosphor-icons/react/dist/csr/FileArrowUp";
-import { StackIcon } from "@phosphor-icons/react/dist/csr/Stack";
-import { TrashIcon } from "@phosphor-icons/react/dist/csr/Trash";
 import type {
   DocumentAttachment,
   DocumentAttachmentStatus,
 } from "@tearleads/client-sdk";
 import type { DragEvent } from "react";
+import {
+  ArrowsClockwiseIcon,
+  DownloadSimpleIcon,
+  FileArrowUpIcon,
+  StackIcon,
+  TrashIcon,
+} from "../../components/icons/themedIcons";
 import { formatByteLength } from "../../utils/formatByteLength";
 import { AttachmentActionButton } from "../shared/AttachmentActionButton";
 import {

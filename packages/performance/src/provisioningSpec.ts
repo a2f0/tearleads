@@ -5,7 +5,7 @@ import type { ProvisionedSystemContainerSpec } from "@tearleads/client-sdk";
 export const provisioningSpec: ProvisionedSystemContainerSpec[] = [
   {
     name: "Trash",
-    icon: "trash",
+    icon: "theme:trash",
     slotNamespace: "tearleads.organization-trash",
   },
 ];

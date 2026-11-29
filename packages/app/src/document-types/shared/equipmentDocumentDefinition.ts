@@ -1,10 +1,10 @@
-import type { Icon } from "@phosphor-icons/react";
 import {
   type DocumentFieldValidationIssue,
   readStringDocumentField,
   type StoredDocumentKind,
   type ValidatedDocumentFields,
 } from "@tearleads/client-sdk";
+import type { ThemedIcon } from "../../components/icons/iconGlyph";
 import type { AppDocumentProjectorDefinition } from "../types";
 import type { DocumentAttachmentSlot } from "./documentAttachmentUtils";
 import {
@@ -64,7 +64,7 @@ export function readEquipmentFields(
 }
 
 interface EquipmentDocumentTypeConfig {
-  createIcon: Icon;
+  createIcon: ThemedIcon;
   createLabel: string;
   kind: StoredDocumentKind;
   label: string;

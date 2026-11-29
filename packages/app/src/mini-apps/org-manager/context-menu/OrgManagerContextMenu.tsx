@@ -1,9 +1,3 @@
-import { AddressBookIcon } from "@phosphor-icons/react/dist/csr/AddressBook";
-import { PencilSimpleIcon } from "@phosphor-icons/react/dist/csr/PencilSimple";
-import { UserFocusIcon } from "@phosphor-icons/react/dist/csr/UserFocus";
-import { UserMinusIcon } from "@phosphor-icons/react/dist/csr/UserMinus";
-import { UserPlusIcon } from "@phosphor-icons/react/dist/csr/UserPlus";
-import { UsersThreeIcon } from "@phosphor-icons/react/dist/csr/UsersThree";
 import {
   type ContextMenuState,
   Menu,
@@ -11,6 +5,14 @@ import {
   useContextMenuState,
 } from "@tearleads/windowing";
 import { type MouseEvent, useCallback } from "react";
+import {
+  AddressBookIcon,
+  PencilSimpleIcon,
+  UserFocusIcon,
+  UserMinusIcon,
+  UserPlusIcon,
+  UsersThreeIcon,
+} from "../../../components/icons/themedIcons";
 import { CopyIdentityLinkMenuItem } from "../../../components/identity/CopyIdentityLinkMenuItem";
 import { ORG_MANAGER_LABELS } from "../labels";
 import type { OrgManagerView } from "../routes";

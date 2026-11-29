@@ -1,8 +1,8 @@
-import { ClipboardTextIcon } from "@phosphor-icons/react/dist/csr/ClipboardText";
 import {
   type MiniAppRouteSetOptions,
   useWindowTitleBarAction,
 } from "@tearleads/windowing";
+import { ClipboardTextIcon } from "../../components/icons/themedIcons";
 import { useMiniAppDetailBackAction } from "../../components/mini-app/useMiniAppDetailBackAction";
 import { chromeOwnsRouteBackedDetailBack } from "../../navigation/routeBackedDetailBack";
 import type { RootRoute } from "./routes";

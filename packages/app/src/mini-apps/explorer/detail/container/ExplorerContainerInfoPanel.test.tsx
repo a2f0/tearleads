@@ -362,16 +362,19 @@ test("the container info header shows the container's icon", () => {
   const headerIcon = (view: ReturnType<typeof render>) =>
     view.container
       .querySelector(".mini-app-header .explorer-detail-header-icon")
-      ?.getAttribute("data-container-icon");
+      ?.getAttribute("data-icon");
 
-  const playlist = renderContainerInfoPanel({ containerIcon: "playlist" });
-  expect(headerIcon(playlist)).toBe("playlist");
+  const playlist = renderContainerInfoPanel({
+    containerIcon: "phosphor:playlist",
+  });
+  expect(headerIcon(playlist)).toBe("phosphor:playlist");
   playlist.unmount();
 
-  expect(headerIcon(renderContainerInfoPanel())).toBe("folder");
+  // With no stored icon the header draws the theme's open folder.
+  expect(headerIcon(renderContainerInfoPanel())).toBe("folder-open");
 });
 
-test("admins can pick any bundled icon from the icon tab and reset to default", async () => {
+test("admins can pick any catalog icon from the icon tab and reset to default", async () => {
   const calls: Array<{ containerId: string; icon: string | null }> = [];
   const view = renderContainerInfoPanel({
     canManageIcon: true,
@@ -393,22 +396,22 @@ test("admins can pick any bundled icon from the icon tab and reset to default", 
       view.container
         .querySelector(".bundled-icon-picker-current-glyph [data-icon]")
         ?.getAttribute("data-icon"),
-    ).toBe("folder");
+    ).toBe("theme:folder");
   });
 
   await pickBundledIcon(view, "rocket launch", "Rocket Launch");
   await waitFor(() => {
     expect(calls).toEqual([
-      { containerId: "container-1", icon: "rocket-launch" },
+      { containerId: "container-1", icon: "phosphor:rocket-launch" },
     ]);
   });
   expect(getCurrentPickerIconName(view)).toBe("Rocket Launch");
 
-  // Resetting to the default folder icon persists null (unset), not "folder".
+  // Resetting to the default folder icon persists null (unset).
   fireEvent.click(view.getByRole("button", { name: "Use Default" }));
   await waitFor(() => {
     expect(calls).toEqual([
-      { containerId: "container-1", icon: "rocket-launch" },
+      { containerId: "container-1", icon: "phosphor:rocket-launch" },
       { containerId: "container-1", icon: null },
     ]);
   });
@@ -437,11 +440,14 @@ test("the icon picker follows the stored icon after the optimistic pick settles"
   view.rerender(
     containerInfoPanelElement({
       canManageIcon: true,
-      containerIcon: "playlist",
+      containerIcon: "phosphor:playlist",
     }),
   );
   view.rerender(
-    containerInfoPanelElement({ canManageIcon: true, containerIcon: "album" }),
+    containerInfoPanelElement({
+      canManageIcon: true,
+      containerIcon: "phosphor:images",
+    }),
   );
   await waitFor(() => {
     expect(getCurrentPickerIconName(view)).toBe("Images");

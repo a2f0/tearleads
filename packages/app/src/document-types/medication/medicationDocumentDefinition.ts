@@ -1,4 +1,3 @@
-import { PillIcon } from "@phosphor-icons/react/dist/csr/Pill";
 import {
   type DocumentFieldValidationIssue,
   type DocumentProjection,
@@ -7,6 +6,7 @@ import {
   type StoredDocumentKind,
   type ValidatedDocumentFields,
 } from "@tearleads/client-sdk";
+import { PillIcon } from "../../components/icons/themedIcons";
 import type { DocumentAttachmentSlot } from "../shared/documentAttachmentUtils";
 import {
   addDateOnlyFormatIssue,

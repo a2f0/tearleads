@@ -1,5 +1,4 @@
 import { afterEach, expect, test } from "bun:test";
-import { NoteIcon } from "@phosphor-icons/react/dist/csr/Note";
 import type {
   ContainerDocumentQueries,
   ContainerItemRow,
@@ -17,6 +16,7 @@ import {
   noteRow,
   renderContainerItemTable,
 } from "../../../../../test/helpers/explorer/containerItemTableFixtures";
+import { NoteIcon } from "../../../../components/icons/themedIcons";
 import type { MiniAppItemView } from "../../../../components/mini-app/item-view/miniAppItemView";
 import { EXPLORER_LABELS, getExplorerItemTableLabel } from "../../labels";
 import { ExplorerContainerItemGrid } from "./ExplorerContainerItemGrid";

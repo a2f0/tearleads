@@ -1,9 +1,9 @@
-import { CheckIcon } from "@phosphor-icons/react/dist/csr/Check";
 import {
   useMiniAppRouteSegments,
   useWindowTitleBarAction,
 } from "@tearleads/windowing";
 import { type ReactNode, useMemo } from "react";
+import { CheckIcon } from "../../../components/icons/themedIcons";
 import { AccountBootstrapLoadingPanel } from "../../../components/identity/AccountBootstrapLoadingPanel";
 import { CopyMyIdentityLinkButton } from "../../../components/identity/CopyMyIdentityLinkButton";
 import {

@@ -1,5 +1,5 @@
-import { SignOutIcon } from "@phosphor-icons/react/dist/csr/SignOut";
 import { useWindowTitleBarAction } from "@tearleads/windowing";
+import { SignOutIcon } from "../../../components/icons/themedIcons";
 
 // Stable icon element so an unchanged action structurally matches its
 // registration across renders (the registry compares fields with Object.is).

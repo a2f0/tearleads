@@ -1,11 +1,11 @@
 import { expect, test } from "bun:test";
-import { WrenchIcon } from "@phosphor-icons/react/dist/csr/Wrench";
 import type {
   BlobStore,
   DocumentStore,
   DocumentSummary,
   Documents,
 } from "@tearleads/client-sdk";
+import { WrenchIcon } from "../../../components/icons/themedIcons";
 import { createDocumentAvatarSource } from "./documentAvatarSource";
 
 const drill = {

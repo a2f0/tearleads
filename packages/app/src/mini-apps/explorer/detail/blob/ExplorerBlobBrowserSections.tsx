@@ -1,6 +1,6 @@
-import { DownloadSimpleIcon } from "@phosphor-icons/react/dist/csr/DownloadSimple";
 import type { BlobInfo, BlobStore } from "@tearleads/client-sdk";
 import { Menu, MenuItem, type MenuPosition } from "@tearleads/windowing";
+import { DownloadSimpleIcon } from "../../../../components/icons/themedIcons";
 import {
   MiniAppImageViewer,
   MiniAppInfoSection,

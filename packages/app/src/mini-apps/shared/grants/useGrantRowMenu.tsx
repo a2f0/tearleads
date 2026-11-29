@@ -1,5 +1,3 @@
-import { EyeIcon } from "@phosphor-icons/react/dist/csr/Eye";
-import { TrashIcon } from "@phosphor-icons/react/dist/csr/Trash";
 import {
   type ContextMenuState,
   Menu,
@@ -8,6 +6,7 @@ import {
   useContextMenuState,
 } from "@tearleads/windowing";
 import type { MouseEvent, ReactNode } from "react";
+import { EyeIcon, TrashIcon } from "../../../components/icons/themedIcons";
 
 const GRANT_ROW_MENU_OPEN_LABEL = "Open";
 

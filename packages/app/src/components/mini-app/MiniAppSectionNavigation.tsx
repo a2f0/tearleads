@@ -1,11 +1,11 @@
-import type { Icon } from "@phosphor-icons/react";
-import { CaretRightIcon } from "@phosphor-icons/react/dist/csr/CaretRight";
 import {
   focusSiblingPane,
   useRegisteredWindowSidebar,
   useWindowSidebar,
 } from "@tearleads/windowing";
 import { type KeyboardEvent, type MouseEvent, useMemo } from "react";
+import type { IconGlyph } from "../icons/iconGlyph";
+import { CaretRightIcon } from "../icons/themedIcons";
 import { useKeyboardListNavigation } from "./keyboard/useKeyboardListNavigation";
 import { MiniAppSidebar } from "./MiniAppLayout";
 import { MiniAppRowButton, MiniAppRowText } from "./rows/MiniAppRow";
@@ -16,7 +16,7 @@ export interface MiniAppSection<
   TContextMenuTarget = never,
 > {
   contextMenuTarget?: TContextMenuTarget;
-  icon: Icon;
+  icon: IconGlyph;
   label: string;
   view: TView;
 }

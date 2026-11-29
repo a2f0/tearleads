@@ -1,6 +1,6 @@
 import { getContainerIcon } from "./containerIcons";
 
-// Renders a container's glyph from its stored icon slug. This is a pure,
+// Renders a container's glyph from its stored icon id. This is a pure,
 // synchronous mapping (see getContainerIcon) — it reads only the icon string
 // already carried on a ContainerNode and never triggers a fetch.
 export function ContainerIcon(params: {
@@ -18,7 +18,7 @@ export function ContainerIcon(params: {
     <Glyph
       aria-hidden="true"
       className={params.className}
-      data-container-icon={resolved.containerIcon}
+      data-container-icon={resolved.containerIcon ?? undefined}
       data-icon={resolved.name}
       focusable="false"
       size={16}

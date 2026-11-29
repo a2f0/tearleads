@@ -1,7 +1,9 @@
-import { ArrowsClockwiseIcon } from "@phosphor-icons/react/dist/csr/ArrowsClockwise";
-import { DownloadSimpleIcon } from "@phosphor-icons/react/dist/csr/DownloadSimple";
-import { UploadSimpleIcon } from "@phosphor-icons/react/dist/csr/UploadSimple";
 import { useId, useState } from "react";
+import {
+  ArrowsClockwiseIcon,
+  DownloadSimpleIcon,
+  UploadSimpleIcon,
+} from "../../components/icons/themedIcons";
 import {
   MiniAppButton,
   MiniAppCheckbox,

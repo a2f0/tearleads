@@ -1,15 +1,17 @@
-import type { Icon } from "@phosphor-icons/react";
-import { AddressBookIcon } from "@phosphor-icons/react/dist/csr/AddressBook";
-import { ArchiveIcon } from "@phosphor-icons/react/dist/csr/Archive";
-import { BuildingsIcon } from "@phosphor-icons/react/dist/csr/Buildings";
-import { FolderIcon } from "@phosphor-icons/react/dist/csr/Folder";
-import { FolderUserIcon } from "@phosphor-icons/react/dist/csr/FolderUser";
-import { IdentificationCardIcon } from "@phosphor-icons/react/dist/csr/IdentificationCard";
-import { MagnifyingGlassIcon } from "@phosphor-icons/react/dist/csr/MagnifyingGlass";
-import { MonitorIcon } from "@phosphor-icons/react/dist/csr/Monitor";
-import { NoteIcon } from "@phosphor-icons/react/dist/csr/Note";
-import { ShieldCheckIcon } from "@phosphor-icons/react/dist/csr/ShieldCheck";
-import { StarIcon } from "@phosphor-icons/react/dist/csr/Star";
+import type { IconGlyph } from "../components/icons/iconGlyph";
+import {
+  AddressBookIcon,
+  ArchiveIcon,
+  BuildingsIcon,
+  FolderIcon,
+  FolderUserIcon,
+  IdentificationCardIcon,
+  MagnifyingGlassIcon,
+  MonitorIcon,
+  NoteIcon,
+  ShieldCheckIcon,
+  StarIcon,
+} from "../components/icons/themedIcons";
 import { SystemMonitorIcon } from "./system-monitor/icon";
 import type { MiniAppId } from "./types";
 
@@ -36,7 +38,7 @@ export const MINI_APP_TITLES: Readonly<Record<MiniAppId, string>> = {
 // appId -> icon lookup used by consumers such as the footer taskbar to badge a
 // window with its app's glyph. Declared as an exhaustive Record so adding a new
 // mini app is a compile error here until its icon is supplied.
-export const MINI_APP_ICONS: Readonly<Record<MiniAppId, Icon>> = {
+export const MINI_APP_ICONS: Readonly<Record<MiniAppId, IconGlyph>> = {
   "backup-restore": ArchiveIcon,
   contacts: AddressBookIcon,
   "display-properties": MonitorIcon,

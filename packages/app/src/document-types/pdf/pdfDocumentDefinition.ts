@@ -1,4 +1,4 @@
-import { FilePdfIcon } from "@phosphor-icons/react/dist/csr/FilePdf";
+import { FilePdfIcon } from "../../components/icons/themedIcons";
 import {
   createFileDocumentType,
   readPdfDocumentFieldsFromRecord,

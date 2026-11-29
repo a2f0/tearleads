@@ -1,10 +1,12 @@
-import { CaretLeftIcon } from "@phosphor-icons/react/dist/csr/CaretLeft";
-import { CaretRightIcon } from "@phosphor-icons/react/dist/csr/CaretRight";
-import { PauseIcon } from "@phosphor-icons/react/dist/csr/Pause";
-import { PlayIcon } from "@phosphor-icons/react/dist/csr/Play";
-import { SkipBackIcon } from "@phosphor-icons/react/dist/csr/SkipBack";
-import { SkipForwardIcon } from "@phosphor-icons/react/dist/csr/SkipForward";
 import type { ReactNode } from "react";
+import {
+  CaretLeftIcon,
+  CaretRightIcon,
+  PauseIcon,
+  PlayIcon,
+  SkipBackIcon,
+  SkipForwardIcon,
+} from "../../../../components/icons/themedIcons";
 import {
   MiniAppButton,
   MiniAppStatus,

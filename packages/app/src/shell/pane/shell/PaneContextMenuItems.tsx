@@ -1,12 +1,14 @@
-import { KeyIcon } from "@phosphor-icons/react/dist/csr/Key";
-import { LockIcon } from "@phosphor-icons/react/dist/csr/Lock";
-import { LockOpenIcon } from "@phosphor-icons/react/dist/csr/LockOpen";
 import {
   LauncherMenuItem,
   MenuItem,
   type MenuPosition,
   useOptionalStartMenuPreferences,
 } from "@tearleads/windowing";
+import {
+  KeyIcon,
+  LockIcon,
+  LockOpenIcon,
+} from "../../../components/icons/themedIcons";
 import { useAccountBootstrapProgress } from "../../../identity/useAccountBootstrapProgress";
 import { MINI_APP_MENU_ITEMS } from "../../../mini-apps/catalog";
 import { useVisibleMiniAppItems } from "../../../mini-apps/shared/launcher/useVisibleMiniAppItems";

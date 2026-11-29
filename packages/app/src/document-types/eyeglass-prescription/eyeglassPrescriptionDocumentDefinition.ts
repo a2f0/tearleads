@@ -1,9 +1,9 @@
-import { EyeglassesIcon } from "@phosphor-icons/react/dist/csr/Eyeglasses";
 import {
   type DocumentFieldValidationIssue,
   readStringDocumentField,
   type StoredDocumentKind,
 } from "@tearleads/client-sdk";
+import { EyeglassesIcon } from "../../components/icons/themedIcons";
 import {
   addDateOnlyFormatIssue,
   structuredFieldsProjector,

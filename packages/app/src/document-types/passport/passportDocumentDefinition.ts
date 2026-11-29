@@ -1,10 +1,10 @@
-import { BookOpenUserIcon } from "@phosphor-icons/react/dist/csr/BookOpenUser";
 import {
   type DocumentFieldValidationIssue,
   readStringDocumentField,
   type StoredDocumentKind,
   type ValidatedDocumentFields,
 } from "@tearleads/client-sdk";
+import { BookOpenUserIcon } from "../../components/icons/themedIcons";
 import {
   addDateOnlyFormatIssue,
   structuredFieldsProjector,

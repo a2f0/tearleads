@@ -1,14 +1,17 @@
+// A picker selection: a stored icon id, or null for the subject's default.
+export type IconSelection = string | null;
+
 export type BundledIconPickerState =
   | { readonly status: "idle" }
   | {
-      readonly baseSelectedSlug: string;
-      readonly pendingSlug: string;
+      readonly baseSelectedIcon: IconSelection;
+      readonly pendingIcon: IconSelection;
       readonly requestId: number;
       readonly status: "saving";
     }
   | {
-      readonly baseSelectedSlug: string;
-      readonly settledSlug: string;
+      readonly baseSelectedIcon: IconSelection;
+      readonly settledIcon: IconSelection;
       readonly status: "settled";
     }
   | {
@@ -18,13 +21,13 @@ export type BundledIconPickerState =
 
 export type BundledIconPickerEvent =
   | {
-      readonly baseSelectedSlug: string;
+      readonly baseSelectedIcon: IconSelection;
+      readonly icon: IconSelection;
       readonly requestId: number;
-      readonly slug: string;
       readonly type: "start";
     }
   | {
-      readonly currentSelectedSlug: string;
+      readonly currentSelectedIcon: IconSelection;
       readonly requestId: number;
       readonly type: "succeed";
     }
@@ -33,7 +36,7 @@ export type BundledIconPickerEvent =
       readonly requestId: number;
       readonly type: "fail";
     }
-  | { readonly selectedSlug: string; readonly type: "sync-prop" }
+  | { readonly selectedIcon: IconSelection; readonly type: "sync-prop" }
   | { readonly type: "reset" };
 
 export const INITIAL_BUNDLED_ICON_PICKER_STATE: BundledIconPickerState = {
@@ -49,8 +52,8 @@ export function transitionBundledIconPicker(
       return INITIAL_BUNDLED_ICON_PICKER_STATE;
     case "start":
       return {
-        baseSelectedSlug: event.baseSelectedSlug,
-        pendingSlug: event.slug,
+        baseSelectedIcon: event.baseSelectedIcon,
+        pendingIcon: event.icon,
         requestId: event.requestId,
         status: "saving",
       };
@@ -59,14 +62,14 @@ export function transitionBundledIconPicker(
         return state;
       }
       if (
-        event.currentSelectedSlug === state.pendingSlug ||
-        event.currentSelectedSlug !== state.baseSelectedSlug
+        event.currentSelectedIcon === state.pendingIcon ||
+        event.currentSelectedIcon !== state.baseSelectedIcon
       ) {
         return INITIAL_BUNDLED_ICON_PICKER_STATE;
       }
       return {
-        baseSelectedSlug: state.baseSelectedSlug,
-        settledSlug: state.pendingSlug,
+        baseSelectedIcon: state.baseSelectedIcon,
+        settledIcon: state.pendingIcon,
         status: "settled",
       };
     case "fail":
@@ -80,8 +83,8 @@ export function transitionBundledIconPicker(
     case "sync-prop":
       if (
         state.status === "settled" &&
-        (state.settledSlug === event.selectedSlug ||
-          event.selectedSlug !== state.baseSelectedSlug)
+        (state.settledIcon === event.selectedIcon ||
+          event.selectedIcon !== state.baseSelectedIcon)
       ) {
         return INITIAL_BUNDLED_ICON_PICKER_STATE;
       }
@@ -89,15 +92,15 @@ export function transitionBundledIconPicker(
   }
 }
 
-export function getDisplayedBundledIconSlug(
+export function getDisplayedBundledIcon(
   state: BundledIconPickerState,
-  selectedSlug: string,
-): string {
+  selectedIcon: IconSelection,
+): IconSelection {
   if (state.status === "saving") {
-    return state.pendingSlug;
+    return state.pendingIcon;
   }
   if (state.status === "settled") {
-    return state.settledSlug;
+    return state.settledIcon;
   }
-  return selectedSlug;
+  return selectedIcon;
 }

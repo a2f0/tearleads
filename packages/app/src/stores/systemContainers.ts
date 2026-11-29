@@ -17,13 +17,15 @@ import {
   deriveOrganizationTrashSystemSlot,
   ORGANIZATION_TRASH_SLOT_NAMESPACE,
 } from "@tearleads/validators/containerSystemSlot";
+import type { ThemeIconId } from "../components/icons/storedIcon";
 
 export const CONTACTS_CONTAINER_NAME = "Contacts";
-// Icon slug for the Contacts system folder, resolved to a glyph by
-// getExplorerContainerIcon. Matches the address-book glyph the Contacts mini app
-// uses (see MINI_APP_ICONS) so the folder and the app read as the same thing.
-// Every bootstrap caller uses the same initial icon, including racing creators.
-export const CONTACTS_CONTAINER_ICON = "contacts";
+// The Contacts system folder's stored icon: the theme's address-book glyph,
+// the one the Contacts mini app shows (see MINI_APP_ICONS), so the folder and
+// the app read as the same thing under any icon pack. Every bootstrap caller
+// uses the same initial icon, including racing creators.
+export const CONTACTS_CONTAINER_ICON =
+  "theme:address-book" satisfies ThemeIconId;
 const CONTACTS_CONTAINER_SYSTEM_SLOT_DEFINITION: ContainerSystemSlotDefinition =
   {
     namespace: "tearleads.contacts",
@@ -33,7 +35,8 @@ const CONTACTS_CONTAINER_SYSTEM_SLOT_DEFINITION: ContainerSystemSlotDefinition =
   };
 
 export const EXPLORER_TRASH_CONTAINER_NAME = "Trash";
-export const EXPLORER_TRASH_CONTAINER_ICON = "trash";
+export const EXPLORER_TRASH_CONTAINER_ICON =
+  "theme:trash" satisfies ThemeIconId;
 
 export type UserSystemContainerKind = "contacts" | "trash";
 

@@ -1,9 +1,12 @@
-import type { Icon } from "@phosphor-icons/react";
 import type { StoredDocumentKind } from "@tearleads/client-sdk";
 import {
   BundledIconPicker,
   type BundledIconPickerLabels,
 } from "../../../components/icons/BundledIconPicker";
+import type {
+  IconGlyph,
+  ThemedIcon,
+} from "../../../components/icons/iconGlyph";
 import { MiniAppInfoSection } from "../../../components/mini-app/MiniAppLayout";
 import { DocumentAvatarImage } from "../../../document-types/shared/avatar/DocumentAvatarImage";
 import { EXPLORER_LABELS } from "../labels";
@@ -28,13 +31,12 @@ function formatExplorerIconCount(
 export interface ExplorerIconTabProps {
   readonly avatarPrecedenceNotice?: string | undefined;
   readonly canManageIcon: boolean;
-  readonly defaultSlug: string;
+  readonly defaultIcon: ThemedIcon;
   readonly hasAvatar?: boolean | undefined;
-  readonly hasStoredOverride?: boolean | undefined;
   readonly heading: string;
-  readonly onSelectSlug: (slug: string) => Promise<boolean>;
+  readonly onSelectIcon: (icon: string | null) => Promise<boolean>;
   readonly readOnlyNotice: string;
-  readonly selectedSlug: string;
+  readonly selectedIcon: string | null;
   readonly subjectKey: string;
   readonly updateFailureLabel: string;
 }
@@ -61,12 +63,11 @@ export function ExplorerIconTab(props: ExplorerIconTabProps) {
     <MiniAppInfoSection className="explorer-icon-tab" heading={props.heading}>
       <BundledIconPicker
         canEdit={props.canManageIcon}
-        defaultSlug={props.defaultSlug}
+        defaultIcon={props.defaultIcon}
         hasAvatar={props.hasAvatar}
-        hasStoredOverride={props.hasStoredOverride}
         labels={labels}
-        onSelectSlug={props.onSelectSlug}
-        selectedSlug={props.selectedSlug}
+        onSelectIcon={props.onSelectIcon}
+        selectedIcon={props.selectedIcon}
         subjectKey={props.subjectKey}
       />
     </MiniAppInfoSection>
@@ -79,7 +80,7 @@ export function ExplorerIconTab(props: ExplorerIconTabProps) {
  * or document-kind glyph while no avatar is present.
  */
 export function ExplorerDocumentInfoHeaderVisual(props: {
-  readonly avatarFallbackIcon: Icon | null;
+  readonly avatarFallbackIcon: IconGlyph | null;
   readonly avatarUrl: string | undefined;
   readonly documentKind: StoredDocumentKind;
   readonly icon: string | null;

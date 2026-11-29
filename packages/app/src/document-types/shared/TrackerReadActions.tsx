@@ -1,7 +1,6 @@
-import { InfoIcon } from "@phosphor-icons/react/dist/csr/Info";
-import { PencilSimpleIcon } from "@phosphor-icons/react/dist/csr/PencilSimple";
 import { Menu, MenuItem, type MenuPosition } from "@tearleads/windowing";
 import { type MouseEvent, useEffect, useRef, useState } from "react";
+import { InfoIcon, PencilSimpleIcon } from "../../components/icons/themedIcons";
 import { MiniAppRowActionsButton } from "../../components/mini-app/MiniAppTable";
 import { classNames } from "../../components/shared/classNames";
 

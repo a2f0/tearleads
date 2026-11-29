@@ -4,6 +4,7 @@ import {
   BundledIconPicker,
   type BundledIconPickerLabels,
 } from "./BundledIconPicker";
+import { AddressBookIcon, FolderIcon, NoteIcon } from "./themedIcons";
 
 afterEach(cleanup);
 
@@ -26,18 +27,18 @@ const TEST_LABELS: BundledIconPickerLabels = {
 };
 
 describe("BundledIconPicker", () => {
-  test("searches the full bundled catalog, selects an icon, and resets to default", async () => {
-    const selected: string[] = [];
+  test("searches the active pack's catalog, stores a namespaced id, and resets to default", async () => {
+    const selected: Array<string | null> = [];
     const view = render(
       <BundledIconPicker
         canEdit
-        defaultSlug="folder"
+        defaultIcon={FolderIcon}
         labels={TEST_LABELS}
-        onSelectSlug={async (slug) => {
-          selected.push(slug);
+        onSelectIcon={async (icon) => {
+          selected.push(icon);
           return true;
         }}
-        selectedSlug="folder"
+        selectedIcon={null}
         subjectKey="folder-1"
       />,
     );
@@ -61,7 +62,7 @@ describe("BundledIconPicker", () => {
     fireEvent.click(rocketButton);
 
     await waitFor(() => {
-      expect(selected).toEqual(["rocket-launch"]);
+      expect(selected).toEqual(["phosphor:rocket-launch"]);
     });
     expect(
       view.container.querySelector(".bundled-icon-picker-current-name")
@@ -76,7 +77,7 @@ describe("BundledIconPicker", () => {
     fireEvent.click(resetButton);
 
     await waitFor(() => {
-      expect(selected).toEqual(["rocket-launch", "folder"]);
+      expect(selected).toEqual(["phosphor:rocket-launch", null]);
     });
   });
 
@@ -98,10 +99,10 @@ describe("BundledIconPicker", () => {
       const view = render(
         <BundledIconPicker
           canEdit
-          defaultSlug="folder"
+          defaultIcon={FolderIcon}
           labels={TEST_LABELS}
-          onSelectSlug={async () => true}
-          selectedSlug="folder"
+          onSelectIcon={async () => true}
+          selectedIcon={null}
           subjectKey="folder-resize"
         />,
       );
@@ -130,11 +131,11 @@ describe("BundledIconPicker", () => {
     const view = render(
       <BundledIconPicker
         canEdit={false}
-        defaultSlug="address-book"
+        defaultIcon={AddressBookIcon}
         hasAvatar
         labels={TEST_LABELS}
-        onSelectSlug={async () => false}
-        selectedSlug="star"
+        onSelectIcon={async () => false}
+        selectedIcon="phosphor:star"
         subjectKey="contact-1"
       />,
     );
@@ -152,10 +153,10 @@ describe("BundledIconPicker", () => {
     const view = render(
       <BundledIconPicker
         canEdit
-        defaultSlug="note"
+        defaultIcon={NoteIcon}
         labels={TEST_LABELS}
-        onSelectSlug={async () => false}
-        selectedSlug="note"
+        onSelectIcon={async () => false}
+        selectedIcon={null}
         subjectKey="note-1"
       />,
     );
@@ -172,24 +173,28 @@ describe("BundledIconPicker", () => {
     ).toBe("Note");
   });
 
-  test("enables Use Default to clear an unrecognized stored icon override from a newer client", async () => {
-    const selected: string[] = [];
+  test("shows an icon no installed pack draws with the default glyph, and lets Use Default clear it", async () => {
+    const selected: Array<string | null> = [];
     const view = render(
       <BundledIconPicker
         canEdit
-        defaultSlug="note"
-        hasStoredOverride
+        defaultIcon={NoteIcon}
         labels={TEST_LABELS}
-        onSelectSlug={async (slug) => {
-          selected.push(slug);
+        onSelectIcon={async (icon) => {
+          selected.push(icon);
           return true;
         }}
-        selectedSlug="note"
-        subjectKey="note-future-icon"
+        selectedIcon="lucide:sparkles"
+        subjectKey="note-other-pack"
       />,
     );
 
     await view.findByRole("searchbox", { name: "Search icons" });
+    expect(
+      view.container.querySelector(".bundled-icon-picker-current-name")
+        ?.textContent,
+    ).toBe("Sparkles");
+    expect(view.queryByText("Default")).toBeNull();
     const resetButton = view.getByRole("button", {
       name: "Use Default",
     }) as HTMLButtonElement;
@@ -197,7 +202,7 @@ describe("BundledIconPicker", () => {
     fireEvent.click(resetButton);
 
     await waitFor(() => {
-      expect(selected).toEqual(["note"]);
+      expect(selected).toEqual([null]);
     });
   });
 });

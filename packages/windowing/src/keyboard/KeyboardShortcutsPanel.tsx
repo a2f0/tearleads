@@ -1,6 +1,5 @@
-import { KeyboardIcon } from "@phosphor-icons/react/dist/csr/Keyboard";
-import { XIcon } from "@phosphor-icons/react/dist/csr/X";
 import { Fragment, type RefObject } from "react";
+import { useWindowingIcons } from "../icons/WindowingIcons";
 import {
   formatKeyboardShortcutKey,
   type KeyboardShortcutChord,
@@ -132,6 +131,8 @@ export function KeyboardShortcutsPanel({
   shortcutHint,
   title = "Keyboard Shortcuts",
 }: KeyboardShortcutsPanelProps) {
+  const { close: CloseIcon, keyboardShortcuts: KeyboardIcon } =
+    useWindowingIcons();
   return (
     <div className="keyboard-shortcuts-panel">
       <header className="keyboard-shortcuts-header">
@@ -162,7 +163,7 @@ export function KeyboardShortcutsPanel({
               title="Close"
               type="button"
             >
-              <XIcon aria-hidden="true" focusable="false" size={16} />
+              <CloseIcon aria-hidden="true" focusable="false" size={16} />
             </button>
           )}
         </div>

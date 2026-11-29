@@ -1,9 +1,11 @@
-import { BuildingsIcon } from "@phosphor-icons/react/dist/csr/Buildings";
-import { ChartBarIcon } from "@phosphor-icons/react/dist/csr/ChartBar";
-import { CreditCardIcon } from "@phosphor-icons/react/dist/csr/CreditCard";
-import { KeyIcon } from "@phosphor-icons/react/dist/csr/Key";
-import { UsersIcon } from "@phosphor-icons/react/dist/csr/Users";
-import { UsersThreeIcon } from "@phosphor-icons/react/dist/csr/UsersThree";
+import {
+  BuildingsIcon,
+  ChartBarIcon,
+  CreditCardIcon,
+  KeyIcon,
+  UsersIcon,
+  UsersThreeIcon,
+} from "../../components/icons/themedIcons";
 import type { MiniAppSection } from "../../components/mini-app/MiniAppSectionNavigation";
 import type { OrgManagerSidebarContextMenuTarget } from "./context-menu/OrgManagerContextMenu";
 import { ORG_MANAGER_LABELS } from "./labels";

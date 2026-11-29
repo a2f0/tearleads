@@ -1,7 +1,5 @@
-import { CaretLeftIcon } from "@phosphor-icons/react/dist/csr/CaretLeft";
-import { CaretRightIcon } from "@phosphor-icons/react/dist/csr/CaretRight";
-import { SidebarSimpleIcon } from "@phosphor-icons/react/dist/csr/SidebarSimple";
 import type { RefObject } from "react";
+import { useWindowingIcons } from "../icons/WindowingIcons";
 import { useRovingToolbar } from "../keyboard/rovingToolbar";
 import {
   useLauncherNavigationActions,
@@ -32,6 +30,11 @@ export function RoutedPaneAppBar({
   sidebarExpanded: boolean;
   tier: RoutedLayoutTier;
 }) {
+  const {
+    back: BackIcon,
+    forward: ForwardIcon,
+    sidebarToggle: SidebarToggleIcon,
+  } = useWindowingIcons();
   const { goBack, goForward } = useLauncherNavigationActions();
   const { definition, history } = useLauncherNavigationState();
   const backAction = useWindowBackActionValue();
@@ -56,7 +59,7 @@ export function RoutedPaneAppBar({
             type="button"
             onClick={backAction?.onClick ?? goBack}
           >
-            <CaretLeftIcon aria-hidden size={18} />
+            <BackIcon aria-hidden size={18} />
           </button>
           <button
             aria-label="Forward"
@@ -66,7 +69,7 @@ export function RoutedPaneAppBar({
             type="button"
             onClick={goForward}
           >
-            <CaretRightIcon aria-hidden size={18} />
+            <ForwardIcon aria-hidden size={18} />
           </button>
         </div>
         {hasSidebar && (
@@ -80,7 +83,7 @@ export function RoutedPaneAppBar({
             type="button"
             onClick={onToggleSidebar}
           >
-            <SidebarSimpleIcon aria-hidden size={18} />
+            <SidebarToggleIcon aria-hidden size={18} />
           </button>
         )}
         {tier !== "mobile" && (

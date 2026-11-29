@@ -132,17 +132,30 @@ import { NotePencilIcon } from "@phosphor-icons/react";
 
 Toolbar actions take a rendered `icon` element instead, as shown above.
 
-The chrome draws three icons of its own, from Phosphor: the toolbar's Back
-caret and the title bar menu's Move Forward and Move Backward arrows.
-`WindowingIconsProvider` replaces them for the chrome inside it. An icon it
-leaves out keeps the one from the nearest provider above, or the default:
+The chrome draws its own icons from Phosphor, one for each role in
+`WindowingIcons`: `back` and `forward` (a window's toolbar and the routed app
+bar), `moveForward` and `moveBackward` (the title bar menu), `refresh`,
+`sidebarToggle`, `launcherToBottom` and `launcherToSide` (the routed shell),
+`windowedLayout` and `routedLayout` (the layout switch), and
+`keyboardShortcuts` and `close` (the shortcuts button and panel).
+`WindowingIconsProvider` replaces them for the chrome inside it, so the chrome
+can follow a host's icon theme. An icon it leaves out keeps the one from the
+nearest provider above, or the default. Define the `icons` object outside
+render, or memoize it:
 
 ```tsx
 import { ArrowDown, ArrowUp, ChevronLeft } from "lucide-react";
 
-<WindowingIconsProvider
-  icons={{ back: ChevronLeft, moveBackward: ArrowDown, moveForward: ArrowUp }}
->
+const LUCIDE_CHROME = {
+  back: ChevronLeft,
+  moveBackward: ArrowDown,
+  moveForward: ArrowUp,
+};
+
+<WindowingIconsProvider icons={LUCIDE_CHROME}>
   <Desktop />
 </WindowingIconsProvider>;
 ```
+
+A component that takes an `icon` prop, such as `ThemeSwitch` or
+`KeyboardShortcutsButton`, draws that icon instead of its default.

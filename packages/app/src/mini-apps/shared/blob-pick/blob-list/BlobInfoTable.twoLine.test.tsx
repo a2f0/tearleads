@@ -1,8 +1,8 @@
 import { afterEach, expect, test } from "bun:test";
-import { FileTextIcon } from "@phosphor-icons/react/dist/csr/FileText";
 import type { BlobInfo, BlobStore } from "@tearleads/client-sdk";
 import { cleanup, fireEvent, render } from "@testing-library/react";
 import type { ComponentProps } from "react";
+import { FileTextIcon } from "../../../../components/icons/themedIcons";
 import { BlobInfoTable } from "./BlobInfoTable";
 import { BLOB_LIST_LABELS } from "./blobListLabels";
 

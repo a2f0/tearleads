@@ -1,7 +1,5 @@
-import { ListIcon } from "@phosphor-icons/react/dist/csr/List";
-import { RowsIcon } from "@phosphor-icons/react/dist/csr/Rows";
-import { SquaresFourIcon } from "@phosphor-icons/react/dist/csr/SquaresFour";
 import type { ReactElement } from "react";
+import { ListIcon, RowsIcon, SquaresFourIcon } from "../../icons/themedIcons";
 import type { MiniAppItemView } from "./miniAppItemView";
 
 // Module-level elements: the window title-bar registry compares a registered

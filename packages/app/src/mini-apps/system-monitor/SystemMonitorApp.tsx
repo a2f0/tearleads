@@ -1,4 +1,3 @@
-import { PushPinIcon } from "@phosphor-icons/react/dist/csr/PushPin";
 import {
   useCurrentWindow,
   useMiniAppRouteState,
@@ -6,6 +5,7 @@ import {
   useWindowViewMenuItem,
 } from "@tearleads/windowing";
 import { useCallback, useId, useLayoutEffect, useMemo, useState } from "react";
+import { PushPinIcon } from "../../components/icons/themedIcons";
 import {
   MiniAppRoot,
   type MiniAppTabDescriptor,

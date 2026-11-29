@@ -1,5 +1,3 @@
-import { FileIcon } from "@phosphor-icons/react/dist/csr/File";
-import { InfoIcon } from "@phosphor-icons/react/dist/csr/Info";
 import type {
   BlobInfo,
   BlobInfoDocumentReference,
@@ -11,7 +9,8 @@ import {
   useContextMenuState,
 } from "@tearleads/windowing";
 import { type MouseEvent, useMemo } from "react";
-import { getBundledIconComponent } from "../../../../components/icons/bundledIcons";
+import { getStoredIconComponent } from "../../../../components/icons/storedIcon";
+import { FileIcon, InfoIcon } from "../../../../components/icons/themedIcons";
 import {
   type KeyboardRovingItemProps,
   useKeyboardListNavigation,
@@ -228,7 +227,7 @@ function BlobReferenceDocumentIcon(params: {
     : null;
   const fallbackCustom = resolved
     ? null
-    : getBundledIconComponent(params.documentIcon, FileIcon);
+    : getStoredIconComponent(params.documentIcon, FileIcon);
   const Glyph = resolved?.Component ?? fallbackCustom ?? FileIcon;
   const iconName =
     resolved?.name ??

@@ -1,5 +1,7 @@
 import type { ContainerInfo, ContainerNode } from "@tearleads/client-sdk";
 import { type ReactNode, useId } from "react";
+import { normalizeStoredIcon } from "../../../../components/icons/storedIcon";
+import { FolderIcon } from "../../../../components/icons/themedIcons";
 import {
   MiniAppFormPanel,
   MiniAppStatus,
@@ -8,11 +10,6 @@ import {
   MiniAppTabPanel,
 } from "../../../../components/mini-app/MiniAppLayout";
 import { EXPLORER_LABELS } from "../../labels";
-import {
-  DEFAULT_CONTAINER_ICON_SLUG,
-  toSelectableContainerIconSlug,
-  toStoredContainerIcon,
-} from "../../shared/explorerContainerIcons";
 import type { MiniAppWindowPosition } from "../../types";
 import type { ExplorerAttributionUserLabelResolver } from "../attributionDisplay";
 import { ExplorerIconTab } from "../ExplorerIconTab";
@@ -208,19 +205,13 @@ function ExplorerContainerInfoTabPanel(params: {
       {params.activeTab === "icon" ? (
         <ExplorerIconTab
           canManageIcon={params.canManageIcon}
-          defaultSlug={DEFAULT_CONTAINER_ICON_SLUG}
-          hasStoredOverride={Boolean(params.containerIcon?.trim())}
+          defaultIcon={FolderIcon}
           heading={EXPLORER_LABELS.containerIconHeading}
-          onSelectSlug={async (slug) =>
-            Boolean(
-              await params.setContainerIcon(
-                params.containerId,
-                toStoredContainerIcon(slug),
-              ),
-            )
+          onSelectIcon={async (icon) =>
+            Boolean(await params.setContainerIcon(params.containerId, icon))
           }
           readOnlyNotice={EXPLORER_LABELS.containerIconReadOnlyNotice}
-          selectedSlug={toSelectableContainerIconSlug(params.containerIcon)}
+          selectedIcon={normalizeStoredIcon(params.containerIcon)}
           subjectKey={params.containerId}
           updateFailureLabel={EXPLORER_LABELS.containerIconUpdateFailure}
         />

@@ -1,7 +1,6 @@
-import { InfoIcon } from "@phosphor-icons/react/dist/csr/Info";
-import { SignOutIcon } from "@phosphor-icons/react/dist/csr/SignOut";
 import type { UserSession } from "@tearleads/client-sdk";
 import { Menu, MenuItem, type MenuPosition } from "@tearleads/windowing";
+import { InfoIcon, SignOutIcon } from "../../../components/icons/themedIcons";
 
 export function SessionContextMenu({
   closeContextMenu,

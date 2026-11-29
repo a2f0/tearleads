@@ -1,5 +1,5 @@
-import type { Icon } from "@phosphor-icons/react";
-import { UserIcon } from "@phosphor-icons/react/dist/csr/User";
+import type { IconGlyph } from "../../../components/icons/iconGlyph";
+import { UserIcon } from "../../../components/icons/themedIcons";
 import { classNames } from "../../../components/shared/classNames";
 import "./DocumentAvatarImage.css";
 
@@ -21,7 +21,7 @@ export function DocumentAvatarImage({
   // (e.g. beside the document's name in a list row).
   alt?: string | undefined;
   className?: string | undefined;
-  fallbackIcon?: Icon | undefined;
+  fallbackIcon?: IconGlyph | undefined;
   imageUrl?: string | null | undefined;
   size?: DocumentAvatarImageSize | undefined;
 }) {

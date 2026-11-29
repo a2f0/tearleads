@@ -9,7 +9,7 @@ export function NetworkSettings() {
   const { mode, setNetworkMode } = useNetworkState();
 
   return (
-    <fieldset className="app-settings-network">
+    <fieldset className="app-settings-choices">
       <legend>Network control</legend>
       {networkModeOptions.map((option) => (
         <label key={option.mode}>

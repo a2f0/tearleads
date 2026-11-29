@@ -1,5 +1,5 @@
-import { DotsThreeVerticalIcon } from "@phosphor-icons/react/dist/csr/DotsThreeVertical";
 import { type ButtonHTMLAttributes, forwardRef } from "react";
+import { DotsThreeVerticalIcon } from "../../icons/themedIcons";
 import { classNames } from "../../shared/classNames";
 import "./MiniAppRowActionsButton.css";
 

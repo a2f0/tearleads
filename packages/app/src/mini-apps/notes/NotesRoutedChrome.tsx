@@ -1,9 +1,9 @@
-import { NotePencilIcon } from "@phosphor-icons/react/dist/csr/NotePencil";
 import {
   useWindowTitleBarAction,
   useWindowToolbarReservation,
 } from "@tearleads/windowing";
 import { useMemo } from "react";
+import { NotePencilIcon } from "../../components/icons/themedIcons";
 import { NOTES_LABELS } from "./labels";
 
 /**

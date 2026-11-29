@@ -1,8 +1,10 @@
-import { ArrowSquareOutIcon } from "@phosphor-icons/react/dist/csr/ArrowSquareOut";
-import { FolderOpenIcon } from "@phosphor-icons/react/dist/csr/FolderOpen";
-import { StarIcon } from "@phosphor-icons/react/dist/csr/Star";
 import type { ContainerItemRow } from "@tearleads/client-sdk";
 import { Menu, MenuItem, type MenuPosition } from "@tearleads/windowing";
+import {
+  ArrowSquareOutIcon,
+  FolderOpenIcon,
+  StarIcon,
+} from "../../../components/icons/themedIcons";
 import { FAVORITES_LABELS } from "../labels";
 
 export function FavoritesContextMenu(params: {

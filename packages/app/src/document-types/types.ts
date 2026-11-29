@@ -1,5 +1,5 @@
-import type { Icon } from "@phosphor-icons/react";
 import type { DocumentProjectorDefinition } from "@tearleads/client-sdk";
+import type { ThemedIcon } from "../components/icons/iconGlyph";
 
 import type { DocumentPhotoCapability } from "./shared/documentPhotos";
 
@@ -18,6 +18,6 @@ export interface DocumentTypeAppProps {
 export interface AppDocumentProjectorDefinition
   extends DocumentProjectorDefinition {
   photos?: DocumentPhotoCapability | undefined;
-  createIcon: Icon;
+  createIcon: ThemedIcon;
   createLabel: string;
 }

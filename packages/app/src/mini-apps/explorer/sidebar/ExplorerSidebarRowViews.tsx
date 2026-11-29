@@ -13,7 +13,7 @@ import {
 import { MiniAppVirtualBlockSpacer } from "../../../components/mini-app/virtual/MiniAppVirtual";
 import { useTouchRowHeight } from "../../../navigation/useTouchRowHeight";
 import { isExplorerOrphanedDocumentsId } from "../../../stores/explorer/orphanedDocuments";
-import { getExplorerContainerIcon } from "../shared/explorerContainerIcons";
+import { getContainerIcon } from "../../shared/containers/containerIcons";
 import type { ExplorerSidebarVirtualRow } from "./ExplorerSidebarRows";
 import {
   EXPLORER_SIDEBAR_ROW_HEIGHT,
@@ -74,7 +74,7 @@ function ExplorerTreeContainerRow(
   const isOpen =
     !isCollapsed &&
     (isSelected || props.activeContainerId === entry.node.id || hasChildren);
-  const folderIcon = getExplorerContainerIcon({
+  const folderIcon = getContainerIcon({
     icon: entry.node.icon,
     isOpen,
   });
@@ -123,7 +123,7 @@ function ExplorerTreeContainerRow(
         <FolderGlyph
           aria-hidden="true"
           className="mini-app-item-icon mini-app-item-icon--inline explorer-folder-icon"
-          data-container-icon={folderIcon.containerIcon}
+          data-container-icon={folderIcon.containerIcon ?? undefined}
           data-icon={folderIcon.name}
           focusable="false"
           size={16}

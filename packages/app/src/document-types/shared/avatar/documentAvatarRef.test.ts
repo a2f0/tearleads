@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
-import { WrenchIcon } from "@phosphor-icons/react/dist/csr/Wrench";
 import type { DocumentAttachment } from "@tearleads/client-sdk";
+import { WrenchIcon } from "../../../components/icons/themedIcons";
 import type { DocumentPhotoCapability } from "../documentPhotos";
 import {
   getDocumentAvatarRef,

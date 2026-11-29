@@ -1,6 +1,6 @@
-import type { Icon } from "@phosphor-icons/react";
 import type { StoredDocumentKind } from "@tearleads/client-sdk";
 import { useMemo } from "react";
+import type { IconGlyph } from "../../../components/icons/iconGlyph";
 import { getDocumentPhotoCapability } from "../../../document-types/registry";
 import type {
   AvatarDocument,
@@ -10,7 +10,7 @@ import type { AvatarUrlById } from "../../../document-types/shared/avatar/useAva
 import { useDocumentAvatarUrls } from "../../../document-types/shared/avatar/useDocumentAvatarUrls";
 
 export interface DocumentAvatarVisual {
-  fallbackIcon: Icon;
+  fallbackIcon: IconGlyph;
   imageUrl: string | undefined;
 }
 

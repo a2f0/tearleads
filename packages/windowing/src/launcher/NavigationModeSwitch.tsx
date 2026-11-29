@@ -1,6 +1,7 @@
-import { AppWindowIcon } from "@phosphor-icons/react/dist/csr/AppWindow";
-import { DeviceTabletIcon } from "@phosphor-icons/react/dist/csr/DeviceTablet";
-import type { WindowingIcon } from "../icons/windowingIcon";
+import {
+  useWindowingIcons,
+  type WindowingIcons,
+} from "../icons/WindowingIcons";
 import { useOptionalNavigationModeOverride } from "./NavigationModeOverrideProvider";
 import {
   isWindowedLayoutEligible,
@@ -21,10 +22,10 @@ const MODE_LABEL = {
 
 // Show the glyph of the layout the click switches *to*, so the control reads as
 // an action ("go to iPad / mobile").
-const TARGET_ICON = {
-  windowed: AppWindowIcon,
-  routed: DeviceTabletIcon,
-} satisfies Record<NavigationMode, WindowingIcon>;
+const TARGET_ICON_ROLE = {
+  windowed: "windowedLayout",
+  routed: "routedLayout",
+} as const satisfies Record<NavigationMode, keyof WindowingIcons>;
 
 interface NavigationModeSwitchProps {
   /**
@@ -54,6 +55,7 @@ export function NavigationModeSwitch({
   mode,
 }: NavigationModeSwitchProps) {
   const override = useOptionalNavigationModeOverride();
+  const icons = useWindowingIcons();
   if (
     !override ||
     (mode === "routed" &&
@@ -64,7 +66,7 @@ export function NavigationModeSwitch({
   }
 
   const target = OTHER_MODE[mode];
-  const TargetIcon = TARGET_ICON[target];
+  const TargetIcon = icons[TARGET_ICON_ROLE[target]];
   const label = `Switch to ${MODE_LABEL[target]} layout`;
 
   return (

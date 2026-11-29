@@ -1,4 +1,3 @@
-import { MonitorIcon } from "@phosphor-icons/react/dist/csr/Monitor";
 import {
   LaserScreensaver,
   MenuItem,
@@ -6,6 +5,7 @@ import {
   useOptionalScreensaver,
 } from "@tearleads/windowing";
 import type { PropsWithChildren } from "react";
+import { MonitorIcon } from "../../components/icons/themedIcons";
 import { useLocalKeyringLock } from "../../providers/local-keyring/LocalKeyringLockProvider";
 
 // One host inside the shared runtime, above all workspace/window state. The

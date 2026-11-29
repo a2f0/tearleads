@@ -1,10 +1,10 @@
-import { IdentificationCardIcon } from "@phosphor-icons/react/dist/csr/IdentificationCard";
 import {
   type DocumentFieldValidationIssue,
   readStringDocumentField,
   type StoredDocumentKind,
   type ValidatedDocumentFields,
 } from "@tearleads/client-sdk";
+import { IdentificationCardIcon } from "../../components/icons/themedIcons";
 import {
   addDateOnlyFormatIssue,
   structuredFieldsProjector,

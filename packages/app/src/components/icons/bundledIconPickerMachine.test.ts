@@ -1,100 +1,106 @@
 import { describe, expect, test } from "bun:test";
 import {
-  getDisplayedBundledIconSlug,
+  getDisplayedBundledIcon,
   INITIAL_BUNDLED_ICON_PICKER_STATE,
   transitionBundledIconPicker,
 } from "./bundledIconPickerMachine";
 
 describe("bundledIconPickerMachine", () => {
-  test("tracks optimistic save, holds settled slug until prop catches up, then returns to idle", () => {
+  test("tracks optimistic save, holds the settled icon until prop catches up, then returns to idle", () => {
     const saving = transitionBundledIconPicker(
       INITIAL_BUNDLED_ICON_PICKER_STATE,
       {
-        baseSelectedSlug: "folder",
+        baseSelectedIcon: null,
         requestId: 1,
-        slug: "rocket-launch",
+        icon: "phosphor:rocket-launch",
         type: "start",
       },
     );
     expect(saving).toEqual({
-      baseSelectedSlug: "folder",
-      pendingSlug: "rocket-launch",
+      baseSelectedIcon: null,
+      pendingIcon: "phosphor:rocket-launch",
       requestId: 1,
       status: "saving",
     });
-    expect(getDisplayedBundledIconSlug(saving, "folder")).toBe("rocket-launch");
+    expect(getDisplayedBundledIcon(saving, null)).toBe(
+      "phosphor:rocket-launch",
+    );
 
     const settled = transitionBundledIconPicker(saving, {
-      currentSelectedSlug: "folder",
+      currentSelectedIcon: null,
       requestId: 1,
       type: "succeed",
     });
     expect(settled).toEqual({
-      baseSelectedSlug: "folder",
-      settledSlug: "rocket-launch",
+      baseSelectedIcon: null,
+      settledIcon: "phosphor:rocket-launch",
       status: "settled",
     });
-    expect(getDisplayedBundledIconSlug(settled, "folder")).toBe(
-      "rocket-launch",
+    expect(getDisplayedBundledIcon(settled, null)).toBe(
+      "phosphor:rocket-launch",
     );
 
     // Unchanged prop value keeps settled state until prop catches up.
     expect(
       transitionBundledIconPicker(settled, {
-        selectedSlug: "folder",
+        selectedIcon: null,
         type: "sync-prop",
       }),
     ).toBe(settled);
 
     // Matching prop clears settled state so remote changes flow through again.
     const idle = transitionBundledIconPicker(settled, {
-      selectedSlug: "rocket-launch",
+      selectedIcon: "phosphor:rocket-launch",
       type: "sync-prop",
     });
     expect(idle).toEqual(INITIAL_BUNDLED_ICON_PICKER_STATE);
-    expect(getDisplayedBundledIconSlug(idle, "star")).toBe("star");
+    expect(getDisplayedBundledIcon(idle, "phosphor:star")).toBe(
+      "phosphor:star",
+    );
   });
 
   test("returns directly to idle if parent prop already updated before succeed", () => {
     const saving = transitionBundledIconPicker(
       INITIAL_BUNDLED_ICON_PICKER_STATE,
       {
-        baseSelectedSlug: "folder",
+        baseSelectedIcon: null,
         requestId: 1,
-        slug: "rocket-launch",
+        icon: "phosphor:rocket-launch",
         type: "start",
       },
     );
     const afterSucceed = transitionBundledIconPicker(saving, {
-      currentSelectedSlug: "rocket-launch",
+      currentSelectedIcon: "phosphor:rocket-launch",
       requestId: 1,
       type: "succeed",
     });
     expect(afterSucceed).toEqual(INITIAL_BUNDLED_ICON_PICKER_STATE);
-    expect(getDisplayedBundledIconSlug(afterSucceed, "star")).toBe("star");
+    expect(getDisplayedBundledIcon(afterSucceed, "phosphor:star")).toBe(
+      "phosphor:star",
+    );
   });
 
   test("ignores stale request completions and reverts on failure", () => {
     const first = transitionBundledIconPicker(
       INITIAL_BUNDLED_ICON_PICKER_STATE,
       {
-        baseSelectedSlug: "folder",
+        baseSelectedIcon: null,
         requestId: 1,
-        slug: "star",
+        icon: "phosphor:star",
         type: "start",
       },
     );
     const second = transitionBundledIconPicker(first, {
-      baseSelectedSlug: "folder",
+      baseSelectedIcon: null,
       requestId: 2,
-      slug: "heart",
+      icon: "phosphor:heart",
       type: "start",
     });
 
     // Stale completion from request 1 is ignored.
     expect(
       transitionBundledIconPicker(second, {
-        currentSelectedSlug: "folder",
+        currentSelectedIcon: null,
         requestId: 1,
         type: "succeed",
       }),
@@ -114,16 +120,16 @@ describe("bundledIconPickerMachine", () => {
       type: "fail",
     });
     expect(failed).toEqual({ message: "Save failed.", status: "error" });
-    expect(getDisplayedBundledIconSlug(failed, "folder")).toBe("folder");
+    expect(getDisplayedBundledIcon(failed, null)).toBe(null);
   });
 
   test("reset clears in-flight and error states on subject change", () => {
     const saving = transitionBundledIconPicker(
       INITIAL_BUNDLED_ICON_PICKER_STATE,
       {
-        baseSelectedSlug: "folder",
+        baseSelectedIcon: null,
         requestId: 5,
-        slug: "star",
+        icon: "phosphor:star",
         type: "start",
       },
     );
@@ -131,7 +137,7 @@ describe("bundledIconPickerMachine", () => {
     expect(reset).toEqual(INITIAL_BUNDLED_ICON_PICKER_STATE);
     expect(
       transitionBundledIconPicker(reset, {
-        currentSelectedSlug: "folder",
+        currentSelectedIcon: null,
         requestId: 5,
         type: "succeed",
       }),

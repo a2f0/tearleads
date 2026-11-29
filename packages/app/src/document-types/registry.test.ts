@@ -1,10 +1,12 @@
 import { expect, test } from "bun:test";
-import { FileIcon } from "@phosphor-icons/react/dist/csr/File";
-import { KeyIcon } from "@phosphor-icons/react/dist/csr/Key";
-import { UserIcon } from "@phosphor-icons/react/dist/csr/User";
-import { WashingMachineIcon } from "@phosphor-icons/react/dist/csr/WashingMachine";
-import { WrenchIcon } from "@phosphor-icons/react/dist/csr/Wrench";
 import { ORGANIZATION_PROFILE_DOCUMENT_KIND } from "@tearleads/client-sdk";
+import {
+  FileIcon,
+  KeyIcon,
+  UserIcon,
+  WashingMachineIcon,
+  WrenchIcon,
+} from "../components/icons/themedIcons";
 import {
   APP_DOCUMENT_PROJECTOR_DEFINITIONS,
   APP_DOCUMENT_TYPE_PROJECTOR_DEFINITIONS,

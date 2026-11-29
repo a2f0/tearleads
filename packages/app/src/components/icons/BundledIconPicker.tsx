@@ -1,3 +1,4 @@
+import { formatIconId, parseIconId } from "@tearleads/validators/iconId";
 import {
   type KeyboardEvent,
   useCallback,
@@ -14,25 +15,25 @@ import {
 } from "../mini-app/MiniAppLayout";
 import { classNames } from "../shared/classNames";
 import {
-  getDisplayedBundledIconSlug,
+  getDisplayedBundledIcon,
+  type IconSelection,
   INITIAL_BUNDLED_ICON_PICKER_STATE,
   transitionBundledIconPicker,
 } from "./bundledIconPickerMachine";
 import {
-  type BundledIconCatalogState,
-  type BundledIconDescriptor,
-  BundledIconGlyph,
-  filterBundledIcons,
-  formatBundledIconLabel,
-  loadBundledIconCatalog,
-  useBundledIconCatalog,
-} from "./bundledIcons";
+  filterIconCatalog,
+  formatIconLabel,
+  type IconCatalogState,
+  loadIconCatalog,
+  useIconCatalog,
+} from "./iconCatalog";
+import type { ThemedIcon } from "./iconGlyph";
+import type { IconCatalogEntry, IconPack } from "./iconPack";
+import { useActiveIconPack } from "./iconPackContext";
+import { getStoredIconComponent, themeIconId } from "./storedIcon";
 import "./BundledIconPicker.css";
+import { GRID_GAP_PX, useIconGridViewport } from "./useIconGridViewport";
 
-const DEFAULT_COLUMNS = 4;
-const DEFAULT_VIEWPORT_HEIGHT = 360;
-const MIN_TILE_WIDTH = 92;
-const GRID_GAP_PX = 6;
 const TILE_HEIGHT_PX = 70;
 const ROW_STRIDE_PX = TILE_HEIGHT_PX + GRID_GAP_PX;
 const OVERSCAN_ROWS = 2;
@@ -59,114 +60,66 @@ export interface BundledIconPickerLabels {
 
 export interface BundledIconPickerProps {
   readonly canEdit: boolean;
-  readonly defaultSlug: string;
+  /** The themed glyph the subject shows while no icon is stored. */
+  readonly defaultIcon: ThemedIcon;
   readonly hasAvatar?: boolean | undefined;
-  readonly hasStoredOverride?: boolean | undefined;
   readonly labels: BundledIconPickerLabels;
-  readonly onSelectSlug: (slug: string) => Promise<boolean>;
-  readonly selectedSlug: string;
+  /** Stores a picked icon id, or null to return to the default. */
+  readonly onSelectIcon: (icon: IconSelection) => Promise<boolean>;
+  /** The stored icon id, normalized; null while the default shows. */
+  readonly selectedIcon: IconSelection;
   readonly subjectKey: string;
 }
 
-function computeColumnsForWidth(width: number): number {
-  if (width <= 0) {
-    return DEFAULT_COLUMNS;
+// The picked icon's catalog label when its pack's catalog is loaded, or its
+// name spelled out ("rocket-launch" -> "Rocket Launch").
+function describeIcon(
+  icon: string,
+  pack: IconPack,
+  catalogState: IconCatalogState,
+): string {
+  const parsed = parseIconId(icon);
+  if (!parsed) {
+    return icon;
   }
-  return Math.max(
-    2,
-    Math.floor((width + GRID_GAP_PX) / (MIN_TILE_WIDTH + GRID_GAP_PX)),
-  );
-}
-
-function useIconGridViewport(resetKey: string) {
-  const [viewportElement, setViewportElement] = useState<HTMLDivElement | null>(
-    null,
-  );
-  const [scrollTop, setScrollTop] = useState(0);
-  const [viewportSize, setViewportSize] = useState({
-    columns: DEFAULT_COLUMNS,
-    height: DEFAULT_VIEWPORT_HEIGHT,
-  });
-
-  useEffect(() => {
-    if (!viewportElement) {
-      return;
-    }
-
-    const measure = () => {
-      const nextColumns = computeColumnsForWidth(viewportElement.clientWidth);
-      const nextHeight =
-        viewportElement.clientHeight > 0
-          ? viewportElement.clientHeight
-          : DEFAULT_VIEWPORT_HEIGHT;
-      setViewportSize((current) =>
-        current.columns === nextColumns && current.height === nextHeight
-          ? current
-          : { columns: nextColumns, height: nextHeight },
-      );
-    };
-
-    measure();
-    if (typeof ResizeObserver === "undefined") {
-      return;
-    }
-    const observer = new ResizeObserver(measure);
-    observer.observe(viewportElement);
-    return () => observer.disconnect();
-  }, [viewportElement]);
-
-  useEffect(() => {
-    void resetKey;
-    if (viewportElement) {
-      viewportElement.scrollTop = 0;
-    }
-    setScrollTop(0);
-  }, [resetKey, viewportElement]);
-
-  const handleScroll = useCallback(() => {
-    if (viewportElement) {
-      setScrollTop(viewportElement.scrollTop);
-    }
-  }, [viewportElement]);
-
-  return {
-    columns: viewportSize.columns,
-    handleScroll,
-    scrollTop,
-    setViewportElement,
-    viewportHeight: viewportSize.height,
-  };
+  const entry =
+    parsed.namespace === pack.id && catalogState.status === "ready"
+      ? catalogState.catalog.byName.get(parsed.name)
+      : undefined;
+  return entry?.label ?? formatIconLabel(parsed.name);
 }
 
 function BundledIconCurrentSummary(props: {
   readonly canEdit: boolean;
+  readonly catalogState: IconCatalogState;
   readonly defaultBadge: string;
-  readonly descriptor: BundledIconDescriptor | null;
-  readonly displayedSlug: string;
-  readonly isDefault: boolean;
+  readonly defaultIcon: ThemedIcon;
+  readonly displayedIcon: IconSelection;
   readonly isSaving: boolean;
   readonly onReset: () => void;
+  readonly pack: IconPack;
   readonly resetAction: string;
 }) {
-  const { descriptor } = props;
-  const label =
-    descriptor?.label ?? formatBundledIconLabel(props.displayedSlug);
+  const { defaultIcon, displayedIcon } = props;
+  const isDefault = displayedIcon === null;
+  const Glyph =
+    getStoredIconComponent(displayedIcon, defaultIcon) ?? defaultIcon;
+  const label = isDefault
+    ? formatIconLabel(defaultIcon.iconName)
+    : describeIcon(displayedIcon, props.pack, props.catalogState);
   return (
     <div className="bundled-icon-picker-current">
       <div className="bundled-icon-picker-current-identity">
         <span className="bundled-icon-picker-current-glyph">
-          {descriptor ? (
-            <BundledIconGlyph
-              data-icon={descriptor.slug}
-              icon={descriptor}
-              size={24}
-              weight="regular"
-            />
-          ) : null}
+          <Glyph
+            data-icon={displayedIcon ?? themeIconId(defaultIcon.iconName)}
+            size={24}
+            weight="regular"
+          />
         </span>
         <div className="bundled-icon-picker-current-copy">
           <span className="bundled-icon-picker-current-name">{label}</span>
-          {props.isDefault ? (
+          {isDefault ? (
             <span className="bundled-icon-picker-current-meta">
               {props.defaultBadge}
             </span>
@@ -175,7 +128,7 @@ function BundledIconCurrentSummary(props: {
       </div>
       {props.canEdit ? (
         <MiniAppButton
-          disabled={props.isDefault || props.isSaving}
+          disabled={isDefault || props.isSaving}
           onClick={props.onReset}
           type="button"
         >
@@ -187,12 +140,13 @@ function BundledIconCurrentSummary(props: {
 }
 
 function BundledIconGrid(props: {
-  readonly displayedSlug: string;
+  readonly displayedIcon: IconSelection;
   readonly emptySearch: string;
   readonly gridLabel: string;
-  readonly icons: ReadonlyArray<BundledIconDescriptor>;
+  readonly icons: readonly IconCatalogEntry[];
   readonly isSaving: boolean;
-  readonly onSelectSlug: (slug: string) => void;
+  readonly onSelectIcon: (icon: string) => void;
+  readonly pack: IconPack;
   readonly resetKey: string;
 }) {
   const viewport = useIconGridViewport(props.resetKey);
@@ -232,7 +186,8 @@ function BundledIconGrid(props: {
         }}
       >
         {visibleIcons.map((icon) => {
-          const isSelected = icon.slug === props.displayedSlug;
+          const iconId = formatIconId(props.pack.id, icon.name);
+          const isSelected = iconId === props.displayedIcon;
           return (
             <button
               aria-label={icon.label}
@@ -241,14 +196,14 @@ function BundledIconGrid(props: {
                 "bundled-icon-picker-tile",
                 isSelected && "bundled-icon-picker-tile--selected",
               )}
-              data-icon-slug={icon.slug}
+              data-icon-id={iconId}
               disabled={props.isSaving}
-              key={icon.slug}
-              onClick={() => props.onSelectSlug(icon.slug)}
+              key={iconId}
+              onClick={() => props.onSelectIcon(iconId)}
               title={icon.label}
               type="button"
             >
-              <BundledIconGlyph icon={icon} size={24} weight="regular" />
+              <icon.Glyph size={24} weight="regular" />
               <span className="bundled-icon-picker-tile-label">
                 {icon.label}
               </span>
@@ -264,20 +219,21 @@ function BundledIconGrid(props: {
 }
 
 function BundledIconCatalogEditor(props: {
-  readonly catalogState: BundledIconCatalogState;
-  readonly displayedSlug: string;
+  readonly catalogState: IconCatalogState;
+  readonly displayedIcon: IconSelection;
   readonly isSaving: boolean;
   readonly labels: BundledIconPickerLabels;
-  readonly onSelectSlug: (slug: string) => void;
+  readonly onSelectIcon: (icon: string) => void;
+  readonly pack: IconPack;
   readonly query: string;
   readonly setQuery: (query: string) => void;
   readonly subjectKey: string;
 }) {
-  const { catalogState, labels, query, setQuery } = props;
+  const { catalogState, labels, pack, query, setQuery } = props;
   const allIcons =
     catalogState.status === "ready" ? catalogState.catalog.icons : [];
   const filteredIcons = useMemo(
-    () => filterBundledIcons(allIcons, query),
+    () => filterIconCatalog(allIcons, query),
     [allIcons, query],
   );
 
@@ -300,7 +256,7 @@ function BundledIconCatalogEditor(props: {
           {labels.loadCatalogFailure}
         </MiniAppStatus>
         <MiniAppButton
-          onClick={() => void loadBundledIconCatalog().catch(() => undefined)}
+          onClick={() => void loadIconCatalog(pack).catch(() => undefined)}
           type="button"
         >
           {labels.retryAction}
@@ -329,13 +285,14 @@ function BundledIconCatalogEditor(props: {
         </span>
       </div>
       <BundledIconGrid
-        displayedSlug={props.displayedSlug}
+        displayedIcon={props.displayedIcon}
         emptySearch={labels.emptySearch}
         gridLabel={labels.gridLabel}
         icons={filteredIcons}
         isSaving={props.isSaving}
-        onSelectSlug={props.onSelectSlug}
-        resetKey={`${props.subjectKey}:${query}`}
+        onSelectIcon={props.onSelectIcon}
+        pack={pack}
+        resetKey={`${props.subjectKey}:${pack.id}:${query}`}
       />
     </>
   );
@@ -343,12 +300,12 @@ function BundledIconCatalogEditor(props: {
 
 function useBundledIconPickerController(params: {
   readonly canEdit: boolean;
-  readonly onSelectSlug: (slug: string) => Promise<boolean>;
-  readonly selectedSlug: string;
+  readonly onSelectIcon: (icon: IconSelection) => Promise<boolean>;
+  readonly selectedIcon: IconSelection;
   readonly subjectKey: string;
   readonly updateFailure: string;
 }) {
-  const { canEdit, onSelectSlug, selectedSlug, subjectKey, updateFailure } =
+  const { canEdit, onSelectIcon, selectedIcon, subjectKey, updateFailure } =
     params;
   const [query, setQuery] = useState("");
   const [state, dispatch] = useReducer(
@@ -356,8 +313,8 @@ function useBundledIconPickerController(params: {
     INITIAL_BUNDLED_ICON_PICKER_STATE,
   );
   const requestIdRef = useRef(0);
-  const selectedSlugRef = useRef(selectedSlug);
-  selectedSlugRef.current = selectedSlug;
+  const selectedIconRef = useRef(selectedIcon);
+  selectedIconRef.current = selectedIcon;
 
   useEffect(() => {
     void subjectKey;
@@ -367,28 +324,28 @@ function useBundledIconPickerController(params: {
   }, [subjectKey]);
 
   useEffect(() => {
-    dispatch({ selectedSlug, type: "sync-prop" });
-  }, [selectedSlug]);
+    dispatch({ selectedIcon, type: "sync-prop" });
+  }, [selectedIcon]);
 
-  const displayedSlug = getDisplayedBundledIconSlug(state, selectedSlug);
+  const displayedIcon = getDisplayedBundledIcon(state, selectedIcon);
   const commitSelection = useCallback(
-    async (slug: string, force = false) => {
-      if (!canEdit || (!force && slug === displayedSlug)) {
+    async (icon: IconSelection) => {
+      if (!canEdit || icon === displayedIcon) {
         return;
       }
       requestIdRef.current += 1;
       const requestId = requestIdRef.current;
       dispatch({
-        baseSelectedSlug: selectedSlugRef.current,
+        baseSelectedIcon: selectedIconRef.current,
+        icon,
         requestId,
-        slug,
         type: "start",
       });
       try {
-        const saved = await onSelectSlug(slug);
+        const saved = await onSelectIcon(icon);
         if (saved) {
           dispatch({
-            currentSelectedSlug: selectedSlugRef.current,
+            currentSelectedIcon: selectedIconRef.current,
             requestId,
             type: "succeed",
           });
@@ -399,58 +356,51 @@ function useBundledIconPickerController(params: {
         dispatch({ message: updateFailure, requestId, type: "fail" });
       }
     },
-    [canEdit, displayedSlug, onSelectSlug, updateFailure],
+    [canEdit, displayedIcon, onSelectIcon, updateFailure],
   );
 
-  return { commitSelection, displayedSlug, query, setQuery, state };
+  return { commitSelection, displayedIcon, query, setQuery, state };
 }
 
+/**
+ * Picks a subject's icon from the active pack's catalog. The picked icon is
+ * stored as a `<pack>:<name>` id, so it keeps drawing from its pack after the
+ * user switches icon packs; Reset stores nothing, returning the subject to
+ * its themed default.
+ */
 export function BundledIconPicker(props: BundledIconPickerProps) {
   const {
     canEdit,
-    defaultSlug,
+    defaultIcon,
     hasAvatar = false,
-    hasStoredOverride = false,
     labels,
-    onSelectSlug,
-    selectedSlug,
+    onSelectIcon,
+    selectedIcon,
     subjectKey,
   } = props;
-  const catalogState = useBundledIconCatalog();
-  const { commitSelection, displayedSlug, query, setQuery, state } =
+  const pack = useActiveIconPack();
+  const catalogState = useIconCatalog(pack);
+  const { commitSelection, displayedIcon, query, setQuery, state } =
     useBundledIconPickerController({
       canEdit,
-      onSelectSlug,
-      selectedSlug,
+      onSelectIcon,
+      selectedIcon,
       subjectKey,
       updateFailure: labels.updateFailure,
     });
-  const currentDescriptor =
-    catalogState.status === "ready"
-      ? (catalogState.catalog.bySlug.get(displayedSlug) ??
-        catalogState.catalog.bySlug.get(defaultSlug) ??
-        null)
-      : null;
   const isSaving = state.status === "saving";
-  const hasUnrecognizedStoredOverride =
-    state.status === "idle" &&
-    displayedSlug === defaultSlug &&
-    hasStoredOverride;
-  const isDefault =
-    displayedSlug === defaultSlug && !hasUnrecognizedStoredOverride;
 
   return (
     <div className="bundled-icon-picker">
       <BundledIconCurrentSummary
         canEdit={canEdit}
+        catalogState={catalogState}
         defaultBadge={labels.defaultBadge}
-        descriptor={currentDescriptor}
-        displayedSlug={displayedSlug}
-        isDefault={isDefault}
+        defaultIcon={defaultIcon}
+        displayedIcon={displayedIcon}
         isSaving={isSaving}
-        onReset={() =>
-          void commitSelection(defaultSlug, hasUnrecognizedStoredOverride)
-        }
+        onReset={() => void commitSelection(null)}
+        pack={pack}
         resetAction={labels.resetAction}
       />
       {hasAvatar && labels.avatarPrecedenceNotice ? (
@@ -466,10 +416,11 @@ export function BundledIconPicker(props: BundledIconPickerProps) {
       {canEdit ? (
         <BundledIconCatalogEditor
           catalogState={catalogState}
-          displayedSlug={displayedSlug}
+          displayedIcon={displayedIcon}
           isSaving={isSaving}
           labels={labels}
-          onSelectSlug={(slug) => void commitSelection(slug)}
+          onSelectIcon={(icon) => void commitSelection(icon)}
+          pack={pack}
           query={query}
           setQuery={setQuery}
           subjectKey={subjectKey}

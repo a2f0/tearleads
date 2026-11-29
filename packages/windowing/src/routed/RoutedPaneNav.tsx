@@ -1,4 +1,3 @@
-import { SidebarSimpleIcon } from "@phosphor-icons/react/dist/csr/SidebarSimple";
 import {
   type MouseEvent as ReactMouseEvent,
   type PointerEvent as ReactPointerEvent,
@@ -6,6 +5,7 @@ import {
   useMemo,
   useRef,
 } from "react";
+import { useWindowingIcons } from "../icons/WindowingIcons";
 import type { WindowingIcon } from "../icons/windowingIcon";
 import {
   useLauncherNavigationActions,
@@ -178,6 +178,7 @@ function RoutedPaneRailToggle({
   expanded: boolean;
   onToggle: () => void;
 }) {
+  const { sidebarToggle: SidebarToggleIcon } = useWindowingIcons();
   const label = expanded
     ? "Collapse navigation rail"
     : "Expand navigation rail";
@@ -192,7 +193,7 @@ function RoutedPaneRailToggle({
       type="button"
       onClick={onToggle}
     >
-      <SidebarSimpleIcon aria-hidden="true" size={18} />
+      <SidebarToggleIcon aria-hidden="true" size={18} />
     </button>
   );
 }

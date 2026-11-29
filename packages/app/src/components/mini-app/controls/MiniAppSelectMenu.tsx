@@ -1,8 +1,3 @@
-import type { Icon } from "@phosphor-icons/react";
-import { CaretDownIcon } from "@phosphor-icons/react/dist/csr/CaretDown";
-import { CheckIcon } from "@phosphor-icons/react/dist/csr/Check";
-import { MagnifyingGlassIcon } from "@phosphor-icons/react/dist/csr/MagnifyingGlass";
-import { XIcon } from "@phosphor-icons/react/dist/csr/X";
 import { Menu, type MenuPosition } from "@tearleads/windowing";
 import {
   type CSSProperties,
@@ -11,6 +6,13 @@ import {
   useEffect,
   useRef,
 } from "react";
+import type { IconGlyph } from "../../icons/iconGlyph";
+import {
+  CaretDownIcon,
+  CheckIcon,
+  MagnifyingGlassIcon,
+  XIcon,
+} from "../../icons/themedIcons";
 import { classNames } from "../../shared/classNames";
 import { MiniAppButton } from "./MiniAppButton";
 import {
@@ -34,7 +36,7 @@ interface MiniAppSelectMenuProps {
   footerAction?:
     | {
         disabled?: boolean;
-        icon: Icon;
+        icon: IconGlyph;
         label: string;
         onSelect: () => void;
       }

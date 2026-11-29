@@ -1,7 +1,7 @@
-import { QrCodeIcon } from "@phosphor-icons/react/dist/csr/QrCode";
 import { useOptionalScreensaver } from "@tearleads/windowing";
 import { useCallback, useId, useReducer, useRef } from "react";
 import { createPortal } from "react-dom";
+import { QrCodeIcon } from "../../components/icons/themedIcons";
 import { RecoveryKeyDisclosureDialog } from "../../components/identity/recovery-key/RecoveryKeyDisclosureDialog";
 import { RecoveryKeyQrCode } from "../../components/identity/recovery-key/RecoveryKeyQrCode";
 import { RECOVERY_KEY_DISCLOSURES } from "../../components/identity/recovery-key/recoveryKeyDisclosure";

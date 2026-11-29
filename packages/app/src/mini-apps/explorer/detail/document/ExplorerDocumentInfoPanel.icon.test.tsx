@@ -73,7 +73,7 @@ function createLoadedAvatarSource(
     documentKind: "tool",
     effectiveAccessLevel: "admin",
     fieldValidationIssues: [],
-    icon: "star",
+    icon: "phosphor:star",
     ready: true,
     rows: [],
     structuredFields: { avatarPhotoSlotId: photo.slotId },
@@ -142,15 +142,15 @@ test("document info icon tab updates custom icon and clears storage when reset t
         containerId: "container-1",
         documentId: "document-1",
         documentKind: "note",
-        icon: "rocket-launch",
+        icon: "phosphor:rocket-launch",
         localId: "local-document-1",
       },
     ]);
   });
   expect(getCurrentPickerIconName(view)).toBe("Rocket Launch");
-  expect(getHeaderIcon(view)).toBe("rocket-launch");
+  expect(getHeaderIcon(view)).toBe("phosphor:rocket-launch");
 
-  // Resetting to the document kind's default icon stores null, not "note".
+  // Resetting to the document kind's default icon stores null.
   fireEvent.click(view.getByRole("button", { name: "Use Default" }));
   await waitFor(() => {
     expect(calls).toHaveLength(2);
@@ -160,13 +160,13 @@ test("document info icon tab updates custom icon and clears storage when reset t
   expect(getHeaderIcon(view)).toBe("note");
 });
 
-test("selecting a document kind's default icon directly from the grid stores null", async () => {
+test("picking the catalog glyph a kind draws by default stores it as an explicit pick", async () => {
   const savedIcons: Array<string | null> = [];
   const view = renderDocumentInfoPanel({
     fallbackDocumentSummary: {
       ...documentSummary,
       documentKind: "note",
-      icon: "star",
+      icon: "phosphor:star",
     },
     setDocumentIcon: async (input) => {
       savedIcons.push(input.icon);
@@ -179,12 +179,14 @@ test("selecting a document kind's default icon directly from the grid stores nul
   });
 
   await view.findByText("General Details");
-  expect(getHeaderIcon(view)).toBe("star");
+  expect(getHeaderIcon(view)).toBe("phosphor:star");
 
   openIconTab(view);
+  // The pick names Phosphor's glyph, so it stays put under another icon
+  // pack; only Use Default returns the document to its themed default.
   await pickBundledIcon(view, "note", "Note");
   await waitFor(() => {
-    expect(savedIcons).toEqual([null]);
+    expect(savedIcons).toEqual(["phosphor:note"]);
   });
 });
 
@@ -193,7 +195,7 @@ test("read-only and trashed documents show a read-only icon tab", async () => {
     fallbackDocumentSummary: {
       ...documentSummary,
       effectiveAccessLevel: "read",
-      icon: "star",
+      icon: "phosphor:star",
     },
     setDocumentIcon: async () => ({
       icon: null,
@@ -216,7 +218,7 @@ test("read-only and trashed documents show a read-only icon tab", async () => {
   readOnlyView.unmount();
 
   const trashedView = renderDocumentInfoPanel({
-    fallbackDocumentSummary: { ...documentSummary, icon: "star" },
+    fallbackDocumentSummary: { ...documentSummary, icon: "phosphor:star" },
     isContainerReadOnly: () => true,
     setDocumentIcon: async () => ({
       icon: null,
@@ -245,20 +247,20 @@ test("document avatar takes precedence over custom icon in info header and displ
     fallbackDocumentSummary: {
       ...documentSummary,
       documentKind: "tool",
-      icon: "star",
+      icon: "phosphor:star",
     },
     loadDocumentInfo: async () => ({
       ...documentInfo,
       local: {
         ...documentInfo.local,
         documentKind: "tool",
-        icon: "star",
+        icon: "phosphor:star",
       },
     }),
     loadDocumentSummary: async () => ({
       ...documentSummary,
       documentKind: "tool",
-      icon: "star",
+      icon: "phosphor:star",
     }),
     setDocumentIcon: async (input) => ({
       icon: input.icon,
@@ -293,20 +295,20 @@ test("photo-capable document without an avatar renders its custom icon in the in
     fallbackDocumentSummary: {
       ...documentSummary,
       documentKind: "tool",
-      icon: "star",
+      icon: "phosphor:star",
     },
     loadDocumentInfo: async () => ({
       ...documentInfo,
       local: {
         ...documentInfo.local,
         documentKind: "tool",
-        icon: "star",
+        icon: "phosphor:star",
       },
     }),
     loadDocumentSummary: async () => ({
       ...documentSummary,
       documentKind: "tool",
-      icon: "star",
+      icon: "phosphor:star",
     }),
     setDocumentIcon: async (input) => ({
       icon: input.icon,
@@ -321,7 +323,7 @@ test("photo-capable document without an avatar renders its custom icon in the in
 
   await view.findByText("General Details");
   expect(view.container.querySelector(".mini-app-header img")).toBeNull();
-  expect(getHeaderIcon(view)).toBe("star");
+  expect(getHeaderIcon(view)).toBe("phosphor:star");
 
   openIconTab(view);
   expect(
@@ -334,7 +336,11 @@ test("photo-capable document without an avatar renders its custom icon in the in
 test("a stale icon save resolving after navigating A -> B -> A does not override A's icon", async () => {
   const pendingSave = Promise.withResolvers<SetExplorerDocumentIconResult>();
   const summaryA = { ...documentSummary, icon: null, id: "local-doc-a" };
-  const summaryB = { ...documentSummary, icon: "star", id: "local-doc-b" };
+  const summaryB = {
+    ...documentSummary,
+    icon: "phosphor:star",
+    id: "local-doc-b",
+  };
   const setDocumentIcon = () => pendingSave.promise;
 
   const view = renderDocumentInfoPanel({
@@ -372,12 +378,12 @@ test("a stale icon save resolving after navigating A -> B -> A does not override
     ),
   );
 
-  // Resolve the stale save from the earlier A visit; A's header must stay at "note".
+  // Resolve the stale save from the earlier A visit; A's header must stay at the kind's icon.
   await act(async () => {
     pendingSave.resolve({
-      icon: "rocket-launch",
+      icon: "phosphor:rocket-launch",
       saved: true,
-      summary: { ...summaryA, icon: "rocket-launch" },
+      summary: { ...summaryA, icon: "phosphor:rocket-launch" },
     });
   });
 
@@ -390,13 +396,13 @@ test("savedIconOverrideMachine transitions through commit, stored catch-up, remo
     {
       baseStoredIcon: null,
       currentStoredIcon: null,
-      icon: "star",
+      icon: "phosphor:star",
       type: "commit",
     },
   );
   expect(overridden).toEqual({
     baseStoredIcon: null,
-    icon: "star",
+    icon: "phosphor:star",
     status: "override",
   });
   expect(
@@ -407,7 +413,7 @@ test("savedIconOverrideMachine transitions through commit, stored catch-up, remo
   ).toBe(overridden);
   expect(
     transitionSavedIconOverride(overridden, {
-      storedIcon: "star",
+      storedIcon: "phosphor:star",
       type: "sync-stored",
     }),
   ).toEqual(INITIAL_SAVED_ICON_OVERRIDE_STATE);
@@ -424,8 +430,8 @@ test("savedIconOverrideMachine transitions through commit, stored catch-up, remo
   expect(
     transitionSavedIconOverride(INITIAL_SAVED_ICON_OVERRIDE_STATE, {
       baseStoredIcon: null,
-      currentStoredIcon: "star",
-      icon: "star",
+      currentStoredIcon: "phosphor:star",
+      icon: "phosphor:star",
       type: "commit",
     }),
   ).toEqual(INITIAL_SAVED_ICON_OVERRIDE_STATE);

@@ -1,8 +1,7 @@
-import { CheckIcon } from "@phosphor-icons/react/dist/csr/Check";
-import { ClipboardIcon } from "@phosphor-icons/react/dist/csr/Clipboard";
 import { useAccountBootstrapProgress } from "../../identity/useAccountBootstrapProgress";
 import { useUserIdentityLink } from "../../providers/identity-links/useUserIdentityLink";
 import { useTearleadsRuntime } from "../../providers/sdk/TearleadsProvider";
+import { CheckIcon, ClipboardIcon } from "../icons/themedIcons";
 import { useClipboardCopy } from "../mini-app/controls/MiniAppButton";
 import {
   MiniAppButton,
