@@ -102,8 +102,8 @@ const MAX_REJECTED_HELD_BUNDLES = 64;
 function heldByteKeys(projection: object): string[] {
   return [
     ...heldBundlesUsedBy(projection).map((b) => `b:${JSON.stringify(b)}`),
-    ...heldKekLevelsUsedBy(projection).map((l) => `k:${JSON.stringify(l)}`),
-    ...heldDirectoriesUsedBy(projection).map((d) => `d:${JSON.stringify(d)}`),
+    ...heldKekLevelsUsedBy(projection).map((l) => `k:${l.levelDigest}`),
+    ...heldDirectoriesUsedBy(projection).map((d) => `d:${d.stateHash}`),
   ];
 }
 

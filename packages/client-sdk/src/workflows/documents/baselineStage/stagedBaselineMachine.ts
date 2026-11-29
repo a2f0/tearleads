@@ -263,6 +263,9 @@ function advance(
   state: StagedState,
   event: ProgressEvent,
 ): StagedBaselineState {
+  if (event.type === "headersStale" && state.status !== "committing") {
+    return fail(state, "unexpected_refusal");
+  }
   switch (state.status) {
     case "opening": {
       if (event.type !== "stageOpened") return state;

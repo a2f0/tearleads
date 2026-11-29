@@ -129,7 +129,7 @@ test("bindBlobAttachment applies optional container rekeys before target validat
       documentVersionVector: await committedDocumentVersionVector(
         document.bundle.state.documentId,
       ),
-      event: detachEvent.event as unknown as Record<string, unknown>,
+      event: { ...detachEvent.event },
     },
     sessionId: "test-session",
     userId: owner.userId,

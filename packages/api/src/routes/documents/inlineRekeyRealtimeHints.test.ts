@@ -40,7 +40,7 @@ test("document create and link routes publish container.rekey hints for inline c
   });
   const rekey1Root = {
     ...rekey1.container,
-    bundle: rekey1.container.bundle as unknown as typeof root.bundle,
+    bundle: rekey1.bundle,
     principalPolicies: root.principalPolicies,
   };
   const createReq = await createDocumentRequest({

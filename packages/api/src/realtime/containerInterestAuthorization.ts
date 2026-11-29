@@ -3,12 +3,12 @@ import {
   serializeWsServerMessage,
 } from "@tearleads/validators/realtime";
 import { reportBackgroundFailure } from "../diagnostics/reportBackgroundFailure";
-import { MAX_PATH_CONTAINERS_PER_AUTHORIZATION } from "./containerInterestAccess";
 import { ContainerInterestQueries } from "./containerInterestQueries";
 import type { ProofAgePolicy } from "./containerInterestRevalidation";
-import type {
-  AuthorizeContainerAccess,
-  VerifiedContainerInterest,
+import {
+  type AuthorizeContainerAccess,
+  MAX_PATH_CONTAINERS_PER_AUTHORIZATION,
+  type VerifiedContainerInterest,
 } from "./containerInterestTypes";
 import { closeSafely, sendSafely, type WsConnection } from "./wsConnection";
 import type { AppliedInterest, WsEventRouter } from "./wsRouting";
@@ -63,8 +63,9 @@ function admitDeclarationIds(
  * `MAX_PATH_CONTAINERS_PER_AUTHORIZATION` so incremental `add` frames cannot
  * accumulate more path containers than a single `revalidate()` pass can verify.
  * On `add`, refreshed proofs for already-held roots are admitted before new
- * roots so a declaration listing `[newRoot, heldRoot]` never evicts an existing
- * subscription.
+ * roots so a new root cannot displace an existing subscription. If a held
+ * root's own refreshed path grew past the budget and had to be dropped, the
+ * caller sends `resync_required` for it.
  */
 function admitProofsWithinPathBudget(
   kind: Interest["kind"],
@@ -104,6 +105,26 @@ function admitProofsWithinPathBudget(
     admitted.push(proof);
   }
   return admitted;
+}
+
+function droppedHeldIdsOnAdd(
+  previousHeld: readonly VerifiedContainerInterest[],
+  proofs: readonly VerifiedContainerInterest[],
+  acceptedProofs: readonly VerifiedContainerInterest[],
+): string[] {
+  const previouslyHeldIds = new Set(previousHeld.map((p) => p.containerId));
+  const acceptedIds = new Set(acceptedProofs.map((p) => p.containerId));
+  return proofs
+    .map((p) => p.containerId)
+    .filter((id) => previouslyHeldIds.has(id) && !acceptedIds.has(id));
+}
+
+function sendResyncRequired(ws: WsConnection, containerIds: string[]): void {
+  if (containerIds.length === 0) return;
+  sendSafely(
+    ws,
+    serializeWsServerMessage({ type: "resync_required", containerIds }),
+  );
 }
 
 interface SocketState {
@@ -325,10 +346,7 @@ export class ContainerInterestAuthorizer {
       { kind: "replace", containerIds: [] },
       [],
     );
-    sendSafely(
-      ws,
-      serializeWsServerMessage({ type: "resync_required", containerIds: ids }),
-    );
+    sendResyncRequired(ws, ids);
     state.resyncAll = false;
     this.confirm(ws, state);
   }
@@ -361,12 +379,53 @@ export class ContainerInterestAuthorizer {
     );
     const resync = state.resyncAll ? ids : refused;
     state.resyncAll = false;
-    if (resync.length > 0)
+    sendResyncRequired(ws, resync);
+  }
+
+  private installDeclaration(
+    ws: WsConnection,
+    declaration: Interest,
+    ids: string[],
+    admittedIds: string[],
+    proofs: VerifiedContainerInterest[],
+  ): void {
+    const previousHeld = this.router.snapshotProofs(ws);
+    const acceptedProofs = admitProofsWithinPathBudget(
+      declaration.kind,
+      admittedIds,
+      proofs,
+      previousHeld,
+    );
+    const appliedDeclaration: Interest =
+      admittedIds.length === declaration.containerIds.length
+        ? declaration
+        : { ...declaration, containerIds: admittedIds };
+    this.router.applyAuthorizedContainerInterest(
+      ws,
+      appliedDeclaration,
+      acceptedProofs,
+    );
+    if (declaration.kind === "add") {
+      sendResyncRequired(
+        ws,
+        droppedHeldIdsOnAdd(previousHeld, proofs, acceptedProofs),
+      );
+    }
+    // A replace leaves only proofs verified just now installed.
+    const state = this.states.get(ws);
+    if (state && declaration.kind === "replace") this.confirm(ws, state);
+    // An acknowledgement means processing is complete, including denials.
+    // It lets reconnect reconciliation remove stale local IDs over HTTP.
+    if (declaration.declarationId)
       sendSafely(
         ws,
         serializeWsServerMessage({
-          type: "resync_required",
-          containerIds: resync,
+          type: "known_containers_ack",
+          containerIds:
+            declaration.kind === "remove"
+              ? ids
+              : acceptedProofs.map((proof) => proof.containerId),
+          declarationId: declaration.declarationId,
         }),
       );
   }
@@ -381,40 +440,8 @@ export class ContainerInterestAuthorizer {
           ids,
           this.router.snapshotProofs(ws),
         );
-        const appliedDeclaration: Interest =
-          admittedIds.length === declaration.containerIds.length
-            ? declaration
-            : { ...declaration, containerIds: admittedIds };
-        const install = (proofs: VerifiedContainerInterest[]): void => {
-          const acceptedProofs = admitProofsWithinPathBudget(
-            declaration.kind,
-            admittedIds,
-            proofs,
-            this.router.snapshotProofs(ws),
-          );
-          this.router.applyAuthorizedContainerInterest(
-            ws,
-            appliedDeclaration,
-            acceptedProofs,
-          );
-          // A replace leaves only proofs verified just now installed.
-          const state = this.states.get(ws);
-          if (state && declaration.kind === "replace") this.confirm(ws, state);
-          // An acknowledgement means processing is complete, including denials.
-          // It lets reconnect reconciliation remove stale local IDs over HTTP.
-          if (declaration.declarationId)
-            sendSafely(
-              ws,
-              serializeWsServerMessage({
-                type: "known_containers_ack",
-                containerIds:
-                  declaration.kind === "remove"
-                    ? ids
-                    : acceptedProofs.map((proof) => proof.containerId),
-                declarationId: declaration.declarationId,
-              }),
-            );
-        };
+        const install = (proofs: VerifiedContainerInterest[]): void =>
+          this.installDeclaration(ws, declaration, ids, admittedIds, proofs);
         if (declaration.kind === "remove") install([]);
         else
           await this.queries.run(

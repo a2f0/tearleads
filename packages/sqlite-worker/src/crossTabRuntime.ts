@@ -3,6 +3,7 @@ import {
   admitLocalClientRequest,
   assertLocalClientConnected,
   createLocalClient,
+  disconnectLocalClient,
   dispatchCrashToLocalClient,
   dispatchResponseToLocalClient,
   expireLocalClientRequest,
@@ -232,14 +233,16 @@ class CrossTabCoordinator {
       const localClient = this.localClientsById.get(clientId);
       localClient?.pendingRemoteRequestIds.add(id);
       const timeoutId = setTimeout(() => {
-        this.channel.postMessage({ type: "disconnect", clientId });
         const currentClient = this.localClientsById.get(clientId);
-        if (currentClient) {
-          expireLocalClientRequest(
-            currentClient,
-            id,
-            "Timed out waiting for the database owner tab.",
-          );
+        const lostBoundConnection = currentClient
+          ? expireLocalClientRequest(
+              currentClient,
+              id,
+              "Timed out waiting for the database owner tab.",
+            )
+          : false;
+        if (lostBoundConnection) {
+          this.channel.postMessage({ type: "disconnect", clientId });
         }
       }, CROSS_TAB_REQUEST_TIMEOUT_MS);
       localClient?.timeoutsByRequestId.set(id, timeoutId);
@@ -312,6 +315,14 @@ class CrossTabCoordinator {
 
     if (envelope.type === "disconnect") {
       this.owner?.disconnectClient(envelope.clientId);
+      return;
+    }
+
+    if (envelope.type === "disconnected") {
+      const localClient = this.localClientsById.get(envelope.clientId);
+      if (localClient) {
+        disconnectLocalClient(localClient);
+      }
       return;
     }
 

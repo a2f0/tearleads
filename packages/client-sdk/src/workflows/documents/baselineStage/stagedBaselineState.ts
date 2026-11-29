@@ -46,11 +46,14 @@ export type StagedBaselineAbandonReason =
  * - `segment_limit`: the history needs more segments than a baseline has.
  * - `stage_too_large`: the history needs more bytes or span rows than a
  *   stage stores.
+ * - `unexpected_refusal`: the API answered with a coded stage refusal that
+ *   does not apply in the upload's current state.
  */
 export type StagedBaselineFailureReason =
   | "open_stage_limit"
   | "segment_limit"
-  | "stage_too_large";
+  | "stage_too_large"
+  | "unexpected_refusal";
 
 interface Attempted {
   /**

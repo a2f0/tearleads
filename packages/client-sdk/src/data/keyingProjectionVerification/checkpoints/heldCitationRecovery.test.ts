@@ -17,7 +17,10 @@ import { containerTables } from "../../sqlite/schema";
 import { verifiedManifestBundleTables } from "../../sqlite/schema/verifiedManifestBundleSchema";
 import { getClientSQLitePersistenceRuntime } from "../../sqlite/sqlitePersistenceRuntime";
 import { ensureSqlTables } from "../../sqlite/sqlSchema";
-import { verifyWithHeldBundleRecovery } from "./heldBundleRecovery";
+import {
+  checkWithHeldBundleRecovery,
+  verifyWithHeldBundleRecovery,
+} from "./heldBundleRecovery";
 
 test("verifyWithHeldBundleRecovery rejects uncited projections, drops refused KEK levels, and suppresses refused directories", async () => {
   const database = await createTestExecSql("held-citation-recovery");
@@ -196,6 +199,65 @@ test("verifyWithHeldBundleRecovery rejects uncited projections, drops refused KE
           citation.directoryState.stateHash === dirStateHash,
       ),
     ).toBe(true);
+
+    // 3. checkWithHeldBundleRecovery rejects an uncited projection on failure
+    //    and suppresses a held directory citation (and passing a check does
+    //    not clear that suppression).
+    const uncitedCheckProjection = { ...base };
+    await expect(
+      checkWithHeldBundleRecovery(
+        { execSql: database.execSql, projection: uncitedCheckProjection },
+        async () => {
+          throw new Error("Document head mismatch");
+        },
+      ),
+    ).rejects.toThrow("Document head mismatch");
+    expect(isRejectedDecodedProjection(uncitedCheckProjection)).toBe(true);
+
+    const dirOnlyWire = encodeContainerWriterProjection(
+      withDir,
+      new Set(),
+      undefined,
+      new Set([dirStateHash]),
+    );
+    const dirCited = decodeContainerWriterProjection(
+      dirOnlyWire,
+      new Map(),
+      new Map(),
+      new Map([[dirStateHash, dirPayload]]),
+    );
+    if (!dirCited) throw new Error("Expected dir-cited projection");
+    await expect(
+      checkWithHeldBundleRecovery(
+        { execSql: database.execSql, projection: dirCited },
+        async () => {
+          throw new Error("Inconsistent policy evidence");
+        },
+      ),
+    ).rejects.toThrow("Inconsistent policy evidence");
+    expect(isRejectedDecodedProjection(dirCited)).toBe(true);
+    await checkWithHeldBundleRecovery(
+      { execSql: database.execSql, projection: withDir },
+      async () => "ok",
+    );
+    const stillSuppressed = await loadVerifiedManifestCitations(
+      database.execSql,
+      target,
+      undefined,
+      directorySource,
+    );
+    expect(
+      stillSuppressed.some(
+        (citation) =>
+          "directoryState" in citation &&
+          citation.directoryState.stateHash === dirStateHash,
+      ),
+    ).toBe(false);
+    // Clean up suppression via a full verification.
+    await verifyWithHeldBundleRecovery(
+      { execSql: database.execSql, projection: withDir },
+      async () => "ok",
+    );
   } finally {
     database.close();
   }

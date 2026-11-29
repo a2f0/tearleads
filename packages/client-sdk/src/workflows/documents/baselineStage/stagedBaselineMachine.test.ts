@@ -110,12 +110,8 @@ test("only the state whose effect raised an event takes it", () => {
       }),
     ).toBe(state);
   }
-  // A commit's answer means nothing to an upload that is still staging.
-  for (const type of [
-    "commitAccepted",
-    "coverageRefused",
-    "headersStale",
-  ] as const) {
+  // Commit-only progress answers mean nothing to an upload that is still staging.
+  for (const type of ["commitAccepted", "coverageRefused"] as const) {
     expect(run(stagingThird, { attempt, type })).toBe(stagingThird);
   }
 });
@@ -249,8 +245,13 @@ const refusals: readonly [
     stagingThird,
     { reason: "stage_too_large", stageStands: true, status: "failed" },
   ],
-  // Only a commit compares headers: the code means nothing while staging.
-  [STAGE.headersStale, stagingThird, stagingThird],
+  // Only a commit compares headers: receiving headersStale while staging is an
+  // unexpected refusal that fails the upload instead of looping forever.
+  [
+    STAGE.headersStale,
+    stagingThird,
+    { reason: "unexpected_refusal", stageStands: true, status: "failed" },
+  ],
 ];
 
 test.each(refusals)(

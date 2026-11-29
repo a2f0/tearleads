@@ -219,14 +219,16 @@ export function releaseLocalClient(localClient: LocalClient): void {
 /**
  * Retire a timed-out remote request. On a bound connection the owner may still
  * have executed the statement or left an open transaction on its worker port,
- * so the connection transitions to lost and fails every pending request. On an
- * unbound or closing connection only the timed-out request fails.
+ * so the connection transitions to lost, fails every pending request, and
+ * returns `true` so the caller notifies the owner to disconnect the port. On an
+ * unbound or closing connection only the timed-out request fails and `false` is
+ * returned so other in-flight requests on the port keep receiving replies.
  */
 export function expireLocalClientRequest(
   localClient: LocalClient,
   id: number,
   message: string,
-): void {
+): boolean {
   localClient.timeoutsByRequestId.delete(id);
   localClient.pendingRemoteRequestIds.delete(id);
   localClient.methodsByRequestId.delete(id);
@@ -235,7 +237,22 @@ export function expireLocalClientRequest(
     localClient.connection.status === "lost"
   ) {
     crashLocalClient(localClient, lostConnectionError(localClient.connection));
-    return;
+    return true;
   }
   localClient.dispatch(errorResponse(id, message));
+  return false;
+}
+
+/**
+ * The owner retired this client's port after an expired request arrived late.
+ * Transition a bound connection to lost immediately instead of waiting for a
+ * potentially throttled sender timer.
+ */
+export function disconnectLocalClient(localClient: LocalClient): void {
+  if (
+    applyConnectionEvent(localClient, { type: "requestTimedOut" }) &&
+    localClient.connection.status === "lost"
+  ) {
+    crashLocalClient(localClient, lostConnectionError(localClient.connection));
+  }
 }

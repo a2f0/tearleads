@@ -10,6 +10,7 @@ import {
   projectionString,
 } from "../../keyingProjectionSchemas";
 import type { PublishedRealtimeEvent } from "../../realtime/publishedRealtimeEvents";
+import { publishContainerRekeyHints } from "../../services/containers/rekeyEvents";
 import { publishBestEffort } from "../../utils/publishBestEffort";
 
 type MutationEventRequest = Pick<ContainerMutationRequest, "body">;
@@ -161,20 +162,15 @@ export async function publishCarriedContainerRekeys(input: {
   readonly origin: PublishContainerMutationCreatedInput["origin"];
   readonly publish: PublishContainerMutationCreatedInput["publish"];
 }) {
-  for (const response of input.carried) {
-    const ancestorIds = input.ancestorIdsByContainerId?.[response.containerId];
-    await publishBestEffort(
-      input.publish,
-      {
-        type: "container_mutation_created",
-        ...(ancestorIds === undefined ? {} : { ancestorIds: [...ancestorIds] }),
-        containerId: response.containerId,
-        eventType: "container.rekey",
-        origin: input.origin,
-        parentId: response.parentId,
-        updatedAt: response.updatedAt,
-      },
-      "container mutation notification",
-    );
-  }
+  await publishContainerRekeyHints({
+    entries: input.carried.map((response) => ({
+      ancestorIds: input.ancestorIdsByContainerId?.[response.containerId],
+      containerId: response.containerId,
+      parentId: response.parentId,
+      updatedAt: response.updatedAt,
+    })),
+    label: "container mutation notification",
+    origin: input.origin,
+    publish: input.publish,
+  });
 }
