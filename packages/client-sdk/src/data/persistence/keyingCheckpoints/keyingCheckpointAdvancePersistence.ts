@@ -26,8 +26,10 @@ import { validateAccessManifestCheckpointEvidence } from "./keyingCheckpointEvid
 import {
   accessManifestObjectKey,
   loadAccessManifestCheckpointRows,
-  loadStoredPrincipalPolicyCheckpoints,
+  loadPrincipalPolicyCheckpointRows,
+  type PrincipalPolicyCheckpointRows,
   principalPolicyKey,
+  storedPrincipalPolicyCheckpoints,
   upsertAccessManifestCheckpointsInTransaction,
   upsertPrincipalPolicyCheckpointsInTransaction,
 } from "./keyingCheckpointPersistence";
@@ -192,11 +194,13 @@ function selectPrincipalPolicyHead(
 /**
  * Checks, inside the caller's transaction, that each principal's newest policy
  * extends every other candidate and its durable checkpoint. Returns the heads
- * to pin, keyed by principal.
+ * to pin, keyed by principal. `loaded` is the rows another validator of the
+ * same transaction also compares, read once by the caller with no write since.
  */
 export async function validatePrincipalPolicyCheckpointAdvances(
   tx: ClientSQLiteTransactionScope,
   policies: readonly CheckpointPolicy[],
+  loaded?: PrincipalPolicyCheckpointRows,
 ): Promise<Map<string, CheckpointPolicy>> {
   const policiesByPrincipal = new Map<string, CheckpointPolicy[]>();
   for (const policy of policies) {
@@ -207,7 +211,10 @@ export async function validatePrincipalPolicyCheckpointAdvances(
   }
 
   const pending = new Map<string, CheckpointPolicy>();
-  const stored = await loadStoredPrincipalPolicyCheckpoints(tx, policies);
+  const stored = storedPrincipalPolicyCheckpoints(
+    loaded ?? (await loadPrincipalPolicyCheckpointRows(tx, policies)),
+    policies,
+  );
   for (const key of [...policiesByPrincipal.keys()].sort()) {
     const head = selectPrincipalPolicyHead(
       key,
@@ -275,6 +282,21 @@ export function keyingCheckpointBatchTables(
 }
 
 /**
+ * One read of the policy pins both validators of a batch compare. They run
+ * back to back in one immediate transaction with no write between them, so
+ * each interprets the same rows it would have loaded itself.
+ */
+function loadBatchPrincipalPolicyRows(
+  tx: ClientSQLiteTransactionScope,
+  batch: KeyingCheckpointBatch,
+): Promise<PrincipalPolicyCheckpointRows> {
+  return loadPrincipalPolicyCheckpointRows(tx, [
+    ...batch.policies,
+    ...(batch.authorizationPolicies ?? []),
+  ]);
+}
+
+/**
  * Re-checks verified candidates against durable pins without advancing them.
  * Only the verified bundles' citation rows are written.
  */
@@ -285,10 +307,16 @@ export async function validateKeyingCheckpointsInTransaction(
   verifiedAt: string,
 ): Promise<void> {
   await validateAccessAdvances(tx, batch.access);
-  await validatePrincipalPolicyCheckpointAdvances(tx, batch.policies);
+  const policyRows = await loadBatchPrincipalPolicyRows(tx, batch);
+  await validatePrincipalPolicyCheckpointAdvances(
+    tx,
+    batch.policies,
+    policyRows,
+  );
   await validatePrincipalAuthorizationCheckpoints(
     tx,
     batch.authorizationPolicies ?? [],
+    policyRows,
   );
   await writeVerifiedManifestBundlesInTransaction(tx, bundleRows, verifiedAt);
 }
@@ -306,13 +334,16 @@ export async function advanceKeyingCheckpointsInTransaction(
   updatedAt: string,
 ): Promise<void> {
   const access = await validateAccessAdvances(tx, batch.access);
+  const policyRows = await loadBatchPrincipalPolicyRows(tx, batch);
   const policies = await validatePrincipalPolicyCheckpointAdvances(
     tx,
     batch.policies,
+    policyRows,
   );
   await validatePrincipalAuthorizationCheckpoints(
     tx,
     batch.authorizationPolicies ?? [],
+    policyRows,
   );
 
   await writeAccessCheckpoints(tx, access, updatedAt);
