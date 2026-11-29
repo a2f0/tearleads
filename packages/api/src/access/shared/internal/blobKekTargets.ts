@@ -10,9 +10,17 @@ import { compareStrings, uniqueSortedStrings } from "../../../utils/array";
 import { getCurrentAccessManifestHeads } from "./accessManifestHeadReads";
 import { listAccessManifestDocumentLinkProjections } from "./accessManifestProjectionReads";
 import {
+  loadIdChunks,
+  prefetchResolvedContainerTargets,
+  type ResolveBlobKekTargetsOptions,
+  resolveStrictContainerIds,
+} from "./blobKekTargetScope";
+import {
   type resolveCurrentContainerKekTargets,
   resolveCurrentContainerKekTargetsWithPathsMapped,
 } from "./containerKekTargets";
+
+export type { ResolveBlobKekTargetsOptions } from "./blobKekTargetScope";
 
 export class BlobKekTargetError extends Error {
   constructor(
@@ -157,39 +165,6 @@ function documentManifestHashesForBindings(input: {
  * raises its own errors. A container set that fails to resolve is not cached,
  * so each blob resolves its own containers and fails inside its own item.
  */
-export interface ResolveBlobKekTargetsOptions {
-  readonly strictBindingId?: string | undefined;
-  readonly strictDocumentId?: string | undefined;
-}
-
-function resolveStrictContainerIds(input: {
-  readonly activeBindings: readonly ActiveAttachmentBinding[];
-  readonly documentHeadById: AccessManifestHeadMap;
-  readonly linkRowsByManifestHash: ReadonlyMap<string, DocumentLinkRows>;
-  readonly options: ResolveBlobKekTargetsOptions | undefined;
-}): Set<string> | undefined {
-  const { options } = input;
-  if (!options?.strictDocumentId && !options?.strictBindingId) return undefined;
-  const ids = new Set<string>();
-  for (const binding of input.activeBindings) {
-    if (
-      options.strictDocumentId &&
-      binding.documentId !== options.strictDocumentId
-    )
-      continue;
-    if (
-      options.strictBindingId &&
-      binding.bindingId !== options.strictBindingId
-    )
-      continue;
-    const head = input.documentHeadById.get(binding.documentId);
-    if (!head) continue;
-    for (const row of input.linkRowsByManifestHash.get(head.manifestHash) ?? [])
-      ids.add(row.containerId);
-  }
-  return ids;
-}
-
 export interface BlobKekTargetPrefetch {
   readonly allowHistoricalParentEpochs: boolean;
   readonly bindingsByBlobId: ReadonlyMap<string, ActiveAttachmentBinding[]>;
@@ -201,55 +176,13 @@ export interface BlobKekTargetPrefetch {
   readonly strictDocumentId: string | undefined;
 }
 
-async function prefetchResolvedContainerTargets(input: {
-  readonly allowHistoricalParentEpochs: boolean;
-  readonly containerIds: readonly string[];
-  readonly executor: DatabaseSession;
-  readonly strictContainerIds: ReadonlySet<string> | undefined;
-}): Promise<{
-  readonly containerPaths: Record<string, readonly string[]>;
-  readonly containerTargetById: ContainerKekTargetMap;
-} | null> {
-  try {
-    const targets: ContainerKekTargetMap = new Map();
-    const paths: Record<string, readonly string[]> = {};
-    // Each root can expand to 100 path nodes, with three history binds per node.
-    for (let offset = 0; offset < input.containerIds.length; offset += 100) {
-      const batch = await resolveCurrentContainerKekTargetsWithPathsMapped(
-        input.containerIds.slice(offset, offset + 100),
-        input.executor,
-        (message, status) => new BlobKekTargetError(message, status),
-        input.allowHistoricalParentEpochs,
-        input.strictContainerIds,
-      );
-      for (const [id, target] of batch.targetsById) targets.set(id, target);
-      Object.assign(paths, batch.containerPaths);
-    }
-    return { containerPaths: paths, containerTargetById: targets };
-  } catch (error) {
-    if (!(error instanceof BlobKekTargetError)) throw error;
-    return null;
-  }
-}
-
-async function loadChunks<T>(
-  ids: readonly string[],
-  load: (chunk: readonly string[]) => Promise<readonly T[]>,
-): Promise<T[]> {
-  const rows: T[] = [];
-  for (let offset = 0; offset < ids.length; offset += 500) {
-    rows.push(...(await load(ids.slice(offset, offset + 500))));
-  }
-  return rows;
-}
-
 export async function prefetchBlobKekTargets(
   blobIds: readonly string[],
   executor: DatabaseSession,
   allowHistoricalParentEpochs = false,
   options?: ResolveBlobKekTargetsOptions,
 ): Promise<BlobKekTargetPrefetch> {
-  const bindings = await loadChunks(uniqueSortedStrings(blobIds), (chunk) =>
+  const bindings = await loadIdChunks(uniqueSortedStrings(blobIds), (chunk) =>
     listActiveAttachmentBindings(chunk, executor),
   );
   const bindingsByBlobId = new Map<string, ActiveAttachmentBinding[]>();
@@ -258,6 +191,7 @@ export async function prefetchBlobKekTargets(
     if (rows) rows.push(binding);
     else bindingsByBlobId.set(binding.blobId, [binding]);
   }
+
   const documentHeadById: AccessManifestHeadMap = new Map();
   const documentIds = uniqueSortedStrings(
     bindings.map((binding) => binding.documentId),
@@ -270,13 +204,15 @@ export async function prefetchBlobKekTargets(
     );
     for (const [id, head] of heads) documentHeadById.set(id, head);
   }
+
   const hashes = uniqueSortedStrings(
     [...documentHeadById.values()].map((head) => head.manifestHash),
   );
-  const linkRows = await loadChunks(hashes, (chunk) =>
+  const linkRows = await loadIdChunks(hashes, (chunk) =>
     listAccessManifestDocumentLinkProjections(chunk, executor),
   );
   const linkRowsByManifestHash = groupDocumentLinksByManifestHash(linkRows);
+
   const strictContainerIds = allowHistoricalParentEpochs
     ? undefined
     : resolveStrictContainerIds({
@@ -285,12 +221,16 @@ export async function prefetchBlobKekTargets(
         linkRowsByManifestHash,
         options,
       });
+
   const prefetchedContainers = await prefetchResolvedContainerTargets({
     allowHistoricalParentEpochs,
     containerIds: uniqueSortedStrings(linkRows.map((row) => row.containerId)),
+    createError: (message, status) => new BlobKekTargetError(message, status),
     executor,
+    isTargetError: (error) => error instanceof BlobKekTargetError,
     strictContainerIds,
   });
+
   return {
     allowHistoricalParentEpochs,
     bindingsByBlobId,

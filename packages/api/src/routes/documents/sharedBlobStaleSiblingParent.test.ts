@@ -1,4 +1,6 @@
 import { expect, test } from "bun:test";
+import { db } from "@tearleads/api-shared/postgres";
+import { containerKeyEpochs } from "@tearleads/api-shared/schema";
 import {
   computeAccessManifestHash,
   type DocumentLinkAccessEventBody,
@@ -7,6 +9,7 @@ import {
   type VerifiedDocumentLinkSetManifest,
 } from "@tearleads/crypto";
 import { createTestUser } from "@tearleads/test-utils";
+import { eq } from "drizzle-orm";
 import { authenticate } from "../../../test/helpers/authenticate";
 import {
   bindForTest,
@@ -30,12 +33,12 @@ import { registerUser } from "../../../test/helpers/registerUser";
 import { withStoredContainerMutation } from "../../../test/helpers/storedContainerMutation";
 import { routeApp } from "../../routeApp";
 
-async function postContainerMutation(
+async function postAuthedJson(
   path: string,
   signer: ReturnType<typeof createTestUser>,
   body: unknown,
 ) {
-  const res = await routeApp.request(path, {
+  return routeApp.request(path, {
     method: "POST",
     headers: {
       Authorization: `Bearer ${signer.token}`,
@@ -43,8 +46,112 @@ async function postContainerMutation(
     },
     body: JSON.stringify(body),
   });
+}
+
+async function postContainerMutation(
+  path: string,
+  signer: ReturnType<typeof createTestUser>,
+  body: unknown,
+) {
+  const res = await postAuthedJson(path, signer, body);
   expect(res.status).toBe(200);
   return withStoredContainerMutation(await res.json());
+}
+
+function toPathRefs(root: StoredRootFixture, leafId: string, leafHash: string) {
+  return [
+    {
+      containerId: root.kekState.containerId,
+      manifestHash: root.bundle.manifestHash,
+    },
+    { containerId: leafId, manifestHash: leafHash },
+  ];
+}
+
+async function postBobLink(input: {
+  readonly alice: ReturnType<typeof createTestUser>;
+  readonly bob: ReturnType<typeof createTestUser>;
+  readonly c1Bundle: Awaited<
+    ReturnType<typeof accessManifestFromContainerResponse>
+  >;
+  readonly c1Fixture: StoredRootFixture;
+  readonly doc: Awaited<ReturnType<typeof createDocument>>;
+  readonly epoch: number;
+  readonly linkedContainerIds: string[];
+  readonly organizationId: string;
+  readonly previousManifestHash: string;
+  readonly rewraps: DocumentLinkAccessEventBody["blobRewraps"];
+  readonly root: StoredRootFixture;
+  readonly target: Awaited<ReturnType<typeof createChildContainer>>;
+  readonly targetBundle: Awaited<
+    ReturnType<typeof accessManifestFromContainerResponse>
+  >;
+}) {
+  const templateLink = await buildDocumentLinkRequest({
+    authorizingContainerPath: [input.root.bundle, input.c1Bundle],
+    blobRewraps: input.rewraps,
+    child: input.target,
+    createdDocument: input.doc,
+    owner: input.alice,
+    root: input.c1Fixture,
+  });
+  const body: DocumentLinkAccessEventBody = {
+    blobRewraps: input.rewraps,
+    containerId: input.target.containerId,
+    containerManifestHash: input.targetBundle.manifestHash,
+    eventType: "document.link",
+  };
+  const event = await createSignedAccessEvent({
+    body,
+    dependencyManifestHashes: [
+      ...new Set(
+        [input.root.bundle, input.c1Bundle, input.targetBundle].map(
+          (b) => b.manifestHash,
+        ),
+      ),
+    ],
+    objectId: input.doc.id,
+    objectKind: "document",
+    organizationId: input.organizationId,
+    previousManifestHash: input.previousManifestHash,
+    signer: input.bob,
+  });
+  const manifest = await deriveDocumentLinkSetManifest({
+    version: 1,
+    documentId: input.doc.id,
+    organizationId: input.organizationId,
+    epoch: input.epoch,
+    previousManifestHash: input.previousManifestHash,
+    eventHash: event.eventHash,
+    linkedContainerIds: input.linkedContainerIds,
+  });
+  const manifestHash = await computeAccessManifestHash(manifest);
+  const res = await postAuthedJson(
+    `/documents/${input.doc.id}/link`,
+    input.bob,
+    {
+      event: event.event,
+      body,
+      expectedManifestHash: manifestHash,
+      authorizingContainerPathRefs: [
+        toPathRefs(
+          input.root,
+          input.c1Fixture.kekState.containerId,
+          input.c1Bundle.manifestHash,
+        ),
+      ],
+      targetContainerPathRefs: toPathRefs(
+        input.root,
+        input.target.containerId,
+        input.targetBundle.manifestHash,
+      ),
+      contentKeyBundle: {
+        ...templateLink.contentKeyBundle,
+        linkSetManifestHash: manifestHash,
+      },
+    },
+  );
+  return { manifest, manifestHash, res };
 }
 
 test("shared blob with stale parent KEK in Alice-only sibling C2 allows Bob to link D1->C3 and re-bind B->D3 without 500 or UUID leak", async () => {
@@ -89,27 +196,21 @@ test("shared blob with stale parent KEK in Alice-only sibling C2 allows Bob to l
   const c1 = await grantWrite(c1Raw);
   const c3 = await grantWrite(c3Raw);
 
-  const c1Bundle = await accessManifestFromContainerResponse(c1);
-  const c1Kek = await kekStateFromContainerResponse(c1);
-  const c1Fixture: StoredRootFixture = {
-    bundle: c1Bundle,
-    kekState: c1Kek,
+  const toFixture = async (
+    raw: Awaited<ReturnType<typeof createChildContainer>>,
+  ): Promise<StoredRootFixture> => ({
+    bundle: await accessManifestFromContainerResponse(raw),
+    kekState: await kekStateFromContainerResponse(raw),
     principalPolicies: root.principalPolicies,
-  };
-  const c2Bundle = await accessManifestFromContainerResponse(c2);
-  const c2Kek = await kekStateFromContainerResponse(c2);
-  const c2Fixture: StoredRootFixture = {
-    bundle: c2Bundle,
-    kekState: c2Kek,
-    principalPolicies: root.principalPolicies,
-  };
-  const c3Bundle = await accessManifestFromContainerResponse(c3);
-  const c3Kek = await kekStateFromContainerResponse(c3);
-  const c3Fixture: StoredRootFixture = {
-    bundle: c3Bundle,
-    kekState: c3Kek,
-    principalPolicies: root.principalPolicies,
-  };
+  });
+  const c1Fixture = await toFixture(c1);
+  const c2Fixture = await toFixture(c2);
+  const c3Fixture = await toFixture(c3);
+  const c1Bundle = c1Fixture.bundle;
+  const c2Bundle = c2Fixture.bundle;
+  const c2Kek = c2Fixture.kekState;
+  const c3Bundle = c3Fixture.bundle;
+  const c3Kek = c3Fixture.kekState;
 
   const d1 = await createDocument({
     containerPath: [root.bundle, c1Bundle],
@@ -137,7 +238,6 @@ test("shared blob with stale parent KEK in Alice-only sibling C2 allows Bob to l
     stagedBlob: await stageBlob(alice, blobId),
   });
   await bindForTest({ blobId, owner: alice, request: bind1.request });
-
   const bind2 = await buildBind({
     blobId,
     containerPath: [root.bundle, p2Bundle1, c2Bundle],
@@ -190,75 +290,29 @@ test("shared blob with stale parent KEK in Alice-only sibling C2 allows Bob to l
       ],
     },
   ];
-  const templateLink = await buildDocumentLinkRequest({
-    authorizingContainerPath: [root.bundle, c1Bundle],
-    blobRewraps: rewraps,
-    child: c3,
-    createdDocument: d1,
-    owner: alice,
-    root: c1Fixture,
-  });
-  const bobLinkBody: DocumentLinkAccessEventBody = {
-    blobRewraps: rewraps,
-    containerId: c3.containerId,
-    containerManifestHash: c3Bundle.manifestHash,
-    eventType: "document.link",
-  };
-  const bobLinkEvent = await createSignedAccessEvent({
-    body: bobLinkBody,
-    dependencyManifestHashes: [
-      ...new Set([root.bundle, c1Bundle, c3Bundle].map((b) => b.manifestHash)),
-    ],
-    objectId: d1.id,
-    objectKind: "document",
-    organizationId: d1Manifest.state.organizationId,
-    previousManifestHash: d1.manifestHash,
-    signer: bob,
-  });
-  const bobLinkManifest = await deriveDocumentLinkSetManifest({
-    version: 1,
-    documentId: d1.id,
-    organizationId: d1Manifest.state.organizationId,
+  const {
+    manifest: bobLinkManifest,
+    manifestHash: bobLinkManifestHash,
+    res: bobLinkRes,
+  } = await postBobLink({
+    alice,
+    bob,
+    c1Bundle,
+    c1Fixture,
+    doc: d1,
     epoch: 2,
-    previousManifestHash: d1.manifestHash,
-    eventHash: bobLinkEvent.eventHash,
     linkedContainerIds: [c1.containerId, c3.containerId],
-  });
-  const bobLinkManifestHash = await computeAccessManifestHash(bobLinkManifest);
-
-  const bobLinkRes = await routeApp.request(`/documents/${d1.id}/link`, {
-    method: "POST",
-    headers: {
-      Authorization: `Bearer ${bob.token}`,
-      "Content-Type": "application/json",
-    },
-    body: JSON.stringify({
-      event: bobLinkEvent.event,
-      body: bobLinkBody,
-      expectedManifestHash: bobLinkManifestHash,
-      authorizingContainerPathRefs: [
-        [
-          {
-            containerId: root.kekState.containerId,
-            manifestHash: root.bundle.manifestHash,
-          },
-          { containerId: c1.containerId, manifestHash: c1Bundle.manifestHash },
-        ],
-      ],
-      targetContainerPathRefs: [
-        {
-          containerId: root.kekState.containerId,
-          manifestHash: root.bundle.manifestHash,
-        },
-        { containerId: c3.containerId, manifestHash: c3Bundle.manifestHash },
-      ],
-      contentKeyBundle: {
-        ...templateLink.contentKeyBundle,
-        linkSetManifestHash: bobLinkManifestHash,
-      },
-    }),
+    organizationId: d1Manifest.state.organizationId,
+    previousManifestHash: d1.manifestHash,
+    rewraps,
+    root,
+    target: c3,
+    targetBundle: c3Bundle,
   });
   expect(bobLinkRes.status).toBe(200);
+  const bobLinkBodyText = await bobLinkRes.text();
+  expect(bobLinkBodyText).not.toContain(c2.containerId);
+  expect(bobLinkBodyText).not.toContain(p2Raw.containerId);
 
   // 2. Bob re-binds existing blob B into D3 (in C3, 100% fresh): succeeds (200).
   const bind3 = await buildBind({
@@ -268,16 +322,85 @@ test("shared blob with stale parent KEK in Alice-only sibling C2 allows Bob to l
     owner: bob,
     root: c3Fixture,
   });
-  const bind3Res = await routeApp.request(
+  const bind3Res = await postAuthedJson(
     `/blobs/${blobId}/attachment-bindings`,
-    {
-      method: "POST",
-      headers: {
-        Authorization: `Bearer ${bob.token}`,
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify(bind3.request),
-    },
+    bob,
+    bind3.request,
   );
   expect(bind3Res.status).toBe(200);
+  const bind3BodyText = await bind3Res.text();
+  expect(bind3BodyText).not.toContain(c2.containerId);
+  expect(bind3BodyText).not.toContain(p2Raw.containerId);
+
+  // 3. Negative: corrupting Alice-only sibling C2's KEK manifest binding turns
+  //    into a sanitized 409 (not 500) on Bob's link route without leaking C2/P2.
+  const c4Raw = await createChildContainer({ parent: root, signer: alice });
+  const c4 = await grantWrite(c4Raw);
+  const c4Bundle = await accessManifestFromContainerResponse(c4);
+  const c4Kek = await kekStateFromContainerResponse(c4);
+  await db
+    .update(containerKeyEpochs)
+    .set({ createdByManifestHash: "0".repeat(64) })
+    .where(eq(containerKeyEpochs.id, c2Kek.containerKeyEpochId));
+
+  const d1AfterLink = {
+    ...d1,
+    accessManifest: {
+      ...d1.accessManifest,
+      manifestHash: bobLinkManifestHash,
+      state: bobLinkManifest as unknown as Record<string, unknown>,
+    },
+    documentKekTargets: {
+      ...d1.documentKekTargets,
+      targets: [
+        ...d1.documentKekTargets.targets,
+        {
+          containerId: c3.containerId,
+          containerKeyEpoch: c3Kek.containerKeyEpoch,
+          containerKeyEpochId: c3Kek.containerKeyEpochId,
+          containerManifestHash: c3Bundle.manifestHash,
+        },
+      ],
+    },
+    manifestHash: bobLinkManifestHash,
+  };
+  const firstRewrap = rewraps[0];
+  if (!firstRewrap) throw new Error("Expected initial rewrap");
+  const rewrapsC4: DocumentLinkAccessEventBody["blobRewraps"] = [
+    {
+      blobId,
+      contentKeyEpoch: 1,
+      targets: [
+        ...firstRewrap.targets,
+        {
+          ...d1Target,
+          containerId: c4.containerId,
+          containerManifestHash: c4Bundle.manifestHash,
+          containerKeyEpochId: c4Kek.containerKeyEpochId,
+          containerKeyEpoch: c4Kek.containerKeyEpoch,
+          wrappedKey: contentKeyEnvelopeFixture("Blob", "d1-c4-wrap")
+            .wrappedKey,
+        },
+      ],
+    },
+  ];
+  const { res: corruptSiblingRes } = await postBobLink({
+    alice,
+    bob,
+    c1Bundle,
+    c1Fixture,
+    doc: d1AfterLink,
+    epoch: 3,
+    linkedContainerIds: [c1.containerId, c3.containerId, c4.containerId],
+    organizationId: d1Manifest.state.organizationId,
+    previousManifestHash: bobLinkManifestHash,
+    rewraps: rewrapsC4,
+    root,
+    target: c4,
+    targetBundle: c4Bundle,
+  });
+  expect(corruptSiblingRes.status).toBe(409);
+  const corruptSiblingText = await corruptSiblingRes.text();
+  expect(corruptSiblingText).not.toContain(c2.containerId);
+  expect(corruptSiblingText).not.toContain(p2Raw.containerId);
 }, 30_000);

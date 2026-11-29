@@ -1,12 +1,12 @@
 import { Buffer } from "node:buffer";
 import type { DatabaseSession } from "@tearleads/api-shared/postgres";
 import {
-  documentPeerOwners,
   documentUpdateSpans,
   documentUpdates,
 } from "@tearleads/api-shared/schema";
 import { compareCanonicalStrings } from "@tearleads/crypto";
 import { decodeVersionVector } from "@tearleads/loro";
+import type { DocumentPeerSpan } from "@tearleads/validators/documentPeerSpans";
 
 import { and, desc, eq, inArray, sql } from "drizzle-orm";
 import { z } from "zod";
@@ -286,13 +286,22 @@ export async function hasMissingDocumentUpdatesThroughSequence(
 /** A client version vector, decoded before its caller takes any lock. */
 export interface DocumentVersionFrontier {
   readonly frontierJson: string;
+  readonly spans?: readonly DocumentPeerSpan[] | undefined;
 }
 
 /** Throws `DocumentUpdateReadError` (400) for a malformed version vector. */
 export function parseDocumentVersionFrontier(
   versionVector: string,
 ): DocumentVersionFrontier {
-  return { frontierJson: buildClientFrontierJson(versionVector) };
+  const rows = buildClientFrontierRows(versionVector);
+  return {
+    frontierJson: JSON.stringify(
+      rows.map((row) => ({ counter: row.counter, peer_id: row.peerId })),
+    ),
+    spans: rows
+      .filter((row) => row.counter > 0)
+      .map((row) => ({ endCounter: row.counter, peerId: row.peerId })),
+  };
 }
 
 /**
@@ -367,48 +376,6 @@ export async function hasDocumentOpsBeyondCommittedFrontier(
         where ${spanDocumentId} = ${uuidValue(input.documentId)}
           and ${spanPeerId} = ${frontier.peerId}
           and ${spanEndCounter} >= ${frontier.counter}
-      )
-    limit 1
-  `);
-  return result.rows.length > 0;
-}
-
-/**
- * Whether `version` names an uncommitted operation on another user's peer
- * outside any post-purge restorable window the caller may replay.
- */
-export async function hasDocumentUncommittedOpsOnForeignPeer(
-  executor: DatabaseSession,
-  input: {
-    readonly documentId: string;
-    readonly userId: string;
-    readonly version: DocumentVersionFrontier;
-  },
-): Promise<boolean> {
-  const frontier = buildFrontierRecordset(input.version.frontierJson);
-  const docId = uuidValue(input.documentId);
-  const callerId = uuidValue(input.userId);
-  const result = await executor.execute(sql`
-    select 1 as "foreign_uncommitted"
-    from ${frontier.recordset}
-    inner join ${documentPeerOwners} o
-      on ${aliasedColumn("o", documentPeerOwners.documentId)} = ${docId}
-      and ${aliasedColumn("o", documentPeerOwners.peerId)} = ${frontier.peerId}
-    where ${frontier.counter} > 0
-      and ${aliasedColumn("o", documentPeerOwners.ownerUserId)} <> ${callerId}
-      and not (
-        ${aliasedColumn("o", documentPeerOwners.restorableEndCounter)} >= ${frontier.counter}
-        and (
-          ${aliasedColumn("o", documentPeerOwners.recoveryOwnerUserId)} = ${callerId}
-          or ${aliasedColumn("o", documentPeerOwners.allowMemberRestore)} = true
-        )
-      )
-      and not exists (
-        select 1
-        from ${documentUpdateSpans} s
-        where ${aliasedColumn("s", documentUpdateSpans.documentId)} = ${docId}
-          and ${aliasedColumn("s", documentUpdateSpans.peerId)} = ${frontier.peerId}
-          and ${aliasedColumn("s", documentUpdateSpans.endCounter)} >= ${frontier.counter}
       )
     limit 1
   `);

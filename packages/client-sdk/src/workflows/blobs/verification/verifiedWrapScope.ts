@@ -1,20 +1,97 @@
-import { KeyingVerificationError } from "@tearleads/crypto";
+import {
+  type BlobContentKeyTarget,
+  KeyingVerificationError,
+  normalizeDocumentAccessEventBody,
+  readKeyingCanonicalJson,
+  type VerifiedBlobKekTargets,
+} from "@tearleads/crypto";
 import type {
   BlobAttachmentSummary,
   DocumentWriterProjectionResponse,
 } from "@tearleads/validators/response";
-import { normalizeDocumentKekTargetResponse } from "../../../data/documents/shared/readers";
 import type { DocumentWriterProjectionAuthorization } from "../../../data/keyingProjectionVerification";
 import { ProjectionDependencyUnavailableError } from "../../../data/shared/dependencyUnavailable";
 
-function isVerifiedInaccessibleSiblingTarget(input: {
+function targetTupleKey(target: BlobContentKeyTarget): string {
+  return [
+    target.bindingId,
+    target.documentId,
+    target.containerId,
+    target.containerManifestHash,
+    target.containerKeyEpochId,
+    String(target.containerKeyEpoch),
+  ].join(":");
+}
+
+function addSignedBundleRewrapTargetKeys(
+  bundle: DocumentWriterProjectionResponse["documentManifest"],
+  binding: BlobAttachmentSummary,
+  keys: Set<string>,
+): void {
+  try {
+    const body = normalizeDocumentAccessEventBody(
+      readKeyingCanonicalJson(
+        bundle.event.body,
+        "Verified document link-set event body",
+      ),
+    );
+    for (const rewrap of body.blobRewraps) {
+      if (
+        rewrap.blobId !== binding.blobId ||
+        rewrap.contentKeyEpoch !== binding.contentKeyBundle.contentKeyEpoch
+      ) {
+        continue;
+      }
+      for (const target of rewrap.targets) {
+        keys.add(targetTupleKey(target));
+      }
+    }
+  } catch {
+    // Non-link-set or unparseable body contributes no signed rewrap tuples.
+  }
+}
+
+/**
+ * Collects exact blob-wrap target tuples cryptographically committed by either
+ * (a) a verified signed `document.link`/`document.unlink` event's `blobRewraps`
+ * in the verified document manifest chain, or (b) the blob's verified signed
+ * write header (`verifiedWriteTargets`). Never reads unsigned server claims
+ * such as `writerProjection.documentKekTargets`.
+ */
+function collectSignedTargetTupleKeys(input: {
+  readonly authorization: DocumentWriterProjectionAuthorization;
+  readonly binding: BlobAttachmentSummary;
+  readonly verifiedWriteTargets: VerifiedBlobKekTargets | undefined;
+  readonly writerProjection: DocumentWriterProjectionResponse | undefined;
+}): Set<string> {
+  const keys = new Set<string>();
+  const { binding, verifiedWriteTargets, writerProjection } = input;
+  if (verifiedWriteTargets && verifiedWriteTargets.blobId === binding.blobId) {
+    for (const target of verifiedWriteTargets.targets) {
+      keys.add(targetTupleKey(target));
+    }
+  }
+  if (!writerProjection) return keys;
+  const bundles = [
+    writerProjection.documentManifest,
+    ...writerProjection.documentManifestHistory,
+  ];
+  for (const bundle of bundles) {
+    if (input.authorization.documentManifestByHash.has(bundle.manifestHash)) {
+      addSignedBundleRewrapTargetKeys(bundle, binding, keys);
+    }
+  }
+  return keys;
+}
+
+function isSignedInaccessibleSiblingTarget(input: {
   readonly accessibleContainerIds: ReadonlySet<string>;
   readonly authorization: DocumentWriterProjectionAuthorization;
   readonly linkedContainerIds: ReadonlySet<string> | null;
-  readonly target: BlobAttachmentSummary["contentKeyBundle"]["targets"][number];
-  readonly writerProjection: DocumentWriterProjectionResponse | undefined;
+  readonly signedTargetKeys: ReadonlySet<string>;
+  readonly target: BlobContentKeyTarget;
 }): boolean {
-  const { target, linkedContainerIds, writerProjection } = input;
+  const { target, linkedContainerIds } = input;
   if (
     !linkedContainerIds ||
     input.accessibleContainerIds.has(target.containerId)
@@ -35,44 +112,23 @@ function isVerifiedInaccessibleSiblingTarget(input: {
     }
     return false;
   }
-  const declared = writerProjection
-    ? normalizeDocumentKekTargetResponse(
-        writerProjection.documentKekTargets,
-      ).find((entry) => entry.containerId === target.containerId)
-    : undefined;
-  if (
-    declared &&
-    declared.containerManifestHash === target.containerManifestHash &&
-    declared.containerKeyEpochId === target.containerKeyEpochId &&
-    declared.containerKeyEpoch === target.containerKeyEpoch
-  ) {
-    return true;
-  }
-  for (const path of input.authorization.containerPathByManifestHash.values()) {
-    const leaf = path.at(-1);
-    if (
-      leaf &&
-      leaf.state.containerId === target.containerId &&
-      leaf.state.containerKeyEpochId === target.containerKeyEpochId
-    ) {
-      return true;
-    }
-  }
-  return false;
+  return input.signedTargetKeys.has(targetTupleKey(target));
 }
 
 /**
  * Every retained wrap accessible to this reader must name a KEK committed by
  * verified container history. An inaccessible sibling container linked by the
- * document's verified link-set manifest cannot be served to this reader after
- * an independent recite or rotation, so its opaque retained wrap is accepted
- * when matched to the verified link-set and projection targets alongside at
- * least one directly verified target path.
+ * document's verified link-set head cannot be served to this reader after an
+ * independent recite or rotation, so its opaque retained wrap is accepted only
+ * when cryptographically anchored to signed `document.link`/`document.unlink`
+ * `blobRewraps` or the blob's verified signed write header, alongside at least
+ * one directly verified container path.
  */
 export function assertBlobWrapScopeVerified(input: {
   authorization: DocumentWriterProjectionAuthorization;
   binding: BlobAttachmentSummary;
   documentId: string;
+  verifiedWriteTargets?: VerifiedBlobKekTargets | undefined;
   writerProjection?: DocumentWriterProjectionResponse | undefined;
 }): void {
   const targets = input.binding.contentKeyBundle.targets.filter(
@@ -98,6 +154,7 @@ export function assertBlobWrapScopeVerified(input: {
   const linkedContainerIds = verifiedDocManifest
     ? new Set(verifiedDocManifest.state.linkedContainerIds)
     : null;
+  let signedTargetKeys: Set<string> | undefined;
   let verifiedCount = 0;
   for (const target of targets) {
     const path = input.authorization.containerPathByManifestHash.get(
@@ -117,13 +174,19 @@ export function assertBlobWrapScopeVerified(input: {
       verifiedCount += 1;
       continue;
     }
+    signedTargetKeys ??= collectSignedTargetTupleKeys({
+      authorization: input.authorization,
+      binding: input.binding,
+      verifiedWriteTargets: input.verifiedWriteTargets,
+      writerProjection: input.writerProjection,
+    });
     if (
-      !isVerifiedInaccessibleSiblingTarget({
+      !isSignedInaccessibleSiblingTarget({
         accessibleContainerIds,
         authorization: input.authorization,
         linkedContainerIds,
+        signedTargetKeys,
         target,
-        writerProjection: input.writerProjection,
       })
     ) {
       throw new ProjectionDependencyUnavailableError(

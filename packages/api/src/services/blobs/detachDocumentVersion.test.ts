@@ -252,5 +252,5 @@ test("bind refuses uncommitted counters on a peer owned by another user", async 
         ]),
       },
     }),
-  ).rejects.toMatchObject({ status: 409 });
+  ).rejects.toMatchObject({ status: 400 });
 }, 20_000);
