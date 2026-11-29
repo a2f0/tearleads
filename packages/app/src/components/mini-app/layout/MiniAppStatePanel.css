@@ -1,5 +1,9 @@
-/* Fills whatever surface hosts it: flex-grows inside a flex column (the
-   mini-app root) and takes the full height of a block scroll region. */
+/* Fills whatever surface hosts it: flex-grows to take the remaining space
+   inside a flex column (the mini-app root, or a panel below a toolbar or
+   header), and takes the full height of a block scroll region when it is that
+   region's only child. Keeping `min-height: 100%` off sibling panels stops a
+   panel below a toolbar or header from sizing to the whole container and
+   overflowing into an empty scrollbar. */
 .mini-app-state-panel {
   display: flex;
   flex: 1 1 auto;
@@ -10,10 +14,16 @@
   align-self: stretch;
   box-sizing: border-box;
   min-width: 0;
-  min-height: 100%;
   padding: var(--space-md);
   text-align: center;
   animation: mini-app-state-panel-enter 240ms ease-out both;
+}
+
+/* `:where()` keeps specificity at (0,1,0), matching `.mini-app-state-panel`,
+   so callers such as OnboardingStepPanel keep outranking it regardless of
+   stylesheet load order. */
+.mini-app-state-panel:where(:only-child) {
+  min-height: 100%;
 }
 
 /* Hold a progress state back briefly, so a phase that resolves at once never
