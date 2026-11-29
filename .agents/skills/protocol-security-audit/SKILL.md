@@ -134,9 +134,8 @@ multi-agent runtime) can spawn parallel read-only subagents, dispatch one
 read-only subagent per slice in parallel. Each prompt is the shared brief from
 [`references/auditor-brief.md`](references/auditor-brief.md) with its
 placeholders filled, followed by that slice's section. Verify each report as it
-arrives (step 3) instead of waiting for all of them. Keep durable audit notes,
-probes, and reports outside the repository checkout (for example, in the
-harness's private artifact/scratch directory or a `mktemp -d` folder).
+arrives (step 3) instead of waiting for all of them, keeping durable notes and
+probes in the private directory outside the checkout from step 1.2.
 
 When the harness caps children or runs them synchronously (Hermes one-shot
 `hermes -z` allows two delegate children per run through
@@ -156,7 +155,7 @@ skipped; never skip one silently.
 Slice findings over-report and mislabel reachability. Nothing reaches the
 report without a second look.
 
-- Work High and parity findings first.
+- Work High, parity, and data-integrity (C) findings first.
 - Re-read the cited code on the real production call path. Confirm option
   defaults at the call site, not only in the helper; an omitted option such as
   `authorizationMembership` silently takes the verifier's default.
@@ -167,8 +166,9 @@ report without a second look.
   modules by absolute path, `cd` into the owning package directory, and run
   `<repo-root>/node_modules/.bin/agent-tool run -- bun test <absolute path>`
   so workspace imports and package-local `bunfig.toml` preloads (such as PGlite
-  schema setup in `packages/api`) resolve cleanly. Avoid `bun --cwd <pkg> test`
-  for single-file probes when that invokes the package's full `"test"` script.
+  schema setup in `packages/api`) resolve cleanly. Avoid
+  `bun run --cwd <pkg> test` for single-file probes, which runs the package's
+  full `"test"` script.
   Reuse the `packages/crypto/src/keying/**/*.testFixtures.ts` modules and
   `packages/client-sdk/test/helpers/`. Never add probe files to the checkout.
   Read what a probe asserts: one that calls a helper directly proves less than
@@ -199,12 +199,13 @@ Label each surviving finding:
 
 Severity:
 
-- **High:** permanent lockout or silent corruption/loss of committed shared or
-  local data reachable by honest use or by any single writer, cross-tab or
-  transaction split-brain, or a key wrapped for an unauthorized recipient.
-- **Medium:** scoped data loss, silent drop or sync wedge under concurrency or
-  recovery, confidentiality steering or cache poisoning that needs a malicious
-  server, or lockout with a narrow trigger.
+- **High:** permanent lockout, cross-tab or transaction split-brain, or silent
+  corruption/loss of committed shared or local data reachable by honest use or
+  by any single writer, or a key wrapped for an unauthorized recipient.
+- **Medium:** scoped data loss, silent drop, split-brain, or sync wedge with a
+  narrow trigger or needing a malicious server, confidentiality steering or
+  cache poisoning that needs a malicious server, or lockout with a narrow
+  trigger.
 - **Low:** metadata or sibling-identifier leaks, incident-ledger integrity, or
   attacks that need a malicious server plus a colluding member.
 

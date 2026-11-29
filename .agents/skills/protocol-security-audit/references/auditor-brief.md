@@ -81,11 +81,11 @@ Confirmed-by-trace, Plausible); file:line evidence; the attacker precondition;
 a concrete step-by-step scenario; the impact; a suggested fix with a no-brick
 check; and whether it is model-shaped (a refusal rule, commit guard, lock,
 ordering, state-machine transition, or recovery rule that a TLA+ model could
-express). For model-shaped
-findings, identify existing coverage, recommended model fixes or additions,
-and validation still needed. Report defects or coverage gaps in the existing
-models even when no production bug is confirmed; distinguish model evidence
-from production evidence. Then give a short "checked and looked sound" list.
+express). For model-shaped findings, identify existing coverage, recommended
+model fixes or additions, and validation still needed. Report defects or
+coverage gaps in the existing models even when no production bug is confirmed;
+distinguish model evidence from production evidence. Then give a short
+"checked and looked sound" list.
 ```
 
 Default `<EXCLUSIONS>`: equivocation and split view; cold-start rollback on a

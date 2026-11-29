@@ -80,7 +80,8 @@ invocation may only establish the baseline; `resume` continues the queue.
 - **Preserved capabilities, named.** End-to-end opacity of content; client
   verification of access and key state against signed artifacts; signed write
   headers on every content record; fail-closed verification in both directions
-  (the two invariants of `protocol-security-audit`); the no-brick rule;
+  and end-to-end data integrity (invariants A, B, and C of
+  `protocol-security-audit`); the no-brick rule;
   offline and local-first operation with durable intents; convergence under
   lossy hints; revocation by principal and container rotation; anti-rollback
   checkpoints; verifiable purge proofs; bounded pagination for arbitrarily

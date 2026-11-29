@@ -169,7 +169,7 @@ Auditors over-report and mislabel reachability. Nothing reaches the confirmed
 findings on an auditor's word alone. Verify at most two distinct candidate
 root causes per default batch; preserve the rest as pending for resume.
 
-- Work High and parity findings first.
+- Work High, parity, and data-integrity (C) findings first.
 - Re-read the cited code on the real production call path. Confirm option
   defaults at the call site, not only in the helper; an omitted option such as
   `authorizationMembership` silently takes the verifier's default.
@@ -181,8 +181,9 @@ root causes per default batch; preserve the rest as pending for resume.
   directory, and run
   `<repo-root>/node_modules/.bin/agent-tool run -- bun test <absolute path>`
   so workspace imports and package-local `bunfig.toml` preloads (such as PGlite
-  schema setup in `packages/api`) resolve cleanly. Avoid `bun --cwd <pkg> test`
-  for single-file probes when that invokes the package's full `"test"` script.
+  schema setup in `packages/api`) resolve cleanly. Avoid
+  `bun run --cwd <pkg> test` for single-file probes, which runs the package's
+  full `"test"` script.
   Reuse the `packages/crypto/src/keying/**/*.testFixtures.ts` modules and
   `packages/client-sdk/test/helpers/`. Never add probe files to the checkout.
   Re-run an auditor's probe yourself and read what it asserts: a probe that
@@ -215,12 +216,13 @@ Label each surviving finding:
 
 Severity:
 
-- **High:** permanent lockout or silent corruption/loss of committed shared or
-  local data reachable by honest use or by any single writer, cross-tab or
-  transaction split-brain, or a key wrapped for an unauthorized recipient.
-- **Medium:** scoped data loss, silent drop or sync wedge under concurrency or
-  recovery, confidentiality steering or cache poisoning that needs a malicious
-  server, or lockout with a narrow trigger.
+- **High:** permanent lockout, cross-tab or transaction split-brain, or silent
+  corruption/loss of committed shared or local data reachable by honest use or
+  by any single writer, or a key wrapped for an unauthorized recipient.
+- **Medium:** scoped data loss, silent drop, split-brain, or sync wedge with a
+  narrow trigger or needing a malicious server, confidentiality steering or
+  cache poisoning that needs a malicious server, or lockout with a narrow
+  trigger.
 - **Low:** metadata or sibling-identifier leaks, incident-ledger integrity, or
   attacks that need a malicious server plus a colluding member.
 

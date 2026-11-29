@@ -99,20 +99,19 @@ longer evidence files rather than omitting evidence; the coordinator saves it
 as report.md in your scratch directory. Do not write the report file
 yourself. If any file write is refused, carry that content in the final
 message instead of working around the refusal. For each finding give:
-a title; direction (A, B, C, or Parity); severity (High, Medium, Low) and confidence
-(Probed, Confirmed-by-trace, Plausible); file:line evidence; attacker precondition;
-a concrete step-by-step scenario; the impact; a suggested fix with a no-brick
-check; and whether it is model-shaped (a refusal rule, commit guard, lock,
-ordering, state-machine transition, or recovery rule that a TLA+ model could
-express). For model-shaped
-findings, identify existing coverage, recommended model fixes or additions,
-and validation still needed. Report defects or coverage gaps in the existing
-models even when no production bug is confirmed; distinguish model evidence
-from production evidence. Include the API/client verifier pairs and route
-bindings checked so later slices need not repeat them. End with short lists
-of checked paths, refuted candidates, unchecked paths/models, and next steps.
-Open the message with candidate ids/severities, coverage status, and the
-next step.
+a title; direction (A, B, C, or Parity); severity (High, Medium, Low) and
+confidence (Probed, Confirmed-by-trace, Plausible); file:line evidence;
+attacker precondition; a concrete step-by-step scenario; the impact; a
+suggested fix with a no-brick check; and whether it is model-shaped (a refusal
+rule, commit guard, lock, ordering, state-machine transition, or recovery rule
+that a TLA+ model could express). For model-shaped findings, identify existing
+coverage, recommended model fixes or additions, and validation still needed.
+Report defects or coverage gaps in the existing models even when no production
+bug is confirmed; distinguish model evidence from production evidence. Include
+the API/client verifier pairs and route bindings checked so later slices need
+not repeat them. End with short lists of checked paths, refuted candidates,
+unchecked paths/models, and next steps. Open the message with candidate
+ids/severities, coverage status, and the next step.
 ```
 
 Default `<EXCLUSIONS>`: equivocation and split view; cold-start rollback on a
