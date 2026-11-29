@@ -178,11 +178,6 @@
   gap: var(--space-xs);
 }
 
-.explorer-folder-icon {
-  flex: 0 0 auto;
-  opacity: var(--opacity-icon);
-}
-
 .explorer-sidebar-row--section {
   padding-right: var(--space-sm);
 }
@@ -195,8 +190,8 @@
   text-transform: uppercase;
 }
 
-/* `.explorer-sync-badge` lives in mini-apps/shared/explorer-items/ExplorerItemList.css.
-   A detail header pins the badge to its trailing edge, so the title beside it
+/* `.mini-app-item-sync-badge` lives in MiniAppItemView.css. A detail header
+   pins the badge to its trailing edge, so the title beside it
    truncates and the glyph reaches the panel's right edge. Matching the title's
    line box centres the dot on the first line rather than on the header block,
    whose second line is the subtitle. Descendant rather than child selector: the
@@ -295,25 +290,9 @@
   min-height: 0;
 }
 
-/* `.explorer-item-row-button`, `.explorer-item-name`, and `.explorer-item-icon`
-   live in mini-apps/shared/explorer-items/ExplorerItemList.css so Explorer and
-   Favorites stay visually identical. */
-.explorer-blob-browser-row-button,
-.explorer-blob-reference-row-button {
-  display: block;
-  width: 100%;
-  min-width: 0;
-  padding: 0;
-  border: none;
-  background: transparent;
-  color: inherit;
-  font: inherit;
-  text-align: left;
-  cursor: pointer;
-}
-
-/* The column sort button and the folded sort menu are the shared table controls
-   (see MiniAppTableSort.css). */
+/* Row buttons, inline name+icon rows, item icons, and routed icon/avatar
+   sizing are shared across mini-apps (see MiniAppItemView.css). The column
+   sort button and the folded sort menu live in MiniAppTableSort.css. */
 
 .explorer-info-inline-action {
   align-self: flex-start;
@@ -409,35 +388,4 @@
 :root[data-navigation-mode="routed"] .explorer-node-spacer {
   width: 1.75rem;
   height: 100%;
-}
-
-/*
- * The mark inside those rows. Raising the row to the touch target left every
- * leading glyph on its dense `size={16}` attribute, so a folder or note read as
- * a small bullet adrift in a 44px row rather than as the row's subject.
- * `--control-icon-size` (24px) is the shared touch glyph size the app bar,
- * menus, and the blob thumbnail already take — see the token's note in
- * @tearleads/ui's styles.routed.css — and author CSS outranks the width/height
- * presentation attribute Phosphor renders, so no call site changes. The two row
- * scopes cover every one: the sidebar tree row, and `.explorer-item-name`, the
- * leading visual of the container item list and of the linked-container rows in
- * the info panels. Both are centered flex boxes in a `vertical-align: middle`
- * cell, so nothing has to be re-centered.
- *
- * Scoped rather than `.explorer-item-icon` alone: the compact (folded) row
- * promotes that same icon to a 32px summary visual, which is already larger.
- * Direct children only: a large row wraps the visual in the shared large-row
- * square (MiniAppItemView.css), which sizes it instead.
- */
-:root[data-navigation-mode="routed"]
-  .explorer-sidebar-item
-  .explorer-folder-icon {
-  width: var(--control-icon-size);
-  height: var(--control-icon-size);
-}
-
-:root[data-navigation-mode="routed"] .explorer-sidebar-item .document-avatar {
-  width: var(--control-icon-size);
-  height: var(--control-icon-size);
-  font-size: calc(var(--control-icon-size) * 0.6);
 }

@@ -75,13 +75,20 @@ function SearchResultNameContent(props: {
   return (
     <button
       {...keyboardProps}
-      className="search-result-row-button"
+      className="mini-app-item-row-button search-result-row-button"
       data-document-local-id={row.localId}
       onClick={() => props.onOpenDocument(row)}
       type="button"
     >
-      <span className="search-result-primary">
-        <span className="search-result-visual">
+      <span className="mini-app-item-summary search-result-primary">
+        <span
+          className={classNames(
+            "mini-app-item-summary-visual",
+            props.visualSize === "summary" &&
+              "mini-app-item-summary-visual--summary",
+            "search-result-visual",
+          )}
+        >
           {renderSharedItemRowVisual(
             {
               avatarUrlByLocalId: props.avatarUrlByLocalId,
@@ -91,7 +98,7 @@ function SearchResultNameContent(props: {
             props.visualSize,
           )}
         </span>
-        <span className="search-result-copy">
+        <span className="mini-app-item-summary-copy search-result-copy">
           <SearchHighlightedText
             className="search-result-title"
             segments={row.titleSegments}
@@ -130,8 +137,11 @@ function renderSearchDetailCell(
     case "folder":
       return (
         <MiniAppTableCell key="folder" title={folderPath}>
-          <span className="search-result-folder">
-            <ContainerIcon icon={folderNode?.icon} />
+          <span className="mini-app-item-row-name search-result-folder">
+            <ContainerIcon
+              className="mini-app-item-icon mini-app-item-icon--inline"
+              icon={folderNode?.icon}
+            />
             <span className="search-result-folder-path">{folderPath}</span>
             {row.linkedContainerCount > 1 ? (
               <span className="search-result-linked-badge">

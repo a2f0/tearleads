@@ -31,6 +31,7 @@ import {
   type SharedWithMeDetailColumnId,
   useSharedWithMeColumns,
 } from "./sharedWithMeColumns";
+import "../../../components/mini-app/item-view/MiniAppItemView.css";
 
 interface RowParams {
   changing: boolean;
@@ -43,14 +44,26 @@ interface RowParams {
   selected: boolean;
 }
 
-function RowIcon({ row, size }: { row: SharedWithMeRow; size: number }) {
+function RowIcon({
+  row,
+  variant,
+}: {
+  row: SharedWithMeRow;
+  variant: "inline" | "summary";
+}) {
   const Icon = row.kind === "folder" ? FolderIcon : BuildingOfficeIcon;
   return (
     <Icon
       aria-hidden="true"
-      className="shared-with-me-icon"
+      className={classNames(
+        "mini-app-item-icon",
+        variant === "inline"
+          ? "mini-app-item-icon--inline"
+          : "mini-app-item-icon--summary",
+        "shared-with-me-icon",
+      )}
       focusable="false"
-      size={size}
+      size={variant === "inline" ? 16 : 32}
     />
   );
 }
@@ -67,8 +80,8 @@ function RowName({
 }: Pick<RowParams, "onOpenFolder" | "row"> & { showIcon: boolean }) {
   const name = rowDisplayName(row);
   const content = (
-    <span className="shared-with-me-name">
-      {showIcon ? <RowIcon row={row} size={16} /> : null}
+    <span className="mini-app-item-row-name shared-with-me-name">
+      {showIcon ? <RowIcon row={row} variant="inline" /> : null}
       <MiniAppTableText title={name}>{name}</MiniAppTableText>
     </span>
   );
@@ -123,7 +136,7 @@ function RowCells(params: RowParams) {
           label: SHARED_WITH_ME_DETAIL_COLUMN_LABELS[id],
           ...rowDetail(row, id, changing),
         }))}
-        visual={<RowIcon row={row} size={32} />}
+        visual={<RowIcon row={row} variant="summary" />}
       />
     );
   }

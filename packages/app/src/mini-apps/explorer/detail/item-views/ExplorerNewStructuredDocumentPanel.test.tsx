@@ -176,3 +176,28 @@ test("ExplorerInfoContainerRow keeps its row actions kebab keyboard-tabbable", (
   const kebab = view.getByRole("button", { name: "Actions for Projects" });
   expect(kebab.tabIndex).toBe(0);
 });
+
+test("ExplorerInfoContainerRow applies shared inline item row and icon classes", () => {
+  const view = render(
+    <ul>
+      <ExplorerInfoContainerRow
+        actions={[
+          getGoToContainerAction({
+            available: true,
+            containerId: "folder-1",
+            setSelectedId: () => {},
+          }),
+        ]}
+        containerId="folder-1"
+        icon={null}
+        label="Projects"
+      />
+    </ul>,
+  );
+  expect(
+    view.container.querySelector(".mini-app-item-row-name"),
+  ).not.toBeNull();
+  const icon = view.container.querySelector(".explorer-folder-icon");
+  expect(icon?.classList.contains("mini-app-item-icon")).toBe(true);
+  expect(icon?.classList.contains("mini-app-item-icon--inline")).toBe(true);
+});

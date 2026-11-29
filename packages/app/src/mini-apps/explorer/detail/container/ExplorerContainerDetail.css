@@ -5,5 +5,5 @@
 }
 
 /* The item list's summary cell and row-button styles live in
-   mini-apps/shared/explorer-items/ExplorerItemList.css so Explorer and
-   Favorites stay visually identical. */
+   MiniAppItemView.css and mini-apps/shared/explorer-items/ExplorerItemList.css
+   so Explorer, Favorites, and Search stay visually identical. */

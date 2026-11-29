@@ -1,5 +1,6 @@
 .document-avatar {
   --document-avatar-size: 32px;
+  --document-avatar-glyph-ratio: 0.6;
 
   display: inline-flex;
   flex: 0 0 auto;
@@ -13,7 +14,10 @@
   border-radius: 50%;
   background: var(--color-muted);
   color: var(--color-dark);
-  font-size: calc(var(--document-avatar-size) * 0.6);
+  font-size: calc(
+    var(--document-avatar-size) *
+    var(--document-avatar-glyph-ratio)
+  );
 }
 
 /* Pixel sizes match virtualized row/list visual slots across both shells. */

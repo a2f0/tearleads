@@ -1,7 +1,142 @@
-/* The row views every item list shares (see miniAppItemView.ts). A list opts
-   in by stamping `data-item-view` on its frame, or on any ancestor of it, and
-   wrapping each row's leading visual in `.mini-app-item-thumb`. The dense
-   `rows` view needs nothing here: each list sizes its own small visual. */
+/* Shared item-view tokens and row/visual primitives (see miniAppItemView.ts).
+   A list opts in by stamping `data-item-view` ("rows" | "large-rows" | "grid")
+   on its frame, or on any ancestor of it, and using these shared classes so
+   every mini-app draws the same icon sizes, opacity, and row alignment across
+   all three views. */
+
+/* Theme-derived tokens for all three item views. Every value derives from the
+   theme's foreground (`currentColor`), icon opacity (`--opacity-icon`), control
+   icon size (`--control-icon-size`), spacing, and border tokens so Light, Dark,
+   Dusk, windowed, and routed layouts stay in sync without per-mini-app rules.
+   A theme (`:root[data-theme="..."]`) or layout tier can override any token. */
+:root {
+  --mini-app-item-icon-color: currentColor;
+  --mini-app-item-icon-opacity: var(--opacity-icon, 0.6);
+
+  /* Regular (`rows`) view: inline glyphs floor at 16px and row visuals
+     (avatars, blob thumbnails) floor at 20px in windowed mode (where 1rem is
+     ~13px under the monospace quirk), and both promote to the theme's touch
+     `--control-icon-size` (1.5rem / 24px) in routed mode. Folded two-line
+     summary rows use the 32px summary slot. */
+  --mini-app-item-icon-size-row: max(16px, var(--control-icon-size, 1rem));
+  --mini-app-item-visual-size-row: max(20px, var(--control-icon-size, 1rem));
+  --mini-app-item-icon-size-summary: 32px;
+
+  /* Large-row (`large-rows`) view: 80px square ceiling, kept in sync with
+     MINI_APP_LARGE_ROW_HEIGHT (96px) in miniAppItemView.ts (square plus two
+     cell paddings and the row's bottom border). */
+  --mini-app-item-icon-size-large-row: 80px;
+
+  /* Grid (`grid`) view: square visual above a tile's label (MiniAppItemGrid). */
+  --mini-app-item-icon-size-grid: 4rem;
+}
+
+/* An item-view table or grid frame fills the remaining pane below its header
+   or toolbar. */
+.mini-app-table-frame[data-item-view] {
+  flex: 1;
+}
+
+/* The name-cell button keeps real button semantics while the row's own
+   `onActivate` click handler owns the full-row hit area (see MiniAppTableRow).
+   Deliberately not an absolutely positioned ::after overlay anchored to `<tr>`:
+   WebKit does not make a table row a containing block, so such an overlay
+   resolved against the scroll frame and captured every tap for the last row. */
+.mini-app-item-row-button {
+  display: block;
+  width: 100%;
+  min-width: 0;
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+/* Single-line icon + label row content (item names, folder references, sidebar
+   and linked-container rows). */
+.mini-app-item-row-name {
+  display: flex;
+  align-items: center;
+  gap: var(--space-xs);
+  min-width: 0;
+}
+
+/* Leading visual beside a single- or multi-line text stack (folded Explorer
+   rows and Search result rows across both row views). Vertically centers the
+   copy beside the visual, including in `large-rows`. */
+.mini-app-item-summary {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+  gap: var(--space-sm);
+  min-width: 0;
+}
+
+.mini-app-item-summary-visual {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+/* A folded summary row reserves a square at the summary icon size; in
+   `large-rows` the shared `.mini-app-item-thumb` sizes itself instead. */
+.mini-app-item-summary-visual--summary {
+  width: var(--mini-app-item-icon-size-summary);
+  height: var(--mini-app-item-icon-size-summary);
+}
+
+[data-item-view="large-rows"] .mini-app-item-summary-visual--summary {
+  width: auto;
+  height: auto;
+}
+
+.mini-app-item-summary-copy {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-2xs);
+  min-width: 0;
+}
+
+/* Every item-view glyph (document, folder, blob type, shared-with-me) shares
+   the theme-derived foreground and opacity. */
+.mini-app-item-icon {
+  flex: 0 0 auto;
+  color: var(--mini-app-item-icon-color);
+  opacity: var(--mini-app-item-icon-opacity);
+}
+
+/* Regular (`rows`) view and inline item references (folder columns, sidebar
+   tree rows, linked-container rows, Shared with Me). Author CSS outranks the
+   presentation width/height attributes Phosphor renders. */
+.mini-app-item-icon--inline {
+  width: var(--mini-app-item-icon-size-row);
+  height: var(--mini-app-item-icon-size-row);
+}
+
+.document-avatar.mini-app-item-avatar--inline {
+  --document-avatar-size: var(--mini-app-item-visual-size-row);
+}
+
+/* Folded two-line summary visual in regular (`rows`) view. */
+.mini-app-item-icon--summary {
+  width: var(--mini-app-item-icon-size-summary);
+  height: var(--mini-app-item-icon-size-summary);
+}
+
+.document-avatar.mini-app-item-avatar--summary {
+  --document-avatar-size: var(--mini-app-item-icon-size-summary);
+}
+
+/* Hit/tooltip target around a shared per-object sync glyph. */
+.mini-app-item-sync-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 auto;
+}
 
 .mini-app-item-thumb {
   display: inline-flex;
@@ -10,8 +145,8 @@
   justify-content: center;
 }
 
-/* Large rows. MINI_APP_LARGE_ROW_HEIGHT (96px) budgets an 80px square plus the
-   cell's block padding and its bottom border.
+/* Large rows. MINI_APP_LARGE_ROW_HEIGHT (96px) budgets the large-row square
+   plus the cell's block padding and its bottom border.
 
    The square is capped at what the row has left to give, because the pitch is
    a fixed pixel count while the cell padding is not: a reader whose browser
@@ -27,17 +162,21 @@
 [data-item-view="large-rows"] {
   /* Width for a table column that holds only the square (the Blob Browser's
      identity column); it does not depend on the row height. */
-  --mini-app-item-thumb-column-width: calc(80px + 2 * var(--space-sm));
+  --mini-app-item-thumb-column-width: calc(
+    var(--mini-app-item-icon-size-large-row) +
+    2 *
+    var(--space-sm)
+  );
 }
 
 [data-item-view="large-rows"] .mini-app-item-thumb {
   --mini-app-item-thumb-size: min(
-    80px,
+    var(--mini-app-item-icon-size-large-row),
     calc(
       var(--mini-app-virtual-row-height) -
       2 *
       var(--info-table-cell-padding) -
-      1px
+      var(--border-width)
     )
   );
   width: var(--mini-app-item-thumb-size);
@@ -51,10 +190,11 @@
   height: 100%;
 }
 
-/* An avatar draws its no-image fallback glyph at 1em; scale it with the circle at
-   the ratio the avatar's own size variants use. */
+/* An avatar derives its fallback glyph size from `--document-avatar-size`
+   (DocumentAvatarImage.css), so setting the token scales circle and glyph
+   together. */
 [data-item-view="large-rows"] .mini-app-item-thumb > .document-avatar {
-  font-size: calc(var(--mini-app-item-thumb-size) * 0.6);
+  --document-avatar-size: var(--mini-app-item-thumb-size);
 }
 
 /* Every row takes the large pitch, over the routed touch floor, the dense

@@ -15,6 +15,7 @@ import { classNames } from "../../../../components/shared/classNames";
 import { MiniAppRowActionsKebab } from "../../../shared/list-panel/MiniAppListPanel";
 import { EXPLORER_LABELS } from "../../labels";
 import { ExplorerContainerIcon } from "../../shared/ExplorerContainerIcon";
+import "../../../../components/mini-app/item-view/MiniAppItemView.css";
 
 export interface ExplorerInfoContainerAction {
   disabled?: boolean | undefined;
@@ -81,9 +82,12 @@ export function ExplorerInfoContainerRow(params: {
       onContextMenu={openMenu}
       selected={contextMenu !== null}
     >
-      <span className="explorer-item-name" title={params.containerId}>
+      <span
+        className="mini-app-item-row-name explorer-item-name"
+        title={params.containerId}
+      >
         <ExplorerContainerIcon
-          className="explorer-folder-icon"
+          className="mini-app-item-icon mini-app-item-icon--inline explorer-folder-icon"
           icon={params.icon}
         />
         <MiniAppRowStack>

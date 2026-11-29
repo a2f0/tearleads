@@ -19,6 +19,7 @@ import {
   EXPLORER_SIDEBAR_ROW_HEIGHT,
   type ExplorerTreeEntry,
 } from "./explorerTreeModel";
+import "../../../components/mini-app/item-view/MiniAppItemView.css";
 
 export interface ExplorerSidebarRowProps {
   activeContainerId: string | null;
@@ -121,7 +122,7 @@ function ExplorerTreeContainerRow(
       >
         <FolderGlyph
           aria-hidden="true"
-          className="explorer-folder-icon"
+          className="mini-app-item-icon mini-app-item-icon--inline explorer-folder-icon"
           data-container-icon={folderIcon.containerIcon}
           data-icon={folderIcon.name}
           focusable="false"

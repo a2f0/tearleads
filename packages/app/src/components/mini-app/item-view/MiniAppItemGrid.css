@@ -81,11 +81,12 @@
   opacity: var(--opacity-disabled);
 }
 
-/* Square, and the whole of the tile above its name. Whatever it holds fills
-   it, as in a large row. */
+/* Square, and the whole of the tile above its name. Sized from the shared
+   grid-view icon token (MiniAppItemView.css); whatever it holds fills it, as
+   in a large row. */
 .mini-app-item-tile-visual {
-  width: 4rem;
-  height: 4rem;
+  width: var(--mini-app-item-icon-size-grid, 4rem);
+  height: var(--mini-app-item-icon-size-grid, 4rem);
 }
 
 .mini-app-item-tile-visual > * {
@@ -94,7 +95,7 @@
 }
 
 .mini-app-item-tile-visual > .document-avatar {
-  font-size: 2.4rem;
+  --document-avatar-size: var(--mini-app-item-icon-size-grid, 4rem);
 }
 
 /* Two lines of name at most, centred under the square. */

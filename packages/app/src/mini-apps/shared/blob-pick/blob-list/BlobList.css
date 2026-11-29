@@ -1,11 +1,8 @@
 /* Styles for the shared blob-list surface. Self-contained so the surface renders
-   correctly in a mini-app (e.g. Notes) that never loads Explorer.css. A few rules
-   below intentionally mirror Explorer.css: the row classes are also used by the
-   Explorer's own tables, whose rules stay in Explorer.css, and duplicating the
-   identical declarations here keeps the shared surface independent. Only global
-   design tokens (from @tearleads/ui) are referenced. The sort controls are the
-   shared table ones (see MiniAppTableSort.css), which every table already loads
-   through the shared table components. */
+   correctly in a mini-app (e.g. Notes) that never loads Explorer.css. Base row
+   buttons, item icons, and item-view tokens come from MiniAppItemView.css
+   (loaded through MiniAppItemThumb); sort controls come from
+   MiniAppTableSort.css. */
 
 .explorer-blob-browser-screen {
   display: flex;
@@ -16,46 +13,27 @@
   min-height: 0;
 }
 
-/* The identity-cell button keeps real button semantics; the row-wide hit area is
-   the row's own `onActivate` click handler (see MiniAppTableRow) rather than an
-   absolutely positioned ::after overlay — WebKit does not make a relatively
-   positioned table row a containing block, so such an overlay resolved against
-   the scroll frame and the last row's covered the whole list, sending every iOS
-   tap to the bottom row. */
-.explorer-blob-browser-row-button {
-  display: block;
-  width: 100%;
-  min-width: 0;
-  padding: 0;
-  border: none;
-  background: transparent;
-  color: inherit;
-  font: inherit;
-  text-align: left;
-  cursor: pointer;
-}
-
 /* A folded row promotes the identity button to the summary's leading visual,
    where it is sized by its thumbnail rather than stretched across a column.
 
-   Flex, not the block above: a block button lays its inline-flex thumbnail on a
-   text baseline, and the strut's descent then hangs ~17px of empty line box under
-   the square. That padding is invisible, but it is real height — it pushed the
-   folded row past the fixed pitch the virtualization math budgets for it, which
-   shows up as rows drifting out of step with the scroll spacers rather than as a
-   visibly broken row. Flex has no line box, so the button is exactly its
-   thumbnail. */
-.explorer-blob-browser-row-button--compact {
+   Flex, not the shared block row-button rule: a block button lays its
+   inline-flex thumbnail on a text baseline, and the strut's descent then hangs
+   ~17px of empty line box under the square. That padding is invisible, but it
+   is real height — it pushed the folded row past the fixed pitch the
+   virtualization math budgets for it, which shows up as rows drifting out of
+   step with the scroll spacers rather than as a visibly broken row. Flex has
+   no line box, so the button is exactly its thumbnail. */
+.mini-app-item-row-button.explorer-blob-browser-row-button--compact {
   display: flex;
   width: auto;
 }
 
 /* Blob identity cell: a compact thumbnail (image blobs) or file-type icon
-   (everything else) sized to sit within the fixed compact row height. The box
+   (everything else) sized from the shared regular-row visual token. The box
    itself is the shared `.mini-app-item-thumb` square. */
 .explorer-blob-browser-thumb {
-  width: 1.5rem;
-  height: 1.5rem;
+  width: var(--mini-app-item-visual-size-row, 20px);
+  height: var(--mini-app-item-visual-size-row, 20px);
 }
 
 /* A folded row spends its whole height on the thumbnail, so the blob reads as the
@@ -100,10 +78,6 @@
   height: 100%;
   object-fit: cover;
   border: var(--border);
-}
-
-.explorer-blob-browser-thumb-icon {
-  opacity: var(--opacity-icon);
 }
 
 /* The grid view's not-selectable hint wraps a disabled tile (see

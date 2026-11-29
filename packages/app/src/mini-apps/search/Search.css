@@ -146,47 +146,8 @@
   flex: 1 1 0;
 }
 
-.search-item-table-wrap,
-.search-item-grid-frame {
-  flex: 1;
-}
-
-.search-result-row-button {
-  display: block;
-  width: 100%;
-  min-width: 0;
-  padding: 0;
-  border: none;
-  background: transparent;
-  color: inherit;
-  font: inherit;
-  text-align: left;
-  cursor: pointer;
-}
-
-.search-result-primary {
-  display: flex;
-  align-items: flex-start;
-  gap: var(--space-sm);
-  min-width: 0;
-}
-
-.search-result-visual {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  flex: 0 0 auto;
-  margin-top: 0.1rem;
-}
-
-.search-result-copy {
-  display: flex;
-  flex-direction: column;
-  gap: 0.1rem;
-  min-width: 0;
-  flex: 1 1 auto;
-}
-
+/* Row button, primary visual+copy alignment, item icons, frame flex, and sync
+   badge layout all come from the shared MiniAppItemView.css primitives. */
 .search-result-title {
   overflow: hidden;
   text-overflow: ellipsis;
@@ -213,16 +174,9 @@
   opacity: var(--opacity-muted);
 }
 
-.search-result-folder {
+.mini-app-item-row-name.search-result-folder {
   display: inline-flex;
-  align-items: center;
-  gap: var(--space-2xs);
-  min-width: 0;
   max-width: 100%;
-}
-
-.search-result-folder > svg {
-  flex: 0 0 auto;
 }
 
 .search-result-folder-path {
@@ -251,11 +205,4 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-}
-
-.search-sync-badge {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  flex: 0 0 auto;
 }
