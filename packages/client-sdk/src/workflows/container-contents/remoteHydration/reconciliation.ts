@@ -405,6 +405,7 @@ export async function reconcileLocalOnlySystemContainers(input: {
   // the verified session root also accept a durable `verified_session_roots`
   // role on cold start so post-merge folds complete without re-listing children.
   const isUnderSessionRoot =
+    Boolean(state.runtime.auth.rootContainerId) &&
     remoteSystemState.container.parentId === state.runtime.auth.rootContainerId;
   const hasPreAuth = candidates.some(
     (candidate) => candidate.container.organizationId === "",

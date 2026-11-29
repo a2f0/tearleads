@@ -6,7 +6,10 @@ import {
   hydrateContainerParentLanes,
 } from "./remoteContainers/remoteContainerPageHydration";
 import { describeRemoteContainerHydration } from "./remoteHydrationLog";
-import { acknowledgedRootNeedsVerification } from "./rootFold/reconciliationTargets";
+import {
+  acknowledgedRootNeedsVerification,
+  sessionRootChildLaneNeedsVerification,
+} from "./rootFold/reconciliationTargets";
 import type {
   QueueContainerParentLane,
   ReconnectCrawl,
@@ -51,6 +54,35 @@ async function finishRemoteHydration(input: {
   }
 }
 
+async function resolveForcedVerificationListings(
+  state: RemoteContainerHydrationState,
+  isCurrent: (() => boolean) | undefined,
+): Promise<{
+  readonly forceFullChildParentId: string | null;
+  readonly forceFullRootListing: boolean;
+} | null> {
+  const organizationId = state.runtime.auth.organizationId;
+  const needsRootVerification = acknowledgedRootNeedsVerification(state);
+  const childVerificationRootId = sessionRootChildLaneNeedsVerification(state);
+  if (
+    !organizationId ||
+    (!needsRootVerification && childVerificationRootId === null)
+  ) {
+    return { forceFullChildParentId: null, forceFullRootListing: false };
+  }
+  const isPaused = await loadPausedContainerFilter(state);
+  if (!canHydrateRemoteContainers(state) || isCurrent?.() === false) {
+    return null;
+  }
+  if (isPaused({ organizationId, parentId: null, systemSlot: null })) {
+    return { forceFullChildParentId: null, forceFullRootListing: false };
+  }
+  return {
+    forceFullChildParentId: childVerificationRootId,
+    forceFullRootListing: needsRootVerification,
+  };
+}
+
 // Distinct correlation IDs prevent an acknowledged crawl joining an older in-flight HTTP listing.
 let reconnectSequence = 0;
 
@@ -70,29 +102,20 @@ export async function hydrateRemoteContainers(input: {
     return 0;
   }
 
-  const organizationId = state.runtime.auth.organizationId;
-  const isPaused = organizationId
-    ? await loadPausedContainerFilter(state)
-    : null;
-  if (!canHydrateRemoteContainers(state) || input.isCurrent?.() === false) {
-    return 0;
-  }
+  const forcedListings = await resolveForcedVerificationListings(
+    state,
+    input.isCurrent,
+  );
+  if (!forcedListings) return 0;
 
   const seenContainerObservations = new Map<string, string>();
   const containerIdsBeforeHydration = new Set(state.containersById.keys());
   const childIdsByParentId = createContainerChildIndex(state.containersById);
-  const forceFullRootListing =
-    Boolean(organizationId) &&
-    !isPaused?.({
-      organizationId: organizationId ?? "",
-      parentId: null,
-      systemSlot: null,
-    }) &&
-    acknowledgedRootNeedsVerification(state);
   const { lanes, queueParentLane, unmarkSkippedParentLane } =
     createContainerParentHydrationQueue({
       containerIds: state.containersById.keys(),
-      forceFullRootListing,
+      forceFullChildParentId: forcedListings.forceFullChildParentId,
+      forceFullRootListing: forcedListings.forceFullRootListing,
       parentIds: input.parentIds,
       resetAllLaneWatermarks: input.resetAllLaneWatermarks,
       resetRootLaneWatermark: input.resetRootLaneWatermark,

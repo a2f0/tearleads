@@ -7,6 +7,7 @@ import type { ContainerContentsPersistence } from "../../../workflows/container-
 import { rememberDestinationRole } from "../../../workflows/container-contents/remoteHydration/destination/destinationRoleCache";
 import { createContainerContentsStoreState } from "../state";
 import type { ContainerContentsStoreSyncAgent } from "../syncAgent";
+import { findSystemContainerStateForRoot } from "./systemContainerLookup";
 import { finalizeCreatedSystemContainer } from "./systemContainerPostCreate";
 
 const ORG_ID = "org-1";
@@ -145,6 +146,12 @@ test("finalizeCreatedSystemContainer inserts locally without adoption when remot
       operation: "container.system.reconcile",
     },
   ]);
+  // A subsequent lookup with the verified root passed in must still refuse the
+  // foreign-signed remote target (even though it appeared earlier in Map order).
+  expect(
+    findSystemContainerStateForRoot(foreignFixture.state, SLOT, remoteRoot)
+      ?.container.id,
+  ).toBe("local-system");
 
   // Case 2: Uncached remote target -> refused, local candidate inserted, 0 incidents.
   const uncachedFixture = buildPostCreateFixture();

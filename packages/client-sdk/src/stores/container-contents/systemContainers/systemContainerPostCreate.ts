@@ -14,10 +14,7 @@ import type {
   ContainerState,
 } from "../syncAgent";
 import type { ContainerContentsStoreState } from "../types";
-import {
-  findRootContainerState,
-  findSystemContainerStateForRoot,
-} from "./systemContainerLookup";
+import { findRootContainerState } from "./systemContainerLookup";
 
 function findSystemContainerCreatedAfterRemoteHydrationTarget(
   state: ContainerContentsStoreState,
@@ -29,20 +26,24 @@ function findSystemContainerCreatedAfterRemoteHydrationTarget(
   }
 
   const currentRoot = findRootContainerState(state);
-  const remoteTarget = findSystemContainerStateForRoot(
-    state,
-    systemSlot,
-    currentRoot,
-  );
-  if (
-    !remoteTarget ||
-    remoteTarget.container.id === created.container.id ||
-    !isRemoteBackedContainerState(remoteTarget)
-  ) {
-    return null;
+  const organizationId =
+    currentRoot?.container.organizationId || state.runtime.auth.organizationId;
+  const expectedRootId =
+    currentRoot?.container.id ?? state.runtime.auth.rootContainerId;
+  for (const candidate of state.containersById.values()) {
+    const container = candidate.container;
+    if (
+      container.systemSlot !== systemSlot ||
+      container.id === created.container.id ||
+      !isRemoteBackedContainerState(candidate)
+    ) {
+      continue;
+    }
+    if (expectedRootId && container.parentId !== expectedRootId) continue;
+    if (organizationId && container.organizationId !== organizationId) continue;
+    return candidate;
   }
-
-  return remoteTarget;
+  return null;
 }
 
 function findCreatedSystemContainerRebaseRoot(input: {

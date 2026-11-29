@@ -3,8 +3,52 @@ import type {
   QueueContainerParentLane,
 } from "../types";
 
+function followUpUnwatermarkedLane(
+  parentId: string | null,
+  input: {
+    readonly forceFullChildParentId?: string | null | undefined;
+    readonly forceFullRootListing?: boolean | undefined;
+    readonly resetRootLaneWatermark?: boolean | undefined;
+  },
+): ContainerParentHydrationLane | null {
+  if (parentId !== null && parentId === input.forceFullChildParentId) {
+    // Unwatermarked full child listing guarantees unchanged system children
+    // under the session root still run verifyRemoteContainerDestination.
+    return {
+      membershipOnly: true,
+      parentId,
+      skipWatermarkWrite: true,
+      watermark: null,
+    };
+  }
+  if (parentId === null && input.forceFullRootListing) {
+    // Unwatermarked full root listing guarantees an unchanged acknowledged
+    // root still runs verifyRemoteContainerDestination (e.g. after upgrade
+    // or before cold-start stale-root / pre-login reconciliation).
+    return {
+      membershipOnly: true,
+      parentId,
+      rootMembershipSweepId: 1,
+      skipWatermarkWrite: true,
+      watermark: null,
+    };
+  }
+  if (parentId === null && input.resetRootLaneWatermark) {
+    return {
+      idsOnly: true,
+      membershipOnly: true,
+      parentId,
+      rootMembershipSweepId: 1,
+      skipWatermarkWrite: true,
+      watermark: null,
+    };
+  }
+  return null;
+}
+
 export function createContainerParentHydrationQueue(input: {
   containerIds: Iterable<string>;
+  forceFullChildParentId?: string | null | undefined;
   forceFullRootListing?: boolean | undefined;
   parentIds?: Iterable<string | null> | undefined;
   resetAllLaneWatermarks?: boolean | undefined;
@@ -39,34 +83,8 @@ export function createContainerParentHydrationQueue(input: {
       return;
     }
     lanes.push({ parentId });
-    if (parentId === null && input.forceFullRootListing) {
-      // Unwatermarked full root listing guarantees an unchanged acknowledged
-      // root still runs verifyRemoteContainerDestination (e.g. after upgrade
-      // or before cold-start stale-root / pre-login reconciliation).
-      lanes.push({
-        membershipOnly: true,
-        parentId,
-        rootMembershipSweepId: 1,
-        skipWatermarkWrite: true,
-        watermark: null,
-      });
-      return;
-    }
-    // Ordinary discovery refreshes also list the top-level lane from no
-    // watermark, for its membership alone. Request ids-only first so steady
-    // reconnects avoid resolving full summaries for already-held roots; the
-    // hydration loop falls back to a full membership listing only if a root is
-    // missing locally or gained a higher direct access level.
-    if (parentId === null && input.resetRootLaneWatermark) {
-      lanes.push({
-        idsOnly: true,
-        membershipOnly: true,
-        parentId,
-        rootMembershipSweepId: 1,
-        skipWatermarkWrite: true,
-        watermark: null,
-      });
-    }
+    const followUp = followUpUnwatermarkedLane(parentId, input);
+    if (followUp) lanes.push(followUp);
   };
 
   if (input.parentIds) {

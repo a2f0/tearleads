@@ -137,7 +137,14 @@ function matchesSystemContainerForRoot(input: {
   ) {
     return false;
   }
-  if (!rootState && hasRemoteContainerMetadataState(containerState)) {
+  const isSessionRootScope =
+    !rootState ||
+    (Boolean(state.runtime.auth.rootContainerId) &&
+      expectedRootId === state.runtime.auth.rootContainerId) ||
+    (!state.runtime.auth.rootContainerId &&
+      Boolean(organizationId) &&
+      organizationId === state.runtime.auth.defaultOrganizationId);
+  if (isSessionRootScope && hasRemoteContainerMetadataState(containerState)) {
     return isVerifiedSessionSystemContainer(
       state.runtime.infra.execSql,
       container,

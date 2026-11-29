@@ -348,3 +348,63 @@ test("cold start with durable verified_session_roots folds re-homed system twin 
     close();
   }
 });
+
+test("same-org metadata root (parentId null) still folds when auth.rootContainerId is null", async () => {
+  const execSql = (() => Promise.resolve([])) as ExecSql;
+  const metadataSlot = `sys_v1_${"m".repeat(43)}`;
+  const localMeta = await makeContainer({
+    id: "local-org-metadata",
+    organizationId: ORGANIZATION_ID,
+    parentId: null,
+    remote: false,
+    systemSlot: metadataSlot,
+  });
+  const remoteMeta = await makeContainer({
+    id: "remote-org-metadata",
+    organizationId: ORGANIZATION_ID,
+    parentId: null,
+    remote: true,
+    systemSlot: metadataSlot,
+  });
+  const systemReconciliations: unknown[] = [];
+  const state = {
+    containersById: new Map<string, ContainerState>([
+      [localMeta.container.id, localMeta],
+      [remoteMeta.container.id, remoteMeta],
+    ]),
+    persistence: {
+      reconcileLocalSystemContainer: async (
+        _execSql: ExecSql,
+        input: unknown,
+      ) => {
+        systemReconciliations.push(input);
+      },
+    } as unknown as ContainerContentsPersistence,
+    runtime: {
+      auth: {
+        defaultOrganizationId: "personal-organization",
+        isAuthenticated: true,
+        organizationId: ORGANIZATION_ID,
+        rootContainerId: null,
+        userId: "user-1",
+      },
+      infra: { execSql },
+      state: {
+        containerId: "local-root",
+        domainScope: createDomainScope(),
+      },
+      util: {
+        log: () => undefined,
+        reportSecurityIncident: async () => undefined,
+      },
+    },
+  } as unknown as RemoteContainerHydrationState;
+
+  const folded = await reconcileLocalOnlySystemContainers({
+    remoteSystemState: remoteMeta,
+    state,
+  });
+  expect(folded).toBe(1);
+  expect(systemReconciliations).toHaveLength(1);
+  expect(state.containersById.has(localMeta.container.id)).toBe(false);
+});

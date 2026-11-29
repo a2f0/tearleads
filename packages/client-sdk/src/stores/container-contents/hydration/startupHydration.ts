@@ -5,7 +5,10 @@ import {
   type ExecSql,
 } from "../../../workflows/container-contents/containerPersistence";
 import { hasStartupDocumentSyncWork } from "../../../workflows/container-contents/documentPriming";
-import { acknowledgedRootNeedsVerification } from "../../../workflows/container-contents/remoteHydration";
+import {
+  acknowledgedRootNeedsVerification,
+  sessionRootChildLaneNeedsVerification,
+} from "../../../workflows/container-contents/remoteHydration";
 import { isDatabaseUnavailableError } from "../../../workflows/container-contents/syncLane";
 
 const STARTUP_REMOTE_HYDRATION_FRESH_MS = 15 * 60_000;
@@ -74,6 +77,7 @@ async function getStaleStartupRemoteHydrationParentIds(
   const nowMs = Date.now();
   const rootCheckRecord = checkRecords[0];
   const needsRootVerification = acknowledgedRootNeedsVerification(state);
+  const childVerificationRootId = sessionRootChildLaneNeedsVerification(state);
   state.rootLaneHydrated =
     !needsRootVerification &&
     Boolean(
@@ -82,8 +86,14 @@ async function getStaleStartupRemoteHydrationParentIds(
     );
   const hydrateUnmarkedRoot = shouldHydrateUnmarkedStartupRoot(state);
 
-  return parentIds.filter((_, index) => {
+  return parentIds.filter((parentId, index) => {
     if (index === 0 && needsRootVerification) {
+      return true;
+    }
+    if (
+      childVerificationRootId !== null &&
+      parentId === childVerificationRootId
+    ) {
       return true;
     }
     const checkRecord = checkRecords[index];

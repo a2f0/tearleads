@@ -408,3 +408,44 @@ export function acknowledgedRootNeedsVerification(
   }
   return false;
 }
+
+/**
+ * Returns the acknowledged (or single default-org) session root id when its
+ * child lane holds a remote system container lacking both a live cached role
+ * and a verified durable `verified_session_roots` role (e.g. upgraded install
+ * whose child lane stayed watermarked), so startup and hydration run an
+ * unwatermarked child listing and verify/persist it.
+ */
+export function sessionRootChildLaneNeedsVerification(
+  state: VerificationCheckState,
+): string | null {
+  const { organizationId, userId } = state.runtime.auth;
+  if (!organizationId || !userId) return null;
+  const targetRootId = findVerificationTargetRootId(state, organizationId);
+  if (!targetRootId) return null;
+  for (const [id, entry] of state.containersById) {
+    const { container } = entry;
+    if (
+      container.parentId !== targetRootId ||
+      !container.systemSlot ||
+      container.organizationId !== organizationId ||
+      !hasRemoteMetadataState(entry)
+    ) {
+      continue;
+    }
+    const identity = { id, organizationId };
+    if (cachedDestinationRole(state.runtime.infra.execSql, identity)) {
+      continue;
+    }
+    if (
+      !isVerifiedSessionSystemContainer(state.runtime.infra.execSql, identity, {
+        expectedRootId: targetRootId,
+        expectedSlot: container.systemSlot,
+        userId,
+      })
+    ) {
+      return targetRootId;
+    }
+  }
+  return null;
+}

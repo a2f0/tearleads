@@ -24,6 +24,7 @@ export {
   checkLocalSystemReconciliationTargetSync,
   isVerifiedLocalRootReconciliationTarget,
   isVerifiedLocalSystemReconciliationTarget,
+  sessionRootChildLaneNeedsVerification,
 } from "./rootFold/reconciliationTargets";
 export type {
   ContainerState,

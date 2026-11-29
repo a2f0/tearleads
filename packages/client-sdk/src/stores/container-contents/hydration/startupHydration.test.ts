@@ -412,6 +412,52 @@ test("startup queues root-lane hydration when a fresh check lacks a verified ses
     expect([...staleRecoveryState.containerParentIdsNeedingHydration]).toEqual([
       null,
     ]);
+
+    // An unverified remote system child under the session root also queues the
+    // root's child lane even when its check marker is fresh.
+    const trashSlot = `sys_v1_${"t".repeat(43)}`;
+    await new ContainerSyncWatermarkRepository(execSql).markChecked(
+      createContainerParentSyncLane("remote-root"),
+    );
+    const childNeedsVerifyState = makeState("remote-root");
+    childNeedsVerifyState.containersById.set("remote-trash", {
+      container: {
+        metadataDocumentId: "remote-trash-metadata",
+        organizationId: TEST_ORGANIZATION_ID,
+        parentId: "remote-root",
+        systemSlot: trashSlot,
+      },
+    } as unknown as NonNullable<
+      ReturnType<typeof childNeedsVerifyState.containersById.get>
+    >);
+    await expect(
+      inspectStartupHydration({ state: childNeedsVerifyState }),
+    ).resolves.toBe(false);
+    expect([
+      ...childNeedsVerifyState.containerParentIdsNeedingHydration,
+    ]).toEqual(["remote-root"]);
+    await persistVerifiedSessionRole(
+      execSql,
+      { id: "remote-trash", organizationId: TEST_ORGANIZATION_ID },
+      {
+        createSignerUserId: "user-1",
+        metadataDocumentId: "remote-trash-metadata",
+        parentId: "remote-root",
+        rootContainerId: "remote-root",
+        rootCreateManifestHash: "remote-root-genesis",
+        rootCreateSignerUserId: "user-1",
+        rootMetadataDocumentId: "remote-root-metadata",
+        systemSlot: trashSlot,
+      },
+    );
+    const childVerifiedState = {
+      ...childNeedsVerifyState,
+      containerParentIdsNeedingHydration: new Set<string | null>(),
+    };
+    await expect(
+      inspectStartupHydration({ state: childVerifiedState }),
+    ).resolves.toBe(false);
+    expect(childVerifiedState.containerParentIdsNeedingHydration.size).toBe(0);
   } finally {
     close();
   }
