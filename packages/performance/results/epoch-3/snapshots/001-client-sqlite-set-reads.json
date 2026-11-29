@@ -159,7 +159,7 @@
     ],
     "topClientQueries": [
       {
-        "sql": "select \"version\", \"state_hash\" from \"principal_policy_checkpoints\" where (\"principal_policy_checkpoints\".\"principal_type\" = ? and \"principal_policy_checkpoints\"\u2026",
+        "sql": "select \"version\", \"state_hash\" from \"principal_policy_checkpoints\" where (\"principal_policy_checkpoints\".\"principal_type\" = ? and \"principal_policy_checkpoints\"…",
         "count": 4557,
         "durationMs": 297.4
       },
@@ -169,42 +169,42 @@
         "durationMs": 170.7
       },
       {
-        "sql": "select \"documents\".\"local_id\", \"documents\".\"document_id\", \"documents\".\"recovery_generation\", \"documents\".\"recovery_document_id\", \"documents\".\"snapshot_end_versi\u2026",
+        "sql": "select \"documents\".\"local_id\", \"documents\".\"document_id\", \"documents\".\"recovery_generation\", \"documents\".\"recovery_document_id\", \"documents\".\"snapshot_end_versi…",
         "count": 2490,
         "durationMs": 314.3
       },
       {
-        "sql": "select \"principal_history_stages\".\"id\", \"principal_history_stages\".\"organization_id\", \"principal_history_stages\".\"current_json\", \"principal_history_stages\".\"aft\u2026",
+        "sql": "select \"principal_history_stages\".\"id\", \"principal_history_stages\".\"organization_id\", \"principal_history_stages\".\"current_json\", \"principal_history_stages\".\"aft…",
         "count": 1184,
         "durationMs": 161.4
       },
       {
-        "sql": "select \"update_id\", \"origin\", \"update_data\", \"partial_start_version_vector\", \"partial_end_version_vector\", \"rekey_count\" from \"document_history_updates\" where (\u2026",
+        "sql": "select \"update_id\", \"origin\", \"update_data\", \"partial_start_version_vector\", \"partial_end_version_vector\", \"rekey_count\" from \"document_history_updates\" where (…",
         "count": 1094,
         "durationMs": 112.6
       },
       {
-        "sql": "select \"epoch\", \"manifest_hash\" from \"access_manifest_checkpoints\" where (\"access_manifest_checkpoints\".\"object_kind\" = ? and \"access_manifest_checkpoints\".\"org\u2026",
+        "sql": "select \"epoch\", \"manifest_hash\" from \"access_manifest_checkpoints\" where (\"access_manifest_checkpoints\".\"object_kind\" = ? and \"access_manifest_checkpoints\".\"org…",
         "count": 790,
         "durationMs": 51.8
       },
       {
-        "sql": "select \"documents\".\"local_id\", \"documents\".\"document_id\", \"documents\".\"recovery_generation\", \"documents\".\"recovery_document_id\", \"documents\".\"snapshot_end_versi\u2026",
+        "sql": "select \"documents\".\"local_id\", \"documents\".\"document_id\", \"documents\".\"recovery_generation\", \"documents\".\"recovery_document_id\", \"documents\".\"snapshot_end_versi…",
         "count": 562,
         "durationMs": 56.9
       },
       {
-        "sql": "select \"effective_access_level\", \"id\", \"organization_id\", \"parent_id\", \"metadata_document_id\", \"root_lane_member\", \"system_slot\", COALESCE( \"display_name\", CASE\u2026",
+        "sql": "select \"effective_access_level\", \"id\", \"organization_id\", \"parent_id\", \"metadata_document_id\", \"root_lane_member\", \"system_slot\", COALESCE( \"display_name\", CASE…",
         "count": 439,
         "durationMs": 33.7
       },
       {
-        "sql": "select \"principal_type\", \"principal_id\", \"version\", \"state_hash\" from \"principal_policy_checkpoints\" where ((\"principal_policy_checkpoints\".\"principal_type\" = ?\u2026",
+        "sql": "select \"principal_type\", \"principal_id\", \"version\", \"state_hash\" from \"principal_policy_checkpoints\" where ((\"principal_policy_checkpoints\".\"principal_type\" = ?…",
         "count": 159,
         "durationMs": 8.4
       },
       {
-        "sql": "select \"id\", \"organization_id\", \"current_json\", \"after_version\", \"complete\", \"progress\" from \"principal_history_stages\" where \"principal_history_stages\".\"id\" = \u2026",
+        "sql": "select \"id\", \"organization_id\", \"current_json\", \"after_version\", \"complete\", \"progress\" from \"principal_history_stages\" where \"principal_history_stages\".\"id\" = …",
         "count": 130,
         "durationMs": 8.7
       }
@@ -494,22 +494,22 @@
       {
         "count": 376,
         "warnings": ["Sort"],
-        "sqlPrefix": "with recursive manifest_targets( container_id, container_key_epoch_id, manifest_hash ) as ( values ($n, \u2026), ($n, \u2026) ), m\u2026"
+        "sqlPrefix": "with recursive manifest_targets( container_id, container_key_epoch_id, manifest_hash ) as ( values ($n, …), ($n, …) ), m…"
       },
       {
         "count": 310,
         "warnings": ["Sort"],
-        "sqlPrefix": "select publication::text as publication, (select coalesce(jsonb_agg(rows), '[]'::jsonb) from (select \"documents\".\"discov\u2026"
+        "sqlPrefix": "select publication::text as publication, (select coalesce(jsonb_agg(rows), '[]'::jsonb) from (select \"documents\".\"discov…"
       },
       {
         "count": 282,
         "warnings": ["Materialize", "Seq Scan"],
-        "sqlPrefix": "select publication::text as publication, (select coalesce(jsonb_agg(rows), '[]'::jsonb) from ( -- Direct membership is t\u2026"
+        "sqlPrefix": "select publication::text as publication, (select coalesce(jsonb_agg(rows), '[]'::jsonb) from ( -- Direct membership is t…"
       },
       {
         "count": 246,
         "warnings": ["Sort"],
-        "sqlPrefix": "with recursive manifest_targets( container_id, container_key_epoch_id, manifest_hash ) as ( values ($n, \u2026) ), manifest_p\u2026"
+        "sqlPrefix": "with recursive manifest_targets( container_id, container_key_epoch_id, manifest_hash ) as ( values ($n, …) ), manifest_p…"
       }
     ]
   },

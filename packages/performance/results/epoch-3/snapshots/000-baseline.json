@@ -158,7 +158,7 @@
     ],
     "topClientQueries": [
       {
-        "sql": "select \"version\", \"state_hash\" from \"principal_policy_checkpoints\" where (\"principal_policy_checkpoints\".\"principal_type\" = ? and \"principal_policy_checkpoints\"\u2026",
+        "sql": "select \"version\", \"state_hash\" from \"principal_policy_checkpoints\" where (\"principal_policy_checkpoints\".\"principal_type\" = ? and \"principal_policy_checkpoints\"…",
         "count": 8808,
         "durationMs": 609.8
       },
@@ -168,37 +168,37 @@
         "durationMs": 180.6
       },
       {
-        "sql": "select \"documents\".\"local_id\", \"documents\".\"document_id\", \"documents\".\"recovery_generation\", \"documents\".\"recovery_document_id\", \"documents\".\"snapshot_end_versi\u2026",
+        "sql": "select \"documents\".\"local_id\", \"documents\".\"document_id\", \"documents\".\"recovery_generation\", \"documents\".\"recovery_document_id\", \"documents\".\"snapshot_end_versi…",
         "count": 2474,
         "durationMs": 331.4
       },
       {
-        "sql": "select \"id\", \"organization_id\", \"current_json\", \"after_version\", \"complete\", \"progress\" from \"principal_history_stages\" where \"principal_history_stages\".\"id\" = \u2026",
+        "sql": "select \"id\", \"organization_id\", \"current_json\", \"after_version\", \"complete\", \"progress\" from \"principal_history_stages\" where \"principal_history_stages\".\"id\" = …",
         "count": 2262,
         "durationMs": 190.7
       },
       {
-        "sql": "select \"principal_id\", \"version\", \"state_hash\" from \"principal_policy_checkpoints\" where (\"principal_policy_checkpoints\".\"principal_type\" = ? and \"principal_pol\u2026",
+        "sql": "select \"principal_id\", \"version\", \"state_hash\" from \"principal_policy_checkpoints\" where (\"principal_policy_checkpoints\".\"principal_type\" = ? and \"principal_pol…",
         "count": 2237,
         "durationMs": 58
       },
       {
-        "sql": "select \"scope_id\", \"organization_id\", \"version\", \"head_json\", \"current_json\", \"progress\", \"root_hash\" from \"principal_history_prefixes\" where \"principal_history\u2026",
+        "sql": "select \"scope_id\", \"organization_id\", \"version\", \"head_json\", \"current_json\", \"progress\", \"root_hash\" from \"principal_history_prefixes\" where \"principal_history…",
         "count": 1856,
         "durationMs": 133.9
       },
       {
-        "sql": "select \"update_id\", \"origin\", \"update_data\", \"partial_start_version_vector\", \"partial_end_version_vector\", \"rekey_count\" from \"document_history_updates\" where (\u2026",
+        "sql": "select \"update_id\", \"origin\", \"update_data\", \"partial_start_version_vector\", \"partial_end_version_vector\", \"rekey_count\" from \"document_history_updates\" where (…",
         "count": 903,
         "durationMs": 88.7
       },
       {
-        "sql": "select \"epoch\", \"manifest_hash\" from \"access_manifest_checkpoints\" where (\"access_manifest_checkpoints\".\"object_kind\" = ? and \"access_manifest_checkpoints\".\"org\u2026",
+        "sql": "select \"epoch\", \"manifest_hash\" from \"access_manifest_checkpoints\" where (\"access_manifest_checkpoints\".\"object_kind\" = ? and \"access_manifest_checkpoints\".\"org…",
         "count": 582,
         "durationMs": 42.1
       },
       {
-        "sql": "select \"leaf_hash\", \"entry_json\" from \"principal_history_entries\" where (\"principal_history_entries\".\"scope_id\" = ? and \"principal_history_entries\".\"leaf_hash\" \u2026",
+        "sql": "select \"leaf_hash\", \"entry_json\" from \"principal_history_entries\" where (\"principal_history_entries\".\"scope_id\" = ? and \"principal_history_entries\".\"leaf_hash\" …",
         "count": 109,
         "durationMs": 8.2
       }
@@ -488,22 +488,22 @@
       {
         "count": 376,
         "warnings": ["Sort"],
-        "sqlPrefix": "with recursive manifest_targets( container_id, container_key_epoch_id, manifest_hash ) as ( values ($n, \u2026), ($n, \u2026) ), m\u2026"
+        "sqlPrefix": "with recursive manifest_targets( container_id, container_key_epoch_id, manifest_hash ) as ( values ($n, …), ($n, …) ), m…"
       },
       {
         "count": 309,
         "warnings": ["Sort"],
-        "sqlPrefix": "select publication::text as publication, (select coalesce(jsonb_agg(rows), '[]'::jsonb) from (select \"documents\".\"discov\u2026"
+        "sqlPrefix": "select publication::text as publication, (select coalesce(jsonb_agg(rows), '[]'::jsonb) from (select \"documents\".\"discov…"
       },
       {
         "count": 282,
         "warnings": ["Materialize", "Seq Scan"],
-        "sqlPrefix": "select publication::text as publication, (select coalesce(jsonb_agg(rows), '[]'::jsonb) from ( -- Direct membership is t\u2026"
+        "sqlPrefix": "select publication::text as publication, (select coalesce(jsonb_agg(rows), '[]'::jsonb) from ( -- Direct membership is t…"
       },
       {
         "count": 246,
         "warnings": ["Sort"],
-        "sqlPrefix": "with recursive manifest_targets( container_id, container_key_epoch_id, manifest_hash ) as ( values ($n, \u2026) ), manifest_p\u2026"
+        "sqlPrefix": "with recursive manifest_targets( container_id, container_key_epoch_id, manifest_hash ) as ( values ($n, …) ), manifest_p…"
       }
     ]
   },
