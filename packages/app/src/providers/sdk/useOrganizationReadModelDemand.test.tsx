@@ -9,10 +9,10 @@ import { cleanup, renderHook, waitFor } from "@testing-library/react";
 import {
   attachOrganizationReadModelSocket,
   handleOrganizationReadModelInterestAcknowledgement,
-} from "../../../providers/sdk/organizationReadModelRealtime";
-import type { RuntimeSnapshot } from "../../../providers/sdk/TearleadsProvider";
-import * as TearleadsProvider from "../../../providers/sdk/TearleadsProvider";
-import { useExplorerOrganizationReadModelDemand } from "./useExplorerOrganizationReadModelDemand";
+} from "./organizationReadModelRealtime";
+import type { RuntimeSnapshot } from "./TearleadsProvider";
+import * as TearleadsProvider from "./TearleadsProvider";
+import { useOrganizationReadModelDemand } from "./useOrganizationReadModelDemand";
 
 const ORGANIZATION_ID = "00000000-0000-4000-8000-000000000001";
 const USER_A = "00000000-0000-4000-8000-000000000002";
@@ -133,7 +133,7 @@ test("logout and database loss invalidate cached presentation while offline pres
   try {
     const view = renderHook(
       (appData: RuntimeSnapshot) =>
-        useExplorerOrganizationReadModelDemand({ appData, enabled: true }),
+        useOrganizationReadModelDemand({ appData, enabled: true }),
       { initialProps: initialRuntime },
     );
     await waitFor(() => expect(view.result.current.revision).toBe(1));
@@ -193,7 +193,7 @@ test("same-organization user transition invalidates revision-zero presentation",
   try {
     const view = renderHook(
       (appData: RuntimeSnapshot) =>
-        useExplorerOrganizationReadModelDemand({ appData, enabled: true }),
+        useOrganizationReadModelDemand({ appData, enabled: true }),
       { initialProps: initialRuntime },
     );
     await waitFor(() => expect(view.result.current.revision).toBe(1));
@@ -225,7 +225,7 @@ test("same-identity domain transition invalidates revision-zero presentation", a
   try {
     const view = renderHook(
       (appData: RuntimeSnapshot) =>
-        useExplorerOrganizationReadModelDemand({ appData, enabled: true }),
+        useOrganizationReadModelDemand({ appData, enabled: true }),
       { initialProps: initialRuntime },
     );
     await waitFor(() => expect(view.result.current.revision).toBe(1));
