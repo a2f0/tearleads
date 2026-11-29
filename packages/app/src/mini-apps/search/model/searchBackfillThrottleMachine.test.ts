@@ -137,4 +137,47 @@ describe("searchBackfillThrottleMachine", () => {
       state: INITIAL_SEARCH_BACKFILL_PROGRESS_THROTTLE_STATE,
     });
   });
+
+  test("flushes immediately when a throttled progress event arrives past the interval and handles already-complete initial counts", () => {
+    const alreadyComplete = transitionSearchBackfillProgressThrottle(
+      INITIAL_SEARCH_BACKFILL_PROGRESS_THROTTLE_STATE,
+      {
+        intervalMs: 500,
+        nowMs: 1000,
+        progress: { indexedCount: 25, totalCount: 25 },
+        type: "progress",
+      },
+    );
+    expect(alreadyComplete).toEqual({
+      effect: { type: "none" },
+      state: {
+        lastRefreshAtMs: null,
+        lastRefreshedIndexedCount: 25,
+        status: "idle",
+      },
+    });
+
+    const lateProgress = transitionSearchBackfillProgressThrottle(
+      {
+        lastRefreshAtMs: 1000,
+        lastRefreshedIndexedCount: 16,
+        latestIndexedCount: 32,
+        status: "throttled",
+      },
+      {
+        intervalMs: 500,
+        nowMs: 1600,
+        progress: { indexedCount: 48, totalCount: 100 },
+        type: "progress",
+      },
+    );
+    expect(lateProgress).toEqual({
+      effect: { type: "flush" },
+      state: {
+        lastRefreshAtMs: 1600,
+        lastRefreshedIndexedCount: 48,
+        status: "idle",
+      },
+    });
+  });
 });

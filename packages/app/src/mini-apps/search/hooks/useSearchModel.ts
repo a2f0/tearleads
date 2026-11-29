@@ -14,6 +14,7 @@ import {
   useMemo,
   useReducer,
   useRef,
+  useState,
 } from "react";
 import {
   type DocumentAvatarSource,
@@ -118,7 +119,8 @@ interface SearchQueryExecutionParams {
   readonly effectiveQuery: string;
   readonly limit: number;
   readonly offset: number;
-  readonly refreshRevision: string;
+  readonly progressRefreshRevision: number;
+  readonly refreshRevision: number;
   readonly searchScope: DocumentSearchScope;
   readonly sort: DocumentSearchSort;
   readonly visibleForeignSystemContainerNames: ReadonlyArray<string>;
@@ -255,6 +257,7 @@ function runSearchQueryEffect(params: {
 
 function useSearchQueryInputs(
   params: SearchQueryExecutionParams,
+  settledProgressRefreshRevision: number,
   tearleads: ReturnType<typeof useTearleads>,
 ): SearchQueryInputs {
   const {
@@ -269,6 +272,9 @@ function useSearchQueryInputs(
     visibleSystemSlots,
   } = params;
   const trimmed = effectiveQuery.trim();
+  const effectiveRefreshRevision = `${refreshRevision}:${
+    trimmed.length > 0 ? settledProgressRefreshRevision : 0
+  }`;
 
   return useMemo<SearchQueryInputs>(
     () => ({
@@ -277,7 +283,7 @@ function useSearchQueryInputs(
       documentKindsFilterList,
       effectiveQuery: trimmed,
       queryToken: Symbol("search-query"),
-      refreshRevision,
+      refreshRevision: effectiveRefreshRevision,
       searchScope,
       sort,
       tearleads,
@@ -288,7 +294,7 @@ function useSearchQueryInputs(
       containersReady,
       currentOrganizationId,
       documentKindsFilterList,
-      refreshRevision,
+      effectiveRefreshRevision,
       searchScope,
       sort,
       tearleads,
@@ -305,10 +311,24 @@ function useSearchQueryExecution(
   const { limit, offset } = params;
   const appData = useTearleadsRuntime();
   const tearleads = useTearleads();
-  const currentInputs = useSearchQueryInputs(params, tearleads);
   const [queryState, dispatchQuery] = useReducer(
     transitionSearchQueryState,
     INITIAL_SEARCH_QUERY_STATE,
+  );
+  // Defer intermediate backfill progress refreshes while a search is already in
+  // flight so slow queries cannot pile up behind one another on the SQLite worker.
+  const [settledProgressRefreshRevision, setSettledProgressRefreshRevision] =
+    useState(params.progressRefreshRevision);
+  if (
+    queryState.status !== "searching" &&
+    settledProgressRefreshRevision !== params.progressRefreshRevision
+  ) {
+    setSettledProgressRefreshRevision(params.progressRefreshRevision);
+  }
+  const currentInputs = useSearchQueryInputs(
+    params,
+    settledProgressRefreshRevision,
+    tearleads,
   );
   const requestIdRef = useRef(0);
   const isCurrentWindowCovered = useEffectEvent(
@@ -383,9 +403,6 @@ export function useSearchModel(params: {
   );
   const { backfillState, progressRefreshRevision, refreshRevision } =
     useSearchIndexBackfill();
-  const effectiveRefreshRevision = `${refreshRevision}:${
-    scope.effectiveQuery.trim().length > 0 ? progressRefreshRevision : 0
-  }`;
   const queryState = useSearchQueryExecution({
     containersReady: scope.containersReady,
     currentOrganizationId: scope.currentOrganizationId,
@@ -393,7 +410,8 @@ export function useSearchModel(params: {
     effectiveQuery: scope.effectiveQuery,
     limit: params.limit,
     offset: params.offset,
-    refreshRevision: effectiveRefreshRevision,
+    progressRefreshRevision,
+    refreshRevision,
     searchScope: scope.searchScope,
     sort: scope.sort,
     visibleForeignSystemContainerNames:

@@ -3,6 +3,7 @@ import { createTestExecSql } from "@tearleads/test-utils";
 import { DocumentContainerProjectionRepository } from "../../../data/persistence/container-contents/documentContainerProjectionPersistence";
 import { sqlDocumentsPersistence } from "../../../data/persistence/documents/documentsPersistence";
 import { backfillDocumentSearchIndex } from "../../documents/search/documentSearchBackfill";
+import { BACKFILL_BATCH_SIZE } from "../../documents/search/documentSearchBackfillWorker";
 import { saveTestContainer } from "../documentQueries/documentQueries.testFixtures";
 import { searchLocalDocuments } from "./searchDocuments";
 import {
@@ -388,7 +389,7 @@ describe("searchLocalDocuments & hybrid FTS5 index", () => {
         timestamp: "2026-01-01T00:00:00.000Z",
       });
 
-      const docCount = 20;
+      const docCount = BACKFILL_BATCH_SIZE + 4;
       for (let index = 0; index < docCount; index += 1) {
         const padded = String(index).padStart(2, "0");
         const doc = await createNoteDoc({

@@ -320,4 +320,78 @@ describe("Search indexing status placement and live querying", () => {
     expect(alert.nextElementSibling).toBe(statePanel);
     expect(panel?.querySelector(".search-status-footer")).toBeNull();
   });
+
+  test("defers intermediate progress refreshes while an active search is still in flight", async () => {
+    const backfillDeferred = createDeferred<{
+      aborted: boolean;
+      indexedCount: number;
+      indexedThisRun: number;
+      totalCount: number;
+    }>();
+    let emitProgress:
+      | ((progress: { indexedCount: number; totalCount: number }) => void)
+      | undefined;
+    const pendingSearches: Array<
+      ReturnType<typeof createDeferred<DocumentSearchResult>>
+    > = [];
+    let nowMs = 30_000;
+    activeSpies.push(spyOn(Date, "now").mockImplementation(() => nowMs));
+
+    setupSearchMocks({
+      ensureDocumentSearchIndex: ({ onProgress }) => {
+        emitProgress = onProgress;
+        return backfillDeferred.promise;
+      },
+      searchDocuments: (input) => {
+        if (input.query.trim().length === 0) {
+          return Promise.resolve({
+            rows: [],
+            totalCount: 0,
+            unhydratedDocumentCount: 0,
+          });
+        }
+        const deferred = createDeferred<DocumentSearchResult>();
+        pendingSearches.push(deferred);
+        return deferred.promise;
+      },
+    });
+
+    const view = renderSearch();
+    await waitFor(() => {
+      expect(emitProgress).toBeDefined();
+    });
+    act(() => {
+      emitProgress?.({ indexedCount: 0, totalCount: 100 });
+    });
+
+    fireEvent.change(view.getByRole("searchbox"), {
+      target: { value: "passport" },
+    });
+    await waitFor(() => {
+      expect(pendingSearches.length).toBe(1);
+    });
+
+    // Multiple progress refreshes past the throttle window while search #1 is
+    // still in flight must not pile up extra SQL queries.
+    act(() => {
+      nowMs = 31_000;
+      emitProgress?.({ indexedCount: 16, totalCount: 100 });
+      nowMs = 32_000;
+      emitProgress?.({ indexedCount: 32, totalCount: 100 });
+    });
+    expect(pendingSearches.length).toBe(1);
+
+    // Once search #1 settles, exactly one catch-up refresh runs.
+    await act(async () => {
+      pendingSearches[0]?.resolve({
+        rows: [],
+        totalCount: 0,
+        unhydratedDocumentCount: 0,
+      });
+      await Promise.resolve();
+    });
+    await waitFor(() => {
+      expect(pendingSearches.length).toBe(2);
+    });
+  });
 });

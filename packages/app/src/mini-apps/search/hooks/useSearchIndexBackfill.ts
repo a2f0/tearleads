@@ -72,9 +72,6 @@ function createBackfillProgressRefresher(params: {
         clearPendingTimer();
         pendingTimer = setTimeout(() => {
           pendingTimer = null;
-          if (!params.isActive()) {
-            return;
-          }
           dispatch({ nowMs: Date.now(), type: "timer-fired" });
         }, effect.delayMs);
         return;

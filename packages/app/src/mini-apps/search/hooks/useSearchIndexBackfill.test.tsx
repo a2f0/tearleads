@@ -118,7 +118,7 @@ function setupBackfillMocks(options: {
   return { loggedErrors };
 }
 
-function installBackfillTimerMock() {
+function installBackfillTimerMock(expectedDelayMs: number) {
   const pendingTimers: Array<{
     readonly callback: () => void;
     cancelled: boolean;
@@ -131,12 +131,7 @@ function installBackfillTimerMock() {
       callback: TimerHandler,
       delay?: number,
     ) => {
-      if (
-        typeof callback === "function" &&
-        delay !== undefined &&
-        delay > 150 &&
-        delay <= 500
-      ) {
+      if (typeof callback === "function" && delay === expectedDelayMs) {
         const entry = {
           callback: () => {
             callback();
@@ -373,7 +368,7 @@ describe("useSearchIndexBackfill", () => {
 
     // Subsequent batch progress within the throttle window schedules a delayed
     // refresh instead of firing immediately, then flushes once the timer elapses.
-    const pendingTimers = installBackfillTimerMock();
+    const pendingTimers = installBackfillTimerMock(400);
 
     nowMs = 10_150;
     act(() => {
@@ -433,7 +428,7 @@ describe("useSearchIndexBackfill", () => {
       | undefined;
     let nowMs = 20_000;
     activeSpies.push(spyOn(Date, "now").mockImplementation(() => nowMs));
-    const pendingTimers = installBackfillTimerMock();
+    const pendingTimers = installBackfillTimerMock(400);
     setupBackfillMocks({
       ensureDocumentSearchIndex: ({ onProgress }) => {
         emitProgress = onProgress;

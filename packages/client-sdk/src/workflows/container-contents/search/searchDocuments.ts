@@ -224,8 +224,8 @@ async function queryPagedMatchedRows(params: {
   }
 
   // Compute total_count via COUNT(*) OVER () in the same statement as the page
-  // slice so concurrent indexing cannot interleave between a separate COUNT and
-  // page SELECT.
+  // slice so concurrent indexing cannot mismatch page rows and totalCount. Only
+  // an empty page with offset > 0 falls back to a standalone COUNT(*).
   const pageRows = await execSql(
     `${sharedCtes},
      paged_matches AS (
