@@ -21,7 +21,10 @@ import {
 } from "@tearleads/api-shared/schema";
 import { and, eq, inArray, isNull } from "drizzle-orm";
 import { lockUnheldAccessManifestHeads } from "../../../access/read/accessManifestStore";
-import { forgetTransactionAccessManifestBundles } from "../../../access/write/accessManifestStore";
+import {
+  forgetStoredDocumentHeads,
+  forgetTransactionAccessManifestBundles,
+} from "../../../access/write/accessManifestStore";
 import { forgetLatestDocumentContentKeyEpochs } from "../../../access/write/documentContentKeyStore";
 import { uniqueSortedStrings } from "../../../utils/array";
 import { wallClockNowExpression } from "../../../utils/postgresSql";
@@ -120,6 +123,7 @@ async function deleteDocumentAccessHeads(
   documentIds: readonly string[],
   executor: DatabaseTransaction,
 ): Promise<void> {
+  forgetStoredDocumentHeads(executor);
   await executor
     .delete(accessManifestHeads)
     .where(

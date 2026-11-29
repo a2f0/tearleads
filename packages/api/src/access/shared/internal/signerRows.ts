@@ -182,7 +182,13 @@ export async function loadSignerRow(
   const identity = transactionIdentities.get(executor)?.get(userId);
   if (identity) {
     const held = await identity.catch(() => undefined);
-    if (held) return held;
+    // The same two fields whichever memo answers.
+    if (held) {
+      return {
+        fingerprint: held.fingerprint,
+        signingPublicKey: held.signingPublicKey,
+      };
+    }
   }
   const cache = signerCacheFor(executor, callerCache);
   let signer = cache?.get(userId);

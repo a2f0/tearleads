@@ -94,7 +94,7 @@ test("a transaction reads each identity row once for its signer and identity rea
       // The signer read is served from the identity row already read.
       expect(
         await statementsOf(async () =>
-          expect(await loadSignerRow(tx, first)).toMatchObject({
+          expect(await loadSignerRow(tx, first)).toEqual({
             fingerprint: `signer-${first}`,
             signingPublicKey: "CQo=",
           }),
@@ -170,7 +170,11 @@ test("a transaction keeps the identity row its own insert returned", async () =>
       rememberInsertedUserIdentity(tx, inserted);
       expect(
         await statementsOf(async () => {
-          expect(await loadSignerRow(tx, userId)).toEqual(identity);
+          // Only the signer fields, although the whole row is held.
+          expect(await loadSignerRow(tx, userId)).toEqual({
+            fingerprint: identity.fingerprint,
+            signingPublicKey: identity.signingPublicKey,
+          });
           expect(await listRegisteredUserIdentityKeys(tx, [userId])).toEqual([
             {
               encapsulationKeyFingerprint: identity.encapsulationKeyFingerprint,
@@ -248,7 +252,8 @@ test("a transaction's signer read selects the signer columns until it holds the 
       const held = await traceDocumentCreate(() =>
         loadSignerRow(tx, identityFirst),
       );
-      expect(held.result).toMatchObject({
+      // The same shape as the two-column read above, not the held row.
+      expect(held.result).toEqual({
         fingerprint: `signer-${identityFirst}`,
         signingPublicKey: "CQo=",
       });

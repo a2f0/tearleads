@@ -36,6 +36,34 @@ export async function traceDocumentCreate<T>(run: () => Promise<T>) {
   }
 }
 
+/**
+ * Fail the next statement `matches` accepts before it is sent, as a dropped
+ * connection would, without aborting the transaction it runs in. Returns the
+ * function that removes the hook.
+ */
+export function failNextStatement(
+  matches: (sql: string) => boolean,
+  message: string,
+): () => void {
+  const session: unknown = Reflect.get(db, "session");
+  if (typeof session !== "object" || session === null) {
+    throw new Error("Expected a Drizzle session");
+  }
+  const logger = Reflect.get(session, "logger") as Logger;
+  const original = logger.logQuery;
+  let failed = false;
+  logger.logQuery = (sql, params) => {
+    if (!failed && matches(sql)) {
+      failed = true;
+      throw new Error(message);
+    }
+    original.call(logger, sql, params);
+  };
+  return () => {
+    logger.logQuery = original;
+  };
+}
+
 /** Return touch counts only after checking durable timestamps and attribution. */
 export async function seedTouchCounts(
   queries: readonly CreateQuery[],

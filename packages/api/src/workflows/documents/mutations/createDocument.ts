@@ -16,10 +16,7 @@ import type {
   DocumentCreateSeedResponse,
 } from "@tearleads/validators/response";
 import { lockAccessManifestHeadRows } from "../../../access/read/accessManifestStore";
-import {
-  storedDocumentHeadWithLinks,
-  storeVerifiedAccessManifestInTransaction,
-} from "../../../access/write/accessManifestStore";
+import { storeVerifiedAccessManifestInTransaction } from "../../../access/write/accessManifestStore";
 import { storeDocumentContentKeyBundleInTransaction } from "../../../access/write/documentContentKeyStore";
 import { recordDocumentManifestObservationInTransaction } from "../../../access/write/documentManifestObservationStore";
 import { readCommitCheckpoint } from "../../../documents/commitLsn";
@@ -320,15 +317,9 @@ async function persistCreatedDocumentArtifacts(
     input,
     manifest,
   );
-  const head = await storeVerifiedAccessManifestInTransaction(
+  await storeVerifiedAccessManifestInTransaction(
     { verifiedManifest: manifest },
     input.executor,
-  );
-  // Taken before any later statement: nothing below moves the head or links.
-  const storedLinkSetHead = storedDocumentHeadWithLinks(
-    input.executor,
-    manifest,
-    head,
   );
   await markStoredDocumentManifest(input.executor, manifest.manifestHash);
   await recordDocumentManifestObservationInTransaction(input.executor, {
@@ -342,9 +333,9 @@ async function persistCreatedDocumentArtifacts(
         manifest.state.documentId,
         input.request.contentKeyBundle,
       ),
-      // `insertCreatedDocumentRow` inserted this document's row above.
+      // `insertCreatedDocumentRow` inserted this document's row above, and
+      // the manifest store kept the head and links it wrote for it.
       documentInsertedInTransaction: true,
-      storedLinkSetHead,
     },
     input.executor,
   );

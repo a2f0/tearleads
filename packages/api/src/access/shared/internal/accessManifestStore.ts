@@ -21,10 +21,15 @@ import {
   type StoredAccessManifestHead,
   toStoredAccessManifestHead,
 } from "./accessManifestHeadLocks";
-import { loadCurrentAccessManifestHead } from "./accessManifestHeadReads";
+import {
+  forgetStoredDocumentHeads,
+  loadCurrentAccessManifestHead,
+  noteStoredDocumentHeadWithLinks,
+} from "./accessManifestHeadReads";
 import {
   accessManifestReferencedHeads,
   accessManifestState,
+  documentLinkSetState,
   referencedPrincipalHeadsCanonicalJson,
 } from "./accessManifestJson";
 import {
@@ -229,6 +234,10 @@ export async function storeVerifiedAccessManifestInTransaction(
   input: StoreVerifiedAccessManifestInput,
   tx: DatabaseTransaction,
 ): Promise<StoredAccessManifestHead> {
+  // What an earlier store kept of this document's head and links is stale
+  // from the first write below until the head is written again.
+  const linkSetState = documentLinkSetState(input.verifiedManifest);
+  if (linkSetState) forgetStoredDocumentHeads(tx, linkSetState.documentId);
   const event = await insertAccessEvent(input.verifiedManifest.event, tx);
   const insertedManifest = await insertAccessManifest(
     input.verifiedManifest,
@@ -259,5 +268,14 @@ export async function storeVerifiedAccessManifestInTransaction(
     freshManifest,
   );
 
-  return advanceAccessManifestHead(input.verifiedManifest, tx);
+  const head = await advanceAccessManifestHead(input.verifiedManifest, tx);
+  if (linkSetState) {
+    noteStoredDocumentHeadWithLinks(
+      tx,
+      input.verifiedManifest.manifestHash,
+      linkSetState,
+      head,
+    );
+  }
+  return head;
 }

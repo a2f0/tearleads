@@ -9,11 +9,11 @@ import {
   documents,
 } from "@tearleads/api-shared/schema";
 import { eq, getTableColumns } from "drizzle-orm";
-import type { Logger } from "drizzle-orm/logger";
 import {
   setupDocumentTargets,
   targetEnvelopes,
 } from "../../../test/helpers/documentContentKeyStoreFixtures";
+import { failNextStatement } from "../../../test/helpers/documentCreateTouchFixture";
 import { CONTENT_KEY_COMMITMENT_FIXTURE } from "../../../test/helpers/documentEnvelopeFixture";
 import { lockAccessManifestHeadsForUpdate } from "../read/accessManifestStore";
 import { resolveCurrentDocumentKekTargets } from "../read/documentKekTargets";
@@ -114,48 +114,16 @@ test("carrying a stored epoch forward drops the kept latest epoch row", async ()
   expect(after).toMatchObject({ ...currentHashes, contentKeyEpoch: 1 });
 });
 
-function isLogger(value: unknown): value is Logger {
-  return (
-    typeof value === "object" &&
-    value !== null &&
-    typeof Reflect.get(value, "logQuery") === "function"
-  );
-}
-
-/**
- * Fail the next latest-epoch select before it is sent, as a dropped
- * connection would, without aborting the transaction it runs in.
- */
-function failNextLatestEpochSelect(): () => void {
-  const session: unknown = Reflect.get(db, "session");
-  if (typeof session !== "object" || session === null) {
-    throw new Error("Expected a Drizzle session");
-  }
-  const logger: unknown = Reflect.get(session, "logger");
-  if (!isLogger(logger)) throw new Error("Expected a Drizzle logger");
-  const original = logger.logQuery;
-  let failed = false;
-  logger.logQuery = (sql, params) => {
-    if (
-      !failed &&
-      sql.includes('from "document_content_key_epochs"') &&
-      sql.includes("order by")
-    ) {
-      failed = true;
-      throw new Error("latest epoch read failed");
-    }
-    original.call(logger, sql, params);
-  };
-  return () => {
-    logger.logQuery = original;
-  };
-}
-
 test("a failed latest epoch read is not kept", async () => {
   const { documentId } = await storedBundleFixture();
   await db.transaction(async (tx) => {
     await lockAccessManifestHeadsForUpdate("document", [documentId], tx);
-    const restore = failNextLatestEpochSelect();
+    const restore = failNextStatement(
+      (sql) =>
+        sql.includes('from "document_content_key_epochs"') &&
+        sql.includes("order by"),
+      "latest epoch read failed",
+    );
     try {
       await expect(
         loadLatestDocumentContentKeyEpochRow(documentId, tx),

@@ -6,7 +6,6 @@ import {
 } from "@tearleads/api-shared/schema";
 import { DOCUMENT_SYNC_ERROR_CODES } from "@tearleads/validators/response";
 import { and, eq, notExists, sql } from "drizzle-orm";
-import type { DocumentHeadWithLinks } from "./accessManifestHeadReads";
 import {
   documentContentKeyTargetColumns,
   forgetLatestDocumentContentKeyEpochs,
@@ -43,8 +42,6 @@ export interface StoreDocumentContentKeyBundleInput {
   readonly linkSetManifestHash: string;
   /** Targets this transaction resolved under its locks; see `assertDocumentKekTargetsCurrent`. */
   readonly resolvedTargets?: DocumentKekTargetsRead;
-  /** The head and links this transaction stored: `storedDocumentHeadWithLinks`. */
-  readonly storedLinkSetHead?: DocumentHeadWithLinks | undefined;
   readonly targetHash: string;
   readonly targets: readonly DocumentContentKeyTargetEnvelope[];
 }

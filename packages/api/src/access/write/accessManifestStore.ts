@@ -1,5 +1,5 @@
 export { forgetTransactionAccessManifestBundles } from "../shared/internal/accessManifestBundleCache";
-export { storedDocumentHeadWithLinks } from "../shared/internal/accessManifestHeadReads";
+export { forgetStoredDocumentHeads } from "../shared/internal/accessManifestHeadReads";
 export {
   regenerateAccessManifestProjections,
   storeVerifiedAccessEventInTransaction,

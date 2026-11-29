@@ -79,9 +79,11 @@ class ContentKeyStore<
   }> {
     // A caller may carry the genuine bundle just created for this identifier
     // in this transaction. All validation and reconciliation still run below.
-    const { createdBundle } = carried;
-    if (createdBundle?.contentKeyEpoch === contentKeyEpoch) {
-      return { existingBundle: createdBundle, latestBundle: createdBundle };
+    if (
+      carried.kind === "created" &&
+      carried.bundle.contentKeyEpoch === contentKeyEpoch
+    ) {
+      return { existingBundle: carried.bundle, latestBundle: carried.bundle };
     }
     const latestRow = await this.options.loadLatestEpochRow(
       identifier,
@@ -166,7 +168,7 @@ class ContentKeyStore<
 
   /**
    * The first bundle of an identifier this transaction inserted (see
-   * `ContentKeyStoreCarriedState.identifierInserted`): planned against
+   * `ContentKeyStoreCarriedState`, `identifierInserted`): planned against
    * nothing stored, without the latest-epoch read. `insertFirstEpochRow`
    * inserts only while the identifier has no epoch at any epoch, so null
    * means one exists after all (or the store has no such insert), and the
@@ -190,14 +192,14 @@ class ContentKeyStore<
   async storeInTransaction(
     input: TInput,
     executor: DatabaseTransaction,
-    carried: ContentKeyStoreCarriedState<TBundle> = {},
+    carried: ContentKeyStoreCarriedState<TBundle> = { kind: "none" },
   ): Promise<TBundle & { readonly currentTargets: TCurrentTargets }> {
     const identifier = this.options.getIdentifier(input);
     const currentTargets = await this.options.validateCurrentTargets(
       input,
       executor,
     );
-    if (carried.identifierInserted) {
+    if (carried.kind === "identifierInserted") {
       const firstBundle = await this.createFirstBundle(
         input,
         executor,

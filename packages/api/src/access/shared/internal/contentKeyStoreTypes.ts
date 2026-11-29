@@ -30,19 +30,23 @@ export interface ContentKeyEpochRow {
   readonly id: string;
 }
 
-/** What a caller's transaction already knows about the identifier's bundles. */
-export interface ContentKeyStoreCarriedState<TBundle> {
-  /** The genuine bundle just created for this identifier in this transaction. */
-  readonly createdBundle?: TBundle | undefined;
-  /**
-   * This transaction inserted the identifier's own row, so it expects no
-   * epochs yet: whatever deletes an identifier deletes its epochs with it,
-   * and only a transaction that can see the identifier writes one. The store
-   * does not rely on that: `insertFirstEpochRow` inserts only when there is
-   * none, and anything else takes the ordinary path.
-   */
-  readonly identifierInserted?: boolean | undefined;
-}
+/**
+ * What a caller's transaction already knows about the identifier's bundles;
+ * at most one of these holds for a store.
+ *
+ * `created`: the genuine bundle just created for this identifier in this
+ * transaction.
+ *
+ * `identifierInserted`: this transaction inserted the identifier's own row,
+ * so it expects no epochs yet: whatever deletes an identifier deletes its
+ * epochs with it, and only a transaction that can see the identifier writes
+ * one. The store does not rely on that: `insertFirstEpochRow` inserts only
+ * when there is none, and anything else takes the ordinary path.
+ */
+export type ContentKeyStoreCarriedState<TBundle> =
+  | { readonly kind: "none" }
+  | { readonly kind: "created"; readonly bundle: TBundle }
+  | { readonly kind: "identifierInserted" };
 
 export interface CreateContentKeyStoreOptions<
   TTarget,
@@ -61,8 +65,8 @@ export interface CreateContentKeyStoreOptions<
   ) => Promise<TEpochRow | null>;
   /**
    * Inserts the epoch row only while the identifier has no epoch row at all,
-   * in one statement; null when it has one. A store without it ignores
-   * `ContentKeyStoreCarriedState.identifierInserted`.
+   * in one statement; null when it has one. A store without it treats an
+   * `identifierInserted` carried state as `none`.
    */
   readonly insertFirstEpochRow?:
     | ((input: TInput, executor: DatabaseSession) => Promise<TEpochRow | null>)

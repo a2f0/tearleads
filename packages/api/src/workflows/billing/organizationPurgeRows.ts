@@ -40,7 +40,10 @@ import {
   sql,
 } from "drizzle-orm";
 import { lockUnheldAccessManifestHeads } from "../../access/read/accessManifestStore";
-import { forgetTransactionAccessManifestBundles } from "../../access/write/accessManifestStore";
+import {
+  forgetStoredDocumentHeads,
+  forgetTransactionAccessManifestBundles,
+} from "../../access/write/accessManifestStore";
 import { forgetPrincipalTransactionMemo } from "../../access/write/principalStateStore";
 import { uniqueSortedStrings } from "../../utils/array";
 import {
@@ -110,6 +113,7 @@ async function deleteAccessRows(
   organizationId: string,
 ): Promise<void> {
   forgetTransactionAccessManifestBundles(executor);
+  forgetStoredDocumentHeads(executor);
   const manifests = await executor
     .select({ hash: accessManifests.manifestHash })
     .from(accessManifests)

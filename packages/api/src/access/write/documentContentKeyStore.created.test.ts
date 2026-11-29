@@ -25,10 +25,15 @@ import {
   getDocumentContentKeyBundle,
   getLatestDocumentContentKeyEpoch,
 } from "../read/documentContentKeyStore";
-import { resolveCurrentDocumentKekTargets } from "../read/documentKekTargets";
-import { getCurrentDocumentHeadWithLinks } from "../shared/internal/accessManifestHeadReads";
 import {
+  assertDocumentKekTargetsCurrent,
+  resolveCurrentDocumentKekTargets,
+} from "../read/documentKekTargets";
+import {
+  getCurrentDocumentHeadWithLinks,
   storedDocumentHeadWithLinks,
+} from "../shared/internal/accessManifestHeadReads";
+import {
   storeVerifiedAccessManifest,
   storeVerifiedAccessManifestInTransaction,
 } from "./accessManifestStore";
@@ -94,15 +99,22 @@ async function storeFirstBundle(
       updatedAt: new Date(),
     });
   }
-  const head = await storeVerifiedAccessManifestInTransaction(
+  await storeVerifiedAccessManifestInTransaction(
     { verifiedManifest: manifest },
     tx,
   );
-  const storedLinkSetHead = storedDocumentHeadWithLinks(tx, manifest, head);
+  const storedLinkSetHead = storedDocumentHeadWithLinks(tx, documentId);
   const targets = await resolveCurrentDocumentKekTargets(documentId, tx);
-  // What resolving the KEK targets alone costs from the head and links held.
+  // What resolving the KEK targets alone costs from the head and links kept.
   const { statements: targetStatements } = await counted(() =>
-    resolveCurrentDocumentKekTargets(documentId, tx, false, storedLinkSetHead),
+    assertDocumentKekTargetsCurrent(
+      {
+        documentId,
+        expectedTargetHash: targets.documentKeyTargetHash,
+        useStoredLinkSetHead: true,
+      },
+      tx,
+    ),
   );
   await input.beforeBundle?.(targets);
   const stored = await counted(() =>
@@ -115,9 +127,7 @@ async function storeFirstBundle(
         linkSetManifestHash: targets.linkSetManifestHash,
         targetHash: targets.documentKeyTargetHash,
         targets: targetEnvelopes(targets),
-        ...(input.asCreate
-          ? { documentInsertedInTransaction: true, storedLinkSetHead }
-          : {}),
+        ...(input.asCreate ? { documentInsertedInTransaction: true } : {}),
       },
       tx,
     ),
@@ -125,51 +135,68 @@ async function storeFirstBundle(
   return { ...stored, storedLinkSetHead, targetStatements, targets };
 }
 
-test("the head and links a transaction stored are the ones it would read", async () => {
+test("the head and links the manifest store kept are the ones a read returns", async () => {
   const fixture = await newDocumentFixture();
   const { documentId, manifest } = fixture;
-  await db.transaction(async (tx) => {
-    const head = await storeVerifiedAccessManifestInTransaction(
+  const store = (tx: DatabaseTransaction) =>
+    storeVerifiedAccessManifestInTransaction(
       { verifiedManifest: manifest },
       tx,
     );
-    const stored = storedDocumentHeadWithLinks(tx, manifest, head);
-    expect(stored?.links).toHaveLength(2);
-    expect(stored).toEqual(
-      (await getCurrentDocumentHeadWithLinks(documentId, tx)) ?? undefined,
-    );
-    // Resolving from the stored head reads one statement less, to the same end.
-    const read = await counted(() =>
-      resolveCurrentDocumentKekTargets(documentId, tx),
-    );
-    const carried = await counted(() =>
-      resolveCurrentDocumentKekTargets(documentId, tx, false, stored),
-    );
-    expect(carried.result).toEqual(read.result);
-    expect(carried.statements).toBe(read.statements - 1);
-    // Another document's stored head is not used.
-    const other = await counted(() =>
-      resolveCurrentDocumentKekTargets(
-        documentId,
-        tx,
-        false,
-        stored && {
-          ...stored,
-          head: { ...stored.head, objectId: crypto.randomUUID() },
-        },
+  /** Resolve the targets, asking for the kept head and links or not. */
+  const resolve = async (
+    executor: typeof db | DatabaseTransaction,
+    useStoredLinkSetHead: boolean,
+  ) => {
+    const { documentKeyTargetHash: expectedTargetHash } =
+      await resolveCurrentDocumentKekTargets(documentId, executor);
+    return counted(() =>
+      assertDocumentKekTargetsCurrent(
+        { documentId, expectedTargetHash, useStoredLinkSetHead },
+        executor,
       ),
     );
-    expect(other.statements).toBe(read.statements);
+  };
+
+  await db.transaction(async (tx) => {
+    await store(tx);
+    const kept = storedDocumentHeadWithLinks(tx, documentId);
+    expect(kept?.links).toHaveLength(2);
+    expect(kept).toEqual(
+      (await getCurrentDocumentHeadWithLinks(documentId, tx)) ?? undefined,
+    );
+    // Resolving from them reads one statement less, to the same end.
+    const read = await resolve(tx, false);
+    const fromKept = await resolve(tx, true);
+    expect(fromKept.result).toEqual(read.result);
+    expect(fromKept.statements).toBe(read.statements - 1);
+    // A caller holds a copy: nothing it does to it reaches what is kept.
+    kept?.links.pop();
+    expect(storedDocumentHeadWithLinks(tx, documentId)?.links).toHaveLength(2);
+    expect(
+      storedDocumentHeadWithLinks(tx, crypto.randomUUID()),
+    ).toBeUndefined();
   });
 
-  // A replay does not advance the head, so this transaction does not hold it.
+  // Nothing is carried out of the transaction that stored it: in another
+  // one, and on the root executor, asking for the kept head reads the head.
+  expect(storedDocumentHeadWithLinks(db, documentId)).toBeUndefined();
   await db.transaction(async (tx) => {
-    const head = await storeVerifiedAccessManifestInTransaction(
-      { verifiedManifest: manifest },
-      tx,
-    );
+    expect(storedDocumentHeadWithLinks(tx, documentId)).toBeUndefined();
+    const read = await resolve(tx, false);
+    const asked = await resolve(tx, true);
+    expect(asked.statements).toBe(read.statements);
+    expect(asked.result).toEqual(read.result);
+  });
+  const askedOnRoot = await resolve(db, true);
+  expect(askedOnRoot.statements).toBe((await resolve(db, false)).statements);
+
+  // A replay does not advance the head, so this transaction does not hold it
+  // and nothing is kept.
+  await db.transaction(async (tx) => {
+    const head = await store(tx);
     expect(head.manifestHash).toBe(manifest.manifestHash);
-    expect(storedDocumentHeadWithLinks(tx, manifest, head)).toBeUndefined();
+    expect(storedDocumentHeadWithLinks(tx, documentId)).toBeUndefined();
   });
 });
 

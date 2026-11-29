@@ -10,6 +10,7 @@ import {
 import {
   type DocumentHeadWithLinks,
   getCurrentDocumentHeadWithLinks,
+  storedDocumentHeadWithLinks,
 } from "./accessManifestHeadReads";
 import { resolveCurrentContainerKekTargetsWithPathsMapped } from "./containerKekTargets";
 import { assertExpectedTargetHashCurrent } from "./contentKeyTargetPolicy";
@@ -53,8 +54,11 @@ interface AssertDocumentKekTargetsCurrentInput {
   readonly expectedTargets?: readonly DocumentContentKeyTarget[];
   readonly expectedTargetHash?: string;
   readonly allowHistoricalParentEpochs?: boolean;
-  /** The head and links this transaction stored: `storedDocumentHeadWithLinks`. */
-  readonly storedLinkSetHead?: DocumentHeadWithLinks | undefined;
+  /**
+   * Resolve from the head and links this transaction's manifest store kept
+   * for the document, when it kept any, in place of reading them back.
+   */
+  readonly useStoredLinkSetHead?: boolean | undefined;
 }
 
 /** A document's current link-set head and its linked container ids. */
@@ -117,16 +121,37 @@ export async function resolveCurrentDocumentKekTargets(
   documentId: string,
   executor: DatabaseSession,
   allowHistoricalParentEpochs = false,
-  storedLinkSetHead?: DocumentHeadWithLinks,
+): Promise<ResolvedDocumentKekTargets> {
+  return resolveDocumentKekTargets(
+    documentId,
+    executor,
+    allowHistoricalParentEpochs,
+  );
+}
+
+/**
+ * The head and links this transaction's manifest store kept for the document
+ * (`storedDocumentHeadWithLinks`), for a caller that asks for them. They are
+ * looked up by transaction and document, never handed in, so a caller cannot
+ * supply a link set of its own or one read in another transaction.
+ */
+function storedLinkSetHeadRead(
+  input: AssertDocumentKekTargetsCurrentInput,
+  executor: DatabaseSession,
+): DocumentHeadRead | undefined {
+  if (!input.useStoredLinkSetHead) return undefined;
+  const current = storedDocumentHeadWithLinks(executor, input.documentId);
+  return current && { current };
+}
+
+async function resolveDocumentKekTargets(
+  documentId: string,
+  executor: DatabaseSession,
+  allowHistoricalParentEpochs: boolean,
+  stored?: DocumentHeadRead,
 ): Promise<ResolvedDocumentKekTargets> {
   const { head: linkSetHead, linkedContainerIds } =
-    await readDocumentLinkSetHead(
-      documentId,
-      executor,
-      storedLinkSetHead?.head.objectId === documentId
-        ? { current: storedLinkSetHead }
-        : undefined,
-    );
+    await readDocumentLinkSetHead(documentId, executor, stored);
 
   const { containerPaths, targetsById: containerTargetById } =
     await resolveCurrentContainerKekTargetsWithPathsMapped(
@@ -202,11 +227,11 @@ export async function assertDocumentKekTargetsCurrent(
 ): Promise<ResolvedDocumentKekTargets> {
   const currentTargets =
     reusableTargets(input, resolved) ??
-    (await resolveCurrentDocumentKekTargets(
+    (await resolveDocumentKekTargets(
       input.documentId,
       executor,
-      input.allowHistoricalParentEpochs,
-      input.storedLinkSetHead,
+      input.allowHistoricalParentEpochs ?? false,
+      storedLinkSetHeadRead(input, executor),
     ));
   await assertExpectedTargetHashCurrent({
     currentTargetHash: currentTargets.documentKeyTargetHash,

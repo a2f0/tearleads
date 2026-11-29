@@ -10,6 +10,7 @@ import {
   projectLatestContentKeyBundle,
   currentTargetsCanCarryPreviousBundle as sharedCurrentTargetsCanCarryPreviousBundle,
 } from "./contentKeyStore";
+import type { ContentKeyStoreCarriedState } from "./contentKeyStoreTypes";
 import {
   loadDocumentContentKeyBundle,
   loadDocumentContentKeyEpochRow,
@@ -180,7 +181,8 @@ async function validateCurrentTargetsForBundle(
       {
         documentId: input.documentId,
         expectedTargetHash: input.targetHash,
-        storedLinkSetHead: input.storedLinkSetHead,
+        // A create stored the document's head and links moments ago.
+        useStoredLinkSetHead: input.documentInsertedInTransaction,
       },
       executor,
       input.resolvedTargets,
@@ -302,15 +304,25 @@ export async function storeDocumentContentKeyBundleInTransaction(
   executor: DatabaseTransaction,
 ): Promise<StoredDocumentContentKeyBundleWithTargets> {
   return assertStoredCommitmentMatches(
-    await documentContentKeyStore.storeInTransaction(input, executor, {
-      createdBundle:
-        input.createdBundle?.documentId === input.documentId
-          ? input.createdBundle
-          : undefined,
-      identifierInserted: input.documentInsertedInTransaction,
-    }),
+    await documentContentKeyStore.storeInTransaction(
+      input,
+      executor,
+      carriedState(input),
+    ),
     input,
   );
+}
+
+/** A create's own row insert takes precedence: it has no earlier bundle. */
+function carriedState(
+  input: StoreDocumentContentKeyBundleInput,
+): ContentKeyStoreCarriedState<StoredDocumentContentKeyBundle> {
+  if (input.documentInsertedInTransaction) {
+    return { kind: "identifierInserted" };
+  }
+  return input.createdBundle?.documentId === input.documentId
+    ? { bundle: input.createdBundle, kind: "created" }
+    : { kind: "none" };
 }
 
 /**
