@@ -19,6 +19,7 @@ import { parsePlanOptions, planUsage } from "./options";
 import {
   type AnalyzedQueryPlan,
   analyzeExplainJson,
+  firstRawSamples,
   formatPlanSummaryMarkdown,
   prepareSqlForGenericPlan,
   summarizePlans,
@@ -29,18 +30,25 @@ export interface PlanHost {
   readonly env: Readonly<Record<string, string | undefined>>;
   readonly explain: (
     databaseUrl: string,
-    queries: readonly { readonly sql: string; readonly count: number }[],
+    queries: readonly PlanQuery[],
     disableSeqScan: boolean,
   ) => Promise<AnalyzedQueryPlan[]>;
   readonly print: (text: string) => void;
 }
 
+/** One normalized statement to explain, with a raw sample when the capture has one. */
+export interface PlanQuery {
+  readonly sql: string;
+  readonly count: number;
+  readonly sample?: string;
+}
+
 async function explainOne(
   pool: PostgresPool,
-  entry: { readonly sql: string; readonly count: number },
+  entry: PlanQuery,
   disableSeqScan: boolean,
 ): Promise<AnalyzedQueryPlan> {
-  const prepared = prepareSqlForGenericPlan(entry.sql);
+  const prepared = entry.sample ?? prepareSqlForGenericPlan(entry.sql);
   const client = await pool.connect();
   try {
     await client.query("BEGIN READ ONLY");
@@ -83,7 +91,7 @@ async function explainOne(
 
 async function explainOnLocalPostgres(
   databaseUrl: string,
-  queries: readonly { readonly sql: string; readonly count: number }[],
+  queries: readonly PlanQuery[],
   disableSeqScan: boolean,
 ): Promise<AnalyzedQueryPlan[]> {
   Object.assign(process.env, {
@@ -130,10 +138,16 @@ export async function runPlanCommand(
   if (rawCapture === null) {
     throw new Error(`There is no capture at ${capturePath}.`);
   }
-  const summary = summarizeCapture(parseCapture(rawCapture), options.limit * 3);
+  const records = parseCapture(rawCapture);
+  const summary = summarizeCapture(records, options.limit * 3);
+  const samples = firstRawSamples(records);
   const selects = summary.top
     .filter((entry) => isReadOnlySelect(entry.sql))
-    .slice(0, options.limit);
+    .slice(0, options.limit)
+    .map((entry): PlanQuery => {
+      const sample = samples.get(entry.sql);
+      return sample === undefined ? entry : { ...entry, sample };
+    });
   const plans = await host.explain(
     databaseUrl,
     selects,

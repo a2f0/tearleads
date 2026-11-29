@@ -5,6 +5,7 @@
  */
 import { beforeEach } from "bun:test";
 import { createCaptureWriter } from "../statements/captureFile";
+import { issuerFrames } from "./issuerStack";
 import { createPayloadAuditor, type RawPayloadRequest } from "./payloadAudit";
 
 interface PayloadAuditEnv {
@@ -30,25 +31,9 @@ const auditor = createPayloadAuditor({
 
 const stackQueues = new Map<string, string[]>();
 
-function filteredStack(): string {
-  const raw = new Error().stack ?? "";
-  return raw
-    .split("\n")
-    .slice(2)
-    .map((line) => line.trim())
-    .filter(
-      (line) =>
-        line.includes("/packages/") &&
-        !line.includes("payloadAuditPreload") &&
-        !line.includes("node_modules"),
-    )
-    .slice(0, 4)
-    .join(" <- ");
-}
-
 function installFetchStackWrapper(): void {
   if (!captureStacks) return;
-  Error.stackTraceLimit = Math.max(Error.stackTraceLimit, 25);
+  Error.stackTraceLimit = Math.max(Error.stackTraceLimit, 60);
   const original = globalThis.fetch;
   if (Reflect.get(original, "__tearleadsPerfWrapped") === true) return;
   const wrapped = Object.assign(
@@ -68,7 +53,7 @@ function installFetchStackWrapper(): void {
       ).toUpperCase();
       const key = `${method} ${url}`;
       const queue = stackQueues.get(key) ?? [];
-      queue.push(filteredStack());
+      queue.push(issuerFrames(new Error().stack ?? ""));
       stackQueues.set(key, queue);
       return original(input, init);
     },

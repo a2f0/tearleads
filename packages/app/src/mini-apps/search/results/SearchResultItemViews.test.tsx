@@ -9,8 +9,12 @@ import { cleanup, render } from "@testing-library/react";
 import { createRef } from "react";
 import { SearchResultGrid } from "./SearchResultGrid";
 import { SearchResultTable } from "./SearchResultTable";
+import { SEARCH_HIDDEN_COLUMNS_STORAGE_KEY } from "./searchResultColumns";
 
-afterEach(() => cleanup());
+afterEach(() => {
+  cleanup();
+  globalThis.localStorage.clear();
+});
 
 const ROOT_NODE: ContainerNode = {
   createdAt: "2026-01-01T00:00:00.000Z",
@@ -94,6 +98,8 @@ function renderSearchTable(params: {
 
 describe("SearchResult item views", () => {
   test("regular wide rows apply shared inline icon, avatar, folder icon, and centered summary classes", () => {
+    // Opt into the Sync column (hidden by default) so we also verify its badge.
+    globalThis.localStorage.setItem(SEARCH_HIDDEN_COLUMNS_STORAGE_KEY, "[]");
     const view = renderSearchTable({
       compact: false,
       rowHeight: 56,

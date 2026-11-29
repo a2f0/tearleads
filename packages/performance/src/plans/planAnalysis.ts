@@ -3,6 +3,9 @@
  * FORMAT JSON)` output over top normalized queries from a statement capture.
  */
 
+import type { CaptureRecord } from "../statements/recorder";
+import { normalizeSql } from "../statements/summary";
+
 export interface PlanWarning {
   readonly kind: "Seq Scan" | "Sort" | "Materialize";
   readonly relation?: string;
@@ -24,6 +27,24 @@ export interface PlanReportSummary {
   readonly seqScanQueries: number;
   readonly sortQueries: number;
   readonly plans: readonly AnalyzedQueryPlan[];
+}
+
+/**
+ * The first raw statement text recorded for each normalized statement.
+ * `EXPLAIN` reads the raw text: normalizing collapses a `values ($1, $2, $3)`
+ * row to one placeholder and joins a `--` comment to the lines after it, so
+ * the normalized text of such a statement no longer parses.
+ */
+export function firstRawSamples(
+  records: readonly CaptureRecord[],
+): Map<string, string> {
+  const samples = new Map<string, string>();
+  for (const record of records) {
+    if (!("sql" in record)) continue;
+    const normalized = normalizeSql(record.sql);
+    if (!samples.has(normalized)) samples.set(normalized, record.sql);
+  }
+  return samples;
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {

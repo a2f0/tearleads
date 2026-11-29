@@ -5,24 +5,19 @@ import type {
   DocumentSearchSortKey,
 } from "@tearleads/client-sdk";
 import { getStoredDocumentTypeLabel } from "@tearleads/client-sdk";
-import { type KeyboardEvent, type MouseEvent, type Ref, useMemo } from "react";
+import type { KeyboardEvent, MouseEvent, ReactNode, Ref } from "react";
 import type { MiniAppItemView } from "../../../components/mini-app/item-view/miniAppItemView";
 import {
   type KeyboardRovingItemProps,
   useKeyboardListNavigation,
 } from "../../../components/mini-app/keyboard/useKeyboardListNavigation";
 import {
-  getMiniAppTableSortAria,
-  MINI_APP_TABLE_DATE_COLUMN_WIDTH,
   MiniAppRowActionsButton,
   MiniAppTable,
   MiniAppTableCell,
-  type MiniAppTableColumn,
   MiniAppTableFrame,
   MiniAppTableRow,
-  MiniAppTableSortButton,
   MiniAppTableText,
-  miniAppRowActionsColumn,
   useMiniAppColumnWidths,
 } from "../../../components/mini-app/MiniAppTable";
 import {
@@ -38,8 +33,11 @@ import { formatContainerPath } from "../../shared/containers/containerTreeModel"
 import { renderSharedItemRowVisual } from "../../shared/explorer-items/itemVisual";
 import { ObjectSyncStateBadge } from "../../shared/explorer-items/ObjectSyncStateBadge";
 import { getSearchLinkedFoldersBadge, SEARCH_LABELS } from "../labels";
-import { SearchCompactSortHeader } from "./SearchCompactSortHeader";
 import { SearchHighlightedText } from "./SearchSnippet";
+import {
+  type SearchDetailColumnId,
+  useSearchTableColumns,
+} from "./searchResultColumns";
 import "../../../components/mini-app/item-view/MiniAppItemView.css";
 
 // The widths the reader dragged the search results columns to, kept as a
@@ -53,67 +51,6 @@ function formatDocumentTypeLabel(documentKind: string): string {
     APP_DOCUMENT_PROJECTOR_DEFINITIONS,
   );
   return raw.charAt(0).toUpperCase() + raw.slice(1);
-}
-
-function buildSearchTableColumns(params: {
-  readonly compact: boolean;
-  readonly onSort: (key: DocumentSearchSortKey) => void;
-  readonly sort: DocumentSearchSort;
-}): ReadonlyArray<MiniAppTableColumn> {
-  const { compact, onSort, sort } = params;
-  if (compact) {
-    return [
-      {
-        ariaSort: "none",
-        header: <SearchCompactSortHeader onSort={onSort} sort={sort} />,
-        id: "summary",
-      },
-      miniAppRowActionsColumn(SEARCH_LABELS.actionsColumn),
-    ];
-  }
-
-  const sortableHeader = (key: DocumentSearchSortKey, label: string) => (
-    <MiniAppTableSortButton
-      activeDirection={sort.key === key ? sort.direction : null}
-      label={label}
-      onClick={() => onSort(key)}
-    />
-  );
-
-  return [
-    {
-      ariaSort: getMiniAppTableSortAria(sort, "name"),
-      header: sortableHeader("name", SEARCH_LABELS.nameColumn),
-      id: "name",
-      // No width: the document column takes whatever the measured columns
-      // leave, which is also what lets the reader resize them.
-      minWidth: "14rem",
-      resizeLabel: SEARCH_LABELS.nameColumn,
-    },
-    {
-      header: <MiniAppTableText>{SEARCH_LABELS.folderColumn}</MiniAppTableText>,
-      id: "folder",
-      resizeLabel: SEARCH_LABELS.folderColumn,
-      width: "12rem",
-    },
-    {
-      ariaSort: getMiniAppTableSortAria(sort, "type"),
-      header: sortableHeader("type", SEARCH_LABELS.typeColumn),
-      id: "type",
-      resizeLabel: SEARCH_LABELS.typeColumn,
-      width: "8rem",
-    },
-    {
-      ariaSort: getMiniAppTableSortAria(sort, "modified"),
-      header: sortableHeader("modified", SEARCH_LABELS.modifiedColumn),
-      id: "modified",
-      resizeLabel: SEARCH_LABELS.modifiedColumn,
-      width: MINI_APP_TABLE_DATE_COLUMN_WIDTH,
-    },
-    // Fixed-width glyph column: takes no resizeLabel, matching the kebab.
-    { header: "", id: "sync", width: "2.5rem" },
-    miniAppRowActionsColumn(SEARCH_LABELS.actionsColumn),
-  ];
 }
 
 function SearchResultNameContent(props: {
@@ -185,9 +122,66 @@ function SearchResultNameContent(props: {
   );
 }
 
+function renderSearchDetailCell(
+  columnId: SearchDetailColumnId,
+  ctx: {
+    readonly folderNode: ContainerNode | undefined;
+    readonly folderPath: string;
+    readonly online: boolean;
+    readonly row: DocumentSearchResultRow;
+    readonly typeLabel: string;
+  },
+): ReactNode {
+  const { folderNode, folderPath, row, typeLabel } = ctx;
+  switch (columnId) {
+    case "folder":
+      return (
+        <MiniAppTableCell key="folder" title={folderPath}>
+          <span className="mini-app-item-row-name search-result-folder">
+            <ContainerIcon
+              className="mini-app-item-icon mini-app-item-icon--inline"
+              icon={folderNode?.icon}
+            />
+            <span className="search-result-folder-path">{folderPath}</span>
+            {row.linkedContainerCount > 1 ? (
+              <span className="search-result-linked-badge">
+                {getSearchLinkedFoldersBadge(row.linkedContainerCount)}
+              </span>
+            ) : null}
+          </span>
+        </MiniAppTableCell>
+      );
+    case "type":
+      return (
+        <MiniAppTableCell key="type">
+          <MiniAppTableText title={typeLabel}>{typeLabel}</MiniAppTableText>
+        </MiniAppTableCell>
+      );
+    case "modified":
+      return (
+        <MiniAppTableCell key="modified" title={row.updatedAt}>
+          {formatMiniAppDateTime(row.updatedAt, {
+            emptyFallback: SEARCH_LABELS.unknownDate,
+          })}
+        </MiniAppTableCell>
+      );
+    case "sync":
+      return (
+        <MiniAppTableCell key="sync">
+          <ObjectSyncStateBadge
+            className="search-sync-badge"
+            online={ctx.online}
+            syncState={row.syncState}
+          />
+        </MiniAppTableCell>
+      );
+  }
+}
+
 function SearchResultTableRow(props: {
   readonly avatarUrlByLocalId: AvatarUrlById;
   readonly compact: boolean;
+  readonly detailColumnIds: ReadonlyArray<SearchDetailColumnId>;
   readonly keyboardProps: KeyboardRovingItemProps;
   readonly largeRows: boolean;
   readonly nodesById: ReadonlyMap<string, ContainerNode>;
@@ -240,35 +234,15 @@ function SearchResultTableRow(props: {
               visualSize="inline"
             />
           </MiniAppTableCell>
-          <MiniAppTableCell key="folder" title={folderPath}>
-            <span className="mini-app-item-row-name search-result-folder">
-              <ContainerIcon
-                className="mini-app-item-icon mini-app-item-icon--inline"
-                icon={folderNode?.icon}
-              />
-              <span className="search-result-folder-path">{folderPath}</span>
-              {row.linkedContainerCount > 1 ? (
-                <span className="search-result-linked-badge">
-                  {getSearchLinkedFoldersBadge(row.linkedContainerCount)}
-                </span>
-              ) : null}
-            </span>
-          </MiniAppTableCell>
-          <MiniAppTableCell key="type">
-            <MiniAppTableText title={typeLabel}>{typeLabel}</MiniAppTableText>
-          </MiniAppTableCell>
-          <MiniAppTableCell key="modified" title={row.updatedAt}>
-            {formatMiniAppDateTime(row.updatedAt, {
-              emptyFallback: SEARCH_LABELS.unknownDate,
-            })}
-          </MiniAppTableCell>
-          <MiniAppTableCell key="sync">
-            <ObjectSyncStateBadge
-              className="search-sync-badge"
-              online={props.online}
-              syncState={row.syncState}
-            />
-          </MiniAppTableCell>
+          {props.detailColumnIds.map((columnId) =>
+            renderSearchDetailCell(columnId, {
+              folderNode,
+              folderPath,
+              online: props.online,
+              row,
+              typeLabel,
+            }),
+          )}
         </>
       )}
       <MiniAppTableCell className="mini-app-row-actions-cell" key="actions">
@@ -317,10 +291,11 @@ export interface SearchResultTableProps {
 
 export function SearchResultTable(props: SearchResultTableProps) {
   const { compact, onSort, sort, view } = props;
-  const columns = useMemo(
-    () => buildSearchTableColumns({ compact, onSort, sort }),
-    [compact, onSort, sort],
-  );
+  const { columns, detailColumnIds } = useSearchTableColumns({
+    compact,
+    onSort,
+    sort,
+  });
   const columnWidths = useMiniAppColumnWidths(SEARCH_COLUMN_WIDTHS_STORAGE_KEY);
   const keyboard = useKeyboardListNavigation({
     frame: props.frame,
@@ -371,6 +346,7 @@ export function SearchResultTable(props: SearchResultTableProps) {
           <SearchResultTableRow
             avatarUrlByLocalId={props.avatarUrlByLocalId}
             compact={compact}
+            detailColumnIds={detailColumnIds}
             key={row.localId}
             keyboardProps={keyboard.getItemProps({
               index: props.rowOffset + localIndex,

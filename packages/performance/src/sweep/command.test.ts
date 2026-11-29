@@ -1,0 +1,323 @@
+import { afterEach, expect, test } from "bun:test";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { basename, resolve } from "node:path";
+import {
+  reportPathFromLog,
+  runSweepCommand,
+  type SweepHost,
+  type SweepManifest,
+} from "./command";
+import { parseSweepOptions } from "./options";
+import { coreScenarios, planSweepSuite, sweepSuiteNames } from "./suites";
+
+const directories: string[] = [];
+afterEach(async () => {
+  for (const directory of directories.splice(0))
+    await rm(directory, { recursive: true, force: true });
+});
+
+type SuiteRun = Parameters<SweepHost["runSuite"]>[0];
+
+/**
+ * A host whose suites each save `<suite>-report.json` and print its path the
+ * way the real suite does, unless `fail` names them.
+ */
+async function fakeHost(input: { fail?: readonly string[] } = {}) {
+  const root = await mkdtemp(resolve(tmpdir(), "sweep-command-"));
+  directories.push(root);
+  const reports = resolve(root, "reports");
+  const runs: SuiteRun[] = [];
+  const printed: string[] = [];
+  const host: SweepHost = {
+    packageRoot: resolve(root, "package"),
+    reportDirectory: reports,
+    env: { USER: "tester", DATABASE_URL: "postgres://ambient/leak" },
+    runSuite: async (run) => {
+      runs.push(run);
+      const suite = basename(run.log, ".log");
+      if (input.fail?.includes(suite)) {
+        await writeFile(run.log, "boom\n");
+        return { exitCode: 1, timedOut: false, wallMs: 5 };
+      }
+      const report = resolve(reports, `${suite}-report.json`);
+      await writeFile(report, "{}\n");
+      if (suite === "canaries") {
+        const captures = resolve(reports, "canaries-report");
+        await mkdir(captures, { recursive: true });
+        await writeFile(
+          resolve(captures, "B-1.statements.jsonl"),
+          '{"label":"b","sql":"select 2","params":0}',
+        );
+        await writeFile(
+          resolve(captures, "A-1.statements.jsonl"),
+          '{"label":"a","sql":"select 1","params":0}\n',
+        );
+        await writeFile(resolve(captures, "A-1.log"), "not a capture\n");
+      }
+      const label = suite === "inventory" ? "Saved JSON" : "Report";
+      await writeFile(run.log, `noise\n${label}: ${report}\nMarkdown: x.md\n`);
+      return { exitCode: 0, timedOut: false, wallMs: 1234 };
+    },
+    source: () => ({ revision: "abc123", dirty: false }),
+    print: (text) => printed.push(text),
+  };
+  return { host, root, reports, runs, printed };
+}
+
+async function savedManifest(printed: readonly string[]) {
+  const line = printed.join("\n").match(/^Sweep: (.+)$/mu);
+  const parsed: SweepManifest = JSON.parse(
+    await readFile(line?.[1] ?? "", "utf8"),
+  );
+  return parsed;
+}
+
+test("runs all eight suites in order and records every report", async () => {
+  const { host, reports, runs, printed } = await fakeHost();
+
+  expect(await runSweepCommand([], host)).toBe(0);
+
+  expect(runs.map((run) => basename(run.log, ".log"))).toEqual([
+    ...sweepSuiteNames,
+  ]);
+  const manifest = await savedManifest(printed);
+  expect(manifest).toMatchObject({
+    schemaVersion: 1,
+    scenario: "measurement-sweep",
+    revision: "abc123",
+    dirty: false,
+  });
+  expect(Object.keys(manifest.reports)).toEqual([...sweepSuiteNames]);
+  expect(manifest.reports.inventory).toBe(
+    resolve(reports, "inventory-report.json"),
+  );
+  expect(manifest.suites.every((suite) => suite.status === "passed")).toBe(
+    true,
+  );
+  expect(printed.join("\n")).toContain("perf:epoch record --sweep");
+});
+
+test("gives each probe its own database and no suite the caller's", async () => {
+  const { host, reports, runs } = await fakeHost();
+  await runSweepCommand(["--postgres", "postgres://me@127.0.0.1:5433/"], host);
+
+  const urls = Object.fromEntries(
+    runs.map(({ log, env: { DATABASE_URL: url } }) => [
+      basename(log, ".log"),
+      url,
+    ]),
+  );
+  expect(urls).toEqual({
+    canaries: undefined,
+    inventory: undefined,
+    plans: "postgres://me@127.0.0.1:5433/tearleads_plans_probe",
+    scenarios: undefined,
+    reload: "postgres://me@127.0.0.1:5433/tearleads_reload_probe",
+    realtime: "postgres://me@127.0.0.1:5433/tearleads_realtime_probe",
+    rotations: "postgres://me@127.0.0.1:5433/tearleads_rotations_probe",
+    baselines: "postgres://me@127.0.0.1:5433/tearleads_baselines_probe",
+  });
+  expect(runs.map(({ env: { USER: user } }) => user)).toEqual(
+    Array.from({ length: 8 }, () => "tester"),
+  );
+
+  const inventory = runs.find((run) => run.log.endsWith("inventory.log"));
+  expect(inventory?.command).toEqual([
+    "src/inventory/index.ts",
+    "--canaries",
+    resolve(reports, "canaries-report.json"),
+  ]);
+  const plans = runs.find((run) => run.log.endsWith("plans.log"));
+  const capture = plans?.command[2] ?? "";
+  expect(plans?.command).toEqual([
+    "src/plans/index.ts",
+    "--capture",
+    capture,
+    "--limit",
+    "25",
+  ]);
+  expect(await readFile(capture, "utf8")).toBe(
+    '{"label":"a","sql":"select 1","params":0}\n{"label":"b","sql":"select 2","params":0}\n',
+  );
+});
+
+test("a failed suite fails the sweep and skips the suites that read it", async () => {
+  const { host, runs, printed } = await fakeHost({ fail: ["canaries"] });
+
+  expect(await runSweepCommand([], host)).toBe(1);
+
+  const manifest = await savedManifest(printed);
+  const status = Object.fromEntries(
+    manifest.suites.map((suite) => [suite.suite, suite.status]),
+  );
+  expect(status).toMatchObject({
+    canaries: "failed",
+    inventory: "skipped",
+    plans: "skipped",
+    scenarios: "passed",
+    baselines: "passed",
+  });
+  expect(manifest.reports.canaries).toBeUndefined();
+  expect(runs).toHaveLength(6);
+  const output = printed.join("\n");
+  expect(output).toContain("canaries: failed (exited 1)");
+  expect(output).toContain("boom");
+  expect(output).toContain(
+    "The sweep is incomplete: rerun canaries, inventory, plans with --suite",
+  );
+  expect(output).not.toContain("perf:epoch record --sweep");
+});
+
+test("reruns chosen suites against an earlier canary report", async () => {
+  const { host, reports, runs, printed } = await fakeHost();
+  const earlier = resolve(reports, "earlier.json");
+  await mkdir(resolve(reports, "earlier"), { recursive: true });
+  await writeFile(
+    resolve(reports, "earlier/X-1.statements.jsonl"),
+    '{"label":"x","sql":"select 3","params":0}\n',
+  );
+
+  expect(
+    await runSweepCommand(
+      ["--suite", "plans", "--suite", "inventory", "--canaries", earlier],
+      host,
+    ),
+  ).toBe(0);
+
+  expect(runs.map((run) => run.command[0])).toEqual([
+    "src/inventory/index.ts",
+    "src/plans/index.ts",
+  ]);
+  expect(runs[0]?.command).toEqual([
+    "src/inventory/index.ts",
+    "--canaries",
+    earlier,
+  ]);
+  // Two suites are not a snapshot: no hint to record this manifest alone.
+  const output = printed.join("\n");
+  expect(output).toContain("A partial sweep");
+  expect(output).not.toContain("Record it with");
+});
+
+test("a suite that exits cleanly without a report has failed", async () => {
+  const { host, printed } = await fakeHost();
+  const silent: SweepHost = {
+    ...host,
+    runSuite: async (run) => {
+      await writeFile(run.log, "nothing saved\n");
+      return { exitCode: 0, timedOut: false, wallMs: 1 };
+    },
+  };
+  expect(await runSweepCommand(["--suite", "reload"], silent)).toBe(1);
+  expect(printed.join("\n")).toContain("reload: failed (saved no report)");
+});
+
+test("reads the last report path a suite prints", () => {
+  expect(
+    reportPathFromLog("Report: /a/first.json\nReport: /a/second.json\n"),
+  ).toBe("/a/second.json");
+  expect(reportPathFromLog("Saved JSON: /a/inventory.json\n")).toBe(
+    "/a/inventory.json",
+  );
+  expect(reportPathFromLog("Markdown: /a/report.md\n")).toBeUndefined();
+});
+
+test("parses sweep options and refuses ones that cannot work", () => {
+  expect(parseSweepOptions(["--help"])).toBeNull();
+  expect(parseSweepOptions([])).toEqual({ suites: [...sweepSuiteNames] });
+  expect(
+    parseSweepOptions(["--suite", "reload", "--suite", "canaries"]),
+  ).toEqual({ suites: ["canaries", "reload"] });
+  expect(() => parseSweepOptions(["--suite", "bogus"])).toThrow(
+    /Unknown suite/,
+  );
+  expect(() => parseSweepOptions(["--suite"])).toThrow(/requires a value/);
+  expect(() => parseSweepOptions(["--canaries", "a.json"])).toThrow(
+    /earlier report/,
+  );
+  expect(() => parseSweepOptions(["--bogus", "x"])).toThrow(/Unknown option/);
+});
+
+test("needs a database user only when a suite needs a database", async () => {
+  const { host, runs } = await fakeHost();
+  const nameless = { ...host, env: {} };
+  expect(await runSweepCommand(["--suite", "canaries"], nameless)).toBe(0);
+  expect(runs).toHaveLength(1);
+  // A full sweep learns it before the canaries run, not at the first probe.
+  await expect(runSweepCommand([], nameless)).rejects.toThrow(/--postgres/);
+  expect(runs).toHaveLength(1);
+});
+
+test("a suite that times out or cannot start fails, and the rest still run", async () => {
+  const { host, printed } = await fakeHost();
+  const flaky: SweepHost = {
+    ...host,
+    runSuite: async (run) => {
+      const suite = basename(run.log, ".log");
+      if (suite === "reload") {
+        await writeFile(run.log, "still seeding\n");
+        return { exitCode: null, timedOut: true, wallMs: 2_700_000 };
+      }
+      if (suite === "realtime") throw new Error("spawn failed: EAGAIN");
+      return host.runSuite(run);
+    },
+  };
+
+  expect(
+    await runSweepCommand(
+      ["--suite", "reload", "--suite", "realtime", "--suite", "rotations"],
+      flaky,
+    ),
+  ).toBe(1);
+
+  const manifest = await savedManifest(printed);
+  expect(manifest.suites.map(({ suite, status }) => [suite, status])).toEqual([
+    ["reload", "failed"],
+    ["realtime", "failed"],
+    ["rotations", "passed"],
+  ]);
+  expect(Object.keys(manifest.reports)).toEqual(["rotations"]);
+  const output = printed.join("\n");
+  expect(output).toContain("reload: failed (timed out) after 2700.0 s");
+  expect(output).toContain("still seeding");
+  expect(output).toContain("realtime: failed (spawn failed: EAGAIN)");
+  expect(output).toContain("rerun reload, realtime with --suite");
+});
+
+test("refuses a --postgres value it could not append a database to", async () => {
+  const { host, runs } = await fakeHost();
+  for (const [value, message] of [
+    ["postgres://me@localhost:5432/mine", /names the server only/],
+    ["postgres://me@localhost:5432?sslmode=require", /no query string/],
+    ["http://localhost:5432", /postgres:\/\/ URL/],
+    ["localhost", /not a URL/],
+  ] as const) {
+    await expect(
+      runSweepCommand(["--suite", "canaries", "--postgres", value], host),
+    ).rejects.toThrow(message);
+  }
+  // Refused before any suite ran, the canaries included.
+  expect(runs).toHaveLength(0);
+});
+
+test("pins the scenario set and the probe sizes", () => {
+  const scenarios = planSweepSuite("scenarios", {});
+  expect("args" in scenarios && scenarios.args.slice(0, 4)).toEqual([
+    "--scenario",
+    coreScenarios[0],
+    "--scenario",
+    coreScenarios[1],
+  ]);
+  expect(coreScenarios).toHaveLength(12);
+  expect(planSweepSuite("reload", {})).toEqual({
+    suite: "reload",
+    script: "src/reload/index.ts",
+    args: ["--documents", "10,100", "--samples", "2", "--peer-edits", "3"],
+    database: "tearleads_reload_probe",
+  });
+  expect(planSweepSuite("inventory", {})).toEqual({
+    suite: "inventory",
+    missing: "a canary report",
+  });
+});

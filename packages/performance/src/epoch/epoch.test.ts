@@ -172,7 +172,17 @@ describe("compareSnapshots", () => {
       diff.metrics.find((m) => m.key === "canaries.clientSqlDurationMs")
         ?.verdict,
     ).toBe("unchanged");
-    expect(diff.tradeoffs.length).toBeGreaterThanOrEqual(1);
+    // One row per regressed dimension, not one per improved-regressed pair.
+    expect(diff.tradeoffs).toEqual([
+      {
+        regressedDimension: "Client SQLite",
+        regressedSummary: expect.stringContaining(
+          "Canary client SQLite statements",
+        ),
+        improvedDimensions: ["API DB", "Realtime"],
+        improvedSummary: expect.stringMatching(/^Realtime hub auth PG bytes/),
+      },
+    ]);
 
     const md = formatComparisonMarkdown(diff);
     expect(md).toContain("## Tradeoffs Detected");
@@ -263,6 +273,27 @@ describe("compareSnapshots", () => {
     expect(formatResultsIndexMarkdown(manifest, [before])).toContain(
       "# Performance results",
     );
+  });
+
+  test("counts a repeat of one revision's variance as unchanged, and more as a change", () => {
+    const before = sampleSnapshot();
+    const canaries = before.canaries;
+    if (!canaries) throw new Error("expected sample canaries");
+    const verdict = (apiStatements: number) =>
+      compareSnapshots(
+        before,
+        sampleSnapshot({
+          id: "001-repeat",
+          canaries: { ...canaries, apiStatements },
+        }),
+      ).metrics.find((metric) => metric.key === "canaries.apiStatements")
+        ?.verdict;
+
+    // 36,000 statements: 0.3% either way is interleaving, 0.6% is a change.
+    expect(verdict(36_108)).toBe("unchanged");
+    expect(verdict(35_892)).toBe("unchanged");
+    expect(verdict(36_216)).toBe("regressed");
+    expect(verdict(35_784)).toBe("improved");
   });
 
   test("aligns canary/scenario comparisons on shared names and tie-breaks reload/baseline tiers", () => {

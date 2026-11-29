@@ -3,6 +3,7 @@ import { readFile } from "node:fs/promises";
 import { cpus } from "node:os";
 import { join, resolve } from "node:path";
 import { repositoryRoot } from "../reportFiles";
+import { sweepSuiteNames } from "../sweep/suites";
 import { compareSnapshots } from "./analyze";
 import { extractCanariesMetrics, extractInventoryMetrics } from "./extract";
 import {
@@ -29,6 +30,7 @@ import {
   resolveTargetEpoch,
   writeEpochViews,
 } from "./storage";
+import { reportPathsWithSweep, type SweepReportPaths } from "./sweepReports";
 
 export interface EpochHost {
   readonly repoRoot: string;
@@ -294,11 +296,29 @@ function upsertManifestEntry(
   return { ...manifest, entries };
 }
 
-async function runRecordMode(
+/** Fills the report paths no flag named from the sweep manifest, if any. */
+async function withSweepReports(
   options: RecordOptions,
+  repoRoot: string,
+): Promise<RecordOptions> {
+  if (options.sweep === undefined) return options;
+  const flags: SweepReportPaths = {};
+  for (const suite of sweepSuiteNames) {
+    const flag = options[suite];
+    if (flag !== undefined) flags[suite] = flag;
+  }
+  return {
+    ...options,
+    ...(await reportPathsWithSweep(resolve(repoRoot, options.sweep), flags)),
+  };
+}
+
+async function runRecordMode(
+  requested: RecordOptions,
   resultsDir: string,
   host: EpochHost,
 ): Promise<number> {
+  const options = await withSweepReports(requested, host.repoRoot);
   const targetEpoch = await resolveTargetEpoch(resultsDir, options.epoch);
   const snapshot = await buildSnapshot(options, targetEpoch, host.repoRoot);
   const manifest = await loadManifest(resultsDir, targetEpoch);
