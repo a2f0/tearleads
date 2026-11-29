@@ -48,6 +48,7 @@ async function settleAnimations(page: Page): Promise<void> {
 
 async function openSearch(page: Page, host: Host): Promise<Locator> {
   await page.setViewportSize(VIEWPORTS[host]);
+  let scope: Locator;
   if (host === "window") {
     await openWindowedDesktop(page);
     await page.locator(".pane-footer-menu-button").first().click();
@@ -55,19 +56,21 @@ async function openSearch(page: Page, host: Host): Promise<Locator> {
       .locator(".menu")
       .getByRole("button", { name: "Search", exact: true })
       .click();
-    const scope = page
+    scope = page
       .locator(".pane:not(.pane-hidden)")
       .first()
       .getByRole("region", { name: "Search", exact: true });
-    await expect(
-      scope.getByRole("heading", { name: "Search local documents" }),
-    ).toBeVisible({ timeout: 30_000 });
-    await settleAnimations(page);
-    return scope;
+  } else {
+    await page.goto("/app/search");
+    scope = page.locator(".routed-pane-main");
   }
 
-  await page.goto("/app/search");
-  const scope = page.locator(".routed-pane-main");
+  // SearchRouteBoundary keys SearchContent on domainScope.id, which rotates
+  // once when SQLite finishes booting on a cold load. Wait until containers
+  // hydrate under the booted scope so typing cannot race that remount.
+  await expect(
+    scope.getByRole("button", { name: /^Current folder \(/ }),
+  ).toBeEnabled({ timeout: 30_000 });
   await expect(
     scope.getByRole("heading", { name: "Search local documents" }),
   ).toBeVisible({ timeout: 30_000 });
