@@ -40,12 +40,15 @@ export function useTodoAssigneeRoster(
   const appData = useTearleadsRuntime();
   const demand = useOrganizationReadModelDemand({ appData, enabled: true });
   const { isAuthenticated, organizationId, userId } = appData.auth;
+  // The loaded roster belongs to a scope, not a read-model revision: a
+  // realtime revision reloads it in place, keeping the previous roster on
+  // screen until the new one lands instead of dropping to "You" meanwhile.
   const scopeKey =
     isAuthenticated &&
     typeof organizationId === "string" &&
     typeof userId === "string" &&
     appData.infra.dbStatus === "ready"
-      ? `${appData.state.domainScope.id}\0${organizationId}\0${userId}\0${demand.revision}`
+      ? `${appData.state.domainScope.id}\0${organizationId}\0${userId}`
       : null;
   const projectionRef = useRef(demand.projection);
   projectionRef.current = demand.projection;

@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 import type { OrganizationDirectoryAndGroups } from "@tearleads/client-sdk";
 import { deriveTodoAssigneeRoster } from "./todoAssignees";
+import { todoDirectoryUser } from "./todoAssignees.testUtils";
 
 type Directory = OrganizationDirectoryAndGroups["directory"];
 type DirectoryUser = Directory["users"][number];
@@ -11,15 +12,7 @@ const BOB = "00000000-0000-4000-8000-00000000000c";
 const GONE = "00000000-0000-4000-8000-00000000000d";
 
 function user(userId: string, status: "active" | "disabled"): DirectoryUser {
-  return {
-    leaveRequest: null,
-    profileDocumentId: null,
-    signingKeyFingerprint: `fp-${userId}`,
-    status,
-    twoFactorRequired: false,
-    updatedAt: "2026-11-01T00:00:00.000Z",
-    userId,
-  } as DirectoryUser;
+  return todoDirectoryUser(userId, status);
 }
 
 function directory(users: DirectoryUser[]): Directory {

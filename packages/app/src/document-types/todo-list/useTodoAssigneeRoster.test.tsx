@@ -11,6 +11,7 @@ import {
 import { cleanup, renderHook, waitFor } from "@testing-library/react";
 import type { RuntimeSnapshot } from "../../providers/sdk/TearleadsProvider";
 import * as TearleadsProvider from "../../providers/sdk/TearleadsProvider";
+import * as ReadModelDemand from "../../providers/sdk/useOrganizationReadModelDemand";
 import { useTodoAssigneeRoster } from "./useTodoAssigneeRoster";
 
 const ORGANIZATION_ID = "00000000-0000-4000-8000-000000000001";
@@ -128,4 +129,25 @@ test("a failed roster read leaves only the viewer and reports it", async () => {
   await waitFor(() => expect(logError).toHaveBeenCalled());
   expect(view.result.current.loaded).toBe(false);
   expect(view.result.current.options).toEqual([{ label: "You", userId: ME }]);
+});
+
+test("a read-model revision keeps the loaded roster until the reload lands", async () => {
+  install({ directory: Promise.resolve(directoryAndGroups(true)) });
+  let demand: ReturnType<
+    typeof ReadModelDemand.useOrganizationReadModelDemand
+  > = { projection: null, revision: 0, scope: null };
+  spyOn(ReadModelDemand, "useOrganizationReadModelDemand").mockImplementation(
+    () => demand,
+  );
+  const view = renderHook(() => useTodoAssigneeRoster(ME));
+  await waitFor(() => expect(view.result.current.options).toHaveLength(2));
+
+  demand = { ...demand, projection: directoryAndGroups(true), revision: 1 };
+  view.rerender();
+  // Same render as the bump: the reload has not landed, Ada is still offered.
+  expect(view.result.current.options.map((option) => option.userId)).toEqual([
+    ME,
+    ADA,
+  ]);
+  await waitFor(() => expect(view.result.current.loaded).toBe(true));
 });

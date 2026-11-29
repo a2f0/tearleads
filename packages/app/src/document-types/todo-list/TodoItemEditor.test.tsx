@@ -1,13 +1,11 @@
 import { afterEach, expect, mock, test } from "bun:test";
-import type { OrganizationDirectoryAndGroups } from "@tearleads/client-sdk";
 import { cleanup, fireEvent, render, within } from "@testing-library/react";
 import { TodoItemEditor, type TodoItemEditorProps } from "./TodoItemEditor";
 import { deriveTodoAssigneeRoster } from "./todoAssignees";
+import { todoDirectoryUser } from "./todoAssignees.testUtils";
 import { todoModel, todoRow } from "./todoRows.testUtils";
 
 afterEach(() => cleanup());
-
-type DirectoryUsers = OrganizationDirectoryAndGroups["directory"]["users"];
 
 const ME = "00000000-0000-4000-8000-00000000000a";
 const ADA = "00000000-0000-4000-8000-00000000000b";
@@ -27,15 +25,7 @@ function renderEditor(assignee: string) {
         currentUser: { isOrgAdmin: true },
         organizationId: "org",
         profileDocumentId: null,
-        users: [ME, ADA].map((userId) => ({
-          leaveRequest: null,
-          profileDocumentId: null,
-          signingKeyFingerprint: "fp",
-          status: "active" as const,
-          twoFactorRequired: false,
-          updatedAt: "2026-11-01T00:00:00.000Z",
-          userId,
-        })) as unknown as DirectoryUsers,
+        users: [todoDirectoryUser(ME), todoDirectoryUser(ADA)],
       },
       displayNames: new Map([[ADA, "Ada Lovelace"]]),
     }),

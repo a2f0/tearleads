@@ -33,6 +33,14 @@ async function addItem(panel: ReturnType<typeof within>, text: string) {
   await panel.findByRole("button", { name: text });
 }
 
+/** Open items top to bottom, subtasks included, by their checkbox names. */
+function openOrder(panel: ReturnType<typeof within>): string[] {
+  const open = within(panel.getByRole("list", { name: "Open items" }));
+  return open
+    .getAllByRole("checkbox")
+    .map((checkbox) => checkbox.getAttribute("aria-label") ?? "");
+}
+
 test(
   "Explorer keeps a to-do list's items, completions, and subtasks across a restart",
   async () => {
@@ -136,7 +144,7 @@ test(
 );
 
 test(
-  "a signed-out to-do list cannot assign, and deletes an item after confirming",
+  "a signed-out to-do list cannot assign, and moves, nests, deletes, and clears items",
   async () => {
     const { view } = renderLifecyclePane(
       createTestHostConfig({ localIdentityNamespace: "todo-list-delete" }),
@@ -179,6 +187,79 @@ test(
     expect(
       within(view.baseElement).queryByRole("dialog", { name: "Delete item?" }),
     ).toBeNull();
+
+    // Moving: Alt+Arrow on the item, then its move button.
+    await addItem(panel, "Order tiles");
+    fireEvent.keyDown(panel.getByRole("button", { name: "Order tiles" }), {
+      altKey: true,
+      key: "ArrowUp",
+    });
+    await waitFor(() =>
+      expect(openOrder(panel)).toEqual([
+        "Complete Order tiles",
+        "Complete Call plumber",
+      ]),
+    );
+    fireEvent.click(
+      panel.getByRole("button", { name: "Move Order tiles down" }),
+    );
+    await waitFor(() =>
+      expect(openOrder(panel)).toEqual([
+        "Complete Call plumber",
+        "Complete Order tiles",
+      ]),
+    );
+
+    // Nesting through "Subtask Of", then back to the top level.
+    fireEvent.click(panel.getByRole("button", { name: "Order tiles" }));
+    const tilesEditor = within(
+      await panel.findByRole("region", { name: "Edit Order tiles" }),
+    );
+    const parentSelect = tilesEditor.getByLabelText("Subtask Of");
+    const plumberOption = within(parentSelect).getByRole<HTMLOptionElement>(
+      "option",
+      { name: "Call plumber" },
+    );
+    fireEvent.change(parentSelect, { target: { value: plumberOption.value } });
+    await waitFor(() => {
+      const subtasks = panel.getByRole("list", {
+        name: "Subtasks of Call plumber",
+      });
+      expect(subtasks.textContent).toContain("Order tiles");
+    });
+    // The nested row (and its open editor) remounted under its parent.
+    const nestedEditor = within(
+      await panel.findByRole("region", { name: "Edit Order tiles" }),
+    );
+    fireEvent.change(nestedEditor.getByLabelText("Subtask Of"), {
+      target: { value: "" },
+    });
+    await waitFor(() =>
+      expect(
+        panel.queryByRole("list", { name: "Subtasks of Call plumber" }),
+      ).toBeNull(),
+    );
+    fireEvent.click(
+      within(
+        await panel.findByRole("region", { name: "Edit Order tiles" }),
+      ).getByRole("button", { name: "Done" }),
+    );
+
+    // Clearing completed items keeps the open one.
+    fireEvent.click(
+      panel.getByRole("checkbox", { name: "Complete Call plumber" }),
+    );
+    await panel.findByRole("list", { name: "Done items" });
+    fireEvent.click(panel.getByRole("button", { name: "Clear Completed" }));
+    const clearDialog = await within(view.baseElement).findByRole("dialog", {
+      name: "Clear completed items?",
+    });
+    expect(clearDialog.textContent).toContain("This deletes 1 completed item.");
+    fireEvent.click(within(clearDialog).getByRole("button", { name: "Clear" }));
+    await waitFor(() =>
+      expect(panel.queryByRole("button", { name: "Call plumber" })).toBeNull(),
+    );
+    expect(openOrder(panel)).toEqual(["Complete Order tiles"]);
   },
   PANE_ASYNC_TEST_TIMEOUT_MS,
 );
