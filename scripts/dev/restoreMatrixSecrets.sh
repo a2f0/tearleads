@@ -58,6 +58,12 @@ case "$1" in
     exit 1
     ;;
 esac
+# An empty argument, such as an unset variable, would name the current
+# directory and restore it.
+if [ -z "$2" ]; then
+  echo "The script needs the matrix-secrets folder; got an empty path." >&2
+  exit 1
+fi
 directory=$(absolute "$2")
 # A link to the folder, such as a clone's .secrets, counts as the folder.
 if [ ! -d "$directory" ] || [ ! -r "$directory" ] || [ ! -x "$directory" ]; then

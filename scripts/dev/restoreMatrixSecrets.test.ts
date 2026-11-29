@@ -84,6 +84,8 @@ describe("restoreMatrixSecrets.sh", () => {
   test.each([
     [["qa", "matrix secrets"], "Usage: scripts/dev/restoreMatrixSecrets.sh"],
     [["staging"], "Usage: scripts/dev/restoreMatrixSecrets.sh"],
+    // An unset shell variable must not restore the caller's directory.
+    [["staging", ""], "needs the matrix-secrets folder"],
     [["staging", "missing"], "Cannot read the folder"],
     [["staging", "secrets.env"], "Cannot read the folder"],
     [["staging", "matrix secrets", "--name"], "--name needs a value."],
