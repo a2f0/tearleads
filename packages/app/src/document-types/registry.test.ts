@@ -44,6 +44,7 @@ test("document type registry covers the supported inline document kinds", () => 
     "eyeglass_prescription",
     "medication",
     "weight",
+    "todo_list",
     "tool",
     "appliance",
     "vehicle",
@@ -92,6 +93,7 @@ test("document type registry covers the supported inline document kinds", () => 
     "Medication",
   );
   expect(getDocumentTypeDefinition("weight").createLabel).toBe("Weight");
+  expect(getDocumentTypeDefinition("todo_list").createLabel).toBe("To-Do List");
   expect(getDocumentTypeDefinition("tool").createLabel).toBe("Tool");
   expect(getDocumentTypeDefinition("appliance").createLabel).toBe("Appliance");
   expect(getDocumentTypeDefinition("vehicle").createLabel).toBe("Vehicle");
@@ -121,6 +123,7 @@ test("creatable document types exclude upload-only file kinds", () => {
     "eyeglass_prescription",
     "medication",
     "weight",
+    "todo_list",
     "tool",
     "appliance",
     "vehicle",

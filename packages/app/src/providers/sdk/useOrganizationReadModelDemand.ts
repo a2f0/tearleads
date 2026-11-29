@@ -3,19 +3,19 @@ import type {
   OrganizationDirectoryAndGroups,
 } from "@tearleads/client-sdk";
 import { useEffect, useMemo, useState } from "react";
-import { subscribeOrganizationReadModelRealtime } from "../../../providers/sdk/organizationReadModelRealtime";
-import type { RuntimeSnapshot } from "../../../providers/sdk/TearleadsProvider";
-import { useTearleads } from "../../../providers/sdk/TearleadsProvider";
+import { subscribeOrganizationReadModelRealtime } from "./organizationReadModelRealtime";
+import type { RuntimeSnapshot } from "./TearleadsProvider";
+import { useTearleads } from "./TearleadsProvider";
 
-export interface ExplorerOrganizationReadModelScope {
+export interface OrganizationReadModelDemandScope {
   readonly domainScope: DomainScope;
   readonly organizationId: string;
   readonly userId: string;
 }
 
 function isSameScope(
-  left: ExplorerOrganizationReadModelScope | null,
-  right: ExplorerOrganizationReadModelScope | null,
+  left: OrganizationReadModelDemandScope | null,
+  right: OrganizationReadModelDemandScope | null,
 ): boolean {
   return (
     left !== null &&
@@ -26,13 +26,13 @@ function isSameScope(
   );
 }
 
-export function useExplorerOrganizationReadModelDemand(input: {
+export function useOrganizationReadModelDemand(input: {
   readonly appData: Pick<RuntimeSnapshot, "auth" | "infra" | "state">;
   readonly enabled: boolean;
 }): {
   readonly projection: OrganizationDirectoryAndGroups | null;
   readonly revision: number;
-  readonly scope: ExplorerOrganizationReadModelScope | null;
+  readonly scope: OrganizationReadModelDemandScope | null;
 } {
   const tearleads = useTearleads();
   const organizationId = input.appData.auth.organizationId;
@@ -55,11 +55,11 @@ export function useExplorerOrganizationReadModelDemand(input: {
     ],
   );
   const [demandedScope, setDemandedScope] =
-    useState<ExplorerOrganizationReadModelScope | null>(null);
+    useState<OrganizationReadModelDemandScope | null>(null);
   const [projectionState, setProjectionState] = useState<{
     readonly projection: OrganizationDirectoryAndGroups | null;
     readonly revision: number;
-    readonly scope: ExplorerOrganizationReadModelScope;
+    readonly scope: OrganizationReadModelDemandScope;
   } | null>(null);
   const demanded = isSameScope(demandedScope, activeScope);
   const canDemandProjection =

@@ -51,6 +51,8 @@ import {
   APP_DOCUMENT_TYPE_PROJECTOR_DEFINITIONS,
 } from "./projectors";
 import type { DocumentPhotoCapability } from "./shared/documentPhotos";
+import { TodoListDocumentApp } from "./todo-list/TodoListApp";
+import { TODO_LIST_DOCUMENT_KIND } from "./todo-list/todoListDocumentDefinition";
 import { ToolDocumentApp } from "./tool/ToolApp";
 import { TOOL_DOCUMENT_KIND } from "./tool/toolDocumentDefinition";
 import type {
@@ -92,6 +94,7 @@ const documentTypeAppsByKind = new Map<
   [EYEGLASS_PRESCRIPTION_DOCUMENT_KIND, EyeglassPrescriptionDocumentApp],
   [MEDICATION_DOCUMENT_KIND, MedicationDocumentApp],
   [WEIGHT_DOCUMENT_KIND, WeightDocumentApp],
+  [TODO_LIST_DOCUMENT_KIND, TodoListDocumentApp],
   [TOOL_DOCUMENT_KIND, ToolDocumentApp],
   [APPLIANCE_DOCUMENT_KIND, ApplianceDocumentApp],
   [VEHICLE_DOCUMENT_KIND, VehicleDocumentApp],

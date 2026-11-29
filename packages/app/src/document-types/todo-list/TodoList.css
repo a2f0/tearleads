@@ -1,0 +1,171 @@
+.todo-list {
+  display: grid;
+  gap: var(--space-md);
+  min-width: 0;
+  max-width: var(--form-measure);
+}
+
+.todo-progress {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: var(--space-sm);
+  font-size: var(--font-size-sm);
+  opacity: var(--opacity-muted);
+}
+
+.todo-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-sm) var(--space-md);
+  font-size: var(--font-size-sm);
+}
+
+.todo-toolbar-field {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-xs);
+}
+
+.todo-quick-add {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: var(--space-sm);
+}
+
+.todo-items,
+.todo-subtasks {
+  display: grid;
+  gap: var(--space-xs);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.todo-subtasks {
+  margin-block-start: var(--space-xs);
+  padding-inline-start: var(--space-md);
+  border-inline-start: var(--border);
+}
+
+.todo-item {
+  display: grid;
+  gap: var(--space-xs);
+  min-width: 0;
+}
+
+.todo-item-line {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: start;
+  gap: var(--space-sm);
+}
+
+.todo-item-body {
+  display: grid;
+  gap: var(--space-2xs);
+  min-width: 0;
+}
+
+.todo-item-text {
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: start;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+
+.todo-item-text:disabled {
+  cursor: default;
+}
+
+.todo-item--completed > .todo-item-line .todo-item-text {
+  text-decoration: line-through;
+  opacity: var(--opacity-muted);
+}
+
+.todo-item-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-xs);
+  font-size: var(--font-size-xs);
+}
+
+.todo-chip {
+  padding-inline: var(--space-xs);
+  border: var(--border);
+  border-radius: var(--app-radius-control);
+  opacity: var(--opacity-muted);
+}
+
+.todo-chip--overdue {
+  border-color: var(--color-danger);
+  color: var(--color-danger);
+  opacity: 1;
+}
+
+.todo-chip--today,
+.todo-chip--priority-high {
+  border: var(--border-strong);
+  opacity: 1;
+}
+
+.todo-item-completion,
+.todo-item-notes {
+  font-size: var(--font-size-xs);
+  opacity: var(--opacity-muted);
+}
+
+.todo-item-notes {
+  margin: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.todo-item-move {
+  display: flex;
+  gap: var(--space-2xs);
+}
+
+.todo-editor {
+  display: grid;
+  gap: var(--space-sm);
+  padding: var(--space-sm);
+  border: var(--border);
+  border-radius: var(--app-radius-control);
+}
+
+.todo-editor-fields {
+  display: grid;
+  gap: var(--space-sm);
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 10rem), 1fr));
+}
+
+.todo-editor-field {
+  display: grid;
+  gap: var(--space-2xs);
+  min-width: 0;
+  font-size: var(--font-size-sm);
+}
+
+.todo-editor-field--wide {
+  grid-column: 1 / -1;
+}
+
+.todo-empty {
+  margin: 0;
+  font-size: var(--font-size-sm);
+  opacity: var(--opacity-muted);
+}
+
+.todo-done > summary {
+  cursor: pointer;
+  font-size: var(--font-size-sm);
+  margin-block-end: var(--space-xs);
+}

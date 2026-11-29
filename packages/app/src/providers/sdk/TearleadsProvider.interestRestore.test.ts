@@ -27,7 +27,9 @@ test("#3289: rebinds an open socket when SQLite finishes booting after a restore
   const orgId = crypto.randomUUID();
 
   const errors: unknown[] = [];
+  // Online, so give it the MSW origin rather than the window's current URL.
   const sdk = new Tearleads({
+    apiBaseUrl: "http://localhost:3001",
     logger: {
       log: () => undefined,
       logError: (_message, cause) => errors.push(cause),

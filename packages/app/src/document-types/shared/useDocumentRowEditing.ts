@@ -67,5 +67,25 @@ export function useDocumentRowEditing(rows: ReadonlyArray<DocumentRow>) {
     });
   }, []);
 
-  return { clearRow, readCell, stageCell };
+  // A write the store rejected: drop each of its cells that still shows the
+  // rejected value, keeping any newer keystroke staged on top of it.
+  const unstageCells = useCallback(
+    (id: string, cells: Readonly<Record<string, string>>): void => {
+      setPendingCells((previous) => {
+        let changed = false;
+        const next = { ...previous };
+        for (const [field, value] of Object.entries(cells)) {
+          const cellKey = `${id}:${field}`;
+          if (next[cellKey] === value) {
+            delete next[cellKey];
+            changed = true;
+          }
+        }
+        return changed ? next : previous;
+      });
+    },
+    [],
+  );
+
+  return { clearRow, readCell, stageCell, unstageCells };
 }
