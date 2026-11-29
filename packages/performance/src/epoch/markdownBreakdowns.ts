@@ -2,6 +2,11 @@ import type { EpochSnapshot } from "./schema";
 
 const integers = new Intl.NumberFormat("en-US");
 
+/** A count some snapshots lack, as the tables show one. */
+function fmtOptional(value: number | undefined): string {
+  return value === undefined ? "n/a" : fmtNum(value);
+}
+
 export function fmtNum(value: number): string {
   return Number.isInteger(value)
     ? integers.format(value)
@@ -112,6 +117,7 @@ function renderProbeBreakdowns(latest: EpochSnapshot): string[] {
           "API Stmts",
           "Client SQL",
           "Response B",
+          "PG B",
         ],
         latest.reload.map((row) => [
           fmtNum(row.documents),
@@ -121,11 +127,10 @@ function renderProbeBreakdowns(latest: EpochSnapshot): string[] {
           fmtNum(row.medianSettledMs),
           fmtNum(row.medianApiStatements),
           fmtNum(row.medianClientStatements),
-          row.medianResponseBytes === undefined
-            ? "n/a"
-            : fmtNum(row.medianResponseBytes),
+          fmtOptional(row.medianResponseBytes),
+          fmtOptional(row.medianPgBytesReturned),
         ]),
-        [true, true, false, true, true, true, true, true],
+        [true, true, false, true, true, true, true, true, true],
       ),
     );
   }
@@ -175,6 +180,7 @@ function renderScalingProbeTables(latest: EpochSnapshot): string[] {
           "Reqs",
           "409s",
           "PG Stmts",
+          "PG B",
           "Local SQL",
           "Wall ms",
         ],
@@ -185,10 +191,11 @@ function renderScalingProbeTables(latest: EpochSnapshot): string[] {
           fmtNum(row.medianRequests),
           fmtNum(row.maxConflicts),
           fmtNum(row.medianPgStatements),
+          fmtOptional(row.medianPgBytesReturned),
           fmtNum(row.medianLocalSqlCalls),
           fmtNum(row.medianWallMs),
         ]),
-        [false, true, true, true, true, true, true, true],
+        [false, true, true, true, true, true, true, true, true],
       ),
     );
   }

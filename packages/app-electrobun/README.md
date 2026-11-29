@@ -272,7 +272,9 @@ The local test requires Bun and Git Bash and isolates storage in a temporary
 
 On Linux, the system WebKitGTK renderer can omit worker OPFS APIs required by
 the encrypted SQLite SyncAccessHandle Pool; CEF provides a consistent
-persistent-storage backend across Linux installations.
+persistent-storage backend across Linux installations. The other WebView storage
+constraints are in
+[soft limits](../../docs/limits-soft.md#client-sqlite-and-opfs).
 
 On a Linux desktop, exercise that native boundary and a real process restart:
 

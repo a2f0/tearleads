@@ -1,5 +1,6 @@
 import { isListContainerDocumentLanesOperationResponse } from "@tearleads/validators/operation";
 import type {
+  ContainerDocumentHead,
   ListContainerDocumentLanesResponse,
   ListContainerDocumentsResponse,
 } from "@tearleads/validators/response";
@@ -10,6 +11,8 @@ type ContainerDocumentLaneResult =
 
 interface ContainerDocumentLaneInput {
   readonly containerId: string;
+  /** Ask for each document's head instead of its full summary. */
+  readonly headsOnly?: true | undefined;
   readonly laneId?: string | undefined;
   readonly limit?: number | undefined;
   readonly watermark?:
@@ -33,6 +36,7 @@ export function requestContainerDocumentLanes(
       body: JSON.stringify({
         lanes: lanes.map((lane, index) => ({
           containerId: lane.containerId,
+          ...(lane.headsOnly ? { headsOnly: true } : {}),
           laneId: lane.laneId ?? `lane-${index}`,
           ...(lane.limit === undefined ? {} : { limit: lane.limit }),
           watermark: lane.watermark ?? null,
@@ -82,4 +86,19 @@ export async function listContainerDocumentPage(
     );
   }
   return result.page;
+}
+
+/** Lists one container's document heads through a single-lane batch. */
+export async function listContainerDocumentHeadsPage(
+  token: string,
+  lane: Omit<ContainerDocumentLaneInput, "headsOnly">,
+): Promise<
+  ListContainerDocumentsResponse & { readonly heads: ContainerDocumentHead[] }
+> {
+  const { heads, ...page } = await listContainerDocumentPage(token, {
+    ...lane,
+    headsOnly: true,
+  });
+  if (!heads) throw new Error("Expected a heads-only container document page");
+  return { ...page, heads };
 }

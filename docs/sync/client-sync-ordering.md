@@ -342,7 +342,7 @@ each document whose count or access head moved, which closes the lossy interval
 for link changes and [rotations](../glossary/keys.md#rotate). Native app resume
 and network-path changes deliberately replace the socket first, because
 WKWebView can retain an `OPEN` WebSocket whose underlying connection is no
-longer usable.
+longer usable ([soft limits](../limits-soft.md#mobile-and-desktop-shells)).
 
 The coordinator coalesces repeated requests. A successful probe imports and
 persists remote Loro updates before hydrating the active attachment bindings and
@@ -407,7 +407,7 @@ Identity and stage changes become visible in memory only after their local
 persistence succeeds.
 
 Remote blob encryption uses independently authenticated [5 MiB plaintext
-chunks](../limits.md#blobs), with one encrypted chunk per multipart part. Browser
+chunks](../limits-hard.md#blobs), with one encrypted chunk per multipart part. Browser
 `File` input and encrypted OPFS storage remain range-readable, so attachment
 sync never needs a whole plaintext or ciphertext buffer. Before encryption, the
 client fingerprints the source and persists that fingerprint with a versioned

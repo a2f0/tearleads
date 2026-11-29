@@ -177,7 +177,7 @@ Each view reads Loro metadata at the granularity that container provides:
 
 Attribution degrades cleanly rather than blocking document info or guessing
 writers when bounds are reached (see
-[edit-attribution limits](limits.md#edit-attribution)):
+[edit-attribution limits](limits-hard.md#edit-attribution)):
 
 | Bound | Limit | Behavior past the limit |
 | --- | --- | --- |

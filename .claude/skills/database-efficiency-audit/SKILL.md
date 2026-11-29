@@ -29,7 +29,7 @@ Four rules frame every proposal:
 - **Behavior is preserved.** Same rows, same results, same transaction
   atomicity and isolation, same lock acquisition order. A read that verifies
   a signed artifact, a commit guard (a conditional write or compare-and-set),
-  and every bound in `docs/limits.md` stay. A proposal that would change
+  and every bound in `docs/limits-hard.md` stay. A proposal that would change
   what the protocol stores or sends is a **protocol lead**: record it for
   `protocol-efficiency-audit` and never rank it here.
 - **Engine parity.** An API index or query change must work on Postgres and
@@ -215,7 +215,7 @@ most two distinct proposals per default batch; keep the rest pending.
   proposal that reorders statements inside a transaction names every lock
   it takes and the concurrency test that covers the order. A loop that
   loads one row at a time may be the memory bound behind a byte ceiling in
-  `docs/limits.md`; a set load must keep it, or the proposal is a limits
+  `docs/limits-hard.md`; a set load must keep it, or the proposal is a limits
   decision rather than a saving.
 - Generalize each confirmed proposal across twin paths (documents and
   blobs, containers and documents, groups and organizations, API and client)
@@ -277,10 +277,10 @@ For each verified proposal:
    that cover its locks, and the security findings (#2266, #2329, #2365,
    #2485, #2491) whose fixes touch the same reads or guards, with why each
    stays fixed.
-3. List the docs it changes (`docs/limits.md`, `docs/developer/api/api-persistence.md`,
-   subsystem docs) and the formal models in `formal/models.md` whose
-   assumptions name the statements or locks it changes. Do not modify
-   models; name the follow-up.
+3. List the docs it changes (`docs/limits-hard.md`,
+   `docs/developer/api/api-persistence.md`, subsystem docs) and the formal
+   models in `formal/models.md` whose assumptions name the statements or
+   locks it changes. Do not modify models; name the follow-up.
 4. Name the implementation path: Drizzle's query builder, the builder
    with a short `sql` fragment (`excluded.<column>` in a multi-row upsert,
    or a helper from `packages/api/src/utils/postgresSql.ts`), or an edit to

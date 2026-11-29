@@ -144,7 +144,8 @@ lifecycle with a zero trace sampling rate, so Sentry 11 adds no SpanStreaming
 integration. Only error envelopes leave. Repeated sanitized error locations
 report once per page load, within five distinct errors per minute and twenty
 per page load; the API resets that budget and deduplication hourly. Excess
-reports drop locally to bound retry-loop traffic and the project quota.
+reports drop locally to bound retry-loop traffic and the
+[project quota](../../limits-soft.md#third-party-services).
 
 Allowed:
 

@@ -28,6 +28,12 @@ export {
 
 const ContainerDocumentLaneRequestSchema = z.strictObject({
   containerId: uuidV4StringSchema,
+  /**
+   * When true, the lane's page carries each listed document's head (its id,
+   * access head, and update count) in `heads` instead of its full summary in
+   * `items`. The lane lists the same rows.
+   */
+  headsOnly: z.literal(true).optional(),
   laneId: ContainerReadLaneIdSchema,
   limit: boundedPositiveIntegerSchema(
     MAX_CONTAINER_READ_LANE_BATCH_PAGE_TOTAL,

@@ -91,8 +91,8 @@ Organization-directory binding and atomic publication remain the caller's work.
 
 Recovery selects the signed local checkpoint entry through the verified index,
 adding at most one entry to the
-[128-reference budget](../../limits.md#principals) plus the current entry. SDK
-atomic checkpoint admission can use this sparse evidence to recheck the latest
+[128-reference budget](../../limits-hard.md#principals) plus the current entry.
+SDK atomic checkpoint admission can use this sparse evidence to recheck the latest
 durable pin inside its transaction; callers must submit recovered policies.
 Every earlier head observed in the same batch must also be retained. If the
 durable pin changes to a version missing from the selection, admission fails

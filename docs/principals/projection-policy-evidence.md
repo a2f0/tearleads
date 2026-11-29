@@ -121,7 +121,7 @@ back), in the local
 verified container KEK level as a typed row keyed by the domain-separated hash
 of its canonical wire bytes (one level per container, its latest). A later
 projection GET for any object may send an `x-known-manifests` header listing
-[up to 48](../limits.md#container-keying) of those typed digests
+[up to 48](../limits-hard.md#container-keying) of those typed digests
 (`KNOWN_MANIFEST_HINT_LIMIT`, `m:` for bundles, `k:` for levels): the latest
 level of each container its projection walks first, then the requested object's
 own lineage, then the lineages of the containers its projection walks (its local
@@ -298,7 +298,8 @@ serve the API through Cloudflare. Cloudflare's
 [documented default proxy read timeout](https://developers.cloudflare.com/support/troubleshooting/http-status-codes/cloudflare-5xx-errors/error-524/)
 is 125 seconds; opting out of Bun's idle timer does not remove that external
 deadline. Live Cloudflare plan overrides are not established by this
-repository.
+repository; [soft limits](../limits-soft.md#cloudflare-workers) lists the
+other Worker bounds.
 
 Cold recovery therefore pages its work, using authenticated durable progress
 and preparation scheduling, and verifies the entire signed history without

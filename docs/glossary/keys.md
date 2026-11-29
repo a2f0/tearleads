@@ -239,7 +239,7 @@ Related docs:
 
 - [document-rotation-baselines.md](../sync/document-rotation-baselines.md#a-baseline-staged-ahead)
 - [the SDK writer](../sync/rotation-baseline-writer.md)
-- [limits.md](../limits.md#document-sync)
+- [limits-hard.md](../limits-hard.md#document-sync)
 
 ## Target Hash
 

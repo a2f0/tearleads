@@ -237,12 +237,25 @@ bun run tearleads restore-matrix-secrets ~/github/matrix-secrets --env staging
 bun run tearleads restore-matrix-secrets ~/github/tearleads/.secrets --name "Tearleads secrets"
 ```
 
-It reads the whole folder on this machine before it signs in, so a wrong path
-fails without opening a session. It then creates one new folder under your
-root, named after `--name`, else the directory (after links, so `.secrets`
-gives the project's name); when a folder beside it already has that name, the
-new one becomes `matrix-secrets (2)`, and so on. Each directory becomes a
-child folder, so `tearleads/prod/app.env` lands in `tearleads` › `prod`.
+`scripts/dev/restoreMatrixSecrets.sh <dev|staging|prod> <directory> [--name <folder>]`
+runs the install, build, login, and restore in one step, always with
+`--trace`, on macOS unlocking the login Keychain first for shells outside the
+desktop session (SSH, tmux, screen), as `scripts/dev/restoreKeepass.sh` does
+for `restore-keepass`. It passes `--name` through and resolves a relative
+folder from the directory you run it in. Run it from a terminal: it prompts for
+the recovery key, so it cannot take it from piped stdin.
+
+```sh
+scripts/dev/restoreMatrixSecrets.sh staging ~/github/matrix-secrets
+```
+
+`restore-matrix-secrets` reads the whole folder on this machine before it
+signs in, so a wrong path fails without opening a session. It then creates one
+new folder under your root, named after `--name`, else the directory (after
+links, so `.secrets` gives the project's name); when a folder beside it
+already has that name, the new one becomes `matrix-secrets (2)`, and so on.
+Each directory becomes a child folder, so `tearleads/prod/app.env` lands in
+`tearleads` › `prod`.
 
 - A `.env` file (`app.env`, `shared.env`, `ci/secrets.env`) becomes a
   **.env file** document: one variable per `NAME=value` line, parsed as the app

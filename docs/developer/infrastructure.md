@@ -368,10 +368,11 @@ Run the tier deployment scripts to resolve the binding; a bare `wrangler deploy`
 has no configuration ID.
 
 `POSTGRES_REQUEST_SCOPED` gives each request its own
-[pool](../limits.md#database-connections) of up to four connections
+[pool](../limits-hard.md#database-connections) of up to four connections
 (`POSTGRES_POOL_MAX`): Workers cannot share sockets across requests, even
-through Hyperdrive. The pool closes when the request finishes; Hyperdrive
-retains the origin connections. Transient acquisition failures retry once before
+through Hyperdrive ([soft limits](../limits-soft.md#cloudflare-workers)). The
+pool closes when the request finishes; Hyperdrive retains the origin
+connections. Transient acquisition failures retry once before
 any SQL runs; an exhausted connection or checkout timeout returns HTTP 503. The
 pool never retries queries or transaction callbacks after acquisition. Sentry
 records the acquisition stage, attempt count, and bounded pool counters; see

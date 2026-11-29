@@ -1,71 +1,30 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import {
-  chmodSync,
-  mkdirSync,
-  mkdtempSync,
-  realpathSync,
-  rmSync,
-  writeFileSync,
-} from "node:fs";
-import { tmpdir } from "node:os";
+import { writeFileSync } from "node:fs";
 import { join } from "node:path";
+import {
+  createLauncherSandbox,
+  type LauncherSandbox,
+  launcherSetup as setup,
+} from "./launcher.testUtils";
 
-// Runs the script with stub `bun`, `security`, and `uname` first on PATH, so
-// nothing is installed, unlocked, or signed in to; the stubs print the
-// commands the script would have run.
-const script = join(import.meta.dir, "restoreKeepass.sh");
-let root = "";
+let sandbox: LauncherSandbox;
 let caller = "";
 
 beforeAll(() => {
-  root = realpathSync(mkdtempSync(join(tmpdir(), "restore-keepass-script-")));
-  const bin = join(root, "bin");
-  caller = join(root, "my files");
-  mkdirSync(bin);
-  mkdirSync(caller);
-  const stubs = {
-    bun: `printf 'bun'; for a in "$@"; do printf ' [%s]' "$a"; done; echo`,
-    security: `echo "security $*"`,
-    // runOn always sets UNAME_STUB.
-    uname: 'echo "$UNAME_STUB"',
-  };
-  for (const [name, body] of Object.entries(stubs)) {
-    writeFileSync(join(bin, name), `#!/bin/sh\n${body}\n`);
-    chmodSync(join(bin, name), 0o755);
-  }
+  sandbox = createLauncherSandbox(
+    join(import.meta.dir, "restoreKeepass.sh"),
+    "restore-keepass-script-",
+  );
+  caller = sandbox.caller;
   writeFileSync(join(caller, "My Vault.kdbx"), "");
   writeFileSync(join(caller, "vault.keyx"), "");
 });
 
-afterAll(() => rmSync(root, { force: true, recursive: true }));
+afterAll(() => sandbox.close());
 
-function runOn(platform: string, args: readonly string[]) {
-  const { PATH = "", PWD: _inherited, ...env } = process.env;
-  const result = Bun.spawnSync(["sh", script, ...args], {
-    cwd: caller,
-    env: {
-      ...env,
-      PATH: `${join(root, "bin")}:${PATH}`,
-      UNAME_STUB: platform,
-    },
-    stderr: "pipe",
-    stdout: "pipe",
-  });
-  return {
-    code: result.exitCode,
-    stderr: result.stderr.toString(),
-    stdout: result.stdout.toString().trim().split("\n"),
-  };
-}
-
+const runOn = (platform: string, args: readonly string[]) =>
+  sandbox.run(platform, args);
 const run = (...args: string[]) => runOn("Darwin", args);
-
-const setup = (env: string) => [
-  "security unlock-keychain",
-  "bun [install]",
-  "bun [run] [build:runtime]",
-  `bun [run] [tearleads] [login] [--env] [${env}]`,
-];
 
 describe("restoreKeepass.sh", () => {
   test("logs in, then restores traced with paths from the caller's directory", () => {

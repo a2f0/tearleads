@@ -42,8 +42,8 @@ Keep byte-identical copies of this skill under
 
 1. **Preserve capabilities and security guarantees.** Every guarantee in
    `docs/security-guarantees/`, `docs/protocol-specification/`, and
-   `docs/limits.md` stays intact. Any security or convergence test added for a
-   fix MUST be proven to fail with the fix reverted before trusting it.
+   `docs/limits-hard.md` stays intact. Any security or convergence test added
+   for a fix MUST be proven to fail with the fix reverted before trusting it.
 2. **Greenfield first, append-only migration hygiene.** No backward-compatibility
    shims for obsolete client data when a database reset is authorized. Keep
    `packages/api-shared/drizzle/` append-only per `bun run lint:api-migrations`,

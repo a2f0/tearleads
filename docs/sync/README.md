@@ -5,7 +5,8 @@ conflict integrity, and client sync convergence. For high-level orientation,
 start with the [protocol specification](../protocol-specification.md),
 [how re-keying works](../re-keying.md),
 [attribution and Loro updates](../attribution-and-loro-updates.md),
-[limits](../limits.md), and the [sync glossary](../glossary/sync.md).
+[hard](../limits-hard.md) and [soft](../limits-soft.md) limits, and the
+[sync glossary](../glossary/sync.md).
 
 ## Loro updates and conflict integrity
 

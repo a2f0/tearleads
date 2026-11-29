@@ -161,6 +161,63 @@ test("container document lane failures carry only an exact absence code", () => 
   ).toBe(false);
 });
 
+test("a heads-only document lane's page carries heads beside its items", () => {
+  const baseLane = createListContainerDocumentLanesRequest().lanes[0];
+  const request = (headsOnly: unknown) =>
+    ListContainerDocumentLanesRequestSchema.safeParse({
+      lanes: [{ ...baseLane, headsOnly }],
+    }).success;
+  expect(request(true)).toBe(true);
+  // Absent means full summaries; nothing else names them.
+  for (const headsOnly of [false, "heads", 1, null]) {
+    expect(request(headsOnly)).toBe(false);
+  }
+
+  const emptyPage = createListContainerDocumentLanesResponse().results[0]?.page;
+  const head = {
+    currentAccessEpoch: 2,
+    currentAccessStateHash: "access-state-hash",
+    id: "document-1",
+    updateCount: 3,
+  };
+  const fullRow = {
+    ...head,
+    createdAt: "2026-07-18T12:00:00.000Z",
+    effectiveAccessLevel: "write",
+    linkedContainerIds: ["container-1"],
+    referencedPrincipals: [],
+    updatedAt: "2026-07-18T12:00:00.000Z",
+  };
+  const page = (fields: object) =>
+    ListContainerDocumentLanesResponseSchema.safeParse({
+      results: [
+        { laneId: "container-documents-0", page: { ...emptyPage, ...fields } },
+      ],
+    }).success;
+  expect(page({ items: [fullRow] })).toBe(true);
+  expect(page({ heads: [head] })).toBe(true);
+  expect(page({ heads: [] })).toBe(true);
+  // A head is not a full summary. A head may carry fields this client does
+  // not read, as any response row may: a later server can add one without
+  // failing clients already published. The API client, not this schema,
+  // refuses a page whose shape its lane did not ask for.
+  expect(page({ items: [head] })).toBe(false);
+  expect(page({ heads: [{ ...head, addedLater: true }] })).toBe(true);
+  expect(page({ heads: ["document-1"] })).toBe(false);
+  for (const field of Object.keys(head)) {
+    expect(page({ heads: [{ ...head, [field]: undefined }] })).toBe(false);
+  }
+  expect(page({ heads: [{ ...head, updateCount: -1 }] })).toBe(false);
+  expect(page({ heads: [{ ...head, currentAccessStateHash: "" }] })).toBe(
+    false,
+  );
+  expect(page({ heads: null })).toBe(false);
+  // The page keeps the full page's cursor and tombstones.
+  for (const field of ["hasMore", "items", "nextWatermark", "tombstones"]) {
+    expect(page({ heads: [head], [field]: undefined })).toBe(false);
+  }
+});
+
 test("container read operation guards derive from canonical schemas", () => {
   expect(
     isGetContainerKekLogOperationResponse(createContainerKekLogResponse()),

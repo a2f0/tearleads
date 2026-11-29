@@ -138,4 +138,4 @@ resolution.
 Related docs:
 
 - [container-dek-onboarding.md](../principals/container-dek-onboarding.md#containers)
-- [limits.md](../limits.md)
+- [limits-hard.md](../limits-hard.md)

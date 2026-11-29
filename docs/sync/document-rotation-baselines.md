@@ -201,7 +201,7 @@ access before any lock and again under the document's lifecycle lock, which a
 purge holds until it commits: no stage is stored for a purged document. Under
 that lock it waits for nothing: while another of the caller's requests holds its
 stage here it answers `503` with `Retry-After`, so a writer ends its requests to
-that stage first ([limits](../limits.md#document-sync)).
+that stage first ([limits](../limits-hard.md#document-sync)).
 
 **Staging.** Segments are staged strictly in order: a segment's index is the
 stage's next. The API verifies each one as it verifies any update: the write
@@ -260,8 +260,9 @@ five minutes, read before every stage; it then reports the stages it left
 and logs a warning, and the next run continues. An expired stage is dead
 until a run reaches it: nothing stages to it, re-signs in it, or commits
 it. No storage quota counts staged bytes, so these bounds are the whole
-limit on what a member holds uncommitted;
-[limits](../limits.md#document-sync) gives the arithmetic.
+limit on what a member holds uncommitted
+([open bounds](../limits-soft.md#open-bounds));
+[limits](../limits-hard.md#document-sync) gives the arithmetic.
 
 ### Stage refusals
 
@@ -322,10 +323,10 @@ segment, which travelled in the request, is stored inline like any update.
 What a commit writes under the head lock scales with the stage's segments and
 spans, not its bytes: one update row and one write-header row per staged
 segment, one span row per staged span, and at most one peer-owner row per span.
-[Limits](../limits.md#document-sync) gives the bound and what a commit at it was
-measured to take. A staged update id that another document's update took since
-it was staged refuses the commit with `document_sync_update_id_conflict`: the
-head lock keeps out only this document's writers.
+[Limits](../limits-hard.md#document-sync) gives the bound and what a commit at
+it was measured to take. A staged update id that another document's update took
+since it was staged refuses the commit with `document_sync_update_id_conflict`:
+the head lock keeps out only this document's writers.
 
 A refusal for the stage is `409 document_sync_baseline_group_invalid` on either
 route, with the stage's own code beside it as `baselineStageCode`; the route's
@@ -334,9 +335,9 @@ committed frontier draws the route's coverage refusal, and the writer stages a
 tail segment for what was committed since and commits again. Every refusal
 leaves the stage as it was, so it can be sent again while the stage lives. Steps
 1 to 6 therefore write none of the stage's rows, only the request's own write
-headers (step 4), and [limits](../limits.md#document-sync) gives what they read.
-A retry of a sync that committed finds its final segment committed and no stage,
-and inserts nothing. The realtime hint a commit publishes names the request's
+headers (step 4), and [limits](../limits-hard.md#document-sync) gives what they
+read. A retry of a sync that committed finds its final segment committed and no
+stage, and inserts nothing. The realtime hint a commit publishes names the request's
 own updates, the final segment among them, and not the staged segments: a hint
 only prompts a pull, and the pull pages the whole group.
 
@@ -432,13 +433,13 @@ declare. The run carries those spans, one a peer; a host must pass it on.
 A group whose void segments name more peers than a run lists (8,192) is
 carried as one whose every operation was declared: its later segments that
 cannot join are void, and the pass does not fail on it, since any writing
-member can commit such a group ([limits](../limits.md#document-sync)).
+member can commit such a group ([limits](../limits-hard.md#document-sync)).
 
 A broken group fails the pass at stage `baseline_group`. It is never a void:
 the reader imports nothing from the page and records no void, which would
 outlast the server's correction. The page is refused on each pass until the
 server serves the group whole, and the device's queued writes do not settle
-meanwhile ([a liveness trade](../limits.md#limits-that-trade-write-liveness)).
+meanwhile ([a liveness trade](../limits-hard.md#limits-that-trade-write-liveness)).
 
 ## Storage
 

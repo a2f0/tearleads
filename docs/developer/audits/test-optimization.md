@@ -43,9 +43,9 @@ identify leads, not elapsed time. The known expensive files are:
 Some of that cost is deliberate:
 
 - The 4,098-entry document and container histories exceed
-  [4,096 entries](../../limits.md#container-hierarchy) on purpose; shrinking them
-  would drop the regression they guard. Building the signed history dominates
-  their cost; verification is the smaller part.
+  [4,096 entries](../../limits-hard.md#container-hierarchy) on purpose;
+  shrinking them would drop the regression they guard. Building the signed
+  history dominates their cost; verification is the smaller part.
 - [`DualPaneProvider.recoveredNoteBackspace.test.tsx`](../../../packages/app/src/shell/pane/tests/DualPaneProvider.recoveredNoteBackspace.test.tsx)
   is CPU-bound. Each of its 51 sequential uploads spends roughly 100-200 ms in
   client commit, upload, and API work, and each cell of its creator, editor, and
@@ -70,7 +70,7 @@ Some of that cost is deliberate:
   uses real SDK creation, API writes, crypto verification, and acknowledgement;
   the root is fetched again before rotation, and repair and reads use
   independent cold SDK databases. The deep cases create 18 descendants and
-  assert the [16-repair prefix boundary](../../limits.md#container-keying).
+  assert the [16-repair prefix boundary](../../limits-hard.md#container-keying).
 - **Settle the app runtime in short `act` slices.** React holds commits
   scheduled inside an async `act` scope until the scope exits. A wait inside one
   long scope can therefore block the commit it waits for: Org Manager keeps its

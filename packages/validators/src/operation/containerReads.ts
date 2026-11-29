@@ -103,7 +103,7 @@ export const listContainerDocumentLanesOperation = defineJsonOperation({
   id: "containers.documentLanes.query",
   summary: "List container documents by lane",
   description:
-    "Lists the documents linked into up to 32 containers, each lane with its own watermark and page size (500 rows in total). Each lane needs read access to its container; a lane that fails reports its own failure while the others still list, and only the container's absence is reported as `container_not_found`.",
+    "Lists the documents linked into up to 32 containers, each lane with its own watermark and page size (500 rows in total). A lane may set `headsOnly: true` to have its page carry each listed document's id, access head, and update count in `heads` instead of full summaries in `items`, for the same rows. Each lane needs read access to its container; a lane that fails reports its own failure while the others still list, and only the container's absence is reported as `container_not_found`.",
   method: "POST",
   params: z.strictObject({}),
   path: "/containers/documents/query",

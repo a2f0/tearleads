@@ -265,7 +265,7 @@ is its `id`, `documentId`, `authorFingerprint`, `createdAt`, `accessEpoch`,
 partial start, end, and dependency version vectors, opaque `plaintextHash`,
 optional baseline segment fields, and signed `writeHeader`. One update may cover
 many local writes: the client merges queued local updates under a fresh `id`
-before sending ([limits](../limits.md#document-sync)), so attribution is per
+before sending ([limits](../limits-hard.md#document-sync)), so attribution is per
 upload, and another runtime's in-flight writes may be stored twice, which the
 CRDT ignores.
 

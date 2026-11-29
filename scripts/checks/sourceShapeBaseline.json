@@ -61,11 +61,11 @@
     },
     "docs/developer/client-sdk/public-api.md": {
       "lines": 576,
-      "bytes": 39960
+      "bytes": 39952
     },
-    "docs/limits.md": {
-      "lines": 417,
-      "bytes": 65923
+    "docs/limits-hard.md": {
+      "lines": 420,
+      "bytes": 66277
     },
     "formal/blob-attachments/StagePromotion.tla": {
       "lines": 503,

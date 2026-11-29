@@ -79,7 +79,9 @@ revalidating while Astro
 bundles and versioned screenshots receive immutable browser caching. Wrangler
 publishes assets and their cache headers together as a deployment.
 Favicons also revalidate because their URLs are not versioned, so icon updates
-reach returning browsers.
+reach returning browsers. [`public/_redirects`](public/_redirects) keeps a
+moved document's published URL working, such as `/docs/limits/` after it
+became `/docs/limits-hard/`.
 Cloudflare's [static asset documentation](https://developers.cloudflare.com/workers/static-assets/)
 describes routing and deployment caching.
 

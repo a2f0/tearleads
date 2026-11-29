@@ -49,3 +49,7 @@ export function selectContainerDocumentPage(input: {
       : input.watermark,
   };
 }
+
+export type ContainerDocumentPage = ReturnType<
+  typeof selectContainerDocumentPage
+>;

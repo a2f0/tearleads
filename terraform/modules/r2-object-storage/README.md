@@ -51,7 +51,8 @@ The SDK encrypts fixed 5 MiB plaintext chunks, then partitions the resulting
 binary envelope independently for upload. All nonfinal transport parts have
 the same size: one full encrypted chunk plus the header length. This satisfies
 [R2's multipart limits](https://developers.cloudflare.com/r2/objects/upload-objects/#multipart-upload-details)
-and keeps the maximum supported envelope within 10,000 parts. Uploads and
+and keeps the maximum supported envelope within 10,000 parts
+([soft limits](../../../docs/limits-soft.md#object-storage)). Uploads and
 retries read bounded source chunks and preserve the envelope's bytes and hash.
 The client validates each part's SHA-256, obtains a five-minute UploadPart URL
 (from the stage initiation for the parts it starts with, and just in time for
