@@ -270,6 +270,7 @@ async function listBlobInfoReferencesForKeys(input: {
       byteLength: blobInfoReferences.byteLength,
       containerId: blobInfoReferences.containerId,
       createdAt: blobInfoReferences.createdAt,
+      documentIcon: blobInfoReferences.documentIcon,
       documentId: blobInfoReferences.documentId,
       documentKind: blobInfoReferences.documentKind,
       documentTitle: blobInfoReferences.documentTitle,

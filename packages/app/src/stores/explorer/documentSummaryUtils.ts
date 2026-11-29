@@ -12,6 +12,7 @@ function areDocumentSummariesEqualForExplorerMerge(
     (left.accessStateHash ?? null) === (right.accessStateHash ?? null) &&
     left.containerId === right.containerId &&
     left.documentKind === right.documentKind &&
+    (left.icon ?? null) === (right.icon ?? null) &&
     left.documentId === right.documentId
   );
 }

@@ -19,6 +19,7 @@ interface SelectedDocumentProjection {
   documentId: string | null;
   containerId: string | null;
   documentKind: StoredDocumentKind;
+  icon: string | null;
   title: string;
   updatedAt: string;
   accessStateHash: string | null;
@@ -29,11 +30,13 @@ interface SelectedDocumentProjectionDetail {
   text: string | null;
   containerId: string | null;
   documentKind: StoredDocumentKind;
+  icon: string | null;
   title: string;
 }
 
 interface SelectedDocumentProjectionTimestamp {
   documentKind?: StoredDocumentKind;
+  icon?: string | null;
   text?: string | null;
   title?: string;
   updatedAt: string;
@@ -47,6 +50,7 @@ export const documentSummarySelection = {
   documentId: documentProjection.documentId,
   containerId: documentProjection.containerId,
   documentKind: documentProjection.documentKind,
+  icon: documentProjection.icon,
   title: documentProjection.title,
   updatedAt: documentProjection.updatedAt,
   accessStateHash: documents.accessStateHash,
@@ -66,6 +70,7 @@ export function mapDocumentSummary(
     effectiveAccessLevel: normalizeEffectiveAccessLevel(
       row.effectiveAccessLevel,
     ),
+    icon: getProjectionIcon(row),
     id: row.localId ?? "",
     containerId: row.containerId,
     documentKind: row.documentKind,
@@ -84,6 +89,7 @@ export function toDocumentSummary(
     effectiveAccessLevel: normalizeEffectiveAccessLevel(
       record.effectiveAccessLevel,
     ),
+    icon: record.icon && record.icon.length > 0 ? record.icon : null,
     id: record.id,
     containerId: record.containerId,
     documentKind: record.documentKind ?? DEFAULT_DOCUMENT_KIND,
@@ -106,6 +112,16 @@ export function getProjectionContainerId(
   row: SelectedDocumentProjectionDetail | undefined,
 ): string | null {
   return row?.containerId ?? null;
+}
+
+export function getProjectionIcon(
+  row:
+    | SelectedDocumentProjection
+    | SelectedDocumentProjectionDetail
+    | SelectedDocumentProjectionTimestamp
+    | undefined,
+): string | null {
+  return row?.icon && row.icon.length > 0 ? row.icon : null;
 }
 
 export function getProjectionDocumentKind(

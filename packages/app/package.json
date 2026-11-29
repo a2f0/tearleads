@@ -15,6 +15,9 @@
     "./host/telemetryConsent": "./src/host/telemetryConsent.ts"
   },
   "scripts": {
+    "build": "bun scripts/generateBundledIcons.ts",
+    "generate:icons": "bun scripts/generateBundledIcons.ts",
+    "pretest": "bun scripts/generateBundledIcons.ts",
     "test": "bun test src --max-concurrency=1 --parallel=2 --no-isolate --timings=test-timings.json"
   },
   "dependencies": {

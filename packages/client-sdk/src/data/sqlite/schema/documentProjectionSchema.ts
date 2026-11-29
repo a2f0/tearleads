@@ -68,6 +68,7 @@ export const documentContainerProjection = sqliteTable(
  *   `containers` join source disappears. Read as a fallback only — a live
  *   container join always wins.
  * - `documentKind`: Stored document kind. Defaults to `note`.
+ * - `icon`: Optional custom bundled icon slug projected from document metadata.
  * - `title`: Plain projected title. Defaults to the note fallback title.
  * - `updatedAt`: Timestamp used for document list ordering.
  *
@@ -93,6 +94,7 @@ export const documentProjection = sqliteTable(
     containerId: text("container_id"),
     organizationId: text("organization_id"),
     documentKind: text("document_kind").notNull().default("note"),
+    icon: text("icon"),
     title: text("title").notNull().default("Untitled note"),
     updatedAt: text("updated_at").notNull(),
   },
@@ -151,7 +153,10 @@ export const documentContainerProjectionTables: ReadonlyArray<SqlTableSchema> =
   ];
 
 export const documentProjectionTables: ReadonlyArray<SqlTableSchema> = [
-  defineSqlTableSchema(documentProjection),
+  {
+    ...defineSqlTableSchema(documentProjection),
+    requiredColumns: ["icon"],
+  },
   {
     ...defineSqlTableSchema(documentProjectionText),
     requiredColumns: ["attachment_names"],

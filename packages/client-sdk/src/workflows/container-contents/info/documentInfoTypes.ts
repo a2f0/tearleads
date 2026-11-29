@@ -18,6 +18,7 @@ export interface DocumentInfoLocalDetails {
   hasContentKeyBundle: boolean;
   hasDocumentKekTargets: boolean;
   hasDocumentManifestBundle: boolean;
+  icon?: string | null | undefined;
   lastCommitLsn: string | null;
   localDocumentManifestHash: string | null;
   localId: string;

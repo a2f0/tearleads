@@ -92,6 +92,7 @@ export function SearchResultGrid(props: SearchResultGridProps) {
                   avatarUrlByLocalId: props.avatarUrlByLocalId,
                   row: {
                     documentKind: row.documentKind,
+                    icon: row.icon,
                     itemKind: "document",
                     localId: row.localId,
                     name: row.title,

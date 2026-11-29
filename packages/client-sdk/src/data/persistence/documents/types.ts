@@ -45,6 +45,7 @@ export type {
 export interface StoredDocumentRecord extends BaseDocumentRecord {
   containerId: string | null;
   documentKind?: StoredDocumentKind;
+  icon?: string | null;
   text: string;
   title?: string;
 }

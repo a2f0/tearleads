@@ -42,6 +42,7 @@ const EMPTY_SNAPSHOT: DocumentSnapshot = {
   documentKind: "tool",
   effectiveAccessLevel: "admin",
   fieldValidationIssues: [],
+  icon: null,
   ready: true,
   rows: [],
   structuredFields: {},

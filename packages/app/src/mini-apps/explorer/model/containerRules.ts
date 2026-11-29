@@ -100,6 +100,21 @@ export function canAdminContainerNode(
   return container != null && container.effectiveAccessLevel === "admin";
 }
 
+// Only a container admin may change the folder icon, and app-managed system
+// folders (Trash, Contacts) or read-only/trashed folders keep their icons
+// immutable.
+export function canManageContainerIcon(
+  container:
+    | Pick<ContainerNode, "effectiveAccessLevel" | "systemSlot">
+    | null
+    | undefined,
+  isReadOnly: boolean,
+): boolean {
+  return (
+    canAdminContainerNode(container) && !container?.systemSlot && !isReadOnly
+  );
+}
+
 export function canWriteDocumentSummary(
   document: Pick<DocumentSummary, "effectiveAccessLevel"> | null | undefined,
 ): boolean {

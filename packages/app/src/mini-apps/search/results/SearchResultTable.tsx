@@ -129,6 +129,7 @@ function SearchResultNameContent(props: {
   const { keyboardProps, row } = props;
   const visualItem = {
     documentKind: row.documentKind,
+    icon: row.icon,
     itemKind: "document" as const,
     localId: row.localId,
     name: row.title,

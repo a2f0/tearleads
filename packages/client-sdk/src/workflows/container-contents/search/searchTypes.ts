@@ -60,6 +60,7 @@ export interface DocumentSearchResultRow {
   readonly containerId: string;
   readonly documentId: string | null;
   readonly documentKind: StoredDocumentKind;
+  readonly icon?: string | null | undefined;
   readonly linkedContainerCount: number;
   readonly localId: string;
   readonly matchSource: "word" | "trigram";

@@ -46,6 +46,7 @@ export function historicalDocumentSnapshot(
     documentKind: view.documentKind,
     effectiveAccessLevel: live.effectiveAccessLevel,
     fieldValidationIssues: view.fieldValidationIssues,
+    icon: live.icon,
     ready: true,
     rows: view.rows,
     structuredFields: view.structuredFields,
@@ -90,6 +91,7 @@ export function createHistoricalDocumentStore(
     requestRemoteSyncAndWait: () => Promise.resolve(false),
     requestSync: () => undefined,
     restoreContent: () => Promise.resolve(false),
+    setIcon: () => Promise.resolve(false),
     setStructuredFields: () => Promise.resolve(),
     setText: () => Promise.resolve(),
     subscribe: (listener) => {

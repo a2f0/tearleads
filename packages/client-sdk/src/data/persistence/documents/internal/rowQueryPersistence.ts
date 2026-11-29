@@ -20,6 +20,7 @@ import {
   documentSummarySelection,
   getProjectionContainerId,
   getProjectionDocumentKind,
+  getProjectionIcon,
   getProjectionText,
   getProjectionTitle,
   mapDocumentSummary,
@@ -29,6 +30,7 @@ import { getDocumentScope, hasDocumentRow } from "./documentRows";
 /** The projection columns a stored record was loaded with, if any. */
 export interface StoredDocumentProjectionState {
   documentKind: StoredDocumentKind;
+  icon: string | null;
   text: string | null;
   title: string;
   updatedAt: string;
@@ -38,6 +40,7 @@ const storedDocumentStateSelection = {
   ...documentRecordSelection,
   projectionContainerId: documentProjection.containerId,
   projectionDocumentKind: documentProjection.documentKind,
+  projectionIcon: documentProjection.icon,
   projectionText: documentProjectionText.text,
   projectionTitle: documentProjection.title,
   projectionUpdatedAt: documentProjection.updatedAt,
@@ -73,6 +76,7 @@ function mapStoredDocumentState(
   const {
     projectionContainerId,
     projectionDocumentKind,
+    projectionIcon,
     projectionText,
     projectionTitle,
     projectionUpdatedAt,
@@ -87,6 +91,7 @@ function mapStoredDocumentState(
       ? {
           containerId: projectionContainerId,
           documentKind: projectionDocumentKind,
+          icon: projectionIcon,
           text: projectionText,
           title: projectionTitle,
         }
@@ -100,6 +105,7 @@ function mapStoredDocumentState(
       ...mapSelectedDocumentRecord(recordRow),
       containerId: getProjectionContainerId(projectionRow),
       documentKind: getProjectionDocumentKind(projectionRow),
+      icon: getProjectionIcon(projectionRow),
       text: getProjectionText(projectionRow),
       title: getProjectionTitle(projectionRow),
     },

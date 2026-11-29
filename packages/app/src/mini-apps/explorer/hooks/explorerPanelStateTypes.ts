@@ -7,6 +7,7 @@ import type {
 import type { MouseEvent } from "react";
 import type { ExplorerBlobInfoLoader } from "../../../stores/explorer/blobInfo";
 import type { ExplorerDocumentAttributionRangesLoader } from "../../../stores/explorer/documentInfo";
+import type { SetExplorerDocumentIcon } from "../../../stores/explorer/useSetExplorerDocumentIcon";
 import type {
   ExplorerContainerContextMenuVariant,
   ExplorerContextMenuState,
@@ -83,5 +84,6 @@ export interface ExplorerPanelState {
   selectedDocumentStartsInEditMode: boolean;
   selectedDocumentLinkTargetOptions: ReadonlyArray<MoveTargetOption>;
   selectedDocumentMoveTargetOptions: ReadonlyArray<MoveTargetOption>;
+  setDocumentIcon: SetExplorerDocumentIcon;
   unlinkDocument: ExplorerDocumentMutationAction;
 }

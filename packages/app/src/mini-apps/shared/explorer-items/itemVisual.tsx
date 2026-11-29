@@ -1,13 +1,13 @@
-import type { Icon } from "@phosphor-icons/react";
 import type { StoredDocumentKind } from "@tearleads/client-sdk";
 import type { ReactNode } from "react";
+import type { BundledIconComponent } from "../../../components/icons/bundledIcons";
 import { MiniAppItemThumb } from "../../../components/mini-app/item-view/MiniAppItemThumb";
-import { getDocumentTypeIcon } from "../../../document-types/registry";
 import { DocumentAvatarImage } from "../../../document-types/shared/avatar/DocumentAvatarImage";
 import type { AvatarUrlById } from "../../../document-types/shared/avatar/useAvatarUrls";
 import { getViewerRelativeContactDocumentLabel } from "../../../stores/contacts/contactLabels";
 import { getContainerIcon } from "../containers/containerIcons";
 import { getDocumentAvatar } from "./documentAvatar";
+import { resolveDocumentIcon } from "./documentIcons";
 
 export type SharedVisualItem =
   | {
@@ -17,6 +17,7 @@ export type SharedVisualItem =
     }
   | {
       readonly documentKind: StoredDocumentKind;
+      readonly icon?: string | null | undefined;
       readonly itemKind: "document";
       readonly localId: string;
       readonly name: string;
@@ -55,7 +56,8 @@ export function getSharedItemDisplayName(ctx: {
 
 function resolveSharedItemIcon(row: SharedVisualItem): {
   containerIcon: string | null;
-  Icon: Icon;
+  hasCustomIcon: boolean;
+  Icon: BundledIconComponent;
   name: string;
 } {
   if (row.itemKind === "container") {
@@ -65,15 +67,21 @@ function resolveSharedItemIcon(row: SharedVisualItem): {
     });
     return {
       containerIcon: containerIcon.containerIcon,
+      hasCustomIcon: false,
       Icon: containerIcon.Component,
       name: containerIcon.name,
     };
   }
 
+  const documentIcon = resolveDocumentIcon({
+    documentKind: row.documentKind,
+    icon: row.icon,
+  });
   return {
     containerIcon: null,
-    Icon: getDocumentTypeIcon(row.documentKind),
-    name: row.documentKind,
+    hasCustomIcon: documentIcon.customIcon !== null,
+    Icon: documentIcon.Component,
+    name: documentIcon.name,
   };
 }
 
@@ -92,13 +100,17 @@ export function renderSharedItemVisual(
       ? getDocumentAvatar(row, ctx.avatarUrlByLocalId)
       : null;
 
-  return avatar ? (
-    <DocumentAvatarImage
-      fallbackIcon={avatar.fallbackIcon}
-      imageUrl={avatar.imageUrl}
-      size={size === "inline" ? "small" : "medium"}
-    />
-  ) : (
+  if (avatar?.imageUrl || (avatar && !itemIcon.hasCustomIcon)) {
+    return (
+      <DocumentAvatarImage
+        fallbackIcon={avatar.fallbackIcon}
+        imageUrl={avatar.imageUrl}
+        size={size === "inline" ? "small" : "medium"}
+      />
+    );
+  }
+
+  return (
     <ItemIcon
       aria-hidden="true"
       className="explorer-item-icon"

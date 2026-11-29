@@ -70,6 +70,7 @@ export function documentSummaryToFavoriteRow(input: {
     createdAt: summary.createdAt ?? null,
     documentId: summary.documentId,
     documentKind: summary.documentKind ?? DEFAULT_DOCUMENT_KIND,
+    icon: summary.icon ?? null,
     itemKind: "document",
     localId: summary.id,
     name: summary.title,

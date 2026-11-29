@@ -210,10 +210,9 @@ caps a column of entry controls.
   sits beside its column, and it centers the column instead. Do not cap
   what wants the width — tables, virtualized lists, document editors
   (`NoteDocument`, `EnvFile`, `JsonFileDocument`), and media previews.
-- Two other standard answers are already used where they fit better: reflow
-  into as many columns as fit (`.file-document-metadata`,
-  `.identity-manager-pin-forms`), and size a control to its content
-  (`.explorer-container-icon-picker`).
+- Another standard answer is already used where it fits better: reflow into as
+  many columns as fit (`.file-document-metadata`,
+  `.identity-manager-pin-forms`, `.bundled-icon-picker-grid`).
 
 ## Tab strips
 

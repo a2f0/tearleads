@@ -159,7 +159,23 @@ describe("favoritesItemModel", () => {
       syncState: null,
     });
     expect(row.createdAt).toBeNull();
+    expect(row.icon).toBeNull();
     expect(row.updatedAt).toBe("2026-03-01T00:00:00.000Z");
+
+    const customIconRow = documentSummaryToFavoriteRow({
+      containerId: "folder-a",
+      summary: {
+        containerId: "folder-a",
+        documentId: null,
+        documentKind: "note",
+        icon: "rocket-launch",
+        id: "doc-custom-icon",
+        title: "Custom Icon",
+        updatedAt: "2026-03-01T00:00:00.000Z",
+      },
+      syncState: null,
+    });
+    expect(customIconRow.icon).toBe("rocket-launch");
 
     expect(isHiddenFavoriteDocumentKind("organization_profile")).toBe(true);
     expect(isHiddenFavoriteDocumentKind("note")).toBe(false);

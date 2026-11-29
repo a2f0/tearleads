@@ -1,14 +1,18 @@
-// The root package's postinstall. After `bun install`, it installs the tracked
-// Git hooks in a checkout that has none of them, so a fresh clone gets the
-// push gate without a separate setup step.
+// The root package's postinstall. After `bun install`, it generates the
+// gitignored app bundled icon catalog in every checkout (including CI) and
+// installs the tracked Git hooks in a local checkout that has none, so a fresh
+// clone gets icon build artifacts and the push gate without a separate setup
+// step.
 //
-// It never replaces installed hooks: they can come from a newer branch, and
-// reinstalling from an older one can restore a hook that predates a push-gate
-// guard. Installed hooks that differ from this branch's, and hooks that block
-// an install, get a warning instead. It never fails the install; CI, a copy
-// without its own Git directory, and an install without agent-tool skip it.
+// Hook installation never replaces installed hooks: they can come from a newer
+// branch, and reinstalling from an older one can restore a hook that predates a
+// push-gate guard. Installed hooks that differ from this branch's, and hooks
+// that block an install, get a warning instead. Hook installation skips CI,
+// copies without their own Git directory, and installs without agent-tool, and
+// postinstall never fails the install.
 
 import { existsSync } from "node:fs";
+import { createRequire } from "node:module";
 import { join } from "node:path";
 
 interface HooksCheck {
@@ -137,7 +141,44 @@ function inCi(): boolean {
   return !["", "0", "false"].includes(CI.toLowerCase());
 }
 
+function ensureAppBundledIcons(): void {
+  const appDir = join(root, "packages/app");
+  const generator = join(appDir, "scripts/generateBundledIcons.ts");
+  if (!existsSync(generator)) {
+    return;
+  }
+  try {
+    createRequire(join(appDir, "package.json")).resolve(
+      "@phosphor-icons/react/package.json",
+    );
+  } catch {
+    warn(
+      "skipping app bundled icon catalog generation because @phosphor-icons/react is not installed",
+    );
+    return;
+  }
+  const result = Bun.spawnSync({
+    cmd: [process.execPath, "scripts/generateBundledIcons.ts"],
+    cwd: appDir,
+    stdout: "pipe",
+    stderr: "pipe",
+  });
+  if (result.exitCode !== 0) {
+    const stderrTail = result.stderr
+      .toString()
+      .trim()
+      .split("\n")
+      .filter((line) => line.length > 0)
+      .slice(-5);
+    warn(
+      "generating the app bundled icon catalog failed; run bun run generate:icons",
+      stderrTail,
+    );
+  }
+}
+
 function main(): void {
+  ensureAppBundledIcons();
   if (inCi()) return;
   if (!existsSync(join(root, ".git"))) return;
   if (!existsSync(join(root, "node_modules/@a2f0/agent-tool/package.json"))) {

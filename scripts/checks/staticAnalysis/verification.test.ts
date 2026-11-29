@@ -279,7 +279,7 @@ test("root check commands use the verification runner", () => {
     "bun scripts/testing/runVerification.ts package",
   );
   expect(manifest.scripts["build:runtime"]).toBe(
-    "turbo run build --filter=@tearleads/sqlite-instance --filter=@tearleads/client-sdk",
+    "turbo run build --filter=@tearleads/sqlite-instance --filter=@tearleads/client-sdk --filter=app",
   );
   expect(manifest.scripts["build:packages"]).toBe(
     "bun run build:runtime && bun run --cwd packages/app-electrobun prepare:devkit",

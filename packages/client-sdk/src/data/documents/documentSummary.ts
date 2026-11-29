@@ -10,6 +10,7 @@ export interface DocumentSummary {
   accessStateHash?: string | null;
   createdAt?: string | null;
   effectiveAccessLevel?: ContainerAccessLevel | undefined;
+  icon?: string | null;
   id: string;
   containerId: string | null;
   documentKind?: StoredDocumentKind;

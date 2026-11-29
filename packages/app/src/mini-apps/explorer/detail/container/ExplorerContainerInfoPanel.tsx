@@ -8,8 +8,14 @@ import {
   MiniAppTabPanel,
 } from "../../../../components/mini-app/MiniAppLayout";
 import { EXPLORER_LABELS } from "../../labels";
+import {
+  DEFAULT_CONTAINER_ICON_SLUG,
+  toSelectableContainerIconSlug,
+  toStoredContainerIcon,
+} from "../../shared/explorerContainerIcons";
 import type { MiniAppWindowPosition } from "../../types";
 import type { ExplorerAttributionUserLabelResolver } from "../attributionDisplay";
+import { ExplorerIconTab } from "../ExplorerIconTab";
 import {
   ExplorerContainerInfoActions,
   ExplorerContainerInfoHeader,
@@ -36,6 +42,7 @@ const CONTAINER_INFO_TABS: ReadonlyArray<
   MiniAppTabDescriptor<ContainerInfoTabId>
 > = [
   { id: "general", label: EXPLORER_LABELS.containerInfoGeneralTab },
+  { id: "icon", label: EXPLORER_LABELS.containerInfoIconTab },
   { id: "sharing", label: EXPLORER_LABELS.containerInfoSharingTab },
   { id: "security", label: EXPLORER_LABELS.containerInfoSecurityTab },
   { id: "sync", label: EXPLORER_LABELS.containerInfoSyncTab },
@@ -137,6 +144,7 @@ function ExplorerContainerInfoNoRemoteInfo(params: {
 }) {
   if (
     params.activeTab === "general" ||
+    params.activeTab === "icon" ||
     params.hasRemoteInfo ||
     params.isLoadingContainerInfo ||
     params.containerInfoError
@@ -190,16 +198,33 @@ function ExplorerContainerInfoTabPanel(params: {
     >
       {params.activeTab === "general" ? (
         <ExplorerContainerInfoLocalSection
-          canManageIcon={params.canManageIcon}
-          containerIcon={params.containerIcon}
           containerId={params.containerId}
           containerInfo={params.containerInfo}
-          setContainerIcon={params.setContainerIcon}
         />
       ) : null}
       <div hidden={params.activeTab !== "general"}>
         {params.primaryDocumentSettings}
       </div>
+      {params.activeTab === "icon" ? (
+        <ExplorerIconTab
+          canManageIcon={params.canManageIcon}
+          defaultSlug={DEFAULT_CONTAINER_ICON_SLUG}
+          hasStoredOverride={Boolean(params.containerIcon?.trim())}
+          heading={EXPLORER_LABELS.containerIconHeading}
+          onSelectSlug={async (slug) =>
+            Boolean(
+              await params.setContainerIcon(
+                params.containerId,
+                toStoredContainerIcon(slug),
+              ),
+            )
+          }
+          readOnlyNotice={EXPLORER_LABELS.containerIconReadOnlyNotice}
+          selectedSlug={toSelectableContainerIconSlug(params.containerIcon)}
+          subjectKey={params.containerId}
+          updateFailureLabel={EXPLORER_LABELS.containerIconUpdateFailure}
+        />
+      ) : null}
       <ExplorerContainerInfoNoRemoteInfo
         activeTab={params.activeTab}
         containerInfoError={params.containerInfoError}

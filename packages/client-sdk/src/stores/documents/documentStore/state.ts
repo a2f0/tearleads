@@ -5,8 +5,8 @@ import {
   type DocumentAttachment,
   getDocumentAttachments,
   readSeedTag,
-  sameDocumentAttachments,
 } from "../../../data/documents/documentContent";
+import { readStoredDocumentIcon } from "../../../data/documents/documentIcon";
 import {
   projectStoredDocumentState,
   readStoredDocumentState,
@@ -15,7 +15,6 @@ import {
 import {
   type DocumentRow,
   listDocumentRows,
-  sameDocumentRows,
 } from "../../../data/documents/documentRowList";
 import type { DocumentSummary } from "../../../data/documents/documentSummary";
 import type { SyncRemoteDocumentResult } from "../../../data/documents/shared/sync/documentSyncTypes";
@@ -45,7 +44,7 @@ import type {
   DocumentsRuntime,
 } from "../types";
 import { getAttachmentSlotSnapshot } from "./attachments/attachmentSnapshot";
-import { sameValidationIssues, shallowEqualRecord } from "./snapshotEquality";
+import { areDocumentSnapshotsEqual } from "./snapshotEquality";
 import { resetDocumentPeerRestorePark } from "./sync/peerRestorePark";
 import { observeRecordedAttachmentSlots } from "./sync/removedSlotDetaches";
 import {
@@ -231,6 +230,7 @@ export const EMPTY_DOCUMENT_SNAPSHOT: DocumentSnapshot = {
   documentKind: DEFAULT_DOCUMENT_KIND,
   effectiveAccessLevel: "admin",
   fieldValidationIssues: [],
+  icon: null,
   ready: false,
   rows: [],
   structuredFields: {},
@@ -305,38 +305,7 @@ export function setDocumentSnapshot(
   state: DocumentStoreState,
   next: DocumentSnapshot,
 ) {
-  if (
-    sameDocumentAttachments(state.snapshot.attachments, next.attachments) &&
-    shallowEqualRecord(
-      state.snapshot.attachmentStatusBySlotId,
-      next.attachmentStatusBySlotId,
-    ) &&
-    shallowEqualRecord(
-      state.snapshot.attachmentStorageKeyBySlotId,
-      next.attachmentStorageKeyBySlotId,
-    ) &&
-    state.snapshot.canAttach === next.canAttach &&
-    state.snapshot.canWrite === next.canWrite &&
-    state.snapshot.currentAuthorId === next.currentAuthorId &&
-    state.snapshot.documentId === next.documentId &&
-    state.snapshot.documentKind === next.documentKind &&
-    state.snapshot.seedTag === next.seedTag &&
-    state.snapshot.versionVector === next.versionVector &&
-    state.snapshot.effectiveAccessLevel === next.effectiveAccessLevel &&
-    sameValidationIssues(
-      state.snapshot.fieldValidationIssues,
-      next.fieldValidationIssues,
-    ) &&
-    state.snapshot.ready === next.ready &&
-    sameDocumentRows(state.snapshot.rows, next.rows) &&
-    shallowEqualRecord(
-      state.snapshot.structuredFields,
-      next.structuredFields,
-    ) &&
-    state.snapshot.text === next.text &&
-    state.snapshot.title === next.title &&
-    state.snapshot.syncing === next.syncing
-  ) {
+  if (areDocumentSnapshotsEqual(state.snapshot, next)) {
     return;
   }
 
@@ -457,6 +426,7 @@ export function setReadySnapshot(
       state.record?.effectiveAccessLevel,
     ),
     fieldValidationIssues: projectedState.fieldValidationIssues,
+    icon: readStoredDocumentIcon(currentDoc),
     ready: true,
     rows,
     structuredFields: projectedState.structuredFields,

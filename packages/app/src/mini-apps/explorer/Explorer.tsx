@@ -200,6 +200,7 @@ function renderExplorerDetailPanelWithBlobPick(
       selectedDocument={model.selection.selectedDocument}
       setContainerIcon={model.explorer.setContainerIcon}
       setContainerPrimaryDocument={model.explorer.setContainerPrimaryDocument}
+      setDocumentIcon={model.setDocumentIcon}
       trashSystemSlot={model.explorer.trashSystemSlot}
       setSelectedId={routeState.selectExplorerItem}
       {...params.featureFlags}

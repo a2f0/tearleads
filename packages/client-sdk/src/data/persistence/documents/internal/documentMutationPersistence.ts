@@ -58,6 +58,7 @@ function sameExpectedDocumentRecord(
     Boolean(current.pullContinuationRecoveryRequired) ===
       Boolean(expected.pullContinuationRecoveryRequired) &&
     (current.documentKind ?? null) === (expected.documentKind ?? null) &&
+    sameNullableDocumentValue(current.icon, expected.icon) &&
     current.text === expected.text &&
     (current.title ?? null) === (expected.title ?? null)
   );

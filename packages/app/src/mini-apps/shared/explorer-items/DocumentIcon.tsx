@@ -1,21 +1,27 @@
 import type { StoredDocumentKind } from "@tearleads/client-sdk";
-import { getDocumentTypeIcon } from "../../../document-types/registry";
+import { resolveDocumentIcon } from "./documentIcons";
 
-// Renders a document's glyph from its kind: the same mapping the item list and
-// the "New Document" picker use, falling back to the generic file glyph.
+// Renders a document's glyph: a valid custom bundled icon when assigned, or
+// the document kind's default glyph otherwise.
 export function DocumentIcon(params: {
   className?: string;
   documentKind: StoredDocumentKind;
+  icon?: string | null | undefined;
+  size?: number | undefined;
 }) {
-  const Glyph = getDocumentTypeIcon(params.documentKind);
+  const resolved = resolveDocumentIcon({
+    documentKind: params.documentKind,
+    icon: params.icon,
+  });
+  const Glyph = resolved.Component;
 
   return (
     <Glyph
       aria-hidden="true"
       className={params.className}
-      data-icon={params.documentKind}
+      data-icon={resolved.name}
       focusable="false"
-      size={16}
+      size={params.size ?? 16}
       weight="regular"
     />
   );

@@ -70,6 +70,7 @@ export function ExplorerDocumentRouteDetail(
       containerId={route.containerId}
       documentTitle={fallbackDocumentSummary?.title}
       fallbackDocumentSummary={fallbackDocumentSummary}
+      isContainerReadOnly={isContainerReadOnly}
       localId={route.localId}
     />
   );

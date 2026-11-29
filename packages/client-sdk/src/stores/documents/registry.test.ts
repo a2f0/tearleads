@@ -25,6 +25,7 @@ const READY_SNAPSHOT: DocumentSnapshot = {
   documentKind: "note",
   effectiveAccessLevel: "admin",
   fieldValidationIssues: [],
+  icon: null,
   ready: true,
   rows: [],
   structuredFields: {},
@@ -58,6 +59,7 @@ function createStore(
     requestSync: () => undefined,
     relink: async () => null,
     restoreContent: async () => true,
+    setIcon: async () => true,
     setStructuredFields: async () => undefined,
     setText: async () => undefined,
     subscribe: () => () => undefined,
@@ -89,17 +91,23 @@ test("the facade forwards mutation guards unchanged", async () => {
     ) => {
       received.push(args);
     },
+    setIcon: async (...args: Parameters<DocumentStore["setIcon"]>) => {
+      received.push(args);
+      return true;
+    },
   };
   const facade = createDocumentStoreFacade(target);
   expect(await facade.addRow(fields, options)).toBe("forwarded-row");
   await facade.updateRowFields("row", fields, options);
   await facade.removeRow("row", options);
   await facade.setStructuredFields("contact", fields, options);
+  expect(await facade.setIcon("star", options)).toBe(true);
   expect(received).toEqual([
     [fields, options],
     ["row", fields, options],
     ["row", options],
     ["contact", fields, options],
+    ["star", options],
   ]);
   for (const args of received) expect(args.at(-1)).toBe(options);
 });
@@ -340,6 +348,7 @@ test("a relink onto an open document id leaves the open view on its record", asy
       text: "old",
     }),
   ).toBe(false);
+  expect(await openView.setIcon("star")).toBe(false);
   // Its queued draft still holds the page open until it reaches SQLite, and
   // the drained view is then dropped.
   expect(hasPendingLocalDocumentWrites(domainScope)).toBe(true);

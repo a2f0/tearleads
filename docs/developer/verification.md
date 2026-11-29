@@ -18,9 +18,9 @@ more output. The harness receipt does not replace the verification reports
 described below, which also prove Turbo task and artifact completeness.
 
 `bun run check` and `bun run check:affected` use the same verification runner.
-Each runs `build:packages` (SQLite, the client SDK, and the Electrobun devkit),
-TypeScript, `check:fast`, and then the full or affected Turbo tests. Builds
-finish before tests begin.
+Each runs `build:packages` (SQLite, the client SDK, the app bundled icon
+catalog, and the Electrobun devkit), TypeScript, `check:fast`, and then the full
+or affected Turbo tests. Builds finish before tests begin.
 
 Rebuild the [client SDK](client-sdk.md) before its own tests:
 [`scripts/distArtifacts.test.ts`](../../packages/client-sdk/scripts/distArtifacts.test.ts)
@@ -45,9 +45,10 @@ bun run check:package @tearleads/client-sdk
 ```
 
 For `@tearleads/api` and `@tearleads/client-sdk`, this command runs
-`build:runtime` (SQLite and the SDK), then the selected workspace's `test`
-script. Other selections run `build:packages`, which also prepares the
-Electrobun devkit. The focused API and SDK suites need no desktop toolchain.
+`build:runtime` (SQLite, the SDK, and the app bundled icon catalog), then the
+selected workspace's `test` script. Other selections run `build:packages`, which
+also prepares the Electrobun devkit. The focused API and SDK suites need no
+desktop toolchain.
 Additional arguments go to that script as separate arguments, including patterns
 with spaces. The API script tests on in-memory PGlite (see
 [database backends](api/api-persistence.md#database)).
@@ -228,11 +229,12 @@ with `bun run agent-tool pr checks --wait`; when a job fails, read it with
 `bun run agent-tool pr logs`, fix it, and push a reviewed commit to the same
 branch. To keep that loop short, check what you changed before pushing:
 
-- `bun tsc --build --pretty false` after any type or signature change, once the
-  SDK is built (`build:packages`). It is **not** part of `check:fast` or the
-  push gate, which type-check only [`scripts/`](../../scripts/) and root
-  configs (`typecheck:tools`); `check:affected`, `check`, and CI's
-  `Build and test` run it.
+- `bun tsc --build --pretty false` after any type or signature change, once
+  `build:packages` (or `bun run generate:icons` after `--ignore-scripts`) has
+  generated the SDK dist, app bundled icon catalog, and desktop devkit. It is
+  **not** part of `check:fast` or the push gate, which type-check only
+  [`scripts/`](../../scripts/) and root configs (`typecheck:tools`);
+  `check:affected`, `check`, and CI's `Build and test` run it.
 - `bun run check:package <workspace>` for the packages you changed, and
   `bun run check:affected` before handing off a larger change.
 - `bun run lint:architecture` after adding or moving an `import`; the push gate
