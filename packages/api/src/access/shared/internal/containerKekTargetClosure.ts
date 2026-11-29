@@ -18,6 +18,7 @@ import {
 import {
   ContainerKekTargetError,
   type ContainerKekTargetStatus,
+  siblingContainerKekError,
 } from "./containerKekTargetError";
 import {
   type ContainerManifestTarget,
@@ -35,9 +36,53 @@ const containerAncestorClosureRowSchema = z.object({
   state: z.unknown().optional(),
 });
 
+function expandStrictIdsFromRows(
+  strictContainerIds: ReadonlySet<string>,
+  rows: readonly z.output<typeof containerAncestorClosureRowSchema>[],
+): Set<string> {
+  const parentById = new Map<string, string | null>();
+  for (const row of rows) {
+    if (parentById.has(row.id)) continue;
+    try {
+      const target = readContainerManifestTarget({
+        containerId: row.id,
+        state: row.state,
+      });
+      parentById.set(row.id, target.parentContainerId);
+    } catch {
+      parentById.set(row.id, null);
+    }
+  }
+  const closure = new Set<string>();
+  for (const seedId of strictContainerIds) {
+    let current: string | null = seedId;
+    while (current !== null && !closure.has(current)) {
+      closure.add(current);
+      current = parentById.get(current) ?? null;
+    }
+  }
+  return closure;
+}
+
+export function expandStrictContainerClosure(
+  strictContainerIds: ReadonlySet<string>,
+  targetByContainerId: ReadonlyMap<string, ContainerManifestTarget>,
+): Set<string> {
+  const closure = new Set<string>();
+  for (const seedId of strictContainerIds) {
+    let current: string | null = seedId;
+    while (current !== null && !closure.has(current)) {
+      closure.add(current);
+      current = targetByContainerId.get(current)?.parentContainerId ?? null;
+    }
+  }
+  return closure;
+}
+
 export async function loadCurrentContainerManifestTargetClosure(input: {
   readonly containerIds: readonly string[];
   readonly executor: DatabaseSession;
+  readonly strictContainerIds?: ReadonlySet<string> | undefined;
 }): Promise<Map<string, ContainerManifestTarget>> {
   const seedContainerIds = uniqueSortedStrings(input.containerIds);
   // Validate the full ancestor chain from the signed current manifest heads.
@@ -111,57 +156,88 @@ export async function loadCurrentContainerManifestTargetClosure(input: {
     // Sort in JS instead of SQL so PostgreSQL avoids an explicit Sort node on
     // the recursive CTE while keeping validation errors deterministic (#3396).
     .sort((left, right) => compareCanonicalStrings(left.id, right.id));
-  const targetByContainerId = new Map<string, ContainerManifestTarget>();
+  return collectClosureTargetsFromRows(parsedRows, input.strictContainerIds);
+}
 
-  for (const row of parsedRows) {
-    if (row.cycleDetected) {
-      throw new ContainerKekTargetError(
-        `Container parent cycle detected at container ${row.id}`,
-        409,
-      );
-    }
-    if (row.objectKind !== "container" || row.objectId !== row.id) {
-      throw new ContainerKekTargetError(
-        "Container manifest bundle mismatch",
-        409,
-      );
-    }
-    const target = readContainerManifestTarget({
-      containerId: row.id,
-      state: row.state,
-    });
-    if (
-      row.depth >= MAX_CONTAINER_PATH_LENGTH - 1 &&
-      target.parentContainerId !== null
-    )
-      throw new ContainerKekTargetError(
-        "Container path exceeds maximum depth",
-        409,
-      );
-    if (targetByContainerId.has(row.id)) continue;
-    targetByContainerId.set(row.id, {
-      containerId: row.id,
-      containerManifestHash: row.manifestHash,
-      containerKeyEpochId: target.containerKeyEpochId,
-      parentContainerId: target.parentContainerId,
-    });
+function toValidatedClosureTarget(
+  row: z.output<typeof containerAncestorClosureRowSchema>,
+  strictClosure: ReadonlySet<string> | null,
+): ContainerManifestTarget {
+  if (row.cycleDetected) {
+    const isSibling = strictClosure !== null && !strictClosure.has(row.id);
+    throw isSibling
+      ? siblingContainerKekError("Container parent cycle detected")
+      : new ContainerKekTargetError(
+          `Container parent cycle detected at container ${row.id}`,
+          409,
+          false,
+        );
   }
+  if (row.objectKind !== "container" || row.objectId !== row.id) {
+    throw new ContainerKekTargetError(
+      "Container manifest bundle mismatch",
+      409,
+    );
+  }
+  const target = readContainerManifestTarget({
+    containerId: row.id,
+    state: row.state,
+  });
+  if (
+    row.depth >= MAX_CONTAINER_PATH_LENGTH - 1 &&
+    target.parentContainerId !== null
+  ) {
+    throw new ContainerKekTargetError(
+      "Container path exceeds maximum depth",
+      409,
+    );
+  }
+  return {
+    containerId: row.id,
+    containerManifestHash: row.manifestHash,
+    containerKeyEpochId: target.containerKeyEpochId,
+    parentContainerId: target.parentContainerId,
+  };
+}
 
+function collectClosureTargetsFromRows(
+  parsedRows: readonly z.output<typeof containerAncestorClosureRowSchema>[],
+  strictContainerIds?: ReadonlySet<string> | undefined,
+): Map<string, ContainerManifestTarget> {
+  const strictClosure = strictContainerIds
+    ? expandStrictIdsFromRows(strictContainerIds, parsedRows)
+    : null;
+  const targetByContainerId = new Map<string, ContainerManifestTarget>();
+  for (const row of parsedRows) {
+    const validated = toValidatedClosureTarget(row, strictClosure);
+    if (!targetByContainerId.has(row.id)) {
+      targetByContainerId.set(row.id, validated);
+    }
+  }
   return targetByContainerId;
 }
 
 function assertContainerAncestorClosureIsComplete(
   targetByContainerId: ReadonlyMap<string, ContainerManifestTarget>,
+  strictContainerIds?: ReadonlySet<string> | undefined,
 ): void {
+  const strictClosure = strictContainerIds
+    ? expandStrictContainerClosure(strictContainerIds, targetByContainerId)
+    : null;
   for (const target of targetByContainerId.values()) {
     if (
       target.parentContainerId !== null &&
       !targetByContainerId.has(target.parentContainerId)
     ) {
-      throw new ContainerKekTargetError(
-        `Container KEK parent target is missing for container ${target.containerId} (parent: ${target.parentContainerId})`,
-        409,
-      );
+      const isSibling =
+        strictClosure !== null && !strictClosure.has(target.containerId);
+      throw isSibling
+        ? siblingContainerKekError("Container KEK parent target is missing")
+        : new ContainerKekTargetError(
+            `Container KEK parent target is missing for container ${target.containerId} (parent: ${target.parentContainerId})`,
+            409,
+            false,
+          );
     }
   }
 }
@@ -172,6 +248,7 @@ export async function listCurrentContainerKekTargetClosureIdsMapped<
   containerIds: readonly string[],
   executor: DatabaseSession,
   mapError: (message: string, status: ContainerKekTargetStatus) => E,
+  strictContainerIds?: ReadonlySet<string> | undefined,
 ): Promise<string[]> {
   try {
     const uniqueContainerIds = uniqueSortedStrings(containerIds);
@@ -182,6 +259,7 @@ export async function listCurrentContainerKekTargetClosureIdsMapped<
       await loadCurrentContainerManifestTargetClosure({
         containerIds: uniqueContainerIds,
         executor,
+        strictContainerIds,
       });
     if (
       uniqueContainerIds.some(
@@ -190,7 +268,10 @@ export async function listCurrentContainerKekTargetClosureIdsMapped<
     ) {
       throw new ContainerKekTargetError("Container manifest head missing", 409);
     }
-    assertContainerAncestorClosureIsComplete(targetByContainerId);
+    assertContainerAncestorClosureIsComplete(
+      targetByContainerId,
+      strictContainerIds,
+    );
     return uniqueSortedStrings([...targetByContainerId.keys()]);
   } catch (error) {
     if (error instanceof ContainerKekTargetError) {

@@ -2,10 +2,15 @@ import type { DatabaseSession } from "@tearleads/api-shared/postgres";
 import type { ContainerKekTarget } from "@tearleads/crypto";
 import { uniqueSortedStrings as unique } from "../../../utils/array";
 import { getContainerKeyEpochsById } from "./containerKekStore";
-import { loadCurrentContainerManifestTargetClosure } from "./containerKekTargetClosure";
+import type { StoredContainerKeyEpoch } from "./containerKekStoreRecords";
+import {
+  expandStrictContainerClosure,
+  loadCurrentContainerManifestTargetClosure,
+} from "./containerKekTargetClosure";
 import {
   ContainerKekTargetError,
   type ContainerKekTargetStatus,
+  siblingContainerKekError,
   staleContainerKekEpochError,
   staleContainerKekParentEdgeError,
 } from "./containerKekTargetError";
@@ -57,12 +62,14 @@ export async function resolveCurrentContainerKekTargetsWithPathsMapped<
     stale: boolean,
   ) => E,
   allowHistoricalParentEpochs = false,
+  strictContainerIds?: ReadonlySet<string>,
 ): Promise<ResolvedContainerKekTargetsWithPaths> {
   try {
     return await resolveCurrentContainerKekTargetsWithPaths(
       containerIds,
       executor,
       allowHistoricalParentEpochs,
+      strictContainerIds,
     );
   } catch (error) {
     if (error instanceof ContainerKekTargetError) {
@@ -91,59 +98,135 @@ export async function resolveCurrentContainerKekTargetsMapped<E extends Error>(
   return resolved.targetsById;
 }
 
+type ContainerKekTargetCheckMode =
+  | { readonly kind: "all" }
+  | { readonly kind: "scoped"; readonly closure: ReadonlySet<string> }
+  | {
+      readonly kind: "historical";
+      readonly closure: ReadonlySet<string> | null;
+    };
+
+function isSiblingContainerTarget(
+  mode: ContainerKekTargetCheckMode,
+  containerId: string,
+): boolean {
+  if (mode.kind === "all") return false;
+  if (mode.kind === "historical") {
+    return mode.closure !== null && !mode.closure.has(containerId);
+  }
+  return !mode.closure.has(containerId);
+}
+
+function shouldEnforceParentEdgeFreshness(
+  mode: ContainerKekTargetCheckMode,
+  containerId: string,
+): boolean {
+  return (
+    mode.kind === "all" ||
+    (mode.kind === "scoped" && mode.closure.has(containerId))
+  );
+}
+
 function getContainerKeyEpoch(
   target: ContainerManifestTarget,
   keyEpochById: ContainerKeyEpochById,
+  sanitizeContainerId = false,
 ) {
   const keyEpoch = keyEpochById.get(target.containerKeyEpochId);
   if (!keyEpoch) {
-    throw new ContainerKekTargetError(
-      `Container KEK epoch missing for container ${target.containerId}`,
-      409,
-    );
+    throw sanitizeContainerId
+      ? siblingContainerKekError("Container KEK epoch is missing")
+      : new ContainerKekTargetError(
+          `Container KEK epoch missing for container ${target.containerId}`,
+          409,
+        );
   }
   if (keyEpoch.containerId !== target.containerId) {
-    throw staleContainerKekEpochError(target.containerId);
+    throw sanitizeContainerId
+      ? siblingContainerKekError("Container KEK epoch is inconsistent")
+      : staleContainerKekEpochError(target.containerId);
   }
 
   return keyEpoch;
 }
 
+function resolveContainerKekTargetCheckMode(input: {
+  readonly allowHistoricalParentEpochs: boolean;
+  readonly strictContainerIds?: ReadonlySet<string> | undefined;
+  readonly targetByContainerId: ReadonlyMap<string, ContainerManifestTarget>;
+}): ContainerKekTargetCheckMode {
+  const closure = input.strictContainerIds
+    ? expandStrictContainerClosure(
+        input.strictContainerIds,
+        input.targetByContainerId,
+      )
+    : null;
+  if (input.allowHistoricalParentEpochs) {
+    return { kind: "historical", closure };
+  }
+  return closure === null ? { kind: "all" } : { kind: "scoped", closure };
+}
+
+function assertTargetParentEdgeCurrent(input: {
+  readonly keyEpoch: StoredContainerKeyEpoch;
+  readonly mode: ContainerKekTargetCheckMode;
+  readonly target: ContainerManifestTarget;
+  readonly targetByContainerId: ReadonlyMap<string, ContainerManifestTarget>;
+}): void {
+  const { keyEpoch, mode, target } = input;
+  const isSibling = isSiblingContainerTarget(mode, target.containerId);
+  const checkStale = shouldEnforceParentEdgeFreshness(mode, target.containerId);
+  if (target.parentContainerId === null) {
+    // A root container's KEK epoch can never legitimately reference a parent
+    // epoch, even in historical or sibling modes; sanitize only the sibling ID.
+    if (keyEpoch.parentContainerKeyEpochId !== null) {
+      throw isSibling
+        ? siblingContainerKekError("Container KEK parent edge is inconsistent")
+        : staleContainerKekParentEdgeError(target.containerId);
+    }
+    return;
+  }
+
+  const parentTarget = input.targetByContainerId.get(target.parentContainerId);
+  if (!parentTarget) {
+    throw isSibling
+      ? siblingContainerKekError("Container KEK parent target is missing")
+      : new ContainerKekTargetError(
+          `Container KEK parent target is missing for container ${target.containerId} (parent: ${target.parentContainerId})`,
+          409,
+        );
+  }
+
+  // Future document/blob writes must not keep using a descendant KEK that is
+  // still reachable through an older ancestor KEK. In scoped mode, unrelated
+  // sibling bindings' retained wraps may sit on historical parent edges without
+  // blocking this caller's write or leaking inaccessible container IDs.
+  if (
+    checkStale &&
+    keyEpoch.parentContainerKeyEpochId !== parentTarget.containerKeyEpochId
+  ) {
+    throw staleContainerKekParentEdgeError(target.containerId);
+  }
+}
+
 function assertContainerKekParentEdgesCurrent(input: {
   readonly keyEpochById: ContainerKeyEpochById;
+  readonly mode: ContainerKekTargetCheckMode;
   readonly targetByContainerId: ReadonlyMap<string, ContainerManifestTarget>;
-  readonly allowHistoricalParentEpochs: boolean;
 }): void {
   for (const target of input.targetByContainerId.values()) {
-    const keyEpoch = getContainerKeyEpoch(target, input.keyEpochById);
-
-    if (target.parentContainerId === null) {
-      if (keyEpoch.parentContainerKeyEpochId !== null) {
-        throw staleContainerKekParentEdgeError(target.containerId);
-      }
-      continue;
-    }
-
-    const parentTarget = input.targetByContainerId.get(
-      target.parentContainerId,
+    const isSibling = isSiblingContainerTarget(input.mode, target.containerId);
+    const keyEpoch = getContainerKeyEpoch(
+      target,
+      input.keyEpochById,
+      isSibling,
     );
-    if (!parentTarget) {
-      throw new ContainerKekTargetError(
-        `Container KEK parent target is missing for container ${target.containerId} (parent: ${target.parentContainerId})`,
-        409,
-      );
-    }
-
-    // Future document/blob writes must not keep using a descendant KEK that is
-    // still reachable through an older ancestor KEK. The writer projection route
-    // intentionally remains available so an authorized client can materialize a
-    // signed container.rekey repair before retrying the content write.
-    if (
-      !input.allowHistoricalParentEpochs &&
-      keyEpoch.parentContainerKeyEpochId !== parentTarget.containerKeyEpochId
-    ) {
-      throw staleContainerKekParentEdgeError(target.containerId);
-    }
+    assertTargetParentEdgeCurrent({
+      keyEpoch,
+      mode: input.mode,
+      target,
+      targetByContainerId: input.targetByContainerId,
+    });
   }
 }
 
@@ -153,10 +236,16 @@ function assertContainerKekManifestBindingsCurrent(input: {
     ContainerManifestBindingHistory
   >;
   readonly keyEpochById: ContainerKeyEpochById;
+  readonly mode: ContainerKekTargetCheckMode;
   readonly targetByContainerId: ReadonlyMap<string, ContainerManifestTarget>;
 }): void {
   for (const target of input.targetByContainerId.values()) {
-    const keyEpoch = getContainerKeyEpoch(target, input.keyEpochById);
+    const isSibling = isSiblingContainerTarget(input.mode, target.containerId);
+    const keyEpoch = getContainerKeyEpoch(
+      target,
+      input.keyEpochById,
+      isSibling,
+    );
     const history = input.historyByContainerId.get(target.containerId);
 
     if (
@@ -165,7 +254,9 @@ function assertContainerKekManifestBindingsCurrent(input: {
       history.eventHashByManifestHash.get(keyEpoch.createdByManifestHash) !==
         keyEpoch.createdByEventHash
     ) {
-      throw staleContainerKekEpochError(target.containerId);
+      throw isSibling
+        ? siblingContainerKekError("Container KEK epoch is inconsistent")
+        : staleContainerKekEpochError(target.containerId);
     }
   }
 }
@@ -188,6 +279,7 @@ async function resolveCurrentContainerKekTargetsWithPaths(
   containerIds: readonly string[],
   executor: DatabaseSession,
   allowHistoricalParentEpochs = false,
+  strictContainerIds?: ReadonlySet<string>,
 ): Promise<ResolvedContainerKekTargetsWithPaths> {
   const uniqueContainerIds = unique(containerIds);
 
@@ -198,6 +290,7 @@ async function resolveCurrentContainerKekTargetsWithPaths(
   const targetByContainerId = await loadCurrentContainerManifestTargetClosure({
     containerIds: uniqueContainerIds,
     executor,
+    strictContainerIds,
   });
   const keyEpochById = await getContainerKeyEpochsById(
     [...targetByContainerId.values()].map(
@@ -205,19 +298,27 @@ async function resolveCurrentContainerKekTargetsWithPaths(
     ),
     executor,
   );
+  const mode = resolveContainerKekTargetCheckMode({
+    allowHistoricalParentEpochs,
+    strictContainerIds,
+    targetByContainerId,
+  });
   assertContainerKekParentEdgesCurrent({
     keyEpochById,
+    mode,
     targetByContainerId,
-    allowHistoricalParentEpochs,
   });
   const historyByContainerId =
     await loadSameEpochContainerManifestBindingHistories({
       executor,
+      isSiblingContainer: (containerId) =>
+        isSiblingContainerTarget(mode, containerId),
       targetByContainerId,
     });
   assertContainerKekManifestBindingsCurrent({
     historyByContainerId,
     keyEpochById,
+    mode,
     targetByContainerId,
   });
 

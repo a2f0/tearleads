@@ -3,6 +3,7 @@ import {
   type AttachmentBindAccessEventBody,
   computeAccessEventHash,
   computeBlobContentKeyTargetHash,
+  KeyingVerificationError,
 } from "@tearleads/crypto";
 import type { BlobContentKeyBundleRequest } from "@tearleads/validators/request";
 import {
@@ -20,7 +21,10 @@ export async function assertBlobContentKeyBundleTargetHash(
     bundle.targets.map(contentKeyTargetReference),
   );
   if (targetHash !== bundle.targetHash) {
-    throw new Error("Blob content-key target hash is not canonical");
+    throw new KeyingVerificationError(
+      "hash_mismatch",
+      "Blob content-key target hash is not canonical",
+    );
   }
 }
 

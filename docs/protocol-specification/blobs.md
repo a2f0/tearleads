@@ -223,6 +223,12 @@ detach below).
 [`AttachmentBindDocumentVersion.tla`](../../formal/blob-attachments/AttachmentBindDocumentVersion.tla)
 models both interleavings.
 
+`BlobAttachmentBindRequest` also refuses with a terminal `400` when its
+`documentVersionVector` names uncommitted counters past the committed and
+post-purge restorable frontier of a peer owned by another user
+(`namesUncommittedForeignPeerCounter`), preventing a writer from forging
+foreign-peer counters into `bind_document_version`.
+
 Detach uses:
 
 - `POST /blobs/:blobId/attachment-bindings/:bindingId/detach`

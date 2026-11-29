@@ -13,7 +13,7 @@ bound at is committed.
 
 | Model action or predicate | Production seam |
 | --- | --- |
-| `ImporterBind` | `assertAttachmentDocumentVersionCurrent` checks the bind's version, and `storeVerifiedAttachmentBindingInTransaction` stores it with the binding as `bindDocumentVersion` |
+| `ImporterBind` | `assertAttachmentDocumentVersionCurrent` checks the bind's version (and refuses uncommitted counters past the committed or restorable frontier of another user's peer via `namesUncommittedForeignPeerCounter` with a terminal `400`), and `storeVerifiedAttachmentBindingInTransaction` stores it with the binding as `bindDocumentVersion` |
 | `ImporterBind` naming `Overclaim` ops | `parseAttachmentDocumentVersion` accepts any version vector, so a bind version may name ops of an update the detaching client voided |
 | `Observe` | `observeRecordedAttachmentSlots` records each slot a published snapshot holds, so only a slot this client parsed can count as removed |
 | `Observe` | `RecordedAttachmentSlotRepository` keeps each seen slot in the local database while the record stays bound to the document, and `listRemovedAttachmentSlots` restores them first, so a device that restarts between seeing the slot and reading it removed still detaches |
@@ -93,10 +93,12 @@ own reads and detaches, following the
 the remover, and a restoring device may stop at any point. It is
 conditional on the importer's bind version being committed. An importer that
 bound with an op it never pushes, or with a counter it made up past the
-committed document, leaves a binding no device can detach; that binding is
-harmless, and its bytes stay reachable only through it. Production
-also asks for one pull after a refusal and then waits for a newer view, so a
-binding the API keeps refusing costs one request per document version.
+committed document (on an unowned or own peer; counters past another user's
+peer frontier are refused at bind time with `400`), leaves a binding no device
+can detach; that binding is harmless, and its bytes stay reachable only
+through it. Production also asks for one pull after a refusal and then waits
+for a newer view, so a binding the API keeps refusing costs one request per
+document version.
 
 The model abstracts encryption, signatures, listing pages, and lost
 responses. It leaves out the window

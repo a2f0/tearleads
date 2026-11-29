@@ -27,3 +27,15 @@ export const staleContainerKekParentEdgeError = (containerId: string) =>
     409,
     true,
   );
+
+/**
+ * Sanitized non-retryable error for an unrelated sibling binding's container
+ * outside the caller's mutated scope: omits container UUIDs and marks
+ * `stale = false` because the caller cannot read or repair that sibling.
+ */
+export const siblingContainerKekError = (detail: string) =>
+  new ContainerKekTargetError(
+    `${detail} for a sibling binding target`,
+    409,
+    false,
+  );

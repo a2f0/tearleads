@@ -3,6 +3,7 @@ import { attachmentBindings } from "@tearleads/api-shared/schema";
 import type { DocumentLinkAccessEventBody } from "@tearleads/crypto";
 import { DOCUMENT_MUTATION_ERROR_CODES } from "@tearleads/validators/response";
 import { and, eq, isNull } from "drizzle-orm";
+import { BlobKekTargetError } from "../../../access/read/blobKekTargets";
 import {
   BlobContentKeyBundleError,
   prefetchBlobRewraps,
@@ -60,7 +61,11 @@ export async function applyDocumentLinkBlobRewraps(input: {
   const blobIds = input.rewraps.map((rewrap) => rewrap.blobId);
   const prefetch =
     blobIds.length > 1 && new Set(blobIds).size === blobIds.length
-      ? await prefetchBlobRewraps(input.rewraps, input.executor)
+      ? await prefetchBlobRewraps(
+          input.rewraps,
+          input.executor,
+          input.documentId,
+        )
       : undefined;
   for (const rewrap of input.rewraps) {
     try {
@@ -69,7 +74,10 @@ export async function applyDocumentLinkBlobRewraps(input: {
         input.executor,
       );
     } catch (error) {
-      if (error instanceof BlobContentKeyBundleError)
+      if (
+        error instanceof BlobContentKeyBundleError ||
+        error instanceof BlobKekTargetError
+      )
         throw new DocumentMutationError(
           error.message,
           error.status === 404 ? 409 : error.status,

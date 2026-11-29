@@ -17,6 +17,7 @@ test("prefetching refuses a repeated blob before reading any row", async () => {
     Reflect.apply(prefetchBlobRewraps, undefined, [
       [rewrap, { ...rewrap, contentKeyEpoch: 2 }],
       executor,
+      "document-1",
     ]),
   ).rejects.toThrow("must name each blob once");
   expect(reads).toBe(0);

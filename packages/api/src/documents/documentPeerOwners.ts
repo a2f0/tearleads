@@ -147,6 +147,49 @@ export async function extendsPeerOwnedByOthers(
 }
 
 /**
+ * Whether `spans` (from a client's reported `documentVersionVector`) name an
+ * uncommitted counter past the known committed/restorable frontier of a peer
+ * owned by another user. Counters within a post-purge `restorableEndCounter`
+ * were genuinely committed before the purge and may legitimately appear in an
+ * honest member's local document even when `allowMemberRestore` is false, so
+ * only counters past `max(committedEndCounter, restorableEndCounter)` are
+ * refused as fabricated foreign-peer claims.
+ */
+export async function namesUncommittedForeignPeerCounter(
+  executor: DatabaseSession,
+  input: {
+    readonly documentId: string;
+    readonly spans: readonly DocumentPeerSpan[];
+    readonly userId: string;
+  },
+): Promise<boolean> {
+  if (input.spans.length === 0) return false;
+  const committedPeers = await readCommittedDocumentPeers(
+    executor,
+    input.documentId,
+    [...new Set(input.spans.map((span) => span.peerId))],
+  );
+  for (const span of input.spans) {
+    const peer = committedPeers.get(span.peerId);
+    if (
+      !peer ||
+      peer.ownerUserId === null ||
+      peer.ownerUserId === input.userId
+    ) {
+      continue;
+    }
+    const knownEndCounter = Math.max(
+      peer.committedEndCounter,
+      peer.restorableEndCounter ?? 0,
+    );
+    if (span.endCounter > knownEndCounter) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/**
  * The committed peers as they will stand once the staged baseline the
  * request commits is promoted: each peer the stage extends ends where the
  * stage leaves it and is its writer's. The caller has refused a stage that

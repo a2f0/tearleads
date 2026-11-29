@@ -1,11 +1,13 @@
 import type { DatabaseTransaction } from "@tearleads/api-shared/postgres";
 import { BLOB_MUTATION_ERROR_CODES } from "@tearleads/validators/response";
+import { namesUncommittedForeignPeerCounter } from "../../../documents/documentPeerOwners";
 import { readProcessedThroughSequence } from "../../../documents/documentProcessedCursor";
 import {
   DocumentUpdateReadError,
   type DocumentVersionFrontier,
   hasDocumentOpsBeyondCommittedFrontier,
   hasDocumentOpsBeyondVersion,
+  type ParsedDocumentVersionFrontier,
   parseDocumentVersionFrontier,
 } from "../../../documents/documentUpdateStore";
 import { BlobMutationError } from "./types";
@@ -16,7 +18,7 @@ import { BlobMutationError } from "./types";
  */
 export function parseAttachmentDocumentVersion(
   versionVector: string,
-): DocumentVersionFrontier {
+): ParsedDocumentVersionFrontier {
   try {
     return parseDocumentVersionFrontier(versionVector);
   } catch (error) {
@@ -54,7 +56,8 @@ export async function assertAttachmentDocumentVersionCurrent(input: {
   readonly documentId: string;
   readonly executor: DatabaseTransaction;
   readonly processedThroughUpdateId: string | undefined;
-  readonly version: DocumentVersionFrontier;
+  readonly rejectForeignUncommittedPeersForUserId?: string | undefined;
+  readonly version: ParsedDocumentVersionFrontier;
 }): Promise<void> {
   if (
     await hasDocumentOpsBeyondVersion(input.executor, {
@@ -68,6 +71,22 @@ export async function assertAttachmentDocumentVersionCurrent(input: {
   ) {
     throw documentChanged();
   }
+  if (
+    input.rejectForeignUncommittedPeersForUserId &&
+    (await namesUncommittedForeignPeerCounter(input.executor, {
+      documentId: input.documentId,
+      spans: input.version.spans,
+      userId: input.rejectForeignUncommittedPeersForUserId,
+    }))
+  ) {
+    // Terminal 400 (uncoded per BLOB_MUTATION_ERROR_CODES) rather than a
+    // retryable 409 conflict: an honest client never names uncommitted ops
+    // beyond the committed or pre-purge restorable frontier of another user's peer.
+    throw new BlobMutationError(
+      "Document version names uncommitted operations on another user's peer",
+      400,
+    );
+  }
 }
 
 /**
@@ -75,12 +94,12 @@ export async function assertAttachmentDocumentVersionCurrent(input: {
  * past the document's committed frontier. A bind version runs ahead of that
  * frontier only by its uploader's unsent ops, such as a restore whose content
  * update is still on its way: until that op commits, a slot that looks
- * removed may yet ask for these bytes again. Once it commits,
- * `assertAttachmentDocumentVersionCurrent` makes the detaching client hold
- * it, or have voided it, like any other committed op, so the detach version
- * itself need not cover the bind version. A bind version naming an op every
- * reader voided, or one its uploader made up within the frontier, therefore
- * never holds the binding.
+ * removed may yet ask for these bytes again (`RestoreKeepsBinding`). Once it
+ * commits, `assertAttachmentDocumentVersionCurrent` makes the detaching client
+ * hold it, or have voided it, like any other committed op, so the detach
+ * version itself need not cover the bind version. A bind version naming an op
+ * every reader voided, or one its uploader made up within the frontier,
+ * therefore never holds the binding.
  *
  * The frontier counts declared spans, overclaims included, so it stands for
  * the uploader's commits only because no other user can move it on the

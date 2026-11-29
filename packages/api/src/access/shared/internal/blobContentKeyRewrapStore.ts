@@ -39,6 +39,7 @@ export interface BlobRewrapPrefetch {
 export async function prefetchBlobRewraps(
   rewraps: readonly BlobRewrap[],
   executor: DatabaseTransaction,
+  documentId: string,
 ): Promise<BlobRewrapPrefetch> {
   const blobIds = rewraps.map((rewrap) => rewrap.blobId);
   if (new Set(blobIds).size !== blobIds.length)
@@ -48,7 +49,9 @@ export async function prefetchBlobRewraps(
       blobIds,
       executor,
     ),
-    targets: await prefetchBlobKekTargets(blobIds, executor),
+    targets: await prefetchBlobKekTargets(blobIds, executor, false, {
+      strictDocumentId: documentId,
+    }),
   };
 }
 
@@ -76,6 +79,7 @@ export async function rewrapDocumentBlobContentKeyInTransaction(
     executor,
     false,
     prefetch?.targets,
+    { strictDocumentId: documentId },
   );
   const documentTargets = currentTargets.targets.filter(
     (target) => target.documentId === documentId,

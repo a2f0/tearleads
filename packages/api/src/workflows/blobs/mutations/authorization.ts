@@ -189,6 +189,7 @@ function assertContainerKekTargetClosureUnchanged(
 
 async function resolveExistingBlobTargetsForLock(input: {
   readonly blobId: string;
+  readonly documentId: string;
   readonly executor: DatabaseTransaction;
   readonly organizationId: string;
 }) {
@@ -205,9 +206,17 @@ async function resolveExistingBlobTargetsForLock(input: {
     throw error;
   }
   try {
+    // Allow historical parent edges when discovering unrelated sibling
+    // bindings for the lock plan, while scoping diagnostics to the mutated
+    // document so sibling integrity errors cannot leak inaccessible container
+    // UUIDs; the bind's own target scope enforces fresh parent edges under
+    // lock in validateCurrentTargetsForBundle.
     const currentTargets = await resolveCurrentBlobKekTargets(
       input.blobId,
       input.executor,
+      true,
+      undefined,
+      { strictDocumentId: input.documentId },
     );
     assertBlobTargetOrganizationMatches({
       actualOrganizationId: currentTargets.organizationId,
@@ -292,6 +301,63 @@ export function assertRequestedBlobTargetHeadsAreKnown(input: {
   }
 }
 
+async function lockValidatedAttachmentClosureHeads(input: {
+  readonly authorizingContainerIds: readonly string[];
+  readonly documentId: string;
+  readonly documentSync?: DocumentSyncRequest | undefined;
+  readonly existingBlobTargets: readonly {
+    readonly containerId: string;
+    readonly documentId: string;
+  }[];
+  readonly executor: DatabaseTransaction;
+  readonly linkedContainerIds: readonly string[];
+}) {
+  const strictClosureSeedIds = new Set([
+    ...input.authorizingContainerIds,
+    ...input.linkedContainerIds,
+  ]);
+  const containerKekTargetSeedIds = uniqueSortedStrings([
+    ...input.authorizingContainerIds,
+    ...input.linkedContainerIds,
+    ...input.existingBlobTargets.map((target) => target.containerId),
+  ]);
+  const mapError = (message: string, status: 404 | 409) =>
+    new BlobMutationError(message, status);
+  const closureIds = await listCurrentContainerKekTargetClosureIdsMapped(
+    containerKekTargetSeedIds,
+    input.executor,
+    mapError,
+    strictClosureSeedIds,
+  );
+  // A carried document sync locks the document's linked heads (already in
+  // the plan) and its own authorizing paths, which may name other ancestors.
+  // Take them here, ahead of the blob rows, with the document head FOR UPDATE:
+  // the sync then locks nothing new after the bind's blob-row locks.
+  const lockPlan = createAttachmentAuthorizationLockPlan({
+    authorizingContainerIds: [
+      ...input.authorizingContainerIds,
+      ...documentSyncAuthorizingContainerIds(input.documentSync),
+    ],
+    containerKekTargetClosureIds: closureIds,
+    documentId: input.documentId,
+    existingBlobTargets: input.existingBlobTargets,
+    linkedContainerIds: input.linkedContainerIds,
+  });
+  const lockedHeads = await lockAttachmentAuthorizationHeadsForShare({
+    ...lockPlan,
+    exclusiveDocumentId: input.documentSync ? input.documentId : undefined,
+    executor: input.executor,
+  });
+  const lockedClosureIds = await listCurrentContainerKekTargetClosureIdsMapped(
+    containerKekTargetSeedIds,
+    input.executor,
+    mapError,
+    strictClosureSeedIds,
+  );
+  assertContainerKekTargetClosureUnchanged(closureIds, lockedClosureIds);
+  return lockedHeads;
+}
+
 /**
  * Pin the complete authorization and key-target frontiers before an attachment
  * write. The container-then-document order matches document mutations, while
@@ -308,12 +374,12 @@ export async function lockAttachmentAuthorizationForShare(input: {
   readonly proof: AttachmentAuthorizationProof;
   readonly request: BlobAttachmentBindRequest | BlobAttachmentDetachRequest;
 }) {
-  const { documentSync } = input;
   const existingBlobResolution =
     input.blobId === undefined || input.contentKeyTargets === undefined
       ? { concealed: false, targets: [] }
       : await resolveExistingBlobTargetsForLock({
           blobId: input.blobId,
+          documentId: input.documentId,
           executor: input.executor,
           organizationId: input.proof.documentManifest.state.organizationId,
         });
@@ -333,49 +399,14 @@ export async function lockAttachmentAuthorizationForShare(input: {
   if (existingBlobResolution.concealed) {
     throw new BlobMutationError("Blob not found", 404);
   }
-  const containerKekTargetSeedIds = uniqueSortedStrings([
-    ...authorizingContainerIds,
-    ...linkedContainerIds,
-    ...existingBlobTargets.map((target) => target.containerId),
-  ]);
-  const mapContainerKekTargetError = (message: string, status: 404 | 409) =>
-    new BlobMutationError(message, status);
-  const containerKekTargetClosureIds =
-    await listCurrentContainerKekTargetClosureIdsMapped(
-      containerKekTargetSeedIds,
-      input.executor,
-      mapContainerKekTargetError,
-    );
-  // A carried document sync locks the document's linked heads (already in
-  // the plan) and its own authorizing paths, which may name other ancestors.
-  // Take them here, ahead of the blob rows, with the document head FOR UPDATE:
-  // the sync then locks nothing new after the bind's blob-row locks.
-  const lockPlan = createAttachmentAuthorizationLockPlan({
-    authorizingContainerIds: [
-      ...authorizingContainerIds,
-      ...documentSyncAuthorizingContainerIds(documentSync),
-    ],
-    containerKekTargetClosureIds,
+  const lockedHeads = await lockValidatedAttachmentClosureHeads({
+    authorizingContainerIds,
     documentId: input.documentId,
+    documentSync: input.documentSync,
     existingBlobTargets,
+    executor: input.executor,
     linkedContainerIds,
   });
-  const lockedHeads = await lockAttachmentAuthorizationHeadsForShare({
-    ...lockPlan,
-    exclusiveDocumentId: documentSync ? input.documentId : undefined,
-    executor: input.executor,
-  });
-
-  const lockedContainerKekTargetClosureIds =
-    await listCurrentContainerKekTargetClosureIdsMapped(
-      containerKekTargetSeedIds,
-      input.executor,
-      mapContainerKekTargetError,
-    );
-  assertContainerKekTargetClosureUnchanged(
-    containerKekTargetClosureIds,
-    lockedContainerKekTargetClosureIds,
-  );
 
   const lockedManifest = await loadCurrentDocumentManifest(
     input.documentId,

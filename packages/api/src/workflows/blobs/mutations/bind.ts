@@ -16,7 +16,7 @@ import {
   storeBlobContentWriteHeader,
 } from "../../../access/write/blobContentKeyStore";
 import { readCommitCheckpoint } from "../../../documents/commitLsn";
-import type { DocumentVersionFrontier } from "../../../documents/documentUpdateStore";
+import type { ParsedDocumentVersionFrontier } from "../../../documents/documentUpdateStore";
 import { appendAttachmentBindDocumentSync } from "../../documents/mutations";
 import { loadSignerPublicKey } from "../../signerPublicKey";
 import {
@@ -351,7 +351,7 @@ async function appendCarriedSyncAndFinalizeBind(input: {
 
 async function bindBlobAttachmentTransaction(
   input: BindBlobAttachmentInput & {
-    readonly documentVersion: DocumentVersionFrontier;
+    readonly documentVersion: ParsedDocumentVersionFrontier;
     readonly prevalidatedMultipartStage: PrevalidatedMultipartBlobStage | null;
   },
   tx: DatabaseTransaction,
@@ -381,6 +381,7 @@ async function bindBlobAttachmentTransaction(
     documentId: bindBody.documentId,
     executor: tx,
     processedThroughUpdateId: input.request.processedThroughUpdateId,
+    rejectForeignUncommittedPeersForUserId: input.userId,
     version: input.documentVersion,
   });
   const stagedBlob = await promoteStagedBlobIfPresent({

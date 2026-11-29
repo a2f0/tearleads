@@ -6,6 +6,7 @@ import {
 } from "@tearleads/api-shared/schema";
 import { compareCanonicalStrings } from "@tearleads/crypto";
 import { decodeVersionVector } from "@tearleads/loro";
+import type { DocumentPeerSpan } from "@tearleads/validators/documentPeerSpans";
 
 import { and, desc, eq, inArray, sql } from "drizzle-orm";
 import { z } from "zod";
@@ -89,12 +90,20 @@ function buildClientFrontierRows(
   );
 }
 
-function buildClientFrontierJson(localVersionVector: string | null): string {
+function serializeClientFrontierRows(
+  rows: readonly ClientFrontierRow[],
+): string {
   return JSON.stringify(
-    buildClientFrontierRows(localVersionVector).map((row) => ({
+    rows.map((row) => ({
       counter: row.counter,
       peer_id: row.peerId,
     })),
+  );
+}
+
+function buildClientFrontierJson(localVersionVector: string | null): string {
+  return serializeClientFrontierRows(
+    buildClientFrontierRows(localVersionVector),
   );
 }
 
@@ -282,16 +291,27 @@ export async function hasMissingDocumentUpdatesThroughSequence(
   return candidates.length > 0;
 }
 
-/** A client version vector, decoded before its caller takes any lock. */
+/** A client version vector serialized for frontier SQL queries. */
 export interface DocumentVersionFrontier {
   readonly frontierJson: string;
+}
+
+/** A decoded client version vector carrying both SQL JSON and peer spans. */
+export interface ParsedDocumentVersionFrontier extends DocumentVersionFrontier {
+  readonly spans: readonly DocumentPeerSpan[];
 }
 
 /** Throws `DocumentUpdateReadError` (400) for a malformed version vector. */
 export function parseDocumentVersionFrontier(
   versionVector: string,
-): DocumentVersionFrontier {
-  return { frontierJson: buildClientFrontierJson(versionVector) };
+): ParsedDocumentVersionFrontier {
+  const rows = buildClientFrontierRows(versionVector);
+  return {
+    frontierJson: serializeClientFrontierRows(rows),
+    spans: rows
+      .filter((row) => row.counter > 0)
+      .map((row) => ({ endCounter: row.counter, peerId: row.peerId })),
+  };
 }
 
 /**

@@ -3,13 +3,60 @@ import {
   sqlConnectionIdentity,
 } from "../../../data/sqlite/sqlExec";
 
-const mutationQueuesByExecSql = new WeakMap<
+const BLOB_MUTATION_WEB_LOCK_PREFIX = "tearleads-blob-mutation:";
+
+interface NavigatorWebLocks {
+  request<T>(name: string, callback: () => Promise<T> | T): Promise<T>;
+}
+
+const mutationQueuesByConnection = new WeakMap<
   object,
   Map<string, Promise<void>>
 >();
 
+function getOrCreateBlobMutationQueues(
+  execSql: ExecSql,
+): Map<string, Promise<void>> {
+  const connection = sqlConnectionIdentity(execSql);
+  const existing = mutationQueuesByConnection.get(connection);
+  if (existing) return existing;
+  const created = new Map<string, Promise<void>>();
+  mutationQueuesByConnection.set(connection, created);
+  return created;
+}
+
+function isNavigatorWebLocks(value: unknown): value is NavigatorWebLocks {
+  return (
+    typeof value === "object" &&
+    value !== null &&
+    typeof Reflect.get(value, "request") === "function"
+  );
+}
+
+function readNavigatorWebLocks(): NavigatorWebLocks | null {
+  const navigatorValue = Reflect.get(globalThis, "navigator");
+  if (typeof navigatorValue !== "object" || navigatorValue === null) {
+    return null;
+  }
+  const locks = Reflect.get(navigatorValue, "locks");
+  return isNavigatorWebLocks(locks) ? locks : null;
+}
+
+async function runWithCrossTabBlobLock<T>(
+  storageKey: string,
+  operation: () => Promise<T> | T,
+): Promise<T> {
+  const locks = readNavigatorWebLocks();
+  if (!locks) return operation();
+  return await locks.request(
+    `${BLOB_MUTATION_WEB_LOCK_PREFIX}${storageKey}`,
+    operation,
+  );
+}
+
 /**
- * Serialize byte-store mutations that address the same document blob key.
+ * Serialize byte-store mutations that address the same document blob key within
+ * a database connection and across browser tabs sharing OPFS via Web Locks.
  *
  * Lock order is blob key, then the connection-wide SQL mutation lock. Callers
  * must not acquire this lock from inside `runSerializedSqlMutation`.
@@ -19,10 +66,7 @@ export async function runSerializedDocumentBlobMutation<T>(
   storageKey: string,
   operation: () => Promise<T> | T,
 ): Promise<T> {
-  const canonicalExecSql = sqlConnectionIdentity(execSql);
-  const queues = mutationQueuesByExecSql.get(canonicalExecSql) ?? new Map();
-  mutationQueuesByExecSql.set(canonicalExecSql, queues);
-
+  const queues = getOrCreateBlobMutationQueues(execSql);
   const previous = queues.get(storageKey) ?? Promise.resolve();
   let releaseCurrent: () => void = () => undefined;
   const current = new Promise<void>((resolve) => {
@@ -34,14 +78,11 @@ export async function runSerializedDocumentBlobMutation<T>(
   await waitForPrevious;
 
   try {
-    return await operation();
+    return await runWithCrossTabBlobLock(storageKey, operation);
   } finally {
     releaseCurrent();
     if (queues.get(storageKey) === queuedCurrent) {
       queues.delete(storageKey);
-      if (queues.size === 0) {
-        mutationQueuesByExecSql.delete(canonicalExecSql);
-      }
     }
   }
 }

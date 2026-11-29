@@ -7,7 +7,7 @@ import {
   verifyAttachmentDetachEvent,
 } from "@tearleads/crypto";
 import { storeVerifiedAttachmentDetachInTransaction } from "../../../access/write/attachmentBindingStore";
-import type { DocumentVersionFrontier } from "../../../documents/documentUpdateStore";
+import type { ParsedDocumentVersionFrontier } from "../../../documents/documentUpdateStore";
 import {
   containerPathsFromVerifiedPaths,
   resolveMissingContainerAncestorPaths,
@@ -98,7 +98,7 @@ async function commitVerifiedAttachmentDetach(input: {
 
 async function detachBlobAttachmentTransaction(
   input: DetachBlobAttachmentInput & {
-    readonly documentVersion: DocumentVersionFrontier;
+    readonly documentVersion: ParsedDocumentVersionFrontier;
   },
   tx: DatabaseTransaction,
 ): Promise<DetachBlobAttachmentWorkflowResult> {

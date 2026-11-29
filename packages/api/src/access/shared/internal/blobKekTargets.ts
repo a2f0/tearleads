@@ -10,6 +10,12 @@ import { compareStrings, uniqueSortedStrings } from "../../../utils/array";
 import { getCurrentAccessManifestHeads } from "./accessManifestHeadReads";
 import { listAccessManifestDocumentLinkProjections } from "./accessManifestProjectionReads";
 import {
+  loadIdChunks,
+  prefetchResolvedContainerTargets,
+  type ResolveBlobKekTargetsOptions,
+  resolveStrictContainerIds,
+} from "./blobKekTargetScope";
+import {
   type resolveCurrentContainerKekTargets,
   resolveCurrentContainerKekTargetsWithPathsMapped,
 } from "./containerKekTargets";
@@ -38,12 +44,7 @@ interface ResolvedBlobKekTargets {
 }
 
 function blobTargetKey(target: BlobContentKeyTarget): string {
-  return [
-    target.bindingId,
-    target.documentId,
-    target.containerId,
-    target.containerKeyEpochId,
-  ].join(":");
+  return `${target.bindingId}:${target.documentId}:${target.containerId}:${target.containerKeyEpochId}`;
 }
 
 function sortBlobTargets(
@@ -93,16 +94,11 @@ function groupDocumentLinksByManifestHash(
   linkRows: DocumentLinkRows,
 ): Map<string, DocumentLinkRows> {
   const linkRowsByManifestHash = new Map<string, DocumentLinkRows>();
-
   for (const linkRow of linkRows) {
     const rows = linkRowsByManifestHash.get(linkRow.manifestHash);
-    if (rows) {
-      rows.push(linkRow);
-    } else {
-      linkRowsByManifestHash.set(linkRow.manifestHash, [linkRow]);
-    }
+    if (rows) rows.push(linkRow);
+    else linkRowsByManifestHash.set(linkRow.manifestHash, [linkRow]);
   }
-
   return linkRowsByManifestHash;
 }
 
@@ -126,7 +122,6 @@ function documentManifestHashesForBindings(input: {
   const documentManifestHashes: string[] = [];
   const documentManifestHashesByDocumentId = new Map<string, string>();
   const organizationIds = new Set<string>();
-
   for (const binding of input.activeBindings) {
     const documentHead = input.documentHeadById.get(binding.documentId);
     if (!documentHead) {
@@ -142,14 +137,12 @@ function documentManifestHashesForBindings(input: {
     documentManifestHashes.push(documentHead.manifestHash);
     organizationIds.add(documentHead.organizationId);
   }
-
   if (organizationIds.size !== 1) {
     throw new BlobKekTargetError(
       "Blob KEK targets must stay within one organization",
       409,
     );
   }
-
   const organizationId = [...organizationIds][0];
   if (!organizationId) {
     throw new BlobKekTargetError(
@@ -157,7 +150,6 @@ function documentManifestHashesForBindings(input: {
       409,
     );
   }
-
   return {
     documentManifestHashes,
     documentManifestHashesByDocumentId,
@@ -178,29 +170,26 @@ export interface BlobKekTargetPrefetch {
   readonly containerTargetById: ContainerKekTargetMap | null;
   readonly documentHeadById: AccessManifestHeadMap;
   readonly linkRowsByManifestHash: ReadonlyMap<string, DocumentLinkRows>;
+  readonly strictBindingId: string | undefined;
+  readonly strictDocumentId: string | undefined;
 }
 
 export async function prefetchBlobKekTargets(
   blobIds: readonly string[],
   executor: DatabaseSession,
   allowHistoricalParentEpochs = false,
+  options?: ResolveBlobKekTargetsOptions,
 ): Promise<BlobKekTargetPrefetch> {
+  const bindings = await loadIdChunks(uniqueSortedStrings(blobIds), (chunk) =>
+    listActiveAttachmentBindings(chunk, executor),
+  );
   const bindingsByBlobId = new Map<string, ActiveAttachmentBinding[]>();
-  const bindings: ActiveAttachmentBinding[] = [];
-  const ids = uniqueSortedStrings(blobIds);
-  for (let offset = 0; offset < ids.length; offset += 500) {
-    bindings.push(
-      ...(await listActiveAttachmentBindings(
-        ids.slice(offset, offset + 500),
-        executor,
-      )),
-    );
-  }
   for (const binding of bindings) {
     const rows = bindingsByBlobId.get(binding.blobId);
     if (rows) rows.push(binding);
     else bindingsByBlobId.set(binding.blobId, [binding]);
   }
+
   const documentHeadById: AccessManifestHeadMap = new Map();
   const documentIds = uniqueSortedStrings(
     bindings.map((binding) => binding.documentId),
@@ -213,49 +202,40 @@ export async function prefetchBlobKekTargets(
     );
     for (const [id, head] of heads) documentHeadById.set(id, head);
   }
+
   const hashes = uniqueSortedStrings(
     [...documentHeadById.values()].map((head) => head.manifestHash),
   );
-  const linkRows: DocumentLinkRows = [];
-  for (let offset = 0; offset < hashes.length; offset += 500) {
-    linkRows.push(
-      ...(await listAccessManifestDocumentLinkProjections(
-        hashes.slice(offset, offset + 500),
-        executor,
-      )),
-    );
-  }
-  let containerTargetById: ContainerKekTargetMap | null = null;
-  let containerPaths: Record<string, readonly string[]> | null = null;
-  try {
-    const targets: ContainerKekTargetMap = new Map();
-    const paths: Record<string, readonly string[]> = {};
-    const containerIds = uniqueSortedStrings(
-      linkRows.map((row) => row.containerId),
-    );
-    // Each root can expand to 100 path nodes, with three history binds per node.
-    for (let offset = 0; offset < containerIds.length; offset += 100) {
-      const batch = await resolveCurrentContainerKekTargetsWithPathsMapped(
-        containerIds.slice(offset, offset + 100),
-        executor,
-        (message, status) => new BlobKekTargetError(message, status),
-        allowHistoricalParentEpochs,
-      );
-      for (const [id, target] of batch.targetsById) targets.set(id, target);
-      Object.assign(paths, batch.containerPaths);
-    }
-    containerTargetById = targets;
-    containerPaths = paths;
-  } catch (error) {
-    if (!(error instanceof BlobKekTargetError)) throw error;
-  }
+  const linkRows = await loadIdChunks(hashes, (chunk) =>
+    listAccessManifestDocumentLinkProjections(chunk, executor),
+  );
+  const linkRowsByManifestHash = groupDocumentLinksByManifestHash(linkRows);
+
+  const strictContainerIds = resolveStrictContainerIds({
+    activeBindings: bindings,
+    documentHeadById,
+    linkRowsByManifestHash,
+    options,
+  });
+
+  const prefetchedContainers = await prefetchResolvedContainerTargets({
+    allowHistoricalParentEpochs,
+    containerIds: uniqueSortedStrings(linkRows.map((row) => row.containerId)),
+    createError: (message, status) => new BlobKekTargetError(message, status),
+    executor,
+    isTargetError: (error) => error instanceof BlobKekTargetError,
+    strictContainerIds,
+  });
+
   return {
     allowHistoricalParentEpochs,
     bindingsByBlobId,
-    containerPaths,
-    containerTargetById,
+    containerPaths: prefetchedContainers?.containerPaths ?? null,
+    containerTargetById: prefetchedContainers?.containerTargetById ?? null,
     documentHeadById,
-    linkRowsByManifestHash: groupDocumentLinksByManifestHash(linkRows),
+    linkRowsByManifestHash,
+    strictBindingId: options?.strictBindingId,
+    strictDocumentId: options?.strictDocumentId,
   };
 }
 
@@ -263,6 +243,7 @@ async function loadBatchedBlobKekTargetState(input: {
   readonly activeBindings: readonly ActiveAttachmentBinding[];
   readonly executor: DatabaseSession;
   readonly allowHistoricalParentEpochs: boolean;
+  readonly options: ResolveBlobKekTargetsOptions | undefined;
   readonly prefetch: BlobKekTargetPrefetch | undefined;
 }): Promise<{
   readonly containerPaths: Readonly<Record<string, readonly string[]>>;
@@ -284,22 +265,24 @@ async function loadBatchedBlobKekTargetState(input: {
       documentIds,
       input.executor,
     ));
-  const {
-    documentManifestHashes,
-    documentManifestHashesByDocumentId,
-    organizationId,
-  } = documentManifestHashesForBindings({
+  const manifestInfo = documentManifestHashesForBindings({
     activeBindings: input.activeBindings,
     documentHeadById,
   });
   const linkRowsByManifestHash = prefetch
-    ? prefetchedLinkRows(prefetch, documentManifestHashes)
+    ? prefetchedLinkRows(prefetch, manifestInfo.documentManifestHashes)
     : groupDocumentLinksByManifestHash(
         await listAccessManifestDocumentLinkProjections(
-          documentManifestHashes,
+          manifestInfo.documentManifestHashes,
           input.executor,
         ),
       );
+  const strictContainerIds = resolveStrictContainerIds({
+    activeBindings: input.activeBindings,
+    documentHeadById,
+    linkRowsByManifestHash,
+    options: input.options,
+  });
   const resolvedContainers =
     prefetch?.containerTargetById && prefetch.containerPaths
       ? {
@@ -313,15 +296,13 @@ async function loadBatchedBlobKekTargetState(input: {
           input.executor,
           (message, status) => new BlobKekTargetError(message, status),
           input.allowHistoricalParentEpochs,
+          strictContainerIds,
         );
-
   return {
     containerPaths: resolvedContainers.containerPaths,
     containerTargetById: resolvedContainers.targetsById,
-    documentManifestHashes,
-    documentManifestHashesByDocumentId,
+    ...manifestInfo,
     linkRowsByManifestHash,
-    organizationId,
   };
 }
 
@@ -348,17 +329,14 @@ function deriveTargetsForBinding(input: {
       409,
     );
   }
-
   return input.documentLinkRows.map((linkRow) => {
     const target = input.containerTargetById.get(linkRow.containerId);
-
     if (!target) {
       throw new BlobKekTargetError(
         "Blob KEK target is missing a linked container target",
         409,
       );
     }
-
     return {
       bindingId: input.binding.bindingId,
       documentId: input.binding.documentId,
@@ -383,7 +361,6 @@ function deriveTargetsForBindings(input: {
         409,
       );
     }
-
     return deriveTargetsForBinding({
       binding,
       containerTargetById: input.containerTargetById,
@@ -402,9 +379,12 @@ export async function resolveCurrentBlobKekTargets(
   executor: DatabaseSession,
   allowHistoricalParentEpochs = false,
   prefetch?: BlobKekTargetPrefetch,
+  options?: ResolveBlobKekTargetsOptions,
 ): Promise<ResolvedBlobKekTargets> {
   const usablePrefetch =
-    prefetch?.allowHistoricalParentEpochs === allowHistoricalParentEpochs
+    prefetch?.allowHistoricalParentEpochs === allowHistoricalParentEpochs &&
+    prefetch.strictDocumentId === options?.strictDocumentId &&
+    prefetch.strictBindingId === options?.strictBindingId
       ? prefetch
       : undefined;
   const activeBindings = usablePrefetch
@@ -413,18 +393,16 @@ export async function resolveCurrentBlobKekTargets(
   if (activeBindings.length === 0) {
     throw new BlobKekTargetError("Blob has no active attachment bindings", 404);
   }
-
   const targetState = await loadBatchedBlobKekTargetState({
     activeBindings,
     executor,
     allowHistoricalParentEpochs,
+    options,
     prefetch: usablePrefetch,
   });
-  const targets = deriveTargetsForBindings({
-    activeBindings,
-    ...targetState,
-  });
-  const sortedTargets = sortBlobTargets(targets);
+  const sortedTargets = sortBlobTargets(
+    deriveTargetsForBindings({ activeBindings, ...targetState }),
+  );
   const blobKeyTargetHash =
     await computeBlobContentKeyTargetHash(sortedTargets);
   const documentManifestHashes = uniqueSortedStrings(
@@ -437,7 +415,6 @@ export async function resolveCurrentBlobKekTargets(
     sortedTargets.map((target) => target.containerKeyEpochId),
   );
   const activeBindingIds = activeBindings.map((binding) => binding.bindingId);
-
   return {
     blobId,
     containerPaths: targetState.containerPaths,
