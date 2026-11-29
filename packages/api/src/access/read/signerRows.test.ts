@@ -7,6 +7,7 @@ import { users } from "@tearleads/api-shared/schema";
 import type { SignedPrincipalState } from "@tearleads/crypto";
 import { bytesToBase64 } from "@tearleads/encoding";
 import { eq, inArray } from "drizzle-orm";
+import { traceDocumentCreate } from "../../../test/helpers/documentCreateTouchFixture";
 import { loadPrincipalStateSigner } from "../shared/internal/principalStateSigner";
 import { listRegisteredUserIdentityKeys } from "./principalIdentityBundles";
 import { loadSignerRow, rememberInsertedUserIdentity } from "./signerRows";
@@ -196,5 +197,65 @@ test("a transaction keeps the identity row its own insert returned", async () =>
     expect(await statementsOf(() => loadSignerRow(db, userId))).toBe(1);
   } finally {
     await db.delete(users).where(eq(users.id, userId));
+  }
+});
+
+/** The column list of each `users` select among the traced statements. */
+function usersSelects(queries: readonly { readonly sql: string }[]) {
+  return queries.flatMap(({ sql }) => {
+    const columns = /^select (.*) from "users" /.exec(sql)?.[1];
+    return columns === undefined ? [] : [columns];
+  });
+}
+
+test("a transaction's signer read selects the signer columns until it holds the identity row", async () => {
+  const signerOnly = crypto.randomUUID();
+  const identityFirst = crypto.randomUUID();
+  await db
+    .insert(users)
+    .values([identityRow(signerOnly), identityRow(identityFirst)]);
+  const signerColumns = '"fingerprint", "signing_public_key"';
+  const identityColumns =
+    '"encapsulation_key_fingerprint", "encapsulation_public_key", "fingerprint", "signing_public_key", "id"';
+
+  try {
+    await db.transaction(async (tx) => {
+      // The hot read: a signer check pulls neither encapsulation column.
+      const signer = await traceDocumentCreate(() =>
+        loadSignerRow(tx, signerOnly),
+      );
+      expect(signer.result).toEqual({
+        fingerprint: `signer-${signerOnly}`,
+        signingPublicKey: "CQo=",
+      });
+      expect(usersSelects(signer.queries)).toEqual([signerColumns]);
+      expect(
+        (await traceDocumentCreate(() => loadSignerRow(tx, signerOnly)))
+          .queries,
+      ).toEqual([]);
+
+      // A kept signer row is not an identity row: the identity read selects.
+      const identity = await traceDocumentCreate(() =>
+        listRegisteredUserIdentityKeys(tx, [signerOnly, identityFirst]),
+      );
+      expect(usersSelects(identity.queries)).toEqual([identityColumns]);
+      expect(identity.result.map((key) => key.userId).sort()).toEqual(
+        [signerOnly, identityFirst].sort(),
+      );
+
+      // An identity row the transaction holds answers a signer read alone.
+      const held = await traceDocumentCreate(() =>
+        loadSignerRow(tx, identityFirst),
+      );
+      expect(held.result).toMatchObject({
+        fingerprint: `signer-${identityFirst}`,
+        signingPublicKey: "CQo=",
+      });
+      expect(held.queries).toEqual([]);
+    });
+  } finally {
+    await db
+      .delete(users)
+      .where(inArray(users.id, [signerOnly, identityFirst]));
   }
 });

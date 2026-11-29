@@ -15,6 +15,7 @@ import {
   insertContainerKeyEpoch,
   targetEnvelopes,
 } from "../../../test/helpers/documentContentKeyStoreFixtures";
+import { traceDocumentCreate } from "../../../test/helpers/documentCreateTouchFixture";
 import { CONTENT_KEY_COMMITMENT_FIXTURE } from "../../../test/helpers/documentEnvelopeFixture";
 import {
   lockAccessManifestHeadsForShare,
@@ -169,11 +170,25 @@ test("the head and links a transaction stored are the ones it would read", async
   });
 });
 
+/** For each insert of content-key targets, whether it returns its rows. */
+function targetInsertsReturning(queries: readonly { readonly sql: string }[]) {
+  return queries
+    .filter(({ sql }) =>
+      sql.startsWith('insert into "document_content_key_targets" '),
+    )
+    .map(({ sql }) => sql.includes(" returning "));
+}
+
 test("a create stores its first bundle without re-reading what it wrote", async () => {
   const plainFixture = await newDocumentFixture();
-  const plain = await db.transaction((tx) =>
-    storeFirstBundle(tx, plainFixture, { asCreate: false }),
+  const { queries: plainQueries, result: plain } = await traceDocumentCreate(
+    () =>
+      db.transaction((tx) =>
+        storeFirstBundle(tx, plainFixture, { asCreate: false }),
+      ),
   );
+  // The targets of an epoch row the store inserted come from their insert.
+  expect(targetInsertsReturning(plainQueries)).toEqual([true]);
   const createFixture = await newDocumentFixture();
   const created = await db.transaction((tx) =>
     storeFirstBundle(tx, createFixture, { asCreate: true }),
@@ -230,18 +245,23 @@ for (const asCreate of [false, true]) {
   test(`a stray epoch row at the same epoch is reconciled the same way (create=${asCreate})`, async () => {
     // Same commitment: the row is carried, its metadata refreshed in place.
     const fixture = await newDocumentFixture();
-    const stored = await db.transaction((tx) =>
-      storeFirstBundle(tx, fixture, {
-        asCreate,
-        beforeBundle: async () => {
-          await tx
-            .insert(documentContentKeyEpochs)
-            .values(
-              strayEpoch(fixture.documentId, CONTENT_KEY_COMMITMENT_FIXTURE),
-            );
-        },
-      }),
+    const { queries, result: stored } = await traceDocumentCreate(() =>
+      db.transaction((tx) =>
+        storeFirstBundle(tx, fixture, {
+          asCreate,
+          beforeBundle: async () => {
+            await tx
+              .insert(documentContentKeyEpochs)
+              .values(
+                strayEpoch(fixture.documentId, CONTENT_KEY_COMMITMENT_FIXTURE),
+              );
+          },
+        }),
+      ),
     );
+    // Targets added to an epoch row that was already there are read back
+    // with the rest, so their insert returns nothing.
+    expect(targetInsertsReturning(queries)).toEqual([false]);
     const { currentTargets: _targets, ...bundle } = stored.result;
     expect(bundle.linkSetManifestHash).toBe(stored.targets.linkSetManifestHash);
     expect(bundle.targetHash).toBe(stored.targets.documentKeyTargetHash);

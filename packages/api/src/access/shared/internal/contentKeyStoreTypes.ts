@@ -68,15 +68,17 @@ export interface CreateContentKeyStoreOptions<
     | ((input: TInput, executor: DatabaseSession) => Promise<TEpochRow | null>)
     | undefined;
   /**
-   * Inserts the epoch's targets. May resolve to the rows the insert stored
-   * (its `RETURNING`), which are all of the epoch's targets when the epoch
-   * row was inserted by the same transaction; null when it does not return
-   * them.
+   * Inserts the epoch's targets. `epochInserted` says the epoch row was
+   * inserted by the same transaction: the insert may then resolve to the rows
+   * it stored (its `RETURNING`), which are all of the epoch's targets. It
+   * resolves to null when it does not return them, and should not return
+   * rows the store would read back anyway.
    */
   readonly insertTargets: (
     epochId: string,
     targets: readonly TTarget[],
     executor: DatabaseSession,
+    epochInserted: boolean,
   ) => Promise<readonly TTarget[] | null>;
   readonly loadEpochRow: (
     identifier: string,

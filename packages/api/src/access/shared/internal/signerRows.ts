@@ -10,7 +10,11 @@ import {
   type StoredSigner,
 } from "../../../utils/principalHistoryWork";
 
-/** A users-table identity row: its signer columns and its recipient key. */
+/**
+ * A users-table identity row: its signer columns and its recipient key. The
+ * public keys are a few kilobytes each, so only a reader that needs them all
+ * selects this; a signer check selects its own two columns.
+ */
 export interface StoredUserIdentity extends StoredSigner {
   readonly encapsulationKeyFingerprint: string;
   readonly encapsulationPublicKey: string;
@@ -20,13 +24,17 @@ export interface StoredUserIdentity extends StoredSigner {
 type IdentityMemo = Map<string, Promise<StoredUserIdentity | undefined>>;
 
 const transactionIdentities = new WeakMap<DatabaseSession, IdentityMemo>();
+const transactionSigners = new WeakMap<DatabaseSession, SignerCache>();
 
 // A user's fingerprints and public keys are never updated and users are never
-// deleted, so one transaction needs each identity row once, whichever of its
-// columns a reader wants. The memo dies with the transaction, and a
-// transaction never reads a request's rows. Root-executor signer reads share
-// the authenticated request's cache, or else a cache their caller scopes to
-// one request; root-executor identity reads keep nothing.
+// deleted, so one transaction needs each row once. It keeps two memos: the
+// identity rows it read whole or inserted, which also answer a signer or
+// recipient read of the same user, and the two-column signer rows, which
+// answer signer reads only and are never taken for an identity row. Both die
+// with the transaction, and a transaction never reads a request's rows.
+// Root-executor signer reads share the authenticated request's cache, or else
+// a cache their caller scopes to one request; root-executor identity reads
+// keep nothing.
 function transactionIdentityMemo(
   executor: DatabaseSession,
 ): IdentityMemo | undefined {
@@ -98,6 +106,26 @@ export async function loadUserIdentityRows(
 }
 
 /**
+ * The identity rows this transaction already holds whole, among `userIds`:
+ * for a reader of fewer columns, which selects only the rest its own way.
+ * Sends no statement, and an identity read still in flight is waited for.
+ */
+export async function memoizedUserIdentityRows(
+  executor: DatabaseSession,
+  userIds: readonly string[],
+): Promise<Map<string, StoredUserIdentity>> {
+  const identities = new Map<string, StoredUserIdentity>();
+  const memo = transactionIdentities.get(executor);
+  if (!memo) return identities;
+  for (const id of new Set(userIds)) {
+    // A failed read is its own caller's to report and forget.
+    const identity = await memo.get(id)?.catch(() => undefined);
+    if (identity) identities.set(id, identity);
+  }
+  return identities;
+}
+
+/**
  * Keep the identity row this transaction's own insert returned: no other
  * transaction can change it, and its key columns are never updated.
  */
@@ -109,6 +137,20 @@ export function rememberInsertedUserIdentity(
     identity.userId,
     Promise.resolve(identity),
   );
+}
+
+function signerCacheFor(
+  executor: DatabaseSession,
+  callerCache: SignerCache | undefined,
+): SignerCache | undefined {
+  if (!isDatabaseTransaction(executor)) {
+    return requestSignerCache() ?? callerCache;
+  }
+  const existing = transactionSigners.get(executor);
+  if (existing) return existing;
+  const cache: SignerCache = new Map();
+  transactionSigners.set(executor, cache);
+  return cache;
 }
 
 async function selectSigner(
@@ -127,18 +169,22 @@ async function selectSigner(
 }
 
 /**
- * A user's signer row, read once per transaction or request. A miss or a
- * failed read is forgotten: a later statement may insert the user.
+ * A user's signer row, read once per transaction or request: its two columns
+ * only, unless the transaction already holds the user's identity row, which
+ * then answers without a statement. A miss or a failed read is forgotten: a
+ * later statement may insert the user.
  */
 export async function loadSignerRow(
   executor: DatabaseSession,
   userId: string,
   callerCache?: SignerCache,
 ): Promise<StoredSigner | undefined> {
-  if (isDatabaseTransaction(executor)) {
-    return (await loadUserIdentityRows(executor, [userId])).get(userId);
+  const identity = transactionIdentities.get(executor)?.get(userId);
+  if (identity) {
+    const held = await identity.catch(() => undefined);
+    if (held) return held;
   }
-  const cache = requestSignerCache() ?? callerCache;
+  const cache = signerCacheFor(executor, callerCache);
   let signer = cache?.get(userId);
   if (!signer) {
     signer = selectSigner(executor, userId);

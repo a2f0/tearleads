@@ -30,13 +30,18 @@ export async function loadLiveContainerRows(
   );
 }
 
-/** The organization of each container that still has a row. */
+/**
+ * The organization of each container that still has a row: the liveness
+ * check of the document paths, which have no use for the depth.
+ */
 export async function loadLiveContainerOrganizations(
   executor: DatabaseSession,
   containerIds: readonly string[],
 ): Promise<Map<string, string>> {
-  const rows = await loadLiveContainerRows(executor, containerIds);
-  return new Map(
-    [...rows].map(([id, { organizationId }]) => [id, organizationId]),
-  );
+  if (containerIds.length === 0) return new Map();
+  const rows = await executor
+    .select({ id: containers.id, organizationId: containers.organizationId })
+    .from(containers)
+    .where(inArray(containers.id, [...new Set(containerIds)]));
+  return new Map(rows.map((row) => [row.id, row.organizationId]));
 }

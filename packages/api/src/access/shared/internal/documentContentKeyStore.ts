@@ -223,10 +223,11 @@ const documentContentKeyStore = createContentKeyStore<
   getIdentifier: (input) => input.documentId,
   insertEpochRow: insertDocumentContentKeyEpochRow,
   insertFirstEpochRow: insertFirstDocumentContentKeyEpochRow,
-  insertTargets: (epochId, targets, executor) =>
+  insertTargets: (epochId, targets, executor, epochInserted) =>
     insertDocumentContentKeyTargets({
       documentContentKeyEpochId: epochId,
       executor,
+      returnStored: epochInserted,
       targets,
     }),
   loadEpochRow: loadDocumentContentKeyEpochRow,

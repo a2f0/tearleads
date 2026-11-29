@@ -143,6 +143,7 @@ class ContentKeyStore<
       epochRow.id,
       input.targets,
       executor,
+      epochInserted,
     );
     const storedBundle = await this.options.toStoredBundle(
       epochRow,

@@ -134,17 +134,22 @@ export async function insertFirstDocumentContentKeyEpochRow(
   return row ?? null;
 }
 
-/** The target rows this insert stored; a target that already existed is not among them. */
+/**
+ * Inserts the targets. With `returnStored`, resolves to the rows the insert
+ * stored (a target that already existed is not among them); otherwise to
+ * null, returning nothing a caller would read back anyway.
+ */
 export async function insertDocumentContentKeyTargets(input: {
   readonly documentContentKeyEpochId: string;
   readonly executor: DatabaseSession;
+  readonly returnStored?: boolean;
   readonly targets: readonly DocumentContentKeyTargetEnvelope[];
-}): Promise<DocumentContentKeyTargetEnvelope[]> {
+}): Promise<DocumentContentKeyTargetEnvelope[] | null> {
   if (input.targets.length === 0) {
-    return [];
+    return input.returnStored ? [] : null;
   }
 
-  return input.executor
+  const insert = input.executor
     .insert(documentContentKeyTargets)
     .values(
       input.targets.map((target) => ({
@@ -162,8 +167,12 @@ export async function insertDocumentContentKeyTargets(input: {
         documentContentKeyTargets.documentContentKeyEpochId,
         documentContentKeyTargets.containerId,
       ],
-    })
-    .returning(documentContentKeyTargetColumns);
+    });
+  if (!input.returnStored) {
+    await insert;
+    return null;
+  }
+  return insert.returning(documentContentKeyTargetColumns);
 }
 
 async function updateDocumentContentKeyTargets(input: {

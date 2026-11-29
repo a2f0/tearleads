@@ -2,13 +2,13 @@ import type {
   DatabaseSession,
   DatabaseTransaction,
 } from "@tearleads/api-shared/postgres";
-import { principalMemberEnvelopes } from "@tearleads/api-shared/schema";
+import { principalMemberEnvelopes, users } from "@tearleads/api-shared/schema";
 import type { ManagedRecipientPrincipalType } from "@tearleads/crypto";
 import {
   computePrincipalMemberEnvelopesRoot,
   throwPrincipalPolicyValidationError,
 } from "@tearleads/crypto";
-import { and, eq } from "drizzle-orm";
+import { and, eq, inArray } from "drizzle-orm";
 import {
   getCurrentPrincipalState,
   listCurrentPrincipalProjectionMembers,
@@ -18,7 +18,7 @@ import type {
   StoredPrincipalProjectionMember,
   StoredPrincipalState,
 } from "./principalStateRecords";
-import { loadUserIdentityRows } from "./signerRows";
+import { memoizedUserIdentityRows } from "./signerRows";
 
 interface StoredPrincipalProjection {
   readonly state: StoredPrincipalState;
@@ -53,18 +53,42 @@ interface StorePrincipalMemberEnvelopesInput {
   envelopes: PrincipalMemberEnvelopeInput[];
 }
 
+/**
+ * The members' recipient keys: from the identity rows the transaction already
+ * holds, and one read of the recipient columns alone for the rest.
+ */
 async function loadUserMemberRecipients(
   userIds: string[],
   executor: DatabaseSession,
 ): Promise<Map<string, PrincipalMemberRecipient>> {
-  const identities = await loadUserIdentityRows(executor, userIds);
   const recipientsByUserId = new Map<string, PrincipalMemberRecipient>();
-
-  for (const identity of identities.values()) {
+  const held = await memoizedUserIdentityRows(executor, userIds);
+  for (const identity of held.values()) {
     recipientsByUserId.set(identity.userId, {
       userId: identity.userId,
       memberKeyFingerprint: identity.encapsulationKeyFingerprint,
       encapsulationPublicKey: identity.encapsulationPublicKey,
+    });
+  }
+  const unread = userIds.filter((userId) => !held.has(userId));
+  if (unread.length === 0) {
+    return recipientsByUserId;
+  }
+
+  const rows = await executor
+    .select({
+      userId: users.id,
+      encapsulationPublicKey: users.encapsulationPublicKey,
+      memberKeyFingerprint: users.encapsulationKeyFingerprint,
+    })
+    .from(users)
+    .where(inArray(users.id, unread));
+
+  for (const row of rows) {
+    recipientsByUserId.set(row.userId, {
+      userId: row.userId,
+      memberKeyFingerprint: row.memberKeyFingerprint,
+      encapsulationPublicKey: row.encapsulationPublicKey,
     });
   }
 
