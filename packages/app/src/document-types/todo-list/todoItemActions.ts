@@ -48,6 +48,19 @@ function topLevelItems(model: TodoListModel): TodoItem[] {
 }
 
 /**
+ * The patch for choosing how an item repeats. A recurring item is never done,
+ * so making a completed item recur reopens it.
+ */
+export function todoRepeatPatch(
+  item: TodoItem,
+  repeat: string,
+): Readonly<Record<string, string>> {
+  return repeat !== "" && item.completed
+    ? { [TODO_ITEM_FIELDS.completedAt]: "", [TODO_ITEM_FIELDS.repeat]: repeat }
+    : { [TODO_ITEM_FIELDS.repeat]: repeat };
+}
+
+/**
  * Check an item off, or reopen it. Completing a top-level item completes its
  * open subtasks with it, so no open work hides in the Done section. A
  * recurring item is never "done": completing it moves its due date to the

@@ -31,7 +31,7 @@ function renderEditor(assignee: string) {
     }),
     isSubtask: false,
     item,
-    onAddSubtask: () => undefined,
+    onAddSubtask: () => Promise.resolve(true),
     onChange,
     onClose: () => undefined,
     onDelete: () => undefined,

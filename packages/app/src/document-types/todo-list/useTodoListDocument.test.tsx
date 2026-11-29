@@ -85,8 +85,12 @@ test("two quick adds keep their order before either row lands", () => {
     },
   );
   const view = renderHook(() => useTodoListDocument("manual"));
-  act(() => view.result.current.addItem({ text: "Eggs" }));
-  act(() => view.result.current.addItem({ text: "Bread" }));
+  act(() => {
+    void view.result.current.addItem({ text: "Eggs" });
+  });
+  act(() => {
+    void view.result.current.addItem({ text: "Bread" });
+  });
 
   const [first, second] = added.map((fields) => fields[TODO_ITEM_FIELDS.order]);
   expect(first).toBeDefined();
@@ -123,4 +127,17 @@ test("a rejected edit drops only the cells it staged", async () => {
   expect(view.result.current.model.itemsById.get("a")?.text).toBe(
     "Buy oat milk",
   );
+});
+
+test("an add reports whether it landed", async () => {
+  install(
+    () => Promise.resolve(),
+    () => Promise.reject(new Error("disk full")),
+  );
+  const view = renderHook(() => useTodoListDocument("manual"));
+  let added: boolean | undefined;
+  await act(async () => {
+    added = await view.result.current.addItem({ text: "Eggs" });
+  });
+  expect(added).toBe(false);
 });

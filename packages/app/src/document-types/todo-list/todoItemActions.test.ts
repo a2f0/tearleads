@@ -8,6 +8,7 @@ import {
   planToggleCompletion,
   type TodoRowWrite,
   todoParentCandidates,
+  todoRepeatPatch,
 } from "./todoItemActions";
 import { TODO_ITEM_FIELDS } from "./todoItemFields";
 import { todoModel, todoRow } from "./todoRows.testUtils";
@@ -233,4 +234,22 @@ test("no open work is put under a completed item", () => {
   expect(todoParentCandidates(model, "q")).toEqual([]);
   expect(planSetParent(model, "q", "p")).toEqual([]);
   expect(planAddItem(model, { parentId: "p", text: "Charger" })).toBeNull();
+});
+
+test("making a completed item recur reopens it", () => {
+  const model = todoModel([
+    todoRow("a", { completedAt: "2026-11-27T08:00:00.000Z", order: "V" }),
+    todoRow("b", { order: "k" }),
+  ]);
+  const done = model.itemsById.get("a");
+  const open = model.itemsById.get("b");
+  if (!done || !open) throw new Error("expected both items");
+  expect(todoRepeatPatch(done, "weekly")).toEqual({
+    [TODO_ITEM_FIELDS.completedAt]: "",
+    [TODO_ITEM_FIELDS.repeat]: "weekly",
+  });
+  expect(todoRepeatPatch(done, "")).toEqual({ [TODO_ITEM_FIELDS.repeat]: "" });
+  expect(todoRepeatPatch(open, "daily")).toEqual({
+    [TODO_ITEM_FIELDS.repeat]: "daily",
+  });
 });

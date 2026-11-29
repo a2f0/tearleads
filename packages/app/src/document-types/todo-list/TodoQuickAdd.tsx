@@ -7,13 +7,15 @@ import {
 
 /**
  * A one-line "add an item" form. The field clears as the item is submitted,
- * before the store write lands, so a second Enter cannot add it twice.
+ * before the store write lands, so a second Enter cannot add it twice. When
+ * `onAdd` reports the add failed, the text comes back unless the field has
+ * been typed in since.
  */
 export function TodoQuickAdd(params: {
   disabled: boolean;
   label: string;
   submitLabel: string;
-  onAdd: (text: string) => void;
+  onAdd: (text: string) => Promise<boolean>;
   placeholder: string;
 }) {
   const { disabled, label, onAdd, placeholder, submitLabel } = params;
@@ -24,7 +26,9 @@ export function TodoQuickAdd(params: {
     event.preventDefault();
     if (disabled || trimmed.length === 0) return;
     setText("");
-    onAdd(trimmed);
+    void onAdd(trimmed).then((added) => {
+      if (!added) setText((current) => (current === "" ? trimmed : current));
+    });
   };
 
   return (

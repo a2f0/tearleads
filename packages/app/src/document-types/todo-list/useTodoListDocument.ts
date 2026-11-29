@@ -20,19 +20,21 @@ type TodoDocument = ReturnType<typeof useDocument>;
 type RowOverlay = ReturnType<typeof useDocumentRowEditing>;
 
 /**
- * Applies planned row writes. Writes start in plan order, so the store queues
- * them in that order; each is an independent merge-safe edit. A write the
- * store rejects is logged and the cells it staged dropped, so the list shows
- * what was stored rather than an edit that never landed.
+ * Applies planned row writes; the promise reports whether every one landed.
+ * Writes start in plan order, so the store queues them in that order; each is
+ * an independent merge-safe edit, so a plan can land in part (one subtask of a
+ * completed parent can stay open if only its write fails). A write the store
+ * rejects is logged and the cells it staged dropped, so the list shows what
+ * was stored rather than an edit that never landed.
  */
 function useTodoRowWrites(document: TodoDocument, overlay: RowOverlay) {
   const { addRow, canWrite, removeRow, updateRowFields } = document;
   const { clearRow, stageCell, unstageCells } = overlay;
   const { logError } = useLog();
   return useCallback(
-    (writes: ReadonlyArray<TodoRowWrite>) => {
-      if (!canWrite) return;
-      for (const write of writes) {
+    (writes: ReadonlyArray<TodoRowWrite>): Promise<boolean> => {
+      if (!canWrite) return Promise.resolve(false);
+      const results = writes.map((write) => {
         let pending: Promise<unknown>;
         switch (write.type) {
           case "add":
@@ -53,15 +55,20 @@ function useTodoRowWrites(document: TodoDocument, overlay: RowOverlay) {
             throw new Error(`Unknown to-do write ${String(unreachable)}`);
           }
         }
-        void pending.catch((error: unknown) => {
-          if (write.type === "update") unstageCells(write.id, write.patch);
-          // A database released by an identity switch is teardown, not a
-          // failed edit.
-          if (!isDatabaseUnavailableError(error)) {
-            logError("Failed to save a to-do list change", error);
-          }
-        });
-      }
+        return pending.then(
+          () => true,
+          (error: unknown) => {
+            if (write.type === "update") unstageCells(write.id, write.patch);
+            // A database released by an identity switch is teardown, not a
+            // failed edit.
+            if (!isDatabaseUnavailableError(error)) {
+              logError("Failed to save a to-do list change", error);
+            }
+            return false;
+          },
+        );
+      });
+      return Promise.all(results).then((landed) => landed.every(Boolean));
     },
     [
       addRow,
@@ -84,7 +91,7 @@ function useTodoRowWrites(document: TodoDocument, overlay: RowOverlay) {
  */
 function useTodoAddItem(
   model: TodoListModel,
-  applyWrites: (writes: ReadonlyArray<TodoRowWrite>) => void,
+  writeAll: (writes: ReadonlyArray<TodoRowWrite>) => Promise<boolean>,
 ) {
   const lastAddedOrder = useRef(new Map<string, string>());
   return useCallback(
@@ -98,12 +105,12 @@ function useTodoAddItem(
         ...input,
         after: lastAddedOrder.current.get(parentKey),
       });
-      if (write?.type !== "add") return;
+      if (write?.type !== "add") return Promise.resolve(false);
       const order = write.fields[TODO_ITEM_FIELDS.order];
       if (order) lastAddedOrder.current.set(parentKey, order);
-      applyWrites([write]);
+      return writeAll([write]);
     },
-    [applyWrites, model],
+    [model, writeAll],
   );
 }
 
@@ -122,8 +129,14 @@ export function useTodoListDocument(sortMode: TodoSortMode) {
     () => buildTodoListModel(document.rows, readCell, sortMode),
     [document.rows, readCell, sortMode],
   );
-  const applyWrites = useTodoRowWrites(document, overlay);
-  const addItem = useTodoAddItem(model, applyWrites);
+  const writeAll = useTodoRowWrites(document, overlay);
+  const applyWrites = useCallback(
+    (writes: ReadonlyArray<TodoRowWrite>) => {
+      void writeAll(writes);
+    },
+    [writeAll],
+  );
+  const addItem = useTodoAddItem(model, writeAll);
 
   const updateItem = useCallback(
     (id: string, patch: Readonly<Record<string, string>>) =>

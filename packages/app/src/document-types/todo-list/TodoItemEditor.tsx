@@ -9,6 +9,7 @@ import {
 } from "../../components/mini-app/MiniAppLayout";
 import { TodoQuickAdd } from "./TodoQuickAdd";
 import type { TodoAssigneeRoster } from "./todoAssignees";
+import { todoRepeatPatch } from "./todoItemActions";
 import { TODO_ITEM_FIELDS, TODO_PRIORITY_OPTIONS } from "./todoItemFields";
 import type { TodoItem } from "./todoItems";
 import { TODO_REPEAT_OPTIONS } from "./todoRecurrence";
@@ -19,7 +20,7 @@ export interface TodoItemEditorProps {
   readonly editorId?: string | undefined;
   readonly isSubtask: boolean;
   readonly item: TodoItem;
-  readonly onAddSubtask: (text: string) => void;
+  readonly onAddSubtask: (text: string) => Promise<boolean>;
   readonly onChange: (patch: Readonly<Record<string, string>>) => void;
   readonly onClose: () => void;
   readonly onDelete: () => void;
@@ -134,7 +135,7 @@ export function TodoItemEditor(props: TodoItemEditorProps) {
           <MiniAppSelect
             id={fieldId("repeat")}
             onChange={(event) =>
-              write(TODO_ITEM_FIELDS.repeat)(event.target.value)
+              onChange(todoRepeatPatch(item, event.target.value))
             }
             value={item.repeat}
           >

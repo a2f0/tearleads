@@ -91,7 +91,10 @@ export function useTodoListController(input: {
   return {
     addItem: (text: string) => {
       const assignee = mineOnly && currentAuthorId ? currentAuthorId : "";
-      todo.addItem({ fields: assignee ? { assignee } : undefined, text });
+      return todo.addItem({
+        fields: assignee ? { assignee } : undefined,
+        text,
+      });
     },
     assignees,
     confirmClear: () => {

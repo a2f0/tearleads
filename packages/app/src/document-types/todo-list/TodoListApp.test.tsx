@@ -227,7 +227,23 @@ test(
       });
       expect(subtasks.textContent).toContain("Order tiles");
     });
-    // The nested row (and its open editor) remounted under its parent.
+    // Deleting the parent would take its subtask too, and says so.
+    fireEvent.click(panel.getByRole("button", { name: "Call plumber" }));
+    const plumberEditor = within(
+      await panel.findByRole("region", { name: "Edit Call plumber" }),
+    );
+    fireEvent.click(plumberEditor.getByRole("button", { name: "Delete" }));
+    const parentDialog = await within(view.baseElement).findByRole("dialog", {
+      name: "Delete item?",
+    });
+    expect(parentDialog.textContent).toContain(
+      "This deletes the item and its 1 subtask.",
+    );
+    fireEvent.click(
+      within(parentDialog).getByRole("button", { name: "Cancel" }),
+    );
+
+    fireEvent.click(panel.getByRole("button", { name: "Order tiles" }));
     const nestedEditor = within(
       await panel.findByRole("region", { name: "Edit Order tiles" }),
     );
