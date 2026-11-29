@@ -6,11 +6,15 @@ import {
 import type { SyncWatermark } from "@tearleads/validators/response";
 import type {
   ContainerDocumentDiscoveryApi,
+  ContainerDocumentHeadLaneLister,
   ContainerDocumentLaneLister,
   ContainerDocumentLaneListing,
+  ContainerDocumentLanePage,
+  ContainerDocumentLaneRows,
   ContainerDocumentTombstone,
   ListContainerDocumentsResponse,
   ListedContainerDocument,
+  ListedContainerDocumentHead,
 } from "./documentDiscoveryTypes";
 import {
   changesDiscoveryOrder,
@@ -58,28 +62,32 @@ function laneIdPrefix(inFlight: InFlightListing): string {
 }
 
 /**
- * Lists one page per requested lane in a single batched request. A lane the
- * server rejected yields `null` for that lane only; a failed request yields
- * `null` for the batch. Unless `inFlight` says it may, the request never
- * joins one already in flight.
+ * One page per requested lane from a single batched request, `null` for a
+ * lane the server rejected, or `null` overall when the request failed. The
+ * shape is part of what makes two requests identical, so a `headsOnly`
+ * listing only ever joins another `headsOnly` listing.
  */
-export async function listContainerDocumentLanesFromApi(
+async function requestContainerDocumentLanePages(
   apiClient: ContainerDocumentLaneApi,
   lanes: Parameters<ContainerDocumentLaneLister>[0],
-  reportErrors = true,
-  inFlight: InFlightListing = "ownRequest",
-): ReturnType<ContainerDocumentLaneLister> {
+  options: {
+    readonly headsOnly: boolean;
+    readonly inFlight: InFlightListing;
+    readonly reportErrors: boolean;
+  },
+): Promise<ReadonlyArray<ListContainerDocumentsResponse | null> | null> {
   const limit = laneLimit(lanes.length);
-  const prefix = laneIdPrefix(inFlight);
+  const prefix = laneIdPrefix(options.inFlight);
   const requested = lanes.map((lane, index) => ({
     containerId: lane.containerId,
+    ...(options.headsOnly ? { headsOnly: true as const } : {}),
     laneId: `${prefix}-${index}`,
     limit,
     watermark: lane.watermark,
   }));
   const response = await apiClient.listContainerDocumentLanes(
     { lanes: requested },
-    { reportErrors },
+    { reportErrors: options.reportErrors },
   );
   if (!response) return null;
   const resultsByLaneId = new Map(
@@ -91,10 +99,64 @@ export async function listContainerDocumentLanesFromApi(
   });
 }
 
-interface PendingContainerDocumentLane {
+/**
+ * Lists one page per requested lane in a single batched request. A lane the
+ * server rejected yields `null` for that lane only; a failed request yields
+ * `null` for the batch. Unless `inFlight` says it may, the request never
+ * joins one already in flight. A page of heads is no answer to a lane that
+ * asked for summaries, so it counts as rejected.
+ */
+export async function listContainerDocumentLanesFromApi(
+  apiClient: ContainerDocumentLaneApi,
+  lanes: Parameters<ContainerDocumentLaneLister>[0],
+  reportErrors = true,
+  inFlight: InFlightListing = "ownRequest",
+): ReturnType<ContainerDocumentLaneLister> {
+  const pages = await requestContainerDocumentLanePages(apiClient, lanes, {
+    headsOnly: false,
+    inFlight,
+    reportErrors,
+  });
+  return (
+    pages?.map((page) => (page && page.heads === undefined ? page : null)) ??
+    null
+  );
+}
+
+/**
+ * Lists one page of heads per requested lane in a single batched request,
+ * for a caller that applies no row: it settles nothing, so it reports no
+ * error and an identical heads listing already on its way will do. A lane
+ * answered with summaries, or with heads beside summaries, counts as
+ * rejected, like a lane the server refused.
+ */
+export async function listContainerDocumentHeadLanesFromApi(
+  apiClient: ContainerDocumentLaneApi,
+  lanes: Parameters<ContainerDocumentHeadLaneLister>[0],
+): ReturnType<ContainerDocumentHeadLaneLister> {
+  const pages = await requestContainerDocumentLanePages(apiClient, lanes, {
+    headsOnly: true,
+    inFlight: "mayJoin",
+    reportErrors: false,
+  });
+  return (
+    pages?.map((page) =>
+      page?.heads && page.items.length === 0
+        ? {
+            hasMore: page.hasMore,
+            items: page.heads,
+            nextWatermark: page.nextWatermark,
+            tombstones: page.tombstones,
+          }
+        : null,
+    ) ?? null
+  );
+}
+
+interface PendingContainerDocumentLane<Row> {
   readonly containerId: string;
   readonly isFullListing: boolean;
-  readonly items: ListedContainerDocument[];
+  readonly items: Row[];
   readonly tombstones: ContainerDocumentTombstone[];
   watermark: SyncWatermark | null;
   isContinuation: boolean;
@@ -106,9 +168,32 @@ function cursorKey(watermark: SyncWatermark) {
   return JSON.stringify([watermark.id, watermark.updatedAt]);
 }
 
-function repeatedContinuation(
-  lane: PendingContainerDocumentLane,
-  page: ListContainerDocumentsResponse,
+/** What makes a listed row the same row when a later page serves it again. */
+type RowIdentity<Row> = (row: Row) => ReadonlyArray<string | number>;
+
+const summaryIdentity: RowIdentity<ListedContainerDocument> = (item) => [
+  item.id,
+  item.updatedAt,
+  item.currentAccessStateHash,
+];
+
+/**
+ * A head carries no timestamp, so a head served again is the same row while
+ * its update count and access head stand. A document republished between two
+ * pages with neither changed reads as a replay, and its lane is unavailable
+ * until the next listing.
+ */
+const headIdentity: RowIdentity<ListedContainerDocumentHead> = (head) => [
+  head.id,
+  head.updateCount,
+  head.currentAccessEpoch,
+  head.currentAccessStateHash,
+];
+
+function repeatedContinuation<Row>(
+  lane: PendingContainerDocumentLane<Row>,
+  page: ContainerDocumentLanePage<Row>,
+  rowIdentity: RowIdentity<Row>,
 ) {
   const watermark = page.nextWatermark;
   if (watermark) {
@@ -125,14 +210,7 @@ function repeatedContinuation(
   // Publication cursors have a fresh IV on every seal. Check durable row
   // identities even on a final page before a full listing can prove absence.
   const positions = [
-    ...page.items.map((item) =>
-      JSON.stringify([
-        "item",
-        item.id,
-        item.updatedAt,
-        item.currentAccessStateHash,
-      ]),
-    ),
+    ...page.items.map((item) => JSON.stringify(["item", ...rowIdentity(item)])),
     ...page.tombstones.map((row) =>
       JSON.stringify([
         "removed",
@@ -195,21 +273,26 @@ function discardConflictingDocumentPages(
   for (const id of conflicted) listed.set(id, "unavailable");
 }
 
+type ContainerDocumentLaneRequests = ReadonlyArray<{
+  readonly containerId: string;
+  readonly watermark: SyncWatermark | null;
+}>;
+
 /**
  * Pages every lane to exhaustion, batching first pages and continuations
  * alike. Each container keeps its own watermark, so one lane's failure or
  * continuation never changes another lane's result. A failed request marks
  * only the lanes it carried unavailable; the other batches still list.
  */
-export async function listAllContainerDocumentLanes(input: {
-  readonly lanes: ReadonlyArray<{
-    readonly containerId: string;
-    readonly watermark: SyncWatermark | null;
-  }>;
-  readonly listContainerDocumentLanes: ContainerDocumentLaneLister;
-}): Promise<ReadonlyMap<string, ContainerDocumentLaneListing>> {
-  const listed = new Map<string, ContainerDocumentLaneListing>();
-  const pending: PendingContainerDocumentLane[] = [];
+async function pageContainerDocumentLanes<Row>(input: {
+  readonly lanes: ContainerDocumentLaneRequests;
+  readonly listLanes: (
+    lanes: ContainerDocumentLaneRequests,
+  ) => Promise<ReadonlyArray<ContainerDocumentLanePage<Row> | null> | null>;
+  readonly rowIdentity: RowIdentity<Row>;
+}): Promise<Map<string, ContainerDocumentLaneRows<Row>>> {
+  const listed = new Map<string, ContainerDocumentLaneRows<Row>>();
+  const pending: PendingContainerDocumentLane<Row>[] = [];
   const queued = new Set<string>();
   for (const { containerId, watermark } of input.lanes) {
     if (queued.has(containerId)) continue;
@@ -228,7 +311,7 @@ export async function listAllContainerDocumentLanes(input: {
 
   while (pending.length > 0) {
     const batch = pending.splice(0, MAX_CONTAINER_DOCUMENT_LANES);
-    const pages = await input.listContainerDocumentLanes(
+    const pages = await input.listLanes(
       batch.map(({ containerId, watermark }) => ({ containerId, watermark })),
     );
     if (!pages) {
@@ -247,7 +330,7 @@ export async function listAllContainerDocumentLanes(input: {
           page.nextWatermark,
           lane.isContinuation,
         ) ||
-        repeatedContinuation(lane, page)
+        repeatedContinuation(lane, page, input.rowIdentity)
       ) {
         listed.set(lane.containerId, "unavailable");
         return;
@@ -270,8 +353,46 @@ export async function listAllContainerDocumentLanes(input: {
       }
     });
   }
+  return listed;
+}
+
+/**
+ * Pages every lane to exhaustion ({@link pageContainerDocumentLanes}), then
+ * discards the pages of a batch whose placements contradict each other.
+ */
+export async function listAllContainerDocumentLanes(input: {
+  readonly lanes: ContainerDocumentLaneRequests;
+  readonly listContainerDocumentLanes: ContainerDocumentLaneLister;
+}): Promise<ReadonlyMap<string, ContainerDocumentLaneListing>> {
+  const listed = await pageContainerDocumentLanes({
+    lanes: input.lanes,
+    listLanes: input.listContainerDocumentLanes,
+    rowIdentity: summaryIdentity,
+  });
   discardConflictingDocumentPages(listed);
   return listed;
+}
+
+/**
+ * Pages every lane's heads to exhaustion, from no watermark, with the bounds
+ * and replay checks of {@link listAllContainerDocumentLanes}. A head names no
+ * placement, so there is none for a tombstone in the batch to contradict:
+ * the caller applies no row, and each lane stands as it was served.
+ */
+export function listAllContainerDocumentHeadLanes(input: {
+  readonly containerIds: ReadonlyArray<string>;
+  readonly listContainerDocumentHeadLanes: ContainerDocumentHeadLaneLister;
+}): Promise<
+  ReadonlyMap<string, ContainerDocumentLaneRows<ListedContainerDocumentHead>>
+> {
+  return pageContainerDocumentLanes({
+    lanes: input.containerIds.map((containerId) => ({
+      containerId,
+      watermark: null,
+    })),
+    listLanes: input.listContainerDocumentHeadLanes,
+    rowIdentity: headIdentity,
+  });
 }
 
 /** Loads each lane's persisted watermark, then lists every lane in batches. */

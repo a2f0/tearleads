@@ -15,8 +15,8 @@ import {
 import type { LocalProjectionStore } from "../../stores/local-projection";
 import type { ReconciliationHost } from "../../sync/reconciliation";
 import {
-  listAllContainerDocumentLanes,
-  listContainerDocumentLanesFromApi,
+  listAllContainerDocumentHeadLanes,
+  listContainerDocumentHeadLanesFromApi,
 } from "../../workflows/container-contents/documentDiscovery/containerDocumentListing";
 import { forgetUnheldDocumentLaneListings } from "../../workflows/container-contents/documentDiscovery/documentLaneDiscovery";
 import {
@@ -78,8 +78,11 @@ export function createListingCoverageHost(
 /**
  * The initial document probe's listing: each lane from no watermark, every
  * lane in one batched listing, with each container's current document ids,
- * or `null` for a lane that could not be listed. Its rows also owe a read to
- * each record they show behind, as a watermarked listing's rows do. A
+ * or `null` for a lane that could not be listed. The probe applies no row,
+ * so it asks for heads only: the id, access head and update count a debt is
+ * decided from. A lane answered in any other shape could not be listed. Its
+ * rows also owe a read to each record they show behind, as a watermarked
+ * listing's rows do. A
  * watermarked listing is served only the rows that moved, so this is what
  * notices, once a launch, a record whose cursor or head fell behind a row it
  * was served before (a local backup restore can replace a record's row, for
@@ -99,14 +102,11 @@ export function createProbeLaneListing(
 ): ReconciliationHost["listContainerDocumentIds"] {
   return async (containerIds, listingOptions) => {
     const { apiClient } = createContainerContentsStoreRuntime(runtimeService);
-    const listed = await listAllContainerDocumentLanes({
-      lanes: containerIds.map((containerId) => ({
-        containerId,
-        watermark: null,
-      })),
+    const listed = await listAllContainerDocumentHeadLanes({
+      containerIds,
       // The probe settles nothing: an identical listing on its way will do.
-      listContainerDocumentLanes: (lanes) =>
-        listContainerDocumentLanesFromApi(apiClient, lanes, false, "mayJoin"),
+      listContainerDocumentHeadLanes: (lanes) =>
+        listContainerDocumentHeadLanesFromApi(apiClient, lanes),
     });
     const documentIds = new Map<string, ReadonlyArray<string> | null>();
     const headsByContainer = new Map<

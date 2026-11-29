@@ -314,10 +314,31 @@ const SETTLED_RESTART_BUDGET: ProxiedApiRequestBudget = {
   },
 };
 
-test("a settled restart costs the same whatever the number of notes", async () => {
-  for (const notesPerFolder of [1, 4]) {
+/**
+ * A settled restart's body bytes. Its requests are the same at any size; the
+ * initial probe's listing is the one response that grows with the account,
+ * by one head (about 180 bytes: an id, an access epoch and head, and an
+ * update count) for each document, where a full row is about 640. Measured
+ * with full rows: 7,335 response bytes with two notes, 11,175 with eight,
+ * and 13,304 with eight folders. Each ceiling leaves room for the two
+ * requests the request budget allows beyond the measured five: the empty
+ * root lane Explorer lists when it opens ahead of the probe, and one sync.
+ */
+function settledRestartBudget(
+  bodyBytes: NonNullable<ProxiedApiRequestBudget["bodyBytes"]>,
+): ProxiedApiRequestBudget {
+  return { ...SETTLED_RESTART_BUDGET, bodyBytes };
+}
+
+test("a settled restart costs the same requests whatever the number of notes, and a head for each", async () => {
+  // Measured 1,980 request bytes at both sizes, and 4,830 and 5,892 response
+  // bytes: six more notes cost six more heads.
+  for (const [notesPerFolder, response] of [
+    [1, 5_300],
+    [4, 6_400],
+  ] as const) {
     await measureRestart({
-      budget: SETTLED_RESTART_BUDGET,
+      budget: settledRestartBudget({ request: 2_500, response }),
       label: `settled restart with ${notesPerFolder * 2} notes`,
       notesPerFolder,
       settledRestarts: 1,
@@ -331,8 +352,10 @@ test("a settled restart costs the same with two folders and with eight", async (
   // lane's unwatermarked listing in one batch, the tree crawl lists every
   // parent lane in one request, and no folder's row moved, so the catch-up
   // lists no document lane.
+  // Measured 3,269 request and 8,087 response bytes: each folder adds its
+  // lanes to the two batched requests and its rows to their answers.
   await measureRestart({
-    budget: SETTLED_RESTART_BUDGET,
+    budget: settledRestartBudget({ request: 3_800, response: 8_600 }),
     extraFolders: 6,
     label: "settled restart with 8 folders",
     notesPerFolder: 1,

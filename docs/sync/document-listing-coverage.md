@@ -88,6 +88,23 @@ adding an update. The mechanism is the one
   restore put back. Its debts are durable before the open store of each owed
   record is asked to pull; it applies no row and moves no watermark, and a
   failure to write them leaves the probe's own work as it was.
+
+  Because it applies no row, the probe asks each lane for heads only
+  (`headsOnly: true`): a row is then the document's id, access epoch, access
+  head and update count, which is everything a debt is decided from, in place
+  of the full summary with its link set, referenced principals, timestamps
+  and access level. The lane passes the same readable-container gate and
+  serves the same rows, in the same order, under the same cursor and page
+  bound; the API reads no link set and resolves no linked container for it. A
+  head is about 180 bytes where a summary is about 640, so the one listing
+  that grows with every document an account holds grows under a third as
+  fast. A
+  heads listing only ever joins another heads listing in flight, and the API
+  client accepts a page only in the shape its lane asked for. A lane answered
+  in any other shape counts as one that could not be listed, like a failed
+  listing: the probe retries it within its bounded attempts, and nothing is
+  refused or thrown into the launch. A catch-up or hinted listing applies its
+  rows, so it still asks for full summaries.
 - Hints. A store reads hints only once its record has loaded and while a view
   hands it runtimes. The scope remembers which documents the hints it saw
   named, and a store whose document was named before its record loaded probes

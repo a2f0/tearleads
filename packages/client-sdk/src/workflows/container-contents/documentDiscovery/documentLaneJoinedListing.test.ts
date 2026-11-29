@@ -3,7 +3,10 @@ import { ApiClient } from "@tearleads/api-client";
 import { createTestExecSql } from "@tearleads/test-utils";
 import { DocumentLaneRevalidationRepository } from "../../../data/persistence/container-contents/documentLaneRevalidations";
 import type { ExecSql } from "../../../data/sqlite/sqlSchema";
-import { listContainerDocumentLanesFromApi } from "./containerDocumentListing";
+import {
+  listContainerDocumentHeadLanesFromApi,
+  listContainerDocumentLanesFromApi,
+} from "./containerDocumentListing";
 import { nullContainerDocumentWatermarks } from "./documentDiscovery.testUtils";
 import {
   type ContainerDocumentDiscoveryLane,
@@ -33,8 +36,8 @@ afterEach(() => {
 });
 
 /**
- * An API that answers each listing with an empty page, holding the first
- * one until `answerFirst` is called.
+ * An API that answers each listing with an empty page, of heads for a lane
+ * that asked for them, holding the first one until `answerFirst` is called.
  */
 function serveListings() {
   const firstReceived = Promise.withResolvers<void>();
@@ -44,7 +47,7 @@ function serveListings() {
     port: 0,
     async fetch(request) {
       const body = (await request.json()) as {
-        lanes: ReadonlyArray<{ laneId: string }>;
+        lanes: ReadonlyArray<{ headsOnly?: true; laneId: string }>;
       };
       received += 1;
       if (received === 1) {
@@ -52,10 +55,11 @@ function serveListings() {
         await firstAnswered.promise;
       }
       return Response.json({
-        results: body.lanes.map(({ laneId }) => ({
+        results: body.lanes.map(({ headsOnly, laneId }) => ({
           laneId,
           page: {
             hasMore: false,
+            ...(headsOnly ? { heads: [] } : {}),
             items: [],
             nextWatermark: null,
             tombstones: [],
@@ -145,5 +149,45 @@ test("only a listing that may join one in flight shares its request", async () =
   }
   await Promise.all([first, joined]);
 
+  expect(api.received()).toBe(2);
+});
+
+test("a heads listing shares a request only with another heads listing", async () => {
+  const api = serveListings();
+  const lanes = [{ containerId: CONTAINER_ID, watermark: null }];
+  const emptyPage = {
+    hasMore: false,
+    items: [],
+    nextWatermark: null,
+    tombstones: [],
+  };
+
+  // A full-row listing that may be joined is in flight for the same lanes,
+  // under the same lane ids.
+  const full = listContainerDocumentLanesFromApi(
+    api.apiClient,
+    lanes,
+    true,
+    "mayJoin",
+  );
+  await api.firstReceived;
+  const heads = listContainerDocumentHeadLanesFromApi(api.apiClient, lanes);
+  const joinedHeads = listContainerDocumentHeadLanesFromApi(
+    api.apiClient,
+    lanes,
+  );
+  try {
+    // The heads listings are one request of their own, answered in their own
+    // shape while the full-row request is still held.
+    expect(await Promise.all([heads, joinedHeads])).toEqual([
+      [emptyPage],
+      [emptyPage],
+    ]);
+    expect(api.received()).toBe(2);
+  } finally {
+    api.answerFirst();
+  }
+  // And the full-row listing is answered with its own page, not theirs.
+  expect(await full).toEqual([emptyPage]);
   expect(api.received()).toBe(2);
 });
