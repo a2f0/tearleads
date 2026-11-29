@@ -78,6 +78,11 @@ renders in the host's chrome, outside the app's `ContentBoundary`, so it must
 not read context only the app's content provides. View > Hide Status Bar hides
 the claimed content with the band.
 
+A window's bar starts shown. Pass `initialShowStatusBar: false` to `create`,
+or set it on a launcher app's `MiniAppDefinition`, to open the window with the
+bar hidden until View > Show Status Bar. The routed shell has no such toggle,
+so it always shows a claimed bar.
+
 ## Toolbar
 
 The toolbar row sits between the menu bar and the body. Content registers icon

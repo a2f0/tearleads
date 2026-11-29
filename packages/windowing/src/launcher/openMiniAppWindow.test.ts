@@ -3,7 +3,10 @@ import type {
   WindowCreateOptions,
   WindowEntry,
 } from "../window/WindowStateProvider";
-import type { LauncherDefinition } from "./launcherDefinition";
+import type {
+  LauncherDefinition,
+  MiniAppDefinition,
+} from "./launcherDefinition";
 import {
   DEFAULT_MINI_APP_POSITION,
   type MiniAppWindowPlacement,
@@ -12,16 +15,13 @@ import {
 } from "./openMiniAppWindow";
 
 const EmptyApp = () => null;
-const DEFINITION: LauncherDefinition = {
-  apps: {
-    notes: {
-      createComponent: () => EmptyApp,
-      iconLabel: "Quick notes",
-      title: "Notes",
-      windowSize: { height: 300, width: 400 },
-    },
-  },
+const NOTES_APP: MiniAppDefinition = {
+  createComponent: () => EmptyApp,
+  iconLabel: "Quick notes",
+  title: "Notes",
+  windowSize: { height: 300, width: 400 },
 };
+const DEFINITION: LauncherDefinition = { apps: { notes: NOTES_APP } };
 
 interface Created {
   options: WindowCreateOptions | undefined;
@@ -30,10 +30,12 @@ interface Created {
 }
 
 function open({
+  definition = DEFINITION,
   placement,
   request = { appId: "notes" },
   windows = [],
 }: {
+  definition?: LauncherDefinition;
   placement?: MiniAppWindowPlacement;
   request?: OpenMiniAppRequest;
   windows?: WindowEntry[];
@@ -53,7 +55,7 @@ function open({
       restore: () => {},
       updateRoute: () => {},
     },
-    definition: DEFINITION,
+    definition,
     placeWindow:
       placement === undefined
         ? undefined
@@ -71,6 +73,25 @@ test("an icon label does not change the window title or app id", () => {
   const result = open({});
   expect(result.titles).toEqual(["Notes"]);
   expect(result.created[0]?.options?.appId).toBe("notes");
+});
+
+test("a new window takes the app's sidebar and status bar defaults", () => {
+  const { created } = open({
+    definition: {
+      apps: {
+        notes: {
+          ...NOTES_APP,
+          initialShowSidebar: false,
+          initialShowStatusBar: false,
+        },
+      },
+    },
+  });
+  expect(created[0]?.options).toMatchObject({
+    initialShowSidebar: false,
+    initialShowStatusBar: false,
+  });
+  expect(open({}).created[0]?.options?.initialShowStatusBar).toBeUndefined();
 });
 
 test("without a placement, a window opens at the request's position or the default, at the app's size", () => {

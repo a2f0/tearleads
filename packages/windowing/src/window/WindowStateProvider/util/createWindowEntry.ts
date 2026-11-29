@@ -14,6 +14,7 @@ export function createWindowEntry(
     id,
     ...(options.appId ? { appId: options.appId } : {}),
     initialShowSidebar: options.initialShowSidebar,
+    initialShowStatusBar: options.initialShowStatusBar,
     ...(options.pathSegments
       ? { pathSegments: [...options.pathSegments] }
       : {}),
