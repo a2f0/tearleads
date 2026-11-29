@@ -132,7 +132,7 @@ function useActiveLauncherShortcutsApp(): ActiveKeyboardShortcutsApp | null {
       icon: app.icon,
       id: activeAppId,
       shortcuts: app.keyboardShortcuts,
-      title: app.iconLabel ?? app.title,
+      title: app.title,
     };
   }, [launcher, windowState]);
 }
@@ -174,17 +174,19 @@ export function KeyboardShortcutsButton({
   const headingId = useId();
   const contextShortcuts = useOptionalKeyboardShortcuts();
   const launcher = useOptionalLauncherNavigationState();
+  const windowState = useOptionalWindowStateData();
   const activeApp = useActiveLauncherShortcutsApp();
   const definition = definitionProp ?? contextShortcuts?.definition;
+  const resolvedMode = launcher?.mode ?? (windowState ? "windowed" : undefined);
 
   const sections = useMemo(
     () =>
       resolveKeyboardShortcutSections({
         activeApp,
         definition,
-        mode: launcher?.mode,
+        mode: resolvedMode,
       }),
-    [activeApp, definition, launcher?.mode],
+    [activeApp, definition, resolvedMode],
   );
 
   const controller = useKeyboardShortcutsPopover(shortcutKey);

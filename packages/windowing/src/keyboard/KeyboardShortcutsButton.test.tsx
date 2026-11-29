@@ -202,12 +202,19 @@ test("toggles with ? outside inputs, restores prior focus on Escape, and isolate
   }
   expect(document.activeElement).toBe(dialog);
 
-  // Tabbing past the Close button closes the popover and restores focus.
+  // Tabbing past the Close button closes the popover, restores focus to the
+  // prior element, and prevents Tab from advancing past it when opened via ?.
   const closeButton = within(dialog).getByRole("button", {
     name: "Close keyboard shortcuts",
   });
   closeButton.focus();
-  fireEvent.keyDown(closeButton, { key: "Tab" });
+  const tabEvent = new KeyboardEvent("keydown", {
+    bubbles: true,
+    cancelable: true,
+    key: "Tab",
+  });
+  fireEvent(closeButton, tabEvent);
+  expect(tabEvent.defaultPrevented).toBe(true);
   expect(view.queryByRole("dialog")).toBeNull();
   expect(document.activeElement).toBe(pane1Button);
 

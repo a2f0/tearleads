@@ -48,11 +48,6 @@ export const MINI_APP_KEYBOARD_SHORTCUTS = {
       description: "Jump from the notes list into the editor",
       id: "notes-sidebar-enter",
     },
-    {
-      chords: [["F6"], ["Shift", "F6"]],
-      description: "Switch between the sidebar and editor while typing",
-      id: "notes-editor-switch",
-    },
   ],
   search: [
     {

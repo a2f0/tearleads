@@ -144,6 +144,24 @@ test("resolveKeyboardShortcutSections filters by mode and prepends the active ap
     "chrome-routed-launcher",
   );
   expect(routed[2]?.shortcuts.map((entry) => entry.id)).toEqual(["rows"]);
+
+  // Unknown navigation mode omits mode-scoped rows rather than showing both
+  // windowed and routed variants together.
+  const modeUnknown = resolveKeyboardShortcutSections({
+    activeApp: null,
+    definition: hostDefinition,
+  });
+  expect(modeUnknown.map((section) => section.id)).toEqual([
+    "windowing-panes",
+    "windowing-chrome",
+    "host-lists",
+  ]);
+  expect(modeUnknown[0]?.shortcuts.map((entry) => entry.id)).not.toContain(
+    "pane-back-windowed",
+  );
+  expect(modeUnknown[0]?.shortcuts.map((entry) => entry.id)).not.toContain(
+    "pane-history-routed",
+  );
 });
 
 test("resolveKeyboardShortcutSections honors includeWindowingDefaults: false", () => {

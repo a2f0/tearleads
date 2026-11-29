@@ -200,7 +200,7 @@ function matchesNavigationMode(
   modes: ReadonlyArray<NavigationMode> | undefined,
   mode: NavigationMode | undefined,
 ): boolean {
-  return mode === undefined || modes === undefined || modes.includes(mode);
+  return modes === undefined || (mode !== undefined && modes.includes(mode));
 }
 
 function filterShortcutEntries(

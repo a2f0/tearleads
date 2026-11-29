@@ -43,7 +43,7 @@ export function transitionKeyboardShortcutsPopover(
  * True when `element` or any ancestor hides it from layout or interaction
  * (for example an inactive workspace pane with `display: none`).
  */
-export function isShortcutsTriggerHidden(element: HTMLElement): boolean {
+function isShortcutsTriggerHidden(element: HTMLElement): boolean {
   let current: HTMLElement | null = element;
   while (current) {
     if (

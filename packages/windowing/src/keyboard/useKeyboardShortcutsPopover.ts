@@ -11,7 +11,6 @@ import type { MenuPosition } from "../menu/Menu";
 import { useOptionalScreensaver } from "../screensaver/ScreensaverProvider";
 import {
   INITIAL_KEYBOARD_SHORTCUTS_POPOVER_STATE,
-  isShortcutsTriggerHidden,
   shouldHandleShortcutToggleKeyDown,
   transitionKeyboardShortcutsPopover,
 } from "./keyboardShortcutsMachine";
@@ -27,11 +26,13 @@ let lastFocusedApplicationScope: HTMLElement | null = null;
 let mountedButtonCount = 0;
 
 function handleTrackedFocusIn(event: FocusEvent): void {
+  // Visibility is checked lazily when `?` is pressed, avoiding style
+  // recalculation on every focus change across the document.
   const scope =
     event.target instanceof Element
       ? event.target.closest<HTMLElement>('[role="application"]')
       : null;
-  if (scope && !isShortcutsTriggerHidden(scope)) {
+  if (scope) {
     lastFocusedApplicationScope = scope;
   }
 }
@@ -140,7 +141,11 @@ function handleDialogTabOrScrollKey(params: {
     const atCloseButton = event.target === closeButton;
     const atDialog = event.target === dialog;
     if (atCloseButton || (event.shiftKey && atDialog)) {
-      if (!restoreElementFocus(restoreFocusTo, button)) {
+      const restored = restoreElementFocus(restoreFocusTo, button);
+      // When opened via `?` from elsewhere in the app, return directly to that
+      // prior element without advancing past it; when opened from the tray
+      // button, let native Tab continue from the button to adjacent controls.
+      if (!restored || (restoreFocusTo !== null && restoreFocusTo !== button)) {
         event.preventDefault();
       }
       close();
