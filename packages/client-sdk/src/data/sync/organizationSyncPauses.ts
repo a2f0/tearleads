@@ -181,16 +181,6 @@ class OrganizationSyncPauseRepository {
     };
   }
 
-  async listPendingResumeResetOrganizationIds(): Promise<ReadonlySet<string>> {
-    await ensureSqlTables(this.execSql, organizationSyncPauseTables);
-    const rows = await getClientSQLitePersistenceRuntime(this.execSql)
-      .db.select({
-        organizationId: organizationSyncResumeResets.organizationId,
-      })
-      .from(organizationSyncResumeResets);
-    return new Set(rows.map((row) => row.organizationId));
-  }
-
   // One transaction replaces the whole pause set and updates resume-reset
   // obligations atomically, so a failed write keeps the previous state in
   // force; inserts and deletes go in batches within SQLite's bind budget.
@@ -435,22 +425,16 @@ function createOrganizationSyncPauses(
 }
 
 /**
- * Resumed organizations that still owe a catch-up reset crawl. Goes through
- * the scope's `OrganizationSyncPauses` singleton when `domainScope` is given,
- * falling back to a direct table read only when a caller has no scope.
+ * Resumed organizations that still owe a catch-up reset crawl, read through
+ * the scope's `OrganizationSyncPauses` singleton.
  */
 export async function loadPendingOrganizationSyncResumeResets(
   execSql: ExecSql,
-  domainScope?: DomainScope | undefined,
+  domainScope: DomainScope,
 ): Promise<ReadonlySet<string>> {
-  if (domainScope) {
-    const pauses = getOrCreateOrganizationSyncPauses(domainScope);
-    await pauses.load(execSql);
-    return new Set(pauses.pendingResumeResets().keys());
-  }
-  return new OrganizationSyncPauseRepository(
-    execSql,
-  ).listPendingResumeResetOrganizationIds();
+  const pauses = getOrCreateOrganizationSyncPauses(domainScope);
+  await pauses.load(execSql);
+  return new Set(pauses.pendingResumeResets().keys());
 }
 
 const pausesByScope = new WeakMap<DomainScope, OrganizationSyncPauses>();

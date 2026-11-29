@@ -74,14 +74,25 @@ async function getStaleStartupRemoteHydrationParentIds(
   const syncLanes = parentIds.map((parentId) =>
     createContainerParentSyncLane(parentId),
   );
+  const domainScope = state.runtime.state.domainScope;
   const [checkRecords, pendingResumeResetOrgIds] = await Promise.all([
     new ContainerSyncWatermarkRepository(
       state.runtime.infra.execSql,
     ).loadCheckRecords(syncLanes),
-    loadPendingOrganizationSyncResumeResets(
-      state.runtime.infra.execSql,
-      state.runtime.state.domainScope,
-    ).catch(() => new Set<string>()),
+    domainScope
+      ? loadPendingOrganizationSyncResumeResets(
+          state.runtime.infra.execSql,
+          domainScope,
+        ).catch((error: unknown) => {
+          if (isCurrent?.() !== false) {
+            reportStartupHydrationError(
+              "Failed to load pending organization sync resume resets:",
+              error,
+            );
+          }
+          return new Set<string>();
+        })
+      : Promise.resolve(new Set<string>()),
   ]);
   if (isCurrent?.() === false) {
     return null;

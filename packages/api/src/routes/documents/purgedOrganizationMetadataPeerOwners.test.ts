@@ -280,7 +280,7 @@ test("recovering a purged folder with metadata document restores purged_document
   });
 }, 60_000);
 
-test("uncreated recovered metadata doc blocks non-owner lazy create and preserves peer snapshots across delete+re-purge", async () => {
+test("uncreated recovered metadata doc blocks non-owner lazy create and retires cleanly across delete+re-purge", async () => {
   const owner = createTestUser();
   const writer = createTestUser();
   for (const user of [owner, writer]) {
@@ -367,15 +367,15 @@ test("uncreated recovered metadata doc blocks non-owner lazy create and preserve
   });
 
   // Deleting the folder before its metadata document exists discards the
-  // unconsumed document reservation while keeping the retired metadata binding
-  // and peer snapshot so even a subsequent purge refuses reusing metadataDocId.
+  // unconsumed document reservation and dead peer-owner snapshot while keeping
+  // the retired metadata binding so even a subsequent purge refuses reuse.
   await deleteContainer(db, { containerId: folderId, userId: owner.userId });
   expect(await reservationsOf([folderId, metadataDocId])).toEqual([]);
   const retainedPeers = await db
     .select()
     .from(purgedDocumentPeerOwners)
     .where(eq(purgedDocumentPeerOwners.documentId, metadataDocId));
-  expect(retainedPeers).toHaveLength(1);
+  expect(retainedPeers).toHaveLength(0);
 
   const replacementOrgId = asVerifiedContainerManifest(replacementRoot.bundle)
     .state.organizationId;

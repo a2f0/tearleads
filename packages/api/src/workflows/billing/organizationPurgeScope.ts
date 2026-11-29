@@ -113,6 +113,7 @@ export async function loadOrganizationRemotePurgeScope(input: {
         .from(containers)
         .where(eq(containers.organizationId, input.organizationId)),
     ),
+    // DatabaseSession exposes `.select` without `.selectDistinct`; groupBy deduplicates.
     input.executor
       .select({
         objectId: accessManifests.objectId,

@@ -1,13 +1,11 @@
 import { createContainerChildIndex } from "./lanes/childIndex";
 import { createContainerParentHydrationQueue } from "./lanes/parentLaneQueue";
-import {
-  loadOrganizationSyncPausesForHydration,
-  loadPausedContainerFilter,
-} from "./remoteContainers/organizationSyncPauseFilter";
+import { loadPausedContainerFilter } from "./remoteContainers/organizationSyncPauseFilter";
 import {
   canHydrateRemoteContainers,
   hydrateContainerParentLanes,
 } from "./remoteContainers/remoteContainerPageHydration";
+import { snapshotOwedResumeResets } from "./remoteContainers/resumeResets";
 import { describeRemoteContainerHydration } from "./remoteHydrationLog";
 import {
   acknowledgedRootNeedsVerification,
@@ -89,103 +87,6 @@ async function resolveForcedVerificationListings(
 
 // Distinct correlation IDs prevent an acknowledged crawl joining an older in-flight HTTP listing.
 let reconnectSequence = 0;
-
-function isParentInOrganizations(
-  state: RemoteContainerHydrationState,
-  parentId: string | null,
-  organizationIds: ReadonlyMap<string, string>,
-): boolean {
-  if (parentId === null) return true;
-  const orgId = state.containersById.get(parentId)?.container.organizationId;
-  return orgId !== null && orgId !== undefined && organizationIds.has(orgId);
-}
-
-function shouldApplyOwedResumeResets(input: {
-  readonly owedOrgIds: ReadonlyMap<string, string>;
-  readonly parentIds: ReadonlyArray<string | null> | undefined;
-  readonly state: RemoteContainerHydrationState;
-}): boolean {
-  if (input.owedOrgIds.size === 0) return false;
-  if (input.parentIds === undefined || input.parentIds.includes(null)) {
-    return true;
-  }
-  return input.parentIds.some((parentId) =>
-    isParentInOrganizations(input.state, parentId, input.owedOrgIds),
-  );
-}
-
-function mergeResumeResetParentIds(
-  state: RemoteContainerHydrationState,
-  parentIds: ReadonlyArray<string | null> | undefined,
-  owedOrgIds: ReadonlyMap<string, string>,
-): ReadonlyArray<string | null> | undefined {
-  if (parentIds === undefined) return undefined;
-  const merged = new Set<string | null>(parentIds);
-  merged.add(null);
-  for (const [containerId, entry] of state.containersById) {
-    const orgId = entry.container.organizationId;
-    if (orgId !== null && owedOrgIds.has(orgId)) {
-      merged.add(containerId);
-    }
-  }
-  return [...merged];
-}
-
-interface OwedResumeResets {
-  readonly clear: () => Promise<void>;
-  readonly isResumedParent: (parentId: string | null) => boolean;
-  readonly mergeParentIds: (
-    parentIds: ReadonlyArray<string | null> | undefined,
-  ) => ReadonlyArray<string | null> | undefined;
-  readonly owed: boolean;
-}
-
-const NO_OWED_RESUME_RESETS: OwedResumeResets = {
-  clear: async () => undefined,
-  isResumedParent: () => false,
-  mergeParentIds: (parentIds) => parentIds,
-  owed: false,
-};
-
-async function snapshotOwedResumeResets(
-  state: RemoteContainerHydrationState,
-  reconnect: ReconnectCrawl | undefined,
-  parentIds: ReadonlyArray<string | null> | undefined,
-  isCurrent: (() => boolean) | undefined,
-): Promise<OwedResumeResets | null> {
-  if (reconnect) return NO_OWED_RESUME_RESETS;
-  const syncPauses = await loadOrganizationSyncPausesForHydration(state);
-  if (!canHydrateRemoteContainers(state) || isCurrent?.() === false) {
-    return null;
-  }
-  const snapshot = new Map(syncPauses.pendingResumeResets());
-  const owed = shouldApplyOwedResumeResets({
-    owedOrgIds: snapshot,
-    parentIds,
-    state,
-  });
-  if (!owed) return NO_OWED_RESUME_RESETS;
-  return {
-    clear: async () => {
-      try {
-        await syncPauses.clearResumeResets(
-          state.runtime.infra.execSql,
-          snapshot,
-          { stillCurrent: isCurrent },
-        );
-      } catch {
-        state.runtime.util.log(
-          "Sync: failed to clear organization sync resume resets",
-        );
-      }
-    },
-    isResumedParent: (parentId) =>
-      isParentInOrganizations(state, parentId, snapshot),
-    mergeParentIds: (requested) =>
-      mergeResumeResetParentIds(state, requested, snapshot),
-    owed: true,
-  };
-}
 
 function createDiscoveredParentLaneQueuer(input: {
   readonly containerIdsBeforeHydration: ReadonlySet<string>;
@@ -284,6 +185,12 @@ export async function hydrateRemoteContainers(input: {
       },
     },
     childIdsByParentId,
+    ...(resumeResets.owed
+      ? {
+          continueRefusedParent: resumeResets.isResumedParent,
+          onLaneOutcome: resumeResets.recordLaneOutcome,
+        }
+      : {}),
     host,
     isCurrent: input.isCurrent,
     lanes,
@@ -293,11 +200,11 @@ export async function hydrateRemoteContainers(input: {
     unmarkSkippedParentLane,
   });
   const { changedCount } = result;
-  const crawlCurrent =
+  const isStillCurrent = () =>
     canHydrateRemoteContainers(state) && input.isCurrent?.() !== false;
   await finishRemoteHydration({
     changedCount,
-    complete: result.outcome === "complete" && crawlCurrent,
+    complete: result.outcome === "complete" && isStillCurrent(),
     containerIdsBeforeHydration,
     host,
     isCurrent: input.isCurrent,
@@ -305,11 +212,12 @@ export async function hydrateRemoteContainers(input: {
     seenContainerObservations,
     state,
   });
-  // Clear once every resumed-org lane was listed without a transient retryable
-  // failure; a container that failed keying verification ("refused") will not
-  // heal by re-resetting every lane on future ticks.
-  if (result.outcome !== "retry" && crawlCurrent && resumeResets.owed) {
-    await resumeResets.clear();
+  // Clear per resumed organization once the root lane and every lane owned by
+  // that organization drained without a retryable failure; refused pages still
+  // continue to later pages (without advancing watermarks) so paused items on
+  // later pages are discovered before clearing.
+  if (!result.shouldStop && isStillCurrent() && resumeResets.owed) {
+    await resumeResets.clearEligible(isStillCurrent);
   }
   recordReconnectHydrationOutcome({
     manualError,

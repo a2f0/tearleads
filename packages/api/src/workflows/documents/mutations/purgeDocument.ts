@@ -448,7 +448,8 @@ export async function runPurgeDocumentWorkflow(
  *
  * A container created via plain `/containers` has no metadata document rows, so
  * teardown only deletes document rows when present and discards any unconsumed
- * document ID reservation otherwise (keeping snapshotted peer owners intact).
+ * document ID reservation and peer-owner snapshot otherwise (the retired
+ * binding permanently reserves the id).
  * Runs inside the caller's transaction; orphaned blobs start their grace period
  * after reachability locks.
  */
