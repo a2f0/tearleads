@@ -32,7 +32,10 @@ import {
   storeVerifiedAccessManifest,
   storeVerifiedAccessManifestInTransaction,
 } from "./accessManifestStore";
-import { storeDocumentContentKeyBundleInTransaction } from "./documentContentKeyStore";
+import {
+  forgetLatestDocumentContentKeyEpochs,
+  storeDocumentContentKeyBundleInTransaction,
+} from "./documentContentKeyStore";
 
 /** Two stored containers and the unstored link-set manifest of a new document. */
 async function newDocumentFixture() {
@@ -229,6 +232,19 @@ const strayEpoch = (
   targetHash: "1".repeat(64),
 });
 
+/**
+ * Plant an epoch row the way every epoch writer writes one, dropping the
+ * transaction's kept latest row first, so these tests never depend on
+ * nothing having read the latest epoch before the row appears.
+ */
+async function plantStrayEpoch(
+  tx: DatabaseTransaction,
+  row: ReturnType<typeof strayEpoch>,
+) {
+  forgetLatestDocumentContentKeyEpochs(tx);
+  await tx.insert(documentContentKeyEpochs).values(row);
+}
+
 function storedEpochs(documentId: string) {
   return db
     .select({ contentKeyEpoch: documentContentKeyEpochs.contentKeyEpoch })
@@ -250,11 +266,10 @@ for (const asCreate of [false, true]) {
         storeFirstBundle(tx, fixture, {
           asCreate,
           beforeBundle: async () => {
-            await tx
-              .insert(documentContentKeyEpochs)
-              .values(
-                strayEpoch(fixture.documentId, CONTENT_KEY_COMMITMENT_FIXTURE),
-              );
+            await plantStrayEpoch(
+              tx,
+              strayEpoch(fixture.documentId, CONTENT_KEY_COMMITMENT_FIXTURE),
+            );
           },
         }),
       ),
@@ -291,9 +306,10 @@ for (const asCreate of [false, true]) {
         storeFirstBundle(tx, refused, {
           asCreate,
           beforeBundle: async () => {
-            await tx
-              .insert(documentContentKeyEpochs)
-              .values(strayEpoch(refused.documentId, "d".repeat(64)));
+            await plantStrayEpoch(
+              tx,
+              strayEpoch(refused.documentId, "d".repeat(64)),
+            );
           },
         }),
       ),
@@ -313,11 +329,10 @@ for (const asCreate of [false, true]) {
         storeFirstBundle(tx, stale, {
           asCreate,
           beforeBundle: async () => {
-            await tx
-              .insert(documentContentKeyEpochs)
-              .values(
-                strayEpoch(stale.documentId, CONTENT_KEY_COMMITMENT_FIXTURE, 2),
-              );
+            await plantStrayEpoch(
+              tx,
+              strayEpoch(stale.documentId, CONTENT_KEY_COMMITMENT_FIXTURE, 2),
+            );
           },
         }),
       ),
@@ -331,11 +346,10 @@ for (const asCreate of [false, true]) {
         asCreate,
         contentKeyEpoch: 2,
         beforeBundle: async () => {
-          await tx
-            .insert(documentContentKeyEpochs)
-            .values(
-              strayEpoch(rotated.documentId, CONTENT_KEY_COMMITMENT_FIXTURE),
-            );
+          await plantStrayEpoch(
+            tx,
+            strayEpoch(rotated.documentId, CONTENT_KEY_COMMITMENT_FIXTURE),
+          );
         },
       }),
     );

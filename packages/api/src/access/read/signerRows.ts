@@ -1,4 +1,1 @@
-export {
-  loadSignerRow,
-  rememberInsertedUserIdentity,
-} from "../shared/internal/signerRows";
+export { loadSignerRow } from "../shared/internal/signerRows";

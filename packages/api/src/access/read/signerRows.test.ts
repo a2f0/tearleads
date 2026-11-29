@@ -9,8 +9,9 @@ import { bytesToBase64 } from "@tearleads/encoding";
 import { eq, inArray } from "drizzle-orm";
 import { traceDocumentCreate } from "../../../test/helpers/documentCreateTouchFixture";
 import { loadPrincipalStateSigner } from "../shared/internal/principalStateSigner";
+import { rememberInsertedUserIdentity } from "../write/signerRows";
 import { listRegisteredUserIdentityKeys } from "./principalIdentityBundles";
-import { loadSignerRow, rememberInsertedUserIdentity } from "./signerRows";
+import { loadSignerRow } from "./signerRows";
 
 function identityRow(userId: string) {
   return {

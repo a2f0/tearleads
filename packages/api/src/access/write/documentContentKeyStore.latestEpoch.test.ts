@@ -1,0 +1,184 @@
+import { expect, test } from "bun:test";
+import {
+  type DatabaseTransaction,
+  db,
+  withDatabaseStatementCounter,
+} from "@tearleads/api-shared/postgres";
+import {
+  documentContentKeyEpochs,
+  documents,
+} from "@tearleads/api-shared/schema";
+import { eq, getTableColumns } from "drizzle-orm";
+import type { Logger } from "drizzle-orm/logger";
+import {
+  setupDocumentTargets,
+  targetEnvelopes,
+} from "../../../test/helpers/documentContentKeyStoreFixtures";
+import { CONTENT_KEY_COMMITMENT_FIXTURE } from "../../../test/helpers/documentEnvelopeFixture";
+import { lockAccessManifestHeadsForUpdate } from "../read/accessManifestStore";
+import { resolveCurrentDocumentKekTargets } from "../read/documentKekTargets";
+import { loadLatestDocumentContentKeyEpochRow } from "../shared/internal/documentContentKeyBundleReads";
+import { firstDocumentContentKeyEpochSelection } from "../shared/internal/documentContentKeyBundleWrites";
+import {
+  requireAndRefreshCurrentDocumentContentKeyBundle,
+  storeDocumentContentKeyBundle,
+  storeDocumentContentKeyBundleInTransaction,
+} from "./documentContentKeyStore";
+
+const staleHashes = {
+  linkSetManifestHash: "0".repeat(64),
+  targetHash: "1".repeat(64),
+};
+
+/** A document row with its first bundle stored, as a committed create leaves it. */
+async function storedBundleFixture() {
+  const { documentId } = await setupDocumentTargets(2);
+  await db.insert(documents).values({
+    createdByFingerprint: "latest-epoch-fixture",
+    id: documentId,
+    updatedAt: new Date(),
+  });
+  const targets = await resolveCurrentDocumentKekTargets(documentId, db);
+  const input = {
+    documentId,
+    contentKeyCommitment: CONTENT_KEY_COMMITMENT_FIXTURE,
+    contentKeyEpoch: 1,
+    linkSetManifestHash: targets.linkSetManifestHash,
+    targetHash: targets.documentKeyTargetHash,
+    targets: targetEnvelopes(targets),
+  };
+  await storeDocumentContentKeyBundle(input, db);
+  const currentHashes = {
+    linkSetManifestHash: input.linkSetManifestHash,
+    targetHash: input.targetHash,
+  };
+  return { currentHashes, documentId, input };
+}
+
+/** Leave the stored epoch's metadata behind the current targets. */
+async function makeStoredMetadataStale(documentId: string) {
+  await db
+    .update(documentContentKeyEpochs)
+    .set(staleHashes)
+    .where(eq(documentContentKeyEpochs.documentId, documentId));
+}
+
+/**
+ * Run `write` in a transaction that holds the document head for update and
+ * has already read, and so keeps, the latest epoch row; then read it again.
+ */
+async function latestRowAfter(
+  documentId: string,
+  write: (tx: DatabaseTransaction) => Promise<unknown>,
+) {
+  return db.transaction(async (tx) => {
+    await lockAccessManifestHeadsForUpdate("document", [documentId], tx);
+    const before = await loadLatestDocumentContentKeyEpochRow(documentId, tx);
+    const counter = { statements: 0 };
+    await withDatabaseStatementCounter(counter, () =>
+      loadLatestDocumentContentKeyEpochRow(documentId, tx),
+    );
+    expect(counter.statements).toBe(0);
+    await write(tx);
+    return {
+      after: await loadLatestDocumentContentKeyEpochRow(documentId, tx),
+      before,
+    };
+  });
+}
+
+test("a same-epoch metadata refresh drops the kept latest epoch row", async () => {
+  const { currentHashes, documentId, input } = await storedBundleFixture();
+  await makeStoredMetadataStale(documentId);
+  // The same targets at the stored epoch: only the epoch row's hashes change.
+  const { after, before } = await latestRowAfter(documentId, (tx) =>
+    storeDocumentContentKeyBundleInTransaction(input, tx),
+  );
+  expect(before).toMatchObject(staleHashes);
+  expect(after).toMatchObject({ ...currentHashes, contentKeyEpoch: 1 });
+});
+
+test("carrying a stored epoch forward drops the kept latest epoch row", async () => {
+  const { currentHashes, documentId } = await storedBundleFixture();
+  await makeStoredMetadataStale(documentId);
+  const { after, before } = await latestRowAfter(documentId, (tx) =>
+    requireAndRefreshCurrentDocumentContentKeyBundle({
+      contentKeyEpoch: 1,
+      documentId,
+      executor: tx,
+      expectedLinkSetManifestHash: currentHashes.linkSetManifestHash,
+      expectedTargetHash: currentHashes.targetHash,
+    }),
+  );
+  expect(before).toMatchObject(staleHashes);
+  expect(after).toMatchObject({ ...currentHashes, contentKeyEpoch: 1 });
+});
+
+function isLogger(value: unknown): value is Logger {
+  return (
+    typeof value === "object" &&
+    value !== null &&
+    typeof Reflect.get(value, "logQuery") === "function"
+  );
+}
+
+/**
+ * Fail the next latest-epoch select before it is sent, as a dropped
+ * connection would, without aborting the transaction it runs in.
+ */
+function failNextLatestEpochSelect(): () => void {
+  const session: unknown = Reflect.get(db, "session");
+  if (typeof session !== "object" || session === null) {
+    throw new Error("Expected a Drizzle session");
+  }
+  const logger: unknown = Reflect.get(session, "logger");
+  if (!isLogger(logger)) throw new Error("Expected a Drizzle logger");
+  const original = logger.logQuery;
+  let failed = false;
+  logger.logQuery = (sql, params) => {
+    if (
+      !failed &&
+      sql.includes('from "document_content_key_epochs"') &&
+      sql.includes("order by")
+    ) {
+      failed = true;
+      throw new Error("latest epoch read failed");
+    }
+    original.call(logger, sql, params);
+  };
+  return () => {
+    logger.logQuery = original;
+  };
+}
+
+test("a failed latest epoch read is not kept", async () => {
+  const { documentId } = await storedBundleFixture();
+  await db.transaction(async (tx) => {
+    await lockAccessManifestHeadsForUpdate("document", [documentId], tx);
+    const restore = failNextLatestEpochSelect();
+    try {
+      await expect(
+        loadLatestDocumentContentKeyEpochRow(documentId, tx),
+      ).rejects.toThrow("latest epoch read failed");
+    } finally {
+      restore();
+    }
+    // The next reader selects, and its row is the one kept.
+    const counter = { statements: 0 };
+    const rows = await withDatabaseStatementCounter(counter, async () => [
+      await loadLatestDocumentContentKeyEpochRow(documentId, tx),
+      await loadLatestDocumentContentKeyEpochRow(documentId, tx),
+    ]);
+    expect(rows.map((row) => row?.contentKeyEpoch)).toEqual([1, 1]);
+    expect(counter.statements).toBe(1);
+  });
+});
+
+test("the first-epoch insert selects every epoch column in the table's order", async () => {
+  const { input } = await storedBundleFixture();
+  // An insert from a select has no column list of its own. A column added to
+  // the table belongs in the selection at the same position.
+  expect(Object.keys(firstDocumentContentKeyEpochSelection(input))).toEqual(
+    Object.keys(getTableColumns(documentContentKeyEpochs)),
+  );
+});

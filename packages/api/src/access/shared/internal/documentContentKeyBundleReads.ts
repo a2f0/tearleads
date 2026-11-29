@@ -94,7 +94,13 @@ export async function loadLatestDocumentContentKeyEpochRow(
     row = selectLatestDocumentContentKeyEpochRow(documentId, executor);
     rows.set(documentId, row);
   }
-  return row;
+  try {
+    return await row;
+  } catch (error) {
+    // A failed read is not kept: the next reader selects again.
+    if (rows.get(documentId) === row) rows.delete(documentId);
+    throw error;
+  }
 }
 
 /**

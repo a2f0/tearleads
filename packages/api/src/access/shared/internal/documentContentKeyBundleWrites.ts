@@ -83,12 +83,38 @@ export async function insertDocumentContentKeyEpochRow(
 }
 
 /**
+ * What the first-epoch insert selects for each column of
+ * `document_content_key_epochs`. An insert from a select names no columns of
+ * its own: Drizzle requires these keys to be the table's columns, in the
+ * table's order, and refuses to build the statement otherwise, so a column
+ * added to the table must be added here in the same place.
+ */
+export function firstDocumentContentKeyEpochSelection(
+  input: StoreDocumentContentKeyBundleInput,
+) {
+  return {
+    id: sql<string>`gen_random_uuid()`.as("id"),
+    documentId: documents.id,
+    contentKeyEpoch: sql<number>`${input.contentKeyEpoch}::integer`.as(
+      "content_key_epoch",
+    ),
+    linkSetManifestHash: sql<string>`${input.linkSetManifestHash}::text`.as(
+      "link_set_manifest_hash",
+    ),
+    targetHash: sql<string>`${input.targetHash}::text`.as("target_hash"),
+    contentKeyCommitment: sql<string>`${input.contentKeyCommitment}::text`.as(
+      "content_key_commitment",
+    ),
+  };
+}
+
+/**
  * The first epoch row of a document, inserted only while the document has no
  * epoch row at any epoch; null otherwise. One statement decides both, so a
  * create that expects none needs no latest-epoch read, and a document that
  * holds any epoch after all is left to the ordinary path, which reads and
  * plans against what is stored. Selecting from the document's own row gives
- * the insert its one source row; the columns follow the table's order.
+ * the insert its one source row.
  */
 export async function insertFirstDocumentContentKeyEpochRow(
   input: StoreDocumentContentKeyBundleInput,
@@ -100,22 +126,7 @@ export async function insertFirstDocumentContentKeyEpochRow(
     .insert(epochs)
     .select(
       executor
-        .select({
-          id: sql<string>`gen_random_uuid()`.as("id"),
-          documentId: documents.id,
-          contentKeyEpoch: sql<number>`${input.contentKeyEpoch}::integer`.as(
-            "content_key_epoch",
-          ),
-          linkSetManifestHash:
-            sql<string>`${input.linkSetManifestHash}::text`.as(
-              "link_set_manifest_hash",
-            ),
-          targetHash: sql<string>`${input.targetHash}::text`.as("target_hash"),
-          contentKeyCommitment:
-            sql<string>`${input.contentKeyCommitment}::text`.as(
-              "content_key_commitment",
-            ),
-        })
+        .select(firstDocumentContentKeyEpochSelection(input))
         .from(documents)
         .where(
           and(

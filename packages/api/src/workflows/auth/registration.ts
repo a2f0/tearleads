@@ -11,7 +11,7 @@ import {
 import type { RegistrationRequest } from "@tearleads/validators/request";
 import type { RegistrationResponse } from "@tearleads/validators/response";
 import { eq, sql } from "drizzle-orm";
-import { rememberInsertedUserIdentity } from "../../access/read/signerRows";
+import { rememberInsertedUserIdentity } from "../../access/write/signerRows";
 import { reportBackgroundFailure } from "../../diagnostics/reportBackgroundFailure";
 import { readCommitCheckpoint } from "../../documents/commitLsn";
 import {
