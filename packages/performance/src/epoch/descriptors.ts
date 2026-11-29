@@ -36,9 +36,9 @@ export interface MetricDescriptor {
    * Percentage delta below which the metric counts as unchanged, in every
    * comparison, earlier epochs' included. Zero for a count one actor makes
    * the same way every run. Canary and scenario counts vary with how
-   * concurrent startup tasks interleave: a repeat of one revision moved them
-   * 0.04% to 0.5%, and their thresholds are 0.5% to 1.5%. Timings follow
-   * machine load far past their thresholds (measurement-sweep.md).
+   * concurrent startup tasks interleave: each threshold is at least twice
+   * what a repeat of one revision moved its metric (0.04% to 0.5%). Timings
+   * follow machine load far past their thresholds (measurement-sweep.md).
    */
   readonly noiseThresholdPct: number;
   /** Single-snapshot picker for display scorecards. */

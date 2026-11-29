@@ -240,12 +240,49 @@ test("parses sweep options and refuses ones that cannot work", () => {
 });
 
 test("needs a database user only when a suite needs a database", async () => {
-  const { host } = await fakeHost();
+  const { host, runs } = await fakeHost();
   const nameless = { ...host, env: {} };
   expect(await runSweepCommand(["--suite", "canaries"], nameless)).toBe(0);
-  await expect(
-    runSweepCommand(["--suite", "reload"], nameless),
-  ).rejects.toThrow(/--postgres/);
+  expect(runs).toHaveLength(1);
+  // A full sweep learns it before the canaries run, not at the first probe.
+  await expect(runSweepCommand([], nameless)).rejects.toThrow(/--postgres/);
+  expect(runs).toHaveLength(1);
+});
+
+test("a suite that times out or cannot start fails, and the rest still run", async () => {
+  const { host, printed } = await fakeHost();
+  const flaky: SweepHost = {
+    ...host,
+    runSuite: async (run) => {
+      const suite = basename(run.log, ".log");
+      if (suite === "reload") {
+        await writeFile(run.log, "still seeding\n");
+        return { exitCode: null, timedOut: true, wallMs: 2_700_000 };
+      }
+      if (suite === "realtime") throw new Error("spawn failed: EAGAIN");
+      return host.runSuite(run);
+    },
+  };
+
+  expect(
+    await runSweepCommand(
+      ["--suite", "reload", "--suite", "realtime", "--suite", "rotations"],
+      flaky,
+    ),
+  ).toBe(1);
+
+  const manifest = await savedManifest(printed);
+  expect(manifest.suites.map(({ suite, status }) => [suite, status])).toEqual([
+    ["reload", "failed"],
+    ["realtime", "failed"],
+    ["rotations", "passed"],
+  ]);
+  expect(Object.keys(manifest.reports)).toEqual(["rotations"]);
+  const output = printed.join("\n");
+  expect(output).toContain("reload: failed (timed out) after 2700.0 s");
+  expect(output).toContain("still seeding");
+  expect(output).toContain("realtime: failed (spawn failed: EAGAIN)");
+  expect(output).toContain("rerun reload, realtime with --suite");
 });
 
 test("refuses a --postgres value it could not append a database to", async () => {

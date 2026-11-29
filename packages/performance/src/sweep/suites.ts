@@ -38,6 +38,15 @@ export const coreScenarios = [
   "stagedBaseline",
 ] as const;
 
+/** The scratch PostgreSQL database each probe measures against. */
+export const sweepSuiteDatabases: Partial<Record<SweepSuiteName, string>> = {
+  plans: "tearleads_plans_probe",
+  reload: "tearleads_reload_probe",
+  realtime: "tearleads_realtime_probe",
+  rotations: "tearleads_rotations_probe",
+  baselines: "tearleads_baselines_probe",
+};
+
 const captureFlags = [
   "--statements",
   "--param-hash",
@@ -54,12 +63,22 @@ export interface SweepSuitePlan {
   readonly database?: string;
 }
 
+function withDatabase(plan: SweepSuitePlan): SweepSuitePlan {
+  const database = sweepSuiteDatabases[plan.suite];
+  return database === undefined ? plan : { ...plan, database };
+}
+
 /** What a suite reads from the canary run of the same sweep. */
 export interface SweepInputs {
   /** The canary report, for the inventory's ceiling drift. */
   readonly canariesReport?: string;
   /** Every canary's API statements in one capture, for the plan screen. */
   readonly planCapture?: string;
+}
+
+interface MissingSweepInput {
+  readonly suite: SweepSuiteName;
+  readonly missing: string;
 }
 
 /**
@@ -69,9 +88,15 @@ export interface SweepInputs {
 export function planSweepSuite(
   suite: SweepSuiteName,
   inputs: SweepInputs,
-):
-  | SweepSuitePlan
-  | { readonly suite: SweepSuiteName; readonly missing: string } {
+): SweepSuitePlan | MissingSweepInput {
+  const plan = suiteCommand(suite, inputs);
+  return "missing" in plan ? plan : withDatabase(plan);
+}
+
+function suiteCommand(
+  suite: SweepSuiteName,
+  inputs: SweepInputs,
+): SweepSuitePlan | MissingSweepInput {
   const script = `src/${suite}/index.ts`;
   switch (suite) {
     case "canaries":
@@ -87,7 +112,6 @@ export function planSweepSuite(
         suite,
         script,
         args: ["--capture", inputs.planCapture, "--limit", "25"],
-        database: "tearleads_plans_probe",
       };
     case "scenarios":
       return {
@@ -103,28 +127,24 @@ export function planSweepSuite(
         suite,
         script,
         args: ["--documents", "10,100", "--samples", "2", "--peer-edits", "3"],
-        database: "tearleads_reload_probe",
       };
     case "realtime":
       return {
         suite,
         script,
         args: ["--sizes", "100", "--samples", "3"],
-        database: "tearleads_realtime_probe",
       };
     case "rotations":
       return {
         suite,
         script,
         args: ["--rotations", "1,4", "--depth", "3", "--samples", "1"],
-        database: "tearleads_rotations_probe",
       };
     case "baselines":
       return {
         suite,
         script,
         args: ["--sizes-mb", "1,5", "--chunk-mb", "6", "--samples", "1"],
-        database: "tearleads_baselines_probe",
       };
   }
 }

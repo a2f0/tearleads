@@ -19,6 +19,8 @@ ONLY` transaction. It ranks statements by their normalized text and explains
 the first raw statement recorded for each: normalizing collapses a
 `values ($1, $2, $3)` row to one placeholder and joins a `--` comment to the
 lines after it, so the normalized text of such a statement does not parse.
+The report's statement column shows the normalized text; to plan one by hand,
+take the raw statement from the capture.
 
 - Pass `--limit <n>` (default 20, max 200) to bound how many distinct queries
   are explained.

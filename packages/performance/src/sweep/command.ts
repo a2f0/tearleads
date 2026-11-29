@@ -13,6 +13,7 @@ import {
   planSweepSuite,
   type SweepInputs,
   type SweepSuiteName,
+  sweepSuiteDatabases,
   sweepSuiteNames,
 } from "./suites";
 
@@ -127,7 +128,7 @@ function namedServer(option: string): string {
   return option.replace(/\/+$/u, "");
 }
 
-/** `postgres://user@host:port`, asked for only by a suite with a database. */
+/** `postgres://user@host:port`, needed only when a chosen suite has a database. */
 function postgresServer(
   option: string | undefined,
   env: Readonly<Record<string, string | undefined>>,
@@ -168,8 +169,8 @@ const defaultHost: SweepHost = {
 
 interface SuiteContext {
   readonly host: SweepHost;
-  /** The scratch databases' server, resolved when a suite first needs it. */
-  readonly server: () => string;
+  /** The scratch databases' server; absent when no chosen suite has one. */
+  readonly server: string | undefined;
   /** Where this sweep keeps its logs and its combined capture. */
   readonly logs: string;
 }
@@ -189,7 +190,7 @@ async function runSuite(
     command: [plan.script, ...plan.args],
     env: suiteEnvironment(
       host.env,
-      plan.database === undefined ? undefined : `${server()}/${plan.database}`,
+      plan.database === undefined ? undefined : `${server}/${plan.database}`,
     ),
     log,
     timeoutMs: suiteTimeoutMs,
@@ -210,13 +211,47 @@ async function runSuite(
   return { ...record, status: "passed", report };
 }
 
+/**
+ * A suite that could not be started, or whose log could not be read, has
+ * failed like one that exited nonzero: the sweep goes on to the others and
+ * still saves its manifest.
+ */
+async function runSuiteOrFail(
+  context: SuiteContext,
+  suite: SweepSuiteName,
+  inputs: SweepInputs,
+): Promise<SweepSuiteResult> {
+  try {
+    return await runSuite(context, suite, inputs);
+  } catch (error) {
+    return {
+      suite,
+      status: "failed",
+      args: [],
+      exitCode: null,
+      wallMs: 0,
+      log: resolve(context.logs, `${suite}.log`),
+      reason: error instanceof Error ? error.message : String(error),
+    };
+  }
+}
+
+/** The end of a failed suite's log, or nothing when it never wrote one. */
+async function failureTail(log: string): Promise<string> {
+  try {
+    return `\n${await logTail(log)}`;
+  } catch {
+    return "";
+  }
+}
+
 async function describeResult(result: SweepSuiteResult): Promise<string> {
   if (result.status === "skipped")
     return `${result.suite}: skipped, ${result.reason}`;
   const seconds = (result.wallMs / 1000).toFixed(1);
   if (result.status === "passed")
     return `${result.suite}: passed in ${seconds} s, ${result.report}`;
-  return `${result.suite}: failed (${result.reason}) after ${seconds} s, log ${result.log}\n${await logTail(result.log)}`;
+  return `${result.suite}: failed (${result.reason}) after ${seconds} s, log ${result.log}${await failureTail(result.log)}`;
 }
 
 /** The inputs `next` reads: the plan screen needs the canaries' statements in one capture. */
@@ -257,19 +292,21 @@ export async function runSweepCommand(
     host.print(sweepUsage);
     return 0;
   }
-  // Checked before anything runs, though only a probe needs the server.
+  // Before anything runs: a sweep that found its server unusable at the
+  // first probe would have spent the canaries and saved no manifest.
   if (options.postgres !== undefined) namedServer(options.postgres);
+  const server = options.suites.some(
+    (suite) => sweepSuiteDatabases[suite] !== undefined,
+  )
+    ? postgresServer(options.postgres, host.env)
+    : undefined;
   const runId = crypto.randomUUID();
   const startedAt = new Date().toISOString();
   const source = host.source();
   const logs = await privateDirectory(
     resolve(host.reportDirectory, `sweep-${runId}`),
   );
-  const context: SuiteContext = {
-    host,
-    server: () => postgresServer(options.postgres, host.env),
-    logs,
-  };
+  const context: SuiteContext = { host, server, logs };
   const results: SweepSuiteResult[] = [];
   const reports: Partial<Record<SweepSuiteName, string>> = {};
   let inputs: SweepInputs =
@@ -279,7 +316,7 @@ export async function runSweepCommand(
 
   for (const suite of options.suites) {
     inputs = await inputsAfter(inputs, suite, logs);
-    const result = await runSuite(context, suite, inputs);
+    const result = await runSuiteOrFail(context, suite, inputs);
     results.push(result);
     host.print(await describeResult(result));
     if (result.status !== "passed") continue;
