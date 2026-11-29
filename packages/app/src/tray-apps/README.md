@@ -24,7 +24,8 @@ switch. This folder supplies the apps:
 - [`AppSystemTray.tsx`](AppSystemTray.tsx) — the tray the windowed footer and
   routed taskbar render, with a Settings item in each app's menu.
 - One folder per tray app: [`theme/`](theme/),
-  [`navigation-mode/`](navigation-mode/), [`pair-device/`](pair-device/),
+  [`navigation-mode/`](navigation-mode/),
+  [`keyboard-shortcuts/`](keyboard-shortcuts/), [`pair-device/`](pair-device/),
   [`sync-status/`](sync-status/), and [`network-control/`](network-control/).
   **Pair Device** reveals the active identity's recovery QR code behind the
   same typed acknowledgement and privacy-hide guards as Identity Manager, and

@@ -79,7 +79,10 @@ test("a listing that settles a request never joins one sent before it", async ()
     ...nullContainerDocumentWatermarks,
     containerId: CONTAINER_ID,
     replaceDocumentLinksBatch: async () => {},
-    upsertDiscoveredDocuments: async () => [],
+    upsertDiscoveredDocuments: async () => ({
+      deferredDocumentIds: new Set(),
+      summaries: [],
+    }),
   } as ContainerDocumentDiscoveryLane;
   const discover = () =>
     discoverContainerDocumentLanes({

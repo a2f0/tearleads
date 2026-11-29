@@ -63,3 +63,31 @@ test("unmarking a skipped unlisted child lane allows parent discovery to re-queu
   queueParentLane("unlisted-child");
   expect(lanes).toEqual([{ parentId: "unlisted-child" }]);
 });
+
+test("forced root and session-root child verification append unwatermarked full listings", () => {
+  const { lanes } = createContainerParentHydrationQueue({
+    containerIds: ["session-root", "other-parent"],
+    forceFullChildParentId: "session-root",
+    forceFullRootListing: true,
+    parentIds: [null, "session-root", "other-parent"],
+  });
+
+  expect(lanes).toEqual([
+    { parentId: null },
+    {
+      membershipOnly: true,
+      parentId: null,
+      rootMembershipSweepId: 1,
+      skipWatermarkWrite: true,
+      watermark: null,
+    },
+    { parentId: "session-root" },
+    {
+      membershipOnly: true,
+      parentId: "session-root",
+      skipWatermarkWrite: true,
+      watermark: null,
+    },
+    { parentId: "other-parent" },
+  ]);
+});

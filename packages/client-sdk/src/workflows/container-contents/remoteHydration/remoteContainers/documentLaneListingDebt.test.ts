@@ -152,6 +152,7 @@ async function crawl(
         ...(container.systemSlot ? { parentId: container.parentId } : {}),
         rootContainerId: "fixture-root",
         rootCreateManifestHash: "fixture-root-genesis",
+        rootCreateSignerUserId: "fixture-user",
         rootMetadataDocumentId: "fixture-root-metadata",
         systemSlot: container.systemSlot ?? null,
       });

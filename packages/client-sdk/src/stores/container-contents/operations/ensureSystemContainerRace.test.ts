@@ -9,6 +9,7 @@ import type { ExecSql } from "../../../data/sqlite/sqlSchema";
 import type { ContainerContentsPersistence } from "../../../workflows/container-contents/containerPersistence";
 import { createContainerMetadataDocument } from "../../../workflows/container-contents/metadata/containerMetadataDocument";
 import type { ContainerState } from "../../../workflows/container-contents/remoteHydration";
+import { rememberDestinationRole } from "../../../workflows/container-contents/remoteHydration/destination/destinationRoleCache";
 import { reconcileLocalOnlySystemContainers } from "../../../workflows/container-contents/remoteHydration/reconciliation";
 import {
   createContainerContentsStoreState,
@@ -20,6 +21,24 @@ import { ensureSystemContainer } from "./index";
 
 const SYSTEM_SLOT =
   "sys_v1_bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb" as ContainerSystemSlot;
+
+function seedVerifiedRole(
+  execSql: ExecSql,
+  container: ContainerState["container"],
+  rootContainerId: string,
+) {
+  rememberDestinationRole(execSql, container, {
+    createSignerUserId: "user-id",
+    metadataDocumentId:
+      container.metadataDocumentId ?? `${container.id}-metadata`,
+    parentId: container.parentId,
+    rootContainerId,
+    rootCreateManifestHash: `${rootContainerId}-genesis`,
+    rootCreateSignerUserId: "user-id",
+    rootMetadataDocumentId: `${rootContainerId}-metadata`,
+    systemSlot: container.systemSlot,
+  });
+}
 
 async function containerState(input: {
   id: string;
@@ -160,6 +179,16 @@ test("a late local system create collapses into a remotely hydrated slot", async
     },
   });
   state = createContainerContentsStoreState(runtime, persistence);
+  seedVerifiedRole(
+    runtime.infra.execSql,
+    remoteRoot.container,
+    remoteRoot.container.id,
+  );
+  seedVerifiedRole(
+    runtime.infra.execSql,
+    remoteSystem.container,
+    remoteRoot.container.id,
+  );
   state.containersById.set(localRoot.container.id, localRoot);
   updateContainerContentsSnapshot(state);
   const scheduleSyncCalls: string[] = [];
@@ -255,6 +284,7 @@ test("system-container promotion stops when icon persistence observes deletion",
     },
   });
   const state = createContainerContentsStoreState(runtime, persistence);
+  seedVerifiedRole(runtime.infra.execSql, root.container, root.container.id);
   state.containersById.set(root.container.id, root);
   state.containersById.set(system.container.id, system);
   updateContainerContentsSnapshot(state);
@@ -387,6 +417,16 @@ test("a root-first late create rebases before its remote system slot arrives", a
       },
     });
     state = createContainerContentsStoreState(runtime, persistence);
+    seedVerifiedRole(
+      runtime.infra.execSql,
+      remoteRoot.container,
+      remoteRoot.container.id,
+    );
+    seedVerifiedRole(
+      runtime.infra.execSql,
+      remoteSystem.container,
+      remoteRoot.container.id,
+    );
     state.containersById.set(localRoot.container.id, localRoot);
     updateContainerContentsSnapshot(state);
     const scheduleSyncCalls: string[] = [];

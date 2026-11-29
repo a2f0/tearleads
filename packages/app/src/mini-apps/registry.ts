@@ -14,6 +14,7 @@ import { OrgManagerApp } from "./org-manager/OrgManagerApp";
 import { RootApp } from "./root/RootApp";
 import { SearchApp } from "./search/SearchApp";
 import { SettingsApp } from "./settings/SettingsApp";
+import { MINI_APP_KEYBOARD_SHORTCUTS } from "./shared/miniAppKeyboardShortcuts";
 import { SharedWithMeApp } from "./shared-with-me/SharedWithMeApp";
 import { SystemMonitorApp } from "./system-monitor/SystemMonitorApp";
 import type { MiniAppDefinition, MiniAppId } from "./types";
@@ -33,6 +34,7 @@ export const MINI_APPS: Readonly<Record<MiniAppId, MiniAppDefinition>> = {
     startMenuVisibility: "hidden",
     createComponent: () => ContactsApp,
     icon: MINI_APP_ICONS.contacts,
+    keyboardShortcuts: MINI_APP_KEYBOARD_SHORTCUTS.contacts,
     title: MINI_APP_TITLES.contacts,
   },
   "display-properties": {
@@ -47,6 +49,7 @@ export const MINI_APPS: Readonly<Record<MiniAppId, MiniAppDefinition>> = {
     createComponent: () => ExplorerApp,
     icon: MINI_APP_ICONS.explorer,
     initialShowSidebar: false,
+    keyboardShortcuts: MINI_APP_KEYBOARD_SHORTCUTS.explorer,
     title: MINI_APP_TITLES.explorer,
   },
   "identity-manager": {
@@ -58,6 +61,7 @@ export const MINI_APPS: Readonly<Record<MiniAppId, MiniAppDefinition>> = {
     startMenuVisibility: "hidden",
     createComponent: () => createNotesWindowComponent(),
     icon: MINI_APP_ICONS.notes,
+    keyboardShortcuts: MINI_APP_KEYBOARD_SHORTCUTS.notes,
     title: MINI_APP_TITLES.notes,
   },
   "org-manager": {
@@ -74,6 +78,7 @@ export const MINI_APPS: Readonly<Record<MiniAppId, MiniAppDefinition>> = {
     createComponent: () => SearchApp,
     icon: MINI_APP_ICONS.search,
     initialShowSidebar: false,
+    keyboardShortcuts: MINI_APP_KEYBOARD_SHORTCUTS.search,
     title: MINI_APP_TITLES.search,
   },
   "shared-with-me": {

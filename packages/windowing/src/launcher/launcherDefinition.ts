@@ -1,5 +1,6 @@
 import type { ComponentType } from "react";
 import type { WindowingIcon } from "../icons/windowingIcon";
+import type { KeyboardShortcutEntry } from "../keyboard/keyboardShortcuts";
 import type { WindowSize } from "../window/WindowStateProvider";
 
 /** One app a launcher opens: in a window, or as the routed shell's page. */
@@ -22,6 +23,12 @@ export interface MiniAppDefinition {
    * the sidebar hidden.
    */
   initialShowSidebar?: boolean | undefined;
+  /**
+   * Keyboard shortcuts specific to this mini-app. Shown as the leading
+   * "Current app" section in {@link KeyboardShortcutsButton} while this app
+   * is active.
+   */
+  keyboardShortcuts?: ReadonlyArray<KeyboardShortcutEntry> | undefined;
   /** Initial Start menu visibility. Defaults to visible. Pinned entries stay visible. */
   startMenuVisibility?: "visible" | "hidden" | "pinned" | undefined;
   /** The window title and routed content heading. */

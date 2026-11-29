@@ -92,7 +92,10 @@ async function reconciliationFixture() {
         containerId: "local-root",
         domainScope: createDomainScope(),
       },
-      util: { log: () => undefined },
+      util: {
+        log: () => undefined,
+        reportSecurityIncident: async () => undefined,
+      },
     },
   } as unknown as RemoteContainerHydrationState;
 
@@ -115,17 +118,18 @@ async function reconciliationFixture() {
     parentId: null,
     remote: true,
   });
-  // The root was verified on hydration: its create was signed by the session
-  // user, which is what lets it absorb pre-login local roots at all.
-  rememberDestinationRole(state.runtime.infra.execSql, remoteRoot.container, {
-    createSignerUserId: "user-1",
-    rootContainerId: "fixture-root",
-    rootCreateManifestHash: "fixture-root-genesis",
-    rootMetadataDocumentId: "fixture-root-metadata",
-    metadataDocumentId: "remote-root-metadata",
-    parentId: null,
-    systemSlot: null,
-  });
+  const seedOwnRole = (container: ContainerState["container"]) =>
+    rememberDestinationRole(state.runtime.infra.execSql, container, {
+      createSignerUserId: "user-1",
+      metadataDocumentId: `${container.id}-metadata`,
+      parentId: container.parentId,
+      rootContainerId: "remote-root",
+      rootCreateManifestHash: "fixture-root-genesis",
+      rootCreateSignerUserId: "user-1",
+      rootMetadataDocumentId: "fixture-root-metadata",
+      systemSlot: container.systemSlot,
+    });
+  seedOwnRole(remoteRoot.container);
   const remoteSystem = await containerState({
     id: "remote-contacts",
     organizationId: ORGANIZATION_ID,
@@ -133,6 +137,7 @@ async function reconciliationFixture() {
     remote: true,
     systemSlot: SYSTEM_SLOT,
   });
+  seedOwnRole(remoteSystem.container);
   for (const container of [localRoot, localSystem, remoteRoot]) {
     state.containersById.set(container.container.id, container);
   }

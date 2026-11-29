@@ -12,6 +12,7 @@ import {
   clearDocumentPlacementsForRemoteReset,
   clearDormantContainerMetadataForRemoteReset,
   clearRemoteResetSyncCursors,
+  clearVerifiedSessionRolesForRemoteReset,
   queueContainerCreatesForRemoteReset,
   resetContainerServerIdentity,
 } from "../container-contents/remoteReset/containerRemoteReset";
@@ -67,6 +68,7 @@ async function clearRemoteSyncStateInTransaction(input: {
   // Forget what the server told this device about the organization.
   await clearOrganizationReadModelsForRemoteReset(tx, organizationId);
   await clearDormantContainerMetadataForRemoteReset(tx, organizationId);
+  await clearVerifiedSessionRolesForRemoteReset(tx, organizationId);
   await deleteVerifiedManifestBundlesForOrganization(tx, organizationId);
   await clearDocumentDiscoveryEvidenceOnRemoteReset(tx, {
     containerIds: snapshot.containerIds,
