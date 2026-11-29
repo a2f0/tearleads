@@ -9,6 +9,7 @@ import {
 } from "app/continuity";
 import type { CommandInput } from "../cliContext";
 import { legalTermsAgreement } from "../legalTerms";
+import { plural } from "../plural";
 import { resolveSeedAccount } from "../seedAccount";
 import { createSeedRun, seedContinuityDocument } from "../seedDocument";
 import { type SeededFolders, seedFolders } from "../seedFolders";
@@ -32,10 +33,6 @@ function seedRequestedRoster(
       signingPrivateKey,
     }),
   );
-}
-
-function plural(count: number, noun: string) {
-  return `${count} ${count === 1 ? noun : `${noun}s`}`;
 }
 
 function reportSeed(

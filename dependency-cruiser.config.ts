@@ -56,6 +56,7 @@ const leafSupportSourceRoots = [
   sourceRoot.loro,
   sourceRoot.encoding,
   sourceRoot.keepass,
+  sourceRoot.matrixSecrets,
   sourceRoot.diagnostics,
   sourceRoot.validators,
   sourceRoot.sqliteInstance,
@@ -341,6 +342,11 @@ const corePackageRules = [
     "keepass-stays-leaf",
     sourceRoot.keepass,
     "The KeePass reader only decodes .kdbx files into plain records and must not depend on other source packages, so it can be removed or reused on its own.",
+  ),
+  leafPackageRule(
+    "matrix-secrets-stays-leaf",
+    sourceRoot.matrixSecrets,
+    "The matrix-secrets reader only reads a secrets folder into plain records and must not depend on other source packages, so it can be removed or reused on its own.",
   ),
   leafPackageRule(
     "sqlite-instance-stays-leaf",
