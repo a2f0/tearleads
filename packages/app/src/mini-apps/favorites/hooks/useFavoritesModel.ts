@@ -44,7 +44,6 @@ import { unknownErrorMessage } from "../../../utils/unknownErrorMessage";
 import { useMiniAppBusActions } from "../../bus";
 import { getNextSharedItemSort } from "../../shared/explorer-items/itemColumnIds";
 import {
-  documentSummaryToFavoriteRow,
   type FavoriteDocumentRow,
   resolveFavoriteItemRows,
   sortFavoriteItemRows,
@@ -53,6 +52,7 @@ import {
   INITIAL_FAVORITES_DOCUMENT_LOAD_STATE,
   transitionFavoritesDocumentLoadState,
 } from "../model/favoritesLoadMachine";
+import { loadVisibleFavoriteDocumentRows } from "./resolveFavoriteDocuments";
 
 const DOCUMENT_SUBSCRIPTION_FLUSH_MS = 150;
 
@@ -72,67 +72,6 @@ export interface FavoritesModel {
   readonly rows: ReadonlyArray<ContainerItemRow>;
   readonly sort: ContainerItemSort;
   readonly toggleSort: (key: ContainerItemSortKey) => void;
-}
-
-async function loadFavoriteDocumentRows(params: {
-  readonly documentQueries: ContainerDocumentQueries;
-  readonly localIds: ReadonlyArray<string>;
-  readonly nodesById: ReadonlyMap<string, ContainerNode>;
-}): Promise<ReadonlyMap<string, FavoriteDocumentRow>> {
-  const { documentQueries, localIds, nodesById } = params;
-  const loaded = await Promise.all(
-    localIds.map(async (localId) => {
-      const summary = await documentQueries.loadDocumentSummary(localId, {
-        requireHydrated: true,
-      });
-      if (!summary) {
-        return null;
-      }
-      const syncState = await documentQueries.loadDocumentSyncState(localId);
-      return { summary, syncState };
-    }),
-  );
-
-  const present = loaded.filter(
-    (entry): entry is NonNullable<typeof entry> => entry !== null,
-  );
-  const unplacedDocumentIds = present
-    .filter(
-      (entry) =>
-        entry.summary.containerId === null && entry.summary.documentId !== null,
-    )
-    .map((entry) => entry.summary.documentId)
-    .filter((id): id is string => id !== null);
-
-  const linkedByDocId =
-    unplacedDocumentIds.length > 0
-      ? await documentQueries.listLinkedContainerIdsByDocumentIds(
-          unplacedDocumentIds,
-        )
-      : new Map<string, ReadonlyArray<string>>();
-
-  const result = new Map<string, FavoriteDocumentRow>();
-  for (const { summary, syncState } of present) {
-    let resolvedContainerId = summary.containerId;
-    if (resolvedContainerId === null && summary.documentId !== null) {
-      const linkedIds = linkedByDocId.get(summary.documentId) ?? [];
-      resolvedContainerId =
-        linkedIds.find((candidateId) => nodesById.has(candidateId)) ??
-        linkedIds[0] ??
-        null;
-    }
-
-    result.set(
-      summary.id,
-      documentSummaryToFavoriteRow({
-        containerId: resolvedContainerId,
-        summary,
-        syncState,
-      }),
-    );
-  }
-
-  return result;
 }
 
 function useFavoriteDocumentRevision(
@@ -177,30 +116,47 @@ function useFavoriteDocumentRevision(
 }
 
 function useResolvedFavoriteDocuments(params: {
+  readonly currentOrganizationId: string | null;
   readonly dbStatus: string;
   readonly documentLocalIds: ReadonlyArray<string>;
   readonly documentQueries: ContainerDocumentQueries;
+  readonly domainScope: DomainScope;
   readonly logError: (message: string, error: unknown) => void;
-  readonly nodesById: ReadonlyMap<string, ContainerNode>;
   readonly revision: number;
+  readonly visibleContainerIds: ReadonlySet<string>;
 }) {
   const {
+    currentOrganizationId,
     dbStatus,
     documentLocalIds,
     documentQueries,
+    domainScope,
     logError,
-    nodesById,
     revision,
+    visibleContainerIds,
   } = params;
   const [loadState, dispatch] = useReducer(
     transitionFavoritesDocumentLoadState,
     INITIAL_FAVORITES_DOCUMENT_LOAD_STATE,
   );
   const requestIdRef = useRef(0);
-  const nodesByIdRef = useRef(nodesById);
-  nodesByIdRef.current = nodesById;
+  const previousScopeRef = useRef({
+    currentOrganizationId,
+    documentQueries,
+    domainScope,
+  });
 
   useEffect(() => {
+    const scopeChanged =
+      previousScopeRef.current.domainScope !== domainScope ||
+      previousScopeRef.current.documentQueries !== documentQueries ||
+      previousScopeRef.current.currentOrganizationId !== currentOrganizationId;
+    previousScopeRef.current = {
+      currentOrganizationId,
+      documentQueries,
+      domainScope,
+    };
+
     if (documentLocalIds.length === 0 || dbStatus !== "ready") {
       requestIdRef.current += 1;
       dispatch({ type: "reset" });
@@ -210,12 +166,13 @@ function useResolvedFavoriteDocuments(params: {
     let cancelled = false;
     const requestId = requestIdRef.current + 1;
     requestIdRef.current = requestId;
-    dispatch({ requestId, type: "start" });
+    dispatch({ requestId, type: scopeChanged ? "restart" : "start" });
 
-    void loadFavoriteDocumentRows({
+    void loadVisibleFavoriteDocumentRows({
+      currentOrganizationId,
       documentQueries,
       localIds: documentLocalIds,
-      nodesById: nodesByIdRef.current,
+      visibleContainerIds,
     })
       .then((documentsByLocalId) => {
         if (!cancelled && requestIdRef.current === requestId) {
@@ -236,7 +193,16 @@ function useResolvedFavoriteDocuments(params: {
     return () => {
       cancelled = true;
     };
-  }, [dbStatus, documentLocalIds, documentQueries, logError, revision]);
+  }, [
+    currentOrganizationId,
+    dbStatus,
+    documentLocalIds,
+    documentQueries,
+    domainScope,
+    logError,
+    revision,
+    visibleContainerIds,
+  ]);
 
   return loadState;
 }
@@ -271,6 +237,19 @@ function useFavoritesContainerContext(appData: RuntimeSnapshot) {
     () => new Map(visibleNodes.map((node) => [node.id, node])),
     [visibleNodes],
   );
+  const visibleContainerIdsKey = useMemo(
+    () => Array.from(nodesById.keys()).sort().join("\u0000"),
+    [nodesById],
+  );
+  const visibleContainerIds = useMemo(
+    () =>
+      new Set(
+        visibleContainerIdsKey.length > 0
+          ? visibleContainerIdsKey.split("\u0000")
+          : [],
+      ),
+    [visibleContainerIdsKey],
+  );
   const contactsContainerId = getExplorerSystemContainerId(
     visibleNodes,
     contactsSystemSlot,
@@ -294,6 +273,7 @@ function useFavoritesContainerContext(appData: RuntimeSnapshot) {
     containersReady: containerSnapshot.ready,
     currentSelfContactLocalId,
     nodesById,
+    visibleContainerIds,
   };
 }
 
@@ -305,26 +285,33 @@ function useFavoritesActions(params: {
 }) {
   const { bumpRevision, logError, refreshContainers, removeFavorite } = params;
   const { openMiniApp } = useMiniAppBusActions();
+  const [refreshingContainers, setRefreshingContainers] = useState(false);
+  const refreshRunRef = useRef(0);
+  const mountedRef = useRef(true);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      refreshRunRef.current += 1;
+    };
+  }, []);
 
   const openItem = useCallback(
     (row: ContainerItemRow) => {
-      if (row.itemKind === "container") {
-        openMiniApp({
-          appId: "explorer",
-          pathSegments: ["items", row.id],
-        });
-        return;
-      }
-
-      openMiniApp({
-        appId: "explorer",
-        pathSegments: [
-          "containers",
-          explorerDocumentRouteContainerId(row.containerId),
-          "documents",
-          row.localId,
-        ],
-      });
+      openMiniApp(
+        row.itemKind === "container"
+          ? { appId: "explorer", pathSegments: ["items", row.id] }
+          : {
+              appId: "explorer",
+              pathSegments: [
+                "containers",
+                explorerDocumentRouteContainerId(row.containerId),
+                "documents",
+                row.localId,
+              ],
+            },
+      );
     },
     [openMiniApp],
   );
@@ -352,12 +339,27 @@ function useFavoritesActions(params: {
 
   const refresh = useCallback(() => {
     bumpRevision();
-    void refreshContainers().catch((error: unknown) => {
-      logError("Favorites: failed to refresh containers.", error);
-    });
+    const runId = refreshRunRef.current + 1;
+    refreshRunRef.current = runId;
+    setRefreshingContainers(true);
+    void refreshContainers()
+      .catch((error: unknown) => {
+        logError("Favorites: failed to refresh containers.", error);
+      })
+      .finally(() => {
+        if (mountedRef.current && refreshRunRef.current === runId) {
+          setRefreshingContainers(false);
+        }
+      });
   }, [bumpRevision, logError, refreshContainers]);
 
-  return { openContainingFolder, openItem, refresh, removeFavoriteItem };
+  return {
+    isRefreshingContainers: refreshingContainers,
+    openContainingFolder,
+    openItem,
+    refresh,
+    removeFavoriteItem,
+  };
 }
 
 function useFavoriteTargetSummary(
@@ -380,6 +382,46 @@ function useFavoriteTargetSummary(
   return { documentLocalIds, hasContainerFavorites };
 }
 
+function useSortedFavoriteRows(input: {
+  readonly currentSelfContactLocalId: string | null;
+  readonly currentSigningFingerprint: string | null;
+  readonly currentUserId: string | null;
+  readonly documentsByLocalId: ReadonlyMap<string, FavoriteDocumentRow>;
+  readonly favorites: ReturnType<typeof useFavorites>["favorites"];
+  readonly nodesById: ReadonlyMap<string, ContainerNode>;
+}) {
+  const [sort, setSort] = useState<ContainerItemSort>({
+    direction: "asc",
+    key: "name",
+  });
+  const toggleSort = useCallback((key: ContainerItemSortKey) => {
+    setSort((current) => getNextSharedItemSort(current, key));
+  }, []);
+
+  const rows = useMemo(() => {
+    const resolved = resolveFavoriteItemRows({
+      documentsByLocalId: input.documentsByLocalId,
+      favorites: input.favorites,
+      nodesById: input.nodesById,
+    });
+    return sortFavoriteItemRows(resolved, sort, {
+      currentSelfContactLocalId: input.currentSelfContactLocalId,
+      currentSigningFingerprint: input.currentSigningFingerprint,
+      currentUserId: input.currentUserId,
+    });
+  }, [
+    input.currentSelfContactLocalId,
+    input.currentSigningFingerprint,
+    input.currentUserId,
+    input.documentsByLocalId,
+    input.favorites,
+    input.nodesById,
+    sort,
+  ]);
+
+  return { rows, sort, toggleSort };
+}
+
 export function useFavoritesModel(): FavoritesModel {
   const appData = useTearleadsRuntime();
   const { favorites, removeFavorite } = useFavorites();
@@ -388,6 +430,7 @@ export function useFavoritesModel(): FavoritesModel {
     containersReady,
     currentSelfContactLocalId,
     nodesById,
+    visibleContainerIds,
   } = useFavoritesContainerContext(appData);
   const documentQueries = useDomainDocumentQueries(appData);
   const documentAvatarSource = useDocumentAvatarSource(
@@ -402,44 +445,26 @@ export function useFavoritesModel(): FavoritesModel {
     appData.infra.dbStatus,
   );
   const documentLoadState = useResolvedFavoriteDocuments({
+    currentOrganizationId: appData.auth.organizationId ?? null,
     dbStatus: appData.infra.dbStatus,
     documentLocalIds,
     documentQueries,
+    domainScope: appData.state.domainScope,
     logError: appData.util.logError,
-    nodesById,
     revision,
+    visibleContainerIds,
   });
 
-  const [sort, setSort] = useState<ContainerItemSort>({
-    direction: "asc",
-    key: "name",
-  });
-  const toggleSort = useCallback((key: ContainerItemSortKey) => {
-    setSort((current) => getNextSharedItemSort(current, key));
-  }, []);
-
-  const rows = useMemo(() => {
-    const resolved = resolveFavoriteItemRows({
-      documentsByLocalId: documentLoadState.documentsByLocalId,
-      favorites,
-      nodesById,
-    });
-    return sortFavoriteItemRows(resolved, sort, {
-      currentSelfContactLocalId,
-      currentSigningFingerprint: appData.crypto.signingFingerprint,
-      currentUserId: appData.auth.userId,
-    });
-  }, [
-    appData.auth.userId,
-    appData.crypto.signingFingerprint,
+  const { rows, sort, toggleSort } = useSortedFavoriteRows({
     currentSelfContactLocalId,
-    documentLoadState.documentsByLocalId,
+    currentSigningFingerprint: appData.crypto.signingFingerprint,
+    currentUserId: appData.auth.userId,
+    documentsByLocalId: documentLoadState.documentsByLocalId,
     favorites,
     nodesById,
-    sort,
-  ]);
+  });
 
-  const actions = useFavoritesActions({
+  const { isRefreshingContainers, ...actions } = useFavoritesActions({
     bumpRevision,
     logError: appData.util.logError,
     refreshContainers: containerStore.refresh,
@@ -463,7 +488,8 @@ export function useFavoritesModel(): FavoritesModel {
       documentLoadState.status === "error" ? documentLoadState.message : null,
     isLoading:
       (hasContainerFavorites && !containersReady) || waitingForDocuments,
-    isRefreshing: documentLoadState.status === "loading",
+    isRefreshing:
+      documentLoadState.status === "loading" || isRefreshingContainers,
     online: appData.state.online,
     rows,
     sort,

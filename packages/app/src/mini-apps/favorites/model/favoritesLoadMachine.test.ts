@@ -19,7 +19,7 @@ const docRow: FavoriteDocumentRow = {
 };
 
 describe("favoritesLoadMachine", () => {
-  test("tracks initial load, stale-while-revalidate refresh, and rejects stale request ids", () => {
+  test("tracks initial load, stale-while-revalidate refresh, error recovery, and scope restart", () => {
     const loading1 = transitionFavoritesDocumentLoadState(
       INITIAL_FAVORITES_DOCUMENT_LOAD_STATE,
       { requestId: 1, type: "start" },
@@ -47,15 +47,6 @@ describe("favoritesLoadMachine", () => {
       expect(loading2.documentsByLocalId.size).toBe(1);
     }
 
-    // Stale completion for request 1 is ignored.
-    expect(
-      transitionFavoritesDocumentLoadState(loading2, {
-        documentsByLocalId: new Map(),
-        requestId: 1,
-        type: "resolve",
-      }),
-    ).toBe(loading2);
-
     const failed2 = transitionFavoritesDocumentLoadState(loading2, {
       message: "SQLite busy",
       requestId: 2,
@@ -68,9 +59,91 @@ describe("favoritesLoadMachine", () => {
       status: "error",
     });
 
-    const reset = transitionFavoritesDocumentLoadState(failed2, {
+    // Retry via start from error retains previous rows and settled flag.
+    const retry3 = transitionFavoritesDocumentLoadState(failed2, {
+      requestId: 3,
+      type: "start",
+    });
+    expect(retry3).toEqual({
+      documentsByLocalId: ready1.documentsByLocalId,
+      hasSettled: true,
+      requestId: 3,
+      status: "loading",
+    });
+
+    // Scope switch via restart drops previous rows and clears hasSettled.
+    const restarted4 = transitionFavoritesDocumentLoadState(ready1, {
+      requestId: 4,
+      type: "restart",
+    });
+    expect(restarted4.status).toBe("loading");
+    if (restarted4.status === "loading") {
+      expect(restarted4.hasSettled).toBe(false);
+      expect(restarted4.documentsByLocalId.size).toBe(0);
+    }
+  });
+
+  test("ignores resolve/fail outside loading and stale request ids across reset", () => {
+    expect(
+      transitionFavoritesDocumentLoadState(
+        INITIAL_FAVORITES_DOCUMENT_LOAD_STATE,
+        { documentsByLocalId: new Map(), requestId: 1, type: "resolve" },
+      ),
+    ).toBe(INITIAL_FAVORITES_DOCUMENT_LOAD_STATE);
+
+    expect(
+      transitionFavoritesDocumentLoadState(
+        INITIAL_FAVORITES_DOCUMENT_LOAD_STATE,
+        { message: "err", requestId: 1, type: "fail" },
+      ),
+    ).toBe(INITIAL_FAVORITES_DOCUMENT_LOAD_STATE);
+
+    const started1 = transitionFavoritesDocumentLoadState(
+      INITIAL_FAVORITES_DOCUMENT_LOAD_STATE,
+      { requestId: 1, type: "start" },
+    );
+    const reset = transitionFavoritesDocumentLoadState(started1, {
       type: "reset",
     });
     expect(reset).toBe(INITIAL_FAVORITES_DOCUMENT_LOAD_STATE);
+
+    const started2 = transitionFavoritesDocumentLoadState(reset, {
+      requestId: 2,
+      type: "start",
+    });
+    expect(
+      transitionFavoritesDocumentLoadState(started2, {
+        documentsByLocalId: new Map([[docRow.localId, docRow]]),
+        requestId: 1,
+        type: "resolve",
+      }),
+    ).toBe(started2);
+    expect(
+      transitionFavoritesDocumentLoadState(started2, {
+        message: "stale failure",
+        requestId: 1,
+        type: "fail",
+      }),
+    ).toBe(started2);
+
+    const ready2 = transitionFavoritesDocumentLoadState(started2, {
+      documentsByLocalId: new Map([[docRow.localId, docRow]]),
+      requestId: 2,
+      type: "resolve",
+    });
+    expect(
+      transitionFavoritesDocumentLoadState(ready2, {
+        documentsByLocalId: new Map(),
+        requestId: 2,
+        type: "resolve",
+      }),
+    ).toBe(ready2);
+    expect(
+      transitionFavoritesDocumentLoadState(ready2, {
+        message: "late fail",
+        requestId: 2,
+        type: "fail",
+      }),
+    ).toBe(ready2);
   });
 });

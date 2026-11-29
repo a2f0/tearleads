@@ -5,6 +5,7 @@ import {
 } from "@tearleads/client-sdk";
 import {
   documentSummaryToFavoriteRow,
+  isHiddenFavoriteDocumentKind,
   resolveFavoriteItemRows,
   sortFavoriteItemRows,
 } from "./favoritesItemModel";
@@ -142,5 +143,26 @@ describe("favoritesItemModel", () => {
         displayCtx,
       ).map((row) => (row.itemKind === "container" ? row.id : row.localId)),
     ).toEqual(["folder-a", "doc-note", "self-contact-local", "folder-b"]);
+  });
+
+  test("keeps createdAt null when summary omits createdAt and flags hidden kinds", () => {
+    const row = documentSummaryToFavoriteRow({
+      containerId: "folder-a",
+      summary: {
+        containerId: "folder-a",
+        documentId: null,
+        documentKind: "note",
+        id: "doc-no-created",
+        title: "No Created Date",
+        updatedAt: "2026-03-01T00:00:00.000Z",
+      },
+      syncState: null,
+    });
+    expect(row.createdAt).toBeNull();
+    expect(row.updatedAt).toBe("2026-03-01T00:00:00.000Z");
+
+    expect(isHiddenFavoriteDocumentKind("organization_profile")).toBe(true);
+    expect(isHiddenFavoriteDocumentKind("note")).toBe(false);
+    expect(isHiddenFavoriteDocumentKind(undefined)).toBe(false);
   });
 });

@@ -1,4 +1,5 @@
 import {
+  clearStoredPreference,
   loadStoredPreference,
   saveStoredPreference,
 } from "../../utils/storedPreference";
@@ -11,7 +12,7 @@ type StorageKeyListener = (next: ReadonlyArray<FavoriteRecord>) => void;
 const listenersByKey = new Map<string, Set<StorageKeyListener>>();
 
 /**
- * Storage key for one identity/device scope's local favorites list.
+ * Storage key for one identity scope's local favorites list.
  * Kept versioned so a future synced settings/favorites layer can migrate or
  * supersede local entries cleanly.
  */
@@ -45,6 +46,12 @@ export function saveLocalFavorites(
 ): void {
   saveStoredPreference(storageKey, JSON.stringify(favorites));
   notifyLocalFavoritesListeners(storageKey, favorites);
+}
+
+export function clearLocalFavoritesForScope(scopeId: string): void {
+  const storageKey = getFavoritesStorageKey(scopeId);
+  clearStoredPreference(storageKey);
+  notifyLocalFavoritesListeners(storageKey, []);
 }
 
 export function subscribeLocalFavorites(

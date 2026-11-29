@@ -26,6 +26,19 @@ export interface FavoriteDisplayNameContext {
   readonly currentUserId: string | null | undefined;
 }
 
+const HIDDEN_FAVORITE_DOCUMENT_KINDS = new Set<string>([
+  "organization_profile",
+]);
+
+export function isHiddenFavoriteDocumentKind(
+  documentKind: string | null | undefined,
+): boolean {
+  return (
+    typeof documentKind === "string" &&
+    HIDDEN_FAVORITE_DOCUMENT_KINDS.has(documentKind)
+  );
+}
+
 export function getFavoriteItemRowKey(row: ContainerItemRow): string {
   return row.itemKind === "container"
     ? `container:${row.id}`
@@ -54,7 +67,7 @@ export function documentSummaryToFavoriteRow(input: {
 
   return {
     containerId,
-    createdAt: summary.createdAt ?? updatedAt,
+    createdAt: summary.createdAt ?? null,
     documentId: summary.documentId,
     documentKind: summary.documentKind ?? DEFAULT_DOCUMENT_KIND,
     itemKind: "document",

@@ -111,19 +111,12 @@ function useFavoritesItemTableColumns(
       />
     );
 
-    return [
-      ...getSharedItemTableColumns({
-        columnIds: columnIds.filter((id) => id !== "actions"),
-        onSort,
-        sort,
-      }),
-      ...getSharedItemTableColumns({
-        columnIds: ["actions"],
-        columnMenu,
-        onSort,
-        sort,
-      }),
-    ];
+    return getSharedItemTableColumns({
+      columnIds,
+      columnMenu,
+      onSort,
+      sort,
+    });
   }, [columnIds, compact, hiddenColumns, onSort, sort, toggleColumn]);
 
   return { columnIds, columns };

@@ -1,10 +1,14 @@
 import { afterEach, expect, test } from "bun:test";
-import { cleanup, fireEvent, render } from "@testing-library/react";
+import { act, cleanup, fireEvent, render } from "@testing-library/react";
 import {
   FavoritesStorageProvider,
   getFavoriteRecordKey,
   useFavorites,
 } from "./FavoritesProvider";
+import {
+  clearLocalFavoritesForScope,
+  getFavoritesStorageKey,
+} from "./localFavoritesStorage";
 
 afterEach(() => {
   cleanup();
@@ -76,4 +80,58 @@ test("persists favorites locally, syncs peer providers in the same scope, and is
   expect(reloaded.getByTestId("reloaded-keys").textContent).toBe(
     "container:folder-a,document:doc-b",
   );
+});
+
+test("reloads on dynamic scope changes, ignores writes while scope is unsettled, and clears on wipe", () => {
+  const view = render(
+    <FavoritesStorageProvider scopeId={null}>
+      <FavoritesProbe label="active" />
+    </FavoritesStorageProvider>,
+  );
+
+  // Writes before an identity scope settles are ignored and never hit storage.
+  fireEvent.click(view.getByRole("button", { name: "active:folder:no" }));
+  expect(view.getByTestId("active-keys").textContent).toBe("");
+  expect(globalThis.localStorage.length).toBe(0);
+
+  view.rerender(
+    <FavoritesStorageProvider scopeId="alice">
+      <FavoritesProbe label="active" />
+    </FavoritesStorageProvider>,
+  );
+  fireEvent.click(view.getByRole("button", { name: "active:folder:no" }));
+  expect(view.getByTestId("active-keys").textContent).toBe(
+    "container:folder-a",
+  );
+
+  // Switching scope loads bob's empty state without touching alice's storage.
+  view.rerender(
+    <FavoritesStorageProvider scopeId="bob">
+      <FavoritesProbe label="active" />
+    </FavoritesStorageProvider>,
+  );
+  expect(view.getByTestId("active-keys").textContent).toBe("");
+  fireEvent.click(view.getByRole("button", { name: "active:doc:no" }));
+  expect(view.getByTestId("active-keys").textContent).toBe("document:doc-b");
+
+  // Switching back to alice restores alice's favorites, and wiping clears them.
+  view.rerender(
+    <FavoritesStorageProvider scopeId="alice">
+      <FavoritesProbe label="active" />
+    </FavoritesStorageProvider>,
+  );
+  expect(view.getByTestId("active-keys").textContent).toBe(
+    "container:folder-a",
+  );
+
+  act(() => {
+    clearLocalFavoritesForScope("alice");
+  });
+  expect(view.getByTestId("active-keys").textContent).toBe("");
+  expect(
+    globalThis.localStorage.getItem(getFavoritesStorageKey("alice")),
+  ).toBeNull();
+  expect(
+    globalThis.localStorage.getItem(getFavoritesStorageKey("bob")),
+  ).not.toBeNull();
 });

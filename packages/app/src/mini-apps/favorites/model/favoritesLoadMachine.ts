@@ -27,6 +27,7 @@ export type FavoritesDocumentLoadState =
 
 export type FavoritesDocumentLoadEvent =
   | { readonly type: "reset" }
+  | { readonly requestId: number; readonly type: "restart" }
   | { readonly requestId: number; readonly type: "start" }
   | {
       readonly documentsByLocalId: ReadonlyMap<string, FavoriteDocumentRow>;
@@ -54,6 +55,13 @@ export function transitionFavoritesDocumentLoadState(
       return state.status === "idle" && state.documentsByLocalId.size === 0
         ? state
         : INITIAL_FAVORITES_DOCUMENT_LOAD_STATE;
+    case "restart":
+      return {
+        documentsByLocalId: EMPTY_DOCUMENTS_MAP,
+        hasSettled: false,
+        requestId: event.requestId,
+        status: "loading",
+      };
     case "start":
       return {
         documentsByLocalId: state.documentsByLocalId,

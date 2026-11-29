@@ -8,7 +8,6 @@ import {
   useRef,
   useState,
 } from "react";
-import { useAppHostConfig } from "../../providers/host/AppHostConfigProvider";
 import { useTearleadsRuntime } from "../../providers/sdk/TearleadsProvider";
 import {
   addFavoriteRecord,
@@ -38,38 +37,40 @@ export interface FavoritesContextValue {
 }
 
 const FavoritesContext = createContext<FavoritesContextValue | null>(null);
+const EMPTY_FAVORITES: ReadonlyArray<FavoriteRecord> = [];
 
 interface ScopedFavoritesState {
   readonly favorites: ReadonlyArray<FavoriteRecord>;
-  readonly storageKey: string;
+  readonly storageKey: string | null;
 }
 
-/**
- * Local-storage-backed favorites provider for one scope id.
- * Exported separately so unit tests can wrap mini-apps without mounting the
- * full SDK runtime stack.
- */
-export function FavoritesStorageProvider({
-  children,
-  scopeId,
-}: PropsWithChildren<{ readonly scopeId: string }>) {
-  const storageKey = getFavoritesStorageKey(scopeId);
+function readFavoritesForKey(
+  storageKey: string | null,
+): ReadonlyArray<FavoriteRecord> {
+  return storageKey === null ? EMPTY_FAVORITES : loadLocalFavorites(storageKey);
+}
+
+function useScopedLocalFavorites(storageKey: string | null) {
   const [state, setState] = useState<ScopedFavoritesState>(() => ({
-    favorites: loadLocalFavorites(storageKey),
+    favorites: readFavoritesForKey(storageKey),
     storageKey,
   }));
 
   const favorites =
     state.storageKey === storageKey
       ? state.favorites
-      : loadLocalFavorites(storageKey);
+      : readFavoritesForKey(storageKey);
   const stateRef = useRef<ScopedFavoritesState>({ favorites, storageKey });
   stateRef.current = { favorites, storageKey };
 
   useEffect(() => {
-    const initial = loadLocalFavorites(storageKey);
+    const initial = readFavoritesForKey(storageKey);
     stateRef.current = { favorites: initial, storageKey };
     setState({ favorites: initial, storageKey });
+    if (storageKey === null) {
+      return undefined;
+    }
+
     return subscribeLocalFavorites(storageKey, (next) => {
       if (
         stateRef.current.storageKey === storageKey &&
@@ -88,10 +89,13 @@ export function FavoritesStorageProvider({
         current: ReadonlyArray<FavoriteRecord>,
       ) => ReadonlyArray<FavoriteRecord>,
     ) => {
+      if (storageKey === null) {
+        return;
+      }
       const base =
         stateRef.current.storageKey === storageKey
           ? stateRef.current.favorites
-          : loadLocalFavorites(storageKey);
+          : readFavoritesForKey(storageKey);
       const next = updater(base);
       if (next === base && stateRef.current.storageKey === storageKey) {
         return;
@@ -102,6 +106,21 @@ export function FavoritesStorageProvider({
     },
     [storageKey],
   );
+
+  return { applyUpdate, favorites };
+}
+
+/**
+ * Local-storage-backed favorites provider for one scope id.
+ * When `scopeId` is null (e.g. before an identity has settled), reads return
+ * empty and writes are ignored rather than persisting to a shared fallback key.
+ */
+export function FavoritesStorageProvider({
+  children,
+  scopeId,
+}: PropsWithChildren<{ readonly scopeId: string | null }>) {
+  const storageKey = scopeId ? getFavoritesStorageKey(scopeId) : null;
+  const { applyUpdate, favorites } = useScopedLocalFavorites(storageKey);
 
   const favoriteKeys = useMemo(
     () => new Set(favorites.map(getFavoriteRecordKey)),
@@ -154,17 +173,12 @@ export function FavoritesStorageProvider({
 
 /**
  * Runtime-scoped favorites provider mounted inside `AppRuntimeProvider`.
- * Tracks favorites locally per active identity/database scope until synced
+ * Tracks favorites locally per settled identity fingerprint until synced
  * settings and favorites are introduced.
  */
 export function FavoritesProvider({ children }: PropsWithChildren) {
   const appData = useTearleadsRuntime();
-  const hostConfig = useAppHostConfig();
-  const scopeId =
-    appData.crypto.signingFingerprint ??
-    appData.infra.dbId ??
-    hostConfig.localIdentityNamespace ??
-    "default";
+  const scopeId = appData.crypto.signingFingerprint ?? null;
 
   return (
     <FavoritesStorageProvider scopeId={scopeId}>

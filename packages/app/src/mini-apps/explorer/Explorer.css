@@ -22,11 +22,6 @@
   scrollbar-gutter: var(--scrollbar-gutter);
 }
 
-.explorer-item-table-wrap,
-.explorer-item-grid-frame {
-  flex: 1;
-}
-
 .explorer-document-type-section {
   flex: 0 0 auto;
 }
@@ -200,16 +195,8 @@
   text-transform: uppercase;
 }
 
-/* Just a hit/tooltip target around the shared glyph, which carries the hue and
-   the shape (see SyncGlyph.css). */
-.explorer-sync-badge {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  flex: 0 0 auto;
-}
-
-/* A detail header pins the badge to its trailing edge, so the title beside it
+/* `.explorer-sync-badge` lives in mini-apps/shared/explorer-items/ExplorerItemList.css.
+   A detail header pins the badge to its trailing edge, so the title beside it
    truncates and the glyph reaches the panel's right edge. Matching the title's
    line box centres the dot on the first line rather than on the header block,
    whose second line is the subtitle. Descendant rather than child selector: the
@@ -301,13 +288,9 @@
   min-height: 0;
 }
 
-/* The name-cell button keeps real button semantics; the row-wide hit area is the
-   row's own `onActivate` click handler (see MiniAppTableRow). It is deliberately
-   not an absolutely positioned ::after overlay anchored to the `<tr>` — WebKit
-   does not make a relatively positioned table row a containing block, so every
-   row's overlay resolved against the scroll frame and the last row's covered the
-   whole list, sending every iOS tap to the bottom item. */
-.explorer-item-row-button,
+/* `.explorer-item-row-button`, `.explorer-item-name`, and `.explorer-item-icon`
+   live in mini-apps/shared/explorer-items/ExplorerItemList.css so Explorer and
+   Favorites stay visually identical. */
 .explorer-blob-browser-row-button,
 .explorer-blob-reference-row-button {
   display: block;
@@ -320,18 +303,6 @@
   font: inherit;
   text-align: left;
   cursor: pointer;
-}
-
-.explorer-item-name {
-  display: flex;
-  align-items: center;
-  gap: var(--space-xs);
-  min-width: 0;
-}
-
-.explorer-item-icon {
-  flex: 0 0 auto;
-  opacity: var(--opacity-icon);
 }
 
 /* The column sort button and the folded sort menu are the shared table controls
@@ -453,22 +424,12 @@
  */
 :root[data-navigation-mode="routed"]
   .explorer-sidebar-item
-  .explorer-folder-icon,
-:root[data-navigation-mode="routed"]
-  .explorer-item-name
-  > .explorer-folder-icon,
-:root[data-navigation-mode="routed"] .explorer-item-name > .explorer-item-icon {
+  .explorer-folder-icon {
   width: var(--control-icon-size);
   height: var(--control-icon-size);
 }
 
-/* A document with an avatar takes it in place of the document glyph, so it
-   takes the same box too — otherwise one container mixes 24px folders with
-   20px portraits. The fallback glyph carries no size attribute and so renders
-   at 1em; the multiplier keeps the glyph-to-circle ratio the avatar's own size
-   variants use (12/20, 20/32). */
-:root[data-navigation-mode="routed"] .explorer-sidebar-item .document-avatar,
-:root[data-navigation-mode="routed"] .explorer-item-name > .document-avatar {
+:root[data-navigation-mode="routed"] .explorer-sidebar-item .document-avatar {
   width: var(--control-icon-size);
   height: var(--control-icon-size);
   font-size: calc(var(--control-icon-size) * 0.6);
