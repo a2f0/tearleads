@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
 import { FileIcon } from "@phosphor-icons/react/dist/csr/File";
+import { KeyIcon } from "@phosphor-icons/react/dist/csr/Key";
 import { UserIcon } from "@phosphor-icons/react/dist/csr/User";
 import { WashingMachineIcon } from "@phosphor-icons/react/dist/csr/WashingMachine";
 import { WrenchIcon } from "@phosphor-icons/react/dist/csr/Wrench";
@@ -78,6 +79,7 @@ test("document type registry covers the supported inline document kinds", () => 
   );
   expect(getDocumentTypeDefinition("env_file").createLabel).toBe(".env File");
   expect(getDocumentTypeDefinition("passcode").createLabel).toBe("Passcode");
+  expect(getDocumentTypeDefinition("passcode").createIcon).toBe(KeyIcon);
   expect(getDocumentTypeDefinition("blood_pressure").createLabel).toBe(
     "Blood Pressure",
   );

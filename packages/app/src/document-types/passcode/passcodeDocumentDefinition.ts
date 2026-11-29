@@ -1,4 +1,4 @@
-import { PasswordIcon } from "@phosphor-icons/react/dist/csr/Password";
+import { KeyIcon } from "@phosphor-icons/react/dist/csr/Key";
 import {
   DOCUMENT_SEARCH_MAX_ATTACHMENT_CHARS,
   DOCUMENT_SEARCH_MAX_STRUCTURED_CHARS,
@@ -172,7 +172,7 @@ function extractPasscodeSearchText(
 }
 
 export const passcodeDocumentProjectorDefinition = {
-  createIcon: PasswordIcon,
+  createIcon: KeyIcon,
   createLabel: "Passcode",
   extractSearchText: extractPasscodeSearchText,
   kind: PASSCODE_DOCUMENT_KIND,

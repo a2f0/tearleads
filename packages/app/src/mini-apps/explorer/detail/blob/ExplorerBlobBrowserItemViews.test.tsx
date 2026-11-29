@@ -1,4 +1,5 @@
 import { afterEach, expect, test } from "bun:test";
+import { FileTextIcon } from "@phosphor-icons/react/dist/csr/FileText";
 import type { BlobInfo, BlobInfoInput, BlobStore } from "@tearleads/client-sdk";
 import {
   useWindowTitleBarActions,
@@ -131,12 +132,25 @@ function screenOf(view: ReturnType<typeof render>): HTMLElement {
   return screen;
 }
 
+function fileTextIconPath(weight: "light" | "regular"): string | null {
+  const probe = render(<FileTextIcon weight={weight} />);
+  const d = probe.container.querySelector("path")?.getAttribute("d") ?? null;
+  probe.unmount();
+  return d;
+}
+
 test("the toolbar switch cycles the blob list through small rows, large rows, and grid", async () => {
   const { view } = await renderBlobBrowser();
 
   // The checkbox the switch replaces is gone.
   expect(view.queryByRole("checkbox")).toBeNull();
   expect(screenOf(view).getAttribute("data-item-view")).toBe("rows");
+  expect(
+    view
+      .getByRole("button", { name: "blob-1" })
+      .querySelector(".explorer-blob-browser-thumb-icon path")
+      ?.getAttribute("d"),
+  ).toBe(fileTextIconPath("regular"));
 
   // Each click moves to the view the button named, and stores it.
   fireEvent.click(
@@ -146,6 +160,12 @@ test("the toolbar switch cycles the blob list through small rows, large rows, an
   );
   expect(localStorage.getItem(STORAGE_KEY)).toBe("large-rows");
   expect(screenOf(view).getAttribute("data-item-view")).toBe("large-rows");
+  expect(
+    view
+      .getByRole("button", { name: "blob-1" })
+      .querySelector(".explorer-blob-browser-thumb-icon path")
+      ?.getAttribute("d"),
+  ).toBe(fileTextIconPath("light"));
   const table = view.getByRole("table", { name: BLOB_LIST_LABELS.title });
   expect(
     table
@@ -161,6 +181,12 @@ test("the toolbar switch cycles the blob list through small rows, large rows, an
   expect(view.queryByRole("table")).toBeNull();
   const grid = view.getByRole("list", { name: BLOB_LIST_LABELS.title });
   expect(grid.children).toHaveLength(2);
+  expect(
+    view
+      .getByRole("button", { name: "file-1" })
+      .querySelector(".explorer-blob-browser-thumb-icon path")
+      ?.getAttribute("d"),
+  ).toBe(fileTextIconPath("light"));
   // The grid keeps sorting in its pinned header.
   expect(
     view.getByRole("combobox", {

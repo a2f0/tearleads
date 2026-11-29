@@ -52,6 +52,7 @@ function renderTable(params?: {
       error={null}
       frameRef={() => undefined}
       isLoading={false}
+      largeRows={false}
       online
       onSelectBlob={() => undefined}
       onSort={() => undefined}

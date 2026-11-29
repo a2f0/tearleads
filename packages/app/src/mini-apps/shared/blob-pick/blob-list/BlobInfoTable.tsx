@@ -51,6 +51,7 @@ function BlobInfoTableRow(params: {
     ReturnType<typeof getBlobInfoCompactFieldColumnIds>[number]
   >;
   keyboardProps?: KeyboardRovingItemProps | undefined;
+  largeRows: boolean;
   online: boolean;
   onRowContextMenu?:
     | ((event: MouseEvent<HTMLElement>, blob: BlobInfo) => void)
@@ -81,6 +82,7 @@ function BlobInfoTableRow(params: {
           blobStore={params.blobStore}
           columnIds={params.compactFieldColumnIds}
           keyboardProps={keyboardProps}
+          largeRows={params.largeRows}
           online={params.online}
           onSelectBlob={params.onSelectBlob}
           organizationNamesById={params.organizationNamesById}
@@ -94,6 +96,7 @@ function BlobInfoTableRow(params: {
             blobStore: params.blobStore,
             columnId,
             keyboardProps: columnId === "blob" ? keyboardProps : undefined,
+            largeRows: params.largeRows,
             online: params.online,
             onSelectBlob: params.onSelectBlob,
             organizationNamesById: params.organizationNamesById,
@@ -118,6 +121,7 @@ function BlobInfoTableContent(params: {
   ) => KeyboardRovingItemProps;
   isRowSelectable?: ((blob: BlobInfo) => boolean) | undefined;
   isLoading: boolean;
+  largeRows: boolean;
   online: boolean;
   onRowContextMenu?:
     | ((event: MouseEvent<HTMLElement>, blob: BlobInfo) => void)
@@ -164,6 +168,7 @@ function BlobInfoTableContent(params: {
                   ? params.getKeyboardProps(blob, params.rowOffset + localIndex)
                   : undefined
               }
+              largeRows={params.largeRows}
               online={params.online}
               onRowContextMenu={params.onRowContextMenu}
               onSelectBlob={params.onSelectBlob}
@@ -254,6 +259,7 @@ export function BlobInfoTable(params: {
   frameRef: (frame: HTMLDivElement | null) => void;
   isRowSelectable?: ((blob: BlobInfo) => boolean) | undefined;
   isLoading: boolean;
+  largeRows: boolean;
   online: boolean;
   onRowContextMenu?:
     | ((event: MouseEvent<HTMLElement>, blob: BlobInfo) => void)
@@ -328,6 +334,7 @@ export function BlobInfoTable(params: {
           }
           isLoading={params.isLoading}
           isRowSelectable={params.isRowSelectable}
+          largeRows={params.largeRows}
           online={params.online}
           onRowContextMenu={params.onRowContextMenu}
           onSelectBlob={params.onSelectBlob}

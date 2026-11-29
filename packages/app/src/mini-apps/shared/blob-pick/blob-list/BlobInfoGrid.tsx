@@ -57,7 +57,14 @@ function BlobInfoTile(params: {
       onContextMenu={
         onContextMenu ? (event) => onContextMenu(event, blob) : undefined
       }
-      visual={<BlobThumbnail blob={blob} blobStore={params.blobStore} fill />}
+      visual={
+        <BlobThumbnail
+          blob={blob}
+          blobStore={params.blobStore}
+          fill
+          weight="light"
+        />
+      }
     />
   );
 
