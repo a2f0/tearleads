@@ -21,6 +21,8 @@ export const SEARCH_LABELS = {
   emptyNoMatchesDescription:
     "Try fewer words, check another folder, or include Trash.",
   emptyNoMatchesTitle: "No matching documents",
+  emptyNoMatchesWhileIndexingDescription:
+    "Still indexing local documents — more matches may appear as indexing finishes.",
   emptyPromptDescription:
     "Search local document titles, text, structured fields, and attachment names. Sensitive fields stay excluded.",
   emptyPromptTitle: "Search local documents",

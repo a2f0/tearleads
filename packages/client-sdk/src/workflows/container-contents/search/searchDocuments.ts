@@ -214,7 +214,10 @@ async function queryPagedMatchedRows(params: {
      LIMIT ? OFFSET ?`,
     [...sharedBind, limit, offset],
   );
-  return { pageRows, totalCount };
+  return {
+    pageRows,
+    totalCount: Math.max(totalCount, offset + pageRows.length),
+  };
 }
 
 /**

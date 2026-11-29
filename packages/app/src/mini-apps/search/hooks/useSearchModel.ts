@@ -118,7 +118,7 @@ interface SearchQueryExecutionParams {
   readonly effectiveQuery: string;
   readonly limit: number;
   readonly offset: number;
-  readonly refreshRevision: number;
+  readonly refreshRevision: string;
   readonly searchScope: DocumentSearchScope;
   readonly sort: DocumentSearchSort;
   readonly visibleForeignSystemContainerNames: ReadonlyArray<string>;
@@ -133,7 +133,7 @@ interface SearchQueryInputs {
     | undefined;
   readonly effectiveQuery: string;
   readonly queryToken: SearchQueryToken;
-  readonly refreshRevision: number;
+  readonly refreshRevision: string;
   readonly searchScope: DocumentSearchScope;
   readonly sort: DocumentSearchSort;
   readonly tearleads: ReturnType<typeof useTearleads>;
@@ -381,7 +381,11 @@ export function useSearchModel(params: {
     appData,
     documentQueries,
   );
-  const { backfillState, refreshRevision } = useSearchIndexBackfill();
+  const { backfillState, progressRefreshRevision, refreshRevision } =
+    useSearchIndexBackfill();
+  const effectiveRefreshRevision = `${refreshRevision}:${
+    scope.effectiveQuery.trim().length > 0 ? progressRefreshRevision : 0
+  }`;
   const queryState = useSearchQueryExecution({
     containersReady: scope.containersReady,
     currentOrganizationId: scope.currentOrganizationId,
@@ -389,7 +393,7 @@ export function useSearchModel(params: {
     effectiveQuery: scope.effectiveQuery,
     limit: params.limit,
     offset: params.offset,
-    refreshRevision,
+    refreshRevision: effectiveRefreshRevision,
     searchScope: scope.searchScope,
     sort: scope.sort,
     visibleForeignSystemContainerNames:

@@ -80,7 +80,7 @@ function readDisplayedResults(queryState: SearchQueryState): {
   };
 }
 
-function SearchStatusBanners(props: {
+function SearchErrorBanners(props: {
   readonly backfillState: SearchBackfillState;
   readonly queryState: SearchQueryState;
 }) {
@@ -88,6 +88,41 @@ function SearchStatusBanners(props: {
 
   return (
     <>
+      {backfillState.status === "error" ? (
+        <MiniAppStatus role="alert" tone="error">
+          {backfillState.message}
+        </MiniAppStatus>
+      ) : null}
+      {queryState.status === "error" ? (
+        <MiniAppStatus role="alert" tone="error">
+          {queryState.message}
+        </MiniAppStatus>
+      ) : null}
+    </>
+  );
+}
+
+function hasSearchStatusFooter(
+  backfillState: SearchBackfillState,
+  queryState: SearchQueryState,
+): boolean {
+  return (
+    backfillState.status === "indexing" ||
+    queryState.unhydratedDocumentCount > 0
+  );
+}
+
+function SearchStatusFooter(props: {
+  readonly backfillState: SearchBackfillState;
+  readonly queryState: SearchQueryState;
+}) {
+  const { backfillState, queryState } = props;
+  if (!hasSearchStatusFooter(backfillState, queryState)) {
+    return null;
+  }
+
+  return (
+    <div className="search-status-footer">
       {backfillState.status === "indexing" ? (
         <div className="search-backfill-status">
           <MiniAppStatus tone="muted">
@@ -103,27 +138,18 @@ function SearchStatusBanners(props: {
           />
         </div>
       ) : null}
-      {backfillState.status === "error" ? (
-        <MiniAppStatus role="alert" tone="error">
-          {backfillState.message}
-        </MiniAppStatus>
-      ) : null}
-      {queryState.status === "error" ? (
-        <MiniAppStatus role="alert" tone="error">
-          {queryState.message}
-        </MiniAppStatus>
-      ) : null}
       {queryState.unhydratedDocumentCount > 0 ? (
         <MiniAppStatus tone="muted">
           {getSearchUnhydratedNotice(queryState.unhydratedDocumentCount)}
         </MiniAppStatus>
       ) : null}
-    </>
+    </div>
   );
 }
 
 function SearchResultsBody(props: {
   readonly avatarUrlByLocalId: AvatarUrlById;
+  readonly bleedBlockEnd: boolean;
   readonly columns: number;
   readonly compact: boolean;
   readonly contextRowLocalId: string | null;
@@ -159,7 +185,11 @@ function SearchResultsBody(props: {
   if (displayedTotalCount === 0) {
     return (
       <MiniAppStatePanel
-        description={SEARCH_LABELS.emptyNoMatchesDescription}
+        description={
+          model.backfillState.status === "indexing"
+            ? SEARCH_LABELS.emptyNoMatchesWhileIndexingDescription
+            : SEARCH_LABELS.emptyNoMatchesDescription
+        }
         icon={EMPTY_ICON}
         title={SEARCH_LABELS.emptyNoMatchesTitle}
       />
@@ -169,6 +199,7 @@ function SearchResultsBody(props: {
     return (
       <SearchResultGrid
         avatarUrlByLocalId={props.avatarUrlByLocalId}
+        bleedBlockEnd={props.bleedBlockEnd}
         columns={props.columns}
         contextRowLocalId={props.contextRowLocalId}
         frame={props.frame}
@@ -189,6 +220,7 @@ function SearchResultsBody(props: {
   return (
     <SearchResultTable
       avatarUrlByLocalId={props.avatarUrlByLocalId}
+      bleedBlockEnd={props.bleedBlockEnd}
       compact={props.compact}
       contextRowLocalId={props.contextRowLocalId}
       frame={props.frame}
@@ -368,6 +400,11 @@ function SearchContent() {
     return true;
   }
 
+  const hasStatusFooter = hasSearchStatusFooter(
+    model.backfillState,
+    model.queryState,
+  );
+
   return (
     <MiniAppRoot className="search">
       <div className="search-panel mini-app-panel" ref={panelRef}>
@@ -377,12 +414,13 @@ function SearchContent() {
           model={model}
           onFocusResults={focusFirstResult}
         />
-        <SearchStatusBanners
+        <SearchErrorBanners
           backfillState={model.backfillState}
           queryState={model.queryState}
         />
         <SearchResultsBody
           avatarUrlByLocalId={avatarUrlByLocalId}
+          bleedBlockEnd={!hasStatusFooter}
           columns={viewport.columns}
           compact={viewport.compact}
           contextRowLocalId={contextRow?.localId ?? null}
@@ -398,6 +436,10 @@ function SearchContent() {
           servedOffset={servedOffset}
           totalCount={totalCount}
           view={viewport.itemView.view}
+        />
+        <SearchStatusFooter
+          backfillState={model.backfillState}
+          queryState={model.queryState}
         />
       </div>
       {contextMenu && contextRow ? (

@@ -267,6 +267,7 @@ function SearchResultTableRow(props: {
 
 export interface SearchResultTableProps {
   readonly avatarUrlByLocalId: AvatarUrlById;
+  readonly bleedBlockEnd?: boolean | undefined;
   readonly compact: boolean;
   readonly contextRowLocalId: string | null;
   readonly frame?: HTMLDivElement | null | undefined;
@@ -319,7 +320,8 @@ export function SearchResultTable(props: SearchResultTableProps) {
         "mini-app-table-frame--compact",
         "mini-app-table-frame--bleed",
         "mini-app-table-frame--edges",
-        "mini-app-table-frame--bleed-block-end",
+        props.bleedBlockEnd !== false &&
+          "mini-app-table-frame--bleed-block-end",
         "mini-app-table-frame--two-line",
       )}
       data-item-view={view}

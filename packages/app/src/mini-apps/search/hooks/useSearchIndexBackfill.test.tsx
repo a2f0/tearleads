@@ -5,7 +5,13 @@ import {
   syncedContainerDocumentObjectSyncState,
 } from "@tearleads/client-sdk";
 import { WindowStateProvider } from "@tearleads/windowing";
-import { act, cleanup, render, waitFor } from "@testing-library/react";
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  waitFor,
+} from "@testing-library/react";
 import { createMiniApps } from "../../../../test/helpers/miniAppBusFixtures";
 import { AppNavigationProvider } from "../../../navigation/AppNavigationProvider";
 import * as TearleadsProvider from "../../../providers/sdk/TearleadsProvider";
@@ -251,5 +257,123 @@ describe("useSearchIndexBackfill", () => {
       expect(ensureCalls).toBe(3);
       expect(searchCalls).toBe(3);
     });
+  });
+
+  test("refreshes active search queries while indexing progresses without re-running empty queries", async () => {
+    const backfillDeferred = createDeferred<{
+      aborted: boolean;
+      indexedCount: number;
+      indexedThisRun: number;
+      totalCount: number;
+    }>();
+    let emitProgress:
+      | ((progress: { indexedCount: number; totalCount: number }) => void)
+      | undefined;
+    let emptySearchCalls = 0;
+    let activeSearchCalls = 0;
+
+    const storeSnapshot = { nodes: [ROOT_NODE], ready: true };
+    const containerStore = {
+      getSnapshot: () => storeSnapshot,
+      subscribe: () => () => undefined,
+    };
+    const domainScope = {};
+    activeSpies.push(
+      spyOn(
+        UserSystemContainersProvider,
+        "useUserSystemContainers",
+      ).mockReturnValue([]),
+      spyOn(TearleadsProvider, "useTearleadsRuntime").mockReturnValue({
+        auth: { organizationId: "org-1" },
+        infra: { dbStatus: "ready" },
+        state: { domainScope, online: true },
+        util: { logError: () => undefined },
+      } as unknown as ReturnType<typeof TearleadsProvider.useTearleadsRuntime>),
+      spyOn(TearleadsProvider, "useTearleads").mockReturnValue({
+        containerContents: {
+          documentQueries: () => ({}),
+          ensureDocumentSearchIndex: ({
+            onProgress,
+          }: {
+            onProgress?: (progress: {
+              indexedCount: number;
+              totalCount: number;
+            }) => void;
+          }) => {
+            emitProgress = onProgress;
+            return backfillDeferred.promise;
+          },
+          searchDocuments: async (input: { query: string }) => {
+            if (input.query.trim().length === 0) {
+              emptySearchCalls += 1;
+            } else {
+              activeSearchCalls += 1;
+            }
+            return { rows: [], totalCount: 0, unhydratedDocumentCount: 0 };
+          },
+        },
+        deviceFirst: { open: () => ({ containerStore }) },
+        documents: { getDocumentAttachmentBytes: async () => null },
+      } as unknown as ReturnType<typeof TearleadsProvider.useTearleads>),
+    );
+
+    function Probe() {
+      const scope = useSearchScopeState();
+      const model = useSearchModel({ limit: 50, offset: 0, scope });
+      return (
+        <input
+          aria-label="query"
+          onChange={(event) => model.setQuery(event.target.value)}
+          value={model.query}
+        />
+      );
+    }
+
+    const view = renderWithProviders(<Probe />);
+    await waitFor(() => {
+      expect(emitProgress).toBeDefined();
+      expect(emptySearchCalls).toBe(1);
+    });
+
+    // Progress ticks while the query is empty must not re-run empty queries.
+    act(() => {
+      emitProgress?.({ indexedCount: 0, totalCount: 100 });
+      emitProgress?.({ indexedCount: 16, totalCount: 100 });
+    });
+    expect(emptySearchCalls).toBe(1);
+
+    // Typing a query runs immediately while backfill is still in flight.
+    fireEvent.change(view.getByLabelText("query"), {
+      target: { value: "budget" },
+    });
+    await waitFor(() => {
+      expect(activeSearchCalls).toBe(1);
+    });
+
+    // Subsequent batch progress refreshes the active query after the throttle window.
+    const nowSpy = spyOn(Date, "now").mockReturnValue(Date.now() + 1_000);
+    activeSpies.push(nowSpy);
+    act(() => {
+      emitProgress?.({ indexedCount: 32, totalCount: 100 });
+    });
+    await waitFor(() => {
+      expect(activeSearchCalls).toBe(2);
+    });
+
+    // Completing backfill runs one final refresh for the active query.
+    await act(async () => {
+      emitProgress?.({ indexedCount: 100, totalCount: 100 });
+      backfillDeferred.resolve({
+        aborted: false,
+        indexedCount: 100,
+        indexedThisRun: 100,
+        totalCount: 100,
+      });
+      await Promise.resolve();
+    });
+    await waitFor(() => {
+      expect(activeSearchCalls).toBe(3);
+    });
+    expect(emptySearchCalls).toBe(1);
   });
 });
