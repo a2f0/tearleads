@@ -436,13 +436,45 @@ test("uncreated recovered metadata doc blocks non-owner lazy create and cleans u
     error: PURGED_DOCUMENT_ID_RESERVED,
   });
 
-  // Deleting the folder before its metadata document exists cleans up both
-  // the unconsumed document reservation and snapshotted peer owners.
+  // Deleting the folder before its metadata document exists discards the
+  // unconsumed document reservation while keeping snapshotted peer owners so a
+  // second purge + recreation cycle still restores Bob's pre-purge peer.
   await deleteContainer(db, { containerId: folderId, userId: owner.userId });
   expect(await reservationsOf([folderId, metadataDocId])).toEqual([]);
-  const remainingPeers = await db
+  const retainedPeers = await db
     .select()
     .from(purgedDocumentPeerOwners)
     .where(eq(purgedDocumentPeerOwners.documentId, metadataDocId));
-  expect(remainingPeers).toEqual([]);
+  expect(retainedPeers).toHaveLength(1);
+
+  const replacementOrgId = asVerifiedContainerManifest(replacementRoot.bundle)
+    .state.organizationId;
+  await purgeOrganization(replacementOrgId);
+  await replacePurgedOrganization(owner, replacementOrgId);
+  const secondReplacementRoot = await shareRoot(
+    await bootstrapRoot(owner),
+    owner,
+    writer,
+  );
+  const recreatedAfterSecondPurge = await createFolderWithMetadata({
+    containerId: folderId,
+    metadataDocumentId: metadataDocId,
+    owner,
+    root: secondReplacementRoot,
+  });
+  expect(await peerOwner(metadataDocId, "7373")).toBe(writer.userId);
+  const ownerHijack = await syncMetadataPeerSpan({
+    created: recreatedAfterSecondPurge.createdMetadata,
+    folderId,
+    folderManifestHash: recreatedAfterSecondPurge.folderManifestHash,
+    peerId: "7373",
+    start: 3,
+    end: 4,
+    root: secondReplacementRoot,
+    user: owner,
+  });
+  expect(ownerHijack.status).toBe(409);
+  expect(await ownerHijack.json()).toMatchObject({
+    code: DOCUMENT_SYNC_ERROR_CODES.peerOwned,
+  });
 }, 60_000);

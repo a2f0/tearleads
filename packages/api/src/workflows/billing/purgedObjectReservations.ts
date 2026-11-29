@@ -227,10 +227,15 @@ export async function releasePurgedObjectReservation(
 }
 
 /**
- * Discards any unconsumed purged-document recovery state when a recovered
+ * Discards an unconsumed purged-document ID reservation when a recovered
  * container is deleted before its metadata document is ever created.
+ *
+ * Intentionally keeps any `purged_document_peer_owners` snapshot for the
+ * document id: a subsequent organization purge clears the deleted container's
+ * metadata binding and re-reserves the id, so the pre-purge peer owners must
+ * remain available to restore if the id is recreated later.
  */
-export async function discardPurgedDocumentRecoveryState(
+export async function discardPurgedDocumentReservation(
   executor: DatabaseTransaction,
   documentId: string,
 ): Promise<void> {
@@ -242,7 +247,4 @@ export async function discardPurgedDocumentRecoveryState(
         eq(purgedObjectReservations.objectId, documentId),
       ),
     );
-  await executor
-    .delete(purgedDocumentPeerOwners)
-    .where(eq(purgedDocumentPeerOwners.documentId, documentId));
 }

@@ -21,6 +21,14 @@ import {
   transitionOrganizationSyncPauseRead,
   UNREAD_ORGANIZATION_SYNC_PAUSES,
 } from "./organizationSyncPauseReadMachine";
+import {
+  EMPTY_ORGANIZATION_SYNC_PAUSE_MAP,
+  type OrganizationSyncPauseEvent,
+  type OrganizationSyncPauseMap,
+  selectPausedOrganizationIds,
+  selectPendingResumeResets,
+  transitionOrganizationSyncPauseMap,
+} from "./organizationSyncPauseStateMachine";
 import { requestAllDomainSyncLanes } from "./syncCoordinator";
 
 /** The container fields the pause rule reads. */
@@ -251,8 +259,18 @@ class OrganizationSyncPauseRepository {
 }
 
 interface OrganizationSyncPauseStoreState {
-  paused: ReadonlySet<string>;
-  readonly resumeResets: Map<string, string>;
+  entries: OrganizationSyncPauseMap;
+  pausedIds: ReadonlySet<string>;
+  resumeResets: ReadonlyMap<string, string>;
+}
+
+function dispatchPauseEntries(
+  state: OrganizationSyncPauseStoreState,
+  event: OrganizationSyncPauseEvent,
+): void {
+  state.entries = transitionOrganizationSyncPauseMap(state.entries, event);
+  state.pausedIds = selectPausedOrganizationIds(state.entries);
+  state.resumeResets = selectPendingResumeResets(state.entries);
 }
 
 async function applyPauseReplacement(input: {
@@ -265,8 +283,8 @@ async function applyPauseReplacement(input: {
   await input.load(input.execSql);
   const { state } = input;
   const change = {
-    paused: [...input.next].filter((id) => !state.paused.has(id)).sort(),
-    resumed: [...state.paused].filter((id) => !input.next.has(id)).sort(),
+    paused: [...input.next].filter((id) => !state.pausedIds.has(id)).sort(),
+    resumed: [...state.pausedIds].filter((id) => !input.next.has(id)).sort(),
   };
   if (change.paused.length === 0 && change.resumed.length === 0) {
     return change;
@@ -280,11 +298,11 @@ async function applyPauseReplacement(input: {
     paused: change.paused,
     resumed: resumedEntries,
   });
-  state.paused = input.next;
-  for (const id of change.paused) state.resumeResets.delete(id);
-  for (const entry of resumedEntries) {
-    state.resumeResets.set(entry.organizationId, entry.resumeNonce);
-  }
+  dispatchPauseEntries(state, {
+    paused: change.paused,
+    resumed: resumedEntries,
+    type: "replaced",
+  });
   input.notify();
   return change;
 }
@@ -303,11 +321,10 @@ async function applyClearResumeResets(input: {
     input.execSql,
   ).deleteMatchingResumeResets(input.expectedResets, input.options);
   if (committed) {
-    for (const [organizationId, resumeNonce] of input.expectedResets) {
-      if (input.state.resumeResets.get(organizationId) === resumeNonce) {
-        input.state.resumeResets.delete(organizationId);
-      }
-    }
+    dispatchPauseEntries(input.state, {
+      expectedResets: input.expectedResets,
+      type: "cleared",
+    });
   }
   return committed;
 }
@@ -324,25 +341,12 @@ function createPromiseQueue() {
   };
 }
 
-function applyLoadedPauseState(
-  state: OrganizationSyncPauseStoreState,
-  stored: {
-    readonly paused: Set<string>;
-    readonly resumeResets: Map<string, string>;
-  },
-): void {
-  state.paused = stored.paused;
-  state.resumeResets.clear();
-  for (const [id, nonce] of stored.resumeResets) {
-    state.resumeResets.set(id, nonce);
-  }
-}
-
 function createOrganizationSyncPauses(
   domainScope: DomainScope,
 ): OrganizationSyncPauses {
   const state: OrganizationSyncPauseStoreState = {
-    paused: new Set(),
+    entries: EMPTY_ORGANIZATION_SYNC_PAUSE_MAP,
+    pausedIds: new Set(),
     resumeResets: new Map(),
   };
   let read = UNREAD_ORGANIZATION_SYNC_PAUSES;
@@ -360,7 +364,11 @@ function createOrganizationSyncPauses(
         .readState()
         .then(
           (stored) => {
-            applyLoadedPauseState(state, stored);
+            dispatchPauseEntries(state, {
+              paused: stored.paused,
+              resumeResets: stored.resumeResets,
+              type: "loaded",
+            });
             const recovered = organizationSyncPausesUnreadable(read);
             read = transitionOrganizationSyncPauseRead(read, {
               type: "succeed",
@@ -379,14 +387,15 @@ function createOrganizationSyncPauses(
       });
       return reading;
     },
-    isOrganizationPaused: (organizationId) => state.paused.has(organizationId),
+    isOrganizationPaused: (organizationId) =>
+      state.pausedIds.has(organizationId),
     holdsSync: (organizationId) =>
       organizationSyncPausesUnreadable(read) ||
-      state.paused.has(organizationId),
+      state.pausedIds.has(organizationId),
     isContainerPaused: (container) =>
-      state.paused.has(container.organizationId) &&
+      state.pausedIds.has(container.organizationId) &&
       !syncsWhileOrganizationPaused(container),
-    pausedOrganizationIds: () => state.paused,
+    pausedOrganizationIds: () => state.pausedIds,
     pendingResumeResets: () => state.resumeResets,
     clearResumeResets: (execSql, expectedResets, options) =>
       expectedResets.size === 0

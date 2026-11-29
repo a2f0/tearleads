@@ -22,7 +22,7 @@ import {
 import { routeApp } from "../../routeApp";
 import { runStartOrganizationTrialWorkflow } from "../../workflows/billing/organizationBilling";
 
-test("the owner's recovery consumes its reservations, and the head guards the ids after", async () => {
+test("owner recovery consumes the container reservation while keeping the metadata document reservation until creation", async () => {
   const mallory = createTestUser();
   await registerAndAuthenticateUsers(mallory);
   const malloryRoot = await bootstrapRoot(mallory);

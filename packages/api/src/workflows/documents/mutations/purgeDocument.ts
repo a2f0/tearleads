@@ -17,7 +17,7 @@ import { listCurrentDocumentContainerIds } from "../../../access/read/currentDoc
 import { storeVerifiedAccessEventInTransaction } from "../../../access/write/accessManifestStore";
 import { projectionVerifiedAccessEventRecord } from "../../../keyingProjectionRecords";
 import { assertOrganizationCanSync } from "../../billing/organizationSyncEligibility";
-import { discardPurgedDocumentRecoveryState } from "../../billing/purgedObjectReservations";
+import { discardPurgedDocumentReservation } from "../../billing/purgedObjectReservations";
 import { lockBlobMutationRows } from "../../blobs/mutations/blobMutationLocks";
 import {
   ContainerWriterProjectionError,
@@ -447,8 +447,9 @@ export async function runPurgeDocumentWorkflow(
  *
  * A container created via plain `/containers` has no metadata document rows, so
  * teardown only deletes document rows when present and discards any unconsumed
- * purged-document recovery state otherwise. Runs inside the caller's
- * transaction; orphaned blobs start their grace period after reachability locks.
+ * document ID reservation otherwise (keeping snapshotted peer owners intact).
+ * Runs inside the caller's transaction; orphaned blobs start their grace period
+ * after reachability locks.
  */
 export async function teardownContainerMetadataDocument(input: {
   readonly containerId: string;
@@ -476,7 +477,7 @@ export async function teardownContainerMetadataDocument(input: {
     .where(eq(documents.id, input.documentId))
     .limit(1);
   if (!metadataDocument) {
-    await discardPurgedDocumentRecoveryState(input.executor, input.documentId);
+    await discardPurgedDocumentReservation(input.executor, input.documentId);
     return;
   }
 

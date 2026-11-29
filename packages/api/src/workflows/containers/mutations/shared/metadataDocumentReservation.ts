@@ -109,10 +109,11 @@ async function readCreateIdEvidence(
  * document reservation stays until the recovery owner creates the metadata
  * document (restoring snapshotted pre-purge peer owners atomically and
  * preventing another writer from lazily creating it first). Deleting the
- * container before its metadata document exists discards the unconsumed
- * document recovery state. The mutation read the container's head as absent in
- * an earlier statement, after any purge of it committed, so this later
- * statement sees that purge's reservation.
+ * container before its metadata document exists discards only the unconsumed
+ * document reservation while preserving snapshotted peer owners across any
+ * later purge. The mutation read the container's head as absent in an earlier
+ * statement, after any purge of it committed, so this later statement sees
+ * that purge's reservation.
  */
 export async function assertContainerCreateIdsAvailable(
   executor: DatabaseTransaction,

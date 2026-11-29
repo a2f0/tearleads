@@ -90,9 +90,27 @@ async function resolveForcedVerificationListings(
 // Distinct correlation IDs prevent an acknowledged crawl joining an older in-flight HTTP listing.
 let reconnectSequence = 0;
 
+function shouldApplyOwedResumeResets(input: {
+  readonly owedOrgIds: ReadonlyMap<string, string>;
+  readonly parentIds: ReadonlyArray<string | null> | undefined;
+  readonly state: RemoteContainerHydrationState;
+}): boolean {
+  if (input.owedOrgIds.size === 0) return false;
+  if (input.parentIds === undefined || input.parentIds.includes(null)) {
+    return true;
+  }
+  return input.parentIds.some((parentId) => {
+    if (parentId === null) return true;
+    const orgId =
+      input.state.containersById.get(parentId)?.container.organizationId;
+    return orgId !== null && orgId !== undefined && input.owedOrgIds.has(orgId);
+  });
+}
+
 async function snapshotOwedResumeResets(
   state: RemoteContainerHydrationState,
   reconnect: ReconnectCrawl | undefined,
+  parentIds: ReadonlyArray<string | null> | undefined,
   isCurrent: (() => boolean) | undefined,
 ): Promise<{
   readonly clear: () => Promise<void>;
@@ -106,15 +124,25 @@ async function snapshotOwedResumeResets(
     return null;
   }
   const snapshot = new Map(syncPauses.pendingResumeResets());
+  const owed = shouldApplyOwedResumeResets({
+    owedOrgIds: snapshot,
+    parentIds,
+    state,
+  });
   return {
     clear: async () => {
-      await syncPauses.clearResumeResets(
-        state.runtime.infra.execSql,
-        snapshot,
-        { stillCurrent: isCurrent },
-      );
+      try {
+        await syncPauses.clearResumeResets(
+          state.runtime.infra.execSql,
+          snapshot,
+          { stillCurrent: isCurrent },
+        );
+      } catch {
+        // Leave the durable marker intact so the next complete crawl clears it
+        // without aborting an already-completed hydration pass.
+      }
     },
-    owed: snapshot.size > 0,
+    owed,
   };
 }
 
@@ -169,7 +197,12 @@ export async function hydrateRemoteContainers(input: {
 
   const [forcedListings, resumeResets] = await Promise.all([
     resolveForcedVerificationListings(state, input.isCurrent),
-    snapshotOwedResumeResets(state, input.reconnect, input.isCurrent),
+    snapshotOwedResumeResets(
+      state,
+      input.reconnect,
+      input.parentIds,
+      input.isCurrent,
+    ),
   ]);
   if (!forcedListings || !resumeResets) return 0;
 
@@ -215,9 +248,6 @@ export async function hydrateRemoteContainers(input: {
     result.outcome === "complete" &&
     canHydrateRemoteContainers(state) &&
     input.isCurrent?.() !== false;
-  if (complete && resumeResets.owed) {
-    await resumeResets.clear();
-  }
   await finishRemoteHydration({
     changedCount,
     complete,
@@ -228,6 +258,9 @@ export async function hydrateRemoteContainers(input: {
     seenContainerObservations,
     state,
   });
+  if (complete && resumeResets.owed) {
+    await resumeResets.clear();
+  }
   recordReconnectHydrationOutcome({
     manualError,
     outcome: result.outcome,

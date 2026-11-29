@@ -42,6 +42,14 @@ test("organization billing purge clears and reserves deleted containers so offli
     containerId: deletedContainerId,
     userId: owner.userId,
   });
+  const prePurgeEpochIds = (
+    await db
+      .select({ id: containerKeyEpochs.id })
+      .from(containerKeyEpochs)
+      .where(eq(containerKeyEpochs.containerId, deletedContainerId))
+  ).map((epoch) => epoch.id);
+  expect(prePurgeEpochIds.length).toBeGreaterThan(0);
+
   await purgeOrganization(ownerOrgId);
 
   const orphanedEpochs = await db
@@ -49,18 +57,10 @@ test("organization billing purge clears and reserves deleted containers so offli
     .from(containerKeyEpochs)
     .where(eq(containerKeyEpochs.containerId, deletedContainerId));
   expect(orphanedEpochs).toEqual([]);
-  const orphanedWraps =
-    orphanedEpochs.length === 0
-      ? []
-      : await db
-          .select({ id: containerKeyWraps.id })
-          .from(containerKeyWraps)
-          .where(
-            inArray(
-              containerKeyWraps.containerKeyEpochId,
-              orphanedEpochs.map((epoch) => epoch.id),
-            ),
-          );
+  const orphanedWraps = await db
+    .select({ id: containerKeyWraps.id })
+    .from(containerKeyWraps)
+    .where(inArray(containerKeyWraps.containerKeyEpochId, prePurgeEpochIds));
   expect(orphanedWraps).toEqual([]);
   const orphanedBindings = await db
     .select({ containerId: containerMetadataDocuments.containerId })
