@@ -63,7 +63,10 @@ test("restore-matrix-secrets restores directories as folders, .env files and oth
     const { rootContainerId, seedPhrase } =
       await registerCliTestAccount(apiBaseUrl);
     const secrets = await writeSecretsFolder(base);
-    const { context, keyStore, output } = testContext({ apiBaseUrl });
+    const { context, keyStore, output } = testContext({
+      apiBaseUrl,
+      recoveryKey: seedPhrase,
+    });
     await keyStore.save("staging", seedPhrase);
 
     // A missing folder stops before any request.
@@ -79,12 +82,15 @@ test("restore-matrix-secrets restores directories as folders, .env files and oth
     expect(requests).toBe(0);
     output.stderr.length = 0;
 
-    // A second run never merges into the first; --name names the third.
-    for (const extra of [[], [], ["--name", " Secrets "]]) {
+    // A second run never merges into the first; --name names the third,
+    // which signs in with a one-time key instead of the saved one.
+    for (const extra of [[], [], ["--name", " Secrets ", "--key-stdin"]]) {
+      if (extra.includes("--key-stdin")) await keyStore.remove("staging");
       const argv = ["restore-matrix-secrets", secrets, "--env", "staging"];
       expect(await runCli([...argv, ...extra], context)).toBe(0);
     }
     expect(output.stderr).toEqual([]);
+    expect(keyStore.items.size).toBe(0);
     const leftOut =
       "Left out: 2 comment lines in .env files, 1 hidden entry, 1 symbolic link (not followed).";
     // Each folder ID follows its quoted name.

@@ -10,19 +10,21 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 /**
- * A temporary directory for a CLI launcher's tests: stub `bun`, `security`,
- * and `uname` to put first on PATH, so nothing is installed, unlocked, or
- * signed in to (the stubs print the commands the script would have run), and
- * a caller directory with a space in its name to run the script from.
+ * A temporary directory for a CLI launcher's tests: stub `bun` and `security`
+ * to put first on PATH, so nothing is installed, unlocked, or signed in to
+ * (the stubs print the commands the script would have run, so a Keychain
+ * unlock shows up in the output), and a caller directory with a space in its
+ * name to run the script from.
  */
 export interface LauncherSandbox {
   readonly caller: string;
   close(): void;
-  /** Runs the script from the caller directory, as `uname` reports `platform`. */
-  run(
-    platform: string,
-    args: readonly string[],
-  ): { code: number; stderr: string; stdout: string[] };
+  /** Runs the script from the caller directory. */
+  run(...args: readonly string[]): {
+    code: number;
+    stderr: string;
+    stdout: string[];
+  };
 }
 
 export function createLauncherSandbox(
@@ -37,8 +39,6 @@ export function createLauncherSandbox(
   const stubs = {
     bun: `printf 'bun'; for a in "$@"; do printf ' [%s]' "$a"; done; echo`,
     security: `echo "security $*"`,
-    // run always sets UNAME_STUB.
-    uname: 'echo "$UNAME_STUB"',
   };
   for (const [name, body] of Object.entries(stubs)) {
     writeFileSync(join(bin, name), `#!/bin/sh\n${body}\n`);
@@ -47,11 +47,11 @@ export function createLauncherSandbox(
   return {
     caller,
     close: () => rmSync(root, { force: true, recursive: true }),
-    run: (platform, args) => {
+    run: (...args) => {
       const { PATH = "", PWD: _inherited, ...env } = process.env;
       const result = Bun.spawnSync(["sh", script, ...args], {
         cwd: caller,
-        env: { ...env, PATH: `${bin}:${PATH}`, UNAME_STUB: platform },
+        env: { ...env, PATH: `${bin}:${PATH}` },
         stderr: "pipe",
         stdout: "pipe",
       });
@@ -64,10 +64,8 @@ export function createLauncherSandbox(
   };
 }
 
-/** What every launcher runs before its command, logged in to `env`. */
-export const launcherSetup = (env: string) => [
-  "security unlock-keychain",
-  "bun [install]",
-  "bun [run] [build:runtime]",
-  `bun [run] [tearleads] [login] [--env] [${env}]`,
-];
+/**
+ * What every launcher runs before its command. No Keychain unlock and no
+ * login: the command reads a one-time recovery key with --key-stdin.
+ */
+export const launcherSetup = ["bun [install]", "bun [run] [build:runtime]"];

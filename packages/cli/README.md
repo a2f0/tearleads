@@ -29,7 +29,9 @@ On Linux, the keyring is the one logging in to the desktop unlocks; Linux Mint,
 Ubuntu, and other GNOME-based desktops include it and libsecret. Run the CLI
 from a terminal in that desktop session. Outside one, such as over SSH with
 nobody logged in to the desktop, the keyring is locked or unreachable, and a
-command that needs the saved key fails with the keyring's reason.
+command that needs the saved key fails with the keyring's reason. To work
+without the Keychain or a keyring at all, skip `login` and pass
+[`--key-stdin`](#one-time-keys) to each command instead.
 
 ## Usage
 
@@ -73,14 +75,23 @@ API records that revision and the time on the account. `--accept-terms` agrees
 without asking, which is the only way to agree when no terminal can ask, such as
 with `--key-stdin`. Nothing is asked when the account already exists.
 
-`--key-stdin` reads a one-time recovery key for `register`, `seed`, or
-`verify-seed` and keeps it out of the Keychain or keyring. `--api-url <origin>`
-points those commands at an API other than the named targets, such as a test
-API on a random port; it requires `--key-stdin`, so no saved key is ever sent
-there.
+### One-time keys
+
+`--key-stdin` makes any command but `login` and `logout` read a one-time
+recovery key, from the terminal without echo or from piped stdin, instead of
+the saved one. The key stays in memory for that command and is never saved,
+so nothing touches the Keychain or keyring: use it over SSH, in a container,
+or on a machine with no desktop session. `restore-keepass` also asks for the
+master password, and piped stdin carries only one secret, so with
+`--key-stdin` it needs a terminal to ask for both.
+
+`--api-url <origin>` points a command at an API other than the named targets,
+such as a test API on a random port; it requires `--key-stdin`, so no saved
+key is ever sent there.
 Plain `http` is accepted only for a loopback host.
 
 ```sh
+bun run tearleads ls --env staging --key-stdin
 printf '%s\n' "$RECOVERY_KEY" |
   bun run tearleads register --key-stdin --accept-terms --api-url http://127.0.0.1:32001
 ```
@@ -98,9 +109,10 @@ bun run tearleads seed --env staging
 Paste the account's recovery key at the login prompt. For production, use
 `--env production` on both commands; for a local API, `--env development`.
 `scripts/dev/seedFromContinuity.sh <dev|staging|prod>` runs the install,
-build, login, and traced `seed --roster --accept-terms` in one step, on macOS
-unlocking the login Keychain first for shells outside the desktop session (SSH,
-tmux, screen); see [Roster and groups](#roster-and-groups) for the seats that costs.
+build, and traced `seed --roster --accept-terms` in one step, with
+[`--key-stdin`](#one-time-keys) so it asks for the recovery key and saves
+nothing in the Keychain or keyring; see [Roster and groups](#roster-and-groups)
+for the seats that costs.
 `--accept-terms` agrees to the Privacy Policy and Terms of Service for each
 member account the seed creates, without asking. Once the command
 reports success, open the web app in that environment and sign in with the
@@ -192,10 +204,9 @@ bun run tearleads restore-keepass vault.kdbx --name "Family Vault" --key-file va
 ```
 
 `scripts/dev/restoreKeepass.sh <dev|staging|prod> <file.kdbx> [options]` runs
-the install, build, login, and traced restore in one step, on macOS unlocking
-the login Keychain first for shells outside the desktop session (SSH, tmux,
-screen), as
-`scripts/dev/seedFromContinuity.sh` does for `seed`. It passes `--name` and
+the install, build, and traced restore in one step, with
+[`--key-stdin`](#one-time-keys) as `scripts/dev/seedFromContinuity.sh` does for
+`seed`, so nothing is saved in the Keychain or keyring. It passes `--name` and
 `--key-file` through and resolves relative paths from the directory you run it
 in. Run it from a terminal: it prompts for the recovery key and then the master
 password, so it cannot take them from piped stdin.
@@ -221,8 +232,8 @@ with AES or ChaCha20, but not Twofish or KeePass 1.x `.kdb` files.
 
 Like `seed`, it writes only to your personal organization, has a 65-minute
 limit, and revokes its session when interrupted. It signs in with the key
-`login` saved, so it runs on macOS or Linux and takes neither `--key-stdin` nor
-`--api-url`. `--trace` names passcodes by position, never by title or URL, but
+`login` saved, or with [`--key-stdin`](#one-time-keys) a key typed at the
+terminal. `--trace` names passcodes by position, never by title or URL, but
 SDK log lines in it can include folder names, which are the database's group
 names; see [Tracing](#tracing).
 
@@ -238,12 +249,11 @@ bun run tearleads restore-matrix-secrets ~/github/tearleads/.secrets --name "Tea
 ```
 
 `scripts/dev/restoreMatrixSecrets.sh <dev|staging|prod> <directory> [--name <folder>]`
-runs the install, build, login, and restore in one step, always with
-`--trace`, on macOS unlocking the login Keychain first for shells outside the
-desktop session (SSH, tmux, screen), as `scripts/dev/restoreKeepass.sh` does
-for `restore-keepass`. It passes `--name` through and resolves a relative
-folder from the directory you run it in. Run it from a terminal: it prompts for
-the recovery key, so it cannot take it from piped stdin.
+runs the install, build, and restore in one step, always with `--trace` and
+[`--key-stdin`](#one-time-keys), as `scripts/dev/restoreKeepass.sh` does for
+`restore-keepass`, so nothing is saved in the Keychain or keyring. It passes
+`--name` through and resolves a relative folder from the directory you run it
+in. Run it from a terminal: it prompts for the recovery key.
 
 ```sh
 scripts/dev/restoreMatrixSecrets.sh staging ~/github/matrix-secrets
@@ -279,9 +289,10 @@ followed), and files over 1 MiB. Reading is done by
 
 Like `restore-keepass`, it writes only to your personal organization, has a
 65-minute limit, revokes its session when interrupted, and signs in with the
-key `login` saved. `--trace` names documents by position ("file 3 of 70"),
-never by name or contents, but SDK log lines in it can include folder names,
-which are the directory names; see [Tracing](#tracing).
+key `login` saved or a [`--key-stdin`](#one-time-keys) key. `--trace` names
+documents by position ("file 3 of 70"), never by name or contents, but SDK log
+lines in it can include folder names, which are the directory names; see
+[Tracing](#tracing).
 
 ## Tracing
 

@@ -5,13 +5,14 @@ usage() {
   cat <<'EOF'
 Usage: scripts/dev/restoreKeepass.sh <dev|staging|prod> <file.kdbx> [options]
 
-Logs the `tearleads` CLI in to a tier and restores a KeePass database into
-the account as a new folder of passcodes, from a fresh shell. dev is the local
-API (scripts/dev/runApi.sh) at http://localhost:3001; staging and prod are the
-deployed APIs. The account must already exist on that tier.
+Restores a KeePass database into a tier's account as a new folder of
+passcodes, from a fresh shell. dev is the local API (scripts/dev/runApi.sh) at
+http://localhost:3001; staging and prod are the deployed APIs. The account
+must already exist on that tier.
 
 Options pass through to `tearleads restore-keepass`, which always runs with
---trace (timestamped progress on stderr; it can include folder names):
+--key-stdin and --trace (timestamped progress on stderr; it can include folder
+names):
   --name <folder>     Name the restore folder (default: the database's name)
   --key-file <path>   The database's key file, if it has one
 
@@ -19,11 +20,10 @@ Run it from a terminal: the CLI asks for the account's recovery key, then the
 database's master password, and neither echoes. Each run makes a new folder,
 so running it again restores a second copy rather than updating the first.
 
-The CLI keeps its recovery key in the macOS login Keychain, which is locked
-in a shell that is not part of the desktop session (SSH, tmux, screen).
-`security` prompts for the macOS login password. On Linux the CLI keeps the
-key in the desktop keyring, which logging in to the desktop unlocks, so the
-unlock is skipped there; run the script from a terminal in that session.
+--key-stdin keeps the recovery key in memory for this run only: nothing is
+saved, so neither the macOS Keychain nor a Linux desktop keyring is needed,
+and the script also runs over SSH, in tmux or screen, or on a machine with no
+desktop session.
 EOF
 }
 
@@ -65,8 +65,8 @@ require_readable "$file"
 shift 2
 
 # Rebuild the options in place, taking each value with its flag and making a
-# key file path absolute. Anything else is refused here, before the Keychain
-# prompt, the build, and the login, so a typo costs nothing.
+# key file path absolute. Anything else is refused here, before the build and
+# the recovery key prompt, so a typo costs nothing.
 needs_value() {
   if [ "$2" -eq 0 ]; then
     echo "$1 needs a value." >&2
@@ -101,9 +101,12 @@ while [ "$remaining" -gt 0 ]; do
       require_readable "$key_file"
       set -- "$@" "--key-file=$key_file"
       ;;
-    --env | --env=* | --api-url | --api-url=* | --key-stdin)
-      echo "$option does not apply: the tier picks the API," \
-        "and the login is saved in the Keychain." >&2
+    --env | --env=* | --api-url | --api-url=*)
+      echo "$option does not apply: the tier picks the API." >&2
+      exit 1
+      ;;
+    --key-stdin)
+      echo "--key-stdin does not apply: the script always passes it." >&2
       exit 1
       ;;
     *)
@@ -116,13 +119,6 @@ done
 SCRIPT_DIR="$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd -P)"
 cd "$SCRIPT_DIR/../.." || exit 1
 
-if [ "$(uname -s)" = "Darwin" ]; then
-  security unlock-keychain
-else
-  echo "Not macOS; skipping the login Keychain unlock."
-fi
-
 bun install
 bun run build:runtime
-bun run tearleads login --env "$target"
-bun run tearleads restore-keepass "$file" --env "$target" --trace "$@"
+bun run tearleads restore-keepass "$file" --env "$target" --key-stdin --trace "$@"

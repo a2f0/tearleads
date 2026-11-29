@@ -22,12 +22,10 @@ beforeAll(() => {
 
 afterAll(() => sandbox.close());
 
-const runOn = (platform: string, args: readonly string[]) =>
-  sandbox.run(platform, args);
-const run = (...args: string[]) => runOn("Darwin", args);
+const run = (...args: string[]) => sandbox.run(...args);
 
 describe("restoreKeepass.sh", () => {
-  test("logs in, then restores traced with paths from the caller's directory", () => {
+  test("restores with a one-time key, traced, with paths from the caller's directory", () => {
     const { code, stdout } = run(
       "staging",
       "My Vault.kdbx",
@@ -38,8 +36,8 @@ describe("restoreKeepass.sh", () => {
     );
     expect(code).toBe(0);
     expect(stdout).toEqual([
-      ...setup("staging"),
-      `bun [run] [tearleads] [restore-keepass] [${caller}/My Vault.kdbx] [--env] [staging] [--trace] [--name=Family Vault] [--key-file] [${caller}/vault.keyx]`,
+      ...setup,
+      `bun [run] [tearleads] [restore-keepass] [${caller}/My Vault.kdbx] [--env] [staging] [--key-stdin] [--trace] [--name=Family Vault] [--key-file] [${caller}/vault.keyx]`,
     ]);
   });
 
@@ -52,11 +50,11 @@ describe("restoreKeepass.sh", () => {
     );
     expect(code).toBe(0);
     expect(stdout.at(-1)).toBe(
-      `bun [run] [tearleads] [restore-keepass] [${caller}/My Vault.kdbx] [--env] [production] [--trace] [--name=Vault] [--key-file=${caller}/vault.keyx]`,
+      `bun [run] [tearleads] [restore-keepass] [${caller}/My Vault.kdbx] [--env] [production] [--key-stdin] [--trace] [--name=Vault] [--key-file=${caller}/vault.keyx]`,
     );
     expect(run("dev", "My Vault.kdbx").stdout).toEqual([
-      ...setup("development"),
-      `bun [run] [tearleads] [restore-keepass] [${caller}/My Vault.kdbx] [--env] [development] [--trace]`,
+      ...setup,
+      `bun [run] [tearleads] [restore-keepass] [${caller}/My Vault.kdbx] [--env] [development] [--key-stdin] [--trace]`,
     ]);
   });
 
@@ -64,15 +62,6 @@ describe("restoreKeepass.sh", () => {
     const { code, stdout } = run("staging", "My Vault.kdbx", "--name", "-old");
     expect(code).toBe(0);
     expect(stdout.at(-1)).toEndWith("[--trace] [--name=-old]");
-  });
-
-  test("skips the Keychain unlock off macOS", () => {
-    const { code, stdout } = runOn("Linux", ["staging", "My Vault.kdbx"]);
-    expect(code).toBe(0);
-    expect(stdout.slice(0, 2)).toEqual([
-      "Not macOS; skipping the login Keychain unlock.",
-      "bun [install]",
-    ]);
   });
 
   test.each([
@@ -89,11 +78,14 @@ describe("restoreKeepass.sh", () => {
       ["staging", "My Vault.kdbx", "--api-url", "http://127.0.0.1:1"],
       "--api-url does not apply",
     ],
-    [["staging", "My Vault.kdbx", "--key-stdin"], "--key-stdin does not apply"],
+    [
+      ["staging", "My Vault.kdbx", "--key-stdin"],
+      "--key-stdin does not apply: the script always passes it.",
+    ],
     [["staging", "My Vault.kdbx", "--nmae", "Vault"], "Unknown option --nmae"],
     [["staging", "My Vault.kdbx", "extra"], "Unknown option extra"],
   ])(
-    "refuses %j before unlocking, building, or logging in",
+    "refuses %j before building or asking for the recovery key",
     (args, message) => {
       const { code, stderr, stdout } = run(...args);
       expect(code).toBe(1);

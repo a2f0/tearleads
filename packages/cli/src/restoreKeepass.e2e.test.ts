@@ -98,6 +98,7 @@ test("restore-keepass restores groups as folders and entries as passcodes", asyn
     const { context, keyStore, output } = testContext({
       apiBaseUrl,
       password: MASTER_PASSWORD,
+      recoveryKey: seedPhrase,
     });
     await keyStore.save("staging", seedPhrase);
     for (let run = 0; run < 2; run++) {
@@ -183,10 +184,19 @@ test("restore-keepass restores groups as folders and entries as passcodes", asyn
     expect(output.stderr).toEqual([
       "The master password or key file is wrong.",
     ]);
-    const argv = ["restore-keepass", keyed, "--key-file", keyPath];
+    // Signed in with a one-time key instead of the saved one.
+    await keyStore.remove("staging");
+    const argv = [
+      "restore-keepass",
+      keyed,
+      "--key-file",
+      keyPath,
+      "--key-stdin",
+    ];
     expect(
       await runCli([...argv, "--name", "Work", "--env", "staging"], context),
     ).toBe(0);
+    expect(keyStore.items.size).toBe(0);
     expect(output.stdout.slice(-2)).toEqual([
       expect.stringMatching(
         /^Restored 3 passcodes in 4 folders to "Work" \([^)]+\) on staging\.$/u,

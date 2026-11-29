@@ -33,10 +33,10 @@ test("--api-url is a one-time-key origin in place of --env", async () => {
         "--accept-terms applies to register and seed --roster.",
       ],
     ),
-    [
-      ["whoami", "--key-stdin"],
-      "--key-stdin applies to register, seed, and verify-seed.",
-    ],
+    ...[["login"], ["logout"]].map((argv): [string[], string] => [
+      [...argv, "--key-stdin"],
+      "--key-stdin applies to every command but login and logout.",
+    ]),
     [
       ["seed", "--api-url", "http://127.0.0.1:1"],
       "--api-url needs --key-stdin.",
@@ -161,6 +161,37 @@ test("commands that need a session ask for login first", async () => {
       "Not signed in to production. Run `tearleads login --env production` first.",
     ]);
   }
+});
+
+test("--key-stdin asks for the key instead of reading the saved one", async () => {
+  for (const argv of [
+    ["whoami"],
+    ["orgs"],
+    ["ls"],
+    ["seed"],
+    ["verify-seed"],
+    ["restore-keepass", "/nonexistent/tearleads/vault.kdbx"],
+    ["restore-matrix-secrets", "/nonexistent/tearleads/matrix-secrets"],
+  ]) {
+    // The saved key would sign in; the typed one is refused as malformed.
+    const { context, keyStore, output } = testContext({
+      recoveryKey: "not a key!",
+    });
+    await keyStore.save("production", "abandon ability able");
+    expect(await runCli([...argv, "--key-stdin"], context)).toBe(1);
+    expect(output.stderr).toHaveLength(1);
+    expect(output.stderr[0]).toStartWith("A recovery key is a list of words");
+  }
+});
+
+test("restore-keepass --key-stdin refuses piped stdin before reading a secret", async () => {
+  // Neither prompt is answered: reading the key would fail differently.
+  const { context, output } = testContext({ stdinIsTerminal: false });
+  const argv = ["restore-keepass", "/nonexistent/tearleads/vault.kdbx"];
+  expect(await runCli([...argv, "--key-stdin"], context)).toBe(1);
+  expect(output.stderr).toEqual([
+    "restore-keepass --key-stdin reads the recovery key and then the master password, so it needs a terminal: piped stdin carries only one of them.",
+  ]);
 });
 
 test("logout removes only the chosen target's key", async () => {

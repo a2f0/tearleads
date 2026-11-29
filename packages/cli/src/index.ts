@@ -31,6 +31,7 @@ const context: CliContext = {
   readRecoveryKey: readSecret,
   // Written directly, not through `console`, which tracing labels.
   stderr: (line) => process.stderr.write(`${line}\n`),
+  stdinIsTerminal: process.stdin.isTTY === true,
   stdout: (line) => process.stdout.write(`${line}\n`),
   traceByDefault: TEARLEADS_TRACE === "1",
 };
