@@ -141,15 +141,22 @@ test("a reader does not reuse a directory whose last named head a pin moved past
       updatedAt: "2026-11-29T00:00:00.000Z",
       organizationId: history.organizationId,
     });
+    const memoized = [...f.memo.directories.values()];
     const requests = f.requests.length;
-    const outcome = await createPrincipalRecoveryReader(f.options, f.memo)
-      .directory([])
-      .then(
-        () => "recovered",
-        () => "refused",
-      );
-    // The memoized directory is evicted: the reader recovers again or fails.
-    expect(outcome === "refused" || f.requests.length > requests).toBe(true);
+    const recovered = await createPrincipalRecoveryReader(
+      f.options,
+      f.memo,
+    ).directory([]);
+    // The memoized directory is evicted: the reader discovers the directory
+    // head again, with one read of the server, and stores what it recovers
+    // in the evicted entry's place.
+    expect(f.requests.slice(requests)).toEqual([
+      { principalId: history.organizationId, afterVersion: 0, count: 32 },
+    ]);
+    expect(recovered.policy.stateHash).toBe(f.directory.policy.stateHash);
+    const stored = [...f.memo.directories.values()];
+    expect(stored).toHaveLength(memoized.length);
+    expect(stored.some((entry) => memoized.includes(entry))).toBe(false);
   } finally {
     f.close();
   }

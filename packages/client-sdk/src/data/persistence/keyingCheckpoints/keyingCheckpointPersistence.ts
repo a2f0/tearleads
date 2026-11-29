@@ -186,7 +186,7 @@ type PrincipalPolicyCheckpointRow = PrincipalPolicyCheckpointIdentity & {
 };
 
 /** Uninterpreted rows keyed by `principalPolicyKey`. */
-export type PrincipalPolicyCheckpointRows = ReadonlyMap<
+type PrincipalPolicyCheckpointRows = ReadonlyMap<
   string,
   PrincipalPolicyCheckpointRow
 >;
@@ -260,18 +260,48 @@ export async function loadPrincipalPolicyCheckpointRows(
 }
 
 /**
- * The pins `rows` holds for `identities`, omitting ownership-only rows. Rows
- * of other principals are not interpreted, so a caller sharing one load
+ * One load's rows with the identities it read. A principal without a row has
+ * no stored pin only if the load asked for it, so the keys travel with the
+ * rows and a reader can tell "not stored" from "never loaded".
+ */
+export interface LoadedPrincipalPolicyCheckpoints {
+  readonly rows: PrincipalPolicyCheckpointRows;
+  /** `principalPolicyKey` of every identity the load read. */
+  readonly loadedKeys: ReadonlySet<string>;
+}
+
+/** `loadPrincipalPolicyCheckpointRows` with the identity set it covers. */
+export async function loadPrincipalPolicyCheckpointSet(
+  handle: CheckpointHandle,
+  identities: readonly PrincipalPolicyCheckpointIdentity[],
+): Promise<LoadedPrincipalPolicyCheckpoints> {
+  return {
+    rows: await loadPrincipalPolicyCheckpointRows(handle, identities),
+    loadedKeys: new Set(identities.map(principalPolicyKey)),
+  };
+}
+
+/**
+ * The pins `loaded` holds for `identities`, omitting ownership-only rows.
+ * Rows of other principals are not interpreted, so a caller sharing one load
  * between validators fails on a malformed pin only where its own load would.
+ * An identity the load did not read is refused before any pin is
+ * interpreted: treating it as unpinned would skip its rollback and fork
+ * checks.
  */
 export function storedPrincipalPolicyCheckpoints(
-  rows: PrincipalPolicyCheckpointRows,
+  loaded: LoadedPrincipalPolicyCheckpoints,
   identities: readonly PrincipalPolicyCheckpointIdentity[],
 ): Map<string, PrincipalPolicyCheckpoint> {
+  for (const identity of identities)
+    if (!loaded.loadedKeys.has(principalPolicyKey(identity)))
+      throw new Error(
+        `Principal policy checkpoint of ${identity.principalType} ${identity.principalId} was not loaded`,
+      );
   const stored = new Map<string, PrincipalPolicyCheckpoint>();
   for (const identity of identities) {
     const key = principalPolicyKey(identity);
-    const row = rows.get(key);
+    const row = loaded.rows.get(key);
     if (!row || stored.has(key)) continue;
     const pin = storedPrincipalPolicyPin(row);
     if (pin) stored.set(key, { ...row, ...pin });
@@ -285,7 +315,7 @@ export async function loadStoredPrincipalPolicyCheckpoints(
   identities: readonly PrincipalPolicyCheckpointIdentity[],
 ): Promise<Map<string, PrincipalPolicyCheckpoint>> {
   return storedPrincipalPolicyCheckpoints(
-    await loadPrincipalPolicyCheckpointRows(handle, identities),
+    await loadPrincipalPolicyCheckpointSet(handle, identities),
     identities,
   );
 }

@@ -8,17 +8,24 @@ import { createTestExecSql } from "@tearleads/test-utils";
 import { principalPolicyCheckpoints } from "../../sqlite/schema";
 import { keyingCheckpointTables } from "../../sqlite/schema/keyingCheckpointSchema";
 import { principalPolicyTables } from "../../sqlite/schema/principalPolicySchema";
-import { getClientSQLitePersistenceRuntime } from "../../sqlite/sqlitePersistenceRuntime";
+import {
+  type ClientSQLiteTransactionScope,
+  getClientSQLitePersistenceRuntime,
+} from "../../sqlite/sqlitePersistenceRuntime";
 import {
   createExecSql,
   type ExecSql,
   ensureSqlTables,
 } from "../../sqlite/sqlSchema";
+import { validatePrincipalPolicyCheckpointAdvances } from "./keyingCheckpointAdvancePersistence";
 import {
+  type LoadedPrincipalPolicyCheckpoints,
   loadPrincipalPolicyCheckpointRows,
+  loadPrincipalPolicyCheckpointSet,
   principalPolicyKey,
 } from "./keyingCheckpointPersistence";
 import { KeyingCheckpointRepository } from "./keyingCheckpointRepository";
+import { validatePrincipalAuthorizationCheckpoints } from "./principalAuthorizationCheckpoints";
 
 type PrincipalType = PrincipalPolicyCheckpoint["principalType"];
 
@@ -219,6 +226,59 @@ test("a set past the bind budget falls back to one statement per type and loads 
       version: 1,
       stateHash: hash("organization-499"),
     });
+  } finally {
+    f.close();
+  }
+});
+
+test("a validator refuses a policy that its shared load did not read", async () => {
+  const f = await checkpointDatabase("keying-checkpoint-partial-load");
+  try {
+    // The organization is pinned ahead of its candidate. A load that left it
+    // out would otherwise present it as unpinned and pass its rollback.
+    await f.pin("organization", "org-1", {
+      version: 2,
+      stateHash: hash("ahead"),
+    });
+    const group = policyDouble("group", "group-1");
+    const organization = policyDouble("organization", "org-1");
+    const policies = [group, organization];
+    const runtime = getClientSQLitePersistenceRuntime(f.execSql);
+    const validated = (
+      loadedFor: typeof policies,
+      validate: (
+        tx: ClientSQLiteTransactionScope,
+        loaded: LoadedPrincipalPolicyCheckpoints,
+      ) => Promise<unknown>,
+    ) =>
+      runtime.transaction(
+        async (tx) =>
+          validate(tx, await loadPrincipalPolicyCheckpointSet(tx, loadedFor)),
+        { behavior: "immediate" },
+      );
+    const notLoaded =
+      "Principal policy checkpoint of organization org-1 was not loaded";
+    await expect(
+      validated([group], (tx, loaded) =>
+        validatePrincipalPolicyCheckpointAdvances(tx, policies, loaded),
+      ),
+    ).rejects.toThrow(notLoaded);
+    await expect(
+      validated([group], (tx, loaded) =>
+        validatePrincipalAuthorizationCheckpoints(tx, policies, loaded),
+      ),
+    ).rejects.toThrow(notLoaded);
+    // A load that covers both still compares the pin.
+    await expect(
+      validated(policies, (tx, loaded) =>
+        validatePrincipalPolicyCheckpointAdvances(tx, policies, loaded),
+      ),
+    ).rejects.toMatchObject({ code: "rollback" });
+    await expect(
+      validated(policies, (tx, loaded) =>
+        validatePrincipalAuthorizationCheckpoints(tx, policies, loaded),
+      ),
+    ).rejects.toMatchObject({ code: "missing_dependency" });
   } finally {
     f.close();
   }

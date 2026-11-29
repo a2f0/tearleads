@@ -6,8 +6,8 @@ import {
 } from "@tearleads/crypto";
 import type { ClientSQLiteTransactionScope } from "../../sqlite/sqlitePersistenceRuntime";
 import {
-  loadPrincipalPolicyCheckpointRows,
-  type PrincipalPolicyCheckpointRows,
+  type LoadedPrincipalPolicyCheckpoints,
+  loadPrincipalPolicyCheckpointSet,
   principalPolicyKey,
   storedPrincipalPolicyCheckpoints,
 } from "./keyingCheckpointPersistence";
@@ -24,7 +24,8 @@ export class PrincipalAuthorizationCheckpointUnavailableError extends KeyingVeri
 /**
  * Validate public evidence or a verified private ancestry bridge without
  * admitting pins. `loaded` is the rows the caller read in this transaction,
- * with no write since, for a set that covers `policies`.
+ * with no write since, for a set that covers `policies`; a policy it did not
+ * read is refused.
  */
 export async function validatePrincipalAuthorizationCheckpoints(
   tx: ClientSQLiteTransactionScope,
@@ -32,10 +33,10 @@ export async function validatePrincipalAuthorizationCheckpoints(
     | VerifiedPrincipalPolicySelection
     | VerifiedPrincipalPolicyCurrent
   )[],
-  loaded?: PrincipalPolicyCheckpointRows,
+  loaded?: LoadedPrincipalPolicyCheckpoints,
 ): Promise<void> {
   const stored = storedPrincipalPolicyCheckpoints(
-    loaded ?? (await loadPrincipalPolicyCheckpointRows(tx, policies)),
+    loaded ?? (await loadPrincipalPolicyCheckpointSet(tx, policies)),
     policies,
   );
   for (const policy of policies) {

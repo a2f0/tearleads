@@ -87,10 +87,15 @@ export class PrincipalHistoryRepository {
     ]);
     const { db } = getClientSQLitePersistenceRuntime(this.execSql);
     // One constant row anchors both keyed lookups, so either may be absent.
+    // Each side lists its primary key first, whatever order the shared
+    // column sets keep, and is present exactly when that key is.
+    const { id: stageId, ...stageColumns } = principalHistoryStageColumns;
+    const { scopeId: prefixScopeId, ...prefixColumns } =
+      principalHistoryPrefixWithRootColumns;
     const [row] = await db
       .select({
-        stage: principalHistoryStageColumns,
-        prefix: principalHistoryPrefixWithRootColumns,
+        stage: { id: stageId, ...stageColumns },
+        prefix: { scopeId: prefixScopeId, ...prefixColumns },
       })
       .from(sql`(select 1) as "keyed"`)
       .leftJoin(principalHistoryStages, eq(principalHistoryStages.id, id))
@@ -98,9 +103,11 @@ export class PrincipalHistoryRepository {
         principalHistoryPrefixes,
         eq(principalHistoryPrefixes.scopeId, scopeId),
       );
-    if (!row?.prefix) return { stage: row?.stage ?? null, stored: null };
+    const stage = row?.stage && row.stage.id !== null ? row.stage : null;
+    if (!row?.prefix || row.prefix.scopeId === null)
+      return { stage, stored: null };
     const { rootHash, ...prefix } = row.prefix;
-    return { stage: row.stage, stored: { prefix, rootHash } };
+    return { stage, stored: { prefix, rootHash } };
   }
 
   /** Publish accepted entries and index nodes atomically with authenticated progress. */

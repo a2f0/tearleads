@@ -25,9 +25,9 @@ import {
 import { validateAccessManifestCheckpointEvidence } from "./keyingCheckpointEvidence";
 import {
   accessManifestObjectKey,
+  type LoadedPrincipalPolicyCheckpoints,
   loadAccessManifestCheckpointRows,
-  loadPrincipalPolicyCheckpointRows,
-  type PrincipalPolicyCheckpointRows,
+  loadPrincipalPolicyCheckpointSet,
   principalPolicyKey,
   storedPrincipalPolicyCheckpoints,
   upsertAccessManifestCheckpointsInTransaction,
@@ -195,12 +195,13 @@ function selectPrincipalPolicyHead(
  * Checks, inside the caller's transaction, that each principal's newest policy
  * extends every other candidate and its durable checkpoint. Returns the heads
  * to pin, keyed by principal. `loaded` is the rows another validator of the
- * same transaction also compares, read once by the caller with no write since.
+ * same transaction also compares, read once by the caller with no write
+ * since. It must cover every policy: one it did not read is refused.
  */
 export async function validatePrincipalPolicyCheckpointAdvances(
   tx: ClientSQLiteTransactionScope,
   policies: readonly CheckpointPolicy[],
-  loaded?: PrincipalPolicyCheckpointRows,
+  loaded?: LoadedPrincipalPolicyCheckpoints,
 ): Promise<Map<string, CheckpointPolicy>> {
   const policiesByPrincipal = new Map<string, CheckpointPolicy[]>();
   for (const policy of policies) {
@@ -212,7 +213,7 @@ export async function validatePrincipalPolicyCheckpointAdvances(
 
   const pending = new Map<string, CheckpointPolicy>();
   const stored = storedPrincipalPolicyCheckpoints(
-    loaded ?? (await loadPrincipalPolicyCheckpointRows(tx, policies)),
+    loaded ?? (await loadPrincipalPolicyCheckpointSet(tx, policies)),
     policies,
   );
   for (const key of [...policiesByPrincipal.keys()].sort()) {
@@ -289,8 +290,8 @@ export function keyingCheckpointBatchTables(
 function loadBatchPrincipalPolicyRows(
   tx: ClientSQLiteTransactionScope,
   batch: KeyingCheckpointBatch,
-): Promise<PrincipalPolicyCheckpointRows> {
-  return loadPrincipalPolicyCheckpointRows(tx, [
+): Promise<LoadedPrincipalPolicyCheckpoints> {
+  return loadPrincipalPolicyCheckpointSet(tx, [
     ...batch.policies,
     ...(batch.authorizationPolicies ?? []),
   ]);
