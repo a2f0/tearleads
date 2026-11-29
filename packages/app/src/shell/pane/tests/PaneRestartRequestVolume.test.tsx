@@ -315,30 +315,55 @@ const SETTLED_RESTART_BUDGET: ProxiedApiRequestBudget = {
 };
 
 /**
- * A settled restart's body bytes. Its requests are the same at any size; the
- * initial probe's listing is the one response that grows with the account,
- * by one head (about 180 bytes: an id, an access epoch and head, and an
- * update count) for each document, where a full row is about 640. Measured
- * with full rows: 7,335 response bytes with two notes, 11,175 with eight,
- * and 13,304 with eight folders. Each ceiling leaves room for the two
- * requests the request budget allows beyond the measured five: the empty
- * root lane Explorer lists when it opens ahead of the probe, and one sync.
+ * A settled restart's body bytes. The initial probe's listing is the one
+ * response that grows with the account: by one head (about 180 bytes: an
+ * id, an access epoch and head, and an update count) for each document,
+ * where a full row is about 640. With full rows the responses measured
+ * 7,335 bytes with two notes, 11,175 with eight, and 13,304 with eight
+ * folders.
+ *
+ * `measured` below is the bytes of the five requests the runs behind these
+ * ceilings sent. The count budget above allows seven, and records six and
+ * seven from the orderings a slower runner takes, so each ceiling covers the
+ * largest set it allows, the five and:
+ *
+ * - a second listing. The one seen in this file is Explorer's listing of
+ *   the empty root lane ahead of the probe (111 request, 104 response
+ *   bytes, in the first restart). The ceilings cover the largest listing of
+ *   one lane this fixture has instead: a folder's lane from its watermark,
+ *   in full rows (283 request bytes, and 915 response bytes with one note:
+ *   275 around the rows and 640 for each);
+ * - one sync that reads nothing new (384 request, 297 response bytes);
+ * - about 100 bytes for generated ids and timestamps.
  */
-function settledRestartBudget(
-  bodyBytes: NonNullable<ProxiedApiRequestBudget["bodyBytes"]>,
-): ProxiedApiRequestBudget {
-  return { ...SETTLED_RESTART_BUDGET, bodyBytes };
+function settledRestartBudget(input: {
+  readonly measured: NonNullable<ProxiedApiRequestBudget["bodyBytes"]>;
+  /** Notes in the largest folder, for the second listing's rows. */
+  readonly notesPerFolder: number;
+}): ProxiedApiRequestBudget {
+  const { measured, notesPerFolder } = input;
+  return {
+    ...SETTLED_RESTART_BUDGET,
+    bodyBytes: {
+      request: measured.request + 283 + 384 + 100,
+      response: measured.response + 275 + 640 * notesPerFolder + 297 + 100,
+    },
+  };
 }
 
 test("a settled restart costs the same requests whatever the number of notes, and a head for each", async () => {
-  // Measured 1,980 request bytes at both sizes, and 4,830 and 5,892 response
-  // bytes: six more notes cost six more heads.
+  // Six more notes cost six more heads: 1,062 more response bytes, where
+  // full rows cost 3,840 more. The ceilings are 2,747 request bytes at both
+  // sizes, and 6,142 and 9,124 response bytes.
   for (const [notesPerFolder, response] of [
-    [1, 5_300],
-    [4, 6_400],
+    [1, 4_830],
+    [4, 5_892],
   ] as const) {
     await measureRestart({
-      budget: settledRestartBudget({ request: 2_500, response }),
+      budget: settledRestartBudget({
+        measured: { request: 1_980, response },
+        notesPerFolder,
+      }),
       label: `settled restart with ${notesPerFolder * 2} notes`,
       notesPerFolder,
       settledRestarts: 1,
@@ -351,11 +376,14 @@ test("a settled restart costs the same with two folders and with eight", async (
   // Six more folders cost no more requests: the initial probe reads every
   // lane's unwatermarked listing in one batch, the tree crawl lists every
   // parent lane in one request, and no folder's row moved, so the catch-up
-  // lists no document lane.
-  // Measured 3,269 request and 8,087 response bytes: each folder adds its
-  // lanes to the two batched requests and its rows to their answers.
+  // lists no document lane. Each folder adds its lanes to the two batched
+  // requests and its rows to their answers: the ceilings are 4,036 request
+  // and 9,399 response bytes.
   await measureRestart({
-    budget: settledRestartBudget({ request: 3_800, response: 8_600 }),
+    budget: settledRestartBudget({
+      measured: { request: 3_269, response: 8_087 },
+      notesPerFolder: 1,
+    }),
     extraFolders: 6,
     label: "settled restart with 8 folders",
     notesPerFolder: 1,

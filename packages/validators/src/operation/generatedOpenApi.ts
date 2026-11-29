@@ -2282,6 +2282,8 @@ export type components = {
             id: string;
             /** @description How many updates the server holds for the document, read in the same snapshot as the row. */
             updateCount: number;
+        } & {
+            [key: string]: unknown;
         };
         /** @description One document in a container listing, with the caller's effective access to it. */
         ContainerDocumentSummaryResponse: {

@@ -40,44 +40,39 @@ function laneLimit(laneCount: number): number {
   );
 }
 
-/**
- * Whether a listing may be answered by an identical request already in
- * flight, which the API client answers both from.
- *
- * - `ownRequest`: it must show what was committed before it was asked for,
- *   because it settles the request a tree listing recorded, or acknowledges
- *   the hint that forced it. Its lane ids are its own, as each reconnect
- *   crawl's parent-lane listings are, so no other request is identical.
- * - `mayJoin`: an answer to an identical request sent a moment earlier will
- *   do, so its lane ids are the same for the same lanes.
- */
-export type InFlightListing = "mayJoin" | "ownRequest";
-
 let listingSequence = 0;
 
-function laneIdPrefix(inFlight: InFlightListing): string {
-  if (inFlight === "mayJoin") return "j";
+/**
+ * The lane id prefix of a listing, which decides whether the API client may
+ * answer it from an identical request already in flight.
+ *
+ * - A listing of full rows must show what was committed before it was asked
+ *   for, because it settles the request a tree listing recorded, or
+ *   acknowledges the hint that forced it. Its lane ids are its own, as each
+ *   reconnect crawl's parent-lane listings are, so no other request is
+ *   identical and it never joins one.
+ * - A listing of heads settles nothing, so an answer to an identical request
+ *   sent a moment earlier will do: its lane ids are the same for the same
+ *   lanes. The shape is part of what makes two requests identical in the API
+ *   client, so it joins only another listing of heads.
+ */
+function laneIdPrefix(headsOnly: boolean): string {
+  if (headsOnly) return "j";
   listingSequence += 1;
   return `d${listingSequence}`;
 }
 
 /**
  * One page per requested lane from a single batched request, `null` for a
- * lane the server rejected, or `null` overall when the request failed. The
- * shape is part of what makes two requests identical, so a `headsOnly`
- * listing only ever joins another `headsOnly` listing.
+ * lane the server rejected, or `null` overall when the request failed.
  */
 async function requestContainerDocumentLanePages(
   apiClient: ContainerDocumentLaneApi,
   lanes: Parameters<ContainerDocumentLaneLister>[0],
-  options: {
-    readonly headsOnly: boolean;
-    readonly inFlight: InFlightListing;
-    readonly reportErrors: boolean;
-  },
+  options: { readonly headsOnly: boolean; readonly reportErrors: boolean },
 ): Promise<ReadonlyArray<ListContainerDocumentsResponse | null> | null> {
   const limit = laneLimit(lanes.length);
-  const prefix = laneIdPrefix(options.inFlight);
+  const prefix = laneIdPrefix(options.headsOnly);
   const requested = lanes.map((lane, index) => ({
     containerId: lane.containerId,
     ...(options.headsOnly ? { headsOnly: true as const } : {}),
@@ -100,21 +95,24 @@ async function requestContainerDocumentLanePages(
 }
 
 /**
- * Lists one page per requested lane in a single batched request. A lane the
- * server rejected yields `null` for that lane only; a failed request yields
- * `null` for the batch. Unless `inFlight` says it may, the request never
- * joins one already in flight. A page of heads is no answer to a lane that
- * asked for summaries, so it counts as rejected.
+ * Lists one page of full rows per requested lane in a single batched
+ * request, which never joins one already in flight. A lane the server
+ * rejected yields `null` for that lane only; a failed request yields `null`
+ * for the batch.
+ *
+ * The API client refuses a whole response in which any lane answers in the
+ * shape it did not ask for, so through it a mismatch fails the batch. The
+ * check here is the backstop for any other implementation of the listing
+ * port: a page that carries heads is no answer to a lane that asked for
+ * full rows, and counts as rejected.
  */
 export async function listContainerDocumentLanesFromApi(
   apiClient: ContainerDocumentLaneApi,
   lanes: Parameters<ContainerDocumentLaneLister>[0],
   reportErrors = true,
-  inFlight: InFlightListing = "ownRequest",
 ): ReturnType<ContainerDocumentLaneLister> {
   const pages = await requestContainerDocumentLanePages(apiClient, lanes, {
     headsOnly: false,
-    inFlight,
     reportErrors,
   });
   return (
@@ -126,9 +124,14 @@ export async function listContainerDocumentLanesFromApi(
 /**
  * Lists one page of heads per requested lane in a single batched request,
  * for a caller that applies no row: it settles nothing, so it reports no
- * error and an identical heads listing already on its way will do. A lane
- * answered with summaries, or with heads beside summaries, counts as
- * rejected, like a lane the server refused.
+ * error and an identical heads listing already on its way will do.
+ *
+ * The API client refuses a whole response in which any lane answers in the
+ * shape it did not ask for, so through it a mismatch fails the batch and
+ * every lane the request carried is unavailable. The check here is the
+ * backstop for any other implementation of the listing port: a lane answered
+ * with full rows, or with heads beside full rows, counts as rejected, like a
+ * lane the server refused.
  */
 export async function listContainerDocumentHeadLanesFromApi(
   apiClient: ContainerDocumentLaneApi,
@@ -136,7 +139,6 @@ export async function listContainerDocumentHeadLanesFromApi(
 ): ReturnType<ContainerDocumentHeadLaneLister> {
   const pages = await requestContainerDocumentLanePages(apiClient, lanes, {
     headsOnly: true,
-    inFlight: "mayJoin",
     reportErrors: false,
   });
   return (

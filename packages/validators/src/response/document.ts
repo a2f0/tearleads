@@ -34,10 +34,12 @@ export type ContainerDocumentSummary = z.infer<
 
 /**
  * One document's head on a `headsOnly` lane's page: what tells a client
- * whether the record it holds is behind. Strict, so a full summary never
- * passes for one.
+ * whether the record it holds is behind. Loose, like every response row
+ * here, so a field added to a head later does not fail the clients already
+ * published. What keeps a page of full summaries from answering a heads lane
+ * is the API client's check of each lane's page against its request.
  */
-export const ContainerDocumentHeadResponseSchema = z.strictObject({
+export const ContainerDocumentHeadResponseSchema = loosePlainObject({
   currentAccessEpoch: z.number(),
   currentAccessStateHash: nonEmptyStringSchema,
   id: z.string(),

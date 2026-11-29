@@ -52,7 +52,9 @@ function resultsMatchLanes(
 /**
  * Every listed lane answers in the shape its request asked for: a
  * `headsOnly` lane's page carries heads and no summaries, and any other
- * lane's page carries no heads.
+ * lane's page carries no heads. One lane in the wrong shape refuses the
+ * whole response, as one unexpected lane id does: the listing fails, and
+ * every lane the request carried is unavailable to its caller.
  */
 function documentLaneResultsMatchRequest(
   lanes: ListContainerDocumentLanesRequest["lanes"],

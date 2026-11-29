@@ -287,8 +287,10 @@ test("a probe lane answered with full rows, or with both shapes, is unlisted and
       answer,
       logError: (message) => errors.push(message),
     });
-    // Unlisted, as a lane the server refused is: the probe retries it within
-    // its bounded attempts and nothing is thrown into the launch.
+    // The API client refuses such a response whole before it reaches here;
+    // this listing port has no such check, so the SDK's own backstop is what
+    // answers. Unlisted, as a lane the server refused is: the probe retries
+    // it within its bounded attempts and nothing is thrown into the launch.
     expect(await list(["folder"])).toEqual(new Map([["folder", null]]));
   }
   expect(errors).toEqual([]);

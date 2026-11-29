@@ -161,7 +161,7 @@ test("container document lane failures carry only an exact absence code", () => 
   ).toBe(false);
 });
 
-test("a heads-only document lane's page carries strict heads beside empty items", () => {
+test("a heads-only document lane's page carries heads beside its items", () => {
   const baseLane = createListContainerDocumentLanesRequest().lanes[0];
   const request = (headsOnly: unknown) =>
     ListContainerDocumentLanesRequestSchema.safeParse({
@@ -197,9 +197,13 @@ test("a heads-only document lane's page carries strict heads beside empty items"
   expect(page({ items: [fullRow] })).toBe(true);
   expect(page({ heads: [head] })).toBe(true);
   expect(page({ heads: [] })).toBe(true);
-  // A full summary is not a head, and a head is not a full summary.
-  expect(page({ heads: [fullRow] })).toBe(false);
+  // A head is not a full summary. A head may carry fields this client does
+  // not read, as any response row may: a later server can add one without
+  // failing clients already published. The API client, not this schema,
+  // refuses a page whose shape its lane did not ask for.
   expect(page({ items: [head] })).toBe(false);
+  expect(page({ heads: [{ ...head, addedLater: true }] })).toBe(true);
+  expect(page({ heads: ["document-1"] })).toBe(false);
   for (const field of Object.keys(head)) {
     expect(page({ heads: [{ ...head, [field]: undefined }] })).toBe(false);
   }

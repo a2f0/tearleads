@@ -3,6 +3,7 @@ import type {
   ListContainerParentLanesRequest,
 } from "@tearleads/validators/request";
 import type {
+  ContainerDocumentHead,
   EffectiveAccessLevel,
   ReferencedPrincipalStateResponse,
   SyncWatermark,
@@ -29,13 +30,7 @@ export interface ListedContainerDocument {
 }
 
 /** One row of a heads-only listing: what a listing owes reads from. */
-export interface ListedContainerDocumentHead {
-  currentAccessEpoch: number;
-  currentAccessStateHash: string;
-  id: string;
-  /** How many updates the server holds for the document. */
-  updateCount: number;
-}
+export type ListedContainerDocumentHead = ContainerDocumentHead;
 
 export interface ListContainerDocumentsResponse {
   hasMore: boolean;

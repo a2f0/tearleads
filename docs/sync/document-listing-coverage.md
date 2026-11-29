@@ -98,13 +98,17 @@ adding an update. The mechanism is the one
   bound; the API reads no link set and resolves no linked container for it. A
   head is about 180 bytes where a summary is about 640, so the one listing
   that grows with every document an account holds grows under a third as
-  fast. A
-  heads listing only ever joins another heads listing in flight, and the API
-  client accepts a page only in the shape its lane asked for. A lane answered
-  in any other shape counts as one that could not be listed, like a failed
-  listing: the probe retries it within its bounded attempts, and nothing is
-  refused or thrown into the launch. A catch-up or hinted listing applies its
-  rows, so it still asks for full summaries.
+  fast. A heads listing only ever joins another heads listing in flight.
+
+  The API client accepts a response only when every lane's page is in the
+  shape that lane asked for. One lane in the wrong shape refuses the whole
+  response, so every lane that request carried, up to 32, counts as one that
+  could not be listed, like the lanes of a failed listing: the probe retries
+  them within its bounded attempts, and nothing is refused or thrown into
+  the launch. The SDK's own per-lane check behind the client is a backstop
+  for another implementation of the listing port; through the client it is
+  not reached. A catch-up or hinted listing applies its rows, so it still
+  asks for full summaries.
 - Hints. A store reads hints only once its record has loaded and while a view
   hands it runtimes. The scope remembers which documents the hints it saw
   named, and a store whose document was named before its record loaded probes
@@ -196,10 +200,10 @@ crawl that the same acknowledgement starts already says which folders moved.
 - Settling. A listing reads its lane's request before it is sent and settles
   only that revision, and only when it applied with no candidate left
   pending. A listing already in flight when the row was served may have been
-  answered before the write behind it, so each listing says it is a request
-  of its own (`ownRequest`): it carries lane ids no other request has, and
-  the API client never answers it from an identical request still in
-  flight. Only a listing that settles nothing may share one (`mayJoin`). A
+  answered before the write behind it, so each listing of full rows is a
+  request of its own: it carries lane ids no other request has, and the API
+  client never answers it from an identical request still in flight. Only
+  the probe's listing of heads, which settles nothing, may share one. A
   request whose settling fails stays owed, and the listing still counts as
   applied. A lane's row is written only while its container is stored, so a
   listing in flight across the container's delete settles nothing after the

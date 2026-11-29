@@ -357,3 +357,33 @@ testApiClient(
     ).resolves.toBeNull();
   },
 );
+
+testApiClient(
+  "one lane in the wrong shape refuses every lane of its response",
+  async () => {
+    const lanes = ["right", "wrong"].map((laneId) => ({
+      containerId: DOCUMENT_LANE_CONTAINER_ID,
+      headsOnly: true as const,
+      laneId,
+      watermark: null,
+    }));
+    server.use(
+      http.post(`${apiBaseUrl}/containers/documents/query`, () =>
+        HttpResponse.json({
+          results: [
+            { laneId: "right", page: emptyHeadsPage },
+            // Full rows' page where heads were asked for.
+            { laneId: "wrong", page: emptyPage },
+          ],
+        }),
+      ),
+    );
+    const client = new ApiClient(apiBaseUrl);
+
+    // The listing fails as a whole: the lane answered correctly is not
+    // served on its own, and its caller lists every lane again.
+    await expect(
+      client.listContainerDocumentLanes({ lanes }, { reportErrors: false }),
+    ).resolves.toBeNull();
+  },
+);

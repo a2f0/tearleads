@@ -1029,7 +1029,7 @@
           "id",
           "updateCount"
         ],
-        "additionalProperties": false,
+        "additionalProperties": {},
         "description": "One document on a `headsOnly` lane's page: what a client compares with the record it holds."
       },
       "ContainerDocumentSummaryResponse": {

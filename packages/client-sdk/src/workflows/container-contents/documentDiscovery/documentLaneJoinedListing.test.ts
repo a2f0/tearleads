@@ -128,31 +128,7 @@ test("a listing that settles a request never joins one sent before it", async ()
   ).toEqual(new Set());
 });
 
-test("only a listing that may join one in flight shares its request", async () => {
-  const api = serveListings();
-  const lanes = [{ containerId: CONTAINER_ID, watermark: null }];
-  const list = (inFlight: "mayJoin" | "ownRequest") =>
-    listContainerDocumentLanesFromApi(api.apiClient, lanes, true, inFlight);
-
-  // Two identical probe listings while the first is in flight: one request.
-  const first = list("mayJoin");
-  await api.firstReceived;
-  const joined = list("mayJoin");
-  // A listing that must be its own request is sent beside them and answers
-  // while the first request is still held.
-  const own = list("ownRequest");
-  try {
-    expect(await own).toHaveLength(1);
-    expect(api.received()).toBe(2);
-  } finally {
-    api.answerFirst();
-  }
-  await Promise.all([first, joined]);
-
-  expect(api.received()).toBe(2);
-});
-
-test("a heads listing shares a request only with another heads listing", async () => {
+test("only a listing of heads shares its request with one in flight", async () => {
   const api = serveListings();
   const lanes = [{ containerId: CONTAINER_ID, watermark: null }];
   const emptyPage = {
@@ -162,32 +138,28 @@ test("a heads listing shares a request only with another heads listing", async (
     tombstones: [],
   };
 
-  // A full-row listing that may be joined is in flight for the same lanes,
-  // under the same lane ids.
-  const full = listContainerDocumentLanesFromApi(
-    api.apiClient,
-    lanes,
-    true,
-    "mayJoin",
-  );
-  await api.firstReceived;
+  // Two identical heads listings while the first is in flight: one request.
   const heads = listContainerDocumentHeadLanesFromApi(api.apiClient, lanes);
+  await api.firstReceived;
   const joinedHeads = listContainerDocumentHeadLanesFromApi(
     api.apiClient,
     lanes,
   );
+  // Full-row listings of the same lanes are each a request of their own,
+  // sent beside the heads listing and answered while it is still held.
+  const fullRows = [1, 2].map(() =>
+    listContainerDocumentLanesFromApi(api.apiClient, lanes),
+  );
   try {
-    // The heads listings are one request of their own, answered in their own
-    // shape while the full-row request is still held.
-    expect(await Promise.all([heads, joinedHeads])).toEqual([
-      [emptyPage],
-      [emptyPage],
-    ]);
-    expect(api.received()).toBe(2);
+    expect(await Promise.all(fullRows)).toEqual([[emptyPage], [emptyPage]]);
+    expect(api.received()).toBe(3);
   } finally {
     api.answerFirst();
   }
-  // And the full-row listing is answered with its own page, not theirs.
-  expect(await full).toEqual([emptyPage]);
-  expect(api.received()).toBe(2);
+  // Both heads listings are answered by the one request, in their own shape.
+  expect(await Promise.all([heads, joinedHeads])).toEqual([
+    [emptyPage],
+    [emptyPage],
+  ]);
+  expect(api.received()).toBe(3);
 });

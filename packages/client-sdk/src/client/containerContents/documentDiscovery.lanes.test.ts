@@ -291,18 +291,23 @@ test("a runtime listing is never answered from a request sent before it", async 
   stubSignedHeads();
   const { discover, native } = await createLanes();
   try {
-    const spy = spyOn(
+    const fullRows = spyOn(
       containerDocumentListing,
       "listContainerDocumentLanesFromApi",
     );
-    restorers.push(() => spy.mockRestore());
+    const heads = spyOn(
+      containerDocumentListing,
+      "listContainerDocumentHeadLanesFromApi",
+    );
+    restorers.push(() => fullRows.mockRestore());
+    restorers.push(() => heads.mockRestore());
 
     await discover();
 
-    // It settles lane requests, so it is a request of its own.
-    expect(spy.mock.calls.map(([, , , inFlight]) => inFlight)).toEqual([
-      "ownRequest",
-    ]);
+    // It settles lane requests, so it lists full rows, which is always a
+    // request of its own. Only a listing of heads may join one in flight.
+    expect(fullRows).toHaveBeenCalledTimes(1);
+    expect(heads).not.toHaveBeenCalled();
   } finally {
     native.close();
   }
