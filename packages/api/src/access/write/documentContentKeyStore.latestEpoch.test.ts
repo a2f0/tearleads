@@ -150,3 +150,20 @@ test("the first-epoch insert selects every epoch column in the table's order", a
     Object.keys(getTableColumns(documentContentKeyEpochs)),
   );
 });
+
+test("a reader's change to the kept latest epoch row does not reach the next reader", async () => {
+  const { currentHashes, documentId } = await storedBundleFixture();
+  await db.transaction(async (tx) => {
+    await lockAccessManifestHeadsForUpdate("document", [documentId], tx);
+    const first = await loadLatestDocumentContentKeyEpochRow(documentId, tx);
+    if (!first) throw new Error("Expected a latest epoch row");
+    first.contentKeyEpoch = 99;
+    first.targetHash = "changed by a caller";
+    const counter = { statements: 0 };
+    const second = await withDatabaseStatementCounter(counter, () =>
+      loadLatestDocumentContentKeyEpochRow(documentId, tx),
+    );
+    expect(counter.statements).toBe(0);
+    expect(second).toMatchObject({ ...currentHashes, contentKeyEpoch: 1 });
+  });
+});

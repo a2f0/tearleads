@@ -9,7 +9,7 @@ import { bytesToBase64 } from "@tearleads/encoding";
 import { eq, inArray } from "drizzle-orm";
 import { traceDocumentCreate } from "../../../test/helpers/documentCreateTouchFixture";
 import { loadPrincipalStateSigner } from "../shared/internal/principalStateSigner";
-import { rememberInsertedUserIdentity } from "../write/signerRows";
+import { insertUserReturningIdentity } from "../write/signerRows";
 import { listRegisteredUserIdentityKeys } from "./principalIdentityBundles";
 import { loadSignerRow } from "./signerRows";
 
@@ -147,61 +147,70 @@ test("a transaction reads each identity row once for its signer and identity rea
 });
 
 test("a transaction keeps the identity row its own insert returned", async () => {
+  // Submitted in upper case: the stored id, and so the returned one, is not.
   const userId = crypto.randomUUID();
-  const row = identityRow(userId);
-  const identity = {
-    encapsulationKeyFingerprint: row.encapsulationKeyFingerprint,
-    encapsulationPublicKey: row.encapsulationPublicKey,
-    fingerprint: row.fingerprint,
-    signingPublicKey: row.signingPublicKey,
+  const submitted = { ...identityRow(userId), id: userId.toUpperCase() };
+  const stored = {
+    encapsulationKeyFingerprint: submitted.encapsulationKeyFingerprint,
+    encapsulationPublicKey: submitted.encapsulationPublicKey,
+    fingerprint: submitted.fingerprint,
+    signingPublicKey: submitted.signingPublicKey,
     userId,
   };
+  const storedKeys = [
+    {
+      encapsulationKeyFingerprint: stored.encapsulationKeyFingerprint,
+      encapsulationPublicKey: stored.encapsulationPublicKey,
+      signingKeyFingerprint: stored.fingerprint,
+      signingPublicKey: stored.signingPublicKey,
+      userId,
+    },
+  ];
+  const other = crypto.randomUUID();
 
   try {
     await db.transaction(async (tx) => {
-      const [inserted] = await tx.insert(users).values(row).returning({
-        encapsulationKeyFingerprint: users.encapsulationKeyFingerprint,
-        encapsulationPublicKey: users.encapsulationPublicKey,
-        fingerprint: users.fingerprint,
-        signingPublicKey: users.signingPublicKey,
-        userId: users.id,
-      });
-      if (!inserted) throw new Error("Missing inserted identity fixture");
-      rememberInsertedUserIdentity(tx, inserted);
+      expect(await insertUserReturningIdentity(tx, submitted)).toEqual(stored);
+      // What is kept is the returned row, under the stored id: the signer
+      // and identity readers of that id send nothing.
       expect(
         await statementsOf(async () => {
           // Only the signer fields, although the whole row is held.
           expect(await loadSignerRow(tx, userId)).toEqual({
-            fingerprint: identity.fingerprint,
-            signingPublicKey: identity.signingPublicKey,
+            fingerprint: stored.fingerprint,
+            signingPublicKey: stored.signingPublicKey,
           });
-          expect(await listRegisteredUserIdentityKeys(tx, [userId])).toEqual([
-            {
-              encapsulationKeyFingerprint: identity.encapsulationKeyFingerprint,
-              encapsulationPublicKey: identity.encapsulationPublicKey,
-              signingKeyFingerprint: identity.fingerprint,
-              signingPublicKey: identity.signingPublicKey,
-              userId,
-            },
-          ]);
+          expect(await listRegisteredUserIdentityKeys(tx, [userId])).toEqual(
+            storedKeys,
+          );
         }),
       ).toBe(0);
+
+      // A fingerprint already registered inserts nothing and keeps nothing.
+      expect(
+        await insertUserReturningIdentity(tx, {
+          ...identityRow(other),
+          fingerprint: submitted.fingerprint,
+        }),
+      ).toBeNull();
+      expect(
+        await statementsOf(async () =>
+          expect(await loadSignerRow(tx, other)).toBeUndefined(),
+        ),
+      ).toBe(1);
     });
-    // The seeded row is the one a read of the stored row returns.
-    expect(await listRegisteredUserIdentityKeys(db, [userId])).toEqual([
-      {
-        encapsulationKeyFingerprint: identity.encapsulationKeyFingerprint,
-        encapsulationPublicKey: identity.encapsulationPublicKey,
-        signingKeyFingerprint: identity.fingerprint,
-        signingPublicKey: identity.signingPublicKey,
-        userId,
-      },
-    ]);
-    // Seeding the root executor keeps nothing.
-    rememberInsertedUserIdentity(db, identity);
-    expect(await statementsOf(() => loadSignerRow(db, userId))).toBe(1);
+    // The kept row is the one a read of the stored row returns.
+    expect(await listRegisteredUserIdentityKeys(db, [userId])).toEqual(
+      storedKeys,
+    );
+
+    // On the root executor the insert keeps nothing.
+    expect(
+      (await insertUserReturningIdentity(db, identityRow(other)))?.userId,
+    ).toBe(other);
+    expect(await statementsOf(() => loadSignerRow(db, other))).toBe(1);
   } finally {
-    await db.delete(users).where(eq(users.id, userId));
+    await db.delete(users).where(inArray(users.id, [userId, other]));
   }
 });
 

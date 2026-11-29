@@ -11,7 +11,7 @@ import {
 import type { RegistrationRequest } from "@tearleads/validators/request";
 import type { RegistrationResponse } from "@tearleads/validators/response";
 import { eq, sql } from "drizzle-orm";
-import { rememberInsertedUserIdentity } from "../../access/write/signerRows";
+import { insertUserReturningIdentity } from "../../access/write/signerRows";
 import { reportBackgroundFailure } from "../../diagnostics/reportBackgroundFailure";
 import { readCommitCheckpoint } from "../../documents/commitLsn";
 import {
@@ -87,34 +87,24 @@ async function createRegisteredUser(
     signingKeyBytes: Uint8Array;
   },
 ): Promise<void> {
-  const [user] = await tx
-    .insert(users)
-    .values({
-      id: input.userId,
-      fingerprint: input.fingerprint,
-      signingPublicKey: bytesToBase64(input.signingKeyBytes),
-      encapsulationPublicKey: bytesToBase64(input.encapsulationKeyBytes),
-      encapsulationKeyFingerprint: input.encapsulationFingerprint,
-      defaultOrganizationId: input.organizationId,
-      registrationSourceIpAddress: input.ip,
-      legalTermsVersion: input.legalTermsVersion,
-      // The database clock, as for `createdAt`: the time the registration
-      // carrying the agreement committed, not a client's claim of it.
-      legalTermsAcceptedAt: sql`now()`,
-    })
-    .onConflictDoNothing({ target: users.fingerprint })
-    .returning({
-      encapsulationKeyFingerprint: users.encapsulationKeyFingerprint,
-      encapsulationPublicKey: users.encapsulationPublicKey,
-      fingerprint: users.fingerprint,
-      signingPublicKey: users.signingPublicKey,
-      userId: users.id,
-    });
+  // The row the insert returns is the identity the provisioning policy
+  // checks read next; the transaction keeps it.
+  const user = await insertUserReturningIdentity(tx, {
+    id: input.userId,
+    fingerprint: input.fingerprint,
+    signingPublicKey: bytesToBase64(input.signingKeyBytes),
+    encapsulationPublicKey: bytesToBase64(input.encapsulationKeyBytes),
+    encapsulationKeyFingerprint: input.encapsulationFingerprint,
+    defaultOrganizationId: input.organizationId,
+    registrationSourceIpAddress: input.ip,
+    legalTermsVersion: input.legalTermsVersion,
+    // The database clock, as for `createdAt`: the time the registration
+    // carrying the agreement committed, not a client's claim of it.
+    legalTermsAcceptedAt: sql`now()`,
+  });
   if (!user) {
     throw new Error(DUPLICATE_FINGERPRINT_ERROR);
   }
-  // The stored row is the identity the provisioning policy checks read next.
-  rememberInsertedUserIdentity(tx, user);
 }
 
 export async function runRegistrationWorkflow(

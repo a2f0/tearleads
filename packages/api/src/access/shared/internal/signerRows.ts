@@ -4,6 +4,7 @@ import {
 } from "@tearleads/api-shared/postgres";
 import { users } from "@tearleads/api-shared/schema";
 import { eq, inArray } from "drizzle-orm";
+import type { PgInsertValue } from "drizzle-orm/pg-core";
 import {
   requestSignerCache,
   type SignerCache,
@@ -46,18 +47,20 @@ function transactionIdentityMemo(
   return memo;
 }
 
+const identityColumns = {
+  encapsulationKeyFingerprint: users.encapsulationKeyFingerprint,
+  encapsulationPublicKey: users.encapsulationPublicKey,
+  fingerprint: users.fingerprint,
+  signingPublicKey: users.signingPublicKey,
+  userId: users.id,
+};
+
 async function selectUserIdentities(
   executor: DatabaseSession,
   userIds: readonly string[],
 ): Promise<Map<string, StoredUserIdentity>> {
   const rows = await executor
-    .select({
-      encapsulationKeyFingerprint: users.encapsulationKeyFingerprint,
-      encapsulationPublicKey: users.encapsulationPublicKey,
-      fingerprint: users.fingerprint,
-      signingPublicKey: users.signingPublicKey,
-      userId: users.id,
-    })
+    .select(identityColumns)
     .from(users)
     .where(inArray(users.id, [...userIds]));
   return new Map(rows.map((row) => [row.userId, row]));
@@ -126,17 +129,27 @@ export async function memoizedUserIdentityRows(
 }
 
 /**
- * Keep the identity row this transaction's own insert returned: no other
- * transaction can change it, and its key columns are never updated.
+ * Insert a user, and keep for the transaction the identity row the insert
+ * returned: no other transaction can change it, and its key columns are
+ * never updated. Null, with nothing kept, when a user already holds the
+ * fingerprint. The insert lives here so that only a row the database
+ * returned can enter the memo, never keys a caller holds.
  */
-export function rememberInsertedUserIdentity(
+export async function insertUserReturningIdentity(
   executor: DatabaseSession,
-  identity: StoredUserIdentity,
-): void {
+  values: PgInsertValue<typeof users>,
+): Promise<StoredUserIdentity | null> {
+  const [identity] = await executor
+    .insert(users)
+    .values(values)
+    .onConflictDoNothing({ target: users.fingerprint })
+    .returning(identityColumns);
+  if (!identity) return null;
   transactionIdentityMemo(executor)?.set(
     identity.userId,
     Promise.resolve(identity),
   );
+  return identity;
 }
 
 function signerCacheFor(

@@ -142,7 +142,7 @@ test("a supplied bundle store ignores another document's created bundle", async 
           f.request.contentKeyBundle,
         ),
         resolvedTargets: first.targets,
-        createdBundle: other.bundle,
+        carried: { bundle: other.bundle, kind: "created" },
       },
       executor,
     );
