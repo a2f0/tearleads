@@ -237,6 +237,18 @@ bun run tearleads restore-matrix-secrets ~/github/matrix-secrets --env staging
 bun run tearleads restore-matrix-secrets ~/github/tearleads/.secrets --name "Tearleads secrets"
 ```
 
+`scripts/dev/restoreMatrixSecrets.sh <dev|staging|prod> <directory> [--name <folder>]`
+runs the install, build, login, and restore in one step, always with
+`--trace`, on macOS unlocking the login Keychain first for shells outside the
+desktop session (SSH, tmux, screen), as `scripts/dev/restoreKeepass.sh` does
+for `restore-keepass`. It passes `--name` through and resolves a relative
+folder from the directory you run it in. Run it from a terminal: it prompts for
+the recovery key, so it cannot take it from piped stdin.
+
+```sh
+scripts/dev/restoreMatrixSecrets.sh staging ~/github/matrix-secrets
+```
+
 It reads the whole folder on this machine before it signs in, so a wrong path
 fails without opening a session. It then creates one new folder under your
 root, named after `--name`, else the directory (after links, so `.secrets`
