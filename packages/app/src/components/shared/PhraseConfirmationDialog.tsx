@@ -77,7 +77,11 @@ function PhraseConfirmationDialogContent({
   };
 
   return (
-    <MiniAppModalBackdrop layer={layer} role="presentation">
+    <MiniAppModalBackdrop
+      layer={layer}
+      onContextMenu={(event) => event.stopPropagation()}
+      role="presentation"
+    >
       <MiniAppModalPanel
         role="dialog"
         aria-labelledby={titleId}

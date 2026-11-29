@@ -36,7 +36,11 @@ function PairDeviceQrDialog({
   useModalEscapeAndFocusRestore(onClose, closeButtonRef);
 
   return (
-    <MiniAppModalBackdrop layer="viewport" role="presentation">
+    <MiniAppModalBackdrop
+      layer="viewport"
+      onContextMenu={(event) => event.stopPropagation()}
+      role="presentation"
+    >
       <MiniAppModalPanel
         aria-labelledby={titleId}
         aria-modal="true"

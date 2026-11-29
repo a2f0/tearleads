@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, expect, test } from "bun:test";
+import { afterEach, beforeEach, expect, mock, test } from "bun:test";
 import { createIdentitySeedPhraseFromEntropy } from "@tearleads/crypto";
 import { DisplayProperties, SystemTrayProvider } from "@tearleads/windowing";
 import { act, fireEvent, render, within } from "@testing-library/react";
@@ -48,15 +48,31 @@ test("hides when no identity or recovery seed phrase is loaded", async () => {
 });
 
 test("gates the QR code behind acknowledgement, displays the exact SVG, logs disclosure, and restores focus", async () => {
+  const onParentContextMenu = mock(() => {});
   const { getLogs, seedPhrase, view } = await renderPairDeviceInRuntime(
     PairDeviceTrayApp,
     0x32,
+    {
+      wrapTray: (node) => (
+        <section onContextMenu={onParentContextMenu} role="application">
+          {node}
+        </section>
+      ),
+    },
   );
-  const trigger = view.getByRole("button", { name: "Pair Device" });
+  const trigger = await view.findByRole("button", { name: "Pair Device" });
   trigger.focus();
 
   // Cancel without typing the phrase shows no QR and returns focus to trigger.
   openAcknowledgement(view);
+  const confirmationDialog = view.getByRole("dialog", {
+    name: "Reveal recovery QR code",
+  });
+  expect(
+    confirmationDialog.closest(".mini-app-modal-backdrop--viewport"),
+  ).not.toBeNull();
+  fireEvent.contextMenu(confirmationDialog);
+  expect(onParentContextMenu).not.toHaveBeenCalled();
   expect(
     (view.getByRole("button", { name: "Show QR Code" }) as HTMLButtonElement)
       .disabled,
@@ -80,8 +96,9 @@ test("gates the QR code behind acknowledgement, displays the exact SVG, logs dis
     }),
   );
 
-  // Right-clicking inside the portaled dialog never opens the tray menu.
+  // Right-clicking inside the portaled dialog opens neither the tray nor pane menu.
   fireEvent.contextMenu(dialog);
+  expect(onParentContextMenu).not.toHaveBeenCalled();
   expect(
     view.queryByRole("button", { name: "Disable Pair Device" }),
   ).toBeNull();
