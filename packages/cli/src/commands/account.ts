@@ -122,8 +122,10 @@ export async function logout({ context, target }: CommandInput): Promise<void> {
 }
 
 export async function whoami(input: CommandInput): Promise<void> {
+  // An --api-url origin is no target, so it is named alone.
+  const target = input.apiUrl ?? `${input.target} (${apiBaseUrl(input)})`;
   const lines = await withSavedSession(input, async ({ sdk, userId }) => [
-    `target        ${input.target} (${apiBaseUrl(input)})`,
+    `target        ${target}`,
     `user          ${userId}`,
     `fingerprint   ${sdk.identity.signingFingerprint ?? "-"}`,
     `organization  ${sdk.session.organizationId ?? "-"}`,

@@ -190,24 +190,27 @@ test("every command that signs in uses the --api-url API", async () => {
     ["verify-seed"],
     ["restore-matrix-secrets", secrets],
   ];
-  for (const command of commands) {
-    const { context, output } = testContext({ recoveryKey: unknown });
-    const targetless = {
-      ...context,
-      apiBaseUrl: () => {
-        throw new Error("--api-url must replace the target's API");
-      },
-    };
-    // The API on --api-url answers, and refuses a key it has no account for.
-    expect(
-      await runCli(
-        [...command, "--key-stdin", "--api-url", apiBaseUrl.toUpperCase()],
-        targetless,
-      ),
-    ).toBe(1);
-    expect(output.stderr).toEqual([
-      "The API refused to sign in with this recovery key. Check that the account exists on this target.",
-    ]);
+  try {
+    for (const command of commands) {
+      const { context, output } = testContext({ recoveryKey: unknown });
+      const targetless = {
+        ...context,
+        apiBaseUrl: () => {
+          throw new Error("--api-url must replace the target's API");
+        },
+      };
+      // The API on --api-url answers, and refuses a key it has no account for.
+      expect(
+        await runCli(
+          [...command, "--key-stdin", "--api-url", apiBaseUrl.toUpperCase()],
+          targetless,
+        ),
+      ).toBe(1);
+      expect(output.stderr).toEqual([
+        "The API refused to sign in with this recovery key. Check that the account exists on this target.",
+      ]);
+    }
+  } finally {
+    await rm(secrets, { force: true, recursive: true });
   }
-  await rm(secrets, { force: true, recursive: true });
 }, 60_000);

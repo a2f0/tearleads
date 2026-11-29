@@ -87,7 +87,11 @@ test("--key-stdin signs a command in with a key it never saves", async () => {
   for (const command of ["whoami", "orgs", "ls"]) {
     expect(await runCli([command, "--key-stdin"], context)).toBe(0);
   }
+  // --api-url names the origin in place of a target.
+  const argv = ["whoami", "--key-stdin", "--api-url", apiBaseUrl];
+  expect(await runCli(argv, context)).toBe(0);
   expect(output.stderr).toEqual([]);
+  expect(output.stdout).toContain(`target        ${apiBaseUrl}`);
   expect(output.stdout).toContain(`user          ${account.userId}`);
   // orgs lists the organization; ls lists the root folder.
   const { organizationId, rootContainerId } = account;
