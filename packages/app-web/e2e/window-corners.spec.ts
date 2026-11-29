@@ -50,12 +50,12 @@ test("a window's body clips its content inside the rounded bottom corners", asyn
   // A visible status bar becomes the bottom band and takes the corners.
   await window.getByRole("menuitem", { name: "View" }).click();
   await window.getByRole("menuitem", { name: "Move Window" }).click();
-  await expect(window.locator(".window-statusbar")).toBeVisible();
+  await expect(window.locator(".window-statusbar--shown")).toBeVisible();
   expect((await bodyCorner(window)).body).toBe("0px");
   await page.keyboard.press("Escape");
 
   // The message clears, and the body rounds its corners again.
-  await expect(window.locator(".window-statusbar")).toHaveCount(0, {
+  await expect(window.locator(".window-statusbar--shown")).toHaveCount(0, {
     timeout: 5_000,
   });
   expect((await bodyCorner(window)).body).toBe(resting.inner);
