@@ -62,6 +62,8 @@ const smokeTest = `import { expect, test } from "bun:test";
 import { act, cleanup, fireEvent, render } from "@testing-library/react";
 import {
   DesktopIcons,
+  KeyboardShortcutsButton,
+  KeyboardShortcutsProvider,
   LauncherNavigationProvider,
   ScreensaverProvider,
   useScreensaver,
@@ -123,19 +125,39 @@ test("published launcher labels preserve window titles", async () => {
   const notes: MiniAppDefinition = {
     createComponent: () => Notes,
     iconLabel: "Quick notes",
+    keyboardShortcuts: [
+      { chords: [["ArrowRight"]], description: "Focus editor", id: "focus-editor" },
+    ],
     title: "Notes",
   };
   const view = render(
-    <WindowStateProvider>
-      <LauncherNavigationProvider definition={{ apps: { notes } }} mode="windowed">
-        <DesktopIcons appIds={["notes"]} />
-        <Desktop />
-      </LauncherNavigationProvider>
-    </WindowStateProvider>,
+    <KeyboardShortcutsProvider
+      definition={{
+        sections: [
+          {
+            id: "host",
+            shortcuts: [{ chords: [["Enter"]], description: "Open item", id: "open" }],
+            title: "Host",
+          },
+        ],
+      }}
+    >
+      <WindowStateProvider>
+        <LauncherNavigationProvider definition={{ apps: { notes } }} mode="windowed">
+          <DesktopIcons appIds={["notes"]} />
+          <Desktop />
+          <KeyboardShortcutsButton />
+        </LauncherNavigationProvider>
+      </WindowStateProvider>
+    </KeyboardShortcutsProvider>,
   );
   await act(async () => {});
   fireEvent.doubleClick(view.getByRole("option", { name: "Quick notes" }));
   expect(view.getByRole("region", { name: "Notes" }).textContent).toContain("notes body");
+  fireEvent.click(view.getByRole("button", { name: "Keyboard shortcuts" }));
+  const shortcutsDialog = view.getByRole("dialog", { name: "Keyboard Shortcuts" });
+  expect(shortcutsDialog.textContent).toContain("Focus editor");
+  expect(shortcutsDialog.textContent).toContain("Panes & Navigation");
 });
 `;
 
@@ -240,7 +262,7 @@ function writeConsumer(projectDir: string, tarball: string, distDir: string) {
     "typecheck.tsx": typecheckSource,
     "bundle.js": bundleScript,
     "bundleEntry.js":
-      'import { Window, ScreensaverProvider } from "@tearleads/windowing";\nconsole.log(Window, ScreensaverProvider);\n',
+      'import { KeyboardShortcutsButton, ScreensaverProvider, Window } from "@tearleads/windowing";\nconsole.log(KeyboardShortcutsButton, ScreensaverProvider, Window);\n',
   };
   for (const [name, contents] of Object.entries(files)) {
     writeFileSync(join(projectDir, name), contents);
@@ -265,6 +287,11 @@ try {
   const css = readFileSync(join(projectDir, "bundle", "main.css"), "utf8");
   if (!css.includes(".screensaver-overlay") || !css.includes("cursor: none")) {
     throw new Error("the bundled stylesheet lost the screensaver overlay");
+  }
+  if (!css.includes(".keyboard-shortcuts-popover")) {
+    throw new Error(
+      "the bundled stylesheet lost the keyboard shortcuts styles",
+    );
   }
   if (!css.includes("--color-dark:")) {
     throw new Error("the bundled stylesheet lost the token defaults");
