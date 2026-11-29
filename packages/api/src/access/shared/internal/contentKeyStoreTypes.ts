@@ -31,7 +31,7 @@ export interface ContentKeyEpochRow {
 }
 
 /** What a caller's transaction already knows about the identifier's bundles. */
-export interface ContentKeyStoreCarriedState<TBundle> {
+export interface ContentKeyStoreCarriedState<TBundle, TEpochRow> {
   /** The genuine bundle just created for this identifier in this transaction. */
   readonly createdBundle?: TBundle | undefined;
   /**
@@ -40,6 +40,12 @@ export interface ContentKeyStoreCarriedState<TBundle> {
    * a transaction that can see the identifier writes one.
    */
   readonly identifierInserted?: boolean | undefined;
+  /**
+   * The identifier's latest epoch row as this transaction read it under a
+   * lock every writer of the identifier's epochs needs, with no epoch write
+   * of its own since; null when it has none.
+   */
+  readonly latestEpochRow?: (() => Promise<TEpochRow | null>) | undefined;
 }
 
 export interface CreateContentKeyStoreOptions<

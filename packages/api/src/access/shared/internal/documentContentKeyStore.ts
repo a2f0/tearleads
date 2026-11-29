@@ -322,6 +322,10 @@ export async function storeDocumentContentKeyBundleInTransaction(
           ? input.createdBundle
           : undefined,
       identifierInserted: input.documentInsertedInTransaction,
+      latestEpochRow:
+        input.latestEpoch?.documentId === input.documentId
+          ? input.latestEpoch.row
+          : undefined,
     }),
     input,
   );

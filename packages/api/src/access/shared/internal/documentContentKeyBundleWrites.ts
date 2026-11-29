@@ -8,6 +8,7 @@ import { and, eq } from "drizzle-orm";
 import type { DocumentHeadWithLinks } from "./accessManifestHeadReads";
 import {
   documentContentKeyTargetColumns,
+  type LatestDocumentContentKeyEpochRead,
   toStoredBundle,
 } from "./documentContentKeyBundleReads";
 import {
@@ -35,6 +36,8 @@ export interface StoreDocumentContentKeyBundleInput {
    * other transaction can see before this one commits.
    */
   readonly documentInsertedInTransaction?: boolean | undefined;
+  /** See `latestDocumentContentKeyEpochUnderHeadLock`. */
+  readonly latestEpoch?: LatestDocumentContentKeyEpochRead | undefined;
   readonly contentKeyEpoch: number;
   readonly linkSetManifestHash: string;
   /** Targets this transaction resolved under its locks; see `assertDocumentKekTargetsCurrent`. */

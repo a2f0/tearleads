@@ -4,6 +4,8 @@ import {
   documentContentKeyTargets,
 } from "@tearleads/api-shared/schema";
 import { and, desc, eq } from "drizzle-orm";
+import { transactionHoldsLock } from "../../../utils/transactionLocks";
+import { accessManifestHeadLockKey } from "./accessManifestHeadLocks";
 import {
   type DocumentContentKeyTargetEnvelope,
   type StoredDocumentContentKeyBundle,
@@ -51,6 +53,45 @@ export async function loadLatestDocumentContentKeyEpochRow(
     .limit(1);
 
   return row ?? null;
+}
+
+/** A document's latest content-key epoch row, selected at most once. */
+export interface LatestDocumentContentKeyEpochRead {
+  readonly documentId: string;
+  readonly row: () => Promise<
+    typeof documentContentKeyEpochs.$inferSelect | null
+  >;
+}
+
+/**
+ * The latest epoch row of a document whose head this transaction holds for
+ * update, read on first use and kept for the transaction's next reader;
+ * `undefined` without that lock. Every writer of a document's epochs holds
+ * its head at least shared (a sync, a link-set mutation, a purge), so the row
+ * cannot change under the exclusive lock until this transaction writes an
+ * epoch itself: pass it only to readers that run before that write.
+ */
+export function latestDocumentContentKeyEpochUnderHeadLock(
+  documentId: string,
+  executor: DatabaseSession,
+): LatestDocumentContentKeyEpochRead | undefined {
+  if (
+    !transactionHoldsLock(
+      executor,
+      accessManifestHeadLockKey("document", documentId),
+      "exclusive",
+    )
+  ) {
+    return undefined;
+  }
+  let row: ReturnType<LatestDocumentContentKeyEpochRead["row"]> | undefined;
+  return {
+    documentId,
+    row: () => {
+      row ??= loadLatestDocumentContentKeyEpochRow(documentId, executor);
+      return row;
+    },
+  };
 }
 
 export async function loadDocumentContentKeyBundle(

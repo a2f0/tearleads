@@ -13,7 +13,14 @@ import {
   targetEnvelopes,
 } from "../../../test/helpers/documentContentKeyStoreFixtures";
 import { CONTENT_KEY_COMMITMENT_FIXTURE } from "../../../test/helpers/documentEnvelopeFixture";
-import { getDocumentContentKeyBundle } from "../read/documentContentKeyStore";
+import {
+  lockAccessManifestHeadsForShare,
+  lockAccessManifestHeadsForUpdate,
+} from "../read/accessManifestStore";
+import {
+  getDocumentContentKeyBundle,
+  latestDocumentContentKeyEpochUnderHeadLock,
+} from "../read/documentContentKeyStore";
 import { resolveCurrentDocumentKekTargets } from "../read/documentKekTargets";
 import { getCurrentDocumentHeadWithLinks } from "../shared/internal/accessManifestHeadReads";
 import {
@@ -249,3 +256,37 @@ for (const asCreate of [false, true]) {
     ).toBeNull();
   });
 }
+
+test("the latest epoch read is kept only under the exclusive document head", async () => {
+  const fixture = await newDocumentFixture();
+  const { documentId } = fixture;
+  await db.transaction((tx) =>
+    storeFirstBundle(tx, fixture, { asCreate: true }),
+  );
+
+  expect(
+    latestDocumentContentKeyEpochUnderHeadLock(documentId, db),
+  ).toBeUndefined();
+  await db.transaction(async (tx) => {
+    expect(
+      latestDocumentContentKeyEpochUnderHeadLock(documentId, tx),
+    ).toBeUndefined();
+    // A shared head lock admits other bundle writers, so nothing is kept.
+    await lockAccessManifestHeadsForShare("document", [documentId], tx);
+    expect(
+      latestDocumentContentKeyEpochUnderHeadLock(documentId, tx),
+    ).toBeUndefined();
+  });
+  await db.transaction(async (tx) => {
+    await lockAccessManifestHeadsForUpdate("document", [documentId], tx);
+    const latest = latestDocumentContentKeyEpochUnderHeadLock(documentId, tx);
+    if (!latest) throw new Error("Expected a shared latest epoch read");
+    // Created lazily: the lock alone sends nothing.
+    const reads = await counted(async () => [
+      await latest.row(),
+      await latest.row(),
+    ]);
+    expect(reads.statements).toBe(1);
+    expect(reads.result.map((row) => row?.contentKeyEpoch)).toEqual([1, 1]);
+  });
+});

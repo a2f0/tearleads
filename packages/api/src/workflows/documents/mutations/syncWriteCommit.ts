@@ -2,6 +2,7 @@ import type { DatabaseTransaction } from "@tearleads/api-shared/postgres";
 import type { PrincipalPolicyAuthorization } from "@tearleads/crypto";
 import type { DocumentSyncRequest } from "@tearleads/validators/request";
 import { getCurrentAccessManifestHeads } from "../../../access/read/accessManifestStore";
+import { latestDocumentContentKeyEpochUnderHeadLock } from "../../../access/read/documentContentKeyStore";
 import {
   type DocumentKekTargetsRead,
   type DocumentLinkSetFrontier,
@@ -439,11 +440,18 @@ export async function commitSyncDocumentWrites(
     lockedContainerHeads,
     prelockAccess,
   });
+  // The rotation gate and the bundle store each need the latest epoch; with
+  // the document head held for update, one read serves both.
+  const latestEpoch = latestDocumentContentKeyEpochUnderHeadLock(
+    input.documentId,
+    input.tx,
+  );
   // Must run before the bundle store below advances the latest epoch and
   // before the append inserts any baseline row.
   const stagedBaseline = await assertSyncRotationBaselinesSound({
     documentId: input.documentId,
     executor: input.tx,
+    latestEpoch,
     request: input.request,
     userId: input.userId,
   });
@@ -456,6 +464,7 @@ export async function commitSyncDocumentWrites(
           : undefined,
       documentId: input.documentId,
       executor: input.tx,
+      latestEpoch,
       lockedTargets,
       request: input.request,
     });

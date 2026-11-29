@@ -100,6 +100,20 @@ test("document create, sync write, and sync pull stay within their statement bud
   );
   expect(pull.result.status).toBe(200);
 
+  // A write that carries its content-key bundle again, as a client holding
+  // the bundle may: the store validates it against the latest epoch.
+  const carrying = await createSignedDocumentSyncRequest({
+    created,
+    declaredSpan: peerSpan(budgetPeer, 6, 9),
+    includeContentKeyBundle: true,
+    owner,
+    root,
+  });
+  const bundleWrite = await counted(() =>
+    post(owner.token, `/documents/${created.id}/sync`, carrying.request),
+  );
+  expect(bundleWrite.result.status).toBe(200);
+
   // Guard batching removes three create statements. The ordinary sync write
   // and pull retain their existing ceilings and fresh-resolution paths. The
   // write measured 34 before its peer-ownership read, and 35 before it
@@ -114,6 +128,7 @@ test("document create, sync write, and sync pull stay within their statement bud
       create: create.statements,
       write: write.statements,
       pull: pull.statements,
+      bundleWrite: bundleWrite.statements,
     }),
   );
   expect(create.statements).toBeLessThanOrEqual(
@@ -124,6 +139,11 @@ test("document create, sync write, and sync pull stay within their statement bud
   );
   expect(pull.statements).toBeLessThanOrEqual(
     25 + (getDefaultApiDatabaseKind() === "postgres" ? 2 : 0),
+  );
+  // One more than the plain write: the latest epoch, read once for both the
+  // rotation gate and the bundle store (32 while each read it).
+  expect(bundleWrite.statements).toBeLessThanOrEqual(
+    31 + (getDefaultApiDatabaseKind() === "postgres" ? 2 : 0),
   );
 }, 30_000);
 

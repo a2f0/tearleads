@@ -72,20 +72,20 @@ class ContentKeyStore<
     identifier: string,
     contentKeyEpoch: number,
     executor: DatabaseSession,
-    createdBundle?: TBundle,
+    carried: ContentKeyStoreCarriedState<TBundle, TEpochRow>,
   ): Promise<{
     readonly existingBundle: TBundle | null;
     readonly latestBundle: TBundle | null;
   }> {
     // A caller may carry the genuine bundle just created for this identifier
     // in this transaction. All validation and reconciliation still run below.
+    const { createdBundle } = carried;
     if (createdBundle?.contentKeyEpoch === contentKeyEpoch) {
       return { existingBundle: createdBundle, latestBundle: createdBundle };
     }
-    const latestRow = await this.options.loadLatestEpochRow(
-      identifier,
-      executor,
-    );
+    const latestRow = carried.latestEpochRow
+      ? await carried.latestEpochRow()
+      : await this.options.loadLatestEpochRow(identifier, executor);
     if (!latestRow) return { existingBundle: null, latestBundle: null };
     const latestBundle = await this.options.toStoredBundle(latestRow, executor);
     if (latestRow.contentKeyEpoch === contentKeyEpoch)
@@ -184,7 +184,7 @@ class ContentKeyStore<
   async storeInTransaction(
     input: TInput,
     executor: DatabaseTransaction,
-    carried: ContentKeyStoreCarriedState<TBundle> = {},
+    carried: ContentKeyStoreCarriedState<TBundle, TEpochRow> = {},
   ): Promise<TBundle & { readonly currentTargets: TCurrentTargets }> {
     const identifier = this.options.getIdentifier(input);
     const currentTargets = await this.options.validateCurrentTargets(
@@ -203,7 +203,7 @@ class ContentKeyStore<
       identifier,
       input.contentKeyEpoch,
       executor,
-      carried.createdBundle,
+      carried,
     );
     const preparation = this.options.prepareStore({
       currentTargets,
