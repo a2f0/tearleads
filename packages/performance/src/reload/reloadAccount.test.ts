@@ -33,6 +33,8 @@ interface FakeSdkBehavior {
   readonly failImportOnReload?: boolean;
   readonly onCreateChild?: (name: string) => Promise<{ id: string }>;
   readonly onSyncNote?: (text: string) => Promise<boolean>;
+  /** Records each startup call this SDK instance receives, in order. */
+  readonly startup?: string[];
 }
 
 function fakeSdkInstance(
@@ -40,6 +42,23 @@ function fakeSdkInstance(
   events: string[],
   behavior: FakeSdkBehavior = {},
 ): OpenedReloadSdk {
+  const deviceFirst = {
+    containerStore: {
+      getSnapshot: () => ({ ready: true }),
+      createChild: async (_parent: string, name: string) => {
+        if (behavior.onCreateChild) return behavior.onCreateChild(name);
+        return { id: `folder-${name}` };
+      },
+    },
+    view: {
+      updateRuntime: () => {
+        behavior.startup?.push("bind");
+      },
+      setActiveContainer: () => {
+        behavior.startup?.push("show root");
+      },
+    },
+  };
   const sdk = {
     identity: {
       signingFingerprint: "fp-1",
@@ -49,6 +68,7 @@ function fakeSdkInstance(
         if (behavior.failImportOnReload) {
           throw new Error("Import failed during reload");
         }
+        behavior.startup?.push("import");
       },
     },
     session: {
@@ -65,25 +85,24 @@ function fakeSdkInstance(
         return { challenge: "ch-1" };
       },
       login: async () => true,
-      setContext: () => {},
+      setContext: () => {
+        behavior.startup?.push("session");
+      },
     },
     events: {
-      setConnected: () => {},
+      beginConnectAttempt: () => {
+        behavior.startup?.push("connecting");
+        return 1;
+      },
+      setConnected: () => {
+        behavior.startup?.push("acknowledged");
+      },
     },
     deviceFirst: {
-      open: () => ({
-        containerStore: {
-          getSnapshot: () => ({ ready: true }),
-          createChild: async (_parent: string, name: string) => {
-            if (behavior.onCreateChild) return behavior.onCreateChild(name);
-            return { id: `folder-${name}` };
-          },
-        },
-        view: {
-          updateRuntime: () => {},
-          setActiveContainer: () => {},
-        },
-      }),
+      open: () => {
+        behavior.startup?.push("open");
+        return deviceFirst;
+      },
     },
     containerContents: {
       workflowRuntime: () => ({}),
@@ -163,6 +182,40 @@ test("close disposes the new SDK when reload startup fails", async () => {
   account.close();
   expect(events).toEqual(["dispose:1", "dispose:2"]);
   expect(db.closed()).toBe(true);
+});
+
+test("a reload starts as the app launches, so the initial document probe is armed", async () => {
+  const db = fakeLocalDb();
+  const events: string[] = [];
+  const startup: string[] = [];
+  let seq = 0;
+  const account = await openReloadAccount("http://127.0.0.1:1", 50, {
+    openLocalDatabase: db.open,
+    openSdk: () => {
+      seq += 1;
+      return fakeSdkInstance(seq, events, seq === 2 ? { startup } : {});
+    },
+    waitIdle: async () => {},
+    waitQuiet: quietStub(events),
+  });
+
+  await account.reload();
+  account.close();
+
+  // The view exists before the session is restored, so binding it afterwards
+  // is a regain of sync prerequisites: the signal that arms the probe. The
+  // connect attempt is pending by then, so the regain's backfill waits for
+  // the acknowledgement instead of listing every lane ahead of it.
+  expect(startup).toEqual([
+    "import",
+    "open",
+    "session",
+    "connecting",
+    "bind",
+    "show root",
+    "acknowledged",
+    "bind",
+  ]);
 });
 
 test("grow waits for every in-flight create before failing and ends with a quiet window on success", async () => {

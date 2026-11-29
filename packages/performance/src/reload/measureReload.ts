@@ -1,3 +1,7 @@
+import {
+  type HttpWireTraffic,
+  httpTrafficSince,
+} from "../inProcess/httpCounterProxy";
 import { type PostgresTraffic, trafficSince } from "../inProcess/postgresWire";
 import type { LocalSqlAttribution } from "../localDatabase";
 import type { ReloadAccount, ReloadOutcome } from "./reloadAccount";
@@ -8,6 +12,11 @@ export interface ReloadMeasurement extends ReloadOutcome {
   /** The first reload after creates, a settled reload, or after peer edits. */
   readonly reload: "first" | "settled" | "peer-edited";
   readonly sample: number;
+  /**
+   * The reload's requests on the wire, with request and response body bytes
+   * per route, from the counting HTTP proxy the SDK reaches the API through.
+   */
+  readonly http: HttpWireTraffic;
   readonly database: PostgresTraffic;
   /** Statements the client ran against its local SQLite database. */
   readonly localSql: {
@@ -36,6 +45,7 @@ export async function measureReloads(input: {
     readonly peerEdits?: number;
   };
   readonly traffic: () => PostgresTraffic;
+  readonly http: () => HttpWireTraffic;
   readonly grown?:
     | ((documents: number, durationMs: number) => void)
     | undefined;
@@ -50,6 +60,7 @@ export async function measureReloads(input: {
     sample: number,
   ) => {
     const traffic = input.traffic();
+    const http = input.http();
     const localSql = account.localSql();
     const sqlWindow = account.captureSqlWindow?.();
     let outcome: ReloadOutcome;
@@ -68,6 +79,7 @@ export async function measureReloads(input: {
       reload,
       sample,
       ...outcome,
+      http: httpTrafficSince(input.http(), http),
       database: trafficSince(input.traffic(), traffic),
       localSql: {
         calls: localAfter.calls - localSql.calls,

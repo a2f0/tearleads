@@ -35,7 +35,10 @@ The core scenarios are `attachmentAccess`, `billingPurgeRecovery`,
 `realtimeHints`, `rotationHistory`, and `stagedBaseline`
 ([`src/sweep/suites.ts`](src/sweep/suites.ts)). Change the list or a probe's
 sizes only when starting a new epoch: a snapshot taken with other arguments
-does not compare with the ones before it.
+does not compare with the ones before it. `perf:scenarios` keeps every
+scenario whose name contains a filter's text, so the sweep fails the suite
+unless exactly these twelve ran: a new scenario named after one of them
+would otherwise join the sum unnoticed.
 
 Create the five scratch databases once with `createdb <name>`. They are on
 `postgres://$USER@localhost:5432` unless `--postgres` names another local
@@ -54,7 +57,12 @@ each suite's status, arguments, wall time, report, and log, and each suite's
 output under `sweep-<run>/`. It prints one line per suite, with the end of
 the log of one that failed, and exits nonzero unless every suite it ran
 passed and saved a report. A suite that runs longer than 45 minutes is
-stopped and counted as failed.
+stopped and counted as failed. Each suite leads a process group that its
+own test processes stay in, and the whole group is killed when the suite
+ends or is stopped, so nothing it started runs on into the next suite.
+Interrupting, hanging up on, or terminating the sweep kills the running
+suite's group as well and saves no manifest: the reports of the suites that
+had finished are still under `.test_files/performance/`, to pass by flag.
 
 `perf:epoch record --sweep <manifest>` records the eight reports of one
 snapshot: each from the manifest unless a flag (`--plans <path>`) names it.

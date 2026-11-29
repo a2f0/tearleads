@@ -1,57 +1,11 @@
 import {
-  largestBaselinePhase,
-  largestRealtimeDeclaration,
-  largestRotationPhase,
   matchingCanaryAggregatePair,
-  settledReloadRow,
-  sharedBaselinePhase,
   sharedCanaryMaxPair,
   sharedCanarySumPair,
-  sharedRealtimeDeclaration,
-  sharedRotationPhase,
   sharedScenarioSumPair,
-  sharedSettledReload,
 } from "./descriptorPickers";
-import type { EpochSnapshot } from "./schema";
-
-export type MetricDimension =
-  | "Schema"
-  | "Wire"
-  | "API DB"
-  | "Client SQLite"
-  | "Plans"
-  | "Scenarios"
-  | "Reload"
-  | "Realtime"
-  | "Rotations"
-  | "Baselines";
-
-export interface MetricDescriptor {
-  readonly key: string;
-  readonly dimension: MetricDimension;
-  readonly label: string;
-  readonly unit: string;
-  readonly direction: "lower-is-better" | "neutral";
-  /**
-   * Percentage delta below which the metric counts as unchanged, in every
-   * comparison, earlier epochs' included. Zero for a count one actor makes
-   * the same way every run. Canary and scenario counts vary with how
-   * concurrent startup tasks interleave: each threshold is at least twice
-   * what a repeat of one revision moved its metric (0.04% to 0.5%). Timings
-   * follow machine load far past their thresholds (measurement-sweep.md).
-   */
-  readonly noiseThresholdPct: number;
-  /** Single-snapshot picker for display scorecards. */
-  readonly pick: (snapshot: EpochSnapshot) => number | null | undefined;
-  /**
-   * Optional pair-aware picker that aligns two snapshots on shared canary,
-   * scenario, or scaling tiers so mismatched subsets are never compared directly.
-   */
-  readonly pickPair?: (
-    before: EpochSnapshot,
-    after: EpochSnapshot,
-  ) => readonly [number, number] | undefined;
-}
+import type { MetricDescriptor } from "./metricDescriptor";
+import { probeMetricDescriptors } from "./probeDescriptors";
 
 /** Canonical cross-dimension scorecard tracked across every epoch snapshot. */
 export const epochMetricDescriptors: readonly MetricDescriptor[] = [
@@ -393,106 +347,5 @@ export const epochMetricDescriptors: readonly MetricDescriptor[] = [
         (e) => e.clientSqlStatements,
       ),
   },
-  {
-    key: "reload.settled.requests",
-    dimension: "Reload",
-    label: "Settled reload requests (shared max tier)",
-    unit: "reqs",
-    direction: "lower-is-better",
-    noiseThresholdPct: 0,
-    pick: (s) => settledReloadRow(s)?.medianRequests,
-    pickPair: (b, a) => {
-      const pair = sharedSettledReload(b, a);
-      return pair
-        ? [pair[0].medianRequests, pair[1].medianRequests]
-        : undefined;
-    },
-  },
-  {
-    key: "reload.settled.apiStatements",
-    dimension: "Reload",
-    label: "Settled reload API statements",
-    unit: "stmts",
-    direction: "lower-is-better",
-    noiseThresholdPct: 0,
-    pick: (s) => settledReloadRow(s)?.medianApiStatements,
-    pickPair: (b, a) => {
-      const pair = sharedSettledReload(b, a);
-      return pair
-        ? [pair[0].medianApiStatements, pair[1].medianApiStatements]
-        : undefined;
-    },
-  },
-  {
-    key: "reload.settled.clientStatements",
-    dimension: "Reload",
-    label: "Settled reload client SQLite",
-    unit: "stmts",
-    direction: "lower-is-better",
-    noiseThresholdPct: 0,
-    pick: (s) => settledReloadRow(s)?.medianClientStatements,
-    pickPair: (b, a) => {
-      const pair = sharedSettledReload(b, a);
-      return pair
-        ? [pair[0].medianClientStatements, pair[1].medianClientStatements]
-        : undefined;
-    },
-  },
-  {
-    key: "realtime.declaration.statements",
-    dimension: "Realtime",
-    label: "Realtime hub auth statements",
-    unit: "stmts",
-    direction: "lower-is-better",
-    noiseThresholdPct: 0,
-    pick: (s) => largestRealtimeDeclaration(s)?.statements,
-    pickPair: (b, a) => {
-      const pair = sharedRealtimeDeclaration(b, a);
-      return pair ? [pair[0].statements, pair[1].statements] : undefined;
-    },
-  },
-  {
-    key: "realtime.declaration.bytesReturned",
-    dimension: "Realtime",
-    label: "Realtime hub auth PG bytes",
-    unit: "B",
-    direction: "lower-is-better",
-    noiseThresholdPct: 0.5,
-    pick: (s) => largestRealtimeDeclaration(s)?.bytesReturned,
-    pickPair: (b, a) => {
-      const pair = sharedRealtimeDeclaration(b, a);
-      return pair ? [pair[0].bytesReturned, pair[1].bytesReturned] : undefined;
-    },
-  },
-  {
-    key: "rotations.groupShrink.pgStatements",
-    dimension: "Rotations",
-    label: "Rotation group-shrink PG statements",
-    unit: "stmts",
-    direction: "lower-is-better",
-    noiseThresholdPct: 0.5,
-    pick: (s) => largestRotationPhase(s, "group-shrink")?.medianPgStatements,
-    pickPair: (b, a) => {
-      const pair = sharedRotationPhase(b, a, "group-shrink");
-      return pair
-        ? [pair[0].medianPgStatements, pair[1].medianPgStatements]
-        : undefined;
-    },
-  },
-  {
-    key: "baselines.firstUnlink.pgStatements",
-    dimension: "Baselines",
-    label: "Baseline first-unlink PG statements",
-    unit: "stmts",
-    direction: "lower-is-better",
-    noiseThresholdPct: 1.5,
-    pick: (s) =>
-      largestBaselinePhase(s, "first-unlink-rotate")?.medianPgStatements,
-    pickPair: (b, a) => {
-      const pair = sharedBaselinePhase(b, a, "first-unlink-rotate");
-      return pair
-        ? [pair[0].medianPgStatements, pair[1].medianPgStatements]
-        : undefined;
-    },
-  },
+  ...probeMetricDescriptors,
 ];

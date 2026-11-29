@@ -1,8 +1,5 @@
-import {
-  epochMetricDescriptors,
-  type MetricDescriptor,
-  type MetricDimension,
-} from "./descriptors";
+import { epochMetricDescriptors } from "./descriptors";
+import type { MetricDescriptor, MetricDimension } from "./metricDescriptor";
 import type { EpochSnapshot } from "./schema";
 
 export type MetricVerdict = "improved" | "regressed" | "unchanged" | "changed";
