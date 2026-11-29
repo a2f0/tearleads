@@ -13,7 +13,7 @@ bound at is committed.
 
 | Model action or predicate | Production seam |
 | --- | --- |
-| `ImporterBind` | `assertAttachmentDocumentVersionCurrent` checks the bind's version, and `storeVerifiedAttachmentBindingInTransaction` stores it with the binding as `bindDocumentVersion` |
+| `ImporterBind` | `assertAttachmentDocumentVersionCurrent` checks the bind's version (also refusing uncommitted counters on another user's peer via `extendsPeerOwnedByOthers` with a terminal `400`), and `storeVerifiedAttachmentBindingInTransaction` stores it with the binding as `bindDocumentVersion` |
 | `ImporterBind` naming `Overclaim` ops | `parseAttachmentDocumentVersion` accepts any version vector, so a bind version may name ops of an update the detaching client voided |
 | `Observe` | `observeRecordedAttachmentSlots` records each slot a published snapshot holds, so only a slot this client parsed can count as removed |
 | `Observe` | `RecordedAttachmentSlotRepository` keeps each seen slot in the local database while the record stays bound to the document, and `listRemovedAttachmentSlots` restores them first, so a device that restarts between seeing the slot and reading it removed still detaches |
@@ -25,7 +25,7 @@ bound at is committed.
 | `SentCursor` | `readProcessedCursorForVersion` gives the detach the processed cursor whose recorded version the view's version covers, and `readProcessedThroughSequence` resolves it for `hasDocumentOpsBeyondVersion` |
 | `Overclaim` / `Held` | `appendDocumentUpdates` stores the declared span of an update every reader voids (`validateDocumentSyncUpdateImports`), so no client version holds its ops |
 | `PeerOwnership` bars `ForgeFrontier` | `claimDocumentPeers` runs in `appendDocumentUpdates` under the document head lock and refuses a span past a peer's committed frontier (`readCommittedDocumentPeers`) when another user owns the peer (`judgeDocumentPeerSpans`); `recordPeerSeed` keeps each record's writer peer secret until its first commit claims it |
-| `Detach` | `assertBindVersionCommitted` runs `hasDocumentOpsBeyondCommittedFrontier` against the binding's stored version under the same lock |
+| `Detach` | `assertBindVersionCommitted` runs `hasDocumentOpsBeyondCommittedFrontier` against the binding's stored version under the same lock within `BIND_UNCOMMITTED_VERSION_HOLD_MS` (24 hours) |
 | `Detach` (refused) | `isAttachmentDocumentChanged` reads the refusal, and `planRemovedSlotDetach` waits for a newer view before sending that binding's detach again |
 | `Detach` (refused) | `isRemovedSlotDetachWaiting` keeps a waiting slot out of `listRemovedAttachmentSlots`, so a pass with no marker lists bindings again only once the view moves; a refused marker detach (`AttachmentDetachOutcome`) waits without holding up the markers after it |
 | `Detach` | only a store that `canWriteDocument` lists removed slots: a reader leaves the binding to a writer |
@@ -42,9 +42,14 @@ committed document still asked for the slot.
 `DetachOnlyRemovedSlot` holds because the detach checks run under the
 document head lock that every update write takes first. A detach whose
 version lacks a committed op is refused, so a committed restore keeps the
-binding it adopted. `RestoreKeepsBinding` holds because a restore with other
-bytes binds at a version holding its own unsent re-add, and a detach waits
-until every op of that version is committed. Once the re-add commits after
+binding it adopted. `RestoreKeepsBinding` holds in the abstract model because
+a restore with other bytes binds at a version holding its own unsent re-add,
+and a detach waits until every op of that version is committed; in production,
+normal binds carry `documentSync` atomically and non-carried binds bound that
+uncommitted hold to `BIND_UNCOMMITTED_VERSION_HOLD_MS` (24 hours, plus the
+48-hour blob GC grace period) so a crashed, rebased, or revoked uploader
+cannot permanently wedge detach and pin organization storage with an unsent
+counter. Once the re-add commits after
 the detaching device's cursor, the version check refuses a view without it;
 a view with it shows the slot recorded again, so no detach is sent. The API
 now enforces what the removal marker's replaced-binding sighting
@@ -90,13 +95,16 @@ same steps under the earlier rule, which weighed only the bind version.
 `RemovedSlotEventuallyUnbound` puts fairness only on the observing device's
 own reads and detaches, following the
 [no-brick](../container-keying/NoBrickedDevice.md) standard: the importer,
-the remover, and a restoring device may stop at any point. It is
-conditional on the importer's bind version being committed. An importer that
-bound with an op it never pushes, or with a counter it made up past the
-committed document, leaves a binding no device can detach; that binding is
-harmless, and its bytes stay reachable only through it. Production
-also asks for one pull after a refusal and then waits for a newer view, so a
-binding the API keeps refusing costs one request per document version.
+the remover, and a restoring device may stop at any point. In the untimed
+model it is conditional on the importer's bind version being committed. In
+production, `assertAttachmentDocumentVersionCurrent` rejects uncommitted
+foreign-peer counters at bind time (`400`), and `assertBindVersionCommitted`
+expires uncommitted holds after `BIND_UNCOMMITTED_VERSION_HOLD_MS` (24 hours),
+so an importer that never pushes its op (or fabricates a counter past the
+committed document) cannot leave an un-detachable binding indefinitely.
+Production also asks for one pull after a refusal and then waits for a newer
+view, so a held binding costs at most one request per document version during
+the grace window.
 
 The model abstracts encryption, signatures, listing pages, and lost
 responses. It leaves out the window

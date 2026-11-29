@@ -46,9 +46,13 @@ function collectHeadRewrapAnchors(input: {
   const headRewrappedContainerIds = new Set<string>();
   const headRewrapKeys = new Set<string>();
   const headBundle = input.writerProjection?.documentManifest;
+  const verifiedHead = headBundle
+    ? input.authorization.documentManifestByHash.get(headBundle.manifestHash)
+    : undefined;
   if (
     !headBundle ||
-    !input.authorization.documentManifestByHash.has(headBundle.manifestHash)
+    !verifiedHead ||
+    headBundle.event.eventHash !== verifiedHead.state.eventHash
   ) {
     return { headRewrappedContainerIds, headRewrapKeys };
   }

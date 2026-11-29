@@ -2,6 +2,7 @@ import type { DatabaseSession } from "@tearleads/api-shared/postgres";
 import type { ContainerKekTarget } from "@tearleads/crypto";
 import { uniqueSortedStrings as unique } from "../../../utils/array";
 import { getContainerKeyEpochsById } from "./containerKekStore";
+import type { StoredContainerKeyEpoch } from "./containerKekStoreRecords";
 import { loadCurrentContainerManifestTargetClosure } from "./containerKekTargetClosure";
 import {
   ContainerKekTargetError,
@@ -182,9 +183,7 @@ function resolveContainerKekTargetCheckMode(input: {
 }
 
 function assertTargetParentEdgeCurrent(input: {
-  readonly keyEpoch: ContainerKeyEpochById extends Map<string, infer V>
-    ? V
-    : never;
+  readonly keyEpoch: StoredContainerKeyEpoch;
   readonly mode: ContainerKekTargetCheckMode;
   readonly target: ContainerManifestTarget;
   readonly targetByContainerId: ReadonlyMap<string, ContainerManifestTarget>;
@@ -193,8 +192,16 @@ function assertTargetParentEdgeCurrent(input: {
   const isSibling = isSiblingContainerTarget(mode, target.containerId);
   const checkStale = shouldEnforceParentEdgeFreshness(mode, target.containerId);
   if (target.parentContainerId === null) {
-    if (checkStale && keyEpoch.parentContainerKeyEpochId !== null) {
-      throw staleContainerKekParentEdgeError(target.containerId);
+    // A root container's KEK epoch can never legitimately reference a parent
+    // epoch, even in historical or sibling modes; sanitize only the sibling ID.
+    if (keyEpoch.parentContainerKeyEpochId !== null) {
+      throw isSibling
+        ? new ContainerKekTargetError(
+            "Container KEK parent edge is inconsistent for a sibling binding target",
+            409,
+            false,
+          )
+        : staleContainerKekParentEdgeError(target.containerId);
     }
     return;
   }

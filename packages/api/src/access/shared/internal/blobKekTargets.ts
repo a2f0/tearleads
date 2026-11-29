@@ -20,8 +20,6 @@ import {
   resolveCurrentContainerKekTargetsWithPathsMapped,
 } from "./containerKekTargets";
 
-export type { ResolveBlobKekTargetsOptions } from "./blobKekTargetScope";
-
 export class BlobKekTargetError extends Error {
   constructor(
     message: string,
@@ -250,7 +248,7 @@ async function loadBatchedBlobKekTargetState(input: {
 }): Promise<{
   readonly containerPaths: Readonly<Record<string, readonly string[]>>;
   readonly containerTargetById: ContainerKekTargetMap;
-  readonly documentManifestHashes: string[];
+  readonly documentManifestHashes: readonly string[];
   readonly documentManifestHashesByDocumentId: ReadonlyMap<string, string>;
   readonly linkRowsByManifestHash: ReadonlyMap<string, DocumentLinkRows>;
   readonly organizationId: string;
