@@ -225,3 +225,32 @@ export async function releasePurgedObjectReservation(
       ),
     );
 }
+
+/**
+ * Discards an unconsumed purged-document ID reservation and its snapshotted
+ * peer owners when a recovered container is deleted before its metadata
+ * document is ever created.
+ *
+ * Explicit container deletion keeps `container_metadata_documents` permanently
+ * across future organization purges, so the retired metadata document id can
+ * never be recreated; deleting the snapshot avoids retaining purged-org user
+ * ids indefinitely.
+ */
+export async function discardPurgedDocumentReservation(
+  executor: DatabaseTransaction,
+  documentId: string,
+): Promise<void> {
+  await Promise.all([
+    executor
+      .delete(purgedObjectReservations)
+      .where(
+        and(
+          eq(purgedObjectReservations.objectKind, "document"),
+          eq(purgedObjectReservations.objectId, documentId),
+        ),
+      ),
+    executor
+      .delete(purgedDocumentPeerOwners)
+      .where(eq(purgedDocumentPeerOwners.documentId, documentId)),
+  ]);
+}

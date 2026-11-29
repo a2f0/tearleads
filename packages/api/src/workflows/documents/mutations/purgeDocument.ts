@@ -17,6 +17,7 @@ import { listCurrentDocumentContainerIds } from "../../../access/read/currentDoc
 import { storeVerifiedAccessEventInTransaction } from "../../../access/write/accessManifestStore";
 import { projectionVerifiedAccessEventRecord } from "../../../keyingProjectionRecords";
 import { assertOrganizationCanSync } from "../../billing/organizationSyncEligibility";
+import { discardPurgedDocumentReservation } from "../../billing/purgedObjectReservations";
 import { lockBlobMutationRows } from "../../blobs/mutations/blobMutationLocks";
 import {
   ContainerWriterProjectionError,
@@ -440,22 +441,17 @@ export async function runPurgeDocumentWorkflow(
 }
 
 /**
- * Tear down a container's OWN metadata document as part of deleting the
- * container. This deliberately bypasses the purge workflow: assertDocumentIsPurgeable
- * hard-rejects metadata documents, but the container itself is being deleted so
- * its metadata document must go with it. The binding remains a permanent ID
- * reservation. No purge tombstone is written — metadata is withheld from
- * client document discovery, so the per-user container tombstone that
- * deleteContainer already writes is the peer signal.
+ * Tear down a container's own metadata document when deleting the container.
+ * Bypasses `assertDocumentIsPurgeable` while keeping the binding as a
+ * permanent ID reservation (no purge tombstone; container tombstones notify
+ * peers).
  *
- * The metadata DOCUMENT rows only exist when the container was created via the
- * composite /containers/with-metadata-document path; a container created via the
- * plain /containers path carries only the binding and a manifest pointer, with
- * no document rows. Tear the document down only when it exists.
- *
- * Runs inside the caller's transaction. Any orphaned blob starts its grace
- * period from the database wall clock after the reachability locks below have
- * been acquired; time spent waiting for those locks must not consume it.
+ * A container created via plain `/containers` has no metadata document rows, so
+ * teardown only deletes document rows when present and discards any unconsumed
+ * document ID reservation and peer-owner snapshot otherwise (the retired
+ * binding permanently reserves the id).
+ * Runs inside the caller's transaction; orphaned blobs start their grace period
+ * after reachability locks.
  */
 export async function teardownContainerMetadataDocument(input: {
   readonly containerId: string;
@@ -483,6 +479,7 @@ export async function teardownContainerMetadataDocument(input: {
     .where(eq(documents.id, input.documentId))
     .limit(1);
   if (!metadataDocument) {
+    await discardPurgedDocumentReservation(input.executor, input.documentId);
     return;
   }
 

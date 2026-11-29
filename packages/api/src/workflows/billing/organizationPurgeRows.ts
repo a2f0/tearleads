@@ -60,7 +60,7 @@ async function deleteContainerRows(input: {
   readonly organizationId: string;
   readonly scope: OrganizationRemotePurgeScope;
 }): Promise<void> {
-  const { containerIds } = input.scope;
+  const { containerIds, liveContainerIds } = input.scope;
   for (const containerBatch of organizationPurgeBatches(containerIds)) {
     await input.executor
       .delete(principalPolicyMutationAcknowledgements)
@@ -84,13 +84,18 @@ async function deleteContainerRows(input: {
       .delete(containerKeyEpochs)
       .where(inArray(containerKeyEpochs.containerId, containerBatch));
     await input.executor
-      .delete(containerMetadataDocuments)
-      .where(inArray(containerMetadataDocuments.containerId, containerBatch));
-    await input.executor
       .delete(containerDocumentSyncTombstones)
       .where(
         inArray(containerDocumentSyncTombstones.containerId, containerBatch),
       );
+  }
+  // Remove metadata bindings only for containers still live at purge time;
+  // already-deleted containers intentionally retain their binding as a
+  // permanent reservation against reusing a retired metadata document ID.
+  for (const liveBatch of organizationPurgeBatches(liveContainerIds)) {
+    await input.executor
+      .delete(containerMetadataDocuments)
+      .where(inArray(containerMetadataDocuments.containerId, liveBatch));
   }
   await input.executor
     .delete(containerSyncTombstones)
@@ -367,7 +372,7 @@ export async function deleteOrganizationRemoteRows(input: {
   // Same transaction as the deletes: a create sees the rows or the
   // reservation, never neither.
   const recoveryOwnerUserId = await reservePurgedOrganizationObjects({
-    containerIds: input.scope.containerIds,
+    containerIds: input.scope.liveContainerIds,
     documentIds: input.scope.freedDocumentIds,
     executor: input.executor,
     organizationId: input.organizationId,

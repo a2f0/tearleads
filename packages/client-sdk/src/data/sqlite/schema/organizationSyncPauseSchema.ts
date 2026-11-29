@@ -14,10 +14,27 @@ export const organizationSyncPauses = sqliteTable("organization_sync_pauses", {
   organizationId: text("organization_id").primaryKey(),
 });
 
+/**
+ * Organizations resumed from a local sync pause that still owe one completed
+ * full-tree remote container crawl so watermarks advanced while paused cannot
+ * hide containers created or moved during the pause. Keyed by a per-resume
+ * nonce so a crawl that started before a newer pause/resume cycle cannot clear
+ * the newer cycle's owed reset.
+ */
+export const organizationSyncResumeResets = sqliteTable(
+  "organization_sync_resume_resets",
+  {
+    organizationId: text("organization_id").primaryKey(),
+    resumeNonce: text("resume_nonce").notNull(),
+  },
+);
+
 export const organizationSyncPauseTables: ReadonlyArray<SqlTableSchema> = [
   defineSqlTableSchema(organizationSyncPauses),
+  defineSqlTableSchema(organizationSyncResumeResets),
 ];
 
 export const organizationSyncPauseSQLiteSchema = {
   organizationSyncPauses,
+  organizationSyncResumeResets,
 };

@@ -7,9 +7,11 @@ import {
 import { hasStartupDocumentSyncWork } from "../../../workflows/container-contents/documentPriming";
 import {
   acknowledgedRootNeedsVerification,
+  loadPendingOrganizationSyncResumeResets,
   sessionRootChildLaneNeedsVerification,
 } from "../../../workflows/container-contents/remoteHydration";
 import { isDatabaseUnavailableError } from "../../../workflows/container-contents/syncLane";
+import type { DomainScope } from "../../../workflows/sync/coordination";
 
 const STARTUP_REMOTE_HYDRATION_FRESH_MS = 15 * 60_000;
 
@@ -36,7 +38,11 @@ interface StartupHydrationState {
       userId?: string | null | undefined;
     };
     infra: { execSql: ExecSql };
-    state: { containerId: string | null; online: boolean };
+    state: {
+      containerId: string | null;
+      domainScope?: DomainScope | undefined;
+      online: boolean;
+    };
   };
 }
 
@@ -68,9 +74,26 @@ async function getStaleStartupRemoteHydrationParentIds(
   const syncLanes = parentIds.map((parentId) =>
     createContainerParentSyncLane(parentId),
   );
-  const checkRecords = await new ContainerSyncWatermarkRepository(
-    state.runtime.infra.execSql,
-  ).loadCheckRecords(syncLanes);
+  const domainScope = state.runtime.state.domainScope;
+  const [checkRecords, pendingResumeResetOrgIds] = await Promise.all([
+    new ContainerSyncWatermarkRepository(
+      state.runtime.infra.execSql,
+    ).loadCheckRecords(syncLanes),
+    domainScope
+      ? loadPendingOrganizationSyncResumeResets(
+          state.runtime.infra.execSql,
+          domainScope,
+        ).catch((error: unknown) => {
+          if (isCurrent?.() !== false) {
+            reportStartupHydrationError(
+              "Failed to load pending organization sync resume resets:",
+              error,
+            );
+          }
+          return new Set<string>();
+        })
+      : Promise.resolve(new Set<string>()),
+  ]);
   if (isCurrent?.() === false) {
     return null;
   }
@@ -85,9 +108,19 @@ async function getStaleStartupRemoteHydrationParentIds(
         isFreshStartupRemoteHydrationCheck(rootCheckRecord.checkedAt, nowMs),
     );
   const hydrateUnmarkedRoot = shouldHydrateUnmarkedStartupRoot(state);
+  const hasPendingResumeResets = pendingResumeResetOrgIds.size > 0;
 
   return parentIds.filter((parentId, index) => {
-    if (index === 0 && needsRootVerification) {
+    if (index === 0 && (needsRootVerification || hasPendingResumeResets)) {
+      return true;
+    }
+    if (
+      parentId !== null &&
+      hasPendingResumeResets &&
+      pendingResumeResetOrgIds.has(
+        state.containersById.get(parentId)?.container.organizationId ?? "",
+      )
+    ) {
       return true;
     }
     if (

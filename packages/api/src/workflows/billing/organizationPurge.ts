@@ -63,7 +63,7 @@ export async function purgeClaimedOrganizationRemoteData(input: {
   readonly leaseNow?: Date | undefined;
   readonly now: Date;
 }): Promise<
-  Pick<OrganizationRemotePurgeScope, "blobIds" | "containerIds"> | undefined
+  Pick<OrganizationRemotePurgeScope, "blobIds" | "liveContainerIds"> | undefined
 > {
   return input.db.transaction(async (tx) => {
     const groupIds = await lockOrganizationPrincipals(
@@ -90,7 +90,10 @@ export async function purgeClaimedOrganizationRemoteData(input: {
       organizationId: input.claim.organizationId,
       scope,
     });
-    return { blobIds: scope.blobIds, containerIds: scope.containerIds };
+    return {
+      blobIds: scope.blobIds,
+      liveContainerIds: scope.liveContainerIds,
+    };
   });
 }
 

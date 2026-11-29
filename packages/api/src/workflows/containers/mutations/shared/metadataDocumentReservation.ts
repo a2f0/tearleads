@@ -4,6 +4,7 @@ import {
   accessManifestHeads,
   containerMetadataDocuments,
   documents,
+  purgedDocumentPeerOwners,
   purgedObjectReservations,
 } from "@tearleads/api-shared/schema";
 import { and, eq, or, sql } from "drizzle-orm";
@@ -22,6 +23,7 @@ type ReservationEvidence =
   | "document"
   | "documentForOther"
   | "documentForRequester"
+  | "documentPeerOwners"
   | "head"
   | "purge"
   | "reservation";
@@ -89,6 +91,21 @@ async function readCreateIdEvidence(
             ),
           ),
         ),
+    )
+    .unionAll(
+      executor
+        .select({ kind: sql<ReservationEvidence>`'documentPeerOwners'` })
+        .from(purgedDocumentPeerOwners)
+        .where(
+          and(
+            eq(purgedDocumentPeerOwners.documentId, metadataDocumentId),
+            eq(
+              purgedDocumentPeerOwners.recoveryOwnerUserId,
+              input.requesterUserId,
+            ),
+          ),
+        )
+        .groupBy(purgedDocumentPeerOwners.documentId),
     );
   return rows.map((row) => row.kind);
 }
@@ -104,10 +121,17 @@ async function readCreateIdEvidence(
  *
  * An id an organization purge freed is held for that organization's owner,
  * so only `requesterUserId` as that owner may create the container or bind the
- * metadata id, and doing so consumes the reservation: from then on the
- * container's head or the binding guards the id. The mutation read the
- * container's head as absent in an earlier statement, after any purge of it
- * committed, so this later statement sees that purge's reservation.
+ * metadata id. Container creation consumes the container reservation and, when
+ * no pre-purge peer owners are snapshotted for the metadata document, consumes
+ * the document reservation too (from then on the metadata binding guards the
+ * id). When `purged_document_peer_owners` holds snapshotted rows for the
+ * recovery owner, the document reservation stays until the owner creates the
+ * metadata document so those peer owners are restored atomically; deleting the
+ * container before then permanently keeps the retired metadata binding and
+ * discards both the unconsumed reservation and its dead peer-owner snapshot.
+ * The mutation read the container's head as absent in an earlier statement,
+ * after any purge of it committed, so this later statement sees that purge's
+ * reservation.
  */
 export async function assertContainerCreateIdsAvailable(
   executor: DatabaseTransaction,
@@ -131,23 +155,30 @@ export async function assertContainerCreateIdsAvailable(
   if (kinds.includes("documentForOther")) {
     throw new ContainerMutationError(PURGED_DOCUMENT_ID_RESERVED, 409);
   }
-  const consumed = kinds.filter(
+  const hasPurgedPeerOwners = kinds.includes("documentPeerOwners");
+  const allowed = kinds.filter(
     (kind) =>
-      kind === "containerForRequester" || kind === "documentForRequester",
+      kind === "containerForRequester" ||
+      kind === "documentForRequester" ||
+      kind === "documentPeerOwners",
   );
-  if (consumed.length < kinds.length) {
+  if (allowed.length < kinds.length) {
     throw new ContainerMutationError(
       "Container metadata document already exists",
       409,
     );
   }
-  for (const kind of consumed) {
+  if (allowed.includes("containerForRequester")) {
     await releasePurgedObjectReservation(executor, {
-      objectId:
-        kind === "containerForRequester"
-          ? input.containerId
-          : input.metadataDocumentId,
-      objectKind: kind === "containerForRequester" ? "container" : "document",
+      objectId: input.containerId,
+      objectKind: "container",
+      userId: input.requesterUserId,
+    });
+  }
+  if (allowed.includes("documentForRequester") && !hasPurgedPeerOwners) {
+    await releasePurgedObjectReservation(executor, {
+      objectId: input.metadataDocumentId,
+      objectKind: "document",
       userId: input.requesterUserId,
     });
   }

@@ -58,7 +58,10 @@ async function loadDocumentBlobIds(
 
 export interface OrganizationRemotePurgeScope {
   readonly blobIds: string[];
+  /** Every container id with live rows or access manifests (includes already-deleted containers). */
   readonly containerIds: string[];
+  /** Live container rows deleted by the purge (excludes already-deleted containers). */
+  readonly liveContainerIds: string[];
   /** Ids with a document row, whose rows the purge deletes. */
   readonly documentIds: string[];
   /**
@@ -104,38 +107,52 @@ export async function loadOrganizationRemotePurgeScope(input: {
   readonly executor: DatabaseSession;
   readonly organizationId: string;
 }): Promise<OrganizationRemotePurgeScope> {
-  const containerIds = await selectStrings(
+  const [liveContainerIds, manifestRows] = await Promise.all([
+    selectStrings(
+      input.executor
+        .select({ id: containers.id })
+        .from(containers)
+        .where(eq(containers.organizationId, input.organizationId)),
+    ),
+    // DatabaseSession exposes `.select` without `.selectDistinct`; groupBy deduplicates.
     input.executor
-      .select({ id: containers.id })
-      .from(containers)
-      .where(eq(containers.organizationId, input.organizationId)),
-  );
-  const [headerDocumentIds, containerDocumentIds, manifestDocumentIds] =
-    await Promise.all([
-      selectStrings(
-        input.executor
-          .select({ id: documentContentWriteHeaders.documentId })
-          .from(documentContentWriteHeaders)
-          .where(
-            eq(
-              documentContentWriteHeaders.organizationId,
-              input.organizationId,
-            ),
-          ),
-      ),
-      loadContainerDocumentIds(input.executor, containerIds),
-      selectStrings(
-        input.executor
-          .select({ id: accessManifests.objectId })
-          .from(accessManifests)
-          .where(
-            and(
-              eq(accessManifests.organizationId, input.organizationId),
-              eq(accessManifests.objectKind, "document"),
-            ),
-          ),
-      ),
-    ]);
+      .select({
+        objectId: accessManifests.objectId,
+        objectKind: accessManifests.objectKind,
+      })
+      .from(accessManifests)
+      .where(
+        and(
+          eq(accessManifests.organizationId, input.organizationId),
+          inArray(accessManifests.objectKind, ["container", "document"]),
+        ),
+      )
+      .groupBy(accessManifests.objectId, accessManifests.objectKind),
+  ]);
+  const manifestContainerIds: string[] = [];
+  const manifestDocumentIds: string[] = [];
+  for (const row of manifestRows) {
+    if (row.objectKind === "container") manifestContainerIds.push(row.objectId);
+    else if (row.objectKind === "document")
+      manifestDocumentIds.push(row.objectId);
+  }
+  const containerIds = [
+    ...new Set([...liveContainerIds, ...manifestContainerIds]),
+  ];
+  const [headerDocumentIds, containerDocumentIds] = await Promise.all([
+    selectStrings(
+      input.executor
+        .select({ id: documentContentWriteHeaders.documentId })
+        .from(documentContentWriteHeaders)
+        .where(
+          eq(documentContentWriteHeaders.organizationId, input.organizationId),
+        ),
+    ),
+    // Only live containers free their metadata document bindings on purge;
+    // already-deleted containers keep their retired metadata IDs permanently
+    // reserved in container_metadata_documents.
+    loadContainerDocumentIds(input.executor, liveContainerIds),
+  ]);
   const candidateDocumentIds = [
     ...new Set([
       ...headerDocumentIds,
@@ -162,6 +179,7 @@ export async function loadOrganizationRemotePurgeScope(input: {
   return {
     blobIds,
     containerIds,
+    liveContainerIds,
     documentIds,
     freedDocumentIds: candidateDocumentIds,
   };

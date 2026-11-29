@@ -53,6 +53,7 @@ export function createContainerParentHydrationQueue(input: {
   parentIds?: Iterable<string | null> | undefined;
   resetAllLaneWatermarks?: boolean | undefined;
   resetRootLaneWatermark?: boolean | undefined;
+  shouldResetLaneWatermark?: ((parentId: string | null) => boolean) | undefined;
 }): {
   lanes: ContainerParentHydrationLane[];
   queueParentLane: QueueContainerParentLane;
@@ -72,9 +73,12 @@ export function createContainerParentHydrationQueue(input: {
     }
 
     queuedParentIds.add(laneKey);
-    // A restoration crawl resets every lane: a newly re-granted descendant
-    // does not advance its parent's persisted watermark.
-    if (input.resetAllLaneWatermarks) {
+    // A restoration or resume-reset crawl resets its scoped lanes: a newly
+    // re-granted or resumed descendant may sit behind a persisted watermark.
+    if (
+      input.resetAllLaneWatermarks ||
+      input.shouldResetLaneWatermark?.(parentId)
+    ) {
       lanes.push({
         parentId,
         ...(parentId === null ? { rootMembershipSweepId: 1 } : {}),
