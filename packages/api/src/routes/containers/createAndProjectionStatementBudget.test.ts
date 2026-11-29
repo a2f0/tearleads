@@ -1,5 +1,8 @@
 import { expect, spyOn, test } from "bun:test";
-import { withDatabaseStatementCounter } from "@tearleads/api-shared/postgres";
+import {
+  getDefaultApiDatabaseKind,
+  withDatabaseStatementCounter,
+} from "@tearleads/api-shared/postgres";
 import { createEncryptedColdDocument } from "../../../test/helpers/coldSdkRematerialization";
 import { createOwnedTree } from "../../../test/helpers/ownedContainerTree";
 import { routeApp } from "../../routeApp";
@@ -65,7 +68,11 @@ test("container create and writer projections stay within their statement budget
     // re-read the organization state; 19 / 21 / 21, 33 / 35 / 35, and
     // 44 / 46 / 46 after.
     // Acknowledged by hash, so no KEK history read (Postgres 47 -> 46).
-    expect(create.statements).toBeLessThanOrEqual(46);
+    // The create now measures 32 on PGlite and two more on Postgres: 33 while
+    // it read its stored manifest back for the verification marker.
+    expect(create.statements).toBeLessThanOrEqual(
+      32 + (getDefaultApiDatabaseKind() === "postgres" ? 2 : 0),
+    );
     console.info("writer-projections", {
       create: create.statements,
       root: root.statements,

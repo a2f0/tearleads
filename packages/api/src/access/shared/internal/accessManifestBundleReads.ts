@@ -57,6 +57,29 @@ export function toStoredAccessManifestBundle(
   };
 }
 
+/**
+ * Keep the bundle of a manifest and event this transaction just inserted, so
+ * reading it back by hash costs no statement. Both `RETURNING` rows are the
+ * stored representation a read would convert, and no other transaction can
+ * see or change them before this one ends. A row that does not convert is
+ * not kept: the read that follows selects it and fails as it always did.
+ */
+export function rememberInsertedAccessManifestBundle(
+  executor: DatabaseSession,
+  manifest: typeof accessManifests.$inferSelect,
+  event: typeof accessEvents.$inferSelect,
+): void {
+  const memo = transactionAccessManifestBundles(executor);
+  if (!memo) return;
+  let bundle: StoredAccessManifestBundle;
+  try {
+    bundle = toStoredAccessManifestBundle(manifest, event);
+  } catch {
+    return;
+  }
+  memo.set(manifest.manifestHash, bundle);
+}
+
 export async function getAccessManifestBundle(
   manifestHash: string,
   executor: DatabaseSession,

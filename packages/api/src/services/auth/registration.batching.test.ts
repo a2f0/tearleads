@@ -110,10 +110,10 @@ for (const full of [false, true]) {
     expect(await seedTouchCounts(queries, documentIds)).toEqual(
       updates.map(() => 1),
     );
-    // One more than before (406 / 202): provisioning reads its root's
-    // organization-purge reservation after inserting the root.
+    // Measured on PGlite. 324 / 174 while each stored manifest was read back
+    // by hash for its verification marker.
     expect(counter.statements).toBeLessThanOrEqual(
-      (full ? 407 : 203) + (getDefaultApiDatabaseKind() === "postgres" ? 2 : 0),
+      (full ? 314 : 170) + (getDefaultApiDatabaseKind() === "postgres" ? 2 : 0),
     );
   });
 }

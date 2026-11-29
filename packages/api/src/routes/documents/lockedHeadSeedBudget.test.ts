@@ -90,15 +90,16 @@ test.each([false, true])(
     );
     if (seeded) {
       expect(await seedTouchCounts(queries, [document.id])).toEqual([1]);
-      // 74 before the seed claimed its new peer; a new document has no
-      // committed peers to read.
+      // A new document has no committed peers to read. Measured on PGlite:
+      // 60 / 54 (seeded / not) while the container and its metadata document
+      // each read their stored manifest back for the verification marker.
       expect(counter.statements).toBeLessThanOrEqual(
-        75 + (getDefaultApiDatabaseKind() === "postgres" ? 2 : 0),
+        58 + (getDefaultApiDatabaseKind() === "postgres" ? 2 : 0),
       );
     } else {
       expect(await unseededTouchCount(queries, document.id)).toBe(1);
       expect(counter.statements).toBeLessThanOrEqual(
-        57 + (getDefaultApiDatabaseKind() === "postgres" ? 2 : 0),
+        52 + (getDefaultApiDatabaseKind() === "postgres" ? 2 : 0),
       );
     }
   },
@@ -121,9 +122,9 @@ test("provisioning seeds reuse each newly created document's locked paths", asyn
     "locked-head-provisioned-seeds",
     JSON.stringify({ statements: counter.statements, documents: rows.length }),
   );
-  // 200 before each seed claimed its new peer with one insert; one more
-  // reads the root's organization-purge reservation after inserting it.
+  // Measured on PGlite. 174 while each stored manifest was read back by hash
+  // for its verification marker.
   expect(counter.statements).toBeLessThanOrEqual(
-    203 + (getDefaultApiDatabaseKind() === "postgres" ? 2 : 0),
+    170 + (getDefaultApiDatabaseKind() === "postgres" ? 2 : 0),
   );
 }, 30_000);

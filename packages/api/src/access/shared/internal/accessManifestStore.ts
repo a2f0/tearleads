@@ -15,6 +15,7 @@ import { eq, lt } from "drizzle-orm";
 import { canonicalJsonEquals } from "../../../utils/canonicalJson";
 import { recordTransactionLock } from "../../../utils/transactionLocks";
 import { insertAccessEvent } from "./accessEventStore";
+import { rememberInsertedAccessManifestBundle } from "./accessManifestBundleReads";
 import {
   accessManifestHeadLockKey,
   type StoredAccessManifestHead,
@@ -228,11 +229,14 @@ export async function storeVerifiedAccessManifestInTransaction(
   input: StoreVerifiedAccessManifestInput,
   tx: DatabaseTransaction,
 ): Promise<StoredAccessManifestHead> {
-  await insertAccessEvent(input.verifiedManifest.event, tx);
+  const event = await insertAccessEvent(input.verifiedManifest.event, tx);
   const insertedManifest = await insertAccessManifest(
     input.verifiedManifest,
     tx,
   );
+  if (insertedManifest && event.inserted) {
+    rememberInsertedAccessManifestBundle(tx, insertedManifest, event.row);
+  }
   // A newly inserted hash has no projection rows: every path that deletes a
   // manifest deletes its projections in the same transaction. Only a replay
   // of a stored manifest replaces them.
