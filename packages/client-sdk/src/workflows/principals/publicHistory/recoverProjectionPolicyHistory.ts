@@ -12,6 +12,7 @@ import { publicProjectionDirectoryBindings } from "./publicProjectionDirectory";
 import {
   type PublicProjectionPrincipal,
   recoverPublicProjectionPrincipal,
+  recoverSelectedPublicProjectionPrincipal,
   rejectPublicProjection,
   selectPublicProjectionPrincipal,
 } from "./publicProjectionPrincipal";
@@ -125,19 +126,24 @@ export async function recoverProjectionPolicyHistory(
   }
   if (evidence.organization.head.principalType !== "organization")
     rejectPublicProjection("organization source has the wrong principal type");
-  const organization = await recoverPublicProjectionPrincipal(
-    {
-      ...input,
-      source: evidence.organization,
-    },
-    [
-      ...input.references,
-      ...evidence.organizationPayloads.map(({ reference }) => reference),
-    ],
-  );
+  const { principal: organization, policies: organizationSelection } =
+    await recoverSelectedPublicProjectionPrincipal(
+      {
+        ...input,
+        source: evidence.organization,
+      },
+      [
+        ...input.references,
+        ...evidence.organizationPayloads.map(({ reference }) => reference),
+      ],
+    );
+  // The recovery's own selection names the directory bindings; selecting the
+  // same citations again at once only repeated its reads. Every principal,
+  // the organization first, is selected against a fresh pin read below.
   const bindings = await publicProjectionDirectoryBindings(
     evidence,
     organization,
+    organizationSelection,
   );
   const principals = new Map<string, PublicProjectionPrincipal>();
   const adminHeads = [...bindings.values()].map(({ adminHead }) => adminHead);

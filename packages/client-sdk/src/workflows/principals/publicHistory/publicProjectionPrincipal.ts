@@ -1,6 +1,7 @@
 import {
   KeyingVerificationError,
   type ReferencedPrincipalHead,
+  type VerifiedPrincipalPolicySelection,
 } from "@tearleads/crypto";
 import { assertProjectionVerificationCurrent } from "../../../data/keyingProjectionVerification/types";
 import { KeyingCheckpointRepository } from "../../../data/persistence/keyingCheckpoints/keyingCheckpointRepository";
@@ -65,10 +66,18 @@ export async function selectPublicProjectionPrincipal(
   return policies;
 }
 
-export async function recoverPublicProjectionPrincipal(
+/**
+ * Recovers a principal and selects its citations once, returning that
+ * selection with it. The selection was compared with the durable pin read
+ * just before it; a caller that returns policies selects again.
+ */
+export async function recoverSelectedPublicProjectionPrincipal(
   options: PublicPrincipalHistoryOptions,
   references: readonly ReferencedPrincipalHead[],
-): Promise<PublicProjectionPrincipal> {
+): Promise<{
+  readonly principal: PublicProjectionPrincipal;
+  readonly policies: VerifiedPrincipalPolicySelection[];
+}> {
   const selected = references.filter(
     (head) =>
       head.principalType === options.source.head.principalType &&
@@ -82,7 +91,18 @@ export async function recoverPublicProjectionPrincipal(
     recovered: await recoverPublicPrincipalHistory(options),
     replayed: false,
   };
-  await selectPublicProjectionPrincipal(principal);
+  const policies = await selectPublicProjectionPrincipal(principal);
+  return { principal, policies };
+}
+
+export async function recoverPublicProjectionPrincipal(
+  options: PublicPrincipalHistoryOptions,
+  references: readonly ReferencedPrincipalHead[],
+): Promise<PublicProjectionPrincipal> {
+  const { principal } = await recoverSelectedPublicProjectionPrincipal(
+    options,
+    references,
+  );
   return principal;
 }
 

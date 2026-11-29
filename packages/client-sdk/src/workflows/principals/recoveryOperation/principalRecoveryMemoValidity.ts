@@ -20,18 +20,26 @@ type PinnedHead = Pick<
   "principalType" | "principalId" | "version" | "stateHash"
 >;
 
-async function pinCovers(
+/**
+ * Whether no durable pin has moved past or forked from any of `heads`. The
+ * pins are one read, compared in head order: the first uncovered head
+ * answers, and a pin after it is not interpreted.
+ */
+async function pinsCover(
   input: PrincipalRecoveryContext,
-  head: PinnedHead,
+  heads: readonly PinnedHead[],
 ): Promise<boolean> {
-  const pin = await new KeyingCheckpointRepository(
+  const pinOf = await new KeyingCheckpointRepository(
     input.execSql,
-  ).loadPrincipalPolicyCheckpoint(head.principalType, head.principalId);
-  return (
-    !pin ||
-    pin.version < head.version ||
-    (pin.version === head.version && pin.stateHash === head.stateHash)
-  );
+  ).loadPrincipalPolicyCheckpoints(heads);
+  return heads.every((head) => {
+    const pin = pinOf(head);
+    return (
+      !pin ||
+      pin.version < head.version ||
+      (pin.version === head.version && pin.stateHash === head.stateHash)
+    );
+  });
 }
 
 function organizationEpoch(input: PrincipalRecoveryContext) {
@@ -47,14 +55,11 @@ export function directoryMemoValidity(
 ): PrincipalRecoveryMemoValidity<RecoveredPolicyDirectory> {
   return {
     epoch: organizationEpoch(input),
-    covers: async (directory) => {
-      for (const head of [
+    covers: (directory) =>
+      pinsCover(input, [
         directory.policy.state,
         ...directory.descriptor.groupHeads,
-      ])
-        if (!(await pinCovers(input, head))) return false;
-      return true;
-    },
+      ]),
   };
 }
 
@@ -64,6 +69,6 @@ export function adminsMemoValidity(
 ): PrincipalRecoveryMemoValidity<RecoveredPrincipalPolicyHistory> {
   return {
     epoch: organizationEpoch(input),
-    covers: () => pinCovers(input, expectedHead),
+    covers: () => pinsCover(input, [expectedHead]),
   };
 }

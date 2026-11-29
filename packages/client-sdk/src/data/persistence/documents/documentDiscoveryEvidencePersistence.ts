@@ -245,6 +245,9 @@ export class DocumentDiscoveryEvidenceRepository {
     inputs: readonly DiscoveredDocumentCandidate[],
     generation: number,
   ): Promise<void> {
+    // Nothing settled: there is no row to remove under either generation
+    // verdict, so the mutation lock and its transaction are not taken.
+    if (!inputs.length) return Promise.resolve();
     return this.write(async (db) => {
       if (!(await isDocumentDiscoveryGenerationCurrent(db, generation))) return;
       await db.transaction(async (tx) => {

@@ -1,6 +1,7 @@
 import {
   computePrincipalStatePayloadCiphertextHash,
   type ReferencedPrincipalHead,
+  type VerifiedPrincipalPolicySelection,
 } from "@tearleads/crypto";
 import type { ProjectionPolicyEvidenceResponse } from "@tearleads/validators/response";
 import {
@@ -10,14 +11,20 @@ import {
 import {
   type PublicProjectionPrincipal,
   rejectPublicProjection,
-  selectPublicProjectionPrincipal,
 } from "./publicProjectionPrincipal";
 
+/**
+ * Binds each group source to the Admins head its signed directory names.
+ * `policies` is the selection the organization's recovery just verified; the
+ * bindings read only its signed retained states. They authorize no policy by
+ * themselves: the caller selects the organization again, against a fresh
+ * read of its durable pin, before it returns one.
+ */
 export async function publicProjectionDirectoryBindings(
   evidence: ProjectionPolicyEvidenceResponse,
   organization: PublicProjectionPrincipal,
+  policies: readonly VerifiedPrincipalPolicySelection[],
 ) {
-  const policies = await selectPublicProjectionPrincipal(organization);
   const entries = policies.flatMap((policy) => policy.retainedHistory);
   const descriptors = [];
   const seen = new Set<string>();
