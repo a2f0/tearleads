@@ -42,7 +42,7 @@ skips the confirmation read.
 | `FreshPerOperation` | the discovery read in `discoverDirectoryHead` runs once per operation, conditional or bare |
 | `NoStaleAfterHint` | `PrincipalPolicyCoordinator.recoveryEpoch` changes after a hint, so a collection that begins later rediscovers |
 | `NoRollback` | the checkpoint reload in `finishRecovery` and admission's pin checks in `commitProjectionCheckpoints` |
-| `ReuseCoversPin` | `directoryMemoValidity` reloads every named head's durable pin through `loadPrincipalPolicyCheckpoint` |
+| `ReuseCoversPin` | `directoryMemoValidity` reloads every named head's durable pin in one read through `loadPrincipalPolicyCheckpoints` and compares them in head order |
 | `NoUseAfterProducerExpiry` | `createPrincipalRecoveryReader` collects every handed-out lifetime into the scoped recovery's `stillCurrent` |
 | `PinCommitted` | provisioning pins and primes only after `provisioningAcknowledgedAccessHeads` accepts the response |
 | `NoPrimeAfterScopeSwitch` | `savePrincipalHistoryStage` and prefix publication run `guardedTransaction` with the scope-bound `stillCurrent` |

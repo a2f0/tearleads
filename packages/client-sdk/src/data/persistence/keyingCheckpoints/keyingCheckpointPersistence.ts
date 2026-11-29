@@ -3,10 +3,11 @@ import type {
   PrincipalPolicyCheckpoint,
 } from "@tearleads/crypto";
 import { KeyingVerificationError } from "@tearleads/crypto";
-import { and, eq, inArray } from "drizzle-orm";
+import { and, eq, inArray, or } from "drizzle-orm";
 import { principalPolicyCheckpoints } from "../../sqlite/schema";
 import { accessManifestCheckpoints } from "../../sqlite/schema/keyingCheckpointSchema";
 import {
+  SQLITE_BOUND_VARIABLE_BUDGET,
   sqliteInsertBatchSize,
   sqliteRowsPerStatement,
 } from "../../sqlite/sqliteBindBudget";
@@ -178,23 +179,63 @@ export async function loadAccessManifestCheckpointRows(
   return stored;
 }
 
-/** Load without interpreting pins, so callers retain ordered guard failures. */
+/** A stored row before its pin is interpreted; ownership-only rows included. */
+type PrincipalPolicyCheckpointRow = PrincipalPolicyCheckpointIdentity & {
+  readonly version: number | null;
+  readonly stateHash: string | null;
+};
+
+/** Uninterpreted rows keyed by `principalPolicyKey`. */
+type PrincipalPolicyCheckpointRows = ReadonlyMap<
+  string,
+  PrincipalPolicyCheckpointRow
+>;
+
+/**
+ * Load without interpreting pins, so callers retain ordered guard failures.
+ * Every principal type is read in one statement, each type an `IN` over the
+ * primary key, while one bind per type and per id fits the budget; a larger
+ * set falls back to batched statements per type.
+ */
 export async function loadPrincipalPolicyCheckpointRows(
   handle: CheckpointHandle,
   identities: readonly PrincipalPolicyCheckpointIdentity[],
-) {
-  const stored = new Map<
-    string,
-    PrincipalPolicyCheckpointIdentity & {
-      version: number | null;
-      stateHash: string | null;
-    }
-  >();
+): Promise<Map<string, PrincipalPolicyCheckpointRow>> {
+  const stored = new Map<string, PrincipalPolicyCheckpointRow>();
   const groups = groupIds(
     identities,
     (identity) => identity.principalType,
     (identity) => identity.principalId,
   );
+  let binds = 0;
+  for (const { ids } of groups.values()) binds += 1 + ids.length;
+  if (groups.size > 1 && binds <= SQLITE_BOUND_VARIABLE_BUDGET) {
+    const rows = await handle
+      .select({
+        principalType: principalPolicyCheckpoints.principalType,
+        principalId: principalPolicyCheckpoints.principalId,
+        version: principalPolicyCheckpoints.version,
+        stateHash: principalPolicyCheckpoints.stateHash,
+      })
+      .from(principalPolicyCheckpoints)
+      .where(
+        or(
+          ...[...groups.values()].map(({ first, ids }) =>
+            and(
+              eq(principalPolicyCheckpoints.principalType, first.principalType),
+              inArray(principalPolicyCheckpoints.principalId, ids),
+            ),
+          ),
+        ),
+      );
+    for (const { principalType, ...row } of rows) {
+      const group = groups.get(principalType);
+      if (!group) continue;
+      const checkpoint = { principalType: group.first.principalType, ...row };
+      stored.set(principalPolicyKey(checkpoint), checkpoint);
+    }
+    return stored;
+  }
   for (const { first, ids } of groups.values())
     for (const batch of checkpointBatches(ids, POLICY_LOOKUP_BATCH_SIZE)) {
       const rows = await handle
@@ -218,20 +259,65 @@ export async function loadPrincipalPolicyCheckpointRows(
   return stored;
 }
 
-/** Stored pins per principal type, omitting ownership-only rows. */
-export async function loadStoredPrincipalPolicyCheckpoints(
+/**
+ * One load's rows with the identities it read. A principal without a row has
+ * no stored pin only if the load asked for it, so the keys travel with the
+ * rows and a reader can tell "not stored" from "never loaded".
+ */
+export interface LoadedPrincipalPolicyCheckpoints {
+  readonly rows: PrincipalPolicyCheckpointRows;
+  /** `principalPolicyKey` of every identity the load read. */
+  readonly loadedKeys: ReadonlySet<string>;
+}
+
+/** `loadPrincipalPolicyCheckpointRows` with the identity set it covers. */
+export async function loadPrincipalPolicyCheckpointSet(
   handle: CheckpointHandle,
   identities: readonly PrincipalPolicyCheckpointIdentity[],
-): Promise<Map<string, PrincipalPolicyCheckpoint>> {
+): Promise<LoadedPrincipalPolicyCheckpoints> {
+  return {
+    rows: await loadPrincipalPolicyCheckpointRows(handle, identities),
+    loadedKeys: new Set(identities.map(principalPolicyKey)),
+  };
+}
+
+/**
+ * The pins `loaded` holds for `identities`, omitting ownership-only rows.
+ * Rows of other principals are not interpreted, so a caller sharing one load
+ * between validators fails on a malformed pin only where its own load would.
+ * An identity the load did not read is refused before any pin is
+ * interpreted: treating it as unpinned would skip its rollback and fork
+ * checks.
+ */
+export function storedPrincipalPolicyCheckpoints(
+  loaded: LoadedPrincipalPolicyCheckpoints,
+  identities: readonly PrincipalPolicyCheckpointIdentity[],
+): Map<string, PrincipalPolicyCheckpoint> {
+  for (const identity of identities)
+    if (!loaded.loadedKeys.has(principalPolicyKey(identity)))
+      throw new Error(
+        `Principal policy checkpoint of ${identity.principalType} ${identity.principalId} was not loaded`,
+      );
   const stored = new Map<string, PrincipalPolicyCheckpoint>();
-  for (const [key, row] of await loadPrincipalPolicyCheckpointRows(
-    handle,
-    identities,
-  )) {
+  for (const identity of identities) {
+    const key = principalPolicyKey(identity);
+    const row = loaded.rows.get(key);
+    if (!row || stored.has(key)) continue;
     const pin = storedPrincipalPolicyPin(row);
     if (pin) stored.set(key, { ...row, ...pin });
   }
   return stored;
+}
+
+/** Stored pins for `identities`, omitting ownership-only rows. */
+export async function loadStoredPrincipalPolicyCheckpoints(
+  handle: CheckpointHandle,
+  identities: readonly PrincipalPolicyCheckpointIdentity[],
+): Promise<Map<string, PrincipalPolicyCheckpoint>> {
+  return storedPrincipalPolicyCheckpoints(
+    await loadPrincipalPolicyCheckpointSet(handle, identities),
+    identities,
+  );
 }
 
 /**

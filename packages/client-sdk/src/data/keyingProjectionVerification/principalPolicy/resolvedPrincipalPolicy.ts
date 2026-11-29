@@ -30,10 +30,14 @@ async function meetsCheckpoints(
   result: ResolvedPrincipalPolicyEvidence,
   refreshMissing: boolean,
 ): Promise<boolean> {
-  for (const policy of [...result.dependencies, result.policy]) {
-    const checkpoint = await new KeyingCheckpointRepository(
-      context.execSql,
-    ).loadPrincipalPolicyCheckpoint(policy.principalType, policy.principalId);
+  const policies = [...result.dependencies, result.policy];
+  // One read of every pin. Each is interpreted and compared in the order a
+  // read per policy took, so the same policy decides the outcome.
+  const checkpointOf = await new KeyingCheckpointRepository(
+    context.execSql,
+  ).loadPrincipalPolicyCheckpoints(policies);
+  for (const policy of policies) {
+    const checkpoint = checkpointOf(policy);
     if (
       refreshMissing &&
       checkpoint &&

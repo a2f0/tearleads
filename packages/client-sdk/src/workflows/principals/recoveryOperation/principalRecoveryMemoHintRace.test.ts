@@ -90,7 +90,9 @@ test("a citation derived from a pre-hint directory keeps the source epoch", asyn
     // The source directory validates before the hint; the hint then lands
     // while the stored citation is validated, so the citation is derived
     // again from the pre-hint source and must keep that source's epoch.
-    f.hint.remaining = 1 + first.descriptor.groupHeads.length + 1;
+    // Each validation reads every named head's pin in one statement, so the
+    // hint lands during the second pin read.
+    f.hint.remaining = 2;
     const inFlight = await reader.directory([f.reference]);
     expect(inFlight.policy.stateHash).toBe(first.policy.stateHash);
     expect((await reader.directory([f.reference])).policy.stateHash).toBe(

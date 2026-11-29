@@ -12,6 +12,7 @@ import type {
   StoredPrincipalHistoryPrefix,
 } from "../../../data/persistence/principalHistory/principalHistoryPrefixPersistence";
 import { PrincipalHistoryRepository } from "../../../data/persistence/principalHistory/principalHistoryRepository";
+import type { PrincipalHistoryStage } from "../../../data/persistence/principalHistory/principalHistoryStagePersistence";
 import { principalHeadMatchesReference } from "../../../data/principalContracts/organizationAuthorityDescriptor";
 import {
   principalHistoryEvidenceScopeId,
@@ -128,15 +129,63 @@ async function loadReusablePublicPrefix(
   return restorePublicPrefix(input, scopeId, id, stored, cachedPrefixEpoch);
 }
 
+/**
+ * Resumes a saved stage that still verifies. One that does not is discarded
+ * online, and the caller starts from a prefix or from nothing.
+ */
+async function resumePublicStage(
+  input: PublicPrincipalHistoryOptions,
+  allowReuse: boolean,
+  saved: PrincipalHistoryStage,
+  scopeId: string,
+  id: string,
+): Promise<PublicPrincipalHistoryProgress | null> {
+  const head = input.source.head;
+  const authorityReference = parsePublicHistoryAuthority(
+    input,
+    saved.currentJson,
+  );
+  if (
+    allowReuse &&
+    saved.organizationId === input.organizationId &&
+    authorityReference !== undefined
+  ) {
+    const restored = await restorePrincipalPolicyHistoryVerifier(
+      { principalType: head.principalType, principalId: head.principalId },
+      saved.progress,
+      await principalHistoryStageProtection(input.protection, head, saved),
+    );
+    if (finishesSavedHistory(restored, saved.complete, head)) {
+      await validatePublicHistoryAuthority(input, authorityReference);
+      return {
+        id,
+        scopeId,
+        verifier: restored.value,
+        completedHead: saved.complete ? head : null,
+        afterVersion: saved.afterVersion,
+        saved,
+        cachedPrefix: null,
+        cachedPrefixRootHash: null,
+        cachedPrefixEpoch: null,
+        authorityReference,
+      };
+    }
+  }
+  if (!input.offline)
+    await new PrincipalHistoryRepository(
+      input.execSql,
+    ).discardPrincipalHistoryStage(
+      saved,
+      () => !input.signal?.aborted && input.stillCurrent(),
+    );
+  return null;
+}
+
 export async function restorePublicPrincipalHistoryProgress(
   input: PublicPrincipalHistoryOptions,
   allowReuse: boolean,
 ): Promise<PublicPrincipalHistoryProgress> {
   const head = input.source.head;
-  const historyInput = {
-    principalType: head.principalType,
-    principalId: head.principalId,
-  };
   const scopeId = await principalHistoryEvidenceScopeId({
     organizationId: input.organizationId,
     head,
@@ -147,54 +196,47 @@ export async function restorePublicPrincipalHistoryProgress(
     head,
     input.protection.context,
   );
-  const current = () => !input.signal?.aborted && input.stillCurrent();
-  const saved = await new PrincipalHistoryRepository(
-    input.execSql,
-  ).loadPrincipalHistoryStage(id);
-  if (saved) {
-    const authorityReference = parsePublicHistoryAuthority(
-      input,
-      saved.currentJson,
-    );
-    if (
-      allowReuse &&
-      saved.organizationId === input.organizationId &&
-      authorityReference !== undefined
-    ) {
-      const restored = await restorePrincipalPolicyHistoryVerifier(
-        historyInput,
-        saved.progress,
-        await principalHistoryStageProtection(input.protection, head, saved),
-      );
-      if (finishesSavedHistory(restored, saved.complete, head)) {
-        await validatePublicHistoryAuthority(input, authorityReference);
-        return {
-          id,
-          scopeId,
-          verifier: restored.value,
-          completedHead: saved.complete ? head : null,
-          afterVersion: saved.afterVersion,
-          saved,
-          cachedPrefix: null,
-          cachedPrefixRootHash: null,
-          cachedPrefixEpoch: null,
-          authorityReference,
-        };
-      }
-    }
-    if (!input.offline)
-      await new PrincipalHistoryRepository(
-        input.execSql,
-      ).discardPrincipalHistoryStage(saved, current);
-  }
-  const prefix = allowReuse
-    ? await loadReusablePublicPrefix(input, scopeId, id)
+  const repository = new PrincipalHistoryRepository(input.execSql);
+  // A reusing reader finds no stage far more often than one, so its prefix
+  // is read with the stage, under the table epoch captured before the read.
+  const cachedPrefixEpoch = allowReuse
+    ? currentSqlTableEpoch(input.execSql, "principal_history_prefixes")
     : null;
+  const { stage: saved, stored } = allowReuse
+    ? await repository.loadPrincipalHistoryStageAndPrefix(id, scopeId)
+    : { stage: await repository.loadPrincipalHistoryStage(id), stored: null };
+  if (saved) {
+    const resumed = await resumePublicStage(
+      input,
+      allowReuse,
+      saved,
+      scopeId,
+      id,
+    );
+    if (resumed) return resumed;
+  }
+  // A stage that was not resumed was restored, and discarded online, since
+  // the read above: its prefix is read again, as it was before that read
+  // carried one.
+  const prefix = !allowReuse
+    ? null
+    : saved
+      ? await loadReusablePublicPrefix(input, scopeId, id)
+      : await restorePublicPrefix(
+          input,
+          scopeId,
+          id,
+          stored,
+          cachedPrefixEpoch,
+        );
   if (prefix) return prefix;
   return {
     id,
     scopeId,
-    verifier: createPrincipalPolicyHistoryVerifier(historyInput),
+    verifier: createPrincipalPolicyHistoryVerifier({
+      principalType: head.principalType,
+      principalId: head.principalId,
+    }),
     completedHead: null,
     afterVersion: 0,
     saved: null,

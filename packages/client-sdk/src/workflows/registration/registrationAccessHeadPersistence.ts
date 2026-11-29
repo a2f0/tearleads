@@ -5,14 +5,30 @@ import {
 } from "@tearleads/crypto";
 import {
   accessManifestObjectKey,
-  loadStoredAccessManifestCheckpoint,
+  loadAccessManifestCheckpointRows,
 } from "../../data/persistence/keyingCheckpoints/keyingCheckpointPersistence";
 import { KeyingCheckpointRepository } from "../../data/persistence/keyingCheckpoints/keyingCheckpointRepository";
 import type { LocallyAcknowledgedAccessManifestHead } from "../../data/persistence/keyingCheckpoints/locallyAcknowledgedCheckpointPersistence";
-import { assertContainerNotRetired } from "../../data/persistence/principalContracts/principalGrantRetirementPersistence";
+import { loadContainerRetirementCheck } from "../../data/persistence/principalContracts/principalGrantRetirementPersistence";
 import { keyingCheckpointTables } from "../../data/sqlite/schema/keyingCheckpointSchema";
 import { getClientSQLitePersistenceRuntime } from "../../data/sqlite/sqlitePersistenceRuntime";
 import { type ExecSql, ensureSqlTables } from "../../data/sqlite/sqlSchema";
+
+function assertGenesisHead(
+  head: LocallyAcknowledgedAccessManifestHead,
+  organizationId: string,
+): void {
+  if (
+    head.checkpoint.epoch !== 1 ||
+    head.previousManifestHash !== null ||
+    head.checkpoint.organizationId !== organizationId
+  ) {
+    throw new KeyingVerificationError(
+      "invalid_shape",
+      "Registration must acknowledge this organization's genesis heads",
+    );
+  }
+}
 
 /**
  * Genesis acknowledgements may fill absent pins, never replace newer ones.
@@ -31,6 +47,15 @@ export async function seedRegistrationAccessHeads(input: {
   const pending: LocallyAcknowledgedAccessManifestHead[] = [];
   await getClientSQLitePersistenceRuntime(input.execSql).transaction(
     async (tx) => {
+      // Set reads first: one retirement read per organization and one pin
+      // read per object kind. The checks then replay in head order, so the
+      // same head fails first with the same error.
+      const checkpoints = input.heads.map((head) => head.checkpoint);
+      const assertNotRetired = await loadContainerRetirementCheck(
+        tx,
+        checkpoints,
+      );
+      const stored = await loadAccessManifestCheckpointRows(tx, checkpoints);
       for (const head of input.heads) {
         const key = accessManifestObjectKey(head.checkpoint);
         if (seen.has(key)) {
@@ -40,21 +65,10 @@ export async function seedRegistrationAccessHeads(input: {
           );
         }
         seen.add(key);
-        if (
-          head.checkpoint.epoch !== 1 ||
-          head.previousManifestHash !== null ||
-          head.checkpoint.organizationId !== input.organizationId
-        ) {
-          throw new KeyingVerificationError(
-            "invalid_shape",
-            "Registration must acknowledge this organization's genesis heads",
-          );
-        }
-        await assertContainerNotRetired(tx, head.checkpoint);
-        const local = await loadStoredAccessManifestCheckpoint(
-          tx,
-          head.checkpoint,
-        );
+        assertGenesisHead(head, input.organizationId);
+        assertNotRetired(head.checkpoint);
+        const row = stored.get(key);
+        const local = row ? { ...head.checkpoint, ...row } : null;
         if (local && local.epoch > head.checkpoint.epoch) {
           // Validate the retained pin's shape without treating genesis as a
           // successor. Nothing from the response advances or overwrites this pin.
