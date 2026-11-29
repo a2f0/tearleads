@@ -145,6 +145,15 @@ describe("multi-epoch ledger behavior", () => {
     expect(readme3).toContain("## Epochs");
     expect(readme3).toContain("[Epoch 3](epoch-3/TRENDS.md)");
     expect(readme3).toContain("[Epoch 2](epoch-2/TRENDS.md)");
+    // A later epoch's heading passes the Markdown line limit as Epoch 2's
+    // does: no word starts past column 80.
+    const trends3 = await readFile(
+      join(resultsDir, "epoch-3/TRENDS.md"),
+      "utf8",
+    );
+    const [heading = ""] = trends3.split("\n");
+    expect(heading).toStartWith("# Performance Epoch 3: ");
+    expect(heading.slice(80)).not.toMatch(/\s/u);
 
     // Empty higher-epoch manifest does not strip the scorecard from README.md.
     await mkdir(join(resultsDir, "epoch-4"), { recursive: true });

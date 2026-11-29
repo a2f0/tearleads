@@ -32,7 +32,14 @@ export interface MetricDescriptor {
   readonly label: string;
   readonly unit: string;
   readonly direction: "lower-is-better" | "neutral";
-  /** Percentage delta below which noisy wall/duration timings count as unchanged. */
+  /**
+   * Percentage delta below which the metric counts as unchanged. Zero for a
+   * count one actor produces the same way every run. Counts from the canaries
+   * and scenarios vary with how concurrent startup tasks interleave, and
+   * timings vary with machine load: their thresholds sit just above what a
+   * repeat of one revision showed (epoch 3, `000-baseline` to the next
+   * checkpoint, which changed no product code).
+   */
   readonly noiseThresholdPct: number;
   /** Single-snapshot picker for display scorecards. */
   readonly pick: (snapshot: EpochSnapshot) => number | null | undefined;
@@ -188,7 +195,7 @@ export const epochMetricDescriptors: readonly MetricDescriptor[] = [
     label: "Canary API SQL statements",
     unit: "stmts",
     direction: "lower-is-better",
-    noiseThresholdPct: 0,
+    noiseThresholdPct: 0.5,
     pick: (s) => s.canaries?.apiStatements,
     pickPair: (b, a) =>
       sharedCanarySumPair(
@@ -204,7 +211,7 @@ export const epochMetricDescriptors: readonly MetricDescriptor[] = [
     label: "Canary API in-tx statements",
     unit: "stmts",
     direction: "lower-is-better",
-    noiseThresholdPct: 0,
+    noiseThresholdPct: 0.5,
     pick: (s) => s.canaries?.apiTxStatements,
     pickPair: (b, a) =>
       sharedCanarySumPair(
@@ -220,7 +227,7 @@ export const epochMetricDescriptors: readonly MetricDescriptor[] = [
     label: "Canary API lock-hold statements",
     unit: "stmts",
     direction: "lower-is-better",
-    noiseThresholdPct: 0,
+    noiseThresholdPct: 0.5,
     pick: (s) => s.canaries?.apiLockHoldStatements,
     pickPair: (b, a) =>
       matchingCanaryAggregatePair(b, a, (c) => c.apiLockHoldStatements),
@@ -231,7 +238,7 @@ export const epochMetricDescriptors: readonly MetricDescriptor[] = [
     label: "Canary API pure read repeats",
     unit: "repeats",
     direction: "lower-is-better",
-    noiseThresholdPct: 0,
+    noiseThresholdPct: 1,
     pick: (s) => s.canaries?.apiPureReadRepeats,
     pickPair: (b, a) =>
       sharedCanarySumPair(
@@ -247,7 +254,7 @@ export const epochMetricDescriptors: readonly MetricDescriptor[] = [
     label: "Canary client SQLite statements",
     unit: "stmts",
     direction: "lower-is-better",
-    noiseThresholdPct: 0,
+    noiseThresholdPct: 1,
     pick: (s) => s.canaries?.clientSqlStatements,
     pickPair: (b, a) =>
       sharedCanarySumPair(
@@ -263,7 +270,7 @@ export const epochMetricDescriptors: readonly MetricDescriptor[] = [
     label: "Canary SQLite tx controls",
     unit: "stmts",
     direction: "lower-is-better",
-    noiseThresholdPct: 0,
+    noiseThresholdPct: 1,
     pick: (s) => s.canaries?.clientSqlTxControls,
     pickPair: (b, a) =>
       matchingCanaryAggregatePair(b, a, (c) => c.clientSqlTxControls),
@@ -274,7 +281,7 @@ export const epochMetricDescriptors: readonly MetricDescriptor[] = [
     label: "Canary SQLite total duration",
     unit: "ms",
     direction: "lower-is-better",
-    noiseThresholdPct: 5,
+    noiseThresholdPct: 15,
     pick: (s) => s.canaries?.clientSqlDurationMs,
     pickPair: (b, a) =>
       matchingCanaryAggregatePair(b, a, (c) => c.clientSqlDurationMs),
@@ -285,7 +292,7 @@ export const epochMetricDescriptors: readonly MetricDescriptor[] = [
     label: "Canary SQLite max lock hold",
     unit: "ms",
     direction: "lower-is-better",
-    noiseThresholdPct: 10,
+    noiseThresholdPct: 50,
     pick: (s) => s.canaries?.clientSqlMaxHoldMs,
     pickPair: (b, a) =>
       sharedCanaryMaxPair(
@@ -328,7 +335,7 @@ export const epochMetricDescriptors: readonly MetricDescriptor[] = [
     label: "Bob-and-Alice HTTP requests",
     unit: "reqs",
     direction: "lower-is-better",
-    noiseThresholdPct: 0,
+    noiseThresholdPct: 0.5,
     pick: (s) => s.scenarios?.requests,
     pickPair: (b, a) =>
       sharedScenarioSumPair(
@@ -344,7 +351,7 @@ export const epochMetricDescriptors: readonly MetricDescriptor[] = [
     label: "Bob-and-Alice API statements",
     unit: "stmts",
     direction: "lower-is-better",
-    noiseThresholdPct: 0,
+    noiseThresholdPct: 0.5,
     pick: (s) => s.scenarios?.apiStatements,
     pickPair: (b, a) =>
       sharedScenarioSumPair(
@@ -360,7 +367,7 @@ export const epochMetricDescriptors: readonly MetricDescriptor[] = [
     label: "Bob-and-Alice pure read repeats",
     unit: "repeats",
     direction: "lower-is-better",
-    noiseThresholdPct: 0,
+    noiseThresholdPct: 1,
     pick: (s) => s.scenarios?.pureReadRepeats,
     pickPair: (b, a) =>
       sharedScenarioSumPair(
@@ -376,7 +383,7 @@ export const epochMetricDescriptors: readonly MetricDescriptor[] = [
     label: "Bob-and-Alice client SQLite",
     unit: "stmts",
     direction: "lower-is-better",
-    noiseThresholdPct: 0,
+    noiseThresholdPct: 0.5,
     pick: (s) => s.scenarios?.clientSqlStatements,
     pickPair: (b, a) =>
       sharedScenarioSumPair(
@@ -463,7 +470,7 @@ export const epochMetricDescriptors: readonly MetricDescriptor[] = [
     label: "Rotation group-shrink PG statements",
     unit: "stmts",
     direction: "lower-is-better",
-    noiseThresholdPct: 0,
+    noiseThresholdPct: 0.5,
     pick: (s) => largestRotationPhase(s, "group-shrink")?.medianPgStatements,
     pickPair: (b, a) => {
       const pair = sharedRotationPhase(b, a, "group-shrink");
@@ -478,7 +485,7 @@ export const epochMetricDescriptors: readonly MetricDescriptor[] = [
     label: "Baseline first-unlink PG statements",
     unit: "stmts",
     direction: "lower-is-better",
-    noiseThresholdPct: 0,
+    noiseThresholdPct: 1.5,
     pick: (s) =>
       largestBaselinePhase(s, "first-unlink-rotate")?.medianPgStatements,
     pickPair: (b, a) => {

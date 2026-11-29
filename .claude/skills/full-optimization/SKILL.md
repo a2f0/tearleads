@@ -98,9 +98,9 @@ On clean `main` (check `bun run agent-tool repo base-health` first):
      counting:
      1. Build runtime artifacts once
         (`bun run agent:run --label build -- bun run build:runtime`) and
-        capture the shared baseline on clean `main`:
-        - `bun run perf:canaries --statements --param-hash --client-statements --payload-audit`
-        - `bun run perf:inventory --canaries <canaries.json>`
+        capture the shared baseline on clean `main` with the Phase 1 sweep
+        (`bun run perf:sweep`), whose canary, inventory, and plan reports
+        both audits read.
      2. Run `database-efficiency-audit` (`full`, `draft-only`, adding
         `no-planetscale` unless PlanetScale access is configured and requested)
         and `protocol-efficiency-audit` (`full`, `draft-only`) against the
@@ -119,29 +119,25 @@ On clean `main` (check `bun run agent-tool repo base-health` first):
 
 ## Phase 1: Establish the Epoch Baseline
 
-On clean `main` (reusing Phase 0's `perf:canaries` and `perf:inventory` JSON
-reports whenever they were captured on the exact same clean `HEAD`):
+On clean `main` (a sweep Phase 0 already ran on the exact same clean `HEAD`
+is the baseline; do not run it twice):
 
 1. Ensure runtime artifacts are built
    (`bun run agent:run --label build -- bun run build:runtime`).
 2. Ensure local scratch PostgreSQL databases exist (`tearleads_plans_probe`,
    `tearleads_reload_probe`, `tearleads_realtime_probe`,
    `tearleads_rotations_probe`, `tearleads_baselines_probe`).
-3. Capture the remaining baseline suites sequentially (avoid concurrent heavy
-   runs that skew timings and lock-hold peaks):
-   - Canaries (`perf:canaries` with `--statements --param-hash
-     --client-statements --payload-audit`) — reuse Phase 0 output if on same
-     clean `HEAD`.
-   - Inventory (`perf:inventory --canaries <canaries.json>`) — reuse Phase 0
-     output if on same clean `HEAD`.
-   - Postgres generic plans (concatenate canary `*.statements.jsonl` captures
-     and run `perf:plans --capture <combined.jsonl> --limit 25` against
-     `tearleads_plans_probe`).
-   - Multi-party scenarios (`perf:scenarios` on the core `bob-and-alice` set
-     with `--statements --param-hash --client-statements --payload-audit`).
-   - Scaled probes: `perf:reload`, `perf:realtime`, `perf:rotations`,
-     `perf:baselines`, plus `perf:realtime-contention` (and local `workerd`)
-     when hub contention or CPU/memory limits are in scope.
+3. Run the [measurement sweep](../../../packages/performance/measurement-sweep.md)
+   on an otherwise idle machine: `bun run perf:sweep`. It runs the eight
+   suites one at a time with the arguments every snapshot uses (canaries,
+   inventory, plans, the twelve core scenarios, and the reload, realtime,
+   rotations, and baselines probes), gives each probe its own scratch
+   database, and saves `sweep-<run>.json`. Rerun a failed suite with
+   `--suite <name>`. Never assemble the suites by hand: a `DATABASE_URL`
+   exported for one probe leaks into the canaries and scenarios, and probe
+   sizes that differ from the last snapshot cannot be compared with it. Run
+   `perf:realtime-contention` (and local `workerd`) separately when hub
+   contention or CPU/memory limits are in scope.
 4. Record the baseline snapshot into the target epoch ledger:
 
    ```sh
@@ -151,14 +147,7 @@ reports whenever they were captured on the exact same clean `HEAD`):
      --kind baseline \
      --label "Clean main baseline" \
      --issues <comma-separated-issue-numbers> \
-     --canaries <canaries.json> \
-     --inventory <inventory.json> \
-     --plans <plans.json> \
-     --scenarios <scenarios.json> \
-     --reload <reload.json> \
-     --realtime <realtime.json> \
-     --rotations <rotations.json> \
-     --baselines <baselines.json>
+     --sweep .test_files/performance/sweep-<run>.json
    ```
 
 5. If starting a new epoch (`N > 2`), inspect drift since the prior pass:
@@ -216,9 +205,10 @@ For each planned PR:
      `bun run check:fast`, and `bun run test:postgres-concurrency` (whenever
      API transactions, locks, triggers, or isolation-sensitive reads change).
 4. Measure the checkpoint and inspect tradeoffs:
-   - Re-run the affected measurement suite (`perf:canaries`, `perf:inventory`,
-     `perf:plans`, `perf:scenarios`, and any touched scaling probe).
-   - Record the checkpoint with `bun run perf:epoch record --id <seq-slug> ...`
+   - Re-run the sweep (`bun run perf:sweep`, or `--suite` for the suites the
+     slice can move when the others are certain not to).
+   - Record the checkpoint with
+     `bun run perf:epoch record --id <seq-slug> --label '<text>' --sweep <manifest>`
      and inspect `bun run perf:epoch analyze --from <prev> --to <curr>`.
    - Format `packages/performance/results/epoch-<N>/` with Biome and stage
      `packages/performance/results/README.md` alongside the snapshot files.
@@ -244,9 +234,8 @@ For each planned PR:
 
 After the last optimization PR merges:
 
-1. Run the complete 8-suite measurement sweep on clean `main` (`canaries`,
-   `inventory`, `plans`, `scenarios`, `reload`, `realtime`, `rotations`,
-   `baselines`) and record the `--kind final` snapshot via `perf:epoch record`.
+1. Run the complete sweep on clean `main` (`bun run perf:sweep`) and record
+   the `--kind final` snapshot via `perf:epoch record --sweep <manifest>`.
 2. Inspect `bun run perf:epoch analyze --from 000-baseline --to <final>` (and
    `bun run perf:epoch analyze --from-epoch <N-1> --to-epoch <N>` when `N > 2`)
    and confirm `packages/performance/results/epoch-<N>/TRENDS.md` and

@@ -19,11 +19,18 @@ export interface MetricDelta {
   readonly verdict: MetricVerdict;
 }
 
+/**
+ * One dimension that regressed in a step where others improved. Pairing
+ * every improved dimension with every regressed one says nothing the two
+ * lists do not, so there is one row per regressed dimension.
+ */
 export interface DimensionTradeoff {
-  readonly improvedDimension: MetricDimension;
   readonly regressedDimension: MetricDimension;
-  readonly improvedSummary: string;
   readonly regressedSummary: string;
+  /** Every dimension that improved in the same step, in scorecard order. */
+  readonly improvedDimensions: readonly MetricDimension[];
+  /** The step's largest relative improvements, whichever dimension holds them. */
+  readonly improvedSummary: string;
 }
 
 export interface EpochComparison {
@@ -111,37 +118,34 @@ function summarizeDimensionMoves(deltas: readonly MetricDelta[]): string {
     .join("; ");
 }
 
+function relativeSize(item: MetricDelta): number {
+  return item.deltaPct === null ? Infinity : Math.abs(item.deltaPct);
+}
+
 function detectTradeoffs(
   improvements: readonly MetricDelta[],
   regressions: readonly MetricDelta[],
 ): DimensionTradeoff[] {
   if (improvements.length === 0 || regressions.length === 0) return [];
-  const impByDim = new Map<MetricDimension, MetricDelta[]>();
+  const improvedDimensions = [
+    ...new Set(improvements.map((item) => item.dimension)),
+  ];
+  const improvedSummary = summarizeDimensionMoves(
+    [...improvements].sort((a, b) => relativeSize(b) - relativeSize(a)),
+  );
   const regByDim = new Map<MetricDimension, MetricDelta[]>();
-  for (const item of improvements) {
-    impByDim.set(item.dimension, [
-      ...(impByDim.get(item.dimension) ?? []),
-      item,
-    ]);
-  }
   for (const item of regressions) {
     regByDim.set(item.dimension, [
       ...(regByDim.get(item.dimension) ?? []),
       item,
     ]);
   }
-  const tradeoffs: DimensionTradeoff[] = [];
-  for (const [impDim, impList] of impByDim) {
-    for (const [regDim, regList] of regByDim) {
-      tradeoffs.push({
-        improvedDimension: impDim,
-        regressedDimension: regDim,
-        improvedSummary: summarizeDimensionMoves(impList),
-        regressedSummary: summarizeDimensionMoves(regList),
-      });
-    }
-  }
-  return tradeoffs;
+  return [...regByDim].map(([regressedDimension, regList]) => ({
+    regressedDimension,
+    regressedSummary: summarizeDimensionMoves(regList),
+    improvedDimensions,
+    improvedSummary,
+  }));
 }
 
 /** Compares two epoch snapshots across all shared metrics, surfacing tradeoffs. */

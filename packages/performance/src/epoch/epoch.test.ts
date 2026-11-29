@@ -172,7 +172,17 @@ describe("compareSnapshots", () => {
       diff.metrics.find((m) => m.key === "canaries.clientSqlDurationMs")
         ?.verdict,
     ).toBe("unchanged");
-    expect(diff.tradeoffs.length).toBeGreaterThanOrEqual(1);
+    // One row per regressed dimension, not one per improved-regressed pair.
+    expect(diff.tradeoffs).toEqual([
+      {
+        regressedDimension: "Client SQLite",
+        regressedSummary: expect.stringContaining(
+          "Canary client SQLite statements",
+        ),
+        improvedDimensions: ["API DB", "Realtime"],
+        improvedSummary: expect.stringMatching(/^Realtime hub auth PG bytes/),
+      },
+    ]);
 
     const md = formatComparisonMarkdown(diff);
     expect(md).toContain("## Tradeoffs Detected");
@@ -262,6 +272,34 @@ describe("compareSnapshots", () => {
     expect(multiTierTrends).toContain("\n**Tradeoffs:**\n\n- **");
     expect(formatResultsIndexMarkdown(manifest, [before])).toContain(
       "# Performance results",
+    );
+  });
+
+  test("counts a repeat of one revision's variance as unchanged, and more as a change", () => {
+    const before = sampleSnapshot();
+    const canaries = before.canaries;
+    if (!canaries) throw new Error("expected sample canaries");
+    const verdicts = (apiStatements: number, clientSqlMaxHoldMs: number) =>
+      Object.fromEntries(
+        compareSnapshots(
+          before,
+          sampleSnapshot({
+            id: "001-repeat",
+            canaries: { ...canaries, apiStatements, clientSqlMaxHoldMs },
+          }),
+        ).metrics.map((metric) => [metric.key, metric.verdict]),
+      );
+
+    // 36,000 statements: +0.3% is interleaving, +0.6% is a change.
+    expect(verdicts(36_108, 80)["canaries.apiStatements"]).toBe("unchanged");
+    expect(verdicts(36_216, 80)["canaries.apiStatements"]).toBe("regressed");
+    expect(verdicts(35_780, 80)["canaries.apiStatements"]).toBe("improved");
+    // A maximum lock hold moves by a third with machine load alone.
+    expect(verdicts(36_000, 80)["canaries.clientSqlMaxHoldMs"]).toBe(
+      "unchanged",
+    );
+    expect(verdicts(36_000, 95)["canaries.clientSqlMaxHoldMs"]).toBe(
+      "regressed",
     );
   });
 

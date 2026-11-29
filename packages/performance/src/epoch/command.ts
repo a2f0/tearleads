@@ -29,6 +29,7 @@ import {
   resolveTargetEpoch,
   writeEpochViews,
 } from "./storage";
+import { loadSweepReports } from "./sweepReports";
 
 export interface EpochHost {
   readonly repoRoot: string;
@@ -294,11 +295,22 @@ function upsertManifestEntry(
   return { ...manifest, entries };
 }
 
-async function runRecordMode(
+/** Fills the report paths no flag named from the sweep manifest, if any. */
+async function withSweepReports(
   options: RecordOptions,
+  repoRoot: string,
+): Promise<RecordOptions> {
+  if (options.sweep === undefined) return options;
+  const reports = await loadSweepReports(resolve(repoRoot, options.sweep));
+  return { ...reports, ...options };
+}
+
+async function runRecordMode(
+  requested: RecordOptions,
   resultsDir: string,
   host: EpochHost,
 ): Promise<number> {
+  const options = await withSweepReports(requested, host.repoRoot);
   const targetEpoch = await resolveTargetEpoch(resultsDir, options.epoch);
   const snapshot = await buildSnapshot(options, targetEpoch, host.repoRoot);
   const manifest = await loadManifest(resultsDir, targetEpoch);
