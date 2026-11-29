@@ -23,12 +23,13 @@ const bundlesByTransaction = new WeakMap<
 >();
 
 /**
- * Stored manifest bundles one transaction has read, by manifest hash. A
- * manifest and its event are content-addressed and never rewritten; only the
- * verification marker changes, and `noteAccessManifestVerificationMac` keeps
- * the memo in step with this transaction's own writes. Deleting manifests
- * forgets the whole memo. Only rows that converted are kept, so a malformed
- * row is read, and fails, again. The root executor keeps no memo.
+ * Stored manifest bundles one transaction has read or inserted, by manifest
+ * hash. A manifest and its event are content-addressed and never rewritten;
+ * only the verification marker changes, and
+ * `noteAccessManifestVerificationMac` keeps the memo in step with this
+ * transaction's own writes. Deleting manifests forgets the whole memo. Only
+ * rows that converted are kept, so a malformed row is read, and fails, again.
+ * The root executor keeps no memo.
  */
 export function transactionAccessManifestBundles(
   executor: DatabaseSession,

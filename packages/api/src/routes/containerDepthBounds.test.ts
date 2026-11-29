@@ -3,7 +3,8 @@ import { db } from "@tearleads/api-shared/postgres";
 import { containers } from "@tearleads/api-shared/schema";
 import type { ContainerMutationRequest } from "@tearleads/validators/request";
 import { CONTAINER_MUTATION_ERROR_CODES } from "@tearleads/validators/response";
-import { eq } from "drizzle-orm";
+import { MAX_CONTAINER_PATH_LENGTH } from "@tearleads/validators/util";
+import { eq, inArray } from "drizzle-orm";
 import { createContainerDepthFixture } from "../../test/helpers/containerDepthFixture";
 import { buildChildCreateRequest } from "../../test/helpers/containerMutationArtifactKit";
 import { createChildContainer } from "../../test/helpers/keyingWriterProjectionChild";
@@ -55,6 +56,18 @@ async function assertReadable(containerId: string) {
   );
   expect(response.status, await response.clone().text()).toBe(200);
 }
+
+test("each create stores one more than its parent's depth, up to the limit", async () => {
+  const ids = fixture.chain.map((entry) => entry.kekState.containerId);
+  const rows = await db
+    .select({ depth: containers.depth, id: containers.id })
+    .from(containers)
+    .where(inArray(containers.id, ids));
+  const depthById = new Map(rows.map((row) => [row.id, row.depth]));
+  // The 100-container chain is the valid boundary: depths zero through 99.
+  expect(ids.map((id) => depthById.get(id))).toEqual(ids.map((_, i) => i));
+  expect(ids).toHaveLength(MAX_CONTAINER_PATH_LENGTH);
+});
 
 test("create refuses a child beyond the readable path depth", async () => {
   const parent = fixture.chain.at(-1);

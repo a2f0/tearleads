@@ -8,6 +8,7 @@ import {
   wrapDekForRecipients,
 } from "@tearleads/crypto";
 import { bytesToBase64 } from "@tearleads/encoding";
+import { traceDocumentCreate } from "../../../test/helpers/documentCreateTouchFixture";
 import {
   signPrincipalStateBundle,
   storePrincipalState as storeVerifiedPrincipalState,
@@ -139,15 +140,26 @@ test("replaceCurrentPrincipalMemberEnvelopes stores the current direct member wr
     db,
   );
 
-  const storedEnvelopes = await replaceCurrentPrincipalMemberEnvelopes(
-    {
-      principalType: "group",
-      principalId: groupPrincipalId,
-      stateHash: storedState.stateHash,
-      envelopes: memberEnvelopes,
-    },
-    db,
+  const { result: storedEnvelopes, queries } = await traceDocumentCreate(() =>
+    replaceCurrentPrincipalMemberEnvelopes(
+      {
+        principalType: "group",
+        principalId: groupPrincipalId,
+        stateHash: storedState.stateHash,
+        envelopes: memberEnvelopes,
+      },
+      db,
+    ),
   );
+  // With no identity row held by the transaction, the members' recipient keys
+  // are one read of the recipient columns, never the signing keys beside them.
+  expect(
+    queries
+      .map(({ sql }) => /^select (.*) from "users" /.exec(sql)?.[1])
+      .filter((columns) => columns !== undefined),
+  ).toEqual([
+    '"id", "encapsulation_public_key", "encapsulation_key_fingerprint"',
+  ]);
 
   // Envelopes come back ordered by user id. That used to be a two-level sort on
   // (member kind, id) which put a user member first regardless of its random

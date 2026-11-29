@@ -364,6 +364,7 @@ const blobContentKeyStore = createContentKeyStore<
       executor,
       targets,
     });
+    return null;
   },
   loadEpochRow: loadBlobContentKeyEpochRow,
   loadLatestEpochRow: loadLatestBlobContentKeyEpochRow,

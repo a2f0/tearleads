@@ -318,6 +318,7 @@ export async function persistVerifiedMutation(
     manifest,
     updatedAt,
     requesterUserId,
+    context.verifiedLiveContainers,
   );
   const manifestHead = await runConflictBoundary(() =>
     storeVerifiedAccessManifestInTransaction(

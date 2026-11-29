@@ -15,15 +15,21 @@ import { eq, lt } from "drizzle-orm";
 import { canonicalJsonEquals } from "../../../utils/canonicalJson";
 import { recordTransactionLock } from "../../../utils/transactionLocks";
 import { insertAccessEvent } from "./accessEventStore";
+import { rememberInsertedAccessManifestBundle } from "./accessManifestBundleReads";
 import {
   accessManifestHeadLockKey,
   type StoredAccessManifestHead,
   toStoredAccessManifestHead,
 } from "./accessManifestHeadLocks";
-import { loadCurrentAccessManifestHead } from "./accessManifestHeadReads";
+import {
+  forgetStoredDocumentHeads,
+  loadCurrentAccessManifestHead,
+  noteStoredDocumentHeadWithLinks,
+} from "./accessManifestHeadReads";
 import {
   accessManifestReferencedHeads,
   accessManifestState,
+  documentLinkSetState,
   referencedPrincipalHeadsCanonicalJson,
 } from "./accessManifestJson";
 import {
@@ -228,11 +234,20 @@ export async function storeVerifiedAccessManifestInTransaction(
   input: StoreVerifiedAccessManifestInput,
   tx: DatabaseTransaction,
 ): Promise<StoredAccessManifestHead> {
-  await insertAccessEvent(input.verifiedManifest.event, tx);
+  // What an earlier store kept of this document's head and links is stale
+  // from the first write below until the head is written again.
+  const linkSetState = documentLinkSetState(input.verifiedManifest);
+  if (linkSetState) forgetStoredDocumentHeads(tx, linkSetState.documentId);
+  const event = await insertAccessEvent(input.verifiedManifest.event, tx);
   const insertedManifest = await insertAccessManifest(
     input.verifiedManifest,
     tx,
   );
+  // Only when this transaction inserted both rows: an event that already
+  // existed is another transaction's unlocked row, which a purge can delete.
+  if (insertedManifest && event.inserted) {
+    rememberInsertedAccessManifestBundle(tx, insertedManifest, event.row);
+  }
   // A newly inserted hash has no projection rows: every path that deletes a
   // manifest deletes its projections in the same transaction. Only a replay
   // of a stored manifest replaces them.
@@ -253,5 +268,14 @@ export async function storeVerifiedAccessManifestInTransaction(
     freshManifest,
   );
 
-  return advanceAccessManifestHead(input.verifiedManifest, tx);
+  const head = await advanceAccessManifestHead(input.verifiedManifest, tx);
+  if (linkSetState) {
+    noteStoredDocumentHeadWithLinks(
+      tx,
+      input.verifiedManifest.manifestHash,
+      linkSetState,
+      head,
+    );
+  }
+  return head;
 }

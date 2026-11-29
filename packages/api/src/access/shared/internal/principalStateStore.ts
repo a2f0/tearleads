@@ -45,7 +45,7 @@ import {
   validatePrincipalPolicyTransition,
   validatePrincipalStateArtifacts,
 } from "./principalStateValidation";
-import { forgetCurrentPrincipalStates } from "./principalTransactionMemo";
+import { noteInsertedPrincipalState } from "./principalTransactionMemo";
 
 interface PrincipalStateWriteContext {
   normalizedInput: PrincipalStateBundleInput;
@@ -94,10 +94,20 @@ async function insertPrincipalStateRow(input: PrincipalStateWriteContext) {
       ...principalStateSelect,
       containerGrants: principalStates.containerGrants,
     });
-  forgetCurrentPrincipalStates(input.executor);
-  if (!inserted) return null;
+  const { principalId, principalType } = input.normalizedInput.state;
+  if (!inserted) {
+    noteInsertedPrincipalState(
+      input.executor,
+      principalType,
+      principalId,
+      null,
+    );
+    return null;
+  }
   const { containerGrants, ...row } = inserted;
-  return { containerGrants, state: toStoredPrincipalState(row) };
+  const state = toStoredPrincipalState(row);
+  noteInsertedPrincipalState(input.executor, principalType, principalId, state);
+  return { containerGrants, state };
 }
 
 /**

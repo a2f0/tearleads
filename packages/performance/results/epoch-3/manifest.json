@@ -15,7 +15,7 @@
       "dirty": false,
       "issues": [],
       "snapshotFile": "snapshots/000-baseline.json",
-      "notes": "Epoch 3 baseline: clean main at the merge of the sweep tooling (#3464, #3467), swept on an idle machine. Since the epoch 2 final sweep (a753e3f19): 47 merged PRs, among them FTS5 search, favorites, the pair-device tray, and billing and security hardening. Two measurement changes separate this epoch from epoch 2, so an epoch 2 to epoch 3 comparison of these rows shows the method, not the product: the plan screen explains raw statements (three hot statements it used to skip now plan, adding two sorts, a materialize, and an empty-table seq scan), and the reload probe runs the launch's initial document probe (a settled reload is 2 requests, not 1) and counts response bytes."
+      "notes": "Epoch 3 baseline: clean main at the merge of the sweep tooling (#3464, #3467), swept on an idle machine. Since the epoch 2 final sweep (a753e3f19): 47 merged PRs, among them FTS5 search, favorites, the pair-device tray, and billing and security hardening. Two measurement changes separate this epoch from epoch 2, so an epoch 2 to epoch 3 comparison of these rows shows the method, not the product: the plan screen explains raw statements (three hot statements it used to skip now plan, adding two sorts, a materialize, and an empty-table seq scan), and the reload probe runs the launch's initial document probe (a settled reload is 2 requests, not 1) and counts response bytes. Re-extracted on 2026-11-29 from the same saved sweep to add the PostgreSQL byte rows; the measurements are unchanged and recordedAt is the re-extraction."
     },
     {
       "id": "001-client-sqlite-set-reads",
@@ -28,7 +28,7 @@
       "pr": 3470,
       "issues": [],
       "snapshotFile": "snapshots/001-client-sqlite-set-reads.json",
-      "notes": "Client-only: no request, byte, or API statement moved beyond noise. One policy-checkpoint load per keying transaction across principal types; recovery-memo and evidence pins read as one set; public history stage and prefix in one statement; registration heads seeded by set reads; the empty discovery acknowledgement skipped; the directory bindings reuse the organization's selection. Left out because the argument for them did not close: the owed-reads skip on an empty listing (it samples a pause under the mutation lock), the final-loop set read in projection recovery (it would compare later principals against an older read), and the app's self-contact set load (no public facade). Both sweeps ran on an idle machine, so the timing rows compare."
+      "notes": "Client-only: no request, byte, or API statement moved beyond noise. One policy-checkpoint load per keying transaction across principal types; recovery-memo and evidence pins read as one set; public history stage and prefix in one statement; registration heads seeded by set reads; the empty discovery acknowledgement skipped; the directory bindings reuse the organization's selection. Left out because the argument for them did not close: the owed-reads skip on an empty listing (it samples a pause under the mutation lock), the final-loop set read in projection recovery (it would compare later principals against an older read), and the app's self-contact set load (no public facade). Both sweeps ran on an idle machine, so the timing rows compare. Re-extracted on 2026-11-29 from the same saved sweep to add the PostgreSQL byte rows; the measurements are unchanged and recordedAt is the re-extraction."
     },
     {
       "id": "002-heads-only-document-probe",
@@ -41,6 +41,18 @@
       "issues": [],
       "snapshotFile": "snapshots/002-heads-only-document-probe.json",
       "notes": "The launch probe lists document heads (id, access epoch, access state hash, update count) instead of full rows, and the API skips the link-set read and the linked containers' access walk for a heads lane. A settled reload at 100 documents returns 23,899 B instead of 71,238 B in 49 API statements instead of 61. The canaries' whole saving is in the restart canary (62,427 B to 43,266 B). The one extra canary request is the persisted pane restart measuring 10 instead of 9: the documented race in which Explorer opens before the initial probe settles, inside its ceiling of 11 and seen at both counts before this change. The sweep ran beside another session's test suites, so the lock-hold timing row measures that load."
+    },
+    {
+      "id": "003-api-create-read-backs",
+      "seq": 3,
+      "label": "API create and registration read-backs",
+      "kind": "checkpoint",
+      "recordedAt": "2026-11-29T20:31:51.025Z",
+      "revision": "73daed4946b1e158bc191ba97d43d8d35a7163fd",
+      "dirty": false,
+      "issues": [],
+      "snapshotFile": "snapshots/003-api-create-read-backs.json",
+      "notes": "API-only: this change sends and returns the same requests and bytes. The canaries' one request fewer is the persisted pane restart back at 9 from 10, the race named in 002's note, and the scenarios' request and byte totals move with how their concurrent clients interleave (between 4,318 and 4,324 requests across this epoch's four sweeps). A write transaction reuses rows it inserted or holds locked instead of reading them back: the manifest bundle it stored, the principal state it inserted, the user identity row its insert returned, a created document's head, links, first key epoch and targets, the latest key epoch under the document head lock, and the parent container row read under the organization lock. Registration is 279 statements (324). A first candidate of this checkpoint widened every in-transaction signer read to the full identity row, which the realtime probe's byte row showed as 2,318 more bytes for the same ten statements; signer, recipient, and liveness reads select the columns they did on main again, and every PostgreSQL byte row here is flat. Another session's work loaded the machine during the sweep, so the two timing rows measure that."
     }
   ]
 }

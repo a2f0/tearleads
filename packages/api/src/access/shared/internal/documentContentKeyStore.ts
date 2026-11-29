@@ -3,13 +3,14 @@ import type {
   DatabaseSession,
   DatabaseTransaction,
 } from "@tearleads/api-shared/postgres";
-import { documentContentKeyEpochs } from "@tearleads/api-shared/schema";
+import type { documentContentKeyEpochs } from "@tearleads/api-shared/schema";
 import {
   carryForwardContentKeyTargets,
   createContentKeyStore,
   projectLatestContentKeyBundle,
   currentTargetsCanCarryPreviousBundle as sharedCurrentTargetsCanCarryPreviousBundle,
 } from "./contentKeyStore";
+import type { ContentKeyStoreCarriedState } from "./contentKeyStoreTypes";
 import {
   loadDocumentContentKeyBundle,
   loadDocumentContentKeyEpochRow,
@@ -18,7 +19,9 @@ import {
 } from "./documentContentKeyBundleReads";
 import {
   addDocumentContentKeyTargetsToExistingBundle,
+  insertDocumentContentKeyEpochRow,
   insertDocumentContentKeyTargets,
+  insertFirstDocumentContentKeyEpochRow,
   refreshExistingBundleMetadata,
   type StoreDocumentContentKeyBundleInput,
   staleBundle,
@@ -178,6 +181,8 @@ async function validateCurrentTargetsForBundle(
       {
         documentId: input.documentId,
         expectedTargetHash: input.targetHash,
+        // A create stored the document's head and links moments ago.
+        useStoredLinkSetHead: input.documentInsertedInTransaction,
       },
       executor,
       input.resolvedTargets,
@@ -218,29 +223,13 @@ const documentContentKeyStore = createContentKeyStore<
       409,
     ),
   getIdentifier: (input) => input.documentId,
-  insertEpochRow: async (input, executor) => {
-    const [row] = await executor
-      .insert(documentContentKeyEpochs)
-      .values({
-        documentId: input.documentId,
-        contentKeyCommitment: input.contentKeyCommitment,
-        contentKeyEpoch: input.contentKeyEpoch,
-        linkSetManifestHash: input.linkSetManifestHash,
-        targetHash: input.targetHash,
-      })
-      .onConflictDoNothing({
-        target: [
-          documentContentKeyEpochs.documentId,
-          documentContentKeyEpochs.contentKeyEpoch,
-        ],
-      })
-      .returning();
-    return row ?? null;
-  },
-  insertTargets: (epochId, targets, executor) =>
+  insertEpochRow: insertDocumentContentKeyEpochRow,
+  insertFirstEpochRow: insertFirstDocumentContentKeyEpochRow,
+  insertTargets: (epochId, targets, executor, epochInserted) =>
     insertDocumentContentKeyTargets({
       documentContentKeyEpochId: epochId,
       executor,
+      returnStored: epochInserted,
       targets,
     }),
   loadEpochRow: loadDocumentContentKeyEpochRow,
@@ -318,12 +307,22 @@ export async function storeDocumentContentKeyBundleInTransaction(
     await documentContentKeyStore.storeInTransaction(
       input,
       executor,
-      input.createdBundle?.documentId === input.documentId
-        ? input.createdBundle
-        : undefined,
+      carriedState(input),
     ),
     input,
   );
+}
+
+/** A create's own row insert takes precedence: it has no earlier bundle. */
+function carriedState(
+  input: StoreDocumentContentKeyBundleInput,
+): ContentKeyStoreCarriedState<StoredDocumentContentKeyBundle> {
+  if (input.documentInsertedInTransaction) {
+    return { kind: "identifierInserted" };
+  }
+  return input.createdBundle?.documentId === input.documentId
+    ? { bundle: input.createdBundle, kind: "created" }
+    : { kind: "none" };
 }
 
 /**

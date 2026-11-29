@@ -110,10 +110,17 @@ for (const full of [false, true]) {
     expect(await seedTouchCounts(queries, documentIds)).toEqual(
       updates.map(() => 1),
     );
-    // One more than before (406 / 202): provisioning reads its root's
-    // organization-purge reservation after inserting the root.
+    // Measured on PGlite. 324 / 174 while each stored manifest was read back
+    // by hash for its verification marker, 314 / 170 while a principal state
+    // insert forgot every locked principal's current state, 307 / 163 while
+    // the founder's identity row was read once per policy check, and
+    // 300 / 156 while each seeded document's create re-read its stored head,
+    // its absent latest epoch, and the bundle targets it had inserted. The
+    // full shape measured 282 while each container create loaded its parent
+    // row a second time, and 280 / 150 while the two built-in groups were
+    // inserted one statement each.
     expect(counter.statements).toBeLessThanOrEqual(
-      (full ? 407 : 203) + (getDefaultApiDatabaseKind() === "postgres" ? 2 : 0),
+      (full ? 279 : 149) + (getDefaultApiDatabaseKind() === "postgres" ? 2 : 0),
     );
   });
 }

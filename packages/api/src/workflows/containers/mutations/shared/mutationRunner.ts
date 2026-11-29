@@ -412,7 +412,7 @@ export async function mutateContainerWithExecutorOutcome(
   const context: ContainerMutationContext = input.context ?? {
     executor: input.executor,
     manifestHeadByContainerId: new Map(),
-    verifiedLiveContainerOrgs: new Map(),
+    verifiedLiveContainers: new Map(),
     verifiedManifestByHash: new Map(),
     writerProjectionContext: createContainerWriterProjectionContext(
       input.executor,
@@ -442,7 +442,7 @@ export async function mutateContainerWithExecutorOutcome(
   // Clear the read cache and repeat all mutable source checks under those locks
   // so a concurrently revoked writer cannot commit stale authorization.
   context.manifestHeadByContainerId.clear();
-  context.verifiedLiveContainerOrgs?.clear();
+  context.verifiedLiveContainers?.clear();
   context.writerProjectionContext.liveContainerOrganizationById.clear();
   const artifacts = await verifyMutationArtifacts(context, input);
   await assertGroupGrantSetChangesAreAtomic(context, artifacts);

@@ -125,7 +125,8 @@ export async function listPrincipalProjectionMembersForStates(
 /**
  * The principal's latest state. Inside a transaction that holds the
  * principal's mutation lock, the first read is kept until the transaction
- * writes principal states again.
+ * inserts a state for that principal, and the inserted successor is then
+ * kept in its place (`noteInsertedPrincipalState`).
  */
 export async function getCurrentPrincipalState(
   principalType: ManagedRecipientPrincipalType,

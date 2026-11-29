@@ -10,10 +10,14 @@ import { accessEventDependencyHashes } from "./accessManifestJson";
 import { assertCanonicalStoredUuid } from "./canonicalStoredUuid";
 import { selectOneOrThrow } from "./selectOneOrThrow";
 
+/** The stored event row, and whether this statement inserted it. */
 export async function insertAccessEvent(
   verifiedEvent: VerifiedAccessEvent,
   executor: DatabaseSession,
-): Promise<typeof accessEvents.$inferSelect> {
+): Promise<{
+  readonly inserted: boolean;
+  readonly row: typeof accessEvents.$inferSelect;
+}> {
   const event = verifiedEvent.event;
   for (const field of ["objectId", "organizationId", "signerUserId"] as const) {
     assertCanonicalStoredUuid(event[field], `Access event ${field}`);
@@ -46,7 +50,14 @@ export async function insertAccessEvent(
   // insertion. Verification before storage cannot authenticate normalized data.
   // A fresh insert's RETURNING row is that stored representation; only an
   // existing event is read back.
-  return ensureStoredAccessEventMatches(verifiedEvent, executor, inserted);
+  return {
+    inserted: inserted !== undefined,
+    row: await ensureStoredAccessEventMatches(
+      verifiedEvent,
+      executor,
+      inserted,
+    ),
+  };
 }
 
 async function ensureStoredAccessEventMatches(

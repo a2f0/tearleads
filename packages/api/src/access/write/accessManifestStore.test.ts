@@ -1,5 +1,8 @@
 import { expect, test } from "bun:test";
-import { db } from "@tearleads/api-shared/postgres";
+import {
+  db,
+  withDatabaseStatementCounter,
+} from "@tearleads/api-shared/postgres";
 import {
   accessEvents,
   accessManifestPrincipalHeadProjection,
@@ -17,12 +20,14 @@ import {
 } from "@tearleads/crypto";
 import { eq } from "drizzle-orm";
 import {
+  getAccessManifestBundle,
   getCurrentAccessManifestHead,
   listAccessManifestPrincipalHeadProjection,
 } from "../read/accessManifestStore";
 import {
   regenerateAccessManifestProjections,
   storeVerifiedAccessManifest,
+  storeVerifiedAccessManifestInTransaction,
 } from "./accessManifestStore";
 
 function hashOfChar(char: string): string {
@@ -256,4 +261,30 @@ test("access manifest current head advances monotonically", async () => {
     epoch: 2,
     manifestHash: secondManifest.manifestHash,
   });
+});
+
+test("a transaction reads back the manifest bundle it inserted without a statement", async () => {
+  const verifiedManifest = await createVerifiedAccessManifest({
+    dependencyManifestHashes: [hashOfChar("5")],
+  });
+  const { manifestHash } = verifiedManifest;
+  const readInTransaction = (replay: boolean) =>
+    db.transaction(async (tx) => {
+      await storeVerifiedAccessManifestInTransaction({ verifiedManifest }, tx);
+      const counter = { statements: 0 };
+      const bundle = await withDatabaseStatementCounter(counter, () =>
+        getAccessManifestBundle(manifestHash, tx),
+      );
+      // A replay inserts neither row, so its bundle is read from storage.
+      expect(counter.statements).toBe(replay ? 1 : 0);
+      return bundle;
+    });
+
+  const inserted = await readInTransaction(false);
+  const stored = await getAccessManifestBundle(manifestHash, db);
+  expect(stored?.verificationMac).toBeNull();
+  expect(stored?.event.eventHash).toBe(verifiedManifest.event.eventHash);
+  // The memoized bundle is the one a read of the stored rows converts.
+  expect(inserted).toEqual(stored);
+  expect(await readInTransaction(true)).toEqual(stored);
 });

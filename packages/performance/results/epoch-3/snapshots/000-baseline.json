@@ -14,7 +14,7 @@
     "arch": "arm64",
     "cpu": "Apple M2 Pro"
   },
-  "notes": "Epoch 3 baseline: clean main at the merge of the sweep tooling (#3464, #3467), swept on an idle machine. Since the epoch 2 final sweep (a753e3f19): 47 merged PRs, among them FTS5 search, favorites, the pair-device tray, and billing and security hardening. Two measurement changes separate this epoch from epoch 2, so an epoch 2 to epoch 3 comparison of these rows shows the method, not the product: the plan screen explains raw statements (three hot statements it used to skip now plan, adding two sorts, a materialize, and an empty-table seq scan), and the reload probe runs the launch's initial document probe (a settled reload is 2 requests, not 1) and counts response bytes.",
+  "notes": "Epoch 3 baseline: clean main at the merge of the sweep tooling (#3464, #3467), swept on an idle machine. Since the epoch 2 final sweep (a753e3f19): 47 merged PRs, among them FTS5 search, favorites, the pair-device tray, and billing and security hardening. Two measurement changes separate this epoch from epoch 2, so an epoch 2 to epoch 3 comparison of these rows shows the method, not the product: the plan screen explains raw statements (three hot statements it used to skip now plan, adding two sorts, a materialize, and an empty-table seq scan), and the reload probe runs the launch's initial document probe (a settled reload is 2 requests, not 1) and counts response bytes. Re-extracted on 2026-11-29 from the same saved sweep to add the PostgreSQL byte rows; the measurements are unchanged and recordedAt is the re-extraction.",
   "inventory": {
     "postgres": {
       "tables": 58,

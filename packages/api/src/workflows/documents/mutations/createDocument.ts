@@ -328,10 +328,15 @@ async function persistCreatedDocumentArtifacts(
     userId: input.userId,
   });
   const contentKeyBundle = await storeDocumentContentKeyBundleInTransaction(
-    toStoredContentKeyBundleInput(
-      manifest.state.documentId,
-      input.request.contentKeyBundle,
-    ),
+    {
+      ...toStoredContentKeyBundleInput(
+        manifest.state.documentId,
+        input.request.contentKeyBundle,
+      ),
+      // `insertCreatedDocumentRow` inserted this document's row above, and
+      // the manifest store kept the head and links it wrote for it.
+      documentInsertedInTransaction: true,
+    },
     input.executor,
   );
   return { contentKeyBundle, document, hasRestoredPeerOwners };

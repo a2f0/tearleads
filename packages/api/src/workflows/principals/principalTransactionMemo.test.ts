@@ -5,15 +5,29 @@ import {
   withDatabaseStatementCounter,
 } from "@tearleads/api-shared/postgres";
 import { organizations, principalStates } from "@tearleads/api-shared/schema";
+import {
+  computePrincipalStateHash,
+  generateKemSeedAndKeyPair,
+  generateSigningSeedAndKeyPair,
+  toFingerprint,
+} from "@tearleads/crypto";
+import { bytesToBase64 } from "@tearleads/encoding";
 import { and, eq } from "drizzle-orm";
 import invariant from "invariant";
 import { registerOrganization } from "../../../test/helpers/organizationPurge";
+import {
+  createPrincipalStateSigner,
+  signPrincipalState,
+} from "../../../test/helpers/principalStateStoreFixtures";
 import {
   getCurrentPrincipalState,
   getCurrentPrincipalStatesFor,
   principalCurrentStateKey,
 } from "../../access/read/principalStateStore";
-import { forgetPrincipalTransactionMemo } from "../../access/write/principalStateStore";
+import {
+  forgetPrincipalTransactionMemo,
+  storeVerifiedPrincipalStateInTransaction,
+} from "../../access/write/principalStateStore";
 import {
   loadGroupOrganizationDescriptor,
   loadOrganizationDescriptor,
@@ -189,6 +203,85 @@ test("a kept state is a copy and a delete in the transaction forgets it", async 
         ),
       );
     expect(await readOrganizationState(tx, organizationId)).toBeNull();
+  });
+});
+
+test("a state inserted under the lock is kept as current and other principals stay kept", async () => {
+  const { organizationId } = await organizationFixture();
+  const { publicKey } = generateKemSeedAndKeyPair();
+  const { signingPrivateKey, signingPublicKey } =
+    generateSigningSeedAndKeyPair();
+  const signer = await createPrincipalStateSigner(signingPublicKey);
+  const groupId = crypto.randomUUID();
+  const signGroupState = async (
+    version: number,
+    prevStateHash: string | null,
+  ) =>
+    signPrincipalState(
+      {
+        principalType: "group",
+        principalId: groupId,
+        version,
+        prevStateHash,
+        keyEpoch: 1,
+        encapsulationPublicKey: bytesToBase64(publicKey),
+        keyFingerprint: await toFingerprint(publicKey),
+        members: [{ userId: signer.signerUserId }],
+        projection: [{ userId: signer.signerUserId, role: "admin" }],
+        signedAt: new Date(Date.UTC(2026, 3, 7, 12, version)).toISOString(),
+        ...signer,
+      },
+      signingPrivateKey,
+    );
+  // Signing reads registered identities on the root executor, so both
+  // versions are signed before the transaction opens.
+  const initial = await signGroupState(1, null);
+  const successor = await signGroupState(
+    2,
+    await computePrincipalStateHash(initial.state),
+  );
+  const readGroupState = (tx: DatabaseTransaction) =>
+    getCurrentPrincipalState("group", groupId, tx);
+  await inRolledBackTransaction(async (tx) => {
+    await lockPrincipalMutationInTransaction(
+      tx,
+      "organization",
+      organizationId,
+    );
+    await lockPrincipalMutationInTransaction(tx, "group", groupId);
+    const organization = await readOrganizationState(tx, organizationId);
+    expect(await readGroupState(tx)).toBeNull();
+    const first = await storeVerifiedPrincipalStateInTransaction(initial, tx);
+    // The first version is the group's current state, and the insert left
+    // the organization's kept state alone.
+    expect(
+      await statementsOf(async () => {
+        expect(await readGroupState(tx)).toEqual(first.state);
+        expect(await readOrganizationState(tx, organizationId)).toEqual(
+          organization,
+        );
+      }),
+    ).toBe(0);
+
+    const second = await storeVerifiedPrincipalStateInTransaction(
+      successor,
+      tx,
+    );
+    expect(second.state.version).toBe(2);
+    expect(
+      await statementsOf(async () =>
+        expect(await readGroupState(tx)).toEqual(second.state),
+      ),
+    ).toBe(0);
+
+    // A replay inserts no row, so the state is read again, and the stored
+    // row is the one the insert returned.
+    await storeVerifiedPrincipalStateInTransaction(successor, tx);
+    expect(
+      await statementsOf(async () =>
+        expect(await readGroupState(tx)).toEqual(second.state),
+      ),
+    ).toBe(1);
   });
 });
 

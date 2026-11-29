@@ -11,6 +11,7 @@ import {
 import type { RegistrationRequest } from "@tearleads/validators/request";
 import type { RegistrationResponse } from "@tearleads/validators/response";
 import { eq, sql } from "drizzle-orm";
+import { rememberInsertedUserIdentity } from "../../access/write/signerRows";
 import { reportBackgroundFailure } from "../../diagnostics/reportBackgroundFailure";
 import { readCommitCheckpoint } from "../../documents/commitLsn";
 import {
@@ -85,7 +86,7 @@ async function createRegisteredUser(
     userId: string;
     signingKeyBytes: Uint8Array;
   },
-) {
+): Promise<void> {
   const [user] = await tx
     .insert(users)
     .values({
@@ -102,11 +103,18 @@ async function createRegisteredUser(
       legalTermsAcceptedAt: sql`now()`,
     })
     .onConflictDoNothing({ target: users.fingerprint })
-    .returning({ id: users.id });
+    .returning({
+      encapsulationKeyFingerprint: users.encapsulationKeyFingerprint,
+      encapsulationPublicKey: users.encapsulationPublicKey,
+      fingerprint: users.fingerprint,
+      signingPublicKey: users.signingPublicKey,
+      userId: users.id,
+    });
   if (!user) {
     throw new Error(DUPLICATE_FINGERPRINT_ERROR);
   }
-  return user;
+  // The stored row is the identity the provisioning policy checks read next.
+  rememberInsertedUserIdentity(tx, user);
 }
 
 export async function runRegistrationWorkflow(

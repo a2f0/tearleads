@@ -10,7 +10,10 @@ import type {
 } from "@tearleads/validators/request";
 import { getCurrentAccessManifestHead } from "../../../../access/read/accessManifestStore";
 import { isCanonicalLowercaseUuid } from "../../../../utils/postgresSql";
-import { loadLiveContainerOrganizations } from "../../liveContainerRows";
+import {
+  type LiveContainerRow,
+  loadLiveContainerRows,
+} from "../../liveContainerRows";
 import {
   ContainerMutationError,
   containerManifestAlreadyExists,
@@ -139,22 +142,19 @@ export async function assertCurrentContainerPath(
 
   const unverifiedContainerIds = path
     .map((manifest) => manifest.state.containerId)
-    .filter((id) => !context.verifiedLiveContainerOrgs?.has(id));
-  const liveOrganizations =
+    .filter((id) => !context.verifiedLiveContainers?.has(id));
+  const liveContainers =
     unverifiedContainerIds.length === 0
-      ? new Map<string, string>()
-      : await loadLiveContainerOrganizations(
-          context.executor,
-          unverifiedContainerIds,
-        );
-  for (const [id, organizationId] of liveOrganizations) {
-    context.verifiedLiveContainerOrgs?.set(id, organizationId);
+      ? new Map<string, LiveContainerRow>()
+      : await loadLiveContainerRows(context.executor, unverifiedContainerIds);
+  for (const [id, row] of liveContainers) {
+    context.verifiedLiveContainers?.set(id, row);
   }
   for (const [index, manifest] of path.entries()) {
-    const liveOrganizationId =
-      context.verifiedLiveContainerOrgs?.get(manifest.state.containerId) ??
-      liveOrganizations.get(manifest.state.containerId);
-    if (liveOrganizationId !== manifest.state.organizationId) {
+    const liveContainer =
+      context.verifiedLiveContainers?.get(manifest.state.containerId) ??
+      liveContainers.get(manifest.state.containerId);
+    if (liveContainer?.organizationId !== manifest.state.organizationId) {
       throw containerUnavailable(`${label}[${index}]`);
     }
   }

@@ -18,6 +18,7 @@ import type {
   StoredPrincipalProjectionMember,
   StoredPrincipalState,
 } from "./principalStateRecords";
+import { memoizedUserIdentityRows } from "./signerRows";
 
 interface StoredPrincipalProjection {
   readonly state: StoredPrincipalState;
@@ -52,12 +53,26 @@ interface StorePrincipalMemberEnvelopesInput {
   envelopes: PrincipalMemberEnvelopeInput[];
 }
 
+/**
+ * The members' recipient keys: from the identity rows the transaction already
+ * holds, and one read of the recipient columns alone for the rest.
+ */
 async function loadUserMemberRecipients(
   userIds: string[],
   executor: DatabaseSession,
 ): Promise<Map<string, PrincipalMemberRecipient>> {
-  if (userIds.length === 0) {
-    return new Map();
+  const recipientsByUserId = new Map<string, PrincipalMemberRecipient>();
+  const held = await memoizedUserIdentityRows(executor, userIds);
+  for (const identity of held.values()) {
+    recipientsByUserId.set(identity.userId, {
+      userId: identity.userId,
+      memberKeyFingerprint: identity.encapsulationKeyFingerprint,
+      encapsulationPublicKey: identity.encapsulationPublicKey,
+    });
+  }
+  const unread = userIds.filter((userId) => !held.has(userId));
+  if (unread.length === 0) {
+    return recipientsByUserId;
   }
 
   const rows = await executor
@@ -67,9 +82,7 @@ async function loadUserMemberRecipients(
       memberKeyFingerprint: users.encapsulationKeyFingerprint,
     })
     .from(users)
-    .where(inArray(users.id, userIds));
-
-  const recipientsByUserId = new Map<string, PrincipalMemberRecipient>();
+    .where(inArray(users.id, unread));
 
   for (const row of rows) {
     recipientsByUserId.set(row.userId, {

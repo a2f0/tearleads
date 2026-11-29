@@ -4,11 +4,23 @@ import {
   documentContentKeyTargets,
 } from "@tearleads/api-shared/schema";
 import { and, desc, eq } from "drizzle-orm";
+import { transactionHoldsLock } from "../../../utils/transactionLocks";
+import { accessManifestHeadLockKey } from "./accessManifestHeadLocks";
 import {
   type DocumentContentKeyTargetEnvelope,
   type StoredDocumentContentKeyBundle,
   sortTargetEnvelopes,
 } from "./documentContentKeyTargets";
+
+/** A stored target envelope, as a read or an insert's `RETURNING` selects it. */
+export const documentContentKeyTargetColumns = {
+  containerId: documentContentKeyTargets.containerId,
+  containerManifestHash: documentContentKeyTargets.containerManifestHash,
+  containerKeyEpochId: documentContentKeyTargets.containerKeyEpochId,
+  containerKeyEpoch: documentContentKeyTargets.containerKeyEpoch,
+  wrappedKey: documentContentKeyTargets.wrappedKey,
+  wrappingMetadata: documentContentKeyTargets.wrappingMetadata,
+};
 
 export async function loadDocumentContentKeyEpochRow(
   documentId: string,
@@ -29,10 +41,17 @@ export async function loadDocumentContentKeyEpochRow(
   return row ?? null;
 }
 
-export async function loadLatestDocumentContentKeyEpochRow(
+type DocumentContentKeyEpochRow = typeof documentContentKeyEpochs.$inferSelect;
+
+const latestEpochRowsByTransaction = new WeakMap<
+  DatabaseSession,
+  Map<string, Promise<DocumentContentKeyEpochRow | null>>
+>();
+
+async function selectLatestDocumentContentKeyEpochRow(
   documentId: string,
   executor: DatabaseSession,
-) {
+): Promise<DocumentContentKeyEpochRow | null> {
   const [row] = await executor
     .select()
     .from(documentContentKeyEpochs)
@@ -43,6 +62,57 @@ export async function loadLatestDocumentContentKeyEpochRow(
   return row ?? null;
 }
 
+/**
+ * A document's latest content-key epoch row. A transaction that holds the
+ * document's head for update reads it once and keeps it until it writes an
+ * epoch row itself: every writer of a document's epochs holds that head at
+ * least shared (a sync, a link-set mutation, a purge), so no other
+ * transaction can change the row under the exclusive lock, and each epoch
+ * write in this module's callers runs `forgetLatestDocumentContentKeyEpochs`
+ * first. Without that lock, and on the root executor, every call selects.
+ */
+export async function loadLatestDocumentContentKeyEpochRow(
+  documentId: string,
+  executor: DatabaseSession,
+): Promise<DocumentContentKeyEpochRow | null> {
+  if (
+    !transactionHoldsLock(
+      executor,
+      accessManifestHeadLockKey("document", documentId),
+      "exclusive",
+    )
+  ) {
+    return selectLatestDocumentContentKeyEpochRow(documentId, executor);
+  }
+  let rows = latestEpochRowsByTransaction.get(executor);
+  if (!rows) {
+    rows = new Map();
+    latestEpochRowsByTransaction.set(executor, rows);
+  }
+  let row = rows.get(documentId);
+  if (!row) {
+    row = selectLatestDocumentContentKeyEpochRow(documentId, executor);
+    rows.set(documentId, row);
+  }
+  try {
+    return await row;
+  } catch (error) {
+    // A failed read is not kept: the next reader selects again.
+    if (rows.get(documentId) === row) rows.delete(documentId);
+    throw error;
+  }
+}
+
+/**
+ * Call before a transaction inserts, updates, or deletes rows of
+ * `document_content_key_epochs`: its kept latest rows are stale from then on.
+ */
+export function forgetLatestDocumentContentKeyEpochs(
+  executor: DatabaseSession,
+): void {
+  latestEpochRowsByTransaction.delete(executor);
+}
+
 export async function loadDocumentContentKeyBundle(
   documentId: string,
   contentKeyEpoch: number,
@@ -51,14 +121,7 @@ export async function loadDocumentContentKeyBundle(
   const rows = await executor
     .select({
       epoch: documentContentKeyEpochs,
-      target: {
-        containerId: documentContentKeyTargets.containerId,
-        containerManifestHash: documentContentKeyTargets.containerManifestHash,
-        containerKeyEpochId: documentContentKeyTargets.containerKeyEpochId,
-        containerKeyEpoch: documentContentKeyTargets.containerKeyEpoch,
-        wrappedKey: documentContentKeyTargets.wrappedKey,
-        wrappingMetadata: documentContentKeyTargets.wrappingMetadata,
-      },
+      target: documentContentKeyTargetColumns,
     })
     .from(documentContentKeyEpochs)
     .leftJoin(
@@ -93,14 +156,7 @@ async function listDocumentContentKeyTargetRows(
   executor: DatabaseSession,
 ): Promise<DocumentContentKeyTargetEnvelope[]> {
   const rows = await executor
-    .select({
-      containerId: documentContentKeyTargets.containerId,
-      containerManifestHash: documentContentKeyTargets.containerManifestHash,
-      containerKeyEpochId: documentContentKeyTargets.containerKeyEpochId,
-      containerKeyEpoch: documentContentKeyTargets.containerKeyEpoch,
-      wrappedKey: documentContentKeyTargets.wrappedKey,
-      wrappingMetadata: documentContentKeyTargets.wrappingMetadata,
-    })
+    .select(documentContentKeyTargetColumns)
     .from(documentContentKeyTargets)
     .where(
       eq(
@@ -112,9 +168,11 @@ async function listDocumentContentKeyTargetRows(
   return sortTargetEnvelopes(rows);
 }
 
+/** `storedTargets` are the epoch's target rows when the caller holds them all. */
 export async function toStoredBundle(
   row: typeof documentContentKeyEpochs.$inferSelect,
   executor: DatabaseSession,
+  storedTargets?: readonly DocumentContentKeyTargetEnvelope[],
 ): Promise<StoredDocumentContentKeyBundle> {
   return {
     documentId: row.documentId,
@@ -122,6 +180,8 @@ export async function toStoredBundle(
     contentKeyEpoch: row.contentKeyEpoch,
     linkSetManifestHash: row.linkSetManifestHash,
     targetHash: row.targetHash,
-    targets: await listDocumentContentKeyTargetRows(row.id, executor),
+    targets: storedTargets
+      ? sortTargetEnvelopes(storedTargets)
+      : await listDocumentContentKeyTargetRows(row.id, executor),
   };
 }
