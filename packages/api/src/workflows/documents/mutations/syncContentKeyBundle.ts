@@ -4,7 +4,6 @@ import { DOCUMENT_SYNC_ERROR_CODES } from "@tearleads/validators/response";
 import {
   getDocumentContentKeyBundle,
   getLatestDocumentContentKeyEpoch,
-  type LatestDocumentContentKeyEpochRead,
   type StoredDocumentContentKeyBundle,
 } from "../../../access/read/documentContentKeyStore";
 import {
@@ -46,8 +45,6 @@ export async function resolveSyncContentKeyBundle(input: {
   readonly createdBundle?: StoredDocumentContentKeyBundle | undefined;
   readonly documentId: string;
   readonly executor: DatabaseTransaction;
-  /** The latest epoch read the rotation gate made, for the bundle store. */
-  readonly latestEpoch?: LatestDocumentContentKeyEpochRead | undefined;
   readonly lockedTargets: DocumentKekTargetsRead;
   readonly request: DocumentSyncRequest;
 }): Promise<ResolvedSyncContentKeyBundle> {
@@ -61,7 +58,6 @@ export async function resolveSyncContentKeyBundle(input: {
           ),
           resolvedTargets: input.lockedTargets,
           createdBundle: input.createdBundle,
-          latestEpoch: input.latestEpoch,
         },
         input.executor,
       ),

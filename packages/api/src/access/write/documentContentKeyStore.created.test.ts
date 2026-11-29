@@ -4,8 +4,11 @@ import {
   db,
   withDatabaseStatementCounter,
 } from "@tearleads/api-shared/postgres";
-import { documentContentKeyEpochs } from "@tearleads/api-shared/schema";
-import { eq } from "drizzle-orm";
+import {
+  documentContentKeyEpochs,
+  documents,
+} from "@tearleads/api-shared/schema";
+import { asc, eq } from "drizzle-orm";
 import {
   createVerifiedContainerManifest,
   createVerifiedDocumentLinkSetManifest,
@@ -19,7 +22,7 @@ import {
 } from "../read/accessManifestStore";
 import {
   getDocumentContentKeyBundle,
-  latestDocumentContentKeyEpochUnderHeadLock,
+  getLatestDocumentContentKeyEpoch,
 } from "../read/documentContentKeyStore";
 import { resolveCurrentDocumentKekTargets } from "../read/documentKekTargets";
 import { getCurrentDocumentHeadWithLinks } from "../shared/internal/accessManifestHeadReads";
@@ -72,12 +75,21 @@ async function storeFirstBundle(
   input: {
     readonly asCreate: boolean;
     readonly contentKeyCommitment?: string;
+    readonly contentKeyEpoch?: number;
     readonly beforeBundle?: (
       targets: Awaited<ReturnType<typeof resolveCurrentDocumentKekTargets>>,
     ) => Promise<void>;
   },
 ) {
   const { documentId, manifest } = fixture;
+  // A create inserts the document's row before it stores the manifest.
+  if (input.asCreate) {
+    await tx.insert(documents).values({
+      createdByFingerprint: "created-bundle-fixture",
+      id: documentId,
+      updatedAt: new Date(),
+    });
+  }
   const head = await storeVerifiedAccessManifestInTransaction(
     { verifiedManifest: manifest },
     tx,
@@ -95,7 +107,7 @@ async function storeFirstBundle(
         documentId,
         contentKeyCommitment:
           input.contentKeyCommitment ?? CONTENT_KEY_COMMITMENT_FIXTURE,
-        contentKeyEpoch: 1,
+        contentKeyEpoch: input.contentKeyEpoch ?? 1,
         linkSetManifestHash: targets.linkSetManifestHash,
         targetHash: targets.documentKeyTargetHash,
         targets: targetEnvelopes(targets),
@@ -167,9 +179,10 @@ test("a create stores its first bundle without re-reading what it wrote", async 
     storeFirstBundle(tx, createFixture, { asCreate: true }),
   );
 
-  // A create resolves its targets from the head and links it stored, reads no
-  // latest epoch of a document with none, and takes the stored targets from
-  // their insert: the target resolution and two inserts are all it sends.
+  // A create resolves its targets from the head and links it stored, learns
+  // from its epoch insert that the document had no epoch, and takes the
+  // stored targets from their insert: the target resolution and two inserts
+  // are all it sends.
   expect(created.storedLinkSetHead).toBeDefined();
   expect(created.statements).toBe(created.targetStatements + 2);
   // Any other first bundle reads the head with its links and the latest
@@ -189,16 +202,32 @@ test("a create stores its first bundle without re-reading what it wrote", async 
   }
 });
 
-for (const asCreate of [false, true]) {
-  test(`a stray epoch row is reconciled the same way (create=${asCreate})`, async () => {
-    const strayEpoch = (documentId: string, contentKeyCommitment: string) => ({
-      contentKeyCommitment,
-      contentKeyEpoch: 1,
-      documentId,
-      linkSetManifestHash: "0".repeat(64),
-      targetHash: "1".repeat(64),
-    });
+const strayEpoch = (
+  documentId: string,
+  contentKeyCommitment: string,
+  contentKeyEpoch = 1,
+) => ({
+  contentKeyCommitment,
+  contentKeyEpoch,
+  documentId,
+  linkSetManifestHash: "0".repeat(64),
+  targetHash: "1".repeat(64),
+});
 
+function storedEpochs(documentId: string) {
+  return db
+    .select({ contentKeyEpoch: documentContentKeyEpochs.contentKeyEpoch })
+    .from(documentContentKeyEpochs)
+    .where(eq(documentContentKeyEpochs.documentId, documentId))
+    .orderBy(asc(documentContentKeyEpochs.contentKeyEpoch));
+}
+
+// No flow leaves an epoch row for a document that has no row: purge deletes
+// a document's epochs before its row, and a bundle write needs the document's
+// head. These tests plant one anyway, and require a create's store to treat
+// it exactly as the ordinary store does.
+for (const asCreate of [false, true]) {
+  test(`a stray epoch row at the same epoch is reconciled the same way (create=${asCreate})`, async () => {
     // Same commitment: the row is carried, its metadata refreshed in place.
     const fixture = await newDocumentFixture();
     const stored = await db.transaction((tx) =>
@@ -255,38 +284,92 @@ for (const asCreate of [false, true]) {
       await getDocumentContentKeyBundle(refused.documentId, 1, db),
     ).toBeNull();
   });
+
+  test(`a stray epoch row at another epoch is planned against the same way (create=${asCreate})`, async () => {
+    // A higher epoch makes the submitted one stale, and nothing commits.
+    const stale = await newDocumentFixture();
+    await expect(
+      db.transaction((tx) =>
+        storeFirstBundle(tx, stale, {
+          asCreate,
+          beforeBundle: async () => {
+            await tx
+              .insert(documentContentKeyEpochs)
+              .values(
+                strayEpoch(stale.documentId, CONTENT_KEY_COMMITMENT_FIXTURE, 2),
+              );
+          },
+        }),
+      ),
+    ).rejects.toThrow("Document content key epoch is stale");
+    expect(await storedEpochs(stale.documentId)).toEqual([]);
+
+    // A lower epoch makes the submitted one a rotation past it.
+    const rotated = await newDocumentFixture();
+    const stored = await db.transaction((tx) =>
+      storeFirstBundle(tx, rotated, {
+        asCreate,
+        contentKeyEpoch: 2,
+        beforeBundle: async () => {
+          await tx
+            .insert(documentContentKeyEpochs)
+            .values(
+              strayEpoch(rotated.documentId, CONTENT_KEY_COMMITMENT_FIXTURE),
+            );
+        },
+      }),
+    );
+    const { currentTargets: _targets, ...bundle } = stored.result;
+    expect(bundle.contentKeyEpoch).toBe(2);
+    expect(await storedEpochs(rotated.documentId)).toEqual([
+      { contentKeyEpoch: 1 },
+      { contentKeyEpoch: 2 },
+    ]);
+    expect(
+      await getDocumentContentKeyBundle(rotated.documentId, 2, db),
+    ).toEqual(bundle);
+  });
 }
 
-test("the latest epoch read is kept only under the exclusive document head", async () => {
+test("the latest epoch row is kept under the exclusive head until an epoch write", async () => {
   const fixture = await newDocumentFixture();
   const { documentId } = fixture;
-  await db.transaction((tx) =>
+  const { targets } = await db.transaction((tx) =>
     storeFirstBundle(tx, fixture, { asCreate: true }),
   );
+  const readTwice = (executor: typeof db | DatabaseTransaction) =>
+    counted(async () => [
+      await getLatestDocumentContentKeyEpoch(documentId, executor),
+      await getLatestDocumentContentKeyEpoch(documentId, executor),
+    ]);
 
-  expect(
-    latestDocumentContentKeyEpochUnderHeadLock(documentId, db),
-  ).toBeUndefined();
+  // Without the exclusive head lock every read selects: another transaction
+  // holding the head shared could write an epoch between them.
+  expect((await readTwice(db)).statements).toBe(2);
   await db.transaction(async (tx) => {
-    expect(
-      latestDocumentContentKeyEpochUnderHeadLock(documentId, tx),
-    ).toBeUndefined();
-    // A shared head lock admits other bundle writers, so nothing is kept.
+    expect((await readTwice(tx)).statements).toBe(2);
     await lockAccessManifestHeadsForShare("document", [documentId], tx);
-    expect(
-      latestDocumentContentKeyEpochUnderHeadLock(documentId, tx),
-    ).toBeUndefined();
+    expect((await readTwice(tx)).statements).toBe(2);
   });
+
   await db.transaction(async (tx) => {
     await lockAccessManifestHeadsForUpdate("document", [documentId], tx);
-    const latest = latestDocumentContentKeyEpochUnderHeadLock(documentId, tx);
-    if (!latest) throw new Error("Expected a shared latest epoch read");
-    // Created lazily: the lock alone sends nothing.
-    const reads = await counted(async () => [
-      await latest.row(),
-      await latest.row(),
-    ]);
-    expect(reads.statements).toBe(1);
-    expect(reads.result.map((row) => row?.contentKeyEpoch)).toEqual([1, 1]);
+    const kept = await readTwice(tx);
+    expect(kept).toEqual({ result: [1, 1], statements: 1 });
+
+    // An epoch this transaction writes is what its next read returns.
+    await storeDocumentContentKeyBundleInTransaction(
+      {
+        documentId,
+        contentKeyCommitment: CONTENT_KEY_COMMITMENT_FIXTURE,
+        contentKeyEpoch: 2,
+        linkSetManifestHash: targets.linkSetManifestHash,
+        targetHash: targets.documentKeyTargetHash,
+        targets: targetEnvelopes(targets, "rotated"),
+      },
+      tx,
+    );
+    expect(await readTwice(tx)).toEqual({ result: [2, 2], statements: 1 });
   });
+  expect(await getLatestDocumentContentKeyEpoch(documentId, db)).toBe(2);
 });

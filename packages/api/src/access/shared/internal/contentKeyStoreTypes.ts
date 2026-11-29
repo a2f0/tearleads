@@ -31,21 +31,17 @@ export interface ContentKeyEpochRow {
 }
 
 /** What a caller's transaction already knows about the identifier's bundles. */
-export interface ContentKeyStoreCarriedState<TBundle, TEpochRow> {
+export interface ContentKeyStoreCarriedState<TBundle> {
   /** The genuine bundle just created for this identifier in this transaction. */
   readonly createdBundle?: TBundle | undefined;
   /**
-   * This transaction inserted the identifier's own row, so it has no epochs
-   * yet: whatever deletes an identifier deletes its epochs with it, and only
-   * a transaction that can see the identifier writes one.
+   * This transaction inserted the identifier's own row, so it expects no
+   * epochs yet: whatever deletes an identifier deletes its epochs with it,
+   * and only a transaction that can see the identifier writes one. The store
+   * does not rely on that: `insertFirstEpochRow` inserts only when there is
+   * none, and anything else takes the ordinary path.
    */
   readonly identifierInserted?: boolean | undefined;
-  /**
-   * The identifier's latest epoch row as this transaction read it under a
-   * lock every writer of the identifier's epochs needs, with no epoch write
-   * of its own since; null when it has none.
-   */
-  readonly latestEpochRow?: (() => Promise<TEpochRow | null>) | undefined;
 }
 
 export interface CreateContentKeyStoreOptions<
@@ -63,6 +59,14 @@ export interface CreateContentKeyStoreOptions<
     input: TInput,
     executor: DatabaseSession,
   ) => Promise<TEpochRow | null>;
+  /**
+   * Inserts the epoch row only while the identifier has no epoch row at all,
+   * in one statement; null when it has one. A store without it ignores
+   * `ContentKeyStoreCarriedState.identifierInserted`.
+   */
+  readonly insertFirstEpochRow?:
+    | ((input: TInput, executor: DatabaseSession) => Promise<TEpochRow | null>)
+    | undefined;
   /**
    * Inserts the epoch's targets. May resolve to the rows the insert stored
    * (its `RETURNING`), which are all of the epoch's targets when the epoch

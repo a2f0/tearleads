@@ -72,7 +72,7 @@ class ContentKeyStore<
     identifier: string,
     contentKeyEpoch: number,
     executor: DatabaseSession,
-    carried: ContentKeyStoreCarriedState<TBundle, TEpochRow>,
+    carried: ContentKeyStoreCarriedState<TBundle>,
   ): Promise<{
     readonly existingBundle: TBundle | null;
     readonly latestBundle: TBundle | null;
@@ -83,9 +83,10 @@ class ContentKeyStore<
     if (createdBundle?.contentKeyEpoch === contentKeyEpoch) {
       return { existingBundle: createdBundle, latestBundle: createdBundle };
     }
-    const latestRow = carried.latestEpochRow
-      ? await carried.latestEpochRow()
-      : await this.options.loadLatestEpochRow(identifier, executor);
+    const latestRow = await this.options.loadLatestEpochRow(
+      identifier,
+      executor,
+    );
     if (!latestRow) return { existingBundle: null, latestBundle: null };
     const latestBundle = await this.options.toStoredBundle(latestRow, executor);
     if (latestRow.contentKeyEpoch === contentKeyEpoch)
@@ -165,17 +166,21 @@ class ContentKeyStore<
   /**
    * The first bundle of an identifier this transaction inserted (see
    * `ContentKeyStoreCarriedState.identifierInserted`): planned against
-   * nothing stored and inserted, without the latest-epoch read. Null when
-   * the epoch insert meets a row after all; the caller then takes the
-   * ordinary path, which reads and reconciles it as it always did.
+   * nothing stored, without the latest-epoch read. `insertFirstEpochRow`
+   * inserts only while the identifier has no epoch at any epoch, so null
+   * means one exists after all (or the store has no such insert), and the
+   * caller takes the ordinary path, which reads it and plans, reconciles, or
+   * refuses exactly as it would have without the carried state.
    */
   private async createFirstBundle(
     input: TInput,
     executor: DatabaseSession,
     currentTargets: TCurrentTargets,
   ): Promise<TBundle | null> {
+    const { insertFirstEpochRow } = this.options;
+    if (!insertFirstEpochRow) return null;
     this.options.prepareStore({ currentTargets, input, latestBundle: null });
-    const epochRow = await this.options.insertEpochRow(input, executor);
+    const epochRow = await insertFirstEpochRow(input, executor);
     return epochRow
       ? this.storeBundleTargets(input, executor, epochRow, true)
       : null;
@@ -184,7 +189,7 @@ class ContentKeyStore<
   async storeInTransaction(
     input: TInput,
     executor: DatabaseTransaction,
-    carried: ContentKeyStoreCarriedState<TBundle, TEpochRow> = {},
+    carried: ContentKeyStoreCarriedState<TBundle> = {},
   ): Promise<TBundle & { readonly currentTargets: TCurrentTargets }> {
     const identifier = this.options.getIdentifier(input);
     const currentTargets = await this.options.validateCurrentTargets(

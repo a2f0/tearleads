@@ -234,6 +234,8 @@ export async function storeVerifiedAccessManifestInTransaction(
     input.verifiedManifest,
     tx,
   );
+  // Only when this transaction inserted both rows: an event that already
+  // existed is another transaction's unlocked row, which a purge can delete.
   if (insertedManifest && event.inserted) {
     rememberInsertedAccessManifestBundle(tx, insertedManifest, event.row);
   }

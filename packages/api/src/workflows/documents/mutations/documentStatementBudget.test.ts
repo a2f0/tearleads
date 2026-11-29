@@ -140,8 +140,10 @@ test("document create, sync write, and sync pull stay within their statement bud
   expect(pull.statements).toBeLessThanOrEqual(
     25 + (getDefaultApiDatabaseKind() === "postgres" ? 2 : 0),
   );
-  // One more than the plain write: the latest epoch, read once for both the
-  // rotation gate and the bundle store (32 while each read it).
+  // Carrying the bundle costs one statement over the plain write: the latest
+  // epoch, which the rotation gate reads and the bundle store reuses under
+  // the document head lock (two while each read it, 32 in all on PGlite).
+  expect(bundleWrite.statements).toBe(write.statements + 1);
   expect(bundleWrite.statements).toBeLessThanOrEqual(
     31 + (getDefaultApiDatabaseKind() === "postgres" ? 2 : 0),
   );

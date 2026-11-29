@@ -2,13 +2,14 @@ import type { DatabaseSession } from "@tearleads/api-shared/postgres";
 import {
   documentContentKeyEpochs,
   documentContentKeyTargets,
+  documents,
 } from "@tearleads/api-shared/schema";
 import { DOCUMENT_SYNC_ERROR_CODES } from "@tearleads/validators/response";
-import { and, eq } from "drizzle-orm";
+import { and, eq, notExists, sql } from "drizzle-orm";
 import type { DocumentHeadWithLinks } from "./accessManifestHeadReads";
 import {
   documentContentKeyTargetColumns,
-  type LatestDocumentContentKeyEpochRead,
+  forgetLatestDocumentContentKeyEpochs,
   toStoredBundle,
 } from "./documentContentKeyBundleReads";
 import {
@@ -30,14 +31,14 @@ export interface StoreDocumentContentKeyBundleInput {
   readonly createdBundle?: StoredDocumentContentKeyBundle | undefined;
   readonly documentId: string;
   /**
-   * This transaction inserted the document's row, so the document has no
-   * content-key epochs yet: purge deletes a document's epochs with its row,
-   * and every bundle write first resolves the document's head, which no
-   * other transaction can see before this one commits.
+   * This transaction inserted the document's row, so the document should
+   * have no content-key epochs: purge deletes a document's epochs before its
+   * row, under the head lock, and every bundle write first resolves the
+   * document's head, which no other transaction can see before this one
+   * commits. The store checks rather than assumes it
+   * (`insertFirstDocumentContentKeyEpochRow`).
    */
   readonly documentInsertedInTransaction?: boolean | undefined;
-  /** See `latestDocumentContentKeyEpochUnderHeadLock`. */
-  readonly latestEpoch?: LatestDocumentContentKeyEpochRead | undefined;
   readonly contentKeyEpoch: number;
   readonly linkSetManifestHash: string;
   /** Targets this transaction resolved under its locks; see `assertDocumentKekTargetsCurrent`. */
@@ -54,6 +55,83 @@ export function staleBundle(text: string) {
     409,
     DOCUMENT_SYNC_ERROR_CODES.stateStale,
   );
+}
+
+const epochConflictTarget = [
+  documentContentKeyEpochs.documentId,
+  documentContentKeyEpochs.contentKeyEpoch,
+];
+
+/** The inserted epoch row, or null when the document already has that epoch. */
+export async function insertDocumentContentKeyEpochRow(
+  input: StoreDocumentContentKeyBundleInput,
+  executor: DatabaseSession,
+) {
+  forgetLatestDocumentContentKeyEpochs(executor);
+  const [row] = await executor
+    .insert(documentContentKeyEpochs)
+    .values({
+      documentId: input.documentId,
+      contentKeyCommitment: input.contentKeyCommitment,
+      contentKeyEpoch: input.contentKeyEpoch,
+      linkSetManifestHash: input.linkSetManifestHash,
+      targetHash: input.targetHash,
+    })
+    .onConflictDoNothing({ target: epochConflictTarget })
+    .returning();
+  return row ?? null;
+}
+
+/**
+ * The first epoch row of a document, inserted only while the document has no
+ * epoch row at any epoch; null otherwise. One statement decides both, so a
+ * create that expects none needs no latest-epoch read, and a document that
+ * holds any epoch after all is left to the ordinary path, which reads and
+ * plans against what is stored. Selecting from the document's own row gives
+ * the insert its one source row; the columns follow the table's order.
+ */
+export async function insertFirstDocumentContentKeyEpochRow(
+  input: StoreDocumentContentKeyBundleInput,
+  executor: DatabaseSession,
+) {
+  const epochs = documentContentKeyEpochs;
+  forgetLatestDocumentContentKeyEpochs(executor);
+  const [row] = await executor
+    .insert(epochs)
+    .select(
+      executor
+        .select({
+          id: sql<string>`gen_random_uuid()`.as("id"),
+          documentId: documents.id,
+          contentKeyEpoch: sql<number>`${input.contentKeyEpoch}::integer`.as(
+            "content_key_epoch",
+          ),
+          linkSetManifestHash:
+            sql<string>`${input.linkSetManifestHash}::text`.as(
+              "link_set_manifest_hash",
+            ),
+          targetHash: sql<string>`${input.targetHash}::text`.as("target_hash"),
+          contentKeyCommitment:
+            sql<string>`${input.contentKeyCommitment}::text`.as(
+              "content_key_commitment",
+            ),
+        })
+        .from(documents)
+        .where(
+          and(
+            eq(documents.id, input.documentId),
+            notExists(
+              executor
+                .select({ id: epochs.id })
+                .from(epochs)
+                .where(eq(epochs.documentId, documents.id)),
+            ),
+          ),
+        ),
+    )
+    .onConflictDoNothing({ target: epochConflictTarget })
+    .returning();
+  return row ?? null;
 }
 
 /** The target rows this insert stored; a target that already existed is not among them. */
@@ -148,6 +226,7 @@ export async function addDocumentContentKeyTargetsToExistingBundle(input: {
   });
   // The update returns the epoch row as stored; the target writes below do
   // not touch it, so it needs neither a load before nor a reload after.
+  forgetLatestDocumentContentKeyEpochs(input.executor);
   const [epochRow] = await input.executor
     .update(documentContentKeyEpochs)
     .set({
@@ -194,6 +273,7 @@ export async function refreshExistingBundleMetadata(input: {
     input.existingBundle.linkSetManifestHash !==
       input.nextBundle.linkSetManifestHash
   ) {
+    forgetLatestDocumentContentKeyEpochs(input.executor);
     await input.executor
       .update(documentContentKeyEpochs)
       .set({

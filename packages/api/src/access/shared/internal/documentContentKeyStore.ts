@@ -3,7 +3,7 @@ import type {
   DatabaseSession,
   DatabaseTransaction,
 } from "@tearleads/api-shared/postgres";
-import { documentContentKeyEpochs } from "@tearleads/api-shared/schema";
+import type { documentContentKeyEpochs } from "@tearleads/api-shared/schema";
 import {
   carryForwardContentKeyTargets,
   createContentKeyStore,
@@ -18,7 +18,9 @@ import {
 } from "./documentContentKeyBundleReads";
 import {
   addDocumentContentKeyTargetsToExistingBundle,
+  insertDocumentContentKeyEpochRow,
   insertDocumentContentKeyTargets,
+  insertFirstDocumentContentKeyEpochRow,
   refreshExistingBundleMetadata,
   type StoreDocumentContentKeyBundleInput,
   staleBundle,
@@ -219,25 +221,8 @@ const documentContentKeyStore = createContentKeyStore<
       409,
     ),
   getIdentifier: (input) => input.documentId,
-  insertEpochRow: async (input, executor) => {
-    const [row] = await executor
-      .insert(documentContentKeyEpochs)
-      .values({
-        documentId: input.documentId,
-        contentKeyCommitment: input.contentKeyCommitment,
-        contentKeyEpoch: input.contentKeyEpoch,
-        linkSetManifestHash: input.linkSetManifestHash,
-        targetHash: input.targetHash,
-      })
-      .onConflictDoNothing({
-        target: [
-          documentContentKeyEpochs.documentId,
-          documentContentKeyEpochs.contentKeyEpoch,
-        ],
-      })
-      .returning();
-    return row ?? null;
-  },
+  insertEpochRow: insertDocumentContentKeyEpochRow,
+  insertFirstEpochRow: insertFirstDocumentContentKeyEpochRow,
   insertTargets: (epochId, targets, executor) =>
     insertDocumentContentKeyTargets({
       documentContentKeyEpochId: epochId,
@@ -322,10 +307,6 @@ export async function storeDocumentContentKeyBundleInTransaction(
           ? input.createdBundle
           : undefined,
       identifierInserted: input.documentInsertedInTransaction,
-      latestEpochRow:
-        input.latestEpoch?.documentId === input.documentId
-          ? input.latestEpoch.row
-          : undefined,
     }),
     input,
   );

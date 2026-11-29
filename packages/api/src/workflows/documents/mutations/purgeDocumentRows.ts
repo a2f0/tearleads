@@ -22,6 +22,7 @@ import {
 import { and, eq, inArray, isNull } from "drizzle-orm";
 import { lockUnheldAccessManifestHeads } from "../../../access/read/accessManifestStore";
 import { forgetTransactionAccessManifestBundles } from "../../../access/write/accessManifestStore";
+import { forgetLatestDocumentContentKeyEpochs } from "../../../access/write/documentContentKeyStore";
 import { uniqueSortedStrings } from "../../../utils/array";
 import { wallClockNowExpression } from "../../../utils/postgresSql";
 import { DocumentMutationError } from "./errors";
@@ -45,6 +46,7 @@ async function deleteDocumentContentRows(
   await executor
     .delete(documentBaselineSegments)
     .where(inArray(documentBaselineSegments.documentId, [...documentIds]));
+  forgetLatestDocumentContentKeyEpochs(executor);
   await executor.delete(documentContentKeyTargets).where(
     inArray(
       documentContentKeyTargets.documentContentKeyEpochId,

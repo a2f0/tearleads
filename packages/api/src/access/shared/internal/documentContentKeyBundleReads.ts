@@ -41,10 +41,17 @@ export async function loadDocumentContentKeyEpochRow(
   return row ?? null;
 }
 
-export async function loadLatestDocumentContentKeyEpochRow(
+type DocumentContentKeyEpochRow = typeof documentContentKeyEpochs.$inferSelect;
+
+const latestEpochRowsByTransaction = new WeakMap<
+  DatabaseSession,
+  Map<string, Promise<DocumentContentKeyEpochRow | null>>
+>();
+
+async function selectLatestDocumentContentKeyEpochRow(
   documentId: string,
   executor: DatabaseSession,
-) {
+): Promise<DocumentContentKeyEpochRow | null> {
   const [row] = await executor
     .select()
     .from(documentContentKeyEpochs)
@@ -55,26 +62,19 @@ export async function loadLatestDocumentContentKeyEpochRow(
   return row ?? null;
 }
 
-/** A document's latest content-key epoch row, selected at most once. */
-export interface LatestDocumentContentKeyEpochRead {
-  readonly documentId: string;
-  readonly row: () => Promise<
-    typeof documentContentKeyEpochs.$inferSelect | null
-  >;
-}
-
 /**
- * The latest epoch row of a document whose head this transaction holds for
- * update, read on first use and kept for the transaction's next reader;
- * `undefined` without that lock. Every writer of a document's epochs holds
- * its head at least shared (a sync, a link-set mutation, a purge), so the row
- * cannot change under the exclusive lock until this transaction writes an
- * epoch itself: pass it only to readers that run before that write.
+ * A document's latest content-key epoch row. A transaction that holds the
+ * document's head for update reads it once and keeps it until it writes an
+ * epoch row itself: every writer of a document's epochs holds that head at
+ * least shared (a sync, a link-set mutation, a purge), so no other
+ * transaction can change the row under the exclusive lock, and each epoch
+ * write in this module's callers runs `forgetLatestDocumentContentKeyEpochs`
+ * first. Without that lock, and on the root executor, every call selects.
  */
-export function latestDocumentContentKeyEpochUnderHeadLock(
+export async function loadLatestDocumentContentKeyEpochRow(
   documentId: string,
   executor: DatabaseSession,
-): LatestDocumentContentKeyEpochRead | undefined {
+): Promise<DocumentContentKeyEpochRow | null> {
   if (
     !transactionHoldsLock(
       executor,
@@ -82,16 +82,29 @@ export function latestDocumentContentKeyEpochUnderHeadLock(
       "exclusive",
     )
   ) {
-    return undefined;
+    return selectLatestDocumentContentKeyEpochRow(documentId, executor);
   }
-  let row: ReturnType<LatestDocumentContentKeyEpochRead["row"]> | undefined;
-  return {
-    documentId,
-    row: () => {
-      row ??= loadLatestDocumentContentKeyEpochRow(documentId, executor);
-      return row;
-    },
-  };
+  let rows = latestEpochRowsByTransaction.get(executor);
+  if (!rows) {
+    rows = new Map();
+    latestEpochRowsByTransaction.set(executor, rows);
+  }
+  let row = rows.get(documentId);
+  if (!row) {
+    row = selectLatestDocumentContentKeyEpochRow(documentId, executor);
+    rows.set(documentId, row);
+  }
+  return row;
+}
+
+/**
+ * Call before a transaction inserts, updates, or deletes rows of
+ * `document_content_key_epochs`: its kept latest rows are stale from then on.
+ */
+export function forgetLatestDocumentContentKeyEpochs(
+  executor: DatabaseSession,
+): void {
+  latestEpochRowsByTransaction.delete(executor);
 }
 
 export async function loadDocumentContentKeyBundle(

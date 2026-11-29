@@ -1,8 +1,4 @@
 export {
-  type LatestDocumentContentKeyEpochRead,
-  latestDocumentContentKeyEpochUnderHeadLock,
-} from "../shared/internal/documentContentKeyBundleReads";
-export {
   getDocumentContentKeyBundle,
   getLatestCurrentDocumentContentKeyBundle,
   getLatestDocumentContentKeyBundleProjection,

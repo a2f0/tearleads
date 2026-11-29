@@ -5,10 +5,7 @@ import type {
   DocumentSyncRequest,
 } from "@tearleads/validators/request";
 import { DOCUMENT_SYNC_ERROR_CODES } from "@tearleads/validators/response";
-import {
-  getLatestDocumentContentKeyEpoch,
-  type LatestDocumentContentKeyEpochRead,
-} from "../../../access/read/documentContentKeyStore";
+import { getLatestDocumentContentKeyEpoch } from "../../../access/read/documentContentKeyStore";
 import type { DocumentBaselineGroup } from "../../../documents/documentBaselineGroup";
 import {
   committedFrontierAfterBaselineCursor,
@@ -90,8 +87,6 @@ async function assertNewBaselineGroupSound(input: {
 export async function assertSyncRotationBaselinesSound(input: {
   readonly documentId: string;
   readonly executor: DatabaseTransaction;
-  /** The latest epoch read this transaction shares with its bundle store. */
-  readonly latestEpoch?: LatestDocumentContentKeyEpochRead | undefined;
   readonly request: DocumentSyncRequest;
   readonly userId: string;
 }): Promise<StagedBaselineCommit | null> {
@@ -114,18 +109,14 @@ export async function assertSyncRotationBaselinesSound(input: {
 async function requestAdvancesContentKeyEpoch(input: {
   readonly documentId: string;
   readonly executor: DatabaseTransaction;
-  readonly latestEpoch?: LatestDocumentContentKeyEpochRead | undefined;
   readonly request: DocumentSyncRequest;
 }): Promise<boolean> {
   const bundle = input.request.contentKeyBundle;
   if (!bundle) return false;
-  const latestEpoch =
-    input.latestEpoch?.documentId === input.documentId
-      ? ((await input.latestEpoch.row())?.contentKeyEpoch ?? null)
-      : await getLatestDocumentContentKeyEpoch(
-          input.documentId,
-          input.executor,
-        );
+  const latestEpoch = await getLatestDocumentContentKeyEpoch(
+    input.documentId,
+    input.executor,
+  );
   return latestEpoch !== null && bundle.contentKeyEpoch > latestEpoch;
 }
 
@@ -161,7 +152,6 @@ async function assertStagedSyncBaselineSound(input: {
   readonly baselineStageId: string;
   readonly documentId: string;
   readonly executor: DatabaseTransaction;
-  readonly latestEpoch?: LatestDocumentContentKeyEpochRead | undefined;
   readonly request: DocumentSyncRequest;
   readonly segments: readonly DocumentOutgoingUpdate[] | null;
   readonly userId: string;
@@ -213,7 +203,6 @@ function baselineDoesNotCoverCommittedFrontier(): DocumentMutationError {
 async function assertInlineSyncBaselineSound(input: {
   readonly documentId: string;
   readonly executor: DatabaseTransaction;
-  readonly latestEpoch?: LatestDocumentContentKeyEpochRead | undefined;
   readonly request: DocumentSyncRequest;
   readonly segments: readonly DocumentOutgoingUpdate[] | null;
 }): Promise<void> {
