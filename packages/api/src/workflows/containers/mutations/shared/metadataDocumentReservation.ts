@@ -131,23 +131,23 @@ export async function assertContainerCreateIdsAvailable(
   if (kinds.includes("documentForOther")) {
     throw new ContainerMutationError(PURGED_DOCUMENT_ID_RESERVED, 409);
   }
-  const consumed = kinds.filter(
+  const allowed = kinds.filter(
     (kind) =>
       kind === "containerForRequester" || kind === "documentForRequester",
   );
-  if (consumed.length < kinds.length) {
+  if (allowed.length < kinds.length) {
     throw new ContainerMutationError(
       "Container metadata document already exists",
       409,
     );
   }
-  for (const kind of consumed) {
+  // Consume only the container reservation here; the document reservation
+  // stays until document creation inserts the metadata row and restores any
+  // snapshotted pre-purge peer owners atomically.
+  if (allowed.includes("containerForRequester")) {
     await releasePurgedObjectReservation(executor, {
-      objectId:
-        kind === "containerForRequester"
-          ? input.containerId
-          : input.metadataDocumentId,
-      objectKind: kind === "containerForRequester" ? "container" : "document",
+      objectId: input.containerId,
+      objectKind: "container",
       userId: input.requesterUserId,
     });
   }

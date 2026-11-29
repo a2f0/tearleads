@@ -104,38 +104,47 @@ export async function loadOrganizationRemotePurgeScope(input: {
   readonly executor: DatabaseSession;
   readonly organizationId: string;
 }): Promise<OrganizationRemotePurgeScope> {
-  const containerIds = await selectStrings(
+  const [liveContainerIds, manifestRows] = await Promise.all([
+    selectStrings(
+      input.executor
+        .select({ id: containers.id })
+        .from(containers)
+        .where(eq(containers.organizationId, input.organizationId)),
+    ),
     input.executor
-      .select({ id: containers.id })
-      .from(containers)
-      .where(eq(containers.organizationId, input.organizationId)),
-  );
-  const [headerDocumentIds, containerDocumentIds, manifestDocumentIds] =
-    await Promise.all([
-      selectStrings(
-        input.executor
-          .select({ id: documentContentWriteHeaders.documentId })
-          .from(documentContentWriteHeaders)
-          .where(
-            eq(
-              documentContentWriteHeaders.organizationId,
-              input.organizationId,
-            ),
-          ),
+      .select({
+        objectId: accessManifests.objectId,
+        objectKind: accessManifests.objectKind,
+      })
+      .from(accessManifests)
+      .where(
+        and(
+          eq(accessManifests.organizationId, input.organizationId),
+          inArray(accessManifests.objectKind, ["container", "document"]),
+        ),
       ),
-      loadContainerDocumentIds(input.executor, containerIds),
-      selectStrings(
-        input.executor
-          .select({ id: accessManifests.objectId })
-          .from(accessManifests)
-          .where(
-            and(
-              eq(accessManifests.organizationId, input.organizationId),
-              eq(accessManifests.objectKind, "document"),
-            ),
-          ),
-      ),
-    ]);
+  ]);
+  const manifestContainerIds: string[] = [];
+  const manifestDocumentIds: string[] = [];
+  for (const row of manifestRows) {
+    if (row.objectKind === "container") manifestContainerIds.push(row.objectId);
+    else if (row.objectKind === "document")
+      manifestDocumentIds.push(row.objectId);
+  }
+  const containerIds = [
+    ...new Set([...liveContainerIds, ...manifestContainerIds]),
+  ];
+  const [headerDocumentIds, containerDocumentIds] = await Promise.all([
+    selectStrings(
+      input.executor
+        .select({ id: documentContentWriteHeaders.documentId })
+        .from(documentContentWriteHeaders)
+        .where(
+          eq(documentContentWriteHeaders.organizationId, input.organizationId),
+        ),
+    ),
+    loadContainerDocumentIds(input.executor, containerIds),
+  ]);
   const candidateDocumentIds = [
     ...new Set([
       ...headerDocumentIds,

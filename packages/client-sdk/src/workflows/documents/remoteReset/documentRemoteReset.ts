@@ -1,13 +1,16 @@
 import { and, eq, inArray, or, sql } from "drizzle-orm";
+import { deleteDocumentStagedBaselineUploadsInTransaction } from "../../../data/persistence/documents/records/documentBaselineStagePersistence";
 import {
   queuedUpdateRow,
   unqueueDocumentScopesInTransaction,
 } from "../../../data/persistence/documents/records/documentPendingUpdatePersistence";
 import { CLEARED_DOCUMENT_SYNC_FAILURE } from "../../../data/persistence/documents/records/documentSyncFailurePersistence";
+import { clearDocumentSyncVerdictsInTransaction } from "../../../data/persistence/documents/records/documentSyncVerdictPersistence";
 import {
   documentAttachmentBlobProjection,
   documentPendingAttachments,
 } from "../../../data/sqlite/schema";
+import { documentListingRevalidations } from "../../../data/sqlite/schema/documentListingRevalidationSchema";
 import { documentProjection } from "../../../data/sqlite/schema/documentProjectionSchema";
 import {
   documentHistoryUpdates,
@@ -109,11 +112,12 @@ export async function loadDocumentResetScope(input: {
   };
 }
 
-/** Clears pending attachments (keeping re-queued bytes) and queued updates. */
+/** Clears pending attachments (keeping re-queued bytes), sync verdicts, and queued updates. */
 export async function clearDocumentRowsForRemoteReset(input: {
   attachmentUploads: readonly ResetAttachmentUpload[];
   documentLocalIds: readonly string[];
   documentRows: readonly ResetDocumentRow[];
+  oldDocumentIds: readonly string[];
   tx: ClientSQLiteTransactionScope;
 }): Promise<void> {
   const { tx } = input;
@@ -126,6 +130,30 @@ export async function clearDocumentRowsForRemoteReset(input: {
   for (const documentBatch of remoteResetBatches(input.documentRows)) {
     await unqueueDocumentScopesInTransaction(tx, documentBatch);
   }
+  const localIdsByAppKind = new Map<string, string[]>();
+  for (const row of input.documentRows) {
+    const localIds = localIdsByAppKind.get(row.appKind);
+    if (localIds) localIds.push(row.localId);
+    else localIdsByAppKind.set(row.appKind, [row.localId]);
+  }
+  for (const [appKind, localIds] of localIdsByAppKind) {
+    await clearDocumentSyncVerdictsInTransaction(tx, appKind, localIds);
+  }
+  for (const localIdBatch of remoteResetBatches(input.documentLocalIds)) {
+    await tx
+      .delete(documentListingRevalidations)
+      .where(inArray(documentListingRevalidations.localId, localIdBatch))
+      .run();
+  }
+  const stagedDocumentIds = [
+    ...new Set([
+      ...input.oldDocumentIds,
+      ...input.documentRows.flatMap((row) =>
+        row.recoveryDocumentId ? [row.recoveryDocumentId] : [],
+      ),
+    ]),
+  ];
+  await deleteDocumentStagedBaselineUploadsInTransaction(tx, stagedDocumentIds);
 }
 
 /**
