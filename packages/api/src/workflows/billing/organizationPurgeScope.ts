@@ -122,7 +122,8 @@ export async function loadOrganizationRemotePurgeScope(input: {
           eq(accessManifests.organizationId, input.organizationId),
           inArray(accessManifests.objectKind, ["container", "document"]),
         ),
-      ),
+      )
+      .groupBy(accessManifests.objectId, accessManifests.objectKind),
   ]);
   const manifestContainerIds: string[] = [];
   const manifestDocumentIds: string[] = [];

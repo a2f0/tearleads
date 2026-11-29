@@ -69,7 +69,10 @@ export const principalPolicyContractsTables = ["principalGrantRetirements"];
 
 export const identityTables = ["trustedUserIdentityPins"];
 
-export const syncCoordinationTables = ["organizationSyncPauses"];
+export const syncCoordinationTables = [
+  "organizationSyncPauses",
+  "organizationSyncResumeResets",
+];
 
 export const keyingVerificationTables = [
   "accessManifestCheckpoints",

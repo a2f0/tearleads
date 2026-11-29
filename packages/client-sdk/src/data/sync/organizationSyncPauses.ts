@@ -1,10 +1,16 @@
+import { and, eq, inArray } from "drizzle-orm";
 import type { DomainScope } from "../shared/domainScope";
 import {
   organizationSyncPauses,
   organizationSyncPauseTables,
+  organizationSyncResumeResets,
 } from "../sqlite/schema/organizationSyncPauseSchema";
 import { sqliteInsertBatchSize } from "../sqlite/sqliteBindBudget";
-import { getClientSQLitePersistenceRuntime } from "../sqlite/sqlitePersistenceRuntime";
+import {
+  type ClientSQLiteTransactionScope,
+  getClientSQLitePersistenceRuntime,
+} from "../sqlite/sqlitePersistenceRuntime";
+import { excludedValue } from "../sqlite/sqliteUpsert";
 import {
   type ExecSql,
   ensureSqlTables,
@@ -65,6 +71,21 @@ export interface OrganizationSyncPauses {
    */
   isContainerPaused(container: OrganizationSyncPauseSubject): boolean;
   pausedOrganizationIds(): ReadonlySet<string>;
+  /**
+   * Organizations resumed from a local pause that still owe one completed
+   * full-tree remote container crawl, keyed by each resume's unique nonce.
+   */
+  pendingResumeResets(): ReadonlyMap<string, string>;
+  /**
+   * Clears durable resume-reset markers whose stored nonces still match
+   * `expectedResets`, so a crawl that predates a newer pause/resume cycle
+   * never clears the newer cycle's owed reset.
+   */
+  clearResumeResets(
+    execSql: ExecSql,
+    expectedResets: ReadonlyMap<string, string>,
+    options?: { readonly stillCurrent?: (() => boolean) | undefined },
+  ): Promise<boolean>;
   /** Persists exactly this set and reports which organizations changed. */
   replace(
     execSql: ExecSql,
@@ -79,6 +100,43 @@ export interface OrganizationSyncPauses {
   runExclusive<T>(task: () => Promise<T>): Promise<T>;
 }
 
+const RESUME_RESET_DELETE_BATCH_SIZE = 500;
+
+async function writeResumeResetDeltaInTransaction(
+  tx: ClientSQLiteTransactionScope,
+  paused: readonly string[],
+  resumed: readonly { organizationId: string; resumeNonce: string }[],
+): Promise<void> {
+  for (
+    let index = 0;
+    index < paused.length;
+    index += RESUME_RESET_DELETE_BATCH_SIZE
+  ) {
+    await tx
+      .delete(organizationSyncResumeResets)
+      .where(
+        inArray(
+          organizationSyncResumeResets.organizationId,
+          paused.slice(index, index + RESUME_RESET_DELETE_BATCH_SIZE),
+        ),
+      )
+      .run();
+  }
+  const insertBatchSize = sqliteInsertBatchSize(organizationSyncResumeResets);
+  for (let index = 0; index < resumed.length; index += insertBatchSize) {
+    await tx
+      .insert(organizationSyncResumeResets)
+      .values(resumed.slice(index, index + insertBatchSize))
+      .onConflictDoUpdate({
+        target: organizationSyncResumeResets.organizationId,
+        set: {
+          resumeNonce: excludedValue(organizationSyncResumeResets.resumeNonce),
+        },
+      })
+      .run();
+  }
+}
+
 /** Persistence for organization sync pauses, bound to one executor. */
 class OrganizationSyncPauseRepository {
   private readonly execSql: ExecSql;
@@ -87,23 +145,56 @@ class OrganizationSyncPauseRepository {
     this.execSql = execSql;
   }
 
-  async readPausedOrganizationIds(): Promise<Set<string>> {
+  async readState(): Promise<{
+    readonly paused: Set<string>;
+    readonly resumeResets: Map<string, string>;
+  }> {
     await ensureSqlTables(this.execSql, organizationSyncPauseTables);
-    const rows = await getClientSQLitePersistenceRuntime(this.execSql)
-      .db.select({ organizationId: organizationSyncPauses.organizationId })
-      .from(organizationSyncPauses);
-    return new Set(rows.map((row) => row.organizationId));
+    const { db } = getClientSQLitePersistenceRuntime(this.execSql);
+    const [pauseRows, resetRows] = await Promise.all([
+      db
+        .select({ organizationId: organizationSyncPauses.organizationId })
+        .from(organizationSyncPauses),
+      db
+        .select({
+          organizationId: organizationSyncResumeResets.organizationId,
+          resumeNonce: organizationSyncResumeResets.resumeNonce,
+        })
+        .from(organizationSyncResumeResets),
+    ]);
+    return {
+      paused: new Set(pauseRows.map((row) => row.organizationId)),
+      resumeResets: new Map(
+        resetRows.map((row) => [row.organizationId, row.resumeNonce]),
+      ),
+    };
   }
 
-  // One transaction replaces the whole set, so a failed write keeps the
-  // previous pauses in force; inserts go in batches within SQLite's bind
-  // budget.
-  async writePausedOrganizationIds(
-    organizationIds: ReadonlySet<string>,
-  ): Promise<void> {
+  async hasPendingResumeResets(): Promise<boolean> {
+    await ensureSqlTables(this.execSql, organizationSyncPauseTables);
+    const rows = await getClientSQLitePersistenceRuntime(this.execSql)
+      .db.select({
+        organizationId: organizationSyncResumeResets.organizationId,
+      })
+      .from(organizationSyncResumeResets)
+      .limit(1);
+    return rows.length > 0;
+  }
+
+  // One transaction replaces the whole pause set and updates resume-reset
+  // obligations atomically, so a failed write keeps the previous state in
+  // force; inserts and deletes go in batches within SQLite's bind budget.
+  async writePauseChange(input: {
+    readonly nextPaused: ReadonlySet<string>;
+    readonly paused: readonly string[];
+    readonly resumed: readonly {
+      organizationId: string;
+      resumeNonce: string;
+    }[];
+  }): Promise<void> {
     await runSerializedSqlMutation(this.execSql, async (lockedExecSql) => {
       await ensureSqlTables(lockedExecSql, organizationSyncPauseTables);
-      const ids = [...organizationIds];
+      const ids = [...input.nextPaused];
       const batchSize = sqliteInsertBatchSize(organizationSyncPauses);
       await getClientSQLitePersistenceRuntime(lockedExecSql).transaction(
         async (tx) => {
@@ -118,19 +209,145 @@ class OrganizationSyncPauseRepository {
               )
               .run();
           }
+          await writeResumeResetDeltaInTransaction(
+            tx,
+            input.paused,
+            input.resumed,
+          );
         },
       );
     });
+  }
+
+  async deleteMatchingResumeResets(
+    expectedResets: ReadonlyMap<string, string>,
+    options?: { readonly stillCurrent?: (() => boolean) | undefined },
+  ): Promise<boolean> {
+    if (expectedResets.size === 0) return true;
+    return runSerializedSqlMutation(this.execSql, async (lockedExecSql) => {
+      await ensureSqlTables(lockedExecSql, organizationSyncPauseTables);
+      const runtime = getClientSQLitePersistenceRuntime(lockedExecSql);
+      const runDelete = async (tx: ClientSQLiteTransactionScope) => {
+        for (const [organizationId, resumeNonce] of expectedResets) {
+          await tx
+            .delete(organizationSyncResumeResets)
+            .where(
+              and(
+                eq(organizationSyncResumeResets.organizationId, organizationId),
+                eq(organizationSyncResumeResets.resumeNonce, resumeNonce),
+              ),
+            )
+            .run();
+        }
+      };
+      if (!options?.stillCurrent) {
+        await runtime.transaction(runDelete);
+        return true;
+      }
+      return (await runtime.guardedTransaction(runDelete, options.stillCurrent))
+        .committed;
+    });
+  }
+}
+
+interface OrganizationSyncPauseStoreState {
+  paused: ReadonlySet<string>;
+  readonly resumeResets: Map<string, string>;
+}
+
+async function applyPauseReplacement(input: {
+  readonly execSql: ExecSql;
+  readonly load: (execSql: ExecSql) => Promise<void>;
+  readonly next: ReadonlySet<string>;
+  readonly notify: () => void;
+  readonly state: OrganizationSyncPauseStoreState;
+}): Promise<OrganizationSyncPauseChange> {
+  await input.load(input.execSql);
+  const { state } = input;
+  const change = {
+    paused: [...input.next].filter((id) => !state.paused.has(id)).sort(),
+    resumed: [...state.paused].filter((id) => !input.next.has(id)).sort(),
+  };
+  if (change.paused.length === 0 && change.resumed.length === 0) {
+    return change;
+  }
+  const resumedEntries = change.resumed.map((organizationId) => ({
+    organizationId,
+    resumeNonce: crypto.randomUUID(),
+  }));
+  await new OrganizationSyncPauseRepository(input.execSql).writePauseChange({
+    nextPaused: input.next,
+    paused: change.paused,
+    resumed: resumedEntries,
+  });
+  state.paused = input.next;
+  for (const id of change.paused) state.resumeResets.delete(id);
+  for (const entry of resumedEntries) {
+    state.resumeResets.set(entry.organizationId, entry.resumeNonce);
+  }
+  input.notify();
+  return change;
+}
+
+async function applyClearResumeResets(input: {
+  readonly execSql: ExecSql;
+  readonly expectedResets: ReadonlyMap<string, string>;
+  readonly load: (execSql: ExecSql) => Promise<void>;
+  readonly options?:
+    | { readonly stillCurrent?: (() => boolean) | undefined }
+    | undefined;
+  readonly state: OrganizationSyncPauseStoreState;
+}): Promise<boolean> {
+  await input.load(input.execSql);
+  const committed = await new OrganizationSyncPauseRepository(
+    input.execSql,
+  ).deleteMatchingResumeResets(input.expectedResets, input.options);
+  if (committed) {
+    for (const [organizationId, resumeNonce] of input.expectedResets) {
+      if (input.state.resumeResets.get(organizationId) === resumeNonce) {
+        input.state.resumeResets.delete(organizationId);
+      }
+    }
+  }
+  return committed;
+}
+
+function createPromiseQueue() {
+  let tail: Promise<void> = Promise.resolve();
+  return <T>(task: () => Promise<T>): Promise<T> => {
+    const run = tail.then(task);
+    tail = run.then(
+      () => undefined,
+      () => undefined,
+    );
+    return run;
+  };
+}
+
+function applyLoadedPauseState(
+  state: OrganizationSyncPauseStoreState,
+  stored: {
+    readonly paused: Set<string>;
+    readonly resumeResets: Map<string, string>;
+  },
+): void {
+  state.paused = stored.paused;
+  state.resumeResets.clear();
+  for (const [id, nonce] of stored.resumeResets) {
+    state.resumeResets.set(id, nonce);
   }
 }
 
 function createOrganizationSyncPauses(
   domainScope: DomainScope,
 ): OrganizationSyncPauses {
-  let paused: ReadonlySet<string> = new Set();
+  const state: OrganizationSyncPauseStoreState = {
+    paused: new Set(),
+    resumeResets: new Map(),
+  };
   let read = UNREAD_ORGANIZATION_SYNC_PAUSES;
-  let replacing: Promise<void> = Promise.resolve();
-  let exclusive: Promise<void> = Promise.resolve();
+  const enqueueReplace = createPromiseQueue();
+  const enqueueExclusive = createPromiseQueue();
   const listeners = new Set<() => void>();
   const notify = () => {
     for (const listener of listeners) listener();
@@ -140,18 +357,16 @@ function createOrganizationSyncPauses(
     load(execSql) {
       if (read.status === "reading" || read.status === "read") return read.read;
       const reading = new OrganizationSyncPauseRepository(execSql)
-        .readPausedOrganizationIds()
+        .readState()
         .then(
           (stored) => {
-            paused = stored;
+            applyLoadedPauseState(state, stored);
             const recovered = organizationSyncPausesUnreadable(read);
             read = transitionOrganizationSyncPauseRead(read, {
               type: "succeed",
             });
-            // Writes held while the set could not be read left their lanes
-            // idle, so every lane is re-driven.
             if (recovered) requestAllDomainSyncLanes(domainScope);
-            if (stored.size > 0) notify();
+            if (stored.paused.size > 0) notify();
           },
           (error: unknown) => {
             read = transitionOrganizationSyncPauseRead(read, { type: "fail" });
@@ -164,55 +379,53 @@ function createOrganizationSyncPauses(
       });
       return reading;
     },
-    isOrganizationPaused: (organizationId) => paused.has(organizationId),
+    isOrganizationPaused: (organizationId) => state.paused.has(organizationId),
     holdsSync: (organizationId) =>
-      organizationSyncPausesUnreadable(read) || paused.has(organizationId),
+      organizationSyncPausesUnreadable(read) ||
+      state.paused.has(organizationId),
     isContainerPaused: (container) =>
-      paused.has(container.organizationId) &&
+      state.paused.has(container.organizationId) &&
       !syncsWhileOrganizationPaused(container),
-    pausedOrganizationIds: () => paused,
-    replace(execSql, organizationIds) {
-      const next = new Set(organizationIds);
-      // Serialize replacements so each one diffs against the set the previous
-      // one committed.
-      const run = replacing.then(async () => {
-        await pauses.load(execSql);
-        const change = {
-          paused: [...next].filter((id) => !paused.has(id)).sort(),
-          resumed: [...paused].filter((id) => !next.has(id)).sort(),
-        };
-        if (change.paused.length === 0 && change.resumed.length === 0) {
-          return change;
-        }
-        await new OrganizationSyncPauseRepository(
+    pausedOrganizationIds: () => state.paused,
+    pendingResumeResets: () => state.resumeResets,
+    clearResumeResets: (execSql, expectedResets, options) =>
+      expectedResets.size === 0
+        ? Promise.resolve(true)
+        : enqueueReplace(() =>
+            applyClearResumeResets({
+              execSql,
+              expectedResets,
+              load: pauses.load,
+              options,
+              state,
+            }),
+          ),
+    replace: (execSql, organizationIds) =>
+      enqueueReplace(() =>
+        applyPauseReplacement({
           execSql,
-        ).writePausedOrganizationIds(next);
-        paused = next;
-        notify();
-        return change;
-      });
-      replacing = run.then(
-        () => undefined,
-        () => undefined,
-      );
-      return run;
-    },
+          load: pauses.load,
+          next: new Set(organizationIds),
+          notify,
+          state,
+        }),
+      ),
     subscribe(listener) {
       listeners.add(listener);
       return () => {
         listeners.delete(listener);
       };
     },
-    runExclusive(task) {
-      const run = exclusive.then(task);
-      exclusive = run.then(
-        () => undefined,
-        () => undefined,
-      );
-      return run;
-    },
+    runExclusive: enqueueExclusive,
   };
   return pauses;
+}
+
+/** Whether any resumed organization still owes a full-tree catch-up crawl. */
+export function hasPendingOrganizationSyncResumeResets(
+  execSql: ExecSql,
+): Promise<boolean> {
+  return new OrganizationSyncPauseRepository(execSql).hasPendingResumeResets();
 }
 
 const pausesByScope = new WeakMap<DomainScope, OrganizationSyncPauses>();

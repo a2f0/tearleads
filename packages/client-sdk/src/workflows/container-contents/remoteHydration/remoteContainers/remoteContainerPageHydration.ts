@@ -114,7 +114,6 @@ async function oweServedDocumentLanes(
 async function finalizeContainerParentLanePage(input: {
   readonly changedCount: number;
   readonly fetchedPage: FetchedContainerParentLanePage;
-  readonly hasPausedSkippedContent: boolean;
   readonly isCurrent?: (() => boolean) | undefined;
   readonly outcome: HydrationOutcome;
   readonly queueContinuationLane: (lane: ContainerParentHydrationLane) => void;
@@ -135,10 +134,7 @@ async function finalizeContainerParentLanePage(input: {
     markRootMembershipSweepFailed(input.rootMembership, lane);
     return { changedCount, outcome, shouldStop: false };
   }
-  const skipWatermarkWrite =
-    lane.skipWatermarkWrite ||
-    outcome !== "complete" ||
-    input.hasPausedSkippedContent;
+  const skipWatermarkWrite = lane.skipWatermarkWrite || outcome !== "complete";
   if (!skipWatermarkWrite && !(await checkpointPage(input))) {
     return { changedCount, outcome: "retry", shouldStop: true };
   }
@@ -156,32 +152,6 @@ async function finalizeContainerParentLanePage(input: {
 
   queueNextPage(nextPage, skipWatermarkWrite, input.queueContinuationLane);
   return { changedCount, outcome, shouldStop: false };
-}
-
-function pageHasPausedSkippedContent(input: {
-  readonly isPaused: (container: {
-    organizationId: string;
-    parentId: string | null;
-    systemSlot?: string | null | undefined;
-  }) => boolean;
-  readonly parentId: string | null;
-  readonly remoteContainerItems: ReadonlyArray<ListedRemoteContainerPageItem>;
-  readonly state: RemoteContainerHydrationState;
-}): boolean {
-  const parent =
-    input.parentId === null
-      ? null
-      : (input.state.containersById.get(input.parentId)?.container ?? null);
-  return (
-    (parent !== null &&
-      parent.organizationId !== null &&
-      input.isPaused({
-        organizationId: parent.organizationId,
-        parentId: parent.parentId,
-        systemSlot: parent.systemSlot,
-      })) ||
-    input.remoteContainerItems.some(input.isPaused)
-  );
 }
 
 async function applyContainerParentLanePage(input: {
@@ -247,15 +217,7 @@ async function applyContainerParentLanePage(input: {
     return { changedCount, outcome: "retry", shouldStop: true };
   }
 
-  const hasPausedSkippedContent = pageHasPausedSkippedContent({
-    isPaused,
-    parentId: lane.parentId,
-    remoteContainerItems,
-    state,
-  });
-
-  // Paused folders keep their local state and must not advance durable lane
-  // watermarks past skipped items.
+  // Paused folders keep their local state while the lane advances.
   const appliedPage = await applyRemoteContainerPage({
     reconnect: input.reconnect,
     childIdsByParentId,
@@ -279,7 +241,6 @@ async function applyContainerParentLanePage(input: {
   return finalizeContainerParentLanePage({
     changedCount,
     fetchedPage,
-    hasPausedSkippedContent,
     isCurrent: input.isCurrent,
     outcome,
     queueContinuationLane: input.queueContinuationLane,

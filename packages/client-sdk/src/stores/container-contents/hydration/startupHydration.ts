@@ -7,6 +7,7 @@ import {
 import { hasStartupDocumentSyncWork } from "../../../workflows/container-contents/documentPriming";
 import {
   acknowledgedRootNeedsVerification,
+  hasPendingOrganizationSyncResumeResets,
   sessionRootChildLaneNeedsVerification,
 } from "../../../workflows/container-contents/remoteHydration";
 import { isDatabaseUnavailableError } from "../../../workflows/container-contents/syncLane";
@@ -74,6 +75,12 @@ async function getStaleStartupRemoteHydrationParentIds(
   if (isCurrent?.() === false) {
     return null;
   }
+  const hasPendingResumeResets = await hasPendingOrganizationSyncResumeResets(
+    state.runtime.infra.execSql,
+  );
+  if (isCurrent?.() === false) {
+    return null;
+  }
   const nowMs = Date.now();
   const rootCheckRecord = checkRecords[0];
   const needsRootVerification = acknowledgedRootNeedsVerification(state);
@@ -84,6 +91,9 @@ async function getStaleStartupRemoteHydrationParentIds(
       rootCheckRecord &&
         isFreshStartupRemoteHydrationCheck(rootCheckRecord.checkedAt, nowMs),
     );
+  if (hasPendingResumeResets) {
+    return parentIds;
+  }
   const hydrateUnmarkedRoot = shouldHydrateUnmarkedStartupRoot(state);
 
   return parentIds.filter((parentId, index) => {

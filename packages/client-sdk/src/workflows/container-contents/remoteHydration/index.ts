@@ -18,6 +18,7 @@ export {
 } from "./destination/destinationRoleCache";
 export { hydrateRemoteContainers } from "./hydrateRemoteContainers";
 export { hasRemoteContainerMetadataState } from "./reconciliation";
+export { hasPendingOrganizationSyncResumeResets } from "./remoteContainers/organizationSyncPauseFilter";
 export {
   acknowledgedRootNeedsVerification,
   checkLocalRootReconciliationTargetSync,

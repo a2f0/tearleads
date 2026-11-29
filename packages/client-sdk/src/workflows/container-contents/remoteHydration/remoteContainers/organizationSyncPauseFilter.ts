@@ -1,5 +1,21 @@
-import { getOrCreateOrganizationSyncPauses } from "../../../../data/sync/organizationSyncPauses";
+import {
+  getOrCreateOrganizationSyncPauses,
+  hasPendingOrganizationSyncResumeResets,
+  type OrganizationSyncPauses,
+} from "../../../../data/sync/organizationSyncPauses";
 import type { RemoteContainerHydrationState } from "../types";
+
+export { hasPendingOrganizationSyncResumeResets };
+
+export async function loadOrganizationSyncPausesForHydration(
+  state: RemoteContainerHydrationState,
+): Promise<OrganizationSyncPauses> {
+  const syncPauses = getOrCreateOrganizationSyncPauses(
+    state.runtime.state.domainScope,
+  );
+  await syncPauses.load(state.runtime.infra.execSql);
+  return syncPauses;
+}
 
 /**
  * Loads the scope's paused organizations and returns the predicate remote
@@ -14,9 +30,6 @@ export async function loadPausedContainerFilter(
     systemSlot?: string | null | undefined;
   }) => boolean
 > {
-  const syncPauses = getOrCreateOrganizationSyncPauses(
-    state.runtime.state.domainScope,
-  );
-  await syncPauses.load(state.runtime.infra.execSql);
+  const syncPauses = await loadOrganizationSyncPausesForHydration(state);
   return (container) => syncPauses.isContainerPaused(container);
 }

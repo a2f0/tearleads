@@ -8,7 +8,11 @@ import {
   ContainerSyncWatermarkRepository,
   containerParentSyncLane,
 } from "../../../data/persistence/container-contents/containerSyncWatermarkPersistence";
-import { getOrCreateOrganizationSyncPauses } from "../../../data/sync/organizationSyncPauses";
+import { createDomainScope } from "../../../data/shared/domainScope";
+import {
+  getOrCreateOrganizationSyncPauses,
+  hasPendingOrganizationSyncResumeResets,
+} from "../../../data/sync/organizationSyncPauses";
 import { createContainerMetadataDocument } from "../../../workflows/container-contents/metadata/containerMetadataDocument";
 import { hydrateRemoteContainers } from "../../../workflows/container-contents/remoteHydration/hydrateRemoteContainers";
 import type {
@@ -17,13 +21,11 @@ import type {
   RemoteContainerHydrationState,
 } from "../../../workflows/container-contents/remoteHydration/types";
 import { setOrganizationSyncPaused } from "../../../workflows/organizations/memberships/organizationMemberships";
-import {
-  requestContainerContentsRemoteHydration,
-  resumeContainerContentsRecoveryHydration,
-} from "./remoteHydrationRequest";
-import type { RemoteHydrationRequestState } from "./remoteHydrationRequestTypes";
+import { inspectStartupHydration } from "./startupHydration";
 
-test("paused org parent lane preserves watermark across skipped subfolders and retains interrupted resume crawls", async () => {
+const ORG_METADATA_SLOT = `sys_v1_${"m".repeat(43)}`;
+
+test("paused org keeps lane freshness markers, durably owes a resume reset across failed crawls and restarts, and clears it on completion", async () => {
   const pausedOrgId = "org-paused-2";
   const pausedRootId = "paused-root-2";
   const missedSubfolderId = "subfolder-created-during-pause";
@@ -46,151 +48,153 @@ test("paused org parent lane preserves watermark across skipped subfolders and r
     updatedAt: "2026-09-12T05:00:00.000Z",
   };
 
-  await withTestExecSql("paused-org-resume-watermark", async (execSql) => {
+  await withTestExecSql("paused-org-resume-reset", async (execSql) => {
     await sqlContainerContentsPersistence.ensureSchema(execSql);
 
-    const runtime = cachedContainerHydrationRuntime([missedSubfolder], execSql);
-    Object.assign(runtime.auth, {
-      isAuthenticated: true,
-      organizationId: "personal-org-1",
-      userId: "user-1",
-    });
-    Object.assign(runtime.state, { online: true });
-    const domainScope = runtime.state.domainScope;
-    const pauses = getOrCreateOrganizationSyncPauses(domainScope);
-    await pauses.replace(execSql, [pausedOrgId]);
+    const buildHydrationFixture = async (
+      domainScope = createDomainScope(),
+      options: {
+        failListings?: boolean;
+        onPausedRootRequest?: (watermark: SyncWatermark | null) => void;
+      } = {},
+    ) => {
+      const runtime = cachedContainerHydrationRuntime(
+        [missedSubfolder],
+        execSql,
+      );
+      Object.assign(runtime.auth, {
+        isAuthenticated: true,
+        organizationId: "personal-org-1",
+        userId: "user-1",
+      });
+      Object.assign(runtime.state, { domainScope, online: true });
 
-    const pausedRoot: ContainerState = {
-      container: {
-        effectiveAccessLevel: "admin",
-        icon: null,
-        id: pausedRootId,
-        metadataDocumentId: "paused-root-meta",
-        name: "Paused Org Root",
-        organizationId: pausedOrgId,
-        parentId: null,
-        serverCreatedAt: "2026-09-01T00:00:00.000Z",
-        serverUpdatedAt: "2026-09-01T00:00:00.000Z",
-        systemSlot: null,
-      },
-      doc: await createContainerMetadataDocument(pausedRootId),
-      record: {
-        accessEpoch: 1,
-        accessStateHash: "paused-root-hash",
-        contentKeyBundle: null,
-        documentId: "paused-root-meta",
-        documentKekTargets: null,
-        documentManifestBundle: null,
-        id: pausedRootId,
-        lastCommitLsn: null,
-        metadataUpdates: "",
-        snapshotEndVersion: "",
-      },
-    };
-    await sqlContainerContentsPersistence.saveContainer(
-      execSql,
-      pausedRoot.container,
-      pausedRoot.record,
-    );
+      const pausedRoot: ContainerState = {
+        container: {
+          effectiveAccessLevel: "admin",
+          icon: null,
+          id: pausedRootId,
+          metadataDocumentId: "paused-root-meta",
+          name: "Paused Org Root",
+          organizationId: pausedOrgId,
+          parentId: null,
+          serverCreatedAt: "2026-09-01T00:00:00.000Z",
+          serverUpdatedAt: "2026-09-01T00:00:00.000Z",
+          systemSlot: ORG_METADATA_SLOT,
+        },
+        doc: await createContainerMetadataDocument(pausedRootId),
+        record: {
+          accessEpoch: 1,
+          accessStateHash: "paused-root-hash",
+          contentKeyBundle: null,
+          documentId: "paused-root-meta",
+          documentKekTargets: null,
+          documentManifestBundle: null,
+          id: pausedRootId,
+          lastCommitLsn: null,
+          metadataUpdates: "",
+          snapshotEndVersion: "",
+        },
+      };
+      await sqlContainerContentsPersistence.saveContainer(
+        execSql,
+        pausedRoot.container,
+        pausedRoot.record,
+      );
 
-    let simulateTransient503 = false;
-    const observedWatermarksForPausedRoot: Array<SyncWatermark | null> = [];
-    Object.assign(runtime, {
-      apiClient: {
-        ...runtime.apiClient,
-        listContainerParentLanes: async (
-          request: ListContainerParentLanesRequest,
-        ) => {
-          if (simulateTransient503) return null;
-          return {
-            results: request.lanes.map((lane) => {
-              if (lane.parentId === pausedRootId) {
-                observedWatermarksForPausedRoot.push(lane.watermark ?? null);
-                const alreadyPast =
-                  lane.watermark?.id === watermarkAfterSubfolder.id;
+      Object.assign(runtime, {
+        apiClient: {
+          ...runtime.apiClient,
+          listContainerParentLanes: async (
+            request: ListContainerParentLanesRequest,
+          ) => {
+            if (options.failListings) return null;
+            return {
+              results: request.lanes.map((lane) => {
+                if (lane.parentId === pausedRootId) {
+                  options.onPausedRootRequest?.(lane.watermark ?? null);
+                  const alreadyPast =
+                    lane.watermark?.id === watermarkAfterSubfolder.id;
+                  return {
+                    laneId: lane.laneId,
+                    page: {
+                      hasMore: false,
+                      items: alreadyPast
+                        ? []
+                        : [{ ...missedSubfolder, depth: 1 }],
+                      nextWatermark: watermarkAfterSubfolder,
+                      tombstones: [],
+                    },
+                  };
+                }
                 return {
                   laneId: lane.laneId,
                   page: {
                     hasMore: false,
-                    items: alreadyPast
-                      ? []
-                      : [{ ...missedSubfolder, depth: 1 }],
-                    nextWatermark: watermarkAfterSubfolder,
+                    items: [],
+                    nextWatermark: null,
                     tombstones: [],
                   },
                 };
-              }
-              if (lane.idsOnly) {
-                return {
-                  idsPage: {
-                    hasMore: false,
-                    items: [
-                      {
-                        effectiveAccessLevel: "admin" as const,
-                        id: pausedRootId,
-                        organizationId: pausedOrgId,
-                        parentId: null,
-                        systemSlot: null,
-                      },
-                    ],
-                    nextWatermark: null,
-                  },
-                  laneId: lane.laneId,
-                };
-              }
-              return {
-                laneId: lane.laneId,
-                page: {
-                  hasMore: false,
-                  items: [],
-                  nextWatermark: null,
-                  tombstones: [],
-                },
-              };
-            }),
-          };
+              }),
+            };
+          },
         },
-      },
-    });
+      });
 
-    const hydrationState = {
-      containerListingFailures: 0,
-      containerParentIdsNeedingHydration: new Set<string | null>(),
-      containersById: new Map<string, ContainerState>([
-        [pausedRootId, pausedRoot],
-      ]),
-      initializePromise: null,
-      lifecycleGeneration: 1,
-      localContainersNeedRefresh: false,
-      persistence: sqlContainerContentsPersistence,
-      remoteHydrationGeneration: null,
-      remoteHydrationPromise: null,
-      remoteHydrationStructuralGeneration: null,
-      rootLaneHydrated: true,
-      snapshot: { ready: true },
-      structuralGeneration: 1,
-      runtime,
-    } as unknown as RemoteContainerHydrationState & RemoteHydrationRequestState;
-
-    // 1. Routine crawl while org is paused must NOT advance pausedRoot's watermark.
-    await hydrateRemoteContainers({
-      host: {
+      const state = {
+        containerListingFailures: 0,
+        containerParentIdsNeedingHydration: new Set<string | null>(),
+        containersById: new Map<string, ContainerState>([
+          [pausedRootId, pausedRoot],
+        ]),
+        persistence: sqlContainerContentsPersistence,
+        rootLaneHydrated: false,
+        runtime,
+      } as unknown as RemoteContainerHydrationState & {
+        containerParentIdsNeedingHydration: Set<string | null>;
+        rootLaneHydrated: boolean;
+      };
+      const host = {
         persistContainerState: async () => ({
           record: pausedRoot.record,
           status: "persisted" as const,
         }),
         updateSnapshot: () => {},
-      },
-      state: hydrationState,
-    });
-    expect(hydrationState.containersById.has(missedSubfolderId)).toBe(false);
-    const savedWatermark = await new ContainerSyncWatermarkRepository(
-      execSql,
-    ).loadWatermark(containerParentSyncLane(pausedRootId));
-    expect(savedWatermark).toBeNull();
+      };
+      return { host, runtime, state };
+    };
 
-    // 2. Resume hits transient 503 while online -> recovery hydration is retained.
-    simulateTransient503 = true;
+    // 1. While org is paused, routine crawl skips the subfolder yet still
+    //    records lane freshness checks and marks the root lane hydrated.
+    const scope1 = createDomainScope();
+    const pauses1 = getOrCreateOrganizationSyncPauses(scope1);
+    await pauses1.replace(execSql, [pausedOrgId]);
+    const pausedFixture = await buildHydrationFixture(scope1);
+    await hydrateRemoteContainers({
+      host: pausedFixture.host,
+      state: pausedFixture.state,
+    });
+    expect(pausedFixture.state.containersById.has(missedSubfolderId)).toBe(
+      false,
+    );
+    expect(pausedFixture.state.rootLaneHydrated).toBe(true);
+    const watermarks = new ContainerSyncWatermarkRepository(execSql);
+    expect(
+      await watermarks.loadWatermark(containerParentSyncLane(pausedRootId)),
+    ).toEqual(watermarkAfterSubfolder);
+    const checkRecords = await watermarks.loadCheckRecords([
+      containerParentSyncLane(null),
+      containerParentSyncLane(pausedRootId),
+    ]);
+    expect(checkRecords[0]).not.toBeNull();
+    expect(checkRecords[1]).not.toBeNull();
+
+    // 2. Resume hits a transient 503 while online; durable resume-reset marker
+    //    stays recorded in SQLite.
+    const failedResumeFixture = await buildHydrationFixture(scope1, {
+      failListings: true,
+    });
     const resumeResult = await setOrganizationSyncPaused({
       apiClient: {
         listOrganizationMemberships: async () => ({ memberships: [] }),
@@ -204,24 +208,15 @@ test("paused org parent lane preserves watermark across skipped subfolders and r
           ok: true as const,
         }),
       },
-      domainScope,
+      domainScope: scope1,
       execSql,
       host: {
         resumeSync: async () => {
-          await requestContainerContentsRemoteHydration({
+          await hydrateRemoteContainers({
             followDiscoveredParentLanes: true,
-            host: {
-              persistContainerState: async () => ({
-                record: pausedRoot.record,
-                status: "persisted" as const,
-              }),
-              updateSnapshot: () => {},
-            },
+            host: failedResumeFixture.host,
             resetAllLaneWatermarks: true,
-            resetRootLaneWatermark: true,
-            resumeRecoveryWork: async () => {},
-            scheduleSync: () => {},
-            state: hydrationState,
+            state: failedResumeFixture.state,
           });
         },
       },
@@ -230,21 +225,70 @@ test("paused org parent lane preserves watermark across skipped subfolders and r
       paused: false,
     });
     expect(resumeResult.status).toBe("updated");
-    expect(pauses.pausedOrganizationIds().has(pausedOrgId)).toBe(false);
+    expect(await hasPendingOrganizationSyncResumeResets(execSql)).toBe(true);
 
-    // Server recovers; retained recovery hydration runs and discovers missed subfolder.
-    simulateTransient503 = false;
-    observedWatermarksForPausedRoot.length = 0;
-    const retained = resumeContainerContentsRecoveryHydration(hydrationState);
-    expect(retained).not.toBeNull();
-    await retained;
-
-    expect(observedWatermarksForPausedRoot).toEqual([null]);
-    expect(hydrationState.containersById.has(missedSubfolderId)).toBe(true);
+    // 3. Simulate app restart (fresh DomainScope): startup hydration still
+    //    schedules hydration despite fresh check markers, and a plain routine
+    //    crawl automatically upgrades to reset watermarks and discovers the
+    //    missed subfolder.
+    const observedAfterRestart: Array<SyncWatermark | null> = [];
+    const restartedScope = createDomainScope();
+    const restartedFixture = await buildHydrationFixture(restartedScope, {
+      onPausedRootRequest: (watermark) => observedAfterRestart.push(watermark),
+    });
+    await inspectStartupHydration({ state: restartedFixture.state });
     expect(
-      await new ContainerSyncWatermarkRepository(execSql).loadWatermark(
-        containerParentSyncLane(pausedRootId),
+      restartedFixture.state.containerParentIdsNeedingHydration.has(
+        pausedRootId,
       ),
-    ).toEqual(watermarkAfterSubfolder);
+    ).toBe(true);
+
+    await hydrateRemoteContainers({
+      host: restartedFixture.host,
+      state: restartedFixture.state,
+    });
+    expect(observedAfterRestart).toEqual([null]);
+    expect(restartedFixture.state.containersById.has(missedSubfolderId)).toBe(
+      true,
+    );
+    expect(await hasPendingOrganizationSyncResumeResets(execSql)).toBe(false);
+
+    // 4. Subsequent routine crawl uses the saved watermark normally.
+    observedAfterRestart.length = 0;
+    await hydrateRemoteContainers({
+      host: restartedFixture.host,
+      state: restartedFixture.state,
+    });
+    expect(observedAfterRestart).toEqual([watermarkAfterSubfolder]);
+  });
+});
+
+test("re-pausing and re-resuming during an in-flight resume crawl preserves the newer resume reset", async () => {
+  await withTestExecSql("paused-org-resume-cas", async (execSql) => {
+    const scope = createDomainScope();
+    const pauses = getOrCreateOrganizationSyncPauses(scope);
+    await pauses.replace(execSql, ["org-cas"]);
+    await pauses.replace(execSql, []);
+    const firstSnapshot = new Map(pauses.pendingResumeResets());
+    expect(firstSnapshot.size).toBe(1);
+
+    // Pause and resume again while the first crawl is in flight.
+    await pauses.replace(execSql, ["org-cas"]);
+    expect(pauses.pendingResumeResets().size).toBe(0);
+    await pauses.replace(execSql, []);
+    const secondSnapshot = new Map(pauses.pendingResumeResets());
+    expect(secondSnapshot.get("org-cas")).not.toBe(
+      firstSnapshot.get("org-cas"),
+    );
+
+    // Clearing the stale snapshot must not erase the newer resume's marker.
+    await pauses.clearResumeResets(execSql, firstSnapshot);
+    expect(await hasPendingOrganizationSyncResumeResets(execSql)).toBe(true);
+    expect(pauses.pendingResumeResets().get("org-cas")).toBe(
+      secondSnapshot.get("org-cas"),
+    );
+
+    await pauses.clearResumeResets(execSql, secondSnapshot);
+    expect(await hasPendingOrganizationSyncResumeResets(execSql)).toBe(false);
   });
 });

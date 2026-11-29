@@ -1,18 +1,13 @@
 import { expect, test } from "bun:test";
 import { db } from "@tearleads/api-shared/postgres";
-import {
-  containerKeyEpochs,
-  containerKeyWraps,
-  containerMetadataDocuments,
-  purgedDocumentPeerOwners,
-} from "@tearleads/api-shared/schema";
+import { purgedDocumentPeerOwners } from "@tearleads/api-shared/schema";
 import { containerWrappingPublicKeyForTest } from "@tearleads/crypto/container-wrapping-test-fixtures";
 import { createTestUser } from "@tearleads/test-utils";
 import {
   DOCUMENT_SYNC_ERROR_CODES,
   isContainerMutationResponse,
 } from "@tearleads/validators/response";
-import { eq, inArray } from "drizzle-orm";
+import { eq } from "drizzle-orm";
 import { authenticate } from "../../../test/helpers/authenticate";
 import {
   buildMetadataDocumentCreateRequest,
@@ -39,7 +34,6 @@ import {
   peerSpan,
 } from "../../../test/helpers/documentPeerOwnership";
 import { createSignedDocumentSyncRequest } from "../../../test/helpers/documentUpdateRequests";
-import { createChildContainer } from "../../../test/helpers/keyingWriterProjectionChild";
 import {
   accessManifestFromContainerResponse,
   asVerifiedContainerManifest,
@@ -48,8 +42,6 @@ import {
   kekStateFromContainerResponse,
   type StoredRootFixture,
 } from "../../../test/helpers/keyingWriterProjectionKit";
-import { getDefaultOrganizationId } from "../../../test/helpers/organizationMembership";
-import { registerAndAuthenticateUsers } from "../../../test/helpers/principalPolicyReadFixtures";
 import { principalPolicyRefs } from "../../../test/helpers/principalPolicyRefs";
 import {
   purgeOrganization,
@@ -60,6 +52,7 @@ import { registerUser } from "../../../test/helpers/registerUser";
 import { postDocumentSync } from "../../../test/helpers/staleBundleHealKit";
 import { withStoredContainerMutation } from "../../../test/helpers/storedContainerMutation";
 import { routeApp } from "../../routeApp";
+import { PURGED_DOCUMENT_ID_RESERVED } from "../../workflows/billing/purgedObjectReservations";
 import { deleteContainer } from "../../workflows/containers/deleteContainer";
 
 async function shareRoot(
@@ -358,78 +351,98 @@ test("recovering a purged folder with metadata document restores purged_document
   });
 }, 60_000);
 
-test("organization billing purge clears and reserves deleted containers so offline owner recovery succeeds", async () => {
+test("uncreated recovered metadata doc blocks non-owner lazy create and cleans up on container delete", async () => {
   const owner = createTestUser();
-  await registerAndAuthenticateUsers(owner);
-  const ownerOrgId = await getDefaultOrganizationId(owner.userId);
-  const ownerRoot = await bootstrapRoot(owner);
-
-  const child = await createChildContainer({
-    parent: ownerRoot,
-    signer: owner,
-  });
-  const deletedContainerId = child.containerKek.containerId;
-  const deletedMetadataDocumentId = (
-    child.accessManifest.state as { metadataDocumentId?: string }
-  ).metadataDocumentId;
-  if (!deletedMetadataDocumentId) {
-    throw new Error("Expected metadataDocumentId");
+  const writer = createTestUser();
+  for (const user of [owner, writer]) {
+    await registerUser(user);
+    await authenticate(user);
   }
 
-  await deleteContainer(db, {
-    containerId: deletedContainerId,
-    userId: owner.userId,
+  const initialRoot = await shareRoot(
+    await bootstrapRoot(owner),
+    owner,
+    writer,
+  );
+  const originalOrgId = asVerifiedContainerManifest(initialRoot.bundle).state
+    .organizationId;
+
+  const folderId = crypto.randomUUID();
+  const metadataDocId = crypto.randomUUID();
+  const createdBefore = await createFolderWithMetadata({
+    containerId: folderId,
+    metadataDocumentId: metadataDocId,
+    owner,
+    root: initialRoot,
   });
-  await purgeOrganization(ownerOrgId);
+  const bobSync = await syncMetadataPeerSpan({
+    created: createdBefore.createdMetadata,
+    folderId,
+    folderManifestHash: createdBefore.folderManifestHash,
+    peerId: "7373",
+    start: 0,
+    end: 3,
+    root: initialRoot,
+    user: writer,
+  });
+  expect(bobSync.status).toBe(200);
 
-  const orphanedEpochs = await db
-    .select({ id: containerKeyEpochs.id })
-    .from(containerKeyEpochs)
-    .where(eq(containerKeyEpochs.containerId, deletedContainerId));
-  expect(orphanedEpochs).toEqual([]);
-  const orphanedWraps =
-    orphanedEpochs.length === 0
-      ? []
-      : await db
-          .select({ id: containerKeyWraps.id })
-          .from(containerKeyWraps)
-          .where(
-            inArray(
-              containerKeyWraps.containerKeyEpochId,
-              orphanedEpochs.map((epoch) => epoch.id),
-            ),
-          );
-  expect(orphanedWraps).toEqual([]);
-  const orphanedBindings = await db
-    .select({ containerId: containerMetadataDocuments.containerId })
-    .from(containerMetadataDocuments)
-    .where(eq(containerMetadataDocuments.containerId, deletedContainerId));
-  expect(orphanedBindings).toEqual([]);
-
-  expect(
-    await reservationsOf([deletedContainerId, deletedMetadataDocumentId]),
-  ).toEqual(
-    [
-      `container:${deletedContainerId} ${owner.userId} ${ownerOrgId}`,
-      `document:${deletedMetadataDocumentId} ${owner.userId} ${ownerOrgId}`,
-    ].sort(),
+  await purgeOrganization(originalOrgId);
+  await replacePurgedOrganization(owner, originalOrgId);
+  const replacementRoot = await shareRoot(
+    await bootstrapRoot(owner),
+    owner,
+    writer,
   );
 
-  await replacePurgedOrganization(owner, ownerOrgId);
-  const replacementRoot = await bootstrapRoot(owner);
-  const recreateBody = await buildChildCreateRequest({
-    containerId: deletedContainerId,
-    metadataDocumentId: deletedMetadataDocumentId,
+  // Owner recreates only the container first; its metadata document reservation stays.
+  const folderReq = await buildChildCreateRequest({
+    containerId: folderId,
+    metadataDocumentId: metadataDocId,
     root: replacementRoot,
     signer: owner,
   });
-  const recreateResp = await routeApp.request("/containers", {
+  const folderRes = await routeApp.request("/containers", {
     method: "POST",
     headers: {
       Authorization: `Bearer ${owner.token}`,
       "Content-Type": "application/json",
     },
-    body: JSON.stringify(recreateBody),
+    body: JSON.stringify(folderReq),
   });
-  expect(recreateResp.status).toBe(200);
+  expect(folderRes.status).toBe(200);
+  expect(await reservationsOf([folderId, metadataDocId])).toEqual([
+    `document:${metadataDocId} ${owner.userId} ${originalOrgId}`,
+  ]);
+
+  // A shared writer cannot lazily create the reserved metadata document ahead
+  // of the recovery owner and bypass purged_document_peer_owners restoration.
+  const writerMetaReq = await buildMetadataDocumentCreateRequest({
+    containerId: folderId,
+    containerRequest: folderReq,
+    parent: replacementRoot.bundle,
+    signer: writer,
+  });
+  const writerMetaRes = await routeApp.request("/documents", {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${writer.token}`,
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify(writerMetaReq),
+  });
+  expect(writerMetaRes.status).toBe(409);
+  expect(await writerMetaRes.json()).toMatchObject({
+    error: PURGED_DOCUMENT_ID_RESERVED,
+  });
+
+  // Deleting the folder before its metadata document exists cleans up both
+  // the unconsumed document reservation and snapshotted peer owners.
+  await deleteContainer(db, { containerId: folderId, userId: owner.userId });
+  expect(await reservationsOf([folderId, metadataDocId])).toEqual([]);
+  const remainingPeers = await db
+    .select()
+    .from(purgedDocumentPeerOwners)
+    .where(eq(purgedDocumentPeerOwners.documentId, metadataDocId));
+  expect(remainingPeers).toEqual([]);
 }, 60_000);

@@ -1,6 +1,9 @@
 import { createContainerChildIndex } from "./lanes/childIndex";
 import { createContainerParentHydrationQueue } from "./lanes/parentLaneQueue";
-import { loadPausedContainerFilter } from "./remoteContainers/organizationSyncPauseFilter";
+import {
+  loadOrganizationSyncPausesForHydration,
+  loadPausedContainerFilter,
+} from "./remoteContainers/organizationSyncPauseFilter";
 import {
   canHydrateRemoteContainers,
   hydrateContainerParentLanes,
@@ -11,6 +14,7 @@ import {
   sessionRootChildLaneNeedsVerification,
 } from "./rootFold/reconciliationTargets";
 import type {
+  HydrationOutcome,
   QueueContainerParentLane,
   ReconnectCrawl,
   RemoteContainerHydrationHost,
@@ -86,6 +90,67 @@ async function resolveForcedVerificationListings(
 // Distinct correlation IDs prevent an acknowledged crawl joining an older in-flight HTTP listing.
 let reconnectSequence = 0;
 
+async function snapshotOwedResumeResets(
+  state: RemoteContainerHydrationState,
+  reconnect: ReconnectCrawl | undefined,
+  isCurrent: (() => boolean) | undefined,
+): Promise<{
+  readonly clear: () => Promise<void>;
+  readonly owed: boolean;
+} | null> {
+  if (reconnect) {
+    return { clear: async () => undefined, owed: false };
+  }
+  const syncPauses = await loadOrganizationSyncPausesForHydration(state);
+  if (!canHydrateRemoteContainers(state) || isCurrent?.() === false) {
+    return null;
+  }
+  const snapshot = new Map(syncPauses.pendingResumeResets());
+  return {
+    clear: async () => {
+      await syncPauses.clearResumeResets(
+        state.runtime.infra.execSql,
+        snapshot,
+        { stillCurrent: isCurrent },
+      );
+    },
+    owed: snapshot.size > 0,
+  };
+}
+
+function createDiscoveredParentLaneQueuer(input: {
+  readonly containerIdsBeforeHydration: ReadonlySet<string>;
+  readonly followAll: boolean;
+  readonly queueParentLane: QueueContainerParentLane;
+}): QueueContainerParentLane {
+  return (containerId) => {
+    if (
+      input.followAll ||
+      (containerId !== null &&
+        !input.containerIdsBeforeHydration.has(containerId))
+    ) {
+      input.queueParentLane(containerId);
+    }
+  };
+}
+
+function recordReconnectHydrationOutcome(input: {
+  readonly manualError: Error | undefined;
+  readonly outcome: HydrationOutcome;
+  readonly reconnect: ReconnectCrawl | undefined;
+  readonly resetAllLaneWatermarks: boolean | undefined;
+  readonly state: RemoteContainerHydrationState;
+}): void {
+  if (!input.reconnect?.isCurrent() || !canHydrateRemoteContainers(input.state))
+    return;
+  const manualRejection = input.resetAllLaneWatermarks
+    ? input.manualError
+    : undefined;
+  input.reconnect.record(input.outcome, manualRejection);
+  // A manual refresh sharing this crawl observes the error it would receive on its own.
+  if (manualRejection) throw manualRejection;
+}
+
 export async function hydrateRemoteContainers(input: {
   followDiscoveredParentLanes?: boolean | undefined;
   host: RemoteContainerHydrationHost;
@@ -102,11 +167,11 @@ export async function hydrateRemoteContainers(input: {
     return 0;
   }
 
-  const forcedListings = await resolveForcedVerificationListings(
-    state,
-    input.isCurrent,
-  );
-  if (!forcedListings) return 0;
+  const [forcedListings, resumeResets] = await Promise.all([
+    resolveForcedVerificationListings(state, input.isCurrent),
+    snapshotOwedResumeResets(state, input.reconnect, input.isCurrent),
+  ]);
+  if (!forcedListings || !resumeResets) return 0;
 
   const seenContainerObservations = new Map<string, string>();
   const containerIdsBeforeHydration = new Set(state.containersById.keys());
@@ -116,21 +181,18 @@ export async function hydrateRemoteContainers(input: {
       containerIds: state.containersById.keys(),
       forceFullChildParentId: forcedListings.forceFullChildParentId,
       forceFullRootListing: forcedListings.forceFullRootListing,
-      parentIds: input.parentIds,
-      resetAllLaneWatermarks: input.resetAllLaneWatermarks,
+      parentIds: resumeResets.owed ? undefined : input.parentIds,
+      resetAllLaneWatermarks: input.resetAllLaneWatermarks || resumeResets.owed,
       resetRootLaneWatermark: input.resetRootLaneWatermark,
     });
   // Follow child lanes during an explicit recursive crawl or for containers first
   // discovered in this pass. The latter lets a newly authorized root populate its
   // descendants immediately, while routine ticks keep known subtrees cache-first.
-  const queueDiscoveredParentLane: QueueContainerParentLane = (containerId) => {
-    if (
-      input.followDiscoveredParentLanes ||
-      (containerId !== null && !containerIdsBeforeHydration.has(containerId))
-    ) {
-      queueParentLane(containerId);
-    }
-  };
+  const queueDiscoveredParentLane = createDiscoveredParentLaneQueuer({
+    containerIdsBeforeHydration,
+    followAll: Boolean(input.followDiscoveredParentLanes || resumeResets.owed),
+    queueParentLane,
+  });
   let manualError: Error | undefined;
   const result = await hydrateContainerParentLanes({
     reconnect: input.reconnect && {
@@ -149,12 +211,16 @@ export async function hydrateRemoteContainers(input: {
     unmarkSkippedParentLane,
   });
   const { changedCount } = result;
+  const complete =
+    result.outcome === "complete" &&
+    canHydrateRemoteContainers(state) &&
+    input.isCurrent?.() !== false;
+  if (complete && resumeResets.owed) {
+    await resumeResets.clear();
+  }
   await finishRemoteHydration({
     changedCount,
-    complete:
-      result.outcome === "complete" &&
-      canHydrateRemoteContainers(state) &&
-      input.isCurrent?.() !== false,
+    complete,
     containerIdsBeforeHydration,
     host,
     isCurrent: input.isCurrent,
@@ -162,13 +228,12 @@ export async function hydrateRemoteContainers(input: {
     seenContainerObservations,
     state,
   });
-  if (input.reconnect?.isCurrent() && canHydrateRemoteContainers(state)) {
-    const manualRejection = input.resetAllLaneWatermarks
-      ? manualError
-      : undefined;
-    input.reconnect.record(result.outcome, manualRejection);
-    // A manual refresh sharing this crawl observes the error it would receive on its own.
-    if (manualRejection) throw manualRejection;
-  }
+  recordReconnectHydrationOutcome({
+    manualError,
+    outcome: result.outcome,
+    reconnect: input.reconnect,
+    resetAllLaneWatermarks: input.resetAllLaneWatermarks,
+    state,
+  });
   return changedCount;
 }

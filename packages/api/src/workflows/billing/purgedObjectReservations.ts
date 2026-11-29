@@ -225,3 +225,24 @@ export async function releasePurgedObjectReservation(
       ),
     );
 }
+
+/**
+ * Discards any unconsumed purged-document recovery state when a recovered
+ * container is deleted before its metadata document is ever created.
+ */
+export async function discardPurgedDocumentRecoveryState(
+  executor: DatabaseTransaction,
+  documentId: string,
+): Promise<void> {
+  await executor
+    .delete(purgedObjectReservations)
+    .where(
+      and(
+        eq(purgedObjectReservations.objectKind, "document"),
+        eq(purgedObjectReservations.objectId, documentId),
+      ),
+    );
+  await executor
+    .delete(purgedDocumentPeerOwners)
+    .where(eq(purgedDocumentPeerOwners.documentId, documentId));
+}

@@ -104,10 +104,15 @@ async function readCreateIdEvidence(
  *
  * An id an organization purge freed is held for that organization's owner,
  * so only `requesterUserId` as that owner may create the container or bind the
- * metadata id, and doing so consumes the reservation: from then on the
- * container's head or the binding guards the id. The mutation read the
- * container's head as absent in an earlier statement, after any purge of it
- * committed, so this later statement sees that purge's reservation.
+ * metadata id. Container creation consumes only the container reservation:
+ * the container's head guards the container id from then on, while the
+ * document reservation stays until the recovery owner creates the metadata
+ * document (restoring snapshotted pre-purge peer owners atomically and
+ * preventing another writer from lazily creating it first). Deleting the
+ * container before its metadata document exists discards the unconsumed
+ * document recovery state. The mutation read the container's head as absent in
+ * an earlier statement, after any purge of it committed, so this later
+ * statement sees that purge's reservation.
  */
 export async function assertContainerCreateIdsAvailable(
   executor: DatabaseTransaction,
