@@ -1,18 +1,21 @@
 ---
 name: protocol-security-audit
-description: Audit the client-sdk ↔ API trust boundary in both directions in small resumable batches, with independent probe verification, read-only TLA+ model auditing and recommendations, and a GitHub issue report. Use for a requested protocol security or sync-integrity audit, not a single-diff review.
+description: Audit the client-sdk ↔ API trust boundary and end-to-end data integrity in all directions in small resumable batches, with independent probe verification, read-only TLA+ model auditing and recommendations, and a GitHub issue report. Use for a requested protocol security, sync-integrity, or data-integrity audit, not a single-diff review.
 ---
 
 # Protocol Security Audit
 
-This batching policy is specific to Claude usage windows. The Codex copy in
-`.agents/skills/protocol-security-audit` intentionally retains its existing
-execution flow. The two trust invariants, no-brick rule, and severity rubric
-remain unchanged.
+This batching policy is specific to Claude usage windows. The shared copy in
+`.agents/skills/protocol-security-audit` (used by Codex, Antigravity,
+OpenCode, and Hermes) intentionally retains its full-scope execution flow.
+The three trust and data-integrity invariants (A, B, C), parity definition,
+bug-class checklist, no-brick rule, and severity rubric remain shared across
+both trees.
 
-Audit the Tearleads protocol boundary between `packages/client-sdk` and
-`packages/api`, including `packages/crypto`, `packages/api-client`, and the
-backup paths in `packages/app`, against two invariants:
+Audit the Tearleads protocol boundary and data-integrity guarantees across
+`packages/client-sdk`, `packages/api`, `packages/crypto`, `packages/validators`,
+`packages/api-client`, `packages/sqlite-worker`, and the backup paths in
+`packages/app`, against three invariants:
 
 - **A. An honest client detects a dishonest API.** Server data that drives
   decryption, recipient wrapping, signing, local deletion or overwrite,
@@ -21,10 +24,17 @@ backup paths in `packages/app`, against two invariants:
 - **B. An honest API detects a dishonest or misconfigured client.** The API
   rejects submissions that are unauthorized, malformed, or that honest clients
   would later refuse.
+- **C. Data integrity holds across storage, concurrency, recovery, and local
+  caches.** Committed state is never silently dropped, duplicated, corrupted,
+  wedged, or left split-brained by failed or timed-out transactions, cross-tab
+  or concurrent process races, backup/restore, purge/reset/recreate, cache
+  poisoning, missing realtime invalidation hints, or unhandled state-machine
+  refusals.
 
 A **parity** gap, where the API accepts what honest client verifiers refuse,
-breaks both invariants at once and violates the no-brick invariant. Parity gaps
-have produced the most severe past findings, so hunt for them first.
+breaks invariants A and B at once and violates the no-brick invariant. Parity
+gaps and silent data-integrity corruption have produced the most severe past
+findings, so hunt for them first.
 
 The completed audit delivers a verified findings report, including an audit
 of the existing TLA+ models and recommendations to fix or augment them, and a
@@ -159,7 +169,7 @@ Auditors over-report and mislabel reachability. Nothing reaches the confirmed
 findings on an auditor's word alone. Verify at most two distinct candidate
 root causes per default batch; preserve the rest as pending for resume.
 
-- Work High and parity findings first.
+- Work High, parity, and data-integrity (C) findings first.
 - Re-read the cited code on the real production call path. Confirm option
   defaults at the call site, not only in the helper; an omitted option such as
   `authorizationMembership` silently takes the verifier's default.
@@ -167,10 +177,14 @@ root causes per default batch; preserve the rest as pending for resume.
   guard gap is reachable by honest use only if the SDK never avoids it. For
   example, the SDK delete path does not revoke grants first.
 - Prefer a runtime probe. Write it in the durable per-work-item audit directory,
-  import repository modules by absolute path, and run
+  import repository modules by absolute path, `cd` into the owning package
+  directory, and run
   `<repo-root>/node_modules/.bin/agent-tool run -- bun test <absolute path>`
-  from the owning package directory so workspace imports resolve. Reuse
-  the `packages/crypto/src/keying/**/*.testFixtures.ts` modules and
+  so workspace imports and package-local `bunfig.toml` preloads (such as PGlite
+  schema setup in `packages/api`) resolve cleanly. Avoid
+  `bun run --cwd <pkg> test` for single-file probes, which runs the package's
+  full `"test"` script.
+  Reuse the `packages/crypto/src/keying/**/*.testFixtures.ts` modules and
   `packages/client-sdk/test/helpers/`. Never add probe files to the checkout.
   Re-run an auditor's probe yourself and read what it asserts: a probe that
   calls a helper directly proves less than one that drives the production
@@ -202,12 +216,15 @@ Label each surviving finding:
 
 Severity:
 
-- **High:** permanent lockout of shared data reachable by honest use or by any
-  single writer, or a key wrapped for an unauthorized recipient.
-- **Medium:** data loss, confidentiality steering that needs a malicious
-  server, or lockout with a narrow trigger.
-- **Low:** metadata leaks, incident-ledger integrity, or attacks that need a
-  malicious server plus a colluding member.
+- **High:** permanent lockout, cross-tab or transaction split-brain, or silent
+  corruption/loss of committed shared or local data reachable by honest use or
+  by any single writer, or a key wrapped for an unauthorized recipient.
+- **Medium:** scoped data loss, silent drop, split-brain, or sync wedge with a
+  narrow trigger or needing a malicious server, confidentiality steering or
+  cache poisoning that needs a malicious server, or lockout with a narrow
+  trigger.
+- **Low:** metadata or sibling-identifier leaks, incident-ledger integrity, or
+  attacks that need a malicious server plus a colluding member.
 
 A key wrapped for an unauthorized recipient is High even when it needs only a
 malicious server, as in #2158. It drops to Low when a colluding member must
@@ -253,7 +270,7 @@ issue and receipt URLs in the checkpoint or durable notes.
    path and exact `/protocol-security-audit resume <path>` command.
 2. Once coverage and verification are complete, draft the issue from
    [`references/issue-template.md`](references/issue-template.md) in the
-   audit directory. Group findings by invariant (parity, A, B) and severity;
+   audit directory. Group findings by invariant (Parity, A, B, C) and severity;
    include labels, evidence, TLA+ status, and fix order. Only the coordinator
    may publish: after confirmation, or if the user asked for an issue, create
    it with `gh issue create --label bug --title "<title>" --body-file <path>`.

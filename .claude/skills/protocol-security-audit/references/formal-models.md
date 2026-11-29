@@ -51,8 +51,11 @@ Defects that earlier audits found, worth checking on every model:
 - Trace projections that replay only some verifier entry points. List the
   production verifier calls and options they skip.
 - Assumptions stated only implicitly, such as "anything the API commits,
-  clients accept". State them as boundaries, because parity findings live
+  clients accept" or "owner and sender tabs observe timeouts identically".
+  State them as boundaries, because parity and data-integrity findings live
   there.
+- State-machine no-op refusals where a coded error leaves an active workflow in
+  the same state, causing an unbounded retry loop or silent drop.
 
 ## Run existing checks
 
@@ -97,7 +100,10 @@ Model-shaped findings change which behaviors are allowed over time:
   race or a deleted row whose head remains current;
 - ordering and monotonicity, such as checkpoints, rollback of a slot or head,
   or adoption of a pending write;
-- recovery reachability, such as keyrings, rewraps, and stale bundles.
+- recovery reachability, such as keyrings, rewraps, and stale bundles;
+- data-integrity state machines, such as cross-tab connection/timeout/port
+  retirement, transaction rollback and cache invalidation, purge/restore/reset
+  atomicity, staged-baseline refusal handling, and realtime budget admission.
 
 Not model-shaped: byte canonicalization, hashing and sort order, cryptographic
 primitive use, schema validation, and authorization leaks with no state
