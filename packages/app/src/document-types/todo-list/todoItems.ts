@@ -28,6 +28,19 @@ export interface TodoItem extends TrackerRow {
   text: string;
 }
 
+// A cell's verified writer is known only for its stored value: a cell still
+// being saved shows no writer, never the previous value's.
+function settledFieldEditors(
+  row: DocumentRow,
+  read: (field: string) => string,
+): Record<string, string | null> {
+  const editors = { ...row.fieldEditors };
+  for (const field of Object.values(TODO_ITEM_FIELDS)) {
+    if (read(field) !== (row.fields[field] ?? "")) editors[field] = null;
+  }
+  return editors;
+}
+
 function toTodoItems(
   rows: ReadonlyArray<DocumentRow>,
   readCell: ReadTrackerRowCell,
@@ -39,6 +52,7 @@ function toTodoItems(
     const repeat = read(TODO_ITEM_FIELDS.repeat);
     return {
       ...trackerRowMetadata(row),
+      fieldEditors: settledFieldEditors(row, read),
       assignee: read(TODO_ITEM_FIELDS.assignee).trim(),
       completed: completedAt.trim().length > 0,
       completedAt,

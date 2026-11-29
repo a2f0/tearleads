@@ -65,8 +65,10 @@ export function todoRepeatPatch(
  * open subtasks with it, so no open work hides in the Done section. A
  * recurring item is never "done": completing it moves its due date to the
  * next occurrence, records the completion, and reopens its subtasks for the
- * next round. Two peers completing the same occurrence at once write the same
- * next due date, so the item still advances once.
+ * next round. Two peers completing the same occurrence on the same local day
+ * write the same next due date, so the item still advances once; peers on
+ * different local days (time zones, either side of midnight) can compute
+ * different dates, and the later write wins.
  */
 export function planToggleCompletion(
   model: TodoListModel,

@@ -132,7 +132,9 @@ test("a failed roster read leaves only the viewer and reports it", async () => {
 });
 
 test("a read-model revision keeps the loaded roster until the reload lands", async () => {
-  install({ directory: Promise.resolve(directoryAndGroups(true)) });
+  const { list } = install({
+    directory: Promise.resolve(directoryAndGroups(true)),
+  });
   let demand: ReturnType<
     typeof ReadModelDemand.useOrganizationReadModelDemand
   > = { projection: null, revision: 0, scope: null };
@@ -149,5 +151,7 @@ test("a read-model revision keeps the loaded roster until the reload lands", asy
     ME,
     ADA,
   ]);
-  await waitFor(() => expect(view.result.current.loaded).toBe(true));
+  // The reload from the revision's projection lands, names read again.
+  await waitFor(() => expect(list).toHaveBeenCalledTimes(2));
+  expect(view.result.current.labelFor(ADA)).toBe("Ada Lovelace");
 });

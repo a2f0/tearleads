@@ -4,6 +4,7 @@ import {
   type TodoItemLabels,
   todoItemCompletion,
 } from "./todoItemPresentation";
+import { buildTodoListModel } from "./todoItems";
 import { todoModel, todoRow } from "./todoRows.testUtils";
 
 const ADA = "00000000-0000-4000-8000-00000000000b";
@@ -62,4 +63,20 @@ test("a recurring item shows when it was last done, and by whom", () => {
       {},
     ),
   ).toBeNull();
+});
+
+test("a completion still being saved names nobody yet", () => {
+  // Ada reopened the item; this viewer's check-off has not landed.
+  const row = todoRow(
+    "a",
+    { completedAt: "", order: "V", text: "Buy milk" },
+    { [TODO_ITEM_FIELDS.completedAt]: "peer-ada" },
+  );
+  const staged = (_id: string, field: string, value: string) =>
+    field === TODO_ITEM_FIELDS.completedAt ? AT : value;
+  const item = buildTodoListModel([row], staged, "manual").itemsById.get("a");
+  if (!item) throw new Error("expected the item");
+  expect(todoItemCompletion(item, labels)).toMatch(
+    /^Completed \d{4}-\d{2}-\d{2} \d{2}:\d{2}$/u,
+  );
 });

@@ -58,9 +58,11 @@ export function useTodoListController(input: {
   initialEditing?: boolean | undefined;
 }) {
   const [sortMode, setSortMode] = useState<TodoSortMode>("manual");
-  const [mineOnly, setMineOnly] = useState(false);
+  const [mineChosen, setMineOnly] = useState(false);
   const todo = useTodoListDocument(sortMode);
   const { applyWrites, canWrite, currentAuthorId, model } = todo;
+  // "Assigned to me" needs a "me": signed out, the filter is off.
+  const mineOnly = mineChosen && currentAuthorId !== null;
   const assignees = useTodoAssigneeRoster(currentAuthorId);
   const isEditing = useListEditing(canWrite, todo.ready, input.initialEditing);
   const [view, dispatch] = useTodoListView(canWrite, model);
