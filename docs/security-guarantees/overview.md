@@ -100,9 +100,10 @@ binds only to its own user's create. Transactions recheck the durable binding.
 
 ## Recovery Key Disclosure
 
-Identity Manager's recovery QR, like the printed recovery key, contains the
-plaintext recovery phrase. It is generated and decoded locally, with the same
-acknowledgement as revealing the phrase. In Identity Manager, scanning stages a
+The recovery QR (in Identity Manager and the Pair Device system tray app), like
+the printed recovery key, contains the plaintext recovery phrase. It is
+generated and decoded locally, with the same acknowledgement as revealing the
+phrase. In Identity Manager, scanning stages a
 validated phrase for the existing restore/login flow. During onboarding, a
 device with no identity has nothing a restore could replace, so a validated
 scan restores at once, from the first valid recovery QR the live camera reads,

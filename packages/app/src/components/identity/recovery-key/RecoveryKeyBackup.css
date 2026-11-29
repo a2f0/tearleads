@@ -17,22 +17,6 @@
   display: contents;
 }
 
-.recovery-key-qr {
-  display: grid;
-  gap: var(--space-sm);
-  min-width: 0;
-}
-
-/* White quiet zone required for QR scanners on Dark and Dusk surfaces. */
-.recovery-key-qr-image {
-  display: block;
-  width: min(20rem, 100%);
-  height: auto;
-  padding: var(--space-xs);
-  border-radius: var(--app-radius-control);
-  background: white;
-}
-
 /* The actions read as a menu, not a row of framed buttons: one borderless row
  * per action, a glyph and a short label, with the window toolbar's hover. The
  * rows are list rows (MiniAppRowButton), so they share that surface's hover and

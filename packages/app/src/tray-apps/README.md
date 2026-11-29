@@ -24,9 +24,13 @@ switch. This folder supplies the apps:
 - [`AppSystemTray.tsx`](AppSystemTray.tsx) — the tray the windowed footer and
   routed taskbar render, with a Settings item in each app's menu.
 - One folder per tray app: [`theme/`](theme/),
-  [`navigation-mode/`](navigation-mode/), [`sync-status/`](sync-status/), and
-  [`network-control/`](network-control/). Enable **Network Control** in Settings
-  to force the current pane online or offline, or restore automatic detection.
+  [`navigation-mode/`](navigation-mode/), [`pair-device/`](pair-device/),
+  [`sync-status/`](sync-status/), and [`network-control/`](network-control/).
+  **Pair Device** reveals the active identity's recovery QR code behind the
+  same typed acknowledgement and privacy-hide guards as Identity Manager, and
+  hides when no unlocked seed-backed identity is ready. Enable
+  **Network Control** in Settings to force the current pane online or offline,
+  or restore automatic detection.
 
 ## Layout standard
 

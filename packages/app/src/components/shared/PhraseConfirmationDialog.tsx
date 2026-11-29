@@ -26,6 +26,8 @@ interface PhraseConfirmationDialogProps {
   /** Label of the submit button, enabled only once `phrase` is typed. */
   readonly confirmLabel: string;
   readonly isOpen: boolean;
+  /** Backdrop stacking layer; defaults to `raised` inside a pane or window. */
+  readonly layer?: "raised" | "viewport" | undefined;
   readonly onCancel: () => void;
   readonly onConfirm: () => void;
   /**
@@ -41,6 +43,7 @@ function PhraseConfirmationDialogContent({
   busy = false,
   error,
   confirmLabel,
+  layer = "raised",
   onCancel,
   onConfirm,
   phrase,
@@ -71,7 +74,7 @@ function PhraseConfirmationDialogContent({
   };
 
   return (
-    <MiniAppModalBackdrop layer="raised" role="presentation">
+    <MiniAppModalBackdrop layer={layer} role="presentation">
       <MiniAppModalPanel
         role="dialog"
         aria-labelledby={titleId}

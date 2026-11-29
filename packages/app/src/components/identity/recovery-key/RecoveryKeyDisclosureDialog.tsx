@@ -7,10 +7,12 @@ import {
 } from "./recoveryKeyDisclosure";
 
 export function RecoveryKeyDisclosureDialog({
+  layer = "raised",
   onCancel,
   onConfirm,
   pendingDisclosure,
 }: {
+  readonly layer?: "raised" | "viewport" | undefined;
   readonly onCancel: () => void;
   readonly onConfirm: () => void;
   readonly pendingDisclosure: RecoveryKeyDisclosure | null;
@@ -31,6 +33,7 @@ export function RecoveryKeyDisclosureDialog({
       key={pendingDisclosure}
       confirmLabel={disclosureCopy.confirmLabel}
       isOpen
+      layer={layer}
       onCancel={onCancel}
       onConfirm={onConfirm}
       phrase={RECOVERY_KEY_ACKNOWLEDGEMENT_PHRASE}
