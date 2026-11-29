@@ -6,16 +6,19 @@ import {
   type SetStateAction,
   useContext,
   useLayoutEffect,
+  useRef,
   useState,
 } from "react";
 
 /**
  * What a host's status bar shows for its content: `null` while nothing has
  * claimed the bar, otherwise the claimant's `content`, which may itself be
- * empty. A claimed bar keeps its height either way.
+ * empty. A claimed bar keeps its height either way. `owner` identifies the
+ * claimant, so only its own release clears the bar.
  */
 export type WindowStatusBarRegistration = {
   readonly content: ReactNode;
+  readonly owner: object;
 } | null;
 
 type SetWindowStatusBarRegistration = Dispatch<
@@ -63,14 +66,19 @@ export function useWindowStatusBarRegistration(): WindowStatusBarRegistration {
  * host's chrome, outside the app's own boundary, so it must not read context
  * that only the app's content tree provides. Outside a host this is inert.
  *
+ * The latest claimant shows its content. A claimant's release clears the bar
+ * only while the claim is still its own, so one claimant unmounting never
+ * clears another's.
+ *
  * Registering in layout effects puts the bar on screen in the same frame as
  * the content that claims it, instead of a frame later.
  */
 export function useWindowStatusBar(content: ReactNode): void {
   const setRegistration = useContext(SetWindowStatusBarRegistrationContext);
+  const ownerRef = useRef<object>({});
 
   useLayoutEffect(() => {
-    setRegistration?.({ content });
+    setRegistration?.({ content, owner: ownerRef.current });
   }, [content, setRegistration]);
 
   // Releasing stays in its own effect so a content change swaps the content
@@ -79,6 +87,8 @@ export function useWindowStatusBar(content: ReactNode): void {
     if (!setRegistration) {
       return;
     }
-    return () => setRegistration(null);
+    const owner = ownerRef.current;
+    return () =>
+      setRegistration((current) => (current?.owner === owner ? null : current));
   }, [setRegistration]);
 }

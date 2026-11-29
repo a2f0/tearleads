@@ -108,7 +108,7 @@ test("the bar stays shown while claimed content changes, then releases", () => {
   expect(bar.querySelector(".window-statusbar-content")).toBeNull();
 });
 
-test("hiding a claimed bar keeps its message for assistive technology", () => {
+test("hiding a claimed bar drops its content but keeps its message", () => {
   const view = render(
     <ClaimedStatusBar
       content={<span>3 of 9</span>}
@@ -119,5 +119,34 @@ test("hiding a claimed bar keeps its message for assistive technology", () => {
 
   const bar = getBar(view.container);
   expect(bar.classList).toContain("window-statusbar--hidden");
+  expect(bar.querySelector(".window-statusbar-content")).toBeNull();
+  expect(bar.textContent).toBe("Moving window.");
   expect(view.getByRole("status").textContent).toBe("Moving window.");
+});
+
+// Stable content, so the remaining claimant does not re-register on rerender
+// and the test sees only what the other claimant's release does.
+const FIRST_CLAIM = <span>first</span>;
+const SECOND_CLAIM = <span>second</span>;
+
+function TwoClaimants({ showFirst }: { showFirst: boolean }) {
+  return (
+    <WindowStatusBarProvider>
+      {showFirst ? <Claimant content={FIRST_CLAIM} /> : null}
+      <Claimant content={SECOND_CLAIM} />
+      <WindowStatusBar />
+    </WindowStatusBarProvider>
+  );
+}
+
+test("one claimant's release leaves another claimant's bar alone", () => {
+  // The later claimant wins; the earlier one unmounting must not clear it.
+  const view = render(<TwoClaimants showFirst />);
+  const bar = getBar(view.container);
+  expect(bar.textContent).toBe("second");
+
+  view.rerender(<TwoClaimants showFirst={false} />);
+
+  expect(bar.classList).toContain("window-statusbar--shown");
+  expect(bar.textContent).toBe("second");
 });

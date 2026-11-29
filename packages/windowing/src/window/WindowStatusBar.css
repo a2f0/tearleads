@@ -47,9 +47,9 @@
 }
 
 /*
- * A collapsed bar (unclaimed, no message) and a hidden one (the user's choice)
- * keep the live region for assistive technology only. A hidden bar drops its
- * claimed content outright, so it is not read as part of the window either.
+ * A collapsed bar (unclaimed, no message) and a hidden one (the user's choice,
+ * which also drops its claimed content) keep the live region for assistive
+ * technology only.
  */
 .window-statusbar--collapsed,
 .window-statusbar--hidden {
@@ -60,8 +60,4 @@
   overflow: hidden;
   clip-path: inset(50%);
   white-space: nowrap;
-}
-
-.window-statusbar--hidden .window-statusbar-content {
-  display: none;
 }

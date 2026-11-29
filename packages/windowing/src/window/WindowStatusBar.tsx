@@ -41,13 +41,14 @@ export function WindowStatusBar({
    * `--window-bar-height` of `--color-muted` directly above the equally-muted
    * taskbar, reading as a dead grey band rather than window chrome.
    *
-   * Hiding the status bar hides only the visible band: the region stays mounted
-   * and the message stays in it, visually hidden, so announcements such as the
-   * keyboard move and resize instructions still reach assistive technology.
+   * Hiding the status bar drops the claimed content and hides the visible band,
+   * but the region stays mounted and the message stays in it, visually hidden,
+   * so announcements such as the keyboard move and resize instructions still
+   * reach assistive technology.
    */
   return (
     <div className={`window-statusbar window-statusbar--${state}`}>
-      {registration ? (
+      {registration && state !== "hidden" ? (
         <div className="window-statusbar-content">{registration.content}</div>
       ) : null}
       <div
