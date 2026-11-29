@@ -9,6 +9,7 @@ import {
   type ContainerKeyEpoch,
   type ContainerKeyWrap,
   type ContainerUserRecipientKey,
+  compareCanonicalStrings,
   computeAccessManifestHash,
   deriveContainerAccessManifest,
 } from "@tearleads/crypto";
@@ -78,7 +79,9 @@ function upsertContainerGrant(
       (existingGrant) => grantKey(existingGrant) !== grantKey(grant),
     ),
     grant,
-  ].sort((left, right) => grantKey(left).localeCompare(grantKey(right)));
+  ].sort((left, right) =>
+    compareCanonicalStrings(grantKey(left), grantKey(right)),
+  );
 }
 
 function referencedPrincipalKey(reference: {
@@ -116,7 +119,10 @@ function upsertReferencedPrincipalHead(
     ),
     reference,
   ].sort((left, right) =>
-    referencedPrincipalKey(left).localeCompare(referencedPrincipalKey(right)),
+    compareCanonicalStrings(
+      referencedPrincipalKey(left),
+      referencedPrincipalKey(right),
+    ),
   );
 }
 
@@ -259,8 +265,10 @@ export function shareManifestHistory(input: {
     input.targetManifest,
     ...input.targetKek.containerManifestHistory,
   ]) {
+    const state = readContainerState(bundle);
     if (
-      readContainerState(bundle).containerId === input.containerId &&
+      state.containerId === input.containerId &&
+      state.containerKeyEpochId === input.targetKek.containerKeyEpochId &&
       !byHash.has(bundle.manifestHash)
     ) {
       byHash.set(bundle.manifestHash, asContainerManifestBundle(bundle));
@@ -375,7 +383,7 @@ export function collectShareUserRecipientKeys(input: {
   }
 
   return [...userRecipientKeyByUserId.values()].sort((left, right) =>
-    left.userId.localeCompare(right.userId),
+    compareCanonicalStrings(left.userId, right.userId),
   );
 }
 

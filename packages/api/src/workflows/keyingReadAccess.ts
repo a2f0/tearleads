@@ -1,9 +1,10 @@
 import type { DatabaseSession } from "@tearleads/api-shared/postgres";
 import { attachmentBindings, blobs } from "@tearleads/api-shared/schema";
-import type {
-  DocumentLinkSetManifestState,
-  PrincipalPolicyAuthorization,
-  ReferencedPrincipalHead,
+import {
+  compareCanonicalStrings,
+  type DocumentLinkSetManifestState,
+  type PrincipalPolicyAuthorization,
+  type ReferencedPrincipalHead,
 } from "@tearleads/crypto";
 import type { ReferencedPrincipalStateResponse } from "@tearleads/validators/response";
 import { and, eq, isNull } from "drizzle-orm";
@@ -134,7 +135,10 @@ export function collectReferencedPrincipalsFromContainerAccess(
   }
 
   return Array.from(referencedPrincipalsByKey.values()).sort((left, right) =>
-    referencedPrincipalKey(left).localeCompare(referencedPrincipalKey(right)),
+    compareCanonicalStrings(
+      referencedPrincipalKey(left),
+      referencedPrincipalKey(right),
+    ),
   );
 }
 

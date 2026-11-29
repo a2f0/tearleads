@@ -261,20 +261,16 @@ function deriveContainerMoveManifestState(
     );
   }
 
-  // Descendants wrap to the published key without holding this container's
-  // material, so the epoch and its wrapping key must rotate together: reusing
-  // the predecessor's key under a new epoch would leave the retired holder able
-  // to open new child keys, and republishing a different key under an unchanged
-  // epoch would send descendants to a key the real KEK cannot open.
+  // Moving a container changes its ancestor inheritance boundary and commits
+  // rotation artifacts (`keyringHash`, `predecessorBridgeHash`), so every move
+  // must advance both its KEK epoch id and its wrapping public key.
   if (
-    (body.containerKeyEpochId !==
-      previous.previousState.containerKeyEpochId) !==
-    (body.containerKeyPublicKey !==
-      previous.previousState.containerKeyPublicKey)
+    body.containerKeyEpochId === previous.previousState.containerKeyEpochId ||
+    body.containerKeyPublicKey === previous.previousState.containerKeyPublicKey
   ) {
     throwVerification(
       "key_epoch_reuse",
-      "container.move must rotate its KEK epoch and wrapping key together",
+      "container.move must rotate its KEK epoch and wrapping key",
     );
   }
 

@@ -129,6 +129,15 @@ export function deriveContainerCreateManifestState(
         "system container parent must be a root",
       );
     }
+    if (
+      body.systemSlot !== null &&
+      input.parentContainerPath?.[0]?.state.systemSlot !== null
+    ) {
+      throwVerification(
+        "invalid_shape",
+        "system container parent must be a data root",
+      );
+    }
     requireContainerPathCurrentParent({
       label: "container.create",
       organizationId: event.event.organizationId,

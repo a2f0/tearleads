@@ -5,7 +5,10 @@ import {
   accessManifestPrincipalHeadProjection,
   containers,
 } from "@tearleads/api-shared/schema";
-import type { PrincipalContainerGrant } from "@tearleads/crypto";
+import {
+  compareCanonicalStrings,
+  type PrincipalContainerGrant,
+} from "@tearleads/crypto";
 import { and, eq, inArray } from "drizzle-orm";
 import { PrincipalPolicyError } from "./shared";
 
@@ -85,7 +88,9 @@ export async function listCurrentPrincipalContainerGrants(input: {
       ...row,
       accessLevel: requirePrincipalGrantAccessLevel(row.accessLevel),
     }))
-    .sort((left, right) => left.containerId.localeCompare(right.containerId));
+    .sort((left, right) =>
+      compareCanonicalStrings(left.containerId, right.containerId),
+    );
 }
 
 /** Retained heads reserve deleted identities; they no longer carry live grants. */

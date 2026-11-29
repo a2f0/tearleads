@@ -23,6 +23,7 @@ import { inArray } from "drizzle-orm";
 import {
   getContainerKeyEpochKeyring,
   getCurrentContainerKeyEpoch,
+  MAX_SAME_EPOCH_MANIFEST_HISTORY,
 } from "../../../../access/read/containerKekStore";
 import { ContainerMutationError, mutationStateStale } from "../errors";
 import {
@@ -191,6 +192,17 @@ async function verifyRotationArtifacts(input: {
   }
 
   if (keyEpoch.id === currentEpoch.id) {
+    const eventType = manifest.event.event.eventType;
+    if (
+      eventType === "container.move" ||
+      eventType === "container.rekey" ||
+      eventType === "container.revoke"
+    ) {
+      throw new ContainerMutationError(
+        `${eventType} must rotate the container KEK epoch`,
+        409,
+      );
+    }
     if (keyEpoch.keyEpoch !== currentEpoch.keyEpoch) {
       throw mutationStateStale("Container KEK epoch is stale");
     }
@@ -316,6 +328,30 @@ export async function verifyContainerKekFromRequest(
 
   if (!result.ok) {
     throw result.error;
+  }
+
+  // Every container transition increments `state.epoch` by 1 within the same
+  // KEK epoch, so `manifest.state.epoch - creatingManifest.state.epoch` is the
+  // exact recursive-CTE depth readers will walk for `containerManifestBindingHistory`.
+  // Reject unrotated mutations that would push depth to MAX_SAME_EPOCH_MANIFEST_HISTORY
+  // so children cannot become wedged behind a non-stale 409; rekeying starts at depth 0.
+  if (
+    manifest.event.event.eventType !== "container.create" &&
+    manifest.manifestHash !== keyEpoch.createdByManifestHash
+  ) {
+    const creatingManifest = (artifacts.containerManifestHistory ?? []).find(
+      (entry) => entry.manifestHash === keyEpoch.createdByManifestHash,
+    );
+    if (
+      creatingManifest &&
+      manifest.state.epoch - creatingManifest.state.epoch >=
+        MAX_SAME_EPOCH_MANIFEST_HISTORY
+    ) {
+      throw new ContainerMutationError(
+        "Container same-epoch manifest history limit reached; rekey required",
+        409,
+      );
+    }
   }
 
   return { ...rotationArtifacts, verifiedState: result.value };

@@ -40,6 +40,7 @@ import {
   syncDocument,
 } from "../../services/documents/documentMutations";
 import type { ApiServiceRuntime } from "../../services/runtime";
+import { isCanonicalLowercaseUuid } from "../../utils/postgresSql";
 import {
   jsonRequestValidator,
   requestBodyLimit,
@@ -173,6 +174,9 @@ async function respondWithDocumentLinkSetMutation(
   },
 ) {
   const { documentId } = input;
+  if (!isCanonicalLowercaseUuid(documentId)) {
+    return c.json({ error: "Invalid documentId" }, 400);
+  }
   const session = c.get("session");
 
   try {
@@ -224,6 +228,9 @@ async function respondWithDocumentSync(
   },
 ) {
   const { documentId } = input;
+  if (!isCanonicalLowercaseUuid(documentId)) {
+    return c.json({ error: "Invalid documentId" }, 400);
+  }
   const session = c.get("session");
 
   try {
@@ -298,6 +305,9 @@ async function respondWithDocumentPurge(
   },
 ) {
   const { documentId } = input;
+  if (!isCanonicalLowercaseUuid(documentId)) {
+    return c.json({ error: "Invalid documentId" }, 400);
+  }
   const session = c.get("session");
 
   try {
