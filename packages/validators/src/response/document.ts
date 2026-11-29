@@ -32,6 +32,22 @@ export type ContainerDocumentSummary = z.infer<
   typeof ContainerDocumentSummaryResponseSchema
 >;
 
+/**
+ * One document's head on a `headsOnly` lane's page: what tells a client
+ * whether the record it holds is behind. Strict, so a full summary never
+ * passes for one.
+ */
+export const ContainerDocumentHeadResponseSchema = z.strictObject({
+  currentAccessEpoch: z.number(),
+  currentAccessStateHash: nonEmptyStringSchema,
+  id: z.string(),
+  updateCount: nonNegativeIntegerSchema,
+});
+
+export type ContainerDocumentHead = z.infer<
+  typeof ContainerDocumentHeadResponseSchema
+>;
+
 export const ContainerDocumentSyncTombstoneResponseSchema = loosePlainObject({
   containerId: z.string(),
   documentId: z.string(),
@@ -44,6 +60,12 @@ export type ContainerDocumentSyncTombstone = z.infer<
 
 export const ListContainerDocumentsResponseSchema = loosePlainObject({
   hasMore: z.boolean(),
+  /**
+   * The page's documents as heads. Present exactly when the lane asked for
+   * `headsOnly`, and `items` is then empty: the rows, their order, the
+   * cursor, and the tombstones are those of the full page.
+   */
+  heads: arraySchema(ContainerDocumentHeadResponseSchema).optional(),
   items: arraySchema(ContainerDocumentSummaryResponseSchema),
   nextWatermark: SyncWatermarkSchema.nullable(),
   tombstones: arraySchema(ContainerDocumentSyncTombstoneResponseSchema),

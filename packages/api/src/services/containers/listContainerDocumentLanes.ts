@@ -17,6 +17,7 @@ import { discoveryCursor } from "./discoveryCursor";
 import { readDiscoveryKey } from "./discoverySnapshot";
 import {
   ListContainerDocumentsError,
+  listContainerDocumentHeads,
   listContainerDocuments,
 } from "./listContainerDocuments";
 import { createContainerWriterProjectionContext } from "./writerProjection";
@@ -67,10 +68,14 @@ async function listContainerDocumentLane(
   lane: ContainerDocumentLane,
   context: ContainerWriterProjectionContext,
 ): Promise<ContainerDocumentLaneResult> {
+  // A `headsOnly` lane passes the same gate and selects the same page.
+  const list = lane.headsOnly
+    ? listContainerDocumentHeads
+    : listContainerDocuments;
   try {
     return {
       laneId: lane.laneId,
-      page: await listContainerDocuments(runtime, lane.containerId, userId, {
+      page: await list(runtime, lane.containerId, userId, {
         ...(lane.limit === undefined ? {} : { limit: lane.limit }),
         context,
         discoveryKey,

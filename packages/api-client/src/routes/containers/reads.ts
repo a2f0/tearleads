@@ -49,13 +49,35 @@ function resultsMatchLanes(
   );
 }
 
+/**
+ * Every listed lane answers in the shape its request asked for: a
+ * `headsOnly` lane's page carries heads and no summaries, and any other
+ * lane's page carries no heads.
+ */
+function documentLaneResultsMatchRequest(
+  lanes: ListContainerDocumentLanesRequest["lanes"],
+  results: ListContainerDocumentLanesResponse["results"],
+): boolean {
+  if (!resultsMatchLanes(lanes, results)) return false;
+  const requestedById = new Map(lanes.map((lane) => [lane.laneId, lane]));
+  return results.every((result) => {
+    const requested = requestedById.get(result.laneId);
+    if (!requested) return false;
+    if ("failure" in result) return true;
+    const { heads, items } = result.page;
+    return requested.headsOnly
+      ? heads !== undefined && items.length === 0
+      : heads === undefined;
+  });
+}
+
 export const containerDocumentLanes = {
   isResponseForRequest: (
     input: ListContainerDocumentLanesRequest,
     value: unknown,
   ): value is ListContainerDocumentLanesResponse =>
     isListContainerDocumentLanesOperationResponse(value) &&
-    resultsMatchLanes(input.lanes, value.results),
+    documentLaneResultsMatchRequest(input.lanes, value.results),
   method: listContainerDocumentLanesOperation.method,
   path: operationRequestPath(listContainerDocumentLanesOperation, {}),
   /**

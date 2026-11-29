@@ -692,7 +692,7 @@ export type paths = {
         put?: never;
         /**
          * List container documents by lane
-         * @description Lists the documents linked into up to 32 containers, each lane with its own watermark and page size (500 rows in total). Each lane needs read access to its container; a lane that fails reports its own failure while the others still list, and only the container's absence is reported as `container_not_found`.
+         * @description Lists the documents linked into up to 32 containers, each lane with its own watermark and page size (500 rows in total). A lane may set `headsOnly: true` to have its page carry each listed document's id, access head, and update count in `heads` instead of full summaries in `items`, for the same rows. Each lane needs read access to its container; a lane that fails reports its own failure while the others still list, and only the container's absence is reported as `container_not_found`.
          */
         post: operations["containers.documentLanes.query"];
         delete?: never;
@@ -2273,6 +2273,16 @@ export type components = {
         } & {
             [key: string]: unknown;
         };
+        /** @description One document on a `headsOnly` lane's page: what a client compares with the record it holds. */
+        ContainerDocumentHeadResponse: {
+            /** @description Epoch of the document's current link-set manifest. */
+            currentAccessEpoch: number;
+            /** @description Hash of the document's current link-set manifest. */
+            currentAccessStateHash: string;
+            id: string;
+            /** @description How many updates the server holds for the document, read in the same snapshot as the row. */
+            updateCount: number;
+        };
         /** @description One document in a container listing, with the caller's effective access to it. */
         ContainerDocumentSummaryResponse: {
             createdAt: string;
@@ -3489,7 +3499,7 @@ export type components = {
         } & {
             [key: string]: unknown;
         };
-        /** @description Up to 32 container lanes to list documents for, each with its own watermark and page size (500 rows in total). */
+        /** @description Up to 32 container lanes to list documents for, each with its own watermark, page size (500 rows in total), and optional `headsOnly` mode. */
         ListContainerDocumentLanesRequest: {
             afterParentPage?: {
                 parentId: string | null;
@@ -3500,6 +3510,8 @@ export type components = {
             };
             lanes: {
                 containerId: string;
+                /** @constant */
+                headsOnly?: true;
                 laneId: string;
                 limit?: number;
                 watermark: {
@@ -3511,6 +3523,8 @@ export type components = {
         /** @description One page of a container lane's documents. */
         ListContainerDocumentsResponse: {
             hasMore: boolean;
+            /** @description The page's documents as heads, present exactly when the lane asked for `headsOnly`; `items` is then empty. The rows, order, cursor, and tombstones are those of the full page. */
+            heads?: components["schemas"]["ContainerDocumentHeadResponse"][];
             items: components["schemas"]["ContainerDocumentSummaryResponse"][];
             /** @description Position after this page's last row, or the request's watermark when the page is empty; keep it for the next incremental poll. `hasMore` says whether rows remain now. */
             nextWatermark: components["schemas"]["SyncWatermark"] | null;

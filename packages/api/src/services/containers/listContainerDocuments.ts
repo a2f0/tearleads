@@ -2,6 +2,7 @@ import { accessManifestDocumentLinkProjection } from "@tearleads/api-shared/sche
 import type { ContainerAccessLevel } from "@tearleads/crypto";
 import { organizationRosterProfileContainerSystemSlot } from "@tearleads/validators/containerSystemSlot";
 import type {
+  ContainerDocumentHead,
   ContainerDocumentSummary,
   ListContainerDocumentsResponse,
   SyncWatermark,
@@ -21,8 +22,7 @@ import {
 } from "../../workflows/keyingReadAccess";
 import type { ApiServiceRuntime } from "../runtime";
 import {
-  type ContainerDocumentRow,
-  type ContainerDocumentTombstoneRow,
+  type ContainerDocumentPage,
   selectContainerDocumentPage,
 } from "./containerDocumentPage";
 import {
@@ -224,18 +224,26 @@ async function loadLinkedContainerIdsByManifestHash(
   return linkedContainerIdsByManifestHash;
 }
 
+function listedTombstones(
+  containerId: string,
+  page: ContainerDocumentPage,
+): ListContainerDocumentsResponse["tombstones"] {
+  return page.tombstoneRows.map((row) => ({
+    containerId,
+    documentId: row.documentId,
+    updatedAt: syncItemTimestamp(row.updatedAt),
+  }));
+}
+
 async function buildListContainerDocumentsResponse(input: {
   readonly containerAccess: ContainerAccessProjection;
   readonly containerId: string;
   readonly context: ContainerWriterProjectionContext;
-  readonly documentRows: readonly ContainerDocumentRow[];
-  readonly limit: number;
+  readonly page: ContainerDocumentPage;
   readonly runtime: ApiServiceRuntime;
-  readonly tombstoneRows: readonly ContainerDocumentTombstoneRow[];
   readonly userId: string;
-  readonly watermark: SyncWatermark | null;
 }): Promise<ListContainerDocumentsResponse> {
-  const page = selectContainerDocumentPage(input);
+  const { page } = input;
   const linkedContainerIdsByManifestHash =
     await loadLinkedContainerIdsByManifestHash(
       input.runtime,
@@ -277,20 +285,22 @@ async function buildListContainerDocumentsResponse(input: {
     hasMore: page.hasMore,
     items,
     nextWatermark: page.nextWatermark,
-    tombstones: page.tombstoneRows.map((row) => ({
-      containerId: input.containerId,
-      documentId: row.documentId,
-      updatedAt: syncItemTimestamp(row.updatedAt),
-    })),
+    tombstones: listedTombstones(input.containerId, page),
   };
 }
 
-export async function listContainerDocuments(
+/**
+ * One page of a lane, selected behind the readable-container gate: the rows
+ * a caller may see, in discovery order, before anything is derived from
+ * them. Every listing shape is built from this page, so each shows a row if
+ * and only if the others do, and each seals the same cursor.
+ */
+async function readContainerDocumentPage(
   runtime: ApiServiceRuntime,
   containerId: string,
   userId: string,
-  options: ListContainerDocumentsOptions = {},
-): Promise<ListContainerDocumentsResponse> {
+  options: ListContainerDocumentsOptions,
+) {
   const limit = normalizeSyncPageLimit(
     options.limit,
     () => new ListContainerDocumentsError("Invalid limit", 400),
@@ -347,23 +357,72 @@ export async function listContainerDocuments(
     currentContainerDocumentsQuery(query).getSQL(),
     documentTombstonesQuery(query).getSQL(),
   );
-  const documentRows = rows.live.map((row) => currentDocumentRow.parse(row));
-  const tombstoneRows = rows.removed.map((row) =>
-    removedDocumentRow.parse(row),
-  );
+  const page = selectContainerDocumentPage({
+    documentRows: rows.live.map((row) => currentDocumentRow.parse(row)),
+    limit,
+    tombstoneRows: rows.removed.map((row) => removedDocumentRow.parse(row)),
+    watermark,
+  });
+  return {
+    containerAccess,
+    context,
+    page,
+    sealedWatermark: cursor.seal(page.nextWatermark, rows.publication),
+  };
+}
+
+export async function listContainerDocuments(
+  runtime: ApiServiceRuntime,
+  containerId: string,
+  userId: string,
+  options: ListContainerDocumentsOptions = {},
+): Promise<ListContainerDocumentsResponse> {
+  const { containerAccess, context, page, sealedWatermark } =
+    await readContainerDocumentPage(runtime, containerId, userId, options);
   const response = await buildListContainerDocumentsResponse({
     containerAccess,
     containerId,
     context,
-    documentRows,
-    limit,
+    page,
     runtime,
-    tombstoneRows,
     userId,
-    watermark,
   });
+  return { ...response, nextWatermark: sealedWatermark };
+}
+
+/** A `headsOnly` lane's page: `heads` beside empty `items`. */
+type ContainerDocumentHeadsPage = ListContainerDocumentsResponse & {
+  readonly heads: ContainerDocumentHead[];
+};
+
+/**
+ * The same page as {@link listContainerDocuments}, each document reduced to
+ * its head. A head names no linked container and no principal, so the link
+ * projection is not read and no linked container's access is resolved: a
+ * conflict on a path this lane does not report cannot fail it.
+ */
+export async function listContainerDocumentHeads(
+  runtime: ApiServiceRuntime,
+  containerId: string,
+  userId: string,
+  options: ListContainerDocumentsOptions = {},
+): Promise<ContainerDocumentHeadsPage> {
+  const { page, sealedWatermark } = await readContainerDocumentPage(
+    runtime,
+    containerId,
+    userId,
+    options,
+  );
   return {
-    ...response,
-    nextWatermark: cursor.seal(response.nextWatermark, rows.publication),
+    hasMore: page.hasMore,
+    heads: page.documentRows.map((documentRow) => ({
+      currentAccessEpoch: documentRow.manifestEpoch,
+      currentAccessStateHash: documentRow.manifestHash,
+      id: documentRow.documentId,
+      updateCount: documentRow.updateCount,
+    })),
+    items: [],
+    nextWatermark: sealedWatermark,
+    tombstones: listedTombstones(containerId, page),
   };
 }

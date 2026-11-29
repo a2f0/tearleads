@@ -84,7 +84,7 @@ test("POST /containers/documents/query stays within its statement budget", async
         organizationId: tree.organizationId,
       });
     }
-    const query = (containerIds: readonly string[]) =>
+    const query = (containerIds: readonly string[], headsOnly?: true) =>
       counted(async () =>
         readContainerDocumentLaneResults(
           await routeApp.request("/containers/documents/query", {
@@ -96,6 +96,7 @@ test("POST /containers/documents/query stays within its statement budget", async
             body: JSON.stringify({
               lanes: containerIds.map((containerId, index) => ({
                 containerId,
+                ...(headsOnly ? { headsOnly } : {}),
                 laneId: `lane-${index}`,
                 watermark: null,
               })),
@@ -123,6 +124,24 @@ test("POST /containers/documents/query stays within its statement budget", async
     });
     expect(oneLane.statements).toBeLessThanOrEqual(10);
     expect(fourLanes.statements).toBeLessThanOrEqual(18);
+
+    // A heads-only lane reads no link set and resolves no linked container.
+    const oneLaneHeads = await query([a], true);
+    const fourLanesHeads = await query([a, b, d, e], true);
+    expect(
+      fourLanesHeads.result.map((result) =>
+        "page" in result ? (result.page.heads?.length ?? -1) : -1,
+      ),
+    ).toEqual([2, 2, 2, 2]);
+    console.info("document-lanes-heads", {
+      one: oneLaneHeads.statements,
+      four: fourLanesHeads.statements,
+    });
+    // Measured with PGlite: 8 and 11, against 10 and 15 for full rows. Each
+    // lane with a row saves its link-set read, and each lane whose documents
+    // link another container saves that container's access walk.
+    expect(oneLaneHeads.statements).toBeLessThanOrEqual(8);
+    expect(fourLanesHeads.statements).toBeLessThanOrEqual(11);
   } finally {
     tree.close();
   }
