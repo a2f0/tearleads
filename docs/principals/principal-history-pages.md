@@ -229,7 +229,8 @@ outer commit. Cache loss costs verification work and never supplies authority or
 requires a principal repair write. These tables have no automatic pruning
 policy. Storage grows with retained evidence; unreachable nodes, superseded
 hints and old protection generations may also remain. Request-level continuation
-does not establish a disk quota.
+does not establish a disk quota
+([open bounds](../limits-soft.md#open-bounds)).
 
 Preparation shares a preferred 32-entry, 2 MiB, five-second budget across a
 policy and its authority dependency. At least one entry can advance even if it

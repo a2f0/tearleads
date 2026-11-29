@@ -81,10 +81,12 @@ connects with it through the included PgBouncer on port 6432. Its `require` SSL
 mode enforces TLS and validates server certificates against WebPKI. Hyperdrive
 query caching is disabled because authorization and sync reads must observe
 writes immediately. Its soft origin connection limit is 20; PgBouncer shares
-the PS-5 server pool. Each Worker request has its own pool of at most four
-connections to Hyperdrive, closed when the request completes. Hyperdrive retains
-origin connections across requests. The migration login inherits `postgres` and
-connects directly on port 5432 for the duration of the deploy only.
+the PS-5 server pool
+([soft limits](../../../../docs/limits-soft.md#postgres-and-hyperdrive)). Each
+Worker request has its own pool of at most four connections to Hyperdrive,
+closed when the request completes. Hyperdrive retains origin connections
+across requests. The migration login inherits `postgres` and connects directly
+on port 5432 for the duration of the deploy only.
 
 Staging has its own copy of this stack under
 [`terraform/stacks/staging/postgres`](../../staging/postgres/) without

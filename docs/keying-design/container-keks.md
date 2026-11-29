@@ -210,7 +210,7 @@ structural entry-count check. The `MAX_CONTAINER_KEY_EPOCH` write-time bound
 (65536) is a runaway-rotation backstop sized to be unreachable by legitimate
 use, enforced when a rotation is accepted — never against existing data — so
 it can never make retained ciphertext unreadable. Every keying bound and what
-lies past it is tabulated in [limits.md](../limits.md#container-keying).
+lies past it is tabulated in [limits-hard.md](../limits-hard.md#container-keying).
 
 Every keyring entry is checked twice on the read path: against the material-id
 its ordinal commits to, and — for any epoch the projection's signed material

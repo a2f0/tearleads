@@ -263,13 +263,15 @@ mirroring the resulting entitlement lifecycle:
   or expiring the Session it had already created. So a buyer who leaves
   Stripe's page, or cancels before it opens, can pay in the form at once.
   Inline attempts rotate after 22 hours (before Stripe's 23-hour incomplete
-  subscription expiry). Hosted Sessions expire after 45 minutes with a
-  five-minute overlap guard (50-minute total attempt window); a hosted retry
-  with 31 minutes or less remaining (above Stripe's 30-minute `expires_at`
-  minimum) or a changed `returnUrl` rotates to a new Session. Another buyer's
-  incomplete subscription also blocks hosted checkout, preventing a late inline
-  payment from coexisting. While an unpaid checkout attempt is active, purge
-  maintenance defers claiming that organization until the attempt expires.
+  subscription expiry; see
+  [soft limits](../../limits-soft.md#third-party-services)). Hosted Sessions
+  expire after 45 minutes with a five-minute overlap guard (50-minute total
+  attempt window); a hosted retry with 31 minutes or less remaining (above
+  Stripe's 30-minute `expires_at` minimum) or a changed `returnUrl` rotates to
+  a new Session. Another buyer's incomplete subscription also blocks hosted
+  checkout, preventing a late inline payment from coexisting. While an unpaid
+  checkout attempt is active, purge maintenance defers claiming that
+  organization until the attempt expires.
 - `POST /billing/stripe/webhook` verifies Stripe's signature over the raw
   body and consumes `invoice.paid` for both `subscription_create` and
   `subscription_cycle`. It always fetches the subscription from Stripe and

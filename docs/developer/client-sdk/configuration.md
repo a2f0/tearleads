@@ -145,8 +145,9 @@ A host with streaming HTTP responses can set `streamingDownloads: true` in
 limit each slot's transfer before decryption. The Bun CLI enables this option.
 The optional third argument is an abort signal. The fourth receives each
 verified binding after decryption so a fixture reader can compare it with a later
-listing. A host with a buffering HTTP bridge keeps the default for ordinary
-downloads. Custom adapters must explicitly declare `supportsBoundedAttachmentReads`
+listing. A host with a
+[buffering HTTP bridge](../../limits-soft.md#mobile-and-desktop-shells) keeps
+the default for ordinary downloads. Custom adapters must explicitly declare `supportsBoundedAttachmentReads`
 and enforce the metadata and ciphertext limits before buffering.
 
 `BlobAttachmentService` replaces the free `uploadDocumentAttachment`,
@@ -329,7 +330,7 @@ stay unchanged. It is not a descendant-rekey or freshness guarantee.
 `ContainerMutationService` requires `reportSecurityIncident` among its
 collaborators; the built-in runtime wires its durable incident service.
 Re-citation stops at
-[container epoch 512](../../limits.md#container-keying) to reserve the remaining
+[container epoch 512](../../limits-hard.md#container-keying) to reserve the remaining
 verifier history budget for ordinary mutations. Organization grant revocation
 requires a live `stillCurrent` guard. The client facade binds it, and group
 rematerialization cascades, to the captured session, organization, signing

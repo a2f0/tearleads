@@ -246,7 +246,7 @@ first page's key identity and commit-LSN mode, and its tracked checkpoint must
 satisfy the prior page's `commitLsn`.
 
 One response page contains
-[at most 64 updates and 48 MiB](../limits.md#document-sync) including its key
+[at most 64 updates and 48 MiB](../limits-hard.md#document-sync) including its key
 envelope. The SDK settles exactly one page per submission before requesting the
 next. Built-in document and container-metadata stores persist a versioned
 continuation in the shared local `documents` row; pulled document history is
@@ -318,7 +318,7 @@ not stage never sees the field.
 behind the committed frontier. A refused request serves no update, and each
 pass with queued writes plans the same heal, so it is refused again until
 the device discards local edits and pulls, or another member rotates
-([limits](../limits.md#limits-that-trade-write-liveness)).
+([limits](../limits-hard.md#limits-that-trade-write-liveness)).
 
 Retry and recovery decisions use status plus `code`, never `error` text. A
 missing or unknown code [fails closed](../glossary/access.md#fail-closed) as a terminal

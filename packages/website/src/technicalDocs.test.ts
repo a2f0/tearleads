@@ -52,8 +52,8 @@ test("links to published documents stay on the site", () => {
     resolveDocHref("../keying-design.md", "docs/keying-design/overview.md"),
   ).toBe("/docs/keying-design/");
   // Line anchors exist only on GitHub.
-  expect(resolveDocHref("./limits.md#L12", "docs/glossary.md")).toBe(
-    "https://github.com/a2f0/tearleads/blob/main/docs/limits.md#L12",
+  expect(resolveDocHref("./limits-hard.md#L12", "docs/glossary.md")).toBe(
+    "https://github.com/a2f0/tearleads/blob/main/docs/limits-hard.md#L12",
   );
 });
 

@@ -66,8 +66,8 @@ The model abstracts signatures, ciphertext, and policy evaluation. It has one
 granted container; production computes the carried set over the whole subtree
 and caps it at `MAX_ROTATION_CONTAINER_REKEYS`, past which the remainder repairs
 lazily rather than refuse a revocation
-([docs/limits.md](../../docs/limits.md#limits-that-trade-write-liveness) records
-that as a write-liveness trade). The matching precondition on a container's
+([docs/limits-hard.md](../../docs/limits-hard.md#limits-that-trade-write-liveness)
+records that as a write-liveness trade). The matching precondition on a container's
 first direct grant, a current chain above it, is enforced by
 `assertParentKekStateCurrent` and is not modeled: the grant exists from `Init`.
 Ordinary group rematerialization retains organization-admin access: the policy

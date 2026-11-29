@@ -1,20 +1,20 @@
 # Principal-policy history transport
 
 The [principal-policy](../glossary/principals.md#principal-policy-state) GET
-route returns [at most 32 historical entries](../limits.md#principals) per page,
-plus the artifacts for one pinned signed [head](../glossary/sync.md#head). The initial
-request chooses the current head; subsequent requests send its `stateHash` and
-the returned `historyPage.nextAfterVersion` as `afterVersion`. A null next
-cursor means the entire prefix before that head has been delivered. A later
-policy update does not move the requested pin. An unpinned read may instead name
-the head its client holds as `ifVersion` and `ifStateHash`; when that pair is
-the live head, the reply is `{unchanged: true, head}` with no artifacts or
-history. Any other live head gets the ordinary first page. The pair is refused
-together with `stateHash` or `afterVersion`, or alone. Every page rechecks
-current read authorization and verifies the current policy before reading
-historical data; historical membership does not restore revoked access. Each
-returned historical entry is checked against the server's locally authenticated
-prefix and inclusion index; see
+route returns [at most 32 historical entries](../limits-hard.md#principals) per
+page, plus the artifacts for one pinned signed [head](../glossary/sync.md#head).
+The initial request chooses the current head; subsequent requests send its
+`stateHash` and the returned `historyPage.nextAfterVersion` as `afterVersion`. A
+null next cursor means the entire prefix before that head has been delivered. A
+later policy update does not move the requested pin. An unpinned read may
+instead name the head its client holds as `ifVersion` and `ifStateHash`; when
+that pair is the live head, the reply is `{unchanged: true, head}` with no
+artifacts or history. Any other live head gets the ordinary first page. The pair
+is refused together with `stateHash` or `afterVersion`, or alone. Every page
+rechecks current read authorization and verifies the current policy before
+reading historical data; historical membership does not restore revoked access.
+Each returned historical entry is checked against the server's locally
+authenticated prefix and inclusion index; see
 [incremental verification](principal-history-pages.md#api-verified-progress).
 
 The API client rejects head/artifact changes, gaps, reordered entries, repeated

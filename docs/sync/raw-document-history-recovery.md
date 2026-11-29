@@ -234,7 +234,7 @@ preflight in these ways:
   a deferred or held update as `unsettled`.
 - **It bounds the history.** A document with more than 20,000 updates is
   `too_large`, decided from the first page's count
-  ([limits](../limits.md#loro-runtime)).
+  ([limits](../limits-hard.md#loro-runtime)).
 
 Availability and poison keep their order. An unreachable epoch is
 `epoch_key_unreachable`, carrying the `DocumentRawHistoryUnavailableError`;

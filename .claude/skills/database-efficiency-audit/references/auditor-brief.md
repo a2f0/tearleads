@@ -35,7 +35,7 @@ round trips.
 Four rules bound every proposal:
 - Behavior is preserved: same rows and results, same transaction atomicity
   and isolation, same lock acquisition order, every verification read of a
-  signed artifact, every commit guard, and every bound in docs/limits.md.
+  signed artifact, every commit guard, and every bound in docs/limits-hard.md.
   A change to what the protocol stores or sends (retiring or folding a
   table, a route or response shape) is a protocol lead: list it separately
   and do not develop it.
@@ -71,7 +71,7 @@ verifier or commit guard need the read, does reordering change a lock order
 a concurrency test pins, does the other dialect lack the feature, does the
 saving merely move a statement elsewhere in the same operation, and does a
 loop that loads one row at a time exist to stop at a byte ceiling (a bound
-in docs/limits.md or a comment saying so)? A set load must keep that bound.
+in docs/limits-hard.md or a comment saying so)? A set load must keep that bound.
 List plausible but untraced ideas separately as Estimated.
 
 Implementation path: say whether Drizzle's query builder can express each

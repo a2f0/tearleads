@@ -90,6 +90,8 @@ all of it before the app renders, so nothing on the page holds or rewrites the
 data being removed, and the restart brings the SDK up from nothing. WKWebView
 (iOS and the macOS desktop) has no OPFS on the main thread, so there the first
 database boot has the SQLite worker wipe OPFS before it opens anything.
+[Soft limits](../../docs/limits-soft.md#browser-storage) gives each
+platform's storage quota and eviction rules.
 
 On the web, the app's other tabs reload when a reset starts and come back to a
 notice instead of the app, so only one page boots the fresh device. A page

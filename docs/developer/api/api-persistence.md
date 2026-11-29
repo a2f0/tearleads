@@ -294,8 +294,9 @@ upload ID, byte length, and base64 Content-MD5. The API checks the stage owner,
 expiry, completion state, upload ID, and bounded part metadata, then signs only
 the stored object key and requested part. The client sends a binary `File`
 directly to S3/R2 with Content-MD5; the signature binds its length and checksum.
-Parts are [capped at 32 MiB](../../limits.md#blobs). Part numbers are also
-bounded by the staged size and S3/R2's 5 MiB nonfinal-part minimum, so small
+Parts are [capped at 32 MiB](../../limits-hard.md#blobs). Part numbers are also
+bounded by the staged size and S3/R2's
+[5 MiB nonfinal-part minimum](../../limits-soft.md#object-storage), so small
 stages cannot authorize thousands of stored parts. File bodies preserve binary
 data through the Capacitor HTTP bridge. Storage requests carry no API
 authorization; browser requests also omit cookies and referrers and reject

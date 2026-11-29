@@ -72,7 +72,8 @@ operations or recognized error codes do not collapse into one frameless error.
 Pool counters are retained on the event but excluded from its deduplication key,
 so changing queue depth cannot exhaust the budget for unrelated failures.
 The five-per-minute and twenty-per-hour budgets apply per diagnostics instance
-(a Worker isolate), not across the service. Event counts are bounded samples.
+(a Worker isolate), not across the service
+([open bounds](../../limits-soft.md#open-bounds)). Event counts are bounded samples.
 The API transport aggregates locally suppressed events into Sentry client
 reports, at most once per minute when flushed. Their only data is a timestamp,
 `category=error`, `reason=sample_rate`, and a quantity; Sentry's

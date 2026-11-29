@@ -21,9 +21,9 @@ Three rules frame every proposal:
 
 - **Capabilities are preserved.** The guarantees in
   `docs/security-guarantees/`, the contract in `docs/protocol-specification/`,
-  and the bounds in `docs/limits.md` are the floor. A proposal that gives one up
-  is a **capability trade**: report it in its own section with the decision it
-  needs, never ranked among preserving proposals.
+  and the bounds in `docs/limits-hard.md` are the floor. A proposal that gives
+  one up is a **capability trade**: report it in its own section with the
+  decision it needs, never ranked among preserving proposals.
 - **Encodings are fixed.** JSON over HTTPS, WebSocket hint frames, canonical
   JSON for signed bytes, Loro binary updates, and the current cipher suites
   stay. Do not propose gRPC, Protocol Buffers, CBOR, MessagePack, custom binary
@@ -231,8 +231,8 @@ For each verified proposal:
 
 1. List the security findings whose fixes it touches and how each stays fixed.
 2. List the docs it would change (`docs/protocol-specification/`,
-   `docs/limits.md`, `docs/sync/client-sync-ordering.md`, subsystem docs) and the
-   canary ceilings that must be lowered with it, so a shipped proposal cannot
+   `docs/limits-hard.md`, `docs/sync/client-sync-ordering.md`, subsystem docs)
+   and the canary ceilings that must be lowered with it, so a shipped proposal cannot
    silently regress.
 3. List the formal models in `formal/models.md` whose assumptions it changes.
    Do not modify models; name the follow-up.

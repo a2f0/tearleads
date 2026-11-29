@@ -12,7 +12,9 @@ terms.
 - [Subsystems](subsystems.md): named slices of the codebase and their seams.
 - [Security guarantees](security-guarantees.md): the invariants the protocol
   enforces and their stated limits.
-- [Limits](limits.md): every enforced bound and what happens beyond it.
+- [Hard limits](limits-hard.md): every enforced bound and what happens beyond it.
+- [Soft limits](limits-soft.md): bounds that browsers, devices, and hosting
+  services set, which the protocol does not enforce.
 
 ## Architecture
 

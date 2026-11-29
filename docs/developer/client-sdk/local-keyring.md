@@ -48,6 +48,8 @@ as raw AES-256 bytes to avoid the WebKit keychain clone path. Its records do not
 interchange with the browser `CryptoKey` mode, so hosts must choose a storage
 mode before creating local identity data. Raw-byte storage is weaker at rest:
 keep the default `createBrowserLocalKeyring()` when `CryptoKey` cloning works.
+[Soft limits](../../limits-soft.md#keyring-and-indexeddb) lists WKWebView's
+other IndexedDB constraint.
 
 `createPinCodeBrowserLocalKeyring({ pinCode })` enables opt-in PIN
 locking.

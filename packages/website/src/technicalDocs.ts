@@ -72,11 +72,18 @@ export const technicalDocs: readonly TechnicalDoc[] = [
       "Bounded models of protocol safety rules that complement, not replace, tests.",
   },
   {
-    slug: "limits",
-    source: "docs/limits.md",
-    title: "Limits",
+    slug: "limits-hard",
+    source: "docs/limits-hard.md",
+    title: "Hard limits",
     summary:
       "Every bound the protocol enforces, what enforces it, and what happens past it.",
+  },
+  {
+    slug: "limits-soft",
+    source: "docs/limits-soft.md",
+    title: "Soft limits",
+    summary:
+      "Bounds set by browsers, devices, and hosting services that the protocol does not enforce.",
   },
   {
     slug: "glossary",

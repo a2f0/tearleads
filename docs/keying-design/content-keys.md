@@ -265,7 +265,7 @@ the carried set is usually empty. It is capped at 64 per rotation; past the cap
 the remainder repairs lazily rather than refuse a revocation, and a writer who
 meets such a level parks under an explicit
 `document_ancestor_repair_inaccessible` state until the dependent-path hint that
-follows its repair; [limits.md](../limits.md#limits-that-trade-write-liveness)
+follows its repair; [limits-hard.md](../limits-hard.md#limits-that-trade-write-liveness)
 records that trade. Group rematerialization is held to the same rule: a
 rekey or revoke among a policy's containers carries what it owes in its batch,
 parent-first under the rotation it rides; a level its rotations strand between
