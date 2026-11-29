@@ -147,3 +147,19 @@ export function requireRealtimePass(
   }
   return pass;
 }
+
+/**
+ * A reload row's response bytes, when its report or snapshot has them:
+ * `perf:reload` did not count bytes on the wire before epoch 3.
+ */
+export function optionalResponseBytes(
+  record: Record<string, unknown>,
+  path: string,
+): { readonly medianResponseBytes?: number } {
+  const value = Reflect.get(record, "medianResponseBytes");
+  if (value === undefined) return {};
+  if (typeof value !== "number" || !Number.isFinite(value)) {
+    throw new Error(`${path} has invalid numeric field 'medianResponseBytes'.`);
+  }
+  return { medianResponseBytes: value };
+}

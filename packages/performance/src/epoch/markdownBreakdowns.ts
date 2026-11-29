@@ -111,6 +111,7 @@ function renderProbeBreakdowns(latest: EpochSnapshot): string[] {
           "Settled ms",
           "API Stmts",
           "Client SQL",
+          "Response B",
         ],
         latest.reload.map((row) => [
           fmtNum(row.documents),
@@ -120,8 +121,11 @@ function renderProbeBreakdowns(latest: EpochSnapshot): string[] {
           fmtNum(row.medianSettledMs),
           fmtNum(row.medianApiStatements),
           fmtNum(row.medianClientStatements),
+          row.medianResponseBytes === undefined
+            ? "n/a"
+            : fmtNum(row.medianResponseBytes),
         ]),
-        [true, true, false, true, true, true, true],
+        [true, true, false, true, true, true, true, true],
       ),
     );
   }

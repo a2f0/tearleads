@@ -10,6 +10,7 @@ import type {
 } from "./schema";
 import {
   isObject,
+  optionalResponseBytes,
   requireBoolean,
   requireFiniteNumber,
   requireNullableString,
@@ -177,6 +178,7 @@ export async function extractReloadMetrics(
       "medianLocalStatements",
       path,
     ),
+    ...optionalResponseBytes(row, path),
   }));
 }
 
