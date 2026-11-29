@@ -98,7 +98,8 @@ function renderSearchTable(params: {
 
 describe("SearchResult item views", () => {
   test("regular wide rows apply shared inline icon, avatar, folder icon, and centered summary classes", () => {
-    // Opt into the Sync column (hidden by default) so we also verify its badge.
+    // Opt into the Folder and Sync columns (hidden by default) so we also
+    // verify the folder icon and the sync badge.
     globalThis.localStorage.setItem(SEARCH_HIDDEN_COLUMNS_STORAGE_KEY, "[]");
     const view = renderSearchTable({
       compact: false,
@@ -144,6 +145,7 @@ describe("SearchResult item views", () => {
     expect(folderGlyph?.classList.contains("mini-app-item-icon--inline")).toBe(
       true,
     );
+    expect(folderCell?.querySelector(".mini-app-item-thumb")).toBeNull();
 
     const syncBadge = view.container.querySelector(".search-sync-badge");
     expect(syncBadge?.classList.contains("mini-app-item-sync-badge")).toBe(
@@ -178,7 +180,12 @@ describe("SearchResult item views", () => {
     ).toBe(true);
   });
 
-  test("large rows use the shared thumbnail, centered summary layout, and shared folder icon", () => {
+  test("large rows use the shared thumbnail, centered summary layout, and a large-row folder icon", () => {
+    // Opt into the Folder column (hidden by default).
+    globalThis.localStorage.setItem(
+      SEARCH_HIDDEN_COLUMNS_STORAGE_KEY,
+      JSON.stringify(["sync"]),
+    );
     const view = renderSearchTable({
       compact: false,
       rowHeight: 96,
@@ -208,13 +215,17 @@ describe("SearchResult item views", () => {
       noteIconPath("light"),
     );
 
-    const folderGlyph = view.container.querySelector(
-      ".search-result-folder svg",
+    // The folder's glyph takes the same large-row square as the document's.
+    const folderThumb = view.container.querySelector(
+      ".search-result-folder > .mini-app-item-thumb",
     );
+    expect(folderThumb).not.toBeNull();
+    const folderGlyph = folderThumb?.querySelector("svg");
     expect(folderGlyph?.classList.contains("mini-app-item-icon")).toBe(true);
     expect(folderGlyph?.classList.contains("mini-app-item-icon--inline")).toBe(
-      true,
+      false,
     );
+    expect(folderGlyph?.getAttribute("data-container-icon")).toBe("folder");
   });
 
   test("grid tiles use the shared item-view thumbnail and light-stroke icon", () => {

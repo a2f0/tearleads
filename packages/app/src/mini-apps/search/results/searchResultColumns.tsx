@@ -33,9 +33,11 @@ const DETAIL_COLUMN_IDS: ReadonlyArray<SearchDetailColumnId> = [
 export const SEARCH_HIDDEN_COLUMNS_STORAGE_KEY =
   "tearleads.search:hidden-columns";
 
-// Sync is hidden until the user opts in. A written value (including an empty
-// list) always wins, so an explicit "show everything" choice survives.
+// Folder and Sync are hidden until the user opts in. A written value
+// (including an empty list) always wins, so an explicit "show everything"
+// choice survives.
 const DEFAULT_HIDDEN_SEARCH_COLUMNS: ReadonlyArray<SearchDetailColumnId> = [
+  "folder",
   "sync",
 ];
 
