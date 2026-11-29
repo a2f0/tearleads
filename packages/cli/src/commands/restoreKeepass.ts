@@ -8,17 +8,16 @@ import {
 import { APP_DOCUMENT_PROJECTOR_DEFINITIONS } from "app/continuity";
 import type { CommandInput, KeepassRestoreOptions } from "../cliContext";
 import { uniqueFolderName } from "../folderTree";
-import {
-  createRestoreFolders,
-  partialRestoreError,
-} from "../keepass/restoreFolders";
 import { createRestoredPasscodes } from "../keepass/restorePasscodes";
+import { plural } from "../plural";
 import { printable } from "../printable";
+import { createRestoreFolders, partialRestoreError } from "../restoreFolders";
 import { resolveSeedAccount } from "../seedAccount";
 import { apiLabel, requireRecoveryKey, withRecoveryKey } from "./account";
 
 // KeePass key files are small (XML, 32 or 64 bytes, or any file hashed whole).
 const KEY_FILE_MAX_BYTES = 1024 * 1024;
+const UNNAMED_GROUP = "Untitled group";
 
 async function readLocalFile(
   path: string,
@@ -62,10 +61,6 @@ function countGroup(group: KeepassGroup, counts: GroupCounts): GroupCounts {
   }
   for (const child of group.groups) countGroup(child, counts);
   return counts;
-}
-
-function plural(count: number, noun: string, nouns = `${noun}s`): string {
-  return `${count} ${count === 1 ? noun : nouns}`;
 }
 
 function reportRestore(
@@ -145,6 +140,8 @@ export async function restoreKeepass(input: CommandInput): Promise<void> {
       );
       try {
         const groups = await createRestoreFolders(session, {
+          childName: (group) => group.name.trim() || UNNAMED_GROUP,
+          children: (group) => group.groups,
           folderName,
           root: database.root,
           rootId,

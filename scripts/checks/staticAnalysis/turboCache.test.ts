@@ -102,6 +102,12 @@ test.each([
     ["@tearleads/keepass#test", "@tearleads/cli#test"],
     ["app#test", "@tearleads/api#test", models],
   ],
+  // The matrix-secrets reader is the same: source only, run by the CLI.
+  [
+    "packages/matrix-secrets/src/readMatrixSecrets.ts",
+    ["@tearleads/matrix-secrets#test", "@tearleads/cli#test"],
+    ["app#test", "@tearleads/api#test", models],
+  ],
   // Tests are no build or runtime input: dependents keep their passes, while
   // lanes that run the package's own test files still miss.
   [

@@ -10,6 +10,7 @@ export const usage = `Usage: tearleads <command> [--env production|staging|devel
        tearleads register|seed|verify-seed --key-stdin [--api-url <origin>]
        tearleads register|seed --roster [--accept-terms]
        tearleads restore-keepass <file.kdbx> [--name <folder>] [--key-file <path>]
+       tearleads restore-matrix-secrets <directory> [--name <folder>]
 
 Commands:
   login    Save a recovery key (seed phrase) for the target in the macOS
@@ -25,6 +26,9 @@ Commands:
   ls       List the folders of your organization, or of --org <id>.
   restore-keepass  Restore a KeePass (.kdbx) database into a new folder under
            your root: one folder per group, one passcode per entry.
+  restore-matrix-secrets  Restore a matrix-secrets folder into a new folder
+           under your root: one folder per directory, one .env file per .env
+           file, and one passcode per other file.
 
 --env defaults to production; development is the local API at
 http://localhost:3001. Every command signs in, works on an in-memory
@@ -52,6 +56,11 @@ master password without echo (or from piped stdin). --name names the new
 folder (default: the database's name); --key-file adds a key file. Every run
 makes a new folder; the recycle bin, attachments, and history are left out.
 
+restore-matrix-secrets reads the folder on this machine first. --name names
+the new folder (default: the directory's name). Comments in .env files, hidden
+entries, symbolic links, and files over 1 MiB are left out; every run makes a
+new folder.
+
 --trace (or TEARLEADS_TRACE=1) prints timestamped progress to stderr: each
 step, API request, and sync lane run with its duration, then a summary of
 where the time went.`;
@@ -64,6 +73,10 @@ const commands = {
   register,
   "restore-keepass": async (input) =>
     (await import("./commands/restoreKeepass")).restoreKeepass(input),
+  "restore-matrix-secrets": async (input) =>
+    (await import("./commands/restoreMatrixSecrets")).restoreMatrixSecrets(
+      input,
+    ),
   seed: async (input) => (await import("./commands/seed")).seed(input),
   "verify-seed": async (input) =>
     (await import("./commands/verifySeed")).verifySeed(input),
@@ -94,6 +107,12 @@ function parse(argv: readonly string[]) {
   });
   return { positionals, values };
 }
+
+// The commands that make a restore folder, which --name names.
+const RESTORE_COMMANDS: ReadonlySet<string> = new Set([
+  "restore-keepass",
+  "restore-matrix-secrets",
+]);
 
 const KEY_STDIN_COMMANDS: ReadonlySet<string> = new Set([
   "register",
@@ -127,38 +146,49 @@ function misappliedFlag(
   if (values["key-stdin"] && !KEY_STDIN_COMMANDS.has(commandName)) {
     return "--key-stdin applies to register, seed, and verify-seed.";
   }
-  const restoreOnly = [values.name, values["key-file"]].some(
-    (value) => value !== undefined,
-  );
-  if (restoreOnly && commandName !== "restore-keepass") {
-    return "--name and --key-file apply to restore-keepass.";
+  if (values["key-file"] !== undefined && commandName !== "restore-keepass") {
+    return "--key-file applies to restore-keepass.";
+  }
+  if (values.name !== undefined && !RESTORE_COMMANDS.has(commandName)) {
+    return "--name applies to restore-keepass and restore-matrix-secrets.";
   }
   return null;
 }
 
+type CommandOperands = Pick<CommandInput, "keepass" | "matrixSecrets">;
+
+// What each restore command's one operand is, for its usage errors.
+const RESTORE_OPERANDS: Readonly<Record<string, string>> = {
+  "restore-keepass": ".kdbx file",
+  "restore-matrix-secrets": "matrix-secrets folder",
+};
+
 /**
- * The command's operands, or the usage error they make: restore-keepass takes
- * the database file, and no other command takes any.
+ * The command's operands, or the usage error they make: each restore command
+ * takes the one file or folder it restores, and no other command takes any.
  */
 function commandOperands(
   commandName: string,
   operands: readonly string[],
   values: ParsedValues,
-): Pick<CommandInput, "keepass"> | string {
-  const unknown = `Unknown command: ${[commandName, ...operands].join(" ")}`;
-  if (commandName !== "restore-keepass") {
-    return operands.length > 0 ? unknown : {};
+): CommandOperands | string {
+  const operand = RESTORE_OPERANDS[commandName];
+  if (operand === undefined) {
+    return operands.length > 0
+      ? `Unknown command: ${[commandName, ...operands].join(" ")}`
+      : {};
   }
-  const [file, ...rest] = operands;
-  if (file === undefined) {
-    return "restore-keepass needs the .kdbx file to restore.";
+  const [path, ...rest] = operands;
+  if (path === undefined) {
+    return `${commandName} needs the ${operand} to restore.`;
   }
   if (rest.length > 0) {
-    return "restore-keepass takes one .kdbx file; quote a path that has spaces.";
+    return `${commandName} takes one ${operand}; quote a path that has spaces.`;
   }
-  return {
-    keepass: { file, folderName: values.name, keyFile: values["key-file"] },
-  };
+  const folderName = values.name;
+  return commandName === "restore-keepass"
+    ? { keepass: { file: path, folderName, keyFile: values["key-file"] } }
+    : { matrixSecrets: { directory: path, folderName } };
 }
 
 /** The named command and its operands, or the usage error they make. */
@@ -168,7 +198,7 @@ function resolveCommand(
 ):
   | {
       readonly name: keyof typeof commands;
-      readonly operands: Pick<CommandInput, "keepass">;
+      readonly operands: CommandOperands;
     }
   | string {
   const [name = "", ...operands] = positionals;

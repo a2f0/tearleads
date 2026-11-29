@@ -12,6 +12,7 @@
     "@tearleads/client-sdk": "workspace:*",
     "@tearleads/crypto": "workspace:*",
     "@tearleads/keepass": "workspace:*",
+    "@tearleads/matrix-secrets": "workspace:*",
     "@tearleads/sqlite-worker": "workspace:*",
     "app": "workspace:*"
   },

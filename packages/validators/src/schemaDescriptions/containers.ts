@@ -11,6 +11,7 @@ import {
   CitedContainerKekLevelSchema,
   ContainerCreateWithMetadataDocumentResponseSchema,
   ContainerDeleteResponseSchema,
+  ContainerDocumentHeadResponseSchema,
   ContainerDocumentSummaryResponseSchema,
   ContainerDocumentSyncTombstoneResponseSchema,
   ContainerKekLogEpochResponseSchema,
@@ -187,7 +188,7 @@ describeSchema(
 
 describeSchema(
   ListContainerDocumentLanesRequestSchema,
-  "Up to 32 container lanes to list documents for, each with its own watermark and page size (500 rows in total).",
+  "Up to 32 container lanes to list documents for, each with its own watermark, page size (500 rows in total), and optional `headsOnly` mode.",
 );
 
 describeSchema(
@@ -207,6 +208,17 @@ describeSchema(
 );
 
 describeSchema(
+  ContainerDocumentHeadResponseSchema,
+  "One document on a `headsOnly` lane's page: what a client compares with the record it holds.",
+  {
+    currentAccessEpoch: "Epoch of the document's current link-set manifest.",
+    currentAccessStateHash: "Hash of the document's current link-set manifest.",
+    updateCount:
+      "How many updates the server holds for the document, read in the same snapshot as the row.",
+  },
+);
+
+describeSchema(
   ContainerDocumentSyncTombstoneResponseSchema,
   "A document that left a container's listing since the last page.",
 );
@@ -215,6 +227,8 @@ describeSchema(
   ListContainerDocumentsResponseSchema,
   "One page of a container lane's documents.",
   {
+    heads:
+      "The page's documents as heads, present exactly when the lane asked for `headsOnly`; `items` is then empty. The rows, order, cursor, and tombstones are those of the full page.",
     nextWatermark:
       "Position after this page's last row, or the request's watermark when the page is empty; keep it for the next incremental poll. `hasMore` says whether rows remain now.",
     tombstones: "Documents removed from the container in this page's range.",

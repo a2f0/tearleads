@@ -4,10 +4,14 @@ import type {
 } from "@tearleads/validators/response";
 import { HttpResponse, http } from "msw";
 
-/** Answers every requested lane of a batched listing with an empty page. */
+/**
+ * Answers every requested lane of a batched listing with an empty page, of
+ * heads for a document lane that asked for them: the API client accepts a
+ * page only in the shape its lane asked for.
+ */
 async function emptyLaneResults(request: Request) {
   const input = (await request.json()) as {
-    lanes?: Array<{ laneId?: unknown }> | undefined;
+    lanes?: Array<{ headsOnly?: unknown; laneId?: unknown }> | undefined;
   };
   const lanes = Array.isArray(input.lanes) ? input.lanes : [];
   return lanes.flatMap((lane) =>
@@ -17,6 +21,7 @@ async function emptyLaneResults(request: Request) {
             laneId: lane.laneId,
             page: {
               hasMore: false,
+              ...(lane.headsOnly === true ? { heads: [] } : {}),
               items: [],
               nextWatermark: null,
               tombstones: [],

@@ -17,6 +17,7 @@
     { "path": "packages/encoding" },
     { "path": "packages/keepass" },
     { "path": "packages/loro" },
+    { "path": "packages/matrix-secrets" },
     { "path": "packages/performance" },
     { "path": "packages/sqlite-worker" },
     { "path": "packages/sqlite-instance" },

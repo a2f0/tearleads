@@ -34,13 +34,15 @@ const context: CliContext = {
   stdout: (line) => process.stdout.write(`${line}\n`),
   traceByDefault: TEARLEADS_TRACE === "1",
 };
-const restoring = argv.includes("restore-keepass");
+const restoring = ["restore-keepass", "restore-matrix-secrets"].find((name) =>
+  argv.includes(name),
+);
 const exitCode =
   restoring || argv.includes("seed") || argv.includes("verify-seed")
     ? await runSeedCommandWithDeadline(
         (registerShutdown) => runCli(argv, { ...context, registerShutdown }),
         context.stderr,
-        restoring ? { label: "restore-keepass" } : {},
+        restoring ? { label: restoring } : {},
       )
     : await runCli(argv, context);
 // SDK background work can hold timers after dispose; the command is done.

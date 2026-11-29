@@ -3,7 +3,10 @@ import { ApiClient } from "@tearleads/api-client";
 import { createTestExecSql } from "@tearleads/test-utils";
 import { DocumentLaneRevalidationRepository } from "../../../data/persistence/container-contents/documentLaneRevalidations";
 import type { ExecSql } from "../../../data/sqlite/sqlSchema";
-import { listContainerDocumentLanesFromApi } from "./containerDocumentListing";
+import {
+  listContainerDocumentHeadLanesFromApi,
+  listContainerDocumentLanesFromApi,
+} from "./containerDocumentListing";
 import { nullContainerDocumentWatermarks } from "./documentDiscovery.testUtils";
 import {
   type ContainerDocumentDiscoveryLane,
@@ -33,8 +36,8 @@ afterEach(() => {
 });
 
 /**
- * An API that answers each listing with an empty page, holding the first
- * one until `answerFirst` is called.
+ * An API that answers each listing with an empty page, of heads for a lane
+ * that asked for them, holding the first one until `answerFirst` is called.
  */
 function serveListings() {
   const firstReceived = Promise.withResolvers<void>();
@@ -44,7 +47,7 @@ function serveListings() {
     port: 0,
     async fetch(request) {
       const body = (await request.json()) as {
-        lanes: ReadonlyArray<{ laneId: string }>;
+        lanes: ReadonlyArray<{ headsOnly?: true; laneId: string }>;
       };
       received += 1;
       if (received === 1) {
@@ -52,10 +55,11 @@ function serveListings() {
         await firstAnswered.promise;
       }
       return Response.json({
-        results: body.lanes.map(({ laneId }) => ({
+        results: body.lanes.map(({ headsOnly, laneId }) => ({
           laneId,
           page: {
             hasMore: false,
+            ...(headsOnly ? { heads: [] } : {}),
             items: [],
             nextWatermark: null,
             tombstones: [],
@@ -124,26 +128,38 @@ test("a listing that settles a request never joins one sent before it", async ()
   ).toEqual(new Set());
 });
 
-test("only a listing that may join one in flight shares its request", async () => {
+test("only a listing of heads shares its request with one in flight", async () => {
   const api = serveListings();
   const lanes = [{ containerId: CONTAINER_ID, watermark: null }];
-  const list = (inFlight: "mayJoin" | "ownRequest") =>
-    listContainerDocumentLanesFromApi(api.apiClient, lanes, true, inFlight);
+  const emptyPage = {
+    hasMore: false,
+    items: [],
+    nextWatermark: null,
+    tombstones: [],
+  };
 
-  // Two identical probe listings while the first is in flight: one request.
-  const first = list("mayJoin");
+  // Two identical heads listings while the first is in flight: one request.
+  const heads = listContainerDocumentHeadLanesFromApi(api.apiClient, lanes);
   await api.firstReceived;
-  const joined = list("mayJoin");
-  // A listing that must be its own request is sent beside them and answers
-  // while the first request is still held.
-  const own = list("ownRequest");
+  const joinedHeads = listContainerDocumentHeadLanesFromApi(
+    api.apiClient,
+    lanes,
+  );
+  // Full-row listings of the same lanes are each a request of their own,
+  // sent beside the heads listing and answered while it is still held.
+  const fullRows = [1, 2].map(() =>
+    listContainerDocumentLanesFromApi(api.apiClient, lanes),
+  );
   try {
-    expect(await own).toHaveLength(1);
-    expect(api.received()).toBe(2);
+    expect(await Promise.all(fullRows)).toEqual([[emptyPage], [emptyPage]]);
+    expect(api.received()).toBe(3);
   } finally {
     api.answerFirst();
   }
-  await Promise.all([first, joined]);
-
-  expect(api.received()).toBe(2);
+  // Both heads listings are answered by the one request, in their own shape.
+  expect(await Promise.all([heads, joinedHeads])).toEqual([
+    [emptyPage],
+    [emptyPage],
+  ]);
+  expect(api.received()).toBe(3);
 });

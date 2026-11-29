@@ -231,6 +231,7 @@
         "@tearleads/client-sdk": "workspace:*",
         "@tearleads/crypto": "workspace:*",
         "@tearleads/keepass": "workspace:*",
+        "@tearleads/matrix-secrets": "workspace:*",
         "@tearleads/sqlite-worker": "workspace:*",
         "app": "workspace:*",
       },
@@ -309,6 +310,13 @@
         "drizzle-orm": "0.45.4",
         "loro-crdt": "catalog:",
       },
+      "devDependencies": {
+        "@types/bun": "catalog:",
+      },
+    },
+    "packages/matrix-secrets": {
+      "name": "@tearleads/matrix-secrets",
+      "version": "0.1.0",
       "devDependencies": {
         "@types/bun": "catalog:",
       },
@@ -1168,6 +1176,8 @@
     "@tearleads/keepass": ["@tearleads/keepass@workspace:packages/keepass"],
 
     "@tearleads/loro": ["@tearleads/loro@workspace:packages/loro"],
+
+    "@tearleads/matrix-secrets": ["@tearleads/matrix-secrets@workspace:packages/matrix-secrets"],
 
     "@tearleads/performance": ["@tearleads/performance@workspace:packages/performance"],
 
@@ -2248,6 +2258,8 @@
     "anymatch/picomatch": ["picomatch@2.3.2", "", {}, "sha512-V7+vQEJ06Z+c5tSye8S+nHUfI51xoXIXjHQ99cQtKUkQqqO1kO/KCJUfZXuB47h/YBlDhah2H3hdUGXn8ie0oA=="],
 
     "apache-arrow/@types/node": ["@types/node@25.9.9", "", { "dependencies": { "undici-types": ">=7.24.0 <7.24.7" } }, "sha512-b4e2xxj/yMeT2hNlD6x7zNFiQK2Dlmkb9CQ6v3/1G2RezKN4YS2lcEv8lzGm1mhs4f2lM4yNAMI/zUDBZBBt7w=="],
+
+    "app-web/@a2f0/continuity": ["@a2f0/continuity@github:a2f0/continuity#504df2e", {}, "a2f0-continuity-504df2e", "sha512-09IQyr9aXkp6Ng9ERILHAXqZtnx3pMak79TLJc2OvbhbWWvM2wrmWVRmxc/SAYisfQpC4+1Jg99aqR1JnYinBw=="],
 
     "astro/cookie": ["cookie@2.0.1", "", {}, "sha512-yuToqVvRrj6pfDXREyQAAv8SkAEk/8GS3jQRTiUMm66TVtBYmqQeoEjL2Lmq8Rpo6271vH76InTChTitEAm65w=="],
 

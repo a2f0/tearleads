@@ -32,6 +32,14 @@ export interface KeepassRestoreOptions {
   readonly keyFile?: string | undefined;
 }
 
+/** `restore-matrix-secrets <directory>` and its options. */
+export interface MatrixSecretsRestoreOptions {
+  /** The matrix-secrets folder, or a project folder inside it. */
+  readonly directory: string;
+  /** `--name`: the restore folder's name. */
+  readonly folderName?: string | undefined;
+}
+
 export interface CommandInput {
   /** `--accept-terms`: agree to the legal terms for accounts it creates. */
   readonly acceptTerms?: boolean;
@@ -40,6 +48,7 @@ export interface CommandInput {
   readonly context: CliContext;
   readonly keyFromStdin?: boolean;
   readonly keepass?: KeepassRestoreOptions | undefined;
+  readonly matrixSecrets?: MatrixSecretsRestoreOptions | undefined;
   readonly organizationId: string | undefined;
   /** `seed --roster`: also seed the dataset's groups and their members. */
   readonly roster?: boolean;

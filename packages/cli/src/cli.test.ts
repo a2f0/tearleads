@@ -89,7 +89,7 @@ test("--env development resolves the local API", async () => {
   expect(output.stderr).toEqual(["resolved http://localhost:3001"]);
 });
 
-test("restore-keepass takes one file, and only it takes --name and --key-file", async () => {
+test("restore commands take one path, and only they take --name and --key-file", async () => {
   const cases: [string[], string][] = [
     [["restore-keepass"], "restore-keepass needs the .kdbx file to restore."],
     [
@@ -101,12 +101,24 @@ test("restore-keepass takes one file, and only it takes --name and --key-file", 
       "restore-keepass takes one .kdbx file; quote a path that has spaces.",
     ],
     [
+      ["restore-matrix-secrets"],
+      "restore-matrix-secrets needs the matrix-secrets folder to restore.",
+    ],
+    [
+      ["restore-matrix-secrets", "matrix", "secrets"],
+      "restore-matrix-secrets takes one matrix-secrets folder; quote a path that has spaces.",
+    ],
+    [
       ["ls", "--name", "Vault"],
-      "--name and --key-file apply to restore-keepass.",
+      "--name applies to restore-keepass and restore-matrix-secrets.",
     ],
     [
       ["whoami", "--key-file", "vault.keyx"],
-      "--name and --key-file apply to restore-keepass.",
+      "--key-file applies to restore-keepass.",
+    ],
+    [
+      ["restore-matrix-secrets", "secrets", "--key-file", "vault.keyx"],
+      "--key-file applies to restore-keepass.",
     ],
   ];
   for (const [argv, message] of cases) {
@@ -125,6 +137,14 @@ test("restore-keepass reads the file before asking for a password", async () => 
   expect(output.stderr[0]).toContain(missing);
 });
 
+test("restore-matrix-secrets reads the folder before signing in", async () => {
+  const { context, keyStore, output } = testContext();
+  await keyStore.save("production", "abandon ability able");
+  const missing = "/nonexistent/tearleads/matrix-secrets";
+  expect(await runCli(["restore-matrix-secrets", missing], context)).toBe(1);
+  expect(output.stderr).toEqual([`No matrix-secrets folder at ${missing}.`]);
+});
+
 test("commands that need a session ask for login first", async () => {
   for (const argv of [
     ["whoami"],
@@ -133,6 +153,7 @@ test("commands that need a session ask for login first", async () => {
     ["seed"],
     // Before the file is read or the master password asked for.
     ["restore-keepass", "/nonexistent/tearleads/vault.kdbx"],
+    ["restore-matrix-secrets", "/nonexistent/tearleads/matrix-secrets"],
   ]) {
     const { context, output } = testContext();
     expect(await runCli(argv, context)).toBe(1);

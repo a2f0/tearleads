@@ -212,12 +212,7 @@ export async function discoverContainerDocumentLanesForRuntime({
     // A listing settles lane requests and acknowledges hints: it is never
     // answered from a request sent before it.
     listContainerDocumentLanes: (listed) =>
-      listContainerDocumentLanesFromApi(
-        runtime.apiClient,
-        listed,
-        true,
-        "ownRequest",
-      ),
+      listContainerDocumentLanesFromApi(runtime.apiClient, listed),
     loadContainerDocumentWatermark: queries.loadContainerDocumentWatermark,
     loadOwedLaneListings: (containerIds) =>
       findOwedDocumentLaneListings(execSql, containerIds),

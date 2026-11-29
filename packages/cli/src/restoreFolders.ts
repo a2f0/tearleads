@@ -1,13 +1,10 @@
-import type { KeepassGroup } from "@tearleads/keepass";
-import { waitForFoldersSynced } from "../folderSync";
-import type { CliSession } from "../session";
+import { waitForFoldersSynced } from "./folderSync";
+import type { CliSession } from "./session";
 
-const UNNAMED_GROUP = "Untitled group";
-
-/** A KeePass group and the folder it was restored into. */
-export interface RestoredGroup {
+/** A node of the restored tree, such as a KeePass group, and its folder. */
+export interface RestoredFolder<Source> {
   readonly folderId: string;
-  readonly group: KeepassGroup;
+  readonly source: Source;
 }
 
 /** A failure after the restore folder may exist, naming it for deletion. */
@@ -21,30 +18,34 @@ export function partialRestoreError(error: unknown, folderName: string): Error {
 
 /**
  * Creates the restore folder under the account root, named `folderName`, for
- * the database's root group, then one child folder per group beneath it, and
- * waits until the API holds every one of them. Documents can only be created
- * in a folder the API already has.
+ * the tree's root node, then one child folder per node beneath it, and waits
+ * until the API holds every one of them. Documents can only be created in a
+ * folder the API already has. Folders are listed parent first.
  */
-export async function createRestoreFolders(
+export async function createRestoreFolders<Source>(
   session: CliSession,
   input: {
     readonly folderName: string;
-    readonly root: KeepassGroup;
+    readonly root: Source;
     readonly rootId: string;
+    /** A node's children, in the order their folders are made. */
+    readonly children: (node: Source) => readonly Source[];
+    /** A child node's folder name. */
+    readonly childName: (node: Source) => string;
   },
-): Promise<readonly RestoredGroup[]> {
+): Promise<readonly RestoredFolder<Source>[]> {
   const tree = session.sdk.containerContents.openTree();
-  const restored: RestoredGroup[] = [];
+  const restored: RestoredFolder<Source>[] = [];
   const create = async (
     parentId: string,
     name: string,
-    group: KeepassGroup,
+    source: Source,
   ): Promise<void> => {
     const node = await tree.createChild(parentId, name);
     if (!node) throw new Error("Could not create a folder for the restore.");
-    restored.push({ folderId: node.id, group });
-    for (const child of group.groups) {
-      await create(node.id, child.name.trim() || UNNAMED_GROUP, child);
+    restored.push({ folderId: node.id, source });
+    for (const child of input.children(source)) {
+      await create(node.id, input.childName(child), child);
     }
   };
   await session.tracer.span("create folders", () =>
