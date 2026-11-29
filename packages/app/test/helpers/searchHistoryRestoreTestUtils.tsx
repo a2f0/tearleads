@@ -156,7 +156,10 @@ export async function createSearchShellFixture(
 ) {
   const database = await createTestExecSql(dbName);
   const execSql = database.execSql as ExecSql;
+  // An explicit origin, so background sync reaches the MSW handlers whatever
+  // URL an earlier file in the same test process left the window at.
   const sdk = new Tearleads({
+    apiBaseUrl: "http://localhost:3001",
     blobStoreFactory: () => createMemoryBlobStore(),
     database: { execSql, id: dbName },
     documentProjectors: APP_DOCUMENT_PROJECTOR_DEFINITIONS,
