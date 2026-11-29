@@ -58,7 +58,7 @@ export function ExplorerIconTab(props: ExplorerIconTabProps) {
   };
 
   return (
-    <MiniAppInfoSection heading={props.heading}>
+    <MiniAppInfoSection className="explorer-icon-tab" heading={props.heading}>
       <BundledIconPicker
         canEdit={props.canManageIcon}
         defaultSlug={props.defaultSlug}

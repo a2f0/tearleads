@@ -257,6 +257,25 @@
   gap: var(--space-md);
 }
 
+/*
+ * The Icon tab's grid scrolls on its own and fills the height the info panel
+ * has left, so on that tab every box between the panel and the grid grows into
+ * the space. Other tabs keep their natural height: grown, Container Info's
+ * Share button would sit at the bottom of the panel instead of under the
+ * sharing sections. A frame that hides itself while sharing keeps doing so.
+ */
+.explorer-info-frame:not([hidden]):has(.explorer-icon-tab) {
+  display: flex;
+  flex-direction: column;
+}
+
+.explorer-info-frame:has(.explorer-icon-tab),
+.explorer-info:has(.explorer-icon-tab),
+.explorer-info-tab-panel:has(> .explorer-icon-tab),
+.explorer-icon-tab {
+  flex: 1 0 auto;
+}
+
 /* Full-screen diagnostics hub: a tab strip over the sync, blob, and durable
    write panels. The hub fills the main pane height so the active panel scrolls. */
 .explorer-sections-hub {

@@ -1,5 +1,6 @@
 .bundled-icon-picker {
   display: flex;
+  flex: 1 0 auto;
   flex-direction: column;
   gap: var(--space-sm);
   min-width: 0;
@@ -77,8 +78,15 @@
   white-space: nowrap;
 }
 
+/*
+ * The grid scrolls the catalog and fills whatever height the picker is given.
+ * Its basis is zero, so the catalog's full scroll height never counts as the
+ * picker's own content; it grows into the free space instead. The minimum
+ * keeps two rows in view in a short window, where the host scrolls.
+ */
 .bundled-icon-picker-viewport {
-  max-height: min(22rem, 52vh);
+  flex: 1 1 0px;
+  min-height: 10rem;
   overflow-y: auto;
   padding: var(--space-xs);
   border: var(--border);
