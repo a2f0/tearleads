@@ -249,12 +249,13 @@ the recovery key, so it cannot take it from piped stdin.
 scripts/dev/restoreMatrixSecrets.sh staging ~/github/matrix-secrets
 ```
 
-It reads the whole folder on this machine before it signs in, so a wrong path
-fails without opening a session. It then creates one new folder under your
-root, named after `--name`, else the directory (after links, so `.secrets`
-gives the project's name); when a folder beside it already has that name, the
-new one becomes `matrix-secrets (2)`, and so on. Each directory becomes a
-child folder, so `tearleads/prod/app.env` lands in `tearleads` › `prod`.
+`restore-matrix-secrets` reads the whole folder on this machine before it
+signs in, so a wrong path fails without opening a session. It then creates one
+new folder under your root, named after `--name`, else the directory (after
+links, so `.secrets` gives the project's name); when a folder beside it
+already has that name, the new one becomes `matrix-secrets (2)`, and so on.
+Each directory becomes a child folder, so `tearleads/prod/app.env` lands in
+`tearleads` › `prod`.
 
 - A `.env` file (`app.env`, `shared.env`, `ci/secrets.env`) becomes a
   **.env file** document: one variable per `NAME=value` line, parsed as the app
