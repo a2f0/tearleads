@@ -1,11 +1,16 @@
-import { expect, test } from "bun:test";
+import { afterEach, expect, test } from "bun:test";
 import { createDomainScope } from "@tearleads/client-sdk";
 import { act, renderHook } from "@testing-library/react";
 import { useOptionalPurchases } from "../../providers/purchases/PurchasesProvider";
+import { getFavoritesStorageKey } from "../../stores/favorites/localFavoritesStorage";
 import {
   runConfirmedLogout,
   useLogoutConfirmationDialogState,
 } from "./useLogoutConfirmation";
+
+afterEach(() => {
+  globalThis.localStorage.clear();
+});
 
 test("a delayed logout cannot clear or wipe a newly selected identity", async () => {
   let currentSigningFingerprint: string | null = "identity-a";
@@ -103,4 +108,59 @@ test("useOptionalPurchases returns null outside PurchasesProvider", () => {
   } finally {
     unmount();
   }
+});
+
+test("runConfirmedLogout clears local favorites only when keepLocalData is false for the active identity", async () => {
+  const savedFavorites = JSON.stringify([
+    { id: "work-folder", kind: "container" },
+  ]);
+  globalThis.localStorage.setItem(
+    getFavoritesStorageKey("identity-a"),
+    savedFavorites,
+  );
+  globalThis.localStorage.setItem(
+    getFavoritesStorageKey("identity-b"),
+    savedFavorites,
+  );
+
+  // Keeping local data preserves favorites.
+  await runConfirmedLogout({
+    getSigningFingerprint: () => "identity-a",
+    keepLocalData: true,
+    log: () => undefined,
+    logError: () => undefined,
+    purgeWorker: async () => undefined,
+    session: {
+      logoutRemote: async (onLocalLogout) => {
+        await onLocalLogout?.(() => true);
+        return true;
+      },
+    },
+    signingFingerprint: "identity-a",
+  });
+  expect(
+    globalThis.localStorage.getItem(getFavoritesStorageKey("identity-a")),
+  ).toBe(savedFavorites);
+
+  // Wiping local data clears only the logged-out identity's favorites.
+  await runConfirmedLogout({
+    getSigningFingerprint: () => "identity-a",
+    keepLocalData: false,
+    log: () => undefined,
+    logError: () => undefined,
+    purgeWorker: async () => undefined,
+    session: {
+      logoutRemote: async (onLocalLogout) => {
+        await onLocalLogout?.(() => true);
+        return true;
+      },
+    },
+    signingFingerprint: "identity-a",
+  });
+  expect(
+    globalThis.localStorage.getItem(getFavoritesStorageKey("identity-a")),
+  ).toBeNull();
+  expect(
+    globalThis.localStorage.getItem(getFavoritesStorageKey("identity-b")),
+  ).toBe(savedFavorites);
 });

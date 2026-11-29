@@ -20,6 +20,7 @@ export type FavoritesDocumentLoadState =
     }
   | {
       readonly documentsByLocalId: ReadonlyMap<string, FavoriteDocumentRow>;
+      readonly hasSettled: boolean;
       readonly message: string;
       readonly requestId: number;
       readonly status: "error";
@@ -67,8 +68,8 @@ export function transitionFavoritesDocumentLoadState(
         documentsByLocalId: state.documentsByLocalId,
         hasSettled:
           state.status === "ready" ||
-          state.status === "error" ||
-          (state.status === "loading" && state.hasSettled),
+          ((state.status === "loading" || state.status === "error") &&
+            state.hasSettled),
         requestId: event.requestId,
         status: "loading",
       };
@@ -87,6 +88,7 @@ export function transitionFavoritesDocumentLoadState(
       }
       return {
         documentsByLocalId: state.documentsByLocalId,
+        hasSettled: state.hasSettled,
         message: event.message,
         requestId: event.requestId,
         status: "error",

@@ -54,12 +54,13 @@ describe("favoritesLoadMachine", () => {
     });
     expect(failed2).toEqual({
       documentsByLocalId: ready1.documentsByLocalId,
+      hasSettled: true,
       message: "SQLite busy",
       requestId: 2,
       status: "error",
     });
 
-    // Retry via start from error retains previous rows and settled flag.
+    // Retry via start from a post-ready error retains previous rows and settled flag.
     const retry3 = transitionFavoritesDocumentLoadState(failed2, {
       requestId: 3,
       type: "start",
@@ -68,6 +69,32 @@ describe("favoritesLoadMachine", () => {
       documentsByLocalId: ready1.documentsByLocalId,
       hasSettled: true,
       requestId: 3,
+      status: "loading",
+    });
+
+    // Failed initial load preserves hasSettled: false across retry so UI shows Loading.
+    const initialFail = transitionFavoritesDocumentLoadState(loading1, {
+      message: "Initial failure",
+      requestId: 1,
+      type: "fail",
+    });
+    expect(initialFail).toEqual({
+      documentsByLocalId:
+        INITIAL_FAVORITES_DOCUMENT_LOAD_STATE.documentsByLocalId,
+      hasSettled: false,
+      message: "Initial failure",
+      requestId: 1,
+      status: "error",
+    });
+    const initialRetry = transitionFavoritesDocumentLoadState(initialFail, {
+      requestId: 5,
+      type: "start",
+    });
+    expect(initialRetry).toEqual({
+      documentsByLocalId:
+        INITIAL_FAVORITES_DOCUMENT_LOAD_STATE.documentsByLocalId,
+      hasSettled: false,
+      requestId: 5,
       status: "loading",
     });
 

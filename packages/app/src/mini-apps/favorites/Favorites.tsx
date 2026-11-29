@@ -74,10 +74,15 @@ function FavoritesHeader({ count }: { readonly count: number }) {
   );
 }
 
-function useFavoritesViewport(sort: ContainerItemSort) {
+function useFavoritesViewport(
+  sort: ContainerItemSort,
+  scopeKey: string,
+  totalCount: number,
+) {
   const itemView = useMiniAppItemView(FAVORITES_ITEM_VIEW_STORAGE_KEY);
   const [narrowFrame, setNarrowFrame] = useState(false);
   const resetKey = [
+    scopeKey,
     sort.key,
     sort.direction,
     itemView.view === "grid" ? "grid" : "rows",
@@ -98,7 +103,13 @@ function useFavoritesViewport(sort: ContainerItemSort) {
 
   const columns =
     itemView.view === "grid" ? getMiniAppItemGridColumns(frameWidth) : 1;
-  const itemRange = getMiniAppItemGridItemWindow({ columns, limit, offset });
+  const totalLines = Math.ceil(totalCount / columns);
+  const clampedLineOffset = Math.min(offset, Math.max(0, totalLines - limit));
+  const itemRange = getMiniAppItemGridItemWindow({
+    columns,
+    limit,
+    offset: clampedLineOffset,
+  });
 
   return {
     columns,
@@ -136,7 +147,11 @@ function useFavoritesItemContextMenu(rows: ReadonlyArray<ContainerItemRow>) {
 
 function FavoritesContent() {
   const model = useFavoritesModel();
-  const viewport = useFavoritesViewport(model.sort);
+  const viewport = useFavoritesViewport(
+    model.sort,
+    model.scopeKey,
+    model.rows.length,
+  );
   const columnVisibility = useFavoritesColumnVisibility();
 
   useFavoritesRoutedChromeActions({

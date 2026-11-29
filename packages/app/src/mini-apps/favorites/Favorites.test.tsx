@@ -2,6 +2,7 @@ import { afterEach, expect, spyOn, test } from "bun:test";
 import {
   type ContainerDocumentQueries,
   type ContainerNode,
+  createDomainScope,
   type DocumentSummary,
   syncedContainerDocumentObjectSyncState,
 } from "@tearleads/client-sdk";
@@ -99,7 +100,7 @@ function setupFavoritesRuntimeMocks(options: {
   readonly orphaned?: ReadonlyMap<string, DocumentSummary>;
   readonly refreshContainers?: (() => Promise<void>) | undefined;
 }) {
-  const domainScope = {};
+  const domainScope = createDomainScope();
   const documents = options.documents ?? new Map();
   const orphaned = options.orphaned ?? new Map();
   const nodes = options.nodes ?? [ROOT_NODE, WORK_NODE];

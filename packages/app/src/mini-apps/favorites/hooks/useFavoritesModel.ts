@@ -19,23 +19,9 @@ import {
   type DocumentAvatarSource,
   useDocumentAvatarSource,
 } from "../../../document-types/shared/avatar/documentAvatarSource";
-import { useAppFeatureFlags } from "../../../providers/feature-flags/AppFeatureFlagsProvider";
-import {
-  type RuntimeSnapshot,
-  useTearleads,
-  useTearleadsRuntime,
-} from "../../../providers/sdk/TearleadsProvider";
+import { useTearleadsRuntime } from "../../../providers/sdk/TearleadsProvider";
 import { useDomainDocumentQueries } from "../../../providers/sdk/useDomainDocumentQueries";
-import { useTearleadsExternalStoreSnapshot } from "../../../providers/sdk/useTearleadsSubscription";
-import { findCurrentSelfContactLocalId } from "../../../stores/contacts/contactLabels";
-import { useContactsStoreForContainer } from "../../../stores/contacts/useContactsStoreForContainer";
-import { useCurrentSelfContactIdentity } from "../../../stores/contacts/useCurrentSelfContactIdentity";
-import {
-  getExplorerSystemContainerId,
-  getVisibleExplorerNodes,
-} from "../../../stores/explorer/ExplorerSystemContainers";
 import { explorerDocumentRouteContainerId } from "../../../stores/explorer/orphanedDocuments";
-import { useExplorerSystemProvisioning } from "../../../stores/explorer/useExplorerSystemProvisioning";
 import {
   type FavoriteTarget,
   useFavorites,
@@ -53,6 +39,7 @@ import {
   transitionFavoritesDocumentLoadState,
 } from "../model/favoritesLoadMachine";
 import { loadVisibleFavoriteDocumentRows } from "./resolveFavoriteDocuments";
+import { useFavoritesContainerContext } from "./useFavoritesContainerContext";
 
 const DOCUMENT_SUBSCRIPTION_FLUSH_MS = 150;
 
@@ -70,6 +57,7 @@ export interface FavoritesModel {
   readonly refresh: () => void;
   readonly removeFavoriteItem: (row: ContainerItemRow) => void;
   readonly rows: ReadonlyArray<ContainerItemRow>;
+  readonly scopeKey: string;
   readonly sort: ContainerItemSort;
   readonly toggleSort: (key: ContainerItemSortKey) => void;
 }
@@ -116,6 +104,7 @@ function useFavoriteDocumentRevision(
 }
 
 function useResolvedFavoriteDocuments(params: {
+  readonly containersReady: boolean;
   readonly currentOrganizationId: string | null;
   readonly dbStatus: string;
   readonly documentLocalIds: ReadonlyArray<string>;
@@ -126,6 +115,7 @@ function useResolvedFavoriteDocuments(params: {
   readonly visibleContainerIds: ReadonlySet<string>;
 }) {
   const {
+    containersReady,
     currentOrganizationId,
     dbStatus,
     documentLocalIds,
@@ -157,7 +147,11 @@ function useResolvedFavoriteDocuments(params: {
       domainScope,
     };
 
-    if (documentLocalIds.length === 0 || dbStatus !== "ready") {
+    if (
+      documentLocalIds.length === 0 ||
+      dbStatus !== "ready" ||
+      !containersReady
+    ) {
       requestIdRef.current += 1;
       dispatch({ type: "reset" });
       return;
@@ -194,6 +188,7 @@ function useResolvedFavoriteDocuments(params: {
       cancelled = true;
     };
   }, [
+    containersReady,
     currentOrganizationId,
     dbStatus,
     documentLocalIds,
@@ -207,76 +202,6 @@ function useResolvedFavoriteDocuments(params: {
   return loadState;
 }
 
-function useFavoritesContainerContext(appData: RuntimeSnapshot) {
-  const tearleads = useTearleads();
-  const { isEnabled } = useAppFeatureFlags();
-  const scopeKey = appData.state.domainScope;
-
-  const containerStore = useMemo(
-    () => tearleads.deviceFirst.open().containerStore,
-    [scopeKey, tearleads],
-  );
-  const containerSnapshot = useTearleadsExternalStoreSnapshot(containerStore);
-  const { contactsSystemSlot, visibleSystemSlots } =
-    useExplorerSystemProvisioning({
-      logError: appData.util.logError,
-      organizationId: appData.auth.organizationId,
-      showBuiltInSystemContainers: isEnabled("built-in-system-containers"),
-    });
-
-  const visibleNodes = useMemo(
-    () =>
-      getVisibleExplorerNodes(
-        containerSnapshot.nodes,
-        visibleSystemSlots,
-        appData.auth.organizationId,
-      ),
-    [appData.auth.organizationId, containerSnapshot.nodes, visibleSystemSlots],
-  );
-  const nodesById = useMemo(
-    () => new Map(visibleNodes.map((node) => [node.id, node])),
-    [visibleNodes],
-  );
-  const visibleContainerIdsKey = useMemo(
-    () => Array.from(nodesById.keys()).sort().join("\u0000"),
-    [nodesById],
-  );
-  const visibleContainerIds = useMemo(
-    () =>
-      new Set(
-        visibleContainerIdsKey.length > 0
-          ? visibleContainerIdsKey.split("\u0000")
-          : [],
-      ),
-    [visibleContainerIdsKey],
-  );
-  const contactsContainerId = getExplorerSystemContainerId(
-    visibleNodes,
-    contactsSystemSlot,
-    appData.auth.organizationId,
-    appData.state.containerId,
-  );
-  const contactsStore = useContactsStoreForContainer(contactsContainerId);
-  const contactsSnapshot = useTearleadsExternalStoreSnapshot(contactsStore);
-  const selfContactIdentity = useCurrentSelfContactIdentity();
-  const currentSelfContactLocalId = useMemo(
-    () =>
-      findCurrentSelfContactLocalId(
-        contactsSnapshot.entries,
-        selfContactIdentity,
-      ),
-    [contactsSnapshot.entries, selfContactIdentity],
-  );
-
-  return {
-    containerStore,
-    containersReady: containerSnapshot.ready,
-    currentSelfContactLocalId,
-    nodesById,
-    visibleContainerIds,
-  };
-}
-
 function useFavoritesActions(params: {
   readonly bumpRevision: () => void;
   readonly logError: (message: string, error: unknown) => void;
@@ -285,7 +210,10 @@ function useFavoritesActions(params: {
 }) {
   const { bumpRevision, logError, refreshContainers, removeFavorite } = params;
   const { openMiniApp } = useMiniAppBusActions();
-  const [refreshingContainers, setRefreshingContainers] = useState(false);
+  const [refreshState, setRefreshState] = useState<{
+    readonly forRefresh: () => Promise<unknown>;
+    readonly inFlight: boolean;
+  }>({ forRefresh: refreshContainers, inFlight: false });
   const refreshRunRef = useRef(0);
   const mountedRef = useRef(true);
 
@@ -296,6 +224,11 @@ function useFavoritesActions(params: {
       refreshRunRef.current += 1;
     };
   }, []);
+
+  useEffect(() => {
+    refreshRunRef.current += 1;
+    setRefreshState({ forRefresh: refreshContainers, inFlight: false });
+  }, [refreshContainers]);
 
   const openItem = useCallback(
     (row: ContainerItemRow) => {
@@ -341,20 +274,21 @@ function useFavoritesActions(params: {
     bumpRevision();
     const runId = refreshRunRef.current + 1;
     refreshRunRef.current = runId;
-    setRefreshingContainers(true);
+    setRefreshState({ forRefresh: refreshContainers, inFlight: true });
     void refreshContainers()
       .catch((error: unknown) => {
         logError("Favorites: failed to refresh containers.", error);
       })
       .finally(() => {
         if (mountedRef.current && refreshRunRef.current === runId) {
-          setRefreshingContainers(false);
+          setRefreshState({ forRefresh: refreshContainers, inFlight: false });
         }
       });
   }, [bumpRevision, logError, refreshContainers]);
 
   return {
-    isRefreshingContainers: refreshingContainers,
+    isRefreshingContainers:
+      refreshState.forRefresh === refreshContainers && refreshState.inFlight,
     openContainingFolder,
     openItem,
     refresh,
@@ -445,6 +379,7 @@ export function useFavoritesModel(): FavoritesModel {
     appData.infra.dbStatus,
   );
   const documentLoadState = useResolvedFavoriteDocuments({
+    containersReady,
     currentOrganizationId: appData.auth.organizationId ?? null,
     dbStatus: appData.infra.dbStatus,
     documentLocalIds,
@@ -473,10 +408,17 @@ export function useFavoritesModel(): FavoritesModel {
 
   const waitingForDocuments =
     documentLocalIds.length > 0 &&
-    (appData.infra.dbStatus !== "ready" ||
+    (!containersReady ||
+      appData.infra.dbStatus !== "ready" ||
       documentLoadState.status === "idle" ||
       (documentLoadState.status === "loading" &&
         !documentLoadState.hasSettled));
+
+  const scopeKey = [
+    String(appData.state.domainScope.id),
+    appData.crypto.signingFingerprint ?? "",
+    appData.auth.organizationId ?? "",
+  ].join(":");
 
   return {
     ...actions,
@@ -492,6 +434,7 @@ export function useFavoritesModel(): FavoritesModel {
       documentLoadState.status === "loading" || isRefreshingContainers,
     online: appData.state.online,
     rows,
+    scopeKey,
     sort,
     toggleSort,
   };

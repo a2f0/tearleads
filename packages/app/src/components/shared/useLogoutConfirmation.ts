@@ -5,6 +5,7 @@ import {
 } from "@tearleads/client-sdk";
 import { useCallback, useReducer } from "react";
 
+import { clearLocalFavoritesForScope } from "../../stores/favorites/localFavoritesStorage";
 import { transitionLogoutDialog } from "./logoutDialogMachine";
 
 export interface LogoutOptions {
@@ -56,6 +57,9 @@ async function destroyLocalSessionData(input: {
       await purgeOpfsBlobStore(input.signingFingerprint, input.current);
     } catch (error: unknown) {
       input.logError("Failed to wipe local blob store", error);
+    }
+    if (input.current()) {
+      clearLocalFavoritesForScope(input.signingFingerprint);
     }
   }
 }
