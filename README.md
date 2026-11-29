@@ -28,14 +28,6 @@ needs its own reviewed trust step. Existing clones follow the
 instead of a fresh hook install. The API keeps its data in memory by default;
 `sh scripts/dev/runApi.sh --help` lists its PGlite and Postgres modes.
 
-To invoke repository launchers and release shortcuts by name, source
-[`scripts/dev/session.sh`](scripts/dev/session.sh) from the checkout. For a
-persistent shell shortcut:
-
-```sh
-tl() { . /path/to/checkout/scripts/dev/session.sh /path/to/checkout; } && tl
-```
-
 ## Layout
 
 | Path | Contents |
