@@ -8,7 +8,11 @@ import {
   saveJson,
 } from "../reportFiles";
 import { loadScenarioReport } from "../scenarios/report";
-import { logTail, runBunProcess, type TestProcessResult } from "../testProcess";
+import {
+  logTail,
+  runBunProcessGroup,
+  type TestProcessResult,
+} from "../testProcess";
 import { parseSweepOptions, sweepUsage } from "./options";
 import {
   coreScenarios,
@@ -165,7 +169,7 @@ const defaultHost: SweepHost = {
   packageRoot: resolve(repositoryRoot, "packages/performance"),
   reportDirectory,
   env: process.env,
-  runSuite: runBunProcess,
+  runSuite: runBunProcessGroup,
   source: sourceIdentity,
   print: (text) => console.log(text),
 };
@@ -233,15 +237,19 @@ async function runSuite(
     return { ...record, status: "failed", reason: `exited ${run.exitCode}` };
   if (report === undefined)
     return { ...record, status: "failed", reason: "saved no report" };
-  const problem = await reportProblem(suite, report);
+  // A report that cannot be read is this suite's failure, with the exit
+  // code and wall time of the run that wrote it.
+  const problem = await reportProblem(suite, report).catch((error: unknown) =>
+    error instanceof Error ? error.message : String(error),
+  );
   if (problem !== undefined)
     return { ...record, status: "failed", reason: problem };
   return { ...record, status: "passed", report };
 }
 
 /**
- * A suite that could not be started, or whose log or report could not be
- * read, has failed like one that exited nonzero: the sweep goes on to the others and
+ * A suite that could not be started, or whose log could not be read, has
+ * failed like one that exited nonzero: the sweep goes on to the others and
  * still saves its manifest.
  */
 async function runSuiteOrFail(

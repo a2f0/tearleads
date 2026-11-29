@@ -1,11 +1,12 @@
 import { afterEach, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { resolve } from "node:path";
 import {
   packagePreloads,
   runBunProcess,
+  runBunProcessGroup,
   testFileArgument,
 } from "./testProcess";
 
@@ -91,27 +92,48 @@ async function readPid(pidFile: string): Promise<number> {
   return Number(text);
 }
 
-/** A command that starts a long-lived child, records its pid, then `then`. */
-function spawningCommand(pidFile: string, then: string): string[] {
-  return [
-    "-e",
-    `const child = Bun.spawn([process.execPath, "-e", "setInterval(() => {}, 1000)"]);
-     await Bun.write(${JSON.stringify(pidFile)}, String(child.pid));
-     ${then}`,
-  ];
+const runnerModule = JSON.stringify(resolve(import.meta.dir, "testProcess.ts"));
+
+/**
+ * A suite as the sweep runs one: a script that starts a test process
+ * through `runBunProcess`, which in turn starts a long-lived child (the API
+ * a test boots) and records its pid in `pidFile`, then does `then`.
+ */
+async function nestedSuite(
+  root: string,
+  pidFile: string,
+  then: string,
+): Promise<string> {
+  const script = resolve(root, "suite.ts");
+  const innermost = `const child = Bun.spawn([process.execPath, "-e", "setInterval(() => {}, 1000)"]);
+    await Bun.write(${JSON.stringify(pidFile)}, String(child.pid));
+    ${then}`;
+  await writeFile(
+    script,
+    `import { runBunProcess } from ${runnerModule};
+     const result = await runBunProcess({
+       cwd: ${JSON.stringify(root)},
+       command: ["-e", ${JSON.stringify(innermost)}],
+       env: process.env,
+       log: ${JSON.stringify(resolve(root, "test.log"))},
+       timeoutMs: 120_000,
+     });
+     process.exit(result.exitCode ?? 1);`,
+  );
+  return script;
 }
 
-test("a timeout kills the command and the processes it started", async () => {
+test("a timeout kills a suite, its test process, and what the test started", async () => {
   const root = await packageWith();
   const pidFile = resolve(root, "child.pid");
 
-  const result = await runBunProcess({
+  const result = await runBunProcessGroup({
     cwd: root,
-    command: spawningCommand(pidFile, "await Bun.sleep(120_000);"),
+    command: [await nestedSuite(root, pidFile, "await Bun.sleep(120_000);")],
     env: process.env,
     log: resolve(root, "run.log"),
-    // Long enough for a busy machine to start Bun and write the pid file.
-    timeoutMs: 5_000,
+    // Long enough for a busy machine to start two Bun processes.
+    timeoutMs: 6_000,
   });
 
   expect(result.timedOut).toBe(true);
@@ -119,43 +141,54 @@ test("a timeout kills the command and the processes it started", async () => {
   const childPid = await readPid(pidFile);
   expect(childPid).toBeGreaterThan(0);
   expect(await eventually(() => !isAlive(childPid))).toBe(true);
-}, 20_000);
+}, 30_000);
 
-test("a command that exits leaves none of its children running", async () => {
+test("a suite that exits leaves nothing it started running", async () => {
   const root = await packageWith();
   const pidFile = resolve(root, "child.pid");
 
-  const result = await runBunProcess({
+  const result = await runBunProcessGroup({
     cwd: root,
-    command: spawningCommand(pidFile, "console.log('done'); process.exit(3);"),
+    command: [await nestedSuite(root, pidFile, "process.exit(3);")],
     env: process.env,
     log: resolve(root, "run.log"),
-    timeoutMs: 30_000,
+    timeoutMs: 60_000,
   });
 
   expect(result).toMatchObject({ exitCode: 3, timedOut: false });
-  expect(await readFile(resolve(root, "run.log"), "utf8")).toContain("done");
   const childPid = await readPid(pidFile);
   expect(await eventually(() => !isAlive(childPid))).toBe(true);
+}, 30_000);
+
+test("a run in the caller's group kills only its own command on a timeout", async () => {
+  const root = await packageWith();
+  const result = await runBunProcess({
+    cwd: root,
+    command: ["-e", "await Bun.sleep(120_000);"],
+    env: process.env,
+    log: resolve(root, "run.log"),
+    timeoutMs: 500,
+  });
+  expect(result).toMatchObject({ exitCode: null, timedOut: true });
 });
 
 test.each([
   ["SIGTERM", 143],
   ["SIGHUP", 129],
 ] as const)(
-  "%s stops the runner and everything under it",
+  "%s stops the sweep's runner and everything under it",
   async (signal, exitCode) => {
     const root = await packageWith();
     const pidFile = resolve(root, "child.pid");
-    const command = spawningCommand(pidFile, "await Bun.sleep(120_000);");
+    const suite = await nestedSuite(root, pidFile, "await Bun.sleep(120_000);");
     const runner = Bun.spawn(
       [
         process.execPath,
         "-e",
-        `import { runBunProcess } from ${JSON.stringify(resolve(import.meta.dir, "testProcess.ts"))};
-       await runBunProcess({
+        `import { runBunProcessGroup } from ${runnerModule};
+       await runBunProcessGroup({
          cwd: ${JSON.stringify(root)},
-         command: ${JSON.stringify(command)},
+         command: [${JSON.stringify(suite)}],
          env: process.env,
          log: ${JSON.stringify(resolve(root, "run.log"))},
          timeoutMs: 120_000,

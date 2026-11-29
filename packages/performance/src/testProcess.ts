@@ -25,22 +25,18 @@ function killGroup(pid: number | undefined): void {
   }
 }
 
-/**
- * Runs Bun with `command` in `cwd`, writing its output to `log`,
- * owner-only, and killing it after `timeoutMs`. The command leads its own
- * process group, so a timeout also kills what it spawned: a suite's test
- * processes, and the API a test booted. Left running, they would overlap
- * the next run and skew it. An interrupt, hangup, or termination of this
- * process kills the group too, since the terminal no longer delivers those
- * there.
- */
-export async function runBunProcess(input: {
+interface BunProcessInput {
   readonly cwd: string;
   readonly command: readonly string[];
   readonly env: Readonly<Record<string, string | undefined>>;
   readonly log: string;
   readonly timeoutMs: number;
-}): Promise<TestProcessResult> {
+}
+
+async function runProcess(
+  input: BunProcessInput,
+  ownGroup: boolean,
+): Promise<TestProcessResult> {
   const descriptor = openSync(input.log, "w", 0o600);
   const started = performance.now();
   let timedOut = false;
@@ -50,16 +46,21 @@ export async function runBunProcess(input: {
       cwd: input.cwd,
       env: { ...input.env },
       stdio: ["ignore", descriptor, descriptor],
-      detached: true,
+      detached: ownGroup,
     });
+    const kill = () => {
+      if (ownGroup) killGroup(child.pid);
+      else child.kill("SIGKILL");
+    };
     const stop = (signal: NodeJS.Signals) => {
-      killGroup(child.pid);
+      kill();
       process.exit(128 + (stopSignals.get(signal) ?? 15));
     };
-    for (const signal of stopSignals.keys()) process.once(signal, stop);
+    if (ownGroup)
+      for (const signal of stopSignals.keys()) process.once(signal, stop);
     const timer = setTimeout(() => {
       timedOut = true;
-      killGroup(child.pid);
+      kill();
     }, input.timeoutMs);
     try {
       exitCode = await new Promise<number | null>((settle, fail) => {
@@ -69,8 +70,8 @@ export async function runBunProcess(input: {
     } finally {
       clearTimeout(timer);
       for (const signal of stopSignals.keys()) process.off(signal, stop);
-      // A command that exited on its own may still have left children.
-      killGroup(child.pid);
+      // A group leader that exited may still have left members running.
+      if (ownGroup) killGroup(child.pid);
     }
   } finally {
     closeSync(descriptor);
@@ -80,6 +81,33 @@ export async function runBunProcess(input: {
     timedOut,
     wallMs: Math.round(performance.now() - started),
   };
+}
+
+/**
+ * Runs Bun with `command` in `cwd`, writing its output to `log`,
+ * owner-only, and killing it after `timeoutMs`. The command stays in this
+ * process's group, so whatever stops the group stops it too.
+ */
+export function runBunProcess(
+  input: BunProcessInput,
+): Promise<TestProcessResult> {
+  return runProcess(input, false);
+}
+
+/**
+ * As {@link runBunProcess}, with the command leading a process group of its
+ * own that is killed whole when the command ends or times out: the test
+ * processes a suite started through `runBunProcess`, and the API a test
+ * booted, all of which stay in the group. Left running, they would overlap
+ * the next run and skew it. The terminal no longer delivers an interrupt or
+ * hangup to that group, so one that reaches this process, or a termination,
+ * kills the group and exits. Use it for the outermost run only: a group
+ * started inside another would escape the outer group's kill.
+ */
+export function runBunProcessGroup(
+  input: BunProcessInput,
+): Promise<TestProcessResult> {
+  return runProcess(input, true);
 }
 
 /** Runs `bun test` with `args`, as {@link runBunProcess} runs a command. */

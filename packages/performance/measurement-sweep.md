@@ -57,10 +57,11 @@ each suite's status, arguments, wall time, report, and log, and each suite's
 output under `sweep-<run>/`. It prints one line per suite, with the end of
 the log of one that failed, and exits nonzero unless every suite it ran
 passed and saved a report. A suite that runs longer than 45 minutes is
-stopped and counted as failed. Each suite leads its own process group, and
-the whole group is killed when the suite ends or is stopped, so nothing it
-started runs on into the next suite. Interrupting, hanging up on, or
-terminating the sweep kills the running suite's group as well.
+stopped and counted as failed. Each suite leads a process group that its
+own test processes stay in, and the whole group is killed when the suite
+ends or is stopped, so nothing it started runs on into the next suite.
+Interrupting, hanging up on, or terminating the sweep kills the running
+suite's group as well.
 
 `perf:epoch record --sweep <manifest>` records the eight reports of one
 snapshot: each from the manifest unless a flag (`--plans <path>`) names it.
