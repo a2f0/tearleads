@@ -113,12 +113,13 @@ without the change. Production reads one primary database with no query
 cache. If replicas or a cache arrive, the request row would keep the
 checkpoint of the page that served the row, and the listing would send it
 as its floor, as a listing sent `afterParentPage` already does. And each
-settling listing is assumed to be answered by its own request: production
-passes the explicit `inFlight: "ownRequest"` option on
-`listContainerDocumentLanesFromApi` so each settling listing carries unique
-lane ids and never joins an earlier in-flight request (`"mayJoin"` is used
-only by the initial probe in `createProbeLaneListing`, which moves no
-watermark and settles no request).
+settling listing is assumed to be answered by its own request: every
+listing of full rows (`listContainerDocumentLanesFromApi`) carries lane ids
+no other request has and never joins an earlier in-flight request. Only the
+initial probe's listing of heads (`listContainerDocumentHeadLanesFromApi`,
+called from `createProbeLaneListing`) repeats its lane ids and may join an
+identical one in flight; it moves no watermark and settles no request, and
+a heads request joins none but another heads request.
 
 The idle backfill a regain queues waits for the connect attempt in flight and
 is raised behind the catch-up an acknowledgement owes, which takes its lanes

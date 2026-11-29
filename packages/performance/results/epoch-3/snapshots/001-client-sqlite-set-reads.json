@@ -4,9 +4,10 @@
   "id": "001-client-sqlite-set-reads",
   "label": "Client SQLite set reads and no-op skips",
   "kind": "checkpoint",
-  "recordedAt": "2026-11-29T18:40:02.980Z",
+  "recordedAt": "2026-11-29T19:31:54.318Z",
   "revision": "d7d0adf0d486c6634118719ccc03cc119b221787",
   "dirty": false,
+  "pr": 3470,
   "issues": [],
   "runtime": {
     "bun": "1.4.2",
@@ -521,7 +522,8 @@
       "medianSettledMs": 259,
       "medianApiStatements": 41,
       "medianClientStatements": 392,
-      "medianResponseBytes": 11227
+      "medianResponseBytes": 11227,
+      "medianPgBytesReturned": 377847
     },
     {
       "documents": 10,
@@ -531,7 +533,8 @@
       "medianSettledMs": 173.5,
       "medianApiStatements": 34,
       "medianClientStatements": 97,
-      "medianResponseBytes": 10442
+      "medianResponseBytes": 10442,
+      "medianPgBytesReturned": 316104
     },
     {
       "documents": 13,
@@ -541,7 +544,8 @@
       "medianSettledMs": 516,
       "medianApiStatements": 271,
       "medianClientStatements": 775,
-      "medianResponseBytes": 82413
+      "medianResponseBytes": 82413,
+      "medianPgBytesReturned": 1584979
     },
     {
       "documents": 100,
@@ -551,7 +555,8 @@
       "medianSettledMs": 555,
       "medianApiStatements": 68,
       "medianClientStatements": 2561,
-      "medianResponseBytes": 78212
+      "medianResponseBytes": 78212,
+      "medianPgBytesReturned": 653386
     },
     {
       "documents": 100,
@@ -561,7 +566,8 @@
       "medianSettledMs": 261.5,
       "medianApiStatements": 61,
       "medianClientStatements": 161,
-      "medianResponseBytes": 71238
+      "medianResponseBytes": 71238,
+      "medianPgBytesReturned": 587356
     },
     {
       "documents": 103,
@@ -571,7 +577,8 @@
       "medianSettledMs": 527,
       "medianApiStatements": 298,
       "medianClientStatements": 884,
-      "medianResponseBytes": 143226
+      "medianResponseBytes": 143226,
+      "medianPgBytesReturned": 1856218
     }
   ],
   "realtime": [
@@ -605,7 +612,8 @@
       "medianRequests": 8,
       "maxConflicts": 0,
       "medianPgStatements": 342,
-      "medianLocalSqlCalls": 578
+      "medianLocalSqlCalls": 578,
+      "medianPgBytesReturned": 2499972
     },
     {
       "phase": "group-share",
@@ -615,7 +623,8 @@
       "medianRequests": 8,
       "maxConflicts": 0,
       "medianPgStatements": 342,
-      "medianLocalSqlCalls": 578
+      "medianLocalSqlCalls": 578,
+      "medianPgBytesReturned": 2499407
     },
     {
       "phase": "group-shrink",
@@ -625,7 +634,8 @@
       "medianRequests": 10,
       "maxConflicts": 1,
       "medianPgStatements": 583,
-      "medianLocalSqlCalls": 934
+      "medianLocalSqlCalls": 934,
+      "medianPgBytesReturned": 4754862
     },
     {
       "phase": "group-shrink",
@@ -635,7 +645,8 @@
       "medianRequests": 10,
       "maxConflicts": 1,
       "medianPgStatements": 584,
-      "medianLocalSqlCalls": 932
+      "medianLocalSqlCalls": 932,
+      "medianPgBytesReturned": 5126064
     },
     {
       "phase": "stale-writer-repair",
@@ -645,7 +656,8 @@
       "medianRequests": 12,
       "maxConflicts": 2,
       "medianPgStatements": 349,
-      "medianLocalSqlCalls": 491
+      "medianLocalSqlCalls": 491,
+      "medianPgBytesReturned": 3171876
     },
     {
       "phase": "stale-writer-repair",
@@ -655,7 +667,8 @@
       "medianRequests": 12,
       "maxConflicts": 2,
       "medianPgStatements": 371,
-      "medianLocalSqlCalls": 504
+      "medianLocalSqlCalls": 504,
+      "medianPgBytesReturned": 4215726
     },
     {
       "phase": "direct-revoke",
@@ -665,7 +678,8 @@
       "medianRequests": 9,
       "maxConflicts": 1,
       "medianPgStatements": 358,
-      "medianLocalSqlCalls": 566
+      "medianLocalSqlCalls": 566,
+      "medianPgBytesReturned": 3576019
     },
     {
       "phase": "direct-revoke",
@@ -675,7 +689,8 @@
       "medianRequests": 9,
       "maxConflicts": 1,
       "medianPgStatements": 360,
-      "medianLocalSqlCalls": 573
+      "medianLocalSqlCalls": 573,
+      "medianPgBytesReturned": 3802581
     },
     {
       "phase": "grantee-subtree-repair",
@@ -685,7 +700,8 @@
       "medianRequests": 7,
       "maxConflicts": 1,
       "medianPgStatements": 265,
-      "medianLocalSqlCalls": 483
+      "medianLocalSqlCalls": 483,
+      "medianPgBytesReturned": 2536063
     },
     {
       "phase": "grantee-subtree-repair",
@@ -695,7 +711,8 @@
       "medianRequests": 7,
       "maxConflicts": 1,
       "medianPgStatements": 275,
-      "medianLocalSqlCalls": 500
+      "medianLocalSqlCalls": 500,
+      "medianPgBytesReturned": 3233516
     },
     {
       "phase": "subtree-move",
@@ -705,7 +722,8 @@
       "medianRequests": 5,
       "maxConflicts": 0,
       "medianPgStatements": 171,
-      "medianLocalSqlCalls": 330
+      "medianLocalSqlCalls": 330,
+      "medianPgBytesReturned": 1531552
     },
     {
       "phase": "subtree-move",
@@ -715,7 +733,8 @@
       "medianRequests": 5,
       "maxConflicts": 0,
       "medianPgStatements": 171,
-      "medianLocalSqlCalls": 330
+      "medianLocalSqlCalls": 330,
+      "medianPgBytesReturned": 1832724
     },
     {
       "phase": "fresh-reader-hydration",
@@ -725,7 +744,8 @@
       "medianRequests": 57,
       "maxConflicts": 0,
       "medianPgStatements": 1366,
-      "medianLocalSqlCalls": 2857
+      "medianLocalSqlCalls": 2857,
+      "medianPgBytesReturned": 12416472
     },
     {
       "phase": "fresh-reader-hydration",
@@ -735,7 +755,8 @@
       "medianRequests": 57,
       "maxConflicts": 0,
       "medianPgStatements": 1370,
-      "medianLocalSqlCalls": 2879
+      "medianLocalSqlCalls": 2879,
+      "medianPgBytesReturned": 14219977
     },
     {
       "phase": "roster-vouched-share",
@@ -745,7 +766,8 @@
       "medianRequests": 21,
       "maxConflicts": 0,
       "medianPgStatements": 594,
-      "medianLocalSqlCalls": 888
+      "medianLocalSqlCalls": 888,
+      "medianPgBytesReturned": 4689895
     },
     {
       "phase": "roster-vouched-share",
@@ -755,7 +777,8 @@
       "medianRequests": 20,
       "maxConflicts": 0,
       "medianPgStatements": 599,
-      "medianLocalSqlCalls": 855
+      "medianLocalSqlCalls": 855,
+      "medianPgBytesReturned": 5490853
     }
   ],
   "baselines": [

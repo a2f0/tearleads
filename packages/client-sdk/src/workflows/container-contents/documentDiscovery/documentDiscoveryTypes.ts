@@ -3,6 +3,7 @@ import type {
   ListContainerParentLanesRequest,
 } from "@tearleads/validators/request";
 import type {
+  ContainerDocumentHead,
   EffectiveAccessLevel,
   ReferencedPrincipalStateResponse,
   SyncWatermark,
@@ -28,8 +29,13 @@ export interface ListedContainerDocument {
   updatedAt: string;
 }
 
+/** One row of a heads-only listing: what a listing owes reads from. */
+export type ListedContainerDocumentHead = ContainerDocumentHead;
+
 export interface ListContainerDocumentsResponse {
   hasMore: boolean;
+  /** The page's rows as heads, on a lane listed with `headsOnly`. */
+  heads?: ListedContainerDocumentHead[] | undefined;
   items: ListedContainerDocument[];
   nextWatermark: SyncWatermark | null;
   tombstones: ReadonlyArray<{
@@ -85,6 +91,22 @@ export type ContainerDocumentLaneLister = (
     readonly watermark: SyncWatermark | null;
   }>,
 ) => Promise<ReadonlyArray<ListContainerDocumentsResponse | null> | null>;
+
+/** One page of a lane's rows, whichever shape the listing asked for. */
+export interface ContainerDocumentLanePage<Row> {
+  readonly hasMore: boolean;
+  readonly items: ReadonlyArray<Row>;
+  readonly nextWatermark: SyncWatermark | null;
+  readonly tombstones: ListContainerDocumentsResponse["tombstones"];
+}
+
+/**
+ * {@link ContainerDocumentLaneLister} for a heads-only listing: each page's
+ * rows are heads. A lane answered with anything else is `null`.
+ */
+export type ContainerDocumentHeadLaneLister = (
+  lanes: Parameters<ContainerDocumentLaneLister>[0],
+) => Promise<ReadonlyArray<ContainerDocumentLanePage<ListedContainerDocumentHead> | null> | null>;
 
 export interface DocumentLinkInput {
   accessEpoch?: number | undefined;
@@ -246,12 +268,16 @@ export interface ContainerDocumentListingRecord {
   readonly settled: boolean;
 }
 
-export interface ListedContainerDocuments {
+/** A lane paged to its end, with the rows its listing asked for. */
+interface ListedContainerDocumentRows<Row> {
   isFullListing: boolean;
-  items: ListedContainerDocument[];
+  items: Row[];
   nextWatermark: SyncWatermark | null;
   tombstones: ContainerDocumentTombstone[];
 }
+
+export type ListedContainerDocuments =
+  ListedContainerDocumentRows<ListedContainerDocument>;
 
 /**
  * One lane's listing: complete; `null` when the server refused the lane or a
@@ -259,10 +285,13 @@ export interface ListedContainerDocuments {
  * batched request carrying it failed or timed out, which says nothing about
  * the lane and is worth retrying.
  */
-export type ContainerDocumentLaneListing =
-  | ListedContainerDocuments
+export type ContainerDocumentLaneRows<Row> =
+  | ListedContainerDocumentRows<Row>
   | "unavailable"
   | null;
+
+export type ContainerDocumentLaneListing =
+  ContainerDocumentLaneRows<ListedContainerDocument>;
 
 /**
  * Discovery could not list the container because its listing request failed
