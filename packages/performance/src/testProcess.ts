@@ -1,3 +1,4 @@
+import { spawn } from "node:child_process";
 import { closeSync, openSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { resolve } from "node:path";
@@ -8,9 +9,30 @@ export interface TestProcessResult {
   readonly wallMs: number;
 }
 
+/** The signals that stop this process, with the number each exits with. */
+const stopSignals: ReadonlyMap<NodeJS.Signals, number> = new Map([
+  ["SIGHUP", 1],
+  ["SIGINT", 2],
+  ["SIGTERM", 15],
+]);
+
+function killGroup(pid: number | undefined): void {
+  if (pid === undefined) return;
+  try {
+    process.kill(-pid, "SIGKILL");
+  } catch {
+    // The group is already gone.
+  }
+}
+
 /**
  * Runs Bun with `command` in `cwd`, writing its output to `log`,
- * owner-only, and killing it after `timeoutMs`.
+ * owner-only, and killing it after `timeoutMs`. The command leads its own
+ * process group, so a timeout also kills what it spawned: a suite's test
+ * processes, and the API a test booted. Left running, they would overlap
+ * the next run and skew it. An interrupt, hangup, or termination of this
+ * process kills the group too, since the terminal no longer delivers those
+ * there.
  */
 export async function runBunProcess(input: {
   readonly cwd: string;
@@ -24,21 +46,31 @@ export async function runBunProcess(input: {
   let timedOut = false;
   let exitCode: number | null;
   try {
-    const child = Bun.spawn([process.execPath, ...input.command], {
+    const child = spawn(process.execPath, [...input.command], {
       cwd: input.cwd,
-      env: input.env,
-      stdin: "ignore",
-      stdout: descriptor,
-      stderr: descriptor,
+      env: { ...input.env },
+      stdio: ["ignore", descriptor, descriptor],
+      detached: true,
     });
+    const stop = (signal: NodeJS.Signals) => {
+      killGroup(child.pid);
+      process.exit(128 + (stopSignals.get(signal) ?? 15));
+    };
+    for (const signal of stopSignals.keys()) process.once(signal, stop);
     const timer = setTimeout(() => {
       timedOut = true;
-      child.kill("SIGKILL");
+      killGroup(child.pid);
     }, input.timeoutMs);
     try {
-      exitCode = await child.exited;
+      exitCode = await new Promise<number | null>((settle, fail) => {
+        child.once("error", fail);
+        child.once("exit", (code) => settle(code));
+      });
     } finally {
       clearTimeout(timer);
+      for (const signal of stopSignals.keys()) process.off(signal, stop);
+      // A command that exited on its own may still have left children.
+      killGroup(child.pid);
     }
   } finally {
     closeSync(descriptor);

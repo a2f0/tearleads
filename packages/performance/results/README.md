@@ -8,15 +8,14 @@ cross-dimension tradeoff analysis.
 - Manifest: [epoch-2/manifest.json](epoch-2/manifest.json)
 - Full trend & tradeoff report: [epoch-2/TRENDS.md](epoch-2/TRENDS.md)
 - Raw captures remain private under `.test_files/performance/`.
+- One [measurement sweep](../measurement-sweep.md) fills a snapshot.
 
 ## Commands
 
 ```sh
+bun run perf:sweep
 bun run perf:epoch record [--epoch <n>] --id <seq-slug> --label '<description>' \
-  --canaries .test_files/performance/canaries-<id>.json \
-  --inventory .test_files/performance/inventory-<ts>.json \
-  --plans .test_files/performance/plans-<id>.json \
-  --scenarios .test_files/performance/scenarios-<id>.json
+  --sweep .test_files/performance/sweep-<run>.json
 bun run perf:epoch analyze --from 000-baseline --to <latest-id>
 bun run perf:epoch analyze --from-epoch <n> --to-epoch <m>
 bun run perf:epoch render [--epoch <n>]
@@ -67,10 +66,10 @@ Baseline `53819b364` -> Latest `a753e3f19` (8 checkpoints recorded).
 | Checkpoint | Kind | Revision | PR | Issues | Label | Step Summary |
 | --- | --- | --- | --- | --- | --- | --- |
 | `000-baseline` | baseline | `53819b364` | — | #3263, #3289, #3291, #3342, #3353, #3396 | Main baseline (53819b364) | Epoch baseline |
-| `001-server-counts-parent-lanes` | checkpoint | `d7e01be58` | — | #3342 | Server update counts & parent-lane batch (#3342) | 12 improved, 2 regressed, 8 tradeoffs |
-| `002-realtime-subtree-interest` | checkpoint | `0aa3ec975` | — | #3353 | Subtree-root realtime interest & hub caps (#3353) | 10 improved, 0 regressed, 0 tradeoffs |
-| `003-loro-stale-recreation-rebase` | checkpoint | `d74895157` | — | #3263 | Preserved peer ownership, owner allow-restore, pull-only park, multi-segment recovery, causal closure (#3263) | 0 improved, 7 regressed, 0 tradeoffs |
-| `004-api-repeats-plans` | checkpoint | `da79619ff` | — | #3396 | PR #7 (#3396 Leads 1 & 4): API tx memo and PG plans | 7 improved, 2 regressed, 3 tradeoffs |
-| `005-wire-compactness` | checkpoint | `45ce6bb0a` | — | #3396 | PR #8 (#3396 Lead 2): wire compactness, authored KEK citations, held history & read-path policy warmers | 10 improved, 0 regressed, 0 tradeoffs |
-| `006-client-sqlite-batching` | checkpoint | `8d1c45878` | — | #3396 | PR #9 (#3396 Lead 3): immutable SQLite read caches and warm prefix reuse | 4 improved, 4 regressed, 1 tradeoffs |
-| `007-final-sweep` | final | `a753e3f19` | — | #3263, #3289, #3291, #3342, #3353, #3396 | Epoch 2 Pass 1 Final Sweep (all 8 suites) | 6 improved, 2 regressed, 2 tradeoffs |
+| `001-server-counts-parent-lanes` | checkpoint | `d7e01be58` | — | #3342 | Server update counts & parent-lane batch (#3342) | 11 improved, 2 regressed, 2 tradeoffs |
+| `002-realtime-subtree-interest` | checkpoint | `0aa3ec975` | — | #3353 | Subtree-root realtime interest & hub caps (#3353) | 6 improved, 0 regressed, 0 tradeoffs |
+| `003-loro-stale-recreation-rebase` | checkpoint | `d74895157` | — | #3263 | Preserved peer ownership, owner allow-restore, pull-only park, multi-segment recovery, causal closure (#3263) | 0 improved, 2 regressed, 0 tradeoffs |
+| `004-api-repeats-plans` | checkpoint | `da79619ff` | — | #3396 | PR #7 (#3396 Leads 1 & 4): API tx memo and PG plans | 7 improved, 0 regressed, 0 tradeoffs |
+| `005-wire-compactness` | checkpoint | `45ce6bb0a` | — | #3396 | PR #8 (#3396 Lead 2): wire compactness, authored KEK citations, held history & read-path policy warmers | 8 improved, 0 regressed, 0 tradeoffs |
+| `006-client-sqlite-batching` | checkpoint | `8d1c45878` | — | #3396 | PR #9 (#3396 Lead 3): immutable SQLite read caches and warm prefix reuse | 4 improved, 0 regressed, 0 tradeoffs |
+| `007-final-sweep` | final | `a753e3f19` | — | #3263, #3289, #3291, #3342, #3353, #3396 | Epoch 2 Pass 1 Final Sweep (all 8 suites) | 0 improved, 2 regressed, 0 tradeoffs |
