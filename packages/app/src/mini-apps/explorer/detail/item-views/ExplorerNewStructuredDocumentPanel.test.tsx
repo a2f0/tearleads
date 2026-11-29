@@ -175,4 +175,10 @@ test("ExplorerInfoContainerRow keeps its row actions kebab keyboard-tabbable", (
   );
   const kebab = view.getByRole("button", { name: "Actions for Projects" });
   expect(kebab.tabIndex).toBe(0);
+  expect(
+    view.container.querySelector(".mini-app-item-row-name"),
+  ).not.toBeNull();
+  const icon = view.container.querySelector(".explorer-folder-icon");
+  expect(icon?.classList.contains("mini-app-item-icon")).toBe(true);
+  expect(icon?.classList.contains("mini-app-item-icon--inline")).toBe(true);
 });

@@ -21,7 +21,6 @@ import {
 } from "../../shared/explorer-items/itemVisual";
 import { FAVORITES_LABELS } from "../labels";
 import { getFavoriteItemRowKey } from "../model/favoritesItemModel";
-import "../../shared/explorer-items/ExplorerItemList.css";
 
 export interface FavoritesItemGridProps {
   readonly avatarUrlByLocalId: AvatarUrlById;

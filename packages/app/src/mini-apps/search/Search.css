@@ -165,7 +165,7 @@
   opacity: var(--opacity-muted);
 }
 
-.search-result-folder {
+.mini-app-item-row-name.search-result-folder {
   display: inline-flex;
   max-width: 100%;
 }

@@ -32,8 +32,8 @@
    (everything else) sized from the shared regular-row visual token. The box
    itself is the shared `.mini-app-item-thumb` square. */
 .explorer-blob-browser-thumb {
-  width: var(--mini-app-item-avatar-size-row);
-  height: var(--mini-app-item-avatar-size-row);
+  width: var(--mini-app-item-visual-size-row);
+  height: var(--mini-app-item-visual-size-row);
 }
 
 /* A folded row spends its whole height on the thumbnail, so the blob reads as the

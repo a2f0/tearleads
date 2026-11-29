@@ -13,7 +13,10 @@
   border-radius: 50%;
   background: var(--color-muted);
   color: var(--color-dark);
-  font-size: calc(var(--document-avatar-size) * 0.6);
+  font-size: calc(
+    var(--document-avatar-size) *
+    var(--mini-app-item-avatar-glyph-ratio, 0.6)
+  );
 }
 
 /* Pixel sizes match virtualized row/list visual slots across both shells. */

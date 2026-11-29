@@ -14,12 +14,13 @@
   --mini-app-item-icon-opacity: var(--opacity-icon, 0.6);
   --mini-app-item-avatar-glyph-ratio: 0.6;
 
-  /* Regular (`rows`) view: inline glyphs floor at 16px and avatars at 20px in
-     windowed mode (where 1rem is ~13px under the monospace quirk), and promote
-     to the theme's touch `--control-icon-size` (1.5rem / 24px) in routed mode.
-     Folded two-line summary rows use the 32px summary slot. */
+  /* Regular (`rows`) view: inline glyphs floor at 16px and row visuals
+     (avatars, blob thumbnails) floor at 20px in windowed mode (where 1rem is
+     ~13px under the monospace quirk), and both promote to the theme's touch
+     `--control-icon-size` (1.5rem / 24px) in routed mode. Folded two-line
+     summary rows use the 32px summary slot. */
   --mini-app-item-icon-size-row: max(16px, var(--control-icon-size, 1rem));
-  --mini-app-item-avatar-size-row: max(20px, var(--control-icon-size, 1rem));
+  --mini-app-item-visual-size-row: max(20px, var(--control-icon-size, 1rem));
   --mini-app-item-icon-size-summary: 32px;
 
   /* Large-row (`large-rows`) view: 80px square ceiling, kept in sync with
@@ -117,11 +118,7 @@
 }
 
 .document-avatar.mini-app-item-avatar--inline {
-  --document-avatar-size: var(--mini-app-item-avatar-size-row);
-  font-size: calc(
-    var(--document-avatar-size) *
-    var(--mini-app-item-avatar-glyph-ratio)
-  );
+  --document-avatar-size: var(--mini-app-item-visual-size-row);
 }
 
 /* Folded two-line summary visual in regular (`rows`) view. */
@@ -132,10 +129,6 @@
 
 .document-avatar.mini-app-item-avatar--summary {
   --document-avatar-size: var(--mini-app-item-icon-size-summary);
-  font-size: calc(
-    var(--document-avatar-size) *
-    var(--mini-app-item-avatar-glyph-ratio)
-  );
 }
 
 /* Hit/tooltip target around a shared per-object sync glyph. */
@@ -198,14 +191,11 @@
   height: 100%;
 }
 
-/* An avatar draws its no-image fallback glyph at 1em; scale it with the circle
-   at the shared glyph ratio. */
+/* An avatar derives its fallback glyph size from `--document-avatar-size`
+   (DocumentAvatarImage.css), so setting the token scales circle and glyph
+   together. */
 [data-item-view="large-rows"] .mini-app-item-thumb > .document-avatar {
   --document-avatar-size: var(--mini-app-item-thumb-size);
-  font-size: calc(
-    var(--mini-app-item-thumb-size) *
-    var(--mini-app-item-avatar-glyph-ratio)
-  );
 }
 
 /* Every row takes the large pitch, over the routed touch floor, the dense

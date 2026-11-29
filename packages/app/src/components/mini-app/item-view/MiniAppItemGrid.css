@@ -85,8 +85,8 @@
    grid-view icon token (MiniAppItemView.css); whatever it holds fills it, as
    in a large row. */
 .mini-app-item-tile-visual {
-  width: var(--mini-app-item-icon-size-grid);
-  height: var(--mini-app-item-icon-size-grid);
+  width: var(--mini-app-item-icon-size-grid, 4rem);
+  height: var(--mini-app-item-icon-size-grid, 4rem);
 }
 
 .mini-app-item-tile-visual > * {
@@ -95,11 +95,7 @@
 }
 
 .mini-app-item-tile-visual > .document-avatar {
-  --document-avatar-size: var(--mini-app-item-icon-size-grid);
-  font-size: calc(
-    var(--mini-app-item-icon-size-grid) *
-    var(--mini-app-item-avatar-glyph-ratio)
-  );
+  --document-avatar-size: var(--mini-app-item-icon-size-grid, 4rem);
 }
 
 /* Two lines of name at most, centred under the square. */

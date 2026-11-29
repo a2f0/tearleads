@@ -221,3 +221,39 @@ test("hides a detail column from the heading's column menu, and remembers it", (
   cleanup();
   expect(renderTable().cellTexts("Design")).toEqual(designWithoutOrganization);
 });
+
+test("applies shared inline and summary item icon classes in wide and folded layouts", () => {
+  const { rowNamed } = renderTable();
+  const wideRow = rowNamed("Design");
+  expect(wideRow.querySelector(".mini-app-item-row-name")).not.toBeNull();
+  const wideIcon = wideRow.querySelector("svg.shared-with-me-icon");
+  expect(wideIcon?.classList.contains("mini-app-item-icon")).toBe(true);
+  expect(wideIcon?.classList.contains("mini-app-item-icon--inline")).toBe(true);
+
+  cleanup();
+  const originalClientWidth = Object.getOwnPropertyDescriptor(
+    HTMLElement.prototype,
+    "clientWidth",
+  );
+  Object.defineProperty(HTMLElement.prototype, "clientWidth", {
+    configurable: true,
+    get: () => 360,
+  });
+  try {
+    const folded = renderTable();
+    const compactRow = folded.rowNamed("Design");
+    const compactIcon = compactRow.querySelector("svg.shared-with-me-icon");
+    expect(compactIcon?.classList.contains("mini-app-item-icon")).toBe(true);
+    expect(compactIcon?.classList.contains("mini-app-item-icon--summary")).toBe(
+      true,
+    );
+  } finally {
+    if (originalClientWidth) {
+      Object.defineProperty(
+        HTMLElement.prototype,
+        "clientWidth",
+        originalClientWidth,
+      );
+    }
+  }
+});
