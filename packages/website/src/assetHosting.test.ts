@@ -33,6 +33,10 @@ for (const tier of ["staging", "prod"]) {
       resolve(assets, "_headers"),
       tier === "staging" ? withStagingNoindex(headers) : headers,
     );
+    await Bun.write(
+      resolve(assets, "_redirects"),
+      Bun.file(resolve(website, "public/_redirects")),
+    );
     for (const [path, content] of [
       ["index.html", "<html>website fixture</html>"],
       ["features/index.html", "<html>feature fixture</html>"],
@@ -107,6 +111,9 @@ for (const tier of ["staging", "prod"]) {
         ["/favicon.svg", 200, "public, no-cache, must-revalidate"],
         ["/missing-page", 404, "public, no-cache, must-revalidate"],
         ["/features", 307, null],
+        // A moved document keeps its published URL.
+        ["/docs/limits/", 301, null],
+        ["/docs/limits", 301, null],
       ] as const) {
         const response = await fetch(new URL(path, base), {
           redirect: "manual",
@@ -120,6 +127,10 @@ for (const tier of ["staging", "prod"]) {
           expect(body, path).toBe("<html>not found fixture</html>");
         if (status === 307)
           expect(response.headers.get("Location"), path).toBe(`${path}/`);
+        if (status === 301)
+          expect(response.headers.get("Location"), path).toBe(
+            "/docs/limits-hard/",
+          );
         if (policy)
           expect(response.headers.get("Cache-Control"), path).toBe(policy);
         expect(response.headers.get("X-Robots-Tag"), path).toBe(

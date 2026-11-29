@@ -277,10 +277,10 @@ For each verified proposal:
    that cover its locks, and the security findings (#2266, #2329, #2365,
    #2485, #2491) whose fixes touch the same reads or guards, with why each
    stays fixed.
-3. List the docs it changes (`docs/limits-hard.md`, `docs/developer/api/api-persistence.md`,
-   subsystem docs) and the formal models in `formal/models.md` whose
-   assumptions name the statements or locks it changes. Do not modify
-   models; name the follow-up.
+3. List the docs it changes (`docs/limits-hard.md`,
+   `docs/developer/api/api-persistence.md`, subsystem docs) and the formal
+   models in `formal/models.md` whose assumptions name the statements or
+   locks it changes. Do not modify models; name the follow-up.
 4. Name the implementation path: Drizzle's query builder, the builder
    with a short `sql` fragment (`excluded.<column>` in a multi-row upsert,
    or a helper from `packages/api/src/utils/postgresSql.ts`), or an edit to

@@ -232,8 +232,8 @@ For each verified proposal:
 1. List the security findings whose fixes it touches and how each stays fixed.
 2. List the docs it would change (`docs/protocol-specification/`,
    `docs/limits-hard.md`, `docs/sync/client-sync-ordering.md`, subsystem docs)
-   and the canary ceilings that must be lowered with it, so a shipped proposal cannot
-   silently regress.
+   and the canary ceilings that must be lowered with it, so a shipped proposal
+   cannot silently regress.
 3. List the formal models in `formal/models.md` whose assumptions it changes.
    Do not modify models; name the follow-up.
 4. Name the measurement that will show the saving once it ships: the canary

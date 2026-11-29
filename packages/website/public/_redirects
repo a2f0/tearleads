@@ -1,0 +1,4 @@
+# Published documents that moved keep their old URLs working.
+# docs/limits.md became docs/limits-hard.md.
+/docs/limits /docs/limits-hard/ 301
+/docs/limits/ /docs/limits-hard/ 301
