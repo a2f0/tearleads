@@ -190,6 +190,11 @@ export interface EpochReloadRow {
    * recorded before `perf:reload` counted bytes on the wire.
    */
   readonly medianResponseBytes?: number;
+  /**
+   * Bytes PostgreSQL returned to the API during the reload. A read that
+   * selects a wider row moves this and no statement count.
+   */
+  readonly medianPgBytesReturned?: number;
 }
 
 export interface EpochRealtimeRow {
@@ -212,6 +217,8 @@ export interface EpochRotationRow {
   readonly maxConflicts: number;
   readonly medianPgStatements: number;
   readonly medianLocalSqlCalls: number;
+  /** Bytes PostgreSQL returned to the API during the phase. */
+  readonly medianPgBytesReturned?: number;
 }
 
 export interface EpochBaselineRow {

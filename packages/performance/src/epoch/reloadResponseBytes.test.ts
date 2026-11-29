@@ -10,7 +10,7 @@ import {
   type EpochReloadRow,
   type EpochSnapshot,
 } from "./schema";
-import { parseReloadSection } from "./validateSnapshot";
+import { parseReloadSection, parseRotationsSection } from "./validateSnapshot";
 
 const tempDirs: string[] = [];
 afterEach(async () => {
@@ -124,4 +124,108 @@ test("compares settled reload bytes only when both snapshots have them", () => {
   );
   expect(trends).toContain("Response B");
   expect(trends).toContain("23,899");
+});
+
+test("keeps the bytes PostgreSQL returned, from a reload's measurements", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "tearleads-reload-pg-bytes-"));
+  tempDirs.push(dir);
+  const row = {
+    documents: 100,
+    folders: 10,
+    reload: "settled",
+    medianRequests: 2,
+    medianSettledMs: 180,
+    medianStatements: 61,
+    medianLocalStatements: 400,
+  };
+  const measurement = (reload: string, bytesReturned: number) => ({
+    documents: 100,
+    folders: 10,
+    reload,
+    database: { statements: 61, bytesReturned },
+  });
+  const path = join(dir, "reload.json");
+  await writeFile(
+    path,
+    JSON.stringify({
+      scenario: "document-reload",
+      status: "complete",
+      summary: [row, { ...row, reload: "first" }],
+      measurements: [
+        measurement("settled", 587_356),
+        measurement("settled", 589_662),
+        measurement("settled", 587_360),
+        measurement("peer-edited", 1_856_218),
+      ],
+    }),
+  );
+
+  const [settled, first] = await extractReloadMetrics(path);
+  // The median of the row's own samples; other reloads are not mixed in.
+  expect(settled?.medianPgBytesReturned).toBe(587_360);
+  // A row with no measurement of its own has no figure, not a zero.
+  expect(first).not.toHaveProperty("medianPgBytesReturned");
+});
+
+test("a wider read shows in the bytes rows when no statement count moves", () => {
+  const rotation = (medianPgBytesReturned?: number) => ({
+    phase: "fresh-reader-hydration",
+    rotations: 1,
+    depth: 3,
+    medianWallMs: 2_900,
+    medianRequests: 57,
+    maxConflicts: 0,
+    medianPgStatements: 1_366,
+    medianLocalSqlCalls: 3_264,
+    ...(medianPgBytesReturned !== undefined ? { medianPgBytesReturned } : {}),
+  });
+  const before = {
+    ...snapshot("000", {
+      ...reloadRow(71_238),
+      medianPgBytesReturned: 587_356,
+    }),
+    rotations: [rotation(12_416_472)],
+  };
+  const after = {
+    ...snapshot("001", {
+      ...reloadRow(71_238),
+      medianPgBytesReturned: 589_662,
+    }),
+    rotations: [rotation(12_567_726)],
+  };
+
+  const verdicts = Object.fromEntries(
+    compareSnapshots(before, after).metrics.map((metric) => [
+      metric.key,
+      metric.verdict,
+    ]),
+  );
+  expect(verdicts).toMatchObject({
+    "reload.settled.apiStatements": "unchanged",
+    "reload.settled.pgBytesReturned": "regressed",
+    "rotations.freshReader.pgBytesReturned": "regressed",
+  });
+
+  // A repeat's two bytes are not a change, and a side without bytes is skipped.
+  const repeat = compareSnapshots(before, {
+    ...snapshot("001", {
+      ...reloadRow(71_238),
+      medianPgBytesReturned: 587_358,
+    }),
+    rotations: [rotation()],
+  }).metrics;
+  expect(
+    repeat.find((metric) => metric.key === "reload.settled.pgBytesReturned")
+      ?.verdict,
+  ).toBe("unchanged");
+  expect(
+    repeat.find(
+      (metric) => metric.key === "rotations.freshReader.pgBytesReturned",
+    ),
+  ).toBeUndefined();
+
+  expect(parseRotationsSection([rotation(12_416_472)], "snapshot")).toEqual([
+    rotation(12_416_472),
+  ]);
+  expect(parseRotationsSection([rotation()], "snapshot")).toEqual([rotation()]);
 });

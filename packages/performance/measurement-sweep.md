@@ -78,6 +78,11 @@ bun run perf:epoch record --sweep .test_files/performance/sweep-<first-run>.json
   --id 001-<slug> --label '<description>'
 ```
 
+The ledger keeps, beside the statement counts, the bytes PostgreSQL returned
+on a settled reload and on the fresh-reader rotation phase. A read that
+selects a wider row moves those and no statement count, so they are the rows
+that catch an over-fetch.
+
 The ledger marks a count that moved less than a repeat of one revision moves
 it as unchanged. The two timings it tracks, total client SQLite time and
 the longest mutation-lock hold, follow machine load far more than they

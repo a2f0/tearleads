@@ -1,4 +1,6 @@
 export {
+  type ContainerDocumentHead,
+  ContainerDocumentHeadResponseSchema,
   type ContainerDocumentSummary,
   ContainerDocumentSummaryResponseSchema,
   type ContainerDocumentSyncTombstone,

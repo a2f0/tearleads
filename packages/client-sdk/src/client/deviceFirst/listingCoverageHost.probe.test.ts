@@ -21,12 +21,46 @@ import { registerDocumentStore } from "../../stores/documents/registry";
 import { registerDocumentStoreLoadedRecord } from "../../stores/documents/savedElsewhere";
 import type { DocumentStoreFacade } from "../../stores/documents/types";
 import { createInitialDocumentProbe } from "../../sync/reconciliation/initialDocumentProbe";
-import type { ListedContainerDocument } from "../../workflows/container-contents/documentDiscovery/documentDiscoveryTypes";
+import type {
+  ListedContainerDocument,
+  ListedContainerDocumentHead,
+} from "../../workflows/container-contents/documentDiscovery/documentDiscoveryTypes";
+import { oweListedRecordReads } from "../../workflows/documents";
 import { createProbeLaneListing } from "./listingCoverageHost";
 
 type ListedRow = ListedContainerDocument & {
   readonly effectiveAccessLevel: "admin";
 };
+
+/** What a heads-only lane serves of a full row. */
+function headOf(listed: ListedRow): ListedContainerDocumentHead {
+  return {
+    currentAccessEpoch: listed.currentAccessEpoch,
+    currentAccessStateHash: listed.currentAccessStateHash,
+    id: listed.id,
+    updateCount: listed.updateCount,
+  };
+}
+
+/** One page a server may answer a lane with. */
+interface ListedPage {
+  hasMore: boolean;
+  heads?: ListedContainerDocumentHead[];
+  items: ListedRow[];
+  nextWatermark: null;
+  tombstones: [];
+}
+
+/** The page a server answers a `headsOnly` lane with for these rows. */
+function headsPage(rows: ReadonlyArray<ListedRow>): ListedPage {
+  return {
+    hasMore: false,
+    heads: rows.map(headOf),
+    items: [],
+    nextWatermark: null,
+    tombstones: [],
+  };
+}
 
 let close: () => void = () => undefined;
 let execSql: ExecSql;
@@ -73,12 +107,16 @@ function row(id: string, updateCount = 0): ListedRow {
   };
 }
 
-/** Lists `folder` with `rows` in one page; any other lane fails. */
+/**
+ * Lists `folder` with `rows` in one page of heads; any other lane fails.
+ * `answer` replaces the page a lane's rows are served in.
+ */
 function probeListing(
   rows:
     | ReadonlyArray<ListedRow>
     | ReadonlyMap<string, ReadonlyArray<ListedRow>>,
   options: {
+    readonly answer?: (rows: ReadonlyArray<ListedRow>) => ListedPage;
     readonly dbStatus?: "ready" | "idle";
     readonly isContainerPaused?: (containerId: string) => boolean;
     readonly loadSyncPauses?: (execSql: ExecSql) => Promise<void>;
@@ -100,15 +138,7 @@ function probeListing(
           results: input.lanes.map(({ containerId, laneId }) => {
             const containerRows = rowsByContainer.get(containerId);
             return containerRows
-              ? {
-                  laneId,
-                  page: {
-                    hasMore: false,
-                    items: [...containerRows],
-                    nextWatermark: null,
-                    tombstones: [],
-                  },
-                }
+              ? { laneId, page: (options.answer ?? headsPage)(containerRows) }
               : { failure: { error: "refused", status: 403 }, laneId };
           }),
         };
@@ -161,12 +191,16 @@ test("the initial probe's listing owes a read to each record its rows show behin
       ["refused", null],
     ]),
   );
-  // One batched listing from no watermark, whose failures are not reported
-  // and which may join an identical probe listing already in flight.
+  // One batched listing of heads from no watermark, whose failures are not
+  // reported and which may join an identical probe listing already in flight.
   expect(requests).toHaveLength(1);
   expect(requests[0]?.input.lanes.map(({ laneId }) => laneId)).toEqual([
     "j-0",
     "j-1",
+  ]);
+  expect(requests[0]?.input.lanes.map(({ headsOnly }) => headsOnly)).toEqual([
+    true,
+    true,
   ]);
   expect(requests[0]?.input.lanes.map(({ watermark }) => watermark)).toEqual([
     null,
@@ -182,6 +216,88 @@ test("the initial probe's listing owes a read to each record its rows show behin
   expect(restored.remoteSyncs()).toBe(1);
   expect(edited.remoteSyncs()).toBe(1);
   expect(current.remoteSyncs()).toBe(0);
+});
+
+test("the probe's head rows owe the reads the same documents' full rows owe", async () => {
+  const records = [
+    // Restored behind its head, current, and edited since its last pull.
+    { documentId: "document-restored", head: "head:older", updateCount: 0 },
+    { documentId: "document-current", head: null, updateCount: 0 },
+    { documentId: "document-edited", head: null, updateCount: 2 },
+  ];
+  const rows = records.map(({ documentId, updateCount }) =>
+    row(documentId, updateCount),
+  );
+  for (const { documentId, head } of records) {
+    await openRecord(documentId, head ?? heldHead(documentId));
+  }
+  // What a listing that applies full rows owes from them
+  // (`documentDiscoveryApply.ts`), on a database holding the same records.
+  const applied = await createTestExecSql(`applied-${crypto.randomUUID()}`);
+  try {
+    await ensureSqlTables(applied.execSql, documentTables);
+    for (const { documentId, head } of records) {
+      await holdListedRecord(applied.execSql, {
+        documentId,
+        head: head ?? heldHead(documentId),
+      });
+    }
+    const owedByFullRows = await oweListedRecordReads(
+      applied.execSql,
+      rows.map((document) => ({
+        accessEpoch: document.currentAccessEpoch,
+        accessStateHash: document.currentAccessStateHash,
+        documentId: document.id,
+        updateCount: document.updateCount,
+      })),
+    );
+
+    const { list } = probeListing(rows);
+    await list(["folder"]);
+
+    const owedByHeads = await new DocumentListingRevalidationRepository(
+      execSql,
+    ).listOwed();
+    const documentIds = (owed: ReadonlyArray<{ documentId: string }>) =>
+      owed.map(({ documentId }) => documentId).sort();
+    expect(documentIds(owedByHeads)).toEqual(documentIds(owedByFullRows));
+    expect(documentIds(owedByFullRows)).toEqual([
+      "document-edited",
+      "document-restored",
+    ]);
+  } finally {
+    applied.close();
+  }
+});
+
+test("a probe lane answered with full rows, or with both shapes, is unlisted and owes nothing", async () => {
+  const restored = await openRecord("document-restored", "head:older");
+  const errors: Array<string | Error> = [];
+  const answers: Array<(rows: ReadonlyArray<ListedRow>) => ListedPage> = [
+    (rows) => ({
+      hasMore: false,
+      items: [...rows],
+      nextWatermark: null,
+      tombstones: [],
+    }),
+    (rows) => ({ ...headsPage(rows), items: [...rows] }),
+  ];
+  for (const answer of answers) {
+    const { list } = probeListing([row("document-restored")], {
+      answer,
+      logError: (message) => errors.push(message),
+    });
+    // The API client refuses such a response whole before it reaches here;
+    // this listing port has no such check, so the SDK's own backstop is what
+    // answers. Unlisted, as a lane the server refused is: the probe retries
+    // it within its bounded attempts and nothing is thrown into the launch.
+    expect(await list(["folder"])).toEqual(new Map([["folder", null]]));
+  }
+  expect(errors).toEqual([]);
+  expect(
+    await new DocumentListingRevalidationRepository(execSql).listOwed(),
+  ).toEqual([]);
+  expect(restored.remoteSyncs()).toBe(0);
 });
 
 test("a probe listing of another scope or an unready database owes nothing", async () => {
@@ -269,12 +385,7 @@ test("a probe listing superseded while in flight owes nothing and asks nobody", 
         return {
           results: input.lanes.map(({ laneId }) => ({
             laneId,
-            page: {
-              hasMore: false,
-              items: [row("document-restored")],
-              nextWatermark: null,
-              tombstones: [],
-            },
+            page: headsPage([row("document-restored")]),
           })),
         };
       },
