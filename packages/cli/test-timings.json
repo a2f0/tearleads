@@ -29,10 +29,10 @@
     "src/folderSync.test.ts": 0,
     "src/folderTree.test.ts": 0,
     "src/keepass/passcodeFromEntry.test.ts": 0,
-    "src/keepass/restoreFolders.test.ts": 0,
     "src/printable.test.ts": 0,
     "src/prompt.test.ts": 0,
     "src/recoveryKey.test.ts": 0,
+    "src/restoreFolders.test.ts": 0,
     "src/seedFolderTarget.test.ts": 0
   }
 }

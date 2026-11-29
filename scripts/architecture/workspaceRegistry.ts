@@ -111,6 +111,12 @@ export const workspaceRegistry = [
     role: "shared-library",
   },
   {
+    directory: "matrix-secrets",
+    key: "matrixSecrets",
+    packageName: "@tearleads/matrix-secrets",
+    role: "shared-library",
+  },
+  {
     directory: "performance",
     key: "performance",
     packageName: "@tearleads/performance",

@@ -179,6 +179,10 @@ const baseConfig = {
       entry: ["src/**/*.test.ts"],
       project: ["src/**/*.ts"],
     },
+    "packages/matrix-secrets": {
+      entry: ["src/**/*.test.ts"],
+      project: ["src/**/*.ts"],
+    },
     "packages/performance": {
       entry: [
         "src/**/*.test.ts",
@@ -317,6 +321,7 @@ const productionConfig = {
       project: [...productionProject, "!src/keepassTestDatabase.ts"],
     },
     "packages/loro": { project: productionProject },
+    "packages/matrix-secrets": { project: productionProject },
     "packages/performance": {
       entry: [
         "src/index.ts!",

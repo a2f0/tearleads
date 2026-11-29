@@ -49,6 +49,9 @@ Commands:
   ls       List the folders of your organization, or of --org <id>.
   restore-keepass  Restore a KeePass (.kdbx) database into a new folder under
            your root: one folder per group, one passcode per entry.
+  restore-matrix-secrets  Restore a matrix-secrets folder into a new folder
+           under your root: one folder per directory, one .env file per .env
+           file, and one passcode per other file.
 ```
 
 `--env` defaults to `production` (`https://api.tearleads.com`). `staging` is
@@ -222,6 +225,50 @@ limit, and revokes its session when interrupted. It signs in with the key
 `--api-url`. `--trace` names passcodes by position, never by title or URL, but
 SDK log lines in it can include folder names, which are the database's group
 names; see [Tracing](#tracing).
+
+## Restore a matrix-secrets folder
+
+`restore-matrix-secrets` copies a matrix-secrets folder, the local secret
+store that each matrix clone links its `.secrets` to, into the signed-in
+account, keeping its folder structure:
+
+```sh
+bun run tearleads restore-matrix-secrets ~/github/matrix-secrets --env staging
+bun run tearleads restore-matrix-secrets ~/github/tearleads/.secrets --name "Tearleads secrets"
+```
+
+It reads the whole folder on this machine before it signs in, so a wrong path
+fails without opening a session. It then creates one new folder under your
+root, named after `--name`, else the directory (after links, so `.secrets`
+gives the project's name); when a folder beside it already has that name, the
+new one becomes `matrix-secrets (2)`, and so on. Each directory becomes a
+child folder, so `tearleads/prod/app.env` lands in `tearleads` › `prod`.
+
+- A `.env` file (`app.env`, `shared.env`, `ci/secrets.env`) becomes a
+  **.env file** document: one variable per `NAME=value` line, parsed as the app
+  parses a `.env` file dropped into a folder. The app masks each value until it
+  is revealed, and search indexes the names but never the values.
+- Any other file (an App Store Connect `.p8` key, a service account `.json`,
+  `main.tfvars`, a `.keystore`, a `README.md`) becomes a **passcode** titled
+  with the file name. Its contents are one protected attribute, `Contents`,
+  or `Contents (base64)` for a file that is not UTF-8 text, such as a keystore,
+  so it is masked like a password and never indexed. The passcode records
+  the file's path as its source and its modification time.
+
+Every run makes a new folder; it never merges into an earlier restore. If a
+run stops partway, delete its folder and run the command again. The report
+counts what was left out: comment lines and any other line of a `.env` file
+that is not `NAME=value`, which a `.env` document has no place for, hidden
+entries (any name with a leading dot, such as `.DS_Store`, `.git`, or
+`.env`), symbolic links inside the folder (not
+followed), and files over 1 MiB. Reading is done by
+[`@tearleads/matrix-secrets`](../matrix-secrets/README.md).
+
+Like `restore-keepass`, it writes only to your personal organization, has a
+65-minute limit, revokes its session when interrupted, and signs in with the
+key `login` saved. `--trace` names documents by position ("file 3 of 70"),
+never by name or contents, but SDK log lines in it can include folder names,
+which are the directory names; see [Tracing](#tracing).
 
 ## Tracing
 

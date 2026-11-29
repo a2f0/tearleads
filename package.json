@@ -157,6 +157,7 @@
     "packages/encoding",
     "packages/keepass",
     "packages/loro",
+    "packages/matrix-secrets",
     "packages/performance",
     "packages/sqlite-instance",
     "packages/sqlite-worker",
