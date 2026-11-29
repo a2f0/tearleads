@@ -209,6 +209,7 @@ function ExplorerContainerInfoTabPanel(params: {
         <ExplorerIconTab
           canManageIcon={params.canManageIcon}
           defaultSlug={DEFAULT_CONTAINER_ICON_SLUG}
+          hasStoredOverride={Boolean(params.containerIcon?.trim())}
           heading={EXPLORER_LABELS.containerIconHeading}
           onSelectSlug={async (slug) =>
             Boolean(

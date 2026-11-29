@@ -12,15 +12,14 @@ import {
 
 export const DEFAULT_CONTAINER_ICON_SLUG = "folder";
 
-const BUILTIN_CONTAINER_ICONS: Readonly<Record<string, BundledIconComponent>> =
-  {
-    "address-book": AddressBookIcon,
-    album: ImagesIcon,
-    contacts: AddressBookIcon,
-    images: ImagesIcon,
-    playlist: PlaylistIcon,
-    trash: TrashIcon,
-  };
+const BUILTIN_CONTAINER_ICONS = new Map<string, BundledIconComponent>([
+  ["address-book", AddressBookIcon],
+  ["album", ImagesIcon],
+  ["contacts", AddressBookIcon],
+  ["images", ImagesIcon],
+  ["playlist", PlaylistIcon],
+  ["trash", TrashIcon],
+]);
 
 export interface ResolvedContainerIcon {
   readonly Component: BundledIconComponent;
@@ -63,7 +62,7 @@ export function getContainerIcon(params: {
 }): ResolvedContainerIcon {
   const containerIcon = params.icon?.trim().toLowerCase() || "folder";
 
-  const builtin = BUILTIN_CONTAINER_ICONS[containerIcon];
+  const builtin = BUILTIN_CONTAINER_ICONS.get(containerIcon);
   if (builtin) {
     return {
       Component: builtin,

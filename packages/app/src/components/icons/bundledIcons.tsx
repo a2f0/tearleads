@@ -20,13 +20,15 @@ export interface BundledIconCatalog {
 
 export type BundledIconCatalogState =
   | { readonly status: "idle" }
-  | { readonly status: "loading" }
+  | {
+      readonly promise: Promise<BundledIconCatalog>;
+      readonly status: "loading";
+    }
   | { readonly catalog: BundledIconCatalog; readonly status: "ready" }
   | { readonly status: "error" };
 
 let slugSetCache: ReadonlySet<string> | null = null;
 let catalogState: BundledIconCatalogState = { status: "idle" };
-let pendingCatalogLoad: Promise<BundledIconCatalog> | null = null;
 const catalogListeners = new Set<() => void>();
 const fallbackComponentCache = new WeakMap<
   BundledIconComponent,
@@ -78,26 +80,23 @@ export function loadBundledIconCatalog(): Promise<BundledIconCatalog> {
   if (catalogState.status === "ready") {
     return Promise.resolve(catalogState.catalog);
   }
-  if (pendingCatalogLoad) {
-    return pendingCatalogLoad;
+  if (catalogState.status === "loading") {
+    return catalogState.promise;
   }
 
-  setCatalogState({ status: "loading" });
   const load = import("./generatedBundledIcons")
     .then(({ GENERATED_BUNDLED_ICONS }) => {
       const icons = GENERATED_BUNDLED_ICONS.map(toDescriptor);
       const bySlug = new Map(icons.map((icon) => [icon.slug, icon]));
       const catalog: BundledIconCatalog = { bySlug, icons };
-      pendingCatalogLoad = null;
       setCatalogState({ catalog, status: "ready" });
       return catalog;
     })
     .catch((error: unknown) => {
-      pendingCatalogLoad = null;
       setCatalogState({ status: "error" });
       throw error;
     });
-  pendingCatalogLoad = load;
+  setCatalogState({ promise: load, status: "loading" });
   return load;
 }
 
@@ -110,8 +109,9 @@ export function useBundledIconCatalog(): BundledIconCatalogState {
     const sync = () => setState(getBundledIconCatalogSnapshot());
     const unsubscribe = subscribeBundledIconCatalog(sync);
     sync();
-    const currentStatus = getBundledIconCatalogSnapshot().status;
-    if (currentStatus === "idle" || currentStatus === "error") {
+    // Only auto-start from idle; a failed load stays in error until the user
+    // explicitly retries so remounting virtual rows cannot hammer a failed chunk.
+    if (getBundledIconCatalogSnapshot().status === "idle") {
       void loadBundledIconCatalog().catch(() => undefined);
     }
     return unsubscribe;

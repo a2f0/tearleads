@@ -171,4 +171,33 @@ describe("BundledIconPicker", () => {
         ?.textContent,
     ).toBe("Note");
   });
+
+  test("enables Use Default to clear an unrecognized stored icon override from a newer client", async () => {
+    const selected: string[] = [];
+    const view = render(
+      <BundledIconPicker
+        canEdit
+        defaultSlug="note"
+        hasStoredOverride
+        labels={TEST_LABELS}
+        onSelectSlug={async (slug) => {
+          selected.push(slug);
+          return true;
+        }}
+        selectedSlug="note"
+        subjectKey="note-future-icon"
+      />,
+    );
+
+    await view.findByRole("searchbox", { name: "Search icons" });
+    const resetButton = view.getByRole("button", {
+      name: "Use Default",
+    }) as HTMLButtonElement;
+    expect(resetButton.disabled).toBe(false);
+    fireEvent.click(resetButton);
+
+    await waitFor(() => {
+      expect(selected).toEqual(["note"]);
+    });
+  });
 });

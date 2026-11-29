@@ -61,6 +61,7 @@ export interface BundledIconPickerProps {
   readonly canEdit: boolean;
   readonly defaultSlug: string;
   readonly hasAvatar?: boolean | undefined;
+  readonly hasStoredOverride?: boolean | undefined;
   readonly labels: BundledIconPickerLabels;
   readonly onSelectSlug: (slug: string) => Promise<boolean>;
   readonly selectedSlug: string;
@@ -371,8 +372,8 @@ function useBundledIconPickerController(params: {
 
   const displayedSlug = getDisplayedBundledIconSlug(state, selectedSlug);
   const commitSelection = useCallback(
-    async (slug: string) => {
-      if (!canEdit || slug === displayedSlug) {
+    async (slug: string, force = false) => {
+      if (!canEdit || (!force && slug === displayedSlug)) {
         return;
       }
       requestIdRef.current += 1;
@@ -409,6 +410,7 @@ export function BundledIconPicker(props: BundledIconPickerProps) {
     canEdit,
     defaultSlug,
     hasAvatar = false,
+    hasStoredOverride = false,
     labels,
     onSelectSlug,
     selectedSlug,
@@ -430,7 +432,12 @@ export function BundledIconPicker(props: BundledIconPickerProps) {
         null)
       : null;
   const isSaving = state.status === "saving";
-  const isDefault = displayedSlug === defaultSlug;
+  const hasUnrecognizedStoredOverride =
+    state.status === "idle" &&
+    displayedSlug === defaultSlug &&
+    hasStoredOverride;
+  const isDefault =
+    displayedSlug === defaultSlug && !hasUnrecognizedStoredOverride;
 
   return (
     <div className="bundled-icon-picker">
@@ -441,7 +448,9 @@ export function BundledIconPicker(props: BundledIconPickerProps) {
         displayedSlug={displayedSlug}
         isDefault={isDefault}
         isSaving={isSaving}
-        onReset={() => void commitSelection(defaultSlug)}
+        onReset={() =>
+          void commitSelection(defaultSlug, hasUnrecognizedStoredOverride)
+        }
         resetAction={labels.resetAction}
       />
       {hasAvatar && labels.avatarPrecedenceNotice ? (

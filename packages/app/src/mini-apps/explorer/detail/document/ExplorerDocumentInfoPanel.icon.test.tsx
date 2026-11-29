@@ -9,6 +9,10 @@ import { act, cleanup, fireEvent, waitFor } from "@testing-library/react";
 import { createElement } from "react";
 import type { DocumentAvatarSource } from "../../../../document-types/shared/avatar/documentAvatarSource";
 import type { SetExplorerDocumentIconResult } from "../../../../stores/explorer/useSetExplorerDocumentIcon";
+import {
+  INITIAL_SAVED_ICON_OVERRIDE_STATE,
+  transitionSavedIconOverride,
+} from "../savedIconOverrideMachine";
 import { ExplorerDocumentInfoPanel } from "./ExplorerDocumentInfoPanel";
 import {
   documentInfo,
@@ -378,4 +382,51 @@ test("a stale icon save resolving after navigating A -> B -> A does not override
   });
 
   expect(getHeaderIcon(view)).toBe("note");
+});
+
+test("savedIconOverrideMachine transitions through commit, stored catch-up, remote supersede, and reset", () => {
+  const overridden = transitionSavedIconOverride(
+    INITIAL_SAVED_ICON_OVERRIDE_STATE,
+    {
+      baseStoredIcon: null,
+      currentStoredIcon: null,
+      icon: "star",
+      type: "commit",
+    },
+  );
+  expect(overridden).toEqual({
+    baseStoredIcon: null,
+    icon: "star",
+    status: "override",
+  });
+  expect(
+    transitionSavedIconOverride(overridden, {
+      storedIcon: null,
+      type: "sync-stored",
+    }),
+  ).toBe(overridden);
+  expect(
+    transitionSavedIconOverride(overridden, {
+      storedIcon: "star",
+      type: "sync-stored",
+    }),
+  ).toEqual(INITIAL_SAVED_ICON_OVERRIDE_STATE);
+  expect(
+    transitionSavedIconOverride(overridden, {
+      storedIcon: "heart",
+      type: "sync-stored",
+    }),
+  ).toEqual(INITIAL_SAVED_ICON_OVERRIDE_STATE);
+  expect(transitionSavedIconOverride(overridden, { type: "reset" })).toEqual(
+    INITIAL_SAVED_ICON_OVERRIDE_STATE,
+  );
+  // Already-updated stored prop clears immediately on commit.
+  expect(
+    transitionSavedIconOverride(INITIAL_SAVED_ICON_OVERRIDE_STATE, {
+      baseStoredIcon: null,
+      currentStoredIcon: "star",
+      icon: "star",
+      type: "commit",
+    }),
+  ).toEqual(INITIAL_SAVED_ICON_OVERRIDE_STATE);
 });

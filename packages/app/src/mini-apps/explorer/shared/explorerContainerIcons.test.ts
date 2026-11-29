@@ -30,6 +30,24 @@ test("unset and unknown icons fall back to the folder glyph", () => {
   ).toBe("folder");
 });
 
+test("Object.prototype property names fall back safely to the folder glyph", () => {
+  const defaultFolder = getExplorerContainerIcon({ icon: null, isOpen: false });
+  for (const dangerousName of [
+    "constructor",
+    "__proto__",
+    "toString",
+    "valueOf",
+    "hasOwnProperty",
+  ]) {
+    const resolved = getExplorerContainerIcon({
+      icon: dangerousName,
+      isOpen: false,
+    });
+    expect(resolved.name).toBe("folder");
+    expect(resolved.Component).toBe(defaultFolder.Component);
+  }
+});
+
 test("the trash slug is preserved for the app-managed trash folder", () => {
   expect(getExplorerContainerIcon({ icon: "trash", isOpen: true }).name).toBe(
     "trash",

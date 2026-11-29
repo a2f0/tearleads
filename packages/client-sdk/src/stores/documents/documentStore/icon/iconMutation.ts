@@ -91,7 +91,6 @@ async function persistDocumentIcon(
   const saveOptions: SaveDocumentRecordOptions = {
     preserveSnapshotStructuredFields: true,
     preserveSnapshotText: true,
-    stillCurrent: options.stillCurrent,
   };
   const persistWithBusyRetry = (
     patch: Partial<DocumentRecord>,
@@ -105,8 +104,7 @@ async function persistDocumentIcon(
         busyMessage: ICON_FAILURE_MESSAGE,
         isCurrent: () =>
           state.localWriteGeneration === expectedLocalWriteGeneration &&
-          isDocumentStoreSyncGenerationCurrent(state, generation) &&
-          options.stillCurrent?.() !== false,
+          isDocumentStoreSyncGenerationCurrent(state, generation),
       },
     );
 

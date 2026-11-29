@@ -14,62 +14,15 @@ import {
   toStoredDocumentIcon,
 } from "../../../shared/explorer-items/documentIcons";
 import { canWriteDocumentSummary } from "../../model/containerRules";
-
-type SavedIconOverrideState =
-  | { readonly status: "idle" }
-  | {
-      readonly baseStoredIcon: string | null;
-      readonly icon: string | null;
-      readonly status: "override";
-    };
-
-type SavedIconOverrideEvent =
-  | { readonly type: "reset" }
-  | {
-      readonly baseStoredIcon: string | null;
-      readonly currentStoredIcon: string | null;
-      readonly icon: string | null;
-      readonly type: "commit";
-    }
-  | { readonly storedIcon: string | null; readonly type: "sync-stored" };
-
-const INITIAL_OVERRIDE_STATE: SavedIconOverrideState = { status: "idle" };
-
-function transitionSavedIconOverride(
-  state: SavedIconOverrideState,
-  event: SavedIconOverrideEvent,
-): SavedIconOverrideState {
-  switch (event.type) {
-    case "reset":
-      return INITIAL_OVERRIDE_STATE;
-    case "commit":
-      if (
-        event.currentStoredIcon === event.icon ||
-        event.currentStoredIcon !== event.baseStoredIcon
-      ) {
-        return INITIAL_OVERRIDE_STATE;
-      }
-      return {
-        baseStoredIcon: event.baseStoredIcon,
-        icon: event.icon,
-        status: "override",
-      };
-    case "sync-stored":
-      if (
-        state.status === "override" &&
-        (event.storedIcon === state.icon ||
-          event.storedIcon !== state.baseStoredIcon)
-      ) {
-        return INITIAL_OVERRIDE_STATE;
-      }
-      return state;
-  }
-}
+import {
+  INITIAL_SAVED_ICON_OVERRIDE_STATE,
+  transitionSavedIconOverride,
+} from "../savedIconOverrideMachine";
 
 function useSavedIconOverrideState(localId: string, storedIcon: string | null) {
   const [overrideState, dispatchOverride] = useReducer(
     transitionSavedIconOverride,
-    INITIAL_OVERRIDE_STATE,
+    INITIAL_SAVED_ICON_OVERRIDE_STATE,
   );
   const requestIdRef = useRef(0);
   const storedIconRef = useRef(storedIcon);

@@ -205,6 +205,7 @@ function ExplorerDocumentInfoTabPanel(params: {
   documentSummaryError: string | null;
   handleSelectIcon: (slug: string) => Promise<boolean>;
   hasAvatar: boolean;
+  hasStoredIconOverride: boolean;
   idPrefix: string;
   isLoadingDocumentSummary: boolean;
   linkedContainerIds: ReadonlyArray<string>;
@@ -244,6 +245,7 @@ function ExplorerDocumentInfoTabPanel(params: {
           canManageIcon={params.canManageIcon}
           defaultSlug={params.defaultIconSlug}
           hasAvatar={params.hasAvatar}
+          hasStoredOverride={params.hasStoredIconOverride}
           heading={EXPLORER_LABELS.documentIconHeading}
           onSelectSlug={params.handleSelectIcon}
           readOnlyNotice={EXPLORER_LABELS.documentIconReadOnlyNotice}
@@ -465,6 +467,7 @@ export function ExplorerDocumentInfoPanel(params: Props) {
           documentSummaryError={model.documentSummaryError}
           handleSelectIcon={iconState.handleSelectIcon}
           hasAvatar={iconState.hasAvatar}
+          hasStoredIconOverride={Boolean(iconState.effectiveIcon?.trim())}
           idPrefix={model.tabIdPrefix}
           isLoadingDocumentSummary={model.isLoadingDocumentSummary}
           linkedContainerIds={model.linkedContainerIds}

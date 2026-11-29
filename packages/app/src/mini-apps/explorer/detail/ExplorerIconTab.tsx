@@ -30,6 +30,7 @@ export interface ExplorerIconTabProps {
   readonly canManageIcon: boolean;
   readonly defaultSlug: string;
   readonly hasAvatar?: boolean | undefined;
+  readonly hasStoredOverride?: boolean | undefined;
   readonly heading: string;
   readonly onSelectSlug: (slug: string) => Promise<boolean>;
   readonly readOnlyNotice: string;
@@ -62,6 +63,7 @@ export function ExplorerIconTab(props: ExplorerIconTabProps) {
         canEdit={props.canManageIcon}
         defaultSlug={props.defaultSlug}
         hasAvatar={props.hasAvatar}
+        hasStoredOverride={props.hasStoredOverride}
         labels={labels}
         onSelectSlug={props.onSelectSlug}
         selectedSlug={props.selectedSlug}
