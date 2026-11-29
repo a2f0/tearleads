@@ -41,6 +41,7 @@ test(
     const search = picker.getByRole("searchbox", {
       name: "Search document types",
     });
+    expect(document.activeElement).toBe(search);
     const allTypes = picker
       .getAllByRole("button")
       .map((button) => button.textContent);
@@ -108,7 +109,11 @@ test(
       }),
       { target: { value: "no matching type" } },
     );
-    fireEvent.contextMenu(getExplorerContainerItem(explorer, "Documents"), {
+    const documentsItem = getExplorerContainerItem(explorer, "Documents");
+    act(() => {
+      documentsItem.focus();
+    });
+    fireEvent.contextMenu(documentsItem, {
       clientX: 180,
       clientY: 180,
     });
@@ -122,6 +127,13 @@ test(
     fireEvent.click(
       within(contextMenu).getByRole("button", { name: "New Document" }),
     );
+    await waitFor(() => {
+      expect(document.activeElement).toBe(
+        within(explorer).getByRole("searchbox", {
+          name: "Search document types",
+        }),
+      );
+    });
     fireEvent.click(
       await within(explorer).findByRole("button", {
         name: "Driver's License",

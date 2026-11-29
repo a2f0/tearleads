@@ -25,7 +25,7 @@ const rootNode: ContainerNode = {
   syncState: syncedContainerDocumentObjectSyncState,
 };
 
-test("ExplorerNewStructuredDocumentPanel supports filter ArrowDown, 2D tile arrows, Enter activation, and Escape clear", () => {
+test("ExplorerNewStructuredDocumentPanel focuses search on mount and supports filter ArrowDown, 2D tile arrows, Enter activation, and Escape clear", () => {
   const createdKinds: string[] = [];
   const view = render(
     <ExplorerNewStructuredDocumentPanel
@@ -35,6 +35,7 @@ test("ExplorerNewStructuredDocumentPanel supports filter ArrowDown, 2D tile arro
   );
 
   const searchInput = view.getByRole("searchbox");
+  expect(document.activeElement).toBe(searchInput);
   const tiles = view.container.querySelectorAll<HTMLButtonElement>(
     ".explorer-document-type-button",
   );
@@ -45,7 +46,6 @@ test("ExplorerNewStructuredDocumentPanel supports filter ArrowDown, 2D tile arro
   }
 
   // Modified Alt+ArrowDown inside search input must NOT hijack focus.
-  searchInput.focus();
   expect(
     fireEvent.keyDown(searchInput, { altKey: true, key: "ArrowDown" }),
   ).toBe(true);
