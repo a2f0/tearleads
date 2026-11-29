@@ -98,9 +98,37 @@ export function rememberCurrentPrincipalState(
   );
 }
 
-/** Call whenever this transaction inserts or deletes principal states. */
-export function forgetCurrentPrincipalStates(executor: DatabaseSession): void {
-  memos.get(executor)?.currentStates.clear();
+/**
+ * Call when this transaction's insert of a principal's state ran: `inserted`
+ * is the row it returned, or null when that version already existed. Only
+ * that principal's kept state can be stale; an insert never changes another
+ * principal's rows. The returned row becomes the kept state when it directly
+ * succeeds the one read under the principal's lock (or is version 1 where
+ * none was stored): the lock admits no other writer, so nothing can sit above
+ * it. A replay, or an insert with no kept predecessor, is read again.
+ */
+export function noteInsertedPrincipalState(
+  executor: DatabaseSession,
+  principalType: ManagedRecipientPrincipalType,
+  principalId: string,
+  inserted: StoredPrincipalState | null,
+): void {
+  const states = lockedMemo(
+    executor,
+    principalType,
+    principalId,
+  )?.currentStates;
+  if (!states) return;
+  const key = principalKey(principalType, principalId);
+  const previous = states.get(key);
+  states.delete(key);
+  if (!inserted || previous === undefined) return;
+  const succeeds =
+    previous === null
+      ? inserted.version === 1 && inserted.prevStateHash === null
+      : inserted.version === previous.version + 1 &&
+        inserted.prevStateHash === previous.stateHash;
+  if (succeeds) states.set(key, structuredClone(inserted));
 }
 
 export function memoizedOrganizationDescriptor(

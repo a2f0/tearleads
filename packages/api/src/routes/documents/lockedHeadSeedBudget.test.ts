@@ -123,8 +123,9 @@ test("provisioning seeds reuse each newly created document's locked paths", asyn
     JSON.stringify({ statements: counter.statements, documents: rows.length }),
   );
   // Measured on PGlite. 174 while each stored manifest was read back by hash
-  // for its verification marker.
+  // for its verification marker, and 170 while a principal state insert
+  // forgot every locked principal's current state.
   expect(counter.statements).toBeLessThanOrEqual(
-    170 + (getDefaultApiDatabaseKind() === "postgres" ? 2 : 0),
+    163 + (getDefaultApiDatabaseKind() === "postgres" ? 2 : 0),
   );
 }, 30_000);
