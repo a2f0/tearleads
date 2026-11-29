@@ -56,6 +56,12 @@ function evict<T>(
   if (memo?.get(key) === pending) memo.delete(key);
 }
 
+/** A memo entry `reusableEntry` validated, with the promise it is stored as. */
+interface ReusableEntry<T> {
+  readonly entry: MemoEntry<T>;
+  readonly pending: Promise<MemoEntry<T>>;
+}
+
 /**
  * Return a live entry, evicting one whose producer lease ended, that predates
  * an organization hint, or that a durable pin has moved past. Liveness is
@@ -68,9 +74,7 @@ async function reusableEntry<T>(
   memo: Memo<T> | undefined,
   key: string,
   validity: PrincipalRecoveryMemoValidity<T>,
-): Promise<
-  { entry: MemoEntry<T>; pending: Promise<MemoEntry<T>> } | undefined
-> {
+): Promise<ReusableEntry<T> | undefined> {
   const pending = memo?.get(key);
   if (!pending) return undefined;
   const entry = await pending.catch(() => undefined);
@@ -92,7 +96,9 @@ async function reusableEntry<T>(
  * A result derived from a reused source keeps the source's epoch, so a hint
  * that arrives before it is stored still evicts it. Every value is handed out
  * with the consumer's lifetime and its producer's, so a producer that expires
- * after hand-out still invalidates the consumer's use.
+ * after hand-out still invalidates the consumer's use. `validated` is the
+ * entry under `key` that the caller's `reusableEntry` returned with no await
+ * since; it is rechecked for liveness here instead of read again.
  */
 async function memoPrincipalRecovery<T>(
   memo: Memo<T> | undefined,
@@ -101,9 +107,10 @@ async function memoPrincipalRecovery<T>(
   validity: PrincipalRecoveryMemoValidity<T>,
   sourceEpoch: number | undefined,
   work: () => Promise<T>,
+  validated?: ReusableEntry<T>,
 ): Promise<Leased<T>> {
   assertProjectionVerificationCurrent(stillCurrent);
-  const reused = await reusableEntry(memo, key, validity);
+  const reused = validated ?? (await reusableEntry(memo, key, validity));
   if (reused) {
     const { entry } = reused;
     if (entryLive(entry, validity)) {
@@ -161,13 +168,16 @@ async function readMemoizedAdmins(
       selected.map((reference) => ({ ...reference })),
     ]);
   const validity = adminsMemoValidity(input, expectedHead);
-  const known = (await reusableEntry(memo, key([]), validity))?.entry;
+  const unselectedKey = key([]);
+  const selectedKey = key(references);
+  const validated = await reusableEntry(memo, unselectedKey, validity);
+  const known = validated?.entry;
   const sourceCurrent = known?.stillCurrent ?? (() => true);
   const current = () =>
     !input.signal?.aborted && input.stillCurrent() && sourceCurrent();
   return memoPrincipalRecovery(
     memo,
-    key(references),
+    selectedKey,
     current,
     validity,
     known?.epoch,
@@ -194,6 +204,9 @@ async function readMemoizedAdmins(
       }
       return recoverPrincipalPolicyHistory(options);
     },
+    // With no further citation the entry just validated is the one asked
+    // for: its pin is not read a second time.
+    selectedKey === unselectedKey ? validated : undefined,
   );
 }
 

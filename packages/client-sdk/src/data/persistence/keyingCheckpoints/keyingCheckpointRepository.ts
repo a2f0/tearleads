@@ -33,12 +33,20 @@ import {
 import {
   loadAccessManifestCheckpointRow,
   loadPrincipalPolicyCheckpointRow,
+  loadPrincipalPolicyCheckpointRows,
+  principalPolicyKey,
+  storedPrincipalPolicyPin,
 } from "./keyingCheckpointPersistence";
 import {
   acknowledgeLocallyAuthoredHeadsInTransaction,
   type LocallyAcknowledgedAdvance,
 } from "./locallyAcknowledgedCheckpointPersistence";
 import { seedOrganizationReplacementCheckpointsInTransaction } from "./organizationReplacementCheckpointPersistence";
+
+type PrincipalPolicyIdentity = Pick<
+  PrincipalPolicyCheckpoint,
+  "principalType" | "principalId"
+>;
 
 /**
  * The durable keying pins projection verification compares against: access
@@ -82,6 +90,28 @@ export class KeyingCheckpointRepository {
       principalId,
     });
     return row ? { principalType, principalId, ...row } : null;
+  }
+
+  /**
+   * One read of the pins of `identities`, across principal types, in place
+   * of a `loadPrincipalPolicyCheckpoint` for each. The returned lookup
+   * interprets a pin only when asked for it, so a caller that walks its
+   * principals in order fails on a half-written pin at the same principal.
+   */
+  async loadPrincipalPolicyCheckpoints(
+    identities: readonly PrincipalPolicyIdentity[],
+  ): Promise<
+    (identity: PrincipalPolicyIdentity) => PrincipalPolicyCheckpoint | null
+  > {
+    await ensureSqlTables(this.execSql, keyingCheckpointTables);
+    const { db } = getClientSQLitePersistenceRuntime(this.execSql);
+    const rows = await loadPrincipalPolicyCheckpointRows(db, identities);
+    return ({ principalType, principalId }) => {
+      const pin = storedPrincipalPolicyPin(
+        rows.get(principalPolicyKey({ principalType, principalId })),
+      );
+      return pin ? { principalType, principalId, ...pin } : null;
+    };
   }
 
   async loadDocumentPurgeCheckpoint(
