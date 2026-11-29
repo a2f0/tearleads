@@ -47,8 +47,18 @@ const SAMPLE_RESULT: DocumentSearchResultRow = {
   updatedAt: "2026-02-01T12:00:00.000Z",
 };
 
-// Sync is hidden by default, so the kebab follows Modified.
+// Header widths with Folder shown and Sync hidden, so the kebab follows
+// Modified.
 const DEFAULT_HEADER_WIDTHS = [360, 192, 128, 210, 36];
+
+// Folder is opt-in; resize tests turn it on so its handles sit between two
+// text columns.
+function showFolderColumn() {
+  globalThis.localStorage.setItem(
+    SEARCH_HIDDEN_COLUMNS_STORAGE_KEY,
+    JSON.stringify(["sync"]),
+  );
+}
 
 function renderSearchTable(overrides: Partial<SearchResultTableProps> = {}) {
   return render(
@@ -132,25 +142,22 @@ describe("SearchResultTable column resizing", () => {
         .getAllByRole("separator")
         .map((handle) => handle.getAttribute("aria-label")),
     ).toEqual([
-      `Resize ${SEARCH_LABELS.nameColumn} and ${SEARCH_LABELS.folderColumn} columns`,
-      `Resize ${SEARCH_LABELS.folderColumn} and ${SEARCH_LABELS.typeColumn} columns`,
+      `Resize ${SEARCH_LABELS.nameColumn} and ${SEARCH_LABELS.typeColumn} columns`,
       `Resize ${SEARCH_LABELS.typeColumn} and ${SEARCH_LABELS.modifiedColumn} columns`,
     ]);
 
     expect(colWidths(view.container)).toEqual([
       "",
-      "12rem",
       "8rem",
       MINI_APP_TABLE_DATE_COLUMN_WIDTH,
       "var(--mini-app-row-actions-column-width, 2.25rem)",
     ]);
     expect(view.getByRole("table").style.minWidth).toBe(
-      `calc(14rem + 12rem + 8rem + ${MINI_APP_TABLE_DATE_COLUMN_WIDTH} + var(--mini-app-row-actions-column-width, 2.25rem))`,
+      `calc(14rem + 8rem + ${MINI_APP_TABLE_DATE_COLUMN_WIDTH} + var(--mini-app-row-actions-column-width, 2.25rem))`,
     );
 
     for (const name of [
       SEARCH_LABELS.nameColumn,
-      SEARCH_LABELS.folderColumn,
       SEARCH_LABELS.typeColumn,
       SEARCH_LABELS.modifiedColumn,
       SEARCH_LABELS.actionsColumn,
@@ -160,6 +167,7 @@ describe("SearchResultTable column resizing", () => {
   });
 
   test("dragging a handle trades width, persists it, and double-clicking resets to declared widths", () => {
+    showFolderColumn();
     rectSpy = mockHeaderWidths();
     const view = renderSearchTable();
     const folderTypeHandle = view.getByRole("separator", {
@@ -234,6 +242,7 @@ describe("SearchResultTable column resizing", () => {
   });
 
   test("arrow keys nudge a focused handle and persist the updated widths", () => {
+    showFolderColumn();
     rectSpy = mockHeaderWidths();
     const view = renderSearchTable();
     const nameFolderHandle = view.getByRole("separator", {
@@ -269,13 +278,17 @@ describe("SearchResultTable column menu", () => {
     fireEvent.click(view.getByRole("checkbox", { name }));
   }
 
-  test("hides Sync by default and carries the gear in the kebab heading", () => {
+  test("hides Folder and Sync by default and carries the gear in the kebab heading", () => {
     const view = renderSearchTable();
     const lastHeaderCell = Array.from(
       view.container.querySelectorAll("thead th"),
     ).at(-1);
 
-    expect(view.container.querySelectorAll("thead th")).toHaveLength(5);
+    expect(view.container.querySelectorAll("thead th")).toHaveLength(4);
+    expect(
+      view.queryByRole("columnheader", { name: SEARCH_LABELS.folderColumn }),
+    ).toBeNull();
+    expect(view.container.querySelector(".search-result-folder")).toBeNull();
     expect(view.container.querySelector(".search-sync-badge")).toBeNull();
     expect(
       lastHeaderCell?.classList.contains("mini-app-row-actions-column"),
@@ -305,7 +318,7 @@ describe("SearchResultTable column menu", () => {
         globalThis.localStorage.getItem(SEARCH_HIDDEN_COLUMNS_STORAGE_KEY) ??
           "null",
       ),
-    ).toEqual([]);
+    ).toEqual(["folder"]);
 
     view.unmount();
     const remounted = renderSearchTable();
@@ -314,24 +327,65 @@ describe("SearchResultTable column menu", () => {
     ).not.toBeNull();
   });
 
-  test("turning Folder off drops its heading and cells", () => {
+  test("turning Folder on shows its heading and cells and remembers the choice", () => {
     const view = renderSearchTable();
 
     toggleColumn(
       view,
-      `${SEARCH_LABELS.folderColumn} ${SEARCH_LABELS.columnsMenuStateOn}`,
+      `${SEARCH_LABELS.folderColumn} ${SEARCH_LABELS.columnsMenuStateOff}`,
     );
 
     expect(
-      view.queryByRole("columnheader", { name: SEARCH_LABELS.folderColumn }),
-    ).toBeNull();
-    expect(view.container.querySelector(".search-result-folder")).toBeNull();
+      view.getByRole("columnheader", { name: SEARCH_LABELS.folderColumn }),
+    ).toBeTruthy();
+    expect(
+      view.container.querySelector(".search-result-folder"),
+    ).not.toBeNull();
     expect(colWidths(view.container)).toEqual([
       "",
+      "12rem",
       "8rem",
       MINI_APP_TABLE_DATE_COLUMN_WIDTH,
       "var(--mini-app-row-actions-column-width, 2.25rem)",
     ]);
+    expect(
+      JSON.parse(
+        globalThis.localStorage.getItem(SEARCH_HIDDEN_COLUMNS_STORAGE_KEY) ??
+          "null",
+      ),
+    ).toEqual(["sync"]);
+
+    view.unmount();
+    const remounted = renderSearchTable();
+    expect(
+      remounted.container.querySelector(".search-result-folder"),
+    ).not.toBeNull();
+  });
+
+  test("turning Type off drops its heading and cells and remembers the choice", () => {
+    const view = renderSearchTable();
+    expect(view.getByText("Note")).toBeTruthy();
+
+    toggleColumn(
+      view,
+      `${SEARCH_LABELS.typeColumn} ${SEARCH_LABELS.columnsMenuStateOn}`,
+    );
+
+    expect(
+      view.queryByRole("columnheader", { name: SEARCH_LABELS.typeColumn }),
+    ).toBeNull();
+    expect(view.queryByText("Note")).toBeNull();
+    expect(colWidths(view.container)).toEqual([
+      "",
+      MINI_APP_TABLE_DATE_COLUMN_WIDTH,
+      "var(--mini-app-row-actions-column-width, 2.25rem)",
+    ]);
+    expect(
+      JSON.parse(
+        globalThis.localStorage.getItem(SEARCH_HIDDEN_COLUMNS_STORAGE_KEY) ??
+          "null",
+      ),
+    ).toEqual(["folder", "sync", "type"]);
   });
 
   test("folded search table has no column menu", () => {

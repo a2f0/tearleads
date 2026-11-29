@@ -254,6 +254,19 @@ test("Search results share Explorer icon sizes and vertically centered large row
   await expect(firstRow).toBeVisible({ timeout: 30_000 });
   await expect(tableFrame).toHaveAttribute("data-item-view", "rows");
 
+  // Folder is hidden by default; turn it on from the column menu.
+  await expect(
+    tableFrame.getByRole("columnheader", { name: "Folder", exact: true }),
+  ).toHaveCount(0);
+  await tableFrame
+    .getByRole("button", { name: "Columns", exact: true })
+    .click();
+  await page.getByRole("checkbox", { name: "Folder Off", exact: true }).click();
+  await page.keyboard.press("Escape");
+  await expect(
+    tableFrame.getByRole("columnheader", { name: "Folder", exact: true }),
+  ).toBeVisible();
+
   const rowPrimary = firstRow.locator(".search-result-primary");
   const rowGlyph = firstRow.locator(
     ".search-result-visual .mini-app-item-icon",
@@ -270,7 +283,7 @@ test("Search results share Explorer icon sizes and vertically centered large row
   expect(centerY(rowGlyphBox)).toBeCloseTo(centerY(await boxOf(rowPrimary)), 0);
 
   // Switch to large rows: 80px leading icon, vertically centered copy, and
-  // Explorer-sized folder icon in the Folder column.
+  // the same 80px square for the Folder column's icon.
   await page
     .getByRole("button", { name: "Switch to large rows", exact: true })
     .click();
@@ -279,18 +292,23 @@ test("Search results share Explorer icon sizes and vertically centered large row
     .poll(async () => (await boxOf(firstRow)).height)
     .toBeCloseTo(96, 0);
 
-  const thumbBox = await boxOf(firstRow.locator(".mini-app-item-thumb"));
-  const largeGlyphBox = await boxOf(
-    firstRow.locator(".mini-app-item-thumb > *").first(),
+  const documentThumb = firstRow.locator(
+    ".search-result-visual .mini-app-item-thumb",
   );
+  const thumbBox = await boxOf(documentThumb);
+  const largeGlyphBox = await boxOf(documentThumb.locator("> *").first());
   const copyBox = await boxOf(firstRow.locator(".search-result-copy"));
   const largeFolderGlyphBox = await boxOf(rowFolderGlyph);
+  const folderPathBox = await boxOf(
+    firstRow.locator(".search-result-folder-path"),
+  );
   expect(thumbBox.width).toBeCloseTo(80, 0);
   expect(thumbBox.height).toBeCloseTo(80, 0);
   expect(largeGlyphBox.width).toBeCloseTo(thumbBox.width, 0);
   expect(centerY(copyBox)).toBeCloseTo(centerY(thumbBox), 0);
-  expect(largeFolderGlyphBox.width).toBeCloseTo(explorerGlyphBox.width, 0);
-  expect(largeFolderGlyphBox.height).toBeCloseTo(explorerGlyphBox.height, 0);
+  expect(largeFolderGlyphBox.width).toBeCloseTo(thumbBox.width, 0);
+  expect(largeFolderGlyphBox.height).toBeCloseTo(thumbBox.height, 0);
+  expect(centerY(folderPathBox)).toBeCloseTo(centerY(largeFolderGlyphBox), 0);
 
   // Switch to grid: 4rem (64px in routed mode) square visual derived from the
   // shared grid token.

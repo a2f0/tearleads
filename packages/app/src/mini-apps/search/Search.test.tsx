@@ -16,9 +16,13 @@ import {
   ALL_DOCUMENT_TYPES_FILTER,
   SearchToolbar,
 } from "./results/SearchToolbar";
+import { SEARCH_HIDDEN_COLUMNS_STORAGE_KEY } from "./results/searchResultColumns";
 import { formatSearchRouteSegments, parseSearchRouteSegments } from "./routes";
 
-afterEach(() => cleanup());
+afterEach(() => {
+  cleanup();
+  globalThis.localStorage.clear();
+});
 
 const ROOT_NODE: ContainerNode = {
   createdAt: "2026-01-01T00:00:00.000Z",
@@ -187,6 +191,8 @@ describe("Search UI components", () => {
   });
 
   test("SearchResultTable renders highlighted title, snippet, folder path, and opens documents", () => {
+    // Folder is hidden by default; opt in to check the path and linked badge.
+    globalThis.localStorage.setItem(SEARCH_HIDDEN_COLUMNS_STORAGE_KEY, "[]");
     const opened: DocumentSearchResultRow[] = [];
     const contextRows: DocumentSearchResultRow[] = [];
     const nodesById = new Map<string, ContainerNode>([

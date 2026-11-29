@@ -28,7 +28,6 @@ import { classNames } from "../../../components/shared/classNames";
 import { APP_DOCUMENT_PROJECTOR_DEFINITIONS } from "../../../document-types/projectors";
 import type { AvatarUrlById } from "../../../document-types/shared/avatar/useAvatarUrls";
 import { formatMiniAppDateTime } from "../../../utils/formatMiniAppDate";
-import { ContainerIcon } from "../../shared/containers/ContainerIcon";
 import { formatContainerPath } from "../../shared/containers/containerTreeModel";
 import { renderSharedItemRowVisual } from "../../shared/explorer-items/itemVisual";
 import { ObjectSyncStateBadge } from "../../shared/explorer-items/ObjectSyncStateBadge";
@@ -125,8 +124,10 @@ function SearchResultNameContent(props: {
 function renderSearchDetailCell(
   columnId: SearchDetailColumnId,
   ctx: {
+    readonly avatarUrlByLocalId: AvatarUrlById;
     readonly folderNode: ContainerNode | undefined;
     readonly folderPath: string;
+    readonly largeRows: boolean;
     readonly online: boolean;
     readonly row: DocumentSearchResultRow;
     readonly typeLabel: string;
@@ -135,13 +136,23 @@ function renderSearchDetailCell(
   const { folderNode, folderPath, row, typeLabel } = ctx;
   switch (columnId) {
     case "folder":
+      // The folder's glyph draws like the document's: inline in regular rows,
+      // the shared large-row square in large rows.
       return (
         <MiniAppTableCell key="folder" title={folderPath}>
           <span className="mini-app-item-row-name search-result-folder">
-            <ContainerIcon
-              className="mini-app-item-icon mini-app-item-icon--inline"
-              icon={folderNode?.icon}
-            />
+            {renderSharedItemRowVisual(
+              {
+                avatarUrlByLocalId: ctx.avatarUrlByLocalId,
+                largeRows: ctx.largeRows,
+                row: {
+                  icon: folderNode?.icon,
+                  itemKind: "container",
+                  name: folderPath,
+                },
+              },
+              "inline",
+            )}
             <span className="search-result-folder-path">{folderPath}</span>
             {row.linkedContainerCount > 1 ? (
               <span className="search-result-linked-badge">
@@ -236,8 +247,10 @@ function SearchResultTableRow(props: {
           </MiniAppTableCell>
           {props.detailColumnIds.map((columnId) =>
             renderSearchDetailCell(columnId, {
+              avatarUrlByLocalId: props.avatarUrlByLocalId,
               folderNode,
               folderPath,
+              largeRows: props.largeRows,
               online: props.online,
               row,
               typeLabel,
