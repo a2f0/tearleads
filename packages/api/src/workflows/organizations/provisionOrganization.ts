@@ -130,19 +130,22 @@ async function createOrganizationRow(
   return org;
 }
 
-async function createInitialGroup(
+/** One insert for the organization's built-in groups, in the order given. */
+async function createInitialGroups(
   tx: DatabaseTransaction,
-  input: { groupId: string; organizationId: string },
+  input: { groupIds: readonly string[]; organizationId: string },
 ): Promise<void> {
-  const [group] = await tx
+  const inserted = await tx
     .insert(groups)
-    .values({
-      id: input.groupId,
-      organizationId: input.organizationId,
-    })
+    .values(
+      input.groupIds.map((id) => ({
+        id,
+        organizationId: input.organizationId,
+      })),
+    )
     .returning({ id: groups.id });
 
-  if (!group) {
+  if (inserted.length !== input.groupIds.length) {
     throw new OrganizationProvisioningError("Failed to create group", 500);
   }
 }
@@ -343,12 +346,11 @@ async function provisionOrganizationAuthorityAndBilling(
     userId: input.userId,
   });
   await options.onOrganizationRootCreated?.(org.id);
-  await createInitialGroup(tx, {
-    groupId: input.initialAdminGroup.groupId,
-    organizationId: org.id,
-  });
-  await createInitialGroup(tx, {
-    groupId: input.initialMemberGroup.groupId,
+  await createInitialGroups(tx, {
+    groupIds: [
+      input.initialAdminGroup.groupId,
+      input.initialMemberGroup.groupId,
+    ],
     organizationId: org.id,
   });
   const adminPolicy = await storeInitialPolicy(

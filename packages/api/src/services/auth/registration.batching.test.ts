@@ -117,9 +117,10 @@ for (const full of [false, true]) {
     // 300 / 156 while each seeded document's create re-read its stored head,
     // its absent latest epoch, and the bundle targets it had inserted. The
     // full shape measured 282 while each container create loaded its parent
-    // row a second time.
+    // row a second time, and 280 / 150 while the two built-in groups were
+    // inserted one statement each.
     expect(counter.statements).toBeLessThanOrEqual(
-      (full ? 280 : 150) + (getDefaultApiDatabaseKind() === "postgres" ? 2 : 0),
+      (full ? 279 : 149) + (getDefaultApiDatabaseKind() === "postgres" ? 2 : 0),
     );
   });
 }
