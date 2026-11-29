@@ -5,11 +5,7 @@
     "build": {
       "description": "Generate the bundled Phosphor regular and light icon catalog from @phosphor-icons/react.",
       "dependsOn": [],
-      "inputs": [
-        "scripts/generateBundledIcons.ts",
-        "package.json",
-        "$TURBO_ROOT$/bun.lock"
-      ],
+      "inputs": ["scripts/generateBundledIcons.ts", "package.json"],
       "outputs": [
         "src/components/icons/generatedBundledIcons.json",
         "src/components/icons/generatedBundledIcons.ts",

@@ -210,7 +210,7 @@ for (const width of PHONE_WIDTHS) {
   });
 
   // One row that scrolls sideways: wrapped, the strip left Document Info's
-  // fifth tab alone on a second row, and the panel's top edge (the strip's
+  // last tab alone on a second row, and the panel's top edge (the strip's
   // baseline) ran only under that row. A tap on a tab out of view has to bring
   // it fully into the strip, since nothing else scrolls it there on a touch
   // screen — so the tap is dispatched in the page, where Playwright's own
@@ -221,7 +221,7 @@ for (const width of PHONE_WIDTHS) {
     await page.setViewportSize({ width, height: 844 });
     await openDocumentInfo(page);
     const strip = page.getByRole("tablist");
-    await expect(strip.getByRole("tab")).toHaveCount(5, { timeout: 30_000 });
+    await expect(strip.getByRole("tab")).toHaveCount(6, { timeout: 30_000 });
 
     const drawn = await strip.evaluate((element) => {
       const tabs = Array.from(element.querySelectorAll('[role="tab"]'));
