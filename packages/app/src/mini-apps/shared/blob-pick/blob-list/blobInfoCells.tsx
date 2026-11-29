@@ -98,6 +98,7 @@ export function BlobThumbnail(params: {
       aria-hidden
       className="explorer-blob-browser-thumb-icon"
       size={fill ? "100%" : 20}
+      weight={fill ? "light" : "regular"}
     />
   );
 }
@@ -110,11 +111,19 @@ function BlobIdentityButton(params: {
   blobStore: BlobStore;
   compact: boolean;
   keyboardProps?: KeyboardRovingItemProps | undefined;
+  largeRows?: boolean | undefined;
   onSelectBlob: (blob: BlobInfo) => void;
   selectable: boolean;
 }) {
-  const { blob, blobStore, compact, keyboardProps, onSelectBlob, selectable } =
-    params;
+  const {
+    blob,
+    blobStore,
+    compact,
+    keyboardProps,
+    largeRows,
+    onSelectBlob,
+    selectable,
+  } = params;
 
   return (
     <MiniAppTableActionButton
@@ -135,11 +144,14 @@ function BlobIdentityButton(params: {
           compact && "explorer-blob-browser-thumb--compact",
         )}
       >
-        {/* A folded glyph fills its box the way an image thumbnail does, so
-            the square in BlobList.css stays the one place the compact size is
-            decided — and the two variants cover the summary's lines to the
-            same depth in both the touch and the denser windowed rem. */}
-        <BlobThumbnail blob={blob} blobStore={blobStore} fill={compact} />
+        {/* A folded or large-row glyph fills its box the way an image
+            thumbnail does, so the square in CSS stays the one place its size
+            is decided and large icons switch to the lighter stroke weight. */}
+        <BlobThumbnail
+          blob={blob}
+          blobStore={blobStore}
+          fill={compact || Boolean(largeRows)}
+        />
       </MiniAppItemThumb>
     </MiniAppTableActionButton>
   );
@@ -149,6 +161,7 @@ function BlobIdentityCell(params: {
   blob: BlobInfo;
   blobStore: BlobStore;
   keyboardProps?: KeyboardRovingItemProps | undefined;
+  largeRows?: boolean | undefined;
   onSelectBlob: (blob: BlobInfo) => void;
   selectable: boolean;
 }) {
@@ -161,6 +174,7 @@ function BlobIdentityCell(params: {
         blobStore={params.blobStore}
         compact={false}
         keyboardProps={params.keyboardProps}
+        largeRows={params.largeRows}
         onSelectBlob={params.onSelectBlob}
         selectable={params.selectable}
       />
@@ -185,6 +199,7 @@ export function renderBlobInfoCell(params: {
   blobStore: BlobStore;
   columnId: BlobInfoColumnId;
   keyboardProps?: KeyboardRovingItemProps | undefined;
+  largeRows?: boolean | undefined;
   online: boolean;
   onSelectBlob: (blob: BlobInfo) => void;
   organizationNamesById: ReadonlyMap<string, string>;
@@ -196,6 +211,7 @@ export function renderBlobInfoCell(params: {
     blobStore,
     columnId,
     keyboardProps,
+    largeRows,
     online,
     onSelectBlob,
     organizationNamesById,
@@ -211,6 +227,7 @@ export function renderBlobInfoCell(params: {
           blobStore={blobStore}
           key="blob"
           keyboardProps={keyboardProps}
+          largeRows={largeRows}
           onSelectBlob={onSelectBlob}
           selectable={selectable}
         />

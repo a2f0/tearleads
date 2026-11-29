@@ -106,7 +106,7 @@ export function renderSharedItemVisual(
       data-icon={itemIcon.name}
       focusable="false"
       size={ITEM_GLYPH_SIZES[size]}
-      weight="regular"
+      weight={size === "fill" ? "light" : "regular"}
     />
   );
 }
