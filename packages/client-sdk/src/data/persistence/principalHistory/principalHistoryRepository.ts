@@ -3,7 +3,7 @@ import type {
   ReferencedPrincipalHead,
   VerifiedPrincipalPolicyHistory,
 } from "@tearleads/crypto";
-import { eq } from "drizzle-orm";
+import { eq, sql } from "drizzle-orm";
 import { assertProjectionVerificationCurrent } from "../../keyingProjectionVerification/types";
 import { keyingCheckpointTables } from "../../sqlite/schema/keyingCheckpointSchema";
 import {
@@ -67,6 +67,40 @@ export class PrincipalHistoryRepository {
       .where(eq(principalHistoryStages.id, id))
       .limit(1);
     return row ?? null;
+  }
+
+  /**
+   * The stage saved under `id` and the prefix published for `scopeId`, read
+   * by their primary keys in one statement: what `loadPrincipalHistoryStage`
+   * and `loadPrincipalHistoryPrefixWithRootHash` return at that moment.
+   */
+  async loadPrincipalHistoryStageAndPrefix(
+    id: string,
+    scopeId: string,
+  ): Promise<{
+    readonly stage: PrincipalHistoryStage | null;
+    readonly stored: StoredPrincipalHistoryPrefix | null;
+  }> {
+    await ensureSqlTables(this.execSql, [
+      ...principalHistoryStageTables,
+      ...principalHistoryEvidenceTables,
+    ]);
+    const { db } = getClientSQLitePersistenceRuntime(this.execSql);
+    // One constant row anchors both keyed lookups, so either may be absent.
+    const [row] = await db
+      .select({
+        stage: principalHistoryStageColumns,
+        prefix: principalHistoryPrefixWithRootColumns,
+      })
+      .from(sql`(select 1) as "keyed"`)
+      .leftJoin(principalHistoryStages, eq(principalHistoryStages.id, id))
+      .leftJoin(
+        principalHistoryPrefixes,
+        eq(principalHistoryPrefixes.scopeId, scopeId),
+      );
+    if (!row?.prefix) return { stage: row?.stage ?? null, stored: null };
+    const { rootHash, ...prefix } = row.prefix;
+    return { stage: row.stage, stored: { prefix, rootHash } };
   }
 
   /** Publish accepted entries and index nodes atomically with authenticated progress. */
