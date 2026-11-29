@@ -214,7 +214,7 @@ test("pulled peer updates setting and clearing metadata.icon update SQLite proje
       const baseVersion = encodeVersionVector(peerDoc);
 
       // Peer device sets a custom icon and exports the Loro delta.
-      expect(writeStoredDocumentIcon(peerDoc, "star")).toBe(true);
+      expect(writeStoredDocumentIcon(peerDoc, "phosphor:star")).toBe(true);
       peerDoc.commit();
       const setIconDelta = exportUpdatesSince(peerDoc, baseVersion);
 
@@ -226,12 +226,12 @@ test("pulled peer updates setting and clearing metadata.icon update SQLite proje
       }
       await persistDocument(state, localDoc, {}, {}, setGeneration);
 
-      expect(state.snapshot.icon).toBe("star");
+      expect(state.snapshot.icon).toBe("phosphor:star");
       const queries = createContainerDocumentQueriesFromRuntime({
         infra: { execSql },
       });
       expect((await queries.loadDocumentSummary("note-peer-sync"))?.icon).toBe(
-        "star",
+        "phosphor:star",
       );
       await backfillDocumentSearchIndex(execSql);
       const afterSetSearch = await searchLocalDocuments({
@@ -239,7 +239,7 @@ test("pulled peer updates setting and clearing metadata.icon update SQLite proje
         query: "Orbital",
         scope: { kind: "global" },
       });
-      expect(afterSetSearch.rows[0]?.icon).toBe("star");
+      expect(afterSetSearch.rows[0]?.icon).toBe("phosphor:star");
 
       // Peer device clears the icon back to default (deletes metadata.icon).
       const afterSetVersion = encodeVersionVector(peerDoc);
