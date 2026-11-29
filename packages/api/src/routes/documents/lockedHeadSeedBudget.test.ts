@@ -123,9 +123,10 @@ test("provisioning seeds reuse each newly created document's locked paths", asyn
     JSON.stringify({ statements: counter.statements, documents: rows.length }),
   );
   // Measured on PGlite. 174 while each stored manifest was read back by hash
-  // for its verification marker, and 170 while a principal state insert
-  // forgot every locked principal's current state.
+  // for its verification marker, 170 while a principal state insert forgot
+  // every locked principal's current state, and 163 while the founder's
+  // identity row was read once per policy check.
   expect(counter.statements).toBeLessThanOrEqual(
-    163 + (getDefaultApiDatabaseKind() === "postgres" ? 2 : 0),
+    156 + (getDefaultApiDatabaseKind() === "postgres" ? 2 : 0),
   );
 }, 30_000);

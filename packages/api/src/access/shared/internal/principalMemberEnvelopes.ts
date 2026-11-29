@@ -2,13 +2,13 @@ import type {
   DatabaseSession,
   DatabaseTransaction,
 } from "@tearleads/api-shared/postgres";
-import { principalMemberEnvelopes, users } from "@tearleads/api-shared/schema";
+import { principalMemberEnvelopes } from "@tearleads/api-shared/schema";
 import type { ManagedRecipientPrincipalType } from "@tearleads/crypto";
 import {
   computePrincipalMemberEnvelopesRoot,
   throwPrincipalPolicyValidationError,
 } from "@tearleads/crypto";
-import { and, eq, inArray } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import {
   getCurrentPrincipalState,
   listCurrentPrincipalProjectionMembers,
@@ -18,6 +18,7 @@ import type {
   StoredPrincipalProjectionMember,
   StoredPrincipalState,
 } from "./principalStateRecords";
+import { loadUserIdentityRows } from "./signerRows";
 
 interface StoredPrincipalProjection {
   readonly state: StoredPrincipalState;
@@ -56,26 +57,14 @@ async function loadUserMemberRecipients(
   userIds: string[],
   executor: DatabaseSession,
 ): Promise<Map<string, PrincipalMemberRecipient>> {
-  if (userIds.length === 0) {
-    return new Map();
-  }
-
-  const rows = await executor
-    .select({
-      userId: users.id,
-      encapsulationPublicKey: users.encapsulationPublicKey,
-      memberKeyFingerprint: users.encapsulationKeyFingerprint,
-    })
-    .from(users)
-    .where(inArray(users.id, userIds));
-
+  const identities = await loadUserIdentityRows(executor, userIds);
   const recipientsByUserId = new Map<string, PrincipalMemberRecipient>();
 
-  for (const row of rows) {
-    recipientsByUserId.set(row.userId, {
-      userId: row.userId,
-      memberKeyFingerprint: row.memberKeyFingerprint,
-      encapsulationPublicKey: row.encapsulationPublicKey,
+  for (const identity of identities.values()) {
+    recipientsByUserId.set(identity.userId, {
+      userId: identity.userId,
+      memberKeyFingerprint: identity.encapsulationKeyFingerprint,
+      encapsulationPublicKey: identity.encapsulationPublicKey,
     });
   }
 

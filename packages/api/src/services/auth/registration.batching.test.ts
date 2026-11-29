@@ -111,10 +111,11 @@ for (const full of [false, true]) {
       updates.map(() => 1),
     );
     // Measured on PGlite. 324 / 174 while each stored manifest was read back
-    // by hash for its verification marker, and 314 / 170 while a principal
-    // state insert forgot every locked principal's current state.
+    // by hash for its verification marker, 314 / 170 while a principal state
+    // insert forgot every locked principal's current state, and 307 / 163
+    // while the founder's identity row was read once per policy check.
     expect(counter.statements).toBeLessThanOrEqual(
-      (full ? 307 : 163) + (getDefaultApiDatabaseKind() === "postgres" ? 2 : 0),
+      (full ? 300 : 156) + (getDefaultApiDatabaseKind() === "postgres" ? 2 : 0),
     );
   });
 }
