@@ -126,38 +126,47 @@ function installBackfillTimerMock(expectedDelayMs: number) {
   }> = [];
   const originalSetTimeout = globalThis.setTimeout;
   const originalClearTimeout = globalThis.clearTimeout;
-  activeSpies.push(
-    spyOn(globalThis, "setTimeout").mockImplementation(((
-      callback: TimerHandler,
-      delay?: number,
-    ) => {
-      if (typeof callback === "function" && delay === expectedDelayMs) {
-        const entry = {
-          callback: () => {
-            callback();
-          },
-          cancelled: false,
-          delay,
-        };
-        pendingTimers.push(entry);
-        return entry as unknown as ReturnType<typeof setTimeout>;
-      }
-      return originalSetTimeout(callback, delay);
-    }) as unknown as typeof setTimeout),
-    spyOn(globalThis, "clearTimeout").mockImplementation(((
-      handle: ReturnType<typeof setTimeout> | undefined,
-    ) => {
-      const entry = pendingTimers.find(
-        (candidate) =>
-          (candidate as unknown as ReturnType<typeof setTimeout>) === handle,
-      );
-      if (entry) {
-        entry.cancelled = true;
-        return;
-      }
-      originalClearTimeout(handle);
-    }) as typeof clearTimeout),
-  );
+  // Wrap globals directly instead of spyOn(globalThis, "setTimeout"): Bun's
+  // spyOn sets `_isMockFunction = true`, which causes @testing-library/react's
+  // jestFakeTimersAreEnabled() to call jest.advanceTimersByTime(0) without
+  // active fake timers.
+  globalThis.setTimeout = ((
+    callback: TimerHandler,
+    delay?: number,
+    ...args: unknown[]
+  ) => {
+    if (typeof callback === "function" && delay === expectedDelayMs) {
+      const entry = {
+        callback: () => {
+          callback(...args);
+        },
+        cancelled: false,
+        delay,
+      };
+      pendingTimers.push(entry);
+      return entry as unknown as ReturnType<typeof setTimeout>;
+    }
+    return originalSetTimeout(callback, delay, ...args);
+  }) as typeof setTimeout;
+  globalThis.clearTimeout = ((
+    handle: ReturnType<typeof setTimeout> | undefined,
+  ) => {
+    const entry = pendingTimers.find(
+      (candidate) =>
+        (candidate as unknown as ReturnType<typeof setTimeout>) === handle,
+    );
+    if (entry) {
+      entry.cancelled = true;
+      return;
+    }
+    originalClearTimeout(handle);
+  }) as typeof clearTimeout;
+  activeSpies.push({
+    mockRestore: () => {
+      globalThis.setTimeout = originalSetTimeout;
+      globalThis.clearTimeout = originalClearTimeout;
+    },
+  });
   return pendingTimers;
 }
 

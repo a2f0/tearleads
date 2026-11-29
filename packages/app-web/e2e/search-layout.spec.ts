@@ -12,6 +12,8 @@ import { openWindowedDesktop } from "./windowedDesktop";
 type Host = "phone" | "tablet" | "window";
 
 interface SearchEmptyStateLayout {
+  readonly footerBottom: number | null;
+  readonly footerTop: number | null;
   readonly panelBottom: number;
   readonly panelTop: number;
   readonly scrollerBottom: number;
@@ -20,6 +22,7 @@ interface SearchEmptyStateLayout {
   readonly scrollerScrollHeight: number;
   readonly scrollerScrollWidth: number;
   readonly searchPanelBottom: number;
+  readonly searchPanelGap: number;
   readonly toolbarBottom: number;
 }
 
@@ -87,6 +90,9 @@ function measureSearchEmptyState(
     const statePanel = container.querySelector<HTMLElement>(
       ".mini-app-state-panel",
     );
+    const statusFooter = container.querySelector<HTMLElement>(
+      ".search-status-footer",
+    );
     if (!scroller || !searchPanel || !toolbar || !statePanel) {
       throw new Error(
         "Expected Search scroller, panel, toolbar, and empty state panel.",
@@ -96,7 +102,12 @@ function measureSearchEmptyState(
     const searchPanelBox = searchPanel.getBoundingClientRect();
     const toolbarBox = toolbar.getBoundingClientRect();
     const panelBox = statePanel.getBoundingClientRect();
+    const footerBox = statusFooter?.getBoundingClientRect() ?? null;
+    const searchPanelGap =
+      Number.parseFloat(getComputedStyle(searchPanel).rowGap) || 0;
     return {
+      footerBottom: footerBox?.bottom ?? null,
+      footerTop: footerBox?.top ?? null,
       panelBottom: panelBox.bottom,
       panelTop: panelBox.top,
       scrollerBottom: scrollerBox.bottom,
@@ -105,6 +116,7 @@ function measureSearchEmptyState(
       scrollerScrollHeight: scroller.scrollHeight,
       scrollerScrollWidth: scroller.scrollWidth,
       searchPanelBottom: searchPanelBox.bottom,
+      searchPanelGap,
       toolbarBottom: toolbarBox.bottom,
     };
   }, host === "window");
@@ -112,6 +124,7 @@ function measureSearchEmptyState(
 
 function expectEmptyStateFits(
   layout: SearchEmptyStateLayout,
+  host: Host,
   label: string,
 ): void {
   expect(
@@ -126,14 +139,33 @@ function expectEmptyStateFits(
     layout.toolbarBottom,
   );
   // The state panel still flex-grows to fill the remaining height below the
-  // toolbar so its copy stays vertically centered in the open pane.
-  expect(layout.panelBottom, `${label} fills remaining pane`).toBeCloseTo(
-    layout.searchPanelBottom,
-    0,
-  );
-  expect(layout.panelBottom, `${label} within scroller`).toBeLessThanOrEqual(
-    layout.scrollerBottom + 0.5,
-  );
+  // toolbar (above the bottom status footer when indexing or sync notices are
+  // active) so its copy stays vertically centered in the open pane.
+  if (layout.footerTop !== null && layout.footerBottom !== null) {
+    expect(
+      layout.panelBottom + layout.searchPanelGap,
+      `${label} fills remaining pane above status footer`,
+    ).toBeCloseTo(layout.footerTop, 0);
+    expect(
+      layout.footerBottom,
+      `${label} status footer docks at bottom`,
+    ).toBeCloseTo(
+      host === "phone" ? layout.scrollerBottom : layout.searchPanelBottom,
+      0,
+    );
+    expect(
+      layout.footerBottom,
+      `${label} status footer within scroller`,
+    ).toBeLessThanOrEqual(layout.scrollerBottom + 0.5);
+  } else {
+    expect(layout.panelBottom, `${label} fills remaining pane`).toBeCloseTo(
+      layout.searchPanelBottom,
+      0,
+    );
+    expect(layout.panelBottom, `${label} within scroller`).toBeLessThanOrEqual(
+      layout.scrollerBottom + 0.5,
+    );
+  }
 }
 
 for (const host of ["window", "tablet", "phone"] as const) {
@@ -145,6 +177,7 @@ for (const host of ["window", "tablet", "phone"] as const) {
 
     expectEmptyStateFits(
       await measureSearchEmptyState(scope, host),
+      host,
       `${host} initial`,
     );
 
@@ -159,6 +192,7 @@ for (const host of ["window", "tablet", "phone"] as const) {
 
     expectEmptyStateFits(
       await measureSearchEmptyState(scope, host),
+      host,
       `${host} no-matches`,
     );
   });
