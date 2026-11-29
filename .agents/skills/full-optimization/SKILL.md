@@ -304,3 +304,94 @@ After the last optimization PR merges:
    concurrent ordering (`+1` `POST /containers/documents/query`). Tighten policy,
    history, and projection slack aggressively, but retain documented race
    headroom where startup concurrency allows both orderings.
+
+## Lessons Learned (Epoch 3 Pass 1)
+
+1. **Bound the audits to where the baseline holds the mass, and say so.** Two
+   `full` audits are nineteen slices with follow-up and closing waves. A pass
+   that also ships cannot afford that. Read the baseline sweep first (top API
+   routes by statements, top client statements, bytes per route, drift since
+   the last epoch), audit the three slices per audit that hold the most, mark
+   the report `Partial`, and list the unaudited slices so the next pass
+   starts there. Six auditors found thirty proposals in under half an hour.
+2. **Publishing the audit needs the user's word.** `open-issue` refuses an
+   issue the user did not ask for, and invoking this skill is not that. Draft
+   the unified report under `~/.claude/audits/tearleads-shared/<sha>/unified/`,
+   tell the user where it is, and carry each proposal's summary in its PR
+   body until they answer.
+3. **Run implementers in idle clones and keep measurement, review, and
+   shipping in one place.** One agent per slice in a standalone clone
+   (`~/github/tearleads-issue<N>`, reused after a fetch and fast-forward)
+   delivers a local, unpushed branch of one commit per proposal. The
+   orchestrator cherry-picks it onto fresh `main`, sweeps, records the
+   checkpoint, reviews, and ships, one PR at a time, because every PR edits
+   the same ledger files. Review findings go back to the agent that wrote
+   the code as one more commit. Fetch the agent's branch again before
+   cherry-picking a repair: a missing object fails a multi-commit
+   cherry-pick without applying any of it.
+4. **Statement counts cannot see an over-fetch; the byte rows can.** A memo
+   that answered every in-transaction signer read from a five-column identity
+   row saved seven statements per registration and added a public key to
+   every write transaction's signer check. No count moved. The realtime
+   probe's `bytesReturned` did, by 2,318 bytes for the same ten statements.
+   Read the PostgreSQL byte rows (hub authorization, settled reload,
+   fresh-reader rotation) at every checkpoint, and when a change widens a
+   select, ask who else reads through it.
+5. **Timing rows need an idle machine on both sides.** Total client SQLite
+   duration moved 29% and the longest lock hold 148% between two sweeps of
+   one revision when other suites were running. Sweep the baseline and the
+   final on an idle machine, hold implementers until a checkpoint sweep is
+   done when you can, and say in `--notes` when a sweep was not idle. Counts
+   are unaffected beyond their noise thresholds.
+6. **A reload probe must launch the way the app launches.** `perf:reload`
+   restored the session before opening the device-first view, never armed
+   the initial document probe, and reported one request where the app makes
+   two. The largest protocol saving of the pass (heads-only probe rows, 71 KB
+   to 24 KB at 100 documents) was invisible until the probe ran. When a
+   canary and a scaled probe disagree about a request count, the probe is
+   missing a step.
+7. **Screen plans from raw statements.** Normalized SQL collapses a
+   `values` row of placeholders and joins a `--` comment to the next line, so
+   the plan screen skipped three of the top twenty-five statements for a
+   whole epoch and reported fewer sorts than there were. A plan on an empty
+   scratch table is a lead: rerun with `--disable-seqscan`, then confirm on
+   scaled data before proposing a shape.
+8. **Leave out the reduction whose argument does not close.** Each slice
+   dropped proposals the audit had ranked: skipping a mutation that samples
+   a pause under the lock, one set read that would have compared later
+   principals against an older read, a wider select on a hot path. Say in
+   the PR body what was left out and why; the count it would have saved is
+   not worth a guarantee nobody can state.
+9. **Size a new ceiling for the orderings CI produces.** A byte ceiling
+   fitted to the common ordering fails on the runner that takes the other
+   one. Add the measured size of each request the count budget still allows,
+   and run the canary file ten times before trusting it.
+10. **A row that held for three checkpoints and then moved can still be an
+    ordering.** The bootstrap canary's document queries measured the same
+    bytes at the baseline and two checkpoints, then 171 B more sent and 639 B
+    fewer returned after an API-only change. Five runs on one revision gave
+    both forms, three and two times. Before calling a byte or count move real
+    or noise, run that canary alone with `--samples 5` and say in `--notes`
+    which it was. The same goes for the PostgreSQL concurrency lane: at a
+    load average near 30 it had 22 timeouts and no assertion failure, and
+    passed on the rerun.
+11. **Ratchet a request ceiling from a distribution, under real load.** Each
+    phase ran 40 times before a ceiling moved: 15 with no added load, 15
+    beside four `yes` processes, and 10 beside sixteen. Four barely slowed a
+    twelve-core machine; sixteen doubled test time and reached the orderings
+    a CI runner produces. Lower a ceiling to the highest count seen, keep a
+    request that a document or the test's comment names for an ordering even
+    when no run took it, and when a comment describes a request no run sent,
+    trace whether its code path was removed before setting the route to zero.
+    An exact ceiling's first Linux run is its PR's CI: a failure there means
+    the route needs its request back with the ordering written down.
+12. **A tests-and-docs PR does not hold up the closing sweep.** Once the last
+    product change has merged, sweep that `main` commit in an idle clone
+    while the ratchet PR's CI runs, confirm afterwards that `main` moved only
+    in test and Markdown files (`git diff --name-only <swept>..origin/main`),
+    and say so in `--notes`.
+13. **Check where a branch command left you.** `agent-tool branch create`
+    fails when a local branch of that name exists and leaves the checkout on
+    `main`; cherry-picks that follow land there. `repo context --fetch` does
+    not move `origin/main`, so `git fetch origin main` before comparing or
+    resetting against it.

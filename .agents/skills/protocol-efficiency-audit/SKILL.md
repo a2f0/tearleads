@@ -128,6 +128,14 @@ inspect bounded excerpts with `bun run agent:logs <path>`.
    queued slice, with its date, revision, and result file. Run its local
    realtime probes when `discovery-and-hints` or `bootstrap-and-session` is
    queued, and save their reports beside that list.
+   A scenario's count or byte row that differs between two runs is not yet
+   a finding: startup runs concurrent tasks, and one revision can send the
+   same requests in two forms (on 2026-11-29 the bootstrap canary's three
+   document queries measured 1,104 or 1,275 request bytes from run to run).
+   Run that canary alone with `--samples 5` and record both forms. When a
+   canary and a scaled probe disagree about a request count, the probe is
+   missing a launch step: `perf:reload` reported one request per settled
+   reload for an epoch because it never armed the initial document probe.
 4. On the first batch, read `docs/protocol-specification/`,
    `docs/sync/client-sync-ordering.md`, `docs/sync/request-budgets.md`, and the
    "Request costs" section of `docs/developer/principals/current-principal-consumers.md`.
