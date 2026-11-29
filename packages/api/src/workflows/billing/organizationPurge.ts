@@ -90,7 +90,10 @@ export async function purgeClaimedOrganizationRemoteData(input: {
       organizationId: input.claim.organizationId,
       scope,
     });
-    return { blobIds: scope.blobIds, containerIds: scope.containerIds };
+    return {
+      blobIds: scope.blobIds,
+      containerIds: scope.liveContainerIds ?? scope.containerIds,
+    };
   });
 }
 

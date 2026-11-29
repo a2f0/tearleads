@@ -5,7 +5,10 @@ import {
   organizationSyncPauseTables,
   organizationSyncResumeResets,
 } from "../sqlite/schema/organizationSyncPauseSchema";
-import { sqliteInsertBatchSize } from "../sqlite/sqliteBindBudget";
+import {
+  sqliteInsertBatchSize,
+  sqliteRowsPerStatement,
+} from "../sqlite/sqliteBindBudget";
 import {
   type ClientSQLiteTransactionScope,
   getClientSQLitePersistenceRuntime,
@@ -108,7 +111,7 @@ export interface OrganizationSyncPauses {
   runExclusive<T>(task: () => Promise<T>): Promise<T>;
 }
 
-const RESUME_RESET_DELETE_BATCH_SIZE = 500;
+const RESUME_RESET_DELETE_BATCH_SIZE = sqliteRowsPerStatement(1);
 
 async function writeResumeResetDeltaInTransaction(
   tx: ClientSQLiteTransactionScope,
@@ -178,15 +181,14 @@ class OrganizationSyncPauseRepository {
     };
   }
 
-  async hasPendingResumeResets(): Promise<boolean> {
+  async listPendingResumeResetOrganizationIds(): Promise<ReadonlySet<string>> {
     await ensureSqlTables(this.execSql, organizationSyncPauseTables);
     const rows = await getClientSQLitePersistenceRuntime(this.execSql)
       .db.select({
         organizationId: organizationSyncResumeResets.organizationId,
       })
-      .from(organizationSyncResumeResets)
-      .limit(1);
-    return rows.length > 0;
+      .from(organizationSyncResumeResets);
+    return new Set(rows.map((row) => row.organizationId));
   }
 
   // One transaction replaces the whole pause set and updates resume-reset
@@ -373,6 +375,8 @@ function createOrganizationSyncPauses(
             read = transitionOrganizationSyncPauseRead(read, {
               type: "succeed",
             });
+            // Writes held while the set could not be read left their lanes
+            // idle, so every lane is re-driven.
             if (recovered) requestAllDomainSyncLanes(domainScope);
             if (stored.paused.size > 0) notify();
           },
@@ -430,11 +434,23 @@ function createOrganizationSyncPauses(
   return pauses;
 }
 
-/** Whether any resumed organization still owes a full-tree catch-up crawl. */
-export function hasPendingOrganizationSyncResumeResets(
+/**
+ * Resumed organizations that still owe a catch-up reset crawl. Goes through
+ * the scope's `OrganizationSyncPauses` singleton when `domainScope` is given,
+ * falling back to a direct table read only when a caller has no scope.
+ */
+export async function loadPendingOrganizationSyncResumeResets(
   execSql: ExecSql,
-): Promise<boolean> {
-  return new OrganizationSyncPauseRepository(execSql).hasPendingResumeResets();
+  domainScope?: DomainScope | undefined,
+): Promise<ReadonlySet<string>> {
+  if (domainScope) {
+    const pauses = getOrCreateOrganizationSyncPauses(domainScope);
+    await pauses.load(execSql);
+    return new Set(pauses.pendingResumeResets().keys());
+  }
+  return new OrganizationSyncPauseRepository(
+    execSql,
+  ).listPendingResumeResetOrganizationIds();
 }
 
 const pausesByScope = new WeakMap<DomainScope, OrganizationSyncPauses>();

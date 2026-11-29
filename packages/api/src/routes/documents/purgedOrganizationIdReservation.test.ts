@@ -22,7 +22,7 @@ import {
 import { routeApp } from "../../routeApp";
 import { runStartOrganizationTrialWorkflow } from "../../workflows/billing/organizationBilling";
 
-test("owner recovery consumes the container reservation while keeping the metadata document reservation until creation", async () => {
+test("the owner's recovery consumes its reservations, and the head guards the ids after", async () => {
   const mallory = createTestUser();
   await registerAndAuthenticateUsers(mallory);
   const malloryRoot = await bootstrapRoot(mallory);
@@ -43,19 +43,11 @@ test("owner recovery consumes the container reservation while keeping the metada
       );
 
       expect(await recovery.device.recreateFolder()).not.toBeNull();
-      // Recreating the folder consumes only its container reservation; the
-      // metadata document reservation stays until the metadata document itself
-      // is created (so pre-purge peer owners are restored atomically).
-      expect(await reservationsOf([folderId, documentId])).toEqual(
-        [
-          `document:${folderId} ${owner.userId} ${purgedOrganizationId}`,
-          `document:${documentId} ${owner.userId} ${purgedOrganizationId}`,
-        ].sort(),
-      );
-      expect((await recovery.device.attempt())?.documentId).toBe(documentId);
       expect(await reservationsOf([folderId, documentId])).toEqual([
-        `document:${folderId} ${owner.userId} ${purgedOrganizationId}`,
+        `document:${documentId} ${owner.userId} ${purgedOrganizationId}`,
       ]);
+      expect((await recovery.device.attempt())?.documentId).toBe(documentId);
+      expect(await reservationsOf([folderId, documentId])).toEqual([]);
 
       const squat = await routeApp.request("/documents", {
         method: "POST",
@@ -120,17 +112,14 @@ test("a purge of the replacement keeps unrecovered ids reserved and reserves rec
     async () => undefined,
     async (recovery) => {
       const { documentId, folderId, owner, purgedOrganizationId } = recovery;
-      // Only the folder comes back before the replacement lapses too; its
-      // metadata document was never recreated, so only the folder re-reserves
-      // under `firstReplacement` while both unrecovered documents stay reserved
-      // under `purgedOrganizationId`.
+      // Only the folder comes back before the replacement lapses too.
       expect(await recovery.device.recreateFolder()).not.toBeNull();
       const firstReplacement = recovery.organization.organizationId;
       await purgeOrganization(firstReplacement);
       expect(await reservationsOf([folderId, documentId])).toEqual(
         [
           `container:${folderId} ${owner.userId} ${firstReplacement}`,
-          `document:${folderId} ${owner.userId} ${purgedOrganizationId}`,
+          `document:${folderId} ${owner.userId} ${firstReplacement}`,
           `document:${documentId} ${owner.userId} ${purgedOrganizationId}`,
         ].sort(),
       );
@@ -148,9 +137,7 @@ test("a purge of the replacement keeps unrecovered ids reserved and reserves rec
       expect(await storedDocumentOrganization(documentId)).toBe(
         secondReplacement.organizationId,
       );
-      expect(await reservationsOf([folderId, documentId])).toEqual([
-        `document:${folderId} ${owner.userId} ${purgedOrganizationId}`,
-      ]);
+      expect(await reservationsOf([folderId, documentId])).toEqual([]);
     },
   );
 }, 240_000);

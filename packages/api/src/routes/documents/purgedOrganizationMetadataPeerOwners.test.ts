@@ -1,30 +1,16 @@
 import { expect, test } from "bun:test";
 import { db } from "@tearleads/api-shared/postgres";
 import { purgedDocumentPeerOwners } from "@tearleads/api-shared/schema";
-import { containerWrappingPublicKeyForTest } from "@tearleads/crypto/container-wrapping-test-fixtures";
 import { createTestUser } from "@tearleads/test-utils";
 import {
   DOCUMENT_SYNC_ERROR_CODES,
   isContainerMutationResponse,
+  isDocumentCreateResponse,
 } from "@tearleads/validators/response";
 import { eq } from "drizzle-orm";
 import { authenticate } from "../../../test/helpers/authenticate";
-import {
-  buildMetadataDocumentCreateRequest,
-  signAndCheckContainerEvent,
-} from "../../../test/helpers/containerCreateRequests";
-import { createTestContainerKekId } from "../../../test/helpers/containerKekMaterial";
-import {
-  createContainerKeyEpoch,
-  createContainerKeyWrap,
-  parentKekRef,
-} from "../../../test/helpers/containerKeying";
-import { containerManifestRefs } from "../../../test/helpers/containerManifestRefs";
+import { buildMetadataDocumentCreateRequest } from "../../../test/helpers/containerCreateRequests";
 import { buildChildCreateRequest } from "../../../test/helpers/containerMutationArtifactKit";
-import {
-  createManifestBundle,
-  loadPrincipalPoliciesForContainerPaths,
-} from "../../../test/helpers/containerMutationRotations";
 import {
   type CreatedDocumentFixture,
   withDocumentMutationArtifacts,
@@ -42,7 +28,6 @@ import {
   kekStateFromContainerResponse,
   type StoredRootFixture,
 } from "../../../test/helpers/keyingWriterProjectionKit";
-import { principalPolicyRefs } from "../../../test/helpers/principalPolicyRefs";
 import {
   purgeOrganization,
   replacePurgedOrganization,
@@ -98,76 +83,12 @@ async function createFolderWithMetadata(input: {
   owner: ReturnType<typeof createTestUser>;
   root: StoredRootFixture;
 }) {
-  const parent = asVerifiedContainerManifest(input.root.bundle);
-  const kekId = await createTestContainerKekId(input.containerId, 1);
-  const body = {
-    containerKeyPublicKey: containerWrappingPublicKeyForTest(kekId),
-    systemSlot: null,
-    eventType: "container.create" as const,
-    parentContainerId: parent.state.containerId,
-    parentManifestHash: input.root.bundle.manifestHash,
+  const containerReq = await buildChildCreateRequest({
+    containerId: input.containerId,
     metadataDocumentId: input.metadataDocumentId,
-    containerKeyEpochId: kekId,
-    directGrants: [],
-    referencedPrincipalHeads: [],
-  };
-  const event = await signAndCheckContainerEvent({
-    body,
-    dependencyManifestHashes: [input.root.bundle.manifestHash],
-    objectId: input.containerId,
-    organizationId: parent.state.organizationId,
-    previousManifestHash: null,
+    root: input.root,
     signer: input.owner,
   });
-  const bundle = await createManifestBundle(
-    {
-      containerKeyPublicKey: body.containerKeyPublicKey,
-      systemSlot: null,
-      version: 1,
-      containerId: input.containerId,
-      organizationId: parent.state.organizationId,
-      epoch: 1,
-      previousManifestHash: null,
-      eventHash: event.eventHash,
-      parentContainerId: parent.state.containerId,
-      parentManifestHash: input.root.bundle.manifestHash,
-      metadataDocumentId: input.metadataDocumentId,
-      containerKeyEpochId: kekId,
-      directGrants: [],
-      referencedPrincipalHeads: [],
-    },
-    event,
-  );
-  const policies = await loadPrincipalPoliciesForContainerPaths([
-    [input.root.bundle],
-  ]);
-  const containerReq = {
-    event: event.event as unknown as Record<string, unknown>,
-    body: body as unknown,
-    expectedManifestHash: bundle.manifestHash,
-    parentContainerPathRefs: containerManifestRefs([input.root.bundle]),
-    principalPolicyRefs: principalPolicyRefs(policies),
-    keyEpoch: createContainerKeyEpoch({
-      containerKeyEpochId: kekId,
-      keyEpoch: 1,
-      manifest: bundle,
-      parentKekState: input.root.kekState,
-    }) as unknown as Record<string, unknown>,
-    keyring: null,
-    predecessorBridge: null,
-    wraps: [
-      createContainerKeyWrap({
-        containerKeyEpochId: kekId,
-        recipientKind: "container",
-        recipientId: input.root.kekState.containerId,
-        recipientKeyEpochId: input.root.kekState.containerKeyEpochId,
-        recipientKeyFingerprint: input.root.kekState.keyEpochHash,
-        wrapManifestHash: bundle.manifestHash,
-      }) as unknown as Record<string, unknown>,
-    ],
-    parentKekRef: parentKekRef(input.root.kekState),
-    userRecipientKeys: [],
-  };
   const metadataDocumentReq = await buildMetadataDocumentCreateRequest({
     containerId: input.containerId,
     containerRequest: containerReq,
@@ -186,14 +107,22 @@ async function createFolderWithMetadata(input: {
     }),
   });
   expect(res.status).toBe(200);
-  const resBody = await res.json();
+  const resBody: unknown = await res.json();
+  if (
+    typeof resBody !== "object" ||
+    resBody === null ||
+    !("metadataDocument" in resBody) ||
+    !isDocumentCreateResponse(resBody.metadataDocument)
+  ) {
+    throw new Error("Expected a composite container+metadata response");
+  }
   return {
     containerId: input.containerId,
     createdMetadata: withDocumentMutationArtifacts(
       metadataDocumentReq,
       resBody.metadataDocument,
     ),
-    folderManifestHash: bundle.manifestHash,
+    folderManifestHash: containerReq.expectedManifestHash,
     metadataDocumentId: input.metadataDocumentId,
   };
 }
@@ -351,7 +280,7 @@ test("recovering a purged folder with metadata document restores purged_document
   });
 }, 60_000);
 
-test("uncreated recovered metadata doc blocks non-owner lazy create and cleans up on container delete", async () => {
+test("uncreated recovered metadata doc blocks non-owner lazy create and preserves peer snapshots across delete+re-purge", async () => {
   const owner = createTestUser();
   const writer = createTestUser();
   for (const user of [owner, writer]) {
@@ -395,7 +324,8 @@ test("uncreated recovered metadata doc blocks non-owner lazy create and cleans u
     writer,
   );
 
-  // Owner recreates only the container first; its metadata document reservation stays.
+  // Owner recreates only the container first; its metadata document reservation stays
+  // because purged_document_peer_owners holds Bob's pre-purge peer snapshot.
   const folderReq = await buildChildCreateRequest({
     containerId: folderId,
     metadataDocumentId: metadataDocId,

@@ -133,10 +133,8 @@ test("ids an organization purge reserved are created only by its owner", async (
   expect(await reservationsOf(documentId)).toEqual([{ kind: "document" }]);
   expect(await reservationsOf(containerId)).toEqual([{ kind: "container" }]);
 
-  // The owner's container create consumes the container reservation and leaves
-  // the document reservation for metadata document creation to consume when
-  // restoring any snapshotted pre-purge peer owners.
+  // The owner's create consumes both reservations in its transaction.
   expect(await check(documentId, owner, containerId)).toBe("available");
-  expect(await reservationsOf(documentId)).toEqual([{ kind: "document" }]);
+  expect(await reservationsOf(documentId)).toEqual([]);
   expect(await reservationsOf(containerId)).toEqual([]);
 });

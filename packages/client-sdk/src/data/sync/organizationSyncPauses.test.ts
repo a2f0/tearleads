@@ -159,3 +159,32 @@ test("a failed pause read lets a store start and holds every organization until 
     close();
   }
 });
+
+test("clearResumeResets leaves SQLite and memory unchanged when stillCurrent returns false", async () => {
+  const { close, execSql } = await createTestExecSql(
+    "organization-sync-pauses-stale-clear",
+  );
+  try {
+    const pauses = getOrCreateOrganizationSyncPauses(createDomainScope());
+    await pauses.replace(execSql, ["org-stale"]);
+    await pauses.replace(execSql, []);
+    const snapshot = new Map(pauses.pendingResumeResets());
+    expect(snapshot.size).toBe(1);
+
+    const committed = await pauses.clearResumeResets(execSql, snapshot, {
+      stillCurrent: () => false,
+    });
+    expect(committed).toBe(false);
+    expect(pauses.pendingResumeResets().get("org-stale")).toBe(
+      snapshot.get("org-stale"),
+    );
+
+    const reopened = getOrCreateOrganizationSyncPauses(createDomainScope());
+    await reopened.load(execSql);
+    expect(reopened.pendingResumeResets().get("org-stale")).toBe(
+      snapshot.get("org-stale"),
+    );
+  } finally {
+    close();
+  }
+});

@@ -59,6 +59,8 @@ async function loadDocumentBlobIds(
 export interface OrganizationRemotePurgeScope {
   readonly blobIds: string[];
   readonly containerIds: string[];
+  /** Live container rows deleted by the purge, for realtime access invalidations. */
+  readonly liveContainerIds?: string[] | undefined;
   /** Ids with a document row, whose rows the purge deletes. */
   readonly documentIds: string[];
   /**
@@ -172,6 +174,7 @@ export async function loadOrganizationRemotePurgeScope(input: {
   return {
     blobIds,
     containerIds,
+    liveContainerIds: [...new Set(liveContainerIds)],
     documentIds,
     freedDocumentIds: candidateDocumentIds,
   };
