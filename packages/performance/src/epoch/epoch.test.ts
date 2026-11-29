@@ -279,28 +279,21 @@ describe("compareSnapshots", () => {
     const before = sampleSnapshot();
     const canaries = before.canaries;
     if (!canaries) throw new Error("expected sample canaries");
-    const verdicts = (apiStatements: number, clientSqlMaxHoldMs: number) =>
-      Object.fromEntries(
-        compareSnapshots(
-          before,
-          sampleSnapshot({
-            id: "001-repeat",
-            canaries: { ...canaries, apiStatements, clientSqlMaxHoldMs },
-          }),
-        ).metrics.map((metric) => [metric.key, metric.verdict]),
-      );
+    const verdict = (apiStatements: number) =>
+      compareSnapshots(
+        before,
+        sampleSnapshot({
+          id: "001-repeat",
+          canaries: { ...canaries, apiStatements },
+        }),
+      ).metrics.find((metric) => metric.key === "canaries.apiStatements")
+        ?.verdict;
 
-    // 36,000 statements: +0.3% is interleaving, +0.6% is a change.
-    expect(verdicts(36_108, 80)["canaries.apiStatements"]).toBe("unchanged");
-    expect(verdicts(36_216, 80)["canaries.apiStatements"]).toBe("regressed");
-    expect(verdicts(35_780, 80)["canaries.apiStatements"]).toBe("improved");
-    // A maximum lock hold moves by a third with machine load alone.
-    expect(verdicts(36_000, 80)["canaries.clientSqlMaxHoldMs"]).toBe(
-      "unchanged",
-    );
-    expect(verdicts(36_000, 95)["canaries.clientSqlMaxHoldMs"]).toBe(
-      "regressed",
-    );
+    // 36,000 statements: 0.3% either way is interleaving, 0.6% is a change.
+    expect(verdict(36_108)).toBe("unchanged");
+    expect(verdict(35_892)).toBe("unchanged");
+    expect(verdict(36_216)).toBe("regressed");
+    expect(verdict(35_784)).toBe("improved");
   });
 
   test("aligns canary/scenario comparisons on shared names and tie-breaks reload/baseline tiers", () => {

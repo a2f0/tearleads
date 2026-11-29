@@ -163,12 +163,14 @@ test("a failed suite fails the sweep and skips the suites that read it", async (
   const output = printed.join("\n");
   expect(output).toContain("canaries: failed (exited 1)");
   expect(output).toContain("boom");
-  expect(output).toContain("The sweep is incomplete");
+  expect(output).toContain(
+    "The sweep is incomplete: rerun canaries, inventory, plans with --suite",
+  );
   expect(output).not.toContain("perf:epoch record --sweep");
 });
 
 test("reruns chosen suites against an earlier canary report", async () => {
-  const { host, reports, runs } = await fakeHost();
+  const { host, reports, runs, printed } = await fakeHost();
   const earlier = resolve(reports, "earlier.json");
   await mkdir(resolve(reports, "earlier"), { recursive: true });
   await writeFile(
@@ -192,6 +194,10 @@ test("reruns chosen suites against an earlier canary report", async () => {
     "--canaries",
     earlier,
   ]);
+  // Two suites are not a snapshot: no hint to record this manifest alone.
+  const output = printed.join("\n");
+  expect(output).toContain("A partial sweep");
+  expect(output).not.toContain("Record it with");
 });
 
 test("a suite that exits cleanly without a report has failed", async () => {
@@ -233,11 +239,29 @@ test("parses sweep options and refuses ones that cannot work", () => {
   expect(() => parseSweepOptions(["--bogus", "x"])).toThrow(/Unknown option/);
 });
 
-test("needs a database user to name the scratch databases", async () => {
+test("needs a database user only when a suite needs a database", async () => {
   const { host } = await fakeHost();
-  await expect(runSweepCommand([], { ...host, env: {} })).rejects.toThrow(
-    /--postgres/,
-  );
+  const nameless = { ...host, env: {} };
+  expect(await runSweepCommand(["--suite", "canaries"], nameless)).toBe(0);
+  await expect(
+    runSweepCommand(["--suite", "reload"], nameless),
+  ).rejects.toThrow(/--postgres/);
+});
+
+test("refuses a --postgres value it could not append a database to", async () => {
+  const { host, runs } = await fakeHost();
+  for (const [value, message] of [
+    ["postgres://me@localhost:5432/mine", /names the server only/],
+    ["postgres://me@localhost:5432?sslmode=require", /no query string/],
+    ["http://localhost:5432", /postgres:\/\/ URL/],
+    ["localhost", /not a URL/],
+  ] as const) {
+    await expect(
+      runSweepCommand(["--suite", "canaries", "--postgres", value], host),
+    ).rejects.toThrow(message);
+  }
+  // Refused before any suite ran, the canaries included.
+  expect(runs).toHaveLength(0);
 });
 
 test("pins the scenario set and the probe sizes", () => {

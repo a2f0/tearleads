@@ -3,6 +3,7 @@ import { readFile } from "node:fs/promises";
 import { cpus } from "node:os";
 import { join, resolve } from "node:path";
 import { repositoryRoot } from "../reportFiles";
+import { sweepSuiteNames } from "../sweep/suites";
 import { compareSnapshots } from "./analyze";
 import { extractCanariesMetrics, extractInventoryMetrics } from "./extract";
 import {
@@ -29,7 +30,7 @@ import {
   resolveTargetEpoch,
   writeEpochViews,
 } from "./storage";
-import { loadSweepReports } from "./sweepReports";
+import { reportPathsWithSweep, type SweepReportPaths } from "./sweepReports";
 
 export interface EpochHost {
   readonly repoRoot: string;
@@ -301,8 +302,15 @@ async function withSweepReports(
   repoRoot: string,
 ): Promise<RecordOptions> {
   if (options.sweep === undefined) return options;
-  const reports = await loadSweepReports(resolve(repoRoot, options.sweep));
-  return { ...reports, ...options };
+  const flags: SweepReportPaths = {};
+  for (const suite of sweepSuiteNames) {
+    const flag = options[suite];
+    if (flag !== undefined) flags[suite] = flag;
+  }
+  return {
+    ...options,
+    ...(await reportPathsWithSweep(resolve(repoRoot, options.sweep), flags)),
+  };
 }
 
 async function runRecordMode(

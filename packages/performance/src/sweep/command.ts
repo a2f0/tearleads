@@ -13,6 +13,7 @@ import {
   planSweepSuite,
   type SweepInputs,
   type SweepSuiteName,
+  sweepSuiteNames,
 } from "./suites";
 
 /** A suite that hangs is killed, so the sweep still reports the others. */
@@ -33,18 +34,28 @@ export interface SweepHost {
   readonly print: (text: string) => void;
 }
 
-export interface SweepSuiteResult {
+interface SuiteRunRecord {
   readonly suite: SweepSuiteName;
-  readonly status: "passed" | "failed" | "skipped";
   readonly args: readonly string[];
   readonly exitCode: number | null;
   readonly wallMs: number;
-  /** The suite's JSON report, when it saved one. */
-  readonly report?: string;
-  readonly log?: string;
-  /** Why a suite was skipped or counted as failed. */
-  readonly reason?: string;
+  readonly log: string;
 }
+
+/** One suite's outcome: only a passed suite is certain to have a report. */
+export type SweepSuiteResult =
+  | (SuiteRunRecord & { readonly status: "passed"; readonly report: string })
+  | (SuiteRunRecord & {
+      readonly status: "failed";
+      /** Timed out, exited nonzero, or exited zero without a report. */
+      readonly reason: string;
+    })
+  | {
+      readonly suite: SweepSuiteName;
+      readonly status: "skipped";
+      /** The input the suite needed and the sweep did not have. */
+      readonly reason: string;
+    };
 
 /** Saved as `sweep-<run>.json`; `perf:epoch record --sweep` reads `reports`. */
 export interface SweepManifest {
@@ -97,11 +108,31 @@ async function combineStatementCaptures(
   return target;
 }
 
+/** Refuses a `--postgres` URL that would not take a database name appended. */
+function namedServer(option: string): string {
+  let url: URL;
+  try {
+    url = new URL(option);
+  } catch {
+    throw new Error(`--postgres is not a URL: ${option}`);
+  }
+  if (url.protocol !== "postgres:" && url.protocol !== "postgresql:")
+    throw new Error("--postgres must be a postgres:// URL.");
+  if (url.pathname !== "" && url.pathname !== "/")
+    throw new Error(
+      "--postgres names the server only: each probe adds its own database name.",
+    );
+  if (url.search !== "" || url.hash !== "")
+    throw new Error("--postgres takes no query string or fragment.");
+  return option.replace(/\/+$/u, "");
+}
+
+/** `postgres://user@host:port`, asked for only by a suite with a database. */
 function postgresServer(
   option: string | undefined,
   env: Readonly<Record<string, string | undefined>>,
 ): string {
-  if (option !== undefined) return option;
+  if (option !== undefined) return namedServer(option);
   const { PGUSER: pgUser, USER: user } = env;
   const name = pgUser || user;
   if (!name)
@@ -137,30 +168,10 @@ const defaultHost: SweepHost = {
 
 interface SuiteContext {
   readonly host: SweepHost;
-  /** `postgres://user@host:port` for the scratch databases. */
-  readonly server: string;
+  /** The scratch databases' server, resolved when a suite first needs it. */
+  readonly server: () => string;
   /** Where this sweep keeps its logs and its combined capture. */
   readonly logs: string;
-}
-
-function skipped(suite: SweepSuiteName, missing: string): SweepSuiteResult {
-  return {
-    suite,
-    status: "skipped",
-    args: [],
-    exitCode: null,
-    wallMs: 0,
-    reason: `needs ${missing}`,
-  };
-}
-
-function failureReason(
-  run: TestProcessResult,
-  report: string | undefined,
-): string | undefined {
-  if (run.timedOut) return "timed out";
-  if (run.exitCode !== 0) return `exited ${run.exitCode}`;
-  return report === undefined ? "saved no report" : undefined;
 }
 
 async function runSuite(
@@ -170,30 +181,33 @@ async function runSuite(
 ): Promise<SweepSuiteResult> {
   const { host, logs, server } = context;
   const plan = planSweepSuite(suite, inputs);
-  if ("missing" in plan) return skipped(suite, plan.missing);
+  if ("missing" in plan)
+    return { suite, status: "skipped", reason: `needs ${plan.missing}` };
   const log = resolve(logs, `${suite}.log`);
   const run = await host.runSuite({
     cwd: host.packageRoot,
     command: [plan.script, ...plan.args],
     env: suiteEnvironment(
       host.env,
-      plan.database === undefined ? undefined : `${server}/${plan.database}`,
+      plan.database === undefined ? undefined : `${server()}/${plan.database}`,
     ),
     log,
     timeoutMs: suiteTimeoutMs,
   });
-  const report = reportPathFromLog(await readFile(log, "utf8"));
-  const reason = failureReason(run, report);
-  return {
+  const record: SuiteRunRecord = {
     suite,
-    status: reason === undefined ? "passed" : "failed",
     args: plan.args,
     exitCode: run.exitCode,
     wallMs: run.wallMs,
-    ...(report !== undefined ? { report } : {}),
     log,
-    ...(reason !== undefined ? { reason } : {}),
   };
+  const report = reportPathFromLog(await readFile(log, "utf8"));
+  if (run.timedOut) return { ...record, status: "failed", reason: "timed out" };
+  if (run.exitCode !== 0)
+    return { ...record, status: "failed", reason: `exited ${run.exitCode}` };
+  if (report === undefined)
+    return { ...record, status: "failed", reason: "saved no report" };
+  return { ...record, status: "passed", report };
 }
 
 async function describeResult(result: SweepSuiteResult): Promise<string> {
@@ -202,8 +216,7 @@ async function describeResult(result: SweepSuiteResult): Promise<string> {
   const seconds = (result.wallMs / 1000).toFixed(1);
   if (result.status === "passed")
     return `${result.suite}: passed in ${seconds} s, ${result.report}`;
-  const tail = result.log === undefined ? "" : `\n${await logTail(result.log)}`;
-  return `${result.suite}: failed (${result.reason}) after ${seconds} s, log ${result.log}${tail}`;
+  return `${result.suite}: failed (${result.reason}) after ${seconds} s, log ${result.log}\n${await logTail(result.log)}`;
 }
 
 /** The inputs `next` reads: the plan screen needs the canaries' statements in one capture. */
@@ -220,6 +233,21 @@ async function inputsAfter(
   return planCapture === undefined ? inputs : { ...inputs, planCapture };
 }
 
+/** What to do with the manifest: record it, complete it, or rerun suites. */
+function nextStep(
+  manifestPath: string,
+  results: readonly SweepSuiteResult[],
+): string {
+  const unfinished = results
+    .filter((result) => result.status !== "passed")
+    .map((result) => result.suite);
+  if (unfinished.length > 0)
+    return `The sweep is incomplete: rerun ${unfinished.join(", ")} with --suite, then pass each new report to perf:epoch record by flag beside this manifest.`;
+  if (results.length < sweepSuiteNames.length)
+    return "A partial sweep: pass each report to perf:epoch record by flag, beside the manifest of the full sweep it completes.";
+  return `Record it with: bun run perf:epoch record --sweep ${manifestPath} --id <seq-slug> --label '<description>'`;
+}
+
 export async function runSweepCommand(
   args: readonly string[],
   host = defaultHost,
@@ -229,14 +257,19 @@ export async function runSweepCommand(
     host.print(sweepUsage);
     return 0;
   }
-  const server = postgresServer(options.postgres, host.env);
+  // Checked before anything runs, though only a probe needs the server.
+  if (options.postgres !== undefined) namedServer(options.postgres);
   const runId = crypto.randomUUID();
   const startedAt = new Date().toISOString();
   const source = host.source();
   const logs = await privateDirectory(
     resolve(host.reportDirectory, `sweep-${runId}`),
   );
-  const context: SuiteContext = { host, server, logs };
+  const context: SuiteContext = {
+    host,
+    server: () => postgresServer(options.postgres, host.env),
+    logs,
+  };
   const results: SweepSuiteResult[] = [];
   const reports: Partial<Record<SweepSuiteName, string>> = {};
   let inputs: SweepInputs =
@@ -249,7 +282,7 @@ export async function runSweepCommand(
     const result = await runSuite(context, suite, inputs);
     results.push(result);
     host.print(await describeResult(result));
-    if (result.status !== "passed" || result.report === undefined) continue;
+    if (result.status !== "passed") continue;
     reports[suite] = result.report;
     if (suite === "canaries") inputs = { canariesReport: result.report };
   }
@@ -269,11 +302,6 @@ export async function runSweepCommand(
     host.reportDirectory,
   );
   const complete = results.every((result) => result.status === "passed");
-  host.print(
-    `Sweep: ${manifestPath}\n` +
-      (complete
-        ? `Record it with: bun run perf:epoch record --sweep ${manifestPath} --id <seq-slug> --label '<description>'`
-        : "The sweep is incomplete: rerun the failed suites with --suite before recording."),
-  );
+  host.print(`Sweep: ${manifestPath}\n${nextStep(manifestPath, results)}`);
   return complete ? 0 : 1;
 }

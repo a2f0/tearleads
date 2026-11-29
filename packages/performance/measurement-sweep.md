@@ -52,12 +52,26 @@ report, and without one those two are skipped.
 The sweep saves `sweep-<run>.json` under `.test_files/performance/`, with
 each suite's status, arguments, wall time, report, and log, and each suite's
 output under `sweep-<run>/`. It prints one line per suite, with the end of
-the log of one that failed, and exits nonzero unless every suite passed and
-saved a report. A suite that runs longer than 45 minutes is stopped and
-counted as failed.
+the log of one that failed, and exits nonzero unless every suite it ran
+passed and saved a report. A suite that runs longer than 45 minutes is
+stopped and counted as failed.
 
-`perf:epoch record --sweep <manifest>` records the reports the manifest
-names. A report flag given beside it (`--plans <path>`) replaces that one
-report. It refuses a manifest with a failed or skipped suite, so a snapshot
-never silently lacks a dimension; rerun those suites with `--suite` and pass
-their reports by flag, or sweep again.
+`perf:epoch record --sweep <manifest>` records the eight reports of one
+snapshot: each from the manifest unless a flag (`--plans <path>`) names it.
+It refuses when a suite has neither, naming the suites, so a snapshot never
+silently lacks a dimension. That covers a suite that failed, one that was
+skipped, and one a `--suite` run left out. To finish a sweep whose reload
+probe failed:
+
+```sh
+bun run perf:sweep --suite reload
+bun run perf:epoch record --sweep .test_files/performance/sweep-<first-run>.json \
+  --reload .test_files/performance/reload-<rerun>.json \
+  --id 001-<slug> --label '<description>'
+```
+
+The ledger marks a count that moved less than a repeat of one revision moves
+it as unchanged. The two timings it tracks, total client SQLite time and
+the longest mutation-lock hold, follow machine load far more than they
+follow the code: compare them only between sweeps run on an idle machine,
+and say so in the snapshot's `--notes` when one was not.

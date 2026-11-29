@@ -56,7 +56,8 @@ Record options:
   --issues <csv>        Comma-separated GitHub issue numbers (e.g. 3396,3342)
   --notes <text>        Optional tradeoff or measurement note
   --sweep <path>        perf:sweep manifest; supplies every report path below
-                        that is not passed explicitly
+                        that is not passed explicitly. All eight reports must
+                        come from the manifest or a flag.
   --canaries <path>     Path to perf:canaries JSON report
   --inventory <path>    Path to perf:inventory JSON report
   --plans <path>        Path to perf:plans JSON report

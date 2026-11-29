@@ -64,7 +64,7 @@ export function parseSweepOptions(
       ? [...sweepSuiteNames]
       : sweepSuiteNames.filter((name) => chosen.has(name));
   const canaries = values.get("--canaries");
-  const postgres = values.get("--postgres")?.replace(/\/+$/u, "");
+  const postgres = values.get("--postgres");
   if (canaries !== undefined && suites.includes("canaries"))
     throw new Error(
       "--canaries names an earlier report; drop it or the canaries suite.",

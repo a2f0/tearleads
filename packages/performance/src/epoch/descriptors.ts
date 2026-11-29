@@ -33,12 +33,12 @@ export interface MetricDescriptor {
   readonly unit: string;
   readonly direction: "lower-is-better" | "neutral";
   /**
-   * Percentage delta below which the metric counts as unchanged. Zero for a
-   * count one actor produces the same way every run. Counts from the canaries
-   * and scenarios vary with how concurrent startup tasks interleave, and
-   * timings vary with machine load: their thresholds sit just above what a
-   * repeat of one revision showed (epoch 3, `000-baseline` to the next
-   * checkpoint, which changed no product code).
+   * Percentage delta below which the metric counts as unchanged, in every
+   * comparison, earlier epochs' included. Zero for a count one actor makes
+   * the same way every run. Canary and scenario counts vary with how
+   * concurrent startup tasks interleave: a repeat of one revision moved them
+   * 0.04% to 0.5%, and their thresholds are 0.5% to 1.5%. Timings follow
+   * machine load far past their thresholds (measurement-sweep.md).
    */
   readonly noiseThresholdPct: number;
   /** Single-snapshot picker for display scorecards. */
@@ -281,7 +281,7 @@ export const epochMetricDescriptors: readonly MetricDescriptor[] = [
     label: "Canary SQLite total duration",
     unit: "ms",
     direction: "lower-is-better",
-    noiseThresholdPct: 15,
+    noiseThresholdPct: 5,
     pick: (s) => s.canaries?.clientSqlDurationMs,
     pickPair: (b, a) =>
       matchingCanaryAggregatePair(b, a, (c) => c.clientSqlDurationMs),
@@ -292,7 +292,7 @@ export const epochMetricDescriptors: readonly MetricDescriptor[] = [
     label: "Canary SQLite max lock hold",
     unit: "ms",
     direction: "lower-is-better",
-    noiseThresholdPct: 50,
+    noiseThresholdPct: 10,
     pick: (s) => s.canaries?.clientSqlMaxHoldMs,
     pickPair: (b, a) =>
       sharedCanaryMaxPair(

@@ -133,11 +133,13 @@ is the baseline; do not run it twice):
    inventory, plans, the twelve core scenarios, and the reload, realtime,
    rotations, and baselines probes), gives each probe its own scratch
    database, and saves `sweep-<run>.json`. Rerun a failed suite with
-   `--suite <name>`. Never assemble the suites by hand: a `DATABASE_URL`
-   exported for one probe leaks into the canaries and scenarios, and probe
-   sizes that differ from the last snapshot cannot be compared with it. Run
-   `perf:realtime-contention` (and local `workerd`) separately when hub
-   contention or CPU/memory limits are in scope.
+   `--suite <name>` and pass its report to the record by flag. Never
+   assemble the suites by hand: a `DATABASE_URL` exported for one probe
+   leaks into the canaries and scenarios, and probe sizes that differ from
+   the last snapshot cannot be compared with it. Timing rows mean something
+   only between sweeps run on an idle machine; say so in `--notes` when one
+   was not. Run `perf:realtime-contention` (and local `workerd`) separately
+   when hub contention or CPU/memory limits are in scope.
 4. Record the baseline snapshot into the target epoch ledger:
 
    ```sh
@@ -205,8 +207,8 @@ For each planned PR:
      `bun run check:fast`, and `bun run test:postgres-concurrency` (whenever
      API transactions, locks, triggers, or isolation-sensitive reads change).
 4. Measure the checkpoint and inspect tradeoffs:
-   - Re-run the sweep (`bun run perf:sweep`, or `--suite` for the suites the
-     slice can move when the others are certain not to).
+   - Re-run the whole sweep (`bun run perf:sweep`): a snapshot holds all
+     eight suites, and a slice often moves a suite it was not aimed at.
    - Record the checkpoint with
      `bun run perf:epoch record --id <seq-slug> --label '<text>' --sweep <manifest>`
      and inspect `bun run perf:epoch analyze --from <prev> --to <curr>`.
