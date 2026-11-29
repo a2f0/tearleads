@@ -238,13 +238,6 @@ function uniqueLaneKeys(
   return [...byKey.values()];
 }
 
-function laneKeyPredicate(laneKey: { laneId: string; laneKind: string }): SQL {
-  return and(
-    eq(containerSyncWatermarks.laneKind, laneKey.laneKind),
-    eq(containerSyncWatermarks.laneId, laneKey.laneId),
-  ) as SQL;
-}
-
 async function runGuardedWatermarkMutation(
   execSql: ExecSql,
   mutate: (
@@ -269,7 +262,13 @@ async function forEachLaneBatch(
   for (let i = 0; i < laneKeys.length; i += LANE_SELECT_BATCH_SIZE) {
     const predicates = laneKeys
       .slice(i, i + LANE_SELECT_BATCH_SIZE)
-      .map(laneKeyPredicate);
+      .map(({ laneId, laneKind }) =>
+        and(
+          eq(containerSyncWatermarks.laneKind, laneKind),
+          eq(containerSyncWatermarks.laneId, laneId),
+        ),
+      )
+      .filter((predicate): predicate is SQL => predicate !== undefined);
     const whereClause =
       predicates.length === 1 ? predicates[0] : or(...predicates);
     if (whereClause) await onBatch(whereClause);
