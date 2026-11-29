@@ -1,8 +1,4 @@
-import type { ContainerAccessManifestState } from "@tearleads/crypto";
-import {
-  type ContainerSystemSlot,
-  isContainerSystemSlot,
-} from "@tearleads/validators/containerSystemSlot";
+import type { ContainerSystemSlot } from "@tearleads/validators/containerSystemSlot";
 import type { ContainerCreateWithMetadataDocumentRequest } from "@tearleads/validators/request";
 import type {
   ContainerCreateWithMetadataDocumentResponse,
@@ -14,9 +10,7 @@ import {
   isContainerSystemSlotTakenFailure,
 } from "../../../../data/containers/shared/mutationFailures";
 import type { ContainerMutationSubmitFailure } from "../../../../data/containers/shared/types";
-import { assertDocumentWriterProjectionConsistent } from "../../../../data/documents/shared/projection";
 import {
-  type AcknowledgedDocumentMutation,
   acknowledgedDocumentCreate,
   persistedDocumentStateFromAcknowledgement,
 } from "../../../../data/documents/shared/responses";
@@ -31,7 +25,6 @@ import {
 import { repairContainerCreateFailure } from "../../../containers/child/create/createSubmission";
 import {
   type buildMaterializedDocumentCreatePlan,
-  documentWriterProjectionFromCreateResponse,
   resolveDocumentCreateAuthor,
 } from "../../../documents";
 import {
@@ -50,6 +43,7 @@ import {
   buildContainerWithMetadataPlans,
   type ContainerWithMetadataPlanInput,
 } from "./createWithMetadataPlan";
+import { seedChildContainerWithMetadata } from "./createWithMetadataSeed";
 
 /**
  * Sentinel for a lost-response retry whose manifest already exists remotely.
@@ -93,42 +87,6 @@ async function submitContainerWithMetadataDocument(input: {
   return result.ok ? { ok: true, response: result.data } : result;
 }
 
-/**
- * Seed the metadata document's writer projection from the create response so the
- * first read after the container is created (its own metadata sync, contents
- * hydration) resolves locally instead of a cold `GET writer-projection`. The
- * authorizing path is the child container projection the create was authored
- * against — locally built rather than server-fetched, so unlike the plain
- * document-create path this is gated on the projection's internal consistency;
- * on any mismatch the seed is skipped and the next read falls back to a fetch.
- */
-async function seedMetadataDocumentWriterProjection(input: {
-  readonly runtime: ContainerWorkflowRuntime;
-  readonly childProjection: ContainerWriterProjectionResponse;
-  readonly metadataDocument: AcknowledgedDocumentMutation;
-  readonly execSql?: ExecSql | undefined;
-  readonly stillCurrent?: (() => boolean) | undefined;
-}): Promise<void> {
-  const projection = documentWriterProjectionFromCreateResponse({
-    containerProjection: input.childProjection,
-    response: input.metadataDocument,
-  });
-  try {
-    await assertDocumentWriterProjectionConsistent(projection, {
-      execSql: input.execSql,
-      stillCurrent: input.stillCurrent,
-      trustedLocalProjection: true,
-    });
-  } catch {
-    return;
-  }
-  if (input.stillCurrent?.() === false) return;
-  input.runtime.apiClient.primeDocumentWriterProjection(
-    input.metadataDocument.id,
-    projection,
-  );
-}
-
 async function acknowledgeContainerWithMetadata(input: {
   containerPlan: Parameters<
     typeof locallyAcknowledgedContainerMutationHead
@@ -159,58 +117,6 @@ async function acknowledgeContainerWithMetadata(input: {
     stillCurrent: input.stillCurrent,
   });
   return metadataDocument;
-}
-
-/**
- * Prime the new container's writer projection from the create plan the client
- * just authored, so the first write under it (a child folder, a document)
- * resolves locally instead of a cold `GET writer-projection`. Only primed when
- * the locally-built projection matches what the server created — the create
- * response echoes the container id and manifest head — so a mismatch skips the
- * seed and the next write falls back to a fetch (same fail-closed contract as
- * the metadata-document seed). Priming is safe for writes: the server still
- * validates every mutation, so a projection that later goes stale (rekey/share/
- * move evict it) just yields a rejected write that retries with a fresh fetch.
- */
-function seedChildContainerWriterProjection(input: {
-  readonly childProjection: ContainerWriterProjectionResponse;
-  readonly response: ContainerCreateWithMetadataDocumentResponse;
-  readonly runtime: ContainerWorkflowRuntime;
-}): void {
-  const createdManifestHash =
-    input.response.container.manifestHead.manifestHash;
-  const projectedManifestHash = input.childProjection.path.at(-1)?.manifestHash;
-  // Both hashes must be present and equal, or two undefined hashes would compare
-  // equal and prime an empty/invalid projection.
-  if (
-    !createdManifestHash ||
-    !projectedManifestHash ||
-    input.childProjection.containerId !==
-      input.response.container.containerId ||
-    projectedManifestHash !== createdManifestHash
-  ) {
-    return;
-  }
-
-  input.runtime.apiClient.primeContainerWriterProjection(
-    input.response.container.containerId,
-    input.childProjection,
-  );
-}
-
-/**
- * The persisted slot is the one this client signed into the manifest state.
- * The acknowledgement already refused a response that echoed anything else,
- * so the server's column never chooses which local record becomes Trash.
- */
-function signedCreateSystemSlot(
-  state: ContainerAccessManifestState,
-): ContainerSystemSlot | null {
-  if (state.systemSlot === null) return null;
-  if (!isContainerSystemSlot(state.systemSlot)) {
-    throw new Error("Container create plan signed an invalid system slot");
-  }
-  return state.systemSlot;
 }
 
 /** The seed the create committed, if the response accepted it. */
@@ -272,19 +178,18 @@ async function settleContainerWithMetadataCreate(input: {
     stillCurrent: input.stillCurrent,
   });
   if (input.stillCurrent?.() === false) return null;
-  await seedMetadataDocumentWriterProjection({
+  const created = await seedChildContainerWithMetadata({
     childProjection: input.childProjection,
+    containerPlan: input.containerPlan,
     execSql: input.execSql,
     metadataDocument,
+    metadataDocumentId,
+    parentId,
+    response: input.response,
     runtime: input.runtime,
     stillCurrent: input.stillCurrent,
   });
-  if (input.stillCurrent?.() === false) return null;
-  seedChildContainerWriterProjection({
-    childProjection: input.childProjection,
-    response: input.response,
-    runtime: input.runtime,
-  });
+  if (!created) return null;
   const metadataSeed = committedMetadataSeed(
     input.response,
     input.seedUpdateId,
@@ -292,17 +197,10 @@ async function settleContainerWithMetadataCreate(input: {
   return {
     ok: true,
     state: {
-      accessManifestHash: input.response.container.manifestHead.manifestHash,
+      ...created,
       ...(metadataSeed ? { metadataSeed } : {}),
-      systemSlot: signedCreateSystemSlot(input.containerPlan.plan.state),
-      containerId: input.response.container.containerId,
-      createdAt: input.response.container.createdAt,
-      metadataDocumentId,
-      organizationId: input.response.container.organizationId,
-      parentId,
       persistedMetadataState:
         persistedDocumentStateFromAcknowledgement(metadataDocument),
-      updatedAt: input.response.container.updatedAt,
     },
   };
 }

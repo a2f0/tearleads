@@ -134,7 +134,7 @@ export function cachedDestinationRole(
   return store?.fixed.get(key) ?? store?.ordinary.get(key);
 }
 
-function cachedDurableSessionRole(
+export function cachedDurableSessionRole(
   execSql: ExecSql,
   listed: DestinationIdentity,
 ): DurableSessionRole | undefined {
