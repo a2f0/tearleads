@@ -15,7 +15,12 @@ Migrates the local scratch PostgreSQL database named by `DATABASE_URL` (must be
 a loopback host without TLS), reads the top normalized `SELECT` queries from a
 saved `perf:statements` or `perf:canaries --statements` JSONL capture, and runs
 `EXPLAIN (GENERIC_PLAN, FORMAT JSON)` on each inside a rolled-back `BEGIN READ
-ONLY` transaction.
+ONLY` transaction. It ranks statements by their normalized text and explains
+the first raw statement recorded for each: normalizing collapses a
+`values ($1, $2, $3)` row to one placeholder and joins a `--` comment to the
+lines after it, so the normalized text of such a statement does not parse.
+The report's statement column shows the normalized text; to plan one by hand,
+take the raw statement from the capture.
 
 - Pass `--limit <n>` (default 20, max 200) to bound how many distinct queries
   are explained.
@@ -23,7 +28,9 @@ ONLY` transaction.
   explaining, testing whether an existing index can serve the query even on an
   empty scratch table.
 - Flags `Seq Scan`, `Sort`, and `Materialize` plan nodes and saves JSON and
-  Markdown reports under `.test_files/performance/plans-<run>.*`.
+  Markdown reports under `.test_files/performance/plans-<run>.*`. The scratch
+  tables are empty, so a `Seq Scan` there is a lead, not a finding: rerun with
+  `--disable-seqscan`, then confirm on scaled data.
 
 ## Static inventory
 

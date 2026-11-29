@@ -1,0 +1,77 @@
+# Measurement sweep
+
+Companion reference to [`packages/performance/README.md`](README.md) for
+`perf:sweep`, which runs the suites one [ledger](results/README.md) snapshot
+holds.
+
+```sh
+bun run --filter='@tearleads/client-sdk' build
+bun run perf:sweep
+bun run perf:epoch record --sweep .test_files/performance/sweep-<run>.json \
+  --id 001-<slug> --label '<description>'
+bun run perf:sweep --suite canaries --suite inventory --suite plans
+bun run perf:sweep --suite plans --canaries .test_files/performance/canaries-<run>.json
+```
+
+A sweep runs eight suites one at a time, since two heavy runs at once skew
+each other's timings and lock holds. Each gets the same arguments on every
+run, so one checkpoint compares with the next and one epoch with the one
+before it:
+
+| Suite | Command and arguments | Scratch database |
+| --- | --- | --- |
+| `canaries` | `perf:canaries --statements --param-hash --client-statements --payload-audit` | none (PGlite) |
+| `inventory` | `perf:inventory --canaries <the sweep's canary report>` | none |
+| `plans` | `perf:plans --limit 25` over every canary's API statements | `tearleads_plans_probe` |
+| `scenarios` | `perf:scenarios` with the same four flags, over the twelve core scenarios | none (PGlite) |
+| `reload` | `perf:reload --documents 10,100 --samples 2 --peer-edits 3` | `tearleads_reload_probe` |
+| `realtime` | `perf:realtime --sizes 100 --samples 3` | `tearleads_realtime_probe` |
+| `rotations` | `perf:rotations --rotations 1,4 --depth 3 --samples 1` | `tearleads_rotations_probe` |
+| `baselines` | `perf:baselines --sizes-mb 1,5 --chunk-mb 6 --samples 1` | `tearleads_baselines_probe` |
+
+The core scenarios are `attachmentAccess`, `billingPurgeRecovery`,
+`concurrentFirstWriters`, `deviceFirstCatchUp`, `documentPurge`,
+`firstMemberAdd`, `groupShrinkCarry`, `multiLinkDocument`, `nestedTree`,
+`realtimeHints`, `rotationHistory`, and `stagedBaseline`
+([`src/sweep/suites.ts`](src/sweep/suites.ts)). Change the list or a probe's
+sizes only when starting a new epoch: a snapshot taken with other arguments
+does not compare with the ones before it.
+
+Create the five scratch databases once with `createdb <name>`. They are on
+`postgres://$USER@localhost:5432` unless `--postgres` names another local
+server, without a database name. Each probe gets its own `DATABASE_URL`, and
+a `DATABASE_URL` exported in the calling shell reaches no suite: the canaries
+and scenarios measure PGlite and would otherwise measure that database
+instead.
+
+`--suite` runs some of the suites, in sweep order whatever order they are
+named in. The inventory and the plan screen read the canaries of the same
+sweep; when the canaries are not part of it, `--canaries` names an earlier
+report, and without one those two are skipped.
+
+The sweep saves `sweep-<run>.json` under `.test_files/performance/`, with
+each suite's status, arguments, wall time, report, and log, and each suite's
+output under `sweep-<run>/`. It prints one line per suite, with the end of
+the log of one that failed, and exits nonzero unless every suite it ran
+passed and saved a report. A suite that runs longer than 45 minutes is
+stopped and counted as failed.
+
+`perf:epoch record --sweep <manifest>` records the eight reports of one
+snapshot: each from the manifest unless a flag (`--plans <path>`) names it.
+It refuses when a suite has neither, naming the suites, so a snapshot never
+silently lacks a dimension. That covers a suite that failed, one that was
+skipped, and one a `--suite` run left out. To finish a sweep whose reload
+probe failed:
+
+```sh
+bun run perf:sweep --suite reload
+bun run perf:epoch record --sweep .test_files/performance/sweep-<first-run>.json \
+  --reload .test_files/performance/reload-<rerun>.json \
+  --id 001-<slug> --label '<description>'
+```
+
+The ledger marks a count that moved less than a repeat of one revision moves
+it as unchanged. The two timings it tracks, total client SQLite time and
+the longest mutation-lock hold, follow machine load far more than they
+follow the code: compare them only between sweeps run on an idle machine,
+and say so in the snapshot's `--notes` when one was not.

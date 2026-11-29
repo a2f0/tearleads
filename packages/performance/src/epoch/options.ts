@@ -10,6 +10,8 @@ export type EpochOptions =
       readonly pr?: number;
       readonly issues: readonly number[];
       readonly notes?: string;
+      /** A `perf:sweep` manifest naming the reports no flag names. */
+      readonly sweep?: string;
       readonly canaries?: string;
       readonly inventory?: string;
       readonly plans?: string;
@@ -53,6 +55,9 @@ Record options:
   --pr <number>         Optional PR number
   --issues <csv>        Comma-separated GitHub issue numbers (e.g. 3396,3342)
   --notes <text>        Optional tradeoff or measurement note
+  --sweep <path>        perf:sweep manifest; supplies every report path below
+                        that is not passed explicitly. All eight reports must
+                        come from the manifest or a flag.
   --canaries <path>     Path to perf:canaries JSON report
   --inventory <path>    Path to perf:inventory JSON report
   --plans <path>        Path to perf:plans JSON report
@@ -181,6 +186,7 @@ const recordStringFlags = new Set([
   "--id",
   "--label",
   "--notes",
+  "--sweep",
   "--canaries",
   "--inventory",
   "--plans",
@@ -194,6 +200,7 @@ const recordStringFlags = new Set([
 
 function pickRecordPaths(strings: ReadonlyMap<string, string>) {
   const notes = strings.get("--notes");
+  const sweep = strings.get("--sweep");
   const canaries = strings.get("--canaries");
   const inventory = strings.get("--inventory");
   const plans = strings.get("--plans");
@@ -205,6 +212,7 @@ function pickRecordPaths(strings: ReadonlyMap<string, string>) {
   const resultsDir = strings.get("--results-dir");
   return {
     ...(notes !== undefined ? { notes } : {}),
+    ...(sweep !== undefined ? { sweep } : {}),
     ...(canaries !== undefined ? { canaries } : {}),
     ...(inventory !== undefined ? { inventory } : {}),
     ...(plans !== undefined ? { plans } : {}),

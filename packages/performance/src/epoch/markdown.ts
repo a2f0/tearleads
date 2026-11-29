@@ -104,16 +104,16 @@ export function formatComparisonMarkdown(comparison: EpochComparison): string {
       "",
       ...formatMarkdownTable(
         [
-          "Improved Dimension",
-          "Improvement",
           "Regressed Dimension",
           "Regression",
+          "Improved Alongside",
+          "Largest Improvements",
         ],
         comparison.tradeoffs.map((item) => [
-          item.improvedDimension,
-          item.improvedSummary,
           item.regressedDimension,
           item.regressedSummary,
+          item.improvedDimensions.join(", "),
+          item.improvedSummary,
         ]),
         [false, false, false, false],
       ),
@@ -251,7 +251,7 @@ function renderStepComparisons(snapshots: readonly EpochSnapshot[]): string[] {
       for (const tradeoff of diff.tradeoffs) {
         lines.push(
           ...wrapBullet(
-            `**${tradeoff.improvedDimension}** (${tradeoff.improvedSummary}) vs **${tradeoff.regressedDimension}** (${tradeoff.regressedSummary})`,
+            `**${tradeoff.regressedDimension}** regressed (${tradeoff.regressedSummary}) while ${tradeoff.improvedDimensions.map((dimension) => `**${dimension}**`).join(", ")} improved (${tradeoff.improvedSummary})`,
           ),
         );
       }
@@ -342,16 +342,15 @@ export function formatResultsIndexMarkdown(
     `- Manifest: [epoch-${manifest.epoch}/manifest.json](epoch-${manifest.epoch}/manifest.json)`,
     `- Full trend & tradeoff report: [epoch-${manifest.epoch}/TRENDS.md](epoch-${manifest.epoch}/TRENDS.md)`,
     "- Raw captures remain private under `.test_files/performance/`.",
+    "- One [measurement sweep](../measurement-sweep.md) fills a snapshot.",
     ...renderEpochIndexSection(epochSummaries),
     "",
     "## Commands",
     "",
     "```sh",
+    "bun run perf:sweep",
     "bun run perf:epoch record [--epoch <n>] --id <seq-slug> --label '<description>' \\",
-    "  --canaries .test_files/performance/canaries-<id>.json \\",
-    "  --inventory .test_files/performance/inventory-<ts>.json \\",
-    "  --plans .test_files/performance/plans-<id>.json \\",
-    "  --scenarios .test_files/performance/scenarios-<id>.json",
+    "  --sweep .test_files/performance/sweep-<run>.json",
     "bun run perf:epoch analyze --from 000-baseline --to <latest-id>",
     "bun run perf:epoch analyze --from-epoch <n> --to-epoch <m>",
     "bun run perf:epoch render [--epoch <n>]",

@@ -62,6 +62,9 @@
     },
     "epoch": {
       "cache": false
+    },
+    "sweep": {
+      "cache": false
     }
   }
 }

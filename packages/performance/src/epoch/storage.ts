@@ -51,14 +51,12 @@ function manifestPath(resultsDir: string, epoch: number): string {
 }
 
 function defaultManifest(epoch: number, now: string): EpochManifest {
-  const title =
-    epoch === CURRENT_EPOCH
-      ? "Greenfield Protocol, Database & Realtime Optimization Pass"
-      : `Greenfield Protocol, Database & Realtime Optimization Pass (Epoch ${epoch})`;
   return {
     schemaVersion: EPOCH_SCHEMA_VERSION,
     epoch,
-    title,
+    // The views put "Performance Epoch <n>:" before this, and their heading
+    // must stay inside the Markdown line limit, so it carries no number.
+    title: "Greenfield Protocol, Database & Realtime Optimization Pass",
     startedAt: now,
     description:
       "Structured longitudinal performance snapshots capturing schema, wire, API DB, client SQLite, query plan, multi-party scenario, and scaling probe metrics across greenfield optimization PRs.",

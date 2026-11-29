@@ -9,12 +9,12 @@ export interface TestProcessResult {
 }
 
 /**
- * Runs `bun test` with `args` in `cwd`, writing its output to `log`,
+ * Runs Bun with `command` in `cwd`, writing its output to `log`,
  * owner-only, and killing it after `timeoutMs`.
  */
-export async function runTestProcess(input: {
+export async function runBunProcess(input: {
   readonly cwd: string;
-  readonly args: readonly string[];
+  readonly command: readonly string[];
   readonly env: Readonly<Record<string, string | undefined>>;
   readonly log: string;
   readonly timeoutMs: number;
@@ -24,7 +24,7 @@ export async function runTestProcess(input: {
   let timedOut = false;
   let exitCode: number | null;
   try {
-    const child = Bun.spawn([process.execPath, "test", ...input.args], {
+    const child = Bun.spawn([process.execPath, ...input.command], {
       cwd: input.cwd,
       env: input.env,
       stdin: "ignore",
@@ -48,6 +48,23 @@ export async function runTestProcess(input: {
     timedOut,
     wallMs: Math.round(performance.now() - started),
   };
+}
+
+/** Runs `bun test` with `args`, as {@link runBunProcess} runs a command. */
+export function runTestProcess(input: {
+  readonly cwd: string;
+  readonly args: readonly string[];
+  readonly env: Readonly<Record<string, string | undefined>>;
+  readonly log: string;
+  readonly timeoutMs: number;
+}): Promise<TestProcessResult> {
+  return runBunProcess({
+    cwd: input.cwd,
+    command: ["test", ...input.args],
+    env: input.env,
+    log: input.log,
+    timeoutMs: input.timeoutMs,
+  });
 }
 
 /** A test file argument Bun reads as a path rather than a name filter. */
