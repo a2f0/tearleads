@@ -12,10 +12,11 @@ import {
 export function TodoQuickAdd(params: {
   disabled: boolean;
   label: string;
+  submitLabel: string;
   onAdd: (text: string) => void;
   placeholder: string;
 }) {
-  const { disabled, label, onAdd, placeholder } = params;
+  const { disabled, label, onAdd, placeholder, submitLabel } = params;
   const [text, setText] = useState("");
   const trimmed = text.trim();
 
@@ -37,7 +38,7 @@ export function TodoQuickAdd(params: {
         value={text}
       />
       <MiniAppButton
-        aria-label={label}
+        aria-label={submitLabel}
         disabled={disabled || trimmed.length === 0}
         type="submit"
         withIcon

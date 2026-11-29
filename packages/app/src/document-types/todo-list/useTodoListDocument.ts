@@ -1,4 +1,6 @@
+import { isDatabaseUnavailableError } from "@tearleads/client-sdk";
 import { useCallback, useMemo } from "react";
+import { useLog } from "../../providers/logging/LogProvider";
 import { useDocument } from "../../stores/documents/DocumentsProvider";
 import { useDocumentRowWriters } from "../../stores/documents/useDocumentRowWriters";
 import { useDocumentRowEditing } from "../shared/useDocumentRowEditing";
@@ -14,6 +16,8 @@ import {
  * overlay (a checkbox or a keystroke shows before the store write lands), and
  * one way to apply planned row writes. Writes start in plan order, so the
  * store queues them in that order; each is an independent merge-safe edit.
+ * A write the store rejects is logged and its row's staged cells dropped, so
+ * the list shows what was stored rather than an edit that never landed.
  */
 export function useTodoListDocument(sortMode: TodoSortMode) {
   const document = useDocument();
@@ -27,31 +31,51 @@ export function useTodoListDocument(sortMode: TodoSortMode) {
     [document.rows, readCell, sortMode],
   );
   const { addRow, removeRow, setStructuredFields, updateRowFields } = document;
+  const { logError } = useLog();
 
   const applyWrites = useCallback(
     (writes: ReadonlyArray<TodoRowWrite>) => {
       if (!canWrite) return;
-      const pending = writes.map((write) => {
+      for (const write of writes) {
+        let pending: Promise<unknown>;
         switch (write.type) {
           case "add":
-            return addRow(write.fields);
+            pending = addRow(write.fields);
+            break;
           case "update":
             for (const [field, value] of Object.entries(write.patch)) {
               stageCell(write.id, field, value);
             }
-            return updateRowFields(write.id, write.patch);
+            pending = updateRowFields(write.id, write.patch);
+            break;
           case "remove":
             clearRow(write.id);
-            return removeRow(write.id);
+            pending = removeRow(write.id);
+            break;
           default: {
             const unreachable: never = write;
             throw new Error(`Unknown to-do write ${String(unreachable)}`);
           }
         }
-      });
-      void Promise.allSettled(pending);
+        void pending.catch((error: unknown) => {
+          if (write.type === "update") clearRow(write.id);
+          // A database released by an identity switch is teardown, not a
+          // failed edit.
+          if (!isDatabaseUnavailableError(error)) {
+            logError("Failed to save a to-do list change", error);
+          }
+        });
+      }
     },
-    [addRow, canWrite, clearRow, removeRow, stageCell, updateRowFields],
+    [
+      addRow,
+      canWrite,
+      clearRow,
+      logError,
+      removeRow,
+      stageCell,
+      updateRowFields,
+    ],
   );
 
   const updateItem = useCallback(

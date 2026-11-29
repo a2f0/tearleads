@@ -176,7 +176,8 @@ export function TodoItemEditor(props: TodoItemEditorProps) {
       {props.isSubtask ? null : (
         <TodoQuickAdd
           disabled={false}
-          label={`Add a subtask to ${item.text || "this item"}`}
+          label={`New subtask of ${item.text || "this item"}`}
+          submitLabel={`Add subtask to ${item.text || "this item"}`}
           onAdd={props.onAddSubtask}
           placeholder="Add a subtask"
         />

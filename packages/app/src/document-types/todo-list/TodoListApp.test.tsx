@@ -23,7 +23,7 @@ afterEach(async () => {
 
 async function addItem(panel: ReturnType<typeof within>, text: string) {
   const input = await waitFor(() => {
-    const control = panel.getByRole("textbox", { name: "Add item" });
+    const control = panel.getByRole("textbox", { name: "New item" });
     expect(control).toBeInstanceOf(HTMLInputElement);
     expect((control as HTMLInputElement).disabled).toBe(false);
     return control;
@@ -65,6 +65,13 @@ test(
       const done = panel.getByRole("list", { name: "Done items" });
       expect(within(done).getByText("Buy milk")).toBeTruthy();
     });
+    // Done is ordered by completion, so its items have no move controls.
+    expect(
+      panel.queryByRole("button", { name: "Move Buy milk up" }),
+    ).toBeNull();
+    expect(
+      panel.getByRole("button", { name: "Move Fix bike up" }),
+    ).toBeTruthy();
 
     fireEvent.click(panel.getByRole("button", { name: "Fix bike" }));
     const editor = within(
@@ -77,11 +84,11 @@ test(
       target: { value: "weekly" },
     });
     fireEvent.change(
-      editor.getByRole("textbox", { name: "Add a subtask to Fix bike" }),
+      editor.getByRole("textbox", { name: "New subtask of Fix bike" }),
       { target: { value: "Patch tube" } },
     );
     fireEvent.click(
-      editor.getByRole("button", { name: "Add a subtask to Fix bike" }),
+      editor.getByRole("button", { name: "Add subtask to Fix bike" }),
     );
     await panel.findByRole("list", { name: "Subtasks of Fix bike" });
     fireEvent.click(editor.getByRole("button", { name: "Done" }));

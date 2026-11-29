@@ -111,12 +111,14 @@ export function TodoItemRow(params: {
   canMoveUp: boolean;
   context: TodoRowContext;
   item: TodoItem;
+  /** False for a completed top-level item: Done is ordered by completion. */
+  movable: boolean;
   subtasks: ReadonlyArray<TodoItem>;
 }) {
   const { canMoveDown, canMoveUp, context, item, subtasks } = params;
   const text = item.text.trim().length > 0 ? item.text : "Untitled item";
   const editing = context.editingItemId === item.id;
-  const canMove = context.canWrite && context.manualOrder;
+  const canMove = context.canWrite && context.manualOrder && params.movable;
   const overdue =
     !item.completed && todoDueStatus(item.dueDate, context.today) === "overdue";
   const move = (direction: -1 | 1) => context.onMove(item.id, direction);
@@ -181,6 +183,7 @@ export function TodoItemRow(params: {
               canMoveUp={index > 0}
               context={context}
               item={subtask}
+              movable
               subtasks={[]}
             />
           ))}

@@ -16,6 +16,7 @@ import { TodoItemEditor } from "./TodoItemEditor";
 import { TodoItemRow, type TodoRowContext } from "./TodoItemRow";
 import {
   planAddItem,
+  planRemoveItem,
   planSetParent,
   todoParentCandidates,
 } from "./todoItemActions";
@@ -156,6 +157,7 @@ function TodoNodeList(params: {
           canMoveUp={index > 0}
           context={context}
           item={node.item}
+          movable={!node.item.completed}
           subtasks={node.subtasks}
         />
       ))}
@@ -240,9 +242,7 @@ export function TodoItemEditorPanel(params: {
   const { controller, item } = params;
   const { applyWrites, model, updateItem } = controller.todo;
   const rootId = model.rootIdOf(item.id);
-  const subtaskCount =
-    model.open.concat(model.done).find((node) => node.item.id === item.id)
-      ?.subtasks.length ?? 0;
+  const subtaskCount = Math.max(0, planRemoveItem(model, item.id).length - 1);
   return (
     <TodoItemEditor
       assignees={controller.assignees}

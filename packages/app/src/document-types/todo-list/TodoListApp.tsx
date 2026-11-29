@@ -69,7 +69,8 @@ function TodoList(params: { initialEditing?: boolean | undefined }) {
       {todo.canWrite ? (
         <TodoQuickAdd
           disabled={!todo.ready}
-          label="Add item"
+          label="New item"
+          submitLabel="Add item"
           onAdd={controller.addItem}
           placeholder="Add an item"
         />
