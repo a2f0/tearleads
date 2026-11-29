@@ -136,9 +136,9 @@ function buildMatchedDocumentSelectSql(
     m.document_kind AS document_kind,
     m.title AS title,
     m.updated_at AS updated_at,
-    m.structured_text AS structured_text,
-    m.attachment_text AS attachment_text,
-    m.body_text AS body_text,
+    sc.structured_text AS structured_text,
+    sc.attachment_text AS attachment_text,
+    sc.body_text AS body_text,
     m.match_tier AS match_tier,
     m.rank_score AS rank_score${totalCountColumn},
     COALESCE(document_updates.pending_update_count, 0) AS pending_update_count,
@@ -146,6 +146,8 @@ function buildMatchedDocumentSelectSql(
     COALESCE(document_attachments.pending_attachment_bytes, 0) AS pending_attachment_bytes,
     NULL AS sync_last_error
   FROM ${sourceCte} m
+  INNER JOIN "${DOCUMENT_SEARCH_CONTENT_TABLE}" sc
+    ON sc.search_rowid = m.search_rowid
   LEFT JOIN document_pending_update_counts document_updates
     ON document_updates.local_id = m.local_id
   LEFT JOIN document_pending_attachment_counts document_attachments
@@ -184,10 +186,12 @@ async function queryPagedMatchedRows(params: {
          m.local_id AS local_id,
          m.match_tier AS match_tier,
          m.title AS title,
-         m.structured_text AS structured_text,
-         m.attachment_text AS attachment_text,
-         m.body_text AS body_text
+         sc.structured_text AS structured_text,
+         sc.attachment_text AS attachment_text,
+         sc.body_text AS body_text
        FROM matched_documents m
+       INNER JOIN "${DOCUMENT_SEARCH_CONTENT_TABLE}" sc
+         ON sc.search_rowid = m.search_rowid
        ORDER BY ${orderBySql}`,
       [...sharedBind],
     );
@@ -310,7 +314,7 @@ export async function searchLocalDocuments(
     WITH RECURSIVE
       ${candidates.ctesSql},
       ${matches.cteSql},
-      matched_documents AS (
+      matched_documents AS NOT MATERIALIZED (
         SELECT
           d.local_id AS local_id,
           d.document_id AS document_id,
@@ -319,9 +323,7 @@ export async function searchLocalDocuments(
           d.document_kind AS document_kind,
           d.title AS title,
           d.updated_at AS updated_at,
-          sc.structured_text AS structured_text,
-          sc.attachment_text AS attachment_text,
-          sc.body_text AS body_text,
+          sc.search_rowid AS search_rowid,
           hm.match_tier AS match_tier,
           hm.rank_score AS rank_score
         FROM hybrid_matches hm
