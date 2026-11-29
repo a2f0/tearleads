@@ -158,14 +158,17 @@ async function syncMetadataPeerSpan(input: {
   return postDocumentSync(input.user, input.created.id, request);
 }
 
-test("recovering a purged folder with metadata document restores purged_document_peer_owners", async () => {
+async function createPurgedFolderWithWriterSpan(input: {
+  bobPeer: string;
+  end: number;
+  metadataDocumentId?: string;
+}) {
   const owner = createTestUser();
   const writer = createTestUser();
   for (const user of [owner, writer]) {
     await registerUser(user);
     await authenticate(user);
   }
-
   const initialRoot = await shareRoot(
     await bootstrapRoot(owner),
     owner,
@@ -173,30 +176,26 @@ test("recovering a purged folder with metadata document restores purged_document
   );
   const originalOrgId = asVerifiedContainerManifest(initialRoot.bundle).state
     .organizationId;
-
   const folderId = crypto.randomUUID();
-  const metadataDocId = folderId;
+  const metadataDocId = input.metadataDocumentId ?? folderId;
   const createdBefore = await createFolderWithMetadata({
     containerId: folderId,
     metadataDocumentId: metadataDocId,
     owner,
     root: initialRoot,
   });
-
-  const bobPeer = "4242";
   const bobSync = await syncMetadataPeerSpan({
     created: createdBefore.createdMetadata,
     folderId,
     folderManifestHash: createdBefore.folderManifestHash,
-    peerId: bobPeer,
+    peerId: input.bobPeer,
     start: 0,
-    end: 5,
+    end: input.end,
     root: initialRoot,
     user: writer,
   });
   expect(bobSync.status).toBe(200);
-  expect(await peerOwner(metadataDocId, bobPeer)).toBe(writer.userId);
-
+  expect(await peerOwner(metadataDocId, input.bobPeer)).toBe(writer.userId);
   await purgeOrganization(originalOrgId);
   await replacePurgedOrganization(owner, originalOrgId);
   const replacementRoot = await shareRoot(
@@ -204,6 +203,20 @@ test("recovering a purged folder with metadata document restores purged_document
     owner,
     writer,
   );
+  return {
+    folderId,
+    metadataDocId,
+    originalOrgId,
+    owner,
+    replacementRoot,
+    writer,
+  };
+}
+
+test("recovering a purged folder with metadata document restores purged_document_peer_owners", async () => {
+  const bobPeer = "4242";
+  const { folderId, metadataDocId, owner, replacementRoot, writer } =
+    await createPurgedFolderWithWriterSpan({ bobPeer, end: 5 });
   const recreated = await createFolderWithMetadata({
     containerId: folderId,
     metadataDocumentId: metadataDocId,
@@ -281,48 +294,18 @@ test("recovering a purged folder with metadata document restores purged_document
 }, 60_000);
 
 test("uncreated recovered metadata doc blocks non-owner lazy create and retires cleanly across delete+re-purge", async () => {
-  const owner = createTestUser();
-  const writer = createTestUser();
-  for (const user of [owner, writer]) {
-    await registerUser(user);
-    await authenticate(user);
-  }
-
-  const initialRoot = await shareRoot(
-    await bootstrapRoot(owner),
-    owner,
-    writer,
-  );
-  const originalOrgId = asVerifiedContainerManifest(initialRoot.bundle).state
-    .organizationId;
-
-  const folderId = crypto.randomUUID();
-  const metadataDocId = crypto.randomUUID();
-  const createdBefore = await createFolderWithMetadata({
-    containerId: folderId,
-    metadataDocumentId: metadataDocId,
-    owner,
-    root: initialRoot,
-  });
-  const bobSync = await syncMetadataPeerSpan({
-    created: createdBefore.createdMetadata,
+  const {
     folderId,
-    folderManifestHash: createdBefore.folderManifestHash,
-    peerId: "7373",
-    start: 0,
-    end: 3,
-    root: initialRoot,
-    user: writer,
-  });
-  expect(bobSync.status).toBe(200);
-
-  await purgeOrganization(originalOrgId);
-  await replacePurgedOrganization(owner, originalOrgId);
-  const replacementRoot = await shareRoot(
-    await bootstrapRoot(owner),
+    metadataDocId,
+    originalOrgId,
     owner,
+    replacementRoot,
     writer,
-  );
+  } = await createPurgedFolderWithWriterSpan({
+    bobPeer: "7373",
+    end: 3,
+    metadataDocumentId: crypto.randomUUID(),
+  });
 
   // Owner recreates only the container first; its metadata document reservation stays
   // because purged_document_peer_owners holds Bob's pre-purge peer snapshot.
@@ -401,4 +384,93 @@ test("uncreated recovered metadata doc blocks non-owner lazy create and retires 
     body: JSON.stringify(recreateReq),
   });
   expect(recreateRes.status).toBe(409);
+}, 60_000);
+
+test("two-step recovery (POST /containers then owner POST /documents) restores peer owners and blocks hijacking", async () => {
+  const bobPeer = "8484";
+  const { folderId, metadataDocId, owner, replacementRoot, writer } =
+    await createPurgedFolderWithWriterSpan({
+      bobPeer,
+      end: 5,
+      metadataDocumentId: crypto.randomUUID(),
+    });
+
+  const folderReq = await buildChildCreateRequest({
+    containerId: folderId,
+    metadataDocumentId: metadataDocId,
+    root: replacementRoot,
+    signer: owner,
+  });
+  expect(
+    (
+      await routeApp.request("/containers", {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${owner.token}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify(folderReq),
+      })
+    ).status,
+  ).toBe(200);
+
+  const ownerMetaReq = await buildMetadataDocumentCreateRequest({
+    containerId: folderId,
+    containerRequest: folderReq,
+    parent: replacementRoot.bundle,
+    signer: owner,
+  });
+  const ownerMetaRes = await routeApp.request("/documents", {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${owner.token}`,
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify(ownerMetaReq),
+  });
+  expect(ownerMetaRes.status).toBe(200);
+  const ownerMetaBody = await ownerMetaRes.json();
+  if (!isDocumentCreateResponse(ownerMetaBody)) {
+    throw new Error("Expected a metadata document create response");
+  }
+  const recreatedMeta = withDocumentMutationArtifacts(
+    ownerMetaReq,
+    ownerMetaBody,
+  );
+
+  expect(await reservationsOf([folderId, metadataDocId])).toEqual([]);
+  expect(
+    await db
+      .select()
+      .from(purgedDocumentPeerOwners)
+      .where(eq(purgedDocumentPeerOwners.documentId, metadataDocId)),
+  ).toEqual([]);
+  expect(await peerOwner(metadataDocId, bobPeer)).toBe(writer.userId);
+
+  const ownerHijack = await syncMetadataPeerSpan({
+    created: recreatedMeta,
+    folderId,
+    folderManifestHash: folderReq.expectedManifestHash,
+    peerId: bobPeer,
+    start: 5,
+    end: 6,
+    root: replacementRoot,
+    user: owner,
+  });
+  expect(ownerHijack.status).toBe(409);
+  expect(await ownerHijack.json()).toMatchObject({
+    code: DOCUMENT_SYNC_ERROR_CODES.peerOwned,
+  });
+
+  const bobEdit = await syncMetadataPeerSpan({
+    created: recreatedMeta,
+    folderId,
+    folderManifestHash: folderReq.expectedManifestHash,
+    peerId: bobPeer,
+    start: 5,
+    end: 6,
+    root: replacementRoot,
+    user: writer,
+  });
+  expect(bobEdit.status).toBe(200);
 }, 60_000);

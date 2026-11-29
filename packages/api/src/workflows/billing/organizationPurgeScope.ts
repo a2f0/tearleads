@@ -58,6 +58,7 @@ async function loadDocumentBlobIds(
 
 export interface OrganizationRemotePurgeScope {
   readonly blobIds: string[];
+  /** Every container id with live rows or access manifests (includes already-deleted containers). */
   readonly containerIds: string[];
   /** Live container rows deleted by the purge (excludes already-deleted containers). */
   readonly liveContainerIds: string[];

@@ -47,26 +47,20 @@ function mergeResumeResetParentIds(
   return [...merged];
 }
 
-export interface OwedResumeResets {
-  readonly clearEligible: (isStillCurrent: () => boolean) => Promise<void>;
-  readonly isResumedParent: (parentId: string | null) => boolean;
-  readonly mergeParentIds: (
-    parentIds: ReadonlyArray<string | null> | undefined,
-  ) => ReadonlyArray<string | null> | undefined;
-  readonly owed: boolean;
-  readonly recordLaneOutcome: (
-    parentId: string | null,
-    outcome: HydrationOutcome,
-  ) => void;
-}
-
-const NO_OWED_RESUME_RESETS: OwedResumeResets = {
-  clearEligible: async () => undefined,
-  isResumedParent: () => false,
-  mergeParentIds: (parentIds) => parentIds,
-  owed: false,
-  recordLaneOutcome: () => undefined,
-};
+export type OwedResumeResets =
+  | { readonly status: "none" }
+  | {
+      readonly status: "owed";
+      readonly clearEligible: (isStillCurrent: () => boolean) => Promise<void>;
+      readonly isResumedParent: (parentId: string | null) => boolean;
+      readonly mergeParentIds: (
+        parentIds: ReadonlyArray<string | null> | undefined,
+      ) => ReadonlyArray<string | null> | undefined;
+      readonly recordLaneOutcome: (
+        parentId: string | null,
+        outcome: HydrationOutcome,
+      ) => void;
+    };
 
 function clearableResumeResets(
   snapshot: ReadonlyMap<string, string>,
@@ -85,7 +79,7 @@ export async function snapshotOwedResumeResets(
   parentIds: ReadonlyArray<string | null> | undefined,
   isCurrent: (() => boolean) | undefined,
 ): Promise<OwedResumeResets | null> {
-  if (reconnect) return NO_OWED_RESUME_RESETS;
+  if (reconnect) return { status: "none" };
   const syncPauses = await loadOrganizationSyncPausesForHydration(state);
   if (!canHydrateRemoteContainers(state) || isCurrent?.() === false) {
     return null;
@@ -94,7 +88,7 @@ export async function snapshotOwedResumeResets(
   if (
     !shouldApplyOwedResumeResets({ owedOrgIds: snapshot, parentIds, state })
   ) {
-    return NO_OWED_RESUME_RESETS;
+    return { status: "none" };
   }
   let rootRetry = false;
   const retryOrgIds = new Set<string>();
@@ -119,7 +113,6 @@ export async function snapshotOwedResumeResets(
       isParentInOrganizations(state, parentId, snapshot),
     mergeParentIds: (requested) =>
       mergeResumeResetParentIds(state, requested, snapshot),
-    owed: true,
     recordLaneOutcome: (parentId, outcome) => {
       if (outcome !== "retry") return;
       if (parentId === null) {
@@ -130,5 +123,6 @@ export async function snapshotOwedResumeResets(
         state.containersById.get(parentId)?.container.organizationId;
       if (orgId && snapshot.has(orgId)) retryOrgIds.add(orgId);
     },
+    status: "owed",
   };
 }

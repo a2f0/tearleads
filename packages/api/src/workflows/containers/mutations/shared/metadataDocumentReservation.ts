@@ -127,7 +127,8 @@ async function readCreateIdEvidence(
  * id). When `purged_document_peer_owners` holds snapshotted rows for the
  * recovery owner, the document reservation stays until the owner creates the
  * metadata document so those peer owners are restored atomically; deleting the
- * container before then discards only the reservation and retains the snapshot.
+ * container before then permanently keeps the retired metadata binding and
+ * discards both the unconsumed reservation and its dead peer-owner snapshot.
  * The mutation read the container's head as absent in an earlier statement,
  * after any purge of it committed, so this later statement sees that purge's
  * reservation.

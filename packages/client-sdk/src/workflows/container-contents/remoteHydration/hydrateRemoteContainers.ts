@@ -153,16 +153,19 @@ export async function hydrateRemoteContainers(input: {
   const seenContainerObservations = new Map<string, string>();
   const containerIdsBeforeHydration = new Set(state.containersById.keys());
   const childIdsByParentId = createContainerChildIndex(state.containersById);
+  const owedResets = resumeResets.status === "owed" ? resumeResets : null;
   const { lanes, queueParentLane, unmarkSkippedParentLane } =
     createContainerParentHydrationQueue({
       containerIds: state.containersById.keys(),
       forceFullChildParentId: forcedListings.forceFullChildParentId,
       forceFullRootListing: forcedListings.forceFullRootListing,
-      parentIds: resumeResets.mergeParentIds(input.parentIds),
+      parentIds: owedResets
+        ? owedResets.mergeParentIds(input.parentIds)
+        : input.parentIds,
       resetAllLaneWatermarks: input.resetAllLaneWatermarks,
       resetRootLaneWatermark: input.resetRootLaneWatermark,
-      ...(resumeResets.owed
-        ? { shouldResetLaneWatermark: resumeResets.isResumedParent }
+      ...(owedResets
+        ? { shouldResetLaneWatermark: owedResets.isResumedParent }
         : {}),
     });
   // Follow child lanes during an explicit recursive crawl or for containers first
@@ -171,9 +174,7 @@ export async function hydrateRemoteContainers(input: {
   const queueDiscoveredParentLane = createDiscoveredParentLaneQueuer({
     containerIdsBeforeHydration,
     followAll: Boolean(input.followDiscoveredParentLanes),
-    ...(resumeResets.owed
-      ? { followParent: resumeResets.isResumedParent }
-      : {}),
+    ...(owedResets ? { followParent: owedResets.isResumedParent } : {}),
     queueParentLane,
   });
   let manualError: Error | undefined;
@@ -185,10 +186,10 @@ export async function hydrateRemoteContainers(input: {
       },
     },
     childIdsByParentId,
-    ...(resumeResets.owed
+    ...(owedResets
       ? {
-          continueRefusedParent: resumeResets.isResumedParent,
-          onLaneOutcome: resumeResets.recordLaneOutcome,
+          continueRefusedParent: owedResets.isResumedParent,
+          onLaneOutcome: owedResets.recordLaneOutcome,
         }
       : {}),
     host,
@@ -216,8 +217,8 @@ export async function hydrateRemoteContainers(input: {
   // that organization drained without a retryable failure; refused pages still
   // continue to later pages (without advancing watermarks) so paused items on
   // later pages are discovered before clearing.
-  if (!result.shouldStop && isStillCurrent() && resumeResets.owed) {
-    await resumeResets.clearEligible(isStillCurrent);
+  if (!result.shouldStop && isStillCurrent() && owedResets) {
+    await owedResets.clearEligible(isStillCurrent);
   }
   recordReconnectHydrationOutcome({
     manualError,

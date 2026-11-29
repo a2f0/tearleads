@@ -120,7 +120,7 @@ async function purgeClaimRemoteData(
   const { blobIds } = purged;
   await publishPurgedContainerAccessChanges(
     runtime.eventPublisher.publish,
-    purged.containerIds,
+    purged.liveContainerIds,
     options.notificationTimeoutMs,
   );
   const assertObjectDeletionLease = createLeaseGuard({
