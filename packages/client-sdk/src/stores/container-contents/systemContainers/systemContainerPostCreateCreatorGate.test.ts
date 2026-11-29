@@ -27,6 +27,9 @@ function buildPostCreateFixture(options?: {
   const incidents: Array<{ error: unknown; operation: string }> = [];
   const loggedErrors: string[] = [];
   const reconciliations: unknown[] = [];
+  const saveCalls: Array<{ container: unknown; options: unknown }> = [];
+  let scheduleSyncCalls = 0;
+  let scheduleRemoteHydrationCalls = 0;
   let state: ReturnType<typeof createContainerContentsStoreState>;
   const persistence = {
     reconcileLocalSystemContainer: async (
@@ -38,7 +41,10 @@ function buildPostCreateFixture(options?: {
     saveContainer: async (
       _execSql: ExecSql,
       container: ReturnType<typeof createTestContainerState>["container"],
+      _record: unknown,
+      saveOptions?: unknown,
     ) => {
+      saveCalls.push({ container, options: saveOptions });
       options?.onRebaseSave?.(state, container);
       return container;
     },
@@ -69,13 +75,21 @@ function buildPostCreateFixture(options?: {
   };
   state = createContainerContentsStoreState(runtime, persistence);
   const syncAgent = {
-    scheduleSync: () => undefined,
+    scheduleRemoteHydration: () => {
+      scheduleRemoteHydrationCalls += 1;
+    },
+    scheduleSync: () => {
+      scheduleSyncCalls += 1;
+    },
   } as unknown as ContainerContentsStoreSyncAgent;
   return {
     execSql,
+    getScheduleRemoteHydrationCalls: () => scheduleRemoteHydrationCalls,
+    getScheduleSyncCalls: () => scheduleSyncCalls,
     incidents,
     loggedErrors,
     reconciliations,
+    saveCalls,
     state,
     syncAgent,
   };
@@ -191,6 +205,18 @@ test("finalizeCreatedSystemContainer inserts locally without adoption when remot
   expect(
     uncachedFixture.state.containersById.has("local-system-uncached"),
   ).toBe(true);
+  // Rebasing while an uncached remote target exists must defer create-intent
+  // sync and queue child-lane verification instead of racing POST /containers.
+  expect(uncachedFixture.saveCalls).toHaveLength(1);
+  expect(
+    (uncachedFixture.saveCalls[0]?.options as { createIntent?: unknown })
+      ?.createIntent,
+  ).toBeUndefined();
+  expect(uncachedFixture.getScheduleSyncCalls()).toBe(0);
+  expect(
+    uncachedFixture.state.containerParentIdsNeedingHydration.has(ROOT_ID),
+  ).toBe(true);
+  expect(uncachedFixture.getScheduleRemoteHydrationCalls()).toBe(1);
   expect(uncachedFixture.incidents).toEqual([]);
 });
 

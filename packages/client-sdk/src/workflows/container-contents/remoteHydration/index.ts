@@ -13,8 +13,8 @@ import type {
 } from "./types";
 
 export {
+  checkSessionSystemContainerVerification,
   isVerifiedSessionRootContainer,
-  isVerifiedSessionSystemContainer,
 } from "./destination/destinationRoleCache";
 export { hydrateRemoteContainers } from "./hydrateRemoteContainers";
 export { hasRemoteContainerMetadataState } from "./reconciliation";

@@ -366,6 +366,36 @@ export function isVerifiedSessionRootContainer(
 }
 
 /**
+ * Classifies whether a remotely hydrated system container has a verified role
+ * (from live verification or durable `verified_session_roots`) proving both it
+ * and its ancestor root were created by `userId` under `expectedRootId` for
+ * `expectedSlot`, lacks any cached/durable role yet (`"uncached"`), or has a
+ * cached/durable role that fails verification (`"rejected"`).
+ */
+export function checkSessionSystemContainerVerification(
+  execSql: ExecSql,
+  container: DestinationIdentity,
+  input: {
+    readonly expectedRootId: string | null | undefined;
+    readonly expectedSlot: string;
+    readonly userId: string | null | undefined;
+  },
+): "verified" | "uncached" | "rejected" {
+  if (!input.userId || !input.expectedRootId) return "rejected";
+  const role =
+    cachedDestinationRole(execSql, container) ??
+    cachedDurableSessionRole(execSql, container);
+  if (!role) return "uncached";
+  return role.systemSlot === input.expectedSlot &&
+    role.rootContainerId === input.expectedRootId &&
+    role.parentId === input.expectedRootId &&
+    role.createSignerUserId === input.userId &&
+    role.rootCreateSignerUserId === input.userId
+    ? "verified"
+    : "rejected";
+}
+
+/**
  * Whether a remotely hydrated system container has a verified role (from live
  * verification or durable `verified_session_roots`) proving both it and its
  * ancestor root were created by `userId` under `expectedRootId` for
@@ -380,16 +410,8 @@ export function isVerifiedSessionSystemContainer(
     readonly userId: string | null | undefined;
   },
 ): boolean {
-  if (!input.userId || !input.expectedRootId) return false;
-  const role =
-    cachedDestinationRole(execSql, container) ??
-    cachedDurableSessionRole(execSql, container);
-  if (!role) return false;
   return (
-    role.systemSlot === input.expectedSlot &&
-    role.rootContainerId === input.expectedRootId &&
-    role.parentId === input.expectedRootId &&
-    role.createSignerUserId === input.userId &&
-    role.rootCreateSignerUserId === input.userId
+    checkSessionSystemContainerVerification(execSql, container, input) ===
+    "verified"
   );
 }

@@ -66,11 +66,12 @@ function findCreatedSystemContainerRebaseRoot(input: {
 
 async function rebaseCreatedSystemContainerOntoRemoteRoot(input: {
   created: CreatedChildContainerState;
+  deferCreateIntent?: boolean | undefined;
   isCurrent: ContainerWriteGuard;
   remoteRoot: ContainerState;
   state: ContainerContentsStoreState;
 }): Promise<void> {
-  const { created, remoteRoot, state } = input;
+  const { created, deferCreateIntent, remoteRoot, state } = input;
   const containerState = created.containerState;
   const rebasedContainer = {
     ...containerState.container,
@@ -82,7 +83,7 @@ async function rebaseCreatedSystemContainerOntoRemoteRoot(input: {
     rebasedContainer,
     containerState.record,
     {
-      ...(created.shouldRequestSync
+      ...(created.shouldRequestSync && !deferCreateIntent
         ? { createIntent: { parentContainerId: remoteRoot.container.id } }
         : {}),
       stillCurrent: input.isCurrent,
@@ -166,18 +167,19 @@ function checkRebaseCreatedSystemContainerSync(input: {
 
 function insertLocalCreatedSystemContainer(input: {
   readonly created: CreatedChildContainerState;
+  readonly deferSync?: boolean | undefined;
   readonly logLabel: string;
   readonly state: ContainerContentsStoreState;
   readonly syncAgent: ContainerContentsStoreSyncAgent;
   readonly systemSlot: ContainerSystemSlot;
 }): { adopted: boolean; containerState: ContainerState } {
-  const { created, state, syncAgent, systemSlot } = input;
+  const { created, deferSync, state, syncAgent, systemSlot } = input;
   state.containersById.set(
     created.containerState.container.id,
     created.containerState,
   );
   updateContainerContentsSnapshot(state);
-  if (createdSystemContainerNeedsSync(state, created)) {
+  if (!deferSync && createdSystemContainerNeedsSync(state, created)) {
     syncAgent.scheduleSync();
   }
   state.runtime.util.log(
@@ -193,19 +195,29 @@ type RebasePostCreateResult =
     }
   | {
       readonly adopted: false;
+      readonly deferredForUncachedTarget?: boolean | undefined;
       readonly rejectedTarget?: ContainerState | undefined;
     };
 
 async function rebaseAndAdoptCreatedSystemContainer(input: {
   readonly created: CreatedChildContainerState;
+  readonly deferCreateIntent: boolean;
   readonly isCurrent: ContainerWriteGuard;
   readonly remoteRoot: ContainerState;
   readonly state: ContainerContentsStoreState;
   readonly systemSlot: ContainerSystemSlot;
 }): Promise<RebasePostCreateResult | null> {
-  const { created, isCurrent, remoteRoot, state, systemSlot } = input;
+  const {
+    created,
+    deferCreateIntent,
+    isCurrent,
+    remoteRoot,
+    state,
+    systemSlot,
+  } = input;
   await rebaseCreatedSystemContainerOntoRemoteRoot({
     created,
+    deferCreateIntent,
     isCurrent,
     remoteRoot,
     state,
@@ -216,7 +228,9 @@ async function rebaseAndAdoptCreatedSystemContainer(input: {
     systemSlot,
     created.containerState,
   );
-  if (!remoteTarget) return { adopted: false };
+  if (!remoteTarget) {
+    return { adopted: false, deferredForUncachedTarget: deferCreateIntent };
+  }
   const verdict = checkAdoptCreatedSystemContainerSync({
     created: created.containerState,
     remoteTarget,
@@ -225,7 +239,7 @@ async function rebaseAndAdoptCreatedSystemContainer(input: {
   if (verdict !== "verified") {
     return verdict === "rejected"
       ? { adopted: false, rejectedTarget: remoteTarget }
-      : { adopted: false };
+      : { adopted: false, deferredForUncachedTarget: true };
   }
   await reconcileCreatedSystemContainerIntoTarget({
     created,
@@ -269,6 +283,7 @@ async function reportRejectedSystemPostCreateMatches(input: {
 
 async function finalizeRebasedSystemContainer(input: {
   readonly created: CreatedChildContainerState;
+  readonly deferCreateIntent: boolean;
   readonly isCurrent: ContainerWriteGuard;
   readonly logLabel: string;
   readonly remoteRoot: ContainerState;
@@ -278,6 +293,7 @@ async function finalizeRebasedSystemContainer(input: {
 }): Promise<{ adopted: boolean; containerState: ContainerState } | null> {
   const {
     created,
+    deferCreateIntent,
     isCurrent,
     logLabel,
     remoteRoot,
@@ -287,6 +303,7 @@ async function finalizeRebasedSystemContainer(input: {
   } = input;
   const rebaseResult = await rebaseAndAdoptCreatedSystemContainer({
     created,
+    deferCreateIntent,
     isCurrent,
     remoteRoot,
     state,
@@ -297,11 +314,16 @@ async function finalizeRebasedSystemContainer(input: {
   if (!isCurrent()) return null;
   const inserted = insertLocalCreatedSystemContainer({
     created,
+    deferSync: Boolean(rebaseResult.deferredForUncachedTarget),
     logLabel,
     state,
     syncAgent,
     systemSlot,
   });
+  if (rebaseResult.deferredForUncachedTarget) {
+    state.containerParentIdsNeedingHydration.add(remoteRoot.container.id);
+    syncAgent.scheduleRemoteHydration?.();
+  }
   if (rebaseResult.rejectedTarget) {
     await reportRejectedSystemPostCreateMatches({
       remoteRoot: null,
@@ -363,6 +385,7 @@ export async function finalizeCreatedSystemContainer(input: {
   if (remoteRoot && rootVerdict === "verified") {
     return finalizeRebasedSystemContainer({
       created,
+      deferCreateIntent: targetVerdict === "uncached",
       isCurrent,
       logLabel,
       remoteRoot,
