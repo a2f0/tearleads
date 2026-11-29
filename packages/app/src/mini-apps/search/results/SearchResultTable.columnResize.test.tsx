@@ -209,6 +209,8 @@ describe("SearchResultTable column resizing", () => {
   });
 
   test("restores saved column widths while ignoring fill and non-resizable entries", () => {
+    // Sync is opt-in; turn it on so its stored width is shown to be ignored.
+    globalThis.localStorage.setItem(SEARCH_HIDDEN_COLUMNS_STORAGE_KEY, "[]");
     globalThis.localStorage.setItem(
       SEARCH_COLUMN_WIDTHS_STORAGE_KEY,
       JSON.stringify({
@@ -226,6 +228,7 @@ describe("SearchResultTable column resizing", () => {
       "240px",
       "8rem",
       "180px",
+      "2.5rem",
       "var(--mini-app-row-actions-column-width, 2.25rem)",
     ]);
   });
@@ -293,6 +296,9 @@ describe("SearchResultTable column menu", () => {
     );
 
     expect(view.container.querySelector(".search-sync-badge")).not.toBeNull();
+    expect(
+      view.getByRole("columnheader", { name: SEARCH_LABELS.syncColumn }),
+    ).toBeTruthy();
     expect(colWidths(view.container).at(-2)).toBe("2.5rem");
     expect(
       JSON.parse(

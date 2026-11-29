@@ -82,8 +82,17 @@ function buildDetailColumn(
         width: MINI_APP_TABLE_DATE_COLUMN_WIDTH,
       };
     case "sync":
-      // Fixed-width glyph column: takes no resizeLabel, matching the kebab.
-      return { header: "", id, width: "2.5rem" };
+      // Fixed-width glyph column: takes no resizeLabel, matching the kebab,
+      // and names itself only to assistive tech, as the kebab heading does.
+      return {
+        header: (
+          <span className="mini-app-row-actions-heading">
+            {SEARCH_LABELS.syncColumn}
+          </span>
+        ),
+        id,
+        width: "2.5rem",
+      };
   }
 }
 
