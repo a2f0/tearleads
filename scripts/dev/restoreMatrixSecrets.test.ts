@@ -27,16 +27,16 @@ beforeAll(() => {
 
 afterAll(() => sandbox.close());
 
-const run = (...args: string[]) => sandbox.run("Darwin", args);
+const run = (...args: string[]) => sandbox.run(...args);
 const restore = (directory: string, env: string, ...options: string[]) =>
   [
     "bun [run] [tearleads] [restore-matrix-secrets]",
-    `[${directory}] [--env] [${env}] [--trace]`,
+    `[${directory}] [--env] [${env}] [--key-stdin] [--trace]`,
     ...options.map((option) => `[${option}]`),
   ].join(" ");
 
 describe("restoreMatrixSecrets.sh", () => {
-  test("logs in, then restores traced with the folder from the caller's directory", () => {
+  test("restores with a one-time key, traced, with the folder from the caller's directory", () => {
     const { code, stdout } = run(
       "staging",
       "matrix secrets",
@@ -45,7 +45,7 @@ describe("restoreMatrixSecrets.sh", () => {
     );
     expect(code).toBe(0);
     expect(stdout).toEqual([
-      ...setup("staging"),
+      ...setup,
       restore(`${caller}/matrix secrets`, "staging", "--name=Matrix Secrets"),
     ]);
   });
@@ -58,7 +58,7 @@ describe("restoreMatrixSecrets.sh", () => {
       restore(absolute, "production", "--name=Secrets"),
     );
     expect(run("dev", ".secrets").stdout).toEqual([
-      ...setup("development"),
+      ...setup,
       restore(`${caller}/.secrets`, "development"),
     ]);
   });
@@ -67,18 +67,6 @@ describe("restoreMatrixSecrets.sh", () => {
     const { code, stdout } = run("staging", "matrix secrets", "--name", "-old");
     expect(code).toBe(0);
     expect(stdout.at(-1)).toEndWith("[--trace] [--name=-old]");
-  });
-
-  test("skips the Keychain unlock off macOS", () => {
-    const { code, stdout } = sandbox.run("Linux", [
-      "staging",
-      "matrix secrets",
-    ]);
-    expect(code).toBe(0);
-    expect(stdout.slice(0, 2)).toEqual([
-      "Not macOS; skipping the login Keychain unlock.",
-      "bun [install]",
-    ]);
   });
 
   test.each([
@@ -97,7 +85,7 @@ describe("restoreMatrixSecrets.sh", () => {
     ],
     [
       ["staging", "matrix secrets", "--key-stdin"],
-      "--key-stdin does not apply",
+      "--key-stdin does not apply: the script always passes it.",
     ],
     [
       ["staging", "matrix secrets", "--key-file", "vault.keyx"],
@@ -106,7 +94,7 @@ describe("restoreMatrixSecrets.sh", () => {
     [["staging", "matrix secrets", "--nmae", "Vault"], "Unknown option --nmae"],
     [["staging", "matrix secrets", "extra"], "Unknown option extra"],
   ])(
-    "refuses %j before unlocking, building, or logging in",
+    "refuses %j before building or asking for the recovery key",
     (args, message) => {
       const { code, stderr, stdout } = run(...args);
       expect(code).toBe(1);

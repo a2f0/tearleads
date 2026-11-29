@@ -39,7 +39,10 @@ type SavedSessionOptions = Pick<
   "documentProjectors" | "verificationDeadline" | "automaticSessionRenewal"
 >;
 
-/** Runs `work` signed in with the saved recovery key for the target. */
+/**
+ * Runs `work` signed in with the target's saved recovery key, or with
+ * `--key-stdin` a one-time key read for this command.
+ */
 export async function withSavedSession<T>(
   input: CommandInput,
   work: (session: CliSession) => Promise<T>,
@@ -119,8 +122,10 @@ export async function logout({ context, target }: CommandInput): Promise<void> {
 }
 
 export async function whoami(input: CommandInput): Promise<void> {
+  // An --api-url origin is no target, so it is named alone.
+  const target = input.apiUrl ?? `${input.target} (${apiBaseUrl(input)})`;
   const lines = await withSavedSession(input, async ({ sdk, userId }) => [
-    `target        ${input.target} (${apiBaseUrl(input)})`,
+    `target        ${target}`,
     `user          ${userId}`,
     `fingerprint   ${sdk.identity.signingFingerprint ?? "-"}`,
     `organization  ${sdk.session.organizationId ?? "-"}`,

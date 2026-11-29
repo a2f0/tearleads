@@ -7,7 +7,7 @@ import { isTargetName } from "./targets";
 import { createTracer } from "./trace";
 
 export const usage = `Usage: tearleads <command> [--env production|staging|development] [--org <id>] [--trace]
-       tearleads register|seed|verify-seed --key-stdin [--api-url <origin>]
+       tearleads <command> --key-stdin [--api-url <origin>]
        tearleads register|seed --roster [--accept-terms]
        tearleads restore-keepass <file.kdbx> [--name <folder>] [--key-file <path>]
        tearleads restore-matrix-secrets <directory> [--name <folder>]
@@ -34,8 +34,10 @@ Commands:
 http://localhost:3001. Every command signs in, works on an in-memory
 database, and revokes its session before exiting.
 
---key-stdin reads a one-time recovery key for register, seed, or verify-seed,
-and keeps it out of the Keychain or keyring.
+--key-stdin reads a one-time recovery key for any command but login and
+logout, from the terminal without echo or from piped stdin, and keeps it out
+of the Keychain or keyring. restore-keepass also reads the master password, so
+with --key-stdin it needs a terminal to ask for both.
 
 Creating an account means agreeing to the Tearleads Privacy Policy and Terms of
 Service. register, and seed --roster for each member account it creates, print
@@ -114,11 +116,9 @@ const RESTORE_COMMANDS: ReadonlySet<string> = new Set([
   "restore-matrix-secrets",
 ]);
 
-const KEY_STDIN_COMMANDS: ReadonlySet<string> = new Set([
-  "register",
-  "seed",
-  "verify-seed",
-]);
+// login saves the key and logout removes it; every other command can sign in
+// with a one-time key instead of the saved one.
+const SAVED_KEY_COMMANDS: ReadonlySet<string> = new Set(["login", "logout"]);
 
 // Plain http would send the session token unencrypted anywhere else.
 const LOOPBACK_HOSTS: ReadonlySet<string> = new Set([
@@ -143,8 +143,8 @@ function misappliedFlag(
   if (values["accept-terms"] && !createsAccounts) {
     return "--accept-terms applies to register and seed --roster.";
   }
-  if (values["key-stdin"] && !KEY_STDIN_COMMANDS.has(commandName)) {
-    return "--key-stdin applies to register, seed, and verify-seed.";
+  if (values["key-stdin"] && SAVED_KEY_COMMANDS.has(commandName)) {
+    return "--key-stdin applies to every command but login and logout.";
   }
   if (values["key-file"] !== undefined && commandName !== "restore-keepass") {
     return "--key-file applies to restore-keepass.";

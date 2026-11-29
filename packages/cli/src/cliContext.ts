@@ -17,6 +17,11 @@ export interface CliContext {
    */
   readLine?(prompt: string): Promise<string | null>;
   stderr(line: string): void;
+  /**
+   * Whether stdin is a terminal, which can answer one secret prompt after
+   * another. Piped stdin is read whole, so it carries only one secret.
+   */
+  readonly stdinIsTerminal: boolean;
   stdout(line: string): void;
   /** Turns on `--trace` without the flag (TEARLEADS_TRACE=1). */
   readonly traceByDefault?: boolean;

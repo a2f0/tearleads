@@ -23,6 +23,8 @@ export function testContext(
     readonly answer?: string;
     readonly password?: string;
     readonly recoveryKey?: string;
+    /** False to stand for piped stdin; prompts answer as a terminal would. */
+    readonly stdinIsTerminal?: boolean;
   } = {},
 ) {
   const output: { questions: string[]; stderr: string[]; stdout: string[] } = {
@@ -47,6 +49,7 @@ export function testContext(
       return options.recoveryKey;
     },
     stderr: (line) => output.stderr.push(line),
+    stdinIsTerminal: options.stdinIsTerminal ?? true,
     stdout: (line) => output.stdout.push(line),
     ...(options.answer === undefined
       ? {}

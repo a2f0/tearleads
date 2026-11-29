@@ -1,4 +1,7 @@
 import { beforeAll, expect, test } from "bun:test";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { initializeApiDatabase, routeApp } from "@tearleads/api/test-runtime";
 import {
   createMemoryBlobStore,
@@ -175,25 +178,39 @@ test("register creates no account without agreement to the legal terms", async (
   expect(await openSessions(seedPhrase)).toBe(0);
 }, 60_000);
 
-test("seed and verify-seed sign in to the --api-url API", async () => {
+test("every command that signs in uses the --api-url API", async () => {
   const unknown = createIdentitySeedPhrase();
-  for (const command of ["seed", "verify-seed"]) {
-    const { context, output } = testContext({ recoveryKey: unknown });
-    const targetless = {
-      ...context,
-      apiBaseUrl: () => {
-        throw new Error("--api-url must replace the target's API");
-      },
-    };
-    // The API on --api-url answers, and refuses a key it has no account for.
-    expect(
-      await runCli(
-        [command, "--key-stdin", "--api-url", apiBaseUrl.toUpperCase()],
-        targetless,
-      ),
-    ).toBe(1);
-    expect(output.stderr).toEqual([
-      "The API refused to sign in with this recovery key. Check that the account exists on this target.",
-    ]);
+  // An empty folder reads cleanly, so the restore reaches its sign-in.
+  const secrets = await mkdtemp(join(tmpdir(), "tearleads-api-url-"));
+  const commands = [
+    ["whoami"],
+    ["orgs"],
+    ["ls"],
+    ["seed"],
+    ["verify-seed"],
+    ["restore-matrix-secrets", secrets],
+  ];
+  try {
+    for (const command of commands) {
+      const { context, output } = testContext({ recoveryKey: unknown });
+      const targetless = {
+        ...context,
+        apiBaseUrl: () => {
+          throw new Error("--api-url must replace the target's API");
+        },
+      };
+      // The API on --api-url answers, and refuses a key it has no account for.
+      expect(
+        await runCli(
+          [...command, "--key-stdin", "--api-url", apiBaseUrl.toUpperCase()],
+          targetless,
+        ),
+      ).toBe(1);
+      expect(output.stderr).toEqual([
+        "The API refused to sign in with this recovery key. Check that the account exists on this target.",
+      ]);
+    }
+  } finally {
+    await rm(secrets, { force: true, recursive: true });
   }
 }, 60_000);

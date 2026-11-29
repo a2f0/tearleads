@@ -77,6 +77,33 @@ test("login verifies and saves the key; later commands sign in with it", async (
   ).toHaveLength(1);
 }, 60_000);
 
+test("--key-stdin signs a command in with a key it never saves", async () => {
+  const account = await registerCliTestAccount(apiBaseUrl);
+  // No saved key: each command signs in with the one it reads.
+  const { context, keyStore, output } = testContext({
+    apiBaseUrl,
+    recoveryKey: account.seedPhrase,
+  });
+  for (const command of ["whoami", "orgs", "ls"]) {
+    expect(await runCli([command, "--key-stdin"], context)).toBe(0);
+  }
+  // --api-url names the origin in place of a target.
+  const argv = ["whoami", "--key-stdin", "--api-url", apiBaseUrl];
+  expect(await runCli(argv, context)).toBe(0);
+  expect(output.stderr).toEqual([]);
+  expect(output.stdout).toContain(`target        ${apiBaseUrl}`);
+  expect(output.stdout).toContain(`user          ${account.userId}`);
+  // orgs lists the organization; ls lists the root folder.
+  const { organizationId, rootContainerId } = account;
+  expect(
+    output.stdout.some((line) => line.startsWith(`${organizationId}  `)),
+  ).toBe(true);
+  expect(
+    output.stdout.some((line) => line.endsWith(`  ${rootContainerId}`)),
+  ).toBe(true);
+  expect(keyStore.items.size).toBe(0);
+}, 60_000);
+
 test("each command revokes the session it opened", async () => {
   const account = await registerCliTestAccount(apiBaseUrl);
   const { context } = testContext({

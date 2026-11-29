@@ -106,6 +106,11 @@ function requireRestoreOptions(input: CommandInput): KeepassRestoreOptions {
 export async function restoreKeepass(input: CommandInput): Promise<void> {
   const options = requireRestoreOptions(input);
   const { context, tracer } = input;
+  if (input.keyFromStdin && !context.stdinIsTerminal) {
+    throw new Error(
+      "restore-keepass --key-stdin reads the recovery key and then the master password, so it needs a terminal: piped stdin carries only one of them.",
+    );
+  }
   // Ask for the vault's password only once the restore can sign in.
   const recoveryKey = await requireRecoveryKey(input);
   const bytes = await readLocalFile(
