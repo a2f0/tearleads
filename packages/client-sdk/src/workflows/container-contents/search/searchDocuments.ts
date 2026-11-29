@@ -120,7 +120,14 @@ function matchesAllFoldedShortTerms(
   return foldedShortTerms.every((term) => haystack.includes(term));
 }
 
-const MATCHED_DOCUMENT_SELECT_SQL = `
+function buildMatchedDocumentSelectSql(
+  sourceCte: "matched_documents" | "paged_matches",
+  includeTotalCount = false,
+): string {
+  const totalCountColumn = includeTotalCount
+    ? ",\n    m.total_count AS total_count"
+    : "";
+  return `
   SELECT
     m.local_id AS local_id,
     m.document_id AS document_id,
@@ -133,17 +140,25 @@ const MATCHED_DOCUMENT_SELECT_SQL = `
     m.attachment_text AS attachment_text,
     m.body_text AS body_text,
     m.match_tier AS match_tier,
-    m.rank_score AS rank_score,
+    m.rank_score AS rank_score${totalCountColumn},
     COALESCE(document_updates.pending_update_count, 0) AS pending_update_count,
     COALESCE(document_attachments.pending_attachment_count, 0) AS pending_attachment_count,
     COALESCE(document_attachments.pending_attachment_bytes, 0) AS pending_attachment_bytes,
     NULL AS sync_last_error
-  FROM matched_documents m
+  FROM ${sourceCte} m
   LEFT JOIN document_pending_update_counts document_updates
     ON document_updates.local_id = m.local_id
   LEFT JOIN document_pending_attachment_counts document_attachments
     ON document_attachments.local_id = m.local_id
 `;
+}
+
+const MATCHED_DOCUMENT_SELECT_SQL =
+  buildMatchedDocumentSelectSql("matched_documents");
+const PAGED_MATCHED_DOCUMENT_SELECT_SQL = buildMatchedDocumentSelectSql(
+  "paged_matches",
+  true,
+);
 
 async function queryPagedMatchedRows(params: {
   readonly execSql: ExecSql;
@@ -196,27 +211,54 @@ async function queryPagedMatchedRows(params: {
     return { pageRows, totalCount };
   }
 
+  if (limit === 0) {
+    const countRows = await execSql(
+      `${sharedCtes}
+       SELECT COUNT(*) AS total_count FROM matched_documents`,
+      [...sharedBind],
+    );
+    return {
+      pageRows: [],
+      totalCount: readNumber(countRows[0], "total_count"),
+    };
+  }
+
+  // Compute total_count via COUNT(*) OVER () in the same statement as the page
+  // slice so concurrent indexing cannot interleave between a separate COUNT and
+  // page SELECT.
+  const pageRows = await execSql(
+    `${sharedCtes},
+     paged_matches AS (
+       SELECT
+         m.*,
+         COUNT(*) OVER () AS total_count
+       FROM matched_documents m
+       ORDER BY ${orderBySql}
+       LIMIT ? OFFSET ?
+     ),
+     ${getContainerContentsDocumentPendingStateCtes()}
+     ${PAGED_MATCHED_DOCUMENT_SELECT_SQL}
+     ORDER BY ${orderBySql}`,
+    [...sharedBind, limit, offset],
+  );
+  if (pageRows.length > 0) {
+    return {
+      pageRows,
+      totalCount: readNumber(pageRows[0], "total_count"),
+    };
+  }
+  if (offset === 0) {
+    return { pageRows: [], totalCount: 0 };
+  }
+
   const countRows = await execSql(
     `${sharedCtes}
      SELECT COUNT(*) AS total_count FROM matched_documents`,
     [...sharedBind],
   );
-  const totalCount = readNumber(countRows[0], "total_count");
-  if (limit === 0 || offset >= totalCount) {
-    return { pageRows: [], totalCount };
-  }
-
-  const pageRows = await execSql(
-    `${sharedCtes},
-     ${getContainerContentsDocumentPendingStateCtes()}
-     ${MATCHED_DOCUMENT_SELECT_SQL}
-     ORDER BY ${orderBySql}
-     LIMIT ? OFFSET ?`,
-    [...sharedBind, limit, offset],
-  );
   return {
-    pageRows,
-    totalCount: Math.max(totalCount, offset + pageRows.length),
+    pageRows: [],
+    totalCount: readNumber(countRows[0], "total_count"),
   };
 }
 

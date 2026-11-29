@@ -72,7 +72,7 @@ function setupBackfillMocks(options: {
     indexedThisRun: number;
     totalCount: number;
   }>;
-  readonly onSearch?: () => void;
+  readonly onSearch?: (input: { query: string }) => void;
 }) {
   const loggedErrors: Array<{ error: unknown; message: string }> = [];
   const storeSnapshot = { nodes: [ROOT_NODE], ready: true };
@@ -105,8 +105,8 @@ function setupBackfillMocks(options: {
       containerContents: {
         documentQueries: () => ({}),
         ensureDocumentSearchIndex: options.ensureDocumentSearchIndex,
-        searchDocuments: async () => {
-          options.onSearch?.();
+        searchDocuments: async (input: { query: string }) => {
+          options.onSearch?.(input);
           return { rows: [], totalCount: 0, unhydratedDocumentCount: 0 };
         },
       },
@@ -116,6 +116,54 @@ function setupBackfillMocks(options: {
   );
 
   return { loggedErrors };
+}
+
+function installBackfillTimerMock() {
+  const pendingTimers: Array<{
+    readonly callback: () => void;
+    cancelled: boolean;
+    readonly delay: number;
+  }> = [];
+  const originalSetTimeout = globalThis.setTimeout;
+  const originalClearTimeout = globalThis.clearTimeout;
+  activeSpies.push(
+    spyOn(globalThis, "setTimeout").mockImplementation(((
+      callback: TimerHandler,
+      delay?: number,
+    ) => {
+      if (
+        typeof callback === "function" &&
+        delay !== undefined &&
+        delay > 150 &&
+        delay <= 500
+      ) {
+        const entry = {
+          callback: () => {
+            callback();
+          },
+          cancelled: false,
+          delay,
+        };
+        pendingTimers.push(entry);
+        return entry as unknown as ReturnType<typeof setTimeout>;
+      }
+      return originalSetTimeout(callback, delay);
+    }) as unknown as typeof setTimeout),
+    spyOn(globalThis, "clearTimeout").mockImplementation(((
+      handle: ReturnType<typeof setTimeout> | undefined,
+    ) => {
+      const entry = pendingTimers.find(
+        (candidate) =>
+          (candidate as unknown as ReturnType<typeof setTimeout>) === handle,
+      );
+      if (entry) {
+        entry.cancelled = true;
+        return;
+      }
+      originalClearTimeout(handle);
+    }) as typeof clearTimeout),
+  );
+  return pendingTimers;
 }
 
 function renderWithProviders(ui: React.ReactElement) {
@@ -272,50 +320,19 @@ describe("useSearchIndexBackfill", () => {
     let emptySearchCalls = 0;
     let activeSearchCalls = 0;
 
-    const storeSnapshot = { nodes: [ROOT_NODE], ready: true };
-    const containerStore = {
-      getSnapshot: () => storeSnapshot,
-      subscribe: () => () => undefined,
-    };
-    const domainScope = {};
-    activeSpies.push(
-      spyOn(
-        UserSystemContainersProvider,
-        "useUserSystemContainers",
-      ).mockReturnValue([]),
-      spyOn(TearleadsProvider, "useTearleadsRuntime").mockReturnValue({
-        auth: { organizationId: "org-1" },
-        infra: { dbStatus: "ready" },
-        state: { domainScope, online: true },
-        util: { logError: () => undefined },
-      } as unknown as ReturnType<typeof TearleadsProvider.useTearleadsRuntime>),
-      spyOn(TearleadsProvider, "useTearleads").mockReturnValue({
-        containerContents: {
-          documentQueries: () => ({}),
-          ensureDocumentSearchIndex: ({
-            onProgress,
-          }: {
-            onProgress?: (progress: {
-              indexedCount: number;
-              totalCount: number;
-            }) => void;
-          }) => {
-            emitProgress = onProgress;
-            return backfillDeferred.promise;
-          },
-          searchDocuments: async (input: { query: string }) => {
-            if (input.query.trim().length === 0) {
-              emptySearchCalls += 1;
-            } else {
-              activeSearchCalls += 1;
-            }
-            return { rows: [], totalCount: 0, unhydratedDocumentCount: 0 };
-          },
-        },
-        deviceFirst: { open: () => ({ containerStore }) },
-        documents: { getDocumentAttachmentBytes: async () => null },
-      } as unknown as ReturnType<typeof TearleadsProvider.useTearleads>),
-    );
+    setupBackfillMocks({
+      ensureDocumentSearchIndex: ({ onProgress }) => {
+        emitProgress = onProgress;
+        return backfillDeferred.promise;
+      },
+      onSearch: (input) => {
+        if (input.query.trim().length === 0) {
+          emptySearchCalls += 1;
+        } else {
+          activeSearchCalls += 1;
+        }
+      },
+    });
 
     function Probe() {
       const scope = useSearchScopeState();
@@ -329,6 +346,9 @@ describe("useSearchIndexBackfill", () => {
       );
     }
 
+    let nowMs = 10_000;
+    activeSpies.push(spyOn(Date, "now").mockImplementation(() => nowMs));
+
     const view = renderWithProviders(<Probe />);
     await waitFor(() => {
       expect(emitProgress).toBeDefined();
@@ -338,6 +358,7 @@ describe("useSearchIndexBackfill", () => {
     // Progress ticks while the query is empty must not re-run empty queries.
     act(() => {
       emitProgress?.({ indexedCount: 0, totalCount: 100 });
+      nowMs = 10_050;
       emitProgress?.({ indexedCount: 16, totalCount: 100 });
     });
     expect(emptySearchCalls).toBe(1);
@@ -350,17 +371,39 @@ describe("useSearchIndexBackfill", () => {
       expect(activeSearchCalls).toBe(1);
     });
 
-    // Subsequent batch progress refreshes the active query after the throttle window.
-    const nowSpy = spyOn(Date, "now").mockReturnValue(Date.now() + 1_000);
-    activeSpies.push(nowSpy);
+    // Subsequent batch progress within the throttle window schedules a delayed
+    // refresh instead of firing immediately, then flushes once the timer elapses.
+    const pendingTimers = installBackfillTimerMock();
+
+    nowMs = 10_150;
     act(() => {
       emitProgress?.({ indexedCount: 32, totalCount: 100 });
+    });
+    expect(activeSearchCalls).toBe(1);
+    expect(pendingTimers.length).toBe(1);
+    expect(pendingTimers[0]?.delay).toBe(400);
+    expect(pendingTimers[0]?.cancelled).toBe(false);
+
+    nowMs = 10_550;
+    act(() => {
+      pendingTimers[0]?.callback();
     });
     await waitFor(() => {
       expect(activeSearchCalls).toBe(2);
     });
 
-    // Completing backfill runs one final refresh for the active query.
+    // A later batch inside the next throttle window schedules a second timer,
+    // which must be cancelled cleanly when backfill finishes (no stray refresh).
+    nowMs = 10_650;
+    act(() => {
+      emitProgress?.({ indexedCount: 48, totalCount: 100 });
+    });
+    expect(pendingTimers.length).toBe(2);
+    expect(pendingTimers[1]?.delay).toBe(400);
+    expect(pendingTimers[1]?.cancelled).toBe(false);
+
+    // Completing backfill cancels the pending timer and runs one final refresh.
+    nowMs = 10_700;
     await act(async () => {
       emitProgress?.({ indexedCount: 100, totalCount: 100 });
       backfillDeferred.resolve({
@@ -371,9 +414,54 @@ describe("useSearchIndexBackfill", () => {
       });
       await Promise.resolve();
     });
+    expect(pendingTimers[1]?.cancelled).toBe(true);
     await waitFor(() => {
       expect(activeSearchCalls).toBe(3);
     });
     expect(emptySearchCalls).toBe(1);
+  });
+
+  test("cancels a pending progress throttle timer on unmount without firing", async () => {
+    const backfillDeferred = createDeferred<{
+      aborted: boolean;
+      indexedCount: number;
+      indexedThisRun: number;
+      totalCount: number;
+    }>();
+    let emitProgress:
+      | ((progress: { indexedCount: number; totalCount: number }) => void)
+      | undefined;
+    let nowMs = 20_000;
+    activeSpies.push(spyOn(Date, "now").mockImplementation(() => nowMs));
+    const pendingTimers = installBackfillTimerMock();
+    setupBackfillMocks({
+      ensureDocumentSearchIndex: ({ onProgress }) => {
+        emitProgress = onProgress;
+        return backfillDeferred.promise;
+      },
+    });
+
+    function Probe() {
+      const scope = useSearchScopeState();
+      useSearchModel({ limit: 50, offset: 0, scope });
+      return <div data-testid="probe" />;
+    }
+
+    const view = renderWithProviders(<Probe />);
+    await waitFor(() => {
+      expect(emitProgress).toBeDefined();
+    });
+    act(() => {
+      emitProgress?.({ indexedCount: 0, totalCount: 100 });
+      nowMs = 20_050;
+      emitProgress?.({ indexedCount: 16, totalCount: 100 });
+      nowMs = 20_150;
+      emitProgress?.({ indexedCount: 32, totalCount: 100 });
+    });
+    expect(pendingTimers.length).toBe(1);
+    expect(pendingTimers[0]?.cancelled).toBe(false);
+
+    view.unmount();
+    expect(pendingTimers[0]?.cancelled).toBe(true);
   });
 });

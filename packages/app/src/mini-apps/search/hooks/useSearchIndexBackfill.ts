@@ -10,6 +10,13 @@ import {
 } from "../../../providers/sdk/TearleadsProvider";
 import { unknownErrorMessage } from "../../../utils/unknownErrorMessage";
 import {
+  INITIAL_SEARCH_BACKFILL_PROGRESS_THROTTLE_STATE,
+  type SearchBackfillProgressThrottleEffect,
+  type SearchBackfillProgressThrottleEvent,
+  type SearchBackfillProgressThrottleState,
+  transitionSearchBackfillProgressThrottle,
+} from "../model/searchBackfillThrottleMachine";
+import {
   INITIAL_SEARCH_BACKFILL_STATE,
   type SearchBackfillEvent,
   type SearchBackfillState,
@@ -37,9 +44,8 @@ function createBackfillProgressRefresher(params: {
   readonly notifyProgress: (progress: DocumentSearchBackfillProgress) => void;
   readonly reset: () => void;
 } {
-  let lastRefreshedIndexedCount: number | null = null;
-  let latestIndexedCount = 0;
-  let lastRefreshAtMs: number | null = null;
+  let state: SearchBackfillProgressThrottleState =
+    INITIAL_SEARCH_BACKFILL_PROGRESS_THROTTLE_STATE;
   let pendingTimer: ReturnType<typeof setTimeout> | null = null;
 
   const clearPendingTimer = () => {
@@ -49,62 +55,51 @@ function createBackfillProgressRefresher(params: {
     }
   };
 
-  const reset = () => {
-    clearPendingTimer();
-    lastRefreshedIndexedCount = null;
-    latestIndexedCount = 0;
-    lastRefreshAtMs = null;
-  };
-
-  const flush = () => {
-    if (!params.isActive()) {
-      return;
-    }
-    if (
-      lastRefreshedIndexedCount === null ||
-      latestIndexedCount <= lastRefreshedIndexedCount
-    ) {
-      return;
-    }
-    lastRefreshedIndexedCount = latestIndexedCount;
-    lastRefreshAtMs = Date.now();
-    params.bumpProgressRefresh();
-  };
-
-  const notifyProgress = (progress: DocumentSearchBackfillProgress) => {
-    if (progress.indexedCount >= progress.totalCount) {
-      clearPendingTimer();
-      lastRefreshedIndexedCount = progress.indexedCount;
-      latestIndexedCount = progress.indexedCount;
-      return;
-    }
-    if (lastRefreshedIndexedCount === null) {
-      lastRefreshedIndexedCount = progress.indexedCount;
-      latestIndexedCount = progress.indexedCount;
-      return;
-    }
-    latestIndexedCount = Math.max(latestIndexedCount, progress.indexedCount);
-    if (latestIndexedCount <= lastRefreshedIndexedCount) {
-      return;
-    }
-
-    const now = Date.now();
-    const elapsed =
-      lastRefreshAtMs === null ? params.intervalMs : now - lastRefreshAtMs;
-    if (elapsed >= params.intervalMs) {
-      clearPendingTimer();
-      flush();
-      return;
-    }
-    if (pendingTimer === null) {
-      pendingTimer = setTimeout(() => {
-        pendingTimer = null;
-        flush();
-      }, params.intervalMs - elapsed);
+  const applyEffect = (effect: SearchBackfillProgressThrottleEffect) => {
+    switch (effect.type) {
+      case "none":
+        return;
+      case "cancel-timer":
+        clearPendingTimer();
+        return;
+      case "flush":
+        clearPendingTimer();
+        if (params.isActive()) {
+          params.bumpProgressRefresh();
+        }
+        return;
+      case "schedule":
+        clearPendingTimer();
+        pendingTimer = setTimeout(() => {
+          pendingTimer = null;
+          if (!params.isActive()) {
+            return;
+          }
+          dispatch({ nowMs: Date.now(), type: "timer-fired" });
+        }, effect.delayMs);
+        return;
     }
   };
 
-  return { notifyProgress, reset };
+  const dispatch = (event: SearchBackfillProgressThrottleEvent) => {
+    const next = transitionSearchBackfillProgressThrottle(state, event);
+    state = next.state;
+    applyEffect(next.effect);
+  };
+
+  return {
+    notifyProgress: (progress) => {
+      dispatch({
+        intervalMs: params.intervalMs,
+        nowMs: Date.now(),
+        progress,
+        type: "progress",
+      });
+    },
+    reset: () => {
+      dispatch({ type: "reset" });
+    },
+  };
 }
 
 function handleSyncResult(params: {
@@ -186,7 +181,6 @@ function createIncrementalSearchSyncRunner(
         if (!active) {
           return;
         }
-        progressRefresher.reset();
         handleSyncResult({
           bumpRefresh: params.bumpRefresh,
           dispatchBackfill: params.dispatchBackfill,
@@ -197,7 +191,6 @@ function createIncrementalSearchSyncRunner(
       })
       .catch((error) => {
         if (active) {
-          progressRefresher.reset();
           params.logError("Search: failed to backfill document index.", error);
           params.dispatchBackfill({
             message: unknownErrorMessage(error),

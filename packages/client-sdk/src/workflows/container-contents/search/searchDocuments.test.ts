@@ -451,6 +451,38 @@ describe("searchLocalDocuments & hybrid FTS5 index", () => {
       });
       expect(finalResult.totalCount).toBe(docCount);
       expect(finalResult.rows.length).toBe(docCount);
+
+      // Deterministic single-statement check: paginated search computes totalCount
+      // and page rows in one matched_documents SELECT, so concurrent indexing
+      // cannot split COUNT and LIMIT/OFFSET across two snapshots.
+      let matchedQueries = 0;
+      const countingExecSql = ((sql, bind, options) => {
+        if (sql.includes("matched_documents")) {
+          matchedQueries += 1;
+        }
+        return execSql(sql, bind, options);
+      }) as typeof execSql;
+      const page = await searchLocalDocuments({
+        execSql: countingExecSql,
+        limit: 5,
+        offset: 5,
+        query: "ledger",
+        scope: { kind: "global" },
+      });
+      expect(matchedQueries).toBe(1);
+      expect(page.totalCount).toBe(docCount);
+      expect(page.rows.length).toBe(5);
+
+      const pastEnd = await searchLocalDocuments({
+        execSql,
+        limit: 5,
+        offset: docCount + 5,
+        query: "ledger",
+        scope: { kind: "global" },
+      });
+      expect(pastEnd.totalCount).toBe(docCount);
+      expect(pastEnd.rows).toEqual([]);
+
       await assertFtsIntegrity(execSql);
     } finally {
       close();
