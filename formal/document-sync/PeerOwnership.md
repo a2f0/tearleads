@@ -233,7 +233,7 @@ that a recreation refused recovers with its own steps alone in every case but
 one. A parked device waits for a device of the user who owns the peer, and
 `Restore` is not fair, so the model lets it wait forever. That is a deliberate
 exception to the no-brick rule
-([limits](../../docs/limits.md#limits-that-trade-write-liveness)): the device's
+([limits](../../docs/limits-hard.md#limits-that-trade-write-liveness)): the device's
 other choice is to write committed operations again, which `NoDuplication`
 forbids. Once the frontier covers what the device saw committed, its next
 refusal names a frontier it may fork at, and it rebases and lands.

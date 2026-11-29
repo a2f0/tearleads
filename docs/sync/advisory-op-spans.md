@@ -137,8 +137,8 @@ a founding view read served updates in windows of their own, claimed and
 isolated the same way; such a window closes once its Loro work on the page is
 over, since it saves no page. A rotation's raw-history window can charge a
 death to the rotation instead of an update (below), and a history verifier's
-charges it to nothing ([window kinds](../limits.md#loro-runtime)). A window the
-process outlives, closed by a save or settled without one, clears the
+charges it to nothing ([window kinds](../limits-hard.md#loro-runtime)). A window
+the process outlives, closed by a save or settled without one, clears the
 `loro_runtime` attempts counted toward the updates it read, except one the
 runtime failed on inside it, and except in a history window: the process read
 them and lived, so deaths months apart never add up to a void. A window whose

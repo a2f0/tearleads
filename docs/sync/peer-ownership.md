@@ -253,7 +253,7 @@ operations under their original peer ids, and converge without duplication.
 
 Parking makes a writer wait on another user's device or the organization owner,
 which the no-brick rule otherwise forbids
-([limits](../limits.md#limits-that-trade-write-liveness)).
+([limits](../limits-hard.md#limits-that-trade-write-liveness)).
 
 Container metadata follows the same rules. Its content is a map, so writing an
 entry again is not visible as a duplicate, but a rebase that would cut a

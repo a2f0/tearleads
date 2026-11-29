@@ -21,8 +21,9 @@ request failure's `networkError` field, with:
 - whether the call needs a CORS preflight (non-simple method or headers);
 - attempt number (2 is the retry after a session renewal) and elapsed time;
 - connectivity: the host's authoritative source when one governs it (the
-  native Capacitor source, since Android WebViews misreport
-  `navigator.onLine`), otherwise `navigator.onLine`;
+  native Capacitor source, since Android WebViews
+  [misreport `navigator.onLine`](../../limits-soft.md#mobile-and-desktop-shells)),
+  otherwise `navigator.onLine`;
 - the runtime's error name and message, and its cause's, with any URL cut to
   origin and path.
 

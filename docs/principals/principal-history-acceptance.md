@@ -1,8 +1,8 @@
 # Principal-history acceptance
 
 [Principal history](../glossary/principals.md#principal-policy-state) length
-imposes no [lifetime version limit](../limits.md#principals) on revocation or
-recovery. Cold verification still checks every signed transition, across
+imposes no [lifetime version limit](../limits-hard.md#principals) on revocation
+or recovery. Cold verification still checks every signed transition, across
 [bounded HTTP requests](./principal-history-transport.md) and authenticated
 [durable progress](./principal-history-pages.md#saved-progress).
 
@@ -131,7 +131,8 @@ requests take minutes; the deadline applies separately to each request. A large
 individual state remains an indivisible verification step. Preparation budgets
 are scheduling targets, not universal memory or latency bounds.
 
-The worker limits apply per API process, not across replicas. Retained signed
+The worker limits apply per API process, not across replicas
+([open bounds](../limits-soft.md#open-bounds)). Retained signed
 evidence and exact outcome receipts grow with accepted history. Disposable index
 nodes and old protection generations have no automatic reclamation. Discovery
 reads remain one per pass or workflow operation. Freshness is established at

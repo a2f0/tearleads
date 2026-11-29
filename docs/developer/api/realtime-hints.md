@@ -124,7 +124,9 @@ before routing. Unrelated periodic checks remain in the trailing phase.
 
 Cloudflare's [state API](https://developers.cloudflare.com/durable-objects/api/state/#waituntil)
 documents that `waitUntil` prevents eviction until completion, up to fifteen
-minutes. Every event also retains its temporary deadline timer until cleanup.
+minutes; [soft limits](../../limits-soft.md#durable-objects) lists the other
+Durable Object bounds the hub lives under. Every event also retains its
+temporary deadline timer until cleanup.
 
 `bun run test:postgres-concurrency` runs
 [`packages/api/src/worker/workerRuntime.hibernation.pg.test.ts`](../../../packages/api/src/worker/workerRuntime.hibernation.pg.test.ts)

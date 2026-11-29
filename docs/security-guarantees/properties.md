@@ -344,12 +344,12 @@ validate key bindings. That SQL walk admits at most 1024 manifests per container
 using the independent API `MAX_SAME_EPOCH_MANIFEST_HISTORY` limit, with one
 overflow sentinel; it [fails closed](../glossary/access.md#fail-closed) and
 requires a rekey beyond that boundary (see
-[limits.md](../limits.md#container-keying) for every history budget). It uses
-constant-size recursive rows and detects duplicate hashes after loading, rather
-than accumulating quadratic visited-path strings. This separate write-side bound
-applies to ordinary grant/move events too. A rekey starts a new same-KEK run; it
-does not compact the signed writer-projection chain. Persisted histories above
-the same-key bound are refused. The bounds tests construct persisted
+[limits-hard.md](../limits-hard.md#container-keying) for every history budget).
+It uses constant-size recursive rows and detects duplicate hashes after loading,
+rather than accumulating quadratic visited-path strings. This separate
+write-side bound applies to ordinary grant/move events too. A rekey starts a new
+same-KEK run; it does not compact the signed writer-projection chain. Persisted
+histories above the same-key bound are refused. The bounds tests construct persisted
 stable/changing-grant runs before the first read and exercise both refusal and
 recovery after rekey.
 
@@ -364,7 +364,8 @@ one-active-pass guard remains connection-wide; a mixed-organization batch can
 therefore leave other organizations' descendants for a later pass.
 The per-pass cap and pacing are advisory SDK limits, not API rate limits.
 An authorized admin using another client can fill the allowed history budget
-quickly and permanently increase read cost; server rate limiting is not provided.
+quickly and permanently increase read cost; server rate limiting is not
+provided ([open bounds](../limits-soft.md#open-bounds)).
 Acknowledgements that contradict the signed plan are reported through the
 host's security-incident reporter without advancing the descendant checkpoint.
 Network refusals remain best effort and do not become integrity incidents.

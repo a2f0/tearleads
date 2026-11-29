@@ -352,8 +352,8 @@ reads neither the rows' link sets nor their linked containers' access.
 (`MAX_CONTAINER_PARENT_LANES`) on the same terms; the root lane counts twice
 when a crawl also lists it for membership. Both routes list four lanes
 at a time, the size of the request's
-[database pool](../limits.md#database-connections), so a larger batch does not
-hold more database work at once than four singular listings did. A document
+[database pool](../limits-hard.md#database-connections), so a larger batch does
+not hold more database work at once than four singular listings did. A document
 listing pinned to a parent page (`afterParentPage`) lists one lane at a time,
 inside one read-only transaction.
 
