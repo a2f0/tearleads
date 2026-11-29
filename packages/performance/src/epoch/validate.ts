@@ -149,7 +149,7 @@ export function requireRealtimePass(
 }
 
 /** A number a report or snapshot may lack; anything else there is refused. */
-export function optionalFiniteNumber(
+function optionalFiniteNumber(
   record: Record<string, unknown>,
   field: string,
   path: string,
