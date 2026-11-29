@@ -7,7 +7,7 @@ import {
   MiniAppStatus,
 } from "../../components/mini-app/MiniAppLayout";
 import { useAccountBootstrapProgress } from "../../identity/useAccountBootstrapProgress";
-import { useMiniAppBusActions } from "../bus";
+import { useMiniAppBusActions } from "../shared/bus/bus";
 import { SharedWithMeContextMenu } from "./context-menu/SharedWithMeContextMenu";
 import { useSharedWithMe } from "./hooks/useSharedWithMe";
 import { SharedWithMeTable } from "./list/SharedWithMeTable";

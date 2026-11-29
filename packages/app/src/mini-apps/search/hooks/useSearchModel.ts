@@ -26,10 +26,13 @@ import {
 } from "../../../providers/sdk/TearleadsProvider";
 import { useDomainDocumentQueries } from "../../../providers/sdk/useDomainDocumentQueries";
 import { unknownErrorMessage } from "../../../utils/unknownErrorMessage";
-import { useMiniAppBusActions } from "../../bus";
+import { useMiniAppBusActions } from "../../shared/bus/bus";
 import type { ContainerSelectOption } from "../../shared/containers/containerTreeModel";
 import {
-  INITIAL_SEARCH_QUERY_STATE,
+  createRestoredSearchQueryState,
+  type SearchHistorySnapshot,
+} from "../model/searchHistoryState";
+import {
   isSearchQueryWindowCovered,
   type SearchBackfillState,
   type SearchQueryEvent,
@@ -37,6 +40,7 @@ import {
   type SearchQueryToken,
   transitionSearchQueryState,
 } from "../model/searchStateMachine";
+import { useSearchHistoryPersistence } from "./useSearchHistorySync";
 import { useSearchIndexBackfill } from "./useSearchIndexBackfill";
 import type { SearchScopeModel } from "./useSearchScopeState";
 
@@ -121,6 +125,7 @@ interface SearchQueryExecutionParams {
   readonly offset: number;
   readonly progressRefreshRevision: number;
   readonly refreshRevision: number;
+  readonly restoredSnapshot: SearchHistorySnapshot | null;
   readonly searchScope: DocumentSearchScope;
   readonly sort: DocumentSearchSort;
   readonly visibleForeignSystemContainerNames: ReadonlyArray<string>;
@@ -310,12 +315,13 @@ function useSearchQueryInputs(
 function useSearchQueryExecution(
   params: SearchQueryExecutionParams,
 ): SearchQueryState {
-  const { limit, offset } = params;
+  const { limit, offset, restoredSnapshot } = params;
   const appData = useTearleadsRuntime();
   const tearleads = useTearleads();
   const [queryState, dispatchQuery] = useReducer(
     transitionSearchQueryState,
-    INITIAL_SEARCH_QUERY_STATE,
+    restoredSnapshot,
+    createRestoredSearchQueryState,
   );
   // Defer intermediate backfill progress refreshes while a search is already in
   // flight or errored so slow queries do not pile up on the SQLite worker and
@@ -393,9 +399,11 @@ function useSearchQueryExecution(
 }
 
 export function useSearchModel(params: {
+  readonly getScrollTop?: (() => number) | undefined;
   readonly limit: number;
   readonly offset: number;
   readonly scope: SearchScopeModel;
+  readonly scrollTop?: number | undefined;
 }): SearchModel {
   const { scope } = params;
   const appData = useTearleadsRuntime();
@@ -416,31 +424,40 @@ export function useSearchModel(params: {
     offset: params.offset,
     progressRefreshRevision,
     refreshRevision,
+    restoredSnapshot: scope.restoredSnapshot,
     searchScope: scope.searchScope,
     sort: scope.sort,
     visibleForeignSystemContainerNames:
       scope.visibleForeignSystemContainerNames,
     visibleSystemSlots: scope.visibleSystemSlots,
   });
+  const { persistNow } = useSearchHistoryPersistence({
+    getScrollTop: params.getScrollTop,
+    queryState,
+    scope,
+    scrollTop: params.scrollTop,
+  });
 
   const openDocument = useCallback(
     (row: DocumentSearchResultRow) => {
+      persistNow();
       openMiniApp({
         appId: "explorer",
         pathSegments: ["containers", row.containerId, "documents", row.localId],
       });
     },
-    [openMiniApp],
+    [openMiniApp, persistNow],
   );
 
   const openContainingFolder = useCallback(
     (containerId: string) => {
+      persistNow();
       openMiniApp({
         appId: "explorer",
         pathSegments: ["items", containerId],
       });
     },
-    [openMiniApp],
+    [openMiniApp, persistNow],
   );
 
   return {

@@ -34,7 +34,7 @@ import {
   getFavoritesStorageKey,
   saveLocalFavorites,
 } from "../../stores/favorites/localFavoritesStorage";
-import { MiniAppBusProvider } from "../bus";
+import { MiniAppBusProvider } from "../shared/bus/bus";
 import { Favorites } from "./Favorites";
 import { FAVORITES_LABELS } from "./labels";
 

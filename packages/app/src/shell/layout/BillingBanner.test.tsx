@@ -5,7 +5,7 @@ import { cleanup, render } from "@testing-library/react";
 import {
   MiniAppLauncherProvider,
   useRegisterMiniAppLauncher,
-} from "../../mini-apps/miniAppLauncher";
+} from "../../mini-apps/shared/launcher/miniAppLauncher";
 import type { MiniAppId } from "../../mini-apps/types";
 import { BillingBannerView } from "./BillingBanner";
 

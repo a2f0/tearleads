@@ -14,9 +14,9 @@ import {
   MiniAppSidebar,
   MiniAppStatePanel,
   MiniAppStatus,
-} from "../components/mini-app/MiniAppLayout";
-import { useDatabase } from "../providers/db/DatabaseProvider";
-import { useSystemBootstrap } from "../providers/system-bootstrap/SystemBootstrapProvider";
+} from "../../../components/mini-app/MiniAppLayout";
+import { useDatabase } from "../../../providers/db/DatabaseProvider";
+import { useSystemBootstrap } from "../../../providers/system-bootstrap/SystemBootstrapProvider";
 
 /**
  * Whether the bootstrap panel should stand in for the app right now.

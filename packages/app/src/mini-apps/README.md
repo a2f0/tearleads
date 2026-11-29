@@ -3,16 +3,28 @@
 The mini-app layer owns app-local window composition and route-style messages
 between mini-app windows.
 
-[`bus.tsx`](bus.tsx) is intentionally SDK-independent infrastructure. It opens
-or raises a
+The `mini-apps/` root holds only platform manifests and contracts
+([`catalog.ts`](catalog.ts), [`registry.ts`](registry.ts), [`types.ts`](types.ts),
+and this README). All code shared across mini-apps lives under
+[`shared/`](shared/), including [`shared/bus/`](shared/bus/),
+[`shared/gates/`](shared/gates/), and [`shared/launcher/`](shared/launcher/).
+Product mini-apps never import across one another; dependency-cruiser enforces
+this via `app-mini-apps-do-not-cross-import`,
+`app-only-the-shell-loads-mini-app-registry`,
+`app-mini-apps-shared-imports-no-root-manifests`,
+`app-mini-app-types-imports-only-messages`, and
+`app-mini-app-catalog-imports-no-mini-app`.
+
+[`shared/bus/bus.tsx`](shared/bus/bus.tsx) is intentionally SDK-independent
+infrastructure. It opens or raises a
 mini-app through the app's navigation actions
 ([`../navigation/AppNavigationProvider.tsx`][file-1], over the windowing
 launcher) and
 queues each message until a subscriber of the target app claims it; a message
 sent while opening a window waits for that window. It must not import the SDK
 or other `@tearleads/*` packages beyond `@tearleads/windowing`, app runtime
-providers, app stores, document type registries, or concrete mini-app
-implementations.
+providers, app stores, document type registries, sibling `shared/` modules, or
+concrete mini-app implementations.
 
 The window core (`@tearleads/windowing`) is app-agnostic: it stores a window's
 `appId` as an opaque string and never imports mini-app code. Its launcher runs

@@ -9,8 +9,12 @@ import {
   useRef,
   useState,
 } from "react";
-import { useAppNavigationActions } from "../navigation/AppNavigationProvider";
-import type { MiniAppId, MiniAppMessage, OpenMiniAppRequest } from "./types";
+import { useAppNavigationActions } from "../../../navigation/AppNavigationProvider";
+import type {
+  MiniAppId,
+  MiniAppMessage,
+  OpenMiniAppRequest,
+} from "../../types";
 
 interface MiniAppMessageEnvelope {
   message: MiniAppMessage;

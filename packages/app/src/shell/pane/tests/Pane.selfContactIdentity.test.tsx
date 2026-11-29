@@ -15,11 +15,11 @@ import {
   PANE_LONG_ASYNC_TEST_TIMEOUT_MS,
   renderPane,
 } from "../../../../test/helpers/paneTestUtils";
-import { MiniAppBusProvider } from "../../../mini-apps/bus";
 import { ContactsContextMenuLayer } from "../../../mini-apps/contacts/context-menu/ContactsContextMenu";
 import { useContactsModel } from "../../../mini-apps/contacts/hooks/useContactsModel";
 import { CONTACTS_LABELS } from "../../../mini-apps/contacts/labels";
 import { MINI_APP_LAUNCHER } from "../../../mini-apps/registry";
+import { MiniAppBusProvider } from "../../../mini-apps/shared/bus/bus";
 import { AppNavigationProvider } from "../../../navigation/AppNavigationProvider";
 import { useTearleads } from "../../../providers/sdk/TearleadsProvider";
 import { useUserSystemContainers } from "../../../providers/system-bootstrap/UserSystemContainersProvider";

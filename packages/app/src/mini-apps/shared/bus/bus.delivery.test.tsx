@@ -9,8 +9,8 @@ import { cleanup, fireEvent, render, waitFor } from "@testing-library/react";
 import {
   createMiniApps,
   EmptyMiniApp,
-} from "../../test/helpers/miniAppBusFixtures";
-import { AppNavigationProvider } from "../navigation/AppNavigationProvider";
+} from "../../../../test/helpers/miniAppBusFixtures";
+import { AppNavigationProvider } from "../../../navigation/AppNavigationProvider";
 import {
   MiniAppBusProvider,
   useMiniAppBusActions,

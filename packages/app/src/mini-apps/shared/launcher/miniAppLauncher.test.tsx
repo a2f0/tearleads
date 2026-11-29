@@ -1,13 +1,13 @@
 import { afterEach, expect, mock, test } from "bun:test";
 import type { LauncherRoute } from "@tearleads/windowing";
 import { cleanup, fireEvent, render } from "@testing-library/react";
+import type { MiniAppId, OpenMiniAppRequest } from "../../types";
 import {
   MiniAppLauncherProvider,
   useActiveMiniAppRoute,
   useMiniAppLauncher,
   useRegisterMiniAppLauncher,
 } from "./miniAppLauncher";
-import type { MiniAppId, OpenMiniAppRequest } from "./types";
 
 afterEach(() => cleanup());
 

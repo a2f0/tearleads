@@ -14,14 +14,15 @@ import {
   type WindowStateActions,
   type WindowStateData,
 } from "../window/WindowStateProvider";
-import type { LauncherDefinition } from "./launcherDefinition";
+import {
+  type LauncherDefinition,
+  resolveLauncherHomeAppId,
+} from "./launcherDefinition";
 import { useMiniAppWindowRouteSegments } from "./MiniAppRouteSegmentsContext";
 import {
-  DEFAULT_NAVIGATION_HISTORY_CURSOR,
   getNavigationHistoryAvailability,
   type NavigationHistoryAvailability,
-  type NavigationHistoryCursor,
-  readNavigationHistoryCursor,
+  type NavigationHistoryEntry,
 } from "./navigationHistory";
 import type { NavigationMode } from "./navigationMode";
 import {
@@ -30,7 +31,10 @@ import {
   type PlaceMiniAppWindow,
 } from "./openMiniAppWindow";
 import {
-  replaceWindowHistoryCursor,
+  ensureWindowHistoryEntry,
+  readWindowHistoryEntry,
+  resolvePoppedWindowHistoryEntry,
+  useRoutedHistoryStepActions,
   useRoutedPathNavigator,
 } from "./routedPathNavigator";
 import {
@@ -62,6 +66,12 @@ export interface LauncherNavigationActions<AppId extends string = string> {
 export interface LauncherNavigationState<AppId extends string = string> {
   definition: LauncherDefinition<AppId>;
   history: NavigationHistoryAvailability;
+  /**
+   * Opaque key identifying the active browser history entry in `routed` mode
+   * (`null` in `windowed` mode). Fresh on push, preserved on replace, and
+   * restored on Back/Forward.
+   */
+  historyEntryKey: string | null;
   mode: NavigationMode;
   route: LauncherRoute<AppId>;
 }
@@ -106,22 +116,6 @@ const EMPTY_ROUTE_SEGMENTS: ReadonlyArray<string> = [];
 
 function readCurrentRoute(definition: LauncherDefinition): LauncherRoute {
   return parseLauncherRoute(window.location.pathname, definition);
-}
-
-function readWindowHistoryCursor(): NavigationHistoryCursor {
-  return (
-    readNavigationHistoryCursor(window.history.state) ??
-    DEFAULT_NAVIGATION_HISTORY_CURSOR
-  );
-}
-
-function ensureWindowHistoryCursor(): NavigationHistoryCursor {
-  const cursor = readWindowHistoryCursor();
-  if (readNavigationHistoryCursor(window.history.state) === null) {
-    replaceWindowHistoryCursor(cursor);
-  }
-
-  return cursor;
 }
 
 function LauncherNavigationWindowRuntimeBridge({
@@ -188,17 +182,18 @@ function useLauncherRouteController({
   const [route, setRoute] = useState<LauncherRoute>(() =>
     readCurrentRoute(definition),
   );
-  const [historyCursor, setHistoryCursorState] =
-    useState<NavigationHistoryCursor>(readWindowHistoryCursor);
-  const historyCursorRef = useRef(historyCursor);
-  const setHistoryCursor = useCallback((cursor: NavigationHistoryCursor) => {
-    historyCursorRef.current = cursor;
-    setHistoryCursorState(cursor);
+  const [historyEntry, setHistoryEntryState] = useState<NavigationHistoryEntry>(
+    readWindowHistoryEntry,
+  );
+  const historyEntryRef = useRef(historyEntry);
+  const setHistoryEntry = useCallback((entry: NavigationHistoryEntry) => {
+    historyEntryRef.current = entry;
+    setHistoryEntryState(entry);
   }, []);
   const navigateRoutedPath = useRoutedPathNavigator({
-    historyCursorRef,
+    historyEntryRef,
     runtimeRef,
-    setHistoryCursor,
+    setHistoryEntry,
     setRoute,
   });
 
@@ -208,18 +203,15 @@ function useLauncherRouteController({
     }
 
     const handlePopState = (event: PopStateEvent) => {
-      setHistoryCursor(
-        readNavigationHistoryCursor(event.state) ??
-          DEFAULT_NAVIGATION_HISTORY_CURSOR,
-      );
+      setHistoryEntry(resolvePoppedWindowHistoryEntry(event.state));
       setRoute(readCurrentRoute(runtimeRef.current.definition));
     };
 
-    setHistoryCursor(ensureWindowHistoryCursor());
+    setHistoryEntry(ensureWindowHistoryEntry(historyEntryRef.current.entryKey));
     setRoute(readCurrentRoute(runtimeRef.current.definition));
     window.addEventListener("popstate", handlePopState);
     return () => window.removeEventListener("popstate", handlePopState);
-  }, [mode, runtimeRef, setHistoryCursor]);
+  }, [mode, runtimeRef, setHistoryEntry]);
 
   const navigateMiniAppRoute = useCallback(
     ({
@@ -250,34 +242,20 @@ function useLauncherRouteController({
     [navigateRoutedPath],
   );
 
-  const goBack = useCallback(() => {
-    if (historyCursorRef.current.index > 0) {
-      setHistoryCursor({
-        ...historyCursorRef.current,
-        index: historyCursorRef.current.index - 1,
-      });
-      window.history.back();
-    }
-  }, [setHistoryCursor]);
-  const goForward = useCallback(() => {
-    const { entries, index } = historyCursorRef.current;
-    if (index < entries - 1) {
-      setHistoryCursor({
-        ...historyCursorRef.current,
-        index: index + 1,
-      });
-      window.history.forward();
-    }
-  }, [setHistoryCursor]);
+  const { goBack, goForward } = useRoutedHistoryStepActions(
+    historyEntryRef,
+    setHistoryEntry,
+  );
   const history = useMemo(
-    () => getNavigationHistoryAvailability(historyCursor),
-    [historyCursor],
+    () => getNavigationHistoryAvailability(historyEntry.cursor),
+    [historyEntry.cursor],
   );
 
   return {
     goBack,
     goForward,
     history,
+    historyEntryKey: mode === "routed" ? historyEntry.entryKey : null,
     navigateHome,
     navigateMiniAppRoute,
     route,
@@ -362,6 +340,7 @@ export function LauncherNavigationProvider({
     goBack,
     goForward,
     history,
+    historyEntryKey,
     navigateHome,
     navigateMiniAppRoute,
     route,
@@ -378,8 +357,8 @@ export function LauncherNavigationProvider({
     navigateMiniAppRoute,
   );
   const state = useMemo<LauncherNavigationState>(
-    () => ({ definition, history, mode, route }),
-    [definition, history, mode, route],
+    () => ({ definition, history, historyEntryKey, mode, route }),
+    [definition, history, historyEntryKey, mode, route],
   );
 
   return (
@@ -423,10 +402,16 @@ export function useMiniAppRouteSegments(appId: string) {
   const windowRoute = useMiniAppWindowRouteSegments(appId);
   const isGlobalRouted = actions !== null && state?.mode === "routed";
   const isRouted = isGlobalRouted || windowRoute !== null;
+  const isActiveRoutedApp =
+    isGlobalRouted &&
+    (state.route.appId === appId ||
+      (state.route.appId === null &&
+        resolveLauncherHomeAppId(state.definition) === appId));
   const pathSegments =
     isGlobalRouted && state.route.appId === appId
       ? state.route.pathSegments
       : (windowRoute?.pathSegments ?? EMPTY_ROUTE_SEGMENTS);
+  const historyEntryKey = isActiveRoutedApp ? state.historyEntryKey : null;
   const windowSetPathSegments = windowRoute?.setPathSegments;
   const setPathSegments = useCallback(
     (
@@ -470,10 +455,18 @@ export function useMiniAppRouteSegments(appId: string) {
     () => ({
       canGoBack,
       goBack,
+      historyEntryKey,
       isRouted,
       pathSegments,
       setPathSegments,
     }),
-    [canGoBack, goBack, isRouted, pathSegments, setPathSegments],
+    [
+      canGoBack,
+      goBack,
+      historyEntryKey,
+      isRouted,
+      pathSegments,
+      setPathSegments,
+    ],
   );
 }

@@ -20,7 +20,7 @@ import {
   useState,
 } from "react";
 import { AppNavigationProvider } from "../../../navigation/AppNavigationProvider";
-import { MiniAppBusProvider, useMiniAppBusActions } from "../../bus";
+import { MiniAppBusProvider, useMiniAppBusActions } from "../../shared/bus/bus";
 import type { MiniAppDefinition, MiniAppId } from "../../types";
 import { useImportContactMessage } from "./useContactImport";
 

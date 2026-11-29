@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { MINI_APP_MENU_ITEMS, ROUTED_MINI_APP_NAV_ITEMS } from "./catalog";
+import { MINI_APP_MENU_ITEMS, ROUTED_MINI_APP_NAV_ITEMS } from "../../catalog";
 import {
   filterVisibleMiniAppItems,
   isMiniAppVisible,

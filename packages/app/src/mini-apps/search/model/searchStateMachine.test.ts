@@ -107,12 +107,11 @@ describe("searchStateMachine", () => {
     });
 
     // Clear returns cleanly to idle.
-    expect(
-      transitionSearchQueryState(failed, {
-        type: "clear",
-        unhydratedDocumentCount: 2,
-      }),
-    ).toEqual({
+    const cleared = transitionSearchQueryState(failed, {
+      type: "clear",
+      unhydratedDocumentCount: 2,
+    });
+    expect(cleared).toEqual({
       status: "idle",
       unhydratedDocumentCount: 2,
     });

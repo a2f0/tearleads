@@ -12,12 +12,12 @@ import { AccountBootstrapProgressPanel } from "../../../components/identity/Acco
 import { LauncherMiniAppBoundary } from "../../../components/mini-app/MiniAppBoundary";
 import { useAutoProvisioningStatus } from "../../../identity/autoProvisioningStatus";
 import { useAccountBootstrapProgress } from "../../../identity/useAccountBootstrapProgress";
+import { MINI_APP_LAUNCHER } from "../../../mini-apps/registry";
 import {
   MiniAppBusProvider,
   useMiniAppBusActions,
-} from "../../../mini-apps/bus";
-import { useRegisterMiniAppLauncher } from "../../../mini-apps/miniAppLauncher";
-import { MINI_APP_LAUNCHER } from "../../../mini-apps/registry";
+} from "../../../mini-apps/shared/bus/bus";
+import { useRegisterMiniAppLauncher } from "../../../mini-apps/shared/launcher/miniAppLauncher";
 import { SystemMonitorPinned } from "../../../mini-apps/system-monitor/SystemMonitorPinned";
 import { SystemMonitorProvider } from "../../../mini-apps/system-monitor/SystemMonitorProvider";
 import {

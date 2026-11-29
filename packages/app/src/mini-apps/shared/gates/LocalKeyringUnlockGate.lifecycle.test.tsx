@@ -5,28 +5,28 @@ import {
   render,
   waitFor,
 } from "@testing-library/react";
-import { MOCK_SERVER_RESET_TIMEOUT_MS } from "../../test/helpers/msw/server";
+import { MOCK_SERVER_RESET_TIMEOUT_MS } from "../../../../test/helpers/msw/server";
 import {
   cleanupPaneTestEnvironment,
   createTestHostConfig,
-} from "../../test/helpers/paneTestUtils";
-import { AccountBootstrapLoadingPanel } from "../components/identity/AccountBootstrapLoadingPanel";
-import type { AppHostConfig } from "../host/AppHostConfig";
+} from "../../../../test/helpers/paneTestUtils";
+import { AccountBootstrapLoadingPanel } from "../../../components/identity/AccountBootstrapLoadingPanel";
+import type { AppHostConfig } from "../../../host/AppHostConfig";
 import {
   ACCOUNT_NAME_SEAL_FAILED_MESSAGE,
   ACCOUNT_NAMING_IDLE,
   type AccountNamingState,
-} from "../identity/accountNamingMachine";
+} from "../../../identity/accountNamingMachine";
 import {
   AUTO_PROVISIONING_IDLE,
   AutoProvisioningStatusContext,
   type AutoProvisioningStep,
   useAutoProvisioningStatus,
-} from "../identity/autoProvisioningStatus";
-import { AppRuntimeProvider } from "../providers/AppRuntimeProvider";
-import { useIdentity } from "../providers/identity/IdentityProvider";
-import { useSystemBootstrap } from "../providers/system-bootstrap/SystemBootstrapProvider";
-import * as SystemContainers from "../stores/systemContainers";
+} from "../../../identity/autoProvisioningStatus";
+import { AppRuntimeProvider } from "../../../providers/AppRuntimeProvider";
+import { useIdentity } from "../../../providers/identity/IdentityProvider";
+import { useSystemBootstrap } from "../../../providers/system-bootstrap/SystemBootstrapProvider";
+import * as SystemContainers from "../../../stores/systemContainers";
 import { LocalKeyringUnlockGate } from "./LocalKeyringUnlockGate";
 
 afterEach(cleanupPaneTestEnvironment, MOCK_SERVER_RESET_TIMEOUT_MS);

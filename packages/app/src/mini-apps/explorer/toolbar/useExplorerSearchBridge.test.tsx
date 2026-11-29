@@ -3,7 +3,7 @@ import { WindowStateProvider } from "@tearleads/windowing";
 import { cleanup, fireEvent, render, waitFor } from "@testing-library/react";
 import { createMiniApps } from "../../../../test/helpers/miniAppBusFixtures";
 import { AppNavigationProvider } from "../../../navigation/AppNavigationProvider";
-import { MiniAppBusProvider, useMiniAppMessage } from "../../bus";
+import { MiniAppBusProvider, useMiniAppMessage } from "../../shared/bus/bus";
 import { getActiveExplorerContainerId } from "../../shared/containers/activeExplorerContainer";
 import type { MiniAppMessage } from "../../types";
 import { useExplorerSearchBridge } from "./useExplorerSearchBridge";

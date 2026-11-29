@@ -15,7 +15,7 @@ import {
 import { useNetworkModeContextMenu } from "../../components/shared/NetworkModeContextMenu";
 import { useAppNavigationState } from "../../navigation/AppNavigationProvider";
 import { PaneStatus } from "../../shell/pane/status/PaneStatus";
-import { LocalKeyringUnlockGate } from "../LocalKeyringUnlockGate";
+import { LocalKeyringUnlockGate } from "../shared/gates/LocalKeyringUnlockGate";
 import "./SystemMonitor.css";
 import { SystemMonitorEnvironment } from "./environment/SystemMonitorEnvironment";
 import { SystemMonitorFeatureFlags } from "./feature-flags/SystemMonitorFeatureFlags";

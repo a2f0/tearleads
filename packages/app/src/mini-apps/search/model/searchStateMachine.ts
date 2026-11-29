@@ -6,6 +6,11 @@ import type {
 import type { SearchScopeMessageTarget } from "../messages";
 import type { SearchRoute } from "../routes";
 
+export const DEFAULT_SEARCH_SORT: DocumentSearchSort = {
+  direction: "asc",
+  key: "relevance",
+};
+
 export type SearchScopeState =
   | {
       readonly includeSubfolders: boolean;

@@ -343,19 +343,12 @@ export const subsystems: readonly Subsystem[] = [
     package: "app",
     responsibility:
       "The window/mini-app host: the mini-app registry and its windowing launcher definition, the SDK-independent message bus, the app-shell-to-pane launcher bridge, the bootstrap/unlock gates, and shared cross-mini-app building blocks (e.g. the blob-pick host).",
-    seam: "mini-apps/registry; mini-apps/bus; mini-apps/shared",
+    seam: "mini-apps/registry; mini-apps/shared/bus; mini-apps/shared",
     paths: [
-      `${app}/mini-apps/AppWindow.tsx`,
-      `${app}/mini-apps/bus.tsx`,
       `${app}/mini-apps/catalog.ts`,
-      `${app}/mini-apps/LocalKeyringUnlockGate.tsx`,
-      `${app}/mini-apps/miniAppLauncher.tsx`,
-      `${app}/mini-apps/miniAppVisibility.ts`,
       `${app}/mini-apps/registry.ts`,
       `${app}/mini-apps/shared/`,
-      `${app}/mini-apps/SystemBootstrapGate.tsx`,
       `${app}/mini-apps/types.ts`,
-      `${app}/mini-apps/useVisibleMiniAppItems.ts`,
     ],
   },
   {
@@ -489,7 +482,7 @@ export const miniAppNames: readonly string[] = [
       // Match the first dir segment under mini-apps/ anywhere in the path (not
       // anchored at the end), so a future nested subsystem path like
       // mini-apps/explorer/detail/ still yields "explorer" rather than silently
-      // dropping it. Exact files (mini-apps/bus.tsx) lack the trailing slash and
+      // dropping it. Exact files (mini-apps/registry.ts) lack the trailing slash and
       // are correctly ignored.
       .map((path) => /\/mini-apps\/([^/]+)\//.exec(path)?.[1])
       .filter((name): name is string => name !== undefined),

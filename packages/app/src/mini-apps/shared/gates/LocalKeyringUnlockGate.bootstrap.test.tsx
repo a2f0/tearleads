@@ -4,22 +4,25 @@ import {
   answerAccountNamePrompt,
   chooseNewIdentity,
   confirmRecoveryKeyBackup,
-} from "../../test/helpers/accountNamePrompt";
+} from "../../../../test/helpers/accountNamePrompt";
 import {
   MOCK_SERVER_RESET_TIMEOUT_MS,
   useTestApiAppHandlers,
-} from "../../test/helpers/msw/server";
+} from "../../../../test/helpers/msw/server";
 import {
   cleanupPaneTestEnvironment,
   createDelayedLoadLocalKeyringFactory,
   createSharedMemoryLocalKeyringFactory,
   createTestHostConfig,
-} from "../../test/helpers/paneTestUtils";
-import { useCryptoSession } from "../providers/crypto/CryptoSessionProvider";
-import { DeveloperModeProvider } from "../providers/developer-mode/DeveloperModeProvider";
-import { DualPaneProvider, PaneSideProvider } from "../shell/pane/dual-pane";
-import { PaneProvider } from "../shell/pane/runtime/PaneProvider";
-import { Pane } from "../shell/pane/shell/Pane";
+} from "../../../../test/helpers/paneTestUtils";
+import { useCryptoSession } from "../../../providers/crypto/CryptoSessionProvider";
+import { DeveloperModeProvider } from "../../../providers/developer-mode/DeveloperModeProvider";
+import {
+  DualPaneProvider,
+  PaneSideProvider,
+} from "../../../shell/pane/dual-pane";
+import { PaneProvider } from "../../../shell/pane/runtime/PaneProvider";
+import { Pane } from "../../../shell/pane/shell/Pane";
 
 const browser = window as typeof window & {
   happyDOM: { setURL: (url: string) => void };

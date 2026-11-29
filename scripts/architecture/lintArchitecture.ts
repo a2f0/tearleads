@@ -39,7 +39,7 @@ const appPresentationEntryPoints = [
 const appDocumentProjectionSourcePaths = new Set([
   `${appSrc}/document-types/projectors.ts`,
 ]);
-const appMiniAppBusSourcePath = `${appSrc}/mini-apps/bus.tsx`;
+const appMiniAppBusSourcePath = `${appSrc}/mini-apps/shared/bus/bus.tsx`;
 const appPaneProviderSourcePath = `${appSrc}/shell/pane/runtime/PaneProvider.tsx`;
 const appTearleadsSubscriptionHelperPath = `${appSrc}/providers/sdk/useTearleadsSubscription.ts`;
 const appProductionSourceEntryPoints = [appSrc];
@@ -130,22 +130,24 @@ function isUnsupportedClientSdkRootReExport(specifier: string): boolean {
   );
 }
 
-// A sibling import of a concrete mini-app (e.g. `./explorer`). Built from the
-// registry's mini-app list so it covers every mini-app on disk and cannot drift
-// the way the previous hand-maintained alternation did (it had missed
-// system-monitor and backup-restore).
-const appMiniAppSiblingImportPattern = new RegExp(
-  `^\\./(?:${miniAppNames.join("|")})(?:/|$)`,
+// An import of a concrete mini-app or `mini-apps/shared/` (e.g. `../../explorer`).
+// Built from the registry's mini-app list so it covers every mini-app on disk
+// and cannot drift the way the previous hand-maintained alternation did (it had
+// missed system-monitor and backup-restore).
+const appMiniAppDirectoryImportPattern = new RegExp(
+  `^(?:\\.\\./)+(?:${miniAppNames.join("|")})(?:/|$)`,
 );
 
 // The bus coordinates windows through @tearleads/windowing, the app-agnostic
-// window and launcher package; every other workspace package is off limits.
+// window and launcher package; every other workspace package, app runtime
+// layer, sibling shared/ folder, and concrete mini-app is off limits.
 function isAppMiniAppBusBoundaryImport(specifier: string): boolean {
   return (
     (specifier.startsWith("@tearleads/") &&
       specifier !== "@tearleads/windowing") ||
-    /^\.\.\/(?:providers|stores|document-types)(?:\/|$)/.test(specifier) ||
-    appMiniAppSiblingImportPattern.test(specifier)
+    /^(?:\.\.\/)+(?:providers|stores|document-types)(?:\/|$)/.test(specifier) ||
+    /^\.\.\/(?!\.\.\/)/.test(specifier) ||
+    appMiniAppDirectoryImportPattern.test(specifier)
   );
 }
 

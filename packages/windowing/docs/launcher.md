@@ -147,8 +147,13 @@ leaves out keeps the default. Default windows, desktop icons, and every other
 
 A mini-app reads and sets its own route with `useMiniAppRouteSegments(appId)`,
 or `useMiniAppRouteState` for a parsed route: the browser route in the routed
-shell, its window's own route and Back stack in a window. It registers its
-sidebar and toolbar actions with the window hooks, and both shells show them.
+shell, its window's own route and Back stack in a window. In `routed` mode
+`useMiniAppRouteSegments(appId)` also returns an opaque `historyEntryKey`
+identifying the active browser history entry (fresh on push, preserved on
+replace, restored on Back and Forward; `null` in `windowed` mode), so a mini-app
+can key ephemeral in-memory view state to a history entry without placing it in
+the URL or `history.state`. It registers its sidebar and toolbar actions with
+the window hooks, and both shells show them.
 
 `useNavigationMode` picks the mode: the user's choice from
 `NavigationModeOverrideProvider` (which persists it under a `storageKey`)

@@ -1,6 +1,6 @@
 import { useCallback, useEffect } from "react";
 import { isExplorerOrphanedDocumentsId } from "../../../stores/explorer/orphanedDocuments";
-import { useMiniAppBusActions } from "../../bus";
+import { useMiniAppBusActions } from "../../shared/bus/bus";
 import {
   getActiveExplorerContainerId,
   setActiveExplorerContainerId,
