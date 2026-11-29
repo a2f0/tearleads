@@ -5,7 +5,11 @@ import {
 } from "@tearleads/api-shared/schema";
 import { DOCUMENT_SYNC_ERROR_CODES } from "@tearleads/validators/response";
 import { and, eq } from "drizzle-orm";
-import { toStoredBundle } from "./documentContentKeyBundleReads";
+import type { DocumentHeadWithLinks } from "./accessManifestHeadReads";
+import {
+  documentContentKeyTargetColumns,
+  toStoredBundle,
+} from "./documentContentKeyBundleReads";
 import {
   DocumentContentKeyBundleError,
   type DocumentContentKeyTargetEnvelope,
@@ -24,10 +28,19 @@ export interface StoreDocumentContentKeyBundleInput {
   /** Genuine immediate-create result, with no intervening bundle writes. */
   readonly createdBundle?: StoredDocumentContentKeyBundle | undefined;
   readonly documentId: string;
+  /**
+   * This transaction inserted the document's row, so the document has no
+   * content-key epochs yet: purge deletes a document's epochs with its row,
+   * and every bundle write first resolves the document's head, which no
+   * other transaction can see before this one commits.
+   */
+  readonly documentInsertedInTransaction?: boolean | undefined;
   readonly contentKeyEpoch: number;
   readonly linkSetManifestHash: string;
   /** Targets this transaction resolved under its locks; see `assertDocumentKekTargetsCurrent`. */
   readonly resolvedTargets?: DocumentKekTargetsRead;
+  /** The head and links this transaction stored: `storedDocumentHeadWithLinks`. */
+  readonly storedLinkSetHead?: DocumentHeadWithLinks | undefined;
   readonly targetHash: string;
   readonly targets: readonly DocumentContentKeyTargetEnvelope[];
 }
@@ -40,16 +53,17 @@ export function staleBundle(text: string) {
   );
 }
 
+/** The target rows this insert stored; a target that already existed is not among them. */
 export async function insertDocumentContentKeyTargets(input: {
   readonly documentContentKeyEpochId: string;
   readonly executor: DatabaseSession;
   readonly targets: readonly DocumentContentKeyTargetEnvelope[];
-}) {
+}): Promise<DocumentContentKeyTargetEnvelope[]> {
   if (input.targets.length === 0) {
-    return;
+    return [];
   }
 
-  await input.executor
+  return input.executor
     .insert(documentContentKeyTargets)
     .values(
       input.targets.map((target) => ({
@@ -67,7 +81,8 @@ export async function insertDocumentContentKeyTargets(input: {
         documentContentKeyTargets.documentContentKeyEpochId,
         documentContentKeyTargets.containerId,
       ],
-    });
+    })
+    .returning(documentContentKeyTargetColumns);
 }
 
 async function updateDocumentContentKeyTargets(input: {

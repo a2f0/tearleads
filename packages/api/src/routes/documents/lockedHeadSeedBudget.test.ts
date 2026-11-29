@@ -92,14 +92,16 @@ test.each([false, true])(
       expect(await seedTouchCounts(queries, [document.id])).toEqual([1]);
       // A new document has no committed peers to read. Measured on PGlite:
       // 60 / 54 (seeded / not) while the container and its metadata document
-      // each read their stored manifest back for the verification marker.
+      // each read their stored manifest back for the verification marker;
+      // 58 / 52 while the metadata document's create re-read its stored
+      // head, its absent latest epoch, and the bundle targets it inserted.
       expect(counter.statements).toBeLessThanOrEqual(
-        58 + (getDefaultApiDatabaseKind() === "postgres" ? 2 : 0),
+        55 + (getDefaultApiDatabaseKind() === "postgres" ? 2 : 0),
       );
     } else {
       expect(await unseededTouchCount(queries, document.id)).toBe(1);
       expect(counter.statements).toBeLessThanOrEqual(
-        52 + (getDefaultApiDatabaseKind() === "postgres" ? 2 : 0),
+        49 + (getDefaultApiDatabaseKind() === "postgres" ? 2 : 0),
       );
     }
   },
@@ -124,9 +126,11 @@ test("provisioning seeds reuse each newly created document's locked paths", asyn
   );
   // Measured on PGlite. 174 while each stored manifest was read back by hash
   // for its verification marker, 170 while a principal state insert forgot
-  // every locked principal's current state, and 163 while the founder's
-  // identity row was read once per policy check.
+  // every locked principal's current state, 163 while the founder's
+  // identity row was read once per policy check, and 156 while each seeded
+  // document's create re-read its stored head, its absent latest epoch, and
+  // the bundle targets it had inserted.
   expect(counter.statements).toBeLessThanOrEqual(
-    156 + (getDefaultApiDatabaseKind() === "postgres" ? 2 : 0),
+    150 + (getDefaultApiDatabaseKind() === "postgres" ? 2 : 0),
   );
 }, 30_000);

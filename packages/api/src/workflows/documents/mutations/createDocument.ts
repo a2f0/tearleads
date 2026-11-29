@@ -16,7 +16,10 @@ import type {
   DocumentCreateSeedResponse,
 } from "@tearleads/validators/response";
 import { lockAccessManifestHeadRows } from "../../../access/read/accessManifestStore";
-import { storeVerifiedAccessManifestInTransaction } from "../../../access/write/accessManifestStore";
+import {
+  storedDocumentHeadWithLinks,
+  storeVerifiedAccessManifestInTransaction,
+} from "../../../access/write/accessManifestStore";
 import { storeDocumentContentKeyBundleInTransaction } from "../../../access/write/documentContentKeyStore";
 import { recordDocumentManifestObservationInTransaction } from "../../../access/write/documentManifestObservationStore";
 import { readCommitCheckpoint } from "../../../documents/commitLsn";
@@ -317,9 +320,15 @@ async function persistCreatedDocumentArtifacts(
     input,
     manifest,
   );
-  await storeVerifiedAccessManifestInTransaction(
+  const head = await storeVerifiedAccessManifestInTransaction(
     { verifiedManifest: manifest },
     input.executor,
+  );
+  // Taken before any later statement: nothing below moves the head or links.
+  const storedLinkSetHead = storedDocumentHeadWithLinks(
+    input.executor,
+    manifest,
+    head,
   );
   await markStoredDocumentManifest(input.executor, manifest.manifestHash);
   await recordDocumentManifestObservationInTransaction(input.executor, {
@@ -328,10 +337,15 @@ async function persistCreatedDocumentArtifacts(
     userId: input.userId,
   });
   const contentKeyBundle = await storeDocumentContentKeyBundleInTransaction(
-    toStoredContentKeyBundleInput(
-      manifest.state.documentId,
-      input.request.contentKeyBundle,
-    ),
+    {
+      ...toStoredContentKeyBundleInput(
+        manifest.state.documentId,
+        input.request.contentKeyBundle,
+      ),
+      // `insertCreatedDocumentRow` inserted this document's row above.
+      documentInsertedInTransaction: true,
+      storedLinkSetHead,
+    },
     input.executor,
   );
   return { contentKeyBundle, document, hasRestoredPeerOwners };

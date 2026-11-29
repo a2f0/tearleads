@@ -30,6 +30,18 @@ export interface ContentKeyEpochRow {
   readonly id: string;
 }
 
+/** What a caller's transaction already knows about the identifier's bundles. */
+export interface ContentKeyStoreCarriedState<TBundle> {
+  /** The genuine bundle just created for this identifier in this transaction. */
+  readonly createdBundle?: TBundle | undefined;
+  /**
+   * This transaction inserted the identifier's own row, so it has no epochs
+   * yet: whatever deletes an identifier deletes its epochs with it, and only
+   * a transaction that can see the identifier writes one.
+   */
+  readonly identifierInserted?: boolean | undefined;
+}
+
 export interface CreateContentKeyStoreOptions<
   TTarget,
   TInput extends ContentKeyStoreInput<TTarget>,
@@ -45,11 +57,17 @@ export interface CreateContentKeyStoreOptions<
     input: TInput,
     executor: DatabaseSession,
   ) => Promise<TEpochRow | null>;
+  /**
+   * Inserts the epoch's targets. May resolve to the rows the insert stored
+   * (its `RETURNING`), which are all of the epoch's targets when the epoch
+   * row was inserted by the same transaction; null when it does not return
+   * them.
+   */
   readonly insertTargets: (
     epochId: string,
     targets: readonly TTarget[],
     executor: DatabaseSession,
-  ) => Promise<void>;
+  ) => Promise<readonly TTarget[] | null>;
   readonly loadEpochRow: (
     identifier: string,
     contentKeyEpoch: number,
@@ -74,9 +92,11 @@ export interface CreateContentKeyStoreOptions<
     targets: readonly TTarget[],
   ) => readonly TTarget[];
   readonly targetEnvelopeEqual: (left: TTarget, right: TTarget) => boolean;
+  /** `storedTargets` are the epoch's targets when the caller already has them. */
   readonly toStoredBundle: (
     row: TEpochRow,
     executor: DatabaseSession,
+    storedTargets?: readonly TTarget[],
   ) => Promise<TBundle>;
   readonly validateCurrentTargets: (
     input: TInput,

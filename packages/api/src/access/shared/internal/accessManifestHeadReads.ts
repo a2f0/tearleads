@@ -7,14 +7,24 @@ import {
 import {
   type AccessObjectKind,
   compareCanonicalStrings,
+  type VerifiedDocumentLinkSetManifest,
 } from "@tearleads/crypto";
 import { and, eq, inArray } from "drizzle-orm";
 import { uniqueSortedStrings as unique } from "../../../utils/array";
+import { transactionHoldsLock } from "../../../utils/transactionLocks";
 import {
+  accessManifestHeadLockKey,
   type StoredAccessManifestHead,
   toStoredAccessManifestHead,
 } from "./accessManifestHeadLocks";
 import type { StoredAccessManifestDocumentLinkProjection } from "./accessManifestProjectionReads";
+import { isCanonicalStoredUuid } from "./canonicalStoredUuid";
+
+/** A document's current head and its link projection rows. */
+export interface DocumentHeadWithLinks {
+  readonly head: StoredAccessManifestHead;
+  readonly links: StoredAccessManifestDocumentLinkProjection[];
+}
 
 export async function loadCurrentAccessManifestHead(
   objectKind: AccessObjectKind,
@@ -72,10 +82,7 @@ export async function getCurrentAccessManifestHeads(
 export async function getCurrentDocumentHeadWithLinks(
   documentId: string,
   executor: DatabaseSession,
-): Promise<{
-  readonly head: StoredAccessManifestHead;
-  readonly links: StoredAccessManifestDocumentLinkProjection[];
-} | null> {
+): Promise<DocumentHeadWithLinks | null> {
   const rows = await executor
     .select({
       head: accessManifestHeads,
@@ -106,6 +113,50 @@ export async function getCurrentDocumentHeadWithLinks(
     // Sort the tiny per-document link set in JS to avoid a Postgres Sort node (#3396).
     links: rows
       .flatMap(({ link }) => (link ? [link] : []))
+      .sort((left, right) =>
+        compareCanonicalStrings(left.containerId, right.containerId),
+      ),
+  };
+}
+
+/**
+ * What `getCurrentDocumentHeadWithLinks` would read for the document whose
+ * link-set manifest this transaction just stored, given the head that store
+ * returned; `undefined` when it has to be read. The head must name the stored
+ * manifest and be held exclusively by this transaction (the store inserted
+ * or advanced the row, or the transaction locked it), so no other
+ * transaction can move it, and the manifest's link rows are the ones the
+ * store just wrote from its link set. Call before any later statement of the
+ * transaction could change either. UUID columns print canonically, so a
+ * link set spelled otherwise is read instead.
+ */
+export function storedDocumentHeadWithLinks(
+  executor: DatabaseSession,
+  manifest: VerifiedDocumentLinkSetManifest,
+  head: StoredAccessManifestHead,
+): DocumentHeadWithLinks | undefined {
+  const { documentId, linkedContainerIds } = manifest.state;
+  if (
+    head.objectKind !== "document" ||
+    head.objectId !== documentId ||
+    head.manifestHash !== manifest.manifestHash ||
+    !linkedContainerIds.every(isCanonicalStoredUuid) ||
+    !transactionHoldsLock(
+      executor,
+      accessManifestHeadLockKey("document", documentId),
+      "exclusive",
+    )
+  ) {
+    return undefined;
+  }
+  return {
+    head,
+    links: linkedContainerIds
+      .map((containerId) => ({
+        manifestHash: manifest.manifestHash,
+        documentId,
+        containerId,
+      }))
       .sort((left, right) =>
         compareCanonicalStrings(left.containerId, right.containerId),
       ),

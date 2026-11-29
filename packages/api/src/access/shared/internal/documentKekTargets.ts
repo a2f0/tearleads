@@ -7,7 +7,10 @@ import {
   DOCUMENT_SYNC_ERROR_CODES,
   type DocumentSyncErrorCode,
 } from "@tearleads/validators/response";
-import { getCurrentDocumentHeadWithLinks } from "./accessManifestHeadReads";
+import {
+  type DocumentHeadWithLinks,
+  getCurrentDocumentHeadWithLinks,
+} from "./accessManifestHeadReads";
 import { resolveCurrentContainerKekTargetsWithPathsMapped } from "./containerKekTargets";
 import { assertExpectedTargetHashCurrent } from "./contentKeyTargetPolicy";
 
@@ -50,6 +53,8 @@ interface AssertDocumentKekTargetsCurrentInput {
   readonly expectedTargets?: readonly DocumentContentKeyTarget[];
   readonly expectedTargetHash?: string;
   readonly allowHistoricalParentEpochs?: boolean;
+  /** The head and links this transaction stored: `storedDocumentHeadWithLinks`. */
+  readonly storedLinkSetHead?: DocumentHeadWithLinks | undefined;
 }
 
 /** A document's current link-set head and its linked container ids. */
@@ -60,7 +65,7 @@ export interface DocumentLinkSetFrontier {
 }
 
 type DocumentHeadRead = {
-  readonly current: Awaited<ReturnType<typeof getCurrentDocumentHeadWithLinks>>;
+  readonly current: DocumentHeadWithLinks | null;
 };
 
 async function readDocumentLinkSetHead(
@@ -112,9 +117,16 @@ export async function resolveCurrentDocumentKekTargets(
   documentId: string,
   executor: DatabaseSession,
   allowHistoricalParentEpochs = false,
+  storedLinkSetHead?: DocumentHeadWithLinks,
 ): Promise<ResolvedDocumentKekTargets> {
   const { head: linkSetHead, linkedContainerIds } =
-    await readDocumentLinkSetHead(documentId, executor);
+    await readDocumentLinkSetHead(
+      documentId,
+      executor,
+      storedLinkSetHead?.head.objectId === documentId
+        ? { current: storedLinkSetHead }
+        : undefined,
+    );
 
   const { containerPaths, targetsById: containerTargetById } =
     await resolveCurrentContainerKekTargetsWithPathsMapped(
@@ -194,6 +206,7 @@ export async function assertDocumentKekTargetsCurrent(
       input.documentId,
       executor,
       input.allowHistoricalParentEpochs,
+      input.storedLinkSetHead,
     ));
   await assertExpectedTargetHashCurrent({
     currentTargetHash: currentTargets.documentKeyTargetHash,

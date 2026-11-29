@@ -9,6 +9,7 @@ import { canonicalJsonEquals } from "../../../utils/canonicalJson";
 import type {
   ContentKeyBundle,
   ContentKeyEpochRow,
+  ContentKeyStoreCarriedState,
   ContentKeyStoreInput,
   CreateContentKeyStoreOptions,
 } from "./contentKeyStoreTypes";
@@ -106,8 +107,9 @@ class ContentKeyStore<
     executor: DatabaseSession,
   ): Promise<TBundle> {
     const identifier = this.options.getIdentifier(input);
+    const insertedEpochRow = await this.options.insertEpochRow(input, executor);
     const epochRow =
-      (await this.options.insertEpochRow(input, executor)) ??
+      insertedEpochRow ??
       (await this.options.loadEpochRow(
         identifier,
         input.contentKeyEpoch,
@@ -116,9 +118,36 @@ class ContentKeyStore<
     if (!epochRow) {
       throw this.options.createMissingEpochError();
     }
+    return this.storeBundleTargets(
+      input,
+      executor,
+      epochRow,
+      insertedEpochRow !== null,
+    );
+  }
 
-    await this.options.insertTargets(epochRow.id, input.targets, executor);
-    const storedBundle = await this.options.toStoredBundle(epochRow, executor);
+  /**
+   * Insert the targets and compare the stored bundle with the submission. An
+   * epoch row this transaction inserted cannot have had targets, so the rows
+   * its target insert returned are the stored ones; any other epoch may hold
+   * targets already, and is read back.
+   */
+  private async storeBundleTargets(
+    input: TInput,
+    executor: DatabaseSession,
+    epochRow: TEpochRow,
+    epochInserted: boolean,
+  ): Promise<TBundle> {
+    const insertedTargets = await this.options.insertTargets(
+      epochRow.id,
+      input.targets,
+      executor,
+    );
+    const storedBundle = await this.options.toStoredBundle(
+      epochRow,
+      executor,
+      epochInserted ? (insertedTargets ?? undefined) : undefined,
+    );
     if (
       !targetEnvelopeBundlesEqual(
         storedBundle.targets,
@@ -133,21 +162,48 @@ class ContentKeyStore<
     return storedBundle;
   }
 
+  /**
+   * The first bundle of an identifier this transaction inserted (see
+   * `ContentKeyStoreCarriedState.identifierInserted`): planned against
+   * nothing stored and inserted, without the latest-epoch read. Null when
+   * the epoch insert meets a row after all; the caller then takes the
+   * ordinary path, which reads and reconciles it as it always did.
+   */
+  private async createFirstBundle(
+    input: TInput,
+    executor: DatabaseSession,
+    currentTargets: TCurrentTargets,
+  ): Promise<TBundle | null> {
+    this.options.prepareStore({ currentTargets, input, latestBundle: null });
+    const epochRow = await this.options.insertEpochRow(input, executor);
+    return epochRow
+      ? this.storeBundleTargets(input, executor, epochRow, true)
+      : null;
+  }
+
   async storeInTransaction(
     input: TInput,
     executor: DatabaseTransaction,
-    createdBundle?: TBundle,
+    carried: ContentKeyStoreCarriedState<TBundle> = {},
   ): Promise<TBundle & { readonly currentTargets: TCurrentTargets }> {
     const identifier = this.options.getIdentifier(input);
     const currentTargets = await this.options.validateCurrentTargets(
       input,
       executor,
     );
+    if (carried.identifierInserted) {
+      const firstBundle = await this.createFirstBundle(
+        input,
+        executor,
+        currentTargets,
+      );
+      if (firstBundle) return { ...firstBundle, currentTargets };
+    }
     const { existingBundle, latestBundle } = await this.loadStoreBundles(
       identifier,
       input.contentKeyEpoch,
       executor,
-      createdBundle,
+      carried.createdBundle,
     );
     const preparation = this.options.prepareStore({
       currentTargets,

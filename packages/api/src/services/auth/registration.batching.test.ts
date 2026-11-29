@@ -112,10 +112,12 @@ for (const full of [false, true]) {
     );
     // Measured on PGlite. 324 / 174 while each stored manifest was read back
     // by hash for its verification marker, 314 / 170 while a principal state
-    // insert forgot every locked principal's current state, and 307 / 163
-    // while the founder's identity row was read once per policy check.
+    // insert forgot every locked principal's current state, 307 / 163 while
+    // the founder's identity row was read once per policy check, and
+    // 300 / 156 while each seeded document's create re-read its stored head,
+    // its absent latest epoch, and the bundle targets it had inserted.
     expect(counter.statements).toBeLessThanOrEqual(
-      (full ? 300 : 156) + (getDefaultApiDatabaseKind() === "postgres" ? 2 : 0),
+      (full ? 282 : 150) + (getDefaultApiDatabaseKind() === "postgres" ? 2 : 0),
     );
   });
 }

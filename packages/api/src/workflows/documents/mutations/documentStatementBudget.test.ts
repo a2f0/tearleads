@@ -105,7 +105,9 @@ test("document create, sync write, and sync pull stay within their statement bud
   // write measured 34 before its peer-ownership read, and 35 before it
   // counted the updates through its pull's bound for the processed cursor; a
   // write that claims a new peer adds one insert. The create measured 28
-  // while it read its stored manifest back for the verification marker.
+  // while it read its stored manifest back for the verification marker, and
+  // 27 while it re-read its stored head, its absent latest epoch, and the
+  // bundle targets it had inserted.
   console.info(
     "locked-head-create-baseline",
     JSON.stringify({
@@ -115,7 +117,7 @@ test("document create, sync write, and sync pull stay within their statement bud
     }),
   );
   expect(create.statements).toBeLessThanOrEqual(
-    27 + (getDefaultApiDatabaseKind() === "postgres" ? 2 : 0),
+    24 + (getDefaultApiDatabaseKind() === "postgres" ? 2 : 0),
   );
   expect(write.statements).toBeLessThanOrEqual(
     36 + (getDefaultApiDatabaseKind() === "postgres" ? 2 : 0),
@@ -220,9 +222,10 @@ test("a seeded document create stays within its statement budget", async () => {
   // Reuse the create frontier, strict targets and stored bundle, not access or
   // signature checks. The public seed already touched its containers once.
   // A new document has no committed peers to read. Measured on PGlite: 37
-  // while the create read its stored manifest back for the marker.
+  // while the create read its stored manifest back for the marker, and 36
+  // while it re-read its stored head, latest epoch, and inserted targets.
   expect(seeded.statements).toBeLessThanOrEqual(
-    36 + (getDefaultApiDatabaseKind() === "postgres" ? 2 : 0),
+    33 + (getDefaultApiDatabaseKind() === "postgres" ? 2 : 0),
   );
 }, 30_000);
 

@@ -10,6 +10,16 @@ import {
   sortTargetEnvelopes,
 } from "./documentContentKeyTargets";
 
+/** A stored target envelope, as a read or an insert's `RETURNING` selects it. */
+export const documentContentKeyTargetColumns = {
+  containerId: documentContentKeyTargets.containerId,
+  containerManifestHash: documentContentKeyTargets.containerManifestHash,
+  containerKeyEpochId: documentContentKeyTargets.containerKeyEpochId,
+  containerKeyEpoch: documentContentKeyTargets.containerKeyEpoch,
+  wrappedKey: documentContentKeyTargets.wrappedKey,
+  wrappingMetadata: documentContentKeyTargets.wrappingMetadata,
+};
+
 export async function loadDocumentContentKeyEpochRow(
   documentId: string,
   contentKeyEpoch: number,
@@ -51,14 +61,7 @@ export async function loadDocumentContentKeyBundle(
   const rows = await executor
     .select({
       epoch: documentContentKeyEpochs,
-      target: {
-        containerId: documentContentKeyTargets.containerId,
-        containerManifestHash: documentContentKeyTargets.containerManifestHash,
-        containerKeyEpochId: documentContentKeyTargets.containerKeyEpochId,
-        containerKeyEpoch: documentContentKeyTargets.containerKeyEpoch,
-        wrappedKey: documentContentKeyTargets.wrappedKey,
-        wrappingMetadata: documentContentKeyTargets.wrappingMetadata,
-      },
+      target: documentContentKeyTargetColumns,
     })
     .from(documentContentKeyEpochs)
     .leftJoin(
@@ -93,14 +96,7 @@ async function listDocumentContentKeyTargetRows(
   executor: DatabaseSession,
 ): Promise<DocumentContentKeyTargetEnvelope[]> {
   const rows = await executor
-    .select({
-      containerId: documentContentKeyTargets.containerId,
-      containerManifestHash: documentContentKeyTargets.containerManifestHash,
-      containerKeyEpochId: documentContentKeyTargets.containerKeyEpochId,
-      containerKeyEpoch: documentContentKeyTargets.containerKeyEpoch,
-      wrappedKey: documentContentKeyTargets.wrappedKey,
-      wrappingMetadata: documentContentKeyTargets.wrappingMetadata,
-    })
+    .select(documentContentKeyTargetColumns)
     .from(documentContentKeyTargets)
     .where(
       eq(
@@ -112,9 +108,11 @@ async function listDocumentContentKeyTargetRows(
   return sortTargetEnvelopes(rows);
 }
 
+/** `storedTargets` are the epoch's target rows when the caller holds them all. */
 export async function toStoredBundle(
   row: typeof documentContentKeyEpochs.$inferSelect,
   executor: DatabaseSession,
+  storedTargets?: readonly DocumentContentKeyTargetEnvelope[],
 ): Promise<StoredDocumentContentKeyBundle> {
   return {
     documentId: row.documentId,
@@ -122,6 +120,8 @@ export async function toStoredBundle(
     contentKeyEpoch: row.contentKeyEpoch,
     linkSetManifestHash: row.linkSetManifestHash,
     targetHash: row.targetHash,
-    targets: await listDocumentContentKeyTargetRows(row.id, executor),
+    targets: storedTargets
+      ? sortTargetEnvelopes(storedTargets)
+      : await listDocumentContentKeyTargetRows(row.id, executor),
   };
 }

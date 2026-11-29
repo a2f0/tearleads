@@ -178,6 +178,7 @@ async function validateCurrentTargetsForBundle(
       {
         documentId: input.documentId,
         expectedTargetHash: input.targetHash,
+        storedLinkSetHead: input.storedLinkSetHead,
       },
       executor,
       input.resolvedTargets,
@@ -315,13 +316,13 @@ export async function storeDocumentContentKeyBundleInTransaction(
   executor: DatabaseTransaction,
 ): Promise<StoredDocumentContentKeyBundleWithTargets> {
   return assertStoredCommitmentMatches(
-    await documentContentKeyStore.storeInTransaction(
-      input,
-      executor,
-      input.createdBundle?.documentId === input.documentId
-        ? input.createdBundle
-        : undefined,
-    ),
+    await documentContentKeyStore.storeInTransaction(input, executor, {
+      createdBundle:
+        input.createdBundle?.documentId === input.documentId
+          ? input.createdBundle
+          : undefined,
+      identifierInserted: input.documentInsertedInTransaction,
+    }),
     input,
   );
 }
