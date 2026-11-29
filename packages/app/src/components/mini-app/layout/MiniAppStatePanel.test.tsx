@@ -106,6 +106,8 @@ test("onboarding step panel min-height outranks MiniAppStatePanel in either styl
     if (!panel) {
       throw new Error("Expected onboarding step panel.");
     }
-    expect(getComputedStyle(panel).minHeight).toBe("max(100%, 480px)");
+    // Avoid pinning happy-dom's exact rem-to-px conversion of `30rem`: assert
+    // that the onboarding rule's `max(100%, ...)` won over the base `100%`.
+    expect(getComputedStyle(panel).minHeight).toMatch(/^max\(100%,/u);
   }
 });
