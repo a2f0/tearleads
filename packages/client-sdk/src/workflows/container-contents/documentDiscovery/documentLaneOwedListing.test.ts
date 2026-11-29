@@ -43,7 +43,10 @@ function lane(
     ...nullContainerDocumentWatermarks,
     containerId,
     replaceDocumentLinksBatch: async () => {},
-    upsertDiscoveredDocuments: async () => [],
+    upsertDiscoveredDocuments: async () => ({
+      deferredDocumentIds: new Set(),
+      summaries: [],
+    }),
     ...overrides,
   } as ContainerDocumentDiscoveryLane;
 }

@@ -12,6 +12,7 @@ import type {
   DocumentSummary,
 } from "../../../data/documents/documentSummary";
 import type { DiscoveredDocumentCandidate } from "../../../data/persistence/documents/documentDiscoveryEvidencePersistence";
+import type { UpsertedDiscoveredDocuments } from "../../../data/persistence/documents/documentsPersistence";
 import type { ListedDocumentHead } from "../../documents";
 
 export interface ListedContainerDocument {
@@ -234,7 +235,7 @@ export interface DiscoverContainerDocumentsOptions
   upsertDiscoveredDocuments: (
     inputs: ReadonlyArray<DiscoveredDocumentInput>,
     stillCurrent: () => Promise<boolean>,
-  ) => Promise<ReadonlyArray<DocumentSummary>>;
+  ) => Promise<UpsertedDiscoveredDocuments>;
 }
 
 /** What one applied listing durably records for its lane. */

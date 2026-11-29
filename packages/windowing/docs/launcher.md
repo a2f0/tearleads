@@ -95,7 +95,9 @@ entries (both the tablet rail and mobile sheet). Omit it to use `title`.
 Window chrome and the routed content heading always keep `title`; app ids,
 routes, and stored desktop positions do not change. Hosts building a start
 menu from the definition should use `app.iconLabel ?? app.title` for each
-item's `label`, as Tearleads' start and desktop context menus do.
+item's `label`, as Tearleads' start and desktop context menus do. Each app can
+also declare `keyboardShortcuts` so `KeyboardShortcutsButton` highlights them
+automatically while that app is active.
 
 `LauncherNavigationProvider` takes the definition and a `NavigationMode`, and
 goes inside a `WindowStateProvider`. In `windowed` mode

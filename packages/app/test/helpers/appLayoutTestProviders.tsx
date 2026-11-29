@@ -1,5 +1,9 @@
-import { SystemTrayProvider } from "@tearleads/windowing";
+import {
+  KeyboardShortcutsProvider,
+  SystemTrayProvider,
+} from "@tearleads/windowing";
 import type { PropsWithChildren, ReactNode } from "react";
+import { APP_KEYBOARD_SHORTCUTS } from "../../src/components/mini-app/keyboard/appKeyboardShortcuts";
 import {
   LegalTermsAgreementContext,
   type LegalTermsAgreementStore,
@@ -8,9 +12,10 @@ import { DeveloperModeProvider } from "../../src/providers/developer-mode/Develo
 import { TRAY_APPS } from "../../src/tray-apps/registry";
 
 /**
- * Mirrors production composition: Layout mounts the system tray's provider and
- * the developer-mode provider above every Pane, so a pane rendered on its own
- * shows the same tray apps and developer mode.
+ * Mirrors production composition: Layout mounts the system tray's provider,
+ * keyboard shortcuts provider, and the developer-mode provider above every
+ * Pane, so a pane rendered on its own shows the same tray apps and developer
+ * mode.
  *
  * `legalTermsAgreement` stands in for the page's agreement, which the suite
  * has already given (see happydom.ts), so a test can start before it.
@@ -33,7 +38,9 @@ export function AppLayoutTestProviders({
   }
   return (
     <SystemTrayProvider definition={TRAY_APPS} storageKey="test.tray.disabled">
-      {tree}
+      <KeyboardShortcutsProvider definition={APP_KEYBOARD_SHORTCUTS}>
+        {tree}
+      </KeyboardShortcutsProvider>
     </SystemTrayProvider>
   );
 }

@@ -8,6 +8,9 @@ export type {
   WindowStateData,
 } from "./types";
 export { useWindowActions } from "./useWindowActions";
-export { useWindowStateData } from "./useWindowStateData";
+export {
+  useOptionalWindowStateData,
+  useWindowStateData,
+} from "./useWindowStateData";
 export { findTopWindow } from "./util";
 export { WindowStateProvider } from "./WindowStateProvider";

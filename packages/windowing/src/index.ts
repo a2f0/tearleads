@@ -33,6 +33,32 @@ export {
 } from "./icons/WindowingIcons";
 export type { WindowingIcon, WindowingIconProps } from "./icons/windowingIcon";
 export {
+  KeyboardShortcutsButton,
+  type KeyboardShortcutsButtonProps,
+} from "./keyboard/KeyboardShortcutsButton";
+export {
+  KeyboardShortcutsPanel,
+  type KeyboardShortcutsPanelProps,
+} from "./keyboard/KeyboardShortcutsPanel";
+export {
+  KeyboardShortcutsProvider,
+  useKeyboardShortcuts,
+  useOptionalKeyboardShortcuts,
+} from "./keyboard/KeyboardShortcutsProvider";
+export {
+  type ActiveKeyboardShortcutsApp,
+  formatKeyboardShortcutKey,
+  type KeyboardShortcutChord,
+  type KeyboardShortcutEntry,
+  type KeyboardShortcutKeyDisplay,
+  type KeyboardShortcutSection,
+  type KeyboardShortcutsDefinition,
+  resolveKeyboardShortcutSections,
+  WINDOWING_CHROME_SHORTCUT_SECTION,
+  WINDOWING_KEYBOARD_SHORTCUTS,
+  WINDOWING_PANE_SHORTCUT_SECTION,
+} from "./keyboard/keyboardShortcuts";
+export {
   findTabbableElements,
   focusPaneTarget,
   focusSiblingPane,

@@ -5,6 +5,10 @@ import {
   type ExecSql,
 } from "../../../workflows/container-contents/containerPersistence";
 import { hasStartupDocumentSyncWork } from "../../../workflows/container-contents/documentPriming";
+import {
+  acknowledgedRootNeedsVerification,
+  sessionRootChildLaneNeedsVerification,
+} from "../../../workflows/container-contents/remoteHydration";
 import { isDatabaseUnavailableError } from "../../../workflows/container-contents/syncLane";
 
 const STARTUP_REMOTE_HYDRATION_FRESH_MS = 15 * 60_000;
@@ -16,13 +20,21 @@ interface StartupHydrationState {
     {
       container: {
         metadataDocumentId?: string | null | undefined;
+        organizationId?: string | null | undefined;
         parentId: string | null;
+        systemSlot?: string | null | undefined;
       };
     }
   >;
   rootLaneHydrated: boolean;
   runtime: {
-    auth: { isAuthenticated: boolean; organizationId?: string | null };
+    auth: {
+      defaultOrganizationId?: string | null | undefined;
+      isAuthenticated: boolean;
+      organizationId?: string | null;
+      rootContainerId?: string | null | undefined;
+      userId?: string | null | undefined;
+    };
     infra: { execSql: ExecSql };
     state: { containerId: string | null; online: boolean };
   };
@@ -64,12 +76,26 @@ async function getStaleStartupRemoteHydrationParentIds(
   }
   const nowMs = Date.now();
   const rootCheckRecord = checkRecords[0];
-  state.rootLaneHydrated = rootCheckRecord
-    ? isFreshStartupRemoteHydrationCheck(rootCheckRecord.checkedAt, nowMs)
-    : false;
+  const needsRootVerification = acknowledgedRootNeedsVerification(state);
+  const childVerificationRootId = sessionRootChildLaneNeedsVerification(state);
+  state.rootLaneHydrated =
+    !needsRootVerification &&
+    Boolean(
+      rootCheckRecord &&
+        isFreshStartupRemoteHydrationCheck(rootCheckRecord.checkedAt, nowMs),
+    );
   const hydrateUnmarkedRoot = shouldHydrateUnmarkedStartupRoot(state);
 
-  return parentIds.filter((_, index) => {
+  return parentIds.filter((parentId, index) => {
+    if (index === 0 && needsRootVerification) {
+      return true;
+    }
+    if (
+      childVerificationRootId !== null &&
+      parentId === childVerificationRootId
+    ) {
+      return true;
+    }
     const checkRecord = checkRecords[index];
     if (!checkRecord) {
       return hydrateUnmarkedRoot && index === 0;

@@ -9,7 +9,7 @@ import {
 import { ContainerDocumentTombstoneHoldRepository } from "../../../data/persistence/documents/containerDocumentTombstoneHoldRepository";
 import {
   applyContainerDocumentTombstones,
-  upsertDiscoveredDocuments,
+  upsertDiscoveredDocumentsWithDeferredIds,
 } from "../../../data/persistence/documents/documentsPersistence";
 import { runSerializedSqlMutation } from "../../../data/sqlite/sqlExec";
 import type { ExecSql } from "../../../data/sqlite/sqlSchema";
@@ -135,8 +135,9 @@ export function guardDocumentDiscoveryWrites(input: {
       ),
     upsertDiscoveredDocuments: (inputs, stillCurrent) =>
       whileCurrent(
-        [],
-        (lockedExecSql) => upsertDiscoveredDocuments(lockedExecSql, inputs),
+        { deferredDocumentIds: new Set<string>(), summaries: [] },
+        (lockedExecSql) =>
+          upsertDiscoveredDocumentsWithDeferredIds(lockedExecSql, inputs),
         stillCurrent,
       ),
     async verifyDiscoveredDocuments(...args) {

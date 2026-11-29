@@ -9,7 +9,10 @@ import type {
 } from "../../../workflows/container-contents/documentQueries/types";
 import type { StaleRootRecoveryStatus } from "../../../workflows/container-contents/recovery/staleRootRecovery";
 import { recoverStaleSessionRoot } from "../../../workflows/container-contents/recovery/staleRootRecovery";
-import type { ContainerState } from "../../../workflows/container-contents/remoteHydration";
+import {
+  type ContainerState,
+  checkLocalRootReconciliationTargetSync,
+} from "../../../workflows/container-contents/remoteHydration";
 import {
   type ContainerContentsStoreWorkflowRuntime,
   createContainerContentsDocumentsRuntime,
@@ -139,6 +142,33 @@ function logStaleRootRecoveryResult(
   }
 }
 
+function handleStaleRootRecoveryError(input: {
+  readonly error: unknown;
+  readonly runtime: DocumentRecoveryStoreState["runtime"];
+  readonly state: DocumentRecoveryStoreState;
+}): StaleRootRecoveryStatus {
+  const { error, runtime, state } = input;
+  const message = `${getContainerContentsStoreLogLabel(state)}: stale root recovery failed`;
+  if (state.runtime.util.logError) {
+    state.runtime.util.logError(message, error);
+  } else {
+    state.runtime.util.log(message);
+  }
+  const rootId = runtime.auth.rootContainerId;
+  const targetRoot = rootId ? state.containersById.get(rootId) : undefined;
+  if (
+    targetRoot &&
+    checkLocalRootReconciliationTargetSync({
+      remoteRootState: targetRoot,
+      state,
+    }) === "rejected"
+  ) {
+    rejectedAdoptionRuntime.set(state, runtime);
+    return "unverified-target";
+  }
+  return "not-needed";
+}
+
 export async function recoverStoreStaleRoot(
   state: DocumentRecoveryStoreState,
   isCurrent: () => boolean = () => true,
@@ -161,19 +191,16 @@ export async function recoverStoreStaleRoot(
     if (isDatabaseUnavailableError(error)) {
       throw error;
     }
-    const message = `${getContainerContentsStoreLogLabel(state)}: stale root recovery failed`;
-    if (state.runtime.util.logError) {
-      state.runtime.util.logError(message, error);
-    } else {
-      state.runtime.util.log(message);
-    }
-    return "not-needed";
+    return handleStaleRootRecoveryError({ error, runtime, state });
   }
   if (!isCurrent()) {
     return "context-changed";
   }
   logStaleRootRecoveryResult(state, runtime, result);
-  if (result.status === "context-changed") {
+  if (
+    result.status === "context-changed" ||
+    result.status === "unverified-target"
+  ) {
     rejectedAdoptionRuntime.set(state, runtime);
   } else {
     rejectedAdoptionRuntime.delete(state);

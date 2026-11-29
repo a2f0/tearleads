@@ -10,6 +10,7 @@ import type {
 } from "react";
 import {
   getMiniAppTableSortAria,
+  MINI_APP_TABLE_DATE_COLUMN_WIDTH,
   type MiniAppColumnMenuOption,
   MiniAppRowActionsButton,
   MiniAppTableCell,
@@ -35,12 +36,6 @@ import {
 } from "./itemVisual";
 import { ObjectSyncStateBadge } from "./ObjectSyncStateBadge";
 import "./ExplorerItemList.css";
-
-// Fits the longest date the list formats ("Sep 30, 2026, 12:59 PM", 22
-// characters) on one line: the name column takes the table's slack, so a date
-// column is drawn at exactly this width and has no spare room to borrow.
-const SHARED_DATE_COLUMN_WIDTH =
-  "calc(13.5 * var(--font-size-sm) + 2 * var(--space-sm))";
 
 function getSharedItemColumnLabel(id: SharedItemColumnId): string {
   switch (id) {
@@ -114,7 +109,7 @@ function buildSharedItemColumn(
         id,
         header: sortableHeader("created", SHARED_ITEM_LABELS.dateCreatedColumn),
         resizeLabel: SHARED_ITEM_LABELS.dateCreatedColumn,
-        width: SHARED_DATE_COLUMN_WIDTH,
+        width: MINI_APP_TABLE_DATE_COLUMN_WIDTH,
       };
     case "modified":
       return {
@@ -125,7 +120,7 @@ function buildSharedItemColumn(
           SHARED_ITEM_LABELS.dateModifiedColumn,
         ),
         resizeLabel: SHARED_ITEM_LABELS.dateModifiedColumn,
-        width: SHARED_DATE_COLUMN_WIDTH,
+        width: MINI_APP_TABLE_DATE_COLUMN_WIDTH,
       };
     case "sync":
       return {

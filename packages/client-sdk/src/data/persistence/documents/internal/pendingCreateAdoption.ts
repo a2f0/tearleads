@@ -13,23 +13,27 @@ import {
 } from "./documentProjectionRows";
 
 /**
- * Maps the stable remote document id each pending-create row would have sent
- * to that row's localId. A remote create derives its document id from the
- * stable localId (deriveStableDocumentId), so when discovery lists a document
- * whose create this client committed but never saw the response for (e.g. a
- * reload mid-bootstrap), the orphaned row is recognizable by re-deriving the
- * id. Without this, discovery would mint a second row under localId=documentId
- * and the replayed create would adopt the same remote document onto the
- * original row — two local rows for one remote document.
- * This lookup prevents duplicates; discovery cannot authorize adoption. The
- * create retry must verify its signed container and organization scope first.
+ * Maps the exact remote document id that each unsynced local document
+ * (`documentId IS NULL`) will adopt onto to that row's `localId`, matching
+ * `syncShared.ts` (`recoveryDocumentId ?? deriveStableDocumentId(localId)`):
+ * - When `recoveryDocumentId` is set (after a remote reset cleared server
+ *   identity), discovery defers that former remote id to signed recovery
+ *   instead of minting a duplicate row or overwriting unsynced local content.
+ * - Otherwise, fresh local creates derive their remote document id
+ *   deterministically from `localId`.
+ *
+ * Discovery never authorizes adoption itself; the create/recovery path must
+ * verify its signed container and organization scope first.
  */
 export async function mapPendingCreateLocalIds(
   execSql: ExecSql,
 ): Promise<ReadonlyMap<string, string>> {
   const { db } = getClientSQLitePersistenceRuntime(execSql);
   const rows = await db
-    .select({ localId: documents.localId })
+    .select({
+      localId: documents.localId,
+      recoveryDocumentId: documents.recoveryDocumentId,
+    })
     .from(documents)
     .where(
       and(
@@ -38,14 +42,13 @@ export async function mapPendingCreateLocalIds(
       ),
     );
 
-  const localIdsByStableDocumentId = new Map<string, string>();
+  const localIdsByTargetDocumentId = new Map<string, string>();
   for (const row of rows) {
-    localIdsByStableDocumentId.set(
-      await deriveStableDocumentId(row.localId),
-      row.localId,
-    );
+    const targetDocumentId =
+      row.recoveryDocumentId ?? (await deriveStableDocumentId(row.localId));
+    localIdsByTargetDocumentId.set(targetDocumentId, row.localId);
   }
-  return localIdsByStableDocumentId;
+  return localIdsByTargetDocumentId;
 }
 
 export async function loadPendingCreateSummary(

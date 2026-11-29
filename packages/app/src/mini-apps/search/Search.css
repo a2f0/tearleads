@@ -121,6 +121,7 @@
 .search-result-row-button {
   display: block;
   width: 100%;
+  min-width: 0;
   padding: 0;
   border: none;
   background: transparent;
@@ -187,7 +188,12 @@
   max-width: 100%;
 }
 
+.search-result-folder > svg {
+  flex: 0 0 auto;
+}
+
 .search-result-folder-path {
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;

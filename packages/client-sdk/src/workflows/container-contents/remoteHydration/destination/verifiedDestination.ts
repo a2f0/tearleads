@@ -15,18 +15,17 @@ import {
 import { openPrincipalPolicyBundleReader } from "../../../../data/persistence/principalPolicy/principalPolicyBundleRepository";
 import {
   isKeyingVerificationError,
-  reportKeyingVerificationErrorInCauseChain,
   runWithSecurityIncidentReporting,
 } from "../../../../data/shared/securityIncidents";
-import type {
-  ContainerState,
-  RemoteContainer,
-  RemoteContainerHydrationState,
-} from "../types";
+import type { RemoteContainer, RemoteContainerHydrationState } from "../types";
 import type { PrefetchedDestinationProjection } from "./destinationPrefetch";
 import {
+  assertVerifiedSessionRootRole,
   cachedDestinationRole,
+  captureSessionRoleResetEpoch,
   type DestinationRole,
+  needsDurableSessionRolePersist,
+  persistVerifiedSessionRole,
   rememberDestinationRole,
 } from "./destinationRoleCache";
 import { resolveWithMetadataRootReload } from "./destinationRootReload";
@@ -79,6 +78,7 @@ async function destinationRoleFromPath(input: {
       createSignerUserId: created.event.event.signerUserId,
       rootContainerId: rootCreated.state.containerId,
       rootCreateManifestHash: rootCreated.manifestHash,
+      rootCreateSignerUserId: rootCreated.event.event.signerUserId,
       rootMetadataDocumentId: rootCreated.state.metadataDocumentId,
       metadataDocumentId: head.state.metadataDocumentId,
       ...(head.state.parentContainerId === null ||
@@ -90,32 +90,6 @@ async function destinationRoleFromPath(input: {
   };
 }
 
-/**
- * The session's root id arrives in an unsigned login response, so the root it
- * names must prove it belongs to this user: every acknowledged organization was
- * created by the session user, whose device signed the root's `container.create`.
- * A verified root created by anyone else is a substitution, never the merge
- * target for pre-login local content, whatever grants it carries. The check
- * runs on cache reuse too, since the cache is not scoped to the session user.
- */
-function assertRootCreatedBySessionUser(
-  role: DestinationRole,
-  runtime: RemoteContainerHydrationState["runtime"],
-): void {
-  if (role.systemSlot !== null) {
-    throw new KeyingVerificationError(
-      "object_mismatch",
-      "acknowledged session root cannot be a system container",
-    );
-  }
-  if (role.createSignerUserId !== runtime.auth.userId) {
-    throw new KeyingVerificationError(
-      "signer_mismatch",
-      "acknowledged session root was not created by the session user",
-    );
-  }
-}
-
 function assertAcknowledgedRootSigner(input: {
   listed: DestinationIdentity;
   role: DestinationRole;
@@ -125,7 +99,7 @@ function assertAcknowledgedRootSigner(input: {
   if (role.parentId !== null || listed.id !== runtime.auth.rootContainerId) {
     return;
   }
-  assertRootCreatedBySessionUser(role, runtime);
+  assertVerifiedSessionRootRole(role, runtime.auth.userId);
 }
 
 /**
@@ -295,6 +269,95 @@ function heldOrdinaryBindingStands(
   );
 }
 
+async function persistVerifiedSessionRoleBestEffort(input: {
+  readonly listed: RemoteContainer;
+  readonly resetEpoch: number;
+  readonly role: DestinationRole;
+  readonly runtime: RemoteContainerHydrationState["runtime"];
+}): Promise<void> {
+  const { listed, resetEpoch, role, runtime } = input;
+  const sessionUserId = runtime.auth.userId;
+  // Only persist roles created by the active session user; other users' shared
+  // roots can never satisfy the session-root check and must not grow the table.
+  if (
+    !sessionUserId ||
+    role.createSignerUserId !== sessionUserId ||
+    role.rootCreateSignerUserId !== sessionUserId
+  ) {
+    return;
+  }
+  try {
+    await persistVerifiedSessionRole(
+      runtime.infra.execSql,
+      listed,
+      role,
+      resetEpoch,
+    );
+  } catch (error) {
+    const message =
+      "Container contents: failed to persist verified session role";
+    if (runtime.util.logError) {
+      runtime.util.logError(message, error);
+    } else {
+      runtime.util.log(message);
+    }
+  }
+}
+
+async function finalizeVerifiedDestinationRole(input: {
+  readonly heldBinding: HeldContainerBinding | null;
+  readonly isCurrent?: (() => boolean) | undefined;
+  readonly listed: RemoteContainer;
+  readonly resetEpoch: number;
+  readonly resolved: NonNullable<
+    Awaited<ReturnType<typeof resolveDestinationRole>>
+  >;
+  readonly runtime: RemoteContainerHydrationState["runtime"];
+}): Promise<RemoteContainer | null> {
+  const { isCurrent, listed, resetEpoch, resolved, runtime } = input;
+  const { role, parentId } = resolved;
+  // Fresh verification checked this binding before any placement pins.
+  // A cached role still needs the held binding and replacement proof checked.
+  if (!resolved.freshlyVerified) {
+    await assertPermittedDestinationBinding({
+      stillCurrent: isCurrent,
+      heldBinding: input.heldBinding,
+      listed,
+      role,
+      runtime,
+    });
+  }
+  if (isCurrent?.() === false) return null;
+  const epochCurrent =
+    captureSessionRoleResetEpoch(
+      runtime.infra.execSql,
+      listed.organizationId,
+    ) === resetEpoch;
+  if (resolved.freshlyVerified && epochCurrent) {
+    rememberDestinationRole(runtime.infra.execSql, listed, role);
+  }
+  assertAcknowledgedRootSigner({ listed, role, runtime });
+  if (
+    epochCurrent &&
+    (resolved.freshlyVerified ||
+      needsDurableSessionRolePersist(runtime.infra.execSql, listed, role))
+  ) {
+    await persistVerifiedSessionRoleBestEffort({
+      listed,
+      resetEpoch,
+      role,
+      runtime,
+    });
+  }
+  if (isCurrent?.() === false) return null;
+  return {
+    ...listed,
+    metadataDocumentId: role.metadataDocumentId,
+    parentId: parentId === undefined ? listed.parentId : parentId,
+    systemSlot: role.systemSlot,
+  };
+}
+
 /**
  * Listing hints never establish a metadata target or a system/root role, and a
  * held folder keeps its organization and metadata target unless its own user
@@ -321,6 +384,10 @@ export async function verifyRemoteContainerDestination(
       }
       if (input.refresh)
         runtime.apiClient.evictContainerWriterProjection(listed.id);
+      const resetEpoch = captureSessionRoleResetEpoch(
+        runtime.infra.execSql,
+        listed.organizationId,
+      );
       // A metadata root read before a reserved-group commit is reloaded once.
       const resolved = await resolveWithMetadataRootReload(
         input,
@@ -334,92 +401,14 @@ export async function verifyRemoteContainerDestination(
         throw error;
       });
       if (!resolved || isCurrent?.() === false) return null;
-      const { role, parentId } = resolved;
-      // Fresh verification checked this binding before any placement pins.
-      // A cached role still needs the held binding and replacement proof checked.
-      if (!resolved.freshlyVerified)
-        await assertPermittedDestinationBinding({
-          stillCurrent: isCurrent,
-          heldBinding: input.heldBinding,
-          listed,
-          role,
-          runtime,
-        });
-      if (isCurrent?.() === false) return null;
-      if (resolved.freshlyVerified)
-        rememberDestinationRole(runtime.infra.execSql, listed, role);
-      assertAcknowledgedRootSigner({ listed, role, runtime });
-      return {
-        ...listed,
-        metadataDocumentId: role.metadataDocumentId,
-        parentId: parentId === undefined ? listed.parentId : parentId,
-        systemSlot: role.systemSlot,
-      };
+      return finalizeVerifiedDestinationRole({
+        heldBinding: input.heldBinding,
+        isCurrent,
+        listed,
+        resetEpoch,
+        resolved,
+        runtime,
+      });
     },
   );
-}
-
-/** The root the unsigned login answer named, in the expected organization. */
-export function isSessionRootState(
-  remoteRootState: ContainerState,
-  state: RemoteContainerHydrationState,
-): boolean {
-  const { container } = remoteRootState;
-  const { auth } = state.runtime;
-  return (
-    container.parentId === null &&
-    !container.systemSlot &&
-    container.id === auth.rootContainerId &&
-    container.organizationId === auth.organizationId
-  );
-}
-
-/**
- * Whether the session root may absorb the pre-login local roots. The unsigned
- * login answer only names the root; the merge target must also be the verified
- * root whose epoch-1 `container.create` the session user signed. A row persisted
- * earlier as an ordinary shared container (another user's root this device once
- * hydrated) never passed that check for this session, so the creator is checked
- * here, at the reconciliation boundary itself, before any local content is
- * re-parented. The role comes only from the cache remote hydration fills when
- * it verifies the destination: this gate never fetches, so a local refresh stays
- * independent of the network. Without a cached role the merge is left pending
- * (no incident) until hydration verifies the root and reconciles from the
- * cache. A different creator is a `signer_mismatch` incident and never a merge;
- * the refusal is the "no merge" outcome, so the refresh that carried it
- * completes with the local content left in place.
- */
-export async function isVerifiedLocalRootReconciliationTarget(input: {
-  remoteRootState: ContainerState;
-  state: RemoteContainerHydrationState;
-}): Promise<boolean> {
-  const { remoteRootState, state } = input;
-  const { container } = remoteRootState;
-  const runtime = state.runtime;
-  if (!isSessionRootState(remoteRootState, state)) return false;
-  const role = cachedDestinationRole(runtime.infra.execSql, container);
-  if (!role) return false;
-  try {
-    if (role.parentId !== null) {
-      throw new KeyingVerificationError(
-        "object_mismatch",
-        "session root reconciliation target is not a verified root",
-      );
-    }
-    assertRootCreatedBySessionUser(role, runtime);
-    return true;
-  } catch (error) {
-    const reported = await reportKeyingVerificationErrorInCauseChain(
-      error,
-      runtime.util.reportSecurityIncident,
-      {
-        objectId: container.id,
-        objectKind: "container",
-        operation: "container.root.reconcile",
-        organizationId: container.organizationId,
-      },
-    );
-    if (!reported) throw error;
-    return false;
-  }
 }

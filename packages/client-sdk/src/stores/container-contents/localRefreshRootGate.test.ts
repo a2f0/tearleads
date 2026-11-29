@@ -64,6 +64,7 @@ test("a local refresh leaves the root merge pending until remote hydration has c
     createSignerUserId: "user-1",
     rootContainerId: "fixture-root",
     rootCreateManifestHash: "fixture-root-genesis",
+    rootCreateSignerUserId: "user-1",
     rootMetadataDocumentId: "fixture-root-metadata",
     metadataDocumentId: "remote-root-metadata",
     parentId: null,

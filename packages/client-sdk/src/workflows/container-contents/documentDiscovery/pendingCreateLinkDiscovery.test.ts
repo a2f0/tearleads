@@ -4,7 +4,7 @@ import { deriveStableDocumentId } from "../../../data/documents/shared/stableDoc
 import { DocumentContainerProjectionRepository as Links } from "../../../data/persistence/container-contents/documentContainerProjectionPersistence";
 import {
   sqlDocumentsPersistence as documents,
-  upsertDiscoveredDocuments,
+  upsertDiscoveredDocumentsWithDeferredIds,
 } from "../../../data/persistence/documents/documentsPersistence";
 import {
   discoverContainerDocuments,
@@ -53,7 +53,7 @@ test("discovery preserves pending-create links while discovering unrelated docum
       replaceDocumentLinksBatch: (inputs) =>
         new Links(execSql).replaceDocumentLinksBatch(inputs),
       upsertDiscoveredDocuments: (inputs) =>
-        upsertDiscoveredDocuments(execSql, inputs),
+        upsertDiscoveredDocumentsWithDeferredIds(execSql, inputs),
     };
     await discoverContainerDocuments(options);
     expect(await new Links(execSql).listLinkedContainerIds(documentId)).toEqual(

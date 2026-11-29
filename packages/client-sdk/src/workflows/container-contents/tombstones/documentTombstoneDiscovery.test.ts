@@ -112,6 +112,10 @@ function discoverRealFolder(
       nextWatermark: { id: "doc", updatedAt: at },
       tombstones: input.tombstones,
     })),
+    upsertDiscoveredDocuments: async (inputs) => ({
+      deferredDocumentIds: new Set(),
+      summaries: await store.upsertDiscoveredDocuments(inputs),
+    }),
     verifyContainerDocumentTombstones: input.verify,
   });
 }

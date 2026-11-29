@@ -1,8 +1,12 @@
 import { expect, test } from "bun:test";
 import { createNativeTestExecSql } from "@tearleads/test-utils";
 import { deriveOrganizationMetadataContainerSystemSlot } from "@tearleads/validators/containerSystemSlot";
+import { loadVerifiedSessionRoles } from "../../data/persistence/container-contents/verifiedSessionRootPersistence";
 import type { ExecSql, ExecSqlClientLike } from "../../data/sqlite/sqlSchema";
-import { cachedDestinationRole } from "../container-contents/remoteHydration/destination/destinationRoleCache";
+import {
+  cachedDestinationRole,
+  clearSessionRolesForOrganization,
+} from "../container-contents/remoteHydration/destination/destinationRoleCache";
 import {
   createProvisionedContainerSeeder,
   type ProvisionedContainerSeed,
@@ -98,6 +102,7 @@ test("provisioning seeds the roles hydration would verify from signed paths", as
       createSignerUserId: userId,
       rootContainerId: "root",
       rootCreateManifestHash: "root-head",
+      rootCreateSignerUserId: userId,
       rootMetadataDocumentId: "root-metadata",
     };
     expect(role(execSql, "root")).toEqual({
@@ -119,6 +124,74 @@ test("provisioning seeds the roles hydration would verify from signed paths", as
     });
     // An ordinary parent edge can move, so it is never seeded.
     expect(role(execSql, "folder")).toBeUndefined();
+    // Only the personal root and its direct system child persist to verified_session_roots.
+    expect(
+      (await loadVerifiedSessionRoles(execSql))
+        .map((entry) => entry.containerId)
+        .sort(),
+    ).toEqual(["root", "trash"]);
+  } finally {
+    close();
+  }
+});
+
+test("provisioning durable writes respect reset-epoch fencing and isolate per-entry write errors", async () => {
+  const { execSql, close } = createNativeTestExecSql();
+  try {
+    const containers = await provisioned();
+    let inserts = 0;
+    const errors: unknown[] = [];
+    const flakyExecSql = (async (
+      sql: string,
+      bind?: Parameters<ExecSql>[1],
+      options?: { rowMode?: "object" | "array" },
+    ) => {
+      if (sql.includes('insert into "verified_session_roots"')) {
+        inserts += 1;
+        if (inserts === 1) throw new Error("transient first-entry failure");
+      }
+      return execSql(sql, bind, options);
+    }) as ExecSql;
+    await createProvisionedContainerSeeder({
+      execSqlFor: (candidate) => (candidate === database ? flakyExecSql : null),
+      logError: (_message, cause) => errors.push(cause),
+      signingFingerprint: () => fingerprint,
+    })({
+      containers,
+      database,
+      isCurrent: () => true,
+      rootContainerId: "root",
+      userId,
+    });
+    // First entry failed, second eligible entry still persisted.
+    expect(errors).toHaveLength(1);
+    expect(
+      (await loadVerifiedSessionRoles(execSql)).map(
+        (entry) => entry.containerId,
+      ),
+    ).toEqual(["trash"]);
+
+    // A remote reset landing while seeding is in flight fences durable writes.
+    const { execSql: fencedSql, close: closeFenced } =
+      createNativeTestExecSql();
+    try {
+      let resetFired = false;
+      const racingExecSql = (async (
+        sql: string,
+        bind?: Parameters<ExecSql>[1],
+        options?: { rowMode?: "object" | "array" },
+      ) => {
+        if (!resetFired && sql.includes("CREATE TABLE IF NOT EXISTS")) {
+          resetFired = true;
+          clearSessionRolesForOrganization(racingExecSql, organizationId);
+        }
+        return fencedSql(sql, bind, options);
+      }) as ExecSql;
+      await seedWith({ containers, execSql: racingExecSql });
+      expect(await loadVerifiedSessionRoles(fencedSql)).toEqual([]);
+    } finally {
+      closeFenced();
+    }
   } finally {
     close();
   }
