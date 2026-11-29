@@ -245,14 +245,14 @@ contract fields kept intact.
 
 ## Latest Reload Scaling
 
-| Docs | Folders | Reload | Reqs | Settled ms | API Stmts | Client SQL |
-| ---: | ---: | --- | ---: | ---: | ---: | ---: |
-| 10 | 1 | first | 2 | 194 | 26 | 385 |
-| 10 | 1 | settled | 1 | 111 | 17 | 91 |
-| 13 | 1 | peer-edited | 8 | 476 | 176 | 744 |
-| 100 | 10 | first | 2 | 470 | 51 | 2,578 |
-| 100 | 10 | settled | 1 | 186 | 26 | 145 |
-| 103 | 10 | peer-edited | 8 | 2,826 | 185 | 843 |
+| Docs | Folders | Reload | Reqs | Settled ms | API Stmts | Client SQL | Response B |
+| ---: | ---: | --- | ---: | ---: | ---: | ---: | ---: |
+| 10 | 1 | first | 2 | 194 | 26 | 385 | n/a |
+| 10 | 1 | settled | 1 | 111 | 17 | 91 | n/a |
+| 13 | 1 | peer-edited | 8 | 476 | 176 | 744 | n/a |
+| 100 | 10 | first | 2 | 470 | 51 | 2,578 | n/a |
+| 100 | 10 | settled | 1 | 186 | 26 | 145 | n/a |
+| 103 | 10 | peer-edited | 8 | 2,826 | 185 | 843 | n/a |
 
 ## Latest Realtime Hub Scaling
 

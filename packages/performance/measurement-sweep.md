@@ -61,7 +61,8 @@ stopped and counted as failed. Each suite leads a process group that its
 own test processes stay in, and the whole group is killed when the suite
 ends or is stopped, so nothing it started runs on into the next suite.
 Interrupting, hanging up on, or terminating the sweep kills the running
-suite's group as well.
+suite's group as well and saves no manifest: the reports of the suites that
+had finished are still under `.test_files/performance/`, to pass by flag.
 
 `perf:epoch record --sweep <manifest>` records the eight reports of one
 snapshot: each from the manifest unless a flag (`--plans <path>`) names it.

@@ -132,8 +132,9 @@ test("a timeout kills a suite, its test process, and what the test started", asy
     command: [await nestedSuite(root, pidFile, "await Bun.sleep(120_000);")],
     env: process.env,
     log: resolve(root, "run.log"),
-    // Long enough for a busy machine to start two Bun processes.
-    timeoutMs: 6_000,
+    // Long enough for a loaded runner to start two Bun processes and
+    // write the pid file before the kill this test is about.
+    timeoutMs: 20_000,
   });
 
   expect(result.timedOut).toBe(true);
@@ -141,7 +142,7 @@ test("a timeout kills a suite, its test process, and what the test started", asy
   const childPid = await readPid(pidFile);
   expect(childPid).toBeGreaterThan(0);
   expect(await eventually(() => !isAlive(childPid))).toBe(true);
-}, 30_000);
+}, 60_000);
 
 test("a suite that exits leaves nothing it started running", async () => {
   const root = await packageWith();
@@ -197,12 +198,19 @@ test.each([
       { stdin: "ignore", stdout: "ignore", stderr: "ignore" },
     );
 
-    const childPid = await readPid(pidFile);
-    expect(childPid).toBeGreaterThan(0);
-    runner.kill(signal);
+    let childPid = 0;
+    try {
+      childPid = await readPid(pidFile);
+      expect(childPid).toBeGreaterThan(0);
+      runner.kill(signal);
 
-    expect(await runner.exited).toBe(exitCode);
-    expect(await eventually(() => !isAlive(childPid))).toBe(true);
+      expect(await runner.exited).toBe(exitCode);
+      expect(await eventually(() => !isAlive(childPid))).toBe(true);
+    } finally {
+      // A failed assertion must not leave the runner or its child asleep.
+      runner.kill("SIGKILL");
+      if (childPid > 0 && isAlive(childPid)) process.kill(childPid, "SIGKILL");
+    }
   },
-  30_000,
+  60_000,
 );

@@ -257,7 +257,7 @@ the app does: it opens the device-first view, restores the session, begins a
 connect attempt, binds the view to the root, and marks the connection
 acknowledged, which starts the HTTP catch-up. That order arms the initial
 document probe, so its listing is counted. No socket is opened. The reload is
-counted until the SDK is idle and no request has moved for `--quiet-ms` (1000).
+counted until the SDK is idle and none moved for `--quiet-ms` (default 1000).
 
 Each size gets one `first` reload, the first after its notes were created,
 then `--samples` (default 3) `settled` reloads with nothing changed. Growing
@@ -272,9 +272,9 @@ against the first reload.
 | `database` | PostgreSQL traffic through the counting proxy, as in the realtime probes |
 | `localSql` | Client SQLite statement count, top normalized queries, mutation-lock waits/holds, and `EXPLAIN QUERY PLAN` scan/temp-B-tree warnings |
 
-Pass `--ack-delay-ms <ms>` to delay marking the connection acknowledged
-(exposing pre-ack startup polling), and `--peer-edits <n>` to apply `n` remote
-note edits from a second client so incremental catch-up is measured at scale.
+Pass `--ack-delay-ms <ms>` to delay marking the connection acknowledged (what
+a launch requests while its connect attempt is pending), and `--peer-edits <n>`
+to apply `n` remote note edits from a second client before a reload.
 
 Request counts should repeat on any machine; times will not, and against a
 local API with no network they are lower bounds. The app shell's own startup

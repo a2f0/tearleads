@@ -195,7 +195,12 @@ async function reportProblem(
 ): Promise<string | undefined> {
   if (suite !== "scenarios") return undefined;
   const { runs } = await loadScenarioReport(report);
-  const ran = new Set(runs.map((run) => run.scenario));
+  // The loader checks the report, not each run: skip one with no name.
+  const ran = new Set(
+    runs.flatMap((run) =>
+      typeof run.scenario === "string" ? [run.scenario] : [],
+    ),
+  );
   const core = new Set<string>(coreScenarios);
   const extra = [...ran].filter((name) => !core.has(name));
   const absent = coreScenarios.filter((name) => !ran.has(name));
