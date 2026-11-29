@@ -3,7 +3,6 @@ import type { ReactNode } from "react";
 import type { AvatarUrlById } from "../../../../document-types/shared/avatar/useAvatarUrls";
 import {
   getSharedItemDisplayName,
-  renderSharedItemRowVisual,
   renderSharedItemVisual,
   type SharedItemVisualSize,
 } from "../../../shared/explorer-items/itemVisual";
@@ -25,15 +24,4 @@ export function renderExplorerItemVisual(
   size: SharedItemVisualSize,
 ): ReactNode {
   return renderSharedItemVisual(ctx, size);
-}
-
-export function renderExplorerItemRowVisual(
-  ctx: {
-    avatarUrlByLocalId: AvatarUrlById;
-    largeRows: boolean;
-    row: ContainerItemRow;
-  },
-  size: Exclude<SharedItemVisualSize, "fill">,
-): ReactNode {
-  return renderSharedItemRowVisual(ctx, size);
 }
