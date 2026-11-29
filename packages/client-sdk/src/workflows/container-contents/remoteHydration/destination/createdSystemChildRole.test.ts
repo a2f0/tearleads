@@ -138,10 +138,83 @@ test("seedCreatedSystemChildRole skips unverified or foreign-created parents and
     });
     expect(await loadVerifiedSessionRoles(db.execSql)).toEqual([]);
 
-    // Non-current caller skips persistence after reset.
+    // Non-epoch-1 or manifest-hash mismatch skips seeding.
     clearSessionRolesForOrganization(db.execSql, ORG_ID);
     rememberDestinationRole(
       db.execSql,
+      { id: ROOT_ID, organizationId: ORG_ID },
+      {
+        createSignerUserId: "user-1",
+        metadataDocumentId: "root-meta",
+        parentId: null,
+        rootContainerId: ROOT_ID,
+        rootCreateManifestHash: "root-genesis",
+        rootCreateSignerUserId: "user-1",
+        rootMetadataDocumentId: "root-meta",
+        systemSlot: null,
+      },
+    );
+    await seedCreatedSystemChildRole({
+      child: {
+        acknowledgedManifestHash: "hash-a",
+        containerId: CHILD_ID,
+        epoch: 2,
+        manifestHash: "hash-a",
+        metadataDocumentId: "trash-meta",
+        organizationId: ORG_ID,
+        parentContainerId: ROOT_ID,
+        signerUserId: "user-1",
+        systemSlot: SLOT,
+      },
+      execSql: db.execSql,
+    });
+    await seedCreatedSystemChildRole({
+      child: {
+        acknowledgedManifestHash: "hash-other",
+        containerId: CHILD_ID,
+        epoch: 1,
+        manifestHash: "hash-a",
+        metadataDocumentId: "trash-meta",
+        organizationId: ORG_ID,
+        parentContainerId: ROOT_ID,
+        signerUserId: "user-1",
+        systemSlot: SLOT,
+      },
+      execSql: db.execSql,
+    });
+    expect(await loadVerifiedSessionRoles(db.execSql)).toEqual([]);
+
+    // Non-current caller skips persistence.
+    await seedCreatedSystemChildRole({
+      child: {
+        containerId: CHILD_ID,
+        metadataDocumentId: "trash-meta",
+        organizationId: ORG_ID,
+        parentContainerId: ROOT_ID,
+        signerUserId: "user-1",
+        systemSlot: SLOT,
+      },
+      execSql: db.execSql,
+      isCurrent: () => false,
+    });
+    expect(await loadVerifiedSessionRoles(db.execSql)).toEqual([]);
+
+    // Concurrent org reset epoch mid-write fences durable persistence so stale
+    // writes never resurrect purged roles.
+    let resetTriggered = false;
+    const racingExecSql = ((
+      sql: string,
+      bind?: Parameters<typeof db.execSql>[1],
+      options?: Parameters<typeof db.execSql>[2],
+    ) => {
+      if (!resetTriggered && sql.includes("verified_session_roots")) {
+        resetTriggered = true;
+        clearSessionRolesForOrganization(racingExecSql, ORG_ID);
+      }
+      return db.execSql(sql, bind, options);
+    }) as typeof db.execSql;
+    rememberDestinationRole(
+      racingExecSql,
       { id: ROOT_ID, organizationId: ORG_ID },
       {
         createSignerUserId: "user-1",
@@ -163,10 +236,15 @@ test("seedCreatedSystemChildRole skips unverified or foreign-created parents and
         signerUserId: "user-1",
         systemSlot: SLOT,
       },
-      execSql: db.execSql,
-      isCurrent: () => false,
+      execSql: racingExecSql,
     });
-    expect(await loadVerifiedSessionRoles(db.execSql)).toEqual([]);
+    expect(
+      isVerifiedSessionSystemContainer(
+        racingExecSql,
+        { id: CHILD_ID, organizationId: ORG_ID },
+        { expectedRootId: ROOT_ID, expectedSlot: SLOT, userId: "user-1" },
+      ),
+    ).toBe(false);
   } finally {
     db.close();
   }

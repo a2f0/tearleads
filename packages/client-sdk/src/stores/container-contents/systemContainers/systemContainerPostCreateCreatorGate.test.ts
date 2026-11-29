@@ -205,13 +205,23 @@ test("finalizeCreatedSystemContainer inserts locally without adoption when remot
   expect(
     uncachedFixture.state.containersById.has("local-system-uncached"),
   ).toBe(true);
-  // Rebasing while an uncached remote target exists must defer create-intent
-  // sync and queue child-lane verification instead of racing POST /containers.
+  // Rebasing while an uncached remote target exists retargets the create intent
+  // to the verified remote root with an awaitingParentListing hold and queues
+  // child-lane verification instead of leaving the intent on the deleted root.
   expect(uncachedFixture.saveCalls).toHaveLength(1);
   expect(
-    (uncachedFixture.saveCalls[0]?.options as { createIntent?: unknown })
-      ?.createIntent,
-  ).toBeUndefined();
+    (
+      uncachedFixture.saveCalls[0]?.options as {
+        createIntent?: {
+          awaitParentListing?: boolean;
+          parentContainerId?: string;
+        };
+      }
+    )?.createIntent,
+  ).toEqual({
+    awaitParentListing: true,
+    parentContainerId: ROOT_ID,
+  });
   expect(uncachedFixture.getScheduleSyncCalls()).toBe(0);
   expect(
     uncachedFixture.state.containerParentIdsNeedingHydration.has(ROOT_ID),

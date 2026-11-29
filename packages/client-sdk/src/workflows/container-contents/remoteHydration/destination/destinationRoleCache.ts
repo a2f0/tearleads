@@ -25,11 +25,14 @@ export interface DestinationRole
 
 /**
  * Durable verified creator record hydrated from `verified_session_roots`.
- * Consulted by local root/system destination lookups (`findRootContainerState`
- * / `findSystemContainerStateForRoot`) on cold start and until the first
- * online hydration verifies the container live; `resolveDestinationRole` never
- * reads it, so online hydration always runs full topology, authority, and
- * lineage checks after a restart.
+ * Written exclusively after full cryptographic destination verification, local
+ * provisioning acknowledgement, or locally-signed system-child creation, and
+ * consulted by cold-start destination lookups (`findRootContainerState` /
+ * `lookupSystemContainerStateForRoot`) and post-merge same-org system folds so
+ * unchanged watermarked roots and system children keep offline access across
+ * restarts without forcing full re-listings (pre-auth merges and stale-root
+ * recovery still require a live in-memory verified role; `resolveDestinationRole`
+ * never reads it).
  */
 interface DurableSessionRole {
   readonly createSignerUserId: string;

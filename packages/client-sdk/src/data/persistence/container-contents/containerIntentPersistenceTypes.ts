@@ -39,6 +39,8 @@ export interface ContainerMoveIntentRecord {
 export interface ContainerCreateIntentInput {
   id?: string;
   parentContainerId: string;
+  /** The rehomed system-slot create waits for a listing of its new parent. */
+  awaitParentListing?: boolean | undefined;
 }
 
 export interface ContainerMoveIntentInput {
