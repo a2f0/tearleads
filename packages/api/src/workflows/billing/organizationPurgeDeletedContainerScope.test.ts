@@ -35,7 +35,7 @@ import { routeApp } from "../../routeApp";
 import { deleteContainer } from "../containers/deleteContainer";
 import { runStartOrganizationTrialWorkflow } from "./organizationBilling";
 
-test("personal organization purge clears and reserves deleted containers so offline owner recovery succeeds", async () => {
+test("personal organization purge clears deleted container key material while keeping its retired binding", async () => {
   const owner = createTestUser();
   await registerAndAuthenticateUsers(owner);
   const ownerOrgId = await getDefaultOrganizationId(owner.userId);
@@ -74,41 +74,43 @@ test("personal organization purge clears and reserves deleted containers so offl
     .from(containerKeyWraps)
     .where(inArray(containerKeyWraps.containerKeyEpochId, prePurgeEpochIds));
   expect(orphanedWraps).toEqual([]);
-  const orphanedBindings = await db
+  const retainedBindings = await db
     .select({ containerId: containerMetadataDocuments.containerId })
     .from(containerMetadataDocuments)
     .where(eq(containerMetadataDocuments.containerId, deletedContainerId));
-  expect(orphanedBindings).toEqual([]);
+  expect(retainedBindings).toHaveLength(1);
 
   expect(
     await reservationsOf([deletedContainerId, deletedMetadataDocumentId]),
-  ).toEqual(
-    [
-      `container:${deletedContainerId} ${owner.userId} ${ownerOrgId}`,
-      `document:${deletedMetadataDocumentId} ${owner.userId} ${ownerOrgId}`,
-    ].sort(),
-  );
+  ).toEqual([]);
 
   await replacePurgedOrganization(owner, ownerOrgId);
   const replacementRoot = await bootstrapRoot(owner);
-  const recreateBody = await buildChildCreateRequest({
-    containerId: deletedContainerId,
-    metadataDocumentId: deletedMetadataDocumentId,
-    root: replacementRoot,
-    signer: owner,
-  });
-  const recreateResp = await routeApp.request("/containers", {
-    method: "POST",
-    headers: {
-      Authorization: `Bearer ${owner.token}`,
-      "Content-Type": "application/json",
-    },
-    body: JSON.stringify(recreateBody),
-  });
-  expect(recreateResp.status).toBe(200);
+  // Both the deleted container ID and its retired metadata ID stay blocked by
+  // the retained container_metadata_documents binding.
+  for (const metadataDocumentId of [
+    deletedMetadataDocumentId,
+    crypto.randomUUID(),
+  ]) {
+    const recreateBody = await buildChildCreateRequest({
+      containerId: deletedContainerId,
+      metadataDocumentId,
+      root: replacementRoot,
+      signer: owner,
+    });
+    const recreateResp = await routeApp.request("/containers", {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${owner.token}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify(recreateBody),
+    });
+    expect(recreateResp.status).toBe(409);
+  }
 }, 60_000);
 
-test("shared organization purge clears deleted container key material and bindings without reserving ids", async () => {
+test("shared organization purge clears deleted container key material while retaining retired metadata bindings", async () => {
   const admin = createTestUser();
   await registerAndAuthenticateUsers(admin);
   const orgReq = await createOrganizationRequestBody(admin);
@@ -184,7 +186,7 @@ test("shared organization purge clears deleted container key material and bindin
       .select({ containerId: containerMetadataDocuments.containerId })
       .from(containerMetadataDocuments)
       .where(eq(containerMetadataDocuments.containerId, deletedContainerId)),
-  ).toEqual([]);
+  ).toHaveLength(1);
   expect(
     await reservationsOf([deletedContainerId, deletedMetadataDocumentId]),
   ).toEqual([]);

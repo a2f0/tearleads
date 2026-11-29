@@ -81,7 +81,7 @@ async function getStaleStartupRemoteHydrationParentIds(
     loadPendingOrganizationSyncResumeResets(
       state.runtime.infra.execSql,
       state.runtime.state.domainScope,
-    ),
+    ).catch(() => new Set<string>()),
   ]);
   if (isCurrent?.() === false) {
     return null;

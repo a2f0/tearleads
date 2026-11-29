@@ -59,8 +59,8 @@ async function loadDocumentBlobIds(
 export interface OrganizationRemotePurgeScope {
   readonly blobIds: string[];
   readonly containerIds: string[];
-  /** Live container rows deleted by the purge, for realtime access invalidations. */
-  readonly liveContainerIds?: string[] | undefined;
+  /** Live container rows deleted by the purge (excludes already-deleted containers). */
+  readonly liveContainerIds: string[];
   /** Ids with a document row, whose rows the purge deletes. */
   readonly documentIds: string[];
   /**
@@ -146,7 +146,10 @@ export async function loadOrganizationRemotePurgeScope(input: {
           eq(documentContentWriteHeaders.organizationId, input.organizationId),
         ),
     ),
-    loadContainerDocumentIds(input.executor, containerIds),
+    // Only live containers free their metadata document bindings on purge;
+    // already-deleted containers keep their retired metadata IDs permanently
+    // reserved in container_metadata_documents.
+    loadContainerDocumentIds(input.executor, liveContainerIds),
   ]);
   const candidateDocumentIds = [
     ...new Set([
@@ -174,7 +177,7 @@ export async function loadOrganizationRemotePurgeScope(input: {
   return {
     blobIds,
     containerIds,
-    liveContainerIds: [...new Set(liveContainerIds)],
+    liveContainerIds,
     documentIds,
     freedDocumentIds: candidateDocumentIds,
   };

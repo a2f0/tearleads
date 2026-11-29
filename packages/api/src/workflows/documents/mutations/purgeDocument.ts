@@ -442,9 +442,9 @@ export async function runPurgeDocumentWorkflow(
 
 /**
  * Tear down a container's own metadata document when deleting the container.
- * Bypasses `assertDocumentIsPurgeable` while keeping the binding to reserve
- * the metadata document ID until an organization purge clears it (no purge
- * tombstone; container tombstones notify peers).
+ * Bypasses `assertDocumentIsPurgeable` while keeping the binding as a
+ * permanent ID reservation (no purge tombstone; container tombstones notify
+ * peers).
  *
  * A container created via plain `/containers` has no metadata document rows, so
  * teardown only deletes document rows when present and discards any unconsumed
@@ -469,9 +469,8 @@ export async function teardownContainerMetadataDocument(input: {
     input.executor,
     "update",
   );
-  // Keep the binding while the organization remains live so a new document
-  // cannot reuse the deleted container's metadata ID; an organization purge
-  // later removes the binding alongside the container's access history.
+  // Keep the binding as a permanent ID reservation after the container row
+  // disappears. Removing it would let a new document restart this history.
 
   const [metadataDocument] = await input.executor
     .select({ id: documents.id })

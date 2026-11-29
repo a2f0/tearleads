@@ -92,7 +92,7 @@ export async function purgeClaimedOrganizationRemoteData(input: {
     });
     return {
       blobIds: scope.blobIds,
-      containerIds: scope.liveContainerIds ?? scope.containerIds,
+      containerIds: scope.liveContainerIds,
     };
   });
 }

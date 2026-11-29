@@ -38,6 +38,7 @@ test("organization purge removes only its own compound and standalone policy rec
       scope: {
         blobIds: [],
         containerIds: [],
+        liveContainerIds: [],
         documentIds: [],
         freedDocumentIds: [],
       },
