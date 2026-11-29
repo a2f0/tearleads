@@ -132,11 +132,17 @@ if (args[0] === "--check") {
   const actual = (await file.exists()) ? await file.text() : undefined;
   if (actual !== expectedSource) {
     console.error(
-      `${OUTPUT_LABEL} stale; run \`bun run generate:icons\` and commit the result.`,
+      `${OUTPUT_LABEL} stale; run \`bun run generate:icons\` to regenerate it.`,
     );
     process.exitCode = 1;
   }
 } else {
-  await Bun.write(OUTPUT_ARTIFACT, expectedSource);
-  console.log(`Generated ${OUTPUT_LABEL} (${entries.length} icons)`);
+  const file = Bun.file(OUTPUT_ARTIFACT);
+  const actual = (await file.exists()) ? await file.text() : undefined;
+  if (actual === expectedSource) {
+    console.log(`${OUTPUT_LABEL} up to date (${entries.length} icons)`);
+  } else {
+    await Bun.write(OUTPUT_ARTIFACT, expectedSource);
+    console.log(`Generated ${OUTPUT_LABEL} (${entries.length} icons)`);
+  }
 }

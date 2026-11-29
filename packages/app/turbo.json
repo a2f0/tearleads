@@ -2,9 +2,18 @@
   "$schema": "https://turborepo.com/schema.json",
   "extends": ["//"],
   "tasks": {
+    "build": {
+      "description": "Generate the bundled Phosphor regular and light icon catalog from @phosphor-icons/react.",
+      "inputs": ["scripts/generateBundledIcons.ts", "package.json"],
+      "outputs": ["src/components/icons/generatedBundledIcons.ts"]
+    },
     "test": {
       "description": "The suite boots the API in-process from its source (test/helpers/msw/), so an API change must miss this cache.",
-      "dependsOn": ["$TURBO_EXTENDS$", "@tearleads/api#runtime-sources"],
+      "dependsOn": [
+        "build",
+        "$TURBO_EXTENDS$",
+        "@tearleads/api#runtime-sources"
+      ],
       "env": ["TEARLEADS_TEST_FAST_SIGNATURES"]
     }
   }
