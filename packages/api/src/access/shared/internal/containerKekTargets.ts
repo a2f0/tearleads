@@ -57,12 +57,14 @@ export async function resolveCurrentContainerKekTargetsWithPathsMapped<
     stale: boolean,
   ) => E,
   allowHistoricalParentEpochs = false,
+  strictContainerIds?: ReadonlySet<string>,
 ): Promise<ResolvedContainerKekTargetsWithPaths> {
   try {
     return await resolveCurrentContainerKekTargetsWithPaths(
       containerIds,
       executor,
       allowHistoricalParentEpochs,
+      strictContainerIds,
     );
   } catch (error) {
     if (error instanceof ContainerKekTargetError) {
@@ -109,11 +111,34 @@ function getContainerKeyEpoch(
   return keyEpoch;
 }
 
+function expandStrictContainerClosure(
+  seedIds: ReadonlySet<string>,
+  targetByContainerId: ReadonlyMap<string, ContainerManifestTarget>,
+): Set<string> {
+  const closure = new Set<string>();
+  for (const seedId of seedIds) {
+    let current: string | null = seedId;
+    while (current !== null && !closure.has(current)) {
+      closure.add(current);
+      current = targetByContainerId.get(current)?.parentContainerId ?? null;
+    }
+  }
+  return closure;
+}
+
 function assertContainerKekParentEdgesCurrent(input: {
   readonly keyEpochById: ContainerKeyEpochById;
   readonly targetByContainerId: ReadonlyMap<string, ContainerManifestTarget>;
   readonly allowHistoricalParentEpochs: boolean;
+  readonly strictContainerIds?: ReadonlySet<string> | undefined;
 }): void {
+  const strictClosure =
+    !input.allowHistoricalParentEpochs && input.strictContainerIds
+      ? expandStrictContainerClosure(
+          input.strictContainerIds,
+          input.targetByContainerId,
+        )
+      : null;
   for (const target of input.targetByContainerId.values()) {
     const keyEpoch = getContainerKeyEpoch(target, input.keyEpochById);
 
@@ -135,11 +160,13 @@ function assertContainerKekParentEdgesCurrent(input: {
     }
 
     // Future document/blob writes must not keep using a descendant KEK that is
-    // still reachable through an older ancestor KEK. The writer projection route
-    // intentionally remains available so an authorized client can materialize a
-    // signed container.rekey repair before retrying the content write.
+    // still reachable through an older ancestor KEK. When `strictContainerIds`
+    // is scoped to the mutated document/binding, unrelated sibling bindings'
+    // retained wraps may still sit on historical parent edges without blocking
+    // this caller's write or leaking inaccessible container IDs.
     if (
       !input.allowHistoricalParentEpochs &&
+      (!strictClosure || strictClosure.has(target.containerId)) &&
       keyEpoch.parentContainerKeyEpochId !== parentTarget.containerKeyEpochId
     ) {
       throw staleContainerKekParentEdgeError(target.containerId);
@@ -188,6 +215,7 @@ async function resolveCurrentContainerKekTargetsWithPaths(
   containerIds: readonly string[],
   executor: DatabaseSession,
   allowHistoricalParentEpochs = false,
+  strictContainerIds?: ReadonlySet<string>,
 ): Promise<ResolvedContainerKekTargetsWithPaths> {
   const uniqueContainerIds = unique(containerIds);
 
@@ -209,6 +237,7 @@ async function resolveCurrentContainerKekTargetsWithPaths(
     keyEpochById,
     targetByContainerId,
     allowHistoricalParentEpochs,
+    strictContainerIds,
   });
   const historyByContainerId =
     await loadSameEpochContainerManifestBindingHistories({

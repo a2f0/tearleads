@@ -50,5 +50,6 @@ export async function verifyRetainedAttachment(
     authorization,
     binding: input.binding,
     documentId: input.expectedDocumentId,
+    writerProjection: input.writerProjection,
   });
 }

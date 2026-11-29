@@ -5,6 +5,7 @@ import {
   computeBlobAccessManifestHash,
   computeBlobContentKeyTargetHash,
   computeContentRecordNonceDomainHash,
+  KeyingVerificationError,
   makeVerifiedBlobKekTargets,
   verifyWriteHeader,
 } from "@tearleads/crypto";
@@ -54,13 +55,19 @@ async function assertBlobEncryptionMetadata(input: {
     encrypted.blobId !== expectedBlobId ||
     encrypted.contentRecordId !== expectedBlobId
   ) {
-    throw new Error("Blob encrypted bytes blob id mismatch");
+    throw new KeyingVerificationError(
+      "object_mismatch",
+      "Blob encrypted bytes blob id mismatch",
+    );
   }
   if (
     encrypted.contentKeyEpoch !== contentKeyBundle.contentKeyEpoch ||
     contentKeyBundle.blobId !== expectedBlobId
   ) {
-    throw new Error("Blob encrypted bytes content-key bundle mismatch");
+    throw new KeyingVerificationError(
+      "object_mismatch",
+      "Blob encrypted bytes content-key bundle mismatch",
+    );
   }
   await assertBlobContentKeyBundleTargetHash(contentKeyBundle);
 
@@ -74,7 +81,10 @@ async function assertBlobEncryptionMetadata(input: {
     contentRecordId: encrypted.contentRecordId,
   });
   if (encrypted.nonceDomainHash !== expectedNonceDomainHash) {
-    throw new Error("Blob encrypted bytes nonce domain mismatch");
+    throw new KeyingVerificationError(
+      "hash_mismatch",
+      "Blob encrypted bytes nonce domain mismatch",
+    );
   }
   const expectedMetadataHash = await blobContentMetadataHash({
     blobId: expectedBlobId,
@@ -84,7 +94,10 @@ async function assertBlobEncryptionMetadata(input: {
     contentKeyEpoch: encrypted.contentKeyEpoch,
   });
   if (encrypted.metadataHash !== expectedMetadataHash) {
-    throw new Error("Blob encrypted bytes metadata hash mismatch");
+    throw new KeyingVerificationError(
+      "hash_mismatch",
+      "Blob encrypted bytes metadata hash mismatch",
+    );
   }
 }
 
@@ -161,6 +174,7 @@ export async function prepareDocumentAttachmentBlobDecryption({
     authorization: documentAuthorization,
     binding,
     documentId,
+    writerProjection,
   });
   const contentKey = await unwrapBlobContentKey({
     blobId: binding.blobId,
@@ -206,7 +220,10 @@ async function decryptDocumentAttachmentBlobWithKey(
     ),
   );
   if (header.ciphertextHash !== ciphertextHash)
-    throw new Error("Attachment blob write header does not match ciphertext");
+    throw new KeyingVerificationError(
+      "hash_mismatch",
+      "Attachment blob write header does not match ciphertext",
+    );
   const bytes = await decryptBlobChunks({
     ...context,
     encrypted,
@@ -232,7 +249,10 @@ function assertStringSetEquals(input: {
     actual.length !== expected.length ||
     actual.some((value, index) => value !== expected[index])
   ) {
-    throw new Error(`${input.label} is inconsistent`);
+    throw new KeyingVerificationError(
+      "object_mismatch",
+      `${input.label} is inconsistent`,
+    );
   }
 }
 
@@ -243,7 +263,10 @@ async function verifiedBlobKekTargetsForBinding(input: {
 }) {
   const { binding, projection } = input;
   if (!projection) {
-    throw new Error("Attachment binding lacks blob KEK verification material");
+    throw new KeyingVerificationError(
+      "missing_dependency",
+      "Attachment binding lacks blob KEK verification material",
+    );
   }
   const targets = sortBlobTargets(
     projection.targets.map((target, index) =>
@@ -255,7 +278,10 @@ async function verifiedBlobKekTargetsForBinding(input: {
     targetHash !== projection.blobKeyTargetHash ||
     projection.blobId !== binding.blobId
   ) {
-    throw new Error("Attachment blob KEK target hash is inconsistent");
+    throw new KeyingVerificationError(
+      "hash_mismatch",
+      "Attachment blob KEK target hash is inconsistent",
+    );
   }
   if (
     input.requireBindingMembership &&
@@ -266,7 +292,10 @@ async function verifiedBlobKekTargetsForBinding(input: {
           target.documentId === attachmentBindingDocumentId(binding),
       ))
   ) {
-    throw new Error("Attachment binding is absent from blob KEK targets");
+    throw new KeyingVerificationError(
+      "object_mismatch",
+      "Attachment binding is absent from blob KEK targets",
+    );
   }
   assertStringSetEquals({
     actual: projection.linkedContainerManifestHashes,
@@ -289,7 +318,10 @@ async function verifiedBlobKekTargetsForBinding(input: {
     blobKeyTargetHash: projection.blobKeyTargetHash,
   });
   if (accessManifestHash !== projection.blobAccessManifestHash) {
-    throw new Error("Attachment blob access manifest hash is inconsistent");
+    throw new KeyingVerificationError(
+      "hash_mismatch",
+      "Attachment blob access manifest hash is inconsistent",
+    );
   }
   return makeVerifiedBlobKekTargets({ ...projection, targets });
 }
@@ -298,7 +330,10 @@ function attachmentBindingDocumentId(
   binding: DecryptDocumentAttachmentBlobInput["binding"],
 ): string {
   if (!binding.bindingEvent) {
-    throw new Error("Attachment binding lacks a signed event");
+    throw new KeyingVerificationError(
+      "missing_dependency",
+      "Attachment binding lacks a signed event",
+    );
   }
   return readRecordString(
     readCanonicalRecord(
@@ -326,7 +361,10 @@ function writeAuthorizationWithTargets(
     !blobKekTargets ||
     writeAuthorization.blobKeyTargetHash !== blobKekTargets.blobKeyTargetHash
   )
-    throw new Error("Attachment blob write authorization lacks its targets");
+    throw new KeyingVerificationError(
+      "missing_dependency",
+      "Attachment blob write authorization lacks its targets",
+    );
   return { ...writeAuthorization, targets: blobKekTargets.targets };
 }
 
@@ -341,7 +379,10 @@ async function assertBlobWriteHeaderVerified(input: {
   >;
 }): Promise<void> {
   if (!input.authorization || !input.binding.writeHeader) {
-    throw new Error("Attachment blob lacks verified write authority");
+    throw new KeyingVerificationError(
+      "missing_dependency",
+      "Attachment blob lacks verified write authority",
+    );
   }
   const header = readWriteHeader(
     input.binding.writeHeader,
@@ -370,7 +411,10 @@ async function assertBlobWriteHeaderVerified(input: {
     header.contentRecordId !== input.encrypted.contentRecordId ||
     header.nonceDomainHash !== input.encrypted.nonceDomainHash
   ) {
-    throw new Error("Attachment blob write header does not match ciphertext");
+    throw new KeyingVerificationError(
+      "hash_mismatch",
+      "Attachment blob write header does not match ciphertext",
+    );
   }
   const verified = await verifyWriteHeader({
     authorizationMembership: "referenced",

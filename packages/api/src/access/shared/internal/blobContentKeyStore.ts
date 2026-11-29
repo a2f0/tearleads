@@ -242,7 +242,13 @@ async function validateCurrentTargetsForBundle(
   await assertTargetHashMatches(input);
   let currentTargets: CurrentBlobKekTargets;
   try {
-    currentTargets = await resolveCurrentBlobKekTargets(input.blobId, executor);
+    currentTargets = await resolveCurrentBlobKekTargets(
+      input.blobId,
+      executor,
+      false,
+      undefined,
+      { strictBindingId: input.bindingId, strictDocumentId: input.documentId },
+    );
   } catch (error) {
     if (error instanceof BlobKekTargetError) {
       throw new BlobContentKeyBundleError(error.message, error.status);

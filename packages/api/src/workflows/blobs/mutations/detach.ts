@@ -164,8 +164,10 @@ async function detachBlobAttachmentTransaction(
   });
   await assertBindVersionCommitted({
     bindVersion: { frontierJson: activeBinding.bindDocumentVersion },
+    boundAt: activeBinding.createdAt,
     documentId: activeBinding.documentId,
     executor: tx,
+    observedNow: activeBinding.observedNow,
   });
 
   return commitVerifiedAttachmentDetach({

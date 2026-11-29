@@ -381,6 +381,7 @@ async function bindBlobAttachmentTransaction(
     documentId: bindBody.documentId,
     executor: tx,
     processedThroughUpdateId: input.request.processedThroughUpdateId,
+    rejectForeignUncommittedPeersForUserId: input.userId,
     version: input.documentVersion,
   });
   const stagedBlob = await promoteStagedBlobIfPresent({

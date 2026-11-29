@@ -66,8 +66,14 @@ export async function loadActiveAttachmentBindingById(input: {
     .select({
       bindDocumentVersion: attachmentBindings.bindDocumentVersion,
       blobId: attachmentBindings.blobId,
+      createdAt: attachmentBindings.createdAt,
       documentId: attachmentBindings.documentId,
       id: attachmentBindings.id,
+      // Compare against statement wall clock in the same timestamp domain as
+      // attachment_bindings.created_at (default now()).
+      observedNow: sql`clock_timestamp()::timestamp`.mapWith(
+        attachmentBindings.createdAt,
+      ),
       previousBindingId: attachmentBindings.previousBindingId,
       slotId: attachmentBindings.slotId,
     })

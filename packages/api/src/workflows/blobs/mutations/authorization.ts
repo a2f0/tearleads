@@ -205,9 +205,13 @@ async function resolveExistingBlobTargetsForLock(input: {
     throw error;
   }
   try {
+    // Allow historical parent edges when discovering unrelated sibling
+    // bindings for the lock plan; the bind's own target scope still enforces
+    // fresh parent edges under lock in validateCurrentTargetsForBundle.
     const currentTargets = await resolveCurrentBlobKekTargets(
       input.blobId,
       input.executor,
+      true,
     );
     assertBlobTargetOrganizationMatches({
       actualOrganizationId: currentTargets.organizationId,

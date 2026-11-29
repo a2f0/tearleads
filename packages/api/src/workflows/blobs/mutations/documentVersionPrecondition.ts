@@ -6,9 +6,18 @@ import {
   type DocumentVersionFrontier,
   hasDocumentOpsBeyondCommittedFrontier,
   hasDocumentOpsBeyondVersion,
+  hasDocumentUncommittedOpsOnForeignPeer,
   parseDocumentVersionFrontier,
 } from "../../../documents/documentUpdateStore";
 import { BlobMutationError } from "./types";
+
+/**
+ * Maximum window an uncommitted `bind_document_version` counter may hold a
+ * detach while the uploader's follow-up document sync is in flight. Past this
+ * grace period, an abandoned, crashed, rebased, or fabricated unsent counter
+ * no longer blocks detaching a slot whose committed document version removed it.
+ */
+export const BIND_UNCOMMITTED_VERSION_HOLD_MS = 15 * 60 * 1_000;
 
 /**
  * Decodes the version a bind or detach checked its slot against before the
@@ -54,6 +63,7 @@ export async function assertAttachmentDocumentVersionCurrent(input: {
   readonly documentId: string;
   readonly executor: DatabaseTransaction;
   readonly processedThroughUpdateId: string | undefined;
+  readonly rejectForeignUncommittedPeersForUserId?: string | undefined;
   readonly version: DocumentVersionFrontier;
 }): Promise<void> {
   if (
@@ -67,6 +77,19 @@ export async function assertAttachmentDocumentVersionCurrent(input: {
     })
   ) {
     throw documentChanged();
+  }
+  if (
+    input.rejectForeignUncommittedPeersForUserId &&
+    (await hasDocumentUncommittedOpsOnForeignPeer(input.executor, {
+      documentId: input.documentId,
+      userId: input.rejectForeignUncommittedPeersForUserId,
+      version: input.version,
+    }))
+  ) {
+    throw new BlobMutationError(
+      "Document version names uncommitted operations on another user's peer",
+      409,
+    );
   }
 }
 
@@ -96,9 +119,16 @@ export async function assertAttachmentDocumentVersionCurrent(input: {
  */
 export async function assertBindVersionCommitted(input: {
   readonly bindVersion: DocumentVersionFrontier;
+  readonly boundAt: Date;
   readonly documentId: string;
   readonly executor: DatabaseTransaction;
+  readonly observedNow: Date;
+  readonly uncommittedHoldMs?: number | undefined;
 }): Promise<void> {
+  const holdMs = input.uncommittedHoldMs ?? BIND_UNCOMMITTED_VERSION_HOLD_MS;
+  if (input.observedNow.getTime() - input.boundAt.getTime() >= holdMs) {
+    return;
+  }
   if (
     await hasDocumentOpsBeyondCommittedFrontier(input.executor, {
       documentId: input.documentId,
