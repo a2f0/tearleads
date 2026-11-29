@@ -7,7 +7,7 @@ import {
 import { useLog } from "../../../providers/logging/LogProvider";
 import { useTearleads } from "../../../providers/sdk/TearleadsProvider";
 import { useTearleadsStoreSnapshot } from "../../../providers/sdk/useTearleadsSubscription";
-import { useMiniAppBusActions } from "../../bus";
+import { useMiniAppBusActions } from "../../shared/bus/bus";
 import { ORG_MANAGER_LABELS } from "../labels";
 
 /**

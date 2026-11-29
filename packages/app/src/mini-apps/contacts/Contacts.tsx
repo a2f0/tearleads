@@ -5,7 +5,7 @@ import { IdentityLinkSignIn } from "../../components/identity/IdentityLinkSignIn
 import { MiniAppRoot } from "../../components/mini-app/MiniAppLayout";
 import { isContactAddressRow } from "../../document-types/contact/contactAddressModel";
 import { useRowWritersForDocument } from "../../stores/documents/useDocumentRowWriters";
-import { SystemBootstrapGate } from "../SystemBootstrapGate";
+import { SystemBootstrapGate } from "../shared/gates/SystemBootstrapGate";
 import { ContactsContextMenuLayer } from "./context-menu/ContactsContextMenu";
 import "./Contacts.css";
 import { useContactsRoutedChromeActions } from "./ContactsRoutedChrome";

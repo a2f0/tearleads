@@ -1,7 +1,7 @@
 import { useMemo } from "react";
-import { useIsRootSession } from "../providers/crypto/CryptoSessionProvider";
+import { useIsRootSession } from "../../../providers/crypto/CryptoSessionProvider";
+import type { MiniAppId } from "../../types";
 import { filterVisibleMiniAppItems } from "./miniAppVisibility";
-import type { MiniAppId } from "./types";
 
 /**
  * The launcher entries the current session may see. Root-only entries appear

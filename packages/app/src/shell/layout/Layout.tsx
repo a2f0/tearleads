@@ -9,8 +9,8 @@ import {
 } from "@tearleads/windowing";
 import { type PropsWithChildren, useMemo } from "react";
 import type { AppHostConfig } from "../../host/AppHostConfig";
-import { MiniAppLauncherProvider } from "../../mini-apps/miniAppLauncher";
 import { MINI_APP_LAUNCHER } from "../../mini-apps/registry";
+import { MiniAppLauncherProvider } from "../../mini-apps/shared/launcher/miniAppLauncher";
 import { AppRuntimeProvider } from "../../providers/AppRuntimeProvider";
 import { DeveloperModeProvider } from "../../providers/developer-mode/DeveloperModeProvider";
 import {

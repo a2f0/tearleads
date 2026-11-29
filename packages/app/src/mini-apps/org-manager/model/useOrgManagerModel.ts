@@ -6,7 +6,7 @@ import {
   useTearleadsRuntime,
 } from "../../../providers/sdk/TearleadsProvider";
 import { useOrgManagerActions } from "../../../stores/org-manager/OrgManagerProvider";
-import { useMiniAppBusActions } from "../../bus";
+import { useMiniAppBusActions } from "../../shared/bus/bus";
 import { useOrgManagerScopedDataUsage } from "../billing/useOrgManagerScopedDataUsage";
 import { useOrgManagerContextMenu } from "../context-menu/OrgManagerContextMenu";
 import { deriveOrgManagerState } from "../deriveOrgManagerState";

@@ -23,9 +23,13 @@ import {
   useMiniAppVirtualWindow,
 } from "../../components/mini-app/virtual/MiniAppVirtual";
 import type { AvatarUrlById } from "../../document-types/shared/avatar/useAvatarUrls";
-import { SystemBootstrapGate } from "../SystemBootstrapGate";
 import { useDocumentRowAvatarUrls } from "../shared/explorer-items/documentAvatar";
+import { SystemBootstrapGate } from "../shared/gates/SystemBootstrapGate";
 import { SearchContextMenu } from "./context-menu/SearchContextMenu";
+import {
+  useApplySearchScrollRestore,
+  usePendingSearchScrollRestore,
+} from "./hooks/useSearchHistorySync";
 import { type SearchModel, useSearchModel } from "./hooks/useSearchModel";
 import {
   type SearchScopeModel,
@@ -243,11 +247,25 @@ function useSearchViewport(scope: SearchScopeModel) {
       ? Math.max(rowHeight, compact ? 72 : 56)
       : rowHeight;
   const resetKey = buildSearchResetKey(scope, itemView.view);
-  const { frame, frameRef, frameWidth, limit, offset, viewportHeight } =
-    useMiniAppVirtualWindow({
-      resetKey,
-      rowHeight: effectiveRowHeight,
-    });
+  const {
+    frame,
+    frameRef,
+    frameWidth,
+    limit,
+    offset,
+    scrollTop,
+    viewportHeight,
+  } = useMiniAppVirtualWindow({
+    resetKey,
+    rowHeight: effectiveRowHeight,
+  });
+  const scrollRestore = usePendingSearchScrollRestore({
+    frame,
+    resetKey,
+    restoredRevision: scope.restoredRevision,
+    restoredSnapshot: scope.restoredSnapshot,
+    scrollTop,
+  });
 
   useEffect(() => {
     setNarrowFrame((current) => shouldFoldCompactRows(frameWidth, current));
@@ -294,9 +312,12 @@ function useSearchViewport(scope: SearchScopeModel) {
     effectiveRowHeight,
     frame,
     frameRef,
+    getScrollTop: scrollRestore.getScrollTop,
     itemRange,
     itemView,
+    pendingRestoreScrollTopRef: scrollRestore.pendingRestoreScrollTopRef,
     resetKey,
+    scrollTop,
   };
 }
 
@@ -335,13 +356,20 @@ function SearchContent() {
   const scope = useSearchScopeState();
   const viewport = useSearchViewport(scope);
   const model = useSearchModel({
+    getScrollTop: viewport.getScrollTop,
     limit: viewport.itemRange.limit,
     offset: viewport.itemRange.offset,
     scope,
+    scrollTop: viewport.scrollTop,
   });
 
   const { displayedTotalCount, rows, servedOffset, totalCount } =
     readDisplayedResults(model.queryState);
+  useApplySearchScrollRestore({
+    frame: viewport.frame,
+    pendingRestoreScrollTopRef: viewport.pendingRestoreScrollTopRef,
+    totalCount,
+  });
   const hasQuery = model.effectiveQuery.trim().length > 0;
   useSearchRoutedChromeActions({
     cycleView: viewport.itemView.cycleView,

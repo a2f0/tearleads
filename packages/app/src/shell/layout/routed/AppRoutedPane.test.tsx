@@ -6,8 +6,8 @@ import {
   renderRoutedPane,
 } from "../../../../test/helpers/routedPaneTestUtils";
 import { ROUTED_MINI_APP_NAV_ITEMS } from "../../../mini-apps/catalog";
-import { filterVisibleMiniAppItems } from "../../../mini-apps/miniAppVisibility";
 import { MINI_APPS } from "../../../mini-apps/registry";
+import { filterVisibleMiniAppItems } from "../../../mini-apps/shared/launcher/miniAppVisibility";
 
 // The windowing package's routed shell owns its own behavior (see its
 // RoutedPane tests); these cover what the app puts into it.

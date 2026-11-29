@@ -45,6 +45,45 @@ export const appDependencyRules = [
     },
   },
   {
+    name: "app-mini-app-types-imports-only-messages",
+    severity: "error",
+    comment:
+      "mini-apps/types.ts defines MiniAppId and unions each app's messages.ts for the bus. It must not import any mini-app implementation or shared UI.",
+    from: {
+      path: `${appSourceRoot}mini-apps/types\\.ts$`,
+    },
+    to: {
+      path: `${appSourceRoot}mini-apps/[^/]+/`,
+      pathNot: `${appSourceRoot}mini-apps/[^/]+/messages\\.ts$`,
+    },
+  },
+  {
+    name: "app-only-the-shell-loads-mini-app-registry",
+    severity: "error",
+    comment:
+      "mini-apps/registry.ts loads every mini-app component. Only the shells (shell/layout, shell/pane) may import it; other code should use mini-apps/types.ts, mini-apps/catalog.ts, or mini-apps/shared/.",
+    from: {
+      path: appSourceRoot,
+      pathNot: [testFilePattern.source, `${appSourceRoot}shell/`],
+    },
+    to: {
+      path: `${appSourceRoot}mini-apps/registry\\.ts$`,
+    },
+  },
+  {
+    name: "app-mini-apps-shared-imports-no-root-manifests",
+    severity: "error",
+    comment:
+      "mini-apps/shared/ holds reusable cross-mini-app building blocks. It may use mini-apps/types.ts and other mini-apps/shared/ modules, never mini-apps/catalog.ts or mini-apps/registry.ts.",
+    from: {
+      path: `${appSourceRoot}mini-apps/shared/`,
+      pathNot: testFilePattern.source,
+    },
+    to: {
+      path: `${appSourceRoot}mini-apps/(?:catalog|registry)\\.ts$`,
+    },
+  },
+  {
     name: "app-mini-app-messages-are-leaf-contracts",
     severity: "error",
     comment:

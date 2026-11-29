@@ -25,10 +25,13 @@ import {
 } from "../../../providers/sdk/TearleadsProvider";
 import { useDomainDocumentQueries } from "../../../providers/sdk/useDomainDocumentQueries";
 import { unknownErrorMessage } from "../../../utils/unknownErrorMessage";
-import { useMiniAppBusActions } from "../../bus";
+import { useMiniAppBusActions } from "../../shared/bus/bus";
 import type { ContainerSelectOption } from "../../shared/containers/containerTreeModel";
 import {
-  INITIAL_SEARCH_QUERY_STATE,
+  createRestoredSearchQueryState,
+  type SearchHistorySnapshot,
+} from "../model/searchHistoryState";
+import {
   isSearchQueryWindowCovered,
   type SearchBackfillState,
   type SearchQueryEvent,
@@ -36,6 +39,7 @@ import {
   type SearchQueryToken,
   transitionSearchQueryState,
 } from "../model/searchStateMachine";
+import { useSearchHistoryPersistence } from "./useSearchHistorySync";
 import { useSearchIndexBackfill } from "./useSearchIndexBackfill";
 import type { SearchScopeModel } from "./useSearchScopeState";
 
@@ -119,6 +123,8 @@ interface SearchQueryExecutionParams {
   readonly limit: number;
   readonly offset: number;
   readonly refreshRevision: number;
+  readonly restoredRevision: number;
+  readonly restoredSnapshot: SearchHistorySnapshot | null;
   readonly searchScope: DocumentSearchScope;
   readonly sort: DocumentSearchSort;
   readonly visibleForeignSystemContainerNames: ReadonlyArray<string>;
@@ -263,6 +269,7 @@ function useSearchQueryInputs(
     documentKindsFilterList,
     effectiveQuery,
     refreshRevision,
+    restoredRevision,
     searchScope,
     sort,
     visibleForeignSystemContainerNames,
@@ -289,6 +296,7 @@ function useSearchQueryInputs(
       currentOrganizationId,
       documentKindsFilterList,
       refreshRevision,
+      restoredRevision,
       searchScope,
       sort,
       tearleads,
@@ -302,15 +310,17 @@ function useSearchQueryInputs(
 function useSearchQueryExecution(
   params: SearchQueryExecutionParams,
 ): SearchQueryState {
-  const { limit, offset } = params;
+  const { limit, offset, restoredRevision, restoredSnapshot } = params;
   const appData = useTearleadsRuntime();
   const tearleads = useTearleads();
   const currentInputs = useSearchQueryInputs(params, tearleads);
   const [queryState, dispatchQuery] = useReducer(
     transitionSearchQueryState,
-    INITIAL_SEARCH_QUERY_STATE,
+    restoredSnapshot,
+    createRestoredSearchQueryState,
   );
   const requestIdRef = useRef(0);
+  const lastRestoredRevisionRef = useRef(restoredRevision);
   const isCurrentWindowCovered = useEffectEvent(
     (queryToken: SearchQueryToken, nextOffset: number, nextLimit: number) =>
       isSearchQueryWindowCovered({
@@ -320,6 +330,18 @@ function useSearchQueryExecution(
         state: queryState,
       }),
   );
+
+  useEffect(() => {
+    if (lastRestoredRevisionRef.current === restoredRevision) {
+      return;
+    }
+    lastRestoredRevisionRef.current = restoredRevision;
+    requestIdRef.current += 1;
+    dispatchQuery({
+      state: createRestoredSearchQueryState(restoredSnapshot),
+      type: "restore",
+    });
+  }, [restoredRevision, restoredSnapshot]);
 
   useEffect(() => {
     if (
@@ -369,9 +391,11 @@ function useSearchQueryExecution(
 }
 
 export function useSearchModel(params: {
+  readonly getScrollTop?: (() => number) | undefined;
   readonly limit: number;
   readonly offset: number;
   readonly scope: SearchScopeModel;
+  readonly scrollTop?: number | undefined;
 }): SearchModel {
   const { scope } = params;
   const appData = useTearleadsRuntime();
@@ -390,31 +414,41 @@ export function useSearchModel(params: {
     limit: params.limit,
     offset: params.offset,
     refreshRevision,
+    restoredRevision: scope.restoredRevision,
+    restoredSnapshot: scope.restoredSnapshot,
     searchScope: scope.searchScope,
     sort: scope.sort,
     visibleForeignSystemContainerNames:
       scope.visibleForeignSystemContainerNames,
     visibleSystemSlots: scope.visibleSystemSlots,
   });
+  const { persistNow } = useSearchHistoryPersistence({
+    getScrollTop: params.getScrollTop,
+    queryState,
+    scope,
+    scrollTop: params.scrollTop,
+  });
 
   const openDocument = useCallback(
     (row: DocumentSearchResultRow) => {
+      persistNow();
       openMiniApp({
         appId: "explorer",
         pathSegments: ["containers", row.containerId, "documents", row.localId],
       });
     },
-    [openMiniApp],
+    [openMiniApp, persistNow],
   );
 
   const openContainingFolder = useCallback(
     (containerId: string) => {
+      persistNow();
       openMiniApp({
         appId: "explorer",
         pathSegments: ["items", containerId],
       });
     },
-    [openMiniApp],
+    [openMiniApp, persistNow],
   );
 
   return {

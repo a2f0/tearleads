@@ -1,7 +1,7 @@
 import { useTearleadsRuntime } from "../../providers/sdk/TearleadsProvider";
 import { OrgManagerProvider } from "../../stores/org-manager/OrgManagerProvider";
-import { AppWindow } from "../AppWindow";
-import { LocalKeyringUnlockGate } from "../LocalKeyringUnlockGate";
+import { AppWindow } from "../shared/gates/AppWindow";
+import { LocalKeyringUnlockGate } from "../shared/gates/LocalKeyringUnlockGate";
 import { OrgManager } from "./OrgManager";
 
 export function OrgManagerApp() {

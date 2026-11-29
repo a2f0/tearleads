@@ -1,8 +1,8 @@
 import { DesktopIcons } from "@tearleads/windowing";
 import { useMemo } from "react";
+import { useVisibleMiniAppItems } from "../../../mini-apps/shared/launcher/useVisibleMiniAppItems";
 import { useSystemMonitor } from "../../../mini-apps/system-monitor/SystemMonitorProvider";
 import type { MiniAppId } from "../../../mini-apps/types";
-import { useVisibleMiniAppItems } from "../../../mini-apps/useVisibleMiniAppItems";
 import { useIdentity } from "../../../providers/identity/IdentityProvider";
 import { usePaneDesktopStateStorage } from "./usePaneDesktopStateStorage";
 

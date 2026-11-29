@@ -9,7 +9,7 @@ import {
 } from "@tearleads/windowing";
 import { useAccountBootstrapProgress } from "../../../identity/useAccountBootstrapProgress";
 import { MINI_APP_MENU_ITEMS } from "../../../mini-apps/catalog";
-import { useVisibleMiniAppItems } from "../../../mini-apps/useVisibleMiniAppItems";
+import { useVisibleMiniAppItems } from "../../../mini-apps/shared/launcher/useVisibleMiniAppItems";
 import { useAppNavigationState } from "../../../navigation/AppNavigationProvider";
 import { useAppHostConfig } from "../../../providers/host/AppHostConfigProvider";
 import { AppScreensaverMenuItem } from "../../layout/AppScreensaverHost";

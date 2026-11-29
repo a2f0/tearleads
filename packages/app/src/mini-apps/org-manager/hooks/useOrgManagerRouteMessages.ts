@@ -1,5 +1,5 @@
 import { useCallback } from "react";
-import { useMiniAppMessage } from "../../bus";
+import { useMiniAppMessage } from "../../shared/bus/bus";
 import type { OrgManagerGrantRouteRef } from "../routes";
 
 export function useOrgManagerRouteMessages(

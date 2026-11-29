@@ -1,4 +1,4 @@
-import type { MiniAppId } from "./types";
+import type { MiniAppId } from "../../types";
 
 /** Mini-apps offered only to sessions the server reported as root. */
 const ROOT_ONLY_MINI_APP_IDS: ReadonlySet<MiniAppId> = new Set<MiniAppId>([

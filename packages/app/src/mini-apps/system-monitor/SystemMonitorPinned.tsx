@@ -1,5 +1,5 @@
 import { PaneStatus } from "../../shell/pane/status/PaneStatus";
-import { LocalKeyringUnlockGate } from "../LocalKeyringUnlockGate";
+import { LocalKeyringUnlockGate } from "../shared/gates/LocalKeyringUnlockGate";
 import { SystemMonitorLog } from "./log/SystemMonitorLog";
 import { useSystemMonitor } from "./SystemMonitorProvider";
 

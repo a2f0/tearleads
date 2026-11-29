@@ -107,15 +107,22 @@ describe("searchStateMachine", () => {
     });
 
     // Clear returns cleanly to idle.
-    expect(
-      transitionSearchQueryState(failed, {
-        type: "clear",
-        unhydratedDocumentCount: 2,
-      }),
-    ).toEqual({
+    const cleared = transitionSearchQueryState(failed, {
+      type: "clear",
+      unhydratedDocumentCount: 2,
+    });
+    expect(cleared).toEqual({
       status: "idle",
       unhydratedDocumentCount: 2,
     });
+
+    // Restore replaces the state directly with the provided snapshot state.
+    expect(
+      transitionSearchQueryState(cleared, {
+        state: ready,
+        type: "restore",
+      }),
+    ).toBe(ready);
   });
 
   test("tracks backfill indexing progress and completion", () => {
@@ -202,6 +209,12 @@ describe("searchStateMachine", () => {
       includeTrash: true,
       status: "folder",
     });
+
+    const restoredScope = transitionSearchScopeState(fromBus, {
+      scopeState: directOnly,
+      type: "restore",
+    });
+    expect(restoredScope).toBe(directOnly);
   });
 
   test("toggles sort direction appropriately per sort key", () => {
