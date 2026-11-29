@@ -79,6 +79,7 @@
   grid-template:
     "appbar" auto
     "main" 1fr
+    "status" auto
     "warning" auto
     "taskbar" auto
     / minmax(0, 1fr);
@@ -91,6 +92,7 @@
   grid-template:
     "rail appbar" auto
     "rail main" 1fr
+    "rail status" auto
     "rail warning" auto
     "rail taskbar" auto
     / auto minmax(0, 1fr);
@@ -100,6 +102,7 @@
   grid-template:
     "rail appbar appbar" auto
     "rail sidebar main" 1fr
+    "rail status status" auto
     "rail warning warning" auto
     "rail taskbar taskbar" auto
     / auto auto minmax(0, 1fr);
@@ -110,6 +113,7 @@
   grid-template:
     "appbar" auto
     "main" 1fr
+    "status" auto
     "warning" auto
     "taskbar" auto
     / minmax(0, 1fr);
@@ -119,6 +123,7 @@
   grid-template:
     "appbar appbar" auto
     "sidebar main" 1fr
+    "status status" auto
     "warning warning" auto
     "taskbar taskbar" auto
     / auto minmax(0, 1fr);
@@ -297,6 +302,56 @@
   --form-measure: 100%;
 }
 
+/* === Status bar (both tiers) === */
+
+/* The row a mini-app claims with useWindowStatusBar, a window's status bar in
+   the routed shell. It holds one line at a fixed height so status that comes
+   and goes inside it never resizes the content pane above. Unclaimed, it does
+   not render and its row collapses. */
+.routed-pane-statusbar {
+  grid-area: status;
+  display: flex;
+  align-items: center;
+  gap: var(--space-sm);
+  min-width: 0;
+  height: var(--window-bar-height);
+  overflow: hidden;
+  padding: var(--window-bar-padding);
+  padding-inline-end: calc(
+    var(--window-bar-inline-padding) +
+    var(--safe-area-right)
+  );
+  border-top: var(--border-width) solid var(--color-hairline);
+  background: var(--color-muted);
+  line-height: var(--window-bar-line-height);
+  user-select: none;
+  white-space: nowrap;
+}
+
+/* Same leading-edge safe area as the app bar and taskbar. */
+.routed-pane--mobile .routed-pane-statusbar,
+.routed-pane--tablet[data-launcher-placement="bottom"] .routed-pane-statusbar {
+  padding-inline-start: calc(
+    var(--window-bar-inline-padding) +
+    var(--safe-area-left)
+  );
+}
+
+/* With the taskbar hidden for the software keyboard, the status bar is the
+   bottom edge, so it takes the bottom inset the content pane takes without
+   one. */
+.routed-pane--mobile[data-keyboard="open"] .routed-pane-statusbar {
+  height: calc(
+    var(--window-bar-height) -
+    var(--window-bar-block-padding) +
+    max(var(--window-bar-block-padding), var(--safe-area-bottom))
+  );
+  padding-block-end: max(
+    var(--window-bar-block-padding),
+    var(--safe-area-bottom)
+  );
+}
+
 /* === Bottom taskbar (both tiers) === */
 
 /* The host's strip (renderAboveTaskbar) rides in its own row directly above
@@ -327,7 +382,8 @@
   display: none;
 }
 
-.routed-pane--mobile[data-keyboard="open"] .routed-pane-main {
+.routed-pane--mobile[data-keyboard="open"]:not(:has(> .routed-pane-statusbar))
+  .routed-pane-main {
   padding-block-end: max(var(--space-xs), var(--safe-area-bottom));
 }
 
@@ -407,6 +463,7 @@
     grid-template:
       "appbar" auto
       "main" 1fr
+      "status" auto
       "warning" auto
       "taskbar" auto
       / minmax(0, 1fr);

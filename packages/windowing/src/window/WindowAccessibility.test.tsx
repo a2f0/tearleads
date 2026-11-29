@@ -290,7 +290,7 @@ test("keyboard move instructions are announced with the status bar hidden", () =
 
   const status = within(region).getByRole("status");
   expect(status.textContent).toContain("Moving window");
-  expect(status.querySelector(".window-statusbar--hidden")).not.toBeNull();
+  expect(status.closest(".window-statusbar--hidden")).not.toBeNull();
 });
 
 test("a keyboard move ends when focus moves to another window", () => {

@@ -156,7 +156,7 @@ test("a window's status bar runs full width under the attachments tray", async (
 
   await window.getByRole("menuitem", { name: "View" }).click();
   await window.getByRole("menuitem", { name: "Move Window" }).click();
-  const statusBar = window.locator(".window-statusbar");
+  const statusBar = window.locator(".window-statusbar--shown");
   await expect(statusBar).toBeVisible();
 
   const shown = await measureTray(page, ".window-body");

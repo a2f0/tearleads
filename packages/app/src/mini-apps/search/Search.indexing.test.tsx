@@ -6,7 +6,11 @@ import {
   type DocumentSearchResultRow,
   syncedContainerDocumentObjectSyncState,
 } from "@tearleads/client-sdk";
-import { WindowStateProvider } from "@tearleads/windowing";
+import {
+  useWindowStatusBarRegistration,
+  WindowStateProvider,
+  WindowStatusBarProvider,
+} from "@tearleads/windowing";
 import {
   act,
   cleanup,
@@ -141,6 +145,23 @@ function setupSearchMocks(options: {
   );
 }
 
+// Stands in for the window or routed shell's status bar, which draws what
+// Search claims it with.
+function StatusBarOutlet() {
+  const registration = useWindowStatusBarRegistration();
+  return registration ? (
+    <div className="status-bar-outlet">{registration.content}</div>
+  ) : null;
+}
+
+function getStatusBar(container: HTMLElement): HTMLElement {
+  const statusBar = container.querySelector<HTMLElement>(".status-bar-outlet");
+  if (!statusBar) {
+    throw new Error("Expected Search to claim the status bar.");
+  }
+  return statusBar;
+}
+
 function renderSearch() {
   const happyDomWindow = window as typeof window & {
     happyDOM?: { setURL: (url: string) => void };
@@ -152,7 +173,10 @@ function renderSearch() {
     <WindowStateProvider>
       <AppNavigationProvider launcher={{ apps: miniApps }} mode="routed">
         <MiniAppBusProvider>
-          <Search />
+          <WindowStatusBarProvider>
+            <Search />
+            <StatusBarOutlet />
+          </WindowStatusBarProvider>
         </MiniAppBusProvider>
       </AppNavigationProvider>
     </WindowStateProvider>,
@@ -160,7 +184,7 @@ function renderSearch() {
 }
 
 describe("Search indexing status placement and live querying", () => {
-  test("pins indexing and sync indicators at the bottom of the panel and streams matches while indexing", async () => {
+  test("shows indexing and sync indicators in the status bar and streams matches while indexing", async () => {
     const backfillDeferred = createDeferred<{
       aborted: boolean;
       indexedCount: number;
@@ -204,27 +228,34 @@ describe("Search indexing status placement and live querying", () => {
     await waitFor(() => {
       expect(emitProgress).toBeDefined();
     });
+    // The bar is claimed before any indexing status exists, so the status
+    // arriving later never adds a row below the results pane.
+    const statusBar = getStatusBar(view.container);
+    const panel = view.container.querySelector(".search-panel");
+    const statePanel = view.container.querySelector(".mini-app-state-panel");
+    expect(panel).not.toBeNull();
+    expect(statePanel).not.toBeNull();
+    expect(panel?.lastElementChild).toBe(statePanel);
 
     act(() => {
       emitProgress?.({ indexedCount: 0, totalCount: 100 });
     });
 
-    const panel = view.container.querySelector(".search-panel");
-    const statePanel = view.container.querySelector(".mini-app-state-panel");
-    const statusFooter = view.container.querySelector(".search-status-footer");
-    expect(panel).not.toBeNull();
-    expect(statePanel).not.toBeNull();
-    expect(statusFooter).not.toBeNull();
-    // Bottom status footer must follow the results body, not sit above it.
-    expect(panel?.lastElementChild).toBe(statusFooter);
+    expect(getStatusBar(view.container)).toBe(statusBar);
+    expect(panel?.contains(statusBar)).toBe(false);
+    // Indexing status stays out of the panel, so the empty state keeps its place.
+    expect(panel?.lastElementChild).toBe(statePanel);
     expect(
-      statusFooter?.querySelector(".search-backfill-status"),
+      statusBar.querySelector(".search-statusbar-indexing"),
     ).not.toBeNull();
-    expect(statusFooter?.textContent).toContain(
-      "Indexing local documents (0 of 100)…",
-    );
+    expect(
+      statusBar
+        .querySelector('[role="progressbar"]')
+        ?.getAttribute("aria-label"),
+    ).toBe(SEARCH_LABELS.backfillProgressLabel);
+    expect(statusBar.textContent).toContain("Indexing 0 of 100…");
     await waitFor(() => {
-      expect(statusFooter?.textContent).toContain(
+      expect(statusBar.textContent).toContain(
         "2 synced documents are not downloaded locally yet",
       );
     });
@@ -240,7 +271,7 @@ describe("Search indexing status placement and live querying", () => {
       ).toBeTruthy();
     });
 
-    // As the next batch lands mid-indexing, results appear while the footer stays below the table.
+    // As the next batch lands mid-indexing, results appear while the status stays in the bar.
     indexedBatchReady = true;
     act(() => {
       emitProgress?.({ indexedCount: 16, totalCount: 100 });
@@ -253,16 +284,12 @@ describe("Search indexing status placement and live querying", () => {
     const tableFrameWhileIndexing = view.container.querySelector(
       ".search-item-table-wrap",
     );
-    const footerWithResults = view.container.querySelector(
-      ".search-status-footer",
-    );
     expect(tableFrameWhileIndexing).not.toBeNull();
-    expect(footerWithResults).not.toBeNull();
-    expect(tableFrameWhileIndexing?.nextElementSibling).toBe(footerWithResults);
-    expect(panel?.lastElementChild).toBe(footerWithResults);
+    expect(panel?.lastElementChild).toBe(tableFrameWhileIndexing);
+    expect(statusBar.textContent).toContain("Indexing 16 of 100…");
 
-    // Once indexing finishes and no unhydrated notice remains, the footer unmounts
-    // leaving the results frame as the last child of the panel.
+    // Once indexing finishes and no unhydrated notice remains, the bar empties
+    // but stays claimed, so the results pane keeps its height.
     unhydratedCount = 0;
     await act(async () => {
       emitProgress?.({ indexedCount: 100, totalCount: 100 });
@@ -275,8 +302,9 @@ describe("Search indexing status placement and live querying", () => {
       await Promise.resolve();
     });
     await waitFor(() => {
-      expect(view.container.querySelector(".search-status-footer")).toBeNull();
+      expect(statusBar.textContent).toBe("");
     });
+    expect(getStatusBar(view.container)).toBe(statusBar);
     expect(panel?.lastElementChild).toBe(
       view.container.querySelector(".search-item-table-wrap"),
     );
@@ -312,7 +340,8 @@ describe("Search indexing status placement and live querying", () => {
     expect(alert.textContent).toBe("index corrupted");
     expect(toolbar?.nextElementSibling).toBe(alert);
     expect(alert.nextElementSibling).toBe(statePanel);
-    expect(panel?.querySelector(".search-status-footer")).toBeNull();
+    expect(panel?.lastElementChild).toBe(statePanel);
+    expect(getStatusBar(view.container).textContent).toBe("");
   });
 
   test("defers intermediate progress refreshes while an active search is still in flight", async () => {

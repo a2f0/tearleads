@@ -1,25 +1,16 @@
-/*
- * The live-region wrapper is always mounted (see WindowStatusBar.tsx) so it must
- * add no height of its own, leaving the window flush when there is no message.
- * Avoid `display: contents` here: it drops the element from the box tree, which
- * some screen readers extend to the accessibility tree, silencing the very
- * announcements the always-mounted region exists to preserve.
- */
-.window-statusbar-live {
-  display: block;
-  line-height: 0;
-}
-
 .window-statusbar {
   border-radius: 0 0 calc(var(--app-radius-surface) - var(--border-width))
     calc(var(--app-radius-surface) - var(--border-width));
-  display: block;
-  min-height: var(--window-bar-height);
+  display: flex;
+  align-items: center;
+  flex: 0 0 auto;
+  /* A fixed height, not a minimum: claimed content that would wrap or grow
+     (a progress bar beside its label) must never resize the body above. */
+  height: var(--window-bar-height);
   overflow: hidden;
   padding: var(--window-bar-padding);
   background: var(--color-muted);
   line-height: var(--window-bar-line-height);
-  text-overflow: ellipsis;
   user-select: none;
   white-space: nowrap;
 }
@@ -28,12 +19,43 @@
   border-radius: 0;
 }
 
-/* A hidden status bar keeps its message for assistive technology only. */
+.window-statusbar-content {
+  display: flex;
+  align-items: center;
+  gap: var(--space-sm);
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+}
+
+/*
+ * Alone, the message takes the bar's whole width; beside claimed content it
+ * follows it at the end. Empty, it adds no width, but it stays in the box tree:
+ * `display: none` or `display: contents` here would drop the region from what
+ * some screen readers treat as the accessibility tree, silencing the very
+ * announcements the always-mounted region exists to preserve.
+ */
+.window-statusbar-message {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.window-statusbar-content + .window-statusbar-message:not(:empty) {
+  margin-inline-start: var(--space-sm);
+}
+
+/*
+ * A collapsed bar (unclaimed, no message) and a hidden one (the user's choice,
+ * which also drops its claimed content) keep the live region for assistive
+ * technology only.
+ */
+.window-statusbar--collapsed,
 .window-statusbar--hidden {
   position: absolute;
   width: 1px;
   height: 1px;
-  min-height: 0;
   padding: 0;
   overflow: hidden;
   clip-path: inset(50%);

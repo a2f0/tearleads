@@ -32,6 +32,7 @@ import {
   useWindowSidebar,
   WindowSidebarProvider,
 } from "../window/WindowSidebarContext";
+import { WindowStatusBarProvider } from "../window/WindowStatusBarContext";
 import "./RoutedPane.css";
 import {
   type LauncherPlacement,
@@ -42,6 +43,7 @@ import { RoutedPaneAppBar } from "./RoutedPaneAppBar";
 import { RoutedPaneMain } from "./RoutedPaneMain";
 import { RoutedPaneNav } from "./RoutedPaneNav";
 import { RoutedPaneSidebar } from "./RoutedPaneSidebar";
+import { RoutedPaneStatusBar } from "./RoutedPaneStatusBar";
 import { RoutedPaneTaskBar } from "./RoutedPaneTaskBar";
 import {
   type SubscribeKeyboardVisibility,
@@ -264,6 +266,7 @@ function RoutedPaneSurface(props: RoutedPaneSurfaceProps) {
         contentTop={props.contentTop}
         tier={tier}
       />
+      <RoutedPaneStatusBar />
       <RoutedPaneFooter
         mobileKeyboardVisible={mobileKeyboardVisible}
         overlays={overlays}
@@ -274,15 +277,17 @@ function RoutedPaneSurface(props: RoutedPaneSurfaceProps) {
 }
 
 /**
- * Hosts the per-app chrome registries (toolbar actions and the mini-app
- * sidebar). Keyed by the active app id upstream so each mini-app mounts against
- * fresh registries.
+ * Hosts the per-app chrome registries (toolbar actions, the mini-app sidebar,
+ * and the status bar). Keyed by the active app id upstream so each mini-app
+ * mounts against fresh registries.
  */
 function RoutedPaneWithRegistries(props: RoutedPaneSurfaceProps) {
   return (
     <WindowMenuProvider>
       <WindowSidebarProvider>
-        <RoutedPaneSurface {...props} />
+        <WindowStatusBarProvider>
+          <RoutedPaneSurface {...props} />
+        </WindowStatusBarProvider>
       </WindowSidebarProvider>
     </WindowMenuProvider>
   );
@@ -296,9 +301,9 @@ function RoutedPaneWithRegistries(props: RoutedPaneSurfaceProps) {
  *
  * Below 760px it is a phone layout whose launcher is a bottom sheet of tiles;
  * at or above it, a tablet layout whose launcher is a left rail or, at the
- * user's choice, the same sheet. The app's sidebar and toolbar actions, which
- * it registers with the window hooks, appear in the shell's sidebar and app
- * bar.
+ * user's choice, the same sheet. The app's sidebar, toolbar actions, and
+ * status bar, which it registers with the window hooks, appear in the shell's
+ * sidebar, app bar, and a status row above the taskbar.
  */
 export function RoutedPane({
   AppBoundary = PassThroughBoundary,

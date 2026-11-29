@@ -338,5 +338,5 @@ test("window chrome renders no status bar band while idle", async () => {
     expect(view.getByText("Main Content")).toBeTruthy();
   });
 
-  expect(view.container.querySelector(".window-statusbar")).toBeNull();
+  expect(view.container.querySelector(".window-statusbar--shown")).toBeNull();
 });

@@ -58,6 +58,7 @@ desktop surface must be a positioned container.
 - [Windows and chrome](./docs/windows.md)
   - [Geometry and input](./docs/windows.md#geometry-and-input)
   - [Slots](./docs/windows.md#slots)
+  - [Status bar](./docs/windows.md#status-bar)
   - [Toolbar](./docs/windows.md#toolbar)
   - [Icons](./docs/windows.md#icons)
 - [Start menu and launcher](./docs/launcher.md)

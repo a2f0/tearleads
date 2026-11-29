@@ -261,4 +261,10 @@ export {
   type WindowStateData,
   WindowStateProvider,
 } from "./window/WindowStateProvider";
+export {
+  useWindowStatusBar,
+  useWindowStatusBarRegistration,
+  WindowStatusBarProvider,
+  type WindowStatusBarRegistration,
+} from "./window/WindowStatusBarContext";
 export { WindowToolBar } from "./window/WindowToolBar";

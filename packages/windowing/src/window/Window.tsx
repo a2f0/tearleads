@@ -38,6 +38,7 @@ import {
   type WindowSize,
 } from "./WindowStateProvider";
 import { WindowStatusBar } from "./WindowStatusBar";
+import { WindowStatusBarProvider } from "./WindowStatusBarContext";
 import { WindowTitleBar } from "./WindowTitleBar";
 import { WindowToolBar } from "./WindowToolBar";
 
@@ -278,12 +279,14 @@ function WindowInner({
   return (
     <WindowMenuProvider>
       <WindowSidebarProvider>
-        <WindowInnerContent
-          ContentBoundary={ContentBoundary}
-          entry={entry}
-          historyBack={historyBack}
-          isTop={isTop}
-        />
+        <WindowStatusBarProvider>
+          <WindowInnerContent
+            ContentBoundary={ContentBoundary}
+            entry={entry}
+            historyBack={historyBack}
+            isTop={isTop}
+          />
+        </WindowStatusBarProvider>
       </WindowSidebarProvider>
     </WindowMenuProvider>
   );

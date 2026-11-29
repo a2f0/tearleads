@@ -106,40 +106,49 @@
   white-space: nowrap;
 }
 
-.search-status-footer {
+/*
+ * Indexing progress and the sync notice ride in the host's status bar (see
+ * useSearchStatusBar), one line at a fixed height, so they never resize the
+ * results or the empty state above them as they come and go. Indexing keeps
+ * its room first; the sync notice takes what is left and ellipsizes, with its
+ * full text in a tooltip.
+ */
+.search-statusbar {
   display: flex;
-  flex-direction: column;
-  gap: var(--space-xs);
-  flex: 0 0 auto;
-  margin-inline: calc(-1 * var(--mini-app-edge-inset, 0px));
-  padding-block-start: var(--space-sm);
-  padding-inline: var(--mini-app-edge-inset, var(--space-md));
-  border-block-start: var(--border-width) solid var(--color-hairline);
+  align-items: center;
+  gap: var(--space-md);
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
 }
 
-.routed-pane--mobile .search-status-footer {
-  margin-block-end: calc(-1 * var(--space-md));
-  padding-block-end: var(--space-sm);
+.search-statusbar-indexing {
+  display: flex;
+  align-items: center;
+  gap: var(--space-sm);
+  flex: 0 1 auto;
+  min-width: 0;
 }
 
-.search-backfill-status {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-2xs);
-  flex: 0 0 auto;
+.search-statusbar-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.search-statusbar-progress {
+  flex: 0 0 5rem;
+  width: 5rem;
+}
+
+.search-statusbar-unhydrated {
+  flex: 1 1 0;
 }
 
 .search-item-table-wrap,
 .search-item-grid-frame {
   flex: 1;
-}
-
-.search-panel
-  > :is(.search-item-table-wrap, .search-item-grid-frame):has(
-    + .search-status-footer
-  ) {
-  margin-block-end: calc(-1 * var(--space-md));
-  border-block-end: 0;
 }
 
 .search-result-row-button {

@@ -13,11 +13,7 @@
  * painted edge to edge, such as a full-bleed canvas, inside the rounded border.
  */
 .window:not(.window--maximized)
-> .window-body:not(
-  :has(
-    + .window-statusbar-live > .window-statusbar:not(.window-statusbar--hidden)
-  )
-) {
+> .window-body:not(:has(+ .window-statusbar--shown)) {
   border-radius: 0 0 calc(var(--app-radius-surface) - var(--border-width))
     calc(var(--app-radius-surface) - var(--border-width));
 }
