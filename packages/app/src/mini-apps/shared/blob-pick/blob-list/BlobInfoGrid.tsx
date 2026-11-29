@@ -61,7 +61,6 @@ function BlobInfoTile(params: {
         <BlobThumbnail
           blob={blob}
           blobStore={params.blobStore}
-          fill
           weight="light"
         />
       }

@@ -2,11 +2,13 @@ import type {
   ContainerDocumentObjectSyncState,
   ContainerDocumentObjectSyncStatus,
 } from "@tearleads/client-sdk";
+import { classNames } from "../../../components/shared/classNames";
 import {
   SyncGlyph,
   type SyncGlyphTone,
 } from "../../../components/shared/SyncGlyph";
 import { formatByteLength } from "../../../utils/formatByteLength";
+import "../../../components/mini-app/item-view/MiniAppItemView.css";
 
 const COUNT_FORMATTER = new Intl.NumberFormat();
 const PLURAL_RULES = new Intl.PluralRules();
@@ -107,7 +109,10 @@ export function ObjectSyncStateBadge(params: {
   return (
     <span
       aria-label={title}
-      className={className ?? "explorer-sync-badge"}
+      className={classNames(
+        "mini-app-item-sync-badge",
+        className ?? "explorer-sync-badge",
+      )}
       role="img"
       title={title}
     >

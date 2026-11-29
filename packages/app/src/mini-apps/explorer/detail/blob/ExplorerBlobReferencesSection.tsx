@@ -39,6 +39,7 @@ import {
   getExplorerDocumentInfoAttachmentKindLabel,
 } from "../../labels";
 import { compactId } from "../compactId";
+import "../../../../components/mini-app/item-view/MiniAppItemView.css";
 import "./ExplorerBlobReferencesSection.css";
 
 /**
@@ -236,7 +237,7 @@ function BlobReferenceDocumentIcon(params: {
   return (
     <Glyph
       aria-hidden="true"
-      className="explorer-blob-reference-icon"
+      className="mini-app-item-icon mini-app-item-icon--summary explorer-blob-reference-icon"
       data-icon={iconName}
       focusable="false"
       size={32}
@@ -283,7 +284,7 @@ function BlobReferenceRow(params: {
   const documentButton = (
     <MiniAppTableActionButton
       {...keyboardProps}
-      className="explorer-blob-reference-row-button"
+      className="mini-app-item-row-button explorer-blob-reference-row-button"
       disabled={!canOpenDocument}
       onClick={openDocument}
     >

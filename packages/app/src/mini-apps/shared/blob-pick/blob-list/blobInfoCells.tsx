@@ -72,16 +72,14 @@ export function getBlobIdentityTitle(
 }
 
 // A blob's visual: an image blob renders its bytes inline, everything else falls
-// back to a file-type icon. `fill` draws the glyph to the size of its box, the
-// way an image thumbnail always is, for the squares a stylesheet sizes (a
-// folded row's, a large row's, a grid tile's).
+// back to a file-type icon. Both fill their surrounding `.mini-app-item-thumb`
+// square so CSS tokens stay the one place every view's visual size is decided.
 export function BlobThumbnail(params: {
   blob: BlobInfo;
   blobStore: BlobStore;
-  fill: boolean;
   weight?: "light" | "regular" | undefined;
 }) {
-  const { blob, blobStore, fill, weight = "regular" } = params;
+  const { blob, blobStore, weight = "regular" } = params;
   const thumbnailUrl = useBlobThumbnailUrl({ blob, blobStore });
   const { Icon, isImage } = getAttachmentFileType({
     mimeType: blob.mimeType,
@@ -97,8 +95,8 @@ export function BlobThumbnail(params: {
   ) : (
     <Icon
       aria-hidden
-      className="explorer-blob-browser-thumb-icon"
-      size={fill ? "100%" : 20}
+      className="mini-app-item-icon explorer-blob-browser-thumb-icon"
+      size="100%"
       weight={weight}
     />
   );
@@ -131,6 +129,7 @@ function BlobIdentityButton(params: {
       {...keyboardProps}
       aria-label={getBlobIdentity(blob)}
       className={classNames(
+        "mini-app-item-row-button",
         "explorer-blob-browser-row-button",
         compact && "explorer-blob-browser-row-button--compact",
       )}
@@ -145,13 +144,11 @@ function BlobIdentityButton(params: {
           compact && "explorer-blob-browser-thumb--compact",
         )}
       >
-        {/* A folded or large-row glyph fills its box the way an image
-            thumbnail does, so the square in CSS stays the one place its size
-            is decided; only large rows step down to the lighter stroke. */}
+        {/* Both thumbnails and fallback glyphs fill the shared square; large
+            rows step down to the lighter stroke. */}
         <BlobThumbnail
           blob={blob}
           blobStore={blobStore}
-          fill={compact || largeRows}
           weight={largeRows ? "light" : "regular"}
         />
       </MiniAppItemThumb>

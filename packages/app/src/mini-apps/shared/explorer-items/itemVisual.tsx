@@ -2,6 +2,7 @@ import type { StoredDocumentKind } from "@tearleads/client-sdk";
 import type { ReactNode } from "react";
 import type { BundledIconComponent } from "../../../components/icons/bundledIcons";
 import { MiniAppItemThumb } from "../../../components/mini-app/item-view/MiniAppItemThumb";
+import { classNames } from "../../../components/shared/classNames";
 import { DocumentAvatarImage } from "../../../document-types/shared/avatar/DocumentAvatarImage";
 import type { AvatarUrlById } from "../../../document-types/shared/avatar/useAvatarUrls";
 import { getViewerRelativeContactDocumentLabel } from "../../../stores/contacts/contactLabels";
@@ -31,6 +32,22 @@ const ITEM_GLYPH_SIZES: Readonly<
   fill: "100%",
   inline: 16,
   summary: 32,
+};
+
+const ITEM_ICON_SIZE_CLASSES: Readonly<
+  Record<SharedItemVisualSize, string | undefined>
+> = {
+  fill: undefined,
+  inline: "mini-app-item-icon--inline",
+  summary: "mini-app-item-icon--summary",
+};
+
+const ITEM_AVATAR_SIZE_CLASSES: Readonly<
+  Record<SharedItemVisualSize, string | undefined>
+> = {
+  fill: undefined,
+  inline: "mini-app-item-avatar--inline",
+  summary: "mini-app-item-avatar--summary",
 };
 
 export function getSharedItemDisplayName(ctx: {
@@ -103,6 +120,7 @@ export function renderSharedItemVisual(
   if (avatar?.imageUrl || (avatar && !itemIcon.hasCustomIcon)) {
     return (
       <DocumentAvatarImage
+        className={ITEM_AVATAR_SIZE_CLASSES[size]}
         fallbackIcon={avatar.fallbackIcon}
         imageUrl={avatar.imageUrl}
         size={size === "inline" ? "small" : "medium"}
@@ -113,7 +131,11 @@ export function renderSharedItemVisual(
   return (
     <ItemIcon
       aria-hidden="true"
-      className="explorer-item-icon"
+      className={classNames(
+        "mini-app-item-icon",
+        ITEM_ICON_SIZE_CLASSES[size],
+        "explorer-item-icon",
+      )}
       data-container-icon={itemIcon.containerIcon ?? undefined}
       data-icon={itemIcon.name}
       focusable="false"

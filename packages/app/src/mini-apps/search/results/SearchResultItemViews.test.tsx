@@ -1,0 +1,248 @@
+import { afterEach, describe, expect, test } from "bun:test";
+import { NoteIcon } from "@phosphor-icons/react/dist/csr/Note";
+import {
+  type ContainerNode,
+  type DocumentSearchResultRow,
+  syncedContainerDocumentObjectSyncState,
+} from "@tearleads/client-sdk";
+import { cleanup, render } from "@testing-library/react";
+import { createRef } from "react";
+import { SearchResultGrid } from "./SearchResultGrid";
+import { SearchResultTable } from "./SearchResultTable";
+
+afterEach(() => cleanup());
+
+const ROOT_NODE: ContainerNode = {
+  createdAt: "2026-01-01T00:00:00.000Z",
+  effectiveAccessLevel: "admin",
+  icon: null,
+  id: "root-folder",
+  kind: "container",
+  metadataDocumentId: null,
+  name: "Home",
+  organizationId: "org-1",
+  parentId: null,
+  syncState: syncedContainerDocumentObjectSyncState,
+  systemSlot: null,
+  updatedAt: "2026-01-01T00:00:00.000Z",
+};
+
+const NOTE_ROW: DocumentSearchResultRow = {
+  containerId: "root-folder",
+  documentId: "remote-1",
+  documentKind: "note",
+  icon: null,
+  linkedContainerCount: 1,
+  localId: "doc-note",
+  matchSource: "word",
+  snippet: {
+    field: "body",
+    segments: [{ highlighted: false, text: "Quarterly notes" }],
+  },
+  syncState: syncedContainerDocumentObjectSyncState,
+  title: "Q4 Notes",
+  titleSegments: [{ highlighted: false, text: "Q4 Notes" }],
+  updatedAt: "2026-02-01T12:00:00.000Z",
+};
+
+const CONTACT_ROW: DocumentSearchResultRow = {
+  ...NOTE_ROW,
+  documentId: "remote-2",
+  documentKind: "contact",
+  localId: "doc-contact",
+  snippet: null,
+  title: "Ada Lovelace",
+  titleSegments: [{ highlighted: false, text: "Ada Lovelace" }],
+};
+
+const NODES_BY_ID = new Map<string, ContainerNode>([[ROOT_NODE.id, ROOT_NODE]]);
+
+function noteIconPath(weight: "light" | "regular"): string | null {
+  const probe = render(<NoteIcon weight={weight} />);
+  const d = probe.container.querySelector("path")?.getAttribute("d") ?? null;
+  probe.unmount();
+  return d;
+}
+
+function renderSearchTable(params: {
+  compact: boolean;
+  rowHeight: number;
+  rows: ReadonlyArray<DocumentSearchResultRow>;
+  view: "large-rows" | "rows";
+}) {
+  return render(
+    <SearchResultTable
+      avatarUrlByLocalId={{}}
+      compact={params.compact}
+      contextRowLocalId={null}
+      frameRef={createRef<HTMLDivElement>()}
+      isSearching={false}
+      nodesById={NODES_BY_ID}
+      onOpenDocument={() => undefined}
+      onRowContextMenu={() => undefined}
+      onSort={() => undefined}
+      online
+      rowHeight={params.rowHeight}
+      rowOffset={0}
+      rows={params.rows}
+      sort={{ direction: "asc", key: "relevance" }}
+      totalCount={params.rows.length}
+      view={params.view}
+    />,
+  );
+}
+
+describe("SearchResult item views", () => {
+  test("regular wide rows apply shared inline icon, avatar, folder icon, and centered summary classes", () => {
+    const view = renderSearchTable({
+      compact: false,
+      rowHeight: 56,
+      rows: [NOTE_ROW, CONTACT_ROW],
+      view: "rows",
+    });
+
+    const frame = view.container.querySelector(".search-item-table-wrap");
+    expect(frame?.getAttribute("data-item-view")).toBe("rows");
+
+    const noteButton = view.container.querySelector(
+      '[data-document-local-id="doc-note"]',
+    );
+    expect(noteButton?.classList.contains("mini-app-item-row-button")).toBe(
+      true,
+    );
+    expect(noteButton?.querySelector(".mini-app-item-summary")).not.toBeNull();
+    expect(
+      noteButton?.querySelector(".mini-app-item-summary-copy"),
+    ).not.toBeNull();
+
+    const noteGlyph = noteButton?.querySelector(".mini-app-item-icon");
+    expect(noteGlyph?.classList.contains("mini-app-item-icon--inline")).toBe(
+      true,
+    );
+    expect(noteGlyph?.querySelector("path")?.getAttribute("d")).toBe(
+      noteIconPath("regular"),
+    );
+
+    const contactButton = view.container.querySelector(
+      '[data-document-local-id="doc-contact"]',
+    );
+    const contactAvatar = contactButton?.querySelector(".document-avatar");
+    expect(
+      contactAvatar?.classList.contains("mini-app-item-avatar--inline"),
+    ).toBe(true);
+
+    const folderCell = view.container.querySelector(".search-result-folder");
+    expect(folderCell?.classList.contains("mini-app-item-row-name")).toBe(true);
+    const folderGlyph = folderCell?.querySelector("svg");
+    expect(folderGlyph?.classList.contains("mini-app-item-icon")).toBe(true);
+    expect(folderGlyph?.classList.contains("mini-app-item-icon--inline")).toBe(
+      true,
+    );
+
+    const syncBadge = view.container.querySelector(".search-sync-badge");
+    expect(syncBadge?.classList.contains("mini-app-item-sync-badge")).toBe(
+      true,
+    );
+  });
+
+  test("regular compact rows use shared summary visual and icon classes", () => {
+    const view = renderSearchTable({
+      compact: true,
+      rowHeight: 72,
+      rows: [NOTE_ROW, CONTACT_ROW],
+      view: "rows",
+    });
+
+    const noteButton = view.container.querySelector(
+      '[data-document-local-id="doc-note"]',
+    );
+    expect(
+      noteButton?.querySelector(".mini-app-item-summary-visual--summary"),
+    ).not.toBeNull();
+    const noteGlyph = noteButton?.querySelector(".mini-app-item-icon");
+    expect(noteGlyph?.classList.contains("mini-app-item-icon--summary")).toBe(
+      true,
+    );
+
+    const contactAvatar = view.container.querySelector(
+      '[data-document-local-id="doc-contact"] .document-avatar',
+    );
+    expect(
+      contactAvatar?.classList.contains("mini-app-item-avatar--summary"),
+    ).toBe(true);
+  });
+
+  test("large rows use the shared thumbnail, centered summary layout, and shared folder icon", () => {
+    const view = renderSearchTable({
+      compact: false,
+      rowHeight: 96,
+      rows: [NOTE_ROW],
+      view: "large-rows",
+    });
+
+    const frame = view.container.querySelector<HTMLElement>(
+      ".search-item-table-wrap",
+    );
+    expect(frame?.getAttribute("data-item-view")).toBe("large-rows");
+    expect(frame?.style.getPropertyValue("--mini-app-virtual-row-height")).toBe(
+      "96px",
+    );
+
+    const noteButton = view.container.querySelector(
+      '[data-document-local-id="doc-note"]',
+    );
+    expect(noteButton?.querySelector(".mini-app-item-summary")).not.toBeNull();
+    const thumb = noteButton?.querySelector(".mini-app-item-thumb");
+    expect(thumb).not.toBeNull();
+    const noteGlyph = thumb?.querySelector(".mini-app-item-icon");
+    expect(noteGlyph?.classList.contains("mini-app-item-icon--inline")).toBe(
+      false,
+    );
+    expect(noteGlyph?.querySelector("path")?.getAttribute("d")).toBe(
+      noteIconPath("light"),
+    );
+
+    const folderGlyph = view.container.querySelector(
+      ".search-result-folder svg",
+    );
+    expect(folderGlyph?.classList.contains("mini-app-item-icon")).toBe(true);
+    expect(folderGlyph?.classList.contains("mini-app-item-icon--inline")).toBe(
+      true,
+    );
+  });
+
+  test("grid tiles use the shared item-view thumbnail and light-stroke icon", () => {
+    const view = render(
+      <SearchResultGrid
+        avatarUrlByLocalId={{}}
+        columns={3}
+        contextRowLocalId={null}
+        frameRef={createRef<HTMLDivElement>()}
+        isSearching={false}
+        onOpenDocument={() => undefined}
+        onRowContextMenu={() => undefined}
+        onSort={() => undefined}
+        rowHeight={136}
+        rowOffset={0}
+        rows={[NOTE_ROW]}
+        sort={{ direction: "asc", key: "relevance" }}
+        totalCount={1}
+      />,
+    );
+
+    const frame = view.container.querySelector(".search-item-grid-frame");
+    expect(frame?.getAttribute("data-item-view")).toBe("grid");
+
+    const tile = view.container.querySelector(
+      '[data-document-local-id="doc-note"]',
+    );
+    const visual = tile?.querySelector(
+      ".mini-app-item-thumb.mini-app-item-tile-visual",
+    );
+    expect(visual).not.toBeNull();
+    const noteGlyph = visual?.querySelector(".mini-app-item-icon");
+    expect(noteGlyph?.querySelector("path")?.getAttribute("d")).toBe(
+      noteIconPath("light"),
+    );
+  });
+});

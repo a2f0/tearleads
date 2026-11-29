@@ -35,6 +35,7 @@ import {
   renderSharedItemRowVisual,
 } from "./itemVisual";
 import { ObjectSyncStateBadge } from "./ObjectSyncStateBadge";
+import "../../../components/mini-app/item-view/MiniAppItemView.css";
 import "./ExplorerItemList.css";
 
 function getSharedItemColumnLabel(id: SharedItemColumnId): string {
@@ -185,14 +186,14 @@ function SharedItemNameButton(
   return (
     <button
       {...keyboardRowProps}
-      className="explorer-item-row-button"
+      className="mini-app-item-row-button explorer-item-row-button"
       data-document-local-id={
         row.itemKind === "document" ? row.localId : undefined
       }
       onClick={() => ctx.onOpenItem(row)}
       type="button"
     >
-      <span className="explorer-item-name">
+      <span className="mini-app-item-row-name explorer-item-name">
         {options.showVisual ? renderSharedItemRowVisual(ctx, "inline") : null}
         <MiniAppTableText title={name}>{name}</MiniAppTableText>
       </span>
@@ -205,11 +206,11 @@ function SharedItemSummaryCell(ctx: SharedItemCellContext): ReactNode {
 
   return (
     <MiniAppTableCell key="summary">
-      <span className="explorer-item-summary">
-        <span className="explorer-item-summary-visual">
+      <span className="mini-app-item-summary explorer-item-summary">
+        <span className="mini-app-item-summary-visual mini-app-item-summary-visual--summary explorer-item-summary-visual">
           {renderSharedItemRowVisual(ctx, "summary")}
         </span>
-        <span className="explorer-item-summary-copy">
+        <span className="mini-app-item-summary-copy explorer-item-summary-copy">
           {SharedItemNameButton(ctx, { showVisual: false })}
           <span className="explorer-item-summary-type" title={type}>
             <span className="explorer-item-summary-field-label">

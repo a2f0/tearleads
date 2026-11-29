@@ -14,7 +14,3 @@
   min-height: 0;
   line-height: inherit;
 }
-
-.explorer-blob-reference-icon {
-  opacity: var(--opacity-icon);
-}
