@@ -18,6 +18,7 @@ import {
 import {
   ContainerKekTargetError,
   type ContainerKekTargetStatus,
+  siblingContainerKekError,
 } from "./containerKekTargetError";
 import {
   type ContainerManifestTarget,
@@ -63,7 +64,7 @@ function expandStrictIdsFromRows(
   return closure;
 }
 
-function expandStrictIdsFromTargets(
+export function expandStrictContainerClosure(
   strictContainerIds: ReadonlySet<string>,
   targetByContainerId: ReadonlyMap<string, ContainerManifestTarget>,
 ): Set<string> {
@@ -164,13 +165,13 @@ function toValidatedClosureTarget(
 ): ContainerManifestTarget {
   if (row.cycleDetected) {
     const isSibling = strictClosure !== null && !strictClosure.has(row.id);
-    throw new ContainerKekTargetError(
-      isSibling
-        ? "Container parent cycle detected for a sibling binding target"
-        : `Container parent cycle detected at container ${row.id}`,
-      409,
-      false,
-    );
+    throw isSibling
+      ? siblingContainerKekError("Container parent cycle detected")
+      : new ContainerKekTargetError(
+          `Container parent cycle detected at container ${row.id}`,
+          409,
+          false,
+        );
   }
   if (row.objectKind !== "container" || row.objectId !== row.id) {
     throw new ContainerKekTargetError(
@@ -221,7 +222,7 @@ function assertContainerAncestorClosureIsComplete(
   strictContainerIds?: ReadonlySet<string> | undefined,
 ): void {
   const strictClosure = strictContainerIds
-    ? expandStrictIdsFromTargets(strictContainerIds, targetByContainerId)
+    ? expandStrictContainerClosure(strictContainerIds, targetByContainerId)
     : null;
   for (const target of targetByContainerId.values()) {
     if (
@@ -230,13 +231,13 @@ function assertContainerAncestorClosureIsComplete(
     ) {
       const isSibling =
         strictClosure !== null && !strictClosure.has(target.containerId);
-      throw new ContainerKekTargetError(
-        isSibling
-          ? "Container KEK parent target is missing for a sibling binding target"
-          : `Container KEK parent target is missing for container ${target.containerId} (parent: ${target.parentContainerId})`,
-        409,
-        false,
-      );
+      throw isSibling
+        ? siblingContainerKekError("Container KEK parent target is missing")
+        : new ContainerKekTargetError(
+            `Container KEK parent target is missing for container ${target.containerId} (parent: ${target.parentContainerId})`,
+            409,
+            false,
+          );
     }
   }
 }

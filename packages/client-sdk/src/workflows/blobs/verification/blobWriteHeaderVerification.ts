@@ -180,6 +180,14 @@ export async function verifyBlobWriteHeaderTargets(input: {
     input.binding.writeHeader,
     "Attachment blob write header",
   );
+  if (
+    header.contentKeyEpoch !== input.binding.contentKeyBundle.contentKeyEpoch
+  ) {
+    throw new KeyingVerificationError(
+      "object_mismatch",
+      "Attachment blob write header epoch does not match content-key bundle",
+    );
+  }
   const writer = await input.resolveProjectionUserKey(header.writerUserId);
   if (!writer) {
     throw new Error("Attachment blob writer identity is unavailable");

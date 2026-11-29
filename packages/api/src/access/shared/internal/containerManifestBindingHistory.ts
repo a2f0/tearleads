@@ -6,6 +6,7 @@ import { z } from "zod";
 import { jsonTextProperty, uuidExpression } from "../../../utils/postgresSql";
 import {
   ContainerKekTargetError,
+  siblingContainerKekError,
   staleContainerKekEpochError,
 } from "./containerKekTargetError";
 import {
@@ -46,13 +47,15 @@ function assertBindingHistoryRowCurrent(input: {
 }): void {
   const isSibling = input.isSiblingContainer?.(input.row.containerId) ?? false;
   if (input.row.depth >= MAX_SAME_EPOCH_MANIFEST_HISTORY) {
-    throw new ContainerKekTargetError(
-      isSibling
-        ? "Container same-epoch manifest history exceeds maximum depth for a sibling binding target"
-        : `Container same-epoch manifest history exceeds maximum depth for ${input.row.containerId}; rekey required`,
-      409,
-      false,
-    );
+    throw isSibling
+      ? siblingContainerKekError(
+          "Container same-epoch manifest history exceeds maximum depth",
+        )
+      : new ContainerKekTargetError(
+          `Container same-epoch manifest history exceeds maximum depth for ${input.row.containerId}; rekey required`,
+          409,
+          false,
+        );
   }
 
   const target = input.targetByContainerId.get(input.row.containerId);
@@ -80,11 +83,7 @@ function assertBindingHistoryRowCurrent(input: {
   });
   if (targetState.containerKeyEpochId !== input.row.containerKeyEpochId) {
     throw isSibling
-      ? new ContainerKekTargetError(
-          "Container KEK epoch is inconsistent for a sibling binding target",
-          409,
-          false,
-        )
+      ? siblingContainerKekError("Container KEK epoch is inconsistent")
       : staleContainerKekEpochError(input.row.containerId);
   }
 
@@ -215,13 +214,13 @@ function recordBindingHistoryRow(input: {
   };
   if (history.manifestHashes.has(row.manifestHash)) {
     const isSibling = input.isSiblingContainer?.(row.containerId) ?? false;
-    throw new ContainerKekTargetError(
-      isSibling
-        ? "Container manifest history cycle detected for a sibling binding target"
-        : `Container manifest history cycle detected at container ${row.containerId}`,
-      409,
-      false,
-    );
+    throw isSibling
+      ? siblingContainerKekError("Container manifest history cycle detected")
+      : new ContainerKekTargetError(
+          `Container manifest history cycle detected at container ${row.containerId}`,
+          409,
+          false,
+        );
   }
   history.manifestHashes.add(row.manifestHash);
   history.eventHashByManifestHash.set(row.manifestHash, row.eventHash);
@@ -251,11 +250,7 @@ function buildBindingHistoriesFromRows(input: {
     if (!history?.manifestHashes.has(target.containerManifestHash)) {
       const isSibling = input.isSiblingContainer?.(target.containerId) ?? false;
       throw isSibling
-        ? new ContainerKekTargetError(
-            "Container KEK epoch is inconsistent for a sibling binding target",
-            409,
-            false,
-          )
+        ? siblingContainerKekError("Container KEK epoch is inconsistent")
         : staleContainerKekEpochError(target.containerId);
     }
   }

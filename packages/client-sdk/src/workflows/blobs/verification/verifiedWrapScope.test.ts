@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import {
-  KeyingVerificationError,
   makeVerifiedBlobKekTargets,
+  readKeyingCanonicalJson,
 } from "@tearleads/crypto";
 import {
   createFixtureBinding,
@@ -10,6 +10,7 @@ import {
 import { assertDocumentWriterProjectionConsistent } from "../../../data/documents/shared/projection";
 import type { DocumentWriterProjectionAuthorization } from "../../../data/keyingProjectionVerification";
 import { ProjectionDependencyUnavailableError } from "../../../data/shared/dependencyUnavailable";
+import { createAttachmentProofReader } from "./attachmentDecryptor";
 import { assertBlobWrapScopeVerified } from "./verifiedWrapScope";
 
 // A projection that has not served the wrap-cited container manifest is
@@ -42,6 +43,7 @@ test("inaccessible linked sibling target requires signed material and refuses un
     resolveProjectionUserKey: fixture.resolveProjectionUserKey,
   });
   if (!authorization) throw new Error("Expected verified authorization");
+  const initialAuthorization = authorization;
 
   const baseBinding = createFixtureBinding(fixture);
   const accessibleTarget = baseBinding.contentKeyBundle.targets[0];
@@ -157,7 +159,9 @@ test("inaccessible linked sibling target requires signed material and refuses un
     }),
   ).not.toThrow();
 
-  // Still fails closed if a wrap names an unlinked container outside verified linkedContainerIds.
+  // Stale cached projection racing a concurrent link to an unknown container
+  // throws refreshable ProjectionDependencyUnavailableError (not tampering),
+  // letting createAttachmentProofReader refresh once and succeed.
   const unlinkedBinding = {
     ...baseBinding,
     contentKeyBundle: {
@@ -180,47 +184,88 @@ test("inaccessible linked sibling target requires signed material and refuses un
       verifiedWriteTargets,
       writerProjection: multiContainerProjection,
     }),
-  ).toThrow(KeyingVerificationError);
+  ).toThrow(ProjectionDependencyUnavailableError);
 
-  // Rollback resistance: if the verified head manifest's blobRewraps has
-  // already rotated the sibling container to a newer manifest hash, an older
-  // write-time verifiedWriteTargets tuple (or historical manifest) MUST NOT
-  // allow rolling the sibling back to `siblingRecitedManifestHash`.
-  const newerSiblingHash = "f".repeat(64);
-  const rotatedHeadProjection = {
-    ...multiContainerProjection,
-    documentManifest: {
-      ...multiContainerProjection.documentManifest,
-      event: {
-        ...multiContainerProjection.documentManifest.event,
-        body: {
-          blobRewraps: [
-            {
-              blobId: baseBinding.blobId,
-              contentKeyEpoch: baseBinding.contentKeyBundle.contentKeyEpoch,
-              targets: [
-                {
-                  ...siblingTarget,
-                  containerManifestHash: newerSiblingHash,
-                  wrappingMetadata: { iv: "iv", suite: "aes-256-gcm" },
-                },
-              ],
-            },
-          ],
-          containerId: accessibleTarget.containerId,
-          containerManifestHash: accessibleTarget.containerManifestHash,
-          eventType: "document.link",
-        },
+  // Proof-reader recovery: stale projection lacks siblingContainerId; after one
+  // refresh to multiContainerProjection, wrap-scope verification succeeds.
+  let refreshes = 0;
+  const proofReader = createAttachmentProofReader(
+    {
+      evictDocumentWriterProjection: () => undefined,
+      getDocumentWriterProjection: async () => {
+        refreshes += 1;
+        return multiContainerProjection;
       },
     },
+    fixture.writerProjection.documentId,
+    async ({ writerProjection }) => {
+      assertBlobWrapScopeVerified({
+        authorization:
+          writerProjection === multiContainerProjection
+            ? multiContainerAuth
+            : initialAuthorization,
+        binding: multiContainerBinding,
+        documentId: fixture.writerProjection.documentId,
+        verifiedWriteTargets,
+        writerProjection,
+      });
+      return "verified";
+    },
+  );
+  expect(
+    await proofReader({ writerProjection: fixture.writerProjection }),
+  ).toBe("verified");
+  expect(refreshes).toBe(1);
+
+  // Rollback resistance: if the verified head manifest's verified event
+  // (`verifiedHead.event.body`) has already rotated the sibling container to a
+  // newer manifest hash, an older write-time verifiedWriteTargets tuple MUST
+  // NOT allow rolling the sibling back to `siblingRecitedManifestHash`.
+  const newerSiblingHash = "f".repeat(64);
+  const rotatedHeadAuth: DocumentWriterProjectionAuthorization = {
+    ...multiContainerAuth,
+    documentManifestByHash: new Map([
+      ...multiContainerAuth.documentManifestByHash,
+      [
+        docManifestHash,
+        {
+          ...linkedDocManifest,
+          event: {
+            ...linkedDocManifest.event,
+            body: readKeyingCanonicalJson(
+              {
+                blobRewraps: [
+                  {
+                    blobId: baseBinding.blobId,
+                    contentKeyEpoch:
+                      baseBinding.contentKeyBundle.contentKeyEpoch,
+                    targets: [
+                      {
+                        ...siblingTarget,
+                        containerManifestHash: newerSiblingHash,
+                        wrappingMetadata: { iv: "iv", suite: "aes-256-gcm" },
+                      },
+                    ],
+                  },
+                ],
+                containerId: accessibleTarget.containerId,
+                containerManifestHash: accessibleTarget.containerManifestHash,
+                eventType: "document.link",
+              },
+              "rotated head body",
+            ),
+          },
+        },
+      ],
+    ]),
   };
   expect(() =>
     assertBlobWrapScopeVerified({
-      authorization: multiContainerAuth,
+      authorization: rotatedHeadAuth,
       binding: multiContainerBinding,
       documentId: fixture.writerProjection.documentId,
       verifiedWriteTargets,
-      writerProjection: rotatedHeadProjection,
+      writerProjection: multiContainerProjection,
     }),
   ).toThrow(ProjectionDependencyUnavailableError);
 

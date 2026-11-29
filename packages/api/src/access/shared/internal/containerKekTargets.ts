@@ -3,10 +3,14 @@ import type { ContainerKekTarget } from "@tearleads/crypto";
 import { uniqueSortedStrings as unique } from "../../../utils/array";
 import { getContainerKeyEpochsById } from "./containerKekStore";
 import type { StoredContainerKeyEpoch } from "./containerKekStoreRecords";
-import { loadCurrentContainerManifestTargetClosure } from "./containerKekTargetClosure";
+import {
+  expandStrictContainerClosure,
+  loadCurrentContainerManifestTargetClosure,
+} from "./containerKekTargetClosure";
 import {
   ContainerKekTargetError,
   type ContainerKekTargetStatus,
+  siblingContainerKekError,
   staleContainerKekEpochError,
   staleContainerKekParentEdgeError,
 } from "./containerKekTargetError";
@@ -130,39 +134,20 @@ function getContainerKeyEpoch(
 ) {
   const keyEpoch = keyEpochById.get(target.containerKeyEpochId);
   if (!keyEpoch) {
-    throw new ContainerKekTargetError(
-      sanitizeContainerId
-        ? "Container KEK epoch is missing for a sibling binding target"
-        : `Container KEK epoch missing for container ${target.containerId}`,
-      409,
-    );
+    throw sanitizeContainerId
+      ? siblingContainerKekError("Container KEK epoch is missing")
+      : new ContainerKekTargetError(
+          `Container KEK epoch missing for container ${target.containerId}`,
+          409,
+        );
   }
   if (keyEpoch.containerId !== target.containerId) {
     throw sanitizeContainerId
-      ? new ContainerKekTargetError(
-          "Container KEK epoch is inconsistent for a sibling binding target",
-          409,
-          false,
-        )
+      ? siblingContainerKekError("Container KEK epoch is inconsistent")
       : staleContainerKekEpochError(target.containerId);
   }
 
   return keyEpoch;
-}
-
-function expandStrictContainerClosure(
-  seedIds: ReadonlySet<string>,
-  targetByContainerId: ReadonlyMap<string, ContainerManifestTarget>,
-): Set<string> {
-  const closure = new Set<string>();
-  for (const seedId of seedIds) {
-    let current: string | null = seedId;
-    while (current !== null && !closure.has(current)) {
-      closure.add(current);
-      current = targetByContainerId.get(current)?.parentContainerId ?? null;
-    }
-  }
-  return closure;
 }
 
 function resolveContainerKekTargetCheckMode(input: {
@@ -196,11 +181,7 @@ function assertTargetParentEdgeCurrent(input: {
     // epoch, even in historical or sibling modes; sanitize only the sibling ID.
     if (keyEpoch.parentContainerKeyEpochId !== null) {
       throw isSibling
-        ? new ContainerKekTargetError(
-            "Container KEK parent edge is inconsistent for a sibling binding target",
-            409,
-            false,
-          )
+        ? siblingContainerKekError("Container KEK parent edge is inconsistent")
         : staleContainerKekParentEdgeError(target.containerId);
     }
     return;
@@ -208,12 +189,12 @@ function assertTargetParentEdgeCurrent(input: {
 
   const parentTarget = input.targetByContainerId.get(target.parentContainerId);
   if (!parentTarget) {
-    throw new ContainerKekTargetError(
-      isSibling
-        ? "Container KEK parent target is missing for a sibling binding target"
-        : `Container KEK parent target is missing for container ${target.containerId} (parent: ${target.parentContainerId})`,
-      409,
-    );
+    throw isSibling
+      ? siblingContainerKekError("Container KEK parent target is missing")
+      : new ContainerKekTargetError(
+          `Container KEK parent target is missing for container ${target.containerId} (parent: ${target.parentContainerId})`,
+          409,
+        );
   }
 
   // Future document/blob writes must not keep using a descendant KEK that is
@@ -274,11 +255,7 @@ function assertContainerKekManifestBindingsCurrent(input: {
         keyEpoch.createdByEventHash
     ) {
       throw isSibling
-        ? new ContainerKekTargetError(
-            "Container KEK epoch is inconsistent for a sibling binding target",
-            409,
-            false,
-          )
+        ? siblingContainerKekError("Container KEK epoch is inconsistent")
         : staleContainerKekEpochError(target.containerId);
     }
   }

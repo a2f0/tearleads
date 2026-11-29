@@ -2,7 +2,6 @@ import {
   type BlobContentKeyTarget,
   KeyingVerificationError,
   normalizeDocumentAccessEventBody,
-  readKeyingCanonicalJson,
   type VerifiedBlobKekTargets,
 } from "@tearleads/crypto";
 import type {
@@ -31,9 +30,10 @@ function readLinkSetEventType(body: unknown): string | null {
 
 /**
  * Extracts signed target tuples from the verified current head manifest's
- * `blobRewraps` (when the head event is a `document.link` or `document.unlink`
- * covering this blob at its current epoch), plus the set of containers covered
- * by that head rewrap so older write-time tuples cannot roll them back.
+ * verified event (`verifiedHead.event.body`), when it is a `document.link` or
+ * `document.unlink` covering this blob at its current epoch, plus the set of
+ * containers covered by that head rewrap so older write-time tuples cannot
+ * roll them back.
  */
 function collectHeadRewrapAnchors(input: {
   readonly authorization: DocumentWriterProjectionAuthorization;
@@ -45,27 +45,18 @@ function collectHeadRewrapAnchors(input: {
 } {
   const headRewrappedContainerIds = new Set<string>();
   const headRewrapKeys = new Set<string>();
-  const headBundle = input.writerProjection?.documentManifest;
-  const verifiedHead = headBundle
-    ? input.authorization.documentManifestByHash.get(headBundle.manifestHash)
+  const headHash = input.writerProjection?.documentManifest.manifestHash;
+  const verifiedHead = headHash
+    ? input.authorization.documentManifestByHash.get(headHash)
     : undefined;
-  if (
-    !headBundle ||
-    !verifiedHead ||
-    headBundle.event.eventHash !== verifiedHead.state.eventHash
-  ) {
+  if (!verifiedHead) {
     return { headRewrappedContainerIds, headRewrapKeys };
   }
-  const eventType = readLinkSetEventType(headBundle.event.body);
+  const eventType = readLinkSetEventType(verifiedHead.event.body);
   if (eventType !== "document.link" && eventType !== "document.unlink") {
     return { headRewrappedContainerIds, headRewrapKeys };
   }
-  const body = normalizeDocumentAccessEventBody(
-    readKeyingCanonicalJson(
-      headBundle.event.body,
-      "Verified document link-set event body",
-    ),
-  );
+  const body = normalizeDocumentAccessEventBody(verifiedHead.event.body);
   for (const rewrap of body.blobRewraps) {
     if (
       rewrap.blobId !== input.binding.blobId ||
@@ -111,30 +102,20 @@ function collectCurrentSignedTargetTupleKeys(input: {
 
 function isSignedInaccessibleSiblingTarget(input: {
   readonly accessibleContainerIds: ReadonlySet<string>;
-  readonly authorization: DocumentWriterProjectionAuthorization;
   readonly linkedContainerIds: ReadonlySet<string> | null;
   readonly signedTargetKeys: ReadonlySet<string>;
   readonly target: BlobContentKeyTarget;
 }): boolean {
   const { target, linkedContainerIds } = input;
+  // A target absent from `linkedContainerIds` may reflect a stale cached
+  // projection racing a concurrent link; returning false raises a refreshable
+  // `ProjectionDependencyUnavailableError` so the proof reader refreshes once
+  // and fails closed if the refreshed projection still lacks it.
   if (
     !linkedContainerIds ||
-    input.accessibleContainerIds.has(target.containerId)
+    input.accessibleContainerIds.has(target.containerId) ||
+    !linkedContainerIds.has(target.containerId)
   ) {
-    return false;
-  }
-  if (!linkedContainerIds.has(target.containerId)) {
-    const everLinked = [
-      ...input.authorization.documentManifestByHash.values(),
-    ].some((manifest) =>
-      manifest.state.linkedContainerIds.includes(target.containerId),
-    );
-    if (!everLinked) {
-      throw new KeyingVerificationError(
-        "object_mismatch",
-        "Blob wrapped target is not linked to this document",
-      );
-    }
     return false;
   }
   return input.signedTargetKeys.has(targetTupleKey(target));
@@ -247,7 +228,6 @@ export function assertBlobWrapScopeVerified(input: {
     if (
       !isSignedInaccessibleSiblingTarget({
         accessibleContainerIds,
-        authorization: input.authorization,
         linkedContainerIds,
         signedTargetKeys,
         target,
