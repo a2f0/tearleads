@@ -189,6 +189,7 @@ function assertContainerKekTargetClosureUnchanged(
 
 async function resolveExistingBlobTargetsForLock(input: {
   readonly blobId: string;
+  readonly documentId: string;
   readonly executor: DatabaseTransaction;
   readonly organizationId: string;
 }) {
@@ -206,12 +207,16 @@ async function resolveExistingBlobTargetsForLock(input: {
   }
   try {
     // Allow historical parent edges when discovering unrelated sibling
-    // bindings for the lock plan; the bind's own target scope still enforces
-    // fresh parent edges under lock in validateCurrentTargetsForBundle.
+    // bindings for the lock plan, while scoping diagnostics to the mutated
+    // document so sibling integrity errors cannot leak inaccessible container
+    // UUIDs; the bind's own target scope enforces fresh parent edges under
+    // lock in validateCurrentTargetsForBundle.
     const currentTargets = await resolveCurrentBlobKekTargets(
       input.blobId,
       input.executor,
       true,
+      undefined,
+      { strictDocumentId: input.documentId },
     );
     assertBlobTargetOrganizationMatches({
       actualOrganizationId: currentTargets.organizationId,
@@ -318,6 +323,7 @@ export async function lockAttachmentAuthorizationForShare(input: {
       ? { concealed: false, targets: [] }
       : await resolveExistingBlobTargetsForLock({
           blobId: input.blobId,
+          documentId: input.documentId,
           executor: input.executor,
           organizationId: input.proof.documentManifest.state.organizationId,
         });

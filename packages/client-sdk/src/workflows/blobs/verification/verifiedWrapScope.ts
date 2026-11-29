@@ -23,62 +23,83 @@ function targetTupleKey(target: BlobContentKeyTarget): string {
   ].join(":");
 }
 
-function addSignedBundleRewrapTargetKeys(
-  bundle: DocumentWriterProjectionResponse["documentManifest"],
-  binding: BlobAttachmentSummary,
-  keys: Set<string>,
-): void {
-  try {
-    const body = normalizeDocumentAccessEventBody(
-      readKeyingCanonicalJson(
-        bundle.event.body,
-        "Verified document link-set event body",
-      ),
-    );
-    for (const rewrap of body.blobRewraps) {
-      if (
-        rewrap.blobId !== binding.blobId ||
-        rewrap.contentKeyEpoch !== binding.contentKeyBundle.contentKeyEpoch
-      ) {
-        continue;
-      }
-      for (const target of rewrap.targets) {
-        keys.add(targetTupleKey(target));
-      }
-    }
-  } catch {
-    // Non-link-set or unparseable body contributes no signed rewrap tuples.
-  }
+function readLinkSetEventType(body: unknown): string | null {
+  if (typeof body !== "object" || body === null) return null;
+  const eventType = Reflect.get(body, "eventType");
+  return typeof eventType === "string" ? eventType : null;
 }
 
 /**
- * Collects exact blob-wrap target tuples cryptographically committed by either
- * (a) a verified signed `document.link`/`document.unlink` event's `blobRewraps`
- * in the verified document manifest chain, or (b) the blob's verified signed
- * write header (`verifiedWriteTargets`). Never reads unsigned server claims
- * such as `writerProjection.documentKekTargets`.
+ * Extracts signed target tuples from the verified current head manifest's
+ * `blobRewraps` (when the head event is a `document.link` or `document.unlink`
+ * covering this blob at its current epoch), plus the set of containers covered
+ * by that head rewrap so older write-time tuples cannot roll them back.
  */
-function collectSignedTargetTupleKeys(input: {
+function collectHeadRewrapAnchors(input: {
+  readonly authorization: DocumentWriterProjectionAuthorization;
+  readonly binding: BlobAttachmentSummary;
+  readonly writerProjection: DocumentWriterProjectionResponse | undefined;
+}): {
+  readonly headRewrappedContainerIds: Set<string>;
+  readonly headRewrapKeys: Set<string>;
+} {
+  const headRewrappedContainerIds = new Set<string>();
+  const headRewrapKeys = new Set<string>();
+  const headBundle = input.writerProjection?.documentManifest;
+  if (
+    !headBundle ||
+    !input.authorization.documentManifestByHash.has(headBundle.manifestHash)
+  ) {
+    return { headRewrappedContainerIds, headRewrapKeys };
+  }
+  const eventType = readLinkSetEventType(headBundle.event.body);
+  if (eventType !== "document.link" && eventType !== "document.unlink") {
+    return { headRewrappedContainerIds, headRewrapKeys };
+  }
+  const body = normalizeDocumentAccessEventBody(
+    readKeyingCanonicalJson(
+      headBundle.event.body,
+      "Verified document link-set event body",
+    ),
+  );
+  for (const rewrap of body.blobRewraps) {
+    if (
+      rewrap.blobId !== input.binding.blobId ||
+      rewrap.contentKeyEpoch !== input.binding.contentKeyBundle.contentKeyEpoch
+    ) {
+      continue;
+    }
+    for (const target of rewrap.targets) {
+      headRewrappedContainerIds.add(target.containerId);
+      headRewrapKeys.add(targetTupleKey(target));
+    }
+  }
+  return { headRewrappedContainerIds, headRewrapKeys };
+}
+
+/**
+ * Collects current signed target tuples: the verified head manifest's
+ * `blobRewraps`, plus the verified write header only for containers that no
+ * later head rewrap has already replaced. Historical link-set events and
+ * unsigned server claims (`documentKekTargets`) are never consulted, so a
+ * dishonest server cannot roll back an inaccessible sibling wrap (or an
+ * omitted accessible container) to an older pre-rotation tuple.
+ */
+function collectCurrentSignedTargetTupleKeys(input: {
   readonly authorization: DocumentWriterProjectionAuthorization;
   readonly binding: BlobAttachmentSummary;
   readonly verifiedWriteTargets: VerifiedBlobKekTargets | undefined;
   readonly writerProjection: DocumentWriterProjectionResponse | undefined;
 }): Set<string> {
-  const keys = new Set<string>();
-  const { binding, verifiedWriteTargets, writerProjection } = input;
+  const { headRewrappedContainerIds, headRewrapKeys } =
+    collectHeadRewrapAnchors(input);
+  const keys = new Set(headRewrapKeys);
+  const { binding, verifiedWriteTargets } = input;
   if (verifiedWriteTargets && verifiedWriteTargets.blobId === binding.blobId) {
     for (const target of verifiedWriteTargets.targets) {
-      keys.add(targetTupleKey(target));
-    }
-  }
-  if (!writerProjection) return keys;
-  const bundles = [
-    writerProjection.documentManifest,
-    ...writerProjection.documentManifestHistory,
-  ];
-  for (const bundle of bundles) {
-    if (input.authorization.documentManifestByHash.has(bundle.manifestHash)) {
-      addSignedBundleRewrapTargetKeys(bundle, binding, keys);
+      if (!headRewrappedContainerIds.has(target.containerId)) {
+        keys.add(targetTupleKey(target));
+      }
     }
   }
   return keys;
@@ -116,13 +137,52 @@ function isSignedInaccessibleSiblingTarget(input: {
 }
 
 /**
+ * Whether a binding has at least one linked, inaccessible sibling wrap target
+ * whose manifest is absent from `authorization.containerPathByManifestHash`
+ * and not already anchored by the verified head manifest's `blobRewraps`.
+ * Callers such as relink retention can lazily verify the write header only
+ * when this returns true.
+ */
+export function needsWriteHeaderAnchorForBlobWrapScope(input: {
+  readonly authorization: DocumentWriterProjectionAuthorization;
+  readonly binding: BlobAttachmentSummary;
+  readonly documentId: string;
+  readonly writerProjection: DocumentWriterProjectionResponse;
+}): boolean {
+  const verifiedDocManifest = input.authorization.documentManifestByHash.get(
+    input.writerProjection.documentManifest.manifestHash,
+  );
+  if (!verifiedDocManifest) return false;
+  const linked = new Set(verifiedDocManifest.state.linkedContainerIds);
+  const accessible = new Set(
+    input.writerProjection.authorizingContainerPaths.map(
+      (projection) => projection.containerId,
+    ),
+  );
+  const { headRewrappedContainerIds, headRewrapKeys } =
+    collectHeadRewrapAnchors(input);
+  return input.binding.contentKeyBundle.targets.some(
+    (target) =>
+      target.bindingId === input.binding.bindingId &&
+      target.documentId === input.documentId &&
+      !input.authorization.containerPathByManifestHash.has(
+        target.containerManifestHash,
+      ) &&
+      linked.has(target.containerId) &&
+      !accessible.has(target.containerId) &&
+      !headRewrappedContainerIds.has(target.containerId) &&
+      !headRewrapKeys.has(targetTupleKey(target)),
+  );
+}
+
+/**
  * Every retained wrap accessible to this reader must name a KEK committed by
  * verified container history. An inaccessible sibling container linked by the
  * document's verified link-set head cannot be served to this reader after an
  * independent recite or rotation, so its opaque retained wrap is accepted only
- * when cryptographically anchored to signed `document.link`/`document.unlink`
- * `blobRewraps` or the blob's verified signed write header, alongside at least
- * one directly verified container path.
+ * when cryptographically anchored to the verified head manifest's `blobRewraps`
+ * (or the blob's verified signed write header while no head rewrap names that
+ * container), alongside at least one directly verified container path.
  */
 export function assertBlobWrapScopeVerified(input: {
   authorization: DocumentWriterProjectionAuthorization;
@@ -174,7 +234,7 @@ export function assertBlobWrapScopeVerified(input: {
       verifiedCount += 1;
       continue;
     }
-    signedTargetKeys ??= collectSignedTargetTupleKeys({
+    signedTargetKeys ??= collectCurrentSignedTargetTupleKeys({
       authorization: input.authorization,
       binding: input.binding,
       verifiedWriteTargets: input.verifiedWriteTargets,

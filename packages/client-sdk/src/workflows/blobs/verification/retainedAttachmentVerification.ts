@@ -8,9 +8,12 @@ import {
   type DocumentWriterProjectionAuthorization,
   requireProjectionUserKeyResolver,
 } from "../../../data/keyingProjectionVerification";
-import { verifyBlobWriteHeaderTargets } from "../hydration/decrypt";
 import { assertAttachmentBindingVerified } from "./attachmentBindingVerification";
-import { assertBlobWrapScopeVerified } from "./verifiedWrapScope";
+import { verifyBlobWriteHeaderTargets } from "./blobWriteHeaderVerification";
+import {
+  assertBlobWrapScopeVerified,
+  needsWriteHeaderAnchorForBlobWrapScope,
+} from "./verifiedWrapScope";
 
 /** Retaining an existing envelope does not propagate a key to a new recipient. */
 export async function verifyRetainedAttachment(
@@ -48,8 +51,17 @@ export async function verifyRetainedAttachment(
     resolveProjectionUserKey,
   });
   if (!authorization) throw new Error("Attachment authority is unavailable");
+  // Verify the write header lazily only when an inaccessible linked sibling
+  // wrap lacks direct history and a head rewrap anchor.
   const verifiedWriteTargets =
-    input.binding.writeHeader && input.binding.writeAuthorization
+    input.binding.writeHeader &&
+    input.binding.writeAuthorization &&
+    needsWriteHeaderAnchorForBlobWrapScope({
+      authorization,
+      binding: input.binding,
+      documentId: input.expectedDocumentId,
+      writerProjection: input.writerProjection,
+    })
       ? (
           await verifyBlobWriteHeaderTargets({
             authorization,

@@ -213,14 +213,12 @@ export async function prefetchBlobKekTargets(
   );
   const linkRowsByManifestHash = groupDocumentLinksByManifestHash(linkRows);
 
-  const strictContainerIds = allowHistoricalParentEpochs
-    ? undefined
-    : resolveStrictContainerIds({
-        activeBindings: bindings,
-        documentHeadById,
-        linkRowsByManifestHash,
-        options,
-      });
+  const strictContainerIds = resolveStrictContainerIds({
+    activeBindings: bindings,
+    documentHeadById,
+    linkRowsByManifestHash,
+    options,
+  });
 
   const prefetchedContainers = await prefetchResolvedContainerTargets({
     allowHistoricalParentEpochs,
@@ -249,7 +247,14 @@ async function loadBatchedBlobKekTargetState(input: {
   readonly allowHistoricalParentEpochs: boolean;
   readonly options: ResolveBlobKekTargetsOptions | undefined;
   readonly prefetch: BlobKekTargetPrefetch | undefined;
-}) {
+}): Promise<{
+  readonly containerPaths: Readonly<Record<string, readonly string[]>>;
+  readonly containerTargetById: ContainerKekTargetMap;
+  readonly documentManifestHashes: string[];
+  readonly documentManifestHashesByDocumentId: ReadonlyMap<string, string>;
+  readonly linkRowsByManifestHash: ReadonlyMap<string, DocumentLinkRows>;
+  readonly organizationId: string;
+}> {
   const { prefetch } = input;
   const documentIds = input.activeBindings.map((binding) => {
     assertBindingHasSignedEvent(binding);
@@ -274,14 +279,12 @@ async function loadBatchedBlobKekTargetState(input: {
           input.executor,
         ),
       );
-  const strictContainerIds = input.allowHistoricalParentEpochs
-    ? undefined
-    : resolveStrictContainerIds({
-        activeBindings: input.activeBindings,
-        documentHeadById,
-        linkRowsByManifestHash,
-        options: input.options,
-      });
+  const strictContainerIds = resolveStrictContainerIds({
+    activeBindings: input.activeBindings,
+    documentHeadById,
+    linkRowsByManifestHash,
+    options: input.options,
+  });
   const resolvedContainers =
     prefetch?.containerTargetById && prefetch.containerPaths
       ? {

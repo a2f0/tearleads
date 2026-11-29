@@ -228,24 +228,41 @@ test("shared blob with stale parent KEK in Alice-only sibling C2 allows Bob to l
     root: c3Fixture,
   });
 
-  const blobId = crypto.randomUUID();
-  const bind1 = await buildBind({
-    blobId,
-    containerPath: [root.bundle, c1Bundle],
-    document: d1,
-    owner: alice,
-    root: c1Fixture,
-    stagedBlob: await stageBlob(alice, blobId),
-  });
-  await bindForTest({ blobId, owner: alice, request: bind1.request });
-  const bind2 = await buildBind({
-    blobId,
-    containerPath: [root.bundle, p2Bundle1, c2Bundle],
-    document: d2,
-    owner: alice,
-    root: c2Fixture,
-  });
-  await bindForTest({ blobId, owner: alice, request: bind2.request });
+  // Bind two shared blobs across D1 (shared) and D2 (Alice-only C2) so Bob's
+  // link exercises the multi-blob `prefetchBlobRewraps` path (`blobIds.length > 1`).
+  const blobIds = [crypto.randomUUID(), crypto.randomUUID()] as const;
+  const d1Binds: Awaited<ReturnType<typeof buildBind>>[] = [];
+  for (const [index, currentBlobId] of blobIds.entries()) {
+    const b1 = await buildBind({
+      blobId: currentBlobId,
+      containerPath: [root.bundle, c1Bundle],
+      document: d1,
+      owner: alice,
+      root: c1Fixture,
+      slotId: `slot-${index + 1}`,
+      stagedBlob: await stageBlob(alice, currentBlobId),
+    });
+    await bindForTest({
+      blobId: currentBlobId,
+      owner: alice,
+      request: b1.request,
+    });
+    const b2 = await buildBind({
+      blobId: currentBlobId,
+      containerPath: [root.bundle, p2Bundle1, c2Bundle],
+      document: d2,
+      owner: alice,
+      root: c2Fixture,
+      slotId: `slot-${index + 1}`,
+    });
+    await bindForTest({
+      blobId: currentBlobId,
+      owner: alice,
+      request: b2.request,
+    });
+    d1Binds.push(b1);
+  }
+  const blobId = blobIds[0];
 
   // Alice rekeys P2 so Alice-only sibling C2 has a historical parent KEK epoch.
   await postContainerMutation(
@@ -260,36 +277,43 @@ test("shared blob with stale parent KEK in Alice-only sibling C2 allows Bob to l
     }),
   );
 
-  // 1. Bob honestly links D1 -> C3: succeeds (200), neither 500 nor leaking C2.
-  const bind1Target = bind1.request.contentKeyBundle.targets[0];
-  if (!bind1Target) throw new Error("Expected bind1 target");
-  const d1Target = {
-    ...bind1Target,
-    wrappingMetadata: readKeyingCanonicalJson(
-      bind1Target.wrappingMetadata,
-      "d1 wrap",
-    ),
-  };
+  // 1. Bob honestly links D1 -> C3 across both shared blobs (exercising
+  //    prefetchBlobRewraps + usablePrefetch): succeeds (200), no 500 or UUID leak.
   const d1Manifest =
     d1.accessManifest as unknown as VerifiedDocumentLinkSetManifest;
-  const rewraps: DocumentLinkAccessEventBody["blobRewraps"] = [
-    {
-      blobId,
-      contentKeyEpoch: 1,
-      targets: [
-        d1Target,
-        {
-          ...d1Target,
-          containerId: c3.containerId,
-          containerManifestHash: c3Bundle.manifestHash,
-          containerKeyEpochId: c3Kek.containerKeyEpochId,
-          containerKeyEpoch: c3Kek.containerKeyEpoch,
-          wrappedKey: contentKeyEnvelopeFixture("Blob", "d1-c3-wrap")
-            .wrappedKey,
-        },
-      ],
+  const d1Targets = d1Binds.map((bind, index) => {
+    const target = bind.request.contentKeyBundle.targets[0];
+    if (!target) throw new Error(`Expected bind[${index}] target`);
+    return {
+      ...target,
+      wrappingMetadata: readKeyingCanonicalJson(
+        target.wrappingMetadata,
+        `d1 wrap ${index}`,
+      ),
+    };
+  });
+  const rewraps: DocumentLinkAccessEventBody["blobRewraps"] = blobIds.map(
+    (currentBlobId, index) => {
+      const baseTarget = d1Targets[index];
+      if (!baseTarget) throw new Error(`Expected d1Targets[${index}]`);
+      return {
+        blobId: currentBlobId,
+        contentKeyEpoch: 1,
+        targets: [
+          baseTarget,
+          {
+            ...baseTarget,
+            containerId: c3.containerId,
+            containerManifestHash: c3Bundle.manifestHash,
+            containerKeyEpochId: c3Kek.containerKeyEpochId,
+            containerKeyEpoch: c3Kek.containerKeyEpoch,
+            wrappedKey: contentKeyEnvelopeFixture("Blob", `d1-c3-wrap-${index}`)
+              .wrappedKey,
+          },
+        ],
+      };
     },
-  ];
+  );
   const {
     manifest: bobLinkManifest,
     manifestHash: bobLinkManifestHash,
@@ -364,26 +388,29 @@ test("shared blob with stale parent KEK in Alice-only sibling C2 allows Bob to l
     },
     manifestHash: bobLinkManifestHash,
   };
-  const firstRewrap = rewraps[0];
-  if (!firstRewrap) throw new Error("Expected initial rewrap");
-  const rewrapsC4: DocumentLinkAccessEventBody["blobRewraps"] = [
-    {
-      blobId,
-      contentKeyEpoch: 1,
-      targets: [
-        ...firstRewrap.targets,
-        {
-          ...d1Target,
-          containerId: c4.containerId,
-          containerManifestHash: c4Bundle.manifestHash,
-          containerKeyEpochId: c4Kek.containerKeyEpochId,
-          containerKeyEpoch: c4Kek.containerKeyEpoch,
-          wrappedKey: contentKeyEnvelopeFixture("Blob", "d1-c4-wrap")
-            .wrappedKey,
-        },
-      ],
+  const rewrapsC4: DocumentLinkAccessEventBody["blobRewraps"] = blobIds.map(
+    (currentBlobId, index) => {
+      const priorRewrap = rewraps[index];
+      const baseTarget = d1Targets[index];
+      if (!priorRewrap || !baseTarget) throw new Error("Expected rewrap");
+      return {
+        blobId: currentBlobId,
+        contentKeyEpoch: 1,
+        targets: [
+          ...priorRewrap.targets,
+          {
+            ...baseTarget,
+            containerId: c4.containerId,
+            containerManifestHash: c4Bundle.manifestHash,
+            containerKeyEpochId: c4Kek.containerKeyEpochId,
+            containerKeyEpoch: c4Kek.containerKeyEpoch,
+            wrappedKey: contentKeyEnvelopeFixture("Blob", `d1-c4-wrap-${index}`)
+              .wrappedKey,
+          },
+        ],
+      };
     },
-  ];
+  );
   const { res: corruptSiblingRes } = await postBobLink({
     alice,
     bob,
@@ -403,4 +430,24 @@ test("shared blob with stale parent KEK in Alice-only sibling C2 allows Bob to l
   const corruptSiblingText = await corruptSiblingRes.text();
   expect(corruptSiblingText).not.toContain(c2.containerId);
   expect(corruptSiblingText).not.toContain(p2Raw.containerId);
+
+  // 4. Negative: corrupt sibling C2 on the bind route (lock-plan discovery via
+  //    resolveExistingBlobTargetsForLock) MUST also sanitize 409 without leaking C2/P2.
+  const corruptBind = await buildBind({
+    blobId,
+    containerPath: [root.bundle, c3Bundle],
+    document: d3,
+    owner: bob,
+    root: c3Fixture,
+    slotId: "corrupt-sibling-bind-slot",
+  });
+  const corruptBindRes = await postAuthedJson(
+    `/blobs/${blobId}/attachment-bindings`,
+    bob,
+    corruptBind.request,
+  );
+  expect(corruptBindRes.status).toBe(409);
+  const corruptBindText = await corruptBindRes.text();
+  expect(corruptBindText).not.toContain(c2.containerId);
+  expect(corruptBindText).not.toContain(p2Raw.containerId);
 }, 30_000);

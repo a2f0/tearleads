@@ -182,6 +182,48 @@ test("inaccessible linked sibling target requires signed material and refuses un
     }),
   ).toThrow(KeyingVerificationError);
 
+  // Rollback resistance: if the verified head manifest's blobRewraps has
+  // already rotated the sibling container to a newer manifest hash, an older
+  // write-time verifiedWriteTargets tuple (or historical manifest) MUST NOT
+  // allow rolling the sibling back to `siblingRecitedManifestHash`.
+  const newerSiblingHash = "f".repeat(64);
+  const rotatedHeadProjection = {
+    ...multiContainerProjection,
+    documentManifest: {
+      ...multiContainerProjection.documentManifest,
+      event: {
+        ...multiContainerProjection.documentManifest.event,
+        body: {
+          blobRewraps: [
+            {
+              blobId: baseBinding.blobId,
+              contentKeyEpoch: baseBinding.contentKeyBundle.contentKeyEpoch,
+              targets: [
+                {
+                  ...siblingTarget,
+                  containerManifestHash: newerSiblingHash,
+                  wrappingMetadata: { iv: "iv", suite: "aes-256-gcm" },
+                },
+              ],
+            },
+          ],
+          containerId: accessibleTarget.containerId,
+          containerManifestHash: accessibleTarget.containerManifestHash,
+          eventType: "document.link",
+        },
+      },
+    },
+  };
+  expect(() =>
+    assertBlobWrapScopeVerified({
+      authorization: multiContainerAuth,
+      binding: multiContainerBinding,
+      documentId: fixture.writerProjection.documentId,
+      verifiedWriteTargets,
+      writerProjection: rotatedHeadProjection,
+    }),
+  ).toThrow(ProjectionDependencyUnavailableError);
+
   // Still requires projection refresh if an ACCESSIBLE container's manifest is missing,
   // even when verifiedWriteTargets names that target.
   const staleAccessibleTarget = {

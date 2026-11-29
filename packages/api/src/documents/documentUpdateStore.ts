@@ -90,12 +90,20 @@ function buildClientFrontierRows(
   );
 }
 
-function buildClientFrontierJson(localVersionVector: string | null): string {
+function serializeClientFrontierRows(
+  rows: readonly ClientFrontierRow[],
+): string {
   return JSON.stringify(
-    buildClientFrontierRows(localVersionVector).map((row) => ({
+    rows.map((row) => ({
       counter: row.counter,
       peer_id: row.peerId,
     })),
+  );
+}
+
+function buildClientFrontierJson(localVersionVector: string | null): string {
+  return serializeClientFrontierRows(
+    buildClientFrontierRows(localVersionVector),
   );
 }
 
@@ -295,9 +303,7 @@ export function parseDocumentVersionFrontier(
 ): DocumentVersionFrontier {
   const rows = buildClientFrontierRows(versionVector);
   return {
-    frontierJson: JSON.stringify(
-      rows.map((row) => ({ counter: row.counter, peer_id: row.peerId })),
-    ),
+    frontierJson: serializeClientFrontierRows(rows),
     spans: rows
       .filter((row) => row.counter > 0)
       .map((row) => ({ endCounter: row.counter, peerId: row.peerId })),

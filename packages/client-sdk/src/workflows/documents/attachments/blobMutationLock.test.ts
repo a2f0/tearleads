@@ -117,33 +117,49 @@ test("blob mutations serialize per key without blocking other keys", async () =>
 });
 
 test("independent database connections do not contend on the same storage key without Web Locks", async () => {
-  const dbA = (async () => []) as ExecSql;
-  const dbB = (async () => []) as ExecSql;
-  let releaseA = () => {};
-  const holdA = new Promise<void>((resolve) => {
-    releaseA = resolve;
-  });
-  let markAStarted = () => {};
-  const aStarted = new Promise<void>((resolve) => {
-    markAStarted = resolve;
-  });
-  let bCompleted = false;
-
-  const runA = runSerializedDocumentBlobMutation(
-    dbA,
-    "shared-key",
-    async () => {
-      markAStarted();
-      await holdA;
-    },
+  const originalNavigator = Object.getOwnPropertyDescriptor(
+    globalThis,
+    "navigator",
   );
-  await aStarted;
-  await runSerializedDocumentBlobMutation(dbB, "shared-key", () => {
-    bCompleted = true;
+  Object.defineProperty(globalThis, "navigator", {
+    configurable: true,
+    value: {},
   });
-  expect(bCompleted).toBe(true);
-  releaseA();
-  await runA;
+  try {
+    const dbA = (async () => []) as ExecSql;
+    const dbB = (async () => []) as ExecSql;
+    let releaseA = () => {};
+    const holdA = new Promise<void>((resolve) => {
+      releaseA = resolve;
+    });
+    let markAStarted = () => {};
+    const aStarted = new Promise<void>((resolve) => {
+      markAStarted = resolve;
+    });
+    let bCompleted = false;
+
+    const runA = runSerializedDocumentBlobMutation(
+      dbA,
+      "shared-key",
+      async () => {
+        markAStarted();
+        await holdA;
+      },
+    );
+    await aStarted;
+    await runSerializedDocumentBlobMutation(dbB, "shared-key", () => {
+      bCompleted = true;
+    });
+    expect(bCompleted).toBe(true);
+    releaseA();
+    await runA;
+  } finally {
+    if (originalNavigator) {
+      Object.defineProperty(globalThis, "navigator", originalNavigator);
+    } else {
+      Reflect.deleteProperty(globalThis, "navigator");
+    }
+  }
 });
 
 test("blob mutations share a queue with wrapped SQL executors", async () => {
