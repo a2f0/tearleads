@@ -66,6 +66,7 @@ const TEST_MINI_APPS = {
     title: "Display",
   },
   explorer: { createComponent: () => EmptyMiniApp, title: "Explorer" },
+  favorites: { createComponent: () => EmptyMiniApp, title: "Favorites" },
   "identity-manager": {
     createComponent: () => EmptyMiniApp,
     title: "Identity Manager",

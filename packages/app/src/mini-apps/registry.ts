@@ -8,6 +8,7 @@ import {
 } from "./catalog";
 import { ContactsApp } from "./contacts/ContactsApp";
 import { ExplorerApp } from "./explorer/ExplorerApp";
+import { FavoritesApp } from "./favorites/FavoritesApp";
 import { IdentityManagerApp } from "./identity-manager/IdentityManagerApp";
 import { createNotesWindowComponent } from "./notes/NotesApp";
 import { OrgManagerApp } from "./org-manager/OrgManagerApp";
@@ -48,6 +49,12 @@ export const MINI_APPS: Readonly<Record<MiniAppId, MiniAppDefinition>> = {
     icon: MINI_APP_ICONS.explorer,
     initialShowSidebar: false,
     title: MINI_APP_TITLES.explorer,
+  },
+  favorites: {
+    createComponent: () => FavoritesApp,
+    icon: MINI_APP_ICONS.favorites,
+    initialShowSidebar: false,
+    title: MINI_APP_TITLES.favorites,
   },
   "identity-manager": {
     createComponent: () => IdentityManagerApp,

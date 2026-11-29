@@ -22,6 +22,7 @@ import type {
   ExplorerContextMenuState,
   ExplorerContextMenuTarget,
 } from "./ExplorerContextMenu";
+import { ExplorerFavoriteMenuItem } from "./ExplorerFavoriteMenuItem";
 
 type ExplorerDocumentContextMenuState = ExplorerContextMenuState & {
   id: Extract<ExplorerContextMenuTarget, { kind: "document" }>;
@@ -78,6 +79,10 @@ function ExplorerDocumentContextMenu(params: ExplorerDocumentContextMenuProps) {
           closeContextMenu();
           params.openDocumentInfoRoute(localId, containerId);
         }}
+      />
+      <ExplorerFavoriteMenuItem
+        closeContextMenu={closeContextMenu}
+        target={{ kind: "document", localId }}
       />
       <ExplorerOptionalMenuItem
         closeContextMenu={closeContextMenu}
@@ -206,6 +211,10 @@ function ExplorerContactsContainerContextMenu(
           openContainerInfoRoute(containerId);
         }}
       />
+      <ExplorerFavoriteMenuItem
+        closeContextMenu={closeContextMenu}
+        target={{ containerId, kind: "container" }}
+      />
       <DiagnosticMenuItem
         icon={AddressBookIcon}
         label={EXPLORER_LABELS.newContactAction}
@@ -328,6 +337,10 @@ function ExplorerContainerEditMenuItems(
           closeContextMenu();
           openContainerInfoRoute(containerId);
         }}
+      />
+      <ExplorerFavoriteMenuItem
+        closeContextMenu={closeContextMenu}
+        target={{ containerId, kind: "container" }}
       />
     </>
   );

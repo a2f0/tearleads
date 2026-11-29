@@ -1,0 +1,92 @@
+.explorer-item-table-wrap,
+.explorer-item-grid-frame {
+  flex: 1;
+}
+
+.explorer-item-row-button {
+  display: block;
+  width: 100%;
+  min-width: 0;
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.explorer-item-name {
+  display: flex;
+  align-items: center;
+  gap: var(--space-xs);
+  min-width: 0;
+}
+
+.explorer-item-icon {
+  flex: 0 0 auto;
+  opacity: var(--opacity-icon);
+}
+
+.explorer-item-summary {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+  gap: var(--space-sm);
+  min-width: 0;
+}
+
+.explorer-item-summary-visual {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+}
+
+/* A large row's square sets its own size (MiniAppItemView.css). */
+[data-item-view="large-rows"] .explorer-item-summary-visual {
+  width: auto;
+  height: auto;
+}
+
+.explorer-item-summary-copy {
+  display: grid;
+  gap: var(--space-2xs);
+  min-width: 0;
+}
+
+.explorer-item-summary-type {
+  min-width: 0;
+  overflow: hidden;
+  opacity: var(--opacity-muted);
+  font-size: var(--font-size-xs);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.explorer-item-summary-field-label {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  border: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+:root[data-navigation-mode="routed"]
+  .explorer-item-name
+  > .explorer-folder-icon,
+:root[data-navigation-mode="routed"] .explorer-item-name > .explorer-item-icon {
+  width: var(--control-icon-size);
+  height: var(--control-icon-size);
+}
+
+:root[data-navigation-mode="routed"] .explorer-item-name > .document-avatar {
+  width: var(--control-icon-size);
+  height: var(--control-icon-size);
+  font-size: calc(var(--control-icon-size) * 0.6);
+}

@@ -26,6 +26,10 @@ export function createMiniApps(
       createComponent: () => EmptyMiniApp,
       title: "Explorer",
     },
+    favorites: {
+      createComponent: () => EmptyMiniApp,
+      title: "Favorites",
+    },
     "identity-manager": {
       createComponent: () => EmptyMiniApp,
       title: "Identity Manager",
