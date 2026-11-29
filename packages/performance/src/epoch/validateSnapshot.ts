@@ -11,7 +11,8 @@ import type {
   EpochScenariosMetrics,
 } from "./schema";
 import {
-  optionalResponseBytes,
+  optionalPgBytesReturned,
+  optionalReloadBytes,
   requireArray,
   requireBoolean,
   requireFiniteNumber,
@@ -289,7 +290,7 @@ export function parseReloadSection(
         "medianClientStatements",
         path,
       ),
-      ...optionalResponseBytes(row, path),
+      ...optionalReloadBytes(row, path),
     };
   });
 }
@@ -336,6 +337,7 @@ export function parseRotationsSection(
         "medianLocalSqlCalls",
         path,
       ),
+      ...optionalPgBytesReturned(row, path),
     };
   });
 }

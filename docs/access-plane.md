@@ -311,6 +311,16 @@ Read/list routes use the same signed manifest state:
   - a lane that fails its access check, or whose documents cite a linked
     container in conflict, reports that failure alone; the other lanes still
     list. Only the lane container's own absence carries `container_not_found`
+  - a lane may ask for `headsOnly: true`: its page then carries each listed
+    document's id, access epoch, access head and update count in `heads`, and
+    an empty `items`. The gate, the rows, their order, the cursor, the page
+    bound and the tombstones are those of the full page, so a document is
+    listed by one shape if and only if it is listed by the other. A head
+    names no linked container and no principal, so the lane reads neither,
+    and a conflict on a linked container cannot fail it. The API client
+    refuses a whole response in which any lane's page is not in the shape
+    that lane asked for, so one mismatched lane makes every lane of that
+    request unavailable to the caller
 - `GET /documents/:documentId/attachments`
   - requires read access through at least one linked container path
 - `GET /blobs/:blobId/download`

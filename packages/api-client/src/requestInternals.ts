@@ -260,6 +260,8 @@ export function listContainerDocumentLanesRequestKey(
       : null,
     lanes: input.lanes.map((lane) => ({
       containerId: lane.containerId,
+      // A heads-only listing is never joined to a full one, nor one to it.
+      headsOnly: lane.headsOnly ?? false,
       laneId: lane.laneId,
       limit: lane.limit ?? null,
       watermark: syncWatermarkRequestKey(lane.watermark),
