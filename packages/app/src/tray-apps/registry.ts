@@ -1,12 +1,14 @@
 import { CloudCheckIcon } from "@phosphor-icons/react/dist/csr/CloudCheck";
 import { KeyboardIcon } from "@phosphor-icons/react/dist/csr/Keyboard";
 import { LayoutIcon } from "@phosphor-icons/react/dist/csr/Layout";
+import { QrCodeIcon } from "@phosphor-icons/react/dist/csr/QrCode";
 import { WifiHighIcon } from "@phosphor-icons/react/dist/csr/WifiHigh";
 import type { SystemTrayDefinition } from "@tearleads/windowing";
 import { ThemeInvertIcon } from "@tearleads/windowing/theme";
 import { KeyboardShortcutsTrayApp } from "./keyboard-shortcuts/KeyboardShortcutsTrayApp";
 import { NavigationModeTrayApp } from "./navigation-mode/NavigationModeTrayApp";
 import { NetworkControlTrayApp } from "./network-control/NetworkControlTrayApp";
+import { PairDeviceTrayApp } from "./pair-device/PairDeviceTrayApp";
 import { SyncStatusTrayApp } from "./sync-status/SyncStatusTrayApp";
 import { ThemeTrayApp } from "./theme/ThemeTrayApp";
 
@@ -16,6 +18,7 @@ const TRAY_APP_ORDER = [
   "theme",
   "navigation-mode",
   "keyboard-shortcuts",
+  "pair-device",
   "sync-status",
   "network-control",
 ] as const;
@@ -44,6 +47,11 @@ export const TRAY_APPS: SystemTrayDefinition<TrayAppId> = {
       defaultEnabled: false,
       icon: WifiHighIcon,
       title: "Network Control",
+    },
+    "pair-device": {
+      component: PairDeviceTrayApp,
+      icon: QrCodeIcon,
+      title: "Pair Device",
     },
     "sync-status": {
       component: SyncStatusTrayApp,

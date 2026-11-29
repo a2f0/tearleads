@@ -1,4 +1,5 @@
 import {
+  type DocumentSearchBackfillProgress,
   type DocumentSearchBackfillStatus,
   subscribeToPersistedDocuments,
 } from "@tearleads/client-sdk";
@@ -9,13 +10,23 @@ import {
 } from "../../../providers/sdk/TearleadsProvider";
 import { unknownErrorMessage } from "../../../utils/unknownErrorMessage";
 import {
+  INITIAL_SEARCH_BACKFILL_PROGRESS_THROTTLE_STATE,
+  type SearchBackfillProgressThrottleEffect,
+  type SearchBackfillProgressThrottleEvent,
+  type SearchBackfillProgressThrottleState,
+  transitionSearchBackfillProgressThrottle,
+} from "../model/searchBackfillThrottleMachine";
+import {
   INITIAL_SEARCH_BACKFILL_STATE,
   type SearchBackfillEvent,
   type SearchBackfillState,
   transitionSearchBackfillState,
 } from "../model/searchStateMachine";
 
+const BACKFILL_PROGRESS_REFRESH_INTERVAL_MS = 500;
+
 interface IncrementalSyncRunnerParams {
+  readonly bumpProgressRefresh: () => void;
   readonly bumpRefresh: () => void;
   readonly containerContents: ReturnType<
     typeof useTearleads
@@ -23,6 +34,69 @@ interface IncrementalSyncRunnerParams {
   readonly dispatchBackfill: Dispatch<SearchBackfillEvent>;
   readonly logError: (message: string, error: unknown) => void;
   readonly signal: AbortSignal;
+}
+
+function createBackfillProgressRefresher(params: {
+  readonly bumpProgressRefresh: () => void;
+  readonly intervalMs: number;
+  readonly isActive: () => boolean;
+}): {
+  readonly notifyProgress: (progress: DocumentSearchBackfillProgress) => void;
+  readonly reset: () => void;
+} {
+  let state: SearchBackfillProgressThrottleState =
+    INITIAL_SEARCH_BACKFILL_PROGRESS_THROTTLE_STATE;
+  let pendingTimer: ReturnType<typeof setTimeout> | null = null;
+
+  const clearPendingTimer = () => {
+    if (pendingTimer !== null) {
+      clearTimeout(pendingTimer);
+      pendingTimer = null;
+    }
+  };
+
+  const applyEffect = (effect: SearchBackfillProgressThrottleEffect) => {
+    switch (effect.type) {
+      case "none":
+        return;
+      case "cancel-timer":
+        clearPendingTimer();
+        return;
+      case "flush":
+        clearPendingTimer();
+        if (params.isActive()) {
+          params.bumpProgressRefresh();
+        }
+        return;
+      case "schedule":
+        clearPendingTimer();
+        pendingTimer = setTimeout(() => {
+          pendingTimer = null;
+          dispatch({ nowMs: Date.now(), type: "timer-fired" });
+        }, effect.delayMs);
+        return;
+    }
+  };
+
+  const dispatch = (event: SearchBackfillProgressThrottleEvent) => {
+    const next = transitionSearchBackfillProgressThrottle(state, event);
+    state = next.state;
+    applyEffect(next.effect);
+  };
+
+  return {
+    notifyProgress: (progress) => {
+      dispatch({
+        intervalMs: params.intervalMs,
+        nowMs: Date.now(),
+        progress,
+        type: "progress",
+      });
+    },
+    reset: () => {
+      dispatch({ type: "reset" });
+    },
+  };
 }
 
 function handleSyncResult(params: {
@@ -60,6 +134,11 @@ function createIncrementalSearchSyncRunner(
   let active = true;
   let inFlight = false;
   let pendingSync: { forceRefresh: boolean } | null = null;
+  const progressRefresher = createBackfillProgressRefresher({
+    bumpProgressRefresh: params.bumpProgressRefresh,
+    intervalMs: BACKFILL_PROGRESS_REFRESH_INTERVAL_MS,
+    isActive: () => active,
+  });
 
   const schedule = (options: {
     readonly forceRefresh: boolean;
@@ -76,6 +155,7 @@ function createIncrementalSearchSyncRunner(
       return;
     }
     inFlight = true;
+    progressRefresher.reset();
     void params.containerContents
       .ensureDocumentSearchIndex({
         ...(options.reportProgress
@@ -87,6 +167,7 @@ function createIncrementalSearchSyncRunner(
                     totalCount: progress.totalCount,
                     type: "progress",
                   });
+                  progressRefresher.notifyProgress(progress);
                 }
               },
             }
@@ -115,6 +196,7 @@ function createIncrementalSearchSyncRunner(
         }
       })
       .finally(() => {
+        progressRefresher.reset();
         inFlight = false;
         if (!active || !pendingSync) {
           return;
@@ -129,6 +211,7 @@ function createIncrementalSearchSyncRunner(
     dispose: () => {
       active = false;
       pendingSync = null;
+      progressRefresher.reset();
     },
     schedule,
   };
@@ -138,15 +221,19 @@ function createIncrementalSearchSyncRunner(
  * Lazily ensure and incrementally sync the encrypted FTS5 search index for the
  * active database scope, and bump `refreshRevision` whenever initial backfill,
  * live document writes, or cross-tab focus updates commit searchable changes.
+ * Also bumps `progressRefreshRevision` (throttled) as initial backfill indexes
+ * batches so active queries show newly indexed matches before backfill ends.
  */
 export function useSearchIndexBackfill(): {
   readonly backfillState: SearchBackfillState;
+  readonly progressRefreshRevision: number;
   readonly refreshRevision: number;
 } {
   const appData = useTearleadsRuntime();
   const tearleads = useTearleads();
   const scopeKey = appData.state.domainScope;
   const [refreshRevision, setRefreshRevision] = useState(0);
+  const [progressRefreshRevision, setProgressRefreshRevision] = useState(0);
   const [backfillState, dispatchBackfill] = useReducer(
     transitionSearchBackfillState,
     INITIAL_SEARCH_BACKFILL_STATE,
@@ -160,6 +247,8 @@ export function useSearchIndexBackfill(): {
 
     const controller = new AbortController();
     const runner = createIncrementalSearchSyncRunner({
+      bumpProgressRefresh: () =>
+        setProgressRefreshRevision((value) => value + 1),
       bumpRefresh: () => setRefreshRevision((value) => value + 1),
       containerContents: tearleads.containerContents,
       dispatchBackfill,
@@ -186,5 +275,5 @@ export function useSearchIndexBackfill(): {
     };
   }, [appData.infra.dbStatus, appData.util.logError, scopeKey, tearleads]);
 
-  return { backfillState, refreshRevision };
+  return { backfillState, progressRefreshRevision, refreshRevision };
 }

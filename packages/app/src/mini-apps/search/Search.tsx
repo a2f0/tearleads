@@ -5,7 +5,6 @@ import {
   useMiniAppRouteSegments,
 } from "@tearleads/windowing";
 import { type MouseEvent, type Ref, useEffect, useRef, useState } from "react";
-import { MiniAppProgressBar } from "../../components/mini-app/controls/MiniAppProgressBar";
 import {
   getMiniAppItemGridColumns,
   getMiniAppItemGridItemWindow,
@@ -18,7 +17,6 @@ import { useMiniAppItemViewLayout } from "../../components/mini-app/item-view/us
 import {
   MiniAppRoot,
   MiniAppStatePanel,
-  MiniAppStatus,
 } from "../../components/mini-app/MiniAppLayout";
 import { shouldFoldCompactRows } from "../../components/mini-app/MiniAppTable";
 import {
@@ -40,17 +38,14 @@ import {
   type SearchScopeModel,
   useSearchScopeState,
 } from "./hooks/useSearchScopeState";
-import {
-  getSearchBackfillProgressLabel,
-  getSearchUnhydratedNotice,
-  SEARCH_LABELS,
-} from "./labels";
-import type {
-  SearchBackfillState,
-  SearchQueryState,
-} from "./model/searchStateMachine";
+import { SEARCH_LABELS } from "./labels";
+import type { SearchQueryState } from "./model/searchStateMachine";
 import { SearchResultGrid } from "./results/SearchResultGrid";
 import { SearchResultTable } from "./results/SearchResultTable";
+import {
+  SearchErrorBanners,
+  SearchStatusFooter,
+} from "./results/SearchStatusBanners";
 import { SearchToolbar } from "./results/SearchToolbar";
 import { useSearchRoutedChromeActions } from "./SearchRoutedChrome";
 import "./Search.css";
@@ -87,48 +82,6 @@ function readDisplayedResults(queryState: SearchQueryState): {
     servedOffset: 0,
     totalCount: 0,
   };
-}
-
-function SearchStatusBanners(props: {
-  readonly backfillState: SearchBackfillState;
-  readonly queryState: SearchQueryState;
-}) {
-  const { backfillState, queryState } = props;
-
-  return (
-    <>
-      {backfillState.status === "indexing" ? (
-        <div className="search-backfill-status">
-          <MiniAppStatus tone="muted">
-            {getSearchBackfillProgressLabel(backfillState)}
-          </MiniAppStatus>
-          <MiniAppProgressBar
-            label={getSearchBackfillProgressLabel(backfillState)}
-            percent={Math.round(
-              (backfillState.indexedCount /
-                Math.max(1, backfillState.totalCount)) *
-                100,
-            )}
-          />
-        </div>
-      ) : null}
-      {backfillState.status === "error" ? (
-        <MiniAppStatus role="alert" tone="error">
-          {backfillState.message}
-        </MiniAppStatus>
-      ) : null}
-      {queryState.status === "error" ? (
-        <MiniAppStatus role="alert" tone="error">
-          {queryState.message}
-        </MiniAppStatus>
-      ) : null}
-      {queryState.unhydratedDocumentCount > 0 ? (
-        <MiniAppStatus tone="muted">
-          {getSearchUnhydratedNotice(queryState.unhydratedDocumentCount)}
-        </MiniAppStatus>
-      ) : null}
-    </>
-  );
 }
 
 function SearchResultsBody(props: {
@@ -168,7 +121,11 @@ function SearchResultsBody(props: {
   if (displayedTotalCount === 0) {
     return (
       <MiniAppStatePanel
-        description={SEARCH_LABELS.emptyNoMatchesDescription}
+        description={
+          model.backfillState.status === "indexing"
+            ? SEARCH_LABELS.emptyNoMatchesWhileIndexingDescription
+            : SEARCH_LABELS.emptyNoMatchesDescription
+        }
         icon={EMPTY_ICON}
         title={SEARCH_LABELS.emptyNoMatchesTitle}
       />
@@ -409,7 +366,7 @@ function SearchContent() {
           model={model}
           onFocusResults={focusFirstResult}
         />
-        <SearchStatusBanners
+        <SearchErrorBanners
           backfillState={model.backfillState}
           queryState={model.queryState}
         />
@@ -430,6 +387,10 @@ function SearchContent() {
           servedOffset={servedOffset}
           totalCount={totalCount}
           view={viewport.itemView.view}
+        />
+        <SearchStatusFooter
+          backfillState={model.backfillState}
+          queryState={model.queryState}
         />
       </div>
       {contextMenu && contextRow ? (
