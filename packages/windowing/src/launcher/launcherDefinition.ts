@@ -24,6 +24,12 @@ export interface MiniAppDefinition {
    */
   initialShowSidebar?: boolean | undefined;
   /**
+   * Whether a new window's status bar starts shown. Defaults to shown. The
+   * user can still flip it with View > Hide/Show Status Bar. Windows only:
+   * the routed shell has no such toggle, so it always shows a claimed bar.
+   */
+  initialShowStatusBar?: boolean | undefined;
+  /**
    * Keyboard shortcuts specific to this mini-app. Shown as the leading
    * "Current app" section in {@link KeyboardShortcutsButton} while this app
    * is active.

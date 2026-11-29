@@ -26,6 +26,8 @@ export interface WindowEntry {
   appId?: string;
   id: string;
   initialShowSidebar?: boolean | undefined;
+  // Whether the status bar starts shown; omitted means shown.
+  initialShowStatusBar?: boolean | undefined;
   pathSegments?: ReadonlyArray<string> | undefined;
   // The window's own Back stack: routes previously visited in this window, the
   // most recent last. A window is not backed by browser history (only the
@@ -60,6 +62,8 @@ export interface WindowCreateOptions {
   // size. A window maximized by then stays maximized.
   fitToContent?: boolean | undefined;
   initialShowSidebar?: boolean | undefined;
+  // Opens the window with its status bar hidden when false. Defaults to shown.
+  initialShowStatusBar?: boolean | undefined;
   pathSegments?: ReadonlyArray<string> | undefined;
   // Surface-relative geometry to open with, such as a restored layout. A
   // position takes precedence over create's viewport x/y.

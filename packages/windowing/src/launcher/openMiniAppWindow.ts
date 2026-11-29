@@ -93,6 +93,7 @@ export function openMiniAppWindow({
     {
       appId,
       initialShowSidebar: app.initialShowSidebar,
+      initialShowStatusBar: app.initialShowStatusBar,
       ...(placement.fitToContent ? { fitToContent: true } : {}),
       ...(pathSegments ? { pathSegments } : {}),
       ...(size ? { size } : {}),

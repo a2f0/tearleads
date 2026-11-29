@@ -85,6 +85,13 @@ export function Window({
   );
 }
 
+// A View-menu show/hide switch: its current value and a stable flip.
+function useToggle(initial: boolean): readonly [boolean, () => void] {
+  const [value, setValue] = useState(initial);
+  const toggle = useCallback(() => setValue((previous) => !previous), []);
+  return [value, toggle];
+}
+
 function useWindowActions(
   entry: WindowEntry,
   fileMenuItems: WindowMenuItem[],
@@ -94,8 +101,10 @@ function useWindowActions(
 ) {
   const { close, minimize, moveBackward, moveForward, toggleMaximize } =
     useWindowStateActions();
-  const [showStatusBar, setShowStatusBar] = useState(true);
-  const [showSidebar, setShowSidebar] = useState(
+  const [showStatusBar, toggleStatusBar] = useToggle(
+    entry.initialShowStatusBar ?? true,
+  );
+  const [showSidebar, toggleSidebar] = useToggle(
     entry.initialShowSidebar ?? true,
   );
   const handleClose = useCallback(() => close(entry.id), [close, entry.id]);
@@ -114,14 +123,6 @@ function useWindowActions(
   const handleMaximize = useCallback(
     () => toggleMaximize(entry.id),
     [entry.id, toggleMaximize],
-  );
-  const toggleStatusBar = useCallback(
-    () => setShowStatusBar((previous) => !previous),
-    [],
-  );
-  const toggleSidebar = useCallback(
-    () => setShowSidebar((previous) => !previous),
-    [],
   );
   const menus = useMemo(
     () => [

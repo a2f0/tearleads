@@ -99,6 +99,12 @@ item's `label`, as Tearleads' start and desktop context menus do. Each app can
 also declare `keyboardShortcuts` so `KeyboardShortcutsButton` highlights them
 automatically while that app is active.
 
+`initialShowSidebar` and `initialShowStatusBar` set whether the app's new
+windows open with the sidebar and the status bar shown; both default to shown,
+and View toggles either afterwards. The routed shell's tablet tier honours
+`initialShowSidebar`. It has no status bar toggle, so it ignores
+`initialShowStatusBar` and always shows a claimed bar.
+
 `LauncherNavigationProvider` takes the definition and a `NavigationMode`, and
 goes inside a `WindowStateProvider`. In `windowed` mode
 `useLauncherNavigationActions().openMiniApp({ appId })` opens the app's window,
