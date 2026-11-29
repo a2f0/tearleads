@@ -9,13 +9,13 @@ across greenfield optimization PRs. Started 2026-11-27T22:34:02.103Z.
 | Checkpoint | Kind | Revision | PR | Issues | Label | Step Summary |
 | --- | --- | --- | --- | --- | --- | --- |
 | `000-baseline` | baseline | `53819b364` | — | #3263, #3289, #3291, #3342, #3353, #3396 | Main baseline (53819b364) | Epoch baseline |
-| `001-server-counts-parent-lanes` | checkpoint | `d7e01be58` | — | #3342 | Server update counts & parent-lane batch (#3342) | 12 improved, 2 regressed, 8 tradeoffs |
-| `002-realtime-subtree-interest` | checkpoint | `0aa3ec975` | — | #3353 | Subtree-root realtime interest & hub caps (#3353) | 10 improved, 0 regressed, 0 tradeoffs |
-| `003-loro-stale-recreation-rebase` | checkpoint | `d74895157` | — | #3263 | Preserved peer ownership, owner allow-restore, pull-only park, multi-segment recovery, causal closure (#3263) | 0 improved, 7 regressed, 0 tradeoffs |
-| `004-api-repeats-plans` | checkpoint | `da79619ff` | — | #3396 | PR #7 (#3396 Leads 1 & 4): API tx memo and PG plans | 7 improved, 2 regressed, 3 tradeoffs |
-| `005-wire-compactness` | checkpoint | `45ce6bb0a` | — | #3396 | PR #8 (#3396 Lead 2): wire compactness, authored KEK citations, held history & read-path policy warmers | 10 improved, 0 regressed, 0 tradeoffs |
-| `006-client-sqlite-batching` | checkpoint | `8d1c45878` | — | #3396 | PR #9 (#3396 Lead 3): immutable SQLite read caches and warm prefix reuse | 4 improved, 4 regressed, 1 tradeoffs |
-| `007-final-sweep` | final | `a753e3f19` | — | #3263, #3289, #3291, #3342, #3353, #3396 | Epoch 2 Pass 1 Final Sweep (all 8 suites) | 6 improved, 2 regressed, 2 tradeoffs |
+| `001-server-counts-parent-lanes` | checkpoint | `d7e01be58` | — | #3342 | Server update counts & parent-lane batch (#3342) | 11 improved, 2 regressed, 2 tradeoffs |
+| `002-realtime-subtree-interest` | checkpoint | `0aa3ec975` | — | #3353 | Subtree-root realtime interest & hub caps (#3353) | 6 improved, 0 regressed, 0 tradeoffs |
+| `003-loro-stale-recreation-rebase` | checkpoint | `d74895157` | — | #3263 | Preserved peer ownership, owner allow-restore, pull-only park, multi-segment recovery, causal closure (#3263) | 0 improved, 2 regressed, 0 tradeoffs |
+| `004-api-repeats-plans` | checkpoint | `da79619ff` | — | #3396 | PR #7 (#3396 Leads 1 & 4): API tx memo and PG plans | 7 improved, 0 regressed, 0 tradeoffs |
+| `005-wire-compactness` | checkpoint | `45ce6bb0a` | — | #3396 | PR #8 (#3396 Lead 2): wire compactness, authored KEK citations, held history & read-path policy warmers | 8 improved, 0 regressed, 0 tradeoffs |
+| `006-client-sqlite-batching` | checkpoint | `8d1c45878` | — | #3396 | PR #9 (#3396 Lead 3): immutable SQLite read caches and warm prefix reuse | 4 improved, 0 regressed, 0 tradeoffs |
+| `007-final-sweep` | final | `a753e3f19` | — | #3263, #3289, #3291, #3342, #3353, #3396 | Epoch 2 Pass 1 Final Sweep (all 8 suites) | 0 improved, 2 regressed, 0 tradeoffs |
 
 ## Cumulative Scorecard (`000-baseline` -> `007-final-sweep`)
 
@@ -60,7 +60,7 @@ across greenfield optimization PRs. Started 2026-11-27T22:34:02.103Z.
 ### `000-baseline` -> `001-server-counts-parent-lanes`
 
 Server update counts & parent-lane batch (#3342). Revisions: `53819b364` ->
-`d7e01be58`. Improved: **12**, Regressed: **2**, Tradeoffs: **8**.
+`d7e01be58`. Improved: **11**, Regressed: **2**, Tradeoffs: **2**.
 
 Notes: Trigger-maintained documents.update_count +
 attribution_revision/updated_at; roster-profile container suppression;
@@ -77,7 +77,6 @@ snapshot.
 | API DB | Canary API SQL statements | 36,878 stmts | 36,268 stmts | -610 (-1.7%) | improved |
 | API DB | Canary API in-tx statements | 30,788 stmts | 31,281 stmts | +493 (+1.6%) | REGRESSED |
 | API DB | Canary API lock-hold statements | 22,227 stmts | 21,998 stmts | -229 (-1%) | improved |
-| API DB | Canary API pure read repeats | 4,744 repeats | 4,704 repeats | -40 (-0.8%) | improved |
 | Client SQLite | Canary client SQLite statements | 131,525 stmts | 125,471 stmts | -6,054 (-4.6%) | improved |
 | Client SQLite | Canary SQLite tx controls | 32,446 stmts | 30,664 stmts | -1,782 (-5.5%) | improved |
 | Reload | Settled reload requests (shared max tier) | 4 reqs | 1 reqs | -3 (-75%) | improved |
@@ -86,38 +85,19 @@ snapshot.
 
 **Tradeoffs:**
 
-- **Wire** (Canary requests: -26 reqs (-7.6%); Canary response bytes: -78322 B
-  (-5.2%); Canary redundant response bytes: -7936 B (-4%)) vs **Schema**
-  (Drifted canary ceilings: +5 phases (+35.7%))
-- **Wire** (Canary requests: -26 reqs (-7.6%); Canary response bytes: -78322 B
-  (-5.2%); Canary redundant response bytes: -7936 B (-4%)) vs **API DB**
-  (Canary API in-tx statements: +493 stmts (+1.6%))
-- **API DB** (Canary API SQL statements: -610 stmts (-1.7%); Canary API
-  lock-hold statements: -229 stmts (-1%); Canary API pure read repeats: -40
-  repeats (-0.8%)) vs **Schema** (Drifted canary ceilings: +5 phases (+35.7%))
-- **API DB** (Canary API SQL statements: -610 stmts (-1.7%); Canary API
-  lock-hold statements: -229 stmts (-1%); Canary API pure read repeats: -40
-  repeats (-0.8%)) vs **API DB** (Canary API in-tx statements: +493 stmts
-  (+1.6%))
-- **Client SQLite** (Canary client SQLite statements: -6054 stmts (-4.6%);
-  Canary SQLite tx controls: -1782 stmts (-5.5%)) vs **Schema** (Drifted
-  canary ceilings: +5 phases (+35.7%))
-- **Client SQLite** (Canary client SQLite statements: -6054 stmts (-4.6%);
-  Canary SQLite tx controls: -1782 stmts (-5.5%)) vs **API DB** (Canary API
-  in-tx statements: +493 stmts (+1.6%))
-- **Reload** (Settled reload requests (shared max tier): -3 reqs (-75%);
-  Settled reload API statements: -36 stmts (-58.1%); Settled reload client
-  SQLite: -336 stmts (-69.9%)) vs **Schema** (Drifted canary ceilings: +5
-  phases (+35.7%))
-- **Reload** (Settled reload requests (shared max tier): -3 reqs (-75%);
-  Settled reload API statements: -36 stmts (-58.1%); Settled reload client
-  SQLite: -336 stmts (-69.9%)) vs **API DB** (Canary API in-tx statements:
-  +493 stmts (+1.6%))
+- **Schema** regressed (Drifted canary ceilings: +5 phases (+35.7%)) while
+  **Wire**, **API DB**, **Client SQLite**, **Reload** improved (Settled reload
+  requests (shared max tier): -3 reqs (-75%); Settled reload client SQLite:
+  -336 stmts (-69.9%); Settled reload API statements: -36 stmts (-58.1%))
+- **API DB** regressed (Canary API in-tx statements: +493 stmts (+1.6%)) while
+  **Wire**, **API DB**, **Client SQLite**, **Reload** improved (Settled reload
+  requests (shared max tier): -3 reqs (-75%); Settled reload client SQLite:
+  -336 stmts (-69.9%); Settled reload API statements: -36 stmts (-58.1%))
 
 ### `001-server-counts-parent-lanes` -> `002-realtime-subtree-interest`
 
 Subtree-root realtime interest & hub caps (#3353). Revisions: `d7e01be58` ->
-`0aa3ec975`. Improved: **10**, Regressed: **0**, Tradeoffs: **0**.
+`0aa3ec975`. Improved: **6**, Regressed: **0**, Tradeoffs: **0**.
 
 Notes: Declares only subtree roots (top-level roots + directly granted nested
 folders persisted via root_lane_member v18 migration) with hub
@@ -135,16 +115,12 @@ total, p99 hint lag 1.7-2.6ms, 18-21 MiB peak heap.
 | Wire | Exact-head policy re-reads | 39 reads | 37 reads | -2 (-5.1%) | improved |
 | API DB | Canary API SQL statements | 36,268 stmts | 36,065 stmts | -203 (-0.6%) | improved |
 | API DB | Canary API in-tx statements | 31,281 stmts | 31,134 stmts | -147 (-0.5%) | improved |
-| API DB | Canary API lock-hold statements | 21,998 stmts | 21,966 stmts | -32 (-0.1%) | improved |
-| API DB | Canary API pure read repeats | 4,704 repeats | 4,694 repeats | -10 (-0.2%) | improved |
-| Client SQLite | Canary client SQLite statements | 125,471 stmts | 124,712 stmts | -759 (-0.6%) | improved |
-| Client SQLite | Canary SQLite tx controls | 30,664 stmts | 30,516 stmts | -148 (-0.5%) | improved |
 
 ### `002-realtime-subtree-interest` -> `003-loro-stale-recreation-rebase`
 
 Preserved peer ownership, owner allow-restore, pull-only park, multi-segment
 recovery, causal closure (#3263). Revisions: `0aa3ec975` -> `d74895157`.
-Improved: **0**, Regressed: **7**, Tradeoffs: **0**.
+Improved: **0**, Regressed: **2**, Tradeoffs: **0**.
 
 Notes: Adds purged_document_peer_owners table (58th Postgres table, +2
 indexes) via append-only migration 0018 (+7 bootstrap DDL statements per fresh
@@ -155,17 +131,12 @@ PGlite canary; 0 extra hot-path runtime queries or plan regressions).
 | Schema | API Postgres tables | 57 tables | 58 tables | +1 (+1.8%) | changed |
 | Schema | API Postgres indexes | 183 indexes | 185 indexes | +2 (+1.1%) | changed |
 | API DB | Canary API SQL statements | 36,065 stmts | 36,264 stmts | +199 (+0.6%) | REGRESSED |
-| API DB | Canary API in-tx statements | 31,134 stmts | 31,232 stmts | +98 (+0.3%) | REGRESSED |
-| API DB | Canary API lock-hold statements | 21,966 stmts | 21,998 stmts | +32 (+0.1%) | REGRESSED |
-| API DB | Canary API pure read repeats | 4,694 repeats | 4,705 repeats | +11 (+0.2%) | REGRESSED |
-| Client SQLite | Canary client SQLite statements | 124,712 stmts | 125,246 stmts | +534 (+0.4%) | REGRESSED |
-| Client SQLite | Canary SQLite tx controls | 30,516 stmts | 30,614 stmts | +98 (+0.3%) | REGRESSED |
 | Client SQLite | Canary SQLite max lock hold | 45 ms | 197.8 ms | +152.8 (+339.6%) | REGRESSED |
 
 ### `003-loro-stale-recreation-rebase` -> `004-api-repeats-plans`
 
 PR #7 (#3396 Leads 1 & 4): API tx memo and PG plans. Revisions: `d74895157` ->
-`da79619ff`. Improved: **7**, Regressed: **2**, Tradeoffs: **3**.
+`da79619ff`. Improved: **7**, Regressed: **0**, Tradeoffs: **0**.
 
 Notes: Eliminated API pure read repeats inside transactions/lock holds
 (principal policy evidence reuse, container manifest/org memoization,
@@ -178,31 +149,15 @@ frontier locks) and eliminated Postgres generic-plan Sort/Materialize.
 | API DB | Canary API in-tx statements | 31,232 stmts | 27,909 stmts | -3,323 (-10.6%) | improved |
 | API DB | Canary API lock-hold statements | 21,998 stmts | 18,671 stmts | -3,327 (-15.1%) | improved |
 | API DB | Canary API pure read repeats | 4,705 repeats | 1,681 repeats | -3,024 (-64.3%) | improved |
-| Client SQLite | Canary client SQLite statements | 125,246 stmts | 125,318 stmts | +72 (+0.1%) | REGRESSED |
-| Client SQLite | Canary SQLite tx controls | 30,614 stmts | 30,656 stmts | +42 (+0.1%) | REGRESSED |
 | Client SQLite | Canary SQLite max lock hold | 197.8 ms | 76.5 ms | -121.3 (-61.3%) | improved |
 | Plans | Postgres generic Sort plans | 3 queries | 1 queries | -2 (-66.7%) | improved |
 | Plans | Postgres generic Materialize plans | 1 queries | 0 queries | -1 (-100%) | improved |
-
-**Tradeoffs:**
-
-- **API DB** (Canary API SQL statements: -3330 stmts (-9.2%); Canary API in-tx
-  statements: -3323 stmts (-10.6%); Canary API lock-hold statements: -3327
-  stmts (-15.1%)) vs **Client SQLite** (Canary client SQLite statements: +72
-  stmts (+0.1%); Canary SQLite tx controls: +42 stmts (+0.1%))
-- **Client SQLite** (Canary SQLite max lock hold: -121.3 ms (-61.3%)) vs
-  **Client SQLite** (Canary client SQLite statements: +72 stmts (+0.1%);
-  Canary SQLite tx controls: +42 stmts (+0.1%))
-- **Plans** (Postgres generic Sort plans: -2 queries (-66.7%); Postgres
-  generic Materialize plans: -1 queries (-100%)) vs **Client SQLite** (Canary
-  client SQLite statements: +72 stmts (+0.1%); Canary SQLite tx controls: +42
-  stmts (+0.1%))
 
 ### `004-api-repeats-plans` -> `005-wire-compactness`
 
 PR #8 (#3396 Lead 2): wire compactness, authored KEK citations, held history &
 read-path policy warmers. Revisions: `da79619ff` -> `45ce6bb0a`. Improved:
-**10**, Regressed: **0**, Tradeoffs: **0**.
+**8**, Regressed: **0**, Tradeoffs: **0**.
 
 Notes: Normalizes containerManifestHistory out of KEK level citation digests,
 caches authored container KEK levels on mutation acknowledgement, verifies
@@ -218,16 +173,14 @@ enables preferLocalCurrent on read/verification/read-only-pull policy warmers
 | Wire | Exact-head policy re-reads | 37 reads | 18 reads | -19 (-51.4%) | improved |
 | API DB | Canary API SQL statements | 32,934 stmts | 31,446 stmts | -1,488 (-4.5%) | improved |
 | API DB | Canary API in-tx statements | 27,909 stmts | 26,432 stmts | -1,477 (-5.3%) | improved |
-| API DB | Canary API lock-hold statements | 18,671 stmts | 18,641 stmts | -30 (-0.2%) | improved |
-| API DB | Canary API pure read repeats | 1,681 repeats | 1,675 repeats | -6 (-0.4%) | improved |
 | Client SQLite | Canary client SQLite statements | 125,318 stmts | 123,422 stmts | -1,896 (-1.5%) | improved |
 | Client SQLite | Canary SQLite tx controls | 30,656 stmts | 30,226 stmts | -430 (-1.4%) | improved |
 
 ### `005-wire-compactness` -> `006-client-sqlite-batching`
 
 PR #9 (#3396 Lead 3): immutable SQLite read caches and warm prefix reuse.
-Revisions: `45ce6bb0a` -> `8d1c45878`. Improved: **4**, Regressed: **4**,
-Tradeoffs: **1**.
+Revisions: `45ce6bb0a` -> `8d1c45878`. Improved: **4**, Regressed: **0**,
+Tradeoffs: **0**.
 
 Notes: Connection-scoped write-epoch-guarded positive read cache for
 cross-tab-safe immutable/content-addressed tables (trusted_user_identity_pins,
@@ -238,27 +191,15 @@ recovery.
 
 | Dimension | Metric | Before | After | Delta | Verdict |
 | --- | --- | ---: | ---: | ---: | --- |
-| API DB | Canary API SQL statements | 31,446 stmts | 31,547 stmts | +101 (+0.3%) | REGRESSED |
-| API DB | Canary API in-tx statements | 26,432 stmts | 26,501 stmts | +69 (+0.3%) | REGRESSED |
-| API DB | Canary API lock-hold statements | 18,641 stmts | 18,671 stmts | +30 (+0.2%) | REGRESSED |
-| API DB | Canary API pure read repeats | 1,675 repeats | 1,679 repeats | +4 (+0.2%) | REGRESSED |
 | Client SQLite | Canary client SQLite statements | 123,422 stmts | 78,755 stmts | -44,667 (-36.2%) | improved |
 | Client SQLite | Canary SQLite tx controls | 30,226 stmts | 9,434 stmts | -20,792 (-68.8%) | improved |
 | Client SQLite | Canary SQLite total duration | 12,500.6 ms | 11,318.8 ms | -1,181.8 (-9.5%) | improved |
 | Client SQLite | Canary SQLite max lock hold | 76.9 ms | 55.9 ms | -21 (-27.3%) | improved |
 
-**Tradeoffs:**
-
-- **Client SQLite** (Canary client SQLite statements: -44667 stmts (-36.2%);
-  Canary SQLite tx controls: -20792 stmts (-68.8%); Canary SQLite total
-  duration: -1181.8 ms (-9.5%)) vs **API DB** (Canary API SQL statements: +101
-  stmts (+0.3%); Canary API in-tx statements: +69 stmts (+0.3%); Canary API
-  lock-hold statements: +30 stmts (+0.2%))
-
 ### `006-client-sqlite-batching` -> `007-final-sweep`
 
 Epoch 2 Pass 1 Final Sweep (all 8 suites). Revisions: `8d1c45878` ->
-`a753e3f19`. Improved: **6**, Regressed: **2**, Tradeoffs: **2**.
+`a753e3f19`. Improved: **0**, Regressed: **2**, Tradeoffs: **0**.
 
 Notes: Complete all-8-suite Epoch 2 Pass 1 final sweep after PRs #3407-#3417
 plus ratcheted canary ceilings and docs/request-budgets.md (#3396 Lead 5).
@@ -268,25 +209,8 @@ contract fields kept intact.
 
 | Dimension | Metric | Before | After | Delta | Verdict |
 | --- | --- | ---: | ---: | ---: | --- |
-| API DB | Canary API SQL statements | 31,547 stmts | 31,414 stmts | -133 (-0.4%) | improved |
-| API DB | Canary API in-tx statements | 26,501 stmts | 26,410 stmts | -91 (-0.3%) | improved |
-| API DB | Canary API lock-hold statements | 18,671 stmts | 18,641 stmts | -30 (-0.2%) | improved |
-| API DB | Canary API pure read repeats | 1,679 repeats | 1,676 repeats | -3 (-0.2%) | improved |
-| Client SQLite | Canary client SQLite statements | 78,755 stmts | 78,164 stmts | -591 (-0.8%) | improved |
-| Client SQLite | Canary SQLite tx controls | 9,434 stmts | 9,350 stmts | -84 (-0.9%) | improved |
 | Client SQLite | Canary SQLite total duration | 11,318.8 ms | 12,344.3 ms | +1,025.5 (+9.1%) | REGRESSED |
 | Client SQLite | Canary SQLite max lock hold | 55.9 ms | 71.3 ms | +15.4 (+27.5%) | REGRESSED |
-
-**Tradeoffs:**
-
-- **API DB** (Canary API SQL statements: -133 stmts (-0.4%); Canary API in-tx
-  statements: -91 stmts (-0.3%); Canary API lock-hold statements: -30 stmts
-  (-0.2%)) vs **Client SQLite** (Canary SQLite total duration: +1025.5 ms
-  (+9.1%); Canary SQLite max lock hold: +15.4 ms (+27.5%))
-- **Client SQLite** (Canary client SQLite statements: -591 stmts (-0.8%);
-  Canary SQLite tx controls: -84 stmts (-0.9%)) vs **Client SQLite** (Canary
-  SQLite total duration: +1025.5 ms (+9.1%); Canary SQLite max lock hold:
-  +15.4 ms (+27.5%))
 
 ## Latest Per-Canary Breakdown
 
@@ -321,14 +245,14 @@ contract fields kept intact.
 
 ## Latest Reload Scaling
 
-| Docs | Folders | Reload | Reqs | Settled ms | API Stmts | Client SQL |
-| ---: | ---: | --- | ---: | ---: | ---: | ---: |
-| 10 | 1 | first | 2 | 194 | 26 | 385 |
-| 10 | 1 | settled | 1 | 111 | 17 | 91 |
-| 13 | 1 | peer-edited | 8 | 476 | 176 | 744 |
-| 100 | 10 | first | 2 | 470 | 51 | 2,578 |
-| 100 | 10 | settled | 1 | 186 | 26 | 145 |
-| 103 | 10 | peer-edited | 8 | 2,826 | 185 | 843 |
+| Docs | Folders | Reload | Reqs | Settled ms | API Stmts | Client SQL | Response B |
+| ---: | ---: | --- | ---: | ---: | ---: | ---: | ---: |
+| 10 | 1 | first | 2 | 194 | 26 | 385 | n/a |
+| 10 | 1 | settled | 1 | 111 | 17 | 91 | n/a |
+| 13 | 1 | peer-edited | 8 | 476 | 176 | 744 | n/a |
+| 100 | 10 | first | 2 | 470 | 51 | 2,578 | n/a |
+| 100 | 10 | settled | 1 | 186 | 26 | 145 | n/a |
+| 103 | 10 | peer-edited | 8 | 2,826 | 185 | 843 | n/a |
 
 ## Latest Realtime Hub Scaling
 

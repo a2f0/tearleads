@@ -185,6 +185,11 @@ export interface EpochReloadRow {
   readonly medianSettledMs: number;
   readonly medianApiStatements: number;
   readonly medianClientStatements: number;
+  /**
+   * Response body bytes of the reload's requests. Absent from snapshots
+   * recorded before `perf:reload` counted bytes on the wire.
+   */
+  readonly medianResponseBytes?: number;
 }
 
 export interface EpochRealtimeRow {

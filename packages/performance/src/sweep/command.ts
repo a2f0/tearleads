@@ -7,12 +7,19 @@ import {
   repositoryRoot,
   saveJson,
 } from "../reportFiles";
-import { logTail, runBunProcess, type TestProcessResult } from "../testProcess";
+import { loadScenarioReport } from "../scenarios/report";
+import {
+  logTail,
+  runBunProcessGroup,
+  type TestProcessResult,
+} from "../testProcess";
 import { parseSweepOptions, sweepUsage } from "./options";
 import {
+  coreScenarios,
   planSweepSuite,
   type SweepInputs,
   type SweepSuiteName,
+  type SweepSuitePlan,
   sweepSuiteDatabases,
   sweepSuiteNames,
 } from "./suites";
@@ -162,7 +169,7 @@ const defaultHost: SweepHost = {
   packageRoot: resolve(repositoryRoot, "packages/performance"),
   reportDirectory,
   env: process.env,
-  runSuite: runBunProcess,
+  runSuite: runBunProcessGroup,
   source: sourceIdentity,
   print: (text) => console.log(text),
 };
@@ -175,15 +182,42 @@ interface SuiteContext {
   readonly logs: string;
 }
 
+/**
+ * Why a suite's report cannot stand for it, if it cannot. `--scenario`
+ * keeps every scenario whose name contains its text, so a new scenario named
+ * after a core one would join the sweep and change what a snapshot sums.
+ * The report's `options.scenarios` holds those filters, not what ran: the
+ * scenarios that ran are its `runs`.
+ */
+async function reportProblem(
+  suite: SweepSuiteName,
+  report: string,
+): Promise<string | undefined> {
+  if (suite !== "scenarios") return undefined;
+  const { runs } = await loadScenarioReport(report);
+  // The loader checks the report, not each run: skip one with no name.
+  const ran = new Set(
+    runs.flatMap((run) =>
+      typeof run.scenario === "string" ? [run.scenario] : [],
+    ),
+  );
+  const core = new Set<string>(coreScenarios);
+  const extra = [...ran].filter((name) => !core.has(name));
+  const absent = coreScenarios.filter((name) => !ran.has(name));
+  if (extra.length === 0 && absent.length === 0) return undefined;
+  return [
+    "did not run exactly the core scenarios",
+    ...(extra.length > 0 ? [`also ran ${extra.join(", ")}`] : []),
+    ...(absent.length > 0 ? [`did not run ${absent.join(", ")}`] : []),
+  ].join("; ");
+}
+
 async function runSuite(
   context: SuiteContext,
-  suite: SweepSuiteName,
-  inputs: SweepInputs,
+  plan: SweepSuitePlan,
 ): Promise<SweepSuiteResult> {
   const { host, logs, server } = context;
-  const plan = planSweepSuite(suite, inputs);
-  if ("missing" in plan)
-    return { suite, status: "skipped", reason: `needs ${plan.missing}` };
+  const { suite } = plan;
   const log = resolve(logs, `${suite}.log`);
   const run = await host.runSuite({
     cwd: host.packageRoot,
@@ -208,6 +242,13 @@ async function runSuite(
     return { ...record, status: "failed", reason: `exited ${run.exitCode}` };
   if (report === undefined)
     return { ...record, status: "failed", reason: "saved no report" };
+  // A report that cannot be read is this suite's failure, with the exit
+  // code and wall time of the run that wrote it.
+  const problem = await reportProblem(suite, report).catch((error: unknown) =>
+    error instanceof Error ? error.message : String(error),
+  );
+  if (problem !== undefined)
+    return { ...record, status: "failed", reason: problem };
   return { ...record, status: "passed", report };
 }
 
@@ -221,13 +262,16 @@ async function runSuiteOrFail(
   suite: SweepSuiteName,
   inputs: SweepInputs,
 ): Promise<SweepSuiteResult> {
+  const plan = planSweepSuite(suite, inputs);
+  if ("missing" in plan)
+    return { suite, status: "skipped", reason: `needs ${plan.missing}` };
   try {
-    return await runSuite(context, suite, inputs);
+    return await runSuite(context, plan);
   } catch (error) {
     return {
       suite,
       status: "failed",
-      args: [],
+      args: plan.args,
       exitCode: null,
       wallMs: 0,
       log: resolve(context.logs, `${suite}.log`),

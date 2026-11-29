@@ -1,16 +1,25 @@
 import { expect, test } from "bun:test";
+import {
+  emptyHttpTraffic,
+  type HttpWireTraffic,
+} from "../inProcess/httpCounterProxy";
 import { emptyTraffic, type PostgresTraffic } from "../inProcess/postgresWire";
 import { measureReloads, type ReloadMeasurement } from "./measureReload";
 import type { ReloadOutcome } from "./reloadAccount";
 
+const LISTING = "POST /containers/documents/query";
+
 /** An account whose reloads cost one request per folder. */
 function fakeAccount(traffic: PostgresTraffic) {
   const calls: string[] = [];
+  // The wire totals so far: one listing of 640 bytes a note per reload.
+  let http: HttpWireTraffic = emptyHttpTraffic();
   let documents = 0;
   let folders = 0;
   const localSql = { calls: 0, durationMs: 0 };
   return {
     calls,
+    http: () => http,
     account: {
       folders: () => folders,
       localSql: () => ({ ...localSql }),
@@ -21,6 +30,22 @@ function fakeAccount(traffic: PostgresTraffic) {
       },
       async reload(): Promise<ReloadOutcome> {
         calls.push(`reload ${documents}`);
+        const listed = http.byRoute[LISTING];
+        const responseBytes = documents * 640;
+        http = {
+          requests: http.requests + 1,
+          conflicts: 0,
+          requestBytes: http.requestBytes + 100,
+          responseBytes: http.responseBytes + responseBytes,
+          byRoute: {
+            [LISTING]: {
+              count: (listed?.count ?? 0) + 1,
+              conflicts: 0,
+              requestBytes: (listed?.requestBytes ?? 0) + 100,
+              responseBytes: (listed?.responseBytes ?? 0) + responseBytes,
+            },
+          },
+        };
         traffic.statements += 10;
         localSql.calls += 3;
         localSql.durationMs += 1.4;
@@ -39,13 +64,14 @@ function fakeAccount(traffic: PostgresTraffic) {
 test("each size grows once, then reloads first and then settled", async () => {
   const traffic = emptyTraffic();
   traffic.statements = 100;
-  const { account, calls } = fakeAccount(traffic);
+  const { account, calls, http } = fakeAccount(traffic);
   const measured: ReloadMeasurement[] = [];
   const grown: number[] = [];
   await measureReloads({
     account,
     options: { documents: [10, 40], perFolder: 10, samples: 2 },
     traffic: () => ({ ...traffic }),
+    http,
     grown: (documents) => grown.push(documents),
     measured: async (measurement) => {
       measured.push(measurement);
@@ -76,13 +102,24 @@ test("each size grows once, then reloads first and then settled", async () => {
   for (const measurement of measured) {
     expect(measurement.database.statements).toBe(10);
     expect(measurement.localSql).toEqual({ calls: 3, durationMs: 1 });
+    // And its own bytes on the wire, by route.
+    const responseBytes = measurement.documents * 640;
+    expect(measurement.http).toEqual({
+      requests: 1,
+      conflicts: 0,
+      requestBytes: 100,
+      responseBytes,
+      byRoute: {
+        [LISTING]: { count: 1, conflicts: 0, requestBytes: 100, responseBytes },
+      },
+    });
   }
   expect(measured.at(-1)?.requests).toBe(4);
 });
 
 test("runs peer edits and measures a peer-edited reload when requested", async () => {
   const traffic = emptyTraffic();
-  const { account, calls } = fakeAccount(traffic);
+  const { account, calls, http } = fakeAccount(traffic);
   const peerAccount = {
     ...account,
     async peerEdit(count: number) {
@@ -100,6 +137,7 @@ test("runs peer edits and measures a peer-edited reload when requested", async (
       peerEdits: 3,
     },
     traffic: () => ({ ...traffic }),
+    http,
     measured: async (measurement) => {
       measured.push(measurement);
     },
@@ -129,6 +167,7 @@ test("a failed reload stops the run", async () => {
       account,
       options: { documents: [10], perFolder: 10, samples: 1 },
       traffic: emptyTraffic,
+      http: emptyHttpTraffic,
       measured: async (measurement) => {
         measured.push(measurement);
       },

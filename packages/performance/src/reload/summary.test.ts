@@ -1,4 +1,8 @@
 import { expect, test } from "bun:test";
+import {
+  emptyHttpTraffic,
+  type HttpWireTraffic,
+} from "../inProcess/httpCounterProxy";
 import { emptyTraffic } from "../inProcess/postgresWire";
 import type { ReloadMeasurement } from "./measureReload";
 import { requestCounts } from "./requestCounts";
@@ -14,9 +18,27 @@ function reload(
     settledMs: 300,
     requests: 10,
     byRoute: [],
+    http: emptyHttpTraffic(),
     database: { ...emptyTraffic(), statements: 40 },
     localSql: { calls: 200, durationMs: 12 },
     ...overrides,
+  };
+}
+
+/** Wire traffic of one request per route, with these response bytes. */
+function wire(responseBytesByRoute: Record<string, number>): HttpWireTraffic {
+  const routes = Object.entries(responseBytesByRoute);
+  return {
+    requests: routes.length,
+    conflicts: 0,
+    requestBytes: 0,
+    responseBytes: routes.reduce((sum, [, bytes]) => sum + bytes, 0),
+    byRoute: Object.fromEntries(
+      routes.map(([route, responseBytes]) => [
+        route,
+        { count: 1, conflicts: 0, requestBytes: 0, responseBytes },
+      ]),
+    ),
   };
 }
 
@@ -57,13 +79,26 @@ test("summaries keep first and settled reloads of a size apart", () => {
         { route: "GET /documents/{documentId}/writer-projection", count: 90 },
       ],
     }),
-    reload({ reload: "settled", sample: 1, requests: 10, settledMs: 300 }),
+    reload({
+      reload: "settled",
+      sample: 1,
+      requests: 10,
+      settledMs: 300,
+      http: wire({
+        "POST /containers/documents/query": 64_000,
+        "POST /containers/parent-lanes/query": 1_700,
+      }),
+    }),
     reload({
       reload: "settled",
       sample: 2,
       requests: 12,
       settledMs: 500,
       byRoute: [{ route: "POST /containers/parent-lanes/query", count: 4 }],
+      http: wire({
+        "POST /containers/documents/query": 64_640,
+        "POST /containers/parent-lanes/query": 1_695,
+      }),
     }),
     reload({
       reload: "settled",
@@ -71,6 +106,7 @@ test("summaries keep first and settled reloads of a size apart", () => {
       requests: 10,
       settledMs: 400,
       byRoute: [{ route: "POST /containers/parent-lanes/query", count: 3 }],
+      http: wire({ "POST /containers/parent-lanes/query": 1_695 }),
     }),
   ]);
   expect(summary).toEqual([
@@ -82,11 +118,13 @@ test("summaries keep first and settled reloads of a size apart", () => {
       medianRequests: 101,
       maxRequests: 101,
       medianSettledMs: 3_000,
+      medianResponseBytes: 0,
       medianStatements: 40,
       medianLocalStatements: 200,
       maxByRoute: [
         { route: "GET /documents/{documentId}/writer-projection", count: 90 },
       ],
+      maxResponseBytesByRoute: [],
     },
     {
       documents: 100,
@@ -96,12 +134,26 @@ test("summaries keep first and settled reloads of a size apart", () => {
       medianRequests: 10,
       maxRequests: 12,
       medianSettledMs: 400,
+      medianResponseBytes: 65_700,
       medianStatements: 40,
       medianLocalStatements: 200,
       maxByRoute: [{ route: "POST /containers/parent-lanes/query", count: 4 }],
+      // Each route's largest sample, so a listing one sample skipped still shows.
+      maxResponseBytesByRoute: [
+        { route: "POST /containers/documents/query", responseBytes: 64_640 },
+        { route: "POST /containers/parent-lanes/query", responseBytes: 1_700 },
+      ],
     },
   ]);
-  expect(formatReload(reload({ reload: "settled", sample: 2 }))).toBe(
-    "100 notes in 10 folders, settled #2, 10 requests, settled in 300 ms, 40 statements, 200 local statements",
+  expect(
+    formatReload(
+      reload({
+        reload: "settled",
+        sample: 2,
+        http: wire({ "POST /containers/documents/query": 64_000 }),
+      }),
+    ),
+  ).toBe(
+    "100 notes in 10 folders, settled #2, 10 requests, 64000 response bytes, settled in 300 ms, 40 statements, 200 local statements",
   );
 });

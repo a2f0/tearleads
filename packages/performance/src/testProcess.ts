@@ -1,3 +1,4 @@
+import { spawn } from "node:child_process";
 import { closeSync, openSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { resolve } from "node:path";
@@ -8,37 +9,69 @@ export interface TestProcessResult {
   readonly wallMs: number;
 }
 
-/**
- * Runs Bun with `command` in `cwd`, writing its output to `log`,
- * owner-only, and killing it after `timeoutMs`.
- */
-export async function runBunProcess(input: {
+/** The signals that stop this process, with the number each exits with. */
+const stopSignals: ReadonlyMap<NodeJS.Signals, number> = new Map([
+  ["SIGHUP", 1],
+  ["SIGINT", 2],
+  ["SIGTERM", 15],
+]);
+
+function killGroup(pid: number | undefined): void {
+  if (pid === undefined) return;
+  try {
+    process.kill(-pid, "SIGKILL");
+  } catch {
+    // The group is already gone.
+  }
+}
+
+interface BunProcessInput {
   readonly cwd: string;
   readonly command: readonly string[];
   readonly env: Readonly<Record<string, string | undefined>>;
   readonly log: string;
   readonly timeoutMs: number;
-}): Promise<TestProcessResult> {
+}
+
+async function runProcess(
+  input: BunProcessInput,
+  ownGroup: boolean,
+): Promise<TestProcessResult> {
   const descriptor = openSync(input.log, "w", 0o600);
   const started = performance.now();
   let timedOut = false;
   let exitCode: number | null;
   try {
-    const child = Bun.spawn([process.execPath, ...input.command], {
+    const child = spawn(process.execPath, [...input.command], {
       cwd: input.cwd,
-      env: input.env,
-      stdin: "ignore",
-      stdout: descriptor,
-      stderr: descriptor,
+      env: { ...input.env },
+      stdio: ["ignore", descriptor, descriptor],
+      detached: ownGroup,
     });
+    const kill = () => {
+      if (ownGroup) killGroup(child.pid);
+      else child.kill("SIGKILL");
+    };
+    const stop = (signal: NodeJS.Signals) => {
+      kill();
+      process.exit(128 + (stopSignals.get(signal) ?? 15));
+    };
+    if (ownGroup)
+      for (const signal of stopSignals.keys()) process.once(signal, stop);
     const timer = setTimeout(() => {
       timedOut = true;
-      child.kill("SIGKILL");
+      kill();
     }, input.timeoutMs);
     try {
-      exitCode = await child.exited;
+      exitCode = await new Promise<number | null>((settle, fail) => {
+        child.once("error", fail);
+        child.once("exit", (code) => settle(code));
+      });
     } finally {
       clearTimeout(timer);
+      for (const signal of stopSignals.keys()) process.off(signal, stop);
+      // A group leader that exited may still have left members running.
+      if (ownGroup) killGroup(child.pid);
     }
   } finally {
     closeSync(descriptor);
@@ -48,6 +81,33 @@ export async function runBunProcess(input: {
     timedOut,
     wallMs: Math.round(performance.now() - started),
   };
+}
+
+/**
+ * Runs Bun with `command` in `cwd`, writing its output to `log`,
+ * owner-only, and killing it after `timeoutMs`. The command stays in this
+ * process's group, so whatever stops the group stops it too.
+ */
+export function runBunProcess(
+  input: BunProcessInput,
+): Promise<TestProcessResult> {
+  return runProcess(input, false);
+}
+
+/**
+ * As {@link runBunProcess}, with the command leading a process group of its
+ * own that is killed whole when the command ends or times out: the test
+ * processes a suite started through `runBunProcess`, and the API a test
+ * booted, all of which stay in the group. Left running, they would overlap
+ * the next run and skew it. The terminal no longer delivers an interrupt or
+ * hangup to that group, so one that reaches this process, or a termination,
+ * kills the group and exits. Use it for the outermost run only: a group
+ * started inside another would escape the outer group's kill.
+ */
+export function runBunProcessGroup(
+  input: BunProcessInput,
+): Promise<TestProcessResult> {
+  return runProcess(input, true);
 }
 
 /** Runs `bun test` with `args`, as {@link runBunProcess} runs a command. */

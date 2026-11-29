@@ -11,6 +11,7 @@ import type {
   EpochScenariosMetrics,
 } from "./schema";
 import {
+  optionalResponseBytes,
   requireArray,
   requireBoolean,
   requireFiniteNumber,
@@ -288,6 +289,7 @@ export function parseReloadSection(
         "medianClientStatements",
         path,
       ),
+      ...optionalResponseBytes(row, path),
     };
   });
 }

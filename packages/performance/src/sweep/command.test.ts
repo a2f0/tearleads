@@ -20,10 +20,29 @@ afterEach(async () => {
 type SuiteRun = Parameters<SweepHost["runSuite"]>[0];
 
 /**
+ * A saved `perf:scenarios` report in the real shape: `options.scenarios`
+ * holds the filters the sweep passed, and `runs` what they selected.
+ */
+function scenarioReport(ran: readonly string[]): string {
+  return JSON.stringify({
+    schemaVersion: 1,
+    scenario: "bob-and-alice-scenarios",
+    runId: "run",
+    revision: "abc123",
+    status: "complete",
+    options: { scenarios: coreScenarios },
+    summary: [],
+    runs: ran.map((scenario) => ({ scenario })),
+  });
+}
+
+/**
  * A host whose suites each save `<suite>-report.json` and print its path the
  * way the real suite does, unless `fail` names them.
  */
-async function fakeHost(input: { fail?: readonly string[] } = {}) {
+async function fakeHost(
+  input: { fail?: readonly string[]; scenarios?: readonly string[] } = {},
+) {
   const root = await mkdtemp(resolve(tmpdir(), "sweep-command-"));
   directories.push(root);
   const reports = resolve(root, "reports");
@@ -41,7 +60,12 @@ async function fakeHost(input: { fail?: readonly string[] } = {}) {
         return { exitCode: 1, timedOut: false, wallMs: 5 };
       }
       const report = resolve(reports, `${suite}-report.json`);
-      await writeFile(report, "{}\n");
+      await writeFile(
+        report,
+        suite === "scenarios"
+          ? scenarioReport(input.scenarios ?? coreScenarios)
+          : "{}\n",
+      );
       if (suite === "canaries") {
         const captures = resolve(reports, "canaries-report");
         await mkdir(captures, { recursive: true });
@@ -213,6 +237,41 @@ test("a suite that exits cleanly without a report has failed", async () => {
   expect(printed.join("\n")).toContain("reload: failed (saved no report)");
 });
 
+test("a scenarios run that is not exactly the core set fails the sweep", async () => {
+  const { host, printed } = await fakeHost({
+    scenarios: [...coreScenarios.slice(1), "documentPurgeRetry"],
+  });
+
+  expect(await runSweepCommand(["--suite", "scenarios"], host)).toBe(1);
+
+  const [scenarios] = (await savedManifest(printed)).suites;
+  expect(scenarios).toMatchObject({
+    status: "failed",
+    reason:
+      "did not run exactly the core scenarios; also ran documentPurgeRetry; did not run attachmentAccess",
+  });
+  expect((await savedManifest(printed)).reports.scenarios).toBeUndefined();
+});
+
+test("a scenarios report that cannot be read fails the suite with its path", async () => {
+  const { host, reports, printed } = await fakeHost();
+  const unreadable: SweepHost = {
+    ...host,
+    runSuite: async (run) => {
+      const report = resolve(reports, "scenarios-report.json");
+      await mkdir(reports, { recursive: true });
+      await writeFile(report, '{"scenario":"something-else"}');
+      await writeFile(run.log, `Report: ${report}\n`);
+      return { exitCode: 0, timedOut: false, wallMs: 1 };
+    },
+  };
+
+  expect(await runSweepCommand(["--suite", "scenarios"], unreadable)).toBe(1);
+  expect(printed.join("\n")).toContain(
+    "scenarios-report.json is not a bob-and-alice scenario report",
+  );
+});
+
 test("reads the last report path a suite prints", () => {
   expect(
     reportPathFromLog("Report: /a/first.json\nReport: /a/second.json\n"),
@@ -282,6 +341,10 @@ test("a suite that times out or cannot start fails, and the rest still run", asy
   expect(output).toContain("reload: failed (timed out) after 2700.0 s");
   expect(output).toContain("still seeding");
   expect(output).toContain("realtime: failed (spawn failed: EAGAIN)");
+  // A suite that never started still records what it was asked to run.
+  expect(manifest.suites[1]).toMatchObject({
+    args: ["--sizes", "100", "--samples", "3"],
+  });
   expect(output).toContain("rerun reload, realtime with --suite");
 });
 
