@@ -124,24 +124,32 @@ test("hiding a claimed bar drops its content but keeps its message", () => {
   expect(view.getByRole("status").textContent).toBe("Moving window.");
 });
 
-// Stable content, so the remaining claimant does not re-register on rerender
-// and the test sees only what the other claimant's release does.
+// Stable content, so a claimant that stays mounted does not re-claim on
+// rerender and each test sees only what the other claimant does.
 const FIRST_CLAIM = <span>first</span>;
+const FIRST_CLAIM_UPDATED = <span>first, updated</span>;
 const SECOND_CLAIM = <span>second</span>;
 
-function TwoClaimants({ showFirst }: { showFirst: boolean }) {
+function TwoClaimants({
+  first = FIRST_CLAIM,
+  showFirst = true,
+  showSecond = true,
+}: {
+  first?: ReactNode;
+  showFirst?: boolean;
+  showSecond?: boolean;
+}) {
   return (
     <WindowStatusBarProvider>
-      {showFirst ? <Claimant content={FIRST_CLAIM} /> : null}
-      <Claimant content={SECOND_CLAIM} />
+      {showFirst ? <Claimant content={first} /> : null}
+      {showSecond ? <Claimant content={SECOND_CLAIM} /> : null}
       <WindowStatusBar />
     </WindowStatusBarProvider>
   );
 }
 
-test("one claimant's release leaves another claimant's bar alone", () => {
-  // The later claimant wins; the earlier one unmounting must not clear it.
-  const view = render(<TwoClaimants showFirst />);
+test("an earlier claimant's release leaves the later claim showing", () => {
+  const view = render(<TwoClaimants />);
   const bar = getBar(view.container);
   expect(bar.textContent).toBe("second");
 
@@ -149,4 +157,27 @@ test("one claimant's release leaves another claimant's bar alone", () => {
 
   expect(bar.classList).toContain("window-statusbar--shown");
   expect(bar.textContent).toBe("second");
+});
+
+test("the bar returns to the earlier claim when the later one releases", () => {
+  const view = render(<TwoClaimants />);
+  const bar = getBar(view.container);
+
+  view.rerender(<TwoClaimants showSecond={false} />);
+
+  expect(bar.classList).toContain("window-statusbar--shown");
+  expect(bar.textContent).toBe("first");
+});
+
+test("an earlier claimant's update does not take the bar from a later one", () => {
+  const view = render(<TwoClaimants />);
+  const bar = getBar(view.container);
+
+  view.rerender(<TwoClaimants first={FIRST_CLAIM_UPDATED} />);
+  expect(bar.textContent).toBe("second");
+
+  view.rerender(
+    <TwoClaimants first={FIRST_CLAIM_UPDATED} showSecond={false} />,
+  );
+  expect(bar.textContent).toBe("first, updated");
 });

@@ -1,51 +1,70 @@
 import {
   createContext,
-  type Dispatch,
   type PropsWithChildren,
   type ReactNode,
-  type SetStateAction,
   useContext,
   useLayoutEffect,
+  useMemo,
   useRef,
-  useState,
 } from "react";
+import { sameWindowItem, useWindowItemRegistry } from "./useWindowItemRegistry";
 
 /**
  * What a host's status bar shows for its content: `null` while nothing has
- * claimed the bar, otherwise the claimant's `content`, which may itself be
- * empty. A claimed bar keeps its height either way. `owner` identifies the
- * claimant, so only its own release clears the bar.
+ * claimed the bar, otherwise the current claimant's `content`, which may itself
+ * be empty. A claimed bar keeps its height either way.
  */
 export type WindowStatusBarRegistration = {
   readonly content: ReactNode;
-  readonly owner: object;
 } | null;
 
-type SetWindowStatusBarRegistration = Dispatch<
-  SetStateAction<WindowStatusBarRegistration>
->;
+interface WindowStatusBarClaim {
+  readonly content: ReactNode;
+}
+
+interface WindowStatusBarClaims {
+  readonly claim: (id: object, claim: WindowStatusBarClaim) => void;
+  readonly release: (id: object) => void;
+}
 
 /*
  * Two contexts, so content that changes often (a progress count) re-renders
- * only the bar that reads it: the claimant reads the stable setter, and the
- * host shell around the bar renders the provider's children, which a state
- * change here does not re-render.
+ * only the bar that reads it: claimants read the stable claim and release
+ * callbacks, and the host shell around the bar renders the provider's
+ * children, which a state change here does not re-render.
  */
 const WindowStatusBarRegistrationContext =
   createContext<WindowStatusBarRegistration>(null);
-const SetWindowStatusBarRegistrationContext =
-  createContext<SetWindowStatusBarRegistration | null>(null);
+const WindowStatusBarClaimsContext =
+  createContext<WindowStatusBarClaims | null>(null);
+
+// The registry keeps claims in the order they were first made, and a claim's
+// content updates in place, so the last mounted claimant is the last entry.
+function selectCurrentClaim(
+  claims: ReadonlyMap<object, WindowStatusBarClaim>,
+): WindowStatusBarRegistration {
+  let current: WindowStatusBarClaim | null = null;
+  for (const claim of claims.values()) {
+    current = claim;
+  }
+  return current;
+}
 
 export function WindowStatusBarProvider({ children }: PropsWithChildren) {
-  const [registration, setRegistration] =
-    useState<WindowStatusBarRegistration>(null);
+  const { items, registerItem, unregisterItem } =
+    useWindowItemRegistry<WindowStatusBarClaim>(sameWindowItem);
+  const registration = useMemo(() => selectCurrentClaim(items), [items]);
+  const claims = useMemo(
+    () => ({ claim: registerItem, release: unregisterItem }),
+    [registerItem, unregisterItem],
+  );
 
   return (
-    <SetWindowStatusBarRegistrationContext.Provider value={setRegistration}>
+    <WindowStatusBarClaimsContext.Provider value={claims}>
       <WindowStatusBarRegistrationContext.Provider value={registration}>
         {children}
       </WindowStatusBarRegistrationContext.Provider>
-    </SetWindowStatusBarRegistrationContext.Provider>
+    </WindowStatusBarClaimsContext.Provider>
   );
 }
 
@@ -66,29 +85,28 @@ export function useWindowStatusBarRegistration(): WindowStatusBarRegistration {
  * host's chrome, outside the app's own boundary, so it must not read context
  * that only the app's content tree provides. Outside a host this is inert.
  *
- * The latest claimant shows its content. A claimant's release clears the bar
- * only while the claim is still its own, so one claimant unmounting never
- * clears another's.
+ * Claims stack: the claimant mounted last shows its content, and when it
+ * unmounts the bar returns to the claim before it. Each claimant updates and
+ * releases only its own claim.
  *
- * Registering in layout effects puts the bar on screen in the same frame as
- * the content that claims it, instead of a frame later.
+ * Claiming in layout effects puts the bar on screen in the same frame as the
+ * content that claims it, instead of a frame later.
  */
 export function useWindowStatusBar(content: ReactNode): void {
-  const setRegistration = useContext(SetWindowStatusBarRegistrationContext);
-  const ownerRef = useRef<object>({});
+  const claims = useContext(WindowStatusBarClaimsContext);
+  const idRef = useRef<object>({});
 
   useLayoutEffect(() => {
-    setRegistration?.({ content, owner: ownerRef.current });
-  }, [content, setRegistration]);
+    claims?.claim(idRef.current, { content });
+  }, [claims, content]);
 
   // Releasing stays in its own effect so a content change swaps the content
-  // without dropping the bar for a render in between.
+  // in place without dropping the claim for a render in between.
   useLayoutEffect(() => {
-    if (!setRegistration) {
+    if (!claims) {
       return;
     }
-    const owner = ownerRef.current;
-    return () =>
-      setRegistration((current) => (current?.owner === owner ? null : current));
-  }, [setRegistration]);
+    const id = idRef.current;
+    return () => claims.release(id);
+  }, [claims]);
 }
