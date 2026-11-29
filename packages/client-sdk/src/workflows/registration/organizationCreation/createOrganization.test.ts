@@ -256,7 +256,7 @@ test("createOrganization provisions configured system containers (Trash) atomica
   // The app declares the Explorer Trash bin; the SDK stays agnostic to what it
   // is and derives its slot from the organization ID.
   const trashSpec = {
-    icon: "trash",
+    icon: "theme:trash",
     name: "Trash",
     slotNamespace: "tearleads.organization-trash",
   } as const;

@@ -52,7 +52,7 @@ test("registration includes initial metadata in the personal-org transaction", a
     pinLocalUserIdentity: async () => undefined,
     provisionedSystemContainers: [
       {
-        icon: "trash",
+        icon: "theme:trash",
         name: "Trash",
         slotNamespace: "tearleads.organization-trash",
       },

@@ -8,7 +8,11 @@ import {
 } from "../window/WindowMenuContext";
 import { WindowTitleBar } from "../window/WindowTitleBar";
 import { WindowToolBar } from "../window/WindowToolBar";
-import { WindowingIconsProvider } from "./WindowingIcons";
+import {
+  useWindowingIcons,
+  type WindowingIcons,
+  WindowingIconsProvider,
+} from "./WindowingIcons";
 import type { WindowingIcon, WindowingIconProps } from "./windowingIcon";
 
 afterEach(() => cleanup());
@@ -144,4 +148,33 @@ test("draws every chrome role from the provider, and an explicit icon prop wins"
   expect(menuIcon(view, "Explicit")?.getAttribute("data-icon")).toBe(
     "explicit",
   );
+});
+
+test("keeps the chrome's icons stable across an inline object of unchanged icons", () => {
+  const seen: WindowingIcons[] = [];
+  function Probe() {
+    seen.push(useWindowingIcons());
+    return null;
+  }
+
+  const view = render(
+    <WindowingIconsProvider icons={{ back: HostBack }}>
+      <Probe />
+    </WindowingIconsProvider>,
+  );
+  view.rerender(
+    <WindowingIconsProvider icons={{ back: HostBack }}>
+      <Probe />
+    </WindowingIconsProvider>,
+  );
+  view.rerender(
+    <WindowingIconsProvider icons={{ back: HostUp }}>
+      <Probe />
+    </WindowingIconsProvider>,
+  );
+
+  expect(seen).toHaveLength(3);
+  expect(seen[1]).toBe(seen[0]);
+  expect(seen[2]).not.toBe(seen[1]);
+  expect(seen[2]?.back).toBe(HostUp);
 });

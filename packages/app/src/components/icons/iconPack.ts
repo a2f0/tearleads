@@ -28,8 +28,8 @@ export interface IconPackCatalog {
  * (`<id>:<name>`), so a picked icon keeps naming its pack whichever pack is
  * active.
  *
- * Installing a pack: build one (see packs/phosphor/phosphorPack.ts), add it to
- * INSTALLED_ICON_PACKS, and offer it from a host profile's `iconPacks`.
+ * Installing a pack: build one (see packs/phosphor/phosphorPack.ts) and add it
+ * to INSTALLED_ICON_PACKS; Settings offers the choice once two are installed.
  */
 export interface IconPack {
   readonly catalog: IconPackCatalog;

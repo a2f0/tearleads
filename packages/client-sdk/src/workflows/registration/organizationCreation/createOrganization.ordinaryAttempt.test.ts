@@ -287,7 +287,7 @@ test("ordinary adoption preserves later metadata and fills only missing bootstra
     },
     provisionedSystemContainers: [
       {
-        icon: "trash",
+        icon: "theme:trash",
         name: "Trash",
         slotNamespace: "tearleads.organization-trash",
       },

@@ -29,6 +29,8 @@ function createCatalogGlyph(regularPath: string, lightPath: string): IconGlyph {
     weight,
     ...svgProps
   }: IconGlyphProps) {
+    // The bundle carries the regular and light paths only, so bold and fill
+    // draw regular, and thin draws light.
     const pathData =
       weight === "light" || weight === "thin" ? lightPath : regularPath;
     const sharedSvgProps = {

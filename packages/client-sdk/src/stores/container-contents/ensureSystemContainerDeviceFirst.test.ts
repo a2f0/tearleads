@@ -133,7 +133,7 @@ test("ensureSystemContainer creates configured metadata icons", async () => {
         "Trash",
         {
           deferRemoteBootstrap: true,
-          icon: "trash",
+          icon: "theme:trash",
           skipAdvancedManagedRoot: true,
         },
       );
@@ -143,8 +143,8 @@ test("ensureSystemContainer creates configured metadata icons", async () => {
         (storedContainer) => storedContainer.container.id === node?.id,
       );
 
-      expect(node?.icon).toBe("trash");
-      expect(storedSystemContainer?.container.icon).toBe("trash");
+      expect(node?.icon).toBe("theme:trash");
+      expect(storedSystemContainer?.container.icon).toBe("theme:trash");
     },
   );
 });

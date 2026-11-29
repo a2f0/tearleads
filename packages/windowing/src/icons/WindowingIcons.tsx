@@ -70,31 +70,60 @@ export function useWindowingIcons(): WindowingIcons {
 /**
  * Draws the chrome inside it with `icons` in place of its Phosphor defaults, so
  * the chrome can match a host's icon set. An icon left out keeps the one from
- * the nearest provider above, or the default. Pass a stable `icons` object
- * (defined outside render, or memoized) so the chrome does not re-render.
+ * the nearest provider above, or the default.
  */
 export function WindowingIconsProvider({
   children,
   icons,
 }: PropsWithChildren<{ icons: Partial<WindowingIcons> }>) {
   const inherited = useWindowingIcons();
-  const value = useMemo((): WindowingIcons => {
-    const pick = (role: keyof WindowingIcons) => icons[role] ?? inherited[role];
-    return {
-      back: pick("back"),
-      close: pick("close"),
-      forward: pick("forward"),
-      keyboardShortcuts: pick("keyboardShortcuts"),
-      launcherToBottom: pick("launcherToBottom"),
-      launcherToSide: pick("launcherToSide"),
-      moveBackward: pick("moveBackward"),
-      moveForward: pick("moveForward"),
-      refresh: pick("refresh"),
-      routedLayout: pick("routedLayout"),
-      sidebarToggle: pick("sidebarToggle"),
-      windowedLayout: pick("windowedLayout"),
-    };
-  }, [icons, inherited]);
+  // Memoized on each role's icon, not on `icons`, so an inline object of
+  // unchanged icons does not re-render the chrome.
+  const {
+    back,
+    close,
+    forward,
+    keyboardShortcuts,
+    launcherToBottom,
+    launcherToSide,
+    moveBackward,
+    moveForward,
+    refresh,
+    routedLayout,
+    sidebarToggle,
+    windowedLayout,
+  } = icons;
+  const value = useMemo(
+    (): WindowingIcons => ({
+      back: back ?? inherited.back,
+      close: close ?? inherited.close,
+      forward: forward ?? inherited.forward,
+      keyboardShortcuts: keyboardShortcuts ?? inherited.keyboardShortcuts,
+      launcherToBottom: launcherToBottom ?? inherited.launcherToBottom,
+      launcherToSide: launcherToSide ?? inherited.launcherToSide,
+      moveBackward: moveBackward ?? inherited.moveBackward,
+      moveForward: moveForward ?? inherited.moveForward,
+      refresh: refresh ?? inherited.refresh,
+      routedLayout: routedLayout ?? inherited.routedLayout,
+      sidebarToggle: sidebarToggle ?? inherited.sidebarToggle,
+      windowedLayout: windowedLayout ?? inherited.windowedLayout,
+    }),
+    [
+      back,
+      close,
+      forward,
+      inherited,
+      keyboardShortcuts,
+      launcherToBottom,
+      launcherToSide,
+      moveBackward,
+      moveForward,
+      refresh,
+      routedLayout,
+      sidebarToggle,
+      windowedLayout,
+    ],
+  );
   return (
     <WindowingIconsContext.Provider value={value}>
       {children}

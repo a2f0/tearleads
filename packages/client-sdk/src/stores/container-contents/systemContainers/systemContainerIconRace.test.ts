@@ -111,7 +111,7 @@ test("a superseded system icon is identity-guarded before enqueue", async () => 
   expect(
     await applySystemContainerIcon({
       containerState: system,
-      icon: "contacts",
+      icon: "theme:address-book",
       persistIcon: async (_containerState, _icon, update) => {
         capturedUpdateByteLength = update.byteLength;
         return "identity-superseded";
@@ -135,7 +135,7 @@ test("a superseded system icon is identity-guarded before enqueue", async () => 
   expect(
     await applySystemContainerIcon({
       containerState: system,
-      icon: "contacts",
+      icon: "theme:address-book",
       isCurrent: () => current,
       persistIcon: async () => {
         current = false;

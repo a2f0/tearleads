@@ -140,19 +140,14 @@ bar), `moveForward` and `moveBackward` (the title bar menu), `refresh`,
 `keyboardShortcuts` and `close` (the shortcuts button and panel).
 `WindowingIconsProvider` replaces them for the chrome inside it, so the chrome
 can follow a host's icon theme. An icon it leaves out keeps the one from the
-nearest provider above, or the default. Define the `icons` object outside
-render, or memoize it:
+nearest provider above, or the default:
 
 ```tsx
 import { ArrowDown, ArrowUp, ChevronLeft } from "lucide-react";
 
-const LUCIDE_CHROME = {
-  back: ChevronLeft,
-  moveBackward: ArrowDown,
-  moveForward: ArrowUp,
-};
-
-<WindowingIconsProvider icons={LUCIDE_CHROME}>
+<WindowingIconsProvider
+  icons={{ back: ChevronLeft, moveBackward: ArrowDown, moveForward: ArrowUp }}
+>
   <Desktop />
 </WindowingIconsProvider>;
 ```

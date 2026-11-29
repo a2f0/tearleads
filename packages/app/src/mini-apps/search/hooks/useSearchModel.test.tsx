@@ -105,14 +105,14 @@ function setupSearchMocks(options: {
       "useUserSystemContainers",
     ).mockReturnValue([
       {
-        icon: "contacts",
+        icon: "theme:address-book",
         kind: "contacts",
         name: "Contacts",
         provisionedAtOrganizationCreation: false,
         systemSlot: "contacts-slot",
       },
       {
-        icon: "trash",
+        icon: "theme:trash",
         kind: "trash",
         name: "Trash",
         provisionedAtOrganizationCreation: true,
@@ -279,7 +279,7 @@ describe("useSearchModel, useSearchScopeState, and useSearchIndexBackfill", () =
           systemSlot: "trash-slot",
         }),
         makeContainerNode({
-          icon: "trash",
+          icon: "theme:trash",
           id: "spoofed-system",
           name: "Hidden System",
           parentId: "root",
