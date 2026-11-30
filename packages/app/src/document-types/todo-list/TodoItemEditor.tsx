@@ -1,10 +1,11 @@
-import { type ReactNode, useId } from "react";
+import { type KeyboardEvent, type ReactNode, useId } from "react";
 import { TrashIcon } from "../../components/icons/themedIcons";
+import { MiniAppSelectMenu } from "../../components/mini-app/controls/MiniAppSelectMenu";
+import type { MiniAppSelectMenuOption } from "../../components/mini-app/controls/MiniAppSelectMenuState";
 import {
   MiniAppActions,
   MiniAppButton,
   MiniAppInput,
-  MiniAppSelect,
   MiniAppTextarea,
 } from "../../components/mini-app/MiniAppLayout";
 import { TodoQuickAdd } from "./TodoQuickAdd";
@@ -12,7 +13,7 @@ import type { TodoAssigneeRoster } from "./todoAssignees";
 import { todoRepeatPatch } from "./todoItemActions";
 import { TODO_ITEM_FIELDS, TODO_PRIORITY_OPTIONS } from "./todoItemFields";
 import type { TodoItem } from "./todoItems";
-import { TODO_REPEAT_OPTIONS } from "./todoRecurrence";
+import { addTodoDays, TODO_REPEAT_OPTIONS } from "./todoRecurrence";
 
 export interface TodoItemEditorProps {
   readonly assignees: TodoAssigneeRoster;
@@ -27,7 +28,20 @@ export interface TodoItemEditorProps {
   readonly onSetParent: (parentId: string) => void;
   readonly parentCandidates: ReadonlyArray<TodoItem>;
   readonly parentId: string;
+  readonly today: string;
 }
+
+const PRIORITY_MENU_OPTIONS: ReadonlyArray<MiniAppSelectMenuOption> =
+  TODO_PRIORITY_OPTIONS.map((option) => ({
+    id: option.value,
+    label: option.label,
+  }));
+
+const REPEAT_MENU_OPTIONS: ReadonlyArray<MiniAppSelectMenuOption> =
+  TODO_REPEAT_OPTIONS.map((option) => ({
+    id: option.value,
+    label: option.label,
+  }));
 
 function EditorField(params: {
   children: ReactNode;
@@ -43,57 +57,194 @@ function EditorField(params: {
           : "todo-editor-field"
       }
     >
-      <label htmlFor={params.inputId}>{params.label}</label>
+      <label className="todo-editor-label" htmlFor={params.inputId}>
+        {params.label}
+      </label>
       {params.children}
     </div>
   );
 }
 
-function AssigneeSelect(params: {
-  assignees: TodoAssigneeRoster;
+function DueDateField(params: {
+  dueDate: string;
   inputId: string;
-  onChange: (userId: string) => void;
-  value: string;
+  onChange: (dueDate: string) => void;
+  today: string;
 }) {
-  const { assignees, inputId, onChange, value } = params;
-  const offered = assignees.options.some((option) => option.userId === value);
-  // Signed out there is no roster and no "you" to assign to; an existing
-  // assignee can still be cleared.
-  const unavailable = assignees.options.length === 0 && value === "";
+  const { dueDate, inputId, onChange, today } = params;
+  const presets = [
+    { date: today, label: "Today" },
+    { date: addTodoDays(today, 1), label: "Tomorrow" },
+    { date: addTodoDays(today, 7), label: "Next week" },
+  ];
   return (
-    <MiniAppSelect
-      id={inputId}
-      disabled={unavailable}
-      onChange={(event) => onChange(event.target.value)}
-      title={unavailable ? "Sign in to assign items" : undefined}
-      value={value}
-    >
-      <option value="">Unassigned</option>
-      {assignees.options.map((option) => (
-        <option key={option.userId} value={option.userId}>
-          {option.label}
-        </option>
-      ))}
-      {value !== "" && !offered ? (
-        <option value={value}>{assignees.labelFor(value)}</option>
+    <EditorField inputId={inputId} label="Due Date" wide>
+      <div className="todo-date-control">
+        <MiniAppInput
+          id={inputId}
+          className="todo-date-input"
+          onChange={(event) => onChange(event.target.value)}
+          type="date"
+          value={dueDate}
+        />
+        <fieldset aria-label="Due date shortcuts" className="todo-date-presets">
+          {presets.map((preset) => (
+            <MiniAppButton
+              key={preset.label}
+              aria-pressed={dueDate === preset.date}
+              className="todo-date-preset"
+              onClick={() =>
+                onChange(dueDate === preset.date ? "" : preset.date)
+              }
+              type="button"
+              variant="ghost"
+            >
+              {preset.label}
+            </MiniAppButton>
+          ))}
+          {dueDate.length > 0 ? (
+            <MiniAppButton
+              className="todo-date-preset"
+              onClick={() => onChange("")}
+              type="button"
+              variant="ghost"
+            >
+              Clear
+            </MiniAppButton>
+          ) : null}
+        </fieldset>
+      </div>
+    </EditorField>
+  );
+}
+
+function buildAssigneeOptions(
+  assignees: TodoAssigneeRoster,
+  value: string,
+): MiniAppSelectMenuOption[] {
+  const offered = assignees.options.some((option) => option.userId === value);
+  return [
+    { id: "", label: "Unassigned" },
+    ...assignees.options.map((option) => ({
+      id: option.userId,
+      label: option.label,
+    })),
+    ...(value !== "" && !offered
+      ? [{ id: value, label: assignees.labelFor(value) }]
+      : []),
+  ];
+}
+
+function buildParentOptions(
+  candidates: ReadonlyArray<TodoItem>,
+): MiniAppSelectMenuOption[] {
+  return [
+    { id: "", label: "None (top level)" },
+    ...candidates.map((candidate) => ({
+      id: candidate.id,
+      label: candidate.text || "Untitled item",
+    })),
+  ];
+}
+
+function TodoEditorSelectFields(params: {
+  assignees: TodoAssigneeRoster;
+  fieldId: (field: string) => string;
+  isSubtask: boolean;
+  item: TodoItem;
+  onChange: (patch: Readonly<Record<string, string>>) => void;
+  onSetParent: (parentId: string) => void;
+  parentCandidates: ReadonlyArray<TodoItem>;
+  parentId: string;
+}) {
+  const { assignees, fieldId, item, onChange } = params;
+  // Signed out without an existing assignee there is nobody to assign or clear;
+  // hiding the field keeps offline personal lists free of dead team controls.
+  const showAssignee = assignees.options.length > 0 || item.assignee !== "";
+  // An item that already owns subtasks or has no open peers cannot be nested.
+  const showParent = params.isSubtask || params.parentCandidates.length > 0;
+  return (
+    <>
+      <EditorField inputId={fieldId("priority")} label="Priority">
+        <MiniAppSelectMenu
+          ariaLabel="Priority"
+          id={fieldId("priority")}
+          onChange={(value) => onChange({ [TODO_ITEM_FIELDS.priority]: value })}
+          options={PRIORITY_MENU_OPTIONS}
+          portaled
+          value={item.priority}
+        />
+      </EditorField>
+      <EditorField inputId={fieldId("repeat")} label="Repeat">
+        <MiniAppSelectMenu
+          ariaLabel="Repeat"
+          id={fieldId("repeat")}
+          onChange={(value) => onChange(todoRepeatPatch(item, value))}
+          options={REPEAT_MENU_OPTIONS}
+          portaled
+          value={item.repeat}
+        />
+      </EditorField>
+      {showAssignee ? (
+        <EditorField inputId={fieldId("assignee")} label="Assignee">
+          <MiniAppSelectMenu
+            ariaLabel="Assignee"
+            id={fieldId("assignee")}
+            onChange={(value) =>
+              onChange({ [TODO_ITEM_FIELDS.assignee]: value })
+            }
+            options={buildAssigneeOptions(assignees, item.assignee)}
+            portaled
+            searchable={assignees.options.length > 6}
+            searchPlaceholder="Filter people…"
+            value={item.assignee}
+          />
+        </EditorField>
       ) : null}
-    </MiniAppSelect>
+      {showParent ? (
+        <EditorField inputId={fieldId("parent")} label="Subtask Of">
+          <MiniAppSelectMenu
+            ariaLabel="Subtask Of"
+            id={fieldId("parent")}
+            onChange={params.onSetParent}
+            options={buildParentOptions(params.parentCandidates)}
+            portaled
+            searchable={params.parentCandidates.length > 6}
+            searchPlaceholder="Filter items…"
+            value={params.parentId}
+          />
+        </EditorField>
+      ) : null}
+    </>
   );
 }
 
 /** The detail editor an item opens into. Every change writes through. */
 export function TodoItemEditor(props: TodoItemEditorProps) {
-  const { assignees, item, onChange } = props;
+  const { item, onChange } = props;
   const id = useId();
   const fieldId = (field: string) => `${id}-${field}`;
-  const write = (field: string) => (value: string) =>
-    onChange({ [field]: value });
+
+  const handleEditorKeyDown = (event: KeyboardEvent<HTMLElement>) => {
+    if (event.key === "Escape" && !event.defaultPrevented) {
+      event.preventDefault();
+      props.onClose();
+    }
+  };
+
+  const handleTitleKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
+    if (event.key === "Enter") {
+      event.preventDefault();
+      props.onClose();
+    }
+  };
 
   return (
     <section
       aria-label={`Edit ${item.text || "item"}`}
       className="todo-editor"
       id={props.editorId}
+      onKeyDown={handleEditorKeyDown}
     >
       <div className="todo-editor-fields">
         <EditorField inputId={fieldId("text")} label="Item" wide>
@@ -101,96 +252,56 @@ export function TodoItemEditor(props: TodoItemEditorProps) {
             id={fieldId("text")}
             autoComplete="off"
             onChange={(event) =>
-              write(TODO_ITEM_FIELDS.text)(event.target.value)
+              onChange({ [TODO_ITEM_FIELDS.text]: event.target.value })
             }
+            onKeyDown={handleTitleKeyDown}
+            placeholder="Item title"
             value={item.text}
           />
         </EditorField>
-        <EditorField inputId={fieldId("due")} label="Due Date">
-          <MiniAppInput
-            id={fieldId("due")}
-            onChange={(event) =>
-              write(TODO_ITEM_FIELDS.dueDate)(event.target.value)
-            }
-            type="date"
-            value={item.dueDate}
-          />
-        </EditorField>
-        <EditorField inputId={fieldId("priority")} label="Priority">
-          <MiniAppSelect
-            id={fieldId("priority")}
-            onChange={(event) =>
-              write(TODO_ITEM_FIELDS.priority)(event.target.value)
-            }
-            value={item.priority}
-          >
-            {TODO_PRIORITY_OPTIONS.map((option) => (
-              <option key={option.value} value={option.value}>
-                {option.label}
-              </option>
-            ))}
-          </MiniAppSelect>
-        </EditorField>
-        <EditorField inputId={fieldId("repeat")} label="Repeat">
-          <MiniAppSelect
-            id={fieldId("repeat")}
-            onChange={(event) =>
-              onChange(todoRepeatPatch(item, event.target.value))
-            }
-            value={item.repeat}
-          >
-            {TODO_REPEAT_OPTIONS.map((option) => (
-              <option key={option.value} value={option.value}>
-                {option.label}
-              </option>
-            ))}
-          </MiniAppSelect>
-        </EditorField>
-        <EditorField inputId={fieldId("assignee")} label="Assignee">
-          <AssigneeSelect
-            assignees={assignees}
-            inputId={fieldId("assignee")}
-            onChange={write(TODO_ITEM_FIELDS.assignee)}
-            value={item.assignee}
-          />
-        </EditorField>
-        <EditorField inputId={fieldId("parent")} label="Subtask Of">
-          <MiniAppSelect
-            id={fieldId("parent")}
-            disabled={!props.isSubtask && props.parentCandidates.length === 0}
-            onChange={(event) => props.onSetParent(event.target.value)}
-            value={props.parentId}
-          >
-            <option value="">None (top level)</option>
-            {props.parentCandidates.map((candidate) => (
-              <option key={candidate.id} value={candidate.id}>
-                {candidate.text || "Untitled item"}
-              </option>
-            ))}
-          </MiniAppSelect>
-        </EditorField>
+        <DueDateField
+          dueDate={item.dueDate}
+          inputId={fieldId("due")}
+          onChange={(value) => onChange({ [TODO_ITEM_FIELDS.dueDate]: value })}
+          today={props.today}
+        />
+        <TodoEditorSelectFields
+          assignees={props.assignees}
+          fieldId={fieldId}
+          isSubtask={props.isSubtask}
+          item={item}
+          onChange={onChange}
+          onSetParent={props.onSetParent}
+          parentCandidates={props.parentCandidates}
+          parentId={props.parentId}
+        />
         <EditorField inputId={fieldId("notes")} label="Notes" wide>
           <MiniAppTextarea
             id={fieldId("notes")}
             onChange={(event) =>
-              write(TODO_ITEM_FIELDS.notes)(event.target.value)
+              onChange({ [TODO_ITEM_FIELDS.notes]: event.target.value })
             }
+            placeholder="Details, links, or steps…"
             rows={3}
             value={item.notes}
           />
         </EditorField>
       </div>
       {props.isSubtask || item.completed ? null : (
-        <TodoQuickAdd
-          disabled={false}
-          label={`New subtask of ${item.text || "this item"}`}
-          submitLabel={`Add subtask to ${item.text || "this item"}`}
-          onAdd={props.onAddSubtask}
-          placeholder="Add a subtask"
-        />
+        <div className="todo-editor-field todo-editor-field--wide">
+          <span className="todo-editor-label">Subtasks</span>
+          <TodoQuickAdd
+            disabled={false}
+            label={`New subtask of ${item.text || "this item"}`}
+            submitLabel={`Add subtask to ${item.text || "this item"}`}
+            onAdd={props.onAddSubtask}
+            placeholder="Add a subtask…"
+          />
+        </div>
       )}
-      <MiniAppActions>
+      <MiniAppActions className="todo-editor-actions">
         <MiniAppButton
+          className="todo-editor-delete"
           onClick={props.onDelete}
           type="button"
           variant="danger"

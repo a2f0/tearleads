@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
 import {
+  activeTodoEditingItemId,
   initialTodoListViewState,
   type TodoListViewEvent,
   type TodoListViewState,
@@ -9,11 +10,25 @@ import {
 const BROWSING: TodoListViewState = { status: "browsing" };
 const LOCKED: TodoListViewState = { status: "locked" };
 const EDITING_A: TodoListViewState = { itemId: "a", status: "editing" };
-const DELETING_A: TodoListViewState = {
+const EDITING_B: TodoListViewState = { itemId: "b", status: "editing" };
+const DELETING_A_FROM_BROWSE: TodoListViewState = {
   itemId: "a",
+  returnToEditing: false,
   status: "confirming-delete",
 };
-const CLEARING: TodoListViewState = { status: "confirming-clear" };
+const DELETING_A_FROM_EDIT: TodoListViewState = {
+  itemId: "a",
+  returnToEditing: true,
+  status: "confirming-delete",
+};
+const CLEARING_FROM_BROWSE: TodoListViewState = {
+  returnItemId: null,
+  status: "confirming-clear",
+};
+const CLEARING_FROM_EDIT_A: TodoListViewState = {
+  returnItemId: "a",
+  status: "confirming-clear",
+};
 
 const open = (itemId: string): TodoListViewEvent => ({
   itemId,
@@ -21,7 +36,8 @@ const open = (itemId: string): TodoListViewEvent => ({
 });
 const deleteA: TodoListViewEvent = { itemId: "a", type: "delete-requested" };
 const clear: TodoListViewEvent = { count: 3, type: "clear-requested" };
-const settled: TodoListViewEvent = { type: "confirmation-settled" };
+const cancelled: TodoListViewEvent = { type: "confirmation-cancelled" };
+const confirmed: TodoListViewEvent = { type: "confirmation-confirmed" };
 const closed: TodoListViewEvent = { type: "edit-closed" };
 const access = (canWrite: boolean): TodoListViewEvent => ({
   canWrite,
@@ -33,38 +49,63 @@ const items = (...ids: string[]): TodoListViewEvent => ({
   itemIds: new Set(ids),
   type: "items-changed",
 });
-const nothingCompleted: TodoListViewEvent = {
+const nothingCompleted = (...ids: string[]): TodoListViewEvent => ({
   completedCount: 0,
-  itemIds: new Set(["a"]),
+  itemIds: new Set(ids),
   type: "items-changed",
-};
+});
 
 test("the view starts locked without write access", () => {
   expect(initialTodoListViewState(true)).toEqual(BROWSING);
   expect(initialTodoListViewState(false)).toEqual(LOCKED);
 });
 
-test("legal transitions follow the table", () => {
+test("activeTodoEditingItemId keeps the open editor mounted across confirmations", () => {
+  expect(activeTodoEditingItemId(LOCKED)).toBeNull();
+  expect(activeTodoEditingItemId(BROWSING)).toBeNull();
+  expect(activeTodoEditingItemId(EDITING_A)).toBe("a");
+  expect(activeTodoEditingItemId(DELETING_A_FROM_BROWSE)).toBeNull();
+  expect(activeTodoEditingItemId(DELETING_A_FROM_EDIT)).toBe("a");
+  expect(activeTodoEditingItemId(CLEARING_FROM_BROWSE)).toBeNull();
+  expect(activeTodoEditingItemId(CLEARING_FROM_EDIT_A)).toBe("a");
+});
+
+test("legal transitions follow the table and preserve open editors on cancel", () => {
   const cases: Array<
     [TodoListViewState, TodoListViewEvent, TodoListViewState]
   > = [
     [LOCKED, access(true), BROWSING],
     [BROWSING, open("a"), EDITING_A],
-    [EDITING_A, open("b"), { itemId: "b", status: "editing" }],
+    [EDITING_A, open("b"), EDITING_B],
     [EDITING_A, closed, BROWSING],
-    [BROWSING, deleteA, DELETING_A],
-    [EDITING_A, deleteA, DELETING_A],
-    [BROWSING, clear, CLEARING],
-    [EDITING_A, clear, CLEARING],
-    [DELETING_A, settled, BROWSING],
-    [CLEARING, settled, BROWSING],
+    [BROWSING, deleteA, DELETING_A_FROM_BROWSE],
+    [EDITING_A, deleteA, DELETING_A_FROM_EDIT],
+    [EDITING_B, deleteA, DELETING_A_FROM_BROWSE],
+    [BROWSING, clear, CLEARING_FROM_BROWSE],
+    [EDITING_A, clear, CLEARING_FROM_EDIT_A],
+    [DELETING_A_FROM_BROWSE, cancelled, BROWSING],
+    [DELETING_A_FROM_EDIT, cancelled, EDITING_A],
+    [DELETING_A_FROM_BROWSE, confirmed, BROWSING],
+    [DELETING_A_FROM_EDIT, confirmed, BROWSING],
+    [CLEARING_FROM_BROWSE, cancelled, BROWSING],
+    [CLEARING_FROM_EDIT_A, cancelled, EDITING_A],
+    [CLEARING_FROM_BROWSE, confirmed, BROWSING],
+    [CLEARING_FROM_EDIT_A, confirmed, EDITING_A],
+    [
+      CLEARING_FROM_EDIT_A,
+      { removedIds: new Set(["a"]), type: "confirmation-confirmed" },
+      BROWSING,
+    ],
     [EDITING_A, items("b"), BROWSING],
-    [DELETING_A, items("b"), BROWSING],
-    [CLEARING, nothingCompleted, BROWSING],
+    [DELETING_A_FROM_EDIT, items("b"), BROWSING],
+    [CLEARING_FROM_BROWSE, nothingCompleted("a"), BROWSING],
+    [CLEARING_FROM_EDIT_A, nothingCompleted("a"), EDITING_A],
+    [CLEARING_FROM_EDIT_A, nothingCompleted("b"), BROWSING],
+    [CLEARING_FROM_EDIT_A, items("b"), CLEARING_FROM_BROWSE],
     [BROWSING, access(false), LOCKED],
     [EDITING_A, access(false), LOCKED],
-    [DELETING_A, access(false), LOCKED],
-    [CLEARING, access(false), LOCKED],
+    [DELETING_A_FROM_EDIT, access(false), LOCKED],
+    [CLEARING_FROM_EDIT_A, access(false), LOCKED],
   ];
   for (const [state, event, next] of cases) {
     expect(transitionTodoListView(state, event)).toEqual(next);
@@ -78,22 +119,24 @@ test("events that do not apply leave the state as it is", () => {
     [LOCKED, clear],
     [LOCKED, access(false)],
     [BROWSING, closed],
-    [BROWSING, settled],
+    [BROWSING, cancelled],
+    [BROWSING, confirmed],
     [BROWSING, access(true)],
     [BROWSING, items()],
     [EDITING_A, open("a")],
-    [EDITING_A, settled],
+    [EDITING_A, cancelled],
+    [EDITING_A, confirmed],
     [EDITING_A, items("a")],
     // A confirmation holds the list behind it inert.
-    [DELETING_A, open("b")],
-    [DELETING_A, clear],
-    [DELETING_A, closed],
-    [DELETING_A, items("a")],
-    [CLEARING, open("a")],
-    [CLEARING, deleteA],
-    [CLEARING, items()],
-    [EDITING_A, nothingCompleted],
-    [DELETING_A, nothingCompleted],
+    [DELETING_A_FROM_EDIT, open("b")],
+    [DELETING_A_FROM_EDIT, clear],
+    [DELETING_A_FROM_EDIT, closed],
+    [DELETING_A_FROM_EDIT, items("a")],
+    [CLEARING_FROM_EDIT_A, open("b")],
+    [CLEARING_FROM_EDIT_A, deleteA],
+    [CLEARING_FROM_EDIT_A, items("a")],
+    [EDITING_A, nothingCompleted("a")],
+    [DELETING_A_FROM_EDIT, nothingCompleted("a")],
   ];
   for (const [state, event] of ignored) {
     expect(transitionTodoListView(state, event)).toBe(state);

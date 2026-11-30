@@ -5,13 +5,40 @@
   max-width: var(--form-measure);
 }
 
+.todo-list-description {
+  margin: 0;
+  font-size: var(--font-size-sm);
+  line-height: 1.45;
+  opacity: var(--opacity-muted);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
 .todo-progress {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
   align-items: center;
   gap: var(--space-sm);
-  font-size: var(--font-size-sm);
+  font-size: var(--font-size-xs);
+}
+
+.todo-progress-meta {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-sm);
   opacity: var(--opacity-muted);
+  white-space: nowrap;
+}
+
+.todo-progress-overdue {
+  color: var(--color-danger);
+  opacity: 1;
+}
+
+.todo-quick-add {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: var(--space-sm);
 }
 
 .todo-toolbar {
@@ -26,16 +53,18 @@
   display: inline-flex;
   align-items: center;
   gap: var(--space-xs);
+  min-width: 0;
 }
 
-.todo-quick-add {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  gap: var(--space-sm);
+.todo-toolbar-label {
+  opacity: var(--opacity-muted);
 }
 
-.todo-items,
-.todo-subtasks {
+.todo-sort-select {
+  min-width: 10.5rem;
+}
+
+.todo-items {
   display: grid;
   gap: var(--space-xs);
   margin: 0;
@@ -43,75 +72,191 @@
   list-style: none;
 }
 
-.todo-subtasks {
-  margin-block-start: var(--space-xs);
-  padding-inline-start: var(--space-md);
-  border-inline-start: var(--border);
-}
-
 .todo-item {
   display: grid;
-  gap: var(--space-xs);
   min-width: 0;
+  border: var(--border);
+  border-radius: var(--app-radius-control);
+  background: var(--color-light);
+  overflow: hidden;
+}
+
+/* Structural 3px leading stripe for overdue and high-priority open items. */
+.todo-item--overdue:not(.todo-item--subtask) {
+  border-inline-start: 3px solid var(--color-danger);
+}
+
+.todo-item--priority-high:not(.todo-item--subtask) {
+  border-inline-start: 3px solid var(--emphasis-surface);
+}
+
+.todo-item--editing:not(.todo-item--subtask) {
+  border-color: var(--app-control-border);
+}
+
+.todo-item--subtask {
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+}
+
+.todo-item--subtask + .todo-item--subtask {
+  border-block-start: var(--border-width) solid var(--color-hairline);
 }
 
 .todo-item-line {
   display: grid;
   grid-template-columns: auto minmax(0, 1fr) auto;
   align-items: start;
-  gap: var(--space-sm);
+  gap: var(--space-xs);
+  min-height: var(--control-height);
+  padding: var(--space-xs) var(--space-sm);
+  transition: background var(--transition);
+}
+
+@media (hover: hover) {
+  .todo-item:not(.todo-item--readonly) > .todo-item-line:hover {
+    background: var(--app-hover-surface);
+  }
+}
+
+.todo-item-check {
+  display: inline-grid;
+  place-items: center;
+  min-width: 1.5rem;
+  min-height: 1.5rem;
+  cursor: pointer;
+}
+
+.todo-item-check:has(:disabled) {
+  cursor: default;
+}
+
+/* Routed touch layout: expand the checkbox hit zone to the 44px HIG floor
+   without inflating the visual 1rem checkbox square or row height. */
+:root[data-navigation-mode="routed"] .todo-item-check {
+  min-width: var(--control-height);
+  min-height: var(--control-height);
+  margin-block: calc(-1 * var(--space-xs));
+  margin-inline-start: calc(-1 * var(--space-sm));
 }
 
 .todo-item-body {
+  position: relative;
   display: grid;
   gap: var(--space-2xs);
   min-width: 0;
+  align-self: center;
+  padding-block: var(--space-2xs);
 }
 
 .todo-item-text {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--space-sm);
+  width: 100%;
   min-width: 0;
   padding: 0;
   border: 0;
   background: none;
   color: inherit;
   font: inherit;
+  font-size: var(--font-size-sm);
   text-align: start;
-  overflow-wrap: anywhere;
   cursor: pointer;
 }
 
-.todo-item-text:disabled {
-  cursor: default;
+/* Stretch the trigger hit area over the item's chips and notes preview too. */
+.todo-item-text::after {
+  content: "";
+  position: absolute;
+  inset: 0;
 }
 
-.todo-item--completed > .todo-item-line .todo-item-text {
+.todo-item-title {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.todo-item-title--readonly {
+  font-size: var(--font-size-sm);
+}
+
+.todo-item-chevron,
+.todo-done-chevron {
+  flex: none;
+  margin-block-start: var(--space-2xs);
+  opacity: var(--opacity-icon);
+  transform: rotate(-90deg);
+  transition: transform var(--transition);
+}
+
+.todo-item-chevron--open,
+.todo-done-chevron--open {
+  transform: rotate(0deg);
+  opacity: 1;
+}
+
+.todo-item--completed > .todo-item-line .todo-item-title {
   text-decoration: line-through;
   opacity: var(--opacity-muted);
+}
+
+.todo-item-details {
+  display: grid;
+  gap: var(--space-2xs);
+  min-width: 0;
 }
 
 .todo-item-meta {
   display: flex;
   flex-wrap: wrap;
+  align-items: center;
   gap: var(--space-xs);
   font-size: var(--font-size-xs);
 }
 
 .todo-chip {
-  padding-inline: var(--space-xs);
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2xs);
+  padding: 1px var(--space-xs);
   border: var(--border);
   border-radius: var(--app-radius-control);
-  opacity: var(--opacity-muted);
+  background: color-mix(in srgb, var(--color-muted) 55%, transparent);
+  line-height: 1.35;
+  opacity: var(--opacity-subtle);
 }
 
 .todo-chip--overdue {
-  border-color: var(--color-danger);
+  border-color: color-mix(in srgb, var(--color-danger) 65%, transparent);
+  background: color-mix(in srgb, var(--color-danger) 10%, var(--color-light));
   color: var(--color-danger);
   opacity: 1;
 }
 
 .todo-chip--today,
+.todo-chip--tomorrow {
+  border-color: var(--app-control-border);
+  background: color-mix(
+    in srgb,
+    var(--emphasis-surface) 12%,
+    var(--color-light)
+  );
+  opacity: 1;
+}
+
 .todo-chip--priority-high {
-  border: var(--border-strong);
+  border-color: var(--emphasis-surface);
+  background: var(--emphasis-surface);
+  color: var(--emphasis-text);
+  opacity: 1;
+}
+
+.todo-chip--priority-medium,
+.todo-chip--subtasks-done {
+  border-color: var(--app-control-border);
   opacity: 1;
 }
 
@@ -123,20 +268,45 @@
 
 .todo-item-notes {
   margin: 0;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
   overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+}
+
+/* Read-only viewers cannot open the editor, so never truncate multi-line notes. */
+.todo-item--readonly .todo-item-notes {
+  display: block;
+  -webkit-line-clamp: unset;
+  overflow: visible;
+  white-space: pre-wrap;
 }
 
 .todo-item-move {
   display: flex;
+  align-items: center;
   gap: var(--space-2xs);
+  align-self: center;
+}
+
+@media (hover: hover) {
+  .todo-item-line:not(:hover):not(:focus-within) .todo-item-move {
+    opacity: var(--opacity-icon);
+  }
 }
 
 .todo-editor {
   display: grid;
   gap: var(--space-sm);
-  padding: var(--space-sm);
+  padding: var(--panel-padding);
+  border-block-start: var(--border-width) solid var(--color-hairline);
+  background: color-mix(in srgb, var(--color-muted) 42%, var(--color-light));
+}
+
+.todo-item--subtask > .todo-editor {
+  margin: var(--space-2xs) var(--space-sm) var(--space-xs);
   border: var(--border);
   border-radius: var(--app-radius-control);
 }
@@ -144,12 +314,13 @@
 .todo-editor-fields {
   display: grid;
   gap: var(--space-sm);
-  grid-template-columns: repeat(auto-fill, minmax(min(100%, 10rem), 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 13rem), 1fr));
+  align-items: start;
 }
 
 .todo-editor-field {
   display: grid;
-  gap: var(--space-2xs);
+  gap: var(--space-xs);
   min-width: 0;
   font-size: var(--font-size-sm);
 }
@@ -158,14 +329,125 @@
   grid-column: 1 / -1;
 }
 
-.todo-empty {
+.todo-editor-label {
+  opacity: var(--opacity-subtle);
+}
+
+.todo-date-control {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-xs);
+  min-width: 0;
+}
+
+.todo-date-input {
+  flex: 1 1 11.5rem;
+}
+
+.todo-date-presets {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2xs);
+  min-width: 0;
   margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.todo-date-preset {
+  font-size: var(--font-size-xs);
+}
+
+.todo-editor-actions {
+  padding-block-start: var(--space-2xs);
+}
+
+.todo-editor-delete {
+  margin-inline-end: auto;
+}
+
+.todo-subtasks {
+  display: grid;
+  margin: 0;
+  padding: 0 0 0 var(--space-md);
+  list-style: none;
+  border-block-start: var(--border-width) solid var(--color-hairline);
+  background: color-mix(in srgb, var(--color-muted) 20%, var(--color-light));
+}
+
+.todo-empty-card {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-xs);
+  padding: var(--space-md);
+  border: var(--border-width) dashed var(--app-control-border);
+  border-radius: var(--app-radius-control);
+  text-align: center;
+}
+
+.todo-empty-card--inline {
+  flex-direction: row;
+  flex-wrap: wrap;
+  gap: var(--space-sm);
+  border-style: solid;
+  border-color: var(--color-hairline);
+  background: color-mix(in srgb, var(--color-muted) 30%, transparent);
+}
+
+.todo-empty-icon {
+  opacity: var(--opacity-icon);
+}
+
+.todo-empty-copy {
+  display: grid;
+  gap: var(--space-2xs);
+  font-size: var(--font-size-sm);
+}
+
+.todo-empty-copy > span {
+  opacity: var(--opacity-muted);
+}
+
+.todo-empty-text {
   font-size: var(--font-size-sm);
   opacity: var(--opacity-muted);
 }
 
-.todo-done > summary {
-  cursor: pointer;
+.todo-done {
+  display: grid;
+  gap: var(--space-xs);
+  min-width: 0;
+}
+
+.todo-done-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-sm);
+}
+
+.todo-done-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-xs);
+  min-height: var(--control-height);
+  padding: 0 var(--space-xs);
+  border: 0;
+  border-radius: var(--app-radius-control);
+  background: transparent;
+  color: inherit;
+  font: inherit;
   font-size: var(--font-size-sm);
-  margin-block-end: var(--space-xs);
+  cursor: pointer;
+}
+
+@media (hover: hover) {
+  .todo-done-toggle:hover {
+    background: var(--app-hover-surface);
+  }
 }

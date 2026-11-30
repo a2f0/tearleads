@@ -11,18 +11,8 @@ import {
 } from "./TodoListParts";
 import { TodoQuickAdd } from "./TodoQuickAdd";
 import { TODO_LIST_DOCUMENT_KIND } from "./todoListDocumentDefinition";
-import {
-  type TodoListController,
-  useTodoListController,
-} from "./useTodoListController";
+import { useTodoListController } from "./useTodoListController";
 import "./TodoList.css";
-
-function emptyLabel(controller: TodoListController): string {
-  if (controller.todo.model.totalCount === 0) return "No items yet";
-  return controller.mineOnly
-    ? "Nothing open is assigned to you"
-    : "Everything is done";
-}
 
 /**
  * A to-do list. Items are checked off, added, opened, and moved in place,
@@ -35,11 +25,12 @@ function TodoList(params: { initialEditing?: boolean | undefined }) {
   const { model } = todo;
   const context: TodoRowContext = {
     ...controller.context,
-    renderEditor: (item, editorId) => (
+    renderEditor: (item, editorId, onClose) => (
       <TodoItemEditorPanel
         controller={controller}
         editorId={editorId}
         item={item}
+        onClose={onClose}
       />
     ),
   };
@@ -54,21 +45,8 @@ function TodoList(params: { initialEditing?: boolean | undefined }) {
       />
       <TodoListProgress
         completed={model.completedCount}
+        overdue={controller.overdueCount}
         total={model.totalCount}
-      />
-      <TodoListToolbar
-        canClear={todo.canWrite && model.completedCount > 0}
-        mineAvailable={todo.currentAuthorId !== null}
-        mineOnly={controller.mineOnly}
-        onClear={() =>
-          controller.dispatch({
-            count: model.completedCount,
-            type: "clear-requested",
-          })
-        }
-        onMineOnly={controller.setMineOnly}
-        onSortMode={controller.setSortMode}
-        sortMode={controller.sortMode}
       />
       {todo.canWrite ? (
         <TodoQuickAdd
@@ -76,18 +54,38 @@ function TodoList(params: { initialEditing?: boolean | undefined }) {
           label="New item"
           submitLabel="Add item"
           onAdd={controller.addItem}
-          placeholder="Add an item"
+          placeholder="Add an item…"
+        />
+      ) : null}
+      {model.totalCount > 0 ? (
+        <TodoListToolbar
+          mineAvailable={todo.currentAuthorId !== null}
+          mineOnly={controller.mineOnly}
+          onMineOnly={controller.setMineOnly}
+          onSortMode={controller.setSortMode}
+          sortMode={controller.sortMode}
         />
       ) : null}
       <TodoListSections
+        canClear={todo.canWrite && model.completedCount > 0}
         context={context}
+        doneExpanded={controller.doneExpanded}
         doneNodes={controller.doneNodes}
-        emptyLabel={emptyLabel(controller)}
+        mineOnly={controller.mineOnly}
+        onClear={() =>
+          controller.dispatch({
+            count: model.completedCount,
+            type: "clear-requested",
+          })
+        }
+        onShowAll={() => controller.setMineOnly(false)}
+        onToggleDone={controller.setDoneExpanded}
         openNodes={controller.openNodes}
+        totalCount={model.totalCount}
       />
       <TodoListDialogs
         model={model}
-        onCancel={controller.settle}
+        onCancel={controller.cancelConfirmation}
         onConfirmClear={controller.confirmClear}
         onConfirmDelete={controller.confirmDelete}
         view={controller.view}
