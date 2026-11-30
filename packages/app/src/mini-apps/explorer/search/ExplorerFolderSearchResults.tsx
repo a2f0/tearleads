@@ -4,11 +4,11 @@ import type {
   DocumentSearchSort,
   DocumentSearchSortKey,
 } from "@tearleads/client-sdk";
+import type { ContainerSystemSlot } from "@tearleads/validators/containerSystemSlot";
 import { useContextMenuState } from "@tearleads/windowing";
 import { useCallback, useMemo, useState } from "react";
 import { MiniAppStatePanel } from "../../../components/mini-app/MiniAppLayout";
 import type { DocumentAvatarSource } from "../../../document-types/shared/avatar/documentAvatarSource";
-import { useAppFeatureFlags } from "../../../providers/feature-flags/AppFeatureFlagsProvider";
 import { useDocumentRowAvatarUrls } from "../../shared/explorer-items/documentAvatar";
 import { SearchContextMenu } from "../../shared/search/SearchContextMenu";
 import {
@@ -36,6 +36,7 @@ interface ExplorerFolderSearchResultsProps {
   readonly openDocument: (localId: string, containerId: string) => void;
   /** The folder header's query, already debounced and never empty. */
   readonly query: string;
+  readonly visibleSystemSlots: ReadonlySet<ContainerSystemSlot>;
 }
 
 // Search the open folder and everything under it, the scope Explorer's
@@ -43,13 +44,13 @@ interface ExplorerFolderSearchResultsProps {
 function useExplorerFolderSearch(params: {
   readonly containerId: string;
   readonly query: string;
+  readonly visibleSystemSlots: ReadonlySet<ContainerSystemSlot>;
 }) {
   const { containerId, query } = params;
-  // Explorer lists the built-in system containers behind this flag, so its
-  // search must see them too.
-  const { isEnabled } = useAppFeatureFlags();
+  // The slots Explorer lists, built-in containers included, already resolved,
+  // so the first search inside one of them can see it.
   const folders = useVisibleSearchFolders({
-    showBuiltInSystemContainers: isEnabled("built-in-system-containers"),
+    visibleSystemSlots: params.visibleSystemSlots,
   });
   const view = useExplorerItemView();
   const [sort, setSort] = useState<DocumentSearchSort>(DEFAULT_SEARCH_SORT);

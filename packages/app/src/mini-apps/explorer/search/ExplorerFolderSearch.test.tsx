@@ -3,6 +3,7 @@ import {
   type ContainerNode,
   syncedContainerDocumentObjectSyncState,
 } from "@tearleads/client-sdk";
+import type { ContainerSystemSlot } from "@tearleads/validators/containerSystemSlot";
 import { cleanup, fireEvent, render, waitFor } from "@testing-library/react";
 import {
   alphaNoteRow,
@@ -14,7 +15,7 @@ import {
   settlePendingItemWindow,
 } from "../../../../test/helpers/explorer/containerDetailFixtures";
 import { createRealSearchSdkFixture } from "../../../../test/helpers/realSearchSdkFixture";
-import * as AppFeatureFlagsProvider from "../../../providers/feature-flags/AppFeatureFlagsProvider";
+import { getExplorerVisibleSystemSlots } from "../../../stores/explorer/ExplorerSystemContainers";
 import {
   deriveBuiltInSystemContainers,
   deriveUserSystemContainers,
@@ -48,11 +49,14 @@ const ROADMAP_MATCH = '[data-document-local-id="doc-roadmap"]';
 
 async function renderHomeFolder(
   dbName: string,
-  userSystemContainers?: ReadonlyArray<UserSystemContainer>,
+  systemContainers?: {
+    readonly userSystemContainers: ReadonlyArray<UserSystemContainer>;
+    readonly visibleSystemSlots: ReadonlySet<ContainerSystemSlot>;
+  },
 ) {
   const fixture = await createRealSearchSdkFixture(dbName, {
     includeRoadmapDoc: true,
-    userSystemContainers,
+    userSystemContainers: systemContainers?.userSystemContainers,
   });
   activeSpies.push(...fixture.spies);
   const openedDocuments: Array<[string, string]> = [];
@@ -66,6 +70,7 @@ async function renderHomeFolder(
     containerDetailElement({
       ...renderContainerDetail({ documentQueries, selectedNode }),
       uploadManager,
+      visibleSystemSlots: systemContainers?.visibleSystemSlots,
       selectDocumentProjection: (documentId, containerId) => {
         openedDocuments.push([documentId, containerId]);
       },
@@ -279,27 +284,24 @@ test("an import into the folder keeps its status line while the folder is search
   }
 });
 
-test("with built-in system containers shown, the folder search can see into them", async () => {
-  activeSpies.push(
-    spyOn(AppFeatureFlagsProvider, "useAppFeatureFlags").mockReturnValue({
-      isEnabled: (flag) => flag === "built-in-system-containers",
-      resetToDefaults: () => undefined,
-      setEnabled: () => undefined,
-    }),
-  );
+test("the folder search sees the system containers Explorer lists, built-in ones included", async () => {
   const builtInSlots = (
     await deriveBuiltInSystemContainers({ organizationId: "org-1" })
   ).map((container) => container.systemSlot);
   expect(builtInSlots.length).toBeGreaterThan(0);
-  // Explorer shows system slots only for an identity that has its own.
   const userSystemContainers = await deriveUserSystemContainers({
     organizationId: "org-1",
     rootContainerId: null,
     signingPrivateKey: new Uint8Array(32).fill(7),
   });
+  // What Explorer lists with the built-in-system-containers flag on.
+  const visibleSystemSlots = getExplorerVisibleSystemSlots(
+    userSystemContainers,
+    builtInSlots,
+  );
   const { dispose, fixture, input, view } = await renderHomeFolder(
     "explorer-folder-search-built-in",
-    userSystemContainers,
+    { userSystemContainers, visibleSystemSlots },
   );
   const searchedSlots: Array<ReadonlyArray<string>> = [];
   const searchDocuments = fixture.sdk.containerContents.searchDocuments.bind(
@@ -316,12 +318,11 @@ test("with built-in system containers shown, the folder search can see into them
   try {
     fireEvent.change(input, { target: { value: "Roadmap" } });
     await waitForMatch(view.container);
-    // The built-in slots resolve asynchronously, so a later search carries them.
-    await waitFor(() => {
-      expect(searchedSlots.at(-1)).toEqual(
-        expect.arrayContaining(builtInSlots),
-      );
-    });
+    // From the first search on, so none settles blind to a built-in folder.
+    expect(searchedSlots.length).toBeGreaterThan(0);
+    for (const slots of searchedSlots) {
+      expect([...slots].sort()).toEqual([...visibleSystemSlots].sort());
+    }
   } finally {
     dispose();
   }

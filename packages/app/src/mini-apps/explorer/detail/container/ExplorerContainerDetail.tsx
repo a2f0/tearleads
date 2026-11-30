@@ -448,6 +448,7 @@ export function ExplorerContainerDetail(params: ExplorerContainerDetailProps) {
           openContainer={openMatchFolder}
           openDocument={params.selectDocumentProjection}
           query={search.effectiveQuery}
+          visibleSystemSlots={params.visibleSystemSlots}
         />
       ) : (
         <>

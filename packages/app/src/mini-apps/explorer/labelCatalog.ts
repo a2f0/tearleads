@@ -30,6 +30,13 @@ export const EXPLORER_LABELS = {
     "This permanently deletes everything in the Trash, including all trashed folders and their contents. This cannot be undone.",
   emptyTrashProgressTitle: "Emptying Trash",
   ...EXPLORER_ITEM_LABELS,
+  // The folder header's inline search box, and its results.
+  folderSearchInputLabel: "Search this folder",
+  folderSearchInputPlaceholder: "Search…",
+  folderSearchNoMatchesDescription:
+    "Try fewer words, or search from a folder higher up.",
+  folderSearchOpenAction: "Open",
+  folderSearchSearchingTitle: "Searching…",
   infoContainerGoToAction: "Go to container",
   itemTypeColumn: "Type",
   newContactAction: "New Contact",
@@ -53,13 +60,6 @@ export const EXPLORER_LABELS = {
   removeFromFavoritesAction: "Remove from Favorites",
   retry: "Retry",
   searchFolderAction: "Search in this folder",
-  // The folder header's inline search box, and its results.
-  folderSearchInputLabel: "Search this folder",
-  folderSearchInputPlaceholder: "Search…",
-  folderSearchNoMatchesDescription:
-    "Try fewer words, or search from a folder higher up.",
-  folderSearchOpenAction: "Open",
-  folderSearchSearchingTitle: "Searching…",
   sharedWithMeSection: "Shared with me",
   unknownDate: "Unknown",
 } as const;

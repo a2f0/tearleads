@@ -42,11 +42,14 @@ function collectTrashContainerIds(
 /**
  * The folders a document search can see and the visibility rules it must pass
  * to the index: the visible container tree, the Trash containers to exclude,
- * and the system slots this identity shows. A host that shows the built-in
- * system containers says so, or a search inside one finds nothing.
+ * and the system slots this identity shows. A host that lists system
+ * containers of its own, such as Explorer's built-in ones, passes the slots it
+ * shows, or a search inside one of them finds nothing.
  */
 export function useVisibleSearchFolders(
-  options: { readonly showBuiltInSystemContainers?: boolean } = {},
+  options: {
+    readonly visibleSystemSlots?: ReadonlySet<ContainerSystemSlot> | undefined;
+  } = {},
 ) {
   const appData = useTearleadsRuntime();
   const tearleads = useTearleads();
@@ -56,13 +59,14 @@ export function useVisibleSearchFolders(
     [scopeKey, tearleads],
   );
   const containerSnapshot = useTearleadsExternalStoreSnapshot(containerStore);
-  const { trashSystemSlot, visibleSystemSlots } = useExplorerSystemProvisioning(
-    {
-      logError: appData.util.logError,
-      organizationId: appData.auth.organizationId,
-      showBuiltInSystemContainers: options.showBuiltInSystemContainers ?? false,
-    },
-  );
+  const provisioning = useExplorerSystemProvisioning({
+    logError: appData.util.logError,
+    organizationId: appData.auth.organizationId,
+    showBuiltInSystemContainers: false,
+  });
+  const { trashSystemSlot } = provisioning;
+  const visibleSystemSlots =
+    options.visibleSystemSlots ?? provisioning.visibleSystemSlots;
 
   const visibleNodes = useMemo(
     () =>
