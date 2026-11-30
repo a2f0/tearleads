@@ -148,17 +148,25 @@ test("supports cancel, pre-arrival release, and unblocking held requests on prox
 
 test("holds every request for the configured latency before forwarding it", async () => {
   const arrivals: number[] = [];
+  let bothArrived: () => void = () => undefined;
+  const together = new Promise<void>((resolve) => {
+    bothArrived = resolve;
+  });
   const upstream = Bun.serve({
     hostname: "127.0.0.1",
     port: 0,
-    fetch: () => {
+    fetch: async () => {
       arrivals.push(performance.now());
+      if (arrivals.length === 2) bothArrived();
+      // Answers only once both are here: a proxy that held the second
+      // request behind the first would never get an answer.
+      await together;
       return new Response("ok");
     },
   });
   cleanups.push(() => upstream.stop(true));
 
-  const proxy = startHttpCounterProxy(upstream.url.origin, { latencyMs: 200 });
+  const proxy = startHttpCounterProxy(upstream.url.origin, { latencyMs: 100 });
   cleanups.push(() => proxy.stop());
 
   const sent = performance.now();
@@ -171,11 +179,8 @@ test("holds every request for the configured latency before forwarding it", asyn
     "ok",
     "ok",
   ]);
-  const [first = 0, second = 0] = arrivals;
   expect(arrivals).toHaveLength(2);
-  expect(Math.min(first, second) - sent).toBeGreaterThanOrEqual(200);
-  // Sent together, both wait once: latency delays requests, it does not
-  // queue them, so they reach the API less than one wait apart.
-  expect(Math.abs(first - second)).toBeLessThan(200);
+  // A timer may fire a moment early, never a whole tenth of the wait.
+  expect(Math.min(...arrivals) - sent).toBeGreaterThanOrEqual(90);
   expect(proxy.snapshot().requests).toBe(2);
 });

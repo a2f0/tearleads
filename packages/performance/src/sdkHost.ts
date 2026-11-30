@@ -12,16 +12,20 @@ export function createSdkHost(
   client: ExecSqlClientLike,
   options: Pick<
     TearleadsOptions,
-    "apiRequestMetrics" | "identityTrustDomain" | "principalHistoryKeyProvider"
+    | "apiRequestMetrics"
+    | "identityTrustDomain"
+    | "logger"
+    | "principalHistoryKeyProvider"
   > = {},
 ) {
   return new Tearleads({
+    // Silent unless the probe listens for what the SDK logs.
+    logger: { log: () => undefined, logError: () => undefined },
     ...options,
     apiBaseUrl: origin,
     database: { client, id },
     blobStoreFactory: () => createMemoryBlobStore(),
     identityProvisioning: "manual",
-    logger: { log: () => undefined, logError: () => undefined },
     provisionedSystemContainers: provisioningSpec,
   });
 }

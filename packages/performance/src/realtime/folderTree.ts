@@ -76,12 +76,16 @@ async function growFolderTree(input: {
  * the app grows it: each folder is committed locally, then synced to the API
  * with its signed manifests.
  */
-export async function openFolderAccount(origin: string) {
+export async function openFolderAccount(
+  origin: string,
+  options: Parameters<typeof createSdkHost>[3] = {},
+) {
   const database = await openLocalDatabase();
   const sdk: Tearleads = createSdkHost(
     origin,
     crypto.randomUUID(),
     database.client,
+    options,
   );
   let tree: ContainerContentsStore | undefined;
   const created: string[] = [];

@@ -19,7 +19,7 @@ export interface HydrationOptions {
   readonly latencyMs: number;
 }
 
-/** Below this the tree is only what registration provisions. */
+/** Registration provisions four folders; a tree needs some of its own. */
 const MIN_FOLDERS = 10;
 const MAX_LATENCY_MS = 5_000;
 

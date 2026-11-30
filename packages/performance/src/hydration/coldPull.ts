@@ -18,6 +18,16 @@ import {
 
 const PULL_TIMEOUT_MS = 30 * 60_000;
 const POLL_MS = 10;
+/** More than a pull's requests for each folder, most of them sent in series. */
+const REQUESTS_PER_FOLDER = 4;
+
+/**
+ * How long a pull may take: the local allowance, and every request it could
+ * send held for `latencyMs` one after another.
+ */
+export function pullTimeoutMs(folders: number, latencyMs: number): number {
+  return PULL_TIMEOUT_MS + folders * REQUESTS_PER_FOLDER * latencyMs;
+}
 
 /** One step of a pull: how long it took and the requests it started. */
 export interface PullPhase {
@@ -102,8 +112,12 @@ export function summarizePull({
   };
 }
 
-async function waitUntil(check: () => boolean, what: string): Promise<void> {
-  const deadline = performance.now() + PULL_TIMEOUT_MS;
+async function waitUntil(
+  check: () => boolean,
+  what: string,
+  timeoutMs: number,
+): Promise<void> {
+  const deadline = performance.now() + timeoutMs;
   while (!check()) {
     if (performance.now() >= deadline)
       throw new Error(`Timed out waiting for ${what}.`);
@@ -149,6 +163,8 @@ export async function assertWholeTree(input: {
 interface ColdDevice {
   readonly sdk: Tearleads;
   readonly timeline: RequestTimeline;
+  /** Errors the SDK logged, which the command line refuses a pull over. */
+  readonly loggedErrors: () => readonly string[];
 }
 
 /** Injected seams for unit testing the pull's checks and failure cleanup. */
@@ -172,12 +188,18 @@ function defaultOpenDevice(input: {
 }): ColdDevice {
   const metrics = new TimelineRequestMetrics();
   const historyKey = crypto.getRandomValues(new Uint8Array(32));
+  const errors: string[] = [];
   const sdk = createSdkHost(input.origin, crypto.randomUUID(), input.client, {
     apiRequestMetrics: metrics,
     identityTrustDomain: input.trustOrigin,
+    logger: {
+      log: () => undefined,
+      logError: (message) =>
+        errors.push(message instanceof Error ? message.message : message),
+    },
     principalHistoryKeyProvider: async () => historyKey.slice(),
   });
-  return { sdk, timeline: metrics.timeline };
+  return { sdk, timeline: metrics.timeline, loggedErrors: () => errors };
 }
 
 function defaultWaitForIdle(sdk: Tearleads, timeoutMs: number) {
@@ -194,12 +216,17 @@ function defaultWaitForIdle(sdk: Tearleads, timeoutMs: number) {
 async function settle(
   { sdk, timeline }: ColdDevice,
   waitForIdle: NonNullable<ColdPullServices["waitForIdle"]>,
+  timeoutMs: number,
 ): Promise<void> {
   for (;;) {
-    if (!(await waitForIdle(sdk, PULL_TIMEOUT_MS)))
+    if (!(await waitForIdle(sdk, timeoutMs)))
       throw new Error("The new device's folder pull did not go idle.");
     if (timeline.inFlight() === 0) return;
-    await waitUntil(() => timeline.inFlight() === 0, "the pull's requests");
+    await waitUntil(
+      () => timeline.inFlight() === 0,
+      "the pull's requests",
+      timeoutMs,
+    );
   }
 }
 
@@ -217,11 +244,14 @@ export async function coldPull(
     readonly trustOrigin: string;
     readonly keyPackage: ExportedKeyPackage;
     readonly expectedFolders: number;
+    /** How long the pull may take; see `pullTimeoutMs`. */
+    readonly timeoutMs?: number;
   },
   services: ColdPullServices = {},
 ): Promise<ColdPullOutcome> {
   const openDevice = services.openDevice ?? defaultOpenDevice;
   const waitForIdle = services.waitForIdle ?? defaultWaitForIdle;
+  const timeoutMs = input.timeoutMs ?? PULL_TIMEOUT_MS;
   const local = await (services.openLocalDatabase ?? openLocalDatabase)();
   const sqlWindow = local.captureSqlWindow();
   let attribution: LocalSqlAttribution | undefined;
@@ -242,14 +272,23 @@ export async function coldPull(
       throw new Error("The new device could not read its memberships.");
     const store = sdk.containerContents.openTree();
     store.updateRuntime(sdk.containerContents.workflowRuntime());
-    await waitUntil(() => store.getSnapshot().ready, "the folder tree");
+    await waitUntil(
+      () => store.getSnapshot().ready,
+      "the folder tree",
+      timeoutMs,
+    );
     if (!(await store.refresh()))
       throw new Error("The new device could not list its folders.");
     const listed = performance.now();
-    await settle(device, waitForIdle);
+    await settle(device, waitForIdle, timeoutMs);
     const idle = performance.now();
     if (timeline.failed() > 0)
       throw new Error(`${timeline.failed()} requests of the pull failed.`);
+    const [loggedError, ...others] = device.loggedErrors();
+    if (loggedError !== undefined)
+      throw new Error(
+        `The pull logged ${others.length + 1} errors: ${loggedError}`,
+      );
     const { nodes } = store.getSnapshot();
     await assertWholeTree({
       nodes,

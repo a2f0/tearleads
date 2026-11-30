@@ -5,6 +5,7 @@ import {
   assertWholeTree,
   type ColdPullServices,
   coldPull,
+  pullTimeoutMs,
   summarizePull,
 } from "./coldPull";
 import {
@@ -101,6 +102,8 @@ function fakeDevice(
   script: {
     readonly login?: boolean;
     readonly nodes?: number;
+    /** Errors the SDK logged during the pull. */
+    readonly logged?: readonly string[];
     /** Runs when the folders are listed, to start or fail requests. */
     readonly onRefresh?: (timeline: RequestTimeline) => void;
     /** Resolves each wait for idle, in order; the last repeats. */
@@ -156,7 +159,11 @@ function fakeDevice(
         counts.closed += 1;
       },
     }),
-    openDevice: () => ({ sdk, timeline }),
+    openDevice: () => ({
+      sdk,
+      timeline,
+      loggedErrors: () => script.logged ?? [],
+    }),
     waitForIdle: async () => {
       const steps = script.idle ?? [() => true];
       const step = steps[Math.min(counts.idleWaits, steps.length - 1)];
@@ -232,6 +239,10 @@ test("a pull that cannot be trusted is refused and still cleans up", async () =>
       device: fakeDevice({ nodes: 2 }),
       message: "The new device holds 2 folders, not 3.",
     },
+    {
+      device: fakeDevice({ logged: ["sync refused", "retry gave up"] }),
+      message: "The pull logged 2 errors: sync refused",
+    },
   ];
   for (const { device, message } of refused) {
     await expect(coldPull(pullInput, device.services)).rejects.toThrow(message);
@@ -241,4 +252,12 @@ test("a pull that cannot be trusted is refused and still cleans up", async () =>
       sqlFinished: 1,
     });
   }
+});
+
+test("a pull's time limit grows with its folders and the latency", () => {
+  const local = pullTimeoutMs(200, 0);
+  expect(local).toBe(30 * 60_000);
+  // Every request the pull could send, held for the latency in series.
+  expect(pullTimeoutMs(200, 5_000) - local).toBe(200 * 4 * 5_000);
+  expect(pullTimeoutMs(10_000, 300) - local).toBe(10_000 * 4 * 300);
 });

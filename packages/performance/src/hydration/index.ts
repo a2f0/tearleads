@@ -1,13 +1,18 @@
 import { startHttpCounterProxy } from "../inProcess/httpCounterProxy";
 import { runInProcessProbe } from "../inProcessProbe";
 import { openFolderAccount } from "../realtime/folderTree";
-import { coldPull } from "./coldPull";
+import { coldPull, pullTimeoutMs } from "./coldPull";
 import {
   type HydrationMeasurement,
   measureHydrations,
 } from "./measureHydration";
 import { hydrationUsage, parseHydrationOptions } from "./options";
+import { quiet, TimelineRequestMetrics } from "./requestTimeline";
 import { formatHydration, summarizeHydrations } from "./summary";
+
+/** How long the seeding device must send nothing before a pull is counted. */
+const SEED_QUIET_MS = 500;
+const SEED_QUIET_TIMEOUT_MS = 120_000;
 
 async function main(): Promise<void> {
   const options = parseHydrationOptions(process.argv.slice(2));
@@ -30,10 +35,25 @@ async function main(): Promise<void> {
       });
       try {
         console.log("Registering an account through the SDK.");
-        const account = await openFolderAccount(api.origin);
+        const seeding = new TimelineRequestMetrics();
+        const account = await openFolderAccount(api.origin, {
+          apiRequestMetrics: seeding,
+        });
         try {
           await measureHydrations({
-            account,
+            account: {
+              keyPackage: account.keyPackage,
+              // The seeding device shares the PostgreSQL proxy, so nothing it
+              // started may still be running when a pull is counted.
+              async grow(size, fanout) {
+                await account.grow(size, fanout);
+                await quiet(
+                  seeding.timeline,
+                  SEED_QUIET_MS,
+                  SEED_QUIET_TIMEOUT_MS,
+                );
+              },
+            },
             options,
             traffic,
             http: httpProxy.snapshot,
@@ -43,6 +63,7 @@ async function main(): Promise<void> {
                 trustOrigin: api.origin,
                 keyPackage,
                 expectedFolders,
+                timeoutMs: pullTimeoutMs(expectedFolders, options.latencyMs),
               }),
             grown: (folders, durationMs) =>
               console.log(

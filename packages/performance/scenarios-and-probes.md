@@ -148,11 +148,13 @@ Then, `--samples` times (default 3), a new device signs in with the account's
 keys over an empty in-memory database and pulls the tree as the command
 line's [`loadFolderTree`](../cli/src/folderTree.ts) does: it reads the
 memberships, opens the folder store and refreshes it, and waits until the
-sync coordinator is idle. A pull is refused, not measured, if a request
-failed, if the device holds a different number of folders than the account,
-or if a folder's metadata did not sync. Only the measured devices reach the
-API through the counting HTTP proxy, so seeding is neither counted nor
-slowed by `--latency-ms`.
+sync coordinator is idle and no request is in flight. A pull is refused, not
+measured, if a request failed, if the SDK logged an error, if the device
+holds a different number of folders than the account, or if a folder's
+metadata did not sync. Only the measured devices reach the API through the
+counting HTTP proxy, so seeding is neither counted nor slowed by
+`--latency-ms`, and a pull starts only once the seeding device has sent
+nothing for half a second.
 
 | Field | What it measures |
 | --- | --- |

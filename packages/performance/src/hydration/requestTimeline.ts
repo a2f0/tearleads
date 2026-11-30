@@ -33,6 +33,8 @@ export function createRequestTimeline(
     },
     /** Finished requests, in the order they finished. */
     intervals: (): readonly RequestInterval[] => [...finished],
+    /** How many requests have started, finished or not. */
+    started: () => finished.length + inFlight,
     inFlight: () => inFlight,
     /** Requests that got an error response or no response. */
     failed: () => failed,
@@ -40,6 +42,36 @@ export function createRequestTimeline(
 }
 
 export type RequestTimeline = ReturnType<typeof createRequestTimeline>;
+
+const QUIET_POLL_MS = 25;
+
+/**
+ * Waits until no request is in flight and none has started for `quietMs`.
+ * An SDK's sync lanes can be idle while a request it sent is still out, or
+ * while a timer is about to send one.
+ */
+export async function quiet(
+  timeline: Pick<RequestTimeline, "started" | "inFlight">,
+  quietMs: number,
+  timeoutMs: number,
+  clock: {
+    now(): number;
+    sleep(ms: number): Promise<void>;
+  } = { now: () => performance.now(), sleep: (ms) => Bun.sleep(ms) },
+): Promise<void> {
+  const deadline = clock.now() + timeoutMs;
+  let seen = timeline.started();
+  let lastActivity = clock.now();
+  for (;;) {
+    const now = clock.now();
+    const started = timeline.started();
+    if (started !== seen || timeline.inFlight() > 0) lastActivity = now;
+    seen = started;
+    if (now - lastActivity >= quietMs) return;
+    if (now >= deadline) throw new Error("The requests did not go quiet.");
+    await clock.sleep(QUIET_POLL_MS);
+  }
+}
 
 type BeginArguments = Parameters<ApiRequestMetrics["begin"]>;
 type Finish = ReturnType<ApiRequestMetrics["begin"]>;
