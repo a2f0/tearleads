@@ -11,6 +11,7 @@ import {
   useKeyboardCompositeController,
 } from "./keyboardCompositeState";
 import {
+  applyCompositeArrowUp,
   findGridArrowUpIndex,
   findNextFocusableIndex,
   getNextGridIndex,
@@ -77,13 +78,16 @@ function handleGridArrowUp<TItem>(params: {
     offset: params.offset,
     totalCount: params.totalCount,
   });
-  params.event.preventDefault();
-  params.event.stopPropagation();
-  if (previous !== null) {
-    params.focusIndex(previous, undefined, -1);
-  } else if (!params.event.repeat) {
-    params.onExitTop?.();
-  }
+  applyCompositeArrowUp({
+    currentIndex: Math.min(
+      params.totalCount - 1,
+      Math.max(0, params.currentIndex),
+    ),
+    event: params.event,
+    focusIndex: params.focusIndex,
+    onExitTop: params.onExitTop,
+    previousIndex: previous,
+  });
   return true;
 }
 

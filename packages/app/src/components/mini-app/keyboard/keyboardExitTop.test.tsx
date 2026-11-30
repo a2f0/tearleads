@@ -1,6 +1,7 @@
 import { afterEach, expect, test } from "bun:test";
 import { cleanup, fireEvent, render } from "@testing-library/react";
-import { useRef } from "react";
+import { useRef, useState } from "react";
+import { findGridArrowUpIndex } from "./keyboardNavigation";
 import { useKeyboardGridNavigation } from "./useKeyboardGridNavigation";
 import { useKeyboardListNavigation } from "./useKeyboardListNavigation";
 
@@ -17,8 +18,10 @@ function ListExitHarness(props: {
   allowExit?: boolean;
 }) {
   const searchRef = useRef<HTMLInputElement>(null);
+  const [frame, setFrame] = useState<HTMLDivElement | null>(null);
   const keyboard = useKeyboardListNavigation({
     canFocusItem: (item) => !item.disabled,
+    frame,
     getItemKey: (item) => item.id,
     items: props.items,
     onExitTop: () => {
@@ -28,24 +31,27 @@ function ListExitHarness(props: {
       searchRef.current?.focus();
       return document.activeElement === searchRef.current;
     },
+    rowHeight: 36,
   });
 
   return (
     <div>
       <input aria-label="Filter list" ref={searchRef} type="search" />
-      <div {...keyboard.containerProps} ref={keyboard.setContainerNode}>
-        {props.items.map((item, index) => (
-          <button
-            {...(item.disabled
-              ? undefined
-              : keyboard.getItemProps({ index, key: item.id }))}
-            disabled={item.disabled}
-            key={item.id}
-            type="button"
-          >
-            {item.label}
-          </button>
-        ))}
+      <div data-testid="list-frame" ref={setFrame}>
+        <div {...keyboard.containerProps} ref={keyboard.setContainerNode}>
+          {props.items.map((item, index) => (
+            <button
+              {...(item.disabled
+                ? undefined
+                : keyboard.getItemProps({ index, key: item.id }))}
+              disabled={item.disabled}
+              key={item.id}
+              type="button"
+            >
+              {item.label}
+            </button>
+          ))}
+        </div>
       </div>
     </div>
   );
@@ -115,11 +121,14 @@ test("useKeyboardListNavigation exits from the topmost focusable row on plain no
   expect(fireEvent.keyDown(row1, { key: "ArrowUp" })).toBe(false);
   expect(document.activeElement).toBe(searchInput);
 
-  // When onExitTop returns false, focus stays on the top row without scrolling.
+  // When onExitTop returns false, focusIndex pulls a partly scrolled frame back to the top row.
   view.rerender(<ListExitHarness allowExit={false} items={items} />);
+  const frame = view.getByTestId("list-frame");
+  frame.scrollTop = 90;
   row1.focus();
   expect(fireEvent.keyDown(row1, { key: "ArrowUp" })).toBe(false);
   expect(document.activeElement).toBe(row1);
+  expect(frame.scrollTop).toBe(36);
 });
 
 test("useKeyboardGridNavigation prefers the nearest focusable column on the row above and exits from the top focusable row", () => {
@@ -166,4 +175,22 @@ test("useKeyboardGridNavigation prefers the nearest focusable column on the row 
   tile4.focus();
   expect(fireEvent.keyDown(tile4, { key: "ArrowUp" })).toBe(false);
   expect(document.activeElement).toBe(searchInput);
+});
+
+test("findGridArrowUpIndex targets the matching column in an unloaded virtual row above offset", () => {
+  const loadedWindow: ReadonlyArray<DemoItem> = [
+    { id: "6", label: "Tile 6" },
+    { id: "7", label: "Tile 7" },
+    { id: "8", label: "Tile 8" },
+  ];
+  expect(
+    findGridArrowUpIndex({
+      canFocusItem: (item) => !item.disabled,
+      columns: 3,
+      currentIndex: 7,
+      items: loadedWindow,
+      offset: 6,
+      totalCount: 12,
+    }),
+  ).toBe(4);
 });

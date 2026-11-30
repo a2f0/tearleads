@@ -356,6 +356,32 @@ export function findGridArrowUpIndex<TItem>(params: {
   return null;
 }
 
+export function applyCompositeArrowUp(params: {
+  currentIndex: number;
+  event: Pick<
+    KeyboardEvent | ReactKeyboardEvent,
+    "preventDefault" | "repeat" | "stopPropagation"
+  >;
+  focusIndex: (
+    targetIndex: number,
+    targetKey?: string | null,
+    direction?: -1 | 1,
+  ) => void;
+  onExitTop: (() => boolean) | undefined;
+  previousIndex: number | null;
+}): void {
+  params.event.preventDefault();
+  params.event.stopPropagation();
+  if (params.previousIndex !== null) {
+    params.focusIndex(params.previousIndex, undefined, -1);
+    return;
+  }
+  if (!params.event.repeat && params.onExitTop?.()) {
+    return;
+  }
+  params.focusIndex(params.currentIndex, undefined, -1);
+}
+
 export function resolvePendingFocusFallback<TItem>(params: {
   canFocusItem: ((item: TItem) => boolean) | undefined;
   host: HTMLElement | null;

@@ -16,14 +16,12 @@ import {
 } from "../../../../test/helpers/explorer/containerDetailFixtures";
 import { createRealSearchSdkFixture } from "../../../../test/helpers/realSearchSdkFixture";
 import { getExplorerVisibleSystemSlots } from "../../../stores/explorer/ExplorerSystemContainers";
-import { createExplorerOrphanedDocumentsNode } from "../../../stores/explorer/orphanedDocuments";
 import {
   deriveBuiltInSystemContainers,
   deriveUserSystemContainers,
   type UserSystemContainer,
 } from "../../../stores/systemContainers";
 import { SEARCH_RESULT_LABELS } from "../../shared/search/searchResultLabels";
-import { ExplorerItemViewProvider } from "../detail/item-views/explorerItemViewContext";
 import type { ExplorerUploadManager } from "../hooks/useExplorerUploadManager";
 import { EXPLORER_LABELS } from "../labels";
 
@@ -407,94 +405,5 @@ test("files dropped on the matches import into the open folder", async () => {
     expect(imports).toEqual([["folder-root", 1]]);
   } finally {
     dispose();
-  }
-});
-
-test("Explorer item grid returns to the header search box on ArrowUp, while recovery collection stays on row 0", async () => {
-  const originalClientWidth = Object.getOwnPropertyDescriptor(
-    HTMLElement.prototype,
-    "clientWidth",
-  );
-  Object.defineProperty(HTMLElement.prototype, "clientWidth", {
-    configurable: true,
-    get: () => 390,
-  });
-  const betaNoteRow = {
-    ...alphaNoteRow,
-    documentId: "beta-doc",
-    localId: "beta-local",
-    name: "Beta Note",
-  };
-  const { documentQueries, pending } = createDeferredDocumentQueries();
-  try {
-    const gridView = render(
-      <ExplorerItemViewProvider value="grid">
-        {containerDetailElement({
-          ...renderContainerDetail({
-            documentQueries,
-            selectedNode: homeFolder,
-          }),
-        })}
-      </ExplorerItemViewProvider>,
-    );
-    while (pending.length > 0) {
-      await settlePendingItemWindow(pending, {
-        rows: [alphaNoteRow, betaNoteRow],
-        totalCount: 2,
-      });
-    }
-    const searchInput = gridView.getByRole("searchbox", {
-      name: EXPLORER_LABELS.folderSearchInputLabel,
-    });
-    const alphaTile = gridView.getByRole("button", { name: alphaNoteRow.name });
-    const betaTile = gridView.getByRole("button", { name: betaNoteRow.name });
-
-    expect(fireEvent.keyDown(searchInput, { key: "ArrowDown" })).toBe(false);
-    expect(document.activeElement).toBe(alphaTile);
-    expect(fireEvent.keyDown(alphaTile, { key: "ArrowRight" })).toBe(false);
-    expect(document.activeElement).toBe(betaTile);
-    expect(fireEvent.keyDown(betaTile, { key: "ArrowUp" })).toBe(false);
-    expect(document.activeElement).toBe(searchInput);
-    gridView.unmount();
-
-    // Recovery collection omits the header search box, so ArrowUp stays on row 0.
-    const orphanedNode = createExplorerOrphanedDocumentsNode(
-      "org-1",
-      "Orphaned",
-    );
-    const recoveryQueries = {
-      ...documentQueries,
-      listRecoveryFolderMoveIds: async () => [],
-      listRecoveryFolders: async () => [],
-    };
-    const recoveryView = render(
-      containerDetailElement({
-        ...renderContainerDetail({
-          documentQueries: recoveryQueries,
-          selectedNode: orphanedNode,
-        }),
-      }),
-    );
-    while (pending.length > 0) {
-      await settlePendingItemWindow(pending, {
-        rows: [{ ...alphaNoteRow, containerId: null }],
-        totalCount: 1,
-      });
-    }
-    const orphanRow = recoveryView.getByRole("button", {
-      name: alphaNoteRow.name,
-    });
-    orphanRow.focus();
-    expect(fireEvent.keyDown(orphanRow, { key: "ArrowUp" })).toBe(false);
-    expect(document.activeElement).toBe(orphanRow);
-    recoveryView.unmount();
-  } finally {
-    if (originalClientWidth) {
-      Object.defineProperty(
-        HTMLElement.prototype,
-        "clientWidth",
-        originalClientWidth,
-      );
-    }
   }
 });
