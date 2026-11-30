@@ -104,13 +104,12 @@ test("published documents keep no repository-relative links", () => {
   }
 });
 
-test("links between published documents reach a rendered anchor", () => {
+test("links between published documents and the security page reach a rendered anchor", () => {
   const misses: string[] = [];
-  for (const doc of publishedDocs) {
-    const path = docPath(doc);
+  for (const path of ["/security/", ...publishedDocs.map(docPath)]) {
     const html = pages.get(path) ?? "";
     for (const href of hrefs(html)) {
-      const match = /^(\/docs\/[^#]*)?#(.+)$/.exec(href);
+      const match = /^(\/(?:docs\/[^#]*|security\/))?#(.+)$/.exec(href);
       if (match === null) continue;
       const target = match[1] ?? path;
       const targetHtml = pages.get(target);

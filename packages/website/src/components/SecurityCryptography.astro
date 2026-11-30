@@ -4,9 +4,9 @@ import DocsDiagram from "./DocsDiagram.astro";
 import SectionHeader from "./SectionHeader.astro";
 
 /**
- * Section 05 on /security. Sources: docs/cipher-suites.md (primitives and
- * where they apply), docs/security-guarantees/ "Local At-Rest Key
- * Wrapping", packages/app-electrobun/src/renderer/index.tsx and
+ * Section 05 on /security. Sources: docs/cipher-suites.md (primitives, KDF
+ * parameters, and chunked blob format), docs/security-guarantees/ "Local
+ * At-Rest Key Wrapping", packages/app-electrobun/src/renderer/index.tsx and
  * packages/app-capacitor/src/index.tsx (localKeyringKeyMaterialStorage:
  * "raw-bytes"), client-sdk localKeyring/{types,browser,indexedDbKeystore,
  * localKeyringPinCodeSupport}.ts, client-sdk data/blobs/encryptedBlobStore.ts,
@@ -38,7 +38,7 @@ const tables: readonly {
       {
         purpose: "Key encapsulation and wrapping",
         tokens: ["ML-KEM-1024", "AES-256-GCM"],
-        role: "Encapsulates principal keys to members and container KEKs to users, groups, and parent-derived KEK keypairs. Content keys and KEK keyrings wrap under container KEKs with context-bound AES-256-GCM AAD.",
+        role: "Encapsulates principal keys to members and container KEKs to users, groups, and parent-derived KEK keypairs. Content keys and KEK keyrings wrap under container KEKs with context-bound AES-256-GCM additional authenticated data (AAD).",
       },
       {
         purpose: "Digital signatures",
@@ -70,17 +70,17 @@ const tables: readonly {
       {
         purpose: "Local file store",
         tokens: ["AES-256-GCM"],
-        role: "Encrypts local OPFS files in authenticated 5 MiB chunks with namespace, storage key, and chunk index bound in AAD.",
+        role: "Encrypts local OPFS files in authenticated chunks with namespace, storage key, and chunk index bound in AAD.",
       },
       {
         purpose: "PIN lock",
         tokens: ["PBKDF2-SHA256", "AES-256-GCM"],
-        role: "Outer-wraps the host-encrypted root-key envelope under a key derived from the optional local PIN (310,000 iterations).",
+        role: "Outer-wraps the host-encrypted root-key envelope under a key derived from the optional local PIN.",
       },
       {
         purpose: "Password-protected backups",
         tokens: ["PBKDF2-SHA256", "AES-256-GCM"],
-        role: "Encrypts exported backup archives under a key derived from the backup password (250,000 iterations).",
+        role: "Encrypts exported backup archives under a key derived from the backup password.",
       },
       {
         purpose: "Recovery phrase",
@@ -153,13 +153,11 @@ const tables: readonly {
       </p>
       <p>
         The web app persists a non-extractable Web Crypto <code>CryptoKey</code> in
-        IndexedDB; the desktop and mobile WebView shells persist exported raw
-        AES-256 key bytes in IndexedDB instead, because WKWebView serializes
-        <code>CryptoKey</code> objects through the OS keychain, which fails in
-        unsigned builds and aborts IndexedDB writes. Tearleads does not store
-        this wrapping key in a hardware-backed OS keychain or secure enclave on
-        any platform, so at-rest protection without a PIN relies on browser,
-        WebView, and OS profile isolation.
+        IndexedDB; the desktop and mobile shells store exported raw AES-256 key
+        bytes in IndexedDB instead. Tearleads does not store this wrapping key
+        in a hardware-backed OS keychain or secure enclave on any platform, so
+        at-rest protection without a PIN relies on browser, WebView, and OS
+        profile isolation.
       </p>
       <p>
         Configuring an optional PIN wraps the host-encrypted root-key envelope

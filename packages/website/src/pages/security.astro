@@ -90,15 +90,18 @@ const zanzibarPaperUrl =
               unauthorized principals
             </li>
             <li>
-              <strong>Invalid access-plane mutations:</strong> honoring unsigned
-              or forged access events, container grants, parent moves, document
-              links, or attachment bindings, or principal-policy shrink
-              transitions that reuse an earlier key epoch
+              <strong>Invalid <a href="/docs/glossary/access/#access-plane">access-plane</a> mutations:</strong>
+              honoring unsigned or forged access events, container grants,
+              parent moves, document links, or attachment bind events, or
+              <a href="/docs/glossary/principals/#principal-policy-state">principal-policy</a>
+              shrink transitions that reuse an earlier key epoch
             </li>
             <li>
               <strong>Projection-row tampering:</strong> editing server-side
-              group, roster, or grant lookup tables without matching signed state
-              roots and hash chains
+              group or grant lookup tables to authorize key targets without
+              matching signed state roots and hash chains (altered roster or
+              listing rows can still distort directory views, not verified
+              recipient sets)
             </li>
             <li>
               <strong>Ciphertext and key-envelope tampering:</strong> altering
