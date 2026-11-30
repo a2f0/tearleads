@@ -154,6 +154,7 @@ test("a command that lost its lock cannot read or write the store", async () => 
   const refused = run("INSERT INTO notes (body) VALUES ('lost')").catch(
     (error: unknown) => error,
   );
+  expect(await refused).toBeInstanceOf(Error);
   expect(await refused).toHaveProperty("message", "lost the lock");
   // SQLite's own account of the failure travels with it.
   expect(await refused).toHaveProperty(
@@ -217,7 +218,13 @@ test("a link in place of the database is not followed", async () => {
   const elsewhere = join(storeDirectory(), "elsewhere.db");
   symlinkSync(elsewhere, join(directory, "state.db"));
 
-  await expect(open(directory)).rejects.toThrow();
+  // The file-system error arrives as itself, with SQLite's as its cause.
+  await expect(open(directory)).rejects.toMatchObject({
+    cause: expect.objectContaining({
+      message: expect.stringContaining("SQLITE_CANTOPEN"),
+    }),
+    code: "ELOOP",
+  });
   expect(existsSync(elsewhere)).toBe(false);
 });
 

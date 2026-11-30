@@ -8,6 +8,7 @@ import {
 } from "node:fs";
 import { basename, join } from "node:path";
 import type { TargetName } from "../targets";
+import { errorCode } from "./errorCode";
 import {
   acquireStoreLock,
   type StoreLock,
@@ -28,10 +29,6 @@ export interface StoreSummary {
   /** The process id using the store now, if any. */
   readonly heldByPid: number | null;
   readonly signingFingerprint: string;
-}
-
-function errorCode(error: unknown): unknown {
-  return error instanceof Error && "code" in error ? error.code : undefined;
 }
 
 function fileBytes(path: string): number | null {

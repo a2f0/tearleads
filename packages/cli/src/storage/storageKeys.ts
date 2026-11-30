@@ -4,7 +4,11 @@ import type { TargetName } from "../targets";
  * What a store's keys are derived for. Each gets its own label, so one key
  * never serves two uses.
  */
-type StorageKeyPurpose = "blobs" | "sqlite";
+type StorageKeyPurpose =
+  | "blob-names"
+  | "blobs"
+  | "principal-history"
+  | "sqlite";
 
 const ENCODER = new TextEncoder();
 const SALT = ENCODER.encode("tearleads.cli.local-storage.hkdf-salt.v1");

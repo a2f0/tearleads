@@ -342,6 +342,8 @@ export async function verifySeed(input: CommandInput) {
     },
     {
       documentProjectors: APP_DOCUMENT_PROJECTOR_DEFINITIONS,
+      // The check is that a device with nothing saved can read it all back.
+      ephemeral: true,
       verificationDeadline: deadline,
       automaticSessionRenewal: false,
     },

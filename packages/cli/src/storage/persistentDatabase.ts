@@ -76,9 +76,9 @@ export async function openPersistentDatabase({
     const behind = vfs.takeLastError();
     if (isNotADatabase(error))
       return new StoreUnreadableError(databaseFile, error);
-    return behind instanceof Error
-      ? new Error(behind.message, { cause: error })
-      : error;
+    if (!(behind instanceof Error)) return error;
+    behind.cause ??= error;
+    return behind;
   };
 
   let database: InstanceType<typeof sqlite3.oo1.DB> | undefined;
