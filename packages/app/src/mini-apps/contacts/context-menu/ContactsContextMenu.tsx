@@ -1,8 +1,10 @@
-import { AddressBookIcon } from "@phosphor-icons/react/dist/csr/AddressBook";
-import { PencilSimpleIcon } from "@phosphor-icons/react/dist/csr/PencilSimple";
-import { UserMinusIcon } from "@phosphor-icons/react/dist/csr/UserMinus";
 import { type ContextMenuState, Menu, MenuItem } from "@tearleads/windowing";
 import { type MouseEvent, useCallback, useMemo } from "react";
+import {
+  AddressBookIcon,
+  PencilSimpleIcon,
+  UserMinusIcon,
+} from "../../../components/icons/themedIcons";
 import { CopyIdentityLinkMenuItem } from "../../../components/identity/CopyIdentityLinkMenuItem";
 import {
   matchesSelfContactIdentity,

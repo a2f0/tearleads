@@ -6,8 +6,8 @@ import { ExplorerTargetSelect } from "./ExplorerTargetSelect";
 afterEach(() => cleanup());
 
 const targetOptions = [
-  { id: "archive-container", icon: "folder", label: "Archive" },
-  { id: "trash-container", icon: "trash", label: "Trash" },
+  { id: "archive-container", icon: null, label: "Archive" },
+  { id: "trash-container", icon: "theme:trash", label: "Trash" },
 ];
 
 test("explorer target select renders folder icons in the trigger and dropdown", () => {
@@ -45,12 +45,12 @@ test("explorer target select renders folder icons in the trigger and dropdown", 
     trashOption
       .querySelector(".mini-app-select-menu-icon")
       ?.getAttribute("data-container-icon"),
-  ).toBe("trash");
+  ).toBe("theme:trash");
   expect(
     trashOption
       .querySelector(".mini-app-select-menu-icon")
       ?.getAttribute("data-icon"),
-  ).toBe("trash");
+  ).toBe("theme:trash");
 
   fireEvent.click(trashOption);
 

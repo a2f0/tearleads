@@ -1,5 +1,5 @@
-import { WrenchIcon } from "@phosphor-icons/react/dist/csr/Wrench";
 import type { StoredDocumentKind } from "@tearleads/client-sdk";
+import { WrenchIcon } from "../../components/icons/themedIcons";
 import type { DocumentFieldOption } from "../shared/documentFieldOptions";
 import { createEquipmentDocumentType } from "../shared/equipmentDocumentDefinition";
 

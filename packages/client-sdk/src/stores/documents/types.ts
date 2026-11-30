@@ -214,7 +214,8 @@ export interface DocumentStore {
   requestSync: () => void;
   relink: (input: DocumentStoreRelinkInput) => Promise<DocumentSummary | null>;
   /**
-   * Set or clear the document's custom bundled icon slug in CRDT metadata.
+   * Set or clear the document's custom icon id (`<pack>:<name>`) in CRDT
+   * metadata.
    * Pass null to remove any custom icon so the document uses its kind default.
    * Resolves true when the document durably holds the icon, false when the
    * write was refused or did not persist.

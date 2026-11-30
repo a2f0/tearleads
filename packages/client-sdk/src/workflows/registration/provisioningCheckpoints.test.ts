@@ -22,7 +22,7 @@ import type { ExecSql } from "../../data/sqlite/sqlSchema";
 import { createOrganization } from "./organizationCreation/createOrganization";
 
 const SYSTEM_CONTAINER = {
-  icon: "trash",
+  icon: "theme:trash",
   name: "Trash",
   slotNamespace: "tearleads.organization-trash",
 } as const;

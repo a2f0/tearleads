@@ -1,5 +1,3 @@
-import { CheckIcon } from "@phosphor-icons/react/dist/csr/Check";
-import { PencilSimpleIcon } from "@phosphor-icons/react/dist/csr/PencilSimple";
 import { useWindowTitleBarAction } from "@tearleads/windowing";
 import {
   type PropsWithChildren,
@@ -9,6 +7,10 @@ import {
   useMemo,
   useReducer,
 } from "react";
+import {
+  CheckIcon,
+  PencilSimpleIcon,
+} from "../../components/icons/themedIcons";
 import {
   MiniAppRow,
   MiniAppRowStack,

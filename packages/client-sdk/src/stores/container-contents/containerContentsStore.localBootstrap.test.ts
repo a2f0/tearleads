@@ -72,7 +72,7 @@ test("container contents store merges locally persisted bootstrap rows after con
     await defaultContainerContentsPersistence.saveContainer(
       execSql,
       {
-        icon: "trash",
+        icon: "theme:trash",
         id: "registered-trash",
         effectiveAccessLevel: "admin",
         metadataDocumentId: "registered-trash-metadata-document",
@@ -101,7 +101,7 @@ test("container contents store merges locally persisted bootstrap rows after con
             (node) =>
               node.id === "registered-trash" &&
               node.name === "Trash" &&
-              node.icon === "trash",
+              node.icon === "theme:trash",
           ),
       "Container contents store did not merge the locally persisted Trash row.",
     );
@@ -175,7 +175,7 @@ test("refreshLocalContainers surfaces a newly persisted container from local SQL
     await defaultContainerContentsPersistence.saveContainer(
       execSql,
       {
-        icon: "trash",
+        icon: "theme:trash",
         id: "provisioned-trash",
         effectiveAccessLevel: "admin",
         metadataDocumentId: "provisioned-trash-metadata-document",

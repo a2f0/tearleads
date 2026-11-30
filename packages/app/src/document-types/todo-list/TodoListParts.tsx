@@ -1,5 +1,5 @@
-import { BroomIcon } from "@phosphor-icons/react/dist/csr/Broom";
 import { useId } from "react";
+import { BroomIcon } from "../../components/icons/themedIcons";
 import {
   MiniAppButton,
   MiniAppCheckbox,

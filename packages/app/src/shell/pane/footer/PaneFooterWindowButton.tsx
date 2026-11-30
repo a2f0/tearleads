@@ -1,7 +1,3 @@
-import { ArrowsOutSimpleIcon } from "@phosphor-icons/react/dist/csr/ArrowsOutSimple";
-import { CornersOutIcon } from "@phosphor-icons/react/dist/csr/CornersOut";
-import { MinusIcon } from "@phosphor-icons/react/dist/csr/Minus";
-import { XIcon } from "@phosphor-icons/react/dist/csr/X";
 import {
   Menu,
   MenuItem,
@@ -10,6 +6,12 @@ import {
   type WindowEntry,
 } from "@tearleads/windowing";
 import { useCallback } from "react";
+import {
+  ArrowsOutSimpleIcon,
+  CornersOutIcon,
+  MinusIcon,
+  XIcon,
+} from "../../../components/icons/themedIcons";
 import { MINI_APP_ICONS } from "../../../mini-apps/catalog";
 import { isMiniAppId } from "../../../mini-apps/types";
 

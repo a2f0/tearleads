@@ -1,6 +1,6 @@
-import { AddressBookIcon } from "@phosphor-icons/react/dist/csr/AddressBook";
 import { useWindowTitleBarAction } from "@tearleads/windowing";
 import { type ReactNode, useMemo } from "react";
+import { AddressBookIcon } from "../../../components/icons/themedIcons";
 import {
   MiniAppField,
   MiniAppFormPanel,

@@ -1,6 +1,6 @@
-import { LinkSimpleIcon } from "@phosphor-icons/react/dist/csr/LinkSimple";
 import { MenuItem } from "@tearleads/windowing";
 import { useUserIdentityLink } from "../../providers/identity-links/useUserIdentityLink";
+import { LinkSimpleIcon } from "../icons/themedIcons";
 
 export const COPY_IDENTITY_LINK_LABEL = "Copy identity link";
 

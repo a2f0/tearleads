@@ -1,6 +1,5 @@
-import { ArrowDownIcon } from "@phosphor-icons/react/dist/csr/ArrowDown";
-import { ArrowUpIcon } from "@phosphor-icons/react/dist/csr/ArrowUp";
 import { type KeyboardEvent, type ReactNode, useId } from "react";
+import { ArrowDownIcon, ArrowUpIcon } from "../../components/icons/themedIcons";
 import {
   MiniAppButton,
   MiniAppCheckbox,

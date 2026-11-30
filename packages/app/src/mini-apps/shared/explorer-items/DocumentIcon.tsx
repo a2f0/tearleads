@@ -1,7 +1,7 @@
 import type { StoredDocumentKind } from "@tearleads/client-sdk";
 import { resolveDocumentIcon } from "./documentIcons";
 
-// Renders a document's glyph: a valid custom bundled icon when assigned, or
+// Renders a document's glyph: its custom icon when one is stored, or
 // the document kind's default glyph otherwise.
 export function DocumentIcon(params: {
   className?: string;

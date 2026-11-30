@@ -11,19 +11,18 @@ import {
 } from "./documentIcon";
 import { createPendingUpdateFields } from "./documentSync";
 
-test("normalizeStoredDocumentIcon normalizes valid slugs and rejects invalid or oversized values", () => {
-  expect(normalizeStoredDocumentIcon("  Star  ")).toBe("star");
-  expect(normalizeStoredDocumentIcon("  Rocket-Launch ")).toBe("rocket-launch");
-  expect(normalizeStoredDocumentIcon("number-circle-1")).toBe(
-    "number-circle-1",
+test("normalizeStoredDocumentIcon accepts namespaced icon ids and rejects bare slugs or malformed values", () => {
+  expect(normalizeStoredDocumentIcon("  Phosphor:Star  ")).toBe(
+    "phosphor:star",
   );
-  expect(normalizeStoredDocumentIcon("a".repeat(64))).toBe("a".repeat(64));
-  expect(normalizeStoredDocumentIcon("a".repeat(65))).toBeNull();
-  expect(normalizeStoredDocumentIcon("has spaces")).toBeNull();
-  expect(normalizeStoredDocumentIcon("bad/slug")).toBeNull();
-  expect(normalizeStoredDocumentIcon("-leading-dash")).toBeNull();
-  expect(normalizeStoredDocumentIcon("double--dash")).toBeNull();
-  expect(normalizeStoredDocumentIcon("<svg>")).toBeNull();
+  expect(normalizeStoredDocumentIcon("phosphor:number-circle-1")).toBe(
+    "phosphor:number-circle-1",
+  );
+  expect(normalizeStoredDocumentIcon("theme:trash")).toBe("theme:trash");
+  expect(normalizeStoredDocumentIcon("star")).toBeNull();
+  expect(normalizeStoredDocumentIcon("phosphor:has spaces")).toBeNull();
+  expect(normalizeStoredDocumentIcon("phosphor:bad/slug")).toBeNull();
+  expect(normalizeStoredDocumentIcon("phosphor:<svg>")).toBeNull();
   expect(normalizeStoredDocumentIcon("")).toBeNull();
   expect(normalizeStoredDocumentIcon("   ")).toBeNull();
   expect(normalizeStoredDocumentIcon(null)).toBeNull();
@@ -45,15 +44,17 @@ test("writeStoredDocumentIcon writes, deduplicates, and deletes icon metadata wi
       createPendingUpdateFields(exportUpdatesSince(doc, initialVersion)),
     ).toBeNull();
 
-    // Setting a custom icon stores the trimmed slug.
-    expect(writeStoredDocumentIcon(doc, "  rocket-launch ")).toBe(true);
+    // Setting a custom icon stores the trimmed id.
+    expect(writeStoredDocumentIcon(doc, "  phosphor:rocket-launch ")).toBe(
+      true,
+    );
     doc.commit();
-    expect(readStoredDocumentIcon(doc)).toBe("rocket-launch");
-    expect(doc.getMap("metadata").get("icon")).toBe("rocket-launch");
+    expect(readStoredDocumentIcon(doc)).toBe("phosphor:rocket-launch");
+    expect(doc.getMap("metadata").get("icon")).toBe("phosphor:rocket-launch");
 
-    // Re-setting the same slug is a no-op.
+    // Re-setting the same id is a no-op.
     const afterSetVersion = encodeVersionVector(doc);
-    expect(writeStoredDocumentIcon(doc, "rocket-launch")).toBe(false);
+    expect(writeStoredDocumentIcon(doc, "phosphor:rocket-launch")).toBe(false);
     expect(encodeVersionVector(doc)).toBe(afterSetVersion);
     expect(
       createPendingUpdateFields(exportUpdatesSince(doc, afterSetVersion)),

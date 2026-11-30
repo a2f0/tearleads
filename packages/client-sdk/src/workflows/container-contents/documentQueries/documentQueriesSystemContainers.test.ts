@@ -45,7 +45,7 @@ test("listContainerItemWindow includes allowlisted system container rows", async
     });
     await saveTestContainer({
       execSql,
-      icon: "trash",
+      icon: "theme:trash",
       id: "trash-container",
       name: "Trash",
       parentId: "root-container",
@@ -75,7 +75,7 @@ test("listContainerItemWindow includes allowlisted system container rows", async
         { id: "archive-container", itemKind: "container", name: "Archive" },
         { id: "contacts-container", itemKind: "container", name: "Contacts" },
         {
-          icon: "trash",
+          icon: "theme:trash",
           id: "trash-container",
           itemKind: "container",
           name: "Trash",

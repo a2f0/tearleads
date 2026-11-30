@@ -11,7 +11,7 @@
 }
 
 .app-settings-group,
-.app-settings-network {
+.app-settings-choices {
   display: grid;
   gap: var(--space-sm);
   margin: var(--space-md);
@@ -21,20 +21,20 @@
 }
 
 .app-settings-group legend,
-.app-settings-network legend {
+.app-settings-choices legend {
   padding: 0;
   margin-bottom: var(--space-sm);
   font-weight: 700;
 }
 
-.app-settings-network label {
+.app-settings-choices label {
   display: flex;
   align-items: center;
   gap: var(--space-sm);
   cursor: pointer;
 }
 
-.app-settings-network input[type="radio"] {
+.app-settings-choices input[type="radio"] {
   -webkit-appearance: auto;
   appearance: auto;
   accent-color: var(--color-dark);
@@ -42,16 +42,16 @@
   cursor: pointer;
 }
 
-.app-settings-network input[type="radio"]:disabled {
+.app-settings-choices input[type="radio"]:disabled {
   opacity: var(--opacity-disabled);
   cursor: default;
 }
 
-.app-settings-network input[type="radio"]:focus-visible {
+.app-settings-choices input[type="radio"]:focus-visible {
   outline: 2px solid var(--color-dark);
   outline-offset: 2px;
 }
 
-:root[data-navigation-mode="routed"] .app-settings-network label {
+:root[data-navigation-mode="routed"] .app-settings-choices label {
   min-height: var(--control-height);
 }

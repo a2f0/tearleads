@@ -1,23 +1,25 @@
-import { FileIcon } from "@phosphor-icons/react/dist/csr/File";
-import { FileArchiveIcon } from "@phosphor-icons/react/dist/csr/FileArchive";
-import { FileAudioIcon } from "@phosphor-icons/react/dist/csr/FileAudio";
-import { FileCodeIcon } from "@phosphor-icons/react/dist/csr/FileCode";
-import { FileCsvIcon } from "@phosphor-icons/react/dist/csr/FileCsv";
-import { FileDocIcon } from "@phosphor-icons/react/dist/csr/FileDoc";
-import { FilePdfIcon } from "@phosphor-icons/react/dist/csr/FilePdf";
-import { FilePptIcon } from "@phosphor-icons/react/dist/csr/FilePpt";
-import { FileTextIcon } from "@phosphor-icons/react/dist/csr/FileText";
-import { FileVideoIcon } from "@phosphor-icons/react/dist/csr/FileVideo";
-import { FileXlsIcon } from "@phosphor-icons/react/dist/csr/FileXls";
-import { ImageIcon } from "@phosphor-icons/react/dist/csr/Image";
-import type { Icon } from "@phosphor-icons/react/dist/lib/types";
+import type { IconGlyph } from "../../components/icons/iconGlyph";
+import {
+  FileArchiveIcon,
+  FileAudioIcon,
+  FileCodeIcon,
+  FileCsvIcon,
+  FileDocIcon,
+  FileIcon,
+  FilePdfIcon,
+  FilePptIcon,
+  FileTextIcon,
+  FileVideoIcon,
+  FileXlsIcon,
+  ImageIcon,
+} from "../../components/icons/themedIcons";
 
 // A small taxonomy for how a note attachment is presented: the tile/preview
 // icon plus a short human "kind" label (e.g. "PDF", "Image", "Audio"). Both the
 // compact tiles and the enlarged preview overlay read from this so the visual
 // language for a file type stays consistent between the two surfaces.
 interface AttachmentFileType {
-  Icon: Icon;
+  Icon: IconGlyph;
   // Short, uppercase-friendly kind shown on the tile (e.g. "PDF", "IMAGE").
   kind: string;
   // Whether this type renders as an inline image thumbnail/preview.

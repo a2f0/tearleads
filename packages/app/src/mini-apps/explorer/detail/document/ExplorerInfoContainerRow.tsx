@@ -1,4 +1,3 @@
-import { FolderOpenIcon } from "@phosphor-icons/react/dist/csr/FolderOpen";
 import {
   Menu,
   MenuItem,
@@ -6,6 +5,7 @@ import {
   type WindowingIcon,
 } from "@tearleads/windowing";
 import type { HTMLAttributes, MouseEvent, ReactNode } from "react";
+import { FolderOpenIcon } from "../../../../components/icons/themedIcons";
 import {
   MiniAppRow,
   MiniAppRowStack,

@@ -1,6 +1,6 @@
 import type { StoredDocumentKind } from "@tearleads/client-sdk";
 import type { ReactNode } from "react";
-import type { BundledIconComponent } from "../../../components/icons/bundledIcons";
+import type { IconGlyph } from "../../../components/icons/iconGlyph";
 import { MiniAppItemThumb } from "../../../components/mini-app/item-view/MiniAppItemThumb";
 import { classNames } from "../../../components/shared/classNames";
 import { DocumentAvatarImage } from "../../../document-types/shared/avatar/DocumentAvatarImage";
@@ -74,7 +74,7 @@ export function getSharedItemDisplayName(ctx: {
 function resolveSharedItemIcon(row: SharedVisualItem): {
   containerIcon: string | null;
   hasCustomIcon: boolean;
-  Icon: BundledIconComponent;
+  Icon: IconGlyph;
   name: string;
 } {
   if (row.itemKind === "container") {

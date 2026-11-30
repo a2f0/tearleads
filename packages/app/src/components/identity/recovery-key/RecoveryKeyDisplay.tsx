@@ -1,14 +1,16 @@
-import type { Icon } from "@phosphor-icons/react";
-import { ClipboardIcon } from "@phosphor-icons/react/dist/csr/Clipboard";
-import { DownloadSimpleIcon } from "@phosphor-icons/react/dist/csr/DownloadSimple";
-import { EyeIcon } from "@phosphor-icons/react/dist/csr/Eye";
-import { EyeSlashIcon } from "@phosphor-icons/react/dist/csr/EyeSlash";
-import { PasswordIcon } from "@phosphor-icons/react/dist/csr/Password";
-import { PrinterIcon } from "@phosphor-icons/react/dist/csr/Printer";
-import { QrCodeIcon } from "@phosphor-icons/react/dist/csr/QrCode";
 import type { ReactNode } from "react";
 import { usePasswordKeychain } from "../../../identity/identityKeychain";
 import { useAppHostConfig } from "../../../providers/host/AppHostConfigProvider";
+import type { IconGlyph } from "../../icons/iconGlyph";
+import {
+  ClipboardIcon,
+  DownloadSimpleIcon,
+  EyeIcon,
+  EyeSlashIcon,
+  PasswordIcon,
+  PrinterIcon,
+  QrCodeIcon,
+} from "../../icons/themedIcons";
 import {
   MiniAppField,
   MiniAppStatus,
@@ -33,7 +35,7 @@ function RecoveryKeyAction({
   name,
   onClick,
 }: {
-  readonly icon: Icon;
+  readonly icon: IconGlyph;
   readonly label: string;
   readonly name: string;
   readonly onClick: () => void;
@@ -58,7 +60,7 @@ interface ActionRowContext {
 }
 
 interface ActionRowSpec {
-  readonly icon: Icon;
+  readonly icon: IconGlyph;
   readonly label: string;
   readonly name: string;
   readonly onClick: () => void;

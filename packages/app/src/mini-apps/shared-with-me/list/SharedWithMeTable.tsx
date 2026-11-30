@@ -1,6 +1,8 @@
-import { BuildingOfficeIcon } from "@phosphor-icons/react/dist/csr/BuildingOffice";
-import { FolderIcon } from "@phosphor-icons/react/dist/csr/Folder";
 import type { MouseEvent } from "react";
+import {
+  BuildingOfficeIcon,
+  FolderIcon,
+} from "../../../components/icons/themedIcons";
 import {
   type KeyboardRovingItemProps,
   useKeyboardListNavigation,

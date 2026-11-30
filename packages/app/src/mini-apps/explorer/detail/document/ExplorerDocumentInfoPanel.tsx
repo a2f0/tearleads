@@ -5,6 +5,7 @@ import {
   type DocumentSummary,
 } from "@tearleads/client-sdk";
 import { useEffect, useId, useMemo, useState } from "react";
+import type { ThemedIcon } from "../../../../components/icons/iconGlyph";
 import {
   MiniAppPanel,
   MiniAppStatus,
@@ -200,12 +201,11 @@ function ExplorerDocumentInfoTabPanel(params: {
   canUnlinkLinkedContainer: boolean;
   containerName: string | null;
   containersById: ReadonlyMap<string, ContainerNode>;
-  defaultIconSlug: string;
+  defaultIcon: ThemedIcon;
   documentInfo: DocumentInfo | null;
   documentSummaryError: string | null;
-  handleSelectIcon: (slug: string) => Promise<boolean>;
+  handleSelectIcon: (icon: string | null) => Promise<boolean>;
   hasAvatar: boolean;
-  hasStoredIconOverride: boolean;
   idPrefix: string;
   isLoadingDocumentSummary: boolean;
   linkedContainerIds: ReadonlyArray<string>;
@@ -215,7 +215,7 @@ function ExplorerDocumentInfoTabPanel(params: {
   nodes: ReadonlyArray<ContainerNode>;
   openBlobBrowserRoute: OpenBlobBrowserRoute;
   requestAttributionProfileHydration: ExplorerAttributionProfileHydrationRequester;
-  selectedIconSlug: string;
+  selectedIcon: string | null;
   setSelectedId: (id: string | null) => void;
   showDocumentEditRanges: boolean;
   showLinkedDocumentActivationControls: boolean;
@@ -243,13 +243,12 @@ function ExplorerDocumentInfoTabPanel(params: {
             EXPLORER_LABELS.documentIconAvatarPrecedenceNotice
           }
           canManageIcon={params.canManageIcon}
-          defaultSlug={params.defaultIconSlug}
+          defaultIcon={params.defaultIcon}
           hasAvatar={params.hasAvatar}
-          hasStoredOverride={params.hasStoredIconOverride}
           heading={EXPLORER_LABELS.documentIconHeading}
-          onSelectSlug={params.handleSelectIcon}
+          onSelectIcon={params.handleSelectIcon}
           readOnlyNotice={EXPLORER_LABELS.documentIconReadOnlyNotice}
-          selectedSlug={params.selectedIconSlug}
+          selectedIcon={params.selectedIcon}
           subjectKey={params.localId}
           updateFailureLabel={EXPLORER_LABELS.documentIconUpdateFailure}
         />
@@ -462,12 +461,11 @@ export function ExplorerDocumentInfoPanel(params: Props) {
           canUnlinkLinkedContainer={model.canUnlinkDocumentLink}
           containerName={model.containerName}
           containersById={model.containersById}
-          defaultIconSlug={iconState.defaultIconSlug}
+          defaultIcon={iconState.defaultIcon}
           documentInfo={model.documentInfo}
           documentSummaryError={model.documentSummaryError}
           handleSelectIcon={iconState.handleSelectIcon}
           hasAvatar={iconState.hasAvatar}
-          hasStoredIconOverride={Boolean(iconState.effectiveIcon?.trim())}
           idPrefix={model.tabIdPrefix}
           isLoadingDocumentSummary={model.isLoadingDocumentSummary}
           linkedContainerIds={model.linkedContainerIds}
@@ -479,7 +477,7 @@ export function ExplorerDocumentInfoPanel(params: Props) {
           requestAttributionProfileHydration={
             params.requestAttributionProfileHydration
           }
-          selectedIconSlug={iconState.selectedIconSlug}
+          selectedIcon={iconState.selectedIcon}
           setSelectedId={params.setSelectedId}
           showDocumentEditRanges={params.showDocumentEditRanges}
           showLinkedDocumentActivationControls={

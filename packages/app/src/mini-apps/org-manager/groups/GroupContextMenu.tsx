@@ -1,7 +1,9 @@
-import { TrashIcon } from "@phosphor-icons/react/dist/csr/Trash";
-import { UsersThreeIcon } from "@phosphor-icons/react/dist/csr/UsersThree";
 import type { OrganizationGroupSummary } from "@tearleads/client-sdk";
 import { Menu, MenuItem, type MenuPosition } from "@tearleads/windowing";
+import {
+  TrashIcon,
+  UsersThreeIcon,
+} from "../../../components/icons/themedIcons";
 import { ORG_MANAGER_LABELS } from "../labels";
 
 export function GroupContextMenu({

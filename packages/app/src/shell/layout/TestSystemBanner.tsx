@@ -1,4 +1,4 @@
-import { WarningIcon } from "@phosphor-icons/react/dist/csr/Warning";
+import { WarningIcon } from "../../components/icons/themedIcons";
 import "./TestSystemBanner.css";
 
 export const TEST_SYSTEM_WARNING = "Test system. You will lose data.";

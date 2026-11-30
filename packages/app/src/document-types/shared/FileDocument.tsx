@@ -1,4 +1,3 @@
-import { DownloadSimpleIcon } from "@phosphor-icons/react/dist/csr/DownloadSimple";
 import type {
   DocumentAttachment,
   DocumentAttachmentStatus,
@@ -6,6 +5,7 @@ import type {
 import { isDatabaseUnavailableError } from "@tearleads/client-sdk";
 import { useWindowTitleBarAction } from "@tearleads/windowing";
 import { useCallback, useEffect, useId, useMemo, useState } from "react";
+import { DownloadSimpleIcon } from "../../components/icons/themedIcons";
 import {
   MiniAppInput,
   MiniAppStatus,

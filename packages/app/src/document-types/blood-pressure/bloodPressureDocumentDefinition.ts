@@ -1,9 +1,9 @@
-import { HeartbeatIcon } from "@phosphor-icons/react/dist/csr/Heartbeat";
 import {
   type DocumentFieldValidationIssue,
   type DocumentRowSummary,
   readStringDocumentField,
 } from "@tearleads/client-sdk";
+import { HeartbeatIcon } from "../../components/icons/themedIcons";
 import type { AppDocumentProjectorDefinition } from "../types";
 
 export const BLOOD_PRESSURE_DOCUMENT_KIND = "blood_pressure";

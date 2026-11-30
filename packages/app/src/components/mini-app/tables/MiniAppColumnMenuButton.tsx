@@ -1,6 +1,6 @@
-import { GearSixIcon } from "@phosphor-icons/react/dist/csr/GearSix";
 import { Menu, useContextMenuPositionState } from "@tearleads/windowing";
 import { type MouseEvent, useId } from "react";
+import { GearSixIcon } from "../../icons/themedIcons";
 import { classNames } from "../../shared/classNames";
 import { MiniAppCheckbox } from "../MiniAppLayout";
 import type { MiniAppColumnVisibility } from "./MiniAppColumnVisibility";

@@ -4,15 +4,14 @@ import type {
   StoredDocumentKind,
 } from "@tearleads/client-sdk";
 import { useCallback, useEffect, useMemo, useReducer, useRef } from "react";
-import { getDocumentPhotoCapability } from "../../../../document-types/registry";
+import { normalizeStoredIcon } from "../../../../components/icons/storedIcon";
+import {
+  getDocumentPhotoCapability,
+  getDocumentTypeIcon,
+} from "../../../../document-types/registry";
 import type { DocumentAvatarSource } from "../../../../document-types/shared/avatar/documentAvatarSource";
 import type { SetExplorerDocumentIcon } from "../../../../stores/explorer/useSetExplorerDocumentIcon";
 import { useDocumentRowAvatarUrls } from "../../../shared/explorer-items/documentAvatar";
-import {
-  getDocumentTypeDefaultIconSlug,
-  toSelectableDocumentIconSlug,
-  toStoredDocumentIcon,
-} from "../../../shared/explorer-items/documentIcons";
 import { canWriteDocumentSummary } from "../../model/containerRules";
 import {
   INITIAL_SAVED_ICON_OVERRIDE_STATE,
@@ -119,7 +118,7 @@ export function useExplorerDocumentInfoIcon(params: {
     !isReadOnly;
 
   const handleSelectIcon = useCallback(
-    async (slug: string): Promise<boolean> => {
+    async (icon: string | null): Promise<boolean> => {
       if (!setDocumentIcon) return false;
       const { baseStoredIcon, requestId } = beginRequest();
       const result = await setDocumentIcon({
@@ -127,7 +126,7 @@ export function useExplorerDocumentInfoIcon(params: {
         documentId:
           documentSummary?.documentId ?? documentInfo?.local.documentId ?? null,
         documentKind,
-        icon: toStoredDocumentIcon(documentKind, slug),
+        icon,
         localId,
       });
       if (!result.saved) return false;
@@ -151,10 +150,10 @@ export function useExplorerDocumentInfoIcon(params: {
     avatarFallbackIcon: photoCapability?.avatarFallbackIcon ?? null,
     avatarUrl,
     canManageIcon,
-    defaultIconSlug: getDocumentTypeDefaultIconSlug(documentKind),
+    defaultIcon: getDocumentTypeIcon(documentKind),
     effectiveIcon,
     handleSelectIcon,
     hasAvatar: Boolean(avatarUrl),
-    selectedIconSlug: toSelectableDocumentIconSlug(documentKind, effectiveIcon),
+    selectedIcon: normalizeStoredIcon(effectiveIcon),
   };
 }

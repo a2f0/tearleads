@@ -1,10 +1,10 @@
-import type { Icon } from "@phosphor-icons/react";
 import {
   type DocumentFieldValidationIssue,
   readStringDocumentField,
   type StoredDocumentKind,
   type ValidatedDocumentFields,
 } from "@tearleads/client-sdk";
+import type { ThemedIcon } from "../../components/icons/iconGlyph";
 import type { AppDocumentProjectorDefinition } from "../types";
 
 type FileDocumentFields = {
@@ -43,7 +43,7 @@ function deriveFileDocumentTitle(
 export function createFileDocumentType<
   TFields extends FileDocumentFields,
 >(config: {
-  createIcon: Icon;
+  createIcon: ThemedIcon;
   createLabel: string;
   kind: StoredDocumentKind;
   label: string;

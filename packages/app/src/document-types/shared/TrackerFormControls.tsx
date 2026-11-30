@@ -1,6 +1,5 @@
-import { CheckIcon } from "@phosphor-icons/react/dist/csr/Check";
-import { TrashIcon } from "@phosphor-icons/react/dist/csr/Trash";
 import { type InputHTMLAttributes, type ReactNode, useId } from "react";
+import { CheckIcon, TrashIcon } from "../../components/icons/themedIcons";
 import {
   MiniAppButton,
   MiniAppField,

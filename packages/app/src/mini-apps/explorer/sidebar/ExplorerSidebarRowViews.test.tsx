@@ -44,7 +44,7 @@ function renderSidebarIcon(icon: string | undefined) {
 }
 
 test("explorer sidebar row updates when a container icon changes", async () => {
-  const view = render(renderSidebarIcon("folder"));
+  const view = render(renderSidebarIcon(undefined));
   const childButton = await view.findByRole("button", { name: "Child" });
   expect(
     childButton
@@ -52,7 +52,7 @@ test("explorer sidebar row updates when a container icon changes", async () => {
       ?.getAttribute("data-icon"),
   ).toBe("folder");
 
-  view.rerender(renderSidebarIcon("playlist"));
+  view.rerender(renderSidebarIcon("phosphor:playlist"));
 
   await waitFor(() => {
     const updatedChildButton = view.getByRole("button", { name: "Child" });
@@ -60,7 +60,7 @@ test("explorer sidebar row updates when a container icon changes", async () => {
       updatedChildButton
         .querySelector(".explorer-folder-icon")
         ?.getAttribute("data-icon"),
-    ).toBe("playlist");
+    ).toBe("phosphor:playlist");
   });
 });
 

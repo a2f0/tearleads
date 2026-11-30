@@ -123,9 +123,9 @@ async function persistDocumentIcon(
 }
 
 /**
- * Set or clear the document's custom bundled icon slug as one ordinary local
- * write queued behind writes already in flight. Resolves false when the update
- * was refused or did not persist.
+ * Set or clear the document's custom icon id (`<pack>:<name>`) as one
+ * ordinary local write queued behind writes already in flight. Resolves false
+ * when the update was refused or did not persist.
  */
 export async function setDocumentStoreIcon(
   state: DocumentStoreState,

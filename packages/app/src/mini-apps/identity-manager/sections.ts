@@ -1,9 +1,11 @@
-import { DevicesIcon } from "@phosphor-icons/react/dist/csr/Devices";
-import { HardDriveIcon } from "@phosphor-icons/react/dist/csr/HardDrive";
-import { IdentificationCardIcon } from "@phosphor-icons/react/dist/csr/IdentificationCard";
-import { KeyIcon } from "@phosphor-icons/react/dist/csr/Key";
-import { LockIcon } from "@phosphor-icons/react/dist/csr/Lock";
-import { ShieldCheckIcon } from "@phosphor-icons/react/dist/csr/ShieldCheck";
+import {
+  DevicesIcon,
+  HardDriveIcon,
+  IdentificationCardIcon,
+  KeyIcon,
+  LockIcon,
+  ShieldCheckIcon,
+} from "../../components/icons/themedIcons";
 import type { MiniAppSection } from "../../components/mini-app/MiniAppSectionNavigation";
 import type { IdentityManagerView } from "./routes";
 

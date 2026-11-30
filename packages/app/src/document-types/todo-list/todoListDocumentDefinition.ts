@@ -1,4 +1,3 @@
-import { ListChecksIcon } from "@phosphor-icons/react/dist/csr/ListChecks";
 import {
   DOCUMENT_SEARCH_MAX_ATTACHMENT_CHARS,
   DOCUMENT_SEARCH_MAX_STRUCTURED_CHARS,
@@ -12,6 +11,7 @@ import {
   readStringDocumentField,
   type StoredDocumentKind,
 } from "@tearleads/client-sdk";
+import { ListChecksIcon } from "../../components/icons/themedIcons";
 import {
   addDateOnlyFormatIssue,
   addFormatIssue,

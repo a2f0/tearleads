@@ -1,13 +1,18 @@
 import { afterEach, expect, test } from "bun:test";
 import { cleanup, fireEvent, render } from "@testing-library/react";
 import { useMemo } from "react";
+import { KeyboardShortcutsButton } from "../keyboard/KeyboardShortcutsButton";
 import {
   useWindowBackAction,
   WindowMenuProvider,
 } from "../window/WindowMenuContext";
 import { WindowTitleBar } from "../window/WindowTitleBar";
 import { WindowToolBar } from "../window/WindowToolBar";
-import { WindowingIconsProvider } from "./WindowingIcons";
+import {
+  useWindowingIcons,
+  type WindowingIcons,
+  WindowingIconsProvider,
+} from "./WindowingIcons";
 import type { WindowingIcon, WindowingIconProps } from "./windowingIcon";
 
 afterEach(() => cleanup());
@@ -121,4 +126,55 @@ test("keeps the icons a nested provider leaves out", () => {
     "inner-up",
   );
   expect(menuIcon(view, "Move Backward")?.getAttribute("data-icon")).toBeNull();
+});
+
+test("draws every chrome role from the provider, and an explicit icon prop wins", () => {
+  const view = render(
+    <WindowingIconsProvider
+      icons={{ keyboardShortcuts: namedIcon("host-keyboard") }}
+    >
+      <KeyboardShortcutsButton label="Shortcuts" shortcutKey={null} />
+      <KeyboardShortcutsButton
+        icon={namedIcon("explicit")}
+        label="Explicit"
+        shortcutKey={null}
+      />
+    </WindowingIconsProvider>,
+  );
+
+  expect(menuIcon(view, "Shortcuts")?.getAttribute("data-icon")).toBe(
+    "host-keyboard",
+  );
+  expect(menuIcon(view, "Explicit")?.getAttribute("data-icon")).toBe(
+    "explicit",
+  );
+});
+
+test("keeps the chrome's icons stable across an inline object of unchanged icons", () => {
+  const seen: WindowingIcons[] = [];
+  function Probe() {
+    seen.push(useWindowingIcons());
+    return null;
+  }
+
+  const view = render(
+    <WindowingIconsProvider icons={{ back: HostBack }}>
+      <Probe />
+    </WindowingIconsProvider>,
+  );
+  view.rerender(
+    <WindowingIconsProvider icons={{ back: HostBack }}>
+      <Probe />
+    </WindowingIconsProvider>,
+  );
+  view.rerender(
+    <WindowingIconsProvider icons={{ back: HostUp }}>
+      <Probe />
+    </WindowingIconsProvider>,
+  );
+
+  expect(seen).toHaveLength(3);
+  expect(seen[1]).toBe(seen[0]);
+  expect(seen[2]).not.toBe(seen[1]);
+  expect(seen[2]?.back).toBe(HostUp);
 });

@@ -1,5 +1,3 @@
-import { ProhibitIcon } from "@phosphor-icons/react/dist/csr/Prohibit";
-import { UserCheckIcon } from "@phosphor-icons/react/dist/csr/UserCheck";
 import type { RootIdentity } from "@tearleads/client-sdk";
 import { useWindowTitleBarAction } from "@tearleads/windowing";
 import {
@@ -10,6 +8,10 @@ import {
   useRef,
   useState,
 } from "react";
+import {
+  ProhibitIcon,
+  UserCheckIcon,
+} from "../../../components/icons/themedIcons";
 import {
   MiniAppActions,
   MiniAppButton,

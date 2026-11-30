@@ -1,5 +1,3 @@
-import { CheckIcon } from "@phosphor-icons/react/dist/csr/Check";
-import { ClipboardIcon } from "@phosphor-icons/react/dist/csr/Clipboard";
 import { useCurrentWindow } from "@tearleads/windowing";
 import {
   type ButtonHTMLAttributes,
@@ -8,6 +6,7 @@ import {
   useRef,
   useState,
 } from "react";
+import { CheckIcon, ClipboardIcon } from "../../icons/themedIcons";
 import { classNames } from "../../shared/classNames";
 import "./MiniAppButton.css";
 import type { DiagnosticAction } from "../../../host/AppDiagnostics";

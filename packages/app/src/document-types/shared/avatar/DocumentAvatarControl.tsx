@@ -1,6 +1,6 @@
-import type { Icon } from "@phosphor-icons/react";
 import type { DocumentAttachment } from "@tearleads/client-sdk";
 import { useMemo, useRef } from "react";
+import type { IconGlyph } from "../../../components/icons/iconGlyph";
 import { MiniAppSelectMenu } from "../../../components/mini-app/controls/MiniAppSelectMenu";
 import { MiniAppStatus } from "../../../components/mini-app/MiniAppLayout";
 import { useAppHostConfig } from "../../../providers/host/AppHostConfigProvider";
@@ -33,7 +33,7 @@ interface AvatarControlProps {
   photoUrls?: Readonly<Record<string, string | undefined>>;
   selectedSlotId?: string | undefined;
   onChoosePhoto?: (photo: DocumentAttachment) => Promise<AvatarSource | null>;
-  fallbackIcon?: Icon | undefined;
+  fallbackIcon?: IconGlyph | undefined;
 }
 
 function AvatarPhotoSelect({

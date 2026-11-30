@@ -788,7 +788,6 @@
     "src/mini-apps/explorer/model/primaryOrganization.test.ts": 0,
     "src/mini-apps/explorer/model/targetOptions.move-gate.test.ts": 0,
     "src/mini-apps/explorer/shared/containerInfoLabels.test.ts": 0,
-    "src/mini-apps/explorer/shared/explorerContainerIcons.test.ts": 0,
     "src/mini-apps/explorer/sidebar/ExplorerOrphanedTree.test.ts": 0,
     "src/mini-apps/explorer/toolbar/explorerContainerToolbarVisibility.test.ts": 0,
     "src/mini-apps/identity-manager/two-factor/twoFactorPanelMachine.test.ts": 0,

@@ -1,10 +1,10 @@
-import type { Icon } from "@phosphor-icons/react";
-import { FileIcon } from "@phosphor-icons/react/dist/csr/File";
 import {
   getStoredDocumentTypeLabel,
   type StoredDocumentKind,
 } from "@tearleads/client-sdk";
 import type { ComponentType } from "react";
+import type { ThemedIcon } from "../components/icons/iconGlyph";
+import { FileIcon } from "../components/icons/themedIcons";
 import { ApplianceDocumentApp } from "./appliance/ApplianceApp";
 import { APPLIANCE_DOCUMENT_KIND } from "./appliance/applianceDocumentDefinition";
 import { AudioDocumentApp } from "./audio/AudioDocumentApp";
@@ -71,7 +71,7 @@ interface DocumentTypeDefinition
   App: ComponentType<DocumentTypeAppProps>;
   /** Optional specialized container view; other kinds get the default notes view. */
   ContainerView?: ComponentType<ContainerViewProps> | undefined;
-  createIcon: Icon;
+  createIcon: ThemedIcon;
   createLabel: string;
   kind: StoredDocumentKind;
 }
@@ -210,6 +210,6 @@ export function getDocumentPhotoCapability(
 // The icon representing a document kind, shared by the "New Document" picker
 // and the explorer item list. Falls back to a generic file icon for kinds
 // without a registered definition so callers never have to guard.
-export function getDocumentTypeIcon(kind: StoredDocumentKind): Icon {
+export function getDocumentTypeIcon(kind: StoredDocumentKind): ThemedIcon {
   return getDocumentTypeDefinition(kind).createIcon;
 }

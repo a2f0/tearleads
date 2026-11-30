@@ -27,7 +27,7 @@ const contactsSystemContainer: UserSystemContainer = {
 };
 
 const trashSystemContainer: UserSystemContainer = {
-  icon: "trash",
+  icon: "theme:trash",
   kind: "trash",
   name: "Trash",
   provisionedAtOrganizationCreation: true,

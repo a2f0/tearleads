@@ -1,5 +1,5 @@
-import { NoteIcon } from "@phosphor-icons/react/dist/csr/Note";
 import type { StoredDocumentKind } from "@tearleads/client-sdk";
+import { NoteIcon } from "../../components/icons/themedIcons";
 import type { AppDocumentProjectorDefinition } from "../types";
 
 export const APP_DEFAULT_DOCUMENT_KIND = "note" satisfies StoredDocumentKind;

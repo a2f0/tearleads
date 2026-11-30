@@ -1,8 +1,10 @@
-import { FolderOpenIcon } from "@phosphor-icons/react/dist/csr/FolderOpen";
-import { PauseIcon } from "@phosphor-icons/react/dist/csr/Pause";
-import { PlayIcon } from "@phosphor-icons/react/dist/csr/Play";
-import { SignOutIcon } from "@phosphor-icons/react/dist/csr/SignOut";
 import { Menu, MenuItem, type MenuPosition } from "@tearleads/windowing";
+import {
+  FolderOpenIcon,
+  PauseIcon,
+  PlayIcon,
+  SignOutIcon,
+} from "../../../components/icons/themedIcons";
 import type { OrganizationSyncChoices } from "../hooks/useOrganizationSyncChoices";
 import { SHARED_WITH_ME_LABELS } from "../labels";
 import { organizationDisplayName } from "../model/sharedWithMeRowDisplay";

@@ -1,10 +1,12 @@
-import { CheckIcon } from "@phosphor-icons/react/dist/csr/Check";
-import { ClipboardIcon } from "@phosphor-icons/react/dist/csr/Clipboard";
 import {
   useCurrentWindow,
   useWindowTitleBarAction,
 } from "@tearleads/windowing";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  CheckIcon,
+  ClipboardIcon,
+} from "../../../components/icons/themedIcons";
 
 const COPY_REPORT_LABEL = "Copy report for support";
 const CLIPBOARD_COPIED_STATUS_TEXT = "Successfully copied to clipboard";

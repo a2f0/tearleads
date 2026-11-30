@@ -1,4 +1,4 @@
-import { FileAudioIcon } from "@phosphor-icons/react/dist/csr/FileAudio";
+import { FileAudioIcon } from "../../components/icons/themedIcons";
 import {
   createFileDocumentType,
   readAudioDocumentFieldsFromRecord,

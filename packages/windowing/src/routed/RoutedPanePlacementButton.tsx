@@ -1,5 +1,4 @@
-import { ArrowDownIcon } from "@phosphor-icons/react/dist/csr/ArrowDown";
-import { ArrowLeftIcon } from "@phosphor-icons/react/dist/csr/ArrowLeft";
+import { useWindowingIcons } from "../icons/WindowingIcons";
 import type { LauncherPlacement } from "./launcherPlacement";
 
 export function RoutedPanePlacementButton({
@@ -9,6 +8,8 @@ export function RoutedPanePlacementButton({
   launcherPlacement: LauncherPlacement;
   onToggle: () => void;
 }) {
+  const { launcherToBottom: ToBottomIcon, launcherToSide: ToSideIcon } =
+    useWindowingIcons();
   const label =
     launcherPlacement === "side"
       ? "Move launcher to bottom"
@@ -23,9 +24,9 @@ export function RoutedPanePlacementButton({
       onClick={onToggle}
     >
       {launcherPlacement === "side" ? (
-        <ArrowDownIcon aria-hidden size={18} />
+        <ToBottomIcon aria-hidden size={18} />
       ) : (
-        <ArrowLeftIcon aria-hidden size={18} />
+        <ToSideIcon aria-hidden size={18} />
       )}
     </button>
   );

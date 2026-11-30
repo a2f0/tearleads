@@ -1,5 +1,4 @@
 import { afterEach, expect, test } from "bun:test";
-import { WrenchIcon } from "@phosphor-icons/react/dist/csr/Wrench";
 import type {
   BlobStore,
   DocumentAttachment,
@@ -7,6 +6,7 @@ import type {
   DocumentStore,
 } from "@tearleads/client-sdk";
 import { act, cleanup, renderHook, waitFor } from "@testing-library/react";
+import { WrenchIcon } from "../../../components/icons/themedIcons";
 import type { DocumentPhotoCapability } from "../documentPhotos";
 import {
   type AvatarDocument,

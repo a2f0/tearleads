@@ -1,5 +1,5 @@
-import { TrashIcon } from "@phosphor-icons/react/dist/csr/Trash";
 import { type ReactNode, useId } from "react";
+import { TrashIcon } from "../../components/icons/themedIcons";
 import {
   MiniAppActions,
   MiniAppButton,

@@ -1,7 +1,9 @@
-import { WifiHighIcon } from "@phosphor-icons/react/dist/csr/WifiHigh";
-import { WifiSlashIcon } from "@phosphor-icons/react/dist/csr/WifiSlash";
 import { Menu, useContextMenuPositionState } from "@tearleads/windowing";
 import { useId } from "react";
+import {
+  WifiHighIcon,
+  WifiSlashIcon,
+} from "../../components/icons/themedIcons";
 import { NetworkModeMenuItems } from "../../components/shared/NetworkModeMenuItems";
 import { useNetworkState } from "../../providers/api/useNetworkState";
 

@@ -1,5 +1,4 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { NoteIcon } from "@phosphor-icons/react/dist/csr/Note";
 import {
   type ContainerNode,
   type DocumentSearchResultRow,
@@ -7,6 +6,7 @@ import {
 } from "@tearleads/client-sdk";
 import { cleanup, render } from "@testing-library/react";
 import { createRef } from "react";
+import { NoteIcon } from "../../../components/icons/themedIcons";
 import { SearchResultGrid } from "./SearchResultGrid";
 import { SearchResultTable } from "./SearchResultTable";
 import { SEARCH_HIDDEN_COLUMNS_STORAGE_KEY } from "./searchResultColumns";
@@ -225,7 +225,8 @@ describe("SearchResult item views", () => {
     expect(folderGlyph?.classList.contains("mini-app-item-icon--inline")).toBe(
       false,
     );
-    expect(folderGlyph?.getAttribute("data-container-icon")).toBe("folder");
+    expect(folderGlyph?.getAttribute("data-icon")).toBe("folder");
+    expect(folderGlyph?.getAttribute("data-container-icon")).toBeNull();
   });
 
   test("grid tiles use the shared item-view thumbnail and light-stroke icon", () => {

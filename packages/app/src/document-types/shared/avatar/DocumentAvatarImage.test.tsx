@@ -1,6 +1,6 @@
 import { afterEach, expect, test } from "bun:test";
-import { WrenchIcon } from "@phosphor-icons/react/dist/csr/Wrench";
 import { cleanup, render } from "@testing-library/react";
+import { WrenchIcon } from "../../../components/icons/themedIcons";
 import { DocumentAvatarImage } from "./DocumentAvatarImage";
 
 afterEach(cleanup);

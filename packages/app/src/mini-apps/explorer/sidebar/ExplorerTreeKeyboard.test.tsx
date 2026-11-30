@@ -1,11 +1,10 @@
 import { afterEach, expect, mock, test } from "bun:test";
-import { FolderIcon } from "@phosphor-icons/react/dist/csr/Folder";
-import { UsersIcon } from "@phosphor-icons/react/dist/csr/Users";
 import {
   type ContainerNode,
   syncedContainerDocumentObjectSyncState,
 } from "@tearleads/client-sdk";
 import { cleanup, fireEvent, render } from "@testing-library/react";
+import { FolderIcon, UsersIcon } from "../../../components/icons/themedIcons";
 import { MiniAppSectionNavigation } from "../../../components/mini-app/MiniAppSectionNavigation";
 import { SharedWithMeTable } from "../../shared-with-me/list/SharedWithMeTable";
 import type {

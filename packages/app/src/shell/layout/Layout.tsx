@@ -19,6 +19,7 @@ import {
   AppFeatureFlagsProvider,
   useAppFeatureFlags,
 } from "../../providers/feature-flags/AppFeatureFlagsProvider";
+import { IconPackProvider } from "../../theme/IconPackProvider";
 import { ThemeProvider } from "../../theme/ThemeProvider";
 import { WallpaperProvider } from "../../theme/WallpaperProvider";
 import { TRAY_APPS } from "../../tray-apps/registry";
@@ -177,29 +178,31 @@ function FeatureFlaggedWorkspaceLayout({ hostConfig }: LayoutProps) {
 export function Layout({ hostConfig }: LayoutProps) {
   return (
     <ThemeProvider themes={hostConfig.profile.themes}>
-      <WallpaperProvider>
-        <StartMenuPreferencesProvider
-          definition={MINI_APP_LAUNCHER}
-          storageKey="tearleads.startMenu.visibility"
-        >
-          <SystemTrayProvider
-            definition={TRAY_APPS}
-            storageKey={TRAY_DISABLED_APPS_STORAGE_KEY}
+      <IconPackProvider>
+        <WallpaperProvider>
+          <StartMenuPreferencesProvider
+            definition={MINI_APP_LAUNCHER}
+            storageKey="tearleads.startMenu.visibility"
           >
-            <KeyboardShortcutsProvider definition={APP_KEYBOARD_SHORTCUTS}>
-              <NavigationModeOverrideProvider
-                storageKey={NAVIGATION_MODE_STORAGE_KEY}
-              >
-                <DeveloperModeProvider>
-                  <AppFeatureFlagsProvider>
-                    <FeatureFlaggedWorkspaceLayout hostConfig={hostConfig} />
-                  </AppFeatureFlagsProvider>
-                </DeveloperModeProvider>
-              </NavigationModeOverrideProvider>
-            </KeyboardShortcutsProvider>
-          </SystemTrayProvider>
-        </StartMenuPreferencesProvider>
-      </WallpaperProvider>
+            <SystemTrayProvider
+              definition={TRAY_APPS}
+              storageKey={TRAY_DISABLED_APPS_STORAGE_KEY}
+            >
+              <KeyboardShortcutsProvider definition={APP_KEYBOARD_SHORTCUTS}>
+                <NavigationModeOverrideProvider
+                  storageKey={NAVIGATION_MODE_STORAGE_KEY}
+                >
+                  <DeveloperModeProvider>
+                    <AppFeatureFlagsProvider>
+                      <FeatureFlaggedWorkspaceLayout hostConfig={hostConfig} />
+                    </AppFeatureFlagsProvider>
+                  </DeveloperModeProvider>
+                </NavigationModeOverrideProvider>
+              </KeyboardShortcutsProvider>
+            </SystemTrayProvider>
+          </StartMenuPreferencesProvider>
+        </WallpaperProvider>
+      </IconPackProvider>
     </ThemeProvider>
   );
 }

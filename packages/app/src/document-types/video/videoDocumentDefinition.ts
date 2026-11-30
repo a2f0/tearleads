@@ -1,4 +1,4 @@
-import { FileVideoIcon } from "@phosphor-icons/react/dist/csr/FileVideo";
+import { FileVideoIcon } from "../../components/icons/themedIcons";
 import {
   createFileDocumentType,
   readVideoDocumentFieldsFromRecord,

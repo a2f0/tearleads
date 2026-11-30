@@ -159,7 +159,7 @@ test("explorer store moves a folder into a system-slot (Trash) container", async
       parentId: "root-container",
       metadataDocumentId: null,
       name: "Trash",
-      icon: "trash",
+      icon: "theme:trash",
       systemSlot: "sys_v1_bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
     });
     await saveContainer(runtime.infra.execSql, {

@@ -1,9 +1,9 @@
-import { TrashIcon } from "@phosphor-icons/react/dist/csr/Trash";
 import type {
   DocumentAttachment,
   DocumentAttachmentStatus,
 } from "@tearleads/client-sdk";
 import { type ChangeEvent, useId, useRef } from "react";
+import { TrashIcon } from "../../components/icons/themedIcons";
 import { formatByteLength } from "../../utils/formatByteLength";
 import { AttachmentActionButton } from "./AttachmentActionButton";
 import {

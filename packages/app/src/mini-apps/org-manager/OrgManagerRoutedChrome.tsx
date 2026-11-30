@@ -1,10 +1,12 @@
-import { UserPlusIcon } from "@phosphor-icons/react/dist/csr/UserPlus";
-import { UsersThreeIcon } from "@phosphor-icons/react/dist/csr/UsersThree";
 import {
   useWindowTitleBarAction,
   useWindowToolbarReservation,
 } from "@tearleads/windowing";
 import { useMemo } from "react";
+import {
+  UserPlusIcon,
+  UsersThreeIcon,
+} from "../../components/icons/themedIcons";
 import { useMiniAppDetailBackAction } from "../../components/mini-app/useMiniAppDetailBackAction";
 import { ORG_MANAGER_LABELS } from "./labels";
 import type { OrgManagerView } from "./routes";

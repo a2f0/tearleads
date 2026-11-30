@@ -1,6 +1,6 @@
-import { FolderUserIcon } from "@phosphor-icons/react/dist/csr/FolderUser";
 import { useContextMenuState } from "@tearleads/windowing";
 import { useCallback, useEffect } from "react";
+import { FolderUserIcon } from "../../components/icons/themedIcons";
 import {
   MiniAppRoot,
   MiniAppStatePanel,

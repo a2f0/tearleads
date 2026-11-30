@@ -1,10 +1,10 @@
-import { CertificateIcon } from "@phosphor-icons/react/dist/csr/Certificate";
 import {
   type DocumentFieldValidationIssue,
   readStringDocumentField,
   type StoredDocumentKind,
   type ValidatedDocumentFields,
 } from "@tearleads/client-sdk";
+import { CertificateIcon } from "../../components/icons/themedIcons";
 import {
   addDateOnlyFormatIssue,
   structuredFieldsProjector,

@@ -1,6 +1,3 @@
-import { DownloadSimpleIcon } from "@phosphor-icons/react/dist/csr/DownloadSimple";
-import { TrashIcon } from "@phosphor-icons/react/dist/csr/Trash";
-import { XIcon } from "@phosphor-icons/react/dist/csr/X";
 import type { DocumentAttachment } from "@tearleads/client-sdk";
 // The windowed preview borrows the window manager's own close control and chrome
 // classes so it tracks any change to the floating windows; pull the title-bar /
@@ -14,6 +11,11 @@ import {
 } from "@tearleads/windowing";
 import { type ReactNode, type RefObject, useId, useRef } from "react";
 import { createPortal } from "react-dom";
+import {
+  DownloadSimpleIcon,
+  TrashIcon,
+  XIcon,
+} from "../../components/icons/themedIcons";
 import {
   MiniAppButton,
   MiniAppImageViewer,

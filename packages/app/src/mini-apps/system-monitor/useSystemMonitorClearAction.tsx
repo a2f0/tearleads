@@ -1,6 +1,6 @@
-import { TrashIcon } from "@phosphor-icons/react/dist/csr/Trash";
 import { useWindowTitleBarAction } from "@tearleads/windowing";
 import { useMemo } from "react";
+import { TrashIcon } from "../../components/icons/themedIcons";
 
 // The same trash can Explorer shows for its Trash container.
 const CLEAR_ICON = <TrashIcon aria-hidden size={18} />;

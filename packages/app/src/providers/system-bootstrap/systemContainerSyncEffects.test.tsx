@@ -18,7 +18,7 @@ type RefreshRootLaneOptions = Parameters<
 
 function trashSystemContainer(): UserSystemContainer {
   return {
-    icon: "trash",
+    icon: "theme:trash",
     kind: "trash",
     name: "Trash",
     provisionedAtOrganizationCreation: true,
@@ -28,7 +28,7 @@ function trashSystemContainer(): UserSystemContainer {
 
 function trashNode(): ContainerNode {
   return {
-    icon: "trash",
+    icon: "theme:trash",
     id: "trash-container",
     kind: "container",
     name: "Trash",

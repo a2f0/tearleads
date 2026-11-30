@@ -1,5 +1,5 @@
-import { StarIcon } from "@phosphor-icons/react/dist/csr/Star";
 import { MenuItem } from "@tearleads/windowing";
+import { StarIcon } from "../../../components/icons/themedIcons";
 import {
   type FavoriteTarget,
   useOptionalFavorites,

@@ -1,10 +1,10 @@
-import type { Icon } from "@phosphor-icons/react";
 import type {
   DocumentAttachment,
   DocumentAttachmentUpload,
   DocumentSnapshot,
   DocumentStore,
 } from "@tearleads/client-sdk";
+import type { IconGlyph } from "../../components/icons/iconGlyph";
 import {
   getLatestDocumentAttachmentBySlotId,
   isImageDocumentAttachmentBlob,
@@ -20,7 +20,7 @@ export const AVATAR_PHOTO_FIELD = "avatarPhotoSlotId";
  */
 export interface DocumentPhotoCapability {
   readonly slotId: string;
-  readonly avatarFallbackIcon: Icon;
+  readonly avatarFallbackIcon: IconGlyph;
 }
 
 export function photoCollectionSlot(slotId: string) {

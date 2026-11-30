@@ -1,4 +1,4 @@
-import { WarningIcon } from "@phosphor-icons/react/dist/csr/Warning";
+import { WarningIcon } from "../icons/themedIcons";
 import { classNames } from "./classNames";
 import "./SyncGlyph.css";
 

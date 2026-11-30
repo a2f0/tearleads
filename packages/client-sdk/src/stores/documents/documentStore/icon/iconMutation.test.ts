@@ -72,17 +72,19 @@ test("setDocumentStoreIcon persists custom icons, projects them, and clears meta
     const initialPending = (await listPendingUpdates(state)).length;
 
     expect(state.snapshot.icon).toBeNull();
-    expect(await setDocumentStoreIcon(state, noop, "rocket-launch")).toBe(true);
-    expect(state.snapshot.icon).toBe("rocket-launch");
+    expect(
+      await setDocumentStoreIcon(state, noop, "phosphor:rocket-launch"),
+    ).toBe(true);
+    expect(state.snapshot.icon).toBe("phosphor:rocket-launch");
     expect(state.unsavedLocalEdits).toBe(false);
-    expect(emitted.at(-1)?.icon).toBe("rocket-launch");
+    expect(emitted.at(-1)?.icon).toBe("phosphor:rocket-launch");
     expect((await listPendingUpdates(state)).length).toBe(initialPending + 1);
 
     // Repeating the same icon enqueues nothing extra.
     const afterSetPending = (await listPendingUpdates(state)).length;
-    expect(await setDocumentStoreIcon(state, noop, "  rocket-launch ")).toBe(
-      true,
-    );
+    expect(
+      await setDocumentStoreIcon(state, noop, "  phosphor:rocket-launch "),
+    ).toBe(true);
     expect((await listPendingUpdates(state)).length).toBe(afterSetPending);
 
     // Queries and document info project the custom icon from SQLite.
@@ -90,7 +92,7 @@ test("setDocumentStoreIcon persists custom icons, projects them, and clears meta
       infra: { execSql },
     });
     const summary = await queries.loadDocumentSummary("note-icon");
-    expect(summary?.icon).toBe("rocket-launch");
+    expect(summary?.icon).toBe("phosphor:rocket-launch");
     const info = await loadDocumentInfo({
       apiClient: {
         getDocumentEditAttribution: async () => null,
@@ -103,7 +105,7 @@ test("setDocumentStoreIcon persists custom icons, projects them, and clears meta
       remoteInfoMode: "never",
       reportSecurityIncident: async () => undefined,
     });
-    expect(info.local.icon).toBe("rocket-launch");
+    expect(info.local.icon).toBe("phosphor:rocket-launch");
 
     // Reopening from durable SQLite history restores the custom icon.
     const reopened = await openStore(
@@ -111,7 +113,7 @@ test("setDocumentStoreIcon persists custom icons, projects them, and clears meta
       "note-icon",
       sqlDocumentsPersistence,
     );
-    expect(reopened.snapshot.icon).toBe("rocket-launch");
+    expect(reopened.snapshot.icon).toBe("phosphor:rocket-launch");
 
     // Clearing the icon deletes the CRDT metadata key and nulls the projection.
     expect(await setDocumentStoreIcon(reopened, noop, null)).toBe(true);
@@ -131,7 +133,7 @@ test("setDocumentStoreIcon refuses when read-only or when stillCurrent returns f
     );
 
     expect(
-      await setDocumentStoreIcon(state, noop, "star", {
+      await setDocumentStoreIcon(state, noop, "phosphor:star", {
         stillCurrent: () => false,
       }),
     ).toBe(false);
@@ -140,7 +142,9 @@ test("setDocumentStoreIcon refuses when read-only or when stillCurrent returns f
     if (state.record) {
       state.record = { ...state.record, effectiveAccessLevel: "read" };
     }
-    expect(await setDocumentStoreIcon(state, noop, "star")).toBe(false);
+    expect(await setDocumentStoreIcon(state, noop, "phosphor:star")).toBe(
+      false,
+    );
     expect(state.snapshot.icon).toBeNull();
   });
 });
@@ -155,19 +159,21 @@ test("unrelated text writes preserve an existing custom icon across projection a
       "Launch plan\nInitial body",
     );
 
-    expect(await setDocumentStoreIcon(state, noop, "rocket-launch")).toBe(true);
-    expect(state.snapshot.icon).toBe("rocket-launch");
+    expect(
+      await setDocumentStoreIcon(state, noop, "phosphor:rocket-launch"),
+    ).toBe(true);
+    expect(state.snapshot.icon).toBe("phosphor:rocket-launch");
 
     // An ordinary text edit (which omits patch.icon) must preserve the stored icon.
     await setDocumentText(state, noop, "Launch plan\nUpdated body after icon");
     await state.writeChain;
 
-    expect(state.snapshot.icon).toBe("rocket-launch");
+    expect(state.snapshot.icon).toBe("phosphor:rocket-launch");
     const queries = createContainerDocumentQueriesFromRuntime({
       infra: { execSql },
     });
     expect((await queries.loadDocumentSummary("note-preserve"))?.icon).toBe(
-      "rocket-launch",
+      "phosphor:rocket-launch",
     );
     await backfillDocumentSearchIndex(execSql);
     const search = await searchLocalDocuments({
@@ -176,7 +182,7 @@ test("unrelated text writes preserve an existing custom icon across projection a
       scope: { kind: "global" },
     });
     expect(search.rows).toHaveLength(1);
-    expect(search.rows[0]?.icon).toBe("rocket-launch");
+    expect(search.rows[0]?.icon).toBe("phosphor:rocket-launch");
     const items = await queries.listContainerItemWindow({
       containerId: "container",
       limit: 10,
@@ -184,7 +190,7 @@ test("unrelated text writes preserve an existing custom icon across projection a
       sort: { direction: "asc", key: "name" },
     });
     const docRow = items.rows.find((row) => row.itemKind === "document");
-    expect(docRow?.icon).toBe("rocket-launch");
+    expect(docRow?.icon).toBe("phosphor:rocket-launch");
   });
 });
 
@@ -208,7 +214,7 @@ test("pulled peer updates setting and clearing metadata.icon update SQLite proje
       const baseVersion = encodeVersionVector(peerDoc);
 
       // Peer device sets a custom icon and exports the Loro delta.
-      expect(writeStoredDocumentIcon(peerDoc, "star")).toBe(true);
+      expect(writeStoredDocumentIcon(peerDoc, "phosphor:star")).toBe(true);
       peerDoc.commit();
       const setIconDelta = exportUpdatesSince(peerDoc, baseVersion);
 
@@ -220,12 +226,12 @@ test("pulled peer updates setting and clearing metadata.icon update SQLite proje
       }
       await persistDocument(state, localDoc, {}, {}, setGeneration);
 
-      expect(state.snapshot.icon).toBe("star");
+      expect(state.snapshot.icon).toBe("phosphor:star");
       const queries = createContainerDocumentQueriesFromRuntime({
         infra: { execSql },
       });
       expect((await queries.loadDocumentSummary("note-peer-sync"))?.icon).toBe(
-        "star",
+        "phosphor:star",
       );
       await backfillDocumentSearchIndex(execSql);
       const afterSetSearch = await searchLocalDocuments({
@@ -233,7 +239,7 @@ test("pulled peer updates setting and clearing metadata.icon update SQLite proje
         query: "Orbital",
         scope: { kind: "global" },
       });
-      expect(afterSetSearch.rows[0]?.icon).toBe("star");
+      expect(afterSetSearch.rows[0]?.icon).toBe("phosphor:star");
 
       // Peer device clears the icon back to default (deletes metadata.icon).
       const afterSetVersion = encodeVersionVector(peerDoc);

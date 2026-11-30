@@ -1,8 +1,10 @@
-import { ArrowSquareOutIcon } from "@phosphor-icons/react/dist/csr/ArrowSquareOut";
-import { FolderOpenIcon } from "@phosphor-icons/react/dist/csr/FolderOpen";
-import { MagnifyingGlassIcon } from "@phosphor-icons/react/dist/csr/MagnifyingGlass";
 import type { DocumentSearchResultRow } from "@tearleads/client-sdk";
 import { Menu, MenuItem, type MenuPosition } from "@tearleads/windowing";
+import {
+  ArrowSquareOutIcon,
+  FolderOpenIcon,
+  MagnifyingGlassIcon,
+} from "../../../components/icons/themedIcons";
 import { SEARCH_LABELS } from "../labels";
 
 export function SearchContextMenu(params: {

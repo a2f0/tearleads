@@ -300,7 +300,7 @@ test("system-container promotion stops when icon persistence observes deletion",
     syncAgent,
     SYSTEM_SLOT,
     "Contacts",
-    { icon: "contacts" },
+    { icon: "theme:address-book" },
   );
 
   expect(ensured).toBeNull();

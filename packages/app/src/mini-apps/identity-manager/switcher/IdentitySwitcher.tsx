@@ -1,6 +1,8 @@
-import { IdentificationCardIcon } from "@phosphor-icons/react/dist/csr/IdentificationCard";
-import { PlusIcon } from "@phosphor-icons/react/dist/csr/Plus";
 import { useMemo } from "react";
+import {
+  IdentificationCardIcon,
+  PlusIcon,
+} from "../../../components/icons/themedIcons";
 import { MiniAppSelectMenu } from "../../../components/mini-app/controls/MiniAppSelectMenu";
 import { MiniAppStatus } from "../../../components/mini-app/MiniAppLayout";
 import { compactIdentifier } from "../sessions/IdentityManagerSessionDisplay";

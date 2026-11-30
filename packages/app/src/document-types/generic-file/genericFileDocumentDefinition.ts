@@ -1,4 +1,4 @@
-import { FileIcon } from "@phosphor-icons/react/dist/csr/File";
+import { FileIcon } from "../../components/icons/themedIcons";
 import {
   createFileDocumentType,
   readFileDocumentFieldsFromRecord,

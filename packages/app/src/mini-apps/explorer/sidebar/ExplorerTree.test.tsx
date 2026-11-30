@@ -10,12 +10,12 @@ import {
 
 afterEach(cleanup);
 
-test("explorer sidebar renders configured Phosphor icons for containers", async () => {
+test("explorer sidebar renders configured icons for containers", async () => {
   const childNodes: ContainerNode[] = [
     rootNode,
     {
       id: "child-container",
-      icon: "folder",
+      icon: null,
       kind: "container",
       name: "Child",
       organizationId: "org-1",
@@ -24,7 +24,7 @@ test("explorer sidebar renders configured Phosphor icons for containers", async 
     },
     {
       id: "trash-container",
-      icon: "trash",
+      icon: "theme:trash",
       kind: "container",
       name: "Trash",
       organizationId: "org-1",
@@ -40,13 +40,13 @@ test("explorer sidebar renders configured Phosphor icons for containers", async 
 
   const childButton = await view.findByRole("button", { name: "Child" });
   const childIcon = childButton.querySelector(".explorer-folder-icon");
-  expect(childIcon?.getAttribute("data-container-icon")).toBe("folder");
+  expect(childIcon?.getAttribute("data-container-icon")).toBeNull();
   expect(childIcon?.getAttribute("data-icon")).toBe("folder");
 
   const trashButton = await view.findByRole("button", { name: "Trash" });
   const trashIcon = trashButton.querySelector(".explorer-folder-icon");
-  expect(trashIcon?.getAttribute("data-container-icon")).toBe("trash");
-  expect(trashIcon?.getAttribute("data-icon")).toBe("trash");
+  expect(trashIcon?.getAttribute("data-container-icon")).toBe("theme:trash");
+  expect(trashIcon?.getAttribute("data-icon")).toBe("theme:trash");
 
   view.unmount();
 

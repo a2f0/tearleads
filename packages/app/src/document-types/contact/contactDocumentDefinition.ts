@@ -1,5 +1,3 @@
-import { AddressBookIcon } from "@phosphor-icons/react/dist/csr/AddressBook";
-import { UserIcon } from "@phosphor-icons/react/dist/csr/User";
 import {
   DOCUMENT_SEARCH_MAX_ATTACHMENT_CHARS,
   DOCUMENT_SEARCH_MAX_STRUCTURED_CHARS,
@@ -11,6 +9,7 @@ import {
   type StoredDocumentKind,
   type ValidatedDocumentFields,
 } from "@tearleads/client-sdk";
+import { AddressBookIcon, UserIcon } from "../../components/icons/themedIcons";
 import { structuredFieldsProjector } from "../shared/documentFieldUtils";
 import type { DocumentPhotoCapability } from "../shared/documentPhotos";
 import type { AppDocumentProjectorDefinition } from "../types";

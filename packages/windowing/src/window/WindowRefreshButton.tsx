@@ -1,5 +1,5 @@
-import { ArrowsClockwiseIcon } from "@phosphor-icons/react/dist/csr/ArrowsClockwise";
 import { useEffect } from "react";
+import { useWindowingIcons } from "../icons/WindowingIcons";
 import "./WindowRefreshButton.css";
 import { Menu } from "../menu/Menu";
 import { MenuItem } from "../menu/MenuItem";
@@ -24,6 +24,7 @@ export function WindowRefreshButton({
   className: string;
   item: WindowRefreshMenuItem;
 }) {
+  const { refresh: RefreshIcon } = useWindowingIcons();
   const cancel = item.onCancel;
   const { closeContextMenu, contextMenu, openContextMenu } =
     useContextMenuState<"cancel">();
@@ -54,7 +55,7 @@ export function WindowRefreshButton({
         {item.refreshing ? (
           <RefreshSpinner />
         ) : (
-          <ArrowsClockwiseIcon aria-hidden size={18} />
+          <RefreshIcon aria-hidden size={18} />
         )}
       </button>
       {contextMenu && cancel && (

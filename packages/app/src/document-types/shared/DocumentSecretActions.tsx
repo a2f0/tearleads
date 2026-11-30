@@ -1,5 +1,4 @@
-import { EyeIcon } from "@phosphor-icons/react/dist/csr/Eye";
-import { EyeSlashIcon } from "@phosphor-icons/react/dist/csr/EyeSlash";
+import { EyeIcon, EyeSlashIcon } from "../../components/icons/themedIcons";
 import {
   MiniAppButton,
   MiniAppClipboardButton,

@@ -1,7 +1,7 @@
-import { EyeSlashIcon } from "@phosphor-icons/react/dist/csr/EyeSlash";
 import { type FormEvent, useState } from "react";
 import { RECOVERY_KEY_BACKUP_COPY } from "../../../identity/accountBootstrapPhase";
 import { useIdentity } from "../../../providers/identity/IdentityProvider";
+import { EyeSlashIcon } from "../../icons/themedIcons";
 import { MiniAppButton, MiniAppStatus } from "../../mini-app/MiniAppLayout";
 import {
   isPhraseConfirmed,

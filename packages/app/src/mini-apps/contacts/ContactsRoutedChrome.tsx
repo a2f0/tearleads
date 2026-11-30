@@ -1,9 +1,9 @@
-import { AddressBookIcon } from "@phosphor-icons/react/dist/csr/AddressBook";
 import {
   useWindowTitleBarAction,
   useWindowToolbarReservation,
 } from "@tearleads/windowing";
 import { useMemo } from "react";
+import { AddressBookIcon } from "../../components/icons/themedIcons";
 import { NewContactIcon } from "../shared/newContactIcon";
 import { CONTACTS_LABELS } from "./labels";
 import type { ContactsRoute } from "./routes";

@@ -1,11 +1,11 @@
 import { afterEach, expect, test } from "bun:test";
-import { FileTextIcon } from "@phosphor-icons/react/dist/csr/FileText";
 import type { BlobInfo, BlobInfoInput, BlobStore } from "@tearleads/client-sdk";
 import {
   useWindowTitleBarActions,
   WindowMenuProvider,
 } from "@tearleads/windowing";
 import { act, cleanup, fireEvent, render } from "@testing-library/react";
+import { FileTextIcon } from "../../../../components/icons/themedIcons";
 import { BLOB_LIST_LABELS } from "../../../shared/blob-pick/blob-list/blobListLabels";
 import { ExplorerBlobBrowserPanel } from "./ExplorerBlobBrowserPanel";
 

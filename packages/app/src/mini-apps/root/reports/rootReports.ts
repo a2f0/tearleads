@@ -1,13 +1,15 @@
-import type { Icon } from "@phosphor-icons/react";
-import { ChartPieSliceIcon } from "@phosphor-icons/react/dist/csr/ChartPieSlice";
-import { HeartbeatIcon } from "@phosphor-icons/react/dist/csr/Heartbeat";
-import { TrashSimpleIcon } from "@phosphor-icons/react/dist/csr/TrashSimple";
-import { WebhooksLogoIcon } from "@phosphor-icons/react/dist/csr/WebhooksLogo";
+import type { IconGlyph } from "../../../components/icons/iconGlyph";
+import {
+  ChartPieSliceIcon,
+  HeartbeatIcon,
+  TrashSimpleIcon,
+  WebhooksLogoIcon,
+} from "../../../components/icons/themedIcons";
 import { ROOT_REPORT_IDS, type RootReportId } from "../routes";
 
 export interface RootReport {
   readonly description: string;
-  readonly icon: Icon;
+  readonly icon: IconGlyph;
   readonly id: RootReportId;
   readonly label: string;
 }

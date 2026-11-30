@@ -1,4 +1,3 @@
-import { FileCodeIcon } from "@phosphor-icons/react/dist/csr/FileCode";
 import type { ENV_FILE_DOCUMENT_KIND as SDK_ENV_FILE_DOCUMENT_KIND } from "@tearleads/client-sdk";
 import {
   DOCUMENT_SEARCH_MAX_ATTACHMENT_CHARS,
@@ -13,6 +12,7 @@ import {
   joinDocumentSearchParts,
   readStringDocumentField,
 } from "@tearleads/client-sdk";
+import { FileCodeIcon } from "../../components/icons/themedIcons";
 import type { AppDocumentProjectorDefinition } from "../types";
 
 // Module-scope code must not read SDK values: in the Bun dev bundle the SDK

@@ -1,4 +1,3 @@
-import { CreditCardIcon } from "@phosphor-icons/react/dist/csr/CreditCard";
 import {
   DOCUMENT_SEARCH_MAX_ATTACHMENT_CHARS,
   DOCUMENT_SEARCH_MAX_STRUCTURED_CHARS,
@@ -10,6 +9,7 @@ import {
   type StoredDocumentKind,
   type ValidatedDocumentFields,
 } from "@tearleads/client-sdk";
+import { CreditCardIcon } from "../../components/icons/themedIcons";
 import {
   addFormatIssue,
   structuredFieldsProjector,

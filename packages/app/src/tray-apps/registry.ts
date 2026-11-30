@@ -1,10 +1,12 @@
-import { CloudCheckIcon } from "@phosphor-icons/react/dist/csr/CloudCheck";
-import { KeyboardIcon } from "@phosphor-icons/react/dist/csr/Keyboard";
-import { LayoutIcon } from "@phosphor-icons/react/dist/csr/Layout";
-import { QrCodeIcon } from "@phosphor-icons/react/dist/csr/QrCode";
-import { WifiHighIcon } from "@phosphor-icons/react/dist/csr/WifiHigh";
 import type { SystemTrayDefinition } from "@tearleads/windowing";
-import { ThemeInvertIcon } from "@tearleads/windowing/theme";
+import {
+  CloudCheckIcon,
+  KeyboardIcon,
+  LayoutIcon,
+  QrCodeIcon,
+  ThemeInvertIcon,
+  WifiHighIcon,
+} from "../components/icons/themedIcons";
 import { KeyboardShortcutsTrayApp } from "./keyboard-shortcuts/KeyboardShortcutsTrayApp";
 import { NavigationModeTrayApp } from "./navigation-mode/NavigationModeTrayApp";
 import { NetworkControlTrayApp } from "./network-control/NetworkControlTrayApp";

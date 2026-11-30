@@ -1,7 +1,9 @@
-import { BuildingsIcon } from "@phosphor-icons/react/dist/csr/Buildings";
-import { ChartBarIcon } from "@phosphor-icons/react/dist/csr/ChartBar";
-import { ClipboardTextIcon } from "@phosphor-icons/react/dist/csr/ClipboardText";
-import { UsersThreeIcon } from "@phosphor-icons/react/dist/csr/UsersThree";
+import {
+  BuildingsIcon,
+  ChartBarIcon,
+  ClipboardTextIcon,
+  UsersThreeIcon,
+} from "../../components/icons/themedIcons";
 import type { MiniAppSection } from "../../components/mini-app/MiniAppSectionNavigation";
 import type { RootView } from "./routes";
 

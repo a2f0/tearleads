@@ -1,5 +1,4 @@
-import { CheckIcon } from "@phosphor-icons/react/dist/csr/Check";
-import { ClipboardIcon } from "@phosphor-icons/react/dist/csr/Clipboard";
+import { CheckIcon, ClipboardIcon } from "../../icons/themedIcons";
 import { CLIPBOARD_COPIED_TITLE, useClipboardCopy } from "./MiniAppButton";
 import "./MiniAppCopyValue.css";
 

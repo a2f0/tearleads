@@ -1,10 +1,10 @@
-import { SealCheckIcon } from "@phosphor-icons/react/dist/csr/SealCheck";
 import {
   type DocumentFieldValidationIssue,
   readStringDocumentField,
   type StoredDocumentKind,
   type ValidatedDocumentFields,
 } from "@tearleads/client-sdk";
+import { SealCheckIcon } from "../../components/icons/themedIcons";
 import type { DocumentAttachmentSlot } from "../shared/documentAttachmentUtils";
 import {
   type DocumentFieldOption,

@@ -1,6 +1,5 @@
-import { PlusIcon } from "@phosphor-icons/react/dist/csr/Plus";
-import { TrashIcon } from "@phosphor-icons/react/dist/csr/Trash";
 import { useId } from "react";
+import { PlusIcon, TrashIcon } from "../../components/icons/themedIcons";
 import { MiniAppInfoSection } from "../../components/mini-app/layout/MiniAppSection";
 import {
   MiniAppButton,

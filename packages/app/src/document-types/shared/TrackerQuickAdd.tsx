@@ -1,7 +1,5 @@
-import { CheckIcon } from "@phosphor-icons/react/dist/csr/Check";
-import { PlusIcon } from "@phosphor-icons/react/dist/csr/Plus";
-import { XIcon } from "@phosphor-icons/react/dist/csr/X";
 import { type FormEvent, type ReactNode, useState } from "react";
+import { CheckIcon, PlusIcon, XIcon } from "../../components/icons/themedIcons";
 import { MiniAppButton } from "../../components/mini-app/MiniAppLayout";
 import { classNames } from "../../components/shared/classNames";
 import { useClearPendingOnUnmount } from "./usePendingTrackerEntry";

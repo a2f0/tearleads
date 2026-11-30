@@ -1,5 +1,3 @@
-import { CheckIcon } from "@phosphor-icons/react/dist/csr/Check";
-import { PencilSimpleIcon } from "@phosphor-icons/react/dist/csr/PencilSimple";
 import type {
   OrganizationContainerGrant,
   OrganizationGroupSummary,
@@ -7,6 +5,10 @@ import type {
 } from "@tearleads/client-sdk";
 import { useWindowTitleBarAction } from "@tearleads/windowing";
 import { useEffect, useId, useMemo, useState } from "react";
+import {
+  CheckIcon,
+  PencilSimpleIcon,
+} from "../../../components/icons/themedIcons";
 import {
   MiniAppActions,
   MiniAppHeader,

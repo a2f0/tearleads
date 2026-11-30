@@ -1,13 +1,15 @@
-import { ArrowsOutCardinalIcon } from "@phosphor-icons/react/dist/csr/ArrowsOutCardinal";
-import { ClockCounterClockwiseIcon } from "@phosphor-icons/react/dist/csr/ClockCounterClockwise";
-import { FilePlusIcon } from "@phosphor-icons/react/dist/csr/FilePlus";
-import { FolderPlusIcon } from "@phosphor-icons/react/dist/csr/FolderPlus";
-import { InfoIcon } from "@phosphor-icons/react/dist/csr/Info";
-import { LinkSimpleIcon } from "@phosphor-icons/react/dist/csr/LinkSimple";
-import { MagnifyingGlassIcon } from "@phosphor-icons/react/dist/csr/MagnifyingGlass";
-import { UploadSimpleIcon } from "@phosphor-icons/react/dist/csr/UploadSimple";
 import { useWindowTitleBarAction } from "@tearleads/windowing";
 import { useMemo } from "react";
+import {
+  ArrowsOutCardinalIcon,
+  ClockCounterClockwiseIcon,
+  FilePlusIcon,
+  FolderPlusIcon,
+  InfoIcon,
+  LinkSimpleIcon,
+  MagnifyingGlassIcon,
+  UploadSimpleIcon,
+} from "../../components/icons/themedIcons";
 import { useMiniAppDetailBackAction } from "../../components/mini-app/useMiniAppDetailBackAction";
 import { chromeOwnsRouteBackedDetailBack } from "../../navigation/routeBackedDetailBack";
 import { isExplorerOrphanedDocumentsId } from "../../stores/explorer/orphanedDocuments";

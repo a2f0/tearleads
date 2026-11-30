@@ -1,4 +1,3 @@
-import { SignInIcon } from "@phosphor-icons/react/dist/csr/SignIn";
 import { useAutoProvisioningStatus } from "../../identity/autoProvisioningStatus";
 import { useAccountBootstrapProgress } from "../../identity/useAccountBootstrapProgress";
 import {
@@ -7,6 +6,7 @@ import {
 } from "../../identity/useAuthenticateAction";
 import { useDatabase } from "../../providers/db/DatabaseProvider";
 import { useIdentity } from "../../providers/identity/IdentityProvider";
+import { SignInIcon } from "../icons/themedIcons";
 import {
   MiniAppButton,
   MiniAppStatePanel,

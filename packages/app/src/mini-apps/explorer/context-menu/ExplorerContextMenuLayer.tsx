@@ -1,17 +1,19 @@
-import type { Icon } from "@phosphor-icons/react";
-import { AddressBookIcon } from "@phosphor-icons/react/dist/csr/AddressBook";
-import { ArrowsOutCardinalIcon } from "@phosphor-icons/react/dist/csr/ArrowsOutCardinal";
-import { DownloadSimpleIcon } from "@phosphor-icons/react/dist/csr/DownloadSimple";
-import { FilePlusIcon } from "@phosphor-icons/react/dist/csr/FilePlus";
-import { FolderPlusIcon } from "@phosphor-icons/react/dist/csr/FolderPlus";
-import { InfoIcon } from "@phosphor-icons/react/dist/csr/Info";
-import { LinkSimpleIcon } from "@phosphor-icons/react/dist/csr/LinkSimple";
-import { MagnifyingGlassIcon } from "@phosphor-icons/react/dist/csr/MagnifyingGlass";
-import { PencilSimpleIcon } from "@phosphor-icons/react/dist/csr/PencilSimple";
-import { TrashIcon } from "@phosphor-icons/react/dist/csr/Trash";
-import { UploadSimpleIcon } from "@phosphor-icons/react/dist/csr/UploadSimple";
-import { WarningCircleIcon } from "@phosphor-icons/react/dist/csr/WarningCircle";
 import { Menu, MenuItem } from "@tearleads/windowing";
+import type { IconGlyph } from "../../../components/icons/iconGlyph";
+import {
+  AddressBookIcon,
+  ArrowsOutCardinalIcon,
+  DownloadSimpleIcon,
+  FilePlusIcon,
+  FolderPlusIcon,
+  InfoIcon,
+  LinkSimpleIcon,
+  MagnifyingGlassIcon,
+  PencilSimpleIcon,
+  TrashIcon,
+  UploadSimpleIcon,
+  WarningCircleIcon,
+} from "../../../components/icons/themedIcons";
 import { CopyIdentityLinkMenuItem } from "../../../components/identity/CopyIdentityLinkMenuItem";
 import { DiagnosticMenuItem } from "../../../components/shared/DiagnosticMenuItem";
 import type { DiagnosticAction } from "../../../host/AppDiagnostics";
@@ -232,7 +234,7 @@ function ExplorerContactsContainerContextMenu(
 function ExplorerOptionalMenuItem(params: {
   closeContextMenu: () => void;
   disabled: boolean;
-  icon: Icon;
+  icon: IconGlyph;
   label: string;
   onSelect: () => void;
   diagnosticAction: DiagnosticAction;

@@ -1,4 +1,3 @@
-import { KeyIcon } from "@phosphor-icons/react/dist/csr/Key";
 import {
   DOCUMENT_SEARCH_MAX_ATTACHMENT_CHARS,
   DOCUMENT_SEARCH_MAX_STRUCTURED_CHARS,
@@ -13,6 +12,7 @@ import {
   type StoredDocumentKind,
   type ValidatedDocumentFields,
 } from "@tearleads/client-sdk";
+import { KeyIcon } from "../../components/icons/themedIcons";
 import {
   addDateOnlyFormatIssue,
   structuredFieldsProjector,

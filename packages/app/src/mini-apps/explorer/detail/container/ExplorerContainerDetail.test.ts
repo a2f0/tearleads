@@ -66,7 +66,7 @@ function mockRoutedLayoutTier(tier: "mobile" | "tablet") {
 
 const trashRow: ContainerItemRow = {
   createdAt: null,
-  icon: "trash",
+  icon: "theme:trash",
   id: "trash-container",
   itemKind: "container",
   name: "Trash",
@@ -468,8 +468,8 @@ test("container item table renders configured container icons", () => {
     .querySelector(".explorer-item-icon");
 
   expect(archiveIcon?.getAttribute("data-icon")).toBe("folder");
-  expect(trashIcon?.getAttribute("data-container-icon")).toBe("trash");
-  expect(trashIcon?.getAttribute("data-icon")).toBe("trash");
+  expect(trashIcon?.getAttribute("data-container-icon")).toBe("theme:trash");
+  expect(trashIcon?.getAttribute("data-icon")).toBe("theme:trash");
 });
 
 test("container item table navigates when an item row is clicked", () => {

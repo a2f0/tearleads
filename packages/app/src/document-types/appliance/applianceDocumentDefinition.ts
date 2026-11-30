@@ -1,5 +1,5 @@
-import { WashingMachineIcon } from "@phosphor-icons/react/dist/csr/WashingMachine";
 import type { StoredDocumentKind } from "@tearleads/client-sdk";
+import { WashingMachineIcon } from "../../components/icons/themedIcons";
 import type { DocumentFieldOption } from "../shared/documentFieldOptions";
 import { createEquipmentDocumentType } from "../shared/equipmentDocumentDefinition";
 

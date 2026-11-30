@@ -1,4 +1,3 @@
-import { FilePdfIcon } from "@phosphor-icons/react/dist/csr/FilePdf";
 import {
   type BlobStore,
   type DocumentAttachment,
@@ -13,6 +12,7 @@ import {
   useReducer,
   useRef,
 } from "react";
+import { FilePdfIcon } from "../../components/icons/themedIcons";
 import { MiniAppStatus } from "../../components/mini-app/MiniAppLayout";
 import type { FileViewer } from "../../host/FileViewer";
 import {

@@ -1,10 +1,10 @@
-import { MagnifyingGlassIcon } from "@phosphor-icons/react/dist/csr/MagnifyingGlass";
 import type { DocumentSearchResultRow } from "@tearleads/client-sdk";
 import {
   useContextMenuState,
   useMiniAppRouteSegments,
 } from "@tearleads/windowing";
 import { type MouseEvent, type Ref, useEffect, useRef, useState } from "react";
+import { MagnifyingGlassIcon } from "../../components/icons/themedIcons";
 import {
   getMiniAppItemGridColumns,
   getMiniAppItemGridItemWindow,

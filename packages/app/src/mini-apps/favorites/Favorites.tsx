@@ -1,4 +1,3 @@
-import { StarIcon } from "@phosphor-icons/react/dist/csr/Star";
 import type {
   ContainerItemRow,
   ContainerItemSort,
@@ -11,6 +10,7 @@ import {
   useMemo,
   useState,
 } from "react";
+import { StarIcon } from "../../components/icons/themedIcons";
 import {
   getMiniAppItemGridColumns,
   getMiniAppItemGridItemWindow,

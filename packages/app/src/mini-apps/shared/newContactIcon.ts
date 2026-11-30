@@ -1,1 +1,1 @@
-export { UserPlusIcon as NewContactIcon } from "@phosphor-icons/react/dist/csr/UserPlus";
+export { UserPlusIcon as NewContactIcon } from "../../components/icons/themedIcons";

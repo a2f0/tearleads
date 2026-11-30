@@ -1,9 +1,9 @@
-import { BracketsCurlyIcon } from "@phosphor-icons/react/dist/csr/BracketsCurly";
 import {
   type DocumentFieldValidationIssue,
   readStringDocumentField,
   type ValidatedDocumentFields,
 } from "@tearleads/client-sdk";
+import { BracketsCurlyIcon } from "../../components/icons/themedIcons";
 import { structuredFieldsProjector } from "../shared/documentFieldUtils";
 import type { AppDocumentProjectorDefinition } from "../types";
 
