@@ -47,10 +47,13 @@ function lockEnding(localFailure: boolean, released: boolean): LockEnding {
   return released ? "released" : "release-failed";
 }
 
+export const RESET_STACKS = ["postgres", "storage", "edge", "website"] as const;
+
 export function refuseOverrides(run: Pick<ResetRun, "root" | "tier">) {
-  for (const stack of ["postgres", "storage"]) {
+  for (const stack of RESET_STACKS) {
     const dir = join(run.root, "terraform/stacks", run.tier, stack);
     if (
+      lstatSync(dir, { throwIfNoEntry: false })?.isDirectory() &&
       readdirSync(dir).some((name) =>
         /(^override|_override)\.tf(\.json)?$/.test(name),
       )
@@ -78,6 +81,10 @@ export class ResetRun {
   private sequence = 0;
   private sha = "";
   private status: Status = "running";
+
+  get sourceSha() {
+    return this.sha;
+  }
 
   constructor(
     readonly root: string,
