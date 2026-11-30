@@ -66,9 +66,9 @@ afterEach(async () => {
 }, MOCK_SERVER_RESET_TIMEOUT_MS);
 
 function hasGroupMember(pane: HTMLElement, userId: string): boolean {
-  return Array.from(pane.querySelectorAll("strong")).some(
-    (element) => element.getAttribute("title") === userId,
-  );
+  return Array.from(
+    pane.querySelectorAll(".org-manager-member-row [title]"),
+  ).some((element) => element.getAttribute("title") === userId);
 }
 
 async function selectGroup(pane: HTMLElement, groupName: string) {
@@ -104,9 +104,9 @@ async function removeGroupMember(
 ) {
   await selectGroup(pane, groupName);
   const member = await waitFor(() => {
-    const entry = Array.from(pane.querySelectorAll("strong")).find(
-      (element) => element.getAttribute("title") === userId,
-    );
+    const entry = Array.from(
+      pane.querySelectorAll(".org-manager-member-row [title]"),
+    ).find((element) => element.getAttribute("title") === userId);
     expect(entry).toBeTruthy();
     return entry;
   });
