@@ -8,12 +8,27 @@ import {
   transitionCalendarDocumentView,
 } from "./calendarDocumentMachine";
 import {
+  type CalendarEventRecord,
   calendarEventDraftToRowFields,
+  compareCalendarEvents,
   createEmptyCalendarEventDraft,
   diffCalendarEventRowFields,
   readCalendarEventFromRow,
   validateCalendarEventDraft,
 } from "./calendarEventFields";
+import { formatCalendarEventSchedule } from "./calendarEventFormat";
+
+function makeRecord(
+  id: string,
+  overrides: Partial<CalendarEventRecord>,
+): CalendarEventRecord {
+  return {
+    ...createEmptyCalendarEventDraft("2026-07-10"),
+    id,
+    title: "Event",
+    ...overrides,
+  };
+}
 
 describe("calendarDocumentProjectorDefinition", () => {
   test("projects calendar metadata, search text, and calendar items", () => {
@@ -140,7 +155,7 @@ describe("calendarDocumentProjectorDefinition", () => {
     expect(fields).toContain("rows[1].startDate");
   });
 
-  test("validates event drafts, diffs only changed cells, and round-trips rows", () => {
+  test("validates event drafts, diffs only changed cells, and sorts events deterministically", () => {
     const empty = createEmptyCalendarEventDraft("2026-07-10");
     expect(validateCalendarEventDraft(empty)).toBe("Enter an event title.");
 
@@ -157,78 +172,190 @@ describe("calendarDocumentProjectorDefinition", () => {
 
     const valid = { ...timed, endTime: "09:30" };
     expect(validateCalendarEventDraft(valid)).toBeNull();
-    const row = {
-      fields: calendarEventDraftToRowFields(valid),
-      id: "ev-1",
-    };
-    expect(readCalendarEventFromRow(row)).toEqual({ ...valid, id: "ev-1" });
+    expect(
+      validateCalendarEventDraft({
+        ...valid,
+        repeat: "weekly",
+        repeatInterval: 1000,
+      }),
+    ).toBe("Repeat interval must be a whole number between 1 and 999.");
 
-    const edited = { ...valid, location: "Room B" };
-    expect(diffCalendarEventRowFields(valid, edited)).toEqual({
-      location: "Room B",
-    });
+    const row = { fields: calendarEventDraftToRowFields(valid), id: "ev-1" };
+    expect(readCalendarEventFromRow(row)).toEqual({ ...valid, id: "ev-1" });
+    expect(
+      diffCalendarEventRowFields(valid, { ...valid, location: "Room B" }),
+    ).toEqual({ location: "Room B" });
     expect(diffCalendarEventRowFields(valid, valid)).toEqual({});
+
+    const unsorted = [
+      makeRecord("e-empty", { startDate: "", title: "Undated" }),
+      makeRecord("e-timed-b", {
+        allDay: false,
+        startDate: "2026-07-10",
+        startTime: "11:00",
+        title: "Lunch",
+      }),
+      makeRecord("e-timed-a", {
+        allDay: false,
+        startDate: "2026-07-10",
+        startTime: "09:00",
+        title: "Standup",
+      }),
+      makeRecord("e-allday-z", { startDate: "2026-07-10", title: "Holiday" }),
+      makeRecord("e-allday-a", { startDate: "2026-07-10", title: "Birthday" }),
+      makeRecord("e-earlier", { startDate: "2026-07-01", title: "Kickoff" }),
+    ];
+    expect(unsorted.sort(compareCalendarEvents).map((item) => item.id)).toEqual(
+      [
+        "e-earlier",
+        "e-allday-a",
+        "e-allday-z",
+        "e-timed-a",
+        "e-timed-b",
+        "e-empty",
+      ],
+    );
+  });
+
+  test("formats event schedules including next occurrence for past recurring events", () => {
+    const pastYearly = makeRecord("anniv", {
+      endDate: "2020-06-15",
+      repeat: "yearly",
+      startDate: "2020-06-15",
+      title: "Anniversary",
+    });
+    expect(formatCalendarEventSchedule(pastYearly, "2026-05-01")).toBe(
+      "2020-06-15 · All day · Next 2026-06-15",
+    );
+
+    const endedSeries = makeRecord("ended", {
+      endDate: "2020-06-15",
+      repeat: "yearly",
+      repeatUntil: "2025-06-15",
+      startDate: "2020-06-15",
+      title: "Ended",
+    });
+    expect(formatCalendarEventSchedule(endedSeries, "2026-05-01")).toBe(
+      "2020-06-15 · All day",
+    );
+
+    const multiDayTimed = makeRecord("conf", {
+      allDay: false,
+      endDate: "2026-08-12",
+      endTime: "17:00",
+      startDate: "2026-08-10",
+      startTime: "09:00",
+      title: "Conference",
+    });
+    expect(formatCalendarEventSchedule(multiDayTimed, "2026-05-01")).toBe(
+      "2026-08-10 – 2026-08-12 · 09:00–17:00",
+    );
   });
 });
 
 describe("calendarDocumentMachine", () => {
-  test("ignores interactive events while locked or confirming delete", () => {
+  test("ignores interactive events while locked or confirming delete, and restores edit on cancel", () => {
     const locked = initialCalendarDocumentViewState(false);
     expect(locked).toEqual({ status: "locked" });
     expect(
-      transitionCalendarDocumentView(locked, { type: "create-opened" }),
+      transitionCalendarDocumentView(locked, {
+        requestId: 1,
+        type: "create-opened",
+      }),
     ).toBe(locked);
     expect(
       transitionCalendarDocumentView(locked, {
         eventId: "e1",
+        requestId: 1,
         type: "edit-opened",
       }),
     ).toBe(locked);
 
-    const confirming = transitionCalendarDocumentView(
-      { eventId: "e1", status: "editing" },
-      { eventId: "e1", type: "delete-requested" },
-    );
-    expect(confirming).toEqual({ eventId: "e1", status: "confirming-delete" });
+    const editing = { eventId: "e1", requestId: 4, status: "editing" } as const;
+    const confirming = transitionCalendarDocumentView(editing, {
+      eventId: "e1",
+      type: "delete-requested",
+    });
+    expect(confirming).toEqual({
+      eventId: "e1",
+      returnRequestId: 4,
+      status: "confirming-delete",
+    });
     expect(
-      transitionCalendarDocumentView(confirming, { type: "create-opened" }),
+      transitionCalendarDocumentView(confirming, {
+        requestId: 5,
+        type: "create-opened",
+      }),
     ).toBe(confirming);
     expect(
       transitionCalendarDocumentView(confirming, {
         eventId: "e2",
+        requestId: 5,
         type: "edit-opened",
       }),
     ).toBe(confirming);
     expect(
-      transitionCalendarDocumentView(confirming, {
-        type: "confirmation-settled",
-      }),
+      transitionCalendarDocumentView(confirming, { type: "delete-cancelled" }),
+    ).toEqual(editing);
+    expect(
+      transitionCalendarDocumentView(confirming, { type: "delete-confirmed" }),
     ).toEqual({ status: "browsing" });
   });
 
-  test("prevents stale create-saved and edit-saved completions from closing another editor", () => {
-    const editingA = transitionCalendarDocumentView(
+  test("rejects stale save completions even when reopened on the same mode or event", () => {
+    // create(1) -> edit(B, 2) -> create(3) -> stale create-saved(1)
+    let state = transitionCalendarDocumentView(
       initialCalendarDocumentViewState(true),
-      { eventId: "a", type: "edit-opened" },
+      { requestId: 1, type: "create-opened" },
     );
-    // User switches to editing B while A's save is still in flight.
-    const editingB = transitionCalendarDocumentView(editingA, {
+    state = transitionCalendarDocumentView(state, {
       eventId: "b",
+      requestId: 2,
+      type: "edit-opened",
+    });
+    state = transitionCalendarDocumentView(state, {
+      requestId: 3,
+      type: "create-opened",
+    });
+    expect(
+      transitionCalendarDocumentView(state, {
+        requestId: 1,
+        type: "create-saved",
+      }),
+    ).toBe(state);
+    expect(
+      transitionCalendarDocumentView(state, {
+        requestId: 3,
+        type: "create-saved",
+      }),
+    ).toEqual({ status: "browsing" });
+
+    // edit(A, 1) -> edit(B, 2) -> edit(A, 3) -> stale edit-saved(A, 1)
+    let editState = transitionCalendarDocumentView(
+      initialCalendarDocumentViewState(true),
+      { eventId: "a", requestId: 1, type: "edit-opened" },
+    );
+    editState = transitionCalendarDocumentView(editState, {
+      eventId: "b",
+      requestId: 2,
+      type: "edit-opened",
+    });
+    editState = transitionCalendarDocumentView(editState, {
+      eventId: "a",
+      requestId: 3,
       type: "edit-opened",
     });
     expect(
-      transitionCalendarDocumentView(editingB, {
+      transitionCalendarDocumentView(editState, {
         eventId: "a",
+        requestId: 1,
         type: "edit-saved",
       }),
-    ).toBe(editingB);
+    ).toBe(editState);
     expect(
-      transitionCalendarDocumentView(editingB, { type: "create-saved" }),
-    ).toBe(editingB);
-    // Only matching B completion closes editing B.
-    expect(
-      transitionCalendarDocumentView(editingB, {
-        eventId: "b",
+      transitionCalendarDocumentView(editState, {
+        eventId: "a",
+        requestId: 3,
         type: "edit-saved",
       }),
     ).toEqual({ status: "browsing" });
@@ -237,17 +364,14 @@ describe("calendarDocumentMachine", () => {
   test("handles editor-closed, peer deletion, and losing write access", () => {
     let state = transitionCalendarDocumentView(
       initialCalendarDocumentViewState(true),
-      { type: "create-opened" },
+      { requestId: 1, type: "create-opened" },
     );
-    expect(state).toEqual({ status: "creating" });
-    expect(
-      transitionCalendarDocumentView(state, { type: "create-saved" }),
-    ).toEqual({ status: "browsing" });
     state = transitionCalendarDocumentView(state, { type: "editor-closed" });
     expect(state).toEqual({ status: "browsing" });
 
     state = transitionCalendarDocumentView(state, {
       eventId: "e1",
+      requestId: 2,
       type: "edit-opened",
     });
     state = transitionCalendarDocumentView(state, {

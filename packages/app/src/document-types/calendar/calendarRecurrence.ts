@@ -125,6 +125,8 @@ function nextCandidateStart(
     case "yearly":
       return addMonthsAnchoredIso(anchorDate, stepIndex * interval * 12);
     case "weekdays": {
+      // A weekdays series anchored on Saturday or Sunday begins on the
+      // following Monday so every expanded occurrence lands on Mon-Fri.
       let firstWeekday = anchorDate;
       while (!isWeekdayIso(firstWeekday)) {
         firstWeekday = addDaysIso(firstWeekday, 1);
@@ -180,6 +182,7 @@ function expandRecurringOccurrences<TItem extends CalendarExpandableItem>(
   rangeStart: string,
   rangeEnd: string,
   keyPrefix: string,
+  limit = MAX_OCCURRENCES_PER_ITEM,
 ): CalendarOccurrence<TItem>[] {
   const interval = Math.max(1, Math.floor(item.repeatInterval));
   const untilBound =
@@ -192,6 +195,7 @@ function expandRecurringOccurrences<TItem extends CalendarExpandableItem>(
     return [];
   }
 
+  const maxResults = Math.max(1, Math.min(limit, MAX_OCCURRENCES_PER_ITEM));
   const exdateSet = new Set(item.exdates);
   const earliestStart = addDaysIso(rangeStart, -durationDays);
   let step = initialStepIndex(item.startDate, earliestStart, repeat, interval);
@@ -218,7 +222,7 @@ function expandRecurringOccurrences<TItem extends CalendarExpandableItem>(
       startDate: occStart,
       startTime: item.startTime,
     });
-    if (results.length >= MAX_OCCURRENCES_PER_ITEM) {
+    if (results.length >= maxResults) {
       break;
     }
   }
@@ -235,6 +239,7 @@ export function expandCalendarOccurrences<TItem extends CalendarExpandableItem>(
   rangeStart: string,
   rangeEnd: string,
   keyPrefix = "",
+  limit?: number | undefined,
 ): CalendarOccurrence<TItem>[] {
   if (
     !isValidIsoCalendarDate(item.startDate) ||
@@ -276,5 +281,6 @@ export function expandCalendarOccurrences<TItem extends CalendarExpandableItem>(
     rangeStart,
     rangeEnd,
     keyPrefix,
+    limit,
   );
 }

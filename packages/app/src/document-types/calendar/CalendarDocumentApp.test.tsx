@@ -102,7 +102,8 @@ test(
       expect(list.textContent).not.toContain("Family Dinner");
     });
 
-    // Add a second event, then delete it via confirmation dialog.
+    // Add a second event, cancel delete to confirm unsaved edits stay intact,
+    // then confirm deletion.
     fireEvent.click(panel.getByRole("button", { name: "New Event" }));
     const secondCreate = within(
       await panel.findByRole("region", { name: "New event" }),
@@ -117,6 +118,22 @@ test(
     await panel.findByRole("button", { name: "Edit Cancel Me" });
 
     fireEvent.click(panel.getByRole("button", { name: "Edit Cancel Me" }));
+    fireEvent.change(panel.getByLabelText("Location"), {
+      target: { value: "Unsaved Draft Location" },
+    });
+    fireEvent.click(panel.getByRole("button", { name: "Delete" }));
+    const firstDialog = within(
+      await within(view.baseElement).findByRole("dialog", {
+        name: "Delete event?",
+      }),
+    );
+    fireEvent.click(firstDialog.getByRole("button", { name: "Cancel" }));
+    const locationInput = panel.getByLabelText("Location");
+    if (!(locationInput instanceof HTMLInputElement)) {
+      throw new Error("Expected Location input.");
+    }
+    expect(locationInput.value).toBe("Unsaved Draft Location");
+
     fireEvent.click(panel.getByRole("button", { name: "Delete" }));
     const dialog = within(
       await within(view.baseElement).findByRole("dialog", {
@@ -158,6 +175,18 @@ test(
       expect(list.textContent).toContain("Patio");
       expect(list.textContent).toContain("Weekly");
       expect(list.textContent).not.toContain("Cancel Me");
+    });
+
+    // Opening History previews the calendar in read-only (locked) mode without
+    // write controls.
+    fireEvent.click(restored.getByRole("button", { name: "History" }));
+    await waitFor(() => {
+      expect(restored.queryByRole("button", { name: "New Event" })).toBeNull();
+      expect(
+        restored.queryByRole("button", { name: "Edit Sunday Dinner" }),
+      ).toBeNull();
+      const list = restored.getByRole("list", { name: "Calendar events" });
+      expect(list.textContent).toContain("Sunday Dinner");
     });
   },
   PANE_ASYNC_TEST_TIMEOUT_MS,

@@ -9,32 +9,11 @@ import {
 } from "./calendarDocumentDefinition";
 import {
   type CalendarEventDraft,
-  type CalendarEventRecord,
   calendarEventDraftToRowFields,
+  compareCalendarEvents,
   diffCalendarEventRowFields,
   readCalendarEventFromRow,
 } from "./calendarEventFields";
-
-function compareLex(a: string, b: string): number {
-  return a < b ? -1 : a > b ? 1 : 0;
-}
-
-function compareStartDate(a: string, b: string): number {
-  if (a === b) return 0;
-  if (a.length === 0) return 1;
-  if (b.length === 0) return -1;
-  return compareLex(a, b);
-}
-
-function compareEvents(a: CalendarEventRecord, b: CalendarEventRecord): number {
-  return (
-    compareStartDate(a.startDate, b.startDate) ||
-    Number(b.allDay) - Number(a.allDay) ||
-    compareLex(a.startTime, b.startTime) ||
-    a.title.localeCompare(b.title) ||
-    compareLex(a.id, b.id)
-  );
-}
 
 export function useCalendarDocument() {
   const document = useDocument();
@@ -48,7 +27,8 @@ export function useCalendarDocument() {
   );
 
   const events = useMemo(
-    () => document.rows.map(readCalendarEventFromRow).sort(compareEvents),
+    () =>
+      document.rows.map(readCalendarEventFromRow).sort(compareCalendarEvents),
     [document.rows],
   );
 

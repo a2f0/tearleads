@@ -62,6 +62,28 @@ describe("expandCalendarOccurrences", () => {
       ),
     ).toEqual(["2026-06-05", "2026-06-08", "2026-06-09", "2026-06-10"]);
 
+    // A weekdays series anchored on Saturday (2026-06-06) starts on Monday.
+    const weekendAnchored = makeItem({
+      endDate: "2026-06-06",
+      repeat: "weekdays",
+      startDate: "2026-06-06",
+    });
+    expect(
+      expandCalendarOccurrences(
+        weekendAnchored,
+        "2026-06-05",
+        "2026-06-10",
+        "wa",
+      ).map((occ) => occ.occurrenceDate),
+    ).toEqual(["2026-06-08", "2026-06-09", "2026-06-10"]);
+
+    // Passing limit=1 stops immediately after the first occurrence.
+    expect(
+      expandCalendarOccurrences(daily, "2026-06-01", "2026-06-30", "d1", 1).map(
+        (occ) => occ.occurrenceDate,
+      ),
+    ).toEqual(["2026-06-01"]);
+
     const weekly = makeItem({
       endDate: "2026-01-01",
       repeat: "weekly",

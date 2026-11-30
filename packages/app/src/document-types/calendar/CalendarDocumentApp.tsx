@@ -1,41 +1,19 @@
-import {
-  type FormEvent,
-  useEffect,
-  useId,
-  useMemo,
-  useReducer,
-  useRef,
-} from "react";
-import { PlusIcon } from "../../components/icons/themedIcons";
-import {
-  MiniAppActions,
-  MiniAppButton,
-  MiniAppModalBackdrop,
-  MiniAppModalForm,
-  MiniAppModalPanel,
-  useModalEscapeAndFocusRestore,
-} from "../../components/mini-app/MiniAppLayout";
+import { useEffect, useMemo, useReducer, useRef } from "react";
+import { MiniAppButton } from "../../components/mini-app/MiniAppLayout";
 import { createDocumentTypeApp } from "../shared/createDocumentTypeApp";
 import {
   StructuredDocument,
-  StructuredDocumentField,
-  StructuredDocumentFields,
-  StructuredDocumentReadFields,
   useStructuredDocumentEditAction,
   useStructuredDocumentEditing,
 } from "../shared/StructuredDocument";
-import { CalendarColorPicker } from "./CalendarColorPicker";
+import {
+  CalendarDeleteDialog,
+  CalendarDocumentToolbar,
+  CalendarHeaderFields,
+} from "./CalendarDocumentParts";
 import { CalendarEventForm } from "./CalendarEventForm";
-import {
-  CALENDAR_COLORS,
-  resolveCalendarColorCssVar,
-  resolveCalendarColorId,
-} from "./calendarColors";
-import {
-  CALENDAR_DOCUMENT_KIND,
-  CALENDAR_FIELDS,
-  type CalendarDocumentFields,
-} from "./calendarDocumentDefinition";
+import { resolveCalendarColorCssVar } from "./calendarColors";
+import { CALENDAR_DOCUMENT_KIND } from "./calendarDocumentDefinition";
 import {
   type CalendarDocumentViewEvent,
   type CalendarDocumentViewState,
@@ -43,166 +21,15 @@ import {
   transitionCalendarDocumentView,
 } from "./calendarDocumentMachine";
 import {
+  type CalendarEventDraft,
   type CalendarEventRecord,
   calendarRepeatLabel,
   createEmptyCalendarEventDraft,
 } from "./calendarEventFields";
-import {
-  addDaysIso,
-  expandCalendarOccurrences,
-  localTodayIso,
-} from "./calendarRecurrence";
+import { formatCalendarEventSchedule } from "./calendarEventFormat";
+import { localTodayIso } from "./calendarRecurrence";
 import { useCalendarDocument } from "./useCalendarDocument";
 import "./CalendarDocument.css";
-
-function formatEventTimePart(event: CalendarEventRecord): string {
-  if (event.allDay) return "All day";
-  if (event.endTime) return `${event.startTime}–${event.endTime}`;
-  return event.startTime;
-}
-
-function formatEventSchedule(
-  event: CalendarEventRecord,
-  today: string,
-): string {
-  const datePart =
-    event.endDate && event.endDate !== event.startDate
-      ? `${event.startDate} – ${event.endDate}`
-      : event.startDate;
-  const timePart = formatEventTimePart(event);
-  const base = timePart ? `${datePart} · ${timePart}` : datePart;
-  if (event.repeat === "" || event.startDate >= today) {
-    return base;
-  }
-  const next = expandCalendarOccurrences(
-    {
-      ...event,
-      endTime: event.endTime || null,
-      repeatUntil: event.repeatUntil || null,
-      startTime: event.startTime || null,
-    },
-    today,
-    addDaysIso(today, 366),
-    event.id,
-  )[0];
-  return next ? `${base} · Next ${next.occurrenceDate}` : base;
-}
-
-function CalendarHeaderFields(params: {
-  disabled: boolean;
-  fields: CalendarDocumentFields;
-  isEditing: boolean;
-  onChange: (patch: Partial<CalendarDocumentFields>) => void;
-}) {
-  const { disabled, fields, isEditing, onChange } = params;
-  const id = useId();
-  const colorId = resolveCalendarColorId(fields.color);
-  const colorOption = CALENDAR_COLORS.find((item) => item.id === colorId);
-
-  if (!isEditing) {
-    const readFields = [
-      {
-        displayValue: colorOption?.label ?? colorId,
-        label: "Color",
-        value: colorId,
-      },
-      ...(fields.description.trim().length > 0
-        ? [{ label: "Description", value: fields.description }]
-        : []),
-      ...(fields.timeZone.trim().length > 0
-        ? [{ label: "Time Zone", value: fields.timeZone }]
-        : []),
-    ];
-    return <StructuredDocumentReadFields fields={readFields} />;
-  }
-
-  return (
-    <StructuredDocumentFields>
-      {CALENDAR_FIELDS.map((field) => {
-        if (field.key === "color") {
-          return (
-            <div key={field.key} className="structured-document-field">
-              <span>{field.label}</span>
-              <CalendarColorPicker
-                disabled={disabled}
-                onChange={(nextColor) => onChange({ color: nextColor })}
-                value={fields.color}
-              />
-            </div>
-          );
-        }
-        return (
-          <StructuredDocumentField
-            key={field.key}
-            inputId={`${id}-${field.key}`}
-            label={field.label}
-          >
-            <input
-              id={`${id}-${field.key}`}
-              autoComplete="off"
-              disabled={disabled}
-              onChange={(event) =>
-                onChange({ [field.key]: event.target.value })
-              }
-              placeholder={
-                "placeholder" in field ? field.placeholder : undefined
-              }
-              value={fields[field.key]}
-            />
-          </StructuredDocumentField>
-        );
-      })}
-    </StructuredDocumentFields>
-  );
-}
-
-function CalendarDeleteDialog(params: {
-  eventTitle: string;
-  onCancel: () => void;
-  onConfirm: () => void;
-}) {
-  const { eventTitle, onCancel, onConfirm } = params;
-  const titleId = useId();
-  const messageId = useId();
-  const cancelButtonRef = useRef<HTMLButtonElement>(null);
-
-  useModalEscapeAndFocusRestore(onCancel, cancelButtonRef);
-
-  const handleSubmit = (event: FormEvent<HTMLFormElement>) => {
-    event.preventDefault();
-    onConfirm();
-  };
-
-  return (
-    <MiniAppModalBackdrop role="presentation">
-      <MiniAppModalPanel
-        aria-describedby={messageId}
-        aria-labelledby={titleId}
-        aria-modal="true"
-        role="dialog"
-      >
-        <MiniAppModalForm onSubmit={handleSubmit}>
-          <h2 id={titleId}>Delete event?</h2>
-          <p id={messageId}>
-            This removes “{eventTitle || "Untitled event"}” from the calendar.
-          </p>
-          <MiniAppActions>
-            <MiniAppButton
-              onClick={onCancel}
-              ref={cancelButtonRef}
-              type="button"
-            >
-              Cancel
-            </MiniAppButton>
-            <MiniAppButton type="submit" variant="danger">
-              Delete
-            </MiniAppButton>
-          </MiniAppActions>
-        </MiniAppModalForm>
-      </MiniAppModalPanel>
-    </MiniAppModalBackdrop>
-  );
-}
 
 function CalendarEventRow(params: {
   accentCssVar: string;
@@ -212,8 +39,12 @@ function CalendarEventRow(params: {
   onCancelEdit: () => void;
   onDeleteRequest: () => void;
   onOpenEdit: () => void;
-  onSaveEdit: (draft: Omit<CalendarEventRecord, "id">) => Promise<void> | void;
+  onSaveEdit: (
+    draft: CalendarEventDraft,
+    baseline: CalendarEventDraft,
+  ) => Promise<boolean>;
   ready: boolean;
+  today: string;
 }) {
   const {
     accentCssVar,
@@ -225,6 +56,7 @@ function CalendarEventRow(params: {
     onOpenEdit,
     onSaveEdit,
     ready,
+    today,
   } = params;
   const repeatText = calendarRepeatLabel(event.repeat, event.repeatInterval);
 
@@ -255,7 +87,7 @@ function CalendarEventRow(params: {
           {event.title || "Untitled event"}
         </strong>
         <span className="calendar-doc-event-meta">
-          {formatEventSchedule(event, localTodayIso())}
+          {formatCalendarEventSchedule(event, today)}
           {repeatText ? ` · ${repeatText}` : ""}
         </span>
         {event.location ? (
@@ -280,20 +112,44 @@ function CalendarEventRow(params: {
   );
 }
 
+function isRowEditing(
+  view: CalendarDocumentViewState,
+  eventId: string,
+): boolean {
+  if (view.status === "editing") return view.eventId === eventId;
+  return (
+    view.status === "confirming-delete" &&
+    view.eventId === eventId &&
+    view.returnRequestId !== null
+  );
+}
+
 function CalendarDocumentEventsSection(params: {
   accentCssVar: string;
   canWrite: boolean;
   dispatch: (event: CalendarDocumentViewEvent) => void;
   events: ReadonlyArray<CalendarEventRecord>;
+  nextRequestId: () => number;
   onSaveEdit: (
-    event: CalendarEventRecord,
-    draft: Omit<CalendarEventRecord, "id">,
-  ) => Promise<void>;
+    eventId: string,
+    baseline: CalendarEventDraft,
+    draft: CalendarEventDraft,
+  ) => Promise<boolean>;
   ready: boolean;
+  today: string;
   view: CalendarDocumentViewState;
 }) {
-  const { accentCssVar, canWrite, dispatch, events, onSaveEdit, ready, view } =
-    params;
+  const {
+    accentCssVar,
+    canWrite,
+    dispatch,
+    events,
+    nextRequestId,
+    onSaveEdit,
+    ready,
+    today,
+    view,
+  } = params;
   if (events.length === 0) {
     return <p className="calendar-doc-empty">No events yet.</p>;
   }
@@ -304,21 +160,58 @@ function CalendarDocumentEventsSection(params: {
           key={event.id}
           accentCssVar={accentCssVar}
           canWrite={canWrite}
-          editing={view.status === "editing" && view.eventId === event.id}
+          editing={isRowEditing(view, event.id)}
           event={event}
           onCancelEdit={() => dispatch({ type: "editor-closed" })}
           onDeleteRequest={() =>
             dispatch({ eventId: event.id, type: "delete-requested" })
           }
           onOpenEdit={() =>
-            dispatch({ eventId: event.id, type: "edit-opened" })
+            dispatch({
+              eventId: event.id,
+              requestId: nextRequestId(),
+              type: "edit-opened",
+            })
           }
-          onSaveEdit={(draft) => onSaveEdit(event, draft)}
+          onSaveEdit={(draft, baseline) =>
+            onSaveEdit(event.id, baseline, draft)
+          }
           ready={ready}
+          today={today}
         />
       ))}
     </ul>
   );
+}
+
+function useCalendarDocumentView(
+  canWrite: boolean,
+  events: ReadonlyArray<CalendarEventRecord>,
+) {
+  const [view, dispatch] = useReducer(
+    transitionCalendarDocumentView,
+    canWrite,
+    initialCalendarDocumentViewState,
+  );
+  const requestCounterRef = useRef(0);
+  const nextRequestId = () => {
+    requestCounterRef.current += 1;
+    return requestCounterRef.current;
+  };
+  const eventIds = useMemo(
+    () => new Set(events.map((event) => event.id)),
+    [events],
+  );
+
+  useEffect(() => {
+    dispatch({ canWrite, type: "write-access-changed" });
+  }, [canWrite]);
+
+  useEffect(() => {
+    dispatch({ eventIds, type: "events-changed" });
+  }, [eventIds]);
+
+  return { dispatch, nextRequestId, view };
 }
 
 function CalendarDocumentBody(params: {
@@ -335,25 +228,12 @@ function CalendarDocumentBody(params: {
     onToggleEditing: toggleMetadataEditing,
   });
 
-  const [view, dispatch] = useReducer(
-    transitionCalendarDocumentView,
+  const { dispatch, nextRequestId, view } = useCalendarDocumentView(
     canWrite,
-    initialCalendarDocumentViewState,
+    events,
   );
-  const eventIds = useMemo(
-    () => new Set(events.map((event) => event.id)),
-    [events],
-  );
-
-  useEffect(() => {
-    dispatch({ canWrite, type: "write-access-changed" });
-  }, [canWrite]);
-
-  useEffect(() => {
-    dispatch({ eventIds, type: "events-changed" });
-  }, [eventIds]);
-
   const accentCssVar = resolveCalendarColorCssVar(fields.color);
+  const today = localTodayIso();
   const deleteTarget =
     view.status === "confirming-delete"
       ? events.find((event) => event.id === view.eventId)
@@ -367,31 +247,26 @@ function CalendarDocumentBody(params: {
         isEditing={isEditingMetadata}
         onChange={calendar.setCalendarFields}
       />
-      <div className="calendar-doc-toolbar">
-        <span className="calendar-doc-count">
-          {events.length === 1 ? "1 event" : `${events.length} events`}
-        </span>
-        {canWrite ? (
-          <MiniAppButton
-            disabled={!ready || view.status === "creating"}
-            onClick={() => dispatch({ type: "create-opened" })}
-            type="button"
-            withIcon
-          >
-            <PlusIcon aria-hidden size={16} />
-            New Event
-          </MiniAppButton>
-        ) : null}
-      </div>
+      <CalendarDocumentToolbar
+        canWrite={canWrite}
+        creating={view.status === "creating"}
+        eventCount={events.length}
+        onCreate={() =>
+          dispatch({ requestId: nextRequestId(), type: "create-opened" })
+        }
+        ready={ready}
+      />
       {view.status === "creating" ? (
         <section aria-label="New event" className="calendar-doc-create-panel">
           <CalendarEventForm
             disabled={!ready || !canWrite}
-            initialDraft={createEmptyCalendarEventDraft(localTodayIso())}
+            initialDraft={createEmptyCalendarEventDraft(today)}
             onCancel={() => dispatch({ type: "editor-closed" })}
             onSubmit={async (draft) => {
+              const { requestId } = view;
               const saved = await calendar.addEvent(draft);
-              if (saved) dispatch({ type: "create-saved" });
+              if (saved) dispatch({ requestId, type: "create-saved" });
+              return saved;
             }}
             submitLabel="Add Event"
           />
@@ -402,24 +277,28 @@ function CalendarDocumentBody(params: {
         canWrite={canWrite}
         dispatch={dispatch}
         events={events}
-        onSaveEdit={async (previous, draft) => {
-          const saved = await calendar.updateEvent(
-            previous.id,
-            previous,
-            draft,
-          );
-          if (saved) dispatch({ eventId: previous.id, type: "edit-saved" });
+        nextRequestId={nextRequestId}
+        onSaveEdit={async (eventId, baseline, draft) => {
+          const requestId =
+            view.status === "editing" && view.eventId === eventId
+              ? view.requestId
+              : 0;
+          const saved = await calendar.updateEvent(eventId, baseline, draft);
+          if (saved) dispatch({ eventId, requestId, type: "edit-saved" });
+          return saved;
         }}
         ready={ready}
+        today={today}
         view={view}
       />
       {deleteTarget ? (
         <CalendarDeleteDialog
           eventTitle={deleteTarget.title}
-          onCancel={() => dispatch({ type: "confirmation-settled" })}
-          onConfirm={() => {
-            void calendar.removeEvent(deleteTarget.id);
-            dispatch({ type: "confirmation-settled" });
+          onCancel={() => dispatch({ type: "delete-cancelled" })}
+          onConfirm={async () => {
+            const removed = await calendar.removeEvent(deleteTarget.id);
+            if (removed) dispatch({ type: "delete-confirmed" });
+            return removed;
           }}
         />
       ) : null}

@@ -1,5 +1,5 @@
 import { isDocumentCalendarRecurrence } from "@tearleads/client-sdk";
-import { type FormEvent, useId, useState } from "react";
+import { type FormEvent, useId, useRef, useState } from "react";
 import {
   MiniAppActions,
   MiniAppButton,
@@ -136,8 +136,17 @@ function CalendarEventRepeatFields(params: {
   draft: CalendarEventDraft;
   idPrefix: string;
   onPatch: (patch: Partial<CalendarEventDraft>) => void;
+  onRepeatIntervalTextChange: (value: string) => void;
+  repeatIntervalText: string;
 }) {
-  const { disabled, draft, idPrefix, onPatch } = params;
+  const {
+    disabled,
+    draft,
+    idPrefix,
+    onPatch,
+    onRepeatIntervalTextChange,
+    repeatIntervalText,
+  } = params;
   return (
     <div className="calendar-event-form-row">
       <label
@@ -156,6 +165,9 @@ function CalendarEventRepeatFields(params: {
                 repeatInterval: value === "" ? 1 : draft.repeatInterval,
                 repeatUntil: value === "" ? "" : draft.repeatUntil,
               });
+              if (value === "") {
+                onRepeatIntervalTextChange("1");
+              }
             }
           }}
           value={draft.repeat}
@@ -177,17 +189,14 @@ function CalendarEventRepeatFields(params: {
             <MiniAppInput
               id={`${idPrefix}-repeat-interval`}
               disabled={disabled}
+              inputMode="numeric"
               max={999}
               min={1}
-              onChange={(event) => {
-                const parsed = Number(event.target.value);
-                onPatch({
-                  repeatInterval:
-                    Number.isInteger(parsed) && parsed >= 1 ? parsed : 1,
-                });
-              }}
+              onChange={(event) =>
+                onRepeatIntervalTextChange(event.target.value)
+              }
               type="number"
-              value={String(draft.repeatInterval)}
+              value={repeatIntervalText}
             />
           </label>
           <label
@@ -280,12 +289,50 @@ function CalendarEventFormActions(params: {
   );
 }
 
+function resolveSubmittedDraft(
+  draft: CalendarEventDraft,
+  repeatIntervalText: string,
+): CalendarEventDraft {
+  if (draft.repeat === "") {
+    return { ...draft, repeatInterval: 1 };
+  }
+  const trimmed = repeatIntervalText.trim();
+  const parsed = /^\d+$/u.test(trimmed) ? Number(trimmed) : Number.NaN;
+  return { ...draft, repeatInterval: parsed };
+}
+
+function CalendarEventTitleField(params: {
+  disabled: boolean;
+  idPrefix: string;
+  onChange: (title: string) => void;
+  title: string;
+}) {
+  const { disabled, idPrefix, onChange, title } = params;
+  return (
+    <label className="calendar-event-form-field" htmlFor={`${idPrefix}-title`}>
+      <span>Event Title</span>
+      <MiniAppInput
+        id={`${idPrefix}-title`}
+        autoComplete="off"
+        disabled={disabled}
+        onChange={(event) => onChange(event.target.value)}
+        placeholder="Dentist appointment"
+        required
+        value={title}
+      />
+    </label>
+  );
+}
+
 export function CalendarEventForm(params: {
   disabled?: boolean | undefined;
   initialDraft: CalendarEventDraft;
   onCancel: () => void;
   onDelete?: (() => void) | undefined;
-  onSubmit: (draft: CalendarEventDraft) => void | Promise<void>;
+  onSubmit: (
+    draft: CalendarEventDraft,
+    baseline: CalendarEventDraft,
+  ) => boolean | Promise<boolean>;
   submitLabel: string;
 }) {
   const {
@@ -297,7 +344,13 @@ export function CalendarEventForm(params: {
     submitLabel,
   } = params;
   const idPrefix = useId();
+  // Capture the baseline once on open so concurrent peer changes to untouched
+  // cells are preserved when diffing on save.
+  const baselineRef = useRef<CalendarEventDraft>(initialDraft);
   const [draft, setDraft] = useState<CalendarEventDraft>(initialDraft);
+  const [repeatIntervalText, setRepeatIntervalText] = useState<string>(
+    String(initialDraft.repeatInterval),
+  );
   const [error, setError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
 
@@ -308,14 +361,18 @@ export function CalendarEventForm(params: {
 
   const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    const validationError = validateCalendarEventDraft(draft);
+    const resolved = resolveSubmittedDraft(draft, repeatIntervalText);
+    const validationError = validateCalendarEventDraft(resolved);
     if (validationError !== null) {
       setError(validationError);
       return;
     }
     setSubmitting(true);
     try {
-      await onSubmit(draft);
+      const saved = await onSubmit(resolved, baselineRef.current);
+      if (!saved) {
+        setError("Could not save event. Please try again.");
+      }
     } finally {
       setSubmitting(false);
     }
@@ -331,21 +388,12 @@ export function CalendarEventForm(params: {
         void handleSubmit(event);
       }}
     >
-      <label
-        className="calendar-event-form-field"
-        htmlFor={`${idPrefix}-title`}
-      >
-        <span>Event Title</span>
-        <MiniAppInput
-          id={`${idPrefix}-title`}
-          autoComplete="off"
-          disabled={controlsDisabled}
-          onChange={(event) => patchDraft({ title: event.target.value })}
-          placeholder="Dentist appointment"
-          required
-          value={draft.title}
-        />
-      </label>
+      <CalendarEventTitleField
+        disabled={controlsDisabled}
+        idPrefix={idPrefix}
+        onChange={(title) => patchDraft({ title })}
+        title={draft.title}
+      />
       <CalendarEventTimingFields
         disabled={controlsDisabled}
         draft={draft}
@@ -357,6 +405,11 @@ export function CalendarEventForm(params: {
         draft={draft}
         idPrefix={idPrefix}
         onPatch={patchDraft}
+        onRepeatIntervalTextChange={(value) => {
+          setRepeatIntervalText(value);
+          setError(null);
+        }}
+        repeatIntervalText={repeatIntervalText}
       />
       <CalendarEventDetailsFields
         disabled={controlsDisabled}

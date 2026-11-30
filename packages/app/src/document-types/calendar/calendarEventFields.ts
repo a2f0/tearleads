@@ -237,6 +237,13 @@ function validateRepeatFields(
   startDate: string,
 ): string | null {
   if (draft.repeat === "") return null;
+  if (
+    !Number.isInteger(draft.repeatInterval) ||
+    draft.repeatInterval < 1 ||
+    draft.repeatInterval > 999
+  ) {
+    return "Repeat interval must be a whole number between 1 and 999.";
+  }
   const until = draft.repeatUntil.trim();
   if (until.length === 0) return null;
   if (!isValidIsoCalendarDate(until)) {
@@ -267,5 +274,29 @@ export function validateCalendarEventDraft(
   return (
     validateTimedRange(draft, startDate, endDate) ??
     validateRepeatFields(draft, startDate)
+  );
+}
+
+function compareLex(a: string, b: string): number {
+  return a < b ? -1 : a > b ? 1 : 0;
+}
+
+function compareStartDate(a: string, b: string): number {
+  if (a === b) return 0;
+  if (a.length === 0) return 1;
+  if (b.length === 0) return -1;
+  return compareLex(a, b);
+}
+
+export function compareCalendarEvents(
+  a: CalendarEventRecord,
+  b: CalendarEventRecord,
+): number {
+  return (
+    compareStartDate(a.startDate, b.startDate) ||
+    Number(b.allDay) - Number(a.allDay) ||
+    compareLex(a.startTime, b.startTime) ||
+    a.title.localeCompare(b.title) ||
+    compareLex(a.id, b.id)
   );
 }
