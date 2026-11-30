@@ -172,6 +172,19 @@ test("a holder renews its heartbeat", async () => {
   expect(Date.now() - statSync(lockFile).mtimeMs).toBeLessThan(5_000);
 });
 
+test("a busy holder renews its heartbeat without its timer", async () => {
+  const lockFile = lockPath();
+  const lock = await acquire(lockFile, { heartbeatMs: 30 });
+  const old = new Date(Date.now() - 60_000);
+  utimesSync(lockFile, old, old);
+
+  // Blocking the thread stands for a long run of statements: no timer runs,
+  // and the check before each write is what keeps the heartbeat fresh.
+  Bun.sleepSync(60);
+  lock.assertHeld();
+  expect(Date.now() - statSync(lockFile).mtimeMs).toBeLessThan(5_000);
+});
+
 test("a holder that lost its lock stops and leaves the new holder's", async () => {
   const lockFile = lockPath();
   const lock = await acquire(lockFile);

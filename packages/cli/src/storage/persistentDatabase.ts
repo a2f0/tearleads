@@ -68,12 +68,17 @@ export async function openPersistentDatabase({
   const sqlite3 = await loadSqlite3();
   const vfs = posixVfsFor(sqlite3);
   const dismiss = vfs.admit(databaseFile, () => lock.assertHeld());
-  /** A failed statement, as the file-system error behind it when there is one. */
+  /**
+   * A failed statement as the file-system or lock error behind it, when there
+   * is one, with SQLite's own error as its cause.
+   */
   const explain = (error: unknown): unknown => {
-    const cause = vfs.takeLastError();
+    const behind = vfs.takeLastError();
     if (isNotADatabase(error))
       return new StoreUnreadableError(databaseFile, error);
-    return cause instanceof Error ? cause : error;
+    return behind instanceof Error
+      ? new Error(behind.message, { cause: error })
+      : error;
   };
 
   let database: InstanceType<typeof sqlite3.oo1.DB> | undefined;
@@ -84,6 +89,7 @@ export async function openPersistentDatabase({
       dismiss();
     }
   };
+  vfs.takeLastError();
   try {
     database = new sqlite3.oo1.DB(databaseFile, "c", vfs.cipherVfsName);
     database.exec("PRAGMA cipher='chacha20'");
@@ -102,6 +108,9 @@ export async function openPersistentDatabase({
   const opened = database;
   const client: ExecSqlClientLike = {
     exec: async (options) => {
+      // An error no statement collected, as from a failed close, is not this
+      // statement's.
+      vfs.takeLastError();
       try {
         return { rows: execDatabaseStatement(opened, options) };
       } catch (error) {

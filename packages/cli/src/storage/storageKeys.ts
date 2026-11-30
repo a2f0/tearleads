@@ -4,7 +4,7 @@ import type { TargetName } from "../targets";
  * What a store's keys are derived for. Each gets its own label, so one key
  * never serves two uses.
  */
-type StorageKeyPurpose = "sqlite";
+type StorageKeyPurpose = "blobs" | "sqlite";
 
 const ENCODER = new TextEncoder();
 const SALT = ENCODER.encode("tearleads.cli.local-storage.hkdf-salt.v1");
@@ -23,13 +23,16 @@ export async function deriveStorageKey(input: {
   readonly signingPrivateKey: Uint8Array;
   readonly target: TargetName;
 }): Promise<Uint8Array> {
-  const material = await crypto.subtle.importKey(
-    "raw",
-    new Uint8Array(input.signingPrivateKey),
-    "HKDF",
-    false,
-    ["deriveBits"],
-  );
+  // `importKey` wants its own buffer; the copy is wiped once it is imported.
+  const copy = new Uint8Array(input.signingPrivateKey);
+  let material: CryptoKey;
+  try {
+    material = await crypto.subtle.importKey("raw", copy, "HKDF", false, [
+      "deriveBits",
+    ]);
+  } finally {
+    copy.fill(0);
+  }
   const info = ENCODER.encode(
     `tearleads.cli.local-storage.${input.purpose}-key.v1:${input.target}`,
   );
