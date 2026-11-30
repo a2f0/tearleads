@@ -128,6 +128,12 @@ test("Enter on the item title or Escape in the editor closes it, while Escape on
   fireEvent.keyDown(priorityTrigger, { key: "Escape" });
   expect(onClose).toHaveBeenCalledTimes(1);
 
-  fireEvent.keyDown(view.getByLabelText("Item"), { key: "Enter" });
+  const itemInput = view.getByLabelText("Item");
+  // IME composition confirmation Enter must not close the editor mid-typing.
+  fireEvent.keyDown(itemInput, { isComposing: true, key: "Enter" });
+  fireEvent.keyDown(itemInput, { key: "Enter", keyCode: 229 });
+  expect(onClose).toHaveBeenCalledTimes(1);
+
+  fireEvent.keyDown(itemInput, { key: "Enter" });
   expect(onClose).toHaveBeenCalledTimes(2);
 });

@@ -13,12 +13,17 @@ const EDITING_A: TodoListViewState = { itemId: "a", status: "editing" };
 const EDITING_B: TodoListViewState = { itemId: "b", status: "editing" };
 const DELETING_A_FROM_BROWSE: TodoListViewState = {
   itemId: "a",
-  returnToEditing: false,
+  returnItemId: null,
   status: "confirming-delete",
 };
-const DELETING_A_FROM_EDIT: TodoListViewState = {
+const DELETING_A_FROM_EDIT_A: TodoListViewState = {
   itemId: "a",
-  returnToEditing: true,
+  returnItemId: "a",
+  status: "confirming-delete",
+};
+const DELETING_A_FROM_EDIT_B: TodoListViewState = {
+  itemId: "a",
+  returnItemId: "b",
   status: "confirming-delete",
 };
 const CLEARING_FROM_BROWSE: TodoListViewState = {
@@ -65,7 +70,8 @@ test("activeTodoEditingItemId keeps the open editor mounted across confirmations
   expect(activeTodoEditingItemId(BROWSING)).toBeNull();
   expect(activeTodoEditingItemId(EDITING_A)).toBe("a");
   expect(activeTodoEditingItemId(DELETING_A_FROM_BROWSE)).toBeNull();
-  expect(activeTodoEditingItemId(DELETING_A_FROM_EDIT)).toBe("a");
+  expect(activeTodoEditingItemId(DELETING_A_FROM_EDIT_A)).toBe("a");
+  expect(activeTodoEditingItemId(DELETING_A_FROM_EDIT_B)).toBe("b");
   expect(activeTodoEditingItemId(CLEARING_FROM_BROWSE)).toBeNull();
   expect(activeTodoEditingItemId(CLEARING_FROM_EDIT_A)).toBe("a");
 });
@@ -79,14 +85,21 @@ test("legal transitions follow the table and preserve open editors on cancel", (
     [EDITING_A, open("b"), EDITING_B],
     [EDITING_A, closed, BROWSING],
     [BROWSING, deleteA, DELETING_A_FROM_BROWSE],
-    [EDITING_A, deleteA, DELETING_A_FROM_EDIT],
-    [EDITING_B, deleteA, DELETING_A_FROM_BROWSE],
+    [EDITING_A, deleteA, DELETING_A_FROM_EDIT_A],
+    [EDITING_B, deleteA, DELETING_A_FROM_EDIT_B],
     [BROWSING, clear, CLEARING_FROM_BROWSE],
     [EDITING_A, clear, CLEARING_FROM_EDIT_A],
     [DELETING_A_FROM_BROWSE, cancelled, BROWSING],
-    [DELETING_A_FROM_EDIT, cancelled, EDITING_A],
+    [DELETING_A_FROM_EDIT_A, cancelled, EDITING_A],
+    [DELETING_A_FROM_EDIT_B, cancelled, EDITING_B],
     [DELETING_A_FROM_BROWSE, confirmed, BROWSING],
-    [DELETING_A_FROM_EDIT, confirmed, BROWSING],
+    [DELETING_A_FROM_EDIT_A, confirmed, BROWSING],
+    [DELETING_A_FROM_EDIT_B, confirmed, EDITING_B],
+    [
+      DELETING_A_FROM_EDIT_B,
+      { removedIds: new Set(["a", "b"]), type: "confirmation-confirmed" },
+      BROWSING,
+    ],
     [CLEARING_FROM_BROWSE, cancelled, BROWSING],
     [CLEARING_FROM_EDIT_A, cancelled, EDITING_A],
     [CLEARING_FROM_BROWSE, confirmed, BROWSING],
@@ -97,14 +110,16 @@ test("legal transitions follow the table and preserve open editors on cancel", (
       BROWSING,
     ],
     [EDITING_A, items("b"), BROWSING],
-    [DELETING_A_FROM_EDIT, items("b"), BROWSING],
+    [DELETING_A_FROM_EDIT_A, items("b"), BROWSING],
+    [DELETING_A_FROM_EDIT_B, items("b"), EDITING_B],
+    [DELETING_A_FROM_EDIT_B, items("a"), DELETING_A_FROM_BROWSE],
     [CLEARING_FROM_BROWSE, nothingCompleted("a"), BROWSING],
     [CLEARING_FROM_EDIT_A, nothingCompleted("a"), EDITING_A],
     [CLEARING_FROM_EDIT_A, nothingCompleted("b"), BROWSING],
     [CLEARING_FROM_EDIT_A, items("b"), CLEARING_FROM_BROWSE],
     [BROWSING, access(false), LOCKED],
     [EDITING_A, access(false), LOCKED],
-    [DELETING_A_FROM_EDIT, access(false), LOCKED],
+    [DELETING_A_FROM_EDIT_A, access(false), LOCKED],
     [CLEARING_FROM_EDIT_A, access(false), LOCKED],
   ];
   for (const [state, event, next] of cases) {
@@ -128,15 +143,15 @@ test("events that do not apply leave the state as it is", () => {
     [EDITING_A, confirmed],
     [EDITING_A, items("a")],
     // A confirmation holds the list behind it inert.
-    [DELETING_A_FROM_EDIT, open("b")],
-    [DELETING_A_FROM_EDIT, clear],
-    [DELETING_A_FROM_EDIT, closed],
-    [DELETING_A_FROM_EDIT, items("a")],
+    [DELETING_A_FROM_EDIT_A, open("b")],
+    [DELETING_A_FROM_EDIT_A, clear],
+    [DELETING_A_FROM_EDIT_A, closed],
+    [DELETING_A_FROM_EDIT_A, items("a")],
     [CLEARING_FROM_EDIT_A, open("b")],
     [CLEARING_FROM_EDIT_A, deleteA],
     [CLEARING_FROM_EDIT_A, items("a")],
     [EDITING_A, nothingCompleted("a")],
-    [DELETING_A_FROM_EDIT, nothingCompleted("a")],
+    [DELETING_A_FROM_EDIT_A, nothingCompleted("a")],
   ];
   for (const [state, event] of ignored) {
     expect(transitionTodoListView(state, event)).toBe(state);

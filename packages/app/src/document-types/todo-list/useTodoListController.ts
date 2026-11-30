@@ -9,6 +9,7 @@ import {
   planMoveItem,
   planRemoveItem,
   planToggleCompletion,
+  type TodoRowWrite,
 } from "./todoItemActions";
 import { countOverdueTodoItems } from "./todoItemPresentation";
 import {
@@ -49,6 +50,12 @@ function filterMine(
   return mineOnly && userId
     ? nodes.filter((node) => isTodoNodeAssignedTo(node, userId))
     : nodes;
+}
+
+function removedIdsOf(writes: ReadonlyArray<TodoRowWrite>): Set<string> {
+  return new Set(
+    writes.filter((write) => write.type === "remove").map((write) => write.id),
+  );
 }
 
 /**
@@ -113,17 +120,17 @@ export function useTodoListController(input: {
       const writes = planClearCompleted(model);
       applyWrites(writes);
       dispatch({
-        removedIds: new Set(
-          writes
-            .filter((write) => write.type === "remove")
-            .map((write) => write.id),
-        ),
+        removedIds: removedIdsOf(writes),
         type: "confirmation-confirmed",
       });
     },
     confirmDelete: (itemId: string) => {
-      applyWrites(planRemoveItem(model, itemId));
-      dispatch({ type: "confirmation-confirmed" });
+      const writes = planRemoveItem(model, itemId);
+      applyWrites(writes);
+      dispatch({
+        removedIds: removedIdsOf(writes),
+        type: "confirmation-confirmed",
+      });
     },
     context,
     dispatch,

@@ -22,6 +22,7 @@ import {
 import { classNames } from "../../components/shared/classNames";
 import {
   type TodoChipKind,
+  type TodoItemChip,
   type TodoItemLabels,
   todoItemChips,
   todoItemCompletion,
@@ -66,28 +67,13 @@ function ChipIcon(params: { kind: TodoChipKind }) {
   }
 }
 
-function hasTodoItemDetails(
-  item: TodoItem,
-  subtasks: ReadonlyArray<TodoItem>,
-  context: TodoRowContext,
-): boolean {
-  return (
-    todoItemChips(item, subtasks, context).length > 0 ||
-    todoItemCompletion(item, context) !== null ||
-    item.notes.trim().length > 0
-  );
-}
-
 function TodoItemMeta(params: {
-  context: TodoRowContext;
+  chips: ReadonlyArray<TodoItemChip>;
+  completion: string | null;
   id: string;
-  item: TodoItem;
-  subtasks: ReadonlyArray<TodoItem>;
+  notes: string;
 }) {
-  const { context, id, item, subtasks } = params;
-  const chips = todoItemChips(item, subtasks, context);
-  const completion = todoItemCompletion(item, context);
-  const notes = item.notes.trim();
+  const { chips, completion, id, notes } = params;
   if (chips.length === 0 && !completion && notes.length === 0) return null;
 
   return (
@@ -108,14 +94,7 @@ function TodoItemMeta(params: {
           ) : null}
         </div>
       ) : null}
-      {notes.length > 0 ? (
-        <p
-          className="todo-item-notes"
-          title={context.canWrite ? notes : undefined}
-        >
-          {notes}
-        </p>
-      ) : null}
+      {notes.length > 0 ? <p className="todo-item-notes">{notes}</p> : null}
     </div>
   );
 }
@@ -270,7 +249,10 @@ export function TodoItemRow(params: {
   const editorId = useId();
   const metaId = useId();
   const triggerRef = useRef<HTMLButtonElement>(null);
-  const hasMeta = hasTodoItemDetails(item, subtasks, context);
+  const chips = todoItemChips(item, subtasks, context);
+  const completion = todoItemCompletion(item, context);
+  const notes = item.notes.trim();
+  const hasMeta = chips.length > 0 || completion !== null || notes.length > 0;
   const move = (direction: -1 | 1) => context.onMove(item.id, direction);
   const handleCloseEditor = () => {
     context.onCloseEditor();
@@ -314,10 +296,10 @@ export function TodoItemRow(params: {
             triggerRef={triggerRef}
           />
           <TodoItemMeta
-            context={context}
+            chips={chips}
+            completion={completion}
             id={metaId}
-            item={item}
-            subtasks={subtasks}
+            notes={notes}
           />
         </div>
         {showMove ? (

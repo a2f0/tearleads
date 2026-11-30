@@ -64,6 +64,10 @@
   min-width: 10.5rem;
 }
 
+.todo-toolbar-clear {
+  margin-inline-start: auto;
+}
+
 .todo-items {
   display: grid;
   gap: var(--space-xs);
@@ -81,17 +85,18 @@
   overflow: hidden;
 }
 
-/* Structural 3px leading stripe for overdue and high-priority open items. */
+.todo-item--editing:not(.todo-item--subtask) {
+  border-color: var(--app-control-border);
+}
+
+/* Structural 3px leading stripe for overdue and high-priority open items;
+   placed after `--editing` so the stripe keeps its color while open. */
 .todo-item--overdue:not(.todo-item--subtask) {
   border-inline-start: 3px solid var(--color-danger);
 }
 
 .todo-item--priority-high:not(.todo-item--subtask) {
   border-inline-start: 3px solid var(--emphasis-surface);
-}
-
-.todo-item--editing:not(.todo-item--subtask) {
-  border-color: var(--app-control-border);
 }
 
 .todo-item--subtask {
@@ -371,7 +376,8 @@
 .todo-subtasks {
   display: grid;
   margin: 0;
-  padding: 0 0 0 var(--space-md);
+  padding: 0;
+  padding-inline-start: var(--space-md);
   list-style: none;
   border-block-start: var(--border-width) solid var(--color-hairline);
   background: color-mix(in srgb, var(--color-muted) 20%, var(--color-light));

@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { TODO_ITEM_FIELDS } from "./todoItemFields";
 import {
-  countOverdueTodoNodes,
+  countOverdueTodoItems,
   type TodoItemLabels,
   todoItemChips,
   todoItemCompletion,
@@ -179,5 +179,5 @@ test("chips format overdue, today, tomorrow, upcoming, priority, and subtask pro
   ]);
 
   // Overdue counts open top-level items and open subtasks, skipping completed ones.
-  expect(countOverdueTodoNodes(model.open, labels.today)).toBe(2);
+  expect(countOverdueTodoItems(model.itemsById.values(), labels.today)).toBe(2);
 });

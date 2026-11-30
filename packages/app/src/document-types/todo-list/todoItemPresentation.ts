@@ -1,6 +1,6 @@
 import type { RowWriterResolver } from "../../stores/documents/useDocumentRowWriters";
 import { TODO_ITEM_FIELDS, todoPriorityLabel } from "./todoItemFields";
-import type { TodoItem, TodoNode } from "./todoItems";
+import type { TodoItem } from "./todoItems";
 import {
   addTodoDays,
   localDateOnly,
@@ -130,16 +130,6 @@ export function countOverdueTodoItems(
     }
   }
   return count;
-}
-
-export function countOverdueTodoNodes(
-  nodes: ReadonlyArray<TodoNode>,
-  today: string,
-): number {
-  return countOverdueTodoItems(
-    nodes.flatMap((node) => [node.item, ...node.subtasks]),
-    today,
-  );
 }
 
 function completionLine(

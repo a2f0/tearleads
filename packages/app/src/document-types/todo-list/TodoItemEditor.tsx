@@ -233,7 +233,11 @@ export function TodoItemEditor(props: TodoItemEditorProps) {
   };
 
   const handleTitleKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
-    if (event.key === "Enter") {
+    if (
+      event.key === "Enter" &&
+      !event.nativeEvent.isComposing &&
+      event.keyCode !== 229
+    ) {
       event.preventDefault();
       props.onClose();
     }

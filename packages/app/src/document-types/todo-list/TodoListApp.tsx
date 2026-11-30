@@ -59,25 +59,25 @@ function TodoList(params: { initialEditing?: boolean | undefined }) {
       ) : null}
       {model.totalCount > 0 ? (
         <TodoListToolbar
+          canClear={todo.canWrite && model.completedCount > 0}
           mineAvailable={todo.currentAuthorId !== null}
           mineOnly={controller.mineOnly}
+          onClear={() =>
+            controller.dispatch({
+              count: model.completedCount,
+              type: "clear-requested",
+            })
+          }
           onMineOnly={controller.setMineOnly}
           onSortMode={controller.setSortMode}
           sortMode={controller.sortMode}
         />
       ) : null}
       <TodoListSections
-        canClear={todo.canWrite && model.completedCount > 0}
         context={context}
         doneExpanded={controller.doneExpanded}
         doneNodes={controller.doneNodes}
         mineOnly={controller.mineOnly}
-        onClear={() =>
-          controller.dispatch({
-            count: model.completedCount,
-            type: "clear-requested",
-          })
-        }
         onShowAll={() => controller.setMineOnly(false)}
         onToggleDone={controller.setDoneExpanded}
         openNodes={controller.openNodes}

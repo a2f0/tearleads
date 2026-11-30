@@ -294,6 +294,52 @@ test(
       expect(panel.queryByRole("button", { name: "Call plumber" })).toBeNull(),
     );
     expect(openOrder(panel)).toEqual(["Complete Order tiles"]);
+
+    // Clear Completed stays reachable when the only completed item is a subtask
+    // of an open parent (with no top-level Done section rendered).
+    fireEvent.click(panel.getByRole("button", { name: "Order tiles" }));
+    const orderTilesEditor = within(
+      await panel.findByRole("region", { name: "Edit Order tiles" }),
+    );
+    fireEvent.change(
+      orderTilesEditor.getByRole("textbox", {
+        name: "New subtask of Order tiles",
+      }),
+      { target: { value: "Pick grout" } },
+    );
+    fireEvent.click(
+      orderTilesEditor.getByRole("button", {
+        name: "Add subtask to Order tiles",
+      }),
+    );
+    await panel.findByRole("list", { name: "Subtasks of Order tiles" });
+    fireEvent.click(orderTilesEditor.getByRole("button", { name: "Done" }));
+
+    fireEvent.click(
+      panel.getByRole("checkbox", { name: "Complete Pick grout" }),
+    );
+    await waitFor(() =>
+      expect(panel.queryByRole("list", { name: "Done items" })).toBeNull(),
+    );
+    fireEvent.click(
+      await panel.findByRole("button", { name: "Clear Completed" }),
+    );
+    const subtaskClearDialog = await within(view.baseElement).findByRole(
+      "dialog",
+      { name: "Clear completed items?" },
+    );
+    expect(subtaskClearDialog.textContent).toContain(
+      "This deletes 1 completed item.",
+    );
+    fireEvent.click(
+      within(subtaskClearDialog).getByRole("button", { name: "Clear" }),
+    );
+    await waitFor(() =>
+      expect(
+        panel.queryByRole("list", { name: "Subtasks of Order tiles" }),
+      ).toBeNull(),
+    );
+    expect(openOrder(panel)).toEqual(["Complete Order tiles"]);
   },
   PANE_ASYNC_TEST_TIMEOUT_MS,
 );

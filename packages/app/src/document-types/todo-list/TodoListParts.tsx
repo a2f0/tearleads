@@ -113,8 +113,10 @@ export function TodoListProgress(params: {
 }
 
 export function TodoListToolbar(params: {
+  canClear: boolean;
   mineAvailable: boolean;
   mineOnly: boolean;
+  onClear: () => void;
   onMineOnly: (mineOnly: boolean) => void;
   onSortMode: (sortMode: TodoSortMode) => void;
   sortMode: TodoSortMode;
@@ -151,6 +153,18 @@ export function TodoListToolbar(params: {
           />
           <span>Assigned to me</span>
         </label>
+      ) : null}
+      {params.canClear ? (
+        <MiniAppButton
+          className="todo-toolbar-clear"
+          onClick={params.onClear}
+          type="button"
+          variant="ghost"
+          withIcon
+        >
+          <BroomIcon aria-hidden size={16} />
+          Clear Completed
+        </MiniAppButton>
       ) : null}
     </div>
   );
@@ -220,12 +234,10 @@ function TodoEmptyOpenState(params: {
 
 /** The open items, then the completed ones under a collapsible "Done" header. */
 export function TodoListSections(params: {
-  canClear: boolean;
   context: TodoRowContext;
   doneExpanded: boolean;
   doneNodes: ReadonlyArray<TodoNode>;
   mineOnly: boolean;
-  onClear: () => void;
   onShowAll: () => void;
   onToggleDone: (expanded: boolean) => void;
   openNodes: ReadonlyArray<TodoNode>;
@@ -249,7 +261,7 @@ export function TodoListSections(params: {
         <section aria-label="Completed items" className="todo-done">
           <div className="todo-done-header">
             <button
-              aria-controls={donePanelId}
+              aria-controls={doneExpanded ? donePanelId : undefined}
               aria-expanded={doneExpanded}
               className="todo-done-toggle"
               onClick={() => params.onToggleDone(!doneExpanded)}
@@ -265,17 +277,6 @@ export function TodoListSections(params: {
               />
               <span>Done ({doneNodes.length})</span>
             </button>
-            {params.canClear ? (
-              <MiniAppButton
-                onClick={params.onClear}
-                type="button"
-                variant="ghost"
-                withIcon
-              >
-                <BroomIcon aria-hidden size={16} />
-                Clear Completed
-              </MiniAppButton>
-            ) : null}
           </div>
           {doneExpanded ? (
             <div id={donePanelId}>
