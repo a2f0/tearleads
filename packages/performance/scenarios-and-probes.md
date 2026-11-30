@@ -158,7 +158,8 @@ nothing for half a second.
 
 | Field | What it measures |
 | --- | --- |
-| `requests`, `byRoute` | The device's API requests, by route template, from the SDK's request metrics |
+| `requests`, `byRoute` | The device's API requests, by route template, from the SDK's request metrics. Each route also gives `peakInFlight`, the most of its requests in flight at once, and `waitingMs`, the wall time with at least one of them in flight |
+| `waitingMs` | Wall time with at least one request in flight. The rest of `totalMs` is the device's own work: local SQLite, verification and timers |
 | `phases` | `signIn`, `list` (the memberships, the folder listing and each folder's proof) and `metadata` (the folders' metadata documents, until idle): the time each took and the requests it started |
 | `serialRequests` | The most requests that ran one after another, none overlapping the next: the round trips the pull waits for in series |
 | `peakInFlight` | The most requests in flight at once |
@@ -194,6 +195,16 @@ each folder, none of them batched.
 waited for which, so two unrelated requests that happen not to overlap count
 as a chain. Compare a change at the same `--folders` and the same
 `--latency-ms`.
+
+`serialRequests` says how long the chain is, and `byRoute` says which
+requests are in it. A route whose `peakInFlight` is 1, and whose `waitingMs`
+under `--latency-ms` is about its count times the latency, is sent in series;
+a route sent four at a time waits about a quarter of that. `phases` splits a
+pull by time, and folders' metadata starts syncing before the listing ends,
+so a change that runs requests together also moves requests from `metadata`
+to `list`. Compare routes, not phases, across such a change. With no latency,
+`totalMs` less `waitingMs` is the floor that sending requests together cannot
+lower.
 
 Request, statement and `serialRequests` counts should repeat on any machine
 to within a few; times will not. The latency is one fixed wait per request,

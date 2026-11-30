@@ -8,8 +8,17 @@ import {
 import { useTearleadsExternalStoreSnapshot } from "../../../providers/sdk/useTearleadsSubscription";
 import { getVisibleExplorerNodes } from "../../../stores/explorer/ExplorerSystemContainers";
 import { useExplorerSystemProvisioning } from "../../../stores/explorer/useExplorerSystemProvisioning";
-import { isTrashSystemContainerNode } from "../../../stores/systemContainers";
-import { buildSortedContainerSelectOptions } from "../../shared/containers/containerTreeModel";
+import {
+  CONTACTS_CONTAINER_NAME,
+  isTrashSystemContainerNode,
+} from "../../../stores/systemContainers";
+import { buildSortedContainerSelectOptions } from "../containers/containerTreeModel";
+
+// System containers from outside the current organization that a search still
+// reaches into, by name.
+const VISIBLE_FOREIGN_SYSTEM_CONTAINER_NAMES: ReadonlyArray<string> = [
+  CONTACTS_CONTAINER_NAME,
+];
 
 function collectTrashContainerIds(
   nodes: ReadonlyArray<ContainerNode>,
@@ -30,7 +39,18 @@ function collectTrashContainerIds(
   return ids;
 }
 
-export function useVisibleSearchFolders() {
+/**
+ * The folders a document search can see and the visibility rules it must pass
+ * to the index: the visible container tree, the Trash containers to exclude,
+ * and the system slots this identity shows. A host that lists system
+ * containers of its own, such as Explorer's built-in ones, passes the slots it
+ * shows, or a search inside one of them finds nothing.
+ */
+export function useVisibleSearchFolders(
+  options: {
+    readonly visibleSystemSlots?: ReadonlySet<ContainerSystemSlot> | undefined;
+  } = {},
+) {
   const appData = useTearleadsRuntime();
   const tearleads = useTearleads();
   const scopeKey = appData.state.domainScope;
@@ -39,13 +59,14 @@ export function useVisibleSearchFolders() {
     [scopeKey, tearleads],
   );
   const containerSnapshot = useTearleadsExternalStoreSnapshot(containerStore);
-  const { trashSystemSlot, visibleSystemSlots } = useExplorerSystemProvisioning(
-    {
-      logError: appData.util.logError,
-      organizationId: appData.auth.organizationId,
-      showBuiltInSystemContainers: false,
-    },
-  );
+  const provisioning = useExplorerSystemProvisioning({
+    logError: appData.util.logError,
+    organizationId: appData.auth.organizationId,
+    showBuiltInSystemContainers: false,
+  });
+  const { trashSystemSlot } = provisioning;
+  const visibleSystemSlots =
+    options.visibleSystemSlots ?? provisioning.visibleSystemSlots;
 
   const visibleNodes = useMemo(
     () =>
@@ -85,6 +106,7 @@ export function useVisibleSearchFolders() {
     folderOptions,
     nodesById,
     trashContainerIds,
+    visibleForeignSystemContainerNames: VISIBLE_FOREIGN_SYSTEM_CONTAINER_NAMES,
     visibleSystemSlotList,
   };
 }

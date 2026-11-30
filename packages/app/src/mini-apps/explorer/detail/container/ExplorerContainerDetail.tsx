@@ -5,7 +5,13 @@ import type {
   ContainerNode,
 } from "@tearleads/client-sdk";
 import { useLongPress } from "@tearleads/windowing";
-import { type MouseEvent, useCallback, useEffect, useState } from "react";
+import {
+  type MouseEvent,
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+} from "react";
 import {
   getMiniAppItemGridColumns,
   getMiniAppItemGridItemWindow,
@@ -26,10 +32,14 @@ import {
 import { useMiniAppVirtualWindow } from "../../../../components/mini-app/virtual/MiniAppVirtual";
 import type { DocumentAvatarSource } from "../../../../document-types/shared/avatar/documentAvatarSource";
 import { isExplorerOrphanedDocumentsId } from "../../../../stores/explorer/orphanedDocuments";
+import { focusFirstResultRow } from "../../../shared/search/focusFirstResultRow";
+import { SearchQueryInput } from "../../../shared/search/SearchQueryInput";
+import { useDebouncedSearchQuery } from "../../../shared/search/useDebouncedSearchQuery";
 import type { ExplorerContextMenuTarget } from "../../context-menu/ExplorerContextMenu";
 import { useExplorerContainerFileDropTarget } from "../../hooks/useExplorerContainerFileDropTarget";
 import type { ExplorerUploadManager } from "../../hooks/useExplorerUploadManager";
 import { EXPLORER_LABELS } from "../../labels";
+import { ExplorerFolderSearchResults } from "../../search/ExplorerFolderSearchResults";
 import { ExplorerContainerIcon } from "../../shared/ExplorerContainerIcon";
 import { ExplorerSyncStateBadge } from "../../shared/ExplorerSyncStateBadge";
 import { useExplorerItemAvatarUrls } from "../../shared/explorerDocumentAvatar";
@@ -53,12 +63,19 @@ function getExplorerContainerEmptyLabel(recoveryCollection: boolean): string {
     : EXPLORER_LABELS.itemTableEmpty;
 }
 
+interface ExplorerFolderHeaderSearch {
+  onChangeQuery: (value: string) => void;
+  onFocusResults: () => boolean;
+  query: string;
+}
+
 function ExplorerContainerDetailHeader(params: {
   online: boolean;
   onContainerContextMenu: (
     event: MouseEvent<HTMLElement>,
     containerId: string,
   ) => void;
+  search: ExplorerFolderHeaderSearch;
   selectedNode: ContainerNode;
   recoveryCollection: boolean;
   showHeaderSyncIndicator: boolean;
@@ -101,15 +118,24 @@ function ExplorerContainerDetailHeader(params: {
         </MiniAppHeaderCopy>
       </section>
       {/* Group the trailing controls: the header spreads its children apart, so
-          a bare third child would strand the sync badge in the middle. */}
+          a bare third child would strand the sync badge in the middle. The
+          search box sits beside the folder menu it shares this row with. */}
       {recoveryCollection ? null : (
-        <MiniAppActions>
+        <MiniAppActions className="explorer-detail-header-actions">
           {showHeaderSyncIndicator ? (
             <ExplorerSyncStateBadge
               online={online}
               syncState={selectedNode.syncState}
             />
           ) : null}
+          <SearchQueryInput
+            ariaLabel={EXPLORER_LABELS.folderSearchInputLabel}
+            className="explorer-folder-search"
+            onChangeQuery={params.search.onChangeQuery}
+            onFocusResults={params.search.onFocusResults}
+            placeholder={EXPLORER_LABELS.folderSearchInputPlaceholder}
+            query={params.search.query}
+          />
           <MiniAppRowActionsButton
             aria-label={actionsLabel}
             onClick={openContextMenu}
@@ -342,6 +368,46 @@ function ExplorerContainerItemList(props: {
   );
 }
 
+// The folder header's search: the box's text, and the debounced query that
+// swaps the item list for matches. A query belongs to the folder it was typed
+// in, so opening another folder (a match's own, say) shows that folder's
+// items, and so does opening a match's folder when that is this one. ArrowDown
+// in the box moves to the first row of whichever list is showing.
+function useExplorerFolderHeaderSearch(folderId: string) {
+  const panelRef = useRef<HTMLDivElement | null>(null);
+  const { effectiveQuery, query, setQuery } = useDebouncedSearchQuery("");
+  const [searchedFolderId, setSearchedFolderId] = useState(folderId);
+  if (searchedFolderId !== folderId) {
+    setSearchedFolderId(folderId);
+    setQuery("");
+  }
+  const focusFirstRow = useCallback(
+    () => focusFirstResultRow(panelRef.current),
+    [],
+  );
+  const header: ExplorerFolderHeaderSearch = {
+    onChangeQuery: setQuery,
+    onFocusResults: focusFirstRow,
+    query,
+  };
+
+  const clear = useCallback(() => setQuery(""), [setQuery]);
+
+  return { clear, effectiveQuery: effectiveQuery.trim(), header, panelRef };
+}
+
+// The folder's file-drop handlers, as the item list spreads them on its frame.
+function getFolderDropProps(
+  fileDropTarget: ReturnType<typeof useExplorerContainerFileDropTarget>,
+) {
+  return {
+    onDragEnter: fileDropTarget.handleDragEnter,
+    onDragLeave: fileDropTarget.handleDragLeave,
+    onDragOver: fileDropTarget.handleDragOver,
+    onDrop: fileDropTarget.handleDrop,
+  };
+}
+
 export function ExplorerContainerDetail(params: ExplorerContainerDetailProps) {
   const { online, uploadManager, selectedNode } = params;
   const recoveryCollection = isExplorerOrphanedDocumentsId(selectedNode.id);
@@ -352,16 +418,25 @@ export function ExplorerContainerDetail(params: ExplorerContainerDetailProps) {
     selectedNode,
     uploadManager,
   });
+  const search = useExplorerFolderHeaderSearch(selectedNode.id);
+  const searching = !recoveryCollection && search.effectiveQuery.length > 0;
+  const { setSelectedId } = params;
+  const openMatchFolder = (containerId: string) => {
+    search.clear();
+    setSelectedId(containerId);
+  };
 
   return (
     <MiniAppPanel
       className="explorer-detail explorer-detail--container"
       key={selectedNode.id}
+      ref={search.panelRef}
     >
       <ExplorerContainerDetailHeader
         online={online}
         onContainerContextMenu={params.onContainerContextMenu}
         recoveryCollection={recoveryCollection}
+        search={search.header}
         selectedNode={selectedNode}
         showHeaderSyncIndicator={params.showHeaderSyncIndicator}
       />
@@ -377,17 +452,38 @@ export function ExplorerContainerDetail(params: ExplorerContainerDetailProps) {
         />
       ) : null}
       <ExplorerContainerImportStatus fileDropTarget={fileDropTarget} />
-      <ExplorerContainerWindowError
-        error={itemWindow.error}
-        rowCount={itemWindow.rows.length}
-      />
-      <ExplorerContainerItemList
-        columnVisibility={columnVisibility}
-        fileDropTarget={fileDropTarget}
-        items={items}
-        params={params}
-        recoveryCollection={recoveryCollection}
-      />
+      {searching ? (
+        // Files dropped on the matches still import into this folder, as
+        // they would on its listing, rather than reaching the browser.
+        <div
+          className="explorer-folder-search-drop"
+          {...getFolderDropProps(fileDropTarget)}
+        >
+          <ExplorerFolderSearchResults
+            containerId={selectedNode.id}
+            documentAvatarSource={params.documentAvatarSource}
+            online={online}
+            openContainer={openMatchFolder}
+            openDocument={params.selectDocumentProjection}
+            query={search.effectiveQuery}
+            visibleSystemSlots={params.visibleSystemSlots}
+          />
+        </div>
+      ) : (
+        <>
+          <ExplorerContainerWindowError
+            error={itemWindow.error}
+            rowCount={itemWindow.rows.length}
+          />
+          <ExplorerContainerItemList
+            columnVisibility={columnVisibility}
+            fileDropTarget={fileDropTarget}
+            items={items}
+            params={params}
+            recoveryCollection={recoveryCollection}
+          />
+        </>
+      )}
     </MiniAppPanel>
   );
 }

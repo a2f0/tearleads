@@ -8,6 +8,10 @@ import {
 import type { ExecSql } from "@tearleads/client-sdk/sqlite";
 import { createTestExecSql } from "@tearleads/test-utils";
 import {
+  INITIAL_SEARCH_QUERY_STATE,
+  type SearchQueryState,
+} from "../../shared/search/searchQueryMachine";
+import {
   createRestoredSearchQueryState,
   extractSearchHistoryResults,
   readSearchHistorySnapshot,
@@ -15,10 +19,6 @@ import {
   type SearchHistorySnapshot,
   writeSearchHistorySnapshot,
 } from "./searchHistoryState";
-import {
-  INITIAL_SEARCH_QUERY_STATE,
-  type SearchQueryState,
-} from "./searchStateMachine";
 
 const SAMPLE_ROW: DocumentSearchResultRow = {
   containerId: "folder-work",

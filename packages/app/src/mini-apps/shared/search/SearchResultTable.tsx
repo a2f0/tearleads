@@ -28,16 +28,20 @@ import { classNames } from "../../../components/shared/classNames";
 import { APP_DOCUMENT_PROJECTOR_DEFINITIONS } from "../../../document-types/projectors";
 import type { AvatarUrlById } from "../../../document-types/shared/avatar/useAvatarUrls";
 import { formatMiniAppDateTime } from "../../../utils/formatMiniAppDate";
-import { formatContainerPath } from "../../shared/containers/containerTreeModel";
-import { renderSharedItemRowVisual } from "../../shared/explorer-items/itemVisual";
-import { ObjectSyncStateBadge } from "../../shared/explorer-items/ObjectSyncStateBadge";
-import { getSearchLinkedFoldersBadge, SEARCH_LABELS } from "../labels";
+import { formatContainerPath } from "../containers/containerTreeModel";
+import { renderSharedItemRowVisual } from "../explorer-items/itemVisual";
+import { ObjectSyncStateBadge } from "../explorer-items/ObjectSyncStateBadge";
 import { SearchHighlightedText } from "./SearchSnippet";
 import {
   type SearchDetailColumnId,
   useSearchTableColumns,
 } from "./searchResultColumns";
+import {
+  getSearchLinkedFoldersBadge,
+  SEARCH_RESULT_LABELS,
+} from "./searchResultLabels";
 import "../../../components/mini-app/item-view/MiniAppItemView.css";
+import "./SearchResults.css";
 
 // The widths the reader dragged the search results columns to, kept as a
 // device display preference like Explorer's item list.
@@ -172,7 +176,7 @@ function renderSearchDetailCell(
       return (
         <MiniAppTableCell key="modified" title={row.updatedAt}>
           {formatMiniAppDateTime(row.updatedAt, {
-            emptyFallback: SEARCH_LABELS.unknownDate,
+            emptyFallback: SEARCH_RESULT_LABELS.unknownDate,
           })}
         </MiniAppTableCell>
       );
@@ -210,7 +214,7 @@ function SearchResultTableRow(props: {
   const folderPath =
     formatContainerPath(nodesById, row.containerId) ||
     folderNode?.name ||
-    SEARCH_LABELS.unknownFolder;
+    SEARCH_RESULT_LABELS.unknownFolder;
   const typeLabel = formatDocumentTypeLabel(row.documentKind);
 
   return (
@@ -260,7 +264,7 @@ function SearchResultTableRow(props: {
       )}
       <MiniAppTableCell className="mini-app-row-actions-cell" key="actions">
         <MiniAppRowActionsButton
-          aria-label={`${SEARCH_LABELS.actionsButtonPrefix} ${row.title}`}
+          aria-label={`${SEARCH_RESULT_LABELS.actionsButtonPrefix} ${row.title}`}
           onClick={(event) => {
             event.stopPropagation();
             props.onRowContextMenu(event, row);
@@ -271,7 +275,7 @@ function SearchResultTableRow(props: {
             }
           }}
           tabIndex={-1}
-          title={`${SEARCH_LABELS.actionsButtonPrefix} ${row.title}`}
+          title={`${SEARCH_RESULT_LABELS.actionsButtonPrefix} ${row.title}`}
         />
       </MiniAppTableCell>
     </MiniAppTableRow>
@@ -343,7 +347,7 @@ export function SearchResultTable(props: SearchResultTableProps) {
     >
       <MiniAppTable
         {...keyboard.containerProps}
-        aria-label={SEARCH_LABELS.resultsTableLabel}
+        aria-label={SEARCH_RESULT_LABELS.resultsTableLabel}
         columns={columns}
         // A folded list has one summary column and nothing to resize.
         columnWidths={compact ? undefined : columnWidths}

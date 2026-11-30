@@ -4,6 +4,7 @@ import {
   type ContainerNode,
   syncedContainerDocumentObjectSyncState,
 } from "@tearleads/client-sdk";
+import type { ContainerSystemSlot } from "@tearleads/validators/containerSystemSlot";
 import { act } from "@testing-library/react";
 import type { MouseEvent } from "react";
 import { ExplorerContainerDetail } from "../../../src/mini-apps/explorer/detail/container/ExplorerContainerDetail";
@@ -92,9 +93,14 @@ export function containerDetailElement(props: {
   onContainerContextMenu?:
     | ((event: MouseEvent<HTMLElement>, containerId: string) => void)
     | undefined;
+  selectDocumentProjection?:
+    | ((documentId: string, containerId: string) => void)
+    | undefined;
   selectedNode: ContainerNode;
+  setSelectedId?: ((id: string | null) => void) | undefined;
   showHeaderSyncIndicator?: boolean | undefined;
   uploadManager?: ExplorerUploadManager;
+  visibleSystemSlots?: ReadonlySet<ContainerSystemSlot> | undefined;
 }) {
   return (
     <ExplorerContainerDetail
@@ -113,11 +119,13 @@ export function containerDetailElement(props: {
       onContainerContextMenu={props.onContainerContextMenu ?? (() => undefined)}
       onItemContextMenu={() => undefined}
       refreshError={null}
-      selectDocumentProjection={() => undefined}
+      selectDocumentProjection={
+        props.selectDocumentProjection ?? (() => undefined)
+      }
       selectedNode={props.selectedNode}
-      setSelectedId={() => undefined}
+      setSelectedId={props.setSelectedId ?? (() => undefined)}
       showHeaderSyncIndicator={props.showHeaderSyncIndicator ?? false}
-      visibleSystemSlots={new Set()}
+      visibleSystemSlots={props.visibleSystemSlots ?? new Set()}
     />
   );
 }

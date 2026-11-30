@@ -2,7 +2,7 @@ import { MiniAppStatus } from "../../../components/mini-app/MiniAppLayout";
 import type {
   SearchBackfillState,
   SearchQueryState,
-} from "../model/searchStateMachine";
+} from "./searchQueryMachine";
 
 export function SearchErrorBanners(props: {
   readonly backfillState: SearchBackfillState;

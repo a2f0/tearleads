@@ -14,9 +14,9 @@ import { MiniAppTableFrame } from "../../../components/mini-app/MiniAppTable";
 import { getMiniAppVirtualFrameStyle } from "../../../components/mini-app/virtual/MiniAppVirtual";
 import { classNames } from "../../../components/shared/classNames";
 import type { AvatarUrlById } from "../../../document-types/shared/avatar/useAvatarUrls";
-import { renderSharedItemVisual } from "../../shared/explorer-items/itemVisual";
-import { SEARCH_LABELS } from "../labels";
+import { renderSharedItemVisual } from "../explorer-items/itemVisual";
 import { SearchCompactSortHeader } from "./SearchCompactSortHeader";
+import { SEARCH_RESULT_LABELS } from "./searchResultLabels";
 
 export interface SearchResultGridProps {
   readonly avatarUrlByLocalId: AvatarUrlById;
@@ -70,7 +70,7 @@ export function SearchResultGrid(props: SearchResultGridProps) {
       </MiniAppItemGridHeader>
       <div {...keyboard.containerProps} ref={keyboard.setContainerNode}>
         <MiniAppItemGrid
-          aria-label={SEARCH_LABELS.resultsTableLabel}
+          aria-label={SEARCH_RESULT_LABELS.resultsTableLabel}
           columns={props.columns}
           getItemKey={(row) => row.localId}
           itemOffset={props.rowOffset}
