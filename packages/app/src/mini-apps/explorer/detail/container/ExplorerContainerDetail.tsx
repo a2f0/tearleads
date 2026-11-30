@@ -370,8 +370,8 @@ function ExplorerContainerItemList(props: {
 // The folder header's search: the box's text, and the debounced query that
 // swaps the item list for matches. A query belongs to the folder it was typed
 // in, so opening another folder (a match's own, say) shows that folder's
-// items. ArrowDown in the box moves to the first row of whichever list is
-// showing.
+// items, and so does opening a match's folder when that is this one. ArrowDown
+// in the box moves to the first row of whichever list is showing.
 function useExplorerFolderHeaderSearch(folderId: string) {
   const panelRef = useRef<HTMLDivElement | null>(null);
   const { effectiveQuery, query, setQuery } = useDebouncedSearchQuery("");
@@ -396,7 +396,9 @@ function useExplorerFolderHeaderSearch(folderId: string) {
     query,
   };
 
-  return { effectiveQuery: effectiveQuery.trim(), header, panelRef };
+  const clear = useCallback(() => setQuery(""), [setQuery]);
+
+  return { clear, effectiveQuery: effectiveQuery.trim(), header, panelRef };
 }
 
 export function ExplorerContainerDetail(params: ExplorerContainerDetailProps) {
@@ -411,6 +413,11 @@ export function ExplorerContainerDetail(params: ExplorerContainerDetailProps) {
   });
   const search = useExplorerFolderHeaderSearch(selectedNode.id);
   const searching = !recoveryCollection && search.effectiveQuery.length > 0;
+  const { setSelectedId } = params;
+  const openMatchFolder = (containerId: string) => {
+    search.clear();
+    setSelectedId(containerId);
+  };
 
   return (
     <MiniAppPanel
@@ -437,18 +444,18 @@ export function ExplorerContainerDetail(params: ExplorerContainerDetailProps) {
           currentOrganizationId={params.currentOrganizationId ?? null}
         />
       ) : null}
+      <ExplorerContainerImportStatus fileDropTarget={fileDropTarget} />
       {searching ? (
         <ExplorerFolderSearchResults
           containerId={selectedNode.id}
           documentAvatarSource={params.documentAvatarSource}
           online={online}
-          openContainer={params.setSelectedId}
+          openContainer={openMatchFolder}
           openDocument={params.selectDocumentProjection}
           query={search.effectiveQuery}
         />
       ) : (
         <>
-          <ExplorerContainerImportStatus fileDropTarget={fileDropTarget} />
           <ExplorerContainerWindowError
             error={itemWindow.error}
             rowCount={itemWindow.rows.length}

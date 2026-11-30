@@ -5,13 +5,17 @@ import {
 } from "@tearleads/client-sdk";
 import { cleanup, fireEvent, render, waitFor } from "@testing-library/react";
 import {
+  alphaNoteRow,
   containerB,
   containerDetailElement,
   createDeferredDocumentQueries,
+  idleUploadManager,
   renderContainerDetail,
+  settlePendingItemWindow,
 } from "../../../../test/helpers/explorer/containerDetailFixtures";
 import { createRealSearchSdkFixture } from "../../../../test/helpers/realSearchSdkFixture";
 import { SEARCH_RESULT_LABELS } from "../../shared/search/searchResultLabels";
+import type { ExplorerUploadManager } from "../hooks/useExplorerUploadManager";
 import { EXPLORER_LABELS } from "../labels";
 
 const activeSpies: Array<{ mockRestore: () => void }> = [];
@@ -44,10 +48,14 @@ async function renderHomeFolder(dbName: string) {
   const openedDocuments: Array<[string, string]> = [];
   const openedFolders: Array<string | null> = [];
   // The folder's own listing never settles, so "Loading..." marks it on screen.
-  const { documentQueries } = createDeferredDocumentQueries();
-  const folderElement = (selectedNode: ContainerNode) =>
+  const { documentQueries, pending } = createDeferredDocumentQueries();
+  const folderElement = (
+    selectedNode: ContainerNode,
+    uploadManager: ExplorerUploadManager = idleUploadManager,
+  ) =>
     containerDetailElement({
       ...renderContainerDetail({ documentQueries, selectedNode }),
+      uploadManager,
       selectDocumentProjection: (documentId, containerId) => {
         openedDocuments.push([documentId, containerId]);
       },
@@ -72,6 +80,7 @@ async function renderHomeFolder(dbName: string) {
     input,
     openedDocuments,
     openedFolders,
+    pending,
     view,
   };
 }
@@ -93,7 +102,16 @@ test("the folder header searches in place and opens a match in Explorer", async 
     expect(view.getByText("Loading...")).toBeTruthy();
 
     fireEvent.change(input, { target: { value: "994411" } });
+    // The pane says it is searching until the first matches settle.
+    await waitFor(() => {
+      expect(
+        view.getByText(EXPLORER_LABELS.folderSearchSearchingTitle),
+      ).toBeTruthy();
+    });
     const match = await waitForMatch(view.container);
+    expect(
+      view.queryByText(EXPLORER_LABELS.folderSearchSearchingTitle),
+    ).toBeNull();
 
     // The matches replace the folder's listing rather than opening Search.
     expect(
@@ -130,18 +148,23 @@ test("a match's menu opens it or its folder in Explorer, and a miss says so", as
     ).toBeNull();
     fireEvent.click(
       view.getByRole("button", {
-        name: SEARCH_RESULT_LABELS.openContainingFolderAction,
-      }),
-    );
-    expect(openedFolders).toEqual(["folder-root"]);
-
-    fireEvent.contextMenu(match);
-    fireEvent.click(
-      view.getByRole("button", {
         name: EXPLORER_LABELS.folderSearchOpenAction,
       }),
     );
     expect(openedDocuments).toEqual([["doc-roadmap", "folder-root"]]);
+
+    // The match's folder is the open one, so opening it ends the search and
+    // shows the folder's items rather than leaving the matches on screen.
+    fireEvent.contextMenu(match);
+    fireEvent.click(
+      view.getByRole("button", {
+        name: SEARCH_RESULT_LABELS.openContainingFolderAction,
+      }),
+    );
+    expect(openedFolders).toEqual(["folder-root"]);
+    expect(input.value).toBe("");
+    expect(view.container.querySelector(ROADMAP_MATCH)).toBeNull();
+    expect(view.getByText("Loading...")).toBeTruthy();
 
     fireEvent.change(input, { target: { value: "no such words anywhere" } });
     await waitFor(() => {
@@ -173,6 +196,74 @@ test("opening another folder clears the search and shows its items", async () =>
     ).toBe("");
     expect(view.container.querySelector(ROADMAP_MATCH)).toBeNull();
     expect(view.getByText("Loading...")).toBeTruthy();
+  } finally {
+    dispose();
+  }
+});
+
+test("ArrowDown in the header box moves to the first row of the listing or the matches", async () => {
+  const { dispose, input, pending, view } = await renderHomeFolder(
+    "explorer-folder-search-arrow-down",
+  );
+  try {
+    await settlePendingItemWindow(pending, {
+      rows: [alphaNoteRow],
+      totalCount: 1,
+    });
+    const alphaRow = view.getByRole("button", { name: alphaNoteRow.name });
+    // fireEvent returns false when the handler took the key.
+    expect(fireEvent.keyDown(input, { key: "ArrowDown" })).toBe(false);
+    expect(document.activeElement).toBe(alphaRow);
+
+    fireEvent.change(input, { target: { value: "Roadmap" } });
+    const match = await waitForMatch(view.container);
+    expect(fireEvent.keyDown(input, { key: "ArrowDown" })).toBe(false);
+    expect(document.activeElement).toBe(match);
+
+    // With nothing listed, the key is left to the browser.
+    fireEvent.change(input, { target: { value: "no such words anywhere" } });
+    await waitFor(() => {
+      expect(
+        view.getByText(EXPLORER_LABELS.folderSearchNoMatchesDescription),
+      ).toBeTruthy();
+    });
+    expect(fireEvent.keyDown(input, { key: "ArrowDown" })).toBe(true);
+  } finally {
+    dispose();
+  }
+});
+
+test("an import into the folder keeps its status line while the folder is searched", async () => {
+  const { dispose, folderElement, input, view } = await renderHomeFolder(
+    "explorer-folder-search-import",
+  );
+  try {
+    view.rerender(
+      folderElement(homeFolder, {
+        ...idleUploadManager,
+        isImporting: true,
+        run: {
+          containerId: homeFolder.id,
+          error: null,
+          progress: {
+            completedCount: 1,
+            failedCount: 0,
+            importedCount: 1,
+            totalCount: 3,
+          },
+          status: "running",
+        },
+      }),
+    );
+    fireEvent.change(input, { target: { value: "Roadmap" } });
+    await waitForMatch(view.container);
+
+    expect(view.getByText("Importing 1/3 files...")).toBeTruthy();
+    expect(
+      view.getByRole("button", {
+        name: EXPLORER_LABELS.fileImportCancelAction,
+      }),
+    ).toBeTruthy();
   } finally {
     dispose();
   }

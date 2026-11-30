@@ -20,13 +20,6 @@ import * as TearleadsProvider from "../../src/providers/sdk/TearleadsProvider";
 import * as SystemBootstrapProvider from "../../src/providers/system-bootstrap/SystemBootstrapProvider";
 import * as UserSystemContainersProvider from "../../src/providers/system-bootstrap/UserSystemContainersProvider";
 
-/**
- * A real Tearleads SDK over an in-memory SQLite database, with one root
- * folder ("folder-root", named Home, in org-1) and optionally a note in it
- * ("doc-roadmap", titled Quarterly Roadmap, whose text holds SN994411). The
- * app's SDK, runtime, database, and bootstrap hooks are spied onto it; the
- * caller restores `spies` and disposes `sdk` and `database`.
- */
 async function seedRoadmapNote(execSql: ExecSql) {
   const doc = await createDocument("search-real-sdk-peer");
   try {
@@ -60,6 +53,13 @@ async function seedRoadmapNote(execSql: ExecSql) {
   }
 }
 
+/**
+ * A real Tearleads SDK over an in-memory SQLite database, with one root
+ * folder ("folder-root", named Home, in org-1) and optionally a note in it
+ * ("doc-roadmap", titled Quarterly Roadmap, whose text holds SN994411). The
+ * app's SDK, runtime, database, and bootstrap hooks are spied onto it; the
+ * caller restores `spies` and disposes `sdk` and `database`.
+ */
 export async function createRealSearchSdkFixture(
   dbName: string,
   options?: { readonly includeRoadmapDoc?: boolean },

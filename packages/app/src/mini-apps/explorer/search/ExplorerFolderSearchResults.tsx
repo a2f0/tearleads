@@ -6,10 +6,14 @@ import type {
 } from "@tearleads/client-sdk";
 import { useContextMenuState } from "@tearleads/windowing";
 import { useCallback, useMemo, useState } from "react";
+import { MiniAppStatePanel } from "../../../components/mini-app/MiniAppLayout";
 import type { DocumentAvatarSource } from "../../../document-types/shared/avatar/documentAvatarSource";
 import { useDocumentRowAvatarUrls } from "../../shared/explorer-items/documentAvatar";
 import { SearchContextMenu } from "../../shared/search/SearchContextMenu";
-import { SearchResultsBody } from "../../shared/search/SearchResultsBody";
+import {
+  SEARCH_EMPTY_ICON,
+  SearchResultsBody,
+} from "../../shared/search/SearchResultsBody";
 import { SearchErrorBanners } from "../../shared/search/SearchStatusBanners";
 import {
   DEFAULT_SEARCH_SORT,
@@ -130,7 +134,18 @@ export function ExplorerFolderSearchResults(
         onRowContextMenu={openContextMenu}
         onSort={search.toggleSort}
         online={props.online}
-        prompt={null}
+        prompt={
+          // Until the first matches settle the pane says so, rather than
+          // standing blank; a failed search leaves only its error banner.
+          search.queryState.status === "error" ? null : (
+            <MiniAppStatePanel
+              busy
+              icon={SEARCH_EMPTY_ICON}
+              showSpinner={false}
+              title={EXPLORER_LABELS.folderSearchSearchingTitle}
+            />
+          )
+        }
         results={results}
         sort={search.sort}
         viewport={search.viewport}

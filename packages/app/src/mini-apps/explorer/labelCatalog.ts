@@ -59,6 +59,7 @@ export const EXPLORER_LABELS = {
   folderSearchNoMatchesDescription:
     "Try fewer words, or search from a folder higher up.",
   folderSearchOpenAction: "Open",
+  folderSearchSearchingTitle: "Searching…",
   sharedWithMeSection: "Shared with me",
   unknownDate: "Unknown",
 } as const;
