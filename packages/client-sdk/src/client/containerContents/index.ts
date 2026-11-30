@@ -12,6 +12,14 @@ import {
   loadDocumentAttributionRanges,
 } from "../../workflows/container-contents/attribution/documentAttributionRanges";
 import {
+  type ListCalendarSourcesInput,
+  type ListCalendarSourcesResult,
+  listLocalCalendarSources,
+  type QueryCalendarItemsInput,
+  type QueryCalendarItemsResult,
+  queryLocalCalendarItems,
+} from "../../workflows/container-contents/calendar";
+import {
   type ContainerDocumentQueries,
   createContainerDocumentQueriesFromRuntime,
 } from "../../workflows/container-contents/documentQueries";
@@ -39,7 +47,9 @@ import {
 } from "../../workflows/container-contents/search";
 import { createContainerDocumentObjectSyncState } from "../../workflows/container-contents/syncState";
 import {
+  backfillDocumentCalendarIndex,
   backfillDocumentSearchIndex,
+  type DocumentCalendarBackfillStatus,
   type DocumentSearchBackfillStatus,
 } from "../../workflows/documents";
 import {
@@ -61,6 +71,7 @@ import type {
   ContainerDocumentLinks,
   ContainerInfoInput,
   DocumentInfoInput,
+  EnsureDocumentCalendarIndexOptions,
   EnsureDocumentSearchIndexOptions,
 } from "./types";
 
@@ -74,6 +85,15 @@ export type {
   DocumentAttributionRangesInput,
   DocumentAttributionRangesPage,
 } from "../../workflows/container-contents/attribution/documentAttributionRanges";
+export type {
+  CalendarItemRow,
+  CalendarQueryScope,
+  CalendarSourceRow,
+  ListCalendarSourcesInput,
+  ListCalendarSourcesResult,
+  QueryCalendarItemsInput,
+  QueryCalendarItemsResult,
+} from "../../workflows/container-contents/calendar";
 export type {
   ContainerDocumentQueries,
   ContainerDocumentSidebarRow,
@@ -124,6 +144,8 @@ export type {
   ContainerDocumentObjectSyncStatus,
 } from "../../workflows/container-contents/syncState";
 export type {
+  DocumentCalendarBackfillProgress,
+  DocumentCalendarBackfillStatus,
   DocumentSearchBackfillProgress,
   DocumentSearchBackfillStatus,
 } from "../../workflows/documents";
@@ -133,6 +155,7 @@ export type {
   ContainerDocumentLinks,
   ContainerInfoInput,
   DocumentInfoInput,
+  EnsureDocumentCalendarIndexOptions,
   EnsureDocumentSearchIndexOptions,
   LinkDocumentToContainerInput,
   MergeDocumentSummary,
@@ -317,6 +340,45 @@ class ContainerContentsService implements ContainerContents {
   listBlobInfo(input: BlobInfoInput = {}): Promise<BlobInfoList> {
     const runtime = this.runtimeService.workflowInput();
     return listBlobInfo({
+      ...input,
+      execSql: readyExecSql(runtime),
+    });
+  }
+
+  ensureDocumentCalendarIndex(
+    options?: EnsureDocumentCalendarIndexOptions | undefined,
+  ): Promise<DocumentCalendarBackfillStatus> {
+    const runtime = this.runtimeService.workflowInput();
+    const execSql = readyExecSql(runtime);
+    if (!execSql) {
+      return Promise.resolve({
+        aborted: false,
+        indexedCount: 0,
+        indexedThisRun: 0,
+        totalCount: 0,
+      });
+    }
+    return backfillDocumentCalendarIndex(execSql, {
+      ...options,
+      documentProjectors: runtime.infra.documentProjectors,
+    });
+  }
+
+  listCalendarSources(
+    input: ListCalendarSourcesInput,
+  ): Promise<ListCalendarSourcesResult> {
+    const runtime = this.runtimeService.workflowInput();
+    return listLocalCalendarSources({
+      ...input,
+      execSql: readyExecSql(runtime),
+    });
+  }
+
+  queryCalendarItems(
+    input: QueryCalendarItemsInput,
+  ): Promise<QueryCalendarItemsResult> {
+    const runtime = this.runtimeService.workflowInput();
+    return queryLocalCalendarItems({
       ...input,
       execSql: readyExecSql(runtime),
     });

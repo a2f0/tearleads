@@ -8,6 +8,17 @@ export {
   type DocumentAttributionRangesPage,
   loadDocumentAttributionRanges,
 } from "./attribution/documentAttributionRanges";
+export {
+  type CalendarItemRow,
+  type CalendarQueryScope,
+  type CalendarSourceRow,
+  type ListCalendarSourcesInput,
+  type ListCalendarSourcesResult,
+  listLocalCalendarSources,
+  type QueryCalendarItemsInput,
+  type QueryCalendarItemsResult,
+  queryLocalCalendarItems,
+} from "./calendar";
 export { deriveSystemContainerId } from "./container-state/create/createChild";
 export type { ContainerContentsOrganizationHost } from "./container-state/organizationHost";
 export {

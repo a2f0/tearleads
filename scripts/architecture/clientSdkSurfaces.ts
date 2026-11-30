@@ -176,6 +176,7 @@ export const containerContentsSurface = [
   `${sdk}/workflows/container-contents/info/documentInfo.ts`,
   `${sdk}/workflows/container-contents/projectionKeys.ts`,
   `${sdk}/workflows/container-contents/runtime.ts`,
+  `${sdk}/workflows/container-contents/calendar/index.ts`,
   `${sdk}/workflows/container-contents/search/index.ts`,
   `${sdk}/workflows/container-contents/syncPause/discoveryGuard.ts`,
   `${sdk}/workflows/container-contents/syncState.ts`,

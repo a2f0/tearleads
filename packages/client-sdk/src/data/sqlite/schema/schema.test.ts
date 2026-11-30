@@ -93,6 +93,10 @@ test("client sqlite schema creates tables and indexes", async () => {
     expect(indexNames).toEqual([
       "containers_parent_idx",
       "document_attachment_blob_projection_storage_key_idx",
+      "document_calendar_index_source_idx",
+      "document_calendar_index_version_idx",
+      "document_calendar_items_category_dates_idx",
+      "document_calendar_items_repeat_dates_idx",
       "document_container_projection_container_idx",
       "document_history_updates_queued_scope_idx",
       "document_history_updates_scope_created_idx",

@@ -1,139 +1,49 @@
-import type { LoroList, LoroMap } from "@tearleads/loro";
-import type { ExecSql, SqlTableSchema } from "../sqlite/sqlSchema";
+import type { SqlTableSchema } from "../sqlite/sqlSchema";
+import { normalizeDocumentCalendarProjection } from "./documentCalendarProjection";
 import {
   DEFAULT_DOCUMENT_KIND,
   ORGANIZATION_PROFILE_DOCUMENT_KIND,
 } from "./documentConstants";
-import { type DocumentRowSummary, listDocumentRows } from "./documentRowList";
+import type {
+  DocumentClientProjectionDefinition,
+  DocumentClientProjectionDeleteInput,
+  DocumentClientProjectionSaveInput,
+  DocumentFieldValidationIssue,
+  DocumentProjection,
+  DocumentProjectorDefinition,
+  DocumentProjectorInput,
+  DocumentProjectorRegistry,
+  DocumentProjectorRegistryInput,
+  StoredDocumentKind,
+  StoredDocumentState,
+  StructuredDocumentMap,
+  StructuredDocumentShape,
+  StructuredDocumentText,
+  ValidatedDocumentFields,
+} from "./documentKindTypes";
+import { listDocumentRows } from "./documentRowList";
 import {
   capDocumentSearchProjection,
-  type DocumentSearchProjection,
-  type DocumentSearchProjectionInput,
   extractDefaultDocumentSearchProjection,
 } from "./documentSearchProjection";
 
-export type StoredDocumentKind = string;
-
-export interface DocumentFieldValidationIssue {
-  field: string;
-  message: string;
-  value: unknown;
-}
-
-export interface ValidatedDocumentFields<TFields> {
-  fields: TFields;
-  issues: DocumentFieldValidationIssue[];
-}
-
-export interface StoredDocumentState {
-  documentKind: StoredDocumentKind;
-  fieldValidationIssues: DocumentFieldValidationIssue[];
-  structuredFields: Record<string, string>;
-  text: string;
-  title: string;
-}
-
-export interface StructuredDocumentMap {
-  delete: (key: string) => void;
-  entries: () => Array<[string, unknown]>;
-  get: (key: string) => unknown;
-  getOrCreateContainer: (
-    key: string,
-    container: LoroMap<Record<string, unknown>>,
-  ) => StructuredDocumentMap;
-  set: (key: string, value: string | number) => void;
-}
-
-export interface StructuredDocumentText {
-  toString: () => string;
-}
-
-export interface StructuredDocumentShape {
-  getList: (key: string) => LoroList;
-  getMap: (key: string) => StructuredDocumentMap;
-  getText: (key: string) => StructuredDocumentText;
-}
-
-export interface DocumentProjectorInput {
-  documentKind: StoredDocumentKind;
-  structuredFields: Readonly<Record<string, unknown>>;
-  text: string;
-  // The document's repeated rows (variables, readings, …), so a projector can
-  // derive a count-based title. Absent for kinds that carry no row list.
-  rows?: ReadonlyArray<DocumentRowSummary> | undefined;
-}
-
-export interface DocumentProjection {
-  fieldValidationIssues: ReadonlyArray<DocumentFieldValidationIssue>;
-  structuredFields: Readonly<Record<string, string>>;
-  title: string;
-}
-
-export interface DocumentClientProjectionSaveInput {
-  containerId: string | null;
-  documentId: string | null;
-  documentKind: StoredDocumentKind;
-  execSql: ExecSql;
-  localId: string;
-  structuredFields: Readonly<Record<string, string>>;
-  text: string;
-  title: string;
-  updatedAt: string;
-}
-
-export interface DocumentClientProjectionDeleteInput {
-  documentKind: StoredDocumentKind;
-  execSql: ExecSql;
-  localId: string;
-}
-
-export interface DocumentClientProjectionDefinition {
-  delete?: (input: DocumentClientProjectionDeleteInput) => Promise<void> | void;
-  save: (input: DocumentClientProjectionSaveInput) => Promise<void> | void;
-  tables: ReadonlyArray<SqlTableSchema>;
-}
-
-export interface DocumentProjectorDefinition {
-  kind: StoredDocumentKind;
-  label?: string | undefined;
-  schemaVersion?: number | undefined;
-  untitledTitle?: string | undefined;
-  clientProjection?: DocumentClientProjectionDefinition | undefined;
-  extractSearchText?:
-    | ((input: DocumentSearchProjectionInput) => DocumentSearchProjection)
-    | undefined;
-  initialize?: ((doc: StructuredDocumentShape) => void) | undefined;
-  project?: ((input: DocumentProjectorInput) => DocumentProjection) | undefined;
-}
-
-export interface DocumentProjectorRegistry {
-  getDefinition: (
-    kind: StoredDocumentKind,
-  ) => DocumentProjectorDefinition | undefined;
-  getStoredDocumentTypeLabel: (kind: StoredDocumentKind) => string;
-  getClientProjectionTables: () => ReadonlyArray<SqlTableSchema>;
-  getUntitledDocumentTitle: (kind: StoredDocumentKind) => string;
-  initializeStoredDocumentKind: (
-    doc: StructuredDocumentShape,
-    kind: StoredDocumentKind,
-  ) => void;
-  extractStoredDocumentSearchProjection: (
-    input: DocumentSearchProjectionInput,
-  ) => DocumentSearchProjection;
-  projectStoredDocumentState: (
-    input: DocumentProjectorInput,
-  ) => StoredDocumentState;
-  deleteStoredDocumentClientProjection: (
-    input: DocumentClientProjectionDeleteInput,
-  ) => Promise<void>;
-  saveStoredDocumentClientProjection: (
-    input: DocumentClientProjectionSaveInput,
-  ) => Promise<void>;
-}
-
-export type DocumentProjectorRegistryInput =
-  | DocumentProjectorRegistry
-  | ReadonlyArray<DocumentProjectorDefinition>;
+export type {
+  DocumentClientProjectionDefinition,
+  DocumentClientProjectionDeleteInput,
+  DocumentClientProjectionSaveInput,
+  DocumentFieldValidationIssue,
+  DocumentProjection,
+  DocumentProjectorDefinition,
+  DocumentProjectorInput,
+  DocumentProjectorRegistry,
+  DocumentProjectorRegistryInput,
+  StoredDocumentKind,
+  StoredDocumentState,
+  StructuredDocumentMap,
+  StructuredDocumentShape,
+  StructuredDocumentText,
+  ValidatedDocumentFields,
+};
 
 const DOCUMENT_METADATA_MAP_KEY = "metadata";
 export const DOCUMENT_FIELDS_MAP_KEY = "fields";
@@ -286,9 +196,16 @@ export function createDocumentProjectorRegistry(
     definitionsByKind.set(definition.kind, definition);
   }
 
+  const calendarDocumentKinds = Array.from(definitionsByKind.values())
+    .filter((definition) => definition.extractCalendarItems !== undefined)
+    .map((definition) => definition.kind);
+
   const registry: DocumentProjectorRegistry = {
     getDefinition(kind) {
       return definitionsByKind.get(kind);
+    },
+    getCalendarDocumentKinds() {
+      return calendarDocumentKinds;
     },
     getClientProjectionTables() {
       return definitions.flatMap(
@@ -331,6 +248,17 @@ export function createDocumentProjectorRegistry(
       );
       getFieldsMap(doc);
       definition?.initialize?.(doc);
+    },
+    extractStoredDocumentCalendarProjection(input) {
+      const definition = definitionsByKind.get(input.documentKind);
+      if (!definition?.extractCalendarItems) {
+        return null;
+      }
+      const extracted = definition.extractCalendarItems(input);
+      if (!extracted) {
+        return null;
+      }
+      return normalizeDocumentCalendarProjection(extracted);
     },
     extractStoredDocumentSearchProjection(input) {
       const definition = definitionsByKind.get(input.documentKind);

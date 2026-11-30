@@ -60,8 +60,8 @@
       "bytes": 16248
     },
     "docs/developer/client-sdk/public-api.md": {
-      "lines": 576,
-      "bytes": 39951
+      "lines": 590,
+      "bytes": 40758
     },
     "docs/limits-hard.md": {
       "lines": 420,
@@ -92,12 +92,12 @@
       "bytes": 38101
     },
     "packages/client-sdk/src/index.ts": {
-      "lines": 731,
-      "bytes": 21665
+      "lines": 761,
+      "bytes": 22607
     },
     "packages/client-sdk/src/workflows/README.md": {
       "lines": 526,
-      "bytes": 40094
+      "bytes": 40363
     },
     "scripts/architecture/subsystems.ts": {
       "lines": 612,

@@ -14,6 +14,12 @@ import type {
   DocumentAttributionRangesInput,
   DocumentAttributionRangesPage,
 } from "../../workflows/container-contents/attribution/documentAttributionRanges";
+import type {
+  ListCalendarSourcesInput,
+  ListCalendarSourcesResult,
+  QueryCalendarItemsInput,
+  QueryCalendarItemsResult,
+} from "../../workflows/container-contents/calendar";
 import type { ContainerDocumentQueries } from "../../workflows/container-contents/documentQueries";
 import type { SetLinkedContainerIdsForDocument } from "../../workflows/container-contents/documentQueries/documentStructure";
 import type {
@@ -35,10 +41,17 @@ import type {
   DocumentSearchResult,
 } from "../../workflows/container-contents/search";
 import type {
+  DocumentCalendarBackfillOptions,
+  DocumentCalendarBackfillStatus,
   DocumentSearchBackfillOptions,
   DocumentSearchBackfillStatus,
   DocumentsWorkflowRuntime,
 } from "../../workflows/documents";
+
+export type EnsureDocumentCalendarIndexOptions = Omit<
+  DocumentCalendarBackfillOptions,
+  "documentProjectors"
+>;
 
 export type EnsureDocumentSearchIndexOptions = Omit<
   DocumentSearchBackfillOptions,
@@ -308,6 +321,31 @@ export interface ContainerContents {
    * has been synced.
    */
   loadContainerInfo(input: ContainerInfoInput): Promise<ContainerInfo>;
+
+  /**
+   * Ensure the encrypted local calendar projection index exists and backfill
+   * any hydrated documents whose kind declares a calendar extractor.
+   * Single-flights per database so concurrent callers share one pass.
+   */
+  ensureDocumentCalendarIndex(
+    options?: EnsureDocumentCalendarIndexOptions | undefined,
+  ): Promise<DocumentCalendarBackfillStatus>;
+
+  /**
+   * List hydrated calendar documents visible in the requested scope, honoring
+   * Trash, ancestor visibility, and tombstone holds.
+   */
+  listCalendarSources(
+    input: ListCalendarSourcesInput,
+  ): Promise<ListCalendarSourcesResult>;
+
+  /**
+   * Query indexed calendar items overlapping `[rangeStart, rangeEnd]`
+   * (inclusive, `YYYY-MM-DD`) in the requested scope.
+   */
+  queryCalendarItems(
+    input: QueryCalendarItemsInput,
+  ): Promise<QueryCalendarItemsResult>;
 
   /**
    * Ensure the encrypted local hybrid FTS5 document search index exists and

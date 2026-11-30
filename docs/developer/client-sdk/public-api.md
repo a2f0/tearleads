@@ -539,6 +539,20 @@ unhydrated remote discovery shells (reported in `unhydratedDocumentCount`).
 Document projector definitions may supply `extractSearchText` to exclude
 sensitive fields from indexed text and snippets.
 
+### Local calendar index
+
+`tearleads.containerContents.ensureDocumentCalendarIndex(options?)` initializes
+the local SQLite calendar tables (`document_calendar_index` and
+`document_calendar_items`) and incrementally backfills hydrated documents whose
+projector definition supplies `extractCalendarItems` whenever
+`snapshot_end_version` or index version changes, single-flighting per database.
+`tearleads.containerContents.listCalendarSources(input)` (and
+`listLocalCalendarSources`) lists visible hydrated calendar documents, and
+`tearleads.containerContents.queryCalendarItems(input)` (and
+`queryLocalCalendarItems`) queries non-repeating items and active recurring
+series overlapping `[rangeStart, rangeEnd]`, honoring the same Trash,
+ancestor-visibility, hidden-kind, and tombstone-hold rules as search.
+
 ### Two-factor sign-in
 
 The root entry point exports the `tearleads.twoFactor` facade's types
