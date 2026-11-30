@@ -140,10 +140,12 @@ test("document create, sync write, and sync pull stay within their statement bud
   expect(pull.statements).toBeLessThanOrEqual(
     25 + (getDefaultApiDatabaseKind() === "postgres" ? 2 : 0),
   );
-  // The bundle-carrying write is measured against its own ceiling, not the
-  // plain write above, which may or may not claim a new peer. It reads the
-  // latest epoch once: the rotation gate reads it and the bundle store reuses
-  // it under the document head lock (32 on PGlite while each read it).
+  // The bundle-carrying write is measured against its own ceiling, which is
+  // its measured count, and not as a relation to the plain write above: they
+  // are different requests, and a relation between two counts passes when
+  // both move. It reads the latest epoch once: the rotation gate reads it
+  // and the bundle store reuses it under the document head lock (32 on
+  // PGlite while each read it).
   expect(bundleWrite.statements).toBeLessThanOrEqual(
     31 + (getDefaultApiDatabaseKind() === "postgres" ? 2 : 0),
   );

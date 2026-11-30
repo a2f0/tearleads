@@ -53,6 +53,18 @@
       "issues": [],
       "snapshotFile": "snapshots/003-api-create-read-backs.json",
       "notes": "API-only: this change sends and returns the same requests and bytes. The canaries' one request fewer is the persisted pane restart back at 9 from 10, the race named in 002's note. The bootstrap canary's 171 B more sent and 639 B fewer returned is a second startup ordering: its three document queries measure 1,104 B out and 3,726 B back or 1,275 B and 3,087 B from run to run of one revision (three and two of five runs after this change). The scenarios' request and byte totals move with how their concurrent clients interleave (between 4,318 and 4,324 requests across this epoch's four sweeps). A write transaction reuses rows it inserted or holds locked instead of reading them back: the manifest bundle it stored, the principal state it inserted, the user identity row its insert returned, a created document's head, links, first key epoch and targets, the latest key epoch under the document head lock, and the parent container row read under the organization lock. Registration is 279 statements (324). A first candidate of this checkpoint widened every in-transaction signer read to the full identity row, which the realtime probe's byte row showed as 2,318 more bytes for the same ten statements; signer, recipient, and liveness reads select the columns they did on main again, and every PostgreSQL byte row here is flat. Another session's work loaded the machine during the sweep, so the two timing rows measure that."
+    },
+    {
+      "id": "004-final",
+      "seq": 4,
+      "label": "Epoch 3 final sweep",
+      "kind": "final",
+      "recordedAt": "2026-11-30T00:12:45.406Z",
+      "revision": "8e1d8e757218e979f1148c15100b948ecf5b855a",
+      "dirty": false,
+      "issues": [],
+      "snapshotFile": "snapshots/004-final.json",
+      "notes": "Epoch 3 final: clean main at the ceiling ratchet's merge (#3480), swept on an idle machine. Against the baseline: 6.3% fewer canary API statements and 10.2% fewer under a lock, 8.9% fewer client SQLite statements (11.1% across the scenarios), and a settled reload at 100 documents returns 23,899 B where it returned 71,238 B, in 49 API statements where it took 61. The baseline was also swept idle, so the client SQLite timing rows compare. Since 003, the memo-input hardening (#3479) moved no count, and the ratchet (#3480) left 15 canary phases above their measurement where 21 were: eight keep one request for an ordering a document or the test names, and seven have byte headroom only. The fresh-reader rotation takes one of two orderings from run to run, 57 or 58 requests: the extra organization-policy read returns 45 KB from PostgreSQL, 0.32% of the row. A first closing sweep, taken at #3479 before the ratchet merged, measured 14,265,602 B and this one 14,220,291 B, and three reruns of the rotation suite at that revision gave the higher figure once and the lower twice. The byte row is no longer compared between two snapshots whose hydrations are one request apart, in any comparison, and a request row beside it shows which ordering a snapshot took. The two client SQLite timing rows that improve from 003 to this snapshot measure the load 003 was swept under, not a change. Left for a later pass: the audit's unimplemented proposals, the policy read that returns 45 KB from PostgreSQL to send 300 B, and a settled reload that reads 574 KB from PostgreSQL to send 24 KB."
     }
   ]
 }

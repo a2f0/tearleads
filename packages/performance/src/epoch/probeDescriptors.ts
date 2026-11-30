@@ -139,19 +139,48 @@ export const probeMetricDescriptors: readonly MetricDescriptor[] = [
     },
   },
   {
+    key: "rotations.freshReader.requests",
+    dimension: "Rotations",
+    label: "Rotation fresh-reader requests",
+    unit: "reqs",
+    direction: "lower-is-better",
+    // The hydration takes one of two orderings from run to run: in two of
+    // four runs of one revision it read the organization policy once more
+    // (58 requests, not 57). One request is that ordering; two are a change.
+    // The percentage says that only near this count: one request of 57 is
+    // 1.8% and two are 3.5%.
+    noiseThresholdPct: 2,
+    pick: (s) =>
+      largestRotationPhase(s, "fresh-reader-hydration")?.medianRequests,
+    pickPair: (b, a) => {
+      const pair = sharedRotationPhase(b, a, "fresh-reader-hydration");
+      return pair
+        ? [pair[0].medianRequests, pair[1].medianRequests]
+        : undefined;
+    },
+  },
+  {
     key: "rotations.freshReader.pgBytesReturned",
     dimension: "Rotations",
     label: "Rotation fresh-reader PG bytes returned",
     unit: "B",
     direction: "lower-is-better",
-    // The largest read path a probe drives: a repeat moved it 0.0004%.
+    // The largest read path a probe drives: a repeat of one ordering moved
+    // it 0.003%. The extra policy read of the other ordering returns 45 KB
+    // (0.32%), so two snapshots one request apart are two orderings and are
+    // not compared; the row above shows them. Any other difference in
+    // requests is a change, and its bytes are compared.
     noiseThresholdPct: 0.1,
     pick: (s) =>
       largestRotationPhase(s, "fresh-reader-hydration")?.medianPgBytesReturned,
     pickPair: (b, a) => {
       const pair = sharedRotationPhase(b, a, "fresh-reader-hydration");
-      const before = pair?.[0].medianPgBytesReturned;
-      const after = pair?.[1].medianPgBytesReturned;
+      if (!pair) return undefined;
+      if (Math.abs(pair[0].medianRequests - pair[1].medianRequests) === 1) {
+        return undefined;
+      }
+      const before = pair[0].medianPgBytesReturned;
+      const after = pair[1].medianPgBytesReturned;
       return before !== undefined && after !== undefined
         ? [before, after]
         : undefined;

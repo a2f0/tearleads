@@ -53,6 +53,7 @@ across greenfield optimization PRs. Started 2026-11-27T22:34:02.103Z.
 | Realtime | Realtime hub auth statements | 9 stmts | 10 stmts | +1 (+11.1%) | REGRESSED |
 | Realtime | Realtime hub auth PG bytes | 1,383,651 B | 115,392 B | -1,268,259 (-91.7%) | improved |
 | Rotations | Rotation group-shrink PG statements | 623 stmts | 584 stmts | -39 (-6.3%) | improved |
+| Rotations | Rotation fresh-reader requests | 69 reqs | 57 reqs | -12 (-17.4%) | improved |
 | Baselines | Baseline first-unlink PG statements | 102 stmts | 100 stmts | -2 (-2%) | improved |
 
 ## Step-by-Step Deltas & Tradeoffs
@@ -245,14 +246,14 @@ contract fields kept intact.
 
 ## Latest Reload Scaling
 
-| Docs | Folders | Reload | Reqs | Settled ms | API Stmts | Client SQL | Response B |
-| ---: | ---: | --- | ---: | ---: | ---: | ---: | ---: |
-| 10 | 1 | first | 2 | 194 | 26 | 385 | n/a |
-| 10 | 1 | settled | 1 | 111 | 17 | 91 | n/a |
-| 13 | 1 | peer-edited | 8 | 476 | 176 | 744 | n/a |
-| 100 | 10 | first | 2 | 470 | 51 | 2,578 | n/a |
-| 100 | 10 | settled | 1 | 186 | 26 | 145 | n/a |
-| 103 | 10 | peer-edited | 8 | 2,826 | 185 | 843 | n/a |
+| Docs | Folders | Reload | Reqs | Settled ms | API Stmts | Client SQL | Response B | PG B |
+| ---: | ---: | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 10 | 1 | first | 2 | 194 | 26 | 385 | n/a | n/a |
+| 10 | 1 | settled | 1 | 111 | 17 | 91 | n/a | n/a |
+| 13 | 1 | peer-edited | 8 | 476 | 176 | 744 | n/a | n/a |
+| 100 | 10 | first | 2 | 470 | 51 | 2,578 | n/a | n/a |
+| 100 | 10 | settled | 1 | 186 | 26 | 145 | n/a | n/a |
+| 103 | 10 | peer-edited | 8 | 2,826 | 185 | 843 | n/a | n/a |
 
 ## Latest Realtime Hub Scaling
 
@@ -263,24 +264,24 @@ contract fields kept intact.
 
 ## Latest Rotation & Revocation Scaling
 
-| Phase | Rotations | Depth | Reqs | 409s | PG Stmts | Local SQL | Wall ms |
-| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| `group-share` | 1 | 3 | 8 | 0 | 342 | 680 | 1,222 |
-| `group-share` | 4 | 3 | 8 | 0 | 342 | 680 | 1,098 |
-| `group-shrink` | 1 | 3 | 10 | 1 | 583 | 1,151 | 1,304 |
-| `group-shrink` | 4 | 3 | 10 | 1 | 584 | 1,149 | 2,414 |
-| `stale-writer-repair` | 1 | 3 | 12 | 2 | 349 | 553 | 690 |
-| `stale-writer-repair` | 4 | 3 | 12 | 2 | 371 | 570 | 947 |
-| `direct-revoke` | 1 | 3 | 9 | 1 | 358 | 711 | 865 |
-| `direct-revoke` | 4 | 3 | 9 | 1 | 360 | 718 | 987 |
-| `grantee-subtree-repair` | 1 | 3 | 7 | 1 | 265 | 571 | 788 |
-| `grantee-subtree-repair` | 4 | 3 | 7 | 1 | 275 | 588 | 999 |
-| `subtree-move` | 1 | 3 | 5 | 0 | 171 | 399 | 655 |
-| `subtree-move` | 4 | 3 | 5 | 0 | 171 | 399 | 595 |
-| `fresh-reader-hydration` | 1 | 3 | 57 | 0 | 1,366 | 3,264 | 2,980 |
-| `fresh-reader-hydration` | 4 | 3 | 57 | 0 | 1,370 | 3,286 | 3,229 |
-| `roster-vouched-share` | 1 | 3 | 20 | 0 | 588 | 1,007 | 1,233 |
-| `roster-vouched-share` | 4 | 3 | 21 | 0 | 600 | 1,046 | 1,432 |
+| Phase | Rotations | Depth | Reqs | 409s | PG Stmts | PG B | Local SQL | Wall ms |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| `group-share` | 1 | 3 | 8 | 0 | 342 | n/a | 680 | 1,222 |
+| `group-share` | 4 | 3 | 8 | 0 | 342 | n/a | 680 | 1,098 |
+| `group-shrink` | 1 | 3 | 10 | 1 | 583 | n/a | 1,151 | 1,304 |
+| `group-shrink` | 4 | 3 | 10 | 1 | 584 | n/a | 1,149 | 2,414 |
+| `stale-writer-repair` | 1 | 3 | 12 | 2 | 349 | n/a | 553 | 690 |
+| `stale-writer-repair` | 4 | 3 | 12 | 2 | 371 | n/a | 570 | 947 |
+| `direct-revoke` | 1 | 3 | 9 | 1 | 358 | n/a | 711 | 865 |
+| `direct-revoke` | 4 | 3 | 9 | 1 | 360 | n/a | 718 | 987 |
+| `grantee-subtree-repair` | 1 | 3 | 7 | 1 | 265 | n/a | 571 | 788 |
+| `grantee-subtree-repair` | 4 | 3 | 7 | 1 | 275 | n/a | 588 | 999 |
+| `subtree-move` | 1 | 3 | 5 | 0 | 171 | n/a | 399 | 655 |
+| `subtree-move` | 4 | 3 | 5 | 0 | 171 | n/a | 399 | 595 |
+| `fresh-reader-hydration` | 1 | 3 | 57 | 0 | 1,366 | n/a | 3,264 | 2,980 |
+| `fresh-reader-hydration` | 4 | 3 | 57 | 0 | 1,370 | n/a | 3,286 | 3,229 |
+| `roster-vouched-share` | 1 | 3 | 20 | 0 | 588 | n/a | 1,007 | 1,233 |
+| `roster-vouched-share` | 4 | 3 | 21 | 0 | 600 | n/a | 1,046 | 1,432 |
 
 ## Latest Rotation Baseline Scaling
 

@@ -222,6 +222,19 @@ most two distinct proposals per default batch; keep the rest pending.
   and merge proposals that reshape the same query.
 - Drop proposals that only move work: a statement removed here that becomes
   an equal statement elsewhere in the same operation.
+- A reuse that widens a select moves work too. A memo answered from a wider
+  row adds its columns to every caller that reads through it, and no
+  statement count shows it: on 2026-11-29 a five-column identity memo saved
+  seven statements per registration and added 2,318 bytes to every write
+  transaction's signer check, visible only in the realtime probe's
+  `bytesReturned`. A proposal that reuses a row names the columns each
+  reader needs and the PostgreSQL byte row (hub authorization, settled
+  reload, fresh-reader rotation) that will show an over-fetch.
+- A proposal that reuses a row its transaction wrote or locked names who
+  may put the row in the memo: the store that wrote it, keyed by
+  transaction and dropped before the next write of that row. A value a
+  caller hands in can be built by hand or carried from another transaction,
+  and a reused head or identity row decides what later statements trust.
 - Check an auditor's "no site anywhere" or "never" claim with one search
   before it reaches the report, and check a lead's premise before its fix:
   on 2026-11-10 four of 27 handed-over leads were wrong on the facts.
