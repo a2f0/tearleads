@@ -46,7 +46,9 @@ test("appliance fields are stored as first-class Loro state", async () => {
       equipmentType: "dishwasher",
       make: "Bosch",
       model: "SHPM88Z75N",
+      purchaseDate: "2024-05-01",
       serialNumber: "FD9912345678",
+      warrantyExpirationDate: "2027-05-01",
     },
     APP_DOCUMENT_PROJECTOR_DEFINITIONS,
   );
@@ -60,7 +62,9 @@ test("appliance fields are stored as first-class Loro state", async () => {
       equipmentType: "dishwasher",
       make: "Bosch",
       model: "SHPM88Z75N",
+      purchaseDate: "2024-05-01",
       serialNumber: "FD9912345678",
+      warrantyExpirationDate: "2027-05-01",
     },
     title: "Dishwasher Bosch SHPM88Z75N",
   });
@@ -113,7 +117,9 @@ test("non-string equipment fields are reported and blanked", () => {
       equipmentType: "oven",
       make: "",
       model: "",
+      purchaseDate: "",
       serialNumber: "",
+      warrantyExpirationDate: "",
     },
     issues: [
       {
@@ -123,4 +129,25 @@ test("non-string equipment fields are reported and blanked", () => {
       },
     ],
   });
+});
+
+test("equipment purchase and warranty dates are validated", () => {
+  expect(
+    readEquipmentFieldsFromRecord({
+      purchaseDate: "2024-02-30",
+      warrantyExpirationDate: "bad-date",
+    }).issues.map((issue) => issue.field),
+  ).toEqual(["purchaseDate", "warrantyExpirationDate"]);
+  expect(
+    readEquipmentFieldsFromRecord({
+      purchaseDate: "2026-06-01",
+      warrantyExpirationDate: "2025-06-01",
+    }).issues.map((issue) => issue.field),
+  ).toEqual(["warrantyExpirationDate"]);
+  expect(
+    readEquipmentFieldsFromRecord({
+      purchaseDate: " 2026-06-01 ",
+      warrantyExpirationDate: " 2025-06-01 ",
+    }).issues.map((issue) => issue.field),
+  ).toEqual(["purchaseDate", "warrantyExpirationDate"]);
 });

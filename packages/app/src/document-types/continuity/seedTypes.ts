@@ -13,6 +13,7 @@ export interface SeedContact {
   // Contact structured fields. Display name is DERIVED (nickname, else
   // "firstName lastName") — there is intentionally no displayName/email/phone.
   readonly fields: {
+    readonly birthday?: string;
     readonly firstName?: string;
     readonly lastName?: string;
     readonly nickname?: string;
@@ -87,7 +88,7 @@ export interface SeedFolder {
 }
 
 export interface SeedSpec {
-  readonly schemaVersion: 4;
+  readonly schemaVersion: 5;
   /**
    * Fixed BIP39 seed phrase of the account the screenshot run seeds and signs
    * in as. Its deterministic signing key makes the Contacts system slot,

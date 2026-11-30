@@ -10,8 +10,7 @@ import { PillIcon } from "../../components/icons/themedIcons";
 import type { DocumentAttachmentSlot } from "../shared/documentAttachmentUtils";
 import {
   addDateOnlyFormatIssue,
-  addFormatIssue,
-  isValidDateOnly,
+  addDateOrderIssue,
   structuredFieldsProjector,
 } from "../shared/documentFieldUtils";
 import { addRowLogIssues } from "../shared/rowLogModel";
@@ -68,16 +67,12 @@ function readMedicationFields(
 
   addDateOnlyFormatIssue(issues, "startDate", fields.startDate);
   addDateOnlyFormatIssue(issues, "endDate", fields.endDate);
-  const start = fields.startDate.trim();
-  const end = fields.endDate.trim();
-  if (isValidDateOnly(start) && isValidDateOnly(end) && end < start) {
-    addFormatIssue(
-      issues,
-      "endDate",
-      fields.endDate,
-      "Expected an end date on or after the start date.",
-    );
-  }
+  addDateOrderIssue(issues, {
+    endDate: fields.endDate,
+    endField: "endDate",
+    message: "Expected an end date on or after the start date.",
+    startDate: fields.startDate,
+  });
 
   return { fields, issues };
 }

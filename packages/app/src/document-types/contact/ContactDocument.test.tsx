@@ -38,6 +38,7 @@ afterEach(() => {
 });
 
 const values: ContactFieldValues = {
+  birthday: "",
   firstName: "Ada",
   lastName: "Lovelace",
   nickname: "Countess",

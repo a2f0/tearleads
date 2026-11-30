@@ -11,6 +11,8 @@ export interface ContactEntry {
   // attachment. Entries loaded from the SQLite projection omit it (attachments
   // live only in the document store); consumers render a silhouette either way.
   avatar?: DocumentAvatarRef | undefined;
+  // Optional ISO date (`YYYY-MM-DD`); omitted when empty.
+  birthday?: string | undefined;
   canWrite?: boolean | undefined;
   documentId?: string | null | undefined;
   rows?: ReadonlyArray<DocumentRow> | undefined;
@@ -27,6 +29,7 @@ export interface ContactEntry {
 }
 
 export interface ContactEntryPatch {
+  birthday?: string | undefined;
   encapsulationPublicKey?: string | null | undefined;
   firstName?: string | undefined;
   isSelf?: boolean | undefined;
@@ -75,8 +78,11 @@ export function contactFieldsToEntry(
     fields.encapsulationPublicKey,
   );
 
+  const birthday = fields.birthday.trim();
+
   return {
     ...(options.avatar ? { avatar: options.avatar } : {}),
+    ...(birthday.length > 0 ? { birthday } : {}),
     canWrite: options.canWrite ?? true,
     documentId: options.documentId,
     rows: options.rows,
@@ -96,6 +102,9 @@ export function contactEntryToStructuredFieldPatch(
   patch: ContactEntryPatch,
 ): Record<string, string | undefined> {
   return {
+    ...(patch.birthday === undefined
+      ? {}
+      : { birthday: patch.birthday.trim() }),
     ...(patch.encapsulationPublicKey === undefined
       ? {}
       : {

@@ -85,6 +85,7 @@ export function sameContactEntry(
     left.firstName === right.firstName &&
     left.lastName === right.lastName &&
     left.nickname === right.nickname &&
+    (left.birthday ?? "") === (right.birthday ?? "") &&
     left.userId === right.userId &&
     left.encapsulationPublicKey === right.encapsulationPublicKey &&
     left.isSelf === right.isSelf &&

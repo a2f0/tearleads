@@ -4,11 +4,16 @@
 // contact's Tearleads user ID and keys stay stored but are not shown; its
 // identity link is offered from the contact's menu instead.
 
-export type ContactFieldKey = "nickname" | "firstName" | "lastName";
+export type ContactFieldKey =
+  | "nickname"
+  | "firstName"
+  | "lastName"
+  | "birthday";
 
 export interface ContactFieldDescriptor {
   key: ContactFieldKey;
   label: string;
+  type?: "date" | undefined;
 }
 
 // A normalized, presentation-only view of a contact: every field is a plain
@@ -17,6 +22,7 @@ export interface ContactFieldDescriptor {
 export type ContactFieldValues = Record<ContactFieldKey, string>;
 
 export const CONTACT_FIELD_LABELS = {
+  birthday: "Birthday",
   firstName: "First name",
   lastName: "Last name",
   nickname: "Nickname",
@@ -27,4 +33,5 @@ export const CONTACT_FIELD_DESCRIPTORS: readonly ContactFieldDescriptor[] = [
   { key: "nickname", label: CONTACT_FIELD_LABELS.nickname },
   { key: "firstName", label: CONTACT_FIELD_LABELS.firstName },
   { key: "lastName", label: CONTACT_FIELD_LABELS.lastName },
+  { key: "birthday", label: CONTACT_FIELD_LABELS.birthday, type: "date" },
 ];

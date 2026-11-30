@@ -456,6 +456,31 @@ test("contacts detail displays postal addresses from the selected document rows"
   expect(view.getByText("Home")).toBeTruthy();
 });
 
+test("contacts detail displays and edits contact birthday", () => {
+  const updates: Array<
+    Parameters<Parameters<typeof ContactsDetailPanel>[0]["updateContact"]>
+  > = [];
+  const view = renderContactsDetailPanel({
+    entries: [{ ...contactEntry, birthday: "1815-12-10" }],
+    selectedContactId: contactEntry.id,
+    updateContact: (id, fields) => {
+      updates.push([id, fields]);
+    },
+  });
+
+  expect(view.getByText("Birthday")).toBeTruthy();
+  expect(view.getByText("1815-12-10")).toBeTruthy();
+
+  fireEvent.click(view.getByRole("button", { name: "Edit" }));
+  const birthdayInput = view.getByLabelText("Birthday");
+  fireEvent.change(birthdayInput, {
+    target: { value: "1815-12-11" },
+  });
+  fireEvent.blur(birthdayInput);
+
+  expect(updates).toEqual([[contactEntry.id, { birthday: "1815-12-11" }]]);
+});
+
 test("contacts detail does not open the area context menu from contact rows", () => {
   let areaContextMenuCount = 0;
   const view = renderContactsDetailPanel({

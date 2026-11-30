@@ -17,14 +17,18 @@ const fields: EquipmentDocumentFields = {
   equipmentType: "dishwasher",
   make: "Bosch",
   model: "SHPM88Z75N",
+  purchaseDate: "2024-05-01",
   serialNumber: "FD9912345678",
+  warrantyExpirationDate: "2027-05-01",
 };
 
 const inputIds = {
   equipmentType: "appliance-type",
   make: "appliance-make",
   model: "appliance-model",
+  purchaseDate: "appliance-purchase-date",
   serialNumber: "appliance-serial-number",
+  warrantyExpirationDate: "appliance-warranty-expiration",
 };
 
 function renderEquipmentFields(
@@ -52,6 +56,8 @@ test("read mode shows the type's label and no editable controls", () => {
   expect(view.getByText("Bosch")).toBeTruthy();
   expect(view.getByText("SHPM88Z75N")).toBeTruthy();
   expect(view.getByText("FD9912345678")).toBeTruthy();
+  expect(view.getByText("2024-05-01")).toBeTruthy();
+  expect(view.getByText("2027-05-01")).toBeTruthy();
   expect(view.queryByLabelText("Appliance type")).toBeNull();
   expect(view.queryByLabelText("Appliance make")).toBeNull();
 });
@@ -262,8 +268,25 @@ test("field edits are written under the definition's kind", () => {
   fireEvent.change(view.getByLabelText("Appliance serial number"), {
     target: { value: "SN-1" },
   });
+  fireEvent.change(view.getByLabelText("Appliance purchase date"), {
+    target: { value: "2025-01-15" },
+  });
+  fireEvent.change(view.getByLabelText("Appliance warranty expiration"), {
+    target: { value: "2028-01-15" },
+  });
 
-  expect(writes).toEqual([["appliance", { serialNumber: "SN-1" }]]);
+  expect(
+    (view.getByLabelText("Appliance purchase date") as HTMLInputElement).type,
+  ).toBe("date");
+  expect(
+    (view.getByLabelText("Appliance warranty expiration") as HTMLInputElement)
+      .type,
+  ).toBe("date");
+  expect(writes).toEqual([
+    ["appliance", { serialNumber: "SN-1" }],
+    ["appliance", { purchaseDate: "2025-01-15" }],
+    ["appliance", { warrantyExpirationDate: "2028-01-15" }],
+  ]);
 });
 
 test("toolbar edit action is disabled without write access", () => {

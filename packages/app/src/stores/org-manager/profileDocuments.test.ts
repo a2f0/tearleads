@@ -74,6 +74,7 @@ test("roster profile documents persist trusted identity fields", async () => {
     const store = await opened.promise;
     expect(await store.ensureInitialized()).toBe(true);
     expect(store.getSnapshot().structuredFields).toEqual({
+      birthday: "",
       encapsulationPublicKey: "trusted-encapsulation-public-key",
       firstName: "Ada",
       isSelf: "1",

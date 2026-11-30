@@ -12,6 +12,7 @@ import type { ExecSql } from "./sqlExec";
 import {
   hasCompletedConnectionOnce,
   markCompletedConnectionOnce,
+  rollbackSqlSavepoint,
   runSerializedSqlMutation,
 } from "./sqlExec";
 import { sqliteRowsPerStatement } from "./sqliteBindBudget";
@@ -21,6 +22,22 @@ export interface SqlTableSchema {
   createSql: string;
   indexes?: ReadonlyArray<string>;
   requiredColumns?: ReadonlyArray<string>;
+  /**
+   * Optional idempotent upgrade hook for host-owned tables (such as app-defined
+   * document projections) that do not belong in the SDK's append-only local
+   * schema migration registry.
+   *
+   * Contract:
+   * - Runs on a connection's first ensure of this table, inside a savepoint on
+   *   the serialized mutation executor (which also acquires the worker's
+   *   cross-tab transaction lease), right before `requiredColumns` verification
+   *   and `CREATE TABLE`.
+   * - Must be idempotent and must never issue `BEGIN`, `COMMIT`, `ROLLBACK`,
+   *   or `PRAGMA foreign_keys`.
+   * - Unledgered: older builds do not refuse the database as `ahead`, so
+   *   prefer additive changes or rebuilding derived projections.
+   */
+  migrate?: ((execSql: ExecSql) => Promise<void>) | undefined;
 }
 
 const sqliteDialect = new SQLiteSyncDialect();
@@ -206,6 +223,32 @@ async function assertRequiredColumns(
   }
 }
 
+const TABLE_MIGRATE_SAVEPOINT = "sql_table_schema_migrate";
+
+async function migrateAndVerifyTables(
+  execSql: ExecSql,
+  tables: ReadonlyArray<SqlTableSchema>,
+): Promise<void> {
+  const migratable = tables.filter((table) => table.migrate !== undefined);
+  if (migratable.length === 0) {
+    await assertRequiredColumns(execSql, tables);
+    return;
+  }
+  await execSql(`SAVEPOINT ${TABLE_MIGRATE_SAVEPOINT}`);
+  try {
+    for (const table of migratable) {
+      await table.migrate?.(execSql);
+    }
+    await assertRequiredColumns(execSql, tables);
+    await execSql(`RELEASE SAVEPOINT ${TABLE_MIGRATE_SAVEPOINT}`);
+  } catch (error) {
+    await rollbackSqlSavepoint(execSql, TABLE_MIGRATE_SAVEPOINT).catch(
+      () => undefined,
+    );
+    throw error;
+  }
+}
+
 // Table ensures run on every query path, so completed ones are
 // remembered per connection: a re-ensure of an already-ensured table skips the
 // DDL round-trips AND the serialized mutation lock, keeping diagnostic reads
@@ -237,7 +280,7 @@ export async function ensureSqlTables(
   // required columns before those steps commit.
   await runSerializedSqlMutation(execSql, async (lockedExecSql) => {
     await ensureLocalSchemaMigrated(lockedExecSql, (migratedExecSql) =>
-      assertRequiredColumns(migratedExecSql, pendingTables),
+      migrateAndVerifyTables(migratedExecSql, pendingTables),
     );
     await lockedExecSql(
       pendingTables.map((table) => table.createSql).join(";\n"),

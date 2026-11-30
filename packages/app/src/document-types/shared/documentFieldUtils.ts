@@ -107,6 +107,29 @@ export function addDateOnlyFormatIssue(
   );
 }
 
+/**
+ * Flags `endField` when both values are valid YYYY-MM-DD calendar dates and
+ * the end date precedes the start date. Matches `addDateOnlyFormatIssue` by
+ * checking untrimmed values so padded inputs report only the format error.
+ */
+export function addDateOrderIssue(
+  issues: DocumentFieldValidationIssue[],
+  input: {
+    readonly endDate: string;
+    readonly endField: string;
+    readonly message: string;
+    readonly startDate: string;
+  },
+): void {
+  if (
+    isValidDateOnly(input.startDate) &&
+    isValidDateOnly(input.endDate) &&
+    input.endDate < input.startDate
+  ) {
+    addFormatIssue(issues, input.endField, input.endDate, input.message);
+  }
+}
+
 export function nullableField(value: string): string | null {
   const trimmed = value.trim();
   return trimmed.length > 0 ? trimmed : null;

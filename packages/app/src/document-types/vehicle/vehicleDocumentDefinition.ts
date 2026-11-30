@@ -37,7 +37,7 @@ export const VEHICLE_FIELDS = [
   { key: "licensePlate", label: "License Plate" },
   { key: "registrationRegion", label: "Registered In", placeholder: "CA" },
   {
-    key: "registrationExpirationDate",
+    key: "expirationDate",
     label: "Registration Expiration",
     type: "date",
   },
@@ -79,7 +79,7 @@ function readVehicleFields(
     vin: read("vin"),
     licensePlate: read("licensePlate"),
     registrationRegion: read("registrationRegion"),
-    registrationExpirationDate: read("registrationExpirationDate"),
+    expirationDate: read("expirationDate"),
     purchaseDate: read("purchaseDate"),
     purchasePrice: read("purchasePrice"),
     purchaseCurrency: read("purchaseCurrency"),
@@ -102,11 +102,7 @@ function readVehicleFields(
       "Expected up to 17 letters and digits.",
     );
   }
-  addDateOnlyFormatIssue(
-    issues,
-    "registrationExpirationDate",
-    fields.registrationExpirationDate,
-  );
+  addDateOnlyFormatIssue(issues, "expirationDate", fields.expirationDate);
   addDateOnlyFormatIssue(issues, "purchaseDate", fields.purchaseDate);
   if (
     fields.purchasePrice.trim().length > 0 &&

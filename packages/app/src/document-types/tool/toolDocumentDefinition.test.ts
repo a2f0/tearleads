@@ -36,7 +36,9 @@ test("tool fields are stored as first-class Loro state", async () => {
       equipmentType: "leaf_blower",
       make: "Ego",
       model: "LB6504",
+      purchaseDate: "2025-03-10",
       serialNumber: "SN-0001",
+      warrantyExpirationDate: "2030-03-10",
     },
     APP_DOCUMENT_PROJECTOR_DEFINITIONS,
   );
@@ -50,7 +52,9 @@ test("tool fields are stored as first-class Loro state", async () => {
       equipmentType: "leaf_blower",
       make: "Ego",
       model: "LB6504",
+      purchaseDate: "2025-03-10",
       serialNumber: "SN-0001",
+      warrantyExpirationDate: "2030-03-10",
     },
     title: "Leaf Blower Ego LB6504",
   });

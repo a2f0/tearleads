@@ -449,7 +449,7 @@
     },
   },
   "catalog": {
-    "@a2f0/continuity": "github:a2f0/continuity#504df2e02876743b6ed9d8e33a95098b7e6eafee",
+    "@a2f0/continuity": "github:a2f0/continuity#6c064025f3be7b82914cc36cccd1dcef2494a3b0",
     "@types/bun": "1.4.3",
     "@types/invariant": "2.2.37",
     "ajv": "8.20.0",
@@ -475,7 +475,7 @@
   "packages": {
     "@a2f0/agent-tool": ["@a2f0/agent-tool@0.1.84", "", { "dependencies": { "@resvg/resvg-wasm": "2.6.2" }, "bin": { "agent-tool": "src/index.ts" } }, "sha512-tK2Mch/XwHgoJWrxliSMslRb2BjNW2CxKZzfCkkeNUKIV4VAT1Ts7MgFgHWe6C0mx9UKUW0MrHUE9FedAzIxgw=="],
 
-    "@a2f0/continuity": ["@a2f0/continuity@github:a2f0/continuity#504df2e", {}, "a2f0-continuity-504df2e", "sha512-09IQyr9aXkp6Ng9ERILHAXqZtnx3pMak79TLJc2OvbhbWWvM2wrmWVRmxc/SAYisfQpC4+1Jg99aqR1JnYinBw=="],
+    "@a2f0/continuity": ["@a2f0/continuity@github:a2f0/continuity#6c06402", {}, "a2f0-continuity-6c06402", "sha512-LDe72yq1m3Yl7a0qivzkwJnnMbG4CXwfHGuR15ZqjoSoG3ACYjWlqpRyvk2VDiesKRzYwD6/vxreUMtjoGm/ng=="],
 
     "@a2f0/ct-client": ["@a2f0/ct-client@0.1.6", "", {}, "sha512-DlDg2DKCilbrX5jIh3D+jctG66+xwpjnead8L4YY3jnIVFZ4fOBHbpJk7yY9KFBcuhNAy9UhvbgmHJgI97dI4w=="],
 
@@ -2258,8 +2258,6 @@
     "anymatch/picomatch": ["picomatch@2.3.2", "", {}, "sha512-V7+vQEJ06Z+c5tSye8S+nHUfI51xoXIXjHQ99cQtKUkQqqO1kO/KCJUfZXuB47h/YBlDhah2H3hdUGXn8ie0oA=="],
 
     "apache-arrow/@types/node": ["@types/node@25.9.9", "", { "dependencies": { "undici-types": ">=7.24.0 <7.24.7" } }, "sha512-b4e2xxj/yMeT2hNlD6x7zNFiQK2Dlmkb9CQ6v3/1G2RezKN4YS2lcEv8lzGm1mhs4f2lM4yNAMI/zUDBZBBt7w=="],
-
-    "app-web/@a2f0/continuity": ["@a2f0/continuity@github:a2f0/continuity#504df2e", {}, "a2f0-continuity-504df2e", "sha512-09IQyr9aXkp6Ng9ERILHAXqZtnx3pMak79TLJc2OvbhbWWvM2wrmWVRmxc/SAYisfQpC4+1Jg99aqR1JnYinBw=="],
 
     "astro/cookie": ["cookie@2.0.1", "", {}, "sha512-yuToqVvRrj6pfDXREyQAAv8SkAEk/8GS3jQRTiUMm66TVtBYmqQeoEjL2Lmq8Rpo6271vH76InTChTitEAm65w=="],
 

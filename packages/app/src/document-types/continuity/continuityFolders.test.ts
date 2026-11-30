@@ -27,7 +27,7 @@ test("a note addition goes on its own line, once", () => {
 test("folder notes are keyed by folder and position, with defaults", () => {
   expect(
     continuityFolders({
-      schemaVersion: 4,
+      schemaVersion: 5,
       identitySeedPhrase: "phrase",
       folders: [
         { name: "Empty" },

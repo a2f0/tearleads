@@ -48,6 +48,7 @@ export async function loadProjectedContacts(
   const { db } = getSQLitePersistenceRuntime(execSql);
   const rows = await db
     .select({
+      birthday: contactProjection.birthday,
       encapsulationPublicKey: contactProjection.encapsulationPublicKey,
       effectiveAccessLevel: clientSQLiteSchema.documents.effectiveAccessLevel,
       firstName: contactProjection.firstName,
@@ -67,16 +68,20 @@ export async function loadProjectedContacts(
     )
     .where(eq(contactProjection.containerId, containerId));
 
-  return rows.map((row) => ({
-    canWrite: row.effectiveAccessLevel !== "read",
-    encapsulationPublicKey: normalizeProjectionNullableText(
-      row.encapsulationPublicKey,
-    ),
-    firstName: row.firstName,
-    id: row.localId,
-    isSelf: row.isSelf === 1,
-    lastName: row.lastName,
-    nickname: row.nickname,
-    userId: normalizeProjectionNullableText(row.userId),
-  }));
+  return rows.map((row) => {
+    const birthday = row.birthday.trim();
+    return {
+      ...(birthday.length > 0 ? { birthday } : {}),
+      canWrite: row.effectiveAccessLevel !== "read",
+      encapsulationPublicKey: normalizeProjectionNullableText(
+        row.encapsulationPublicKey,
+      ),
+      firstName: row.firstName,
+      id: row.localId,
+      isSelf: row.isSelf === 1,
+      lastName: row.lastName,
+      nickname: row.nickname,
+      userId: normalizeProjectionNullableText(row.userId),
+    };
+  });
 }

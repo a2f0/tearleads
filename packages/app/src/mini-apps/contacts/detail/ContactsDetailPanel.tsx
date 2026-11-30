@@ -49,6 +49,7 @@ type SelectedContactEntry = ContactEntries[number];
 
 function toContactFieldValues(entry: SelectedContactEntry): ContactFieldValues {
   return {
+    birthday: entry.birthday ?? "",
     firstName: entry.firstName,
     lastName: entry.lastName,
     nickname: entry.nickname ?? "",

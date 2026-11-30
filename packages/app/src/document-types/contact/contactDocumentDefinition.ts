@@ -10,7 +10,10 @@ import {
   type ValidatedDocumentFields,
 } from "@tearleads/client-sdk";
 import { AddressBookIcon, UserIcon } from "../../components/icons/themedIcons";
-import { structuredFieldsProjector } from "../shared/documentFieldUtils";
+import {
+  addDateOnlyFormatIssue,
+  structuredFieldsProjector,
+} from "../shared/documentFieldUtils";
 import type { DocumentPhotoCapability } from "../shared/documentPhotos";
 import type { AppDocumentProjectorDefinition } from "../types";
 
@@ -24,6 +27,7 @@ export const CONTACT_PHOTOS: DocumentPhotoCapability = {
 };
 
 export type ContactDocumentFields = {
+  birthday: string;
   encapsulationPublicKey: string;
   firstName: string;
   isSelf: string;
@@ -51,21 +55,21 @@ export function readContactFieldsFromRecord(
   source: Readonly<Record<string, unknown>>,
 ): ValidatedDocumentFields<ContactDocumentFields> {
   const issues: DocumentFieldValidationIssue[] = [];
-  return {
-    fields: {
-      encapsulationPublicKey: readStringDocumentField(
-        source,
-        "encapsulationPublicKey",
-        issues,
-      ),
-      firstName: readStringDocumentField(source, "firstName", issues),
-      isSelf: readStringDocumentField(source, "isSelf", issues),
-      lastName: readStringDocumentField(source, "lastName", issues),
-      nickname: readStringDocumentField(source, "nickname", issues),
-      userId: readStringDocumentField(source, "userId", issues),
-    },
-    issues,
+  const fields: ContactDocumentFields = {
+    birthday: readStringDocumentField(source, "birthday", issues),
+    encapsulationPublicKey: readStringDocumentField(
+      source,
+      "encapsulationPublicKey",
+      issues,
+    ),
+    firstName: readStringDocumentField(source, "firstName", issues),
+    isSelf: readStringDocumentField(source, "isSelf", issues),
+    lastName: readStringDocumentField(source, "lastName", issues),
+    nickname: readStringDocumentField(source, "nickname", issues),
+    userId: readStringDocumentField(source, "userId", issues),
   };
+  addDateOnlyFormatIssue(issues, "birthday", fields.birthday);
+  return { fields, issues };
 }
 
 function extractContactSearchText(
@@ -86,7 +90,13 @@ function extractContactSearchText(
     ),
     bodyText: input.text,
     structuredText: joinDocumentSearchParts(
-      [fields.firstName, fields.lastName, fields.nickname, ...rowValues],
+      [
+        fields.firstName,
+        fields.lastName,
+        fields.nickname,
+        fields.birthday,
+        ...rowValues,
+      ],
       DOCUMENT_SEARCH_MAX_STRUCTURED_CHARS,
     ),
     title: input.title,

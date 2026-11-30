@@ -12,9 +12,8 @@ import {
 } from "../shared/documentFieldOptions";
 import {
   addDateOnlyFormatIssue,
-  addFormatIssue,
+  addDateOrderIssue,
   identifierEnding,
-  isValidDateOnly,
   structuredFieldsProjector,
 } from "../shared/documentFieldUtils";
 import type { VariantDocumentFieldDefinition } from "../shared/variantDocumentFieldModel";
@@ -132,19 +131,12 @@ export function readLicenseFields(
 
   addDateOnlyFormatIssue(issues, "issueDate", fields.issueDate);
   addDateOnlyFormatIssue(issues, "expirationDate", fields.expirationDate);
-  // Valid dates are YYYY-MM-DD, so string order is calendar order.
-  if (
-    isValidDateOnly(fields.issueDate) &&
-    isValidDateOnly(fields.expirationDate) &&
-    fields.expirationDate < fields.issueDate
-  ) {
-    addFormatIssue(
-      issues,
-      "expirationDate",
-      fields.expirationDate,
-      "Expected an expiration date on or after the issue date.",
-    );
-  }
+  addDateOrderIssue(issues, {
+    endDate: fields.expirationDate,
+    endField: "expirationDate",
+    message: "Expected an expiration date on or after the issue date.",
+    startDate: fields.issueDate,
+  });
 
   return { fields, issues };
 }

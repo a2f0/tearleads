@@ -38,7 +38,7 @@ test("a vehicle snapshot keeps its registration and purchase details", async () 
     vin: "JTMW1RFV0MD012345",
     licensePlate: "8ABC123",
     registrationRegion: "CA",
-    registrationExpirationDate: "2027-03-31",
+    expirationDate: "2027-03-31",
     purchaseDate: "2021-04-02",
     purchasePrice: "28450.00",
     purchaseCurrency: "USD",
@@ -70,14 +70,14 @@ test("malformed vehicle fields are flagged and blanks are accepted", () => {
       purchaseCurrency: "usd",
       purchaseDate: "2021-13-01",
       purchasePrice: "28,450",
-      registrationExpirationDate: "next year",
+      expirationDate: "next year",
       vin: "JTM-W1",
       year: "1885",
     }).fieldValidationIssues.map((issue) => issue.field),
   ).toEqual([
     "year",
     "vin",
-    "registrationExpirationDate",
+    "expirationDate",
     "purchaseDate",
     "purchasePrice",
     "purchaseCurrency",
@@ -141,4 +141,20 @@ test("a saved service whose work was cleared is reported", () => {
   ).toEqual([
     { field: "rows[0].work", message: "Expected a value.", value: "" },
   ]);
+});
+
+test("legacy registrationExpirationDate key is ignored after flag-day rename", async () => {
+  const doc = await createDocument("vehicle-legacy-key");
+  initializeStoredDocumentKind(doc, VEHICLE_DOCUMENT_KIND, projectors);
+  writeStoredDocumentFields(
+    doc,
+    VEHICLE_DOCUMENT_KIND,
+    { registrationExpirationDate: "2027-03-31" },
+    projectors,
+  );
+  const { expirationDate } = readStoredDocumentState(
+    doc,
+    projectors,
+  ).structuredFields;
+  expect(expirationDate).toBe("");
 });

@@ -94,7 +94,7 @@ const sharedNote = seedExpectations.folders
   ?.notes.find(({ authors }) => authors.length >= 2);
 
 if (
-  seedExpectations.schemaVersion !== 4 ||
+  seedExpectations.schemaVersion !== 5 ||
   !seedExpectations.groups.some((group) => group.members.length > 0) ||
   !galleryMatches ||
   !sharedNote ||

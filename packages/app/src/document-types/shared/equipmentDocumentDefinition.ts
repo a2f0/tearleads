@@ -11,7 +11,11 @@ import {
   type DocumentFieldOption,
   getDocumentFieldOptionLabel,
 } from "./documentFieldOptions";
-import { structuredFieldsProjector } from "./documentFieldUtils";
+import {
+  addDateOnlyFormatIssue,
+  addDateOrderIssue,
+  structuredFieldsProjector,
+} from "./documentFieldUtils";
 import {
   type DocumentPhotoCapability,
   photoCollectionSlot,
@@ -27,7 +31,9 @@ export type EquipmentDocumentFields = {
   equipmentType: string;
   make: string;
   model: string;
+  purchaseDate: string;
   serialNumber: string;
+  warrantyExpirationDate: string;
 };
 
 export interface EquipmentDocumentTypeDefinition
@@ -46,15 +52,32 @@ export function readEquipmentFieldsFromRecord(
   source: Readonly<Record<string, unknown>>,
 ): ValidatedDocumentFields<EquipmentDocumentFields> {
   const issues: DocumentFieldValidationIssue[] = [];
-  return {
-    fields: {
-      equipmentType: readStringDocumentField(source, "equipmentType", issues),
-      make: readStringDocumentField(source, "make", issues),
-      model: readStringDocumentField(source, "model", issues),
-      serialNumber: readStringDocumentField(source, "serialNumber", issues),
-    },
-    issues,
+  const fields: EquipmentDocumentFields = {
+    equipmentType: readStringDocumentField(source, "equipmentType", issues),
+    make: readStringDocumentField(source, "make", issues),
+    model: readStringDocumentField(source, "model", issues),
+    purchaseDate: readStringDocumentField(source, "purchaseDate", issues),
+    serialNumber: readStringDocumentField(source, "serialNumber", issues),
+    warrantyExpirationDate: readStringDocumentField(
+      source,
+      "warrantyExpirationDate",
+      issues,
+    ),
   };
+  addDateOnlyFormatIssue(issues, "purchaseDate", fields.purchaseDate);
+  addDateOnlyFormatIssue(
+    issues,
+    "warrantyExpirationDate",
+    fields.warrantyExpirationDate,
+  );
+  addDateOrderIssue(issues, {
+    endDate: fields.warrantyExpirationDate,
+    endField: "warrantyExpirationDate",
+    message:
+      "Expected a warranty expiration date on or after the purchase date.",
+    startDate: fields.purchaseDate,
+  });
+  return { fields, issues };
 }
 
 export function readEquipmentFields(

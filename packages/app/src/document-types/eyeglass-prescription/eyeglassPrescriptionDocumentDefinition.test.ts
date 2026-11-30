@@ -18,7 +18,7 @@ test("a prescription snapshot keeps each eye's notation and the split PD", async
   const fields = {
     patientName: "Alex Rivera",
     prescriber: "Dr. Lee",
-    dateIssued: "2026-01-01",
+    issueDate: "2026-01-01",
     expirationDate: "2027-01-01",
     rightSphere: "PL",
     rightCylinder: "-0.50",
@@ -47,9 +47,22 @@ test("partial prescriptions accept blank values and flag malformed stored fields
   expect(readPrescriptionFields({}).issues).toEqual([]);
   expect(
     readPrescriptionFields({
-      dateIssued: "2026-02-29",
+      issueDate: "2026-02-29",
       expirationDate: "tomorrow",
       rightAxis: 5,
     }).issues.map((issue) => issue.field),
-  ).toEqual(["dateIssued", "expirationDate", "rightAxis"]);
+  ).toEqual(["issueDate", "expirationDate", "rightAxis"]);
+  expect(
+    readPrescriptionFields({
+      issueDate: "2027-01-01",
+      expirationDate: "2026-01-01",
+    }).issues.map((issue) => issue.field),
+  ).toEqual(["expirationDate"]);
+});
+
+test("legacy dateIssued key is ignored after flag-day rename to issueDate", () => {
+  const parsed = readPrescriptionFields({ dateIssued: "2026-01-01" });
+  const { issueDate } = parsed.fields;
+  expect(issueDate).toBe("");
+  expect(parsed.issues).toEqual([]);
 });

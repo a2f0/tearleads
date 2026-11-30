@@ -21,7 +21,7 @@ export type BirthCertificateDocumentFields = {
   placeOfBirth: string;
   parentNames: string;
   issuingAuthority: string;
-  dateIssued: string;
+  issueDate: string;
 };
 
 function deriveBirthCertificateTitle(
@@ -53,10 +53,10 @@ export function readBirthCertificateFieldsFromRecord(
       "issuingAuthority",
       issues,
     ),
-    dateIssued: readStringDocumentField(source, "dateIssued", issues),
+    issueDate: readStringDocumentField(source, "issueDate", issues),
   };
   addDateOnlyFormatIssue(issues, "dateOfBirth", fields.dateOfBirth);
-  addDateOnlyFormatIssue(issues, "dateIssued", fields.dateIssued);
+  addDateOnlyFormatIssue(issues, "issueDate", fields.issueDate);
   return { fields, issues };
 }
 
