@@ -12,7 +12,7 @@ import {
   writeContinuityDocument,
 } from "app/continuity";
 import { runCli } from "./cli";
-import { testContext } from "./cli.testUtils";
+import { saveTestIdentity, testContext } from "./cli.testUtils";
 import { registerCliTestAccount } from "./registerCliAccount.testUtils";
 import { publishSeedEdit } from "./seedAttachmentMetadata.testUtils";
 import { onFreshDevice } from "./seedDevice.testUtils";
@@ -104,7 +104,7 @@ test("seed uploads the pinned dataset and a fresh device can read it", async () 
     const { seedPhrase, rootContainerId } =
       await registerCliTestAccount(apiBaseUrl);
     const { context, keyStore, output } = testContext({ apiBaseUrl });
-    await keyStore.save("staging", seedPhrase);
+    await saveTestIdentity(keyStore, "staging", seedPhrase);
     contentRequests.length = 0;
     expect(
       await runCli(
@@ -121,11 +121,18 @@ test("seed uploads the pinned dataset and a fresh device can read it", async () 
       await loadContinuityAssets();
     const documents = continuityDocuments(spec);
     const oneTime = testContext({ apiBaseUrl, recoveryKey: seedPhrase });
-    await oneTime.keyStore.save("staging", spec.identitySeedPhrase);
+    const savedSpec = await saveTestIdentity(
+      oneTime.keyStore,
+      "staging",
+      spec.identitySeedPhrase,
+    );
     const keychainCalls = [
       spyOn(oneTime.keyStore, "read"),
+      spyOn(oneTime.keyStore, "readIndex"),
       spyOn(oneTime.keyStore, "save"),
+      spyOn(oneTime.keyStore, "saveIndex"),
       spyOn(oneTime.keyStore, "remove"),
+      spyOn(oneTime.keyStore, "removeIndex"),
     ];
     const tool = documents.find((document) => document.kind === "tool");
     const file = tool?.attachments[0]?.file;
@@ -172,7 +179,7 @@ test("seed uploads the pinned dataset and a fresh device can read it", async () 
     };
     const device = { apiBaseUrl, recoveryKey: seedPhrase, rootContainerId };
     const other = testContext({ apiBaseUrl });
-    await other.keyStore.save("staging", seedPhrase);
+    await saveTestIdentity(other.keyStore, "staging", seedPhrase);
     // Finish each challenge exchange before the second client starts. Always
     // release a held API response if either importer exits before the barrier.
     async function runPair(
@@ -278,7 +285,9 @@ test("seed uploads the pinned dataset and a fresh device can read it", async () 
     legacyDownloads = false;
     expect(legacyByteReads).toBeGreaterThan(0);
     for (const call of keychainCalls) expect(call).not.toHaveBeenCalled();
-    expect(oneTime.keyStore.items.get("staging")).toBe(spec.identitySeedPhrase);
+    expect(
+      oneTime.keyStore.items.get(`staging:${savedSpec.signingFingerprint}`),
+    ).toBe(spec.identitySeedPhrase);
     expect(oneTime.output.stdout.at(-1)).toContain(
       `Verified ${documents.length} documents`,
     );

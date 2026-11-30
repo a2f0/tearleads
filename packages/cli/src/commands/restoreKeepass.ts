@@ -112,7 +112,7 @@ export async function restoreKeepass(input: CommandInput): Promise<void> {
     );
   }
   // Ask for the vault's password only once the restore can sign in.
-  const recoveryKey = await requireRecoveryKey(input);
+  const credential = await requireRecoveryKey(input);
   const bytes = await readLocalFile(
     options.file,
     "KeePass database",
@@ -128,7 +128,7 @@ export async function restoreKeepass(input: CommandInput): Promise<void> {
   );
   const result = await withRecoveryKey(
     input,
-    recoveryKey,
+    credential,
     async (session) => {
       const { folders, rootId, signingPrivateKey } = await resolveSeedAccount(
         session,

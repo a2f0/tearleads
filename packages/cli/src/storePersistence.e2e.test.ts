@@ -265,13 +265,14 @@ test("a second command waits for the first, then gives up with a way out", async
 }, 60_000);
 
 test("logout removes the store with the key", async () => {
-  const { run, stores } = await signedIn();
+  const { account, run, stores } = await signedIn();
   expect((await run("ls")).exitCode).toBe(0);
   expect(stores()).toHaveLength(1);
 
+  const prefix = account.signingFingerprint.slice(0, 12);
   expect((await run("logout")).stdout).toEqual([
-    "Removed the production recovery key from the Keychain.",
-    "Removed the production local data of 1 identity.",
+    `Removed the production recovery key for ${prefix} from the Keychain.`,
+    `Removed the production local data of identity ${prefix}.`,
   ]);
   expect(stores()).toEqual([]);
 }, 60_000);

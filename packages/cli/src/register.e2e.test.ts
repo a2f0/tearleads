@@ -71,8 +71,11 @@ test("register creates the key's account once and saves the key", async () => {
   expect(output.questions).toEqual(["Type yes to agree: "]);
   const [registered, saved] = output.stdout;
   expect(registered).toMatch(/^Registered [0-9a-f-]{36} on production\.$/u);
-  expect(saved).toBe("The recovery key is saved in the Keychain.");
-  expect(keyStore.items.get("production")).toBe(seedPhrase);
+  expect(saved).toMatch(
+    /^Saved identity [0-9a-f]{12} in the Keychain as the active production identity\.$/u,
+  );
+  expect([...keyStore.items.values()]).toEqual([seedPhrase]);
+  expect(keyStore.indexes.has("production")).toBe(true);
   const userId = registered?.split(" ")[1];
 
   output.stdout.length = 0;

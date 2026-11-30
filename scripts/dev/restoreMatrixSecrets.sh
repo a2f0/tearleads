@@ -15,19 +15,22 @@ must already exist on that tier.
 one project's folder in it, such as a clone's .secrets link.
 
 Options pass through to `tearleads restore-matrix-secrets`, which always runs
-with --key-stdin and --trace (timestamped progress on stderr; it names files
-by position, but can include folder names, which are the directory names):
+with --trace (timestamped progress on stderr; it names files by position, but
+can include folder names, which are the directory names):
   --name <folder>     Name the restore folder (default: the directory's name)
+  --identity <id>     Sign in with a saved identity (fingerprint prefix or
+                      label) from the Keychain or desktop keyring instead of
+                      prompting for a one-time key with --key-stdin.
 
-Run it from a terminal: the CLI asks for the account's recovery key, which
-does not echo. The folder is read on this machine, and each run makes a new
-folder, so running it again restores a second copy rather than updating the
-first.
+Without --identity, run it from a terminal: the CLI asks for the account's
+recovery key, which does not echo. The folder is read on this machine, and
+each run makes a new folder, so running it again restores a second copy rather
+than updating the first.
 
---key-stdin keeps the recovery key in memory for this run only: nothing is
-saved, so neither the macOS Keychain nor a Linux desktop keyring is needed,
-and the script also runs over SSH, in tmux or screen, or on a machine with no
-desktop session.
+By default --key-stdin keeps the recovery key in memory for this run only:
+nothing is saved, so neither the macOS Keychain nor a Linux desktop keyring is
+needed, and the script also runs over SSH, in tmux or screen, or on a machine
+with no desktop session.
 EOF
 }
 
@@ -74,6 +77,19 @@ shift 2
 # Rebuild the options in place, taking each value with its flag. Anything
 # else is refused here, before the build and the recovery key prompt, so a
 # typo costs nothing.
+identity_arg=""
+set_identity() {
+  if [ -n "$identity_arg" ]; then
+    echo "Use --identity only once." >&2
+    exit 1
+  fi
+  if [ -z "$(printf '%s' "$1" | tr -d '[:space:]')" ]; then
+    echo "--identity needs a value." >&2
+    exit 1
+  fi
+  identity_arg="--identity=$1"
+}
+
 remaining=$#
 while [ "$remaining" -gt 0 ]; do
   option=$1
@@ -91,16 +107,28 @@ while [ "$remaining" -gt 0 ]; do
       remaining=$((remaining - 1))
       ;;
     --name=*) set -- "$@" "$option" ;;
+    --identity)
+      if [ "$remaining" -eq 0 ]; then
+        echo "--identity needs a value." >&2
+        exit 1
+      fi
+      set_identity "$1"
+      shift
+      remaining=$((remaining - 1))
+      ;;
+    --identity=*)
+      set_identity "${option#--identity=}"
+      ;;
     --env | --env=* | --api-url | --api-url=*)
       echo "$option does not apply: the tier picks the API." >&2
       exit 1
       ;;
     --key-stdin)
-      echo "--key-stdin does not apply: the script always passes it." >&2
+      echo "--key-stdin does not apply: it is the default unless --identity is given." >&2
       exit 1
       ;;
     *)
-      echo "Unknown option $option; the script takes --name." >&2
+      echo "Unknown option $option; the script takes --name and --identity." >&2
       exit 1
       ;;
   esac
@@ -111,4 +139,8 @@ cd "$SCRIPT_DIR/../.." || exit 1
 
 bun install
 bun run build:runtime
-bun run tearleads restore-matrix-secrets "$directory" --env "$target" --key-stdin --trace "$@"
+if [ -n "$identity_arg" ]; then
+  bun run tearleads restore-matrix-secrets "$directory" --env "$target" "$identity_arg" --trace "$@"
+else
+  bun run tearleads restore-matrix-secrets "$directory" --env "$target" --key-stdin --trace "$@"
+fi

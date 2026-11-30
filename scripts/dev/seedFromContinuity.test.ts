@@ -17,8 +17,8 @@ beforeAll(() => {
 
 afterAll(() => sandbox.close());
 
-const seed = (env: string) =>
-  `bun [run] [tearleads] [seed] [--env] [${env}] [--key-stdin] [--roster] [--accept-terms] [--trace]`;
+const seed = (env: string, auth = "[--key-stdin]") =>
+  `bun [run] [tearleads] [seed] [--env] [${env}] ${auth} [--roster] [--accept-terms] [--trace]`;
 
 describe("seedFromContinuity.sh", () => {
   test.each([
@@ -31,14 +31,43 @@ describe("seedFromContinuity.sh", () => {
     expect(stdout).toEqual([...setup, seed(env)]);
   });
 
-  test.each([[[]], [["qa"]], [["staging", "extra"]]])(
+  test("seeds with --identity instead of --key-stdin when requested", () => {
+    expect(sandbox.run("staging", "--identity", "Work Account")).toMatchObject({
+      code: 0,
+      stdout: [...setup, seed("staging", "[--identity=Work Account]")],
+    });
+    expect(sandbox.run("prod", "--identity=abcdef123456")).toMatchObject({
+      code: 0,
+      stdout: [...setup, seed("production", "[--identity=abcdef123456]")],
+    });
+  });
+
+  test.each([
+    [[], "Usage: scripts/dev/seedFromContinuity.sh"],
+    [["qa"], "Usage: scripts/dev/seedFromContinuity.sh"],
+    [["staging", "extra"], "Unknown option extra"],
+    [["staging", "--identity"], "--identity needs a value."],
+    [["staging", "--identity", "   "], "--identity needs a value."],
+    [["staging", "--identity="], "--identity needs a value."],
+    [
+      ["staging", "--identity", "a", "--identity", "b"],
+      "Use --identity only once.",
+    ],
+    [["staging", "--env", "prod"], "--env does not apply"],
+    [
+      ["staging", "--api-url", "http://127.0.0.1:1"],
+      "--api-url does not apply",
+    ],
+    [
+      ["staging", "--key-stdin"],
+      "--key-stdin does not apply: it is the default unless --identity is given.",
+    ],
+  ])(
     "refuses %j before building or asking for the recovery key",
-    (args) => {
+    (args, message) => {
       const { code, stderr, stdout } = sandbox.run(...args);
       expect(code).toBe(1);
-      expect(stderr).toStartWith(
-        "Usage: scripts/dev/seedFromContinuity.sh <dev|staging|prod>",
-      );
+      expect(stderr).toContain(message);
       expect(stdout).toEqual([""]);
     },
   );

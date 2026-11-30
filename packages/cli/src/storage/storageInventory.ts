@@ -18,6 +18,7 @@ import {
 import {
   listStores,
   type StoreLocation,
+  storeLocation,
   targetDirectory,
 } from "./storagePaths";
 
@@ -135,6 +136,42 @@ async function clearStore(
   }
   // A command that took the lock since then keeps its directory.
   removeIfEmpty(store.directory);
+}
+
+/**
+ * Removes one identity's store for `target` under its lock, and removes the
+ * target directory if it is now empty. Returns whether the store was removed.
+ */
+export async function clearIdentityStore(
+  dataDir: string,
+  target: TargetName,
+  signingFingerprint: string,
+  lockOptions?: StoreLockOptions,
+): Promise<boolean> {
+  const targetDir = targetDirectory(dataDir, target);
+  try {
+    const targetEntry = lstatSync(targetDir);
+    if (targetEntry.isSymbolicLink()) {
+      throw new Error(
+        `${targetDir} is a symbolic link; local data must be in a real directory.`,
+      );
+    }
+    if (!targetEntry.isDirectory()) return false;
+  } catch (error) {
+    if (errorCode(error) === "ENOENT") return false;
+    throw error;
+  }
+  const store = storeLocation(dataDir, target, signingFingerprint);
+  try {
+    const storeEntry = lstatSync(store.directory);
+    if (storeEntry.isSymbolicLink() || !storeEntry.isDirectory()) return false;
+  } catch (error) {
+    if (errorCode(error) === "ENOENT") return false;
+    throw error;
+  }
+  await clearStore(store, lockOptions);
+  removeIfEmpty(targetDir);
+  return !existsSync(store.directory);
 }
 
 /**

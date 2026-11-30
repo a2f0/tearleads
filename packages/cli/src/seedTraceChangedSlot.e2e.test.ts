@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { initializeApiDatabase, routeApp } from "@tearleads/api/test-runtime";
 import { continuityDocuments, loadContinuityAssets } from "app/continuity";
 import { runCli } from "./cli";
-import { testContext } from "./cli.testUtils";
+import { saveTestIdentity, testContext } from "./cli.testUtils";
 import { registerCliTestAccount } from "./registerCliAccount.testUtils";
 import { onFreshDevice } from "./seedDevice.testUtils";
 
@@ -36,7 +36,7 @@ test("seed traces an acknowledged upload whose slot disappears before confirmati
     const { seedPhrase, rootContainerId } =
       await registerCliTestAccount(apiBaseUrl);
     const { context, keyStore, output } = testContext({ apiBaseUrl });
-    await keyStore.save("staging", seedPhrase);
+    await saveTestIdentity(keyStore, "staging", seedPhrase);
     const first = continuityDocuments((await loadContinuityAssets()).spec)[0];
     const file = first?.attachments[0]?.file;
     if (!first || !file) throw new Error("Missing first fixture avatar");

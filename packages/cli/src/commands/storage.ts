@@ -1,6 +1,8 @@
 import type { CliContext, CommandInput } from "../cliContext";
 import { plural } from "../plural";
+import { shortFingerprint } from "../signingFingerprint";
 import {
+  clearIdentityStore,
   clearStores,
   type StoreSummary,
   summarizeStores,
@@ -41,6 +43,33 @@ function describe(store: StoreSummary): string[] {
       ? []
       : [`  in use by process ${store.heldByPid}`]),
   ];
+}
+
+/**
+ * Removes one identity's local data for `target` and says so; silent when
+ * there was none and `quietWhenEmpty` is set.
+ */
+export async function clearIdentityLocalData(
+  context: CliContext,
+  target: TargetName,
+  signingFingerprint: string,
+  quietWhenEmpty = false,
+): Promise<void> {
+  if (context.dataDir === null && quietWhenEmpty) return;
+  const cleared = await clearIdentityStore(
+    requireDataDir(context),
+    target,
+    signingFingerprint,
+  );
+  if (cleared) {
+    context.stdout(
+      `Removed the ${target} local data of identity ${shortFingerprint(signingFingerprint)}.`,
+    );
+  } else if (!quietWhenEmpty) {
+    context.stdout(
+      `No ${target} local data was saved for identity ${shortFingerprint(signingFingerprint)}.`,
+    );
+  }
 }
 
 /**

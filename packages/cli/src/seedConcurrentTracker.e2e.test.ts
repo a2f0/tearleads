@@ -4,7 +4,7 @@ import { initializeApiDatabase, routeApp } from "@tearleads/api/test-runtime";
 import { deriveStableDocumentId } from "@tearleads/client-sdk";
 import { continuityDocuments, loadContinuityAssets } from "app/continuity";
 import { runCli } from "./cli";
-import { testContext } from "./cli.testUtils";
+import { saveTestIdentity, testContext } from "./cli.testUtils";
 import { registerCliTestAccount } from "./registerCliAccount.testUtils";
 import { onFreshDevice } from "./seedDevice.testUtils";
 import { withSession } from "./session";
@@ -63,7 +63,7 @@ test("racing two first imports of the same tracker preserves exactly its fixture
     trackerPath = `/documents/${documentId}/writer-projection`;
     const seed = async () => {
       const { context, keyStore } = testContext({ apiBaseUrl });
-      await keyStore.save("staging", seedPhrase);
+      await saveTestIdentity(keyStore, "staging", seedPhrase);
       return runCli(["seed", "--env", "staging"], context);
     };
     const first = seed().finally(release.resolve);

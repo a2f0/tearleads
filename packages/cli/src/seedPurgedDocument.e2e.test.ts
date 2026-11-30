@@ -3,7 +3,7 @@ import { initializeApiDatabase, routeApp } from "@tearleads/api/test-runtime";
 import { getOrCreateDomainSyncCoordinator } from "@tearleads/client-sdk";
 import { continuityDocuments, loadContinuityAssets } from "app/continuity";
 import { runCli } from "./cli";
-import { testContext } from "./cli.testUtils";
+import { saveTestIdentity, testContext } from "./cli.testUtils";
 import { registerCliTestAccount } from "./registerCliAccount.testUtils";
 import { onFreshDevice } from "./seedDevice.testUtils";
 import { withSession } from "./session";
@@ -52,7 +52,7 @@ test("verified purges and moves to newly created folders survive a seed retry", 
       await registerCliTestAccount(apiBaseUrl);
     const device = { apiBaseUrl, rootContainerId, recoveryKey: seedPhrase };
     const { context, keyStore, output } = testContext({ apiBaseUrl });
-    await keyStore.save("staging", seedPhrase);
+    await saveTestIdentity(keyStore, "staging", seedPhrase);
     const seed = () => runCli(["seed", "--env", "staging"], context);
     expect(await seed()).toBe(1);
     limitUploads = false;

@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { initializeApiDatabase, routeApp } from "@tearleads/api/test-runtime";
 import { continuityDocuments, loadContinuityAssets } from "app/continuity";
 import { runCli } from "./cli";
-import { testContext } from "./cli.testUtils";
+import { saveTestIdentity, testContext } from "./cli.testUtils";
 import { registerCliTestAccount } from "./registerCliAccount.testUtils";
 import { publishSeedEdit } from "./seedAttachmentMetadata.testUtils";
 import { onFreshDevice } from "./seedDevice.testUtils";
@@ -39,7 +39,7 @@ test("verification preserves a binding whose slot disappears on a later history 
     const { seedPhrase: recoveryKey, rootContainerId } =
       await registerCliTestAccount(apiBaseUrl);
     const { context, keyStore, output } = testContext({ apiBaseUrl });
-    await keyStore.save("staging", recoveryKey);
+    await saveTestIdentity(keyStore, "staging", recoveryKey);
     expect(await runCli(["seed", "--env", "staging"], context)).toBe(0);
     await onFreshDevice(
       { apiBaseUrl, recoveryKey, rootContainerId },

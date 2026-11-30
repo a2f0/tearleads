@@ -1,19 +1,69 @@
 import type { CliContext } from "./cliContext";
-import type { RecoveryKeyStore } from "./recoveryKeyStore";
+import { type RecoveryKeyStore, recoveryKeyAccount } from "./recoveryKeyStore";
+import { type SavedIdentity, saveIdentity } from "./savedIdentities";
+import { deriveSigningFingerprint } from "./signingFingerprint";
+import type { TargetName } from "./targets";
 
-function memoryRecoveryKeyStore(): RecoveryKeyStore & {
+const DUMMY_FINGERPRINT = "0".repeat(64);
+
+export interface MemoryRecoveryKeyStore extends RecoveryKeyStore {
+  /** Encoded per-target identity indexes, keyed by target. */
+  readonly indexes: Map<TargetName, string>;
+  /** Saved recovery keys, keyed by `${target}:${signingFingerprint}`. */
   readonly items: Map<string, string>;
-} {
+}
+
+function memoryRecoveryKeyStore(): MemoryRecoveryKeyStore {
   const items = new Map<string, string>();
+  const indexes = new Map<TargetName, string>();
   return {
+    indexes,
     items,
     label: "the Keychain",
-    read: async (target) => items.get(target) ?? null,
-    remove: async (target) => items.delete(target),
-    save: async (target, recoveryKey) => {
-      items.set(target, recoveryKey);
+    read: async (target, signingFingerprint) =>
+      items.get(recoveryKeyAccount(target, signingFingerprint)) ?? null,
+    readIndex: async (target) => indexes.get(target) ?? null,
+    remove: async (target, signingFingerprint) =>
+      items.delete(recoveryKeyAccount(target, signingFingerprint)),
+    removeIndex: async (target) => indexes.delete(target),
+    save: async (target, signingFingerprint, recoveryKey) => {
+      items.set(recoveryKeyAccount(target, signingFingerprint), recoveryKey);
+    },
+    saveIndex: async (target, value) => {
+      indexes.set(target, value);
     },
   };
+}
+
+/**
+ * Saves an identity into `keyStore` for tests without calling `login`.
+ * Derives the signing fingerprint for valid 24-word recovery keys; short
+ * placeholder keys in unit tests use `options.signingFingerprint` or a dummy.
+ */
+export async function saveTestIdentity(
+  keyStore: RecoveryKeyStore,
+  target: TargetName,
+  recoveryKey: string,
+  options: {
+    readonly label?: string;
+    readonly signingFingerprint?: string;
+    readonly userId?: string;
+  } = {},
+): Promise<SavedIdentity> {
+  let signingFingerprint = options.signingFingerprint;
+  if (signingFingerprint === undefined) {
+    try {
+      signingFingerprint = await deriveSigningFingerprint(recoveryKey);
+    } catch {
+      signingFingerprint = DUMMY_FINGERPRINT;
+    }
+  }
+  return saveIdentity(keyStore, target, {
+    label: options.label,
+    recoveryKey,
+    signingFingerprint,
+    userId: options.userId ?? "00000000-0000-0000-0000-000000000000",
+  });
 }
 
 export function testContext(

@@ -1,11 +1,28 @@
 import type { CommandInput } from "../cliContext";
 import { legalTermsAgreement } from "../legalTerms";
+import { plural } from "../plural";
 import { printable } from "../printable";
 import { normalizeRecoveryKey } from "../recoveryKey";
 import { registerAccount } from "../registerAccount";
+import {
+  assertLabelAvailable,
+  formatIdentitySummary,
+  loadSavedIdentity,
+  removeAllSavedIdentities,
+  removeSavedIdentity,
+  saveIdentity,
+} from "../savedIdentities";
 import { type CliSession, type SessionOptions, withSession } from "../session";
+import { deriveSigningFingerprint } from "../signingFingerprint";
 import type { StoreRequest } from "../storage/openStore";
-import { clearLocalData } from "./storage";
+import { clearIdentityLocalData, clearLocalData } from "./storage";
+
+/** The recovery key and optional saved-identity metadata for a session. */
+export interface SessionCredential {
+  readonly expectedSigningFingerprint?: string | undefined;
+  readonly label?: string | undefined;
+  readonly recoveryKey: string;
+}
 
 /** The API a command talks to: `--api-url`, or else the target's. */
 export function apiBaseUrl(input: CommandInput): string {
@@ -20,20 +37,23 @@ export function apiLabel(input: CommandInput): string {
 /** The recovery key a command signs in with, or the "log in first" error. */
 export async function requireRecoveryKey({
   context,
+  identity,
   keyFromStdin,
   target,
-}: CommandInput): Promise<string> {
-  if (keyFromStdin)
-    return normalizeRecoveryKey(
-      await context.readRecoveryKey("Recovery key: "),
-    );
-  const recoveryKey = await context.keyStore.read(target);
-  if (!recoveryKey) {
-    throw new Error(
-      `Not signed in to ${target}. Run \`tearleads login --env ${target}\` first.`,
-    );
+}: CommandInput): Promise<SessionCredential> {
+  if (keyFromStdin) {
+    return {
+      recoveryKey: normalizeRecoveryKey(
+        await context.readRecoveryKey("Recovery key: "),
+      ),
+    };
   }
-  return recoveryKey;
+  const resolved = await loadSavedIdentity(context.keyStore, target, identity);
+  return {
+    expectedSigningFingerprint: resolved.identity.signingFingerprint,
+    label: resolved.identity.label,
+    recoveryKey: resolved.recoveryKey,
+  };
 }
 
 type SavedSessionOptions = Pick<
@@ -71,8 +91,8 @@ function commandStore(input: CommandInput): StoreRequest | undefined {
 }
 
 /**
- * Runs `work` signed in with the target's saved recovery key, or with
- * `--key-stdin` a one-time key read for this command.
+ * Runs `work` signed in with the target's active (or `--identity`) saved
+ * recovery key, or with `--key-stdin` a one-time key read for this command.
  */
 export async function withSavedSession<T>(
   input: CommandInput,
@@ -82,18 +102,19 @@ export async function withSavedSession<T>(
   return withRecoveryKey(input, await requireRecoveryKey(input), work, options);
 }
 
-/** `withSavedSession` with a key `requireRecoveryKey` already returned. */
+/** `withSavedSession` with a credential `requireRecoveryKey` already returned. */
 export async function withRecoveryKey<T>(
   input: CommandInput,
-  recoveryKey: string,
+  credential: SessionCredential,
   work: (session: CliSession) => Promise<T>,
   { ephemeral, ...options }: SavedSessionOptions = {},
 ): Promise<T> {
   return withSession(
     {
       apiBaseUrl: apiBaseUrl(input),
+      expectedSigningFingerprint: credential.expectedSigningFingerprint,
       registerShutdown: input.context.registerShutdown,
-      recoveryKey,
+      recoveryKey: credential.recoveryKey,
       ...options,
       store: ephemeral ? undefined : commandStore(input),
       tracer: input.tracer,
@@ -103,27 +124,64 @@ export async function withRecoveryKey<T>(
 }
 
 export async function login(input: CommandInput): Promise<void> {
-  const { context, target, tracer } = input;
+  const { context, label, target, tracer } = input;
   const recoveryKey = normalizeRecoveryKey(
     await context.readRecoveryKey("Recovery key: "),
   );
+  // Check label conflicts before opening an API session.
+  if (label !== undefined) {
+    const signingFingerprint = await deriveSigningFingerprint(recoveryKey);
+    await assertLabelAvailable(
+      context.keyStore,
+      target,
+      signingFingerprint,
+      label,
+    );
+  }
   // Prove the key signs in before keeping it.
-  const userId = await withSession(
+  const { signingFingerprint, userId } = await withSession(
     { apiBaseUrl: context.apiBaseUrl(target), recoveryKey, tracer },
-    async (session) => session.userId,
+    async (session) => {
+      const fingerprint = session.sdk.identity.signingFingerprint;
+      if (!fingerprint) {
+        throw new Error("The signed-in session has no signing fingerprint.");
+      }
+      return { signingFingerprint: fingerprint, userId: session.userId };
+    },
   );
-  await tracer.span(`save recovery key in ${context.keyStore.label}`, () =>
-    context.keyStore.save(target, recoveryKey),
+  const saved = await tracer.span(
+    `save recovery key in ${context.keyStore.label}`,
+    () =>
+      saveIdentity(context.keyStore, target, {
+        label,
+        recoveryKey,
+        signingFingerprint,
+        userId,
+      }),
   );
   context.stdout(printable(`Signed in to ${target} as ${userId}.`));
-  context.stdout(`The recovery key is saved in ${context.keyStore.label}.`);
+  context.stdout(
+    printable(
+      `Saved identity ${formatIdentitySummary(saved)} in ${context.keyStore.label} as the active ${target} identity.`,
+    ),
+  );
 }
 
 export async function register(input: CommandInput): Promise<void> {
-  const { context, keyFromStdin, target, tracer } = input;
+  const { context, keyFromStdin, label, target, tracer } = input;
   const recoveryKey = normalizeRecoveryKey(
     await context.readRecoveryKey("Recovery key: "),
   );
+  // Check label conflicts before asking for terms or creating an account.
+  if (!keyFromStdin && label !== undefined) {
+    const signingFingerprint = await deriveSigningFingerprint(recoveryKey);
+    await assertLabelAvailable(
+      context.keyStore,
+      target,
+      signingFingerprint,
+      label,
+    );
+  }
   const account = await registerAccount({
     agreeToLegalTerms: legalTermsAgreement(input),
     apiBaseUrl: apiBaseUrl(input),
@@ -138,32 +196,96 @@ export async function register(input: CommandInput): Promise<void> {
     ),
   );
   if (keyFromStdin) return;
-  await tracer.span(`save recovery key in ${context.keyStore.label}`, () =>
-    context.keyStore.save(target, recoveryKey),
+  const saved = await tracer.span(
+    `save recovery key in ${context.keyStore.label}`,
+    () =>
+      saveIdentity(context.keyStore, target, {
+        label,
+        recoveryKey,
+        signingFingerprint: account.signingFingerprint,
+        userId: account.userId,
+      }),
   );
-  context.stdout(`The recovery key is saved in ${context.keyStore.label}.`);
+  context.stdout(
+    printable(
+      `Saved identity ${formatIdentitySummary(saved)} in ${context.keyStore.label} as the active ${target} identity.`,
+    ),
+  );
 }
 
-export async function logout({ context, target }: CommandInput): Promise<void> {
-  const removed = await context.keyStore.remove(target);
+export async function logout({
+  context,
+  identity,
+  logoutAll,
+  target,
+}: CommandInput): Promise<void> {
+  if (logoutAll) {
+    const { removedEntries, removedKeys } = await removeAllSavedIdentities(
+      context.keyStore,
+      target,
+    );
+    if (removedEntries === 0) {
+      context.stdout(`No ${target} recovery keys were saved.`);
+    } else if (removedKeys > 0) {
+      context.stdout(
+        `Removed ${plural(removedKeys, `${target} recovery key`)} from ${context.keyStore.label}.`,
+      );
+    } else {
+      context.stdout(
+        `Removed ${plural(removedEntries, `saved ${target} identity`, `saved ${target} identities`)} (no recovery keys were found in ${context.keyStore.label}).`,
+      );
+    }
+    // The keys go first: a store another command is using fails this step,
+    // and that must not leave any key behind.
+    await clearLocalData(context, target, true);
+    return;
+  }
+
+  const result = await removeSavedIdentity(context.keyStore, target, identity);
+  if (result.status === "none") {
+    context.stdout(`No ${target} recovery key was saved.`);
+    // Data left behind by an earlier, interrupted logout still goes once no
+    // saved identities remain for this target.
+    await clearLocalData(context, target, true);
+    return;
+  }
+  const summary = formatIdentitySummary(result.identity);
   context.stdout(
-    removed
-      ? `Removed the ${target} recovery key from ${context.keyStore.label}.`
-      : `No ${target} recovery key was saved.`,
+    printable(
+      result.keyRemoved
+        ? `Removed the ${target} recovery key for ${summary} from ${context.keyStore.label}.`
+        : `Removed ${summary} from ${target} (no recovery key was found in ${context.keyStore.label}).`,
+    ),
   );
+  if (result.wasActive && result.remainingCount > 0) {
+    context.stdout(
+      `No active identity for ${target} (${plural(result.remainingCount, "saved identity", "saved identities")}). Run \`tearleads switch <identity> --env ${target}\` to choose one.`,
+    );
+  }
   // The key goes first: a store another command is using fails this step,
   // and that must not leave the key behind.
-  await clearLocalData(context, target, true);
+  await clearIdentityLocalData(
+    context,
+    target,
+    result.identity.signingFingerprint,
+    true,
+  );
 }
 
 export async function whoami(input: CommandInput): Promise<void> {
   // An --api-url origin is no target, so it is named alone.
   const target = input.apiUrl ?? `${input.target} (${apiBaseUrl(input)})`;
-  const lines = await withSavedSession(input, async ({ sdk, userId }) => [
-    `target        ${target}`,
-    `user          ${userId}`,
-    `fingerprint   ${sdk.identity.signingFingerprint ?? "-"}`,
-    `organization  ${sdk.session.organizationId ?? "-"}`,
-  ]);
+  const credential = await requireRecoveryKey(input);
+  const lines = await withRecoveryKey(
+    input,
+    credential,
+    async ({ sdk, userId }) => [
+      `target        ${target}`,
+      ...(credential.label ? [`label         ${credential.label}`] : []),
+      `user          ${userId}`,
+      `fingerprint   ${sdk.identity.signingFingerprint ?? "-"}`,
+      `organization  ${sdk.session.organizationId ?? "-"}`,
+    ],
+  );
   for (const line of lines) input.context.stdout(printable(line));
 }

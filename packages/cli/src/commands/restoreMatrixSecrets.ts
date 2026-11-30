@@ -106,14 +106,14 @@ function requireRestoreOptions(
 export async function restoreMatrixSecrets(input: CommandInput): Promise<void> {
   const options = requireRestoreOptions(input);
   const { tracer } = input;
-  const recoveryKey = await requireRecoveryKey(input);
+  const credential = await requireRecoveryKey(input);
   // Read before signing in, so a wrong path costs no session.
   const tree = await tracer.span("read matrix-secrets", () =>
     readMatrixSecrets(options.directory),
   );
   const result = await withRecoveryKey(
     input,
-    recoveryKey,
+    credential,
     async (session) => {
       const { folders, rootId, signingPrivateKey } = await resolveSeedAccount(
         session,
