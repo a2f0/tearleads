@@ -28,6 +28,7 @@ export interface KeyboardListNavigationOptions<TItem> {
   getItemKey: (item: TItem) => string;
   items: ReadonlyArray<TItem>;
   offset?: number | undefined;
+  onExitTop?: (() => boolean) | undefined;
   primary?: boolean | undefined;
   resetKey?: unknown;
   rowHeight?: number | undefined;
@@ -64,6 +65,41 @@ function getLinearDirection(key: string): -1 | 1 {
   return key === "ArrowUp" || key === "PageUp" || key === "End" ? -1 : 1;
 }
 
+function handleListArrowUp<TItem>(params: {
+  canFocusItem: ((item: TItem) => boolean) | undefined;
+  currentIndex: number;
+  event: ReactKeyboardEvent<HTMLElement>;
+  focusIndex: (
+    targetIndex: number,
+    targetKey?: string | null,
+    direction?: -1 | 1,
+  ) => void;
+  items: ReadonlyArray<TItem>;
+  offset: number;
+  onExitTop: (() => boolean) | undefined;
+  totalCount: number;
+}): boolean {
+  if (params.event.key !== "ArrowUp" || params.totalCount <= 0) {
+    return false;
+  }
+  const previous = findNextFocusableIndex({
+    canFocusItem: params.canFocusItem,
+    direction: -1,
+    items: params.items,
+    offset: params.offset,
+    startIndex: Math.min(params.totalCount, params.currentIndex) - 1,
+    totalCount: params.totalCount,
+  });
+  params.event.preventDefault();
+  params.event.stopPropagation();
+  if (previous !== null) {
+    params.focusIndex(previous, undefined, -1);
+  } else {
+    params.onExitTop?.();
+  }
+  return true;
+}
+
 function handleListItemKeyDown<TItem>(params: {
   binding: KeyboardListItemBindingParams;
   canFocusItem: ((item: TItem) => boolean) | undefined;
@@ -76,6 +112,7 @@ function handleListItemKeyDown<TItem>(params: {
   frame: HTMLElement | null | undefined;
   items: ReadonlyArray<TItem>;
   offset: number;
+  onExitTop: (() => boolean) | undefined;
   rowHeight: number;
   stickyHeaderSelector: string | undefined;
   totalCount: number;
@@ -103,6 +140,20 @@ function handleListItemKeyDown<TItem>(params: {
     return;
   }
   if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) {
+    return;
+  }
+  if (
+    handleListArrowUp({
+      canFocusItem: params.canFocusItem,
+      currentIndex: binding.index,
+      event,
+      focusIndex: params.focusIndex,
+      items: params.items,
+      offset: params.offset,
+      onExitTop: params.onExitTop,
+      totalCount: params.totalCount,
+    })
+  ) {
     return;
   }
   const rawNext = getNextLinearIndex({
@@ -134,41 +185,55 @@ function handleListItemKeyDown<TItem>(params: {
   }
 }
 
+function normalizeListNavOptions<TItem>(
+  options: KeyboardListNavigationOptions<TItem>,
+) {
+  return {
+    canFocusItem: options.canFocusItem,
+    defaultActiveKey: options.defaultActiveKey ?? null,
+    frame: options.frame,
+    getItemKey: options.getItemKey,
+    items: options.items,
+    offset: options.offset ?? 0,
+    onExitTop: options.onExitTop,
+    primary: options.primary ?? false,
+    resetKey: options.resetKey,
+    rowHeight: options.rowHeight ?? 36,
+    stickyHeaderSelector:
+      "stickyHeaderSelector" in options
+        ? options.stickyHeaderSelector
+        : "thead",
+    totalCount: options.totalCount ?? options.items.length,
+  };
+}
+
 /**
  * Shared roving-tabindex keyboard navigation for 1D lists and tables — works
  * identically on plain tables, in-memory virtualized lists, and async windowed
  * SQLite tables.
  */
 export function useKeyboardListNavigation<TItem>(
-  options: KeyboardListNavigationOptions<TItem>,
+  rawOptions: KeyboardListNavigationOptions<TItem>,
 ) {
+  const options = normalizeListNavOptions(rawOptions);
+  const rowHeight = useTouchRowHeight(options.rowHeight);
   const {
-    canFocusItem,
-    defaultActiveKey = null,
-    frame,
-    getItemKey,
-    items,
-    offset = 0,
-    primary = false,
-    resetKey,
-  } = options;
-  const rowHeight = useTouchRowHeight(options.rowHeight ?? 36);
-  const stickyHeaderSelector =
-    "stickyHeaderSelector" in options ? options.stickyHeaderSelector : "thead";
-  const totalCount = options.totalCount ?? items.length;
-
-  const focus = useKeyboardCompositeController({
     canFocusItem,
     defaultActiveKey,
     frame,
     getItemKey,
-    getLineIndex: identityLineIndex,
     items,
     offset,
-    resetKey,
-    rowHeight,
+    onExitTop,
+    primary,
     stickyHeaderSelector,
     totalCount,
+  } = options;
+
+  const focus = useKeyboardCompositeController({
+    ...options,
+    getLineIndex: identityLineIndex,
+    rowHeight,
   });
 
   const activeKey = useMemo(
@@ -197,6 +262,7 @@ export function useKeyboardListNavigation<TItem>(
           frame,
           items,
           offset,
+          onExitTop,
           rowHeight,
           stickyHeaderSelector,
           totalCount,
@@ -211,6 +277,7 @@ export function useKeyboardListNavigation<TItem>(
       frame,
       items,
       offset,
+      onExitTop,
       rowHeight,
       stickyHeaderSelector,
       totalCount,

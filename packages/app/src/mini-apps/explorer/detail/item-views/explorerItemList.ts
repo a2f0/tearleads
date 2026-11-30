@@ -31,6 +31,7 @@ export interface ExplorerItemListProps {
   handleDrop: (event: DragEvent<HTMLElement>) => void;
   isImporting: boolean;
   isLoading: boolean;
+  onFocusSearch?: (() => boolean) | undefined;
   onKeyboardOpenContainer?: ((containerId: string) => void) | undefined;
   online: boolean;
   onBlankContextMenu:

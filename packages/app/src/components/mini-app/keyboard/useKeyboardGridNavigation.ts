@@ -26,6 +26,7 @@ export interface KeyboardGridNavigationOptions<TItem> {
   getItemKey: (item: TItem) => string;
   items: ReadonlyArray<TItem>;
   offset?: number | undefined;
+  onExitTop?: (() => boolean) | undefined;
   primary?: boolean | undefined;
   resetKey?: unknown;
   rowHeight?: number | undefined;
@@ -49,6 +50,68 @@ function getGridDirection(key: string): -1 | 1 {
     : 1;
 }
 
+function handleGridArrowUp<TItem>(params: {
+  canFocusItem: ((item: TItem) => boolean) | undefined;
+  columns: number;
+  currentIndex: number;
+  event: ReactKeyboardEvent<HTMLElement>;
+  focusIndex: (
+    targetIndex: number,
+    targetKey?: string | null,
+    direction?: -1 | 1,
+  ) => void;
+  items: ReadonlyArray<TItem>;
+  offset: number;
+  onExitTop: (() => boolean) | undefined;
+  totalCount: number;
+}): boolean {
+  if (params.event.key !== "ArrowUp" || params.totalCount <= 0) {
+    return false;
+  }
+  const clamped = Math.min(
+    params.totalCount - 1,
+    Math.max(0, params.currentIndex),
+  );
+  const rowStart = Math.floor(clamped / params.columns) * params.columns;
+  if (rowStart === 0) {
+    if (!params.onExitTop?.()) {
+      return false;
+    }
+    params.event.preventDefault();
+    params.event.stopPropagation();
+    return true;
+  }
+  const resolved =
+    findNextFocusableIndex({
+      canFocusItem: params.canFocusItem,
+      direction: -1,
+      items: params.items,
+      offset: params.offset,
+      startIndex: clamped - params.columns,
+      totalCount: params.totalCount,
+    }) ??
+    findNextFocusableIndex({
+      canFocusItem: params.canFocusItem,
+      direction: -1,
+      items: params.items,
+      offset: params.offset,
+      startIndex: rowStart - 1,
+      totalCount: params.totalCount,
+    });
+  if (resolved !== null) {
+    params.event.preventDefault();
+    params.event.stopPropagation();
+    params.focusIndex(resolved, undefined, -1);
+    return true;
+  }
+  if (!params.onExitTop?.()) {
+    return false;
+  }
+  params.event.preventDefault();
+  params.event.stopPropagation();
+  return true;
+}
+
 function handleGridItemKeyDown<TItem>(params: {
   binding: KeyboardGridItemBindingParams;
   canFocusItem: ((item: TItem) => boolean) | undefined;
@@ -62,6 +125,7 @@ function handleGridItemKeyDown<TItem>(params: {
   frame: HTMLElement | null | undefined;
   items: ReadonlyArray<TItem>;
   offset: number;
+  onExitTop: (() => boolean) | undefined;
   rowHeight: number;
   stickyHeaderSelector: string | undefined;
   totalCount: number;
@@ -86,6 +150,21 @@ function handleGridItemKeyDown<TItem>(params: {
     return;
   }
   if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) {
+    return;
+  }
+  if (
+    handleGridArrowUp({
+      canFocusItem: params.canFocusItem,
+      columns: params.columns,
+      currentIndex: binding.index,
+      event,
+      focusIndex: params.focusIndex,
+      items: params.items,
+      offset: params.offset,
+      onExitTop: params.onExitTop,
+      totalCount: params.totalCount,
+    })
+  ) {
     return;
   }
   const rawNext = getNextGridIndex({
@@ -127,6 +206,7 @@ function normalizeGridNavOptions<TItem>(
     getItemKey: options.getItemKey,
     items: options.items,
     offset: options.offset ?? 0,
+    onExitTop: options.onExitTop,
     primary: options.primary ?? false,
     resetKey: options.resetKey,
     rowHeight: options.rowHeight ?? 136,
@@ -152,6 +232,7 @@ export function useKeyboardGridNavigation<TItem>(
     getItemKey,
     items,
     offset,
+    onExitTop,
     primary,
     safeColumns,
     stickyHeaderSelector,
@@ -191,6 +272,7 @@ export function useKeyboardGridNavigation<TItem>(
           frame,
           items,
           offset,
+          onExitTop,
           rowHeight,
           stickyHeaderSelector,
           totalCount,
@@ -205,6 +287,7 @@ export function useKeyboardGridNavigation<TItem>(
       frame,
       items,
       offset,
+      onExitTop,
       rowHeight,
       safeColumns,
       stickyHeaderSelector,

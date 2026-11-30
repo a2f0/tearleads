@@ -216,24 +216,43 @@ test("opening another folder clears the search and shows its items", async () =>
   }
 });
 
-test("ArrowDown in the header box moves to the first row of the listing or the matches", async () => {
+test("ArrowDown and ArrowUp move between the header box and the listing or matches", async () => {
+  const betaNoteRow = {
+    ...alphaNoteRow,
+    documentId: "beta-doc",
+    localId: "beta-local",
+    name: "Beta Note",
+  };
   const { dispose, input, pending, view } = await renderHomeFolder(
     "explorer-folder-search-arrow-down",
   );
   try {
     await settlePendingItemWindow(pending, {
-      rows: [alphaNoteRow],
-      totalCount: 1,
+      rows: [alphaNoteRow, betaNoteRow],
+      totalCount: 2,
     });
     const alphaRow = view.getByRole("button", { name: alphaNoteRow.name });
+    const betaRow = view.getByRole("button", { name: betaNoteRow.name });
     // fireEvent returns false when the handler took the key.
     expect(fireEvent.keyDown(input, { key: "ArrowDown" })).toBe(false);
     expect(document.activeElement).toBe(alphaRow);
+
+    // ArrowDown steps to the second row; ArrowUp steps back to the top row and
+    // then back into the header search box.
+    expect(fireEvent.keyDown(alphaRow, { key: "ArrowDown" })).toBe(false);
+    expect(document.activeElement).toBe(betaRow);
+    expect(fireEvent.keyDown(betaRow, { key: "ArrowUp" })).toBe(false);
+    expect(document.activeElement).toBe(alphaRow);
+    expect(fireEvent.keyDown(alphaRow, { key: "ArrowUp" })).toBe(false);
+    expect(document.activeElement).toBe(input);
 
     fireEvent.change(input, { target: { value: "Roadmap" } });
     const match = await waitForMatch(view.container);
     expect(fireEvent.keyDown(input, { key: "ArrowDown" })).toBe(false);
     expect(document.activeElement).toBe(match);
+    expect(fireEvent.keyDown(match, { key: "ArrowUp" })).toBe(false);
+    expect(document.activeElement).toBe(input);
+    expect(input.selectionStart).toBe("Roadmap".length);
 
     // With nothing listed, the key is left to the browser.
     fireEvent.change(input, { target: { value: "no such words anywhere" } });

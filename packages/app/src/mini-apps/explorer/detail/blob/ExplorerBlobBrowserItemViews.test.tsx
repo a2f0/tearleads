@@ -250,3 +250,24 @@ test("a pick in the grid takes an image tile and disables the rest", async () =>
   fireEvent.click(view.getByRole("button", { name: "file-2" }));
   expect(picked).toEqual(["blob-2"]);
 });
+
+test("ArrowDown and ArrowUp move between the blob search box and the list", async () => {
+  const { view } = await renderBlobBrowser();
+  const input = view.getByRole("textbox", {
+    name: BLOB_LIST_LABELS.searchPlaceholder,
+  });
+  const firstRow = view.getByRole("button", { name: "blob-1" });
+  const secondRow = view.getByRole("button", { name: "blob-2" });
+
+  expect(fireEvent.keyDown(input, { key: "ArrowDown" })).toBe(false);
+  expect(document.activeElement).toBe(firstRow);
+
+  fireEvent.keyDown(firstRow, { key: "ArrowDown" });
+  expect(document.activeElement).toBe(secondRow);
+
+  fireEvent.keyDown(secondRow, { key: "ArrowUp" });
+  expect(document.activeElement).toBe(firstRow);
+
+  expect(fireEvent.keyDown(firstRow, { key: "ArrowUp" })).toBe(false);
+  expect(document.activeElement).toBe(input);
+});

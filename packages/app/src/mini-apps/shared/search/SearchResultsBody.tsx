@@ -33,6 +33,7 @@ export function SearchResultsBody(props: {
   readonly isSearching: boolean;
   readonly noMatchesDescription: string;
   readonly nodesById: ReadonlyMap<string, ContainerNode>;
+  readonly onFocusSearch?: (() => boolean) | undefined;
   readonly onOpenDocument: (row: DocumentSearchResultRow) => void;
   readonly onRowContextMenu: (
     event: MouseEvent<HTMLElement>,
@@ -72,6 +73,7 @@ export function SearchResultsBody(props: {
     frame: viewport.frame,
     frameRef: viewport.frameRef,
     isSearching: props.isSearching,
+    onFocusSearch: props.onFocusSearch,
     onOpenDocument: props.onOpenDocument,
     onRowContextMenu: props.onRowContextMenu,
     onSort: props.onSort,

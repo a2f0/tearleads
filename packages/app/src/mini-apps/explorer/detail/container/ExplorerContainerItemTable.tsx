@@ -267,6 +267,7 @@ export function ExplorerContainerItemTable(params: ItemTableProps) {
     getItemKey: getExplorerContainerItemRowKey,
     items: params.rows,
     offset: params.rowOffset,
+    onExitTop: params.onFocusSearch,
     primary: true,
     resetKey: params.resetKey ?? selectedNode.id,
     rowHeight,

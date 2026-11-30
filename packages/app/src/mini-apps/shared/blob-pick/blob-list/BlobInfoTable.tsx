@@ -260,6 +260,7 @@ export function BlobInfoTable(params: {
   isRowSelectable?: ((blob: BlobInfo) => boolean) | undefined;
   isLoading: boolean;
   largeRows: boolean;
+  onExitTop?: (() => boolean) | undefined;
   online: boolean;
   onRowContextMenu?:
     | ((event: MouseEvent<HTMLElement>, blob: BlobInfo) => void)
@@ -290,6 +291,7 @@ export function BlobInfoTable(params: {
     getItemKey: (blob) => blob.key,
     items: params.rows,
     offset: params.rowOffset,
+    onExitTop: params.onExitTop,
     primary: true,
     resetKey: params.resetKey,
     rowHeight: params.rowHeight,

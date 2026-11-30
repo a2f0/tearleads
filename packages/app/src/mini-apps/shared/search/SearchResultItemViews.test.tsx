@@ -4,7 +4,7 @@ import {
   type DocumentSearchResultRow,
   syncedContainerDocumentObjectSyncState,
 } from "@tearleads/client-sdk";
-import { cleanup, render } from "@testing-library/react";
+import { cleanup, fireEvent, render } from "@testing-library/react";
 import { createRef } from "react";
 import { NoteIcon } from "../../../components/icons/themedIcons";
 import { SearchResultGrid } from "./SearchResultGrid";
@@ -230,6 +230,7 @@ describe("SearchResult item views", () => {
   });
 
   test("grid tiles use the shared item-view thumbnail and light-stroke icon", () => {
+    let focusedSearch = 0;
     const view = render(
       <SearchResultGrid
         avatarUrlByLocalId={{}}
@@ -237,22 +238,29 @@ describe("SearchResult item views", () => {
         contextRowLocalId={null}
         frameRef={createRef<HTMLDivElement>()}
         isSearching={false}
+        onFocusSearch={() => {
+          focusedSearch += 1;
+          return true;
+        }}
         onOpenDocument={() => undefined}
         onRowContextMenu={() => undefined}
         onSort={() => undefined}
         rowHeight={136}
         rowOffset={0}
-        rows={[NOTE_ROW]}
+        rows={[NOTE_ROW, CONTACT_ROW]}
         sort={{ direction: "asc", key: "relevance" }}
-        totalCount={1}
+        totalCount={2}
       />,
     );
 
     const frame = view.container.querySelector(".search-item-grid-frame");
     expect(frame?.getAttribute("data-item-view")).toBe("grid");
 
-    const tile = view.container.querySelector(
+    const tile = view.container.querySelector<HTMLElement>(
       '[data-document-local-id="doc-note"]',
+    );
+    const secondTile = view.container.querySelector<HTMLElement>(
+      '[data-document-local-id="doc-contact"]',
     );
     const visual = tile?.querySelector(
       ".mini-app-item-thumb.mini-app-item-tile-visual",
@@ -262,5 +270,11 @@ describe("SearchResult item views", () => {
     expect(noteGlyph?.querySelector("path")?.getAttribute("d")).toBe(
       noteIconPath("light"),
     );
+
+    secondTile?.focus();
+    expect(
+      secondTile && fireEvent.keyDown(secondTile, { key: "ArrowUp" }),
+    ).toBe(false);
+    expect(focusedSearch).toBe(1);
   });
 });

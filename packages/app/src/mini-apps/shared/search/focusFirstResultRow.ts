@@ -15,3 +15,21 @@ export function focusFirstResultRow(root: ParentNode | null): boolean {
   target.focus();
   return true;
 }
+
+/**
+ * Moves focus from the top of a listing back to its search box, placing the
+ * caret at the end of any typed query.
+ */
+export function focusSearchQueryInput(
+  input: HTMLInputElement | null | undefined,
+): boolean {
+  if (!input || input.disabled) {
+    return false;
+  }
+  input.focus({ preventScroll: true });
+  const end = input.value.length;
+  if (end > 0) {
+    input.setSelectionRange(end, end);
+  }
+  return input.ownerDocument.activeElement === input;
+}

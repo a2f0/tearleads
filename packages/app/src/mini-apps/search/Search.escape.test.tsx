@@ -123,4 +123,51 @@ describe("Search Escape clears the query", () => {
       ).toBe("doc-roadmap");
     });
   });
+
+  test("ArrowUp from the top result row or grid tile returns focus to the search box", async () => {
+    const history = installBrowserHistoryHarness("/app/search");
+    const { database, sdk } = await createSearchShellFixture(
+      "search-arrow-up-box",
+      activeSpies,
+    );
+    let view: SearchShellView | null = null;
+    try {
+      view = renderRoutedSearchShell();
+      const input = view.getByRole("searchbox") as HTMLInputElement;
+      // "Q" matches both "Quarterly Roadmap" and "Review Q4 budget plan".
+      fireEvent.change(input, { target: { value: "Q" } });
+      const rows = await waitFor(() => {
+        const buttons = view?.container.querySelectorAll<HTMLButtonElement>(
+          "[data-document-local-id]",
+        );
+        if (!buttons || buttons.length < 2) {
+          throw new Error("Expected two search matches.");
+        }
+        return Array.from(buttons);
+      });
+      const [firstRow, secondRow] = rows;
+      if (!firstRow || !secondRow) {
+        throw new Error("Expected first and second search rows.");
+      }
+
+      input.focus();
+      expect(fireEvent.keyDown(input, { key: "ArrowDown" })).toBe(false);
+      expect(document.activeElement).toBe(firstRow);
+
+      expect(fireEvent.keyDown(firstRow, { key: "ArrowDown" })).toBe(false);
+      expect(document.activeElement).toBe(secondRow);
+
+      expect(fireEvent.keyDown(secondRow, { key: "ArrowUp" })).toBe(false);
+      expect(document.activeElement).toBe(firstRow);
+
+      expect(fireEvent.keyDown(firstRow, { key: "ArrowUp" })).toBe(false);
+      expect(document.activeElement).toBe(input);
+      expect(input.selectionStart).toBe(1);
+    } finally {
+      view?.unmount();
+      sdk.dispose();
+      database.close();
+      history.restore();
+    }
+  });
 });

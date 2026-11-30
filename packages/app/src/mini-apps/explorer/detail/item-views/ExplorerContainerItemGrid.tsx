@@ -73,6 +73,7 @@ export function ExplorerContainerItemGrid(
     getItemKey: getExplorerContainerItemRowKey,
     items: params.rows,
     offset: params.rowOffset,
+    onExitTop: params.onFocusSearch,
     primary: true,
     resetKey: params.resetKey ?? params.selectedNode.id,
     rowHeight: params.rowHeight,

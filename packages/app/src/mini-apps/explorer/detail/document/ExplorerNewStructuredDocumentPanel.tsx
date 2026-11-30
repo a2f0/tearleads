@@ -20,6 +20,7 @@ import {
   MiniAppStatus,
 } from "../../../../components/mini-app/MiniAppLayout";
 import { CREATABLE_DOCUMENT_TYPE_DEFINITIONS } from "../../../../document-types/registry";
+import { focusSearchQueryInput } from "../../../shared/search/focusFirstResultRow";
 import { EXPLORER_LABELS } from "../../labels";
 
 interface Props {
@@ -138,6 +139,7 @@ export function ExplorerNewStructuredDocumentPanel(params: Props) {
     columns,
     getItemKey: getDocumentTypeKey,
     items: documentTypes,
+    onExitTop: () => focusSearchQueryInput(searchInputRef.current),
     primary: true,
     resetKey: normalizedQuery,
   });

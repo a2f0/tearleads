@@ -5,13 +5,7 @@ import type {
   ContainerNode,
 } from "@tearleads/client-sdk";
 import { useLongPress } from "@tearleads/windowing";
-import {
-  type MouseEvent,
-  useCallback,
-  useEffect,
-  useRef,
-  useState,
-} from "react";
+import { type MouseEvent, useCallback, useEffect, useState } from "react";
 import {
   getMiniAppItemGridColumns,
   getMiniAppItemGridItemWindow,
@@ -32,14 +26,16 @@ import {
 import { useMiniAppVirtualWindow } from "../../../../components/mini-app/virtual/MiniAppVirtual";
 import type { DocumentAvatarSource } from "../../../../document-types/shared/avatar/documentAvatarSource";
 import { isExplorerOrphanedDocumentsId } from "../../../../stores/explorer/orphanedDocuments";
-import { focusFirstResultRow } from "../../../shared/search/focusFirstResultRow";
 import { SearchQueryInput } from "../../../shared/search/SearchQueryInput";
-import { useDebouncedSearchQuery } from "../../../shared/search/useDebouncedSearchQuery";
 import type { ExplorerContextMenuTarget } from "../../context-menu/ExplorerContextMenu";
 import { useExplorerContainerFileDropTarget } from "../../hooks/useExplorerContainerFileDropTarget";
 import type { ExplorerUploadManager } from "../../hooks/useExplorerUploadManager";
 import { EXPLORER_LABELS } from "../../labels";
 import { ExplorerFolderSearchResults } from "../../search/ExplorerFolderSearchResults";
+import {
+  type ExplorerFolderHeaderSearch,
+  useExplorerFolderHeaderSearch,
+} from "../../search/useExplorerFolderHeaderSearch";
 import { ExplorerContainerIcon } from "../../shared/ExplorerContainerIcon";
 import { ExplorerSyncStateBadge } from "../../shared/ExplorerSyncStateBadge";
 import { useExplorerItemAvatarUrls } from "../../shared/explorerDocumentAvatar";
@@ -61,12 +57,6 @@ function getExplorerContainerEmptyLabel(recoveryCollection: boolean): string {
   return recoveryCollection
     ? EXPLORER_LABELS.orphanedDocumentsEmpty
     : EXPLORER_LABELS.itemTableEmpty;
-}
-
-interface ExplorerFolderHeaderSearch {
-  onChangeQuery: (value: string) => void;
-  onFocusResults: () => boolean;
-  query: string;
 }
 
 function ExplorerContainerDetailHeader(params: {
@@ -131,6 +121,7 @@ function ExplorerContainerDetailHeader(params: {
           <SearchQueryInput
             ariaLabel={EXPLORER_LABELS.folderSearchInputLabel}
             className="explorer-folder-search"
+            inputRef={params.search.inputRef}
             onChangeQuery={params.search.onChangeQuery}
             onFocusResults={params.search.onFocusResults}
             placeholder={EXPLORER_LABELS.folderSearchInputPlaceholder}
@@ -309,6 +300,7 @@ function ExplorerContainerItemList(props: {
   columnVisibility: ReturnType<typeof useExplorerColumnVisibility>;
   fileDropTarget: ReturnType<typeof useExplorerContainerFileDropTarget>;
   items: ReturnType<typeof useExplorerContainerItems>;
+  onFocusSearch?: (() => boolean) | undefined;
   params: ExplorerContainerDetailProps;
   recoveryCollection: boolean;
 }) {
@@ -336,6 +328,7 @@ function ExplorerContainerItemList(props: {
     isImporting: fileDropTarget.isImporting,
     isLoading: items.itemWindow.isLoading,
     onAutoFocusListConsumed: params.onAutoFocusListConsumed,
+    onFocusSearch: props.onFocusSearch,
     onKeyboardOpenContainer: params.onKeyboardOpenContainer,
     online: params.online,
     onBlankContextMenu: recoveryCollection
@@ -368,34 +361,6 @@ function ExplorerContainerItemList(props: {
   );
 }
 
-// The folder header's search: the box's text, and the debounced query that
-// swaps the item list for matches. A query belongs to the folder it was typed
-// in, so opening another folder (a match's own, say) shows that folder's
-// items, and so does opening a match's folder when that is this one. ArrowDown
-// in the box moves to the first row of whichever list is showing.
-function useExplorerFolderHeaderSearch(folderId: string) {
-  const panelRef = useRef<HTMLDivElement | null>(null);
-  const { effectiveQuery, query, setQuery } = useDebouncedSearchQuery("");
-  const [searchedFolderId, setSearchedFolderId] = useState(folderId);
-  if (searchedFolderId !== folderId) {
-    setSearchedFolderId(folderId);
-    setQuery("");
-  }
-  const focusFirstRow = useCallback(
-    () => focusFirstResultRow(panelRef.current),
-    [],
-  );
-  const header: ExplorerFolderHeaderSearch = {
-    onChangeQuery: setQuery,
-    onFocusResults: focusFirstRow,
-    query,
-  };
-
-  const clear = useCallback(() => setQuery(""), [setQuery]);
-
-  return { clear, effectiveQuery: effectiveQuery.trim(), header, panelRef };
-}
-
 // The folder's file-drop handlers, as the item list spreads them on its frame.
 function getFolderDropProps(
   fileDropTarget: ReturnType<typeof useExplorerContainerFileDropTarget>,
@@ -420,6 +385,7 @@ export function ExplorerContainerDetail(params: ExplorerContainerDetailProps) {
   });
   const search = useExplorerFolderHeaderSearch(selectedNode.id);
   const searching = !recoveryCollection && search.effectiveQuery.length > 0;
+  const focusSearch = recoveryCollection ? undefined : search.focusSearch;
   const { setSelectedId } = params;
   const openMatchFolder = (containerId: string) => {
     search.clear();
@@ -462,6 +428,7 @@ export function ExplorerContainerDetail(params: ExplorerContainerDetailProps) {
           <ExplorerFolderSearchResults
             containerId={selectedNode.id}
             documentAvatarSource={params.documentAvatarSource}
+            onFocusSearch={focusSearch}
             online={online}
             openContainer={openMatchFolder}
             openDocument={params.selectDocumentProjection}
@@ -479,6 +446,7 @@ export function ExplorerContainerDetail(params: ExplorerContainerDetailProps) {
             columnVisibility={columnVisibility}
             fileDropTarget={fileDropTarget}
             items={items}
+            onFocusSearch={focusSearch}
             params={params}
             recoveryCollection={recoveryCollection}
           />

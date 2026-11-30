@@ -12,7 +12,10 @@ import {
 import { useTearleadsRuntime } from "../../providers/sdk/TearleadsProvider";
 import { useDocumentRowAvatarUrls } from "../shared/explorer-items/documentAvatar";
 import { SystemBootstrapGate } from "../shared/gates/SystemBootstrapGate";
-import { focusFirstResultRow } from "../shared/search/focusFirstResultRow";
+import {
+  focusFirstResultRow,
+  focusSearchQueryInput,
+} from "../shared/search/focusFirstResultRow";
 import { SearchContextMenu } from "../shared/search/SearchContextMenu";
 import {
   SEARCH_EMPTY_ICON,
@@ -175,6 +178,9 @@ function SearchContent() {
           isSearching={model.queryState.status === "searching"}
           noMatchesDescription={SEARCH_LABELS.emptyNoMatchesDescription}
           nodesById={model.nodesById}
+          onFocusSearch={() =>
+            focusSearchQueryInput(escapeClear.queryInputRef.current)
+          }
           onOpenDocument={model.openDocument}
           onRowContextMenu={openContextMenu}
           onSort={model.toggleSort}

@@ -114,6 +114,9 @@ test("ExplorerNewStructuredDocumentPanel steps ArrowDown and ArrowUp by measured
     });
     fireEvent.keyDown(tile2, { key: "ArrowUp" });
     expect(document.activeElement).toBe(tile0);
+    // ArrowUp again from the top tile row returns focus to the filter box.
+    expect(fireEvent.keyDown(tile0, { key: "ArrowUp" })).toBe(false);
+    expect(document.activeElement).toBe(view.getByRole("searchbox"));
   } finally {
     HTMLElement.prototype.getBoundingClientRect = originalRect;
   }

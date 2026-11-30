@@ -31,6 +31,7 @@ import { EXPLORER_LABELS } from "../labels";
 interface ExplorerFolderSearchResultsProps {
   readonly containerId: string;
   readonly documentAvatarSource: DocumentAvatarSource | null;
+  readonly onFocusSearch?: (() => boolean) | undefined;
   readonly online: boolean;
   readonly openContainer: (containerId: string) => void;
   readonly openDocument: (localId: string, containerId: string) => void;
@@ -137,6 +138,7 @@ export function ExplorerFolderSearchResults(
         isSearching={search.queryState.status === "searching"}
         noMatchesDescription={EXPLORER_LABELS.folderSearchNoMatchesDescription}
         nodesById={search.nodesById}
+        onFocusSearch={props.onFocusSearch}
         onOpenDocument={openDocument}
         onRowContextMenu={openContextMenu}
         onSort={search.toggleSort}
