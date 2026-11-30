@@ -1,6 +1,6 @@
 import type { OrganizationGroupMember } from "@tearleads/client-sdk";
 import { Menu, MenuItem, useContextMenuState } from "@tearleads/windowing";
-import type { MouseEvent } from "react";
+import { type MouseEvent, useEffect } from "react";
 import { UserMinusIcon } from "../../../components/icons/themedIcons";
 import { MiniAppStatus } from "../../../components/mini-app/MiniAppLayout";
 import {
@@ -110,6 +110,19 @@ export function GroupMembers({
   // long-press on the row open the same actions.
   const { closeContextMenu, contextMenu, openContextMenu } =
     useContextMenuState<string>();
+  const menuMember =
+    contextMenu && canMutateGroup
+      ? members.find((member) => member.userId === contextMenu.id)
+      : undefined;
+  // A menu whose member left the list, or whose viewer lost the authority to
+  // change the group, is closed for good: left open in state it would come
+  // back by itself when the member or the authority returned.
+  const menuOrphaned = contextMenu !== null && !menuMember;
+  useEffect(() => {
+    if (menuOrphaned) {
+      closeContextMenu();
+    }
+  }, [closeContextMenu, menuOrphaned]);
 
   if (members.length === 0) {
     return (
@@ -126,12 +139,6 @@ export function GroupMembers({
     !(member.role === "admin" && adminCount <= 1) &&
     member.userId !== removingUserId &&
     !mutating;
-  // Resolved on every render, so an open menu closes when its member leaves
-  // the list or the viewer loses the authority to change the group.
-  const menuMember =
-    contextMenu && canMutateGroup
-      ? members.find((member) => member.userId === contextMenu.id)
-      : undefined;
 
   return (
     <MiniAppVirtualListFrame
