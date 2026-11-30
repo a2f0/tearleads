@@ -2,14 +2,24 @@ import type { RowWriterResolver } from "../../stores/documents/useDocumentRowWri
 import { TODO_ITEM_FIELDS, todoPriorityLabel } from "./todoItemFields";
 import type { TodoItem } from "./todoItems";
 import {
+  addTodoDays,
   localDateOnly,
   todoDueStatus,
   todoRepeatLabel,
 } from "./todoRecurrence";
 
+export type TodoChipKind =
+  | "assignee"
+  | "due"
+  | "overdue"
+  | "priority"
+  | "repeat"
+  | "subtasks";
+
 export interface TodoItemChip {
   readonly className?: string | undefined;
   readonly key: string;
+  readonly kind: TodoChipKind;
   readonly text: string;
 }
 
@@ -31,16 +41,32 @@ function formatLocalTimestamp(iso: string): string {
 function dueChip(item: TodoItem, today: string): TodoItemChip | null {
   if (item.completed) return null;
   const status = todoDueStatus(item.dueDate, today);
-  const className = `todo-chip--${status}`;
   switch (status) {
     case "none":
       return null;
     case "overdue":
-      return { className, key: "due", text: `Overdue · ${item.dueDate}` };
+      return {
+        className: "todo-chip--overdue",
+        key: "due",
+        kind: "overdue",
+        text: `Overdue · ${item.dueDate}`,
+      };
     case "today":
-      return { className, key: "due", text: "Due today" };
-    case "upcoming":
-      return { className, key: "due", text: `Due ${item.dueDate}` };
+      return {
+        className: "todo-chip--today",
+        key: "due",
+        kind: "due",
+        text: "Due today",
+      };
+    case "upcoming": {
+      const tomorrow = item.dueDate === addTodoDays(today, 1);
+      return {
+        className: tomorrow ? "todo-chip--tomorrow" : "todo-chip--upcoming",
+        key: "due",
+        kind: "due",
+        text: tomorrow ? "Due tomorrow" : `Due ${item.dueDate}`,
+      };
+    }
     default: {
       const unreachable: never = status;
       throw new Error(`Unknown due status ${String(unreachable)}`);
@@ -62,25 +88,48 @@ export function todoItemChips(
       : {
           className: `todo-chip--priority-${item.priority}`,
           key: "priority",
+          kind: "priority",
           text: `${todoPriorityLabel(item.priority)} priority`,
         },
     item.repeat === ""
       ? null
       : {
           key: "repeat",
+          kind: "repeat",
           text: `Repeats ${todoRepeatLabel(item.repeat).toLowerCase()}`,
         },
     item.assignee === ""
       ? null
       : {
           key: "assignee",
+          kind: "assignee",
           text: `Assigned to ${labels.labelFor(item.assignee)}`,
         },
     subtasks.length === 0
       ? null
-      : { key: "subtasks", text: `${done}/${subtasks.length} subtasks` },
+      : {
+          className:
+            done === subtasks.length ? "todo-chip--subtasks-done" : undefined,
+          key: "subtasks",
+          kind: "subtasks",
+          text: `${done}/${subtasks.length} subtasks`,
+        },
   ];
   return chips.filter((chip): chip is TodoItemChip => chip !== null);
+}
+
+/** Count open items (top-level or subtasks) past their due date. */
+export function countOverdueTodoItems(
+  items: Iterable<TodoItem>,
+  today: string,
+): number {
+  let count = 0;
+  for (const item of items) {
+    if (!item.completed && todoDueStatus(item.dueDate, today) === "overdue") {
+      count += 1;
+    }
+  }
+  return count;
 }
 
 function completionLine(

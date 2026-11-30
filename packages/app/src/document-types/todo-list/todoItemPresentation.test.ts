@@ -1,7 +1,9 @@
 import { expect, test } from "bun:test";
 import { TODO_ITEM_FIELDS } from "./todoItemFields";
 import {
+  countOverdueTodoItems,
   type TodoItemLabels,
+  todoItemChips,
   todoItemCompletion,
 } from "./todoItemPresentation";
 import { buildTodoListModel } from "./todoItems";
@@ -79,4 +81,103 @@ test("a completion still being saved names nobody yet", () => {
   expect(todoItemCompletion(item, labels)).toMatch(
     /^Completed \d{4}-\d{2}-\d{2} \d{2}:\d{2}$/u,
   );
+});
+
+test("chips format overdue, today, tomorrow, upcoming, priority, and subtask progress", () => {
+  const model = todoModel([
+    todoRow("overdue", { dueDate: "2026-11-27", order: "A", priority: "high" }),
+    todoRow("today", { dueDate: "2026-11-28", order: "B" }),
+    todoRow("tomorrow", {
+      assignee: ADA,
+      dueDate: "2026-11-29",
+      order: "C",
+      repeat: "weekly",
+    }),
+    todoRow("later", { dueDate: "2026-12-05", order: "D" }),
+    todoRow("sub1", {
+      completedAt: AT,
+      dueDate: "2026-11-20",
+      order: "E",
+      parentId: "today",
+    }),
+    todoRow("sub2", {
+      dueDate: "2026-11-25",
+      order: "F",
+      parentId: "today",
+    }),
+  ]);
+  const get = (id: string) => {
+    const item = model.itemsById.get(id);
+    if (!item) throw new Error(`missing ${id}`);
+    return item;
+  };
+
+  expect(todoItemChips(get("overdue"), [], labels)).toEqual([
+    {
+      className: "todo-chip--overdue",
+      key: "due",
+      kind: "overdue",
+      text: "Overdue · 2026-11-27",
+    },
+    {
+      className: "todo-chip--priority-high",
+      key: "priority",
+      kind: "priority",
+      text: "High priority",
+    },
+  ]);
+
+  expect(
+    todoItemChips(get("today"), [get("sub1"), get("sub2")], labels),
+  ).toEqual([
+    {
+      className: "todo-chip--today",
+      key: "due",
+      kind: "due",
+      text: "Due today",
+    },
+    {
+      className: undefined,
+      key: "subtasks",
+      kind: "subtasks",
+      text: "1/2 subtasks",
+    },
+  ]);
+
+  expect(todoItemChips(get("tomorrow"), [get("sub1")], labels)).toEqual([
+    {
+      className: "todo-chip--tomorrow",
+      key: "due",
+      kind: "due",
+      text: "Due tomorrow",
+    },
+    {
+      key: "repeat",
+      kind: "repeat",
+      text: "Repeats weekly",
+    },
+    {
+      key: "assignee",
+      kind: "assignee",
+      text: "Assigned to Ada Lovelace",
+    },
+    {
+      className: "todo-chip--subtasks-done",
+      key: "subtasks",
+      kind: "subtasks",
+      text: "1/1 subtasks",
+    },
+  ]);
+
+  expect(todoItemChips(get("later"), [], labels)).toEqual([
+    {
+      className: "todo-chip--upcoming",
+      key: "due",
+      kind: "due",
+      text: "Due 2026-12-05",
+    },
+  ]);
+
+  // Overdue counts open top-level items and open subtasks, skipping completed ones.
+  expect(countOverdueTodoItems(model.itemsById.values(), labels.today)).toBe(2);
 });

@@ -33,6 +33,17 @@ async function addItem(panel: ReturnType<typeof within>, text: string) {
   await panel.findByRole("button", { name: text });
 }
 
+function pickComboboxOption(
+  root: HTMLElement,
+  scope: ReturnType<typeof within>,
+  comboboxName: string,
+  optionName: string,
+) {
+  fireEvent.click(scope.getByRole("combobox", { name: comboboxName }));
+  const listbox = within(root).getByRole("listbox");
+  fireEvent.click(within(listbox).getByRole("option", { name: optionName }));
+}
+
 /** Open items top to bottom, subtasks included, by their checkbox names. */
 function openOrder(panel: ReturnType<typeof within>): string[] {
   const open = within(panel.getByRole("list", { name: "Open items" }));
@@ -63,34 +74,36 @@ test(
       expect(control.disabled).toBe(false);
       return control;
     });
+    // An empty list hides sort/filter chrome and shows the empty state.
+    expect(panel.queryByRole("combobox", { name: "Sort" })).toBeNull();
+    expect(panel.getByText("No items yet")).toBeTruthy();
+
     fireEvent.change(listName, { target: { value: "Weekend errands" } });
     await waitFor(() => expect(listName.value).toBe("Weekend errands"));
 
     await addItem(panel, "Buy milk");
     await addItem(panel, "Fix bike");
+    expect(panel.getByRole("combobox", { name: "Sort" })).toBeTruthy();
+
     fireEvent.click(panel.getByRole("checkbox", { name: "Complete Buy milk" }));
     await waitFor(() => {
       const done = panel.getByRole("list", { name: "Done items" });
       expect(within(done).getByText("Buy milk")).toBeTruthy();
     });
-    // Done is ordered by completion, so its items have no move controls.
+    // Done is ordered by completion, and a lone open item needs no move buttons.
     expect(
       panel.queryByRole("button", { name: "Move Buy milk up" }),
     ).toBeNull();
     expect(
-      panel.getByRole("button", { name: "Move Fix bike up" }),
-    ).toBeTruthy();
+      panel.queryByRole("button", { name: "Move Fix bike up" }),
+    ).toBeNull();
 
     fireEvent.click(panel.getByRole("button", { name: "Fix bike" }));
     const editor = within(
       await panel.findByRole("region", { name: "Edit Fix bike" }),
     );
-    fireEvent.change(editor.getByLabelText("Priority"), {
-      target: { value: "high" },
-    });
-    fireEvent.change(editor.getByLabelText("Repeat"), {
-      target: { value: "weekly" },
-    });
+    pickComboboxOption(view.baseElement, editor, "Priority", "High");
+    pickComboboxOption(view.baseElement, editor, "Repeat", "Weekly");
     fireEvent.change(
       editor.getByRole("textbox", { name: "New subtask of Fix bike" }),
       { target: { value: "Patch tube" } },
@@ -144,7 +157,7 @@ test(
 );
 
 test(
-  "a signed-out to-do list cannot assign, and moves, nests, deletes, and clears items",
+  "a signed-out to-do list hides team chrome, preserves open editors on cancel, and moves, nests, deletes, and clears items",
   async () => {
     const { view } = renderLifecyclePane(
       createTestHostConfig({ localIdentityNamespace: "todo-list-delete" }),
@@ -157,29 +170,22 @@ test(
 
     await addItem(panel, "Call plumber");
     await addItem(panel, "Buy paint");
-    // No signed-in user means no roster and no "you" to filter by.
+    // Signed out there is no roster and no "Assigned to me" filter clutter.
     expect(
-      (
-        panel.getByRole("checkbox", {
-          name: "Assigned to me",
-        }) as HTMLInputElement
-      ).disabled,
-    ).toBe(true);
+      panel.queryByRole("checkbox", { name: "Assigned to me" }),
+    ).toBeNull();
 
     fireEvent.click(panel.getByRole("button", { name: "Buy paint" }));
     const editor = within(
       await panel.findByRole("region", { name: "Edit Buy paint" }),
     );
-    expect(
-      (editor.getByLabelText("Assignee") as HTMLSelectElement).disabled,
-    ).toBe(true);
+    expect(editor.queryByRole("combobox", { name: "Assignee" })).toBeNull();
     fireEvent.click(editor.getByRole("button", { name: "Delete" }));
-    const dialog = within(
-      await within(view.baseElement).findByRole("dialog", {
-        name: "Delete item?",
-      }),
-    );
-    fireEvent.click(dialog.getByRole("button", { name: "Delete" }));
+    const dialog = await within(view.baseElement).findByRole("dialog", {
+      name: "Delete item?",
+    });
+    expect(dialog.textContent).toContain("This deletes Buy paint.");
+    fireEvent.click(within(dialog).getByRole("button", { name: "Delete" }));
     await waitFor(() =>
       expect(panel.queryByRole("button", { name: "Buy paint" })).toBeNull(),
     );
@@ -215,19 +221,19 @@ test(
     const tilesEditor = within(
       await panel.findByRole("region", { name: "Edit Order tiles" }),
     );
-    const parentSelect = tilesEditor.getByLabelText("Subtask Of");
-    const plumberOption = within(parentSelect).getByRole<HTMLOptionElement>(
-      "option",
-      { name: "Call plumber" },
+    pickComboboxOption(
+      view.baseElement,
+      tilesEditor,
+      "Subtask Of",
+      "Call plumber",
     );
-    fireEvent.change(parentSelect, { target: { value: plumberOption.value } });
     await waitFor(() => {
       const subtasks = panel.getByRole("list", {
         name: "Subtasks of Call plumber",
       });
       expect(subtasks.textContent).toContain("Order tiles");
     });
-    // Deleting the parent would take its subtask too, and says so.
+    // Deleting the parent names it and its subtask count; cancelling keeps its editor open.
     fireEvent.click(panel.getByRole("button", { name: "Call plumber" }));
     const plumberEditor = within(
       await panel.findByRole("region", { name: "Edit Call plumber" }),
@@ -237,19 +243,25 @@ test(
       name: "Delete item?",
     });
     expect(parentDialog.textContent).toContain(
-      "This deletes the item and its 1 subtask.",
+      "This deletes Call plumber and its 1 subtask.",
     );
     fireEvent.click(
       within(parentDialog).getByRole("button", { name: "Cancel" }),
     );
+    expect(
+      panel.getByRole("region", { name: "Edit Call plumber" }),
+    ).toBeTruthy();
 
     fireEvent.click(panel.getByRole("button", { name: "Order tiles" }));
     const nestedEditor = within(
       await panel.findByRole("region", { name: "Edit Order tiles" }),
     );
-    fireEvent.change(nestedEditor.getByLabelText("Subtask Of"), {
-      target: { value: "" },
-    });
+    pickComboboxOption(
+      view.baseElement,
+      nestedEditor,
+      "Subtask Of",
+      "None (top level)",
+    );
     await waitFor(() =>
       expect(
         panel.queryByRole("list", { name: "Subtasks of Call plumber" }),
@@ -261,11 +273,17 @@ test(
       ).getByRole("button", { name: "Done" }),
     );
 
-    // Clearing completed items keeps the open one.
+    // Done collapses/expands, and clearing completed items keeps the open one.
     fireEvent.click(
       panel.getByRole("checkbox", { name: "Complete Call plumber" }),
     );
     await panel.findByRole("list", { name: "Done items" });
+    const doneToggle = panel.getByRole("button", { name: "Done (1)" });
+    fireEvent.click(doneToggle);
+    expect(panel.queryByRole("list", { name: "Done items" })).toBeNull();
+    fireEvent.click(doneToggle);
+    await panel.findByRole("list", { name: "Done items" });
+
     fireEvent.click(panel.getByRole("button", { name: "Clear Completed" }));
     const clearDialog = await within(view.baseElement).findByRole("dialog", {
       name: "Clear completed items?",
@@ -274,6 +292,52 @@ test(
     fireEvent.click(within(clearDialog).getByRole("button", { name: "Clear" }));
     await waitFor(() =>
       expect(panel.queryByRole("button", { name: "Call plumber" })).toBeNull(),
+    );
+    expect(openOrder(panel)).toEqual(["Complete Order tiles"]);
+
+    // Clear Completed stays reachable when the only completed item is a subtask
+    // of an open parent (with no top-level Done section rendered).
+    fireEvent.click(panel.getByRole("button", { name: "Order tiles" }));
+    const orderTilesEditor = within(
+      await panel.findByRole("region", { name: "Edit Order tiles" }),
+    );
+    fireEvent.change(
+      orderTilesEditor.getByRole("textbox", {
+        name: "New subtask of Order tiles",
+      }),
+      { target: { value: "Pick grout" } },
+    );
+    fireEvent.click(
+      orderTilesEditor.getByRole("button", {
+        name: "Add subtask to Order tiles",
+      }),
+    );
+    await panel.findByRole("list", { name: "Subtasks of Order tiles" });
+    fireEvent.click(orderTilesEditor.getByRole("button", { name: "Done" }));
+
+    fireEvent.click(
+      panel.getByRole("checkbox", { name: "Complete Pick grout" }),
+    );
+    await waitFor(() =>
+      expect(panel.queryByRole("list", { name: "Done items" })).toBeNull(),
+    );
+    fireEvent.click(
+      await panel.findByRole("button", { name: "Clear Completed" }),
+    );
+    const subtaskClearDialog = await within(view.baseElement).findByRole(
+      "dialog",
+      { name: "Clear completed items?" },
+    );
+    expect(subtaskClearDialog.textContent).toContain(
+      "This deletes 1 completed item.",
+    );
+    fireEvent.click(
+      within(subtaskClearDialog).getByRole("button", { name: "Clear" }),
+    );
+    await waitFor(() =>
+      expect(
+        panel.queryByRole("list", { name: "Subtasks of Order tiles" }),
+      ).toBeNull(),
     );
     expect(openOrder(panel)).toEqual(["Complete Order tiles"]);
   },

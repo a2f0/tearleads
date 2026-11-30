@@ -1,11 +1,28 @@
-import { type KeyboardEvent, type ReactNode, useId } from "react";
-import { ArrowDownIcon, ArrowUpIcon } from "../../components/icons/themedIcons";
+import {
+  type KeyboardEvent,
+  type ReactNode,
+  type RefObject,
+  useId,
+  useRef,
+} from "react";
+import {
+  ArrowDownIcon,
+  ArrowsClockwiseIcon,
+  ArrowUpIcon,
+  CalendarIcon,
+  CaretDownIcon,
+  ListChecksIcon,
+  UserIcon,
+  WarningCircleIcon,
+} from "../../components/icons/themedIcons";
 import {
   MiniAppButton,
   MiniAppCheckbox,
 } from "../../components/mini-app/MiniAppLayout";
 import { classNames } from "../../components/shared/classNames";
 import {
+  type TodoChipKind,
+  type TodoItemChip,
   type TodoItemLabels,
   todoItemChips,
   todoItemCompletion,
@@ -18,24 +35,49 @@ export interface TodoRowContext extends TodoItemLabels {
   readonly canWrite: boolean;
   readonly editingItemId: string | null;
   readonly manualOrder: boolean;
+  readonly onCloseEditor: () => void;
   readonly onMove: (id: string, direction: -1 | 1) => void;
   readonly onOpen: (id: string) => void;
   readonly onToggle: (id: string) => void;
-  readonly renderEditor: (item: TodoItem, editorId: string) => ReactNode;
+  readonly renderEditor: (
+    item: TodoItem,
+    editorId: string,
+    onClose: () => void,
+  ) => ReactNode;
+}
+
+function ChipIcon(params: { kind: TodoChipKind }) {
+  switch (params.kind) {
+    case "overdue":
+      return <WarningCircleIcon aria-hidden size={12} />;
+    case "due":
+      return <CalendarIcon aria-hidden size={12} />;
+    case "repeat":
+      return <ArrowsClockwiseIcon aria-hidden size={12} />;
+    case "assignee":
+      return <UserIcon aria-hidden size={12} />;
+    case "subtasks":
+      return <ListChecksIcon aria-hidden size={12} />;
+    case "priority":
+      return null;
+    default: {
+      const unreachable: never = params.kind;
+      throw new Error(`Unknown chip kind ${String(unreachable)}`);
+    }
+  }
 }
 
 function TodoItemMeta(params: {
-  context: TodoRowContext;
-  item: TodoItem;
-  subtasks: ReadonlyArray<TodoItem>;
+  chips: ReadonlyArray<TodoItemChip>;
+  completion: string | null;
+  id: string;
+  notes: string;
 }) {
-  const { context, item, subtasks } = params;
-  const chips = todoItemChips(item, subtasks, context);
-  const completion = todoItemCompletion(item, context);
-  const notes = item.notes.trim();
+  const { chips, completion, id, notes } = params;
+  if (chips.length === 0 && !completion && notes.length === 0) return null;
 
   return (
-    <>
+    <div className="todo-item-details" id={id}>
       {chips.length > 0 || completion ? (
         <div className="todo-item-meta">
           {chips.map((chip) => (
@@ -43,6 +85,7 @@ function TodoItemMeta(params: {
               key={chip.key}
               className={classNames("todo-chip", chip.className)}
             >
+              <ChipIcon kind={chip.kind} />
               {chip.text}
             </span>
           ))}
@@ -51,12 +94,8 @@ function TodoItemMeta(params: {
           ) : null}
         </div>
       ) : null}
-      {notes.length > 0 ? (
-        <p className="todo-item-notes" title={notes}>
-          {notes}
-        </p>
-      ) : null}
-    </>
+      {notes.length > 0 ? <p className="todo-item-notes">{notes}</p> : null}
+    </div>
   );
 }
 
@@ -71,8 +110,10 @@ function TodoItemMoveButtons(params: {
     <div className="todo-item-move">
       <MiniAppButton
         aria-label={`Move ${text} up`}
+        className="mini-app-icon-button todo-item-move-button"
         disabled={!canMoveUp}
         onClick={() => onMove(-1)}
+        title={`Move ${text} up (Alt+Up)`}
         type="button"
         variant="ghost"
       >
@@ -80,8 +121,10 @@ function TodoItemMoveButtons(params: {
       </MiniAppButton>
       <MiniAppButton
         aria-label={`Move ${text} down`}
+        className="mini-app-icon-button todo-item-move-button"
         disabled={!canMoveDown}
         onClick={() => onMove(1)}
+        title={`Move ${text} down (Alt+Down)`}
         type="button"
         variant="ghost"
       >
@@ -104,11 +147,94 @@ function moveDirectionForKey(
   return null;
 }
 
+function TodoItemTitleControl(params: {
+  canMove: boolean;
+  canMoveDown: boolean;
+  canMoveUp: boolean;
+  canWrite: boolean;
+  describedby: string | undefined;
+  editing: boolean;
+  editorId: string;
+  onMove: (direction: -1 | 1) => void;
+  onOpen: () => void;
+  showMoveHint: boolean;
+  text: string;
+  triggerRef: RefObject<HTMLButtonElement | null>;
+}) {
+  if (!params.canWrite) {
+    return (
+      <span className="todo-item-title todo-item-title--readonly">
+        {params.text}
+      </span>
+    );
+  }
+  const handleKeyDown = (event: KeyboardEvent<HTMLButtonElement>) => {
+    const direction = params.canMove
+      ? moveDirectionForKey(event, params.canMoveUp, params.canMoveDown)
+      : null;
+    if (direction !== null) {
+      event.preventDefault();
+      params.onMove(direction);
+      requestAnimationFrame(() => params.triggerRef.current?.focus());
+    }
+  };
+  return (
+    <button
+      ref={params.triggerRef}
+      aria-controls={params.editing ? params.editorId : undefined}
+      aria-describedby={params.describedby}
+      aria-expanded={params.editing}
+      className="todo-item-text"
+      onClick={params.onOpen}
+      onKeyDown={handleKeyDown}
+      title={
+        params.showMoveHint
+          ? "Click to edit · Alt+Arrow keys reorder"
+          : undefined
+      }
+      type="button"
+    >
+      <span className="todo-item-title">{params.text}</span>
+      <CaretDownIcon
+        aria-hidden
+        className={classNames(
+          "todo-item-chevron",
+          params.editing && "todo-item-chevron--open",
+        )}
+        size={14}
+      />
+    </button>
+  );
+}
+
+function todoItemRowClassName(params: {
+  canWrite: boolean;
+  editing: boolean;
+  isSubtask: boolean | undefined;
+  item: TodoItem;
+  today: string;
+}): string | undefined {
+  const { item } = params;
+  const overdue =
+    !item.completed && todoDueStatus(item.dueDate, params.today) === "overdue";
+  const highPriority = !item.completed && !overdue && item.priority === "high";
+  return classNames(
+    "todo-item",
+    params.isSubtask && "todo-item--subtask",
+    !params.canWrite && "todo-item--readonly",
+    item.completed && "todo-item--completed",
+    overdue && "todo-item--overdue",
+    highPriority && "todo-item--priority-high",
+    params.editing && "todo-item--editing",
+  );
+}
+
 /** One item, and for a top-level item its subtasks beneath it. */
 export function TodoItemRow(params: {
   canMoveDown: boolean;
   canMoveUp: boolean;
   context: TodoRowContext;
+  isSubtask?: boolean | undefined;
   item: TodoItem;
   /** False for a completed top-level item: Done is ordered by completion. */
   movable: boolean;
@@ -118,54 +244,65 @@ export function TodoItemRow(params: {
   const text = item.text.trim().length > 0 ? item.text : "Untitled item";
   const editing = context.editingItemId === item.id;
   const canMove = context.canWrite && context.manualOrder && params.movable;
+  const showMove = canMove && (canMoveUp || canMoveDown);
+  const checkId = useId();
   const editorId = useId();
-  const overdue =
-    !item.completed && todoDueStatus(item.dueDate, context.today) === "overdue";
+  const metaId = useId();
+  const triggerRef = useRef<HTMLButtonElement>(null);
+  const chips = todoItemChips(item, subtasks, context);
+  const completion = todoItemCompletion(item, context);
+  const notes = item.notes.trim();
+  const hasMeta = chips.length > 0 || completion !== null || notes.length > 0;
   const move = (direction: -1 | 1) => context.onMove(item.id, direction);
-
-  const handleKeyDown = (event: KeyboardEvent<HTMLButtonElement>) => {
-    const direction = canMove
-      ? moveDirectionForKey(event, canMoveUp, canMoveDown)
-      : null;
-    if (direction !== null) {
-      event.preventDefault();
-      move(direction);
-    }
+  const handleCloseEditor = () => {
+    context.onCloseEditor();
+    requestAnimationFrame(() => triggerRef.current?.focus());
   };
 
   return (
     <li
-      className={classNames(
-        "todo-item",
-        item.completed && "todo-item--completed",
-        overdue && "todo-item--overdue",
-        editing && "todo-item--editing",
-      )}
+      className={todoItemRowClassName({
+        canWrite: context.canWrite,
+        editing,
+        isSubtask: params.isSubtask,
+        item,
+        today: context.today,
+      })}
       data-item-id={item.id}
     >
       <div className="todo-item-line">
-        <MiniAppCheckbox
-          aria-label={`Complete ${text}`}
-          checked={item.completed}
-          disabled={!context.canWrite}
-          onChange={() => context.onToggle(item.id)}
-        />
-        <div className="todo-item-body">
-          <button
-            aria-controls={editing ? editorId : undefined}
-            aria-expanded={editing}
-            className="todo-item-text"
+        <label className="todo-item-check" htmlFor={checkId}>
+          <MiniAppCheckbox
+            aria-label={`Complete ${text}`}
+            checked={item.completed}
             disabled={!context.canWrite}
-            onClick={() => context.onOpen(item.id)}
-            onKeyDown={handleKeyDown}
-            title={canMove ? "Alt+Arrow keys move the item" : undefined}
-            type="button"
-          >
-            {text}
-          </button>
-          <TodoItemMeta context={context} item={item} subtasks={subtasks} />
+            id={checkId}
+            onChange={() => context.onToggle(item.id)}
+          />
+        </label>
+        <div className="todo-item-body">
+          <TodoItemTitleControl
+            canMove={canMove}
+            canMoveDown={canMoveDown}
+            canMoveUp={canMoveUp}
+            canWrite={context.canWrite}
+            describedby={hasMeta ? metaId : undefined}
+            editing={editing}
+            editorId={editorId}
+            onMove={move}
+            onOpen={() => context.onOpen(item.id)}
+            showMoveHint={showMove}
+            text={text}
+            triggerRef={triggerRef}
+          />
+          <TodoItemMeta
+            chips={chips}
+            completion={completion}
+            id={metaId}
+            notes={notes}
+          />
         </div>
-        {canMove ? (
+        {showMove ? (
           <TodoItemMoveButtons
             canMoveDown={canMoveDown}
             canMoveUp={canMoveUp}
@@ -174,7 +311,7 @@ export function TodoItemRow(params: {
           />
         ) : null}
       </div>
-      {editing ? context.renderEditor(item, editorId) : null}
+      {editing ? context.renderEditor(item, editorId, handleCloseEditor) : null}
       {subtasks.length > 0 ? (
         <ul aria-label={`Subtasks of ${text}`} className="todo-subtasks">
           {subtasks.map((subtask, index) => (
@@ -183,6 +320,7 @@ export function TodoItemRow(params: {
               canMoveDown={index < subtasks.length - 1}
               canMoveUp={index > 0}
               context={context}
+              isSubtask
               item={subtask}
               movable
               subtasks={[]}
