@@ -186,10 +186,12 @@ or 58 requests: the extra organization-policy read returns 45 KB from
 PostgreSQL, 0.32% of the row. A first closing sweep, taken at #3479 before the
 ratchet merged, measured 14,265,602 B and this one 14,220,291 B, and three
 reruns of the rotation suite at that revision gave the higher figure once and
-the lower twice. The row's noise threshold is 0.5% from this snapshot on,
-where it was 0.1%. Left for a later pass: the audit's unimplemented proposals,
-the policy read that returns 45 KB from PostgreSQL to send 300 B, and a
-settled reload that reads 574 KB from PostgreSQL to send 24 KB.
+the lower twice. The row's noise threshold is now 0.5%, where it was 0.1%, and
+applies to every comparison, earlier steps included. The two client SQLite
+timing rows that improve from 003 to this snapshot measure the load 003 was
+swept under, not a change. Left for a later pass: the audit's unimplemented
+proposals, the policy read that returns 45 KB from PostgreSQL to send 300 B,
+and a settled reload that reads 574 KB from PostgreSQL to send 24 KB.
 
 | Dimension | Metric | Before | After | Delta | Verdict |
 | --- | --- | ---: | ---: | ---: | --- |

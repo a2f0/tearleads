@@ -244,9 +244,10 @@ After the last optimization PR merges:
    `packages/performance/results/README.md` reflect cumulative improvements,
    regressions, and tradeoffs.
 3. Verify every targeted, discovered, and audit-created GitHub issue is
-   `CLOSED`, file deferred bugs via `open-issue`, append the pass's lessons
-   learned to both byte-identical copies of this skill, and run
-   `bun run agent-tool teardown`.
+   `CLOSED`. File deferred bugs via `open-issue` when the user has asked for
+   issues; otherwise list them in the final snapshot's `--notes` and in the
+   final report. Append the pass's lessons learned to both byte-identical
+   copies of this skill, and run `bun run agent-tool teardown`.
 
 ## Lessons Learned (Epoch 2 Pass 1)
 
@@ -316,9 +317,10 @@ After the last optimization PR merges:
    starts there. Six auditors found thirty proposals in under half an hour.
 2. **Publishing the audit needs the user's word.** `open-issue` refuses an
    issue the user did not ask for, and invoking this skill is not that. Draft
-   the unified report under `~/.claude/audits/tearleads-shared/<sha>/unified/`,
-   tell the user where it is, and carry each proposal's summary in its PR
-   body until they answer.
+   the unified report in a directory beside the two audits' own (this pass
+   used `~/.claude/audits/tearleads-shared/<sha>/unified/`), tell the user
+   where it is, and carry each proposal's summary in its PR body until they
+   answer.
 3. **Run implementers in idle clones and keep measurement, review, and
    shipping in one place.** One agent per slice in a standalone clone
    (`~/github/tearleads-issue<N>`, reused after a fetch and fast-forward)

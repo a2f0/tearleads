@@ -148,7 +148,9 @@ export const probeMetricDescriptors: readonly MetricDescriptor[] = [
     // 0.003%, but the hydration takes one of two from run to run: in two of
     // four runs of one revision it read the organization policy once more,
     // which returns 45 KB (0.32%). A threshold under that step reports the
-    // ordering as a regression half the time.
+    // ordering as a regression half the time. At 0.5% the row hides up to
+    // about 71 KB, so a smaller over-fetch on this path has to show in the
+    // realtime and settled-reload byte rows.
     noiseThresholdPct: 0.5,
     pick: (s) =>
       largestRotationPhase(s, "fresh-reader-hydration")?.medianPgBytesReturned,
