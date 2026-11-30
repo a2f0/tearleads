@@ -127,6 +127,15 @@ test("the history key is the same bytes in a fresh copy each time", async () => 
 
   expect(second).toHaveLength(32);
   expect(Buffer.from(second).toString("hex")).toBe(hex);
+  // Only for the identity the store belongs to.
+  await expect(
+    store.principalHistoryKeyProvider({
+      ...scope,
+      signingFingerprint: OTHER_IDENTITY.signingFingerprint,
+    }),
+  ).rejects.toThrow(
+    "A history key was asked for an identity this store does not belong to.",
+  );
 });
 
 test("existing directories are closed to others, and links are refused", async () => {

@@ -119,7 +119,14 @@ export async function openStore(
           }
         },
         // A fresh copy each time: the SDK wipes the key after each use.
-        principalHistoryKeyProvider: () => key("principal-history"),
+        principalHistoryKeyProvider: async (scope) => {
+          if (scope.signingFingerprint !== signingFingerprint) {
+            throw new Error(
+              "A history key was asked for an identity this store does not belong to.",
+            );
+          }
+          return key("principal-history");
+        },
       };
     } catch (error) {
       lock.release();
