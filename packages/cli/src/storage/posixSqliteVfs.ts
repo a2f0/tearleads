@@ -13,6 +13,7 @@ import {
 import { dirname } from "node:path";
 import { createCipherVfs } from "@tearleads/sqlite-worker/cipher-vfs";
 import type { loadSqlite3 } from "@tearleads/sqlite-worker/load-sqlite3";
+import { errorCode } from "./errorCode";
 
 type Sqlite3 = Awaited<ReturnType<typeof loadSqlite3>>;
 type ResultCode = ReturnType<Sqlite3["capi"]["sqlite3_vfs_register"]>;
@@ -85,10 +86,6 @@ interface VfsState {
   /** Open files, by SQLite's pointer to each. */
   readonly files: Map<number, OpenFile>;
   readonly wasm: Sqlite3["wasm"];
-}
-
-function errorCode(error: unknown): unknown {
-  return error instanceof Error && "code" in error ? error.code : undefined;
 }
 
 /** Flushes the directory entry of `path`, so the file survives a power loss. */

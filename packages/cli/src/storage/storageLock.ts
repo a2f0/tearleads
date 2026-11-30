@@ -8,6 +8,7 @@ import {
   writeSync,
 } from "node:fs";
 import { hostname } from "node:os";
+import { errorCode } from "./errorCode";
 
 /**
  * One store has one writer at a time: SQLite reaches the file through a VFS
@@ -37,6 +38,8 @@ export interface StoreLockOptions {
   /** How the lock names this machine; a holder elsewhere cannot be probed. */
   readonly hostname?: string;
   readonly isProcessAlive?: (pid: number) => boolean;
+  /** Called once, when the lock is busy and this command starts to wait. */
+  readonly onWait?: ((holderPid: number | null) => void) | undefined;
   /** How long a lock goes without a heartbeat before a waiter takes it. */
   readonly staleAfterMs?: number;
   /** How long to wait for a busy store before giving up. */
@@ -79,10 +82,6 @@ export class StoreBusyError extends Error {
     );
     this.name = "StoreBusyError";
   }
-}
-
-function errorCode(error: unknown): unknown {
-  return error instanceof Error && "code" in error ? error.code : undefined;
 }
 
 function processIsAlive(pid: number): boolean {
@@ -230,8 +229,10 @@ async function waitForLock(
   text: string,
   live: Liveness,
   waitMs: number,
+  onWait: StoreLockOptions["onWait"],
 ): Promise<void> {
   const deadline = Date.now() + waitMs;
+  let waiting = false;
   while (!createExclusive(lockFile, text)) {
     const observed = observe(lockFile);
     if (
@@ -244,6 +245,8 @@ async function waitForLock(
     if (Date.now() >= deadline) {
       throw new StoreBusyError(observed?.holder ?? null);
     }
+    if (!waiting) onWait?.(observed?.holder?.pid ?? null);
+    waiting = true;
     await new Promise((resolve) => setTimeout(resolve, POLL_MS));
   }
 }
@@ -267,6 +270,7 @@ export async function acquireStoreLock(
     `${JSON.stringify(holder)}\n`,
     live,
     options.waitMs ?? WAIT_MS,
+    options.onWait,
   );
 
   let status: "held" | "lost" | "released" = "held";

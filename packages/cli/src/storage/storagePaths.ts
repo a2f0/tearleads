@@ -1,6 +1,7 @@
-import { lstatSync, readdirSync } from "node:fs";
+import { chmodSync, lstatSync, mkdirSync, readdirSync } from "node:fs";
 import { isAbsolute, join } from "node:path";
 import type { TargetName } from "../targets";
+import { errorCode } from "./errorCode";
 
 /** A signing fingerprint: the SHA-256 of a signing public key, in hex. */
 const SIGNING_FINGERPRINT = /^[0-9a-f]{64}$/u;
@@ -54,11 +55,15 @@ export function targetDirectory(dataDir: string, target: TargetName): string {
   return join(dataDir, target);
 }
 
-function storeLocation(
+/** Where the store of the identity with `signingFingerprint` lives. */
+export function storeLocation(
   dataDir: string,
   target: TargetName,
   signingFingerprint: string,
 ): StoreLocation {
+  if (!SIGNING_FINGERPRINT.test(signingFingerprint)) {
+    throw new Error("A store is named for a signing fingerprint.");
+  }
   const directory = join(targetDirectory(dataDir, target), signingFingerprint);
   return {
     blobDirectory: join(directory, "blobs"),
@@ -69,8 +74,37 @@ function storeLocation(
   };
 }
 
-function isMissing(error: unknown): boolean {
-  return error instanceof Error && "code" in error && error.code === "ENOENT";
+/** Makes `directory` a real directory only its owner can enter. */
+function ensurePrivateDirectory(directory: string): void {
+  try {
+    mkdirSync(directory, { mode: 0o700 });
+  } catch (error) {
+    if (errorCode(error) !== "EEXIST") throw error;
+  }
+  const entry = lstatSync(directory);
+  // A link here would put an account's data wherever it points.
+  if (!entry.isDirectory()) {
+    throw new Error(
+      `${directory} is not a real directory; local data must be in one.`,
+    );
+  }
+  if ((entry.mode & 0o077) !== 0) chmodSync(directory, 0o700);
+}
+
+/**
+ * Creates the directories of the store at `location`, each private to its
+ * owner. The data directory itself is created if missing and otherwise left
+ * as the user set it up.
+ */
+export function ensureStoreDirectories(
+  dataDir: string,
+  target: TargetName,
+  location: StoreLocation,
+): void {
+  mkdirSync(dataDir, { mode: 0o700, recursive: true });
+  ensurePrivateDirectory(targetDirectory(dataDir, target));
+  ensurePrivateDirectory(location.directory);
+  ensurePrivateDirectory(location.blobDirectory);
 }
 
 /**
@@ -98,7 +132,7 @@ export function listStores(
       .sort()
       .map((name) => storeLocation(dataDir, target, name));
   } catch (error) {
-    if (isMissing(error)) return [];
+    if (errorCode(error) === "ENOENT") return [];
     throw error;
   }
 }

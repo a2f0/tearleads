@@ -1,4 +1,4 @@
-import { createHash, randomUUID } from "node:crypto";
+import { createHmac, randomUUID } from "node:crypto";
 import { constants, readdirSync, rmSync } from "node:fs";
 import { type FileHandle, open, rename, rm } from "node:fs/promises";
 import { join } from "node:path";
@@ -9,12 +9,15 @@ import {
   createBlobByteSource,
   readBlobByteSource,
 } from "@tearleads/client-sdk";
+import { errorCode } from "./errorCode";
 
 interface FileBlobStoreOptions {
   /** Throws when the store lock is lost; checked before each change. */
   readonly assertWritable: () => void;
   /** Where the blobs are kept. It must exist. */
   readonly directory: string;
+  /** The key file names are derived under. */
+  readonly nameKey: Uint8Array;
 }
 
 const WRITE_CHUNK_BYTES = 5 * 1024 * 1024;
@@ -23,16 +26,30 @@ const BLOB_SUFFIX = ".blob";
 const TEMPORARY_MARK = ".tmp.";
 const READ_ONLY = constants.O_RDONLY | constants.O_NOFOLLOW;
 
-function errorCode(error: unknown): unknown {
-  return error instanceof Error && "code" in error ? error.code : undefined;
+/**
+ * A storage key's file name: its HMAC-SHA-256 under the store's name key. No
+ * key can name a path outside the directory, and without the name key nobody
+ * can tell from the names which blobs are stored.
+ */
+function blobFileName(nameKey: Uint8Array, storageKey: string): string {
+  const digest = createHmac("sha256", nameKey).update(storageKey).digest("hex");
+  return `${digest}${BLOB_SUFFIX}`;
 }
 
 /**
- * A storage key's file name: its SHA-256, so no key can name a path outside
- * the directory and the names say nothing about what the keys were.
+ * What says a path still holds the file a source opened: a blob replaced, or
+ * removed and written again, differs in at least one part.
  */
-function blobFileName(storageKey: string): string {
-  return `${createHash("sha256").update(storageKey).digest("hex")}${BLOB_SUFFIX}`;
+function fileIdentity(stats: {
+  readonly ctimeNs: bigint;
+  readonly dev: bigint;
+  readonly ino: bigint;
+  readonly mtimeNs: bigint;
+  readonly size: bigint;
+}): string {
+  return [stats.dev, stats.ino, stats.size, stats.mtimeNs, stats.ctimeNs].join(
+    ":",
+  );
 }
 
 /** Reads exactly `byteLength` bytes at `offset`, or throws. */
@@ -71,32 +88,30 @@ async function openSource(path: string): Promise<BlobByteSource | null> {
     if (errorCode(error) === "ENOENT") return null;
     throw error;
   }
-  let opened: { ino: number; mtimeMs: number; size: number };
+  let opened: string;
+  let storedBytes: number;
   try {
-    opened = await first.stat();
+    const stats = await first.stat({ bigint: true });
+    opened = fileIdentity(stats);
+    storedBytes = Number(stats.size);
   } finally {
     await first.close();
   }
   return {
-    byteLength: opened.size,
+    byteLength: storedBytes,
     async read(offset, byteLength) {
       if (
         !Number.isSafeInteger(offset) ||
         !Number.isSafeInteger(byteLength) ||
         offset < 0 ||
         byteLength < 0 ||
-        offset + byteLength > opened.size
+        offset + byteLength > storedBytes
       ) {
         throw new Error("A blob read is outside the stored blob.");
       }
       const file = await open(path, READ_ONLY);
       try {
-        const now = await file.stat();
-        if (
-          now.ino !== opened.ino ||
-          now.size !== opened.size ||
-          now.mtimeMs !== opened.mtimeMs
-        ) {
+        if (fileIdentity(await file.stat({ bigint: true })) !== opened) {
           throw new Error("A stored blob changed while it was being read.");
         }
         return await readExactly(file, offset, byteLength);
@@ -113,12 +128,10 @@ async function writeSource(
   source: BlobByteSource,
 ): Promise<void> {
   for (let offset = 0; offset < source.byteLength; ) {
-    const chunk = await source.read(
-      offset,
-      Math.min(WRITE_CHUNK_BYTES, source.byteLength - offset),
-    );
-    if (chunk.byteLength === 0) {
-      throw new Error("A blob byte source returned an empty read.");
+    const requested = Math.min(WRITE_CHUNK_BYTES, source.byteLength - offset);
+    const chunk = await source.read(offset, requested);
+    if (chunk.byteLength !== requested) {
+      throw new Error("A blob byte source returned an incomplete read.");
     }
     let written = 0;
     while (written < chunk.byteLength) {
@@ -149,9 +162,13 @@ async function syncDirectory(directory: string): Promise<void> {
  * Removes writes a killed command left unfinished. The caller holds the store
  * lock, so no write in `directory` is in progress.
  */
-function removeUnfinishedWrites(directory: string): void {
+function removeUnfinishedWrites(
+  directory: string,
+  assertWritable: () => void,
+): void {
   for (const name of readdirSync(directory)) {
     if (name.includes(`${BLOB_SUFFIX}${TEMPORARY_MARK}`)) {
+      assertWritable();
       rmSync(join(directory, name), { force: true });
     }
   }
@@ -166,8 +183,9 @@ function removeUnfinishedWrites(directory: string): void {
 export function createFileBlobStore({
   assertWritable,
   directory,
+  nameKey,
 }: FileBlobStoreOptions): BlobStore {
-  removeUnfinishedWrites(directory);
+  removeUnfinishedWrites(directory, assertWritable);
   /** The last change queued for each key; changes to one key run in turn. */
   const changes = new Map<string, Promise<void>>();
   const inTurn = (storageKey: string, change: () => Promise<void>) => {
@@ -180,7 +198,7 @@ export function createFileBlobStore({
     });
   };
   const pathFor = (storageKey: string) =>
-    join(directory, blobFileName(storageKey));
+    join(directory, blobFileName(nameKey, storageKey));
 
   const write = async (
     storageKey: string,
@@ -189,6 +207,8 @@ export function createFileBlobStore({
   ) => {
     const path = pathFor(storageKey);
     const temporary = `${path}${TEMPORARY_MARK}${randomUUID()}`;
+    // A command that lost the store stops before a write of any size.
+    assertWritable();
     try {
       const file = await open(temporary, "wx", 0o600);
       try {
@@ -220,7 +240,10 @@ export function createFileBlobStore({
       return source ? readBlobByteSource(source) : null;
     },
     writeByteSource: (storageKey, source, assertCurrent) =>
-      inTurn(storageKey, () => write(storageKey, source, assertCurrent)),
+      inTurn(storageKey, () =>
+        // Checks the source's length before any of it is trusted.
+        write(storageKey, createBlobByteSource(source), assertCurrent),
+      ),
     writeBytes: (storageKey, bytes, assertCurrent) =>
       inTurn(storageKey, () =>
         write(storageKey, createBlobByteSource(bytes), assertCurrent),

@@ -27,6 +27,8 @@ export function testContext(
     readonly recoveryKey?: string;
     /** False to stand for piped stdin; prompts answer as a terminal would. */
     readonly stdinIsTerminal?: boolean;
+    /** How long a command waits for a busy store; the default when absent. */
+    readonly storeWaitMs?: number;
   } = {},
 ) {
   const output: { questions: string[]; stderr: string[]; stdout: string[] } = {
@@ -54,6 +56,9 @@ export function testContext(
     stderr: (line) => output.stderr.push(line),
     stdinIsTerminal: options.stdinIsTerminal ?? true,
     stdout: (line) => output.stdout.push(line),
+    ...(options.storeWaitMs === undefined
+      ? {}
+      : { storeWaitMs: options.storeWaitMs }),
     ...(options.answer === undefined
       ? {}
       : {

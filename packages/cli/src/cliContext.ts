@@ -28,6 +28,11 @@ export interface CliContext {
    */
   readonly stdinIsTerminal: boolean;
   stdout(line: string): void;
+  /**
+   * How long a command waits for another to finish with an account's local
+   * data before giving up; the store lock's default when absent.
+   */
+  readonly storeWaitMs?: number;
   /** Turns on `--trace` without the flag (TEARLEADS_TRACE=1). */
   readonly traceByDefault?: boolean;
 }
@@ -59,6 +64,8 @@ export interface CommandInput {
   /** `--api-url`: an API to use in place of the target's. */
   readonly apiUrl?: string | undefined;
   readonly context: CliContext;
+  /** `--ephemeral`: use no local data, and leave none. */
+  readonly ephemeral?: boolean;
   readonly keyFromStdin?: boolean;
   readonly keepass?: KeepassRestoreOptions | undefined;
   readonly matrixSecrets?: MatrixSecretsRestoreOptions | undefined;
