@@ -13,6 +13,7 @@ import SecuritySharingDiagram from "../components/SecuritySharingDiagram.astro";
 import Layout from "../layouts/Layout.astro";
 import {
   apiReferenceListing,
+  docForSlug,
   docPath,
   sourceUrl,
   technicalDocs,
@@ -21,134 +22,215 @@ import "../styles/security.css";
 import "../styles/securityDiagrams.css";
 
 // Section ids are linked from Home, Features, and older URLs: keep them stable.
+// Sources: docs/security-guarantees/{overview,properties,boundaries}.md,
+// docs/keying-design/{overview,verification,content-keys}.md, docs/access-plane.md,
+// docs/re-keying.md, docs/developer/api/{api-persistence,realtime-hints}.md,
+// packages/crypto/src/keying/{access/accessEvent,writeHeader/writeHeader}.ts,
+// and packages/crypto/src/principalState/principalStateTypes.ts.
 const contents = [
-  { href: "#threat-model", label: "Assumptions" },
-  { href: "#access-keying", label: "Access and keys" },
-  { href: "#device-boundary", label: "Device and service" },
+  { href: "#threat-model", label: "Threat model" },
+  { href: "#access-keying", label: "Access plane & keying" },
+  { href: "#device-boundary", label: "Confidentiality boundary" },
   { href: "#verified-sharing", label: "Verified sharing" },
   { href: "#cryptography", label: "Cryptography" },
   { href: "#infrastructure", label: "Infrastructure" },
-  { href: "#trust-boundaries", label: "Scope" },
+  { href: "#trust-boundaries", label: "Trust boundaries" },
   { href: "#documents", label: "Documentation" },
 ];
 
+const glossarySyncPath = docPath(docForSlug("glossary/sync"));
+const glossaryAccessPath = docPath(docForSlug("glossary/access"));
+const glossaryPrincipalsPath = docPath(docForSlug("glossary/principals"));
 const zanzibarPaperUrl =
   "https://www.usenix.org/conference/atc19/presentation/pang";
 ---
 
 <Layout
   title="Security | Tearleads"
-  description="How Tearleads encrypts content on your device, how the app verifies signed access records, what the sync service can see, and the scope of each guarantee."
+  description="Threat model, end-to-end encryption, client-side access-plane verification, post-quantum cryptography, and trust boundaries in Tearleads."
 >
   <div class="site-page">
     <PageHeader
       title="Security"
-      lede="Your content is encrypted on your device. Sharing is backed by signed access rules: the app verifies the signed policies, access manifests, and write signatures on the records it uses."
+      lede="Content is encrypted end-to-end on the client, and authorization is cryptographically verifiable: clients derive encryption targets from signed principal policies and access manifests, and verify write commitments and access paths locally before trusting synced state."
     >
       <p class="security-header-note">
-        This page summarizes the implementation.
-        The <a href="#documents">documentation</a> defines the rules and known
-        gaps in detail.
+        This page summarizes the implemented security architecture.
+        The <a href="#documents">technical documentation</a> defines the
+        verification rules, formal models, operational limits, and residual
+        boundaries in detail.
       </p>
     </PageHeader>
 
     <ReadingLayout contents={contents} wide>
       <section class="site-section security-section" id="threat-model" aria-labelledby="threat-model-title">
-        <SectionHeader titleId="threat-model-title" title="Assumptions" />
-        <p class="site-prose">
-          These properties assume an honest, uncompromised client that runs its
-          validation checks, uncompromised user private keys, authentic identity
-          keys, and working cryptographic primitives. The API and its storage may
-          be compromised. What falls outside these guarantees is listed
-          under <a href="#trust-boundaries">Scope</a>.
-        </p>
+        <SectionHeader
+          titleId="threat-model-title"
+          title="Threat model"
+          lede="The sync API and its backing storage sit outside the trusted computing base for content confidentiality and authorization integrity."
+        />
+        <div class="site-prose">
+          <p>
+            These guarantees assume an honest, uncompromised client that executes
+            its verification gates without suppressing errors, uncompromised user
+            signing and key-encapsulation private keys, authentic user identity
+            bindings, and standard security assumptions on the underlying
+            cryptographic primitives.
+          </p>
+          <p>
+            If the API or its storage becomes compromised, the service still holds
+            no plaintext content, container, or principal keys, and an honest
+            client detects and rejects forged or tampered authorization state
+            rather than trusting server <a href={`${glossarySyncPath}#projection-row`}>projection rows</a>
+            (the database's denormalized lookup tables). Under the assumptions
+            above, client-side verification fails closed against adversarial
+            server behavior, including:
+          </p>
+          <ul>
+            <li>
+              <strong>Unauthorized target injection:</strong> serving forged
+              recipient lists, altered membership projections, or substituted
+              pinned public keys to make a client encrypt keys or content for
+              unauthorized principals
+            </li>
+            <li>
+              <strong>Invalid <a href={`${glossaryAccessPath}#access-plane`}>access-plane</a> mutations:</strong>
+              honoring unsigned or forged access events, container grants,
+              parent moves, document links, or attachment bind events, or
+              <a href={`${glossaryPrincipalsPath}#principal-policy-state`}>principal-policy</a>
+              shrink transitions that reuse an earlier key epoch
+            </li>
+            <li>
+              <strong>Projection-row tampering:</strong> editing server-side
+              group or grant lookup tables to authorize key targets without
+              matching signed state roots and hash chains (altered roster or
+              listing rows can still distort directory views, not verified
+              recipient sets)
+            </li>
+            <li>
+              <strong>Ciphertext and key-envelope tampering:</strong> altering
+              encrypted payloads, swapping context-bound content-key wraps across
+              objects or epochs, substituting container keys that miss their
+              signed epoch commitments, or forging content-write headers
+            </li>
+            <li>
+              <strong>Observed-state rollback and equivocation:</strong> serving
+              older policy or manifest heads below a device's recorded
+              checkpoints, or presenting conflicting forks of history the device
+              has already verified
+            </li>
+          </ul>
+          <p>
+            Compromised-server detection covers unauthorized mutation and
+            tampering, not every server misbehavior: a malicious service can still
+            withhold data or deny service, replay older valid signed state (or
+            records signed by a since-revoked member under valid historical
+            authority) to a device that has not observed newer state, present
+            split views across devices without independent witnessing, or
+            substitute identity keys on unanchored first contact. Those residual
+            boundaries are defined under <a href="#trust-boundaries">Trust boundaries</a>.
+          </p>
+        </div>
       </section>
 
       <section class="site-section security-section" id="access-keying" aria-labelledby="access-keying-title">
         <SectionHeader
           titleId="access-keying-title"
-          title="Access lookup and keying"
-          lede="Authority comes from signed manifests. Access is looked up from a resource up to the people it is shared with; keys unwrap the other way, from a user key down to the content."
+          title="Access plane and keying"
+          lede="Authorization state is derived from signed events into deterministic access manifests. Permission checks walk upward from a resource to its principals; key unwraps traverse the verified graph downward from user or group keys to content."
         />
         <div class="site-prose">
           <p>
-            The permission structure draws on Google's <a href={zanzibarPaperUrl}>Zanzibar</a>:
-            access is recorded as relationships, and a check starts at the resource and
-            walks upward. A file is reachable through the documents it is attached
-            to, a document through every container (a folder in Explorer) it is
-            linked into, and a container through its parents up to the root. So
-            one document can be shared through grants at different depths of the
-            container hierarchy, and those grants add up.
+            The authorization graph draws on Google's <a href={zanzibarPaperUrl}>Zanzibar</a>:
+            permissions are expressed as relationships, and evaluation walks upward
+            from the target resource. A file (blob) is reachable through active
+            signed attachment bindings to documents, a document through its signed
+            <a href={`${glossaryAccessPath}#document-link-set-manifest`}>link-set manifest</a>
+            (the signed record of which folders it belongs to) to every container
+            (an Explorer folder) it is linked into, and a container through signed
+            parent edges up to an organization root. Additive grants at different
+            depths of the container hierarchy compose without per-document or
+            per-blob recipient fanout.
           </p>
           <p>
-            Unlike Zanzibar, clients do not take the server's answer on trust. The
-            API enforces access, while each relationship is a signed record
-            that every client verifies for itself before reading or encrypting.
-            Tearleads also uses a fixed set of relationships rather than
-            Zanzibar's configurable rewrite rules. Keys follow the same paths in
-            reverse: a container's key opens the keys of the containers,
-            documents, and files beneath it.
+            Unlike server-authoritative Zanzibar, clients never accept a server
+            check verdict or mutable database projection on trust. The API
+            enforces authorization on reads and writes, while every client
+            independently verifies the signed event chains, deterministic manifest
+            hashes, and referenced principal-policy heads before decrypting or
+            deriving encryption targets, using a fixed relationship schema rather
+            than user-defined rewrite rules. Key encapsulation mirrors that
+            verified graph in reverse: user and group keys unwrap container
+            key-encryption keys (KEKs), parent KEKs derive keypairs that unwrap
+            child container KEKs, and linked container KEKs unwrap document and
+            blob content keys.
           </p>
         </div>
         <DocsDiagram svg={accessKeyingSvg} label="Access lookup and keying diagram" captionId="access-keying-caption">
           <span class="security-figure-label">Fig. 1</span> Bob can read Blob B because it is
           bound to Doc D, which links Inbox (C3), where Bob holds a direct write grant.
           Solid lines are signed lookup relationships; dashed lines are key unwraps.
-          The <a class="site-link" href={sourceUrl("docs/access-plane.md")}>access plane document</a>
-          describes each rule.
+          The <a class="site-link" href={sourceUrl("docs/access-plane.md")}>access plane specification</a>
+          defines each transition rule.
         </DocsDiagram>
       </section>
 
       <section class="site-section security-section" id="device-boundary" aria-labelledby="device-title">
         <SectionHeader
           titleId="device-title"
-          title="Your device and the sync service"
-          lede="Local encryption protects data stored on your device. End-to-end content encryption lets the service sync documents and files without the keys needed to read them."
+          title="Confidentiality and metadata boundary"
+          lede="At-rest encryption protects local state on your device; end-to-end encryption keeps payload plaintext and content keys outside the sync service, while structural and operational metadata remain visible to the server."
         />
         <SecurityArchitectureDiagram />
         <div class="security-pair">
           <div>
-            <h3>Encrypted</h3>
+            <h3>Encrypted end-to-end</h3>
             <ul class="security-inventory" role="list">
-              <li>Document and file contents</li>
-              <li>Encrypted metadata, such as folder names</li>
+              <li>Document updates and file (blob) payloads</li>
+              <li>Container metadata documents, including folder names</li>
               <li>Organization names and custom group names</li>
-              <li>The keys wrapped for recipients</li>
+              <li>
+                Wrapped content keys, container KEKs, historical KEK keyrings,
+                and principal secret keys
+              </li>
             </ul>
             <p>
-              Decrypting them requires the matching private keys or unwrapped
-              content keys.
+              Decrypting these artifacts requires an authorized private
+              encapsulation key, principal secret key, or unwrapped container or
+              content key.
             </p>
           </div>
           <div>
             <h3>Visible to the service</h3>
             <ul class="security-inventory" role="list">
-              <li>Built-in group roles, such as Admins and Members</li>
-              <li>Roster and group membership</li>
+              <li>Reserved built-in group roles (<code>Admins</code> and <code>Members</code>)</li>
+              <li>Roster lifecycle rows and group membership projections</li>
               <li>
-                The structure of folders, documents, and files, including which
-                attachments belong to which documents
+                Object-graph topology: folder parent edges, signed system-folder
+                slots (such as an organization's Trash folder),
+                document-to-folder links, and attachment bindings
               </li>
-              <li>Identifiers and public keys</li>
-              <li>Access-policy and grant relationships</li>
+              <li>Object and principal identifiers, public keys, and key fingerprints</li>
+              <li>Signed principal-policy headers, container-grant sets, and key-epoch counts</li>
               <li>
-                Which user and device signed each access change and write, with
-                its signed timestamp
+                Signer user IDs, signing-key fingerprints, and signed timestamps on
+                policies, access events, and writes (plus signer device IDs on
+                access events and writes)
               </li>
-              <li>The metadata that orders document updates</li>
-              <li>Ciphertext sizes and storage usage</li>
+              <li>Version-vector and sequence metadata that order document updates</li>
+              <li>Ciphertext lengths, part checksums, and storage consumption</li>
               <li>
-                IP addresses, session and activity times, and the IP address
-                recorded when your identity is registered
+                Connection IP addresses, session and activity timestamps, and the
+                registration IP address
               </li>
               <li>
                 Subscription and billing records, including the billing email for
-                a web subscription
+                web subscriptions
               </li>
             </ul>
             <p>
-              Encryption does not hide this information or traffic patterns such
-              as request timing and size.
+              Payload encryption does not conceal this structural metadata or
+              network traffic patterns such as request timing and size.
             </p>
           </div>
         </div>
@@ -158,26 +240,34 @@ const zanzibarPaperUrl =
         <SectionHeader
           titleId="sharing-title"
           title="Verified sharing"
-          lede="A container (a folder in Explorer) groups content and its access rules. Clients derive who can receive its keys from verified access manifests and signed group policies. Editing a server-side membership row is not enough to grant access."
+          lede="A container binds content keys to signed access rules. Clients derive recipient key targets strictly from verified access manifests and signed principal policies—mutating a server-side membership or grant lookup row cannot authorize a new recipient."
         />
         <SecuritySharingDiagram />
         <div class="security-pair">
           <div>
-            <h3>Signed history and checkpoints</h3>
+            <h3>Signed chains, pins, and checkpoints</h3>
             <p>
-              Signatures and hash chains bind policies and access changes to their
-              authors and predecessors. Clients remember pinned identity keys along
-              with policy and access checkpoints, rejecting later substitutions,
-              conflicting histories, and rollbacks below the state they have seen.
+              Signatures and hash chains bind principal policies and access
+              manifests to their signers, predecessors, member identity
+              commitments, and grant roots, while the organization policy commits
+              every active group's current head. Clients persist full-bundle
+              identity pins and monotonic checkpoints, rejecting key
+              substitutions, forked histories, and rollbacks below observed state,
+              and recording terminal verification failures in a local
+              security-incident ledger.
             </p>
           </div>
           <div>
-            <h3>Revocation applies going forward</h3>
+            <h3>Forward revocation and atomic rotation</h3>
             <p>
-              Removing group members rotates the group key and the affected
-              container keys in one atomic update. Removing access cannot erase
-              content or keys someone already received. Nested containers and
-              retained history are covered under <a href="#trust-boundaries">Scope</a>.
+              Removing group members rotates the group key and every granted
+              container's KEK in one atomic commit; removing a direct grant or
+              moving a container rotates that container's KEK, and unlinking a
+              document rotates its content key. Rotation leaves prior keys no
+              forward bridge to post-rotation epochs (unless the user still holds
+              a separate valid access path), while previously received keys,
+              nested subtrees, and retained history follow the bounds
+              under <a href="#trust-boundaries">Trust boundaries</a>.
             </p>
           </div>
         </div>
@@ -188,21 +278,25 @@ const zanzibarPaperUrl =
       <section class="site-section security-section" id="infrastructure" aria-labelledby="infrastructure-title">
         <SectionHeader
           titleId="infrastructure-title"
-          title="Infrastructure"
-          lede="The sync service runs on Cloudflare Workers with PlanetScale Postgres and Cloudflare R2 storage. Every part of it sits on the service side of the boundary in Fig. 2."
+          title="Service infrastructure"
+          lede="Production runs on Cloudflare Workers, Durable Objects, PlanetScale Postgres, and Cloudflare R2. Every server component sits on the untrusted service side of the confidentiality boundary in Fig. 2."
         />
         <DocsDiagram svg={infrastructureSvg} label="Infrastructure diagram" captionId="infrastructure-caption">
           <span class="security-figure-label">Fig. 5</span> The production tier. Clients
-          talk to the API Worker and fetch encrypted blob bytes from R2 through
-          short-lived presigned URLs. The
+          authenticate to the API Worker with origin-bound challenge signatures,
+          upload encrypted blob parts to R2 via short-lived size- and
+          checksum-scoped presigned URLs, and download encrypted blobs via
+          short-lived presigned GET URLs (with an authenticated API byte-stream
+          fallback) before verifying length, SHA-256, and AEAD tags locally. The
           <a class="site-link" href={sourceUrl("docs/developer/infrastructure.md")}>infrastructure guide</a>
-          describes each stack and deployment step.
+          documents each stack and deployment step.
         </DocsDiagram>
         <DocsDiagram svg={durableObjectsSvg} label="Durable Objects diagram" captionId="durable-objects-caption">
-          <span class="security-figure-label">Fig. 6</span> The two Durable Objects
-          from Fig. 5 in detail. KeyValueStore holds sessions, sign-in challenges,
-          and WebSocket tickets; RealtimeHub holds each open socket's verified
-          routing state so sockets survive hibernation.
+          <span class="security-figure-label">Fig. 6</span> Durable Object state in Fig. 5.
+          KeyValueStore holds session tokens, short-lived sign-in challenges, and
+          single-use WebSocket tickets; RealtimeHub retains each open socket's
+          verified container-interest state across hibernation and emits refresh
+          hints that carry no plaintext or authorization authority.
         </DocsDiagram>
       </section>
 
@@ -212,7 +306,7 @@ const zanzibarPaperUrl =
         <SectionHeader
           titleId="documents-title"
           title="Documentation"
-          lede="These documents, published from the public Tearleads repository on GitHub, define the verification rules, assumptions, and remaining gaps in more detail."
+          lede="Published directly from the public Tearleads repository, these guides, protocol specifications, bounded TLA+ models, operational limits, and API reference pages define the rules and residual boundaries in detail."
         />
         <dl class="site-spec site-spec--wide-key security-documents">
           {technicalDocs.map((doc) => (
