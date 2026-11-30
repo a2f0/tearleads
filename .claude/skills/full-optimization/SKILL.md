@@ -216,7 +216,12 @@ For each planned PR:
      `packages/performance/results/README.md` alongside the snapshot files.
    - Review every row under **Regressions** and **Tradeoffs Detected**. Either
      eliminate an unintended regression or document the explicit tradeoff in
-     `--notes` and the PR body.
+     the checkpoint's note and the PR body. Write the note once the analysis
+     has been read:
+     `bun run perf:epoch annotate --id <seq-slug> --notes '<text>'`.
+   - Set the previous checkpoint's pull request number, which did not exist
+     when it was recorded:
+     `bun run perf:epoch annotate --id <prev-seq-slug> --pr <number>`.
 5. Ship via `ship-pr`:
    - **Review**: follow `cross-agent-review` — prefer a peer external reviewer
      CLI (`agy`, `codex`, `claude`, or `opencode`) via
@@ -243,11 +248,22 @@ After the last optimization PR merges:
    and confirm `packages/performance/results/epoch-<N>/TRENDS.md` and
    `packages/performance/results/README.md` reflect cumulative improvements,
    regressions, and tradeoffs.
-3. Verify every targeted, discovered, and audit-created GitHub issue is
+3. Set the pull request number of every checkpoint that lacks one
+   (`bun run perf:epoch annotate --id <seq-slug> --pr <number>`), and check
+   that the Checkpoints table of `TRENDS.md` shows a number on every
+   `checkpoint` row. The final snapshot's own number does not exist until
+   the closeout PR opens: leave it, or set it in the next ledger PR.
+4. Verify every targeted, discovered, and audit-created GitHub issue is
    `CLOSED`. File deferred bugs via `open-issue` when the user has asked for
    issues; otherwise list them in the final snapshot's `--notes` and in the
    final report. Append the pass's lessons learned to both byte-identical
    copies of this skill, and run `bun run agent-tool teardown`.
+5. Show the user the result in the final report, not only the PR list: the
+   path to `packages/performance/results/epoch-<N>/TRENDS.md`, the rows of
+   its cumulative scorecard that moved from the baseline to the final
+   snapshot, and which per-step regressions were load or an ordering and
+   not a change. Say which checkpoint revisions are branch commits that a
+   squash merge left out of `main`'s history.
 
 ## Lessons Learned (Epoch 2 Pass 1)
 
