@@ -63,12 +63,6 @@ interface EquipmentEditInputSpec {
   readonly type?: "date" | undefined;
 }
 
-function buildEquipmentFieldPatch<
-  Key extends Exclude<keyof EquipmentDocumentFields, "equipmentType">,
->(key: Key, value: string): Pick<EquipmentDocumentFields, Key> {
-  return { [key]: value } as Pick<EquipmentDocumentFields, Key>;
-}
-
 const EQUIPMENT_EDIT_INPUTS = [
   {
     key: "make",
@@ -137,9 +131,7 @@ function EquipmentEditFields(params: Omit<EquipmentFieldsProps, "isEditing">) {
             aria-label={`${ariaLabelPrefix} ${field.ariaSuffix}`}
             type={"type" in field ? field.type : "text"}
             value={fields[field.key]}
-            onChange={(event) =>
-              onChange(buildEquipmentFieldPatch(field.key, event.target.value))
-            }
+            onChange={(event) => onChange({ [field.key]: event.target.value })}
             placeholder={
               "placeholder" in field
                 ? ready

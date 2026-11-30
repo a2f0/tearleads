@@ -58,7 +58,7 @@ test("birthCertificateClientProjection saves and deletes rows using issue_date",
   }
 });
 
-test("ensureSqlTables upgrades a legacy date_issued table via step 20 and rejects an unmigrated one", async () => {
+test("ensureSqlTables upgrades a legacy date_issued table via step 20", async () => {
   const { close, execSql } = await createTestExecSql(
     "birth-certificate-client-projection-legacy",
   );
@@ -89,26 +89,28 @@ test("ensureSqlTables upgrades a legacy date_issued table via step 20 and reject
         "SELECT local_id, issue_date FROM birth_certificate_projection",
       ),
     ).toEqual([{ issue_date: "1991-03-20", local_id: "bc-legacy" }]);
+  } finally {
+    close();
+  }
+});
 
-    // If a database claims step 20 already ran without `issue_date`, ensure rejects it.
-    const { close: closeStale, execSql: staleExecSql } =
-      await createTestExecSql("birth-certificate-client-projection-unmigrated");
-    try {
-      await migrateLocalSchema(staleExecSql);
-      await staleExecSql(
-        `CREATE TABLE "birth_certificate_projection" ("local_id" text PRIMARY KEY NOT NULL, "date_issued" text NOT NULL)`,
-      );
-      const latestVersionRows = await staleExecSql(
-        `SELECT MAX(version) AS max_version FROM ${LOCAL_SCHEMA_MIGRATIONS_TABLE}`,
-      );
-      const { max_version: maxVersion } = latestVersionRows[0] ?? {};
-      expect(Number(maxVersion)).toBeGreaterThanOrEqual(20);
-      await expect(
-        ensureSqlTables(staleExecSql, birthCertificateClientProjection.tables),
-      ).rejects.toThrow(/reset/iu);
-    } finally {
-      closeStale();
-    }
+test("ensureSqlTables rejects an unmigrated birth_certificate_projection lacking issue_date", async () => {
+  const { close, execSql } = await createTestExecSql(
+    "birth-certificate-client-projection-unmigrated",
+  );
+  try {
+    await migrateLocalSchema(execSql);
+    await execSql(
+      `CREATE TABLE "birth_certificate_projection" ("local_id" text PRIMARY KEY NOT NULL, "date_issued" text NOT NULL)`,
+    );
+    const latestVersionRows = await execSql(
+      `SELECT MAX(version) AS max_version FROM ${LOCAL_SCHEMA_MIGRATIONS_TABLE}`,
+    );
+    const { max_version: maxVersion } = latestVersionRows[0] ?? {};
+    expect(Number(maxVersion)).toBeGreaterThanOrEqual(20);
+    await expect(
+      ensureSqlTables(execSql, birthCertificateClientProjection.tables),
+    ).rejects.toThrow(/reset/iu);
   } finally {
     close();
   }
