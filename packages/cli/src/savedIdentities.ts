@@ -1,4 +1,4 @@
-import { lstatSync, mkdirSync } from "node:fs";
+import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import {
   CorruptedIdentityIndexError,
@@ -8,12 +8,14 @@ import {
   normalizeIdentityLabel,
   resolveIdentitySelector,
   type SavedIdentity,
+  salvageFingerprintsFromRawIndex,
   type TargetIdentityIndex,
 } from "./identityIndex";
 import { plural } from "./plural";
 import type { RecoveryKeyStore } from "./recoveryKeyStore";
 import { isSigningFingerprint, shortFingerprint } from "./signingFingerprint";
-import { acquireStoreLock } from "./storage/storageLock";
+import { acquireStoreLock, StoreBusyError } from "./storage/storageLock";
+import { listStores } from "./storage/storagePaths";
 import type { TargetName } from "./targets";
 
 export interface IdentityLockOptions {
@@ -32,17 +34,25 @@ export type RemoveIdentityResult =
   | {
       readonly identity: SavedIdentity;
       readonly keyRemoved: boolean;
+      readonly legacyRemoved: boolean;
       readonly remainingCount: number;
       readonly status: "removed";
       readonly wasActive: boolean;
     };
 
-export interface RemoveAllIdentitiesResult {
-  readonly corruptedIndexCleared: boolean;
-  readonly legacyRemoved: boolean;
-  readonly removedEntries: number;
-  readonly removedKeys: number;
-}
+export type RemoveAllIdentitiesResult =
+  | { readonly legacyRemoved: boolean; readonly status: "none" }
+  | {
+      readonly legacyRemoved: boolean;
+      readonly salvagedKeys: number;
+      readonly status: "damaged-index-cleared";
+    }
+  | {
+      readonly legacyRemoved: boolean;
+      readonly removedEntries: number;
+      readonly removedKeys: number;
+      readonly status: "removed";
+    };
 
 const EMPTY_INDEX: TargetIdentityIndex = { active: null, identities: [] };
 
@@ -66,6 +76,34 @@ async function withProcessQueue<T>(
   }
 }
 
+async function tryAcquireIndexFileLock(
+  dataDir: string,
+  target: TargetName,
+  options: IdentityLockOptions | undefined,
+  bestEffortFilesystem: boolean,
+) {
+  try {
+    // Leave dataDir itself as the user set it up (matching ensureStoreDirectories).
+    mkdirSync(dataDir, { mode: 0o700, recursive: true });
+    const lockFile = join(dataDir, `.${target}-identities.lock`);
+    return await acquireStoreLock(
+      lockFile,
+      options?.waitMs === undefined ? {} : { waitMs: options.waitMs },
+    );
+  } catch (error) {
+    if (error instanceof StoreBusyError) {
+      throw new Error(
+        `Another tearleads command is updating the saved identities for ${target}. Wait for it to finish, then try again.`,
+        { cause: error },
+      );
+    }
+    // Logout must still remove keys from the Keychain/keyring even when
+    // dataDir is unwritable or unavailable.
+    if (bestEffortFilesystem) return null;
+    throw error;
+  }
+}
+
 /**
  * Serializes index read-modify-write mutations per target: always within this
  * process, and across processes via a transient lock file inside `dataDir`
@@ -74,27 +112,23 @@ async function withProcessQueue<T>(
 async function withIdentityIndexLock<T>(
   target: TargetName,
   options: IdentityLockOptions | undefined,
+  bestEffortFilesystem: boolean,
   work: () => Promise<T>,
 ): Promise<T> {
   const dataDir = options?.dataDir ?? null;
   const queueKey = `${dataDir ?? ""}\0${target}`;
   return withProcessQueue(queueKey, async () => {
     if (dataDir === null) return work();
-    mkdirSync(dataDir, { mode: 0o700, recursive: true });
-    if (lstatSync(dataDir).isSymbolicLink()) {
-      throw new Error(
-        `${dataDir} is a symbolic link; local data must be in a real directory.`,
-      );
-    }
-    const lockFile = join(dataDir, `.${target}-identities.lock`);
-    const lock = await acquireStoreLock(
-      lockFile,
-      options?.waitMs === undefined ? {} : { waitMs: options.waitMs },
+    const lock = await tryAcquireIndexFileLock(
+      dataDir,
+      target,
+      options,
+      bestEffortFilesystem,
     );
     try {
       return await work();
     } finally {
-      lock.release();
+      lock?.release();
     }
   });
 }
@@ -159,7 +193,7 @@ export async function saveIdentity(
   }
   const label =
     input.label === undefined ? undefined : normalizeIdentityLabel(input.label);
-  return withIdentityIndexLock(target, lockOptions, async () => {
+  return withIdentityIndexLock(target, lockOptions, false, async () => {
     const current = await loadIdentityIndex(keyStore, target);
     if (label !== undefined) {
       checkLabelConflict(current, target, input.signingFingerprint, label);
@@ -204,7 +238,7 @@ export async function switchActiveIdentity(
   selector: string,
   lockOptions?: IdentityLockOptions,
 ): Promise<{ readonly changed: boolean; readonly identity: SavedIdentity }> {
-  return withIdentityIndexLock(target, lockOptions, async () => {
+  return withIdentityIndexLock(target, lockOptions, false, async () => {
     const index = await loadIdentityIndex(keyStore, target);
     const identity = resolveIdentitySelector(index, selector, target);
     if (index.active === identity.signingFingerprint) {
@@ -258,9 +292,9 @@ export async function loadSavedIdentity(
 /**
  * Removes one saved identity's recovery key and updates the target's index.
  * Removing the active identity leaves no active identity until the user picks
- * another, so commands never silently act on a different account. When no
- * multi-identity entries exist and no selector was given, also deletes any
- * legacy single-key item stored under `<target>`.
+ * another, so commands never silently act on a different account. Whenever no
+ * saved identities remain for `target` (empty index or after removing the last
+ * one), also deletes any legacy single-key item stored under `<target>`.
  */
 export async function removeSavedIdentity(
   keyStore: RecoveryKeyStore,
@@ -268,7 +302,7 @@ export async function removeSavedIdentity(
   selector?: string,
   lockOptions?: IdentityLockOptions,
 ): Promise<RemoveIdentityResult> {
-  return withIdentityIndexLock(target, lockOptions, async () => {
+  return withIdentityIndexLock(target, lockOptions, true, async () => {
     const index = await loadIdentityIndex(keyStore, target);
     let targetIdentity: SavedIdentity;
     if (selector !== undefined) {
@@ -295,8 +329,10 @@ export async function removeSavedIdentity(
       (entry) => entry.signingFingerprint !== targetIdentity.signingFingerprint,
     );
     const wasActive = index.active === targetIdentity.signingFingerprint;
+    let legacyRemoved = false;
     if (remaining.length === 0) {
       await keyStore.removeIndex(target);
+      legacyRemoved = await keyStore.removeLegacy(target);
     } else {
       await keyStore.saveIndex(
         target,
@@ -309,6 +345,7 @@ export async function removeSavedIdentity(
     return {
       identity: targetIdentity,
       keyRemoved,
+      legacyRemoved,
       remainingCount: remaining.length,
       status: "removed",
       wasActive,
@@ -351,49 +388,67 @@ async function removeIndexedKeys(
   }
 }
 
+async function clearDamagedIndexAndSalvageKeys(
+  keyStore: RecoveryKeyStore,
+  target: TargetName,
+  raw: string,
+  dataDir: string | null | undefined,
+): Promise<RemoveAllIdentitiesResult> {
+  const candidates = new Set<string>(salvageFingerprintsFromRawIndex(raw));
+  if (dataDir) {
+    try {
+      for (const store of listStores(dataDir, target)) {
+        candidates.add(store.signingFingerprint);
+      }
+    } catch {
+      // Never let a symlinked or unreadable dataDir block Keychain cleanup.
+    }
+  }
+  let salvagedKeys = 0;
+  for (const fingerprint of candidates) {
+    if (await keyStore.remove(target, fingerprint)) salvagedKeys += 1;
+  }
+  await keyStore.removeIndex(target);
+  const legacyRemoved = await keyStore.removeLegacy(target);
+  return { legacyRemoved, salvagedKeys, status: "damaged-index-cleared" };
+}
+
 /**
  * Removes every saved identity, the target's index, and any pre-multi-identity
  * single-key item from `keyStore`. Also clears a damaged (non-future-version)
- * index so the user can recover without editing the Keychain manually.
+ * index after best-effort salvaging any discoverable recovery keys.
  */
 export async function removeAllSavedIdentities(
   keyStore: RecoveryKeyStore,
   target: TargetName,
   lockOptions?: IdentityLockOptions,
 ): Promise<RemoveAllIdentitiesResult> {
-  return withIdentityIndexLock(target, lockOptions, async () => {
+  return withIdentityIndexLock(target, lockOptions, true, async () => {
     const raw = await keyStore.readIndex(target);
     if (raw === null) {
       const legacyRemoved = await keyStore.removeLegacy(target);
-      return {
-        corruptedIndexCleared: false,
-        legacyRemoved,
-        removedEntries: 0,
-        removedKeys: 0,
-      };
+      return { legacyRemoved, status: "none" };
     }
     let index: TargetIdentityIndex;
     try {
       index = decodeIdentityIndex(raw, target);
     } catch (error) {
       if (!(error instanceof CorruptedIdentityIndexError)) throw error;
-      await keyStore.removeIndex(target);
-      const legacyRemoved = await keyStore.removeLegacy(target);
-      return {
-        corruptedIndexCleared: true,
-        legacyRemoved,
-        removedEntries: 0,
-        removedKeys: 0,
-      };
+      return clearDamagedIndexAndSalvageKeys(
+        keyStore,
+        target,
+        raw,
+        lockOptions?.dataDir,
+      );
     }
     const removedKeys = await removeIndexedKeys(keyStore, target, index);
     await keyStore.removeIndex(target);
     const legacyRemoved = await keyStore.removeLegacy(target);
     return {
-      corruptedIndexCleared: false,
       legacyRemoved,
       removedEntries: index.identities.length,
       removedKeys,
+      status: "removed",
     };
   });
 }

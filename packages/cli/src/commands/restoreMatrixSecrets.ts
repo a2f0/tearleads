@@ -16,7 +16,7 @@ import { printable } from "../printable";
 import { createRestoredDocuments } from "../restoreDocuments";
 import { createRestoreFolders, partialRestoreError } from "../restoreFolders";
 import { resolveSeedAccount } from "../seedAccount";
-import { apiLabel, requireRecoveryKey, withRecoveryKey } from "./account";
+import { apiLabel, requireCredential, withCredential } from "./account";
 
 // The root of `/` has no name, and a directory's can be all spaces.
 const DEFAULT_FOLDER_NAME = "matrix-secrets";
@@ -106,12 +106,12 @@ function requireRestoreOptions(
 export async function restoreMatrixSecrets(input: CommandInput): Promise<void> {
   const options = requireRestoreOptions(input);
   const { tracer } = input;
-  const credential = await requireRecoveryKey(input);
+  const credential = await requireCredential(input);
   // Read before signing in, so a wrong path costs no session.
   const tree = await tracer.span("read matrix-secrets", () =>
     readMatrixSecrets(options.directory),
   );
-  const result = await withRecoveryKey(
+  const result = await withCredential(
     input,
     credential,
     async (session) => {

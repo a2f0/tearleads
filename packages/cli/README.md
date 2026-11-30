@@ -404,8 +404,10 @@ bun run tearleads storage clear    # remove the data, keep the recovery key
 
 Each takes `--env`. `storage` reads the directory only: it never signs in or
 reads the recovery keys. `logout` removes the active (or named) identity's
-recovery key first and then clears its local data; `logout --all` removes
-every saved key and all local data for the target.
+recovery key first and then clears its local data; if clearing stops (for
+instance while another command holds the store lock), the key is already gone
+and `storage clear` or `logout --all` removes the remaining folder.
+`logout --all` removes every saved key and all local data for the target.
 
 ### One command at a time
 

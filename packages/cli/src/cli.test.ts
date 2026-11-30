@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { runCli, usage } from "./cli";
+import { commandNameFromArgv, runCli, usage } from "./cli";
 import { saveTestIdentity, testContext } from "./cli.testUtils";
 import { type TargetName, targets } from "./targets";
 
@@ -387,8 +387,24 @@ test("logout removes one identity or every identity on the chosen target", async
 test("logout reports missing keys, clears legacy single-key items, and recovers damaged indexes", async () => {
   const { context, keyStore, output } = testContext();
 
-  // Pre-multi-identity single-key item is removed by plain logout.
+  // Pre-multi-identity single-key item is removed by plain logout even when
+  // coexisting with a newly saved identity.
   keyStore.legacyItems.set("production", "legacy key");
+  await saveTestIdentity(keyStore, "production", "key a", {
+    label: "work",
+    signingFingerprint: FP_A,
+    userId: USER_A,
+  });
+  expect(await runCli(["logout"], context)).toBe(0);
+  expect(output.stdout).toEqual([
+    "Removed the production recovery key for aaaa11112222 (work) from the Keychain.",
+    "Removed the legacy production recovery key from the Keychain.",
+  ]);
+  expect(keyStore.legacyItems.size).toBe(0);
+
+  // Plain logout with an empty index also removes a legacy single-key item.
+  keyStore.legacyItems.set("production", "legacy key");
+  output.stdout.length = 0;
   expect(await runCli(["logout"], context)).toBe(0);
   expect(output.stdout).toEqual([
     "Removed the legacy production recovery key from the Keychain.",
@@ -419,8 +435,12 @@ test("logout reports missing keys, clears legacy single-key items, and recovers 
     "Removed 1 saved production identity (no recovery keys were found in the Keychain).",
   ]);
 
-  // Damaged index is cleared by logout --all (along with any legacy key).
-  await keyStore.saveIndex("staging", "v1.corrupted+data");
+  // Damaged index is cleared by logout --all, salvaging discoverable keys and warning.
+  await keyStore.save("staging", FP_A, "key a");
+  await keyStore.saveIndex(
+    "staging",
+    `v1.${Buffer.from(`{"broken":"${FP_A}"`).toString("base64url")}`,
+  );
   keyStore.legacyItems.set("staging", "legacy staging key");
   output.stdout.length = 0;
   expect(await runCli(["logout", "--all", "--env", "staging"], context)).toBe(
@@ -428,10 +448,22 @@ test("logout reports missing keys, clears legacy single-key items, and recovers 
   );
   expect(output.stdout).toEqual([
     "Removed the damaged staging saved-identities index from the Keychain.",
-    "Removed the legacy staging recovery key from the Keychain.",
+    "Removed 2 staging recovery keys from the Keychain.",
+    "Other staging recovery keys that could not be read from the damaged index may remain under com.tearleads.cli.recovery-key in the Keychain.",
   ]);
+  expect(keyStore.items.size).toBe(0);
   expect(keyStore.indexes.has("staging")).toBe(false);
   expect(keyStore.legacyItems.has("staging")).toBe(false);
+});
+
+test("commandNameFromArgv reads the command positional, not option values or operands", () => {
+  expect(commandNameFromArgv(["--env", "staging", "seed"])).toBe("seed");
+  expect(commandNameFromArgv(["login", "--label", "seed"])).toBe("login");
+  expect(commandNameFromArgv(["switch", "seed"])).toBe("switch");
+  expect(commandNameFromArgv(["whoami", "--identity", "restore-keepass"])).toBe(
+    "whoami",
+  );
+  expect(commandNameFromArgv(["--bogus", "seed"])).toBeUndefined();
 });
 
 test("a malformed recovery key is refused before any request", async () => {

@@ -1,5 +1,5 @@
 import { homedir } from "node:os";
-import { runCli } from "./cli";
+import { commandNameFromArgv, runCli } from "./cli";
 import type { CliContext } from "./cliContext";
 import { readLine, readPassword, readSecret } from "./prompt";
 import { createKeychainRecoveryKeyStore } from "./recoveryKeyStore";
@@ -45,11 +45,13 @@ const context: CliContext = {
   stdout: (line) => process.stdout.write(`${line}\n`),
   traceByDefault: TEARLEADS_TRACE === "1",
 };
-const restoring = ["restore-keepass", "restore-matrix-secrets"].find((name) =>
-  argv.includes(name),
-);
+const commandName = commandNameFromArgv(argv);
+const restoring =
+  commandName === "restore-keepass" || commandName === "restore-matrix-secrets"
+    ? commandName
+    : undefined;
 const exitCode =
-  restoring || argv.includes("seed") || argv.includes("verify-seed")
+  restoring || commandName === "seed" || commandName === "verify-seed"
     ? await runSeedCommandWithDeadline(
         (registerShutdown) => runCli(argv, { ...context, registerShutdown }),
         context.stderr,

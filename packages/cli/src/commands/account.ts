@@ -4,6 +4,7 @@ import { legalTermsAgreement } from "../legalTerms";
 import { plural } from "../plural";
 import { printable } from "../printable";
 import { normalizeRecoveryKey } from "../recoveryKey";
+import { RECOVERY_KEY_SERVICE } from "../recoveryKeyStore";
 import { registerAccount } from "../registerAccount";
 import {
   assertLabelAvailable,
@@ -46,8 +47,8 @@ export function apiLabel(input: CommandInput): string {
   return input.apiUrl ?? input.target;
 }
 
-/** The recovery key a command signs in with, or the "log in first" error. */
-export async function requireRecoveryKey({
+/** The credential a command signs in with, or the "log in first" error. */
+export async function requireCredential({
   context,
   identity,
   keyFromStdin,
@@ -112,11 +113,11 @@ export async function withSavedSession<T>(
   work: (session: CliSession) => Promise<T>,
   options: SavedSessionOptions = {},
 ): Promise<T> {
-  return withRecoveryKey(input, await requireRecoveryKey(input), work, options);
+  return withCredential(input, await requireCredential(input), work, options);
 }
 
-/** `withSavedSession` with a credential `requireRecoveryKey` already returned. */
-export async function withRecoveryKey<T>(
+/** `withSavedSession` with a credential `requireCredential` already returned. */
+export async function withCredential<T>(
   input: CommandInput,
   credential: SessionCredential,
   work: (session: CliSession) => Promise<T>,
@@ -241,26 +242,42 @@ async function logoutAllIdentities(input: CommandInput): Promise<void> {
     target,
     indexLockOptions(input),
   );
-  const totalRemoved = result.removedKeys + (result.legacyRemoved ? 1 : 0);
-  if (result.corruptedIndexCleared) {
-    context.stdout(
-      `Removed the damaged ${target} saved-identities index from ${context.keyStore.label}.`,
-    );
-    if (result.legacyRemoved) {
+  switch (result.status) {
+    case "none":
       context.stdout(
-        `Removed the legacy ${target} recovery key from ${context.keyStore.label}.`,
+        result.legacyRemoved
+          ? `Removed the legacy ${target} recovery key from ${context.keyStore.label}.`
+          : `No ${target} recovery keys were saved.`,
       );
+      break;
+    case "damaged-index-cleared": {
+      context.stdout(
+        `Removed the damaged ${target} saved-identities index from ${context.keyStore.label}.`,
+      );
+      const removed = result.salvagedKeys + (result.legacyRemoved ? 1 : 0);
+      if (removed > 0) {
+        context.stdout(
+          `Removed ${plural(removed, `${target} recovery key`)} from ${context.keyStore.label}.`,
+        );
+      }
+      context.stdout(
+        `Other ${target} recovery keys that could not be read from the damaged index may remain under ${RECOVERY_KEY_SERVICE} in ${context.keyStore.label}.`,
+      );
+      break;
     }
-  } else if (totalRemoved > 0) {
-    context.stdout(
-      `Removed ${plural(totalRemoved, `${target} recovery key`)} from ${context.keyStore.label}.`,
-    );
-  } else if (result.removedEntries > 0) {
-    context.stdout(
-      `Removed ${plural(result.removedEntries, `saved ${target} identity`, `saved ${target} identities`)} (no recovery keys were found in ${context.keyStore.label}).`,
-    );
-  } else {
-    context.stdout(`No ${target} recovery keys were saved.`);
+    case "removed": {
+      const totalRemoved = result.removedKeys + (result.legacyRemoved ? 1 : 0);
+      if (totalRemoved > 0) {
+        context.stdout(
+          `Removed ${plural(totalRemoved, `${target} recovery key`)} from ${context.keyStore.label}.`,
+        );
+      } else {
+        context.stdout(
+          `Removed ${plural(result.removedEntries, `saved ${target} identity`, `saved ${target} identities`)} (no recovery keys were found in ${context.keyStore.label}).`,
+        );
+      }
+      break;
+    }
   }
   // The keys go first: a store another command is using fails this step,
   // and that must not leave any key behind.
@@ -298,6 +315,11 @@ export async function logout(input: CommandInput): Promise<void> {
         : `Removed ${summary} from ${target} (no recovery key was found in ${context.keyStore.label}).`,
     ),
   );
+  if (result.legacyRemoved) {
+    context.stdout(
+      `Removed the legacy ${target} recovery key from ${context.keyStore.label}.`,
+    );
+  }
   if (result.wasActive && result.remainingCount > 0) {
     context.stdout(
       `No active identity for ${target} (${plural(result.remainingCount, "saved identity", "saved identities")}). Run \`tearleads switch <identity> --env ${target}\` to choose one.`,
@@ -315,10 +337,10 @@ export async function logout(input: CommandInput): Promise<void> {
 export async function whoami(input: CommandInput): Promise<void> {
   // An --api-url origin is no target, so it is named alone.
   const target = input.apiUrl ?? `${input.target} (${apiBaseUrl(input)})`;
-  const credential = await requireRecoveryKey(input);
+  const credential = await requireCredential(input);
   const label =
     credential.kind === "saved" ? credential.identity.label : undefined;
-  const lines = await withRecoveryKey(
+  const lines = await withCredential(
     input,
     credential,
     async ({ sdk, userId }) => [

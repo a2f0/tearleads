@@ -1,3 +1,4 @@
+import { hasUnsafeCharacters } from "./printable";
 import { IDENTITIES_SERVICE } from "./recoveryKeyStore";
 import {
   isSigningFingerprint,
@@ -31,10 +32,10 @@ export class CorruptedIdentityIndexError extends Error {
 const MAX_IDENTITY_LABEL_LENGTH = 64;
 const INDEX_VERSION = 1;
 const VERSIONED_INDEX_PATTERN = /^v(\d+)\.([A-Za-z0-9_-]+)$/u;
-const HEX_PREFIX_PATTERN = /^[0-9a-f]{1,64}$/iu;
-// Control characters and bidirectional overrides are rejected in local labels.
-const UNSAFE_LABEL_CHARACTERS =
-  /[\p{Cc}\u200e\u200f\u202a-\u202e\u2066-\u2069]/u;
+// Require at least 4 hex characters for prefix matching so a mistyped short
+// label that happens to be hex (such as "dad" or "bee") cannot hit an identity.
+const HEX_PREFIX_PATTERN = /^[0-9a-f]{4,64}$/iu;
+const FINGERPRINT_SCAN_PATTERN = /[0-9a-f]{64}/gu;
 
 /** Validates and trims a local identity label (`--label`). */
 export function normalizeIdentityLabel(raw: string): string {
@@ -42,7 +43,7 @@ export function normalizeIdentityLabel(raw: string): string {
   if (label.length === 0) {
     throw new Error("--label cannot be empty.");
   }
-  if (UNSAFE_LABEL_CHARACTERS.test(label)) {
+  if (hasUnsafeCharacters(label)) {
     throw new Error("--label cannot contain control characters.");
   }
   if (label.length > MAX_IDENTITY_LABEL_LENGTH) {
@@ -101,6 +102,30 @@ export function encodeIdentityIndex(index: TargetIdentityIndex): string {
     "base64url",
   );
   return `v${INDEX_VERSION}.${payload}`;
+}
+
+/**
+ * Best-effort extraction of 64-char hex signing fingerprints from a damaged
+ * index string so `logout --all` can still remove salvageable Keychain entries.
+ */
+export function salvageFingerprintsFromRawIndex(raw: string): string[] {
+  const found = new Set<string>();
+  const scan = (text: string) => {
+    for (const match of text.matchAll(FINGERPRINT_SCAN_PATTERN)) {
+      found.add(match[0]);
+    }
+  };
+  scan(raw);
+  const dot = raw.indexOf(".");
+  const payload = dot === -1 ? raw : raw.slice(dot + 1);
+  if (/^[A-Za-z0-9_-]+$/u.test(payload)) {
+    try {
+      scan(Buffer.from(payload, "base64url").toString("utf8"));
+    } catch {
+      // Ignore undecodable payloads.
+    }
+  }
+  return [...found];
 }
 
 function parseSavedIdentity(
@@ -193,8 +218,9 @@ export function decodeIdentityIndex(
 
 /**
  * Matches a selector by exact label (case-insensitive) or hex fingerprint
- * prefix. Refuses ambiguity whenever a selector matches more than one saved
- * identity — including when one identity's label equals another's hex prefix.
+ * prefix (at least 4 hex characters). Refuses ambiguity whenever a selector
+ * matches more than one saved identity — including when one identity's label
+ * equals another's hex prefix.
  */
 export function resolveIdentitySelector(
   index: TargetIdentityIndex,

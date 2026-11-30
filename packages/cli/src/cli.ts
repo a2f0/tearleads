@@ -62,6 +62,21 @@ function parse(argv: readonly string[]) {
   return { positionals, values };
 }
 
+/**
+ * The command name from `argv` (first positional), or undefined when parsing
+ * fails or no positional is given. Used by the CLI entrypoint so free-form
+ * operands such as `--label seed` or `switch seed` never match a command.
+ */
+export function commandNameFromArgv(
+  argv: readonly string[],
+): string | undefined {
+  try {
+    return parse(argv).positionals[0];
+  } catch {
+    return undefined;
+  }
+}
+
 // The commands that make a restore folder, which --name names.
 const RESTORE_COMMANDS: ReadonlySet<string> = new Set([
   "restore-keepass",
