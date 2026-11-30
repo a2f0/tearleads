@@ -1,5 +1,10 @@
 import { expect, test } from "bun:test";
 import { contactDocumentProjectorDefinition } from "./contactDocumentDefinition";
+import {
+  contactEntryToStructuredFieldPatch,
+  contactFieldsToEntry,
+  readContactFields,
+} from "./contactDocumentModel";
 
 // Addresses stay in generic rows, not the scalar contact projection schema.
 for (const rows of [
@@ -57,4 +62,25 @@ test("contact birthday validates calendar dates", () => {
       text: "",
     }).fieldValidationIssues.map((issue) => issue.field),
   ).toEqual(["birthday"]);
+});
+
+test("contact model maps birthday between stored fields and contact entries", () => {
+  const withBirthday = contactFieldsToEntry(
+    "contact-1",
+    readContactFields({ birthday: " 1815-12-10 ", firstName: "Ada" }),
+  );
+  expect(withBirthday.birthday).toBe("1815-12-10");
+
+  const withoutBirthday = contactFieldsToEntry(
+    "contact-2",
+    readContactFields({ birthday: "   ", firstName: "Ada" }),
+  );
+  expect(withoutBirthday.birthday).toBeUndefined();
+
+  expect(
+    contactEntryToStructuredFieldPatch({ birthday: " 1815-12-10 " }),
+  ).toEqual({ birthday: "1815-12-10" });
+  expect(contactEntryToStructuredFieldPatch({ birthday: "   " })).toEqual({
+    birthday: "",
+  });
 });

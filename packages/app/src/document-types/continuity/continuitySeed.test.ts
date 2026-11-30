@@ -60,7 +60,12 @@ test("pinned Continuity yields every promised document, title, image, and tracke
   );
   const { issueDate } = birthCertificate?.fields ?? {};
   expect(issueDate).toMatch(/^\d{4}-\d{2}-\d{2}$/u);
-  expect(birthCertificate?.fields).not.toHaveProperty("dateIssued");
+  for (const document of documents) {
+    expect(document.fields ?? {}).not.toHaveProperty("dateIssued");
+    expect(document.fields ?? {}).not.toHaveProperty(
+      "registrationExpirationDate",
+    );
+  }
 
   const promised: [StoredDocumentKind, readonly Detail[]][] = [
     ["drivers_license", [expected.driversLicense]],

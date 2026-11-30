@@ -21,6 +21,7 @@ export type BirthCertificateDocumentFields = {
   placeOfBirth: string;
   parentNames: string;
   issuingAuthority: string;
+  // Greenfield-normalized from `dateIssued` to align with `license` and `eyeglass_prescription`.
   issueDate: string;
 };
 

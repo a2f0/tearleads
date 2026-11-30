@@ -437,6 +437,29 @@ export const localSchemaMigrations: ReadonlyArray<LocalSchemaMigration> = [
     },
     version: 19,
   },
+  {
+    // Greenfield date-field normalization renamed birth_certificate's stored
+    // issue-date key and projection column from `date_issued` to `issue_date`.
+    name: "rename_birth_certificate_date_issued",
+    up: async (execSql, context) => {
+      if (!(await context.hasTable("birth_certificate_projection"))) return;
+      const columns = new Set(
+        (
+          await execSql(
+            "SELECT name FROM pragma_table_info('birth_certificate_projection')",
+          )
+        )
+          .map(({ name }) => name)
+          .filter((name): name is string => typeof name === "string"),
+      );
+      if (columns.has("date_issued") && !columns.has("issue_date")) {
+        await execSql(
+          'ALTER TABLE "birth_certificate_projection" RENAME COLUMN "date_issued" TO "issue_date"',
+        );
+      }
+    },
+    version: 20,
+  },
 ];
 
 const STEP_NAME_PATTERN = /^[a-z0-9_]+$/;

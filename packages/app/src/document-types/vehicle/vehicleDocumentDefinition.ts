@@ -36,6 +36,7 @@ export const VEHICLE_FIELDS = [
   { key: "vin", label: "VIN" },
   { key: "licensePlate", label: "License Plate" },
   { key: "registrationRegion", label: "Registered In", placeholder: "CA" },
+  // Greenfield-normalized from `registrationExpirationDate` so expiring documents share `expirationDate`.
   {
     key: "expirationDate",
     label: "Registration Expiration",

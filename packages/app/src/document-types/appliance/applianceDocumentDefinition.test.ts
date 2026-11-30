@@ -144,4 +144,10 @@ test("equipment purchase and warranty dates are validated", () => {
       warrantyExpirationDate: "2025-06-01",
     }).issues.map((issue) => issue.field),
   ).toEqual(["warrantyExpirationDate"]);
+  expect(
+    readEquipmentFieldsFromRecord({
+      purchaseDate: " 2026-06-01 ",
+      warrantyExpirationDate: " 2025-06-01 ",
+    }).issues.map((issue) => issue.field),
+  ).toEqual(["purchaseDate", "warrantyExpirationDate"]);
 });

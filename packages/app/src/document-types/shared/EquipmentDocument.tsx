@@ -55,6 +55,14 @@ interface EquipmentFieldsProps {
   typeOptions: ReadonlyArray<DocumentFieldOption>;
 }
 
+interface EquipmentEditInputSpec {
+  readonly ariaSuffix: string;
+  readonly key: Exclude<keyof EquipmentDocumentFields, "equipmentType">;
+  readonly label: string;
+  readonly placeholder?: string | undefined;
+  readonly type?: "date" | undefined;
+}
+
 const EQUIPMENT_EDIT_INPUTS = [
   {
     key: "make",
@@ -86,7 +94,7 @@ const EQUIPMENT_EDIT_INPUTS = [
     ariaSuffix: "warranty expiration",
     type: "date",
   },
-] as const;
+] as const satisfies ReadonlyArray<EquipmentEditInputSpec>;
 
 function EquipmentEditFields(params: Omit<EquipmentFieldsProps, "isEditing">) {
   const {
