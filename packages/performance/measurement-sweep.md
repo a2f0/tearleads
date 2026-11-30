@@ -78,6 +78,20 @@ bun run perf:epoch record --sweep .test_files/performance/sweep-<first-run>.json
   --id 001-<slug> --label '<description>'
 ```
 
+A checkpoint is recorded before its pull request exists, and its note is
+best written after its analysis has been read. `perf:epoch annotate` sets
+either on a snapshot already recorded, in the snapshot and the manifest, and
+renders the views again; nothing it measured changes:
+
+```sh
+bun run perf:epoch annotate --id 001-<slug> --pr <number>
+bun run perf:epoch annotate --id 001-<slug> --notes '<what moved, and why>'
+```
+
+A checkpoint row without a pull request number cannot be traced to the
+change it measured, so set each one before the epoch's final snapshot is
+merged. The baseline measures `main` and has none.
+
 The ledger keeps, beside the statement counts, the bytes PostgreSQL returned
 on a settled reload and on the fresh-reader rotation phase. A read that
 selects a wider row moves those and no statement count, so they are the rows

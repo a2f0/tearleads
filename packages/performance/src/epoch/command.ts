@@ -5,6 +5,7 @@ import { join, resolve } from "node:path";
 import { repositoryRoot } from "../reportFiles";
 import { sweepSuiteNames } from "../sweep/suites";
 import { compareSnapshots } from "./analyze";
+import { runAnnotateMode } from "./annotate";
 import { extractCanariesMetrics, extractInventoryMetrics } from "./extract";
 import {
   extractBaselineMetrics,
@@ -14,12 +15,11 @@ import {
   extractRotationMetrics,
   extractScenariosMetrics,
 } from "./extractProbes";
+import { upsertManifestEntry } from "./manifestEntry";
 import { formatComparisonMarkdown } from "./markdown";
 import { type EpochOptions, epochUsage, parseEpochOptions } from "./options";
 import {
   EPOCH_SCHEMA_VERSION,
-  type EpochManifest,
-  type EpochManifestEntry,
   type EpochRuntimeInfo,
   type EpochSnapshot,
 } from "./schema";
@@ -267,35 +267,6 @@ async function buildSnapshot(
   };
 }
 
-function upsertManifestEntry(
-  manifest: EpochManifest,
-  snapshot: EpochSnapshot,
-  snapshotFile: string,
-): EpochManifest {
-  const existingIndex = manifest.entries.findIndex((e) => e.id === snapshot.id);
-  const seq =
-    existingIndex >= 0
-      ? (manifest.entries[existingIndex]?.seq ?? existingIndex)
-      : manifest.entries.length;
-  const entry: EpochManifestEntry = {
-    id: snapshot.id,
-    seq,
-    label: snapshot.label,
-    kind: snapshot.kind,
-    recordedAt: snapshot.recordedAt,
-    revision: snapshot.revision,
-    dirty: snapshot.dirty,
-    ...(snapshot.pr !== undefined ? { pr: snapshot.pr } : {}),
-    issues: snapshot.issues,
-    snapshotFile,
-    ...(snapshot.notes ? { notes: snapshot.notes } : {}),
-  };
-  const entries = [...manifest.entries];
-  if (existingIndex >= 0) entries[existingIndex] = entry;
-  else entries.push(entry);
-  return { ...manifest, entries };
-}
-
 /** Fills the report paths no flag named from the sweep manifest, if any. */
 async function withSweepReports(
   options: RecordOptions,
@@ -352,7 +323,7 @@ async function runRecordMode(
   return 0;
 }
 
-/** Runs `perf:epoch record|analyze|render`. */
+/** Runs `perf:epoch record|annotate|analyze|render`. */
 export async function runEpochCommand(
   args: readonly string[],
   host = defaultHost,
@@ -383,6 +354,9 @@ export async function runEpochCommand(
   }
   if (options.mode === "analyze") {
     return runAnalyzeMode(options, resultsDir, host);
+  }
+  if (options.mode === "annotate") {
+    return runAnnotateMode(options, resultsDir, host.print);
   }
   return runRecordMode(options, resultsDir, host);
 }
