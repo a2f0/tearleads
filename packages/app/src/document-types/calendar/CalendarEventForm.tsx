@@ -1,5 +1,5 @@
 import { isDocumentCalendarRecurrence } from "@tearleads/client-sdk";
-import { type FormEvent, type ReactNode, useId, useState } from "react";
+import { type FormEvent, useId, useState } from "react";
 import {
   MiniAppActions,
   MiniAppButton,
@@ -282,7 +282,6 @@ function CalendarEventFormActions(params: {
 
 export function CalendarEventForm(params: {
   disabled?: boolean | undefined;
-  headerSlot?: ReactNode;
   initialDraft: CalendarEventDraft;
   onCancel: () => void;
   onDelete?: (() => void) | undefined;
@@ -291,7 +290,6 @@ export function CalendarEventForm(params: {
 }) {
   const {
     disabled = false,
-    headerSlot,
     initialDraft,
     onCancel,
     onDelete,
@@ -333,7 +331,6 @@ export function CalendarEventForm(params: {
         void handleSubmit(event);
       }}
     >
-      {headerSlot ?? null}
       <label
         className="calendar-event-form-field"
         htmlFor={`${idPrefix}-title`}

@@ -17,7 +17,7 @@ export const CALENDAR_COLORS = [
 
 export type CalendarColorId = (typeof CALENDAR_COLORS)[number]["id"];
 
-export const DEFAULT_CALENDAR_COLOR: CalendarColorId = "blue";
+const DEFAULT_CALENDAR_COLOR: CalendarColorId = "blue";
 
 const CALENDAR_COLOR_MAP: ReadonlyMap<string, CalendarColorOption> = new Map(
   CALENDAR_COLORS.map((option) => [option.id, option]),

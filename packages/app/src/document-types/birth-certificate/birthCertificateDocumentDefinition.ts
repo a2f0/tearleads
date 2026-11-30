@@ -67,11 +67,9 @@ export const birthCertificateDocumentProjectorDefinition: AppDocumentProjectorDe
     createLabel: "Birth Certificate",
     extractCalendarItems: createBirthdayCalendarExtractor({
       fieldKey: "dateOfBirth",
-      resolveSubject: ({ structuredFields, title }) => {
+      resolveSubject: ({ structuredFields }) => {
         const { fullName } = structuredFields;
-        return typeof fullName === "string" && fullName.trim().length > 0
-          ? fullName.trim()
-          : title;
+        return typeof fullName === "string" ? fullName.trim() : "";
       },
     }),
     kind: BIRTH_CERTIFICATE_DOCUMENT_KIND,

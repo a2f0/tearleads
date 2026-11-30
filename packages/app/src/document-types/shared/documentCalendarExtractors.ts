@@ -66,9 +66,7 @@ export function createExpirationCalendarExtractor(options: {
 
 export function createBirthdayCalendarExtractor(options: {
   readonly fieldKey: string;
-  readonly resolveSubject?:
-    | ((input: DocumentCalendarProjectionInput) => string)
-    | undefined;
+  readonly resolveSubject: (input: DocumentCalendarProjectionInput) => string;
 }): (input: DocumentCalendarProjectionInput) => DocumentCalendarProjection {
   const { fieldKey, resolveSubject } = options;
   return (input) => {
@@ -76,7 +74,7 @@ export function createBirthdayCalendarExtractor(options: {
     if (!isValidIsoCalendarDate(startDate)) {
       return { items: [] };
     }
-    const subject = (resolveSubject?.(input) ?? input.title).trim();
+    const subject = resolveSubject(input).trim();
     const title = subject.length > 0 ? `${subject}'s Birthday` : "Birthday";
     return {
       items: [

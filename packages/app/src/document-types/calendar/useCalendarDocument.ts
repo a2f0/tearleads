@@ -11,6 +11,7 @@ import {
   type CalendarEventDraft,
   type CalendarEventRecord,
   calendarEventDraftToRowFields,
+  diffCalendarEventRowFields,
   readCalendarEventFromRow,
 } from "./calendarEventFields";
 
@@ -87,11 +88,16 @@ export function useCalendarDocument() {
   );
 
   const updateEvent = useCallback(
-    (id: string, draft: CalendarEventDraft) =>
-      runWrite(
-        () => updateRowFields(id, calendarEventDraftToRowFields(draft)),
+    (id: string, previous: CalendarEventDraft, next: CalendarEventDraft) => {
+      const patch = diffCalendarEventRowFields(previous, next);
+      if (Object.keys(patch).length === 0) {
+        return Promise.resolve(true);
+      }
+      return runWrite(
+        () => updateRowFields(id, patch),
         "Failed to update calendar event",
-      ),
+      );
+    },
     [runWrite, updateRowFields],
   );
 

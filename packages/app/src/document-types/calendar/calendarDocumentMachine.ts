@@ -1,8 +1,17 @@
 /**
  * Explicit UI state machine for the standalone Calendar document view in
  * Explorer. Keeps creation, editing, and delete confirmation mutually
- * exclusive and closes stale targets if write access is lost or another peer
- * removes the open event.
+ * exclusive, tags async save completions so a stale save cannot close another
+ * open editor, and closes stale targets if write access is lost or another
+ * peer removes the open event.
+ *
+ * | state \ event     | create-opened | edit-opened | editor-closed | create-saved | edit-saved(id)        | delete-requested  | confirmation-settled | events-changed        | write-access |
+ * | ----------------- | ------------- | ----------- | ------------- | ------------ | --------------------- | ----------------- | -------------------- | --------------------- | ------------ |
+ * | locked            | (same)        | (same)      | (same)        | (same)       | (same)                | (same)            | (same)               | (same)                | browsing/+   |
+ * | browsing          | creating      | editing(id) | (same)        | (same)       | (same)                | confirming-delete | (same)               | (same)                | locked/-     |
+ * | creating          | creating      | editing(id) | browsing      | browsing     | (same)                | confirming-delete | (same)               | (same)                | locked/-     |
+ * | editing(e)        | creating      | editing(id) | browsing      | (same)       | browsing if id === e  | confirming-delete | (same)               | browsing if e missing | locked/-     |
+ * | confirming-delete | (same)        | (same)      | (same)        | (same)       | (same)                | (same)            | browsing             | browsing if e missing | locked/-     |
  */
 export type CalendarDocumentViewState =
   | { readonly status: "browsing" }
@@ -14,8 +23,10 @@ export type CalendarDocumentViewState =
 export type CalendarDocumentViewEvent =
   | { readonly type: "confirmation-settled" }
   | { readonly type: "create-opened" }
+  | { readonly type: "create-saved" }
   | { readonly eventId: string; readonly type: "delete-requested" }
   | { readonly eventId: string; readonly type: "edit-opened" }
+  | { readonly eventId: string; readonly type: "edit-saved" }
   | { readonly type: "editor-closed" }
   | { readonly eventIds: ReadonlySet<string>; readonly type: "events-changed" }
   | { readonly canWrite: boolean; readonly type: "write-access-changed" };
@@ -58,6 +69,16 @@ function onEventsChanged(
   return eventIds.has(state.eventId) ? state : BROWSING;
 }
 
+function onEditOpened(
+  state: CalendarDocumentViewState,
+  eventId: string,
+): CalendarDocumentViewState {
+  if (!isInteractive(state)) return state;
+  return state.status === "editing" && state.eventId === eventId
+    ? state
+    : { eventId, status: "editing" };
+}
+
 export function transitionCalendarDocumentView(
   state: CalendarDocumentViewState,
   event: CalendarDocumentViewEvent,
@@ -67,11 +88,14 @@ export function transitionCalendarDocumentView(
       return onWriteAccessChanged(state, event.canWrite);
     case "create-opened":
       return isInteractive(state) ? CREATING : state;
+    case "create-saved":
+      return state.status === "creating" ? BROWSING : state;
     case "edit-opened":
-      if (!isInteractive(state)) return state;
+      return onEditOpened(state, event.eventId);
+    case "edit-saved":
       return state.status === "editing" && state.eventId === event.eventId
-        ? state
-        : { eventId: event.eventId, status: "editing" };
+        ? BROWSING
+        : state;
     case "editor-closed":
       return state.status === "creating" || state.status === "editing"
         ? BROWSING

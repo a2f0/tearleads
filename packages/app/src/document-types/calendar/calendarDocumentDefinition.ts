@@ -24,11 +24,7 @@ import {
   addFormatIssue,
 } from "../shared/documentFieldUtils";
 import type { AppDocumentProjectorDefinition } from "../types";
-import {
-  DEFAULT_CALENDAR_COLOR,
-  isCalendarColorId,
-  resolveCalendarColorId,
-} from "./calendarColors";
+import { isCalendarColorId, resolveCalendarColorId } from "./calendarColors";
 import {
   CALENDAR_EVENT_FIELDS,
   readCalendarEventFromRow,
@@ -47,6 +43,15 @@ type CalendarFieldKey = (typeof CALENDAR_FIELDS)[number]["key"];
 export type CalendarDocumentFields = Record<CalendarFieldKey, string>;
 
 const untitledTitle = "Untitled calendar";
+
+function isValidIanaTimeZone(value: string): boolean {
+  try {
+    new Intl.DateTimeFormat(undefined, { timeZone: value });
+    return true;
+  } catch {
+    return false;
+  }
+}
 
 function readCalendarFields(
   source: Readonly<Record<string, unknown>>,
@@ -67,6 +72,15 @@ function readCalendarFields(
       "Expected a supported calendar color token.",
     );
   }
+  const timeZone = fields.timeZone.trim();
+  if (timeZone.length > 0 && !isValidIanaTimeZone(timeZone)) {
+    addFormatIssue(
+      issues,
+      "timeZone",
+      fields.timeZone,
+      "Expected a valid IANA time zone identifier.",
+    );
+  }
   return fields;
 }
 
@@ -76,67 +90,122 @@ export function readCalendarFieldValues(
   return readCalendarFields(source, []);
 }
 
-function addEventRowIssues(
-  rows: ReadonlyArray<DocumentRowSummary> | undefined,
+function addClockTimeIssue(
+  issues: DocumentFieldValidationIssue[],
+  field: string,
+  raw: string,
+): void {
+  const trimmed = raw.trim();
+  if (trimmed.length > 0 && !isValidCalendarClockTime(trimmed)) {
+    addFormatIssue(
+      issues,
+      field,
+      raw,
+      "Expected a 24-hour time in HH:MM format.",
+    );
+  }
+}
+
+function addRepeatRowIssues(
+  issues: DocumentFieldValidationIssue[],
+  at: (field: string) => string,
+  cell: (field: string) => string,
+): void {
+  const repeat = cell(CALENDAR_EVENT_FIELDS.repeat);
+  const repeatInterval = cell(CALENDAR_EVENT_FIELDS.repeatInterval);
+  const repeatUntil = cell(CALENDAR_EVENT_FIELDS.repeatUntil);
+  const exdates = cell(CALENDAR_EVENT_FIELDS.exdates);
+
+  if (!isDocumentCalendarRecurrence(repeat.trim())) {
+    addFormatIssue(
+      issues,
+      at(CALENDAR_EVENT_FIELDS.repeat),
+      repeat,
+      "Expected a repeat of daily, weekdays, weekly, monthly, or yearly.",
+    );
+  }
+  const intervalTrimmed = repeatInterval.trim();
+  if (intervalTrimmed.length > 0) {
+    const parsed = Number(intervalTrimmed);
+    if (!Number.isInteger(parsed) || parsed < 1 || parsed > 999) {
+      addFormatIssue(
+        issues,
+        at(CALENDAR_EVENT_FIELDS.repeatInterval),
+        repeatInterval,
+        "Expected a whole repeat interval between 1 and 999.",
+      );
+    }
+  }
+  addDateOnlyFormatIssue(
+    issues,
+    at(CALENDAR_EVENT_FIELDS.repeatUntil),
+    repeatUntil,
+  );
+  if (exdates.trim().length > 0) {
+    const invalid = exdates
+      .split(",")
+      .map((part) => part.trim())
+      .some((part) => part.length > 0 && !isValidIsoCalendarDate(part));
+    if (invalid) {
+      addFormatIssue(
+        issues,
+        at(CALENDAR_EVENT_FIELDS.exdates),
+        exdates,
+        "Expected comma-separated YYYY-MM-DD dates.",
+      );
+    }
+  }
+}
+
+function addSingleEventRowIssues(
+  row: DocumentRowSummary,
+  index: number,
   issues: DocumentFieldValidationIssue[],
 ): void {
-  (rows ?? []).forEach((row, index) => {
-    const cell = (field: string) => row.fields[field] ?? "";
-    const at = (field: string) => `rows[${index}].${field}`;
-    const startDate = cell(CALENDAR_EVENT_FIELDS.startDate);
-    const endDate = cell(CALENDAR_EVENT_FIELDS.endDate);
-    const startTime = cell(CALENDAR_EVENT_FIELDS.startTime);
-    const endTime = cell(CALENDAR_EVENT_FIELDS.endTime);
-    const repeat = cell(CALENDAR_EVENT_FIELDS.repeat);
-    const repeatUntil = cell(CALENDAR_EVENT_FIELDS.repeatUntil);
+  const cell = (field: string) => row.fields[field] ?? "";
+  const at = (field: string) => `rows[${index}].${field}`;
+  const startDate = cell(CALENDAR_EVENT_FIELDS.startDate);
+  const endDate = cell(CALENDAR_EVENT_FIELDS.endDate);
 
+  if (startDate.trim().length === 0) {
+    issues.push({
+      field: at(CALENDAR_EVENT_FIELDS.startDate),
+      message: "Expected a start date in YYYY-MM-DD format.",
+      value: startDate,
+    });
+  } else {
     addDateOnlyFormatIssue(
       issues,
       at(CALENDAR_EVENT_FIELDS.startDate),
       startDate,
     );
-    addDateOnlyFormatIssue(issues, at(CALENDAR_EVENT_FIELDS.endDate), endDate);
-    addDateOrderIssue(issues, {
-      endDate,
-      endField: at(CALENDAR_EVENT_FIELDS.endDate),
-      message: "Expected an end date on or after the start date.",
-      startDate,
-    });
-    if (
-      startTime.trim().length > 0 &&
-      !isValidCalendarClockTime(startTime.trim())
-    ) {
-      addFormatIssue(
-        issues,
-        at(CALENDAR_EVENT_FIELDS.startTime),
-        startTime,
-        "Expected a 24-hour time in HH:MM format.",
-      );
-    }
-    if (
-      endTime.trim().length > 0 &&
-      !isValidCalendarClockTime(endTime.trim())
-    ) {
-      addFormatIssue(
-        issues,
-        at(CALENDAR_EVENT_FIELDS.endTime),
-        endTime,
-        "Expected a 24-hour time in HH:MM format.",
-      );
-    }
-    if (!isDocumentCalendarRecurrence(repeat.trim())) {
-      addFormatIssue(
-        issues,
-        at(CALENDAR_EVENT_FIELDS.repeat),
-        repeat,
-        "Expected a repeat of daily, weekdays, weekly, monthly, or yearly.",
-      );
-    }
-    addDateOnlyFormatIssue(
-      issues,
-      at(CALENDAR_EVENT_FIELDS.repeatUntil),
-      repeatUntil,
-    );
+  }
+  addDateOnlyFormatIssue(issues, at(CALENDAR_EVENT_FIELDS.endDate), endDate);
+  addDateOrderIssue(issues, {
+    endDate,
+    endField: at(CALENDAR_EVENT_FIELDS.endDate),
+    message: "Expected an end date on or after the start date.",
+    startDate,
+  });
+  addClockTimeIssue(
+    issues,
+    at(CALENDAR_EVENT_FIELDS.startTime),
+    cell(CALENDAR_EVENT_FIELDS.startTime),
+  );
+  addClockTimeIssue(
+    issues,
+    at(CALENDAR_EVENT_FIELDS.endTime),
+    cell(CALENDAR_EVENT_FIELDS.endTime),
+  );
+  addRepeatRowIssues(issues, at, cell);
+}
+
+function addEventRowIssues(
+  rows: ReadonlyArray<DocumentRowSummary> | undefined,
+  issues: DocumentFieldValidationIssue[],
+): void {
+  (rows ?? []).forEach((row, index) => {
+    addSingleEventRowIssues(row, index, issues);
   });
 }
 
@@ -207,7 +276,7 @@ function extractCalendarDocumentItems(
   input: DocumentCalendarProjectionInput,
 ): DocumentCalendarProjection {
   const fields = readCalendarFields(input.structuredFields, []);
-  const color = resolveCalendarColorId(fields.color || DEFAULT_CALENDAR_COLOR);
+  const color = resolveCalendarColorId(fields.color);
   const fallbackTimeZone = fields.timeZone.trim() || null;
   const items: DocumentCalendarItemInput[] = [];
   for (const row of input.rows ?? []) {

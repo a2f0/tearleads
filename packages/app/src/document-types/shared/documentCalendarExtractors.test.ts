@@ -10,7 +10,6 @@ import {
   listLocalCalendarSources,
   queryLocalCalendarItems,
 } from "@tearleads/client-sdk";
-import type { ExecSql } from "@tearleads/client-sdk/sqlite";
 import { bytesToBase64 } from "@tearleads/encoding";
 import {
   createDocument,
@@ -33,7 +32,7 @@ function findProjector(kind: string) {
 }
 
 async function seedDocument(
-  execSql: ExecSql,
+  execSql: Awaited<ReturnType<typeof createTestExecSql>>["execSql"],
   input: {
     readonly kind: string;
     readonly localId: string;
@@ -213,8 +212,33 @@ describe("documentCalendarExtractors", () => {
         expectedRepeat: "yearly",
         expectedTitle: "Jordan Park's Birthday",
         kind: "contact",
-        structuredFields: { birthday: "1988-09-02" },
+        structuredFields: {
+          birthday: "1988-09-02",
+          firstName: "Jordan",
+          lastName: "Park",
+        },
         title: "Jordan Park",
+      },
+      {
+        category: "birthday",
+        expectedDate: "1995-04-20",
+        expectedRepeat: "yearly",
+        expectedTitle: "Birthday",
+        kind: "contact",
+        structuredFields: { birthday: "1995-04-20" },
+        title: "Untitled contact",
+      },
+      {
+        category: "birthday",
+        expectedDate: "1998-07-04",
+        expectedRepeat: "yearly",
+        expectedTitle: "Birthday",
+        kind: "birth_certificate",
+        structuredFields: {
+          certificateNumber: "12345",
+          dateOfBirth: "1998-07-04",
+        },
+        title: "Birth Certificate 12345",
       },
       {
         category: "todo_due",
@@ -268,7 +292,7 @@ describe("documentCalendarExtractors", () => {
   test("indexes app calendar and dated vault documents end-to-end in local SQLite", async () => {
     const db = await createTestExecSql("app-calendar-extractors-e2e");
     try {
-      const execSql = db.execSql as ExecSql;
+      const { execSql } = db;
       await defaultContainerContentsPersistence.ensureSchema(execSql);
       await defaultDocumentsPersistence.ensureSchema(execSql);
       await ensureDocumentCalendarSchema(execSql);

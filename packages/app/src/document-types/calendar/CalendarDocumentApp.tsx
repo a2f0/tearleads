@@ -37,6 +37,8 @@ import {
   type CalendarDocumentFields,
 } from "./calendarDocumentDefinition";
 import {
+  type CalendarDocumentViewEvent,
+  type CalendarDocumentViewState,
   initialCalendarDocumentViewState,
   transitionCalendarDocumentView,
 } from "./calendarDocumentMachine";
@@ -281,16 +283,14 @@ function CalendarEventRow(params: {
 function CalendarDocumentEventsSection(params: {
   accentCssVar: string;
   canWrite: boolean;
-  dispatch: (
-    event: Parameters<typeof transitionCalendarDocumentView>[1],
-  ) => void;
+  dispatch: (event: CalendarDocumentViewEvent) => void;
   events: ReadonlyArray<CalendarEventRecord>;
   onSaveEdit: (
-    id: string,
+    event: CalendarEventRecord,
     draft: Omit<CalendarEventRecord, "id">,
   ) => Promise<void>;
   ready: boolean;
-  view: ReturnType<typeof initialCalendarDocumentViewState>;
+  view: CalendarDocumentViewState;
 }) {
   const { accentCssVar, canWrite, dispatch, events, onSaveEdit, ready, view } =
     params;
@@ -313,7 +313,7 @@ function CalendarDocumentEventsSection(params: {
           onOpenEdit={() =>
             dispatch({ eventId: event.id, type: "edit-opened" })
           }
-          onSaveEdit={(draft) => onSaveEdit(event.id, draft)}
+          onSaveEdit={(draft) => onSaveEdit(event, draft)}
           ready={ready}
         />
       ))}
@@ -387,13 +387,11 @@ function CalendarDocumentBody(params: {
         <section aria-label="New event" className="calendar-doc-create-panel">
           <CalendarEventForm
             disabled={!ready || !canWrite}
-            initialDraft={createEmptyCalendarEventDraft(localTodayIso(), {
-              timeZone: fields.timeZone,
-            })}
+            initialDraft={createEmptyCalendarEventDraft(localTodayIso())}
             onCancel={() => dispatch({ type: "editor-closed" })}
             onSubmit={async (draft) => {
               const saved = await calendar.addEvent(draft);
-              if (saved) dispatch({ type: "editor-closed" });
+              if (saved) dispatch({ type: "create-saved" });
             }}
             submitLabel="Add Event"
           />
@@ -404,9 +402,13 @@ function CalendarDocumentBody(params: {
         canWrite={canWrite}
         dispatch={dispatch}
         events={events}
-        onSaveEdit={async (id, draft) => {
-          const saved = await calendar.updateEvent(id, draft);
-          if (saved) dispatch({ type: "editor-closed" });
+        onSaveEdit={async (previous, draft) => {
+          const saved = await calendar.updateEvent(
+            previous.id,
+            previous,
+            draft,
+          );
+          if (saved) dispatch({ eventId: previous.id, type: "edit-saved" });
         }}
         ready={ready}
         view={view}

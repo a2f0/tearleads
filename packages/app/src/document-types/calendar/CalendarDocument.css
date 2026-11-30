@@ -1,3 +1,5 @@
+@import "./calendarColors.css";
+
 .calendar-doc {
   display: grid;
   gap: var(--space-md);
@@ -99,8 +101,14 @@
 }
 
 .calendar-color-swatch--selected {
-  outline: 2px solid var(--border-strong-color);
-  outline-offset: 2px;
+  box-shadow:
+    0 0 0 2px var(--color-light),
+    0 0 0 4px var(--border-strong-color);
+}
+
+.calendar-color-swatch:focus-visible {
+  outline: 2px solid var(--tearleads-accent);
+  outline-offset: 4px;
 }
 
 .calendar-color-swatch:disabled {

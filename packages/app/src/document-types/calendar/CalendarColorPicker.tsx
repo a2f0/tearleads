@@ -7,21 +7,19 @@ import {
 
 export function CalendarColorPicker(params: {
   disabled?: boolean | undefined;
-  label?: string | undefined;
   onChange: (color: CalendarColorId) => void;
   value: string;
 }) {
-  const {
-    disabled = false,
-    label = "Calendar color",
-    onChange,
-    value,
-  } = params;
+  const { disabled = false, onChange, value } = params;
   const groupName = useId();
   const selected = resolveCalendarColorId(value);
 
   return (
-    <div aria-label={label} className="calendar-color-picker" role="radiogroup">
+    <div
+      aria-label="Calendar color"
+      className="calendar-color-picker"
+      role="radiogroup"
+    >
       {CALENDAR_COLORS.map((option) => {
         const checked = option.id === selected;
         return (

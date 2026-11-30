@@ -35,8 +35,6 @@ Importing a component loads its stylesheets:
   `:root[data-theme="<id>"]`.
 - [`src/styles.dusk.css`](src/styles.dusk.css) holds the Dusk theme's token
   block.
-- [`src/styles.calendar.css`](src/styles.calendar.css) holds the semantic
-  calendar palette tokens across light and dark schemes.
 - [`src/styles.routed.css`](src/styles.routed.css) holds touch and
   routed-layout overrides, and must
   load after [`styles.css`](src/styles.css).

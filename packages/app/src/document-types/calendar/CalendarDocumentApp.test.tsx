@@ -47,11 +47,17 @@ test(
     fireEvent.click(panel.getByRole("radio", { name: "Green" }));
     await waitFor(() => expect(nameInput.value).toBe("Household"));
 
-    // Add a recurring timed event.
+    // Validation alert fires when submitting without a title.
     fireEvent.click(panel.getByRole("button", { name: "New Event" }));
     const createRegion = within(
       await panel.findByRole("region", { name: "New event" }),
     );
+    fireEvent.click(createRegion.getByRole("button", { name: "Add Event" }));
+    expect(createRegion.getByRole("alert").textContent).toBe(
+      "Enter an event title.",
+    );
+
+    // Add a recurring timed event.
     fireEvent.change(createRegion.getByLabelText("Event Title"), {
       target: { value: "Family Dinner" },
     });
@@ -79,6 +85,21 @@ test(
       expect(list.textContent).toContain("18:00–20:00");
       expect(list.textContent).toContain("Weekly");
       expect(list.textContent).toContain("Home");
+    });
+
+    // Edit the existing event and save changes.
+    fireEvent.click(panel.getByRole("button", { name: "Edit Family Dinner" }));
+    const editTitle = panel.getByLabelText("Event Title");
+    fireEvent.change(editTitle, { target: { value: "Sunday Dinner" } });
+    fireEvent.change(panel.getByLabelText("Location"), {
+      target: { value: "Patio" },
+    });
+    fireEvent.click(panel.getByRole("button", { name: "Save Event" }));
+    await waitFor(() => {
+      const list = panel.getByRole("list", { name: "Calendar events" });
+      expect(list.textContent).toContain("Sunday Dinner");
+      expect(list.textContent).toContain("Patio");
+      expect(list.textContent).not.toContain("Family Dinner");
     });
 
     // Add a second event, then delete it via confirmation dialog.
@@ -133,7 +154,8 @@ test(
     const restored = within(restarted);
     await waitFor(() => {
       const list = restored.getByRole("list", { name: "Calendar events" });
-      expect(list.textContent).toContain("Family Dinner");
+      expect(list.textContent).toContain("Sunday Dinner");
+      expect(list.textContent).toContain("Patio");
       expect(list.textContent).toContain("Weekly");
       expect(list.textContent).not.toContain("Cancel Me");
     });

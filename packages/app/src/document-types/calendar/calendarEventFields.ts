@@ -81,13 +81,11 @@ export function calendarRepeatLabel(
 
 export function createEmptyCalendarEventDraft(
   startDate: string,
-  options?: { readonly allDay?: boolean; readonly timeZone?: string },
 ): CalendarEventDraft {
-  const allDay = options?.allDay ?? true;
   return {
-    allDay,
+    allDay: true,
     endDate: startDate,
-    endTime: allDay ? "" : "10:00",
+    endTime: "",
     exdates: [],
     location: "",
     notes: "",
@@ -95,8 +93,8 @@ export function createEmptyCalendarEventDraft(
     repeatInterval: 1,
     repeatUntil: "",
     startDate,
-    startTime: allDay ? "" : "09:00",
-    timeZone: options?.timeZone ?? "",
+    startTime: "",
+    timeZone: "",
     title: "",
   };
 }
@@ -193,6 +191,25 @@ export function calendarEventDraftToRowFields(
     [CALENDAR_EVENT_FIELDS.timeZone]: draft.timeZone.trim(),
     [CALENDAR_EVENT_FIELDS.title]: draft.title.trim(),
   };
+}
+
+/**
+ * Compute only the cells that changed between `previous` and `next` so saving
+ * an event edit preserves concurrent peer edits to untouched fields.
+ */
+export function diffCalendarEventRowFields(
+  previous: CalendarEventDraft,
+  next: CalendarEventDraft,
+): Record<string, string> {
+  const before = calendarEventDraftToRowFields(previous);
+  const after = calendarEventDraftToRowFields(next);
+  const patch: Record<string, string> = {};
+  for (const [key, value] of Object.entries(after)) {
+    if (before[key] !== value) {
+      patch[key] = value;
+    }
+  }
+  return patch;
 }
 
 function validateTimedRange(

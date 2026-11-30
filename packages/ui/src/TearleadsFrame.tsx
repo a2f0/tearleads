@@ -3,8 +3,6 @@ import { classNames } from "./classNames";
 import "./styles.css";
 // Dusk theme token block; kept beside styles.css (see that file).
 import "./styles.dusk.css";
-// Semantic calendar palette tokens; kept beside styles.css (see that file).
-import "./styles.calendar.css";
 // Touch/routed-layout overrides; must load after styles.css (see that file).
 import "./styles.routed.css";
 // Base anchor reset, shared by every shell (see that file).

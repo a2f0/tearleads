@@ -111,6 +111,12 @@ export const contactDocumentProjectorDefinition: AppDocumentProjectorDefinition 
     createLabel: "Contact",
     extractCalendarItems: createBirthdayCalendarExtractor({
       fieldKey: "birthday",
+      resolveSubject: ({ structuredFields }) => {
+        const { fields } = readContactFieldsFromRecord(structuredFields);
+        const nickname = fields.nickname.trim();
+        if (nickname.length > 0) return nickname;
+        return `${fields.firstName} ${fields.lastName}`.trim();
+      },
     }),
     extractSearchText: extractContactSearchText,
     kind: CONTACT_DOCUMENT_KIND,
