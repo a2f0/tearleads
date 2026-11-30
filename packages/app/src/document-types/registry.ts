@@ -13,6 +13,8 @@ import { BirthCertificateDocumentApp } from "./birth-certificate/BirthCertificat
 import { BIRTH_CERTIFICATE_DOCUMENT_KIND } from "./birth-certificate/birthCertificateDocumentDefinition";
 import { BloodPressureDocumentApp } from "./blood-pressure/BloodPressureApp";
 import { BLOOD_PRESSURE_DOCUMENT_KIND } from "./blood-pressure/bloodPressureDocumentDefinition";
+import { CalendarDocumentApp } from "./calendar/CalendarDocumentApp";
+import { CALENDAR_DOCUMENT_KIND } from "./calendar/calendarDocumentDefinition";
 import { ContactDocumentApp } from "./contact/ContactDocumentApp";
 import { CONTACT_DOCUMENT_KIND } from "./contact/contactDocumentDefinition";
 import { ContactContainerView } from "./container-views/contact/ContactContainerView";
@@ -95,6 +97,7 @@ const documentTypeAppsByKind = new Map<
   [MEDICATION_DOCUMENT_KIND, MedicationDocumentApp],
   [WEIGHT_DOCUMENT_KIND, WeightDocumentApp],
   [TODO_LIST_DOCUMENT_KIND, TodoListDocumentApp],
+  [CALENDAR_DOCUMENT_KIND, CalendarDocumentApp],
   [TOOL_DOCUMENT_KIND, ToolDocumentApp],
   [APPLIANCE_DOCUMENT_KIND, ApplianceDocumentApp],
   [VEHICLE_DOCUMENT_KIND, VehicleDocumentApp],

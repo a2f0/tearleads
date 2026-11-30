@@ -1,0 +1,196 @@
+import { type FormEvent, useId, useRef, useState } from "react";
+import { PlusIcon } from "../../components/icons/themedIcons";
+import {
+  MiniAppActions,
+  MiniAppButton,
+  MiniAppModalBackdrop,
+  MiniAppModalForm,
+  MiniAppModalPanel,
+  useModalEscapeAndFocusRestore,
+} from "../../components/mini-app/MiniAppLayout";
+import {
+  StructuredDocumentField,
+  StructuredDocumentFields,
+  StructuredDocumentReadFields,
+} from "../shared/StructuredDocument";
+import { CalendarColorPicker } from "./CalendarColorPicker";
+import { CALENDAR_COLORS, resolveCalendarColorId } from "./calendarColors";
+import {
+  CALENDAR_FIELDS,
+  type CalendarDocumentFields,
+} from "./calendarDocumentDefinition";
+
+export function CalendarHeaderFields(params: {
+  disabled: boolean;
+  fields: CalendarDocumentFields;
+  isEditing: boolean;
+  onChange: (patch: Partial<CalendarDocumentFields>) => void;
+}) {
+  const { disabled, fields, isEditing, onChange } = params;
+  const id = useId();
+  const colorId = resolveCalendarColorId(fields.color);
+  const colorOption = CALENDAR_COLORS.find((item) => item.id === colorId);
+
+  if (!isEditing) {
+    const readFields = [
+      {
+        displayValue: colorOption?.label ?? colorId,
+        label: "Color",
+        value: colorId,
+      },
+      ...(fields.description.trim().length > 0
+        ? [{ label: "Description", value: fields.description }]
+        : []),
+      ...(fields.timeZone.trim().length > 0
+        ? [{ label: "Time Zone", value: fields.timeZone }]
+        : []),
+    ];
+    return <StructuredDocumentReadFields fields={readFields} />;
+  }
+
+  return (
+    <StructuredDocumentFields>
+      {CALENDAR_FIELDS.map((field) => {
+        if (field.key === "color") {
+          return (
+            <div key={field.key} className="structured-document-field">
+              <span>{field.label}</span>
+              <CalendarColorPicker
+                disabled={disabled}
+                onChange={(nextColor) => onChange({ color: nextColor })}
+                value={fields.color}
+              />
+            </div>
+          );
+        }
+        return (
+          <StructuredDocumentField
+            key={field.key}
+            inputId={`${id}-${field.key}`}
+            label={field.label}
+          >
+            <input
+              id={`${id}-${field.key}`}
+              autoComplete="off"
+              disabled={disabled}
+              onChange={(event) =>
+                onChange({ [field.key]: event.target.value })
+              }
+              placeholder={
+                "placeholder" in field ? field.placeholder : undefined
+              }
+              value={fields[field.key]}
+            />
+          </StructuredDocumentField>
+        );
+      })}
+    </StructuredDocumentFields>
+  );
+}
+
+export function CalendarDocumentToolbar(params: {
+  canWrite: boolean;
+  creating: boolean;
+  eventCount: number;
+  onCreate: () => void;
+  ready: boolean;
+}) {
+  const { canWrite, creating, eventCount, onCreate, ready } = params;
+  return (
+    <div className="calendar-doc-toolbar">
+      <span className="calendar-doc-count">
+        {eventCount === 1 ? "1 event" : `${eventCount} events`}
+      </span>
+      {canWrite ? (
+        <MiniAppButton
+          disabled={!ready || creating}
+          onClick={onCreate}
+          type="button"
+          withIcon
+        >
+          <PlusIcon aria-hidden size={16} />
+          New Event
+        </MiniAppButton>
+      ) : null}
+    </div>
+  );
+}
+
+export function CalendarDeleteDialog(params: {
+  eventTitle: string;
+  onCancel: () => void;
+  onConfirm: () => Promise<boolean>;
+}) {
+  const { eventTitle, onCancel, onConfirm } = params;
+  const titleId = useId();
+  const messageId = useId();
+  const cancelButtonRef = useRef<HTMLButtonElement>(null);
+  const deletingRef = useRef(false);
+  const [deleting, setDeleting] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const handleCancel = () => {
+    if (!deletingRef.current) {
+      onCancel();
+    }
+  };
+
+  useModalEscapeAndFocusRestore(handleCancel, cancelButtonRef);
+
+  const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    if (deletingRef.current) return;
+    deletingRef.current = true;
+    setDeleting(true);
+    setError(null);
+    try {
+      const removed = await onConfirm();
+      if (!removed) {
+        setError("Could not delete event. Please try again.");
+      }
+    } finally {
+      deletingRef.current = false;
+      setDeleting(false);
+    }
+  };
+
+  return (
+    <MiniAppModalBackdrop role="presentation">
+      <MiniAppModalPanel
+        aria-describedby={messageId}
+        aria-labelledby={titleId}
+        aria-modal="true"
+        role="dialog"
+      >
+        <MiniAppModalForm
+          onSubmit={(event) => {
+            void handleSubmit(event);
+          }}
+        >
+          <h2 id={titleId}>Delete event?</h2>
+          <p id={messageId}>
+            This removes “{eventTitle || "Untitled event"}” from the calendar.
+          </p>
+          {error ? (
+            <p className="calendar-event-form-error" role="alert">
+              {error}
+            </p>
+          ) : null}
+          <MiniAppActions>
+            <MiniAppButton
+              disabled={deleting}
+              onClick={handleCancel}
+              ref={cancelButtonRef}
+              type="button"
+            >
+              Cancel
+            </MiniAppButton>
+            <MiniAppButton loading={deleting} type="submit" variant="danger">
+              Delete
+            </MiniAppButton>
+          </MiniAppActions>
+        </MiniAppModalForm>
+      </MiniAppModalPanel>
+    </MiniAppModalBackdrop>
+  );
+}

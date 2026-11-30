@@ -6,6 +6,7 @@ import {
 } from "@tearleads/client-sdk";
 import { ShieldCheckIcon } from "../../components/icons/themedIcons";
 import type { DocumentAttachmentSlot } from "../shared/documentAttachmentUtils";
+import { createExpirationCalendarExtractor } from "../shared/documentCalendarExtractors";
 import {
   type DocumentFieldOption,
   getDocumentFieldOptionLabel,
@@ -181,6 +182,9 @@ export const insurancePolicyDocumentProjectorDefinition: AppDocumentProjectorDef
   {
     createIcon: ShieldCheckIcon,
     createLabel: "Insurance Policy",
+    extractCalendarItems: createExpirationCalendarExtractor({
+      fieldKey: "expirationDate",
+    }),
     kind: INSURANCE_POLICY_DOCUMENT_KIND,
     label: "insurance policy",
     project: structuredFieldsProjector(

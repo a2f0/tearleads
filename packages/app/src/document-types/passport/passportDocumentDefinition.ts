@@ -5,6 +5,7 @@ import {
   type ValidatedDocumentFields,
 } from "@tearleads/client-sdk";
 import { BookOpenUserIcon } from "../../components/icons/themedIcons";
+import { createExpirationCalendarExtractor } from "../shared/documentCalendarExtractors";
 import {
   addDateOnlyFormatIssue,
   structuredFieldsProjector,
@@ -50,6 +51,9 @@ export const passportDocumentProjectorDefinition: AppDocumentProjectorDefinition
   {
     createIcon: BookOpenUserIcon,
     createLabel: "Passport",
+    extractCalendarItems: createExpirationCalendarExtractor({
+      fieldKey: "expirationDate",
+    }),
     kind: PASSPORT_DOCUMENT_KIND,
     label: "passport",
     project: structuredFieldsProjector(

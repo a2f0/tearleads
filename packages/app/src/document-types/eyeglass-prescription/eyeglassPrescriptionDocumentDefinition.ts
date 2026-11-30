@@ -4,6 +4,7 @@ import {
   type StoredDocumentKind,
 } from "@tearleads/client-sdk";
 import { EyeglassesIcon } from "../../components/icons/themedIcons";
+import { createExpirationCalendarExtractor } from "../shared/documentCalendarExtractors";
 import {
   addDateOnlyFormatIssue,
   addDateOrderIssue,
@@ -58,6 +59,9 @@ export const eyeglassPrescriptionDocumentProjectorDefinition: AppDocumentProject
   {
     createIcon: EyeglassesIcon,
     createLabel: "Eyeglass Prescription",
+    extractCalendarItems: createExpirationCalendarExtractor({
+      fieldKey: "expirationDate",
+    }),
     kind: EYEGLASS_PRESCRIPTION_DOCUMENT_KIND,
     label: "eyeglass prescription",
     project: structuredFieldsProjector(
