@@ -53,16 +53,17 @@ bun run soft-reset both --apply --confirm "RESET staging AND prod APPLICATION DA
 ```
 
 No arguments, help, preview, and `--audit` load no credentials and call no
-providers (`--audit` validates append-only API/SQLite migration ledgers, strict
-backup-version refusal, absence of OpenAPI compatibility ignore files or
-Terraform overrides, and absence of active reset locks). Apply requires the
-exact tier and confirmation phrase; `both` completes `staging` through restored
-service before starting `prod`. Run from a clean checkout merged into
-`origin/main` (checked when `origin` is configured) with dependencies installed.
-The source commit, tracked/untracked status, and absence of `postgres`/`storage`/`edge`/`website`
-overrides are checked before and after every phase. Coordinate exclusive
-provider access: the local lock does not serialize other machines or unrelated
-operator commands.
+providers (`--audit` checks journaled API Drizzle and contiguous client SQLite
+migration ledgers, strict backup-version refusal, absence of OpenAPI
+compatibility ignore files or Terraform overrides, and absence of active reset
+locks). Apply requires the exact tier and confirmation phrase; there is no
+default production tier, force flag, automatic retry, or resume mode, and `both`
+completes `staging` through restored service before starting `prod`. Run from a
+clean checkout merged into `origin/main` (checked when `origin` is configured)
+with dependencies installed. The source commit, tracked/untracked status, and
+absence of `postgres`/`storage`/`edge`/`website` overrides are checked before
+and after every phase. Coordinate exclusive provider access: the local lock does
+not serialize other machines or unrelated operator commands.
 
 ### Prerequisites and ordering
 
@@ -233,7 +234,9 @@ Merging the format change does not perform or authorize a deployed-data reset.
 ## Preflight before downtime
 
 `bun run soft-reset` automates the application preflight, mode-0700 run record,
-and per-tier lock; when native/desktop releases are in scope, also check:
+and per-tier lock. For manual recovery or native/desktop release phases, use a
+new private `RUN_DIR` (`umask 077`) and lock identifying the active reset, never
+sourcing an old run's helper or applying an old destruction plan. Check:
 
 - Clean merged source, `bun run soft-reset --audit`, `ship-pr` skill, pinned
   tooling from [`.mise.toml`](../../../.mise.toml), and release prerequisites in
@@ -241,14 +244,16 @@ and per-tier lock; when native/desktop releases are in scope, also check:
 - Authenticated
   [Terraform state backend](../infrastructure.md#infrastructure-lifecycle),
   Cloudflare, and PlanetScale access without printing tokens.
-- Current database branch ID, blob/multipart counts, download manifests/store
-  numbers, and relevant external [billing state](../billing/revenuecat-billing.md).
+- Current database branch ID, migration connection (held privately until the old
+  database is removed), blob/multipart counts, download manifests/store numbers,
+  and relevant external [billing state](../billing/revenuecat-billing.md).
 - Old API/app/demo/site health (distinguishing pre-existing outages) and
   inspected saved deletion plans refreshed whenever source or live state changes.
 
 Immediately before each destructive phase, report the tier, frozen source SHA,
 database branch ID, exact bucket name, and saved plan, rechecking against live
-readback and authorized scope. Do not create or restore a data backup
+provider/state readback and authorized scope. If they differ, stop and resolve
+the specific discrepancy before deletion. Do not create or restore a data backup
 implicitly; retain Terraform state and private recovery records.
 
 ## Production destruction protections

@@ -105,7 +105,7 @@ test.each([
   30_000,
 );
 
-test("hygiene rejects broken SQLite migration ledgers, unledgered shims, and legacy backup fallbacks", () => {
+test("hygiene rejects broken SQLite ledgers, unledgered shims, and legacy backup fallbacks while tolerating comments and formatting", () => {
   const f = fixture();
   try {
     f.write(
@@ -116,12 +116,22 @@ export function assertLocalSchemaMigrations() {}`,
     );
     expect(() => checkResetHygiene(f.repo)).toThrow("expected 2");
 
+    // Comments mentioning version: 99 or migrate( must not false-positive.
     f.write(
       "packages/client-sdk/src/data/sqlite/migrations/localSchemaMigrations.ts",
       `export const LOCAL_SCHEMA_BASELINE: LocalSchemaStep = { name: "baseline", version: 1 };
-export const localSchemaMigrations = [{ name: "step_two", version: 2 }];
+export const localSchemaMigrations = [
+  // version: 99 in a comment
+  { name: "step_two", version: 2 },
+];
 export function assertLocalSchemaMigrations() {}`,
     );
+    f.write(
+      "packages/client-sdk/src/data/sqlite/schema/goodTable.ts",
+      "// migrate(execSql) in comment is ignored\nexport const table = {};",
+    );
+    expect(checkResetHygiene(f.repo).localSchemaVersion).toBe(2);
+
     f.write(
       "packages/client-sdk/src/data/sqlite/schema/badTable.ts",
       "export const table = { migrate(execSql: unknown) { return execSql; } };",
@@ -133,14 +143,35 @@ export function assertLocalSchemaMigrations() {}`,
       join(f.repo, "packages/client-sdk/src/data/sqlite/schema/badTable.ts"),
     );
 
+    // Multi-line wrapped !== guards pass when no legacy < comparison exists.
     f.write(
       "packages/app/src/providers/db/localBackupPayload.ts",
       `export const BACKUP_FORMAT_VERSION = 17;
-if (readProperty(payload, "version") < BACKUP_FORMAT_VERSION) {}`,
+if (
+  readProperty(
+    payload,
+    "version",
+  ) !== BACKUP_FORMAT_VERSION
+) { throw new Error("no"); }`,
     );
     f.write(
       "packages/app/src/providers/db/localBackupFormat.ts",
-      `if (readProperty(envelope, "version") !== BACKUP_FORMAT_VERSION) {}`,
+      `if (
+  readProperty(
+    envelope,
+    "version",
+  ) !== BACKUP_FORMAT_VERSION
+) { throw new Error("no"); }`,
+    );
+    expect(checkResetHygiene(f.repo).backupFormatVersion).toBe(17);
+
+    // Keeping the !== guard intact while adding a `< BACKUP_FORMAT_VERSION`
+    // legacy converter branch must still fail on the legacy comparison detector.
+    f.write(
+      "packages/app/src/providers/db/localBackupPayload.ts",
+      `export const BACKUP_FORMAT_VERSION = 17;
+if (readProperty(payload, "version") < BACKUP_FORMAT_VERSION) { convertLegacy(); }
+if (readProperty(payload, "version") !== BACKUP_FORMAT_VERSION) { throw new Error("no"); }`,
     );
     expect(() => checkResetHygiene(f.repo)).toThrow(
       "strictly refuse obsolete versions",
@@ -150,10 +181,16 @@ if (readProperty(payload, "version") < BACKUP_FORMAT_VERSION) {}`,
   }
 });
 
-test("unmerged commit on origin fails credentials and releases lock; merged commit succeeds", () => {
+test("missing origin/main or unmerged commit fails credentials and releases lock; merged commit writes summary only after success", () => {
   const f = fixture();
   const origin = join(f.root, "origin.git");
   const lock = join(f.home, ".local/state/tearleads-soft-reset/prod.lock");
+  const stateDir = join(f.home, ".local/state/tearleads-soft-reset");
+  const clearRuns = () => {
+    for (const entry of readdirSync(stateDir)) {
+      rmSync(join(stateDir, entry), { recursive: true, force: true });
+    }
+  };
   try {
     expect(
       Bun.spawnSync(["git", "init", "--bare", "--quiet", origin], {
@@ -166,6 +203,14 @@ test("unmerged commit on origin fails credentials and releases lock; merged comm
         env: f.env,
       }).exitCode,
     ).toBe(0);
+
+    // Remote configured without fetched origin/main fails cleanly in credentials.
+    const missingRef = f.run();
+    expect(missingRef.exitCode).toBe(1);
+    expect(missingRef.stderr.toString()).toContain("Missing origin/main ref");
+    expect(existsSync(lock)).toBe(false);
+    clearRuns();
+
     expect(
       Bun.spawnSync(
         [
@@ -187,7 +232,7 @@ test("unmerged commit on origin fails credentials and releases lock; merged comm
       }).exitCode,
     ).toBe(0);
 
-    // Create a local unmerged commit ahead of origin/main.
+    // Local unmerged commit ahead of origin/main fails in credentials.
     f.write("packages/website/package.json", '{"private":true}\n');
     commitAll(f.repo, f.env, "unmerged-local-commit");
 
@@ -196,8 +241,9 @@ test("unmerged commit on origin fails credentials and releases lock; merged comm
     expect(refused.stderr.toString()).toContain("merged into origin/main");
     expect(existsSync(join(f.root, "calls.jsonl"))).toBe(false);
     expect(existsSync(lock)).toBe(false);
+    clearRuns();
 
-    // Merge/push into origin/main and fetch; reset now succeeds and writes summaries.
+    // Push/fetch so HEAD is merged into origin/main.
     expect(
       Bun.spawnSync(
         [
@@ -219,10 +265,6 @@ test("unmerged commit on origin fails credentials and releases lock; merged comm
       }).exitCode,
     ).toBe(0);
 
-    const stateDir = join(f.home, ".local/state/tearleads-soft-reset");
-    for (const entry of readdirSync(stateDir)) {
-      rmSync(join(stateDir, entry), { recursive: true, force: true });
-    }
     const succeeded = f.run();
     expect(succeeded.exitCode, succeeded.stderr.toString()).toBe(0);
     const { dir } = f.records();
@@ -241,7 +283,7 @@ test("unmerged commit on origin fails credentials and releases lock; merged comm
   } finally {
     rmSync(f.root, { recursive: true, force: true });
   }
-}, 30_000);
+}, 35_000);
 
 test.each([
   ["maintenance-not-serving", "API maintenance response is not active"],
@@ -274,7 +316,42 @@ test.each([
   30_000,
 );
 
-test("both mode completes staging before prod and stops before prod when staging fails", () => {
+test("both mode pre-checks prod lock before staging, completes staging before prod, and stops before prod when staging fails", () => {
+  const locked = fixture();
+  try {
+    mkdirSync(
+      join(locked.home, ".local/state/tearleads-soft-reset/prod.lock"),
+      { recursive: true, mode: 0o700 },
+    );
+    const auditBlocked = Bun.spawnSync(
+      [
+        process.execPath,
+        join(locked.repo, "scripts/deploy/softReset/softReset.ts"),
+        "--audit",
+      ],
+      { cwd: locked.repo, env: locked.env },
+    );
+    expect(auditBlocked.exitCode).toBe(1);
+    expect(auditBlocked.stderr.toString()).toContain("Reset lock exists");
+
+    const applyBlocked = Bun.spawnSync(
+      [
+        process.execPath,
+        join(locked.repo, "scripts/deploy/softReset/softReset.ts"),
+        "both",
+        "--apply",
+        "--confirm",
+        "RESET staging AND prod APPLICATION DATA",
+      ],
+      { cwd: locked.repo, env: locked.env },
+    );
+    expect(applyBlocked.exitCode).toBe(1);
+    expect(applyBlocked.stderr.toString()).toContain("prod.lock");
+    expect(existsSync(join(locked.root, "calls.jsonl"))).toBe(false);
+  } finally {
+    rmSync(locked.root, { recursive: true, force: true });
+  }
+
   const ok = fixture();
   try {
     writeFileSync(join(ok.root, "multi-tier"), "");
@@ -323,7 +400,13 @@ test("both mode completes staging before prod and stops before prod when staging
       { cwd: failed.repo, env: failed.env },
     );
     expect(result.exitCode).toBe(1);
-    expect(failed.calls().some((call) => call.includes("prod"))).toBe(false);
+    expect(
+      failed
+        .calls()
+        .some(
+          (call) => call[0] === "deployApiMaintenance.sh" && call[1] === "prod",
+        ),
+    ).toBe(false);
     expect(
       existsSync(
         join(failed.home, ".local/state/tearleads-soft-reset/staging.lock"),
@@ -339,20 +422,41 @@ test("both mode completes staging before prod and stops before prod when staging
   }
 }, 45_000);
 
-test("edge or website override is refused before cloud calls", () => {
-  const f = fixture();
-  try {
-    const override = join(
-      f.repo,
-      "terraform/stacks/prod/edge/foreign_override.tf",
-    );
-    mkdirSync(join(override, ".."), { recursive: true, mode: 0o700 });
-    writeFileSync(override, "foreign edge override");
-    const result = f.run();
-    expect(result.exitCode).toBe(1);
-    expect(result.stderr.toString()).toContain("Foreign edge override exists");
-    expect(existsSync(join(f.root, "calls.jsonl"))).toBe(false);
-  } finally {
-    rmSync(f.root, { recursive: true, force: true });
-  }
-}, 30_000);
+test.each(["edge", "website"] as const)(
+  "%s override is refused by both --audit and --apply before cloud calls",
+  (stack) => {
+    const f = fixture();
+    try {
+      const override = join(
+        f.repo,
+        `terraform/stacks/prod/${stack}/foreign_override.tf`,
+      );
+      mkdirSync(join(override, ".."), { recursive: true, mode: 0o700 });
+      writeFileSync(override, `foreign ${stack} override`);
+
+      const audit = Bun.spawnSync(
+        [
+          process.execPath,
+          join(f.repo, "scripts/deploy/softReset/softReset.ts"),
+          "prod",
+          "--audit",
+        ],
+        { cwd: f.repo, env: f.env },
+      );
+      expect(audit.exitCode).toBe(1);
+      expect(audit.stderr.toString()).toContain(
+        `Foreign ${stack} override exists`,
+      );
+
+      const result = f.run();
+      expect(result.exitCode).toBe(1);
+      expect(result.stderr.toString()).toContain(
+        `Foreign ${stack} override exists`,
+      );
+      expect(existsSync(join(f.root, "calls.jsonl"))).toBe(false);
+    } finally {
+      rmSync(f.root, { recursive: true, force: true });
+    }
+  },
+  30_000,
+);

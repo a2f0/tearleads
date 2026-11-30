@@ -45,9 +45,9 @@ inspection tasks.
 
 [`deploy/softReset/softReset.ts`](deploy/softReset/softReset.ts) is the
 web-only application reset: `bun run soft-reset` prints a harmless preview,
-`bun run soft-reset --audit` checks local compatibility/migration hygiene and
-active reset locks without cloud calls, and `bun run soft-reset --help` shows
-the explicit tier/confirmation syntax (`prod`, `staging`, or `both` in
+`bun run soft-reset --audit` checks local compatibility/migration-ledger hygiene
+and active reset locks without cloud calls, and `bun run soft-reset --help`
+shows the explicit tier/confirmation syntax (`prod`, `staging`, or `both` in
 staging-first order). An authorized apply recreates only the application
 PostgreSQL and blob R2 stacks, then deploys API, app/demo, and website. No
 mobile or desktop releases run. Read the

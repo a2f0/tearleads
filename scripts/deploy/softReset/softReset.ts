@@ -14,6 +14,7 @@ import {
   sameInventory,
 } from "./softResetChecks";
 import {
+  checkPreResetTiers,
   checkResetHygiene,
   printResetAudit,
   type ResetTier,
@@ -29,34 +30,36 @@ import {
 import type { InterruptPolicy } from "./softResetProcessState";
 import { LOCAL_ONLY_STEP, ResetRun, refuseOverrides } from "./softResetRuntime";
 
-async function preflight(run: ResetRun) {
-  const buildCheck = (mode: string) =>
+function parseCredentialsIdentity(output: string): Identity {
+  const { account, organization, domain } = parse(output);
+  if (
+    typeof account !== "string" ||
+    !account ||
+    typeof organization !== "string" ||
+    !organization ||
+    typeof domain !== "string" ||
+    !domain
+  )
+    throw new Error("Missing configured resource identity.");
+  return { account, organization, domain };
+}
+
+async function preflight(run: ResetRun, siblingTiers: readonly ResetTier[]) {
+  const buildCheck = (mode: string, tier: ResetTier = run.tier) =>
     run.exec(
-      [
-        "bash",
-        "scripts/deploy/softReset/softResetPreflight.sh",
-        run.tier,
-        mode,
-      ],
+      ["bash", "scripts/deploy/softReset/softResetPreflight.sh", tier, mode],
       mode === "api" ? "terraform-state" : "bounded-command",
     );
   const { identity, hygiene } = await run.step(LOCAL_ONLY_STEP, async () => {
     refuseOverrides(run);
+    for (const sibling of siblingTiers)
+      refuseOverrides({ root: run.root, tier: sibling });
     const hygiene = checkResetHygiene(run.root);
     await verifyMergedOriginHead(run);
-    const { account, organization, domain } = parse(
-      await buildCheck("credentials"),
-    );
-    if (
-      typeof account !== "string" ||
-      !account ||
-      typeof organization !== "string" ||
-      !organization ||
-      typeof domain !== "string" ||
-      !domain
-    )
-      throw new Error("Missing configured resource identity.");
-    return { identity: { account, organization, domain }, hygiene };
+    const identity = parseCredentialsIdentity(await buildCheck("credentials"));
+    for (const sibling of siblingTiers)
+      parseCredentialsIdentity(await buildCheck("credentials", sibling));
+    return { identity, hygiene };
   });
   const before = await run.step("inventory", async () => {
     const snapshot = await inventory(run, identity);
@@ -198,8 +201,11 @@ async function replaceDataStacks(
   return run.step("verify-fresh", () => verifyFresh(run, identity, before));
 }
 
-async function reset(run: ResetRun) {
-  const { identity, before, postgres, storage, hygiene } = await preflight(run);
+async function reset(run: ResetRun, siblingTiers: readonly ResetTier[]) {
+  const { identity, before, postgres, storage, hygiene } = await preflight(
+    run,
+    siblingTiers,
+  );
   const { helper } = commandHelpers(run);
   const managedCount = (changes: unknown) =>
     Array.isArray(changes)
@@ -240,17 +246,60 @@ async function reset(run: ResetRun) {
   await run.step("verify-public", async () => {
     sameInventory(after, await inventory(run, identity));
     await publicHealth(run, after.urls);
-    recordResetSummary(run, before, after, hygiene);
   });
+  return { before, after, hygiene };
 }
 
-async function runTierReset(root: string, tier: ResetTier): Promise<number> {
+type CliCommand =
+  | { readonly status: "preview" }
+  | { readonly status: "audit"; readonly tiers: readonly ResetTier[] }
+  | { readonly status: "apply"; readonly tiers: readonly ResetTier[] }
+  | { readonly status: "invalid" };
+
+function resolveTargetTiers(target: string | undefined): ResetTier[] | null {
+  if (target === "prod" || target === "staging") return [target];
+  if (target === "both") return ["staging", "prod"];
+  return null;
+}
+
+function parseCliArgs(args: readonly string[]): CliCommand {
+  const [target, mode, flag, phrase] = args;
+  const tiers = resolveTargetTiers(target);
+  if (args.length === 0) return { status: "preview" };
+  if (args.length === 1) {
+    if (target === "--help" || target === "-h" || tiers !== null)
+      return { status: "preview" };
+    if (target === "--audit")
+      return { status: "audit", tiers: ["staging", "prod"] };
+    return { status: "invalid" };
+  }
+  if (tiers === null) return { status: "invalid" };
+  if (args.length === 2 && mode === "--preview") return { status: "preview" };
+  if (args.length === 2 && mode === "--audit")
+    return { status: "audit", tiers };
+  const expected =
+    target === "both"
+      ? "RESET staging AND prod APPLICATION DATA"
+      : `RESET ${target} APPLICATION DATA`;
+  return args.length === 4 &&
+    mode === "--apply" &&
+    flag === "--confirm" &&
+    phrase === expected
+    ? { status: "apply", tiers }
+    : { status: "invalid" };
+}
+
+async function runTierReset(
+  root: string,
+  tier: ResetTier,
+  pinnedSha: string,
+  siblingTiers: readonly ResetTier[],
+): Promise<{ readonly code: number; readonly sha: string }> {
   let run: ResetRun | undefined;
-  let success = false;
+  let completion: Awaited<ReturnType<typeof reset>> | undefined;
   try {
-    run = new ResetRun(root, tier);
-    await reset(run);
-    success = true;
+    run = new ResetRun(root, tier, pinnedSha);
+    completion = await reset(run, siblingTiers);
   } catch (error) {
     // Provider stdout/stderr and parse errors stay private, never interpolate
     // their bodies into terminal diagnostics.
@@ -262,67 +311,59 @@ async function runTierReset(root: string, tier: ResetTier): Promise<number> {
           : "Reset failed.",
     );
   }
-  return run ? await run.finish(success) : 1;
+  const code = run ? await run.finish(completion !== undefined) : 1;
+  if (code === 0 && run && completion) {
+    recordResetSummary(
+      run,
+      completion.before,
+      completion.after,
+      completion.hygiene,
+    );
+  }
+  return { code, sha: run?.sourceSha ?? pinnedSha };
 }
 
 const root = resolve(import.meta.dir, "../../..");
-const args = process.argv.slice(2);
-const target = args[0];
-const validTarget =
-  target === "prod" || target === "staging" || target === "both";
-const preview =
-  args.length === 0 ||
-  (args.length === 1 && ["--help", "-h"].includes(target ?? "")) ||
-  (validTarget &&
-    (args.length === 1 || (args.length === 2 && args[1] === "--preview")));
-const audit =
-  (args.length === 1 && target === "--audit") ||
-  (validTarget && args.length === 2 && args[1] === "--audit");
-const expectedConfirmation =
-  target === "both"
-    ? "RESET staging AND prod APPLICATION DATA"
-    : target === "prod" || target === "staging"
-      ? `RESET ${target} APPLICATION DATA`
-      : null;
-const apply =
-  expectedConfirmation !== null &&
-  args.length === 4 &&
-  args[1] === "--apply" &&
-  args[2] === "--confirm" &&
-  args[3] === expectedConfirmation;
-
-if (!preview && !audit && !apply) {
-  console.error(
-    'Invalid authorization: use bun run soft-reset <prod|staging> --apply --confirm "RESET <tier> APPLICATION DATA" (or both with "RESET staging AND prod APPLICATION DATA").',
-  );
-  process.exit(1);
-}
-if (audit) {
-  const tiers: ResetTier[] =
-    target === "prod" || target === "staging" ? [target] : ["staging", "prod"];
-  try {
-    printResetAudit(root, tiers);
-  } catch (error) {
-    console.error(error instanceof Error ? error.message : "Audit failed.");
-    process.exitCode = 1;
-  }
-} else if (apply && validTarget) {
-  const tiers: ResetTier[] = target === "both" ? ["staging", "prod"] : [target];
-  for (const tier of tiers) {
-    const code = await runTierReset(root, tier);
-    if (code !== 0) {
-      process.exitCode = code;
-      break;
+const cli = parseCliArgs(process.argv.slice(2));
+switch (cli.status) {
+  case "audit":
+    try {
+      printResetAudit(root, cli.tiers);
+    } catch (error) {
+      console.error(error instanceof Error ? error.message : "Audit failed.");
+      process.exitCode = 1;
     }
-  }
-} else
-  console.log(`PREVIEW — no credentials loaded and no cloud calls.
+    break;
+  case "apply":
+    if (cli.tiers.length > 1) {
+      try {
+        checkPreResetTiers(root, cli.tiers);
+      } catch (error) {
+        console.error(error instanceof Error ? error.message : "Reset failed.");
+        process.exit(1);
+      }
+    }
+    {
+      let pinnedSha = "";
+      for (const [index, tier] of cli.tiers.entries()) {
+        const siblings = cli.tiers.slice(index + 1);
+        const result = await runTierReset(root, tier, pinnedSha, siblings);
+        if (result.code !== 0) {
+          process.exitCode = result.code;
+          break;
+        }
+        pinnedSha = result.sha;
+      }
+    }
+    break;
+  case "preview":
+    console.log(`PREVIEW — no credentials loaded and no cloud calls.
 Usage: bun run soft-reset [prod|staging|both] [--preview]
        bun run soft-reset [prod|staging|both] --audit
        bun run soft-reset <prod|staging> --apply --confirm "RESET <tier> APPLICATION DATA"
        bun run soft-reset both --apply --confirm "RESET staging AND prod APPLICATION DATA"
 
-Audit compatibility hygiene, append-only API/SQLite migrations, and overrides.
+Audit compatibility hygiene, journaled API/SQLite migrations, and overrides.
 Require a clean merged revision when origin is configured; verify identities/plans.
 Deploy API maintenance in place, enforce its 930-second drain, and verify 503/DNS.
 Drop owned application objects; recreate PostgreSQL and application blob R2.
@@ -330,5 +371,12 @@ Deploy API (migrations), verify schema/empty data, deploy app/demo and website.
 Verify public health without creating accounts. Record step, plan, and reset summaries.
 When resetting both tiers, staging completes through restored service before prod starts.
 No native mobile/desktop builds or releases. Hostnames and downloads stay intact.
-A credentials failure releases the lock; fix it and rerun. Later failures
+A credentials failure releases the lock; fix it and rerun that tier. Later failures
 preserve a blocking lock; recovery is manual, never a blind rerun.`);
+    break;
+  case "invalid":
+    console.error(
+      'Invalid authorization: use bun run soft-reset <prod|staging> --apply --confirm "RESET <tier> APPLICATION DATA" (or both with "RESET staging AND prod APPLICATION DATA").',
+    );
+    process.exit(1);
+}

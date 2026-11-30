@@ -43,14 +43,14 @@ reviewing this skill does not request a reset.
 ## Workflow
 
 1. **Inventory and preflight.** Run `bun run soft-reset [prod|staging|both] --audit`
-   to verify append-only API Drizzle (`0000_greenfield_baseline` onward) and
-   client SQLite migration ledgers, strict backup-version refusal, absence of
-   temporary OpenAPI compatibility ignore files or foreign Terraform overrides,
-   and absence of active `~/.local/state/tearleads-soft-reset/*.lock` locks.
-   Capture release manifests, store build numbers, signing, Docker, and store
-   access before downtime when native/desktop releases are in scope. Resolve
-   concrete blockers (such as stale screenshot provenance via `take-screenshots`)
-   before destroying a healthy environment.
+   to verify journaled API Drizzle (`0000_greenfield_baseline` onward) and
+   contiguous client SQLite migration ledgers, strict backup-version refusal,
+   absence of temporary OpenAPI compatibility ignore files or foreign Terraform
+   overrides, and absence of active `~/.local/state/tearleads-soft-reset/*.lock`
+   locks. Capture release manifests, store build numbers, signing, Docker, and
+   store access before downtime when native/desktop releases are in scope.
+   Resolve concrete blockers (such as stale screenshot provenance via
+   `take-screenshots`) before destroying a healthy environment.
 2. **Scrub and ship.** A greenfield reset is an opportunity to delete transitional
    compatibility scaffolding while data is being wiped anyway. Audit callers and
    tests across these named targets and gut what is no longer earned:
@@ -72,8 +72,9 @@ reviewing this skill does not request a reset.
    - **Backup, keyring, and local-storage bridges:** remove pre-current
      `BACKUP_FORMAT_VERSION` converters, obsolete column bridges in
      `packages/app/src/providers/db/` (`securityAnchorBackupMerge.ts` and sibling
-     validators), legacy OPFS/IndexedDB/keyring key fallbacks, and retired
-     key-package import aliases.
+     validators, bumping `BACKUP_FORMAT_VERSION` whenever retiring an older
+     local-schema backup shape), legacy OPFS/IndexedDB/keyring key fallbacks,
+     and retired key-package import aliases.
    - **SDK, app, and Worker rollout flags:** prune pass-through re-export shims,
      deprecated `TearleadsOptions` or root barrel exports (updating public SDK
      docs in lockstep), and one-off rollout Worker defines or env toggles.
@@ -138,9 +139,10 @@ credentials into the skill. Delete temporary release scratchpad records once
 the work ships.
 
 A `soft-reset` failure in `credentials` makes no cloud calls and releases its
-lock automatically; fix the reported issue and rerun. Any later failure or
-interruption preserves `~/.local/state/tearleads-soft-reset/<tier>.lock` and
-`private/` logs with no rollback: inspect live state per the infrastructure
+lock automatically; fix the reported issue and rerun that tier only. Any later
+failure or interruption preserves
+`~/.local/state/tearleads-soft-reset/<tier>.lock` and `private/` logs with no
+rollback: inspect live state per the infrastructure
 runbook and recover manually rather than blindly rerunning destructive steps.
 Continue independent authorized release work while an external store step is
 pending. Report any credential, permission, or provider failure with the exact

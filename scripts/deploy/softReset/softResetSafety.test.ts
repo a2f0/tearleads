@@ -226,6 +226,7 @@ test("changed inventory at verify-public refuses success and retains recovery st
     expect(existsSync(join(f.root, "website-deployed"))).toBe(true);
     expect(f.calls().filter((call) => call[0] === "curl")).toHaveLength(8);
     expect(existsSync(join(f.records().dir, "private"))).toBe(true);
+    expect(existsSync(join(f.records().dir, "summary.json"))).toBe(false);
     expect(
       existsSync(join(f.home, ".local/state/tearleads-soft-reset/prod.lock")),
     ).toBe(true);

@@ -10,7 +10,7 @@ export const RESET_SCRUB_TARGETS = [
   "OpenAPI & wire shims: temporary openApiCompatibilityErrors.ignore/openApiCustomCompatibility.ignore entries, rollout-only optional fields, and dual-version routes/validators.",
   "Dual readers/writers: legacy envelope, header, cursor, WS frame, rotation-baseline, or blob-stage fallback decoders across API and client-sdk (keep assertExactKeys refusal).",
   "Transitional schema paths: app host-table SqlTableSchema.migrate shims for pre-reset projections and nullable-for-rollout API columns (drop via new append-only migrations; never collapse shipped ledgers).",
-  "Backup, keyring & storage bridges: pre-current BACKUP_FORMAT_VERSION converters, stale security-anchor backup column shims, legacy OPFS/IndexedDB/keyring key fallbacks, and old key-package aliases.",
+  "Backup, keyring & storage bridges: pre-current BACKUP_FORMAT_VERSION converters, stale securityAnchorBackupMerge.ts bridges (bump BACKUP_FORMAT_VERSION when retiring an older local-schema shape), legacy OPFS/IndexedDB/keyring key fallbacks, and old key-package aliases.",
   "SDK, app & Worker flags: pass-through re-export shims, deprecated TearleadsOptions/public exports, and one-off rollout defines or env toggles.",
   "Deploy, CLI & release aliases: retired CLI/deploy flag aliases, obsolete desktop updater/manifest channel aliases, and leftover migration-backfill scripts.",
   "Legacy-acceptance fixtures: tests that assert converting or accepting retired formats (preserve negative tests proving strict refusal of obsolete shapes).",
@@ -25,6 +25,13 @@ export interface ResetHygiene {
   readonly schema: ResetSchema;
   readonly localSchemaVersion: number | null;
   readonly backupFormatVersion: number | null;
+}
+
+function stripComments(source: string): string {
+  return source.replace(
+    /"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|`(?:\\.|[^`\\])*`|\/\/[^\n]*|\/\*[\s\S]*?\*\//g,
+    (token) => (token.startsWith("/") ? " " : token),
+  );
 }
 
 function checkOpenApiIgnores(root: string) {
@@ -47,7 +54,9 @@ function checkSdkSchemaMigrateShims(root: string) {
       entry.name.includes(".test.")
     )
       continue;
-    const content = readFileSync(join(schemaDir, entry.name), "utf8");
+    const content = stripComments(
+      readFileSync(join(schemaDir, entry.name), "utf8"),
+    );
     if (/\bmigrate\s*[:(]/.test(content)) {
       throw new Error(
         `Unledgered SQLite table migrate shim in ${entry.name}; use localSchemaMigrations.`,
@@ -62,9 +71,9 @@ function checkLocalSchemaMigrations(root: string): number | null {
     "packages/client-sdk/src/data/sqlite/migrations/localSchemaMigrations.ts",
   );
   if (!existsSync(migrationsFile)) return null;
-  const source = readFileSync(migrationsFile, "utf8");
+  const source = stripComments(readFileSync(migrationsFile, "utf8"));
   if (
-    !/export const LOCAL_SCHEMA_BASELINE:\s*LocalSchemaStep\s*=\s*\{\s*name:\s*"baseline",\s*version:\s*1,?\s*\}/s.test(
+    !/export\s+const\s+LOCAL_SCHEMA_BASELINE\s*:\s*LocalSchemaStep\s*=\s*\{\s*name\s*:\s*"baseline"\s*,\s*version\s*:\s*1\s*,?\s*\}/.test(
       source,
     )
   ) {
@@ -78,10 +87,10 @@ function checkLocalSchemaMigrations(root: string): number | null {
     throw new Error("Malformed client SQLite migration registry.");
   }
   const versions = [
-    ...source.slice(start, end).matchAll(/\bversion:\s*(\d+)\b/g),
+    ...source.slice(start, end).matchAll(/\bversion\s*:\s*(\d+)\b/g),
   ].map((match) => Number(match[1]));
   if (versions.length === 0) {
-    throw new Error("Client SQLite migrations must remain append-only.");
+    throw new Error("Client SQLite migrations must remain non-empty.");
   }
   for (const [index, version] of versions.entries()) {
     const expected = index + 2;
@@ -108,26 +117,30 @@ function checkBackupFormatGuard(root: string): number | null {
   if (!existsSync(formatFile)) {
     throw new Error("Missing localBackupFormat.ts alongside backup payload.");
   }
-  const payloadSource = readFileSync(payloadFile, "utf8");
-  const formatSource = readFileSync(formatFile, "utf8");
+  const payloadSource = stripComments(readFileSync(payloadFile, "utf8"));
+  const formatSource = stripComments(readFileSync(formatFile, "utf8"));
   const match = payloadSource.match(
-    /export const BACKUP_FORMAT_VERSION\s*=\s*(\d+)\s*;/,
+    /export\s+const\s+BACKUP_FORMAT_VERSION\s*=\s*(\d+)\s*;/,
   );
   const version = match ? Number(match[1]) : Number.NaN;
   if (!Number.isSafeInteger(version) || version < 17) {
     throw new Error("Invalid or downgraded BACKUP_FORMAT_VERSION.");
   }
-  if (
-    !payloadSource.includes(
-      'readProperty(payload, "version") !== BACKUP_FORMAT_VERSION',
-    ) ||
-    !formatSource.includes(
-      'readProperty(envelope, "version") !== BACKUP_FORMAT_VERSION',
-    ) ||
-    /version["')]?\s*<\s*BACKUP_FORMAT_VERSION/.test(
-      `${payloadSource}\n${formatSource}`,
-    )
-  ) {
+  const strictPayloadRefusal =
+    /readProperty\s*\(\s*payload\s*,\s*"version"\s*,?\s*\)\s*!==\s*BACKUP_FORMAT_VERSION/.test(
+      payloadSource,
+    );
+  const strictEnvelopeRefusal =
+    /readProperty\s*\(\s*envelope\s*,\s*"version"\s*,?\s*\)\s*!==\s*BACKUP_FORMAT_VERSION/.test(
+      formatSource,
+    );
+  const combined = `${payloadSource}\n${formatSource}`;
+  const legacyComparison =
+    /\bversion["')\s,]*<=?\s*BACKUP_FORMAT_VERSION\b/.test(combined) ||
+    /\bBACKUP_FORMAT_VERSION\s*>=?\s*(?:readProperty\s*\([^)]*"version"\s*,?\s*\)|[A-Za-z0-9_$.]+\.version)\b/.test(
+      combined,
+    );
+  if (!strictPayloadRefusal || !strictEnvelopeRefusal || legacyComparison) {
     throw new Error(
       "Local backup format must strictly refuse obsolete versions without legacy conversion.",
     );
@@ -143,6 +156,27 @@ export function checkResetHygiene(root: string): ResetHygiene {
   return { schema, localSchemaVersion, backupFormatVersion };
 }
 
+export function checkPreResetTiers(
+  root: string,
+  tiers: readonly ResetTier[],
+): ResetHygiene {
+  for (const tier of tiers) refuseOverrides({ root, tier });
+  const hygiene = checkResetHygiene(root);
+  const stateBase = join(homedir(), ".local/state/tearleads-soft-reset");
+  const activeLocks = tiers.filter((tier) =>
+    Boolean(
+      lstatSync(join(stateBase, `${tier}.lock`), { throwIfNoEntry: false }),
+    ),
+  );
+  if (activeLocks.length > 0) {
+    const firstLock = join(stateBase, `${activeLocks[0]}.lock`);
+    throw new Error(
+      `Reset lock exists: ${firstLock}. Investigate the owning run; never blindly rerun.`,
+    );
+  }
+  return hygiene;
+}
+
 export async function verifyMergedOriginHead(run: ResetRun) {
   const remotes = (
     await run.exec(
@@ -153,67 +187,47 @@ export async function verifyMergedOriginHead(run: ResetRun) {
     .split("\n")
     .filter(Boolean);
   if (!remotes.includes("origin")) return;
-  try {
-    await run.exec(
-      [
-        "git",
-        "-c",
-        "core.fsmonitor=false",
-        "rev-parse",
-        "--verify",
-        "refs/remotes/origin/main^{commit}",
-      ],
-      "bounded-command",
-    );
-  } catch (error) {
-    if (error instanceof Error && error.message.startsWith("git failed;")) {
-      throw new Error(
-        "Missing origin/main ref; fetch origin before resetting.",
-      );
-    }
-    throw error;
+  const originMain = await run.exec(
+    [
+      "git",
+      "-c",
+      "core.fsmonitor=false",
+      "for-each-ref",
+      "--format=%(objectname)",
+      "refs/remotes/origin/main",
+    ],
+    "bounded-command",
+  );
+  if (!/^[a-f0-9]{40}$/.test(originMain)) {
+    throw new Error("Missing origin/main ref; fetch origin before resetting.");
   }
-  try {
+  const aheadCount = Number(
     await run.exec(
       [
         "git",
         "-c",
         "core.fsmonitor=false",
-        "merge-base",
-        "--is-ancestor",
+        "rev-list",
+        "--count",
         "HEAD",
-        "refs/remotes/origin/main",
+        "^refs/remotes/origin/main",
       ],
       "bounded-command",
+    ),
+  );
+  if (!Number.isSafeInteger(aheadCount) || aheadCount !== 0) {
+    throw new Error(
+      "Reset commit must be merged into origin/main before teardown.",
     );
-  } catch (error) {
-    if (error instanceof Error && error.message.startsWith("git failed;")) {
-      throw new Error(
-        "Reset commit must be merged into origin/main before teardown.",
-      );
-    }
-    throw error;
   }
 }
 
 export function printResetAudit(root: string, tiers: readonly ResetTier[]) {
-  for (const tier of tiers) refuseOverrides({ root, tier });
-  const hygiene = checkResetHygiene(root);
-  const stateBase = join(homedir(), ".local/state/tearleads-soft-reset");
-  const activeLocks = tiers.filter((tier) =>
-    Boolean(
-      lstatSync(join(stateBase, `${tier}.lock`), { throwIfNoEntry: false }),
-    ),
-  );
-  if (activeLocks.length > 0) {
-    throw new Error(
-      `Active reset lock exists for ${activeLocks.join(", ")} under ${stateBase}; inspect the owning run before resetting.`,
-    );
-  }
+  const hygiene = checkPreResetTiers(root, tiers);
   console.log(`AUDIT — local reset & compatibility hygiene passed (no cloud calls).
 Tiers checked: ${tiers.join(", ")}
-API migrations: ${hygiene.schema.migrations.length} append-only entries from 0000_greenfield_baseline (${hygiene.schema.names.length} public tables)
-Client SQLite ledger: ${hygiene.localSchemaVersion === null ? "not present in checkout" : `version ${hygiene.localSchemaVersion} (append-only from baseline v1)`}
+API migrations: ${hygiene.schema.migrations.length} journaled entries from 0000_greenfield_baseline (${hygiene.schema.names.length} public tables)
+Client SQLite ledger: ${hygiene.localSchemaVersion === null ? "not present in checkout" : `version ${hygiene.localSchemaVersion} (contiguous steps from baseline v1)`}
 Local backup format: ${hygiene.backupFormatVersion === null ? "not present in checkout" : `v${hygiene.backupFormatVersion} (strict refusal of older backups)`}
 OpenAPI flag-day ignores: none
 Terraform overrides: none

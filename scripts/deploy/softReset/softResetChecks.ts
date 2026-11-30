@@ -29,7 +29,7 @@ export async function inventory(run: ResetRun, identity: Identity) {
     database.branch !== "main" ||
     database.organization !== identity.organization ||
     typeof database.branch_id !== "string" ||
-    !database.branch_id ||
+    !/^[A-Za-z0-9_-]{1,64}$/.test(database.branch_id) ||
     bucket.name !== `tearleads-blobs-${run.tier}` ||
     bucket.account_id !== identity.account
   )
@@ -119,25 +119,36 @@ export function bindConnection(snapshot: Inventory, plan: ProviderRecord) {
   }
 }
 
-export async function publicHealth(run: ResetRun, urls: string[]) {
+export async function publicHealth(
+  run: ResetRun,
+  urls: string[],
+  maxAttempts = 1,
+) {
   for (const url of urls) {
-    const code = await run.exec(
-      [
-        "curl",
-        "--silent",
-        "--show-error",
-        "--max-time",
-        "20",
-        "--output",
-        "/dev/null",
-        "--write-out",
-        "%{http_code}",
-        `${url}/`,
-      ],
-      "bounded-command",
-    );
-    if (code !== "200")
-      throw new Error("Public health check did not return HTTP 200.");
+    let ok = false;
+    for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+      const code = await run.exec(
+        [
+          "curl",
+          "--silent",
+          "--show-error",
+          "--max-time",
+          "20",
+          "--output",
+          "/dev/null",
+          "--write-out",
+          "%{http_code}",
+          `${url}/`,
+        ],
+        "bounded-command",
+      );
+      if (code === "200") {
+        ok = true;
+        break;
+      }
+      if (attempt < maxAttempts) await Bun.sleep(250);
+    }
+    if (!ok) throw new Error("Public health check did not return HTTP 200.");
   }
 }
 
@@ -171,7 +182,7 @@ export async function maintenanceHealth(run: ResetRun, urls: string[]) {
       "API maintenance response is not active or hostname did not resolve.",
     );
   }
-  await publicHealth(run, otherUrls);
+  await publicHealth(run, otherUrls, 3);
 }
 
 export function recordPlanSummary(

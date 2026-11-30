@@ -194,6 +194,12 @@ test("apply requires an explicit tier and exact destructive confirmation", () =>
     ["prod", "--apply", "--confirm", "RESET staging APPLICATION DATA"],
     ["prod", "--apply", "--preview"],
     ["prod", "--unknown"],
+    ["both", "--apply"],
+    ["both", "--apply", "--confirm", "RESET both APPLICATION DATA"],
+    ["both", "--apply", "--confirm", "RESET staging APPLICATION DATA"],
+    ["both", "--apply", "--confirm", "RESET prod APPLICATION DATA"],
+    ["both", "--apply", "--preview"],
+    ["--audit", "--apply"],
   ]) {
     const result = Bun.spawnSync([process.execPath, command, ...args], {
       env: {
