@@ -234,6 +234,20 @@ export interface EpochBaselineRow {
   readonly peakRssDeltaMiB: number;
 }
 
+export interface EpochHydrationRow {
+  readonly folders: number;
+  readonly documents: number;
+  readonly medianRequests: number;
+  readonly medianSerialRequests: number;
+  readonly medianTotalMs: number;
+  readonly medianListMs: number;
+  readonly medianMetadataMs: number;
+  readonly medianResponseBytes: number;
+  readonly medianPgStatements: number;
+  readonly medianPgBytesReturned: number;
+  readonly medianLocalStatements: number;
+}
+
 export interface EpochSnapshot {
   readonly schemaVersion: typeof EPOCH_SCHEMA_VERSION;
   readonly epoch: number;
@@ -255,4 +269,5 @@ export interface EpochSnapshot {
   readonly realtime?: readonly EpochRealtimeRow[];
   readonly rotations?: readonly EpochRotationRow[];
   readonly baselines?: readonly EpochBaselineRow[];
+  readonly hydration?: readonly EpochHydrationRow[];
 }

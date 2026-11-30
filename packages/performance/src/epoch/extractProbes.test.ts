@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { extractInventoryMetrics } from "./extract";
 import {
   extractBaselineMetrics,
+  extractHydrationMetrics,
   extractPlansMetrics,
   extractRealtimeMetrics,
   extractReloadMetrics,
@@ -220,6 +221,49 @@ describe("extractInventoryMetrics and probe extractors", () => {
     expect((await extractBaselineMetrics(basePath))[0]?.peakRssDeltaMiB).toBe(
       42.3,
     );
+
+    const hydPath = join(dir, "hyd.json");
+    await writeFile(
+      hydPath,
+      JSON.stringify({
+        scenario: "cold-folder-hydration",
+        status: "complete",
+        summary: [
+          {
+            folders: 54,
+            medianRequests: 179,
+            medianSerialRequests: 57,
+            medianTotalMs: 24203.5,
+            medianListMs: 11564,
+            medianMetadataMs: 11955,
+            medianResponseBytes: 2453317,
+            medianStatements: 3940.5,
+            medianLocalStatements: 8163,
+          },
+        ],
+        measurements: [
+          {
+            folders: 54,
+            database: { bytesReturned: 31210804 },
+          },
+        ],
+      }),
+    );
+    expect(await extractHydrationMetrics(hydPath)).toEqual([
+      {
+        folders: 54,
+        documents: 0,
+        medianRequests: 179,
+        medianSerialRequests: 57,
+        medianTotalMs: 24203.5,
+        medianListMs: 11564,
+        medianMetadataMs: 11955,
+        medianResponseBytes: 2453317,
+        medianPgStatements: 3940.5,
+        medianPgBytesReturned: 31210804,
+        medianLocalStatements: 8163,
+      },
+    ]);
   });
 
   test("rejects incomplete or malformed probe reports", async () => {

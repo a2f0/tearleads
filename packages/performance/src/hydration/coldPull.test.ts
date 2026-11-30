@@ -97,6 +97,23 @@ test("a partial tree is refused, not measured", async () => {
       ],
     }),
   ).rejects.toThrow("1 folders did not load: 403 forbidden");
+  await expect(
+    assertWholeTree({
+      ...wholeTree,
+      expectedDocuments: 4,
+      discoveredNotes: 2,
+    }),
+  ).rejects.toThrow("The new device discovered 2 notes, not 4.");
+  await expect(
+    assertWholeTree({
+      ...wholeTree,
+      expectedDocuments: 2,
+      discoveredNotes: 2,
+      listPendingDownloads: async () => [
+        { objectKind: "document", lastError: null },
+      ],
+    }),
+  ).rejects.toThrow("1 documents did not finish downloading: still queued");
 });
 
 /** A device whose pull the test scripts, over a database that counts its cleanup. */
@@ -187,6 +204,7 @@ test("a pull reports the device's tree, requests and local statements, then clea
   const { counts, attribution, services } = fakeDevice();
   const outcome = await coldPull(pullInput, services);
   expect(outcome.folders).toBe(3);
+  expect(outcome.documents).toBe(0);
   expect(outcome.requests).toBe(2);
   expect(outcome.byRoute.map(({ route, count }) => ({ route, count }))).toEqual(
     [
@@ -260,10 +278,11 @@ test("a pull that cannot be trusted is refused and still cleans up", async () =>
   }
 });
 
-test("a pull's time limit grows with its folders and the latency", () => {
+test("a pull's time limit grows with its folders, documents, and latency", () => {
   const local = pullTimeoutMs(200, 0);
   expect(local).toBe(30 * 60_000);
   // Every request the pull could send, held for the latency in series.
   expect(pullTimeoutMs(200, 5_000) - local).toBe(200 * 4 * 5_000);
   expect(pullTimeoutMs(10_000, 300) - local).toBe(10_000 * 4 * 300);
+  expect(pullTimeoutMs(54, 300, 100) - local).toBe(154 * 4 * 300);
 });

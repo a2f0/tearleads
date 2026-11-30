@@ -29,6 +29,7 @@ import {
 import {
   parseBaselinesSection,
   parseCanariesSection,
+  parseHydrationSection,
   parseInventorySection,
   parsePlansSection,
   parseRealtimeSection,
@@ -220,6 +221,7 @@ function parseOptionalSections(
   | "realtime"
   | "rotations"
   | "baselines"
+  | "hydration"
 > {
   const inventory = Reflect.get(obj, "inventory");
   const canaries = Reflect.get(obj, "canaries");
@@ -229,6 +231,7 @@ function parseOptionalSections(
   const realtime = Reflect.get(obj, "realtime");
   const rotations = Reflect.get(obj, "rotations");
   const baselines = Reflect.get(obj, "baselines");
+  const hydration = Reflect.get(obj, "hydration");
   return {
     ...(inventory !== undefined
       ? { inventory: parseInventorySection(inventory, path) }
@@ -251,6 +254,9 @@ function parseOptionalSections(
       : {}),
     ...(baselines !== undefined
       ? { baselines: parseBaselinesSection(baselines, path) }
+      : {}),
+    ...(hydration !== undefined
+      ? { hydration: parseHydrationSection(hydration, path) }
       : {}),
   };
 }

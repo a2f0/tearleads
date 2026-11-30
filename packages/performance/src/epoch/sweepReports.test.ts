@@ -30,7 +30,7 @@ function sweptReports(omit: readonly string[] = []): Record<string, string> {
   );
 }
 
-test("names all eight reports from a full sweep, a flag replacing one", async () => {
+test("names all nine reports from a full sweep, a flag replacing one", async () => {
   const sweep = await writeManifest({
     scenario: "measurement-sweep",
     reports: sweptReports(),
@@ -90,7 +90,7 @@ test("refuses a file that is not a manifest and a report it cannot name", async 
   ).rejects.toThrow(/'bogus'/);
 });
 
-test("record refuses a sweep of one suite instead of dropping seven dimensions", async () => {
+test("record refuses a sweep of one suite instead of dropping eight dimensions", async () => {
   const sweep = await writeManifest({
     scenario: "measurement-sweep",
     suites: [{ suite: "reload", status: "passed" }],
@@ -104,6 +104,6 @@ test("record refuses a sweep of one suite instead of dropping seven dimensions",
       { repoRoot: tempDirs[0] ?? "", resultsDir, print: () => {} },
     ),
   ).rejects.toThrow(
-    /no report for canaries, inventory, plans, scenarios, realtime, rotations, baselines/,
+    /no report for canaries, inventory, plans, scenarios, realtime, rotations, baselines, hydration/,
   );
 });

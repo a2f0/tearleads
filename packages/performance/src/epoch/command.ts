@@ -9,6 +9,7 @@ import { runAnnotateMode } from "./annotate";
 import { extractCanariesMetrics, extractInventoryMetrics } from "./extract";
 import {
   extractBaselineMetrics,
+  extractHydrationMetrics,
   extractPlansMetrics,
   extractRealtimeMetrics,
   extractReloadMetrics,
@@ -193,6 +194,7 @@ async function resolveProvenance(
     options.realtime,
     options.rotations,
     options.baselines,
+    options.hydration,
   ].filter((p): p is string => p !== undefined);
 
   const sources = await Promise.all(
@@ -231,6 +233,7 @@ async function buildSnapshot(
     realtime,
     rotations,
     baselines,
+    hydration,
   ] = await Promise.all([
     extractOptional(repoRoot, options.canaries, extractCanariesMetrics),
     extractOptional(repoRoot, options.inventory, extractInventoryMetrics),
@@ -240,6 +243,7 @@ async function buildSnapshot(
     extractOptional(repoRoot, options.realtime, extractRealtimeMetrics),
     extractOptional(repoRoot, options.rotations, extractRotationMetrics),
     extractOptional(repoRoot, options.baselines, extractBaselineMetrics),
+    extractOptional(repoRoot, options.hydration, extractHydrationMetrics),
   ]);
 
   const provenance = await resolveProvenance(options, repoRoot);
@@ -264,6 +268,7 @@ async function buildSnapshot(
     ...(realtime ? { realtime } : {}),
     ...(rotations ? { rotations } : {}),
     ...(baselines ? { baselines } : {}),
+    ...(hydration ? { hydration } : {}),
   };
 }
 
