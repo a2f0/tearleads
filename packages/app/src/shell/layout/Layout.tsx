@@ -13,6 +13,7 @@ import { APP_KEYBOARD_SHORTCUTS } from "../../components/mini-app/keyboard/appKe
 import type { AppHostConfig } from "../../host/AppHostConfig";
 import { MINI_APP_LAUNCHER } from "../../mini-apps/registry";
 import { MiniAppLauncherProvider } from "../../mini-apps/shared/launcher/miniAppLauncher";
+import { StartScreenProvider } from "../../navigation/StartScreenProvider";
 import { AppRuntimeProvider } from "../../providers/AppRuntimeProvider";
 import { DeveloperModeProvider } from "../../providers/developer-mode/DeveloperModeProvider";
 import {
@@ -180,27 +181,31 @@ export function Layout({ hostConfig }: LayoutProps) {
     <ThemeProvider themes={hostConfig.profile.themes}>
       <IconPackProvider>
         <WallpaperProvider>
-          <StartMenuPreferencesProvider
-            definition={MINI_APP_LAUNCHER}
-            storageKey="tearleads.startMenu.visibility"
-          >
-            <SystemTrayProvider
-              definition={TRAY_APPS}
-              storageKey={TRAY_DISABLED_APPS_STORAGE_KEY}
+          <StartScreenProvider>
+            <StartMenuPreferencesProvider
+              definition={MINI_APP_LAUNCHER}
+              storageKey="tearleads.startMenu.visibility"
             >
-              <KeyboardShortcutsProvider definition={APP_KEYBOARD_SHORTCUTS}>
-                <NavigationModeOverrideProvider
-                  storageKey={NAVIGATION_MODE_STORAGE_KEY}
-                >
-                  <DeveloperModeProvider>
-                    <AppFeatureFlagsProvider>
-                      <FeatureFlaggedWorkspaceLayout hostConfig={hostConfig} />
-                    </AppFeatureFlagsProvider>
-                  </DeveloperModeProvider>
-                </NavigationModeOverrideProvider>
-              </KeyboardShortcutsProvider>
-            </SystemTrayProvider>
-          </StartMenuPreferencesProvider>
+              <SystemTrayProvider
+                definition={TRAY_APPS}
+                storageKey={TRAY_DISABLED_APPS_STORAGE_KEY}
+              >
+                <KeyboardShortcutsProvider definition={APP_KEYBOARD_SHORTCUTS}>
+                  <NavigationModeOverrideProvider
+                    storageKey={NAVIGATION_MODE_STORAGE_KEY}
+                  >
+                    <DeveloperModeProvider>
+                      <AppFeatureFlagsProvider>
+                        <FeatureFlaggedWorkspaceLayout
+                          hostConfig={hostConfig}
+                        />
+                      </AppFeatureFlagsProvider>
+                    </DeveloperModeProvider>
+                  </NavigationModeOverrideProvider>
+                </KeyboardShortcutsProvider>
+              </SystemTrayProvider>
+            </StartMenuPreferencesProvider>
+          </StartScreenProvider>
         </WallpaperProvider>
       </IconPackProvider>
     </ThemeProvider>

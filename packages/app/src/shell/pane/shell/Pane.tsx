@@ -1,5 +1,6 @@
 import {
   DesktopWallpaper,
+  type LauncherDefinition,
   type MenuPosition,
   MiniAppWindow,
   type NavigationMode,
@@ -7,12 +8,18 @@ import {
   useWindowStateData,
   WindowStateProvider,
 } from "@tearleads/windowing";
-import { type MouseEvent, type ReactNode, useCallback, useState } from "react";
+import {
+  type MouseEvent,
+  type ReactNode,
+  useCallback,
+  useMemo,
+  useState,
+} from "react";
 import { AccountBootstrapProgressPanel } from "../../../components/identity/AccountBootstrapProgressPanel";
 import { LauncherMiniAppBoundary } from "../../../components/mini-app/MiniAppBoundary";
 import { useAutoProvisioningStatus } from "../../../identity/autoProvisioningStatus";
 import { useAccountBootstrapProgress } from "../../../identity/useAccountBootstrapProgress";
-import { MINI_APP_LAUNCHER } from "../../../mini-apps/registry";
+import { createMiniAppLauncher } from "../../../mini-apps/registry";
 import {
   MiniAppBusProvider,
   useMiniAppBusActions,
@@ -20,10 +27,12 @@ import {
 import { useRegisterMiniAppLauncher } from "../../../mini-apps/shared/launcher/miniAppLauncher";
 import { SystemMonitorPinned } from "../../../mini-apps/system-monitor/SystemMonitorPinned";
 import { SystemMonitorProvider } from "../../../mini-apps/system-monitor/SystemMonitorProvider";
+import type { MiniAppId } from "../../../mini-apps/types";
 import {
   AppNavigationProvider,
   useAppNavigationActions,
 } from "../../../navigation/AppNavigationProvider";
+import { useStartScreen } from "../../../navigation/StartScreenProvider";
 import { useCryptoSession } from "../../../providers/crypto/CryptoSessionProvider";
 import { AppFeatureFlagsProvider } from "../../../providers/feature-flags/AppFeatureFlagsProvider";
 import { AppSystemTray } from "../../../tray-apps/AppSystemTray";
@@ -119,9 +128,15 @@ function PaneInner({
 // is the active (visible) one, so shell chrome above the panes (the billing
 // banner) can open a mini-app in it. Lives inside MiniAppBusProvider so it can
 // read the bus; renders nothing.
-function PaneMiniAppLauncherBridge({ active }: { active: boolean }) {
+function PaneMiniAppLauncherBridge({
+  active,
+  launcher,
+}: {
+  active: boolean;
+  launcher: LauncherDefinition<MiniAppId>;
+}) {
   const { openMiniApp } = useMiniAppBusActions();
-  const activeRoute = useActiveLauncherRoute(MINI_APP_LAUNCHER);
+  const activeRoute = useActiveLauncherRoute(launcher);
   useRegisterMiniAppLauncher(openMiniApp, active, activeRoute);
   return null;
 }
@@ -144,6 +159,12 @@ export function Pane({
   // Defers the default window until the workspace or split peer is visible.
   windowedVisible?: boolean | undefined;
 }) {
+  // The user's start screen is the routed home and the empty desktop's window.
+  const { startAppId } = useStartScreen();
+  const launcher = useMemo(
+    () => createMiniAppLauncher(startAppId),
+    [startAppId],
+  );
   // Swap only the leaf surface by mode; the provider stack above stays mounted
   // so the pane's runtime is never torn down when the layout toggles.
   let surface: ReactNode = <PaneInner className={className} label={label} />;
@@ -161,11 +182,11 @@ export function Pane({
         <AppNavigationProvider
           defaultWindowEnabled={windowedVisible}
           mode={navigationMode}
-          launcher={MINI_APP_LAUNCHER}
+          launcher={launcher}
           routeWindowEnabled={active}
         >
           <MiniAppBusProvider>
-            <PaneMiniAppLauncherBridge active={active} />
+            <PaneMiniAppLauncherBridge active={active} launcher={launcher} />
             {surface}
           </MiniAppBusProvider>
         </AppNavigationProvider>
