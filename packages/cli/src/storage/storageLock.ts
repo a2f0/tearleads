@@ -19,7 +19,9 @@ import { hostname } from "node:os";
  * heartbeat. A waiter takes over a lock whose holder exited on this host, or
  * whose heartbeat stopped for `staleAfterMs` (a holder on another host, or a
  * reused process id). A holder that stalls that long, as when suspended,
- * finds out through `assertHeld` before it writes again.
+ * finds out through `assertHeld`, which reads the file again on every call:
+ * the VFS calls it before each lock and write, so a holder that lost the lock
+ * stops instead of writing beside the new one.
  */
 export interface StoreLock {
   /** Throws once another process has taken the lock over. */
@@ -60,6 +62,13 @@ interface ObservedLock {
   readonly text: string;
 }
 
+/** How a waiter judges whether a lock's holder is gone. */
+interface Liveness {
+  readonly hostname: string;
+  readonly isProcessAlive: (pid: number) => boolean;
+  readonly staleAfterMs: number;
+}
+
 /** Thrown when a store stays locked by another command for the whole wait. */
 export class StoreBusyError extends Error {
   constructor(holder: LockHolder | null) {
@@ -83,6 +92,14 @@ function processIsAlive(pid: number): boolean {
     // EPERM: the process exists but belongs to another user.
     return errorCode(error) === "EPERM";
   }
+}
+
+function liveness(options: StoreLockOptions): Liveness {
+  return {
+    hostname: options.hostname ?? hostname(),
+    isProcessAlive: options.isProcessAlive ?? processIsAlive,
+    staleAfterMs: options.staleAfterMs ?? STALE_AFTER_MS,
+  };
 }
 
 function parseHolder(text: string): LockHolder | null {
@@ -120,6 +137,15 @@ function observe(lockFile: string): ObservedLock | null {
   }
 }
 
+function isStale(observed: ObservedLock, live: Liveness): boolean {
+  return (
+    Date.now() - observed.modifiedAtMs > live.staleAfterMs ||
+    (observed.holder !== null &&
+      observed.holder.hostname === live.hostname &&
+      !live.isProcessAlive(observed.holder.pid))
+  );
+}
+
 /** Creates `path` holding `text`, or returns false if it already exists. */
 function createExclusive(path: string, text: string): boolean {
   let descriptor: number;
@@ -137,9 +163,88 @@ function createExclusive(path: string, text: string): boolean {
   return true;
 }
 
-/** The holder of the lock at `lockFile`, or null when nothing holds it. */
-export function storeLockHolder(lockFile: string): LockHolder | null {
-  return observe(lockFile)?.holder ?? null;
+/** The name of the marker a takeover of `lockFile` holds. */
+function takeoverMarker(lockFile: string): string {
+  return `${lockFile}.takeover`;
+}
+
+/**
+ * The live holder of the lock at `lockFile`: null when nothing holds it, or
+ * when the next command would take it over.
+ */
+export function storeLockHolder(
+  lockFile: string,
+  options: StoreLockOptions = {},
+): LockHolder | null {
+  const observed = observe(lockFile);
+  return observed && !isStale(observed, liveness(options))
+    ? observed.holder
+    : null;
+}
+
+/** Removes a takeover marker left by a command that died holding it. */
+function removeAbandonedMarker(marker: string): void {
+  const abandoned = observe(marker);
+  if (!abandoned) return;
+  if (Date.now() - abandoned.modifiedAtMs <= TAKEOVER_ABANDONED_MS) return;
+  // Looking again narrows, but cannot close, the gap in which another waiter
+  // replaces this marker with a live one. A takeover that loses its marker
+  // can at worst remove a fresh lock, whose holder then stops at its next
+  // `assertHeld` rather than write beside a newer one.
+  if (observe(marker)?.text === abandoned.text) rmSync(marker, { force: true });
+}
+
+/**
+ * Removes the stale lock `seen`, and reports whether it did. Takeovers run
+ * one at a time behind a marker file, and each looks again once it holds the
+ * marker: only its holder or a takeover removes a lock, so the lock it then
+ * finds stale is the one it removes, never a newer holder's.
+ */
+function takeOver(
+  lockFile: string,
+  seen: ObservedLock,
+  live: Liveness,
+  text: string,
+): boolean {
+  const marker = takeoverMarker(lockFile);
+  if (!createExclusive(marker, text)) {
+    removeAbandonedMarker(marker);
+    return false;
+  }
+  try {
+    const current = observe(lockFile);
+    if (!current || current.text !== seen.text || !isStale(current, live)) {
+      return false;
+    }
+    rmSync(lockFile, { force: true });
+    return true;
+  } finally {
+    rmSync(marker, { force: true });
+  }
+}
+
+/** Creates the lock, waiting out or taking over whoever holds it. */
+async function waitForLock(
+  lockFile: string,
+  text: string,
+  live: Liveness,
+  waitMs: number,
+): Promise<void> {
+  const deadline = Date.now() + waitMs;
+  while (!createExclusive(lockFile, text)) {
+    const observed = observe(lockFile);
+    if (
+      observed &&
+      isStale(observed, live) &&
+      takeOver(lockFile, observed, live, text)
+    ) {
+      continue;
+    }
+    if (Date.now() >= deadline) {
+      throw new StoreBusyError(observed?.holder ?? null);
+    }
+    await new Promise((resolve) => setTimeout(resolve, POLL_MS));
+  }
 }
 
 /**
@@ -150,98 +255,55 @@ export async function acquireStoreLock(
   lockFile: string,
   options: StoreLockOptions = {},
 ): Promise<StoreLock> {
-  const heartbeatMs = options.heartbeatMs ?? HEARTBEAT_MS;
-  const staleAfterMs = options.staleAfterMs ?? STALE_AFTER_MS;
-  const host = options.hostname ?? hostname();
-  const isAlive = options.isProcessAlive ?? processIsAlive;
+  const live = liveness(options);
   const holder: LockHolder = {
-    hostname: host,
+    hostname: live.hostname,
     pid: process.pid,
     token: crypto.randomUUID(),
   };
-  const text = `${JSON.stringify(holder)}\n`;
-
-  const isStale = (observed: ObservedLock): boolean =>
-    Date.now() - observed.modifiedAtMs > staleAfterMs ||
-    (observed.holder !== null &&
-      observed.holder.hostname === host &&
-      !isAlive(observed.holder.pid));
-
-  /**
-   * Removes the stale lock `seen`, and reports whether it did. Takeovers run
-   * one at a time behind a marker file, and each looks again once it holds
-   * the marker: only its holder or a takeover removes a lock, so the lock it
-   * then finds stale is the one it removes, never a newer holder's.
-   */
-  const takeOver = (seen: ObservedLock): boolean => {
-    const marker = `${lockFile}.takeover`;
-    if (!createExclusive(marker, text)) {
-      const abandoned = observe(marker);
-      if (
-        abandoned &&
-        Date.now() - abandoned.modifiedAtMs > TAKEOVER_ABANDONED_MS
-      ) {
-        rmSync(marker, { force: true });
-      }
-      return false;
-    }
-    try {
-      const current = observe(lockFile);
-      if (!current || current.text !== seen.text || !isStale(current)) {
-        return false;
-      }
-      rmSync(lockFile, { force: true });
-      return true;
-    } finally {
-      rmSync(marker, { force: true });
-    }
-  };
-
-  const deadline = Date.now() + (options.waitMs ?? WAIT_MS);
-  while (!createExclusive(lockFile, text)) {
-    const observed = observe(lockFile);
-    if (observed && isStale(observed) && takeOver(observed)) continue;
-    if (Date.now() >= deadline)
-      throw new StoreBusyError(observed?.holder ?? null);
-    await new Promise((resolve) => setTimeout(resolve, POLL_MS));
-  }
+  await waitForLock(
+    lockFile,
+    `${JSON.stringify(holder)}\n`,
+    live,
+    options.waitMs ?? WAIT_MS,
+  );
 
   let status: "held" | "lost" | "released" = "held";
-  let confirmedAtMs = Date.now();
-  /** Renews the heartbeat, or marks the lock lost if another holds it. */
-  const confirm = (): void => {
-    if (status !== "held") return;
-    if (observe(lockFile)?.holder?.token !== holder.token) {
-      status = "lost";
-      clearInterval(heartbeat);
-      return;
+  /** Whether the file still names this process; a failed read says no. */
+  const stillOurs = (): boolean => {
+    if (status !== "held") return false;
+    try {
+      if (observe(lockFile)?.holder?.token === holder.token) return true;
+    } catch {
+      // A lock that cannot be read cannot be trusted either.
     }
-    const now = new Date();
-    utimesSync(lockFile, now, now);
-    confirmedAtMs = now.getTime();
+    status = "lost";
+    clearInterval(heartbeat);
+    return false;
   };
-  const heartbeat = setInterval(confirm, heartbeatMs);
+  const heartbeat = setInterval(() => {
+    if (!stillOurs()) return;
+    try {
+      const now = new Date();
+      utimesSync(lockFile, now, now);
+    } catch {
+      // The lock went between the read and the renewal; the next check says so.
+    }
+  }, options.heartbeatMs ?? HEARTBEAT_MS);
   // A command that has finished must not wait on its heartbeat to exit.
   heartbeat.unref();
 
   return {
     assertHeld() {
-      // A lock is only taken over after going `staleAfterMs` unrenewed, which
-      // is longer than this, so a recent heartbeat proves it is still ours.
-      if (Date.now() - confirmedAtMs > heartbeatMs * 2) confirm();
-      if (status !== "held") {
+      if (!stillOurs()) {
         throw new Error(
           "This command lost its hold on the account's local data to another tearleads command, so it stopped before writing.",
         );
       }
     },
     release() {
-      if (status === "held") {
-        clearInterval(heartbeat);
-        if (observe(lockFile)?.holder?.token === holder.token) {
-          rmSync(lockFile, { force: true });
-        }
-      }
+      if (stillOurs()) rmSync(lockFile, { force: true });
+      clearInterval(heartbeat);
       status = "released";
     },
   };

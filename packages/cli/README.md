@@ -82,11 +82,10 @@ with `--key-stdin`. Nothing is asked when the account already exists.
 `--key-stdin` makes any command but `login`, `logout`, and `storage` read a
 one-time recovery key, from the terminal without echo or from piped stdin,
 instead of the saved one. The key stays in memory for that command and is
-never saved,
-so nothing touches the Keychain or keyring: use it over SSH, in a container,
-or on a machine with no desktop session. `restore-keepass` also asks for the
-master password, and piped stdin carries only one secret, so with
-`--key-stdin` it needs a terminal to ask for both.
+never saved, so nothing touches the Keychain or keyring: use it over SSH, in
+a container, or on a machine with no desktop session. `restore-keepass` also
+asks for the master password, and piped stdin carries only one secret, so
+with `--key-stdin` it needs a terminal to ask for both.
 
 `--api-url <origin>` points a command at an API other than the named targets,
 such as a test API on a random port; it requires `--key-stdin`, so no saved
@@ -307,8 +306,9 @@ one folder inside per identity, named for its signing fingerprint:
 | macOS | `~/Library/Application Support/tearleads/cli/<target>` |
 | Linux | `${XDG_DATA_HOME:-~/.local/share}/tearleads/cli/<target>` |
 
-`TEARLEADS_DATA_DIR` names another directory, as an absolute path, in place
-of `tearleads/cli`; elsewhere it is the only way to have one.
+`TEARLEADS_DATA_DIR`, an absolute path, replaces everything before
+`<target>`. On any other platform it is the only way to have a data
+directory.
 
 ```sh
 bun run tearleads storage path     # the target's directory

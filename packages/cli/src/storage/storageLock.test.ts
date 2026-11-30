@@ -174,18 +174,45 @@ test("a holder renews its heartbeat", async () => {
 
 test("a holder that lost its lock stops and leaves the new holder's", async () => {
   const lockFile = lockPath();
-  const lock = await acquire(lockFile, { heartbeatMs: 20 });
+  const lock = await acquire(lockFile);
   lock.assertHeld();
+  // No heartbeat has run, as in a process resumed after a long suspension:
+  // the check before its next write is what notices.
   writeForeignLock(lockFile, { hostname: "other-host" });
 
-  // Blocking the thread stands for a suspended process: no heartbeat runs,
-  // so the check before the next write is what notices.
-  Bun.sleepSync(60);
   expect(() => lock.assertHeld()).toThrow(
     "This command lost its hold on the account's local data",
   );
   lock.release();
   expect(storeLockHolder(lockFile)?.token).toBe("foreign");
+});
+
+test("a holder whose lock file vanished stops without crashing", async () => {
+  const lockFile = lockPath();
+  const lock = await acquire(lockFile, { heartbeatMs: 10 });
+  rmSync(lockFile);
+
+  // The heartbeat runs against the missing file and must not throw.
+  await Bun.sleep(60);
+  expect(() => lock.assertHeld()).toThrow(
+    "This command lost its hold on the account's local data",
+  );
+  lock.release();
+  expect(existsSync(lockFile)).toBe(false);
+});
+
+test("a lock the next command would take over has no live holder", async () => {
+  const lockFile = lockPath();
+  writeForeignLock(lockFile, { pid: 4242 });
+  const probe = { hostname: "this-host", isProcessAlive: () => true };
+  expect(storeLockHolder(lockFile, probe)?.pid).toBe(4242);
+
+  // Its process exited, or its heartbeat stopped.
+  expect(
+    storeLockHolder(lockFile, { ...probe, isProcessAlive: () => false }),
+  ).toBeNull();
+  writeForeignLock(lockFile, { hostname: "other-host" }, 60_000);
+  expect(storeLockHolder(lockFile, probe)).toBeNull();
 });
 
 test("commands in separate processes take turns", async () => {

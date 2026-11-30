@@ -63,24 +63,32 @@ export async function clearLocalData(
   }
 }
 
-/** `storage path|status|clear`: where local data lives, and what is there. */
-export async function storage({
-  context,
-  storageAction,
-  target,
-}: CommandInput): Promise<void> {
-  if (storageAction === "clear") return clearLocalData(context, target);
-  const dataDir = requireDataDir(context);
-  if (storageAction === "path") {
-    context.stdout(targetDirectory(dataDir, target));
-    return;
-  }
-  const stores = summarizeStores(dataDir, target);
+function printStatus(context: CliContext, target: TargetName): void {
+  const stores = summarizeStores(requireDataDir(context), target);
   if (stores.length === 0) {
     context.stdout(`No ${target} local data is saved.`);
     return;
   }
   for (const store of stores) {
     for (const line of describe(store)) context.stdout(line);
+  }
+}
+
+/** `storage path|status|clear`: where local data lives, and what is there. */
+export async function storage({
+  context,
+  storageAction,
+  target,
+}: CommandInput): Promise<void> {
+  switch (storageAction) {
+    case "clear":
+      return clearLocalData(context, target);
+    case "path":
+      context.stdout(targetDirectory(requireDataDir(context), target));
+      return;
+    case "status":
+      return printStatus(context, target);
+    case undefined:
+      throw new Error("storage needs an action.");
   }
 }
