@@ -129,11 +129,11 @@ export function waitingMs(intervals: readonly RequestInterval[]): number {
  */
 export function routeWaits(intervals: readonly RequestInterval[]): RouteWait[] {
   const byRoute = new Map<string, RequestInterval[]>();
-  for (const interval of intervals)
-    byRoute.set(interval.route, [
-      ...(byRoute.get(interval.route) ?? []),
-      interval,
-    ]);
+  for (const interval of intervals) {
+    const requests = byRoute.get(interval.route);
+    if (requests) requests.push(interval);
+    else byRoute.set(interval.route, [interval]);
+  }
   return [...byRoute]
     .map(([route, requests]) => ({
       route,

@@ -52,7 +52,7 @@ export interface ColdPullOutcome {
   readonly requests: number;
   /**
    * Wall time with at least one request in flight. The rest of `totalMs` is
-   * the device's own work: local SQLite, verification and timers.
+   * time with nothing in flight: device work that no request overlapped.
    */
   readonly waitingMs: number;
   /** Each route's requests, with how many ran at once and for how long. */

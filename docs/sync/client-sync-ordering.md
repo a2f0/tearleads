@@ -50,7 +50,7 @@ topology and container metadata state. A pass runs in this order:
 
 1. Sync pending local container create intents.
 2. Sync pending local container move intents.
-3. Sync container metadata document state.
+3. Sync container metadata document state, four containers at a time.
 4. Recover a stale [root](../glossary/access.md#root-container), replay pending
    document placement intents, and prime document stores when needed.
 

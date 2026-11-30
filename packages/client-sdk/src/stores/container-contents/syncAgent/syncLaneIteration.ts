@@ -32,6 +32,7 @@ import {
   restoreOwedContainerMetadataReads,
   settleOwedContainerMetadataRead,
 } from "./metadataRevalidation";
+import { syncFoldersTogether } from "./metadataSyncPool";
 import {
   bumpMetadataSyncSeq,
   clearMetadataSyncQueueIfUnchanged,
@@ -321,12 +322,22 @@ async function syncEveryContainerMetadata(
     if (!isCurrent()) return false;
     state.owedMetadataReadsRestored = true;
   }
-  for (const containerState of Array.from(state.containersById.values())) {
-    if (input.isCreatePending(containerState.container.id)) continue;
-    await syncSingleContainerMetadata({ ...input, containerState });
-    if (!isCurrent()) return false;
-  }
-  return true;
+  const pending = Array.from(state.containersById.values()).filter(
+    (containerState) => !input.isCreatePending(containerState.container.id),
+  );
+  await syncFoldersTogether({
+    folders: pending,
+    isCurrent,
+    onLaterFailure: (error) => {
+      const { log, logError } = state.runtime.util;
+      const message = "Container contents: another metadata sync failed";
+      if (logError) logError(message, error);
+      else log(message);
+    },
+    sync: (containerState) =>
+      syncSingleContainerMetadata({ ...input, containerState }),
+  });
+  return isCurrent();
 }
 
 /**
