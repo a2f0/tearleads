@@ -135,11 +135,15 @@ export function ExplorerNewStructuredDocumentPanel(params: Props) {
     : CREATABLE_DOCUMENT_TYPE_DEFINITIONS;
   const columns = useMeasuredGridColumns(gridNode, documentTypes.length);
 
+  const focusSearch = useCallback(
+    () => focusSearchQueryInput(searchInputRef.current),
+    [],
+  );
   const keyboard = useKeyboardGridNavigation({
     columns,
     getItemKey: getDocumentTypeKey,
     items: documentTypes,
-    onExitTop: () => focusSearchQueryInput(searchInputRef.current),
+    onExitTop: focusSearch,
     primary: true,
     resetKey: normalizedQuery,
   });

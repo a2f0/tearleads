@@ -7,6 +7,7 @@ import {
 import { cleanup, fireEvent, render } from "@testing-library/react";
 import { createRef } from "react";
 import { NoteIcon } from "../../../components/icons/themedIcons";
+import { focusSearchQueryInput } from "./focusSearchQueryInput";
 import { SearchResultGrid } from "./SearchResultGrid";
 import { SearchResultTable } from "./SearchResultTable";
 import { SEARCH_HIDDEN_COLUMNS_STORAGE_KEY } from "./searchResultColumns";
@@ -296,5 +297,25 @@ describe("SearchResult item views", () => {
       secondTile && fireEvent.keyDown(secondTile, { key: "ArrowUp" }),
     ).toBe(false);
     expect(focusedSearch).toBe(1);
+  });
+
+  test("focusSearchQueryInput rejects null or disabled inputs and places the caret at the end", () => {
+    expect(focusSearchQueryInput(null)).toBe(false);
+    const view = render(
+      <div>
+        <input aria-label="Disabled search" defaultValue="abc" disabled />
+        <input aria-label="Enabled search" defaultValue="hello" />
+      </div>,
+    );
+    const disabled = view.getByRole("textbox", {
+      name: "Disabled search",
+    }) as HTMLInputElement;
+    const enabled = view.getByRole("textbox", {
+      name: "Enabled search",
+    }) as HTMLInputElement;
+    expect(focusSearchQueryInput(disabled)).toBe(false);
+    expect(focusSearchQueryInput(enabled)).toBe(true);
+    expect(document.activeElement).toBe(enabled);
+    expect(enabled.selectionStart).toBe(5);
   });
 });

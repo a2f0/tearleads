@@ -3,7 +3,7 @@ import {
   useContextMenuState,
   useMiniAppRouteSegments,
 } from "@tearleads/windowing";
-import { type RefObject, useRef } from "react";
+import { type RefObject, useCallback, useRef } from "react";
 import { useMiniAppItemView } from "../../components/mini-app/item-view/miniAppItemView";
 import {
   MiniAppRoot,
@@ -141,6 +141,10 @@ function SearchContent() {
   });
   useSearchStatusBar(model.backfillState, model.queryState);
   const escapeClear = useSearchEscapeClear(model.query, model.setQuery);
+  const focusSearch = useCallback(
+    () => focusSearchQueryInput(escapeClear.queryInputRef.current),
+    [escapeClear.queryInputRef],
+  );
 
   const avatarUrlByLocalId = useDocumentRowAvatarUrls(
     model.documentAvatarSource,
@@ -176,9 +180,7 @@ function SearchContent() {
           isSearching={model.queryState.status === "searching"}
           noMatchesDescription={SEARCH_LABELS.emptyNoMatchesDescription}
           nodesById={model.nodesById}
-          onFocusSearch={() =>
-            focusSearchQueryInput(escapeClear.queryInputRef.current)
-          }
+          onFocusSearch={focusSearch}
           onOpenDocument={model.openDocument}
           onRowContextMenu={openContextMenu}
           onSort={model.toggleSort}

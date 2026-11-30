@@ -63,7 +63,7 @@ function isSecondaryNestedControl(
 }
 
 function getLinearDirection(key: string): -1 | 1 {
-  return key === "ArrowUp" || key === "PageUp" || key === "End" ? -1 : 1;
+  return key === "PageUp" || key === "End" ? -1 : 1;
 }
 
 function handleListArrowUp<TItem>(params: {

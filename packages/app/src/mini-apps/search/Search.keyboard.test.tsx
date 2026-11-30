@@ -22,6 +22,8 @@ afterEach(() => {
       "clientWidth",
       originalClientWidthDescriptor,
     );
+  } else {
+    delete (HTMLElement.prototype as { clientWidth?: number }).clientWidth;
   }
   while (activeSpies.length > 0) {
     activeSpies.pop()?.mockRestore();

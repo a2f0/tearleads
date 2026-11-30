@@ -385,7 +385,6 @@ export function ExplorerContainerDetail(params: ExplorerContainerDetailProps) {
   });
   const search = useExplorerFolderHeaderSearch(selectedNode.id);
   const searching = !recoveryCollection && search.effectiveQuery.length > 0;
-  const focusSearch = recoveryCollection ? undefined : search.focusSearch;
   const { setSelectedId } = params;
   const openMatchFolder = (containerId: string) => {
     search.clear();
@@ -428,7 +427,7 @@ export function ExplorerContainerDetail(params: ExplorerContainerDetailProps) {
           <ExplorerFolderSearchResults
             containerId={selectedNode.id}
             documentAvatarSource={params.documentAvatarSource}
-            onFocusSearch={focusSearch}
+            onFocusSearch={search.focusSearch}
             online={online}
             openContainer={openMatchFolder}
             openDocument={params.selectDocumentProjection}
@@ -446,7 +445,7 @@ export function ExplorerContainerDetail(params: ExplorerContainerDetailProps) {
             columnVisibility={columnVisibility}
             fileDropTarget={fileDropTarget}
             items={items}
-            onFocusSearch={focusSearch}
+            onFocusSearch={search.focusSearch}
             params={params}
             recoveryCollection={recoveryCollection}
           />

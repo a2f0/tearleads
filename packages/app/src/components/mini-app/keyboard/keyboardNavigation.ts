@@ -60,8 +60,6 @@ export function getNextLinearIndex(params: {
   switch (key) {
     case "ArrowDown":
       return Math.min(maxIndex, clamped + 1);
-    case "ArrowUp":
-      return Math.max(0, clamped - 1);
     case "Home":
       return 0;
     case "End":
@@ -101,8 +99,6 @@ export function getNextGridIndex(params: {
       return Math.max(0, clamped - 1);
     case "ArrowDown":
       return Math.min(maxIndex, clamped + columns);
-    case "ArrowUp":
-      return Math.max(0, clamped - columns);
     case "Home":
       return 0;
     case "End":

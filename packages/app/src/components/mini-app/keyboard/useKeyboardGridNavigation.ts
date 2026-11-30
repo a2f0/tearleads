@@ -44,12 +44,7 @@ export interface KeyboardGridItemBindingParams {
 }
 
 function getGridDirection(key: string): -1 | 1 {
-  return key === "ArrowLeft" ||
-    key === "ArrowUp" ||
-    key === "PageUp" ||
-    key === "End"
-    ? -1
-    : 1;
+  return key === "ArrowLeft" || key === "PageUp" || key === "End" ? -1 : 1;
 }
 
 function handleGridArrowUp<TItem>(params: {

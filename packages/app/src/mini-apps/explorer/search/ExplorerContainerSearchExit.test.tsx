@@ -111,6 +111,8 @@ test("Explorer item grid returns to the header search box on ArrowUp, while reco
         "clientWidth",
         originalClientWidth,
       );
+    } else {
+      delete (HTMLElement.prototype as { clientWidth?: number }).clientWidth;
     }
   }
 });
