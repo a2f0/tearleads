@@ -1,8 +1,6 @@
 import { type RefObject, useCallback, useRef, useState } from "react";
-import {
-  focusFirstResultRow,
-  focusSearchQueryInput,
-} from "../../shared/search/focusFirstResultRow";
+import { focusFirstResultRow } from "../../shared/search/focusFirstResultRow";
+import { focusSearchQueryInput } from "../../shared/search/focusSearchQueryInput";
 import { useDebouncedSearchQuery } from "../../shared/search/useDebouncedSearchQuery";
 
 export interface ExplorerFolderHeaderSearch {

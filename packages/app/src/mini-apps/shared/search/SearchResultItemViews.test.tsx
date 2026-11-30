@@ -230,6 +230,41 @@ describe("SearchResult item views", () => {
   });
 
   test("grid tiles use the shared item-view thumbnail and light-stroke icon", () => {
+    const view = render(
+      <SearchResultGrid
+        avatarUrlByLocalId={{}}
+        columns={3}
+        contextRowLocalId={null}
+        frameRef={createRef<HTMLDivElement>()}
+        isSearching={false}
+        onOpenDocument={() => undefined}
+        onRowContextMenu={() => undefined}
+        onSort={() => undefined}
+        rowHeight={136}
+        rowOffset={0}
+        rows={[NOTE_ROW]}
+        sort={{ direction: "asc", key: "relevance" }}
+        totalCount={1}
+      />,
+    );
+
+    const frame = view.container.querySelector(".search-item-grid-frame");
+    expect(frame?.getAttribute("data-item-view")).toBe("grid");
+
+    const tile = view.container.querySelector(
+      '[data-document-local-id="doc-note"]',
+    );
+    const visual = tile?.querySelector(
+      ".mini-app-item-thumb.mini-app-item-tile-visual",
+    );
+    expect(visual).not.toBeNull();
+    const noteGlyph = visual?.querySelector(".mini-app-item-icon");
+    expect(noteGlyph?.querySelector("path")?.getAttribute("d")).toBe(
+      noteIconPath("light"),
+    );
+  });
+
+  test("grid tiles invoke onFocusSearch on ArrowUp from the top row", () => {
     let focusedSearch = 0;
     const view = render(
       <SearchResultGrid
@@ -253,24 +288,9 @@ describe("SearchResult item views", () => {
       />,
     );
 
-    const frame = view.container.querySelector(".search-item-grid-frame");
-    expect(frame?.getAttribute("data-item-view")).toBe("grid");
-
-    const tile = view.container.querySelector<HTMLElement>(
-      '[data-document-local-id="doc-note"]',
-    );
     const secondTile = view.container.querySelector<HTMLElement>(
       '[data-document-local-id="doc-contact"]',
     );
-    const visual = tile?.querySelector(
-      ".mini-app-item-thumb.mini-app-item-tile-visual",
-    );
-    expect(visual).not.toBeNull();
-    const noteGlyph = visual?.querySelector(".mini-app-item-icon");
-    expect(noteGlyph?.querySelector("path")?.getAttribute("d")).toBe(
-      noteIconPath("light"),
-    );
-
     secondTile?.focus();
     expect(
       secondTile && fireEvent.keyDown(secondTile, { key: "ArrowUp" }),

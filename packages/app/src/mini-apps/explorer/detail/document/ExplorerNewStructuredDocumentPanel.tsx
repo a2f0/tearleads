@@ -20,7 +20,7 @@ import {
   MiniAppStatus,
 } from "../../../../components/mini-app/MiniAppLayout";
 import { CREATABLE_DOCUMENT_TYPE_DEFINITIONS } from "../../../../document-types/registry";
-import { focusSearchQueryInput } from "../../../shared/search/focusFirstResultRow";
+import { focusSearchQueryInput } from "../../../shared/search/focusSearchQueryInput";
 import { EXPLORER_LABELS } from "../../labels";
 
 interface Props {

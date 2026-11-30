@@ -12,10 +12,8 @@ import {
 import { useTearleadsRuntime } from "../../providers/sdk/TearleadsProvider";
 import { useDocumentRowAvatarUrls } from "../shared/explorer-items/documentAvatar";
 import { SystemBootstrapGate } from "../shared/gates/SystemBootstrapGate";
-import {
-  focusFirstResultRow,
-  focusSearchQueryInput,
-} from "../shared/search/focusFirstResultRow";
+import { focusFirstResultRow } from "../shared/search/focusFirstResultRow";
+import { focusSearchQueryInput } from "../shared/search/focusSearchQueryInput";
 import { SearchContextMenu } from "../shared/search/SearchContextMenu";
 import {
   SEARCH_EMPTY_ICON,

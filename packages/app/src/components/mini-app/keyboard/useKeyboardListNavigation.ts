@@ -94,7 +94,7 @@ function handleListArrowUp<TItem>(params: {
   params.event.stopPropagation();
   if (previous !== null) {
     params.focusIndex(previous, undefined, -1);
-  } else {
+  } else if (!params.event.repeat) {
     params.onExitTop?.();
   }
   return true;

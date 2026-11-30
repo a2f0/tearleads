@@ -251,7 +251,7 @@ test("a pick in the grid takes an image tile and disables the rest", async () =>
   expect(picked).toEqual(["blob-2"]);
 });
 
-test("ArrowDown and ArrowUp move between the blob search box and the list", async () => {
+test("ArrowDown and ArrowUp move between the blob search box and the list, grid, or pick surface", async () => {
   const { view } = await renderBlobBrowser();
   const input = view.getByRole("textbox", {
     name: BLOB_LIST_LABELS.searchPlaceholder,
@@ -270,4 +270,19 @@ test("ArrowDown and ArrowUp move between the blob search box and the list", asyn
 
   expect(fireEvent.keyDown(firstRow, { key: "ArrowUp" })).toBe(false);
   expect(document.activeElement).toBe(input);
+
+  view.unmount();
+
+  // In grid pick mode, file-1 is disabled so ArrowDown enters file-2 and ArrowUp exits to search.
+  mockFrameWidth(390);
+  localStorage.setItem(STORAGE_KEY, "grid");
+  const pick = await renderBlobBrowser({ onPickBlob: () => undefined });
+  const pickInput = pick.view.getByRole("textbox", {
+    name: BLOB_LIST_LABELS.searchPlaceholder,
+  });
+  const imageTile = pick.view.getByRole("button", { name: "file-2" });
+  expect(fireEvent.keyDown(pickInput, { key: "ArrowDown" })).toBe(false);
+  expect(document.activeElement).toBe(imageTile);
+  expect(fireEvent.keyDown(imageTile, { key: "ArrowUp" })).toBe(false);
+  expect(document.activeElement).toBe(pickInput);
 });

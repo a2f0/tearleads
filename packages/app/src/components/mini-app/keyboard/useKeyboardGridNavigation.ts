@@ -11,6 +11,7 @@ import {
   useKeyboardCompositeController,
 } from "./keyboardCompositeState";
 import {
+  findGridArrowUpIndex,
   findNextFocusableIndex,
   getNextGridIndex,
   getPageStepCount,
@@ -68,47 +69,21 @@ function handleGridArrowUp<TItem>(params: {
   if (params.event.key !== "ArrowUp" || params.totalCount <= 0) {
     return false;
   }
-  const clamped = Math.min(
-    params.totalCount - 1,
-    Math.max(0, params.currentIndex),
-  );
-  const rowStart = Math.floor(clamped / params.columns) * params.columns;
-  if (rowStart === 0) {
-    if (!params.onExitTop?.()) {
-      return false;
-    }
-    params.event.preventDefault();
-    params.event.stopPropagation();
-    return true;
-  }
-  const resolved =
-    findNextFocusableIndex({
-      canFocusItem: params.canFocusItem,
-      direction: -1,
-      items: params.items,
-      offset: params.offset,
-      startIndex: clamped - params.columns,
-      totalCount: params.totalCount,
-    }) ??
-    findNextFocusableIndex({
-      canFocusItem: params.canFocusItem,
-      direction: -1,
-      items: params.items,
-      offset: params.offset,
-      startIndex: rowStart - 1,
-      totalCount: params.totalCount,
-    });
-  if (resolved !== null) {
-    params.event.preventDefault();
-    params.event.stopPropagation();
-    params.focusIndex(resolved, undefined, -1);
-    return true;
-  }
-  if (!params.onExitTop?.()) {
-    return false;
-  }
+  const previous = findGridArrowUpIndex({
+    canFocusItem: params.canFocusItem,
+    columns: params.columns,
+    currentIndex: params.currentIndex,
+    items: params.items,
+    offset: params.offset,
+    totalCount: params.totalCount,
+  });
   params.event.preventDefault();
   params.event.stopPropagation();
+  if (previous !== null) {
+    params.focusIndex(previous, undefined, -1);
+  } else if (!params.event.repeat) {
+    params.onExitTop?.();
+  }
   return true;
 }
 

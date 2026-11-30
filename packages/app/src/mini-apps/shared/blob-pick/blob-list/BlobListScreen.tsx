@@ -30,10 +30,8 @@ import {
   type DocumentAttachmentAccept,
   isDocumentAttachmentBlobAccepted,
 } from "../../../../document-types/shared/documentAttachmentUtils";
-import {
-  focusFirstResultRow,
-  focusSearchQueryInput,
-} from "../../search/focusFirstResultRow";
+import { focusFirstResultRow } from "../../search/focusFirstResultRow";
+import { focusSearchQueryInput } from "../../search/focusSearchQueryInput";
 import { BlobInfoGrid } from "./BlobInfoGrid";
 import { BlobInfoTable } from "./BlobInfoTable";
 import type { RenderBlobSyncCell } from "./blobInfoCells";
