@@ -23,3 +23,14 @@
   aspect-ratio: 1 / 1;
   opacity: var(--opacity-icon);
 }
+
+/* The empty list's inline link to Explorer: a button that reads as text. */
+.favorites-empty-link {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-decoration: underline;
+  cursor: pointer;
+}

@@ -53,6 +53,7 @@ export interface FavoritesModel {
   readonly isRefreshing: boolean;
   readonly online: boolean;
   readonly openContainingFolder: (containerId: string) => void;
+  readonly openExplorer: () => void;
   readonly openItem: (row: ContainerItemRow) => void;
   readonly refresh: () => void;
   readonly removeFavoriteItem: (row: ContainerItemRow) => void;
@@ -259,6 +260,10 @@ function useFavoritesActions(params: {
     [openMiniApp],
   );
 
+  const openExplorer = useCallback(() => {
+    openMiniApp({ appId: "explorer" });
+  }, [openMiniApp]);
+
   const removeFavoriteItem = useCallback(
     (row: ContainerItemRow) => {
       removeFavorite(
@@ -290,6 +295,7 @@ function useFavoritesActions(params: {
     isRefreshingContainers:
       refreshState.forRefresh === refreshContainers && refreshState.inFlight,
     openContainingFolder,
+    openExplorer,
     openItem,
     refresh,
     removeFavoriteItem,

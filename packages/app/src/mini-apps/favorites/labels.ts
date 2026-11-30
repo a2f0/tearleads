@@ -1,10 +1,15 @@
+import { MINI_APP_TITLES } from "../catalog";
 import { SHARED_ITEM_LABELS } from "../shared/explorer-items/itemLabels";
 
 export const FAVORITES_LABELS = {
   columnsMenuButton: SHARED_ITEM_LABELS.columnsMenuButton,
   columnsMenuStateOff: SHARED_ITEM_LABELS.columnsMenuStateOff,
   columnsMenuStateOn: SHARED_ITEM_LABELS.columnsMenuStateOn,
-  emptyList: "No favorites yet. Add a folder or document from Explorer.",
+  // The empty list links to Explorer by its catalog title, so the link reads
+  // the same as the launcher entry it opens.
+  emptyListBeforeLink: "No favorites yet. Add a folder or document from ",
+  emptyListLink: MINI_APP_TITLES.explorer,
+  emptyListAfterLink: ".",
   itemCountOne: "item",
   itemCountOther: "items",
   itemViewSwitchToGrid: SHARED_ITEM_LABELS.itemViewSwitchToGrid,
@@ -12,10 +17,10 @@ export const FAVORITES_LABELS = {
   itemViewSwitchToRows: SHARED_ITEM_LABELS.itemViewSwitchToRows,
   loadingLabel: "Loading...",
   openContainingFolderAction: "Open containing folder",
-  openInExplorerAction: "Open in Explorer",
-  removeFromFavoritesAction: "Remove from Favorites",
+  openInExplorerAction: `Open in ${MINI_APP_TITLES.explorer}`,
+  removeFromFavoritesAction: `Remove from ${MINI_APP_TITLES.favorites}`,
   tableLabel: "Favorite items",
-  title: "Favorites",
+  title: MINI_APP_TITLES.favorites,
 } as const;
 
 const COUNT_FORMATTER = new Intl.NumberFormat();

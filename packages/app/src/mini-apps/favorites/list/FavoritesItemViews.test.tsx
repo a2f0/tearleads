@@ -58,6 +58,7 @@ describe("Favorites item views", () => {
         hiddenColumns={new Set(DEFAULT_HIDDEN_SHARED_ITEM_COLUMNS)}
         isLoading={false}
         onItemContextMenu={(_event, row) => menuOpened.push(row)}
+        onOpenExplorer={() => undefined}
         onOpenItem={(row) => opened.push(row)}
         onSort={(key) => sorted.push(key)}
         online
@@ -101,6 +102,7 @@ describe("Favorites item views", () => {
         hiddenColumns={new Set(DEFAULT_HIDDEN_SHARED_ITEM_COLUMNS)}
         isLoading={false}
         onItemContextMenu={(_event, row) => menuOpened.push(row)}
+        onOpenExplorer={() => undefined}
         onOpenItem={(row) => opened.push(row)}
         onSort={(key) => sorted.push(key)}
         online
@@ -142,6 +144,7 @@ describe("Favorites item views", () => {
         frameRef={createRef()}
         isLoading={false}
         onItemContextMenu={(_event, row) => menuOpened.push(row)}
+        onOpenExplorer={() => undefined}
         onOpenItem={(row) => opened.push(row)}
         onSort={() => undefined}
         resetKey="name:asc:grid"
@@ -160,6 +163,46 @@ describe("Favorites item views", () => {
     fireEvent.contextMenu(view.getByRole("button", { name: "Q4 Plan" }));
     expect(opened).toEqual([FOLDER_ROW]);
     expect(menuOpened).toEqual([NOTE_ROW]);
+  });
+
+  test("FavoritesItemGrid links an empty list to Explorer", () => {
+    let explorerOpens = 0;
+
+    const view = render(
+      <FavoritesItemGrid
+        avatarUrlByLocalId={{}}
+        columns={3}
+        contextRowKey={null}
+        currentSelfContactLocalId={null}
+        currentSigningFingerprint={null}
+        currentUserId={null}
+        error={null}
+        frame={null}
+        frameRef={createRef()}
+        isLoading={false}
+        onItemContextMenu={() => undefined}
+        onOpenExplorer={() => {
+          explorerOpens += 1;
+        }}
+        onOpenItem={() => undefined}
+        onSort={() => undefined}
+        resetKey="name:asc:grid"
+        rowHeight={136}
+        rowOffset={0}
+        rows={[]}
+        sort={{ direction: "asc", key: "name" }}
+        totalCount={0}
+      />,
+    );
+
+    const link = view.getByRole("button", {
+      name: FAVORITES_LABELS.emptyListLink,
+    });
+    expect(link.closest(".mini-app-item-grid-status")?.textContent).toBe(
+      `${FAVORITES_LABELS.emptyListBeforeLink}${FAVORITES_LABELS.emptyListLink}${FAVORITES_LABELS.emptyListAfterLink}`,
+    );
+    fireEvent.click(link);
+    expect(explorerOpens).toBe(1);
   });
 
   test("FavoritesContextMenu shows Open containing folder only for documents and removes favorites", () => {
