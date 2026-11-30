@@ -12,6 +12,22 @@ import type { SQLiteColumn, SQLiteTable } from "drizzle-orm/sqlite-core";
 
 type ProjectionTable = SQLiteTable & { readonly localId: SQLiteColumn };
 
+/** Read lowercase column names for an existing projection table, or empty if absent. */
+export async function readProjectionTableColumns(
+  execSql: ExecSql,
+  tableName: string,
+): Promise<Set<string>> {
+  const rows = await execSql("SELECT name FROM pragma_table_info(?)", [
+    tableName,
+  ]);
+  return new Set(
+    rows
+      .map(({ name }) => name)
+      .filter((name): name is string => typeof name === "string")
+      .map((name) => name.toLowerCase()),
+  );
+}
+
 /**
  * A per-kind SQL client projection: upsert the projected row on save, delete
  * by localId on delete. `toRow` — the fold from the document's structured

@@ -84,6 +84,17 @@ database needs a reset. Signed or encrypted content cannot be rewritten by a
 step; those shapes stay flag days (see
 [API persistence](../../../../../../docs/developer/api/api-persistence.md#signed-shape-invariants)).
 
+## Host-owned tables
+
+Tables owned by a host application (such as app-defined document projections)
+do not belong in `localSchemaMigrations`. Instead, pass an optional idempotent
+`migrate(execSql)` hook on `SqlTableSchema`. `ensureSqlTables` runs it inside a
+savepoint on the connection's first ensure of that table, right before
+`requiredColumns` verification and `CREATE TABLE`. Hook implementations must
+never issue `BEGIN`, `COMMIT`, `ROLLBACK`, or `PRAGMA foreign_keys`, and
+because they are unledgered they should stick to additive upgrades or
+rebuilding derived projection tables.
+
 ## Backups
 
 A local backup copies the ledger like any other table. Restore refuses a

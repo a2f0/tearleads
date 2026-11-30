@@ -3,6 +3,7 @@ import { createTestExecSql } from "@tearleads/test-utils";
 import { integer, sqliteTable, text, unique } from "drizzle-orm/sqlite-core";
 import { readTableColumns } from "../../../test/helpers/data/sqlitePragma";
 import { ensureLocalSchemaMigrated } from "./migrations/migrateLocalSchema";
+import { resetConnectionSchemaMemo } from "./sqlExec";
 import type { SqlTableSchema } from "./sqlSchema";
 import { defineSqlTableSchema, ensureSqlTables } from "./sqlTableSchema";
 
@@ -130,6 +131,65 @@ test("ensureSqlTables rolls back table migrate changes when requiredColumns fail
     expect(
       await execSql('SELECT "id", "old_name" FROM "host_projection"'),
     ).toEqual([{ id: "row-1", old_name: "before" }]);
+  } finally {
+    close();
+  }
+});
+
+test("ensureSqlTables rolls back when a migrate hook throws and stays idempotent on re-ensure", async () => {
+  const { close, execSql } = await createTestExecSql(
+    "sql-table-schema-migrate-throw-and-idempotent",
+  );
+  try {
+    await execSql(
+      'CREATE TABLE "host_projection" ("id" TEXT PRIMARY KEY NOT NULL, "old_name" TEXT NOT NULL DEFAULT \'\')',
+    );
+    await execSql(
+      `INSERT INTO "host_projection" ("id", "old_name") VALUES ('row-1', 'before')`,
+    );
+    await ensureLocalSchemaMigrated(execSql);
+
+    const baseSchema = defineSqlTableSchema(
+      sqliteTable("host_projection", {
+        id: text("id").primaryKey(),
+        newName: text("new_name").notNull().default(""),
+      }),
+    );
+
+    let shouldThrow = true;
+    const tableSchema: SqlTableSchema = {
+      ...baseSchema,
+      requiredColumns: ["new_name"],
+      migrate: async (txExecSql) => {
+        const { new_name: newName, old_name: oldName } = await readTableColumns(
+          txExecSql,
+          "host_projection",
+        );
+        if (oldName && !newName) {
+          await txExecSql(
+            'ALTER TABLE "host_projection" RENAME COLUMN "old_name" TO "new_name"',
+          );
+        }
+        if (shouldThrow) {
+          throw new Error("boom during migrate");
+        }
+      },
+    };
+
+    await expect(ensureSqlTables(execSql, [tableSchema])).rejects.toThrow(
+      "boom during migrate",
+    );
+    expect(
+      await execSql('SELECT "id", "old_name" FROM "host_projection"'),
+    ).toEqual([{ id: "row-1", old_name: "before" }]);
+
+    shouldThrow = false;
+    await ensureSqlTables(execSql, [tableSchema]);
+    resetConnectionSchemaMemo(execSql);
+    await ensureSqlTables(execSql, [tableSchema]);
+    expect(
+      await execSql('SELECT "id", "new_name" FROM "host_projection"'),
+    ).toEqual([{ id: "row-1", new_name: "before" }]);
   } finally {
     close();
   }

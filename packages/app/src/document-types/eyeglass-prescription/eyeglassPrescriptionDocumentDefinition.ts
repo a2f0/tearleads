@@ -17,7 +17,6 @@ export const EYEGLASS_PRESCRIPTION_DOCUMENT_KIND =
 export const PRESCRIPTION_FIELDS = [
   { key: "patientName", label: "Patient Name", type: "text" },
   { key: "prescriber", label: "Prescriber", type: "text" },
-  // Greenfield-normalized from `dateIssued` to align with `license` and `birth_certificate`.
   { key: "issueDate", label: "Issue Date", type: "date" },
   { key: "expirationDate", label: "Expiration Date", type: "date" },
   { key: "rightSphere", label: "Right (OD) Sphere", type: "text" },

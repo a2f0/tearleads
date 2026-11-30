@@ -6,7 +6,10 @@ import {
   isTruthyStructuredField,
   nullableField,
 } from "../document-types/shared/documentFieldUtils";
-import { createDocumentSqlProjection } from "./createDocumentSqlProjection";
+import {
+  createDocumentSqlProjection,
+  readProjectionTableColumns,
+} from "./createDocumentSqlProjection";
 
 export const contactProjection = sqliteTable(
   "contact_projection",
@@ -27,11 +30,9 @@ export const contactProjection = sqliteTable(
 );
 
 async function migrateContactProjection(execSql: ExecSql): Promise<void> {
-  const columns = new Set(
-    (await execSql("SELECT name FROM pragma_table_info('contact_projection')"))
-      .map(({ name }) => name)
-      .filter((name): name is string => typeof name === "string")
-      .map((name) => name.toLowerCase()),
+  const columns = await readProjectionTableColumns(
+    execSql,
+    "contact_projection",
   );
   if (columns.size > 0 && !columns.has("birthday")) {
     await execSql(
@@ -61,6 +62,6 @@ export const contactClientProjection: DocumentClientProjectionDefinition =
     },
     {
       migrate: migrateContactProjection,
-      requiredColumns: ["birthday"],
+      requiredColumns: [contactProjection.birthday.name],
     },
   );

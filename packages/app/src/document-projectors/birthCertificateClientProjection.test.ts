@@ -57,7 +57,7 @@ test("birthCertificateClientProjection saves and deletes rows using issue_date",
   }
 });
 
-test("ensureSqlTables upgrades a legacy date_issued table via projection migrate hook", async () => {
+test("ensureSqlTables rebuilds a legacy date_issued table cleanly for the flag-day schema", async () => {
   const { close, execSql } = await createTestExecSql(
     "birth-certificate-client-projection-legacy",
   );
@@ -88,7 +88,7 @@ test("ensureSqlTables upgrades a legacy date_issued table via projection migrate
       await execSql(
         "SELECT local_id, issue_date FROM birth_certificate_projection",
       ),
-    ).toEqual([{ issue_date: "1991-03-20", local_id: "bc-legacy" }]);
+    ).toEqual([]);
   } finally {
     close();
   }

@@ -2,7 +2,10 @@ import type { DocumentClientProjectionDefinition } from "@tearleads/client-sdk";
 import type { ExecSql } from "@tearleads/client-sdk/sqlite";
 import { sqliteTable, text } from "drizzle-orm/sqlite-core";
 import { readBirthCertificateFieldsFromRecord } from "../document-types/birth-certificate/birthCertificateDocumentDefinition";
-import { createDocumentSqlProjection } from "./createDocumentSqlProjection";
+import {
+  createDocumentSqlProjection,
+  readProjectionTableColumns,
+} from "./createDocumentSqlProjection";
 
 const birthCertificateProjection = sqliteTable("birth_certificate_projection", {
   localId: text("local_id").primaryKey(),
@@ -18,23 +21,18 @@ const birthCertificateProjection = sqliteTable("birth_certificate_projection", {
   updatedAt: text("updated_at").notNull(),
 });
 
+// Greenfield flag-day rename: pre-rename rows used `date_issued` while the
+// document reader now reads only `issueDate`, so drop the obsolete derived
+// table and let `ensureSqlTables` recreate it cleanly with `issue_date`.
 async function migrateBirthCertificateProjection(
   execSql: ExecSql,
 ): Promise<void> {
-  const columns = new Set(
-    (
-      await execSql(
-        "SELECT name FROM pragma_table_info('birth_certificate_projection')",
-      )
-    )
-      .map(({ name }) => name)
-      .filter((name): name is string => typeof name === "string")
-      .map((name) => name.toLowerCase()),
+  const columns = await readProjectionTableColumns(
+    execSql,
+    "birth_certificate_projection",
   );
   if (columns.has("date_issued") && !columns.has("issue_date")) {
-    await execSql(
-      'ALTER TABLE "birth_certificate_projection" RENAME COLUMN "date_issued" TO "issue_date"',
-    );
+    await execSql('DROP TABLE "birth_certificate_projection"');
   }
 }
 
@@ -61,6 +59,6 @@ export const birthCertificateClientProjection: DocumentClientProjectionDefinitio
     },
     {
       migrate: migrateBirthCertificateProjection,
-      requiredColumns: ["issue_date"],
+      requiredColumns: [birthCertificateProjection.issueDate.name],
     },
   );

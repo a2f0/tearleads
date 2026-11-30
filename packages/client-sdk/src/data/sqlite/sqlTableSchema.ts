@@ -25,8 +25,17 @@ export interface SqlTableSchema {
   /**
    * Optional idempotent upgrade hook for host-owned tables (such as app-defined
    * document projections) that do not belong in the SDK's append-only local
-   * schema migration registry. Runs inside a savepoint right before
-   * `requiredColumns` verification and `CREATE TABLE`.
+   * schema migration registry.
+   *
+   * Contract:
+   * - Runs on a connection's first ensure of this table, inside a savepoint on
+   *   the serialized mutation executor (which also acquires the worker's
+   *   cross-tab transaction lease), right before `requiredColumns` verification
+   *   and `CREATE TABLE`.
+   * - Must be idempotent and must never issue `BEGIN`, `COMMIT`, `ROLLBACK`,
+   *   or `PRAGMA foreign_keys`.
+   * - Unledgered: older builds do not refuse the database as `ahead`, so
+   *   prefer additive changes or rebuilding derived projections.
    */
   migrate?: ((execSql: ExecSql) => Promise<void>) | undefined;
 }
