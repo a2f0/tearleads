@@ -372,9 +372,14 @@ After the last optimization PR merges:
     fewer returned after an API-only change. Five runs on one revision gave
     both forms, three and two times. Before calling a byte or count move real
     or noise, run that canary alone with `--samples 5` and say in `--notes`
-    which it was. The same goes for the PostgreSQL concurrency lane: at a
-    load average near 30 it had 22 timeouts and no assertion failure, and
-    passed on the rerun.
+    which it was. The final sweep flagged the fresh-reader rotation's
+    PostgreSQL bytes the same way: four runs of one revision split two and
+    two on one more policy read, a 0.32% step over a 0.1% threshold. Rerun
+    the one suite (`bun run perf:sweep --suite rotations`) before believing
+    a regression, and set a row's noise threshold above an ordering step it
+    is known to take. The PostgreSQL concurrency lane needs the same care:
+    at a load average near 30 it had 22 timeouts and no assertion failure,
+    and passed on the rerun.
 11. **Ratchet a request ceiling from a distribution, under real load.** Each
     phase ran 40 times before a ceiling moved: 15 with no added load, 15
     beside four `yes` processes, and 10 beside sixteen. Four barely slowed a
@@ -385,11 +390,12 @@ After the last optimization PR merges:
     trace whether its code path was removed before setting the route to zero.
     An exact ceiling's first Linux run is its PR's CI: a failure there means
     the route needs its request back with the ordering written down.
-12. **A tests-and-docs PR does not hold up the closing sweep.** Once the last
-    product change has merged, sweep that `main` commit in an idle clone
-    while the ratchet PR's CI runs, confirm afterwards that `main` moved only
-    in test and Markdown files (`git diff --name-only <swept>..origin/main`),
-    and say so in `--notes`.
+12. **Sweep after the ratchet PR, not beside it.** The inventory suite
+    counts canary ceilings that sit above their measurement, so a closing
+    sweep taken while the ratchet PR is on CI records the slack the PR
+    removes. An idle sweep takes about ten minutes; wait for the merge. A
+    clean idle clone at `main` is a fine place to run it while the working
+    checkout holds the closeout branch.
 13. **Check where a branch command left you.** `agent-tool branch create`
     fails when a local branch of that name exists and leaves the checkout on
     `main`; cherry-picks that follow land there. `repo context --fetch` does
