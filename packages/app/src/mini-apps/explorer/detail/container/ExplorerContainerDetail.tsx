@@ -396,6 +396,18 @@ function useExplorerFolderHeaderSearch(folderId: string) {
   return { clear, effectiveQuery: effectiveQuery.trim(), header, panelRef };
 }
 
+// The folder's file-drop handlers, as the item list spreads them on its frame.
+function getFolderDropProps(
+  fileDropTarget: ReturnType<typeof useExplorerContainerFileDropTarget>,
+) {
+  return {
+    onDragEnter: fileDropTarget.handleDragEnter,
+    onDragLeave: fileDropTarget.handleDragLeave,
+    onDragOver: fileDropTarget.handleDragOver,
+    onDrop: fileDropTarget.handleDrop,
+  };
+}
+
 export function ExplorerContainerDetail(params: ExplorerContainerDetailProps) {
   const { online, uploadManager, selectedNode } = params;
   const recoveryCollection = isExplorerOrphanedDocumentsId(selectedNode.id);
@@ -441,15 +453,22 @@ export function ExplorerContainerDetail(params: ExplorerContainerDetailProps) {
       ) : null}
       <ExplorerContainerImportStatus fileDropTarget={fileDropTarget} />
       {searching ? (
-        <ExplorerFolderSearchResults
-          containerId={selectedNode.id}
-          documentAvatarSource={params.documentAvatarSource}
-          online={online}
-          openContainer={openMatchFolder}
-          openDocument={params.selectDocumentProjection}
-          query={search.effectiveQuery}
-          visibleSystemSlots={params.visibleSystemSlots}
-        />
+        // Files dropped on the matches still import into this folder, as
+        // they would on its listing, rather than reaching the browser.
+        <div
+          className="explorer-folder-search-drop"
+          {...getFolderDropProps(fileDropTarget)}
+        >
+          <ExplorerFolderSearchResults
+            containerId={selectedNode.id}
+            documentAvatarSource={params.documentAvatarSource}
+            online={online}
+            openContainer={openMatchFolder}
+            openDocument={params.selectDocumentProjection}
+            query={search.effectiveQuery}
+            visibleSystemSlots={params.visibleSystemSlots}
+          />
+        </div>
       ) : (
         <>
           <ExplorerContainerWindowError

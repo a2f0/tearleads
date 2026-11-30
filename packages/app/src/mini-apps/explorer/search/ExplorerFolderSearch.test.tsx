@@ -351,3 +351,38 @@ test("a failed folder search shows its error instead of searching forever", asyn
     dispose();
   }
 });
+
+test("files dropped on the matches import into the open folder", async () => {
+  const { dispose, folderElement, input, view } = await renderHomeFolder(
+    "explorer-folder-search-drop",
+  );
+  const imports: Array<[string, number]> = [];
+  try {
+    view.rerender(
+      folderElement(homeFolder, {
+        ...idleUploadManager,
+        startImport: (containerId, files) => {
+          imports.push([containerId, files.length]);
+        },
+      }),
+    );
+    fireEvent.change(input, { target: { value: "Roadmap" } });
+    await waitForMatch(view.container);
+
+    const results = view.getByRole("table", {
+      name: SEARCH_RESULT_LABELS.resultsTableLabel,
+    });
+    // fireEvent returns false when a handler took the drop from the browser.
+    expect(
+      fireEvent.drop(results, {
+        dataTransfer: {
+          files: [new File(["content"], "note.txt")],
+          types: ["Files"],
+        },
+      }),
+    ).toBe(false);
+    expect(imports).toEqual([["folder-root", 1]]);
+  } finally {
+    dispose();
+  }
+});

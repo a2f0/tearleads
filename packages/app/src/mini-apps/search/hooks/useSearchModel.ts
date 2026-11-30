@@ -73,7 +73,8 @@ export function useSearchModel(params: {
     currentOrganizationId: scope.currentOrganizationId,
     documentKindsFilterList: scope.documentKindsFilterList,
     effectiveQuery: scope.effectiveQuery,
-    initialState: createRestoredSearchQueryState(scope.restoredSnapshot),
+    createInitialState: () =>
+      createRestoredSearchQueryState(scope.restoredSnapshot),
     limit: params.limit,
     offset: params.offset,
     progressRefreshRevision,

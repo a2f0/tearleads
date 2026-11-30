@@ -75,8 +75,8 @@ export interface DocumentSearchQueryParams {
     | ReadonlyArray<StoredDocumentKind>
     | undefined;
   readonly effectiveQuery: string;
-  /** The state to open on, read only at mount (a restored history entry). */
-  readonly initialState?: SearchQueryState | undefined;
+  /** Builds the state to open on, called once at mount (a restored entry). */
+  readonly createInitialState?: (() => SearchQueryState) | undefined;
   readonly limit: number;
   readonly offset: number;
   readonly progressRefreshRevision: number;
@@ -282,7 +282,8 @@ export function useDocumentSearchQuery(
   const tearleads = useTearleads();
   const [queryState, dispatchQuery] = useReducer(
     transitionSearchQueryState,
-    params.initialState ?? INITIAL_SEARCH_QUERY_STATE,
+    params.createInitialState,
+    (create) => create?.() ?? INITIAL_SEARCH_QUERY_STATE,
   );
   // Defer intermediate backfill progress refreshes while a search is already in
   // flight or errored so slow queries do not pile up on the SQLite worker and

@@ -32,3 +32,8 @@
   width: 10rem;
   min-width: 6rem;
 }
+
+/* Only carries the drop handlers; the results lay out as the listing does. */
+.explorer-folder-search-drop {
+  display: contents;
+}
