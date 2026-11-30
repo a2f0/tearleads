@@ -1,4 +1,10 @@
-import { type KeyboardEvent, useId, useMemo, useRef } from "react";
+import {
+  type KeyboardEvent,
+  type RefObject,
+  useId,
+  useMemo,
+  useRef,
+} from "react";
 import {
   MagnifyingGlassIcon,
   XIcon,
@@ -30,17 +36,19 @@ interface SearchToolbarProps {
   readonly onChangeSelectedFolderId: (containerId: string) => void;
   readonly onFocusResults?: (() => boolean) | undefined;
   readonly query: string;
+  readonly queryInputRef?: RefObject<HTMLInputElement | null> | undefined;
   readonly scopeKind: "folder" | "global";
   readonly selectedFolderId: string | null;
   readonly totalCount: number | null;
 }
 
 function SearchQueryInput(props: {
+  readonly inputRef: RefObject<HTMLInputElement | null>;
   readonly onChangeQuery: (value: string) => void;
   readonly onFocusResults?: (() => boolean) | undefined;
   readonly query: string;
 }) {
-  const inputRef = useRef<HTMLInputElement>(null);
+  const { inputRef } = props;
 
   function handleKeyDown(event: KeyboardEvent<HTMLInputElement>) {
     if (
@@ -155,6 +163,7 @@ function SearchScopeOptionControls(props: {
 }
 
 export function SearchToolbar(props: SearchToolbarProps) {
+  const ownQueryInputRef = useRef<HTMLInputElement>(null);
   const documentTypeOptions = useMemo(() => {
     const typeItems = APP_DOCUMENT_TYPE_PROJECTOR_DEFINITIONS.map(
       (definition) => ({
@@ -187,6 +196,7 @@ export function SearchToolbar(props: SearchToolbarProps) {
   return (
     <div className="search-toolbar">
       <SearchQueryInput
+        inputRef={props.queryInputRef ?? ownQueryInputRef}
         onChangeQuery={props.onChangeQuery}
         onFocusResults={props.onFocusResults}
         query={props.query}
