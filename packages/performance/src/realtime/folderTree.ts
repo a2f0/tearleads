@@ -126,6 +126,8 @@ export async function openFolderAccount(origin: string) {
 
   return {
     userId,
+    /** The identity's keys, for signing a second device in to this account. */
+    keyPackage: () => sdk.identity.exportKeyPackage(),
     /** Root-lane entries declared under subtree-root routing. */
     rootContainerIds(): string[] {
       const nodes = store.getSnapshot().nodes;

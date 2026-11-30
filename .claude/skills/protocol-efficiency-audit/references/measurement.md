@@ -27,16 +27,20 @@ makes a proposal Measured.
 | `bun run perf:realtime` | Statements, rows, bytes, CPU, and memory per `known_containers` declaration and revalidation pass, by tree size, against a local database | `discovery-and-hints` and `bootstrap-and-session`: what interest declaration costs the hub per declared container |
 | `bun run perf:realtime-contention` | How long other sockets' hints wait while those passes run | `discovery-and-hints` and `bootstrap-and-session`: whether a declaration or revalidation change shortens the hub's stalls |
 | `bun run perf:reload` | Requests by route, settle time, PostgreSQL traffic, and local SQLite statements/plans for a returning client's reload, by account size, against a local database; supports `--ack-delay-ms` and `--peer-edits` | `bootstrap-and-session` and `discovery-and-hints`: which of a reload's requests still grow with the account, under delayed acks or peer edits, at sizes the restart canary does not reach |
+| `bun run perf:hydration` | Requests by route and per folder, the longest run of requests sent one after another (`serialRequests`), the most in flight at once, phase times, PostgreSQL traffic, and local SQLite statements/plans for a new device's first pull of the folder tree, by tree size, against a local database; `--latency-ms` adds a fixed wait to every request so requests in series cost time | `bootstrap-and-session` and `discovery-and-hints`: what a device with an empty database pays for each folder before it can list or name one, and whether a change removes round trips or only runs them together. No canary, scenario, or other probe pulls a large tree into an empty database |
 | `bun run perf:inventory` | Static census of API Postgres tables/columns/indexes, client SQLite tables/columns/indexes, OpenAPI operations and unreferenced 2xx response fields, and canary budget ceilings/drift | `api-schema`, `local-schema`, and every slice: one-command baseline inventory and zero-reader leads |
 | `bun run perf:database` | One warm driver exchange through Hyperdrive, against the same statements batched | Turning statements per request into production latency |
 
-`perf:canaries`, `perf:reload`, and the realtime probes are local. They
+`perf:canaries`, `perf:reload`, `perf:hydration`, and the realtime probes are
+local. They
 write git-ignored reports under the measured checkout's
 `.test_files/performance/`, and all but the canaries need a scratch
 database; the audit request authorizes both. Copy every report the audit
 cites into `measurements/`. Seeding a 10,000-folder tree takes over an hour;
 reuse a seeded scratch database with `--reuse` when one exists, and record
-which. `perf:provision` and `perf:seed` create persistent accounts and
+which. `perf:hydration` seeds its tree on every run and is not a sweep suite,
+so run it by hand at the same `--folders` sizes before and after a change.
+`perf:provision` and `perf:seed` create persistent accounts and
 `perf:database` deploys a temporary Worker on a deployed tier, so run them
 only with the user's approval; otherwise cite the latest result and its
 date.

@@ -145,3 +145,35 @@ test("supports cancel, pre-arrival release, and unblocking held requests on prox
   await proxy.stop();
   await inFlight;
 });
+
+test("holds every request for the configured latency before forwarding it", async () => {
+  const arrivals: number[] = [];
+  const upstream = Bun.serve({
+    hostname: "127.0.0.1",
+    port: 0,
+    fetch: () => {
+      arrivals.push(performance.now());
+      return new Response("ok");
+    },
+  });
+  cleanups.push(() => upstream.stop(true));
+
+  const proxy = startHttpCounterProxy(upstream.url.origin, { latencyMs: 40 });
+  cleanups.push(() => proxy.stop());
+
+  const sent = performance.now();
+  // Sent together, both wait once: latency delays requests, it does not queue them.
+  const responses = await Promise.all([
+    fetch(`${proxy.origin}/containers/c-1`),
+    fetch(`${proxy.origin}/containers/c-2`),
+  ]);
+  const elapsed = performance.now() - sent;
+
+  expect(await Promise.all(responses.map((r) => r.text()))).toEqual([
+    "ok",
+    "ok",
+  ]);
+  expect(arrivals.every((arrival) => arrival - sent >= 39)).toBe(true);
+  expect(elapsed).toBeLessThan(79);
+  expect(proxy.snapshot().requests).toBe(2);
+});

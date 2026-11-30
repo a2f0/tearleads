@@ -152,6 +152,11 @@ name and icon since #2539).
   `perf:canaries`. For larger trees, delayed realtime acknowledgements, or
   peer edits arriving during restart, measure with
   `perf:reload --documents ... --ack-delay-ms ... --peer-edits ...`.
+- A device with an empty database (a new install, or every command of the
+  command line) pulls the whole folder tree before it can name a folder.
+  Measure it with `perf:hydration --folders ... --latency-ms ...`: requests
+  per folder, and `serialRequests`, the round trips it waits for in series.
+  A local run without `--latency-ms` hides requests sent in series.
 
 ## `projections-and-keying`
 

@@ -197,9 +197,11 @@ async function forwardRequest(
     reqBytes: number,
     resBytes: number,
   ) => void,
+  latencyMs: number,
 ): Promise<Response> {
   const { pathname, search } = new URL(request.url);
   await gateQueue.pauseIfMatched(request.method, pathname);
+  if (latencyMs > 0) await Bun.sleep(latencyMs);
   const targetUrl = buildUpstreamUrl(upstream, pathname, search);
   const hasBody = request.method !== "GET" && request.method !== "HEAD";
   const reqBuffer = hasBody ? await request.arrayBuffer() : null;
@@ -227,7 +229,14 @@ async function forwardRequest(
   );
 }
 
-export function startHttpCounterProxy(upstream: string): HttpCounterProxy {
+/**
+ * `latencyMs` holds every request that long before forwarding it, standing
+ * in for a deployed round trip, so requests sent in series cost wall time.
+ */
+export function startHttpCounterProxy(
+  upstream: string,
+  { latencyMs = 0 }: { readonly latencyMs?: number } = {},
+): HttpCounterProxy {
   let requests = 0;
   let conflicts = 0;
   let requestBytes = 0;
@@ -262,7 +271,8 @@ export function startHttpCounterProxy(upstream: string): HttpCounterProxy {
     hostname: "127.0.0.1",
     port: 0,
     idleTimeout: 60,
-    fetch: (request) => forwardRequest(request, upstream, gateQueue, record),
+    fetch: (request) =>
+      forwardRequest(request, upstream, gateQueue, record, latencyMs),
   });
 
   return {
