@@ -6,6 +6,7 @@
   "type": "module",
   "exports": {
     "./assets": "./src/assets.ts",
+    "./cipher-vfs": "./src/cipherVfs.ts",
     "./client": "./src/client.ts",
     "./database-connections": "./src/databaseConnections.ts",
     "./default-thread": "./src/defaultThread.ts",
