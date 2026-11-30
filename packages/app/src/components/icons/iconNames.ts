@@ -25,6 +25,7 @@ export const ICON_NAMES = [
   "broom",
   "building-office",
   "buildings",
+  "calendar",
   "car",
   "caret-down",
   "caret-left",

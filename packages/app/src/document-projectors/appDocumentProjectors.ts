@@ -3,6 +3,7 @@ import { applianceDocumentProjectorDefinition } from "../document-types/applianc
 import { audioDocumentProjectorDefinition } from "../document-types/audio/audioDocumentDefinition";
 import { birthCertificateDocumentProjectorDefinition } from "../document-types/birth-certificate/birthCertificateDocumentDefinition";
 import { bloodPressureDocumentProjectorDefinition } from "../document-types/blood-pressure/bloodPressureDocumentDefinition";
+import { calendarDocumentProjectorDefinition } from "../document-types/calendar/calendarDocumentDefinition";
 import { contactDocumentProjectorDefinition } from "../document-types/contact/contactDocumentDefinition";
 import { creditCardDocumentProjectorDefinition } from "../document-types/credit-card/creditCardDocumentDefinition";
 import { driverLicenseDocumentProjectorDefinition } from "../document-types/drivers-license/driverLicenseDocumentDefinition";
@@ -64,6 +65,7 @@ export const APP_DOCUMENT_TYPE_PROJECTOR_DEFINITIONS: ReadonlyArray<AppDocumentP
     medicationDocumentProjectorDefinition,
     weightDocumentProjectorDefinition,
     todoListDocumentProjectorDefinition,
+    calendarDocumentProjectorDefinition,
     toolDocumentProjectorDefinition,
     applianceDocumentProjectorDefinition,
     vehicleDocumentProjectorDefinition,
