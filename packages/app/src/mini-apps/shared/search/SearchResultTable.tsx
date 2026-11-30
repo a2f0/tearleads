@@ -290,6 +290,7 @@ export interface SearchResultTableProps {
   readonly frameRef: Ref<HTMLDivElement>;
   readonly isSearching: boolean;
   readonly nodesById: ReadonlyMap<string, ContainerNode>;
+  readonly onFocusSearch?: (() => boolean) | undefined;
   readonly onOpenDocument: (row: DocumentSearchResultRow) => void;
   readonly onRowContextMenu: (
     event: MouseEvent<HTMLElement>,
@@ -319,6 +320,7 @@ export function SearchResultTable(props: SearchResultTableProps) {
     getItemKey: (row) => row.localId,
     items: props.rows,
     offset: props.rowOffset,
+    onExitTop: props.onFocusSearch,
     primary: true,
     resetKey: props.resetKey,
     rowHeight: props.rowHeight,

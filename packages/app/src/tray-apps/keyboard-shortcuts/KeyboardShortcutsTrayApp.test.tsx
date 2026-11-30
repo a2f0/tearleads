@@ -117,7 +117,9 @@ test("tracks the active mini-app's declared keyboard shortcuts across MINI_APP_L
   fireEvent.click(view.getByRole("button", { name: "Open search" }));
   expect(within(dialog).getByText("Search")).toBeDefined();
   expect(
-    within(dialog).getByText("Jump from the search box into matching results"),
+    within(dialog).getByText(
+      "Move between the search box and matching results",
+    ),
   ).toBeDefined();
 
   // Switching to Notes updates to Notes' shortcuts.

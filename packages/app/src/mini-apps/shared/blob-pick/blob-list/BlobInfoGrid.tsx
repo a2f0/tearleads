@@ -100,6 +100,7 @@ export function BlobInfoGrid(params: {
   // (pick mode: only blobs the slot accepts bind to it).
   isRowSelectable?: ((blob: BlobInfo) => boolean) | undefined;
   isLoading: boolean;
+  onExitTop?: (() => boolean) | undefined;
   onRowContextMenu?:
     | ((event: MouseEvent<HTMLElement>, blob: BlobInfo) => void)
     | undefined;
@@ -121,6 +122,7 @@ export function BlobInfoGrid(params: {
     getItemKey: getBlobKey,
     items: params.rows,
     offset: params.rowOffset,
+    onExitTop: params.onExitTop,
     primary: true,
     resetKey: params.resetKey,
     rowHeight: params.rowHeight,

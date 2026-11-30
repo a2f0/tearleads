@@ -3,7 +3,7 @@ import {
   useContextMenuState,
   useMiniAppRouteSegments,
 } from "@tearleads/windowing";
-import { type RefObject, useRef } from "react";
+import { type RefObject, useCallback, useRef } from "react";
 import { useMiniAppItemView } from "../../components/mini-app/item-view/miniAppItemView";
 import {
   MiniAppRoot,
@@ -13,6 +13,7 @@ import { useTearleadsRuntime } from "../../providers/sdk/TearleadsProvider";
 import { useDocumentRowAvatarUrls } from "../shared/explorer-items/documentAvatar";
 import { SystemBootstrapGate } from "../shared/gates/SystemBootstrapGate";
 import { focusFirstResultRow } from "../shared/search/focusFirstResultRow";
+import { focusSearchQueryInput } from "../shared/search/focusSearchQueryInput";
 import { SearchContextMenu } from "../shared/search/SearchContextMenu";
 import {
   SEARCH_EMPTY_ICON,
@@ -140,6 +141,10 @@ function SearchContent() {
   });
   useSearchStatusBar(model.backfillState, model.queryState);
   const escapeClear = useSearchEscapeClear(model.query, model.setQuery);
+  const focusSearch = useCallback(
+    () => focusSearchQueryInput(escapeClear.queryInputRef.current),
+    [escapeClear.queryInputRef],
+  );
 
   const avatarUrlByLocalId = useDocumentRowAvatarUrls(
     model.documentAvatarSource,
@@ -175,6 +180,7 @@ function SearchContent() {
           isSearching={model.queryState.status === "searching"}
           noMatchesDescription={SEARCH_LABELS.emptyNoMatchesDescription}
           nodesById={model.nodesById}
+          onFocusSearch={focusSearch}
           onOpenDocument={model.openDocument}
           onRowContextMenu={openContextMenu}
           onSort={model.toggleSort}

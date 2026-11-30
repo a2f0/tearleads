@@ -26,9 +26,9 @@ export const MINI_APP_KEYBOARD_SHORTCUTS = {
       id: "explorer-tree-collapse",
     },
     {
-      chords: [["ArrowDown"]],
+      chords: [["ArrowDown"], ["ArrowUp"]],
       description:
-        "Jump from the New Document or Blob Browser filter into matching items",
+        "Move between the folder search or filter box and matching items",
       id: "explorer-filter-results",
     },
     {
@@ -51,8 +51,8 @@ export const MINI_APP_KEYBOARD_SHORTCUTS = {
   ],
   search: [
     {
-      chords: [["ArrowDown"]],
-      description: "Jump from the search box into matching results",
+      chords: [["ArrowDown"], ["ArrowUp"]],
+      description: "Move between the search box and matching results",
       id: "search-jump-results",
     },
     {

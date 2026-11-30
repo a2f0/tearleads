@@ -60,8 +60,6 @@ export function getNextLinearIndex(params: {
   switch (key) {
     case "ArrowDown":
       return Math.min(maxIndex, clamped + 1);
-    case "ArrowUp":
-      return Math.max(0, clamped - 1);
     case "Home":
       return 0;
     case "End":
@@ -101,8 +99,6 @@ export function getNextGridIndex(params: {
       return Math.max(0, clamped - 1);
     case "ArrowDown":
       return Math.min(maxIndex, clamped + columns);
-    case "ArrowUp":
-      return Math.max(0, clamped - columns);
     case "Home":
       return 0;
     case "End":
@@ -283,6 +279,103 @@ export function findNextFocusableIndex<TItem>(params: {
     return candidate;
   }
   return null;
+}
+
+function findNearestFocusableInGridRow(params: {
+  column: number;
+  columns: number;
+  isFocusable: (index: number) => boolean;
+  rowEnd: number;
+  rowStart: number;
+}): number | null {
+  const { column, columns, isFocusable, rowEnd, rowStart } = params;
+  for (let delta = 0; delta < columns; delta += 1) {
+    const left = rowStart + column - delta;
+    if (left >= rowStart && left <= rowEnd && isFocusable(left)) {
+      return left;
+    }
+    const right = rowStart + column + delta;
+    if (
+      delta > 0 &&
+      right >= rowStart &&
+      right <= rowEnd &&
+      isFocusable(right)
+    ) {
+      return right;
+    }
+  }
+  return null;
+}
+
+/**
+ * Finds the focusable tile index on the nearest row above `currentIndex` in a
+ * `columns`-wide grid, preferring the same column and then the nearest column
+ * in that row, or `null` when no row above has a focusable tile.
+ */
+export function findGridArrowUpIndex<TItem>(params: {
+  canFocusItem: ((item: TItem) => boolean) | undefined;
+  columns: number;
+  currentIndex: number;
+  items: ReadonlyArray<TItem>;
+  offset: number;
+  totalCount: number;
+}): number | null {
+  const { canFocusItem, items, offset, totalCount } = params;
+  if (totalCount <= 0) {
+    return null;
+  }
+  const columns = Math.max(1, params.columns);
+  const clamped = Math.min(totalCount - 1, Math.max(0, params.currentIndex));
+  const column = clamped % columns;
+  const isFocusable = (candidate: number): boolean => {
+    const item = items[candidate - offset];
+    return item === undefined || !canFocusItem || canFocusItem(item);
+  };
+
+  for (
+    let targetRow = Math.floor(clamped / columns) - 1;
+    targetRow >= 0;
+    targetRow -= 1
+  ) {
+    const rowStart = targetRow * columns;
+    const match = findNearestFocusableInGridRow({
+      column,
+      columns,
+      isFocusable,
+      rowEnd: Math.min(totalCount - 1, rowStart + columns - 1),
+      rowStart,
+    });
+    if (match !== null) {
+      return match;
+    }
+  }
+  return null;
+}
+
+export function applyCompositeArrowUp(params: {
+  currentIndex: number;
+  event: Pick<
+    KeyboardEvent | ReactKeyboardEvent,
+    "preventDefault" | "repeat" | "stopPropagation"
+  >;
+  focusIndex: (
+    targetIndex: number,
+    targetKey?: string | null,
+    direction?: -1 | 1,
+  ) => void;
+  onExitTop: (() => boolean) | undefined;
+  previousIndex: number | null;
+}): void {
+  params.event.preventDefault();
+  params.event.stopPropagation();
+  if (params.previousIndex !== null) {
+    params.focusIndex(params.previousIndex, undefined, -1);
+    return;
+  }
+  if (!params.event.repeat && params.onExitTop?.()) {
+    return;
+  }
+  params.focusIndex(params.currentIndex, undefined, -1);
 }
 
 export function resolvePendingFocusFallback<TItem>(params: {

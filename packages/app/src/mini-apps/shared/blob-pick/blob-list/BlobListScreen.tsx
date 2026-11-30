@@ -30,6 +30,8 @@ import {
   type DocumentAttachmentAccept,
   isDocumentAttachmentBlobAccepted,
 } from "../../../../document-types/shared/documentAttachmentUtils";
+import { focusFirstResultRow } from "../../search/focusFirstResultRow";
+import { focusSearchQueryInput } from "../../search/focusSearchQueryInput";
 import { BlobInfoGrid } from "./BlobInfoGrid";
 import { BlobInfoTable } from "./BlobInfoTable";
 import type { RenderBlobSyncCell } from "./blobInfoCells";
@@ -67,12 +69,8 @@ function handleBlobSearchKeyDown(params: {
     !event.metaKey &&
     !event.shiftKey
   ) {
-    const target = listHost?.querySelector<HTMLElement>(
-      '[data-keyboard-item-key][tabindex="0"]:not(:disabled)',
-    );
-    if (target) {
+    if (focusFirstResultRow(listHost)) {
       event.preventDefault();
-      target.focus();
     }
     return;
   }
@@ -84,10 +82,7 @@ function handleBlobSearchKeyDown(params: {
   }
 }
 
-// The search input over the virtualized blob list, drawn in the view the
-// toolbar switch chose: the table in either row size, or the grid. Shared by
-// the Explorer's browse mode and the pick surface below.
-export function BlobListScreen(params: {
+interface BlobListScreenProps {
   bleed?: boolean | undefined;
   blobInfo: BlobInfoListState;
   blobStore: BlobStore;
@@ -117,9 +112,75 @@ export function BlobListScreen(params: {
   rowOffset: number;
   rows: ReadonlyArray<BlobInfo>;
   sort: BlobInfoSort;
-}) {
+}
+
+function BlobListResults(
+  params: BlobListScreenProps & { onExitTop: () => boolean },
+) {
+  const { view } = params.itemView;
+  const isLoading = params.blobInfo.isLoading || params.isWindowPending;
+
+  return view === "grid" ? (
+    <BlobInfoGrid
+      bleed={params.bleed}
+      blobStore={params.blobStore}
+      columns={params.columns}
+      error={params.blobInfo.error}
+      frame={params.frame}
+      frameRef={params.frameRef}
+      isLoading={isLoading}
+      isRowSelectable={params.isRowSelectable}
+      onExitTop={params.onExitTop}
+      onRowContextMenu={params.onRowContextMenu}
+      onSelectBlob={params.onSelectBlob}
+      onSort={params.onSort}
+      resetKey={params.resetKey}
+      rowHeight={params.rowHeight}
+      rowOffset={params.rowOffset}
+      rows={params.rows}
+      sort={params.sort}
+      totalCount={params.blobInfo.totalCount}
+    />
+  ) : (
+    <BlobInfoTable
+      activeBlob={null}
+      bleed={params.bleed}
+      blobStore={params.blobStore}
+      compact={params.compact}
+      error={params.blobInfo.error}
+      frame={params.frame}
+      frameRef={params.frameRef}
+      isLoading={isLoading}
+      isRowSelectable={params.isRowSelectable}
+      largeRows={view === "large-rows"}
+      onExitTop={params.onExitTop}
+      online={params.online}
+      onRowContextMenu={params.onRowContextMenu}
+      onSelectBlob={params.onSelectBlob}
+      onSort={params.onSort}
+      organizationNamesById={params.organizationNamesById}
+      renderSyncCell={params.renderSyncCell}
+      resetKey={params.resetKey}
+      rowHeight={params.rowHeight}
+      rowOffset={params.rowOffset}
+      rows={params.rows}
+      sort={params.sort}
+      totalCount={params.blobInfo.totalCount}
+    />
+  );
+}
+
+// The search input over the virtualized blob list, drawn in the view the
+// toolbar switch chose: the table in either row size, or the grid. Shared by
+// the Explorer's browse mode and the pick surface below.
+export function BlobListScreen(params: BlobListScreenProps) {
   const { cycleView, nextView, view } = params.itemView;
   const listHostRef = useRef<HTMLDivElement | null>(null);
+  const searchInputRef = useRef<HTMLInputElement | null>(null);
+  const focusSearch = useCallback(
+    () => focusSearchQueryInput(searchInputRef.current),
+    [],
+  );
   // Registered here, by the list itself, so the switch is on the toolbar
   // exactly while a list is on screen: in browse mode, in a pick, and in any
   // mini-app that shows one.
@@ -131,7 +192,6 @@ export function BlobListScreen(params: {
     priority: BLOB_LIST_ITEM_VIEW_ACTION_PRIORITY,
     show: true,
   });
-  const isLoading = params.blobInfo.isLoading || params.isWindowPending;
 
   return (
     <>
@@ -148,6 +208,7 @@ export function BlobListScreen(params: {
             })
           }
           placeholder={BLOB_LIST_LABELS.searchPlaceholder}
+          ref={searchInputRef}
           value={params.query}
         />
       </MiniAppToolbar>
@@ -159,52 +220,7 @@ export function BlobListScreen(params: {
         data-item-view={view}
         ref={listHostRef}
       >
-        {view === "grid" ? (
-          <BlobInfoGrid
-            bleed={params.bleed}
-            blobStore={params.blobStore}
-            columns={params.columns}
-            error={params.blobInfo.error}
-            frame={params.frame}
-            frameRef={params.frameRef}
-            isLoading={isLoading}
-            isRowSelectable={params.isRowSelectable}
-            onRowContextMenu={params.onRowContextMenu}
-            onSelectBlob={params.onSelectBlob}
-            onSort={params.onSort}
-            resetKey={params.resetKey}
-            rowHeight={params.rowHeight}
-            rowOffset={params.rowOffset}
-            rows={params.rows}
-            sort={params.sort}
-            totalCount={params.blobInfo.totalCount}
-          />
-        ) : (
-          <BlobInfoTable
-            activeBlob={null}
-            bleed={params.bleed}
-            blobStore={params.blobStore}
-            compact={params.compact}
-            error={params.blobInfo.error}
-            frame={params.frame}
-            frameRef={params.frameRef}
-            isLoading={isLoading}
-            isRowSelectable={params.isRowSelectable}
-            largeRows={view === "large-rows"}
-            online={params.online}
-            onRowContextMenu={params.onRowContextMenu}
-            onSelectBlob={params.onSelectBlob}
-            onSort={params.onSort}
-            organizationNamesById={params.organizationNamesById}
-            renderSyncCell={params.renderSyncCell}
-            resetKey={params.resetKey}
-            rowHeight={params.rowHeight}
-            rowOffset={params.rowOffset}
-            rows={params.rows}
-            sort={params.sort}
-            totalCount={params.blobInfo.totalCount}
-          />
-        )}
+        <BlobListResults {...params} onExitTop={focusSearch} />
       </div>
     </>
   );

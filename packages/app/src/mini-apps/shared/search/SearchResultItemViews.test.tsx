@@ -4,9 +4,10 @@ import {
   type DocumentSearchResultRow,
   syncedContainerDocumentObjectSyncState,
 } from "@tearleads/client-sdk";
-import { cleanup, render } from "@testing-library/react";
+import { cleanup, fireEvent, render } from "@testing-library/react";
 import { createRef } from "react";
 import { NoteIcon } from "../../../components/icons/themedIcons";
+import { focusSearchQueryInput } from "./focusSearchQueryInput";
 import { SearchResultGrid } from "./SearchResultGrid";
 import { SearchResultTable } from "./SearchResultTable";
 import { SEARCH_HIDDEN_COLUMNS_STORAGE_KEY } from "./searchResultColumns";
@@ -262,5 +263,59 @@ describe("SearchResult item views", () => {
     expect(noteGlyph?.querySelector("path")?.getAttribute("d")).toBe(
       noteIconPath("light"),
     );
+  });
+
+  test("grid tiles invoke onFocusSearch on ArrowUp from the top row", () => {
+    let focusedSearch = 0;
+    const view = render(
+      <SearchResultGrid
+        avatarUrlByLocalId={{}}
+        columns={3}
+        contextRowLocalId={null}
+        frameRef={createRef<HTMLDivElement>()}
+        isSearching={false}
+        onFocusSearch={() => {
+          focusedSearch += 1;
+          return true;
+        }}
+        onOpenDocument={() => undefined}
+        onRowContextMenu={() => undefined}
+        onSort={() => undefined}
+        rowHeight={136}
+        rowOffset={0}
+        rows={[NOTE_ROW, CONTACT_ROW]}
+        sort={{ direction: "asc", key: "relevance" }}
+        totalCount={2}
+      />,
+    );
+
+    const secondTile = view.container.querySelector<HTMLElement>(
+      '[data-document-local-id="doc-contact"]',
+    );
+    secondTile?.focus();
+    expect(
+      secondTile && fireEvent.keyDown(secondTile, { key: "ArrowUp" }),
+    ).toBe(false);
+    expect(focusedSearch).toBe(1);
+  });
+
+  test("focusSearchQueryInput rejects null or disabled inputs and places the caret at the end", () => {
+    expect(focusSearchQueryInput(null)).toBe(false);
+    const view = render(
+      <div>
+        <input aria-label="Disabled search" defaultValue="abc" disabled />
+        <input aria-label="Enabled search" defaultValue="hello" />
+      </div>,
+    );
+    const disabled = view.getByRole("textbox", {
+      name: "Disabled search",
+    }) as HTMLInputElement;
+    const enabled = view.getByRole("textbox", {
+      name: "Enabled search",
+    }) as HTMLInputElement;
+    expect(focusSearchQueryInput(disabled)).toBe(false);
+    expect(focusSearchQueryInput(enabled)).toBe(true);
+    expect(document.activeElement).toBe(enabled);
+    expect(enabled.selectionStart).toBe(5);
   });
 });

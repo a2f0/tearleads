@@ -25,6 +25,7 @@ export interface SearchResultGridProps {
   readonly frame?: HTMLDivElement | null | undefined;
   readonly frameRef: Ref<HTMLDivElement>;
   readonly isSearching: boolean;
+  readonly onFocusSearch?: (() => boolean) | undefined;
   readonly onOpenDocument: (row: DocumentSearchResultRow) => void;
   readonly onRowContextMenu: (
     event: MouseEvent<HTMLElement>,
@@ -46,6 +47,7 @@ export function SearchResultGrid(props: SearchResultGridProps) {
     getItemKey: (row) => row.localId,
     items: props.rows,
     offset: props.rowOffset,
+    onExitTop: props.onFocusSearch,
     primary: true,
     resetKey: props.resetKey,
     rowHeight: props.rowHeight,
