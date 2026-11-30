@@ -24,19 +24,25 @@ test("unknown commands, options, and targets are usage errors", async () => {
   ]);
 });
 
+test("--ephemeral applies only to commands that keep local data", async () => {
+  for (const argv of [
+    ["login"],
+    ["logout"],
+    ["register"],
+    ["verify-seed"],
+    ["storage", "status"],
+  ]) {
+    const { context, output } = testContext();
+    expect(await runCli([...argv, "--ephemeral"], context)).toBe(2);
+    expect(output.stderr).toEqual([
+      "--ephemeral applies to commands that keep local data: whoami, orgs, ls, seed, and the restore commands.",
+    ]);
+  }
+});
+
 test("--api-url is a one-time-key origin in place of --env", async () => {
   const cases: [string[], string][] = [
     [["verify-seed", "--roster"], "--roster applies to seed."],
-    ...["login", "logout", "register", "verify-seed"].map(
-      (command): [string[], string] => [
-        [command, "--ephemeral"],
-        "--ephemeral applies to commands that keep local data: whoami, orgs, ls, seed, and the restore commands.",
-      ],
-    ),
-    [
-      ["storage", "status", "--ephemeral"],
-      "--ephemeral applies to commands that keep local data: whoami, orgs, ls, seed, and the restore commands.",
-    ],
     ...[["whoami"], ["seed"], ["verify-seed", "--key-stdin"]].map(
       (argv): [string[], string] => [
         [...argv, "--accept-terms"],

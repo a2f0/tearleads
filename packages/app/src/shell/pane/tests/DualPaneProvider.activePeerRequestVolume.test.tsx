@@ -199,7 +199,7 @@ async function addPeerToSelectedGroup(
     () => {
       expect(
         Array.from(
-          pane.querySelectorAll(".org-manager-member-row strong"),
+          pane.querySelectorAll(".org-manager-member-row [title]"),
         ).some((element) => element.getAttribute("title") === peerUserId),
       ).toBe(true);
     },

@@ -169,12 +169,15 @@ async function signIn(
 /** The SDK options that say where a session's local data lives. */
 type LocalDataOptions = Pick<
   TearleadsOptions,
-  | "blobStore"
-  | "blobStoreFactory"
-  | "database"
-  | "peerScope"
-  | "principalHistoryKeyProvider"
+  "blobStore" | "blobStoreFactory" | "database" | "principalHistoryKeyProvider"
 >;
+
+interface LocalData {
+  close(): void;
+  readonly options: LocalDataOptions;
+  /** The identity the store was opened for; null for a database in memory. */
+  readonly signingFingerprint: string | null;
+}
 
 /**
  * Opens the session's local data: the store, named for the identity the
@@ -185,7 +188,7 @@ async function openLocalData(
   store: StoreRequest | undefined,
   recoveryKey: string,
   tracer: Tracer,
-): Promise<{ close(): void; readonly options: LocalDataOptions }> {
+): Promise<LocalData> {
   if (!store) {
     const database = await tracer.span("open local database", () =>
       openLocalDatabase(),
@@ -196,6 +199,7 @@ async function openLocalData(
         blobStoreFactory: () => createMemoryBlobStore(),
         database: { client: database.client, id: crypto.randomUUID() },
       },
+      signingFingerprint: null,
     };
   }
   const { signingKeyPair } =
@@ -210,31 +214,68 @@ async function openLocalData(
     }),
   );
   return {
-    close: opened.close,
+    close() {
+      try {
+        opened.close();
+      } finally {
+        // The store's keys were derived from this copy; nothing needs it now.
+        signingKeyPair.signingPrivateKey.fill(0);
+      }
+    },
     options: {
       blobStore: opened.blobStore,
       database: { client: opened.client, id: crypto.randomUUID() },
-      // One store is one writer scope for the documents it holds.
-      peerScope: `tearleads-cli:${store.target}`,
       principalHistoryKeyProvider: opened.principalHistoryKeyProvider,
     },
+    signingFingerprint,
   };
 }
 
+/**
+ * The store was named and keyed for the identity before the SDK derived it;
+ * an SDK that derived another must not use that identity's store.
+ */
+function assertStoreIdentity(sdk: Tearleads, localData: LocalData): void {
+  if (
+    localData.signingFingerprint !== null &&
+    sdk.identity.signingFingerprint !== localData.signingFingerprint
+  ) {
+    throw new Error(
+      "The local data opened for this command belongs to a different identity than the one it signed in as.",
+    );
+  }
+}
+
 async function runSession<T>(
+  options: SessionOptions & { tracer: Tracer },
+  work: (session: CliSession) => Promise<T>,
+): Promise<T> {
+  const localData = await openLocalData(
+    options.store,
+    options.recoveryKey,
+    options.tracer,
+  );
+  // Whatever happens next, the store's lock goes back.
+  try {
+    return await runWithLocalData(options, localData, work);
+  } finally {
+    localData.close();
+  }
+}
+
+async function runWithLocalData<T>(
   {
     apiBaseUrl,
     recoveryKey,
-    store,
     tracer,
     documentProjectors,
     registerShutdown,
     automaticSessionRenewal,
     verificationDeadline,
   }: SessionOptions & { tracer: Tracer },
+  localData: LocalData,
   work: (session: CliSession) => Promise<T>,
 ): Promise<T> {
-  const localData = await openLocalData(store, recoveryKey, tracer);
   const loggedErrors: string[] = [];
   const lifetime = commandLoginLifetime(() => revoke(sdk));
   const sdk = new Tearleads({
@@ -286,6 +327,7 @@ async function runSession<T>(
     await tracer.span("derive keys from recovery key", () =>
       sdk.identity.importSeedPhrase(recoveryKey),
     );
+    assertStoreIdentity(sdk, localData);
     if (lifetime.stopping()) throw new Error("Command interrupted.");
     signedIn = await signIn(sdk, tracer, lifetime);
     if (lifetime.stopping()) throw new Error("Command interrupted.");
@@ -315,6 +357,5 @@ async function runSession<T>(
   } finally {
     if (signedIn) await lifetime.stop();
     sdk.dispose();
-    localData.close();
   }
 }
