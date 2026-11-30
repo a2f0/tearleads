@@ -43,20 +43,28 @@ application-only reset with **no native mobile or desktop builds/releases**:
 ```sh
 bun run soft-reset
 bun run soft-reset --help
+bun run soft-reset --audit
 bun run soft-reset prod --preview
 
 # Destructive: only after separately authorizing the selected tier's reset.
 bun run soft-reset prod --apply --confirm "RESET prod APPLICATION DATA"
 bun run soft-reset staging --apply --confirm "RESET staging APPLICATION DATA"
+bun run soft-reset both --apply --confirm "RESET staging AND prod APPLICATION DATA"
 ```
 
-No arguments, help, and preview load no credentials and call no providers.
-Apply requires the exact tier and confirmation phrase; there is no default
-production tier, force flag, automatic retry, or resume mode. Run from a clean,
-committed checkout with dependencies already installed. The source commit and
-tracked/untracked status are checked before and after every phase. Coordinate
-exclusive provider access: the local lock does not serialize other machines or
-unrelated operator commands.
+No arguments, help, preview, and `--audit` load no credentials and call no
+providers (`--audit` runs heuristic local checks on journaled API Drizzle and
+contiguous client SQLite migration ledgers, strict backup-version refusal,
+absence of OpenAPI compatibility ignore files or Terraform overrides, and
+absence of active reset locks). Apply requires the exact tier and confirmation
+phrase; there is no default production tier, force flag, automatic retry, or
+resume mode, and `both` completes `staging` through restored service before
+starting `prod`. Run from a clean checkout merged into `origin/main` (checked
+when `origin` is configured) with dependencies installed. The source commit,
+tracked/untracked status, and absence of `postgres`/`storage`/`edge`/`website`
+overrides are checked before and after every phase. Coordinate exclusive
+provider access: the local lock does not serialize other machines or unrelated
+operator commands.
 
 ### Prerequisites and ordering
 
@@ -102,23 +110,19 @@ These builds do not guarantee that a later provider upload will succeed.
 
 The explicit data/deploy sequence is:
 
-1. Publish `deployApiMaintenance.sh` in place, including retirement of the old
-   Durable Objects/crons and its mandatory **930-second** drain.
-2. Recheck inventory, drop owned application objects, and assert no relations
-   remain in `public` or `drizzle` (provider `pscale_extensions` views are not
-   application data). Apply the exact inspected PostgreSQL destruction plan.
+1. Record `plan-summary.json`, then publish `deployApiMaintenance.sh` in place,
+   retiring old Durable Objects/crons and waiting out its **930-second** drain.
+2. Recheck inventory, verify API still answers `503` (`x-tearleads-maintenance:
+   reset`) and app/demo/website answer `200`, drop owned objects, assert no
+   relations remain in `public`/`drizzle`, and apply the PostgreSQL destroy plan.
 3. Empty only `tearleads-blobs-<tier>`, verify no objects/multipart uploads
    remain, and apply its inspected storage destruction plan.
 4. Generate, validate, and apply saved creation plans through the individual
-   PostgreSQL/storage wrappers, not `prepare-*`. Require a different database
-   branch ID, the expected bucket/account, and empty application data.
+   PostgreSQL/storage wrappers, requiring a new database branch ID and empty data.
 5. Deploy API through its normal migration/secret reconciliation helper and
-   verify health. Check table names against the latest journaled snapshot and
-   require zero rows in every application table. The applied migration
-   timestamps and SQL hashes must match the entire source journal in order.
-6. Deploy app and demo through `deployAppWeb.sh` (including its `dist-app` and
-   `dist-demo` staging), then website with `--skip-terraform`. Check unchanged
-   inventory and HTTP 200 on API/app/demo/site without registering test users.
+   verify health, snapshot table names, zero rows, and full journal SQL hashes.
+6. Deploy app/demo (`deployAppWeb.sh`) and website (`--skip-terraform`), verify
+   unchanged inventory and HTTP 200 on all four URLs, and write `summary.json`.
 
 PostgreSQL sorts `pg_tables.tablename` in `C` collation, matching the snapshot’s
 ASCII order ([PostgreSQL 12](https://www.postgresql.org/docs/release/12.0/)).
@@ -177,12 +181,14 @@ escape the owned group, host failure, and noncooperating providers require
 manual investigation. The grace period is not configurable through environment
 variables or CLI flags, and cancellation never starts a later reset step.
 
-Successful runs retain sanitized identity/schema/timing records and remove their
+Successful runs retain sanitized `identities-*.json`, `plan-summary.json`,
+`schema.json`, `summary.json`, and `timings.json` records, removing their
 private command outputs, saved plans, and owned lock. A run that fails in
-`credentials`, which calls no provider, releases its lock so it can be fixed and
-rerun. Any other failed or interrupted run keeps its lock and private evidence,
-including sensitive credentials/plans, so an accidental fresh run is refused. A
-hard kill or host failure can leave a `running` phase; never read it as success.
+`credentials` (including local compatibility or unmerged-`origin/main` checks),
+which calls no provider, releases its lock so it can be fixed and rerun. Any
+other failed or interrupted run keeps its lock and private evidence, including
+sensitive credentials/plans, so an accidental fresh run is refused. A hard kill
+or host failure can leave a `running` phase; never read it as success.
 
 There is **no rollback**. On failure, stop and read the exact failed phase and
 its private command logs. Confirm the owner PID and its children are gone,
@@ -228,41 +234,28 @@ Merging the format change does not perform or authorize a deployed-data reset.
 
 ## Preflight before downtime
 
-Use a new private run directory, `umask 077`, and a lock identifying the active
-reset. Record the source commit and phases so another session can resume. Do not
-source an old run's helper or apply an old destruction plan.
+`bun run soft-reset` automates the application preflight, mode-0700 run record,
+and per-tier lock. For manual recovery or native/desktop release phases, use a
+new private `RUN_DIR` (`umask 077`) and lock identifying the active reset, never
+sourcing an old run's helper or applying an old destruction plan. Check:
 
-Check these before teardown:
-
-- Clean source, available `ship-pr` skill, required build/check tooling from
-  [`.mise.toml`](../../../.mise.toml), and release prerequisites in the
-  [release runbook](greenfield-reset-releases.md).
+- Clean merged source, `bun run soft-reset --audit`, `ship-pr` skill, pinned
+  tooling from [`.mise.toml`](../../../.mise.toml), and release prerequisites in
+  the [release runbook](greenfield-reset-releases.md).
 - Authenticated
-  [Terraform state backend](../infrastructure.md#infrastructure-lifecycle) (the
-  tier's R2 state key), Cloudflare (the Terraform token, which the deploy
-  scripts also export for Wrangler), and PlanetScale access. Do not print tokens
-  while checking.
-- Each stack's state key and resource identities; current database branch ID,
-  connection metadata, blob count, multipart uploads, and relevant external
-  [billing state](../billing/revenuecat-billing.md). Preserve the production
-  migration connection privately until the old database has been removed.
-- Old API/app/demo/site health and current download manifests/store numbers.
-  Distinguish a pre-existing outage from a reset failure.
-- Inspect saved deletion plans for exactly the selected stacks. If source or
-  live state changes, refresh the plans and inspect them again. Resource counts
-  from an earlier reset are not acceptance criteria.
+  [Terraform state backend](../infrastructure.md#infrastructure-lifecycle),
+  Cloudflare, and PlanetScale access without printing tokens.
+- Current database branch ID, migration connection (held privately until the old
+  database is removed), blob/multipart counts, download manifests/store numbers,
+  and relevant external [billing state](../billing/revenuecat-billing.md).
+- Old API/app/demo/site health (distinguishing pre-existing outages) and
+  inspected saved deletion plans refreshed whenever source or live state changes.
 
 Immediately before each destructive phase, report the tier, frozen source SHA,
-database branch ID where applicable, exact bucket name, and the saved plan to
-be applied. Recheck those identities against current provider/state
-readback and the user's authorized scope. If they differ, stop and resolve the
-specific discrepancy before deletion. An earlier preflight or a successful
-`ship-pr` run does not replace this check.
-
-If the requested reset discards data, proceed on that basis; do not create or
-restore a data backup implicitly. Retain Terraform state and private operational
-records needed for recovery. When backup retention is requested, record its
-scope and location; an old data restore reverses the fresh-start outcome.
+database branch ID, exact bucket name, and saved plan, rechecking against live
+provider/state readback and authorized scope. If they differ, stop and resolve
+the specific discrepancy before deletion. Do not create or restore a data backup
+implicitly; retain Terraform state and private recovery records.
 
 ## Production destruction protections
 

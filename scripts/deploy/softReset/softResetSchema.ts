@@ -27,6 +27,7 @@ export function readResetSchema(root: string): ResetSchema {
     if (
       idx !== index ||
       typeof tag !== "string" ||
+      (index === 0 && tag !== "0000_greenfield_baseline") ||
       typeof when !== "number" ||
       !Number.isSafeInteger(when) ||
       when <= previousTime ||
