@@ -4,12 +4,14 @@ import DocsDiagram from "./DocsDiagram.astro";
 import SectionHeader from "./SectionHeader.astro";
 
 /**
- * Section 04 on /security. Sources: docs/cipher-suites.md (primitives and
+ * Section 05 on /security. Sources: docs/cipher-suites.md (primitives and
  * where they apply), docs/security-guarantees/ "Local At-Rest Key
  * Wrapping", packages/app-electrobun/src/renderer/index.tsx and
  * packages/app-capacitor/src/index.tsx (localKeyringKeyMaterialStorage:
- * "raw-bytes"), client-sdk localKeyring/types.ts WrappingKeyMaterialStorage,
- * and packages/app/src/providers/local-keyring/pinCodePolicy.ts.
+ * "raw-bytes"), client-sdk localKeyring/{types,browser,indexedDbKeystore,
+ * localKeyringPinCodeSupport}.ts, client-sdk data/blobs/encryptedBlobStore.ts,
+ * app providers/db/localBackupFormat.ts, app providers/local-keyring/
+ * pinCodePolicy.ts, and crypto identity/identitySeedPhrase.ts.
  */
 interface Primitive {
   readonly purpose: string;
@@ -41,7 +43,7 @@ const tables: readonly {
       {
         purpose: "Digital signatures",
         tokens: ["ML-DSA-87"],
-        role: "Authenticates principal policy states, access events, content-write headers, transparency tree heads, and origin-bound sign-in challenges.",
+        role: "Authenticates principal policy states, access events, content-write headers, and origin-bound sign-in challenges.",
       },
       {
         purpose: "Commitments and fingerprints",
@@ -145,18 +147,19 @@ const tables: readonly {
         the local file store, and persisted identities—each backed by its own
         context-bound wrapped root key. Persistent SQLite and file chunks live in
         the browser's Origin Private File System (OPFS), the encrypted identity
-        registry lives in <code>localStorage</code>, and the keyring manifest and
-        host wrapping key live in IndexedDB (falling back to <code>localStorage</code>
-        only where IndexedDB is unavailable and persistent storage is absent).
+        registry lives in <code>localStorage</code>, and the host wrapping key and
+        keyring manifest live in IndexedDB (only the manifest store falls back to
+        <code>localStorage</code> when IndexedDB is unavailable).
       </p>
       <p>
         The web app persists a non-extractable Web Crypto <code>CryptoKey</code> in
         IndexedDB; the desktop and mobile WebView shells persist exported raw
-        AES-256 key bytes in IndexedDB instead to avoid OS keychain prompts in
-        WebView storage. Tearleads does not store this wrapping key in a
-        hardware-backed OS keychain or secure enclave on any platform, so
-        at-rest protection without a PIN relies on browser, WebView, and OS
-        profile isolation.
+        AES-256 key bytes in IndexedDB instead, because WKWebView serializes
+        <code>CryptoKey</code> objects through the OS keychain, which fails in
+        unsigned builds and aborts IndexedDB writes. Tearleads does not store
+        this wrapping key in a hardware-backed OS keychain or secure enclave on
+        any platform, so at-rest protection without a PIN relies on browser,
+        WebView, and OS profile isolation.
       </p>
       <p>
         Configuring an optional PIN wraps the host-encrypted root-key envelope

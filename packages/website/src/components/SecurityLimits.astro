@@ -5,9 +5,10 @@ import SectionHeader from "./SectionHeader.astro";
  * Section 07 on /security. Sources: docs/security-guarantees/ "Threat
  * Model", "Boundaries", "Recovery Key Disclosure", "Content Confidentiality",
  * "Held descendant re-citation"; docs/keying-design/ "Current access is
- * history-inclusive"; docs/developer/client-sdk/trusted-user-identity.md (pins are per
- * trust store, and resetting the local database resets them). The
- * #trust-boundaries id is linked from Home.
+ * history-inclusive"; docs/backup-and-restore.md; docs/re-keying.md;
+ * docs/developer/client-sdk/trusted-user-identity.md (pins are per trust store,
+ * and resetting the local database resets them). The #trust-boundaries id is
+ * linked from Home and Features.
  */
 const limits = [
   {
@@ -24,7 +25,7 @@ const limits = [
   },
   {
     term: "Endpoint and recovery-key compromise",
-    body: "Local and end-to-end encryption do not defend against a compromised operating system, malicious code running in an unlocked client, or physical capture of displayed secrets. Anyone who obtains the 24-word recovery phrase—including its plaintext QR code—can deterministically derive that identity's signing and encapsulation private keys.",
+    body: "Local and end-to-end encryption do not defend against a compromised operating system, malicious code running in an unlocked client, or physical capture of displayed secrets. Anyone who obtains the 24-word recovery phrase—including its plaintext QR code—can deterministically derive that identity's signing and encapsulation private keys, and an unencrypted local backup file contains exported database rows and attachment bytes directly.",
   },
   {
     term: "History-inclusive container access",
@@ -54,11 +55,12 @@ const limits = [
       <p>
         Revocation is forward-looking: it cannot erase keys or plaintext a former
         member already obtained while authorized. Rotating a parent container
-        KEK does not eagerly rekey every nested container; best-effort
-        descendant re-citation advances held descendant manifest heads without
-        rotating their KEKs, while subsequent writes below a rotated ancestor
-        require repairing stale container KEKs along the path before a new write
-        commits.
+        KEK does not automatically rekey every nested container. Best-effort
+        descendant re-citation (refreshing a held child folder's signed manifest
+        citations to newer ancestor heads) narrows the stale-authorization window
+        without rotating child KEKs or promising post-revocation confidentiality
+        from a former member; nested branches receive new keys only when rotated
+        directly or repaired along the path of a subsequent write.
       </p>
       <p>
         Without external currentness witnessing, a revoked signer colluding with

@@ -21,6 +21,11 @@ import "../styles/security.css";
 import "../styles/securityDiagrams.css";
 
 // Section ids are linked from Home, Features, and older URLs: keep them stable.
+// Sources: docs/security-guarantees/{overview,properties,boundaries}.md,
+// docs/keying-design/{overview,verification,content-keys}.md, docs/access-plane.md,
+// docs/re-keying.md, docs/developer/api/{api-persistence,realtime-hints}.md,
+// packages/crypto/src/keying/{access/accessEvent,writeHeader/writeHeader}.ts,
+// and packages/crypto/src/principalState/principalStateTypes.ts.
 const contents = [
   { href: "#threat-model", label: "Threat model" },
   { href: "#access-keying", label: "Access plane & keying" },
@@ -29,7 +34,7 @@ const contents = [
   { href: "#cryptography", label: "Cryptography" },
   { href: "#infrastructure", label: "Infrastructure" },
   { href: "#trust-boundaries", label: "Trust boundaries" },
-  { href: "#documents", label: "Specifications" },
+  { href: "#documents", label: "Documentation" },
 ];
 
 const zanzibarPaperUrl =
@@ -46,9 +51,10 @@ const zanzibarPaperUrl =
       lede="Content is encrypted end-to-end on the client, and authorization is cryptographically verifiable: clients derive encryption targets from signed principal policies and access manifests, and verify write commitments and access paths locally before trusting synced state."
     >
       <p class="security-header-note">
-        This document summarizes the implemented security architecture.
-        The <a href="#documents">protocol specifications</a> define the
-        verification invariants, formal models, and residual boundaries in detail.
+        This page summarizes the implemented security architecture.
+        The <a href="#documents">technical documentation</a> defines the
+        verification rules, formal models, operational limits, and residual
+        boundaries in detail.
       </p>
     </PageHeader>
 
@@ -71,9 +77,10 @@ const zanzibarPaperUrl =
             If the API or its storage becomes compromised, the service still holds
             no plaintext content, container, or principal keys, and an honest
             client detects and rejects forged or tampered authorization state
-            rather than trusting server projections. Under the assumptions above,
-            client-side verification fails closed against adversarial server
-            behavior, including:
+            rather than trusting server <a href="/docs/glossary/sync/#projection-row">projection rows</a>
+            (the database's denormalized lookup tables). Under the assumptions
+            above, client-side verification fails closed against adversarial
+            server behavior, including:
           </p>
           <ul>
             <li>
@@ -83,15 +90,15 @@ const zanzibarPaperUrl =
               unauthorized principals
             </li>
             <li>
-              <strong>Invalid access-plane mutations:</strong> honoring unsigned,
-              forged, or epoch-stale access events, container grants, parent
-              moves, document links, attachment bindings, or principal-policy
-              transitions
+              <strong>Invalid access-plane mutations:</strong> honoring unsigned
+              or forged access events, container grants, parent moves, document
+              links, or attachment bindings, or principal-policy shrink
+              transitions that reuse an earlier key epoch
             </li>
             <li>
               <strong>Projection-row tampering:</strong> editing server-side
-              group, roster, or grant projection tables without matching signed
-              state roots and hash chains
+              group, roster, or grant lookup tables without matching signed state
+              roots and hash chains
             </li>
             <li>
               <strong>Ciphertext and key-envelope tampering:</strong> altering
@@ -109,11 +116,12 @@ const zanzibarPaperUrl =
           <p>
             Compromised-server detection covers unauthorized mutation and
             tampering, not every server misbehavior: a malicious service can still
-            withhold data or deny service, replay older valid signed state to a
-            device with no prior checkpoint, present split views across devices
-            without independent witnessing, or substitute identity keys on
-            unanchored first contact. Those residual boundaries are defined
-            under <a href="#trust-boundaries">Trust boundaries</a>.
+            withhold data or deny service, replay older valid signed state (or
+            records signed by a since-revoked member under valid historical
+            authority) to a device that has not observed newer state, present
+            split views across devices without independent witnessing, or
+            substitute identity keys on unanchored first contact. Those residual
+            boundaries are defined under <a href="#trust-boundaries">Trust boundaries</a>.
           </p>
         </div>
       </section>
@@ -130,11 +138,12 @@ const zanzibarPaperUrl =
             permissions are expressed as relationships, and evaluation walks upward
             from the target resource. A file (blob) is reachable through active
             signed attachment bindings to documents, a document through its signed
-            link-set manifest to every container (an Explorer folder) it is linked
-            into, and a container through signed parent edges up to an
-            organization root. Additive grants at different depths of the
-            container hierarchy compose without per-document or per-blob recipient
-            fanout.
+            <a href="/docs/glossary/access/#document-link-set-manifest">link-set manifest</a>
+            (the signed record of which folders it belongs to) to every container
+            (an Explorer folder) it is linked into, and a container through signed
+            parent edges up to an organization root. Additive grants at different
+            depths of the container hierarchy compose without per-document or
+            per-blob recipient fanout.
           </p>
           <p>
             Unlike server-authoritative Zanzibar, clients never accept a server
@@ -190,9 +199,9 @@ const zanzibarPaperUrl =
               <li>Reserved built-in group roles (<code>Admins</code> and <code>Members</code>)</li>
               <li>Roster lifecycle rows and group membership projections</li>
               <li>
-                Object-graph topology: container parent edges, system-slot roles
-                (such as Trash), document-to-container links, and attachment
-                bindings
+                Object-graph topology: folder parent edges, signed system-folder
+                slots (such as an organization's Trash folder),
+                document-to-folder links, and attachment bindings
               </li>
               <li>Object and principal identifiers, public keys, and key fingerprints</li>
               <li>Signed principal-policy headers, container-grant sets, and key-epoch counts</li>
@@ -224,7 +233,7 @@ const zanzibarPaperUrl =
         <SectionHeader
           titleId="sharing-title"
           title="Verified sharing"
-          lede="A container binds content keys to signed access rules. Clients derive recipient key targets strictly from verified access manifests and signed principal policies—mutating a server-side membership or grant row cannot authorize a new recipient."
+          lede="A container binds content keys to signed access rules. Clients derive recipient key targets strictly from verified access manifests and signed principal policies—mutating a server-side membership or grant lookup row cannot authorize a new recipient."
         />
         <SecuritySharingDiagram />
         <div class="security-pair">
@@ -266,9 +275,11 @@ const zanzibarPaperUrl =
         />
         <DocsDiagram svg={infrastructureSvg} label="Infrastructure diagram" captionId="infrastructure-caption">
           <span class="security-figure-label">Fig. 5</span> The production tier. Clients
-          authenticate to the API Worker with origin-bound challenge signatures and
-          transfer encrypted blob parts directly to and from R2 via short-lived,
-          size- and checksum-scoped presigned URLs. The
+          authenticate to the API Worker with origin-bound challenge signatures,
+          upload encrypted blob parts to R2 via short-lived size- and
+          checksum-scoped presigned URLs, and download encrypted blobs via
+          short-lived presigned GET URLs (with an authenticated API byte-stream
+          fallback) before verifying length, SHA-256, and AEAD tags locally. The
           <a class="site-link" href={sourceUrl("docs/developer/infrastructure.md")}>infrastructure guide</a>
           documents each stack and deployment step.
         </DocsDiagram>
@@ -286,8 +297,8 @@ const zanzibarPaperUrl =
       <section class="site-section security-section" id="documents" aria-labelledby="documents-title">
         <SectionHeader
           titleId="documents-title"
-          title="Protocol specifications"
-          lede="Published directly from the public Tearleads repository, these documents specify the wire contracts, verification obligations, bounded TLA+ models, and residual limits."
+          title="Documentation"
+          lede="Published directly from the public Tearleads repository, these guides, protocol specifications, bounded TLA+ models, operational limits, and API reference pages define the rules and residual boundaries in detail."
         />
         <dl class="site-spec site-spec--wide-key security-documents">
           {technicalDocs.map((doc) => (
