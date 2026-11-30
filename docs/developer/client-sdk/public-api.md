@@ -559,13 +559,14 @@ when omitted, it counts all unhydrated visible documents in scope.
 
 Document projectors supply `extractCalendarItems` returning source metadata and
 items, normalized by `normalizeDocumentCalendarProjection` (also invoked by
-`extractStoredDocumentCalendarProjection`). Root exports also expose
-`DOCUMENT_CALENDAR_CATEGORIES`, `DOCUMENT_CALENDAR_RECURRENCES`,
-`isValidIsoCalendarDate`, and `isValidCalendarClockTime`. Normalization drops
-items with invalid dates, unknown categories, or empty/`>256`-char `itemKey`s,
-clamps `endDate`/`repeatUntil` earlier than `startDate` up to `startDate`,
-caps each document at 5,000 deduplicated items (last `itemKey` wins), and
-canonically sorts `exdates`.
+`extractStoredDocumentCalendarProjection`). Root exports also expose `DOCUMENT_CALENDAR_CATEGORIES`,
+`DOCUMENT_CALENDAR_RECURRENCES`, `isDocumentCalendarCategory`,
+`isDocumentCalendarRecurrence`, `isValidIsoCalendarDate`, and
+`isValidCalendarClockTime`. Normalization drops items with invalid dates,
+unknown categories, or empty/`>256`-char `itemKey`s, clamps
+`endDate`/`repeatUntil` earlier than `startDate` up to `startDate`, caps each
+document at 5,000 deduplicated items (last `itemKey` wins even past the cap),
+and canonically sorts `exdates`.
 
 ### Two-factor sign-in
 

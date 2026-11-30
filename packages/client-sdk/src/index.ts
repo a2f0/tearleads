@@ -357,6 +357,8 @@ export {
   getStoredDocumentTypeLabel,
   getUntitledDocumentTitle,
   initializeStoredDocumentKind,
+  isDocumentCalendarCategory,
+  isDocumentCalendarRecurrence,
   isValidCalendarClockTime,
   isValidEnvFileVariableName,
   isValidIsoCalendarDate,

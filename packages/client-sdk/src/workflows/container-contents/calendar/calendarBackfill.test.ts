@@ -357,4 +357,87 @@ describe("calendar backfill concurrency, null extractors, orphans, batching, and
       close();
     }
   });
+
+  test("chunks inserts past the SQLite bind limit (>58 items) and isolates throwing extractors", async () => {
+    const { close, execSql } = await createTestExecSql(
+      "calendar-multibatch-insert-and-throw",
+    );
+    try {
+      await ensureSearchTestSchemas(execSql);
+      await saveTestContainer({
+        execSql,
+        id: "root-1",
+        name: "Root",
+        parentId: null,
+        timestamp: "2026-06-01T00:00:00.000Z",
+      });
+
+      const events = Array.from({ length: 65 }, (_, index) => ({
+        fields: {
+          allDay: "true",
+          startDate: "2026-11-15",
+          title: `Bulk Event ${String(index).padStart(2, "0")}`,
+        },
+        id: `bulk-${index}`,
+      }));
+      const bigCal = await createCalendarTestDoc({
+        calendarName: "Big Calendar",
+        events,
+      });
+      await createPersistedDocument({
+        containerId: "root-1",
+        doc: bigCal,
+        documentKind: "calendar",
+        execSql,
+        localId: "cal-z-big",
+        projectSearch: false,
+        title: "Big Calendar",
+        updatedAt: "2026-06-01T00:00:00.000Z",
+      });
+
+      const throwingDoc = await createDocument("throwing-doc");
+      initializeStoredDocumentKind(throwingDoc, "broken_kind");
+      throwingDoc.commit();
+      await createPersistedDocument({
+        containerId: "root-1",
+        doc: throwingDoc,
+        documentKind: "broken_kind",
+        execSql,
+        localId: "cal-a-broken",
+        projectSearch: false,
+        title: "Broken",
+        updatedAt: "2026-06-01T00:00:00.000Z",
+      });
+
+      const projectors = createDocumentProjectorRegistry([
+        ...CALENDAR_TEST_PROJECTORS,
+        {
+          kind: "broken_kind",
+          extractCalendarItems: () => {
+            throw new Error("extractor exploded");
+          },
+        },
+      ]);
+
+      const status = await backfillDocumentCalendarIndex(execSql, {
+        documentProjectors: projectors,
+      });
+      expect(status).toEqual({
+        aborted: false,
+        indexedCount: 1,
+        indexedThisRun: 1,
+        totalCount: 2,
+      });
+
+      const queried = await queryLocalCalendarItems({
+        execSql,
+        rangeEnd: "2026-11-30",
+        rangeStart: "2026-11-01",
+        scope: { kind: "global" },
+      });
+      expect(queried.items).toHaveLength(65);
+    } finally {
+      close();
+    }
+  });
 });

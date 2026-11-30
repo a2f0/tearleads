@@ -17,6 +17,7 @@ import {
 import { addDocumentRow } from "./documentRowList";
 
 test("ISO calendar date and clock time validators enforce real Gregorian dates and 24h times", () => {
+  expect(isValidIsoCalendarDate("0001-01-01")).toBe(true);
   expect(isValidIsoCalendarDate("2024-02-29")).toBe(true);
   expect(isValidIsoCalendarDate("2026-11-30")).toBe(true);
   expect(isValidIsoCalendarDate("2023-02-29")).toBe(false);
@@ -294,4 +295,31 @@ test("normalizeDocumentCalendarProjection clamps repeatUntil < startDate and dro
     repeatUntil: "2026-06-10",
     startDate: "2026-06-10",
   });
+});
+
+test("normalizeDocumentCalendarProjection enforces the 5000-item cap while letting later duplicates override", () => {
+  const items = Array.from({ length: 5_001 }, (_, index) => ({
+    category: "event" as const,
+    itemKey: `k-${index}`,
+    startDate: "2026-06-01",
+    title: `Event ${index}`,
+  }));
+  items.push({
+    category: "event",
+    itemKey: "k-0",
+    startDate: "2026-06-02",
+    title: "Override Event 0",
+  });
+
+  const normalized = normalizeDocumentCalendarProjection({ items });
+  expect(normalized.items).toHaveLength(5_000);
+  expect(
+    normalized.items.find((item) => item.itemKey === "k-5000"),
+  ).toBeUndefined();
+  expect(normalized.items.find((item) => item.itemKey === "k-0")).toMatchObject(
+    {
+      startDate: "2026-06-02",
+      title: "Override Event 0",
+    },
+  );
 });

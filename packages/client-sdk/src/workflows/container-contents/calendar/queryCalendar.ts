@@ -220,8 +220,10 @@ function buildOptionalItemFilters(input: {
     if (localIds.length === 0) {
       return { bind: [], empty: true, sql: "" };
     }
-    clauses.push(`item.local_id IN (${localIds.map(() => "?").join(", ")})`);
-    bind.push(...localIds);
+    // Bind as a single JSON array so large calendar/document filter lists
+    // never exhaust SQLite's bound-variable budget.
+    clauses.push("item.local_id IN (SELECT value FROM json_each(?))");
+    bind.push(JSON.stringify(localIds));
   }
 
   return {

@@ -269,6 +269,8 @@ const EXPECTED_ROOT_VALUE_EXPORTS = [
   "hasPendingLocalDocumentWrites",
   "initializeStoredDocumentKind",
   "isDatabaseUnavailableError",
+  "isDocumentCalendarCategory",
+  "isDocumentCalendarRecurrence",
   "isDocumentSyncUpdateIsolationError",
   "isEmptyDocumentHistoryChange",
   "isPinCodeWrappedLocalSecretEnvelope",

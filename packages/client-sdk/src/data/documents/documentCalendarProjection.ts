@@ -174,7 +174,8 @@ export function isValidIsoCalendarDate(value: string): boolean {
   if (month < 1 || month > 12 || day < 1 || day > 31) {
     return false;
   }
-  const date = new Date(Date.UTC(year, month - 1, day));
+  const date = new Date(0);
+  date.setUTCFullYear(year, month - 1, day);
   return (
     date.getUTCFullYear() === year &&
     date.getUTCMonth() === month - 1 &&
@@ -380,13 +381,17 @@ export function normalizeDocumentCalendarProjection(
 ): NormalizedDocumentCalendarProjection {
   const deduped = new Map<string, NormalizedDocumentCalendarItem>();
   for (const raw of projection.items) {
-    if (deduped.size >= DOCUMENT_CALENDAR_MAX_ITEMS_PER_DOCUMENT) {
-      break;
-    }
     const normalized = normalizeCalendarItem(raw);
-    if (normalized) {
-      deduped.set(normalized.itemKey, normalized);
+    if (!normalized) {
+      continue;
     }
+    if (
+      deduped.size >= DOCUMENT_CALENDAR_MAX_ITEMS_PER_DOCUMENT &&
+      !deduped.has(normalized.itemKey)
+    ) {
+      continue;
+    }
+    deduped.set(normalized.itemKey, normalized);
   }
   return {
     items: Array.from(deduped.values()),

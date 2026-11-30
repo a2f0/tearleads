@@ -342,6 +342,8 @@ async function attemptIndexPersistedCalendarDocument(input: {
       doc,
       documentProjectors,
     );
+  } catch {
+    return "skipped";
   } finally {
     doc.free();
   }
