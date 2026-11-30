@@ -32,6 +32,7 @@ import {
 import { useMiniAppVirtualWindow } from "../../../../components/mini-app/virtual/MiniAppVirtual";
 import type { DocumentAvatarSource } from "../../../../document-types/shared/avatar/documentAvatarSource";
 import { isExplorerOrphanedDocumentsId } from "../../../../stores/explorer/orphanedDocuments";
+import { focusFirstResultRow } from "../../../shared/search/focusFirstResultRow";
 import { SearchQueryInput } from "../../../shared/search/SearchQueryInput";
 import { useDebouncedSearchQuery } from "../../../shared/search/useDebouncedSearchQuery";
 import type { ExplorerContextMenuTarget } from "../../context-menu/ExplorerContextMenu";
@@ -380,16 +381,10 @@ function useExplorerFolderHeaderSearch(folderId: string) {
     setSearchedFolderId(folderId);
     setQuery("");
   }
-  const focusFirstRow = useCallback((): boolean => {
-    const target = panelRef.current?.querySelector<HTMLElement>(
-      '[data-keyboard-item-key][tabindex="0"]:not(:disabled)',
-    );
-    if (!target) {
-      return false;
-    }
-    target.focus();
-    return true;
-  }, []);
+  const focusFirstRow = useCallback(
+    () => focusFirstResultRow(panelRef.current),
+    [],
+  );
   const header: ExplorerFolderHeaderSearch = {
     onChangeQuery: setQuery,
     onFocusResults: focusFirstRow,

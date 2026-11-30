@@ -1,4 +1,4 @@
-import { afterEach, expect, test } from "bun:test";
+import { afterEach, expect, spyOn, test } from "bun:test";
 import {
   type ContainerNode,
   syncedContainerDocumentObjectSyncState,
@@ -14,6 +14,12 @@ import {
   settlePendingItemWindow,
 } from "../../../../test/helpers/explorer/containerDetailFixtures";
 import { createRealSearchSdkFixture } from "../../../../test/helpers/realSearchSdkFixture";
+import * as AppFeatureFlagsProvider from "../../../providers/feature-flags/AppFeatureFlagsProvider";
+import {
+  deriveBuiltInSystemContainers,
+  deriveUserSystemContainers,
+  type UserSystemContainer,
+} from "../../../stores/systemContainers";
 import { SEARCH_RESULT_LABELS } from "../../shared/search/searchResultLabels";
 import type { ExplorerUploadManager } from "../hooks/useExplorerUploadManager";
 import { EXPLORER_LABELS } from "../labels";
@@ -40,9 +46,13 @@ const homeFolder: ContainerNode = {
 
 const ROADMAP_MATCH = '[data-document-local-id="doc-roadmap"]';
 
-async function renderHomeFolder(dbName: string) {
+async function renderHomeFolder(
+  dbName: string,
+  userSystemContainers?: ReadonlyArray<UserSystemContainer>,
+) {
   const fixture = await createRealSearchSdkFixture(dbName, {
     includeRoadmapDoc: true,
+    userSystemContainers,
   });
   activeSpies.push(...fixture.spies);
   const openedDocuments: Array<[string, string]> = [];
@@ -264,6 +274,78 @@ test("an import into the folder keeps its status line while the folder is search
         name: EXPLORER_LABELS.fileImportCancelAction,
       }),
     ).toBeTruthy();
+  } finally {
+    dispose();
+  }
+});
+
+test("with built-in system containers shown, the folder search can see into them", async () => {
+  activeSpies.push(
+    spyOn(AppFeatureFlagsProvider, "useAppFeatureFlags").mockReturnValue({
+      isEnabled: (flag) => flag === "built-in-system-containers",
+      resetToDefaults: () => undefined,
+      setEnabled: () => undefined,
+    }),
+  );
+  const builtInSlots = (
+    await deriveBuiltInSystemContainers({ organizationId: "org-1" })
+  ).map((container) => container.systemSlot);
+  expect(builtInSlots.length).toBeGreaterThan(0);
+  // Explorer shows system slots only for an identity that has its own.
+  const userSystemContainers = await deriveUserSystemContainers({
+    organizationId: "org-1",
+    rootContainerId: null,
+    signingPrivateKey: new Uint8Array(32).fill(7),
+  });
+  const { dispose, fixture, input, view } = await renderHomeFolder(
+    "explorer-folder-search-built-in",
+    userSystemContainers,
+  );
+  const searchedSlots: Array<ReadonlyArray<string>> = [];
+  const searchDocuments = fixture.sdk.containerContents.searchDocuments.bind(
+    fixture.sdk.containerContents,
+  );
+  activeSpies.push(
+    spyOn(fixture.sdk.containerContents, "searchDocuments").mockImplementation(
+      (input) => {
+        searchedSlots.push(input.visibleSystemSlots ?? []);
+        return searchDocuments(input);
+      },
+    ),
+  );
+  try {
+    fireEvent.change(input, { target: { value: "Roadmap" } });
+    await waitForMatch(view.container);
+    // The built-in slots resolve asynchronously, so a later search carries them.
+    await waitFor(() => {
+      expect(searchedSlots.at(-1)).toEqual(
+        expect.arrayContaining(builtInSlots),
+      );
+    });
+  } finally {
+    dispose();
+  }
+});
+
+test("a failed folder search shows its error instead of searching forever", async () => {
+  const { dispose, fixture, input, view } = await renderHomeFolder(
+    "explorer-folder-search-failure",
+  );
+  activeSpies.push(
+    spyOn(fixture.sdk.containerContents, "searchDocuments").mockRejectedValue(
+      new Error("search index exploded"),
+    ),
+  );
+  try {
+    fireEvent.change(input, { target: { value: "Roadmap" } });
+    await waitFor(() => {
+      expect(view.getByRole("alert").textContent).toBe("search index exploded");
+    });
+    expect(
+      view.queryByText(EXPLORER_LABELS.folderSearchSearchingTitle),
+    ).toBeNull();
+    expect(view.container.querySelector(ROADMAP_MATCH)).toBeNull();
+    expect(fixture.loggedErrors.length).toBeGreaterThan(0);
   } finally {
     dispose();
   }

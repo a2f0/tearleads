@@ -42,9 +42,12 @@ function collectTrashContainerIds(
 /**
  * The folders a document search can see and the visibility rules it must pass
  * to the index: the visible container tree, the Trash containers to exclude,
- * and the system slots this identity shows.
+ * and the system slots this identity shows. A host that shows the built-in
+ * system containers says so, or a search inside one finds nothing.
  */
-export function useVisibleSearchFolders() {
+export function useVisibleSearchFolders(
+  options: { readonly showBuiltInSystemContainers?: boolean } = {},
+) {
   const appData = useTearleadsRuntime();
   const tearleads = useTearleads();
   const scopeKey = appData.state.domainScope;
@@ -57,7 +60,7 @@ export function useVisibleSearchFolders() {
     {
       logError: appData.util.logError,
       organizationId: appData.auth.organizationId,
-      showBuiltInSystemContainers: false,
+      showBuiltInSystemContainers: options.showBuiltInSystemContainers ?? false,
     },
   );
 

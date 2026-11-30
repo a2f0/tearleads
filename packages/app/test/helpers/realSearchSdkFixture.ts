@@ -19,6 +19,7 @@ import * as DatabaseProvider from "../../src/providers/db/DatabaseProvider";
 import * as TearleadsProvider from "../../src/providers/sdk/TearleadsProvider";
 import * as SystemBootstrapProvider from "../../src/providers/system-bootstrap/SystemBootstrapProvider";
 import * as UserSystemContainersProvider from "../../src/providers/system-bootstrap/UserSystemContainersProvider";
+import type { UserSystemContainer } from "../../src/stores/systemContainers";
 
 async function seedRoadmapNote(execSql: ExecSql) {
   const doc = await createDocument("search-real-sdk-peer");
@@ -57,12 +58,18 @@ async function seedRoadmapNote(execSql: ExecSql) {
  * A real Tearleads SDK over an in-memory SQLite database, with one root
  * folder ("folder-root", named Home, in org-1) and optionally a note in it
  * ("doc-roadmap", titled Quarterly Roadmap, whose text holds SN994411). The
- * app's SDK, runtime, database, and bootstrap hooks are spied onto it; the
- * caller restores `spies` and disposes `sdk` and `database`.
+ * app's SDK, runtime, database, and bootstrap hooks are spied onto it, with
+ * no user system containers unless given; the caller restores `spies` and
+ * disposes `sdk` and `database`.
  */
 export async function createRealSearchSdkFixture(
   dbName: string,
-  options?: { readonly includeRoadmapDoc?: boolean },
+  options?: {
+    readonly includeRoadmapDoc?: boolean;
+    readonly userSystemContainers?:
+      | ReadonlyArray<UserSystemContainer>
+      | undefined;
+  },
 ) {
   const database = await createTestExecSql(dbName);
   const execSql = database.execSql as ExecSql;
@@ -126,7 +133,7 @@ export async function createRealSearchSdkFixture(
     spyOn(
       UserSystemContainersProvider,
       "useUserSystemContainers",
-    ).mockReturnValue([]),
+    ).mockReturnValue(options?.userSystemContainers ?? []),
     spyOn(TearleadsProvider, "useTearleads").mockReturnValue(sdk),
     spyOn(TearleadsProvider, "useTearleadsRuntime").mockReturnValue(
       runtimeSnapshot as unknown as ReturnType<

@@ -8,6 +8,7 @@ import { useContextMenuState } from "@tearleads/windowing";
 import { useCallback, useMemo, useState } from "react";
 import { MiniAppStatePanel } from "../../../components/mini-app/MiniAppLayout";
 import type { DocumentAvatarSource } from "../../../document-types/shared/avatar/documentAvatarSource";
+import { useAppFeatureFlags } from "../../../providers/feature-flags/AppFeatureFlagsProvider";
 import { useDocumentRowAvatarUrls } from "../../shared/explorer-items/documentAvatar";
 import { SearchContextMenu } from "../../shared/search/SearchContextMenu";
 import {
@@ -44,7 +45,12 @@ function useExplorerFolderSearch(params: {
   readonly query: string;
 }) {
   const { containerId, query } = params;
-  const folders = useVisibleSearchFolders();
+  // Explorer lists the built-in system containers behind this flag, so its
+  // search must see them too.
+  const { isEnabled } = useAppFeatureFlags();
+  const folders = useVisibleSearchFolders({
+    showBuiltInSystemContainers: isEnabled("built-in-system-containers"),
+  });
   const view = useExplorerItemView();
   const [sort, setSort] = useState<DocumentSearchSort>(DEFAULT_SEARCH_SORT);
   const { backfillState, progressRefreshRevision, refreshRevision } =

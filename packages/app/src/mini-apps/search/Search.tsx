@@ -12,6 +12,7 @@ import {
 import { useTearleadsRuntime } from "../../providers/sdk/TearleadsProvider";
 import { useDocumentRowAvatarUrls } from "../shared/explorer-items/documentAvatar";
 import { SystemBootstrapGate } from "../shared/gates/SystemBootstrapGate";
+import { focusFirstResultRow } from "../shared/search/focusFirstResultRow";
 import { SearchContextMenu } from "../shared/search/SearchContextMenu";
 import {
   SEARCH_EMPTY_ICON,
@@ -112,17 +113,6 @@ function SearchToolbarFromModel(props: {
   );
 }
 
-function focusFirstResult(panel: HTMLElement | null): boolean {
-  const target = panel?.querySelector<HTMLElement>(
-    '[data-keyboard-item-key][tabindex="0"]:not(:disabled)',
-  );
-  if (!target) {
-    return false;
-  }
-  target.focus();
-  return true;
-}
-
 function SearchContent() {
   const panelRef = useRef<HTMLDivElement | null>(null);
   const scope = useSearchScopeState();
@@ -170,7 +160,7 @@ function SearchContent() {
           displayedTotalCount={displayedTotalCount}
           hasQuery={hasQuery}
           model={model}
-          onFocusResults={() => focusFirstResult(panelRef.current)}
+          onFocusResults={() => focusFirstResultRow(panelRef.current)}
           queryInputRef={escapeClear.queryInputRef}
         />
         <SearchErrorBanners
