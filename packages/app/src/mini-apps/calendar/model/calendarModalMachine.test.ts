@@ -20,12 +20,6 @@ const WRITABLE_SOURCE: CalendarSourceRow = {
   updatedAt: "2026-06-01T00:00:00.000Z",
 };
 
-const SECOND_WRITABLE_SOURCE: CalendarSourceRow = {
-  ...WRITABLE_SOURCE,
-  localId: "cal-2",
-  title: "Work",
-};
-
 const READONLY_SOURCE: CalendarSourceRow = {
   ...WRITABLE_SOURCE,
   canWrite: false,
@@ -71,7 +65,7 @@ describe("calendarModalMachine", () => {
     expect(editing).toEqual({
       item: EVENT_ITEM,
       occurrenceDate: "2026-06-10",
-      phase: "form",
+      phase: { status: "form" },
       source: WRITABLE_SOURCE,
       status: "editing-event",
     });
@@ -112,18 +106,19 @@ describe("calendarModalMachine", () => {
       type: "open-edit-calendar",
     });
     expect(editCal).toEqual({
-      phase: "form",
+      phase: { status: "form" },
       source: WRITABLE_SOURCE,
       status: "editing-calendar",
     });
 
     const updatedSource = { ...WRITABLE_SOURCE, title: "Renamed" };
-    const refreshed = transitionCalendarModal(editCal, {
-      sourcesByLocalId: new Map([["cal-1", updatedSource]]),
-      type: "sources-changed",
-    });
-    expect(refreshed).toEqual({
-      phase: "form",
+    expect(
+      transitionCalendarModal(editCal, {
+        sourcesByLocalId: new Map([["cal-1", updatedSource]]),
+        type: "sources-changed",
+      }),
+    ).toEqual({
+      phase: { status: "form" },
       source: updatedSource,
       status: "editing-calendar",
     });
@@ -145,37 +140,24 @@ describe("calendarModalMachine", () => {
     ).toEqual({ status: "closed" });
 
     const createEvent = transitionCalendarModal(INITIAL_CALENDAR_MODAL_STATE, {
-      calendarLocalId: "cal-1",
       dateIso: "2026-06-10",
       startTime: "09:00",
       type: "open-create-event",
     });
     expect(createEvent).toEqual({
-      calendarLocalId: "cal-1",
       dateIso: "2026-06-10",
-      phase: "form",
+      phase: { status: "form" },
       startTime: "09:00",
       status: "creating-event",
     });
 
-    // When cal-1 becomes read-only but cal-2 is writable, modal stays open and
-    // clears the stale preferred calendarLocalId.
-    const clearedPreferred = transitionCalendarModal(createEvent, {
-      sourcesByLocalId: new Map([
-        ["cal-1", { ...WRITABLE_SOURCE, canWrite: false }],
-        ["cal-2", SECOND_WRITABLE_SOURCE],
-      ]),
-      type: "sources-changed",
-    });
-    expect(clearedPreferred).toEqual({
-      calendarLocalId: null,
-      dateIso: "2026-06-10",
-      phase: "form",
-      startTime: "09:00",
-      status: "creating-event",
-    });
+    expect(
+      transitionCalendarModal(createEvent, {
+        sourcesByLocalId: new Map([["cal-1", WRITABLE_SOURCE]]),
+        type: "sources-changed",
+      }),
+    ).toBe(createEvent);
 
-    // When no writable calendars remain, creating-event closes cleanly.
     expect(
       transitionCalendarModal(createEvent, {
         sourcesByLocalId: new Map([["cal-ro", READONLY_SOURCE]]),
@@ -184,16 +166,18 @@ describe("calendarModalMachine", () => {
     ).toEqual({ status: "closed" });
   });
 
-  test("tracks saving and deleting phases and blocks dismissal while busy", () => {
+  test("tags saving and deleting phases by opId, ignores stale completions, and blocks dismissal while busy", () => {
     let state = transitionCalendarModal(INITIAL_CALENDAR_MODAL_STATE, {
       item: EVENT_ITEM,
       occurrenceDate: "2026-06-10",
       source: WRITABLE_SOURCE,
       type: "open-item",
     });
-    state = transitionCalendarModal(state, { type: "begin-save" });
-    expect(state.status === "editing-event" && state.phase).toBe("saving");
-    // Unforced close, open-*, and sources-changed are blocked while saving.
+    state = transitionCalendarModal(state, { opId: 1, type: "begin-save" });
+    expect(state.status === "editing-event" && state.phase).toEqual({
+      opId: 1,
+      status: "saving",
+    });
     expect(transitionCalendarModal(state, { type: "close" })).toBe(state);
     expect(
       transitionCalendarModal(state, { type: "open-create-calendar" }),
@@ -204,28 +188,55 @@ describe("calendarModalMachine", () => {
         type: "sources-changed",
       }),
     ).toBe(state);
-
-    state = transitionCalendarModal(state, { type: "save-failed" });
-    expect(state.status === "editing-event" && state.phase).toBe("form");
-
-    state = transitionCalendarModal(state, { type: "confirm-delete" });
-    expect(state.status === "editing-event" && state.phase).toBe(
-      "confirming-delete",
-    );
-    state = transitionCalendarModal(state, { type: "cancel-delete" });
-    expect(state.status === "editing-event" && state.phase).toBe("form");
-
-    state = transitionCalendarModal(state, { type: "confirm-delete" });
-    state = transitionCalendarModal(state, { type: "begin-delete" });
-    expect(state.status === "editing-event" && state.phase).toBe("deleting");
-    expect(transitionCalendarModal(state, { type: "close" })).toBe(state);
-
-    const retry = transitionCalendarModal(state, { type: "delete-failed" });
-    expect(retry.status === "editing-event" && retry.phase).toBe(
-      "confirming-delete",
-    );
+    // Stale opId completions are ignored.
     expect(
-      transitionCalendarModal(state, { force: true, type: "close" }),
+      transitionCalendarModal(state, { opId: 99, type: "save-succeeded" }),
+    ).toBe(state);
+    expect(
+      transitionCalendarModal(state, { opId: 99, type: "save-failed" }),
+    ).toBe(state);
+
+    // Matching opId settles cleanly on failure or success.
+    expect(
+      transitionCalendarModal(state, { opId: 1, type: "save-succeeded" }),
+    ).toEqual({ status: "closed" });
+    state = transitionCalendarModal(state, { opId: 1, type: "save-failed" });
+    expect(state.status === "editing-event" && state.phase).toEqual({
+      status: "form",
+    });
+
+    state = transitionCalendarModal(state, { type: "confirm-delete" });
+    expect(state.status === "editing-event" && state.phase).toEqual({
+      status: "confirming-delete",
+    });
+    state = transitionCalendarModal(state, { type: "cancel-delete" });
+    expect(state.status === "editing-event" && state.phase).toEqual({
+      status: "form",
+    });
+
+    state = transitionCalendarModal(state, { type: "confirm-delete" });
+    state = transitionCalendarModal(state, { opId: 2, type: "begin-delete" });
+    expect(state.status === "editing-event" && state.phase).toEqual({
+      opId: 2,
+      status: "deleting",
+    });
+    expect(transitionCalendarModal(state, { type: "close" })).toBe(state);
+    expect(
+      transitionCalendarModal(state, { opId: 1, type: "delete-succeeded" }),
+    ).toBe(state);
+    expect(
+      transitionCalendarModal(state, { opId: 1, type: "delete-failed" }),
+    ).toBe(state);
+
+    const retry = transitionCalendarModal(state, {
+      opId: 2,
+      type: "delete-failed",
+    });
+    expect(retry.status === "editing-event" && retry.phase).toEqual({
+      status: "confirming-delete",
+    });
+    expect(
+      transitionCalendarModal(state, { opId: 2, type: "delete-succeeded" }),
     ).toEqual({ status: "closed" });
   });
 });

@@ -47,6 +47,31 @@ const DEFAULT_TIMED_DURATION_MINUTES = 60;
 const SHORT_WEEKDAYS_SUN = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 const SHORT_WEEKDAYS_MON = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
 
+const MONTH_YEAR_FORMATTER = new Intl.DateTimeFormat("en-US", {
+  month: "long",
+  timeZone: "UTC",
+  year: "numeric",
+});
+const SHORT_DAY_FORMATTER = new Intl.DateTimeFormat("en-US", {
+  day: "numeric",
+  month: "short",
+  timeZone: "UTC",
+  year: "numeric",
+});
+const FULL_DAY_FORMATTER = new Intl.DateTimeFormat("en-US", {
+  day: "numeric",
+  month: "long",
+  timeZone: "UTC",
+  weekday: "long",
+  year: "numeric",
+});
+const DAY_COLUMN_LABEL_FORMATTER = new Intl.DateTimeFormat("en-US", {
+  day: "numeric",
+  month: "short",
+  timeZone: "UTC",
+  weekday: "short",
+});
+
 function toUtcDate(dateIso: string): Date {
   const date = new Date(0);
   date.setUTCFullYear(
@@ -114,48 +139,23 @@ export function formatCalendarHeading(
   anchorDate: string,
   weekStartsOn: CalendarWeekStart,
 ): string {
-  const monthYear = new Intl.DateTimeFormat("en-US", {
-    month: "long",
-    timeZone: "UTC",
-    year: "numeric",
-  });
-  const shortDay = new Intl.DateTimeFormat("en-US", {
-    day: "numeric",
-    month: "short",
-    timeZone: "UTC",
-    year: "numeric",
-  });
-  const fullDay = new Intl.DateTimeFormat("en-US", {
-    day: "numeric",
-    month: "long",
-    timeZone: "UTC",
-    weekday: "long",
-    year: "numeric",
-  });
-
   switch (view) {
     case "month":
-      return monthYear.format(toUtcDate(startOfMonthIso(anchorDate)));
+      return MONTH_YEAR_FORMATTER.format(
+        toUtcDate(startOfMonthIso(anchorDate)),
+      );
     case "day":
-      return fullDay.format(toUtcDate(anchorDate));
-    case "week": {
-      const range = computeCalendarVisibleRange(view, anchorDate, weekStartsOn);
-      return `${shortDay.format(toUtcDate(range.rangeStart))} – ${shortDay.format(toUtcDate(range.rangeEnd))}`;
-    }
+      return FULL_DAY_FORMATTER.format(toUtcDate(anchorDate));
+    case "week":
     case "agenda": {
       const range = computeCalendarVisibleRange(view, anchorDate, weekStartsOn);
-      return `${shortDay.format(toUtcDate(range.rangeStart))} – ${shortDay.format(toUtcDate(range.rangeEnd))}`;
+      return `${SHORT_DAY_FORMATTER.format(toUtcDate(range.rangeStart))} – ${SHORT_DAY_FORMATTER.format(toUtcDate(range.rangeEnd))}`;
     }
   }
 }
 
 export function formatCalendarDayLabel(dateIso: string): string {
-  return new Intl.DateTimeFormat("en-US", {
-    day: "numeric",
-    month: "short",
-    timeZone: "UTC",
-    weekday: "short",
-  }).format(toUtcDate(dateIso));
+  return DAY_COLUMN_LABEL_FORMATTER.format(toUtcDate(dateIso));
 }
 
 export function buildCalendarMonthGrid(

@@ -33,7 +33,6 @@ export const MINI_APPS: Readonly<Record<MiniAppId, MiniAppDefinition>> = {
     icon: MINI_APP_ICONS.calendar,
     keyboardShortcuts: MINI_APP_KEYBOARD_SHORTCUTS.calendar,
     title: MINI_APP_TITLES.calendar,
-    windowSize: { height: 680, width: 960 },
   },
   contacts: {
     startMenuVisibility: "hidden",

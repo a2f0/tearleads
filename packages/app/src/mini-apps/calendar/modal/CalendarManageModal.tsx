@@ -61,9 +61,16 @@ function CalendarCreateModal(params: {
   readonly defaultFolderId: string | null;
   readonly dispatchModal: Dispatch<CalendarModalEvent>;
   readonly folderOptions: ReadonlyArray<ContainerSelectOption>;
+  readonly nextModalOpId: () => number;
   readonly phase: CalendarWritableModalPhase;
 }) {
-  const { defaultFolderId, dispatchModal, folderOptions, phase } = params;
+  const {
+    defaultFolderId,
+    dispatchModal,
+    folderOptions,
+    nextModalOpId,
+    phase,
+  } = params;
   const folderSelectId = useId();
   const panelRef = useRef<HTMLDivElement>(null);
   const localIdsByFolderRef = useRef<Map<string, string>>(new Map());
@@ -105,7 +112,7 @@ function CalendarCreateModal(params: {
     <label className="calendar-event-form-field" htmlFor={folderSelectId}>
       <span>Folder</span>
       <MiniAppSelect
-        disabled={phase === "saving"}
+        disabled={phase.status === "saving"}
         id={folderSelectId}
         onChange={(event) => setFolderId(event.target.value)}
         value={selectedFolderId}
@@ -150,6 +157,7 @@ function CalendarCreateModal(params: {
               timeZone: "",
             }}
             isCreate
+            nextModalOpId={nextModalOpId}
             phase={phase}
             submitLabel="Create Calendar"
             title={CALENDAR_LABELS.createCalendarAction}
@@ -163,11 +171,13 @@ function CalendarCreateModal(params: {
 
 function CalendarEditFormInsideProvider(params: {
   readonly dispatchModal: Dispatch<CalendarModalEvent>;
+  readonly nextModalOpId: () => number;
   readonly onOpenInExplorer: (containerId: string, localId: string) => void;
   readonly phase: CalendarWritableModalPhase;
   readonly source: CalendarSourceRow;
 }) {
-  const { dispatchModal, onOpenInExplorer, phase, source } = params;
+  const { dispatchModal, nextModalOpId, onOpenInExplorer, phase, source } =
+    params;
   const document = useDocument();
 
   if (!document.ready) {
@@ -194,12 +204,13 @@ function CalendarEditFormInsideProvider(params: {
         timeZone: live.timeZone,
       }}
       isCreate={false}
+      nextModalOpId={nextModalOpId}
       phase={phase}
       submitLabel="Save Calendar"
       title={CALENDAR_LABELS.editCalendarAction}
       titleAction={
         <MiniAppButton
-          disabled={phase === "saving"}
+          disabled={phase.status === "saving"}
           onClick={() => {
             dispatchModal({ type: "close" });
             onOpenInExplorer(source.containerId, source.localId);
@@ -219,11 +230,13 @@ function CalendarEditFormInsideProvider(params: {
 
 function CalendarEditModal(params: {
   readonly dispatchModal: Dispatch<CalendarModalEvent>;
+  readonly nextModalOpId: () => number;
   readonly onOpenInExplorer: (containerId: string, localId: string) => void;
   readonly phase: CalendarWritableModalPhase;
   readonly source: CalendarSourceRow;
 }) {
-  const { dispatchModal, onOpenInExplorer, phase, source } = params;
+  const { dispatchModal, nextModalOpId, onOpenInExplorer, phase, source } =
+    params;
   const panelRef = useRef<HTMLDivElement>(null);
 
   useModalEscapeAndFocusRestore(() => {
@@ -249,6 +262,7 @@ function CalendarEditModal(params: {
           >
             <CalendarEditFormInsideProvider
               dispatchModal={dispatchModal}
+              nextModalOpId={nextModalOpId}
               onOpenInExplorer={onOpenInExplorer}
               phase={phase}
               source={source}
@@ -265,6 +279,7 @@ export function CalendarManageModalHost(params: {
   readonly dispatchModal: Dispatch<CalendarModalEvent>;
   readonly folderOptions: ReadonlyArray<ContainerSelectOption>;
   readonly modal: CalendarModalState;
+  readonly nextModalOpId: () => number;
   readonly onOpenInExplorer: (containerId: string, localId: string) => void;
 }) {
   const {
@@ -272,6 +287,7 @@ export function CalendarManageModalHost(params: {
     dispatchModal,
     folderOptions,
     modal,
+    nextModalOpId,
     onOpenInExplorer,
   } = params;
   if (modal.status === "creating-calendar") {
@@ -280,6 +296,7 @@ export function CalendarManageModalHost(params: {
         defaultFolderId={defaultFolderId}
         dispatchModal={dispatchModal}
         folderOptions={folderOptions}
+        nextModalOpId={nextModalOpId}
         phase={modal.phase}
       />
     );
@@ -288,6 +305,7 @@ export function CalendarManageModalHost(params: {
     return (
       <CalendarEditModal
         dispatchModal={dispatchModal}
+        nextModalOpId={nextModalOpId}
         onOpenInExplorer={onOpenInExplorer}
         phase={modal.phase}
         source={modal.source}

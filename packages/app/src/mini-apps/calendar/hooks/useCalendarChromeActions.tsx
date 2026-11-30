@@ -3,8 +3,8 @@ import {
   useWindowTitleBarAction,
 } from "@tearleads/windowing";
 import { useMemo } from "react";
-import { PlusIcon } from "../../components/icons/themedIcons";
-import { CALENDAR_LABELS } from "./labels";
+import { PlusIcon } from "../../../components/icons/themedIcons";
+import { CALENDAR_LABELS } from "../labels";
 
 export function useCalendarChromeActions(params: {
   readonly canCreateCalendar: boolean;

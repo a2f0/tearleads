@@ -114,13 +114,12 @@ function CalendarTargetSelect(params: {
 
 function useSelectedCalendarWriter(
   writableCalendars: ReadonlyArray<CalendarSourceRow>,
-  initialCalendarLocalId: string | null,
+  hiddenCalendarSet: ReadonlySet<string>,
 ) {
   const [selectedId, setSelectedId] = useState<string>(
     () =>
-      (initialCalendarLocalId &&
-        writableCalendars.find((c) => c.localId === initialCalendarLocalId)
-          ?.localId) ??
+      writableCalendars.find((c) => !hiddenCalendarSet.has(c.localId))
+        ?.localId ??
       writableCalendars[0]?.localId ??
       "",
   );
@@ -147,7 +146,9 @@ function useSelectedCalendarWriter(
 function CalendarCreateEventModal(params: {
   readonly dateIso: string;
   readonly dispatchModal: Dispatch<CalendarModalEvent>;
-  readonly initialCalendarLocalId: string | null;
+  readonly hiddenCalendarSet: ReadonlySet<string>;
+  readonly nextModalOpId: () => number;
+  readonly onRevealCalendar: (localId: string) => void;
   readonly phase: CalendarWritableModalPhase;
   readonly startTime: string | null;
   readonly writableCalendars: ReadonlyArray<CalendarSourceRow>;
@@ -155,23 +156,17 @@ function CalendarCreateEventModal(params: {
   const {
     dateIso,
     dispatchModal,
-    initialCalendarLocalId,
+    hiddenCalendarSet,
+    nextModalOpId,
+    onRevealCalendar,
     phase,
     startTime,
     writableCalendars,
   } = params;
   const titleId = useId();
   const panelRef = useRef<HTMLDivElement>(null);
-  const mountedRef = useRef(true);
-  useEffect(() => {
-    mountedRef.current = true;
-    return () => {
-      mountedRef.current = false;
-    };
-  }, []);
-
   const { activeWriter, handleWriterChange, setSelectedId, target } =
-    useSelectedCalendarWriter(writableCalendars, initialCalendarLocalId);
+    useSelectedCalendarWriter(writableCalendars, hiddenCalendarSet);
 
   useModalEscapeAndFocusRestore(
     () => dispatchModal({ type: "close" }),
@@ -185,7 +180,7 @@ function CalendarCreateEventModal(params: {
 
   const picker = (
     <CalendarTargetSelect
-      disabled={phase === "saving"}
+      disabled={phase.status === "saving"}
       onChange={setSelectedId}
       value={target.localId}
       writableCalendars={writableCalendars}
@@ -222,14 +217,15 @@ function CalendarCreateEventModal(params: {
             onCancel={() => dispatchModal({ type: "close" })}
             onSubmit={async (draft) => {
               if (!activeWriter?.ready || !activeWriter.canWrite) return false;
-              dispatchModal({ type: "begin-save" });
+              const opId = nextModalOpId();
+              dispatchModal({ opId, type: "begin-save" });
               const saved = await activeWriter.addEvent(draft);
-              if (!mountedRef.current) return saved;
-              dispatchModal(
-                saved
-                  ? { force: true, type: "close" }
-                  : { type: "save-failed" },
-              );
+              if (saved) {
+                onRevealCalendar(target.localId);
+                dispatchModal({ opId, type: "save-succeeded" });
+              } else {
+                dispatchModal({ opId, type: "save-failed" });
+              }
               return saved;
             }}
             submitLabel="Add Event"
@@ -242,18 +238,12 @@ function CalendarCreateEventModal(params: {
 
 function EditEventFormInsideProvider(params: {
   readonly dispatchModal: Dispatch<CalendarModalEvent>;
+  readonly nextModalOpId: () => number;
   readonly phase: CalendarEditEventPhase;
   readonly rowId: string;
 }) {
-  const { dispatchModal, phase, rowId } = params;
+  const { dispatchModal, nextModalOpId, phase, rowId } = params;
   const calendar = useCalendarDocument();
-  const mountedRef = useRef(true);
-  useEffect(() => {
-    mountedRef.current = true;
-    return () => {
-      mountedRef.current = false;
-    };
-  }, []);
   const event = calendar.events.find((entry) => entry.id === rowId);
 
   if (!calendar.ready) {
@@ -265,7 +255,7 @@ function EditEventFormInsideProvider(params: {
         <p>This event is no longer in the calendar.</p>
         <MiniAppActions>
           <MiniAppButton
-            onClick={() => dispatchModal({ force: true, type: "close" })}
+            onClick={() => dispatchModal({ type: "close" })}
             type="button"
           >
             Close
@@ -276,12 +266,12 @@ function EditEventFormInsideProvider(params: {
   }
 
   const showDeleteDialog =
-    phase === "confirming-delete" || phase === "deleting";
+    phase.status === "confirming-delete" || phase.status === "deleting";
 
   return (
     <>
       <CalendarEventForm
-        disabled={!calendar.canWrite || phase !== "form"}
+        disabled={!calendar.canWrite || phase.status !== "form"}
         initialDraft={event}
         onCancel={() => dispatchModal({ type: "close" })}
         onDelete={
@@ -290,14 +280,13 @@ function EditEventFormInsideProvider(params: {
             : undefined
         }
         onSubmit={async (draft, baseline) => {
-          dispatchModal({ type: "begin-save" });
+          const opId = nextModalOpId();
+          dispatchModal({ opId, type: "begin-save" });
           const saved = await calendar.updateEvent(event.id, baseline, draft);
-          if (!mountedRef.current) return saved;
-          if (saved) {
-            dispatchModal({ force: true, type: "close" });
-          } else {
-            dispatchModal({ type: "save-failed" });
-          }
+          dispatchModal({
+            opId,
+            type: saved ? "save-succeeded" : "save-failed",
+          });
           return saved;
         }}
         submitLabel="Save Event"
@@ -307,14 +296,13 @@ function EditEventFormInsideProvider(params: {
           eventTitle={event.title}
           onCancel={() => dispatchModal({ type: "cancel-delete" })}
           onConfirm={async () => {
-            dispatchModal({ type: "begin-delete" });
+            const opId = nextModalOpId();
+            dispatchModal({ opId, type: "begin-delete" });
             const removed = await calendar.removeEvent(event.id);
-            if (!mountedRef.current) return removed;
-            if (removed) {
-              dispatchModal({ force: true, type: "close" });
-            } else {
-              dispatchModal({ type: "delete-failed" });
-            }
+            dispatchModal({
+              opId,
+              type: removed ? "delete-succeeded" : "delete-failed",
+            });
             return removed;
           }}
         />
@@ -326,23 +314,33 @@ function EditEventFormInsideProvider(params: {
 function CalendarEditEventModal(params: {
   readonly dispatchModal: Dispatch<CalendarModalEvent>;
   readonly item: CalendarItemRow;
+  readonly nextModalOpId: () => number;
   readonly onOpenInExplorer: (containerId: string, localId: string) => void;
   readonly phase: CalendarEditEventPhase;
   readonly source: CalendarSourceRow;
 }) {
-  const { dispatchModal, item, onOpenInExplorer, phase, source } = params;
+  const {
+    dispatchModal,
+    item,
+    nextModalOpId,
+    onOpenInExplorer,
+    phase,
+    source,
+  } = params;
   const titleId = useId();
   const panelRef = useRef<HTMLDivElement>(null);
-  const phaseRef = useRef(phase);
-  phaseRef.current = phase;
+  const phaseStatusRef = useRef(phase.status);
+  phaseStatusRef.current = phase.status;
 
   useModalEscapeAndFocusRestore(() => {
-    if (phaseRef.current === "form") {
+    if (phaseStatusRef.current === "form") {
       dispatchModal({ type: "close" });
     }
   }, panelRef);
 
   if (!item.rowId) return null;
+
+  const isBusy = phase.status === "saving" || phase.status === "deleting";
 
   return (
     <MiniAppModalBackdrop role="presentation">
@@ -355,7 +353,7 @@ function CalendarEditEventModal(params: {
           <div className="calendar-modal-header">
             <h2 id={titleId}>Edit Event</h2>
             <MiniAppButton
-              disabled={phase === "saving" || phase === "deleting"}
+              disabled={isBusy}
               onClick={() => {
                 dispatchModal({ type: "close" });
                 onOpenInExplorer(source.containerId, source.localId);
@@ -383,6 +381,7 @@ function CalendarEditEventModal(params: {
           >
             <EditEventFormInsideProvider
               dispatchModal={dispatchModal}
+              nextModalOpId={nextModalOpId}
               phase={phase}
               rowId={item.rowId}
             />
@@ -395,17 +394,30 @@ function CalendarEditEventModal(params: {
 
 export function CalendarEventModalHost(params: {
   readonly dispatchModal: Dispatch<CalendarModalEvent>;
+  readonly hiddenCalendarSet: ReadonlySet<string>;
   readonly modal: CalendarModalState;
+  readonly nextModalOpId: () => number;
   readonly onOpenInExplorer: (containerId: string, localId: string) => void;
+  readonly onRevealCalendar: (localId: string) => void;
   readonly writableCalendars: ReadonlyArray<CalendarSourceRow>;
 }) {
-  const { dispatchModal, modal, onOpenInExplorer, writableCalendars } = params;
+  const {
+    dispatchModal,
+    hiddenCalendarSet,
+    modal,
+    nextModalOpId,
+    onOpenInExplorer,
+    onRevealCalendar,
+    writableCalendars,
+  } = params;
   if (modal.status === "creating-event") {
     return (
       <CalendarCreateEventModal
         dateIso={modal.dateIso}
         dispatchModal={dispatchModal}
-        initialCalendarLocalId={modal.calendarLocalId}
+        hiddenCalendarSet={hiddenCalendarSet}
+        nextModalOpId={nextModalOpId}
+        onRevealCalendar={onRevealCalendar}
         phase={modal.phase}
         startTime={modal.startTime}
         writableCalendars={writableCalendars}
@@ -417,6 +429,7 @@ export function CalendarEventModalHost(params: {
       <CalendarEditEventModal
         dispatchModal={dispatchModal}
         item={modal.item}
+        nextModalOpId={nextModalOpId}
         onOpenInExplorer={onOpenInExplorer}
         phase={modal.phase}
         source={modal.source}

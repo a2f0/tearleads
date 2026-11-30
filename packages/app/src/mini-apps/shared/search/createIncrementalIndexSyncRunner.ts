@@ -76,7 +76,6 @@ export function createIncrementalIndexSyncRunner<
   params: IncrementalIndexSyncRunnerParams<TProgress>,
 ): {
   readonly dispose: () => void;
-  readonly isActive: () => boolean;
   readonly schedule: (options: {
     readonly forceRefresh: boolean;
     readonly reportProgress: boolean;
@@ -151,7 +150,6 @@ export function createIncrementalIndexSyncRunner<
       pendingSync = null;
       params.onDispose?.();
     },
-    isActive: () => active,
     schedule,
   };
 }

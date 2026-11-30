@@ -75,6 +75,16 @@ test(
     await waitFor(() =>
       expect(hasPendingLocalDocumentWrites(sdk().domainScope)).toBe(false),
     );
+    // Close Explorer so the later "Open in Explorer" hand-off proves it
+    // opens Explorer directly to the Passport document.
+    fireEvent.click(
+      explorerPanel.getByRole("button", { name: "Close window" }),
+    );
+    await waitFor(() =>
+      expect(
+        view.queryByRole("textbox", { name: "Passport full name" }),
+      ).toBeNull(),
+    );
 
     // Open the Calendar mini-app.
     const calendarWindow = await openCalendarWindow(view);
@@ -235,7 +245,7 @@ test(
     );
 
     // Click the Passport expiration in Agenda to open the detail modal and
-    // verify "Open in Explorer" hands off cleanly.
+    // verify "Open in Explorer" hands off to the Passport document.
     fireEvent.click(cal.getByRole("button", { name: /expires/iu }));
     const detailDialog = within(
       await within(view.baseElement).findByRole("dialog"),
@@ -244,8 +254,22 @@ test(
     fireEvent.click(
       detailDialog.getByRole("button", { name: "Open in Explorer" }),
     );
-    await waitFor(() =>
-      expect(within(view.baseElement).queryByRole("dialog")).toBeNull(),
+    await waitFor(
+      () => {
+        expect(within(view.baseElement).queryByRole("dialog")).toBeNull();
+        const windows = Array.from(
+          view.container.querySelectorAll<HTMLElement>(".window"),
+        );
+        const reopenedExplorer = windows.find((win) => win !== calendarWindow);
+        expect(reopenedExplorer).toBeTruthy();
+        if (!reopenedExplorer) {
+          throw new Error("Expected Explorer window to reopen.");
+        }
+        expect(
+          within(reopenedExplorer).getByText("Taylor Morgan"),
+        ).toBeTruthy();
+      },
+      { timeout: PANE_ASYNC_TEST_TIMEOUT_MS },
     );
   },
   PANE_ASYNC_TEST_TIMEOUT_MS,

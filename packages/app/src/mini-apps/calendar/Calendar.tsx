@@ -1,8 +1,10 @@
-import { useWindowSidebar } from "@tearleads/windowing";
+import {
+  useRegisteredWindowSidebar,
+  useWindowSidebar,
+} from "@tearleads/windowing";
 import {
   type KeyboardEvent as ReactKeyboardEvent,
   useCallback,
-  useEffect,
   useMemo,
 } from "react";
 import {
@@ -10,8 +12,9 @@ import {
   MiniAppRoot,
   MiniAppStatus,
 } from "../../components/mini-app/MiniAppLayout";
+import { useTearleadsRuntime } from "../../providers/sdk/TearleadsProvider";
 import { SystemBootstrapGate } from "../shared/gates/SystemBootstrapGate";
-import { useCalendarChromeActions } from "./CalendarRoutedChrome";
+import { useCalendarChromeActions } from "./hooks/useCalendarChromeActions";
 import {
   type CalendarController,
   useCalendarController,
@@ -291,10 +294,11 @@ function useCalendarSidebarSync(params: {
     ],
   );
 
-  useEffect(() => {
-    setSidebar(sidebarNode);
-    return () => setSidebar(null);
-  }, [setSidebar, sidebarNode]);
+  useRegisteredWindowSidebar({
+    enabled: true,
+    setSidebar,
+    sidebar: sidebarNode,
+  });
 }
 
 function CalendarContent() {
@@ -304,6 +308,8 @@ function CalendarContent() {
     dispatchModal,
     goToday,
     modal,
+    nextModalOpId,
+    revealCalendar,
     setView,
     sourcesByLocalId,
   } = controller;
@@ -373,8 +379,11 @@ function CalendarContent() {
       </MiniAppPanel>
       <CalendarEventModalHost
         dispatchModal={dispatchModal}
+        hiddenCalendarSet={controller.hiddenCalendarSet}
         modal={controller.modal}
+        nextModalOpId={nextModalOpId}
         onOpenInExplorer={controller.openDocumentInExplorer}
+        onRevealCalendar={revealCalendar}
         writableCalendars={controller.writableCalendars}
       />
       <CalendarManageModalHost
@@ -382,16 +391,24 @@ function CalendarContent() {
         dispatchModal={dispatchModal}
         folderOptions={controller.writableFolderOptions}
         modal={controller.modal}
+        nextModalOpId={nextModalOpId}
         onOpenInExplorer={controller.openDocumentInExplorer}
       />
     </MiniAppRoot>
   );
 }
 
+function CalendarScopeBoundary() {
+  const {
+    state: { domainScope },
+  } = useTearleadsRuntime();
+  return <CalendarContent key={domainScope.id} />;
+}
+
 export function Calendar() {
   return (
     <SystemBootstrapGate message="Setting up your calendar">
-      <CalendarContent />
+      <CalendarScopeBoundary />
     </SystemBootstrapGate>
   );
 }

@@ -3,6 +3,7 @@ import {
   type Dispatch,
   type FormEvent,
   type ReactNode,
+  type RefObject,
   useEffect,
   useId,
   useRef,
@@ -23,7 +24,7 @@ import type {
   CalendarWritableModalPhase,
 } from "../model/calendarModalMachine";
 
-export interface CalendarMetadataDraft {
+interface CalendarMetadataDraft {
   readonly calendarName: string;
   readonly color: CalendarColorId;
   readonly description: string;
@@ -144,24 +145,33 @@ function CalendarMetadataFields(params: {
 async function saveMetadataPatch(params: {
   readonly dispatchModal: Dispatch<CalendarModalEvent>;
   readonly logError: (message: string, error: unknown) => void;
-  readonly mountedRef: React.RefObject<boolean>;
+  readonly mountedRef: RefObject<boolean>;
+  readonly nextModalOpId: () => number;
   readonly patch: Record<string, string>;
   readonly setError: (message: string | null) => void;
   readonly writer: CalendarMetadataWriter;
 }): Promise<void> {
-  const { dispatchModal, logError, mountedRef, patch, setError, writer } =
-    params;
-  dispatchModal({ type: "begin-save" });
+  const {
+    dispatchModal,
+    logError,
+    mountedRef,
+    nextModalOpId,
+    patch,
+    setError,
+    writer,
+  } = params;
+  const opId = nextModalOpId();
+  dispatchModal({ opId, type: "begin-save" });
   setError(null);
   try {
     await writer.savePatch(patch);
-    if (mountedRef.current) dispatchModal({ force: true, type: "close" });
+    dispatchModal({ opId, type: "save-succeeded" });
   } catch (saveError) {
     if (!isDatabaseUnavailableError(saveError)) {
       logError("Calendar: failed to save calendar settings.", saveError);
     }
+    dispatchModal({ opId, type: "save-failed" });
     if (mountedRef.current) {
-      dispatchModal({ type: "save-failed" });
       setError("Could not save calendar. Please try again.");
     }
   }
@@ -172,6 +182,7 @@ export function CalendarMetadataForm(params: {
   readonly folderSlot?: ReactNode;
   readonly initialDraft: CalendarMetadataDraft;
   readonly isCreate: boolean;
+  readonly nextModalOpId: () => number;
   readonly phase: CalendarWritableModalPhase;
   readonly submitLabel: string;
   readonly title: string;
@@ -183,6 +194,7 @@ export function CalendarMetadataForm(params: {
     folderSlot,
     initialDraft,
     isCreate,
+    nextModalOpId,
     phase,
     submitLabel,
     title,
@@ -203,7 +215,7 @@ export function CalendarMetadataForm(params: {
 
   const [draft, setDraft] = useState<CalendarMetadataDraft>(initialDraft);
   const [error, setError] = useState<string | null>(null);
-  const submitting = phase === "saving";
+  const submitting = phase.status === "saving";
 
   const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -215,13 +227,14 @@ export function CalendarMetadataForm(params: {
     }
     const patch = diffMetadataFields(baselineRef.current, draft, isCreate);
     if (Object.keys(patch).length === 0) {
-      dispatchModal({ force: true, type: "close" });
+      dispatchModal({ type: "close" });
       return;
     }
     await saveMetadataPatch({
       dispatchModal,
       logError,
       mountedRef,
+      nextModalOpId,
       patch,
       setError,
       writer,
@@ -232,6 +245,7 @@ export function CalendarMetadataForm(params: {
 
   return (
     <MiniAppModalForm
+      noValidate
       onSubmit={(event) => {
         void handleSubmit(event);
       }}

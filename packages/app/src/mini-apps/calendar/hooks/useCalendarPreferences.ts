@@ -1,5 +1,5 @@
 import { useMiniAppRouteSegments } from "@tearleads/windowing";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   type CalendarDisplayPreferences,
   type CalendarOverlayCategory,
@@ -17,22 +17,18 @@ interface ScopedPreferencesState {
   readonly preferences: CalendarDisplayPreferences;
 }
 
-/**
- * Manages per-identity Calendar display preferences with synchronous identity
- * transitions (no stale commit on identity switch) and side-effect-free state
- * updaters. Also honors `calendars/<localId>` deep links by un-hiding the
- * requested calendar and clearing the route segments.
- */
-export function useCalendarPreferences(identityScope: string) {
+function useScopedCalendarPreferenceStore(identityScope: string) {
+  const loadedForScope = useMemo(
+    () => loadCalendarPreferences(identityScope),
+    [identityScope],
+  );
   const [state, setState] = useState<ScopedPreferencesState>(() => ({
     identityScope,
-    preferences: loadCalendarPreferences(identityScope),
+    preferences: loadedForScope,
   }));
 
   const preferences =
-    state.identityScope === identityScope
-      ? state.preferences
-      : loadCalendarPreferences(identityScope);
+    state.identityScope === identityScope ? state.preferences : loadedForScope;
 
   const latestRef = useRef<ScopedPreferencesState>({
     identityScope,
@@ -49,7 +45,7 @@ export function useCalendarPreferences(identityScope: string) {
       const current =
         latestRef.current.identityScope === identityScope
           ? latestRef.current.preferences
-          : loadCalendarPreferences(identityScope);
+          : loadedForScope;
       const next = updater(current);
       if (next === current) {
         return;
@@ -58,17 +54,37 @@ export function useCalendarPreferences(identityScope: string) {
       saveCalendarPreferences(identityScope, next);
       setState({ identityScope, preferences: next });
     },
-    [identityScope],
+    [identityScope, loadedForScope],
+  );
+
+  return { preferences, updatePreferences };
+}
+
+/**
+ * Manages per-identity Calendar display preferences with memoized fallback on
+ * identity transitions (stable reference across renders, no stale commit) and
+ * side-effect-free state updaters. Also honors `calendars/<localId>` deep links
+ * by un-hiding the requested calendar and clearing the route segments.
+ */
+export function useCalendarPreferences(identityScope: string) {
+  const { preferences, updatePreferences } =
+    useScopedCalendarPreferenceStore(identityScope);
+
+  const revealCalendar = useCallback(
+    (calendarLocalId: string) =>
+      updatePreferences((current) =>
+        ensureCalendarVisible(current, calendarLocalId),
+      ),
+    [updatePreferences],
   );
 
   const { pathSegments, setPathSegments } = useMiniAppRouteSegments("calendar");
   useEffect(() => {
     if (pathSegments[0] === "calendars" && pathSegments[1]) {
-      const targetId = pathSegments[1];
-      updatePreferences((current) => ensureCalendarVisible(current, targetId));
+      revealCalendar(pathSegments[1]);
       setPathSegments([], { replace: true });
     }
-  }, [pathSegments, setPathSegments, updatePreferences]);
+  }, [pathSegments, revealCalendar, setPathSegments]);
 
   const setView = useCallback(
     (view: CalendarViewMode) =>
@@ -103,6 +119,7 @@ export function useCalendarPreferences(identityScope: string) {
 
   return {
     preferences,
+    revealCalendar,
     setView,
     setWeekStartsOn,
     toggleCalendarVisibility,

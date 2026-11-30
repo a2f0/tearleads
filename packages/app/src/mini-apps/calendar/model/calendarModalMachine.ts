@@ -2,25 +2,28 @@ import type { CalendarItemRow, CalendarSourceRow } from "@tearleads/client-sdk";
 
 /**
  * Explicit modal state machine for the Calendar mini-app. Ensures at most one
- * modal is open at a time, tracks in-flight save/delete phases so Escape or
- * menu triggers cannot dismiss mid-write, and reconciles open edit/create
- * modals when backing calendars disappear or lose write permission.
+ * modal is open at a time, tags in-flight saves/deletes with a monotonic
+ * `opId` so completions always settle cleanly even if a child form unmounts
+ * mid-write (while stale completions are ignored), and reconciles open
+ * edit/create modals when backing calendars disappear or lose write access.
  *
- * | state \ event         | open-* (idle)                | begin-save / save-failed | confirm/cancel/begin/fail delete | close (force?)         | sources-changed                    |
- * | --------------------- | ---------------------------- | ------------------------ | -------------------------------- | ---------------------- | ---------------------------------- |
- * | closed                | target modal (phase: form)   | (same)                   | (same)                           | closed                 | closed                             |
- * | creating-event        | replaced (ignored if saving) | form <-> saving          | (same)                           | closed (ignored busy)  | closed if no writable calendar     |
- * | editing-event(s)      | replaced (ignored if busy)   | form <-> saving          | form <-> confirming <-> deleting | closed (ignored busy)  | viewing-item if read-only / closed |
- * | viewing-item          | replaced                     | (same)                   | (same)                           | closed                 | (same)                             |
- * | creating-calendar     | replaced (ignored if saving) | form <-> saving          | (same)                           | closed (ignored busy)  | (same)                             |
- * | editing-calendar(s)   | replaced (ignored if saving) | form <-> saving          | (same)                           | closed (ignored busy)  | closed if missing or read-only     |
+ * | state \ event         | open-* (idle)              | begin-save / save-* (opId) | delete phase events (opId)       | close                 | sources-changed                    |
+ * | --------------------- | -------------------------- | -------------------------- | -------------------------------- | --------------------- | ---------------------------------- |
+ * | closed                | target modal (phase: form) | (same)                     | (same)                           | closed                | closed                             |
+ * | creating-event        | replaced (ignored if busy) | form -> saving -> closed   | (same)                           | closed (ignored busy) | closed if no writable calendar     |
+ * | editing-event(s)      | replaced (ignored if busy) | form -> saving -> closed   | form <-> confirming <-> deleting | closed (ignored busy) | viewing-item if read-only / closed |
+ * | viewing-item          | replaced                   | (same)                     | (same)                           | closed                | (same)                             |
+ * | creating-calendar     | replaced (ignored if busy) | form -> saving -> closed   | (same)                           | closed (ignored busy) | (same)                             |
+ * | editing-calendar(s)   | replaced (ignored if busy) | form -> saving -> closed   | (same)                           | closed (ignored busy) | closed if missing or read-only     |
  */
-export type CalendarWritableModalPhase = "form" | "saving";
+export type CalendarWritableModalPhase =
+  | { readonly status: "form" }
+  | { readonly opId: number; readonly status: "saving" };
+
 export type CalendarEditEventPhase =
-  | "confirming-delete"
-  | "deleting"
-  | "form"
-  | "saving";
+  | CalendarWritableModalPhase
+  | { readonly status: "confirming-delete" }
+  | { readonly opId: number; readonly status: "deleting" };
 
 export type CalendarModalState =
   | { readonly status: "closed" }
@@ -29,7 +32,6 @@ export type CalendarModalState =
       readonly status: "creating-calendar";
     }
   | {
-      readonly calendarLocalId: string | null;
       readonly dateIso: string;
       readonly phase: CalendarWritableModalPhase;
       readonly startTime: string | null;
@@ -55,15 +57,15 @@ export type CalendarModalState =
     };
 
 export type CalendarModalEvent =
-  | { readonly type: "begin-delete" }
-  | { readonly type: "begin-save" }
+  | { readonly opId: number; readonly type: "begin-delete" }
+  | { readonly opId: number; readonly type: "begin-save" }
   | { readonly type: "cancel-delete" }
-  | { readonly force?: boolean; readonly type: "close" }
+  | { readonly type: "close" }
   | { readonly type: "confirm-delete" }
-  | { readonly type: "delete-failed" }
+  | { readonly opId: number; readonly type: "delete-failed" }
+  | { readonly opId: number; readonly type: "delete-succeeded" }
   | { readonly type: "open-create-calendar" }
   | {
-      readonly calendarLocalId?: string | null | undefined;
       readonly dateIso: string;
       readonly startTime?: string | null | undefined;
       readonly type: "open-create-event";
@@ -78,11 +80,17 @@ export type CalendarModalEvent =
       readonly source: CalendarSourceRow | null;
       readonly type: "open-item";
     }
-  | { readonly type: "save-failed" }
+  | { readonly opId: number; readonly type: "save-failed" }
+  | { readonly opId: number; readonly type: "save-succeeded" }
   | {
       readonly sourcesByLocalId: ReadonlyMap<string, CalendarSourceRow>;
       readonly type: "sources-changed";
     };
+
+const FORM_PHASE: CalendarWritableModalPhase = { status: "form" };
+const CONFIRMING_DELETE_PHASE: CalendarEditEventPhase = {
+  status: "confirming-delete",
+};
 
 export const INITIAL_CALENDAR_MODAL_STATE: CalendarModalState = {
   status: "closed",
@@ -92,7 +100,7 @@ function isCalendarModalBusy(state: CalendarModalState): boolean {
   if (state.status === "closed" || state.status === "viewing-item") {
     return false;
   }
-  return state.phase === "saving" || state.phase === "deleting";
+  return state.phase.status === "saving" || state.phase.status === "deleting";
 }
 
 function hasAnyWritableSource(
@@ -113,7 +121,7 @@ function openItemModal(
     return {
       item,
       occurrenceDate,
-      phase: "form",
+      phase: FORM_PHASE,
       source,
       status: "editing-event",
     };
@@ -124,22 +132,6 @@ function openItemModal(
     source,
     status: "viewing-item",
   };
-}
-
-function reconcileCreatingEvent(
-  state: Extract<CalendarModalState, { readonly status: "creating-event" }>,
-  sourcesByLocalId: ReadonlyMap<string, CalendarSourceRow>,
-): CalendarModalState {
-  if (!hasAnyWritableSource(sourcesByLocalId)) {
-    return INITIAL_CALENDAR_MODAL_STATE;
-  }
-  if (
-    state.calendarLocalId !== null &&
-    !sourcesByLocalId.get(state.calendarLocalId)?.canWrite
-  ) {
-    return { ...state, calendarLocalId: null };
-  }
-  return state;
 }
 
 function reconcileEditingEvent(
@@ -166,7 +158,9 @@ function reconcileSourcesChanged(
   if (isCalendarModalBusy(state)) return state;
   switch (state.status) {
     case "creating-event":
-      return reconcileCreatingEvent(state, sourcesByLocalId);
+      return hasAnyWritableSource(sourcesByLocalId)
+        ? state
+        : INITIAL_CALENDAR_MODAL_STATE;
     case "editing-calendar": {
       const live = sourcesByLocalId.get(state.source.localId);
       if (!live?.canWrite) return INITIAL_CALENDAR_MODAL_STATE;
@@ -179,44 +173,73 @@ function reconcileSourcesChanged(
   }
 }
 
-function transitionSavePhase(
+type CalendarModalSaveEvent = Extract<
+  CalendarModalEvent,
+  { readonly type: "begin-save" | "save-failed" | "save-succeeded" }
+>;
+
+function transitionSaveEvent(
   state: CalendarModalState,
-  targetPhase: CalendarWritableModalPhase,
+  event: CalendarModalSaveEvent,
 ): CalendarModalState {
   if (state.status === "closed" || state.status === "viewing-item") {
     return state;
   }
-  if (targetPhase === "saving") {
-    return state.phase === "form" ? { ...state, phase: "saving" } : state;
+  switch (event.type) {
+    case "begin-save":
+      return state.phase.status === "form"
+        ? { ...state, phase: { opId: event.opId, status: "saving" } }
+        : state;
+    case "save-succeeded":
+      return state.phase.status === "saving" && state.phase.opId === event.opId
+        ? INITIAL_CALENDAR_MODAL_STATE
+        : state;
+    case "save-failed":
+      return state.phase.status === "saving" && state.phase.opId === event.opId
+        ? { ...state, phase: FORM_PHASE }
+        : state;
   }
-  return state.phase === "saving" ? { ...state, phase: "form" } : state;
 }
 
-function transitionDeletePhase(
+type CalendarModalDeleteEvent = Extract<
+  CalendarModalEvent,
+  {
+    readonly type:
+      | "begin-delete"
+      | "cancel-delete"
+      | "confirm-delete"
+      | "delete-failed"
+      | "delete-succeeded";
+  }
+>;
+
+function transitionDeleteEvent(
   state: CalendarModalState,
-  eventType:
-    | "begin-delete"
-    | "cancel-delete"
-    | "confirm-delete"
-    | "delete-failed",
+  event: CalendarModalDeleteEvent,
 ): CalendarModalState {
   if (state.status !== "editing-event") return state;
-  switch (eventType) {
+  switch (event.type) {
     case "confirm-delete":
-      return state.phase === "form"
-        ? { ...state, phase: "confirming-delete" }
+      return state.phase.status === "form"
+        ? { ...state, phase: CONFIRMING_DELETE_PHASE }
         : state;
     case "cancel-delete":
-      return state.phase === "confirming-delete"
-        ? { ...state, phase: "form" }
+      return state.phase.status === "confirming-delete"
+        ? { ...state, phase: FORM_PHASE }
         : state;
     case "begin-delete":
-      return state.phase === "confirming-delete"
-        ? { ...state, phase: "deleting" }
+      return state.phase.status === "confirming-delete"
+        ? { ...state, phase: { opId: event.opId, status: "deleting" } }
+        : state;
+    case "delete-succeeded":
+      return state.phase.status === "deleting" &&
+        state.phase.opId === event.opId
+        ? INITIAL_CALENDAR_MODAL_STATE
         : state;
     case "delete-failed":
-      return state.phase === "deleting"
-        ? { ...state, phase: "confirming-delete" }
+      return state.phase.status === "deleting" &&
+        state.phase.opId === event.opId
+        ? { ...state, phase: CONFIRMING_DELETE_PHASE }
         : state;
   }
 }
@@ -239,18 +262,21 @@ function transitionOpenModal(
   if (isCalendarModalBusy(state)) return state;
   switch (event.type) {
     case "open-create-calendar":
-      return { phase: "form", status: "creating-calendar" };
+      return { phase: FORM_PHASE, status: "creating-calendar" };
     case "open-create-event":
       return {
-        calendarLocalId: event.calendarLocalId ?? null,
         dateIso: event.dateIso,
-        phase: "form",
+        phase: FORM_PHASE,
         startTime: event.startTime ?? null,
         status: "creating-event",
       };
     case "open-edit-calendar":
       return event.source.canWrite
-        ? { phase: "form", source: event.source, status: "editing-calendar" }
+        ? {
+            phase: FORM_PHASE,
+            source: event.source,
+            status: "editing-calendar",
+          }
         : state;
     case "open-item":
       return openItemModal(event.item, event.occurrenceDate, event.source);
@@ -263,19 +289,19 @@ export function transitionCalendarModal(
 ): CalendarModalState {
   switch (event.type) {
     case "close":
-      return state.status === "closed" ||
-        (!event.force && isCalendarModalBusy(state))
+      return state.status === "closed" || isCalendarModalBusy(state)
         ? state
         : INITIAL_CALENDAR_MODAL_STATE;
     case "begin-save":
-      return transitionSavePhase(state, "saving");
+    case "save-succeeded":
     case "save-failed":
-      return transitionSavePhase(state, "form");
+      return transitionSaveEvent(state, event);
     case "confirm-delete":
     case "cancel-delete":
     case "begin-delete":
+    case "delete-succeeded":
     case "delete-failed":
-      return transitionDeletePhase(state, event.type);
+      return transitionDeleteEvent(state, event);
     case "open-create-calendar":
     case "open-create-event":
     case "open-edit-calendar":

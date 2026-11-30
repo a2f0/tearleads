@@ -3,7 +3,14 @@ import type {
   ContainerNode,
   DocumentCalendarCategory,
 } from "@tearleads/client-sdk";
-import { useCallback, useEffect, useMemo, useReducer, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useReducer,
+  useRef,
+  useState,
+} from "react";
 import { localTodayIso } from "../../../document-types/calendar/calendarRecurrence";
 import { useTearleadsRuntime } from "../../../providers/sdk/TearleadsProvider";
 import { useMiniAppBusActions } from "../../shared/bus/bus";
@@ -254,6 +261,11 @@ export function useCalendarController() {
     transitionCalendarModal,
     INITIAL_CALENDAR_MODAL_STATE,
   );
+  const modalOpIdRef = useRef(0);
+  const nextModalOpId = useCallback(() => {
+    modalOpIdRef.current += 1;
+    return modalOpIdRef.current;
+  }, []);
 
   const visibleRange = useMemo(
     () =>
@@ -317,6 +329,7 @@ export function useCalendarController() {
     backfillState,
     dispatchModal,
     modal,
+    nextModalOpId,
     openDocumentInExplorer,
     queryState,
     visibleRange,
