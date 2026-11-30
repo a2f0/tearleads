@@ -1,5 +1,6 @@
-import { expect, test } from "bun:test";
+import { expect, spyOn, test } from "bun:test";
 import { provisioningSpec } from "./provisioningSpec";
+import { createSdkHost } from "./sdkHost";
 
 function requiredMatch(source: string, pattern: RegExp): string {
   const match = source.match(pattern)?.[1];
@@ -26,4 +27,41 @@ test("the scenario's Trash specification matches the app's public host input", a
       slotNamespace: "tearleads.organization-trash",
     },
   ]);
+});
+
+const idleClient = { exec: async () => ({ rows: [] }) };
+
+test("a host is silent unless the probe listens for what the SDK logs", () => {
+  const consoleError = spyOn(console, "error").mockImplementation(
+    () => undefined,
+  );
+  const silent = createSdkHost("http://127.0.0.1:1", "silent", idleClient);
+  try {
+    silent.logError("unheard");
+    expect(consoleError).not.toHaveBeenCalled();
+  } finally {
+    silent.dispose();
+    consoleError.mockRestore();
+  }
+
+  // The cold pull refuses a pull over an error the SDK logged, so a logger a
+  // probe passes must win over the silent default.
+  const heard: unknown[] = [];
+  const listening = createSdkHost(
+    "http://127.0.0.1:1",
+    "listening",
+    idleClient,
+    {
+      logger: {
+        log: () => undefined,
+        logError: (message) => heard.push(message),
+      },
+    },
+  );
+  try {
+    listening.logError("sync refused");
+    expect(heard).toContain("sync refused");
+  } finally {
+    listening.dispose();
+  }
 });

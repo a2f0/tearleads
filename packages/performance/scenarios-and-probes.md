@@ -176,10 +176,11 @@ its requests in series looks as fast as one that sends them together.
 time: every request of a pull waits that long before it reaches the API.
 Sending requests together lowers `serialRequests` and the time under
 latency, and leaves `requests` alone; removing requests lowers all three.
-At 54 folders the pull makes 176 requests, 136 of them in series and at most
-4 at once, with no latency and with 300 ms alike; at 200 folders with no
-latency, 623 and 476. With `--latency-ms 300` the 54-folder pull takes 57.5
-seconds, close to what the production account above took.
+When the probe was added, on 2026-11-29 at `8d41f6ac7`, a 54-folder pull made
+176 requests, 136 of them in series and at most 4 at once, with no latency
+and with 300 ms alike; a 200-folder pull with no latency made 623 and 476.
+With `--latency-ms 300` the 54-folder pull took 57.5 seconds, close to what
+the production account above took.
 
 `serialRequests` is read from when requests overlapped, not from which one
 waited for which, so two unrelated requests that happen not to overlap count
