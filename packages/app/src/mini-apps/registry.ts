@@ -1,11 +1,7 @@
 import type { LauncherDefinition } from "@tearleads/windowing";
+import { DEFAULT_START_SCREEN_APP_ID } from "../navigation/StartScreenProvider";
 import { BackupRestoreApp } from "./backup-restore/BackupRestoreApp";
-import {
-  HOME_MINI_APP_ID,
-  MINI_APP_ICONS,
-  MINI_APP_ORDER,
-  MINI_APP_TITLES,
-} from "./catalog";
+import { MINI_APP_ICONS, MINI_APP_ORDER, MINI_APP_TITLES } from "./catalog";
 import { ContactsApp } from "./contacts/ContactsApp";
 import { ExplorerApp } from "./explorer/ExplorerApp";
 import { FavoritesApp } from "./favorites/FavoritesApp";
@@ -102,10 +98,24 @@ export const MINI_APPS: Readonly<Record<MiniAppId, MiniAppDefinition>> = {
   },
 };
 
-// Explorer is both the routed home and the default for an empty desktop.
-export const MINI_APP_LAUNCHER: LauncherDefinition<MiniAppId> = {
-  apps: MINI_APPS,
-  defaultWindowAppIds: [HOME_MINI_APP_ID],
-  homeAppId: HOME_MINI_APP_ID,
-  order: MINI_APP_ORDER,
-};
+/**
+ * The launcher starting on `startAppId`, which the user picks in Settings >
+ * General: it is both the routed home and the default for an empty desktop.
+ */
+export function createMiniAppLauncher(
+  startAppId: MiniAppId,
+): LauncherDefinition<MiniAppId> {
+  return {
+    apps: MINI_APPS,
+    defaultWindowAppIds: [startAppId],
+    homeAppId: startAppId,
+    order: MINI_APP_ORDER,
+  };
+}
+
+// The launcher on the default start screen. The panes build theirs from the
+// user's choice; chrome that reads only the apps, such as the Start menu's
+// preferences, shares this one.
+export const MINI_APP_LAUNCHER = createMiniAppLauncher(
+  DEFAULT_START_SCREEN_APP_ID,
+);
