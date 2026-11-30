@@ -31,7 +31,13 @@ The coordinator guarantees that a single lane does not run concurrently with
 itself. If `requestSync()` is called while that lane is already running, the
 request is coalesced into one follow-up pass after the current pass finishes.
 The coordinator drains structural lanes serially, then runs up to four
-document lanes concurrently. All queued `structural` work runs before queued
+document lanes concurrently. Inside its own pass the `container-contents`
+lane syncs up to four containers' metadata documents at once: each is its own
+document, so a device with an empty database does not wait two round trips
+for each folder in series. One document never has two syncs in flight, and
+the pass's later steps start only after every metadata sync has settled. A
+failed sync starts no further ones; the pass fails once those in flight
+settle. All queued `structural` work runs before queued
 `document` work. This keeps container creates, moves, and container metadata
 sync ahead of document creation, Loro update sync, and attachment blob binding.
 

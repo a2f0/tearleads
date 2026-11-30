@@ -49,7 +49,7 @@ test("a pull's requests are split by the phase that started them", () => {
       metadata: { durationMs: 60, requests: 3 },
     },
     requests: 6,
-    // Every millisecond but the gaps between requests: 2, 3, 9, 1 and 1.
+    // Every millisecond but the gaps between requests: 2, 3, 10, 1 and 1.
     waitingMs: 87,
     byRoute: [
       { route: SYNC, count: 3, peakInFlight: 1, waitingMs: 61 },

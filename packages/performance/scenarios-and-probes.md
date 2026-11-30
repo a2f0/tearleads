@@ -159,7 +159,7 @@ nothing for half a second.
 | Field | What it measures |
 | --- | --- |
 | `requests`, `byRoute` | The device's API requests, by route template, from the SDK's request metrics. Each route also gives `peakInFlight`, the most of its requests in flight at once, and `waitingMs`, the wall time with at least one of them in flight |
-| `waitingMs` | Wall time with at least one request in flight. The rest of `totalMs` is the device's own work: local SQLite, verification and timers |
+| `waitingMs` | Wall time with at least one request in flight. The rest of `totalMs` is time with nothing in flight: device work that no request overlapped. The API runs in this process, so its work counts as waiting |
 | `phases` | `signIn`, `list` (the memberships, the folder listing and each folder's proof) and `metadata` (the folders' metadata documents, until idle): the time each took and the requests it started |
 | `serialRequests` | The most requests that ran one after another, none overlapping the next: the round trips the pull waits for in series |
 | `peakInFlight` | The most requests in flight at once |
@@ -181,7 +181,15 @@ When the probe was added, on 2026-11-29 at `8d41f6ac7`, a 54-folder pull made
 176 requests, 136 of them in series and at most 4 at once, with no latency
 and with 300 ms alike; a 200-folder pull with no latency made 623 and 476.
 With `--latency-ms 300` the 54-folder pull took 57.5 seconds, close to what
-the production account above took.
+the production account above took. Each folder's metadata then synced after
+the one before it: two requests a folder, 108 of the 136 in series.
+
+Since 2026-11-30 the SDK syncs four folders' metadata at once. The 54-folder
+pull makes 179 requests, 56 in series and at most 5 at once, and takes 22
+seconds at 300 ms; the 200-folder pull with no latency makes 626, 176 in
+series. The three more requests are folders read again because their listing
+landed while they were being read. The pull still makes three requests for
+each folder, none of them batched.
 
 `serialRequests` is read from when requests overlapped, not from which one
 waited for which, so two unrelated requests that happen not to overlap count
@@ -194,9 +202,9 @@ under `--latency-ms` is about its count times the latency, is sent in series;
 a route sent four at a time waits about a quarter of that. `phases` splits a
 pull by time, and folders' metadata starts syncing before the listing ends,
 so a change that runs requests together also moves requests from `metadata`
-to `list`. Compare routes, not phases, across such a change. With no latency,
-`totalMs` less `waitingMs` is the floor that sending requests together cannot
-lower.
+to `list`. Compare routes, not phases, across such a change. `totalMs` less
+`waitingMs` is not a floor: requests sent together also overlap device work
+that used to run between them.
 
 Request, statement and `serialRequests` counts should repeat on any machine
 to within a few; times will not. The latency is one fixed wait per request,
