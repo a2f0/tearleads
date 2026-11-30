@@ -1,30 +1,30 @@
 ---
 /**
- * Fig. 3 on /security: a simplified flow for shared content, as a strip of
- * square cells with shared borders. The service cell is dashed, matching the
- * service frame in Fig. 2; the caption says so in words.
+ * Fig. 3 on /security: end-to-end verification flow for shared content, as a
+ * strip of square cells with shared borders. The service cell is dashed,
+ * matching the service frame in Fig. 2; the caption says so in words.
  */
 const steps = [
   {
     actor: "Sending device",
-    title: "Verify access",
-    body: "Check signed access manifests, the group policies they reference, pinned identity keys, and remembered checkpoints.",
+    title: "Verify targets",
+    body: "Verify signed access manifests, referenced principal policies, pinned identity bundles, and local checkpoints.",
   },
   {
     actor: "Sending device",
     title: "Encrypt and wrap",
-    body: "Encrypt the content. Wrap content keys under container keys, and wrap container keys for the verified recipients.",
+    body: "Encrypt payloads with per-record keys, wrap content keys to container KEKs, wrap KEKs to verified recipients, and sign write headers.",
   },
   {
     actor: "Sync service",
-    title: "Validate and store",
-    body: "Enforce write authorization and signed commitments. Store ciphertext and wrapped keys for delivery.",
+    title: "Validate and persist",
+    body: "Re-verify signatures, lineage, and target commitments inside transactions; store ciphertext and wrapped envelopes.",
     service: true,
   },
   {
     actor: "Receiving device",
     title: "Verify and decrypt",
-    body: "Verify the signed records and access path, unwrap the keys, and decrypt the content locally.",
+    body: "Independently verify signed policies, manifest paths, checkpoints, and write headers before unwrapping keys or decrypting.",
   },
 ];
 ---
@@ -48,14 +48,14 @@ const steps = [
     ))}
   </ol>
   <figcaption id="sharing-caption">
-    <span class="security-figure-label">Fig. 3</span> A simplified flow for shared content. The service checks writes; the
-    receiving app verifies the signed records it uses. Dashed frame: the
-    service.
+    <span class="security-figure-label">Fig. 3</span> End-to-end verification flow for shared content. The API checks writes on commit, while
+    both clients independently verify the signed records they rely on. Dashed frame: the
+    untrusted service.
   </figcaption>
 </figure>
 
 <div class="site-note security-gate-note" role="note">
-  <strong class="site-note-label">Verification is a gate.</strong> Invalid required signatures, policy chains, or checkpoint comparisons stop the
-  affected operation. Server-provided recipient lists alone do not authorize
-  sharing.
+  <strong class="site-note-label">Fail-closed verification gate.</strong> Invalid required signatures, broken hash chains, mismatched commitments, identity-pin conflicts, or checkpoint rollbacks abort the
+  affected workflow and record a typed local security incident. Server-supplied recipient lists and projection rows never authorize
+  sharing on their own.
 </div>
