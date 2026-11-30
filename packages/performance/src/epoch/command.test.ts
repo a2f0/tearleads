@@ -333,4 +333,164 @@ describe("runEpochCommand", () => {
       ),
     ).rejects.toThrow(/different revisions/u);
   });
+
+  test("round-trips hydration snapshots, renders the hydration table, and compares only matching latency tiers", async () => {
+    const dir = await makeTempDir();
+    const resultsDir = join(dir, "results");
+    const plans0 = join(dir, "plans-0.json");
+    const hydBase = join(dir, "hyd-base.json");
+    const hydFast = join(dir, "hyd-fast.json");
+    const hydOtherLatency = join(dir, "hyd-0ms.json");
+    const writeHydration = (
+      path: string,
+      requests: number,
+      totalMs: number,
+      latencyMs: number,
+    ) =>
+      writeFile(
+        path,
+        JSON.stringify({
+          scenario: "cold-folder-hydration",
+          status: "complete",
+          revision: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          dirty: false,
+          options: { folders: [54], fanout: 10, samples: 2, latencyMs },
+          summary: [
+            {
+              folders: 54,
+              documents: 0,
+              medianRequests: requests,
+              medianSerialRequests: Math.ceil(requests / 3),
+              medianTotalMs: totalMs,
+              medianListMs: 1000,
+              medianMetadataMs: 2000,
+              medianResponseBytes: 500_000,
+              medianStatements: requests * 10,
+              medianPgBytesReturned: 2_000_000,
+              medianLocalStatements: 3000,
+            },
+          ],
+          measurements: [],
+        }),
+      );
+    await Promise.all([
+      writeSamplePlans(1, plans0),
+      writeHydration(hydBase, 179, 24_200, 300),
+      writeHydration(hydFast, 20, 4_200, 300),
+      writeHydration(hydOtherLatency, 20, 400, 0),
+    ]);
+
+    const host = { repoRoot: dir, resultsDir, print: () => undefined };
+    // Epoch 3 lacks hydration; Epoch 4 records baseline -> checkpoint -> mismatched latency.
+    await runEpochCommand(
+      [
+        "record",
+        "--epoch",
+        "3",
+        "--id",
+        "000-final",
+        "--kind",
+        "final",
+        "--label",
+        "Epoch 3 end",
+        "--plans",
+        plans0,
+      ],
+      host,
+    );
+    await runEpochCommand(
+      [
+        "record",
+        "--epoch",
+        "4",
+        "--id",
+        "000-baseline",
+        "--kind",
+        "baseline",
+        "--label",
+        "Base",
+        "--hydration",
+        hydBase,
+      ],
+      host,
+    );
+    await runEpochCommand(
+      [
+        "record",
+        "--epoch",
+        "4",
+        "--id",
+        "001-batched",
+        "--label",
+        "Batched",
+        "--hydration",
+        hydFast,
+      ],
+      host,
+    );
+
+    const trends = await readFile(
+      join(resultsDir, "epoch-4/TRENDS.md"),
+      "utf8",
+    );
+    expect(trends).toContain("## Latest Cold Hydration Scaling");
+    expect(trends).toContain("| 54 | 0 | 300 | 20 |");
+
+    // Epoch 3 (no hydration) -> Epoch 4 omits hydration deltas cleanly.
+    const crossOut: string[] = [];
+    await runEpochCommand(
+      ["analyze", "--from-epoch", "3", "--to-epoch", "4", "--json"],
+      { ...host, print: (line) => crossOut.push(line) },
+    );
+    const cross = JSON.parse(crossOut.join("\n"));
+    expect(
+      cross.metrics.some(
+        (m: { dimension: string }) => m.dimension === "Hydration",
+      ),
+    ).toBe(false);
+
+    // Same latency compares; different latency (300ms vs 0ms) is not compared.
+    const sameLatencyOut: string[] = [];
+    await runEpochCommand(["analyze", "--epoch", "4", "--json"], {
+      ...host,
+      print: (line) => sameLatencyOut.push(line),
+    });
+    const sameLatency = JSON.parse(sameLatencyOut.join("\n"));
+    expect(
+      sameLatency.improvements.some(
+        (m: { key: string }) => m.key === "hydration.coldPull.requests",
+      ),
+    ).toBe(true);
+
+    await runEpochCommand(
+      [
+        "record",
+        "--epoch",
+        "4",
+        "--id",
+        "002-no-latency",
+        "--label",
+        "Zero latency",
+        "--hydration",
+        hydOtherLatency,
+      ],
+      host,
+    );
+    const diffLatencyOut: string[] = [];
+    await runEpochCommand(
+      [
+        "analyze",
+        "--epoch",
+        "4",
+        "--from",
+        "001-batched",
+        "--to",
+        "002-no-latency",
+        "--json",
+      ],
+      { ...host, print: (line) => diffLatencyOut.push(line) },
+    );
+    const diffLatency = JSON.parse(diffLatencyOut.join("\n"));
+    expect(diffLatency.metrics).toEqual([]);
+  });
 });

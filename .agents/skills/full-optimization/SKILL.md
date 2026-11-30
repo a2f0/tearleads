@@ -54,7 +54,9 @@ Keep byte-identical copies of this skill under
    `bun run perf:epoch record` so longitudinal improvements, regressions,
    cross-epoch drift, and cross-dimension tradeoffs (for example, trading
    client SQLite work for fewer API statements or hub CPU for wire bytes) stay
-   visible under `packages/performance/results/epoch-<N>/`.
+   visible under `packages/performance/results/epoch-<N>/`. Record architectural
+   rulings, capability trades, and declined or refuted proposals alongside them
+   in `packages/performance/decisions/`.
 4. **Ratchet ceilings when headroom opens — with CI runner safety.** Never
    leave permanent slack in request-volume canary budgets, statement-budget
    tests, or `docs/sync/request-budgets.md`, while preserving documented race
@@ -126,24 +128,23 @@ is the baseline; do not run it twice):
    (`bun run agent:run --label build -- bun run build:runtime`).
 2. Ensure local scratch PostgreSQL databases exist (`tearleads_plans_probe`,
    `tearleads_reload_probe`, `tearleads_realtime_probe`,
-   `tearleads_rotations_probe`, `tearleads_baselines_probe`).
+   `tearleads_rotations_probe`, `tearleads_baselines_probe`,
+   `tearleads_hydration_probe`).
 3. Run the [measurement sweep](../../../packages/performance/measurement-sweep.md)
-   on an otherwise idle machine: `bun run perf:sweep`. It runs the eight
+   on an otherwise idle machine: `bun run perf:sweep`. It runs the nine
    suites one at a time with the arguments every snapshot uses (canaries,
    inventory, plans, the twelve core scenarios, and the reload, realtime,
-   rotations, and baselines probes), gives each probe its own scratch
-   database, and saves `sweep-<run>.json`. Rerun a failed suite with
+   rotations, baselines, and hydration probes), gives each probe its own
+   scratch database, and saves `sweep-<run>.json`. Rerun a failed suite with
    `--suite <name>` and pass its report to the record by flag. Never
    assemble the suites by hand: a `DATABASE_URL` exported for one probe
    leaks into the canaries and scenarios, and probe sizes that differ from
    the last snapshot cannot be compared with it. Timing rows mean something
    only between sweeps run on an idle machine; say so in `--notes` when one
    was not. Run `perf:realtime-contention` (and local `workerd`) separately
-   when hub contention or CPU/memory limits are in scope, and
-   `perf:hydration` separately, at the same `--folders` sizes and
-   `--latency-ms` before and after, when a change touches a new device's
-   first pull of the folder tree (the command line pays it on every
-   command).
+   when hub contention or CPU/memory limits are in scope, and pass larger
+   `--folders` or `--documents-per-folder` to `perf:hydration` separately when
+   exploring cold-hydration scale axes beyond the sweep's 54-folder baseline.
 4. Record the baseline snapshot into the target epoch ledger:
 
    ```sh
@@ -212,7 +213,7 @@ For each planned PR:
      API transactions, locks, triggers, or isolation-sensitive reads change).
 4. Measure the checkpoint and inspect tradeoffs:
    - Re-run the whole sweep (`bun run perf:sweep`): a snapshot holds all
-     eight suites, and a slice often moves a suite it was not aimed at.
+     nine suites, and a slice often moves a suite it was not aimed at.
    - Record the checkpoint with
      `bun run perf:epoch record --id <seq-slug> --label '<text>' --sweep <manifest>`
      and inspect `bun run perf:epoch analyze --from <prev> --to <curr>`.

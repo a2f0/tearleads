@@ -1,9 +1,11 @@
 import {
   largestBaselinePhase,
+  largestHydrationRow,
   largestRealtimeDeclaration,
   largestRotationPhase,
   settledReloadRow,
   sharedBaselinePhase,
+  sharedHydrationRow,
   sharedRealtimeDeclaration,
   sharedRotationPhase,
   sharedSettledReload,
@@ -199,6 +201,109 @@ export const probeMetricDescriptors: readonly MetricDescriptor[] = [
       const pair = sharedBaselinePhase(b, a, "first-unlink-rotate");
       return pair
         ? [pair[0].medianPgStatements, pair[1].medianPgStatements]
+        : undefined;
+    },
+  },
+  {
+    key: "hydration.coldPull.requests",
+    dimension: "Hydration",
+    label: "Cold folder pull requests",
+    unit: "reqs",
+    direction: "lower-is-better",
+    noiseThresholdPct: 1,
+    pick: (s) => largestHydrationRow(s)?.medianRequests,
+    pickPair: (b, a) => {
+      const pair = sharedHydrationRow(b, a);
+      return pair
+        ? [pair[0].medianRequests, pair[1].medianRequests]
+        : undefined;
+    },
+  },
+  {
+    key: "hydration.coldPull.serialRequests",
+    dimension: "Hydration",
+    label: "Cold folder pull serial requests",
+    unit: "reqs",
+    direction: "lower-is-better",
+    noiseThresholdPct: 2,
+    pick: (s) => largestHydrationRow(s)?.medianSerialRequests,
+    pickPair: (b, a) => {
+      const pair = sharedHydrationRow(b, a);
+      return pair
+        ? [pair[0].medianSerialRequests, pair[1].medianSerialRequests]
+        : undefined;
+    },
+  },
+  {
+    key: "hydration.coldPull.totalMs",
+    dimension: "Hydration",
+    label: "Cold folder pull wall time",
+    unit: "ms",
+    direction: "lower-is-better",
+    noiseThresholdPct: 3,
+    pick: (s) => largestHydrationRow(s)?.medianTotalMs,
+    pickPair: (b, a) => {
+      const pair = sharedHydrationRow(b, a);
+      return pair ? [pair[0].medianTotalMs, pair[1].medianTotalMs] : undefined;
+    },
+  },
+  {
+    key: "hydration.coldPull.responseBytes",
+    dimension: "Hydration",
+    label: "Cold folder pull HTTP response bytes",
+    unit: "B",
+    direction: "lower-is-better",
+    noiseThresholdPct: 0.5,
+    pick: (s) => largestHydrationRow(s)?.medianResponseBytes,
+    pickPair: (b, a) => {
+      const pair = sharedHydrationRow(b, a);
+      return pair
+        ? [pair[0].medianResponseBytes, pair[1].medianResponseBytes]
+        : undefined;
+    },
+  },
+  {
+    key: "hydration.coldPull.pgStatements",
+    dimension: "Hydration",
+    label: "Cold folder pull PG statements",
+    unit: "stmts",
+    direction: "lower-is-better",
+    noiseThresholdPct: 0.5,
+    pick: (s) => largestHydrationRow(s)?.medianPgStatements,
+    pickPair: (b, a) => {
+      const pair = sharedHydrationRow(b, a);
+      return pair
+        ? [pair[0].medianPgStatements, pair[1].medianPgStatements]
+        : undefined;
+    },
+  },
+  {
+    key: "hydration.coldPull.pgBytesReturned",
+    dimension: "Hydration",
+    label: "Cold folder pull PG bytes returned",
+    unit: "B",
+    direction: "lower-is-better",
+    noiseThresholdPct: 0.5,
+    pick: (s) => largestHydrationRow(s)?.medianPgBytesReturned,
+    pickPair: (b, a) => {
+      const pair = sharedHydrationRow(b, a);
+      return pair
+        ? [pair[0].medianPgBytesReturned, pair[1].medianPgBytesReturned]
+        : undefined;
+    },
+  },
+  {
+    key: "hydration.coldPull.localStatements",
+    dimension: "Hydration",
+    label: "Cold folder pull client SQLite",
+    unit: "stmts",
+    direction: "lower-is-better",
+    noiseThresholdPct: 0.5,
+    pick: (s) => largestHydrationRow(s)?.medianLocalStatements,
+    pickPair: (b, a) => {
+      const pair = sharedHydrationRow(b, a);
+      return pair
+        ? [pair[0].medianLocalStatements, pair[1].medianLocalStatements]
         : undefined;
     },
   },

@@ -97,7 +97,7 @@ async function savedManifest(printed: readonly string[]) {
   return parsed;
 }
 
-test("runs all eight suites in order and records every report", async () => {
+test("runs all nine suites in order and records every report", async () => {
   const { host, reports, runs, printed } = await fakeHost();
 
   expect(await runSweepCommand([], host)).toBe(0);
@@ -141,9 +141,10 @@ test("gives each probe its own database and no suite the caller's", async () => 
     realtime: "postgres://me@127.0.0.1:5433/tearleads_realtime_probe",
     rotations: "postgres://me@127.0.0.1:5433/tearleads_rotations_probe",
     baselines: "postgres://me@127.0.0.1:5433/tearleads_baselines_probe",
+    hydration: "postgres://me@127.0.0.1:5433/tearleads_hydration_probe",
   });
   expect(runs.map(({ env: { USER: user } }) => user)).toEqual(
-    Array.from({ length: 8 }, () => "tester"),
+    Array.from({ length: 9 }, () => "tester"),
   );
 
   const inventory = runs.find((run) => run.log.endsWith("inventory.log"));
@@ -183,7 +184,7 @@ test("a failed suite fails the sweep and skips the suites that read it", async (
     baselines: "passed",
   });
   expect(manifest.reports.canaries).toBeUndefined();
-  expect(runs).toHaveLength(6);
+  expect(runs).toHaveLength(7);
   const output = printed.join("\n");
   expect(output).toContain("canaries: failed (exited 1)");
   expect(output).toContain("boom");
@@ -382,5 +383,11 @@ test("pins the scenario set and the probe sizes", () => {
   expect(planSweepSuite("inventory", {})).toEqual({
     suite: "inventory",
     missing: "a canary report",
+  });
+  expect(planSweepSuite("hydration", {})).toEqual({
+    suite: "hydration",
+    script: "src/hydration/index.ts",
+    args: ["--folders", "54", "--samples", "2", "--latency-ms", "300"],
+    database: "tearleads_hydration_probe",
   });
 });

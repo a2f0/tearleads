@@ -19,15 +19,22 @@ import {
 
 const PULL_TIMEOUT_MS = 30 * 60_000;
 const POLL_MS = 10;
-/** More than a pull's requests for each folder, most of them sent in series. */
-const REQUESTS_PER_FOLDER = 4;
+/** More than a pull's requests for each folder or document in series. */
+const REQUESTS_PER_ITEM = 4;
 
 /**
  * How long a pull may take: the local allowance, and every request it could
  * send held for `latencyMs` one after another.
  */
-export function pullTimeoutMs(folders: number, latencyMs: number): number {
-  return PULL_TIMEOUT_MS + folders * REQUESTS_PER_FOLDER * latencyMs;
+export function pullTimeoutMs(
+  folders: number,
+  latencyMs: number,
+  expectedDocuments = 0,
+): number {
+  return (
+    PULL_TIMEOUT_MS +
+    (folders + expectedDocuments) * REQUESTS_PER_ITEM * latencyMs
+  );
 }
 
 /** One step of a pull: how long it took and the requests it started. */
@@ -39,6 +46,8 @@ export interface PullPhase {
 export interface ColdPullOutcome {
   /** Folders the new device holds once the pull is idle. */
   readonly folders: number;
+  /** User notes downloaded when `--documents-per-folder > 0`, else 0. */
+  readonly documents: number;
   /** From building the SDK until every sync lane was idle. */
   readonly totalMs: number;
   readonly phases: {
@@ -46,7 +55,7 @@ export interface ColdPullOutcome {
     readonly signIn: PullPhase;
     /** Reading the memberships and listing the tree, with its folder proofs. */
     readonly list: PullPhase;
-    /** Syncing each folder's metadata document until the device is idle. */
+    /** Syncing folder metadata (and documents when enabled) until idle. */
     readonly metadata: PullPhase;
   };
   readonly requests: number;
@@ -98,7 +107,7 @@ function phase(
 export function summarizePull({
   intervals,
   marks,
-}: PullTrace): Omit<ColdPullOutcome, "folders" | "localSql"> {
+}: PullTrace): Omit<ColdPullOutcome, "folders" | "documents" | "localSql"> {
   return {
     totalMs: Math.round(marks.idle - marks.started),
     phases: {
@@ -134,14 +143,16 @@ async function waitUntil(
 }
 
 /**
- * Fails unless the device holds exactly the account's folders, each with its
- * metadata: a partial tree would be measured as a cheaper pull than it is.
+ * Fails unless the device holds the account's folders (with metadata) and,
+ * when requested, every seeded user note downloaded cleanly.
  */
 export async function assertWholeTree(input: {
   readonly nodes: ReadonlyArray<{
     readonly metadataReady?: boolean | undefined;
   }>;
   readonly expectedFolders: number;
+  readonly expectedDocuments?: number;
+  readonly discoveredNotes?: number;
   readonly listPendingDownloads: () => Promise<
     ReadonlyArray<{
       readonly objectKind: string;
@@ -149,7 +160,7 @@ export async function assertWholeTree(input: {
     }>
   >;
 }): Promise<void> {
-  const { nodes, expectedFolders } = input;
+  const { nodes, expectedFolders, expectedDocuments = 0 } = input;
   if (nodes.length !== expectedFolders)
     throw new Error(
       `The new device holds ${nodes.length} folders, not ${expectedFolders}.`,
@@ -165,6 +176,22 @@ export async function assertWholeTree(input: {
     throw new Error(
       `${failed.length} folders did not load: ${failed[0]?.lastError}`,
     );
+  if (expectedDocuments > 0) {
+    const notes = input.discoveredNotes ?? 0;
+    if (notes !== expectedDocuments)
+      throw new Error(
+        `The new device discovered ${notes} notes, not ${expectedDocuments}.`,
+      );
+    const unfinishedDocs = pending.filter(
+      (item) => item.objectKind === "document",
+    );
+    if (unfinishedDocs.length > 0) {
+      const detail = unfinishedDocs[0]?.lastError ?? "still queued";
+      throw new Error(
+        `${unfinishedDocs.length} documents did not finish downloading: ${detail}`,
+      );
+    }
+  }
 }
 
 /** The device's SDK and the timeline its requests are recorded on. */
@@ -238,11 +265,65 @@ async function settle(
   }
 }
 
+function countDiscoveredNotes(
+  byContainer: ReadonlyMap<
+    string,
+    ReadonlyArray<{
+      readonly documentId: string | null;
+      readonly documentKind?: string;
+    }>
+  >,
+): number {
+  const ids = new Set<string>();
+  for (const summaries of byContainer.values()) {
+    for (const item of summaries) {
+      if (item.documentKind === "note" && item.documentId)
+        ids.add(item.documentId);
+    }
+  }
+  return ids.size;
+}
+
+async function pullStoreAndDocuments(
+  sdk: Tearleads,
+  expectedDocuments: number,
+  timeoutMs: number,
+) {
+  if (expectedDocuments <= 0) {
+    const store = sdk.containerContents.openTree();
+    store.updateRuntime(sdk.containerContents.workflowRuntime());
+    await waitUntil(
+      () => store.getSnapshot().ready,
+      "the folder tree",
+      timeoutMs,
+    );
+    if (!(await store.refresh()))
+      throw new Error("The new device could not list its folders.");
+    return {
+      nodes: () => store.getSnapshot().nodes,
+      discoveredNotes: () => 0,
+    };
+  }
+  const { containerStore, view } = sdk.deviceFirst.open();
+  sdk.events.setConnected(true);
+  view.updateRuntime(sdk.containerContents.workflowRuntime());
+  await waitUntil(
+    () => containerStore.getSnapshot().ready,
+    "the folder tree",
+    timeoutMs,
+  );
+  if (!(await containerStore.refresh()))
+    throw new Error("The new device could not list its folders.");
+  return {
+    nodes: () => containerStore.getSnapshot().nodes,
+    discoveredNotes: () =>
+      countDiscoveredNotes(view.getSnapshot().documentSummariesByContainerId),
+  };
+}
+
 /**
- * Signs a new device in to the account over an empty local database and
- * pulls its folder tree as the command line's `loadFolderTree` does: read
- * the memberships, list the folders, then wait until every sync lane is
- * idle. Nothing here lists or downloads documents.
+ * Signs a new device in over an empty local database and pulls its folder tree
+ * (and, when `expectedDocuments > 0`, discovers and downloads its user notes).
  */
 export async function coldPull(
   input: {
@@ -252,6 +333,7 @@ export async function coldPull(
     readonly trustOrigin: string;
     readonly keyPackage: ExportedKeyPackage;
     readonly expectedFolders: number;
+    readonly expectedDocuments?: number;
     /** How long the pull may take; see `pullTimeoutMs`. */
     readonly timeoutMs?: number;
   },
@@ -259,6 +341,7 @@ export async function coldPull(
 ): Promise<ColdPullOutcome> {
   const openDevice = services.openDevice ?? defaultOpenDevice;
   const waitForIdle = services.waitForIdle ?? defaultWaitForIdle;
+  const expectedDocuments = input.expectedDocuments ?? 0;
   const timeoutMs = input.timeoutMs ?? PULL_TIMEOUT_MS;
   const local = await (services.openLocalDatabase ?? openLocalDatabase)();
   const sqlWindow = local.captureSqlWindow();
@@ -273,20 +356,19 @@ export async function coldPull(
     });
     const { sdk, timeline } = device;
     await sdk.identity.importKeyPackage(input.keyPackage);
+    // When pulling documents, mount device-first before login as the app does
+    // so the auth-regained signal schedules idle document backfill.
+    if (expectedDocuments > 0) sdk.deviceFirst.open();
     if (!(await sdk.session.login()))
       throw new Error("The new device could not sign in.");
     const signedIn = performance.now();
     if (!(await sdk.organizations.memberships.refresh()))
       throw new Error("The new device could not read its memberships.");
-    const store = sdk.containerContents.openTree();
-    store.updateRuntime(sdk.containerContents.workflowRuntime());
-    await waitUntil(
-      () => store.getSnapshot().ready,
-      "the folder tree",
+    const pulled = await pullStoreAndDocuments(
+      sdk,
+      expectedDocuments,
       timeoutMs,
     );
-    if (!(await store.refresh()))
-      throw new Error("The new device could not list its folders.");
     const listed = performance.now();
     await settle(device, waitForIdle, timeoutMs);
     const idle = performance.now();
@@ -297,16 +379,20 @@ export async function coldPull(
       throw new Error(
         `The pull logged ${others.length + 1} errors: ${loggedError}`,
       );
-    const { nodes } = store.getSnapshot();
+    const nodes = pulled.nodes();
+    const documents = pulled.discoveredNotes();
     await assertWholeTree({
       nodes,
       expectedFolders: input.expectedFolders,
+      expectedDocuments,
+      discoveredNotes: documents,
       listPendingDownloads: () =>
         sdk.containerContents.documentQueries().listPendingDownloads(),
     });
     attribution = sqlWindow.finish();
     return {
       folders: nodes.length,
+      documents,
       ...summarizePull({
         intervals: timeline.intervals(),
         marks: { started, signedIn, listed, idle },

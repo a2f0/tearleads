@@ -9,6 +9,7 @@ import { createSdkHost } from "../sdkHost";
 
 /** Folders created between waits for the SDK's queued writes to settle. */
 const CREATE_BATCH = 50;
+const NOTE_CREATE_BATCH = 25;
 const SETTLE_TIMEOUT_MS = 120_000;
 
 /**
@@ -71,14 +72,66 @@ async function growFolderTree(input: {
     );
 }
 
-/**
- * One registered account whose folder tree grows through the public SDK, as
- * the app grows it: each folder is committed locally, then synced to the API
- * with its signed manifests.
- */
-export async function openFolderAccount(
+export function countSeededDocuments(
+  seededByFolder: ReadonlyMap<string, number>,
+): number {
+  let total = 0;
+  for (const count of seededByFolder.values()) total += count;
+  return total;
+}
+
+export async function seedFolderDocuments(input: {
+  readonly created: readonly string[];
+  readonly documentsPerFolder: number;
+  readonly sdk: Tearleads;
+  readonly seededByFolder: Map<string, number>;
+  readonly settle: () => Promise<void>;
+}): Promise<void> {
+  if (input.documentsPerFolder <= 0) return;
+  const targets: { readonly folderId: string; readonly ordinal: number }[] = [];
+  for (const folderId of input.created) {
+    const existing = input.seededByFolder.get(folderId) ?? 0;
+    for (
+      let ordinal = existing + 1;
+      ordinal <= input.documentsPerFolder;
+      ordinal += 1
+    ) {
+      targets.push({ folderId, ordinal });
+    }
+  }
+  for (let start = 0; start < targets.length; start += NOTE_CREATE_BATCH) {
+    const slice = targets.slice(start, start + NOTE_CREATE_BATCH);
+    const results = await Promise.allSettled(
+      slice.map(async ({ folderId, ordinal }) => {
+        const note = input.sdk.containerContents.documentLinks().openDocument({
+          containerId: folderId,
+          localId: crypto.randomUUID(),
+          initialText: `Note ${ordinal} in ${folderId.slice(0, 8)}`,
+        });
+        if (
+          !(await note.ensureInitialized()) ||
+          !(await note.requestRemoteSyncAndWait())
+        ) {
+          throw new Error(`Note ${ordinal} in ${folderId} did not sync.`);
+        }
+        return { folderId, ordinal };
+      }),
+    );
+    for (const result of results) {
+      if (result.status === "rejected") throw result.reason;
+      const { folderId, ordinal } = result.value;
+      input.seededByFolder.set(
+        folderId,
+        Math.max(input.seededByFolder.get(folderId) ?? 0, ordinal),
+      );
+    }
+    await input.settle();
+  }
+}
+
+async function registerFolderTreeSdk(
   origin: string,
-  options: Parameters<typeof createSdkHost>[3] = {},
+  options: Parameters<typeof createSdkHost>[3],
 ) {
   const database = await openLocalDatabase();
   const sdk: Tearleads = createSdkHost(
@@ -87,8 +140,6 @@ export async function openFolderAccount(
     database.client,
     options,
   );
-  let tree: ContainerContentsStore | undefined;
-  const created: string[] = [];
   try {
     await sdk.identity.generate();
     // The operator running the probe agrees to the terms for its accounts.
@@ -102,16 +153,29 @@ export async function openFolderAccount(
     const store = sdk.containerContents.openTree();
     store.updateRuntime(sdk.containerContents.workflowRuntime());
     await waitUntil(() => store.getSnapshot().ready, "the folder tree");
-    tree = store;
+    return { database, sdk, store };
   } catch (error) {
     sdk.dispose();
     database.close();
     throw error;
   }
+}
+
+/**
+ * One registered account whose folder tree grows through the public SDK, as
+ * the app grows it: each folder is committed locally, then synced to the API
+ * with its signed manifests.
+ */
+export async function openFolderAccount(
+  origin: string,
+  options: Parameters<typeof createSdkHost>[3] = {},
+) {
+  const { database, sdk, store } = await registerFolderTreeSdk(origin, options);
+  const created: string[] = [];
+  const seededByFolder = new Map<string, number>();
   const rootId = sdk.session.containerId;
   const userId = sdk.session.userId;
   if (!rootId || !userId) throw new Error("The session has no root folder.");
-  const store = tree;
 
   async function settle(): Promise<void> {
     const coordinator = getOrCreateDomainSyncCoordinator(
@@ -154,11 +218,16 @@ export async function openFolderAccount(
         throw new Error("The local tree does not hold the created folders.");
       return order;
     },
-    /** Creates folders until the tree holds `size` containers in all. */
+    /** Total user notes seeded into created folders so far. */
+    documents(): number {
+      return countSeededDocuments(seededByFolder);
+    },
+    /** Creates folders (and optional per-folder notes) until the tree holds `size` containers in all. */
     async grow(
       size: number,
       fanout: number,
       progress: (held: number) => void = () => undefined,
+      documentsPerFolder = 0,
     ): Promise<void> {
       await growFolderTree({
         created,
@@ -169,6 +238,13 @@ export async function openFolderAccount(
         settle,
         size,
         store,
+      });
+      await seedFolderDocuments({
+        created,
+        documentsPerFolder,
+        sdk,
+        seededByFolder,
+        settle,
       });
     },
     close(): void {

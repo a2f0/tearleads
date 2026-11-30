@@ -133,6 +133,9 @@ DATABASE_URL="postgres://$USER@localhost:5432/tearleads_hydration_probe" \
 DATABASE_URL="postgres://$USER@localhost:5432/tearleads_hydration_probe" \
   bun run perf:hydration --folders 54,500 --fanout 10 --samples 2 \
     --latency-ms 300
+DATABASE_URL="postgres://$USER@localhost:5432/tearleads_hydration_probe" \
+  bun run perf:hydration --folders 54 --samples 2 --latency-ms 300 \
+    --documents-per-folder 2
 ```
 
 It boots the API in this process, as the
@@ -166,6 +169,7 @@ nothing for half a second.
 | `totalMs` | From building the SDK until every sync lane was idle |
 | `http` | Requests on the wire with request and response body bytes per route, from the counting proxy |
 | `database` | PostgreSQL traffic through the counting proxy, as in the realtime probes |
+| `apiSql` | With `--statements`: in-process ORM statement, transaction, lock-hold, pure-repeat, and per-route attribution |
 | `localSql` | The device's SQLite statement count, top normalized queries, mutation-lock holds, and `EXPLAIN QUERY PLAN` scan/temp-B-tree warnings |
 
 The summary gives medians per size and `requestsPerFolder`, the median
@@ -208,9 +212,12 @@ that used to run between them.
 
 Request, statement and `serialRequests` counts should repeat on any machine
 to within a few; times will not. The latency is one fixed wait per request,
-not a network: it has no jitter, bandwidth or connection limit. The pull
-lists and downloads no documents, as the command line's does not, and the
-device opens no socket. Reports are saved as
-`.test_files/performance/hydration-<run>.json`. The probe is not a
-[measurement sweep](measurement-sweep.md) suite, and it seeds its tree on
-every run: there is no `--reuse`. Run it by hand before and after a change.
+not a network: it has no jitter, bandwidth or connection limit. With
+`--documents-per-folder 0` (default) the pull lists and downloads no
+documents, as the command line's does not; with `--documents-per-folder > 0`
+each created folder holds that many notes and the new device opens
+device-first reconciliation until every note has downloaded. Reports are saved
+as `.test_files/performance/hydration-<run>.json`. `perf:sweep` runs the
+54-folder `--latency-ms 300` configuration as its `hydration` suite; pass
+larger `--folders` or `--documents-per-folder` by hand when exploring scale
+axes.

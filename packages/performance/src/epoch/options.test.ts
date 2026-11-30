@@ -21,6 +21,8 @@ describe("parseEpochOptions", () => {
         "#3396,3342",
         "--canaries",
         "c.json",
+        "--hydration",
+        "h.json",
       ]),
     ).toEqual({
       mode: "record",
@@ -31,6 +33,7 @@ describe("parseEpochOptions", () => {
       pr: 3410,
       issues: [3342, 3396],
       canaries: "c.json",
+      hydration: "h.json",
     });
     expect(
       parseEpochOptions([
