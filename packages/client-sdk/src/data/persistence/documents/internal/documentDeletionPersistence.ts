@@ -26,6 +26,7 @@ import {
   ensureDocumentBaselineStageTables,
 } from "../records/documentBaselineStagePersistence";
 import type { StoredDocumentRecord } from "../types";
+import { deleteDocumentCalendarIndexInTransaction } from "./documentCalendarIndexPersistence";
 import { sameCanonicalDocumentSecurityIdentity } from "./documentRecordIdentity";
 import { getDocumentScope } from "./documentRows";
 import { deleteDocumentSearchIndexInTransaction } from "./documentSearchIndexPersistence";
@@ -52,6 +53,7 @@ async function deleteStoredDocumentRows(input: {
     .delete(documentProjectionText)
     .where(eq(documentProjectionText.localId, localId))
     .run();
+  await deleteDocumentCalendarIndexInTransaction(lockedExecSql, localId);
   await deleteDocumentSearchIndexInTransaction(lockedExecSql, localId);
   await tx
     .delete(documentPendingAttachments)

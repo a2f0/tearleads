@@ -66,6 +66,13 @@ export { runSerializedDocumentBlobMutation } from "./attachments/blobMutationLoc
 export { reclaimDocumentOrphanBlobs } from "./attachments/orphanBlobReclaims";
 export { resolveDocumentCreateAuthor } from "./author";
 export {
+  backfillDocumentCalendarIndex,
+  type DocumentCalendarBackfillOptions,
+  type DocumentCalendarBackfillProgress,
+  type DocumentCalendarBackfillStatus,
+  ensureDocumentCalendarSchema,
+} from "./calendar/documentCalendarBackfill";
+export {
   buildMaterializedDocumentCreatePlan,
   documentWriterProjectionFromCreateResponse,
 } from "./create";

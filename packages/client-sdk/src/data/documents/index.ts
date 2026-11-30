@@ -1,4 +1,26 @@
 export type { AttachmentRemovalMarker } from "./attachmentRemovalMarkerMachine";
+export { extractStoredDocumentCalendarProjection } from "./documentCalendarExtractor";
+export {
+  DOCUMENT_CALENDAR_CATEGORIES,
+  DOCUMENT_CALENDAR_INDEX_VERSION,
+  DOCUMENT_CALENDAR_RECURRENCES,
+  type DocumentCalendarCategory,
+  type DocumentCalendarItemInput,
+  type DocumentCalendarProjection,
+  type DocumentCalendarProjectionInput,
+  type DocumentCalendarRecurrence,
+  type DocumentCalendarSourceMetadata,
+  isDocumentCalendarCategory,
+  isDocumentCalendarRecurrence,
+  isValidCalendarClockTime,
+  isValidIsoCalendarDate,
+  type NormalizedDocumentCalendarItem,
+  type NormalizedDocumentCalendarProjection,
+  type NormalizedDocumentCalendarSourceMetadata,
+  normalizeDocumentCalendarProjection,
+  parseCalendarExdates,
+  serializeCalendarExdates,
+} from "./documentCalendarProjection";
 export * from "./documentConstants";
 export * from "./documentContent";
 export {

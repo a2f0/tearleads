@@ -12,6 +12,11 @@ import {
   documentAttachmentBlobProjection,
   documentPendingAttachments,
 } from "./documentAttachmentSchema";
+import {
+  documentCalendarIndex,
+  documentCalendarItems,
+  documentCalendarTables,
+} from "./documentCalendarSchema";
 import { documentOrphanBlobReclaims } from "./documentOrphanBlobReclaimSchema";
 import { documentIntentLinkTargets } from "./documentPlacementIntentSchema";
 import {
@@ -128,6 +133,7 @@ export const clientSqlTables: ReadonlyArray<SqlTableSchema> = [
   ...documentContainerProjectionTables,
   ...documentPlacementIntentTables,
   ...documentProjectionTables,
+  ...documentCalendarTables,
   ...documentSearchTables,
   ...containerSyncWatermarkTables,
   ...organizationReadModelTables,
@@ -159,6 +165,8 @@ export const clientSQLiteSchema = {
   localIntents,
   documentIntentLinkTargets,
   documentProjection,
+  documentCalendarIndex,
+  documentCalendarItems,
   documentSearchContent,
   documentPendingAttachments,
   documentAttachmentBlobProjection,

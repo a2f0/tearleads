@@ -1,4 +1,5 @@
 import { documentPlacementIntentTables } from "../../../sqlite/schema";
+import { documentCalendarTables } from "../../../sqlite/schema/documentCalendarSchema";
 import {
   documentContainerProjectionTables,
   documentProjectionTables,
@@ -18,6 +19,7 @@ export async function ensureDocumentsSchema(execSql: ExecSql): Promise<void> {
     ensureSqlTables(execSql, [
       ...documentTables,
       ...documentProjectionTables,
+      ...documentCalendarTables,
       ...documentSearchTables,
       ...documentContainerProjectionTables,
       ...documentPlacementIntentTables,

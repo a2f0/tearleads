@@ -6,6 +6,8 @@ export const documentStoreTables = [
   "containerDocumentTombstoneHolds",
   "documentAttachmentBlobProjection",
   "documentBaselineStageUploads",
+  "documentCalendarIndex",
+  "documentCalendarItems",
   "documentDiscoveryHeads",
   "documentDiscoverySequence",
   "documentHistoryCheckpoints",
@@ -93,6 +95,8 @@ export const securityIncidentTables = ["securityIncidents"];
 export const documentStoreReadableTables = [
   "containerDocumentTombstoneHolds",
   "documentAttachmentBlobProjection",
+  "documentCalendarIndex",
+  "documentCalendarItems",
   "documentDiscoveryHeads",
   "documentHistoryCheckpoints",
   "documentHistoryUpdates",

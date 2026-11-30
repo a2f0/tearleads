@@ -30,6 +30,7 @@ import type {
   DocumentsPersistence,
   StoredDocumentRecord,
 } from "../types";
+import { deleteDocumentCalendarIndexInTransaction } from "./documentCalendarIndexPersistence";
 import {
   getDocumentScope,
   resolveDocumentSaveTimestamp,
@@ -201,6 +202,7 @@ async function saveDiscardShell(input: {
     execSql: lockedExecSql,
     localId,
   });
+  await deleteDocumentCalendarIndexInTransaction(lockedExecSql, localId);
   await deleteDocumentSearchIndexInTransaction(lockedExecSql, localId);
   const updatedAt = await resolveDocumentSaveTimestamp({
     document: shellDocument,
