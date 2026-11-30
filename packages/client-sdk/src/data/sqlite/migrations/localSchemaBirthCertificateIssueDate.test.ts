@@ -58,6 +58,43 @@ test("step 20 skips a database that never created birth_certificate_projection",
       migrations: localSchemaMigrations.filter((step) => step.version < 20),
     });
     expect((await migrateLocalSchema(execSql)).status).toBe("behind");
+    expect(
+      await execSql(
+        "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'birth_certificate_projection'",
+      ),
+    ).toEqual([]);
+  } finally {
+    close();
+  }
+});
+
+test("step 20 is a no-op when birth_certificate_projection already has issue_date", async () => {
+  const { close, execSql } = await createTestExecSql(
+    "local-schema-birth-certificate-issue-date-already-migrated",
+  );
+  try {
+    await migrateLocalSchema(execSql, {
+      migrations: localSchemaMigrations.filter((step) => step.version < 20),
+    });
+    await execSql(`
+      CREATE TABLE "birth_certificate_projection" (
+        "local_id" text PRIMARY KEY NOT NULL,
+        "issue_date" text DEFAULT '' NOT NULL,
+        "updated_at" text NOT NULL
+      )
+    `);
+    await execSql(
+      `INSERT INTO birth_certificate_projection (local_id, issue_date, updated_at)
+       VALUES ('bc-2', '2001-06-15', ?)`,
+      [UPDATED_AT],
+    );
+
+    expect((await migrateLocalSchema(execSql)).status).toBe("behind");
+    expect(
+      await execSql(
+        "SELECT local_id, issue_date FROM birth_certificate_projection",
+      ),
+    ).toEqual([{ issue_date: "2001-06-15", local_id: "bc-2" }]);
   } finally {
     close();
   }

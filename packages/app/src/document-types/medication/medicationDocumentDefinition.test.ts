@@ -90,6 +90,12 @@ test("dates must be calendar dates and the end cannot precede the start", () => 
     project({ endDate: "2026-01-05", startDate: "2026-01-05" })
       .fieldValidationIssues,
   ).toEqual([]);
+  expect(
+    project({
+      endDate: " 2026-01-04 ",
+      startDate: " 2026-01-05 ",
+    }).fieldValidationIssues.map((issue) => issue.field),
+  ).toEqual(["startDate", "endDate"]);
 });
 
 test("intake rows need a real local time, and the dose carries forward", () => {

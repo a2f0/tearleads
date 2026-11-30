@@ -11,6 +11,8 @@ export interface ContactEntry {
   // attachment. Entries loaded from the SQLite projection omit it (attachments
   // live only in the document store); consumers render a silhouette either way.
   avatar?: DocumentAvatarRef | undefined;
+  // Populated once the contact document store hydrates; entries loaded from
+  // `contact_projection` omit it until hydration completes.
   birthday?: string | undefined;
   canWrite?: boolean | undefined;
   documentId?: string | null | undefined;

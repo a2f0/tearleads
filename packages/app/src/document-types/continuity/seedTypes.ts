@@ -88,7 +88,7 @@ export interface SeedFolder {
 }
 
 export interface SeedSpec {
-  readonly schemaVersion: 4;
+  readonly schemaVersion: 5;
   /**
    * Fixed BIP39 seed phrase of the account the screenshot run seeds and signs
    * in as. Its deterministic signing key makes the Contacts system slot,

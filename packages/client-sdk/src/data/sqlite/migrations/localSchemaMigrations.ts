@@ -438,8 +438,8 @@ export const localSchemaMigrations: ReadonlyArray<LocalSchemaMigration> = [
     version: 19,
   },
   {
-    // Greenfield date-field normalization renamed birth_certificate's stored
-    // issue-date key and projection column from `date_issued` to `issue_date`.
+    // Greenfield flag-day normalization renamed birth_certificate_projection's
+    // `date_issued` column to `issue_date` (matching the normalized Loro key).
     name: "rename_birth_certificate_date_issued",
     up: async (execSql, context) => {
       if (!(await context.hasTable("birth_certificate_projection"))) return;

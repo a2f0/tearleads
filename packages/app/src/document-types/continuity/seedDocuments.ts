@@ -48,23 +48,6 @@ function resolveSeedSlot(
   return definition;
 }
 
-// The pinned Continuity seed emits `dateIssued` on its birth_certificate
-// entry (and contains no eyeglass_prescription or vehicle entries). Map that
-// contract alias onto the normalized `issueDate` key and always drop the old key.
-function resolveSeedFields(
-  file: SeedFile,
-): Readonly<Record<string, string>> | undefined {
-  if (
-    file.kind !== "birth_certificate" ||
-    !file.fields ||
-    !("dateIssued" in file.fields)
-  ) {
-    return file.fields;
-  }
-  const { dateIssued, ...rest } = file.fields;
-  return "issueDate" in rest ? rest : { ...rest, issueDate: dateIssued };
-}
-
 export interface SeedDocument {
   key: string;
   kind: StoredDocumentKind;
@@ -97,7 +80,7 @@ export function continuityDocuments(spec: SeedSpec): SeedDocument[] {
       return {
         key: `file/${index}`,
         kind: file.kind,
-        fields: resolveSeedFields(file),
+        fields: file.fields,
         // Tracker readings carry a measurement time; passcode rows do not.
         rows: TRACKER_KINDS.has(file.kind)
           ? file.rows?.map(seedTrackerRow)

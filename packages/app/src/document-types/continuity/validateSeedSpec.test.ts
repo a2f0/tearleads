@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { validateSeedSpec } from "./validateSeedSpec";
 
 const seed = {
-  schemaVersion: 4,
+  schemaVersion: 5,
   identitySeedPhrase: "validated by the SDK",
 };
 
@@ -11,6 +11,7 @@ test("seed validation rejects unsupported versions and malformed document data",
   for (const value of [
     null,
     { ...seed, schemaVersion: 3 },
+    { ...seed, schemaVersion: 4 },
     { ...seed, identitySeedPhrase: "" },
     { ...seed, files: {} },
     { ...seed, notes: [{ text: "" }] },

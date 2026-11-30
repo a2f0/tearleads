@@ -102,9 +102,9 @@ export function validateSeedSpec(value: unknown): asserts value is SeedSpec {
     groups,
     folders,
   } = value;
-  if (schemaVersion !== 4 || !nonEmptyString(identitySeedPhrase))
+  if (schemaVersion !== 5 || !nonEmptyString(identitySeedPhrase))
     throw new Error(
-      "Unsupported or invalid Continuity seed: expected schemaVersion 4 and an identity seed phrase",
+      "Unsupported or invalid Continuity seed: expected schemaVersion 5 and an identity seed phrase",
     );
   if (
     !optionalArray(contacts, (item) => {
