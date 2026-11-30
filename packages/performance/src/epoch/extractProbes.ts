@@ -3,6 +3,7 @@ import { median } from "../median";
 import { loadScenarioReport } from "../scenarios/report";
 import type {
   EpochBaselineRow,
+  EpochHydrationRow,
   EpochPlansMetrics,
   EpochRealtimeRow,
   EpochReloadRow,
@@ -277,4 +278,88 @@ export async function extractBaselineMetrics(
     medianLocalSqlCalls: requireFiniteNumber(row, "medianLocalSqlCalls", path),
     peakRssDeltaMiB: round1(requireFiniteNumber(row, "peakRssDeltaMiB", path)),
   }));
+}
+
+function measuredHydrationPgBytes(
+  measurements: readonly Record<string, unknown>[],
+  folders: number,
+  documents: number,
+): number | undefined {
+  const bytes = measurements
+    .filter((measurement) => {
+      const mDocs = Reflect.get(measurement, "documents");
+      return (
+        Reflect.get(measurement, "folders") === folders &&
+        (typeof mDocs === "number" ? mDocs : 0) === documents
+      );
+    })
+    .map((measurement) => {
+      const database = Reflect.get(measurement, "database");
+      return isObject(database)
+        ? Reflect.get(database, "bytesReturned")
+        : undefined;
+    })
+    .filter((value): value is number => typeof value === "number");
+  return bytes.length > 0 ? median(bytes) : undefined;
+}
+
+/** Extracts cold folder/document hydration summary rows from `perf:hydration`. */
+export async function extractHydrationMetrics(
+  path: string,
+): Promise<readonly EpochHydrationRow[]> {
+  const summary = await readCompleteProbeSummary(path, "cold-folder-hydration");
+  const parsed: unknown = JSON.parse(await readFile(path, "utf8"));
+  const optionsObj = isObject(parsed)
+    ? requireObject(Reflect.get(parsed, "options"), `${path} options`)
+    : {};
+  const fanout = requireFiniteNumber(optionsObj, "fanout", path);
+  const latencyMs = requireFiniteNumber(optionsObj, "latencyMs", path);
+  const measurements = await readProbeMeasurements(path);
+  return summary.map((row) => {
+    const folders = requireFiniteNumber(row, "folders", path);
+    const rawDocuments = Reflect.get(row, "documents");
+    const documents =
+      rawDocuments === undefined
+        ? 0
+        : requireFiniteNumber(row, "documents", path);
+    const pgBytes =
+      optionalPgBytesReturned(row, path).medianPgBytesReturned ??
+      measuredHydrationPgBytes(measurements, folders, documents);
+    if (pgBytes === undefined) {
+      throw new Error(
+        `${path} is missing PostgreSQL bytesReturned for folders=${folders}.`,
+      );
+    }
+    return {
+      folders,
+      documents,
+      fanout,
+      latencyMs,
+      medianRequests: requireFiniteNumber(row, "medianRequests", path),
+      medianSerialRequests: requireFiniteNumber(
+        row,
+        "medianSerialRequests",
+        path,
+      ),
+      medianTotalMs: round1(requireFiniteNumber(row, "medianTotalMs", path)),
+      medianListMs: round1(requireFiniteNumber(row, "medianListMs", path)),
+      medianMetadataMs: round1(
+        requireFiniteNumber(row, "medianMetadataMs", path),
+      ),
+      medianResponseBytes: requireFiniteNumber(
+        row,
+        "medianResponseBytes",
+        path,
+      ),
+      medianPgStatements: round1(
+        requireFiniteNumber(row, "medianStatements", path),
+      ),
+      medianPgBytesReturned: pgBytes,
+      medianLocalStatements: requireFiniteNumber(
+        row,
+        "medianLocalStatements",
+        path,
+      ),
+    };
+  });
 }

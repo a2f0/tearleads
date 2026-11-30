@@ -20,6 +20,7 @@ export type EpochOptions =
       readonly realtime?: string;
       readonly rotations?: string;
       readonly baselines?: string;
+      readonly hydration?: string;
       readonly resultsDir?: string;
     }
   | {
@@ -67,7 +68,7 @@ Record options:
   --issues <csv>        Comma-separated GitHub issue numbers (e.g. 3396,3342)
   --notes <text>        Optional tradeoff or measurement note
   --sweep <path>        perf:sweep manifest; supplies every report path below
-                        that is not passed explicitly. All eight reports must
+                        that is not passed explicitly. All nine reports must
                         come from the manifest or a flag.
   --canaries <path>     Path to perf:canaries JSON report
   --inventory <path>    Path to perf:inventory JSON report
@@ -77,6 +78,7 @@ Record options:
   --realtime <path>     Path to perf:realtime JSON report
   --rotations <path>    Path to perf:rotations JSON report
   --baselines <path>    Path to perf:baselines JSON report
+  --hydration <path>    Path to perf:hydration JSON report
   --results-dir <path>  Override results directory (default: packages/performance/results)
 
 Annotate sets the pull request, issues, or notes of a snapshot already
@@ -273,6 +275,7 @@ const recordStringFlags = new Set([
   "--realtime",
   "--rotations",
   "--baselines",
+  "--hydration",
   "--results-dir",
 ]);
 
@@ -287,6 +290,7 @@ function pickRecordPaths(strings: ReadonlyMap<string, string>) {
   const realtime = strings.get("--realtime");
   const rotations = strings.get("--rotations");
   const baselines = strings.get("--baselines");
+  const hydration = strings.get("--hydration");
   const resultsDir = strings.get("--results-dir");
   return {
     ...(notes !== undefined ? { notes } : {}),
@@ -299,6 +303,7 @@ function pickRecordPaths(strings: ReadonlyMap<string, string>) {
     ...(realtime !== undefined ? { realtime } : {}),
     ...(rotations !== undefined ? { rotations } : {}),
     ...(baselines !== undefined ? { baselines } : {}),
+    ...(hydration !== undefined ? { hydration } : {}),
     ...(resultsDir !== undefined ? { resultsDir } : {}),
   };
 }

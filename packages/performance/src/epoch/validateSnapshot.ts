@@ -2,6 +2,7 @@ import type {
   EpochBaselineRow,
   EpochCanariesMetrics,
   EpochCanaryEntry,
+  EpochHydrationRow,
   EpochInventoryMetrics,
   EpochPlansMetrics,
   EpochRealtimeRow,
@@ -365,6 +366,48 @@ export function parseBaselinesSection(
         path,
       ),
       peakRssDeltaMiB: requireFiniteNumber(row, "peakRssDeltaMiB", path),
+    };
+  });
+}
+
+export function parseHydrationSection(
+  raw: unknown,
+  path: string,
+): readonly EpochHydrationRow[] {
+  if (!Array.isArray(raw))
+    throw new Error(`${path} hydration must be an array.`);
+  return raw.map((r, i) => {
+    const row = requireObject(r, `${path} hydration[${i}]`);
+    return {
+      folders: requireFiniteNumber(row, "folders", path),
+      documents: requireFiniteNumber(row, "documents", path),
+      fanout: requireFiniteNumber(row, "fanout", path),
+      latencyMs: requireFiniteNumber(row, "latencyMs", path),
+      medianRequests: requireFiniteNumber(row, "medianRequests", path),
+      medianSerialRequests: requireFiniteNumber(
+        row,
+        "medianSerialRequests",
+        path,
+      ),
+      medianTotalMs: requireFiniteNumber(row, "medianTotalMs", path),
+      medianListMs: requireFiniteNumber(row, "medianListMs", path),
+      medianMetadataMs: requireFiniteNumber(row, "medianMetadataMs", path),
+      medianResponseBytes: requireFiniteNumber(
+        row,
+        "medianResponseBytes",
+        path,
+      ),
+      medianPgStatements: requireFiniteNumber(row, "medianPgStatements", path),
+      medianPgBytesReturned: requireFiniteNumber(
+        row,
+        "medianPgBytesReturned",
+        path,
+      ),
+      medianLocalStatements: requireFiniteNumber(
+        row,
+        "medianLocalStatements",
+        path,
+      ),
     };
   });
 }

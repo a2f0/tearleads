@@ -257,3 +257,27 @@ export function sharedBaselinePhase(
     (r) => r.sizeMiB * 10 + (r.race ? 1 : 0),
   );
 }
+
+export function largestHydrationRow(snapshot: EpochSnapshot) {
+  const rows = snapshot.hydration;
+  return rows && rows.length > 0
+    ? [...rows].sort(
+        (a, b) =>
+          b.folders - a.folders ||
+          b.documents - a.documents ||
+          b.latencyMs - a.latencyMs,
+      )[0]
+    : undefined;
+}
+
+export function sharedHydrationRow(
+  before: EpochSnapshot,
+  after: EpochSnapshot,
+) {
+  return largestSharedRow(
+    before.hydration,
+    after.hydration,
+    (r) => `${r.folders}:${r.documents}:${r.fanout}:${r.latencyMs}`,
+    (r) => r.folders * 1_000_000 + r.documents * 1_000 + r.latencyMs,
+  );
+}

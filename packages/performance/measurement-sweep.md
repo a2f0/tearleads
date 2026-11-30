@@ -13,7 +13,7 @@ bun run perf:sweep --suite canaries --suite inventory --suite plans
 bun run perf:sweep --suite plans --canaries .test_files/performance/canaries-<run>.json
 ```
 
-A sweep runs eight suites one at a time, since two heavy runs at once skew
+A sweep runs nine suites one at a time, since two heavy runs at once skew
 each other's timings and lock holds. Each gets the same arguments on every
 run, so one checkpoint compares with the next and one epoch with the one
 before it:
@@ -28,6 +28,7 @@ before it:
 | `realtime` | `perf:realtime --sizes 100 --samples 3` | `tearleads_realtime_probe` |
 | `rotations` | `perf:rotations --rotations 1,4 --depth 3 --samples 1` | `tearleads_rotations_probe` |
 | `baselines` | `perf:baselines --sizes-mb 1,5 --chunk-mb 6 --samples 1` | `tearleads_baselines_probe` |
+| `hydration` | `perf:hydration --folders 54 --samples 2 --latency-ms 300` | `tearleads_hydration_probe` |
 
 The core scenarios are `attachmentAccess`, `billingPurgeRecovery`,
 `concurrentFirstWriters`, `deviceFirstCatchUp`, `documentPurge`,
@@ -40,7 +41,7 @@ scenario whose name contains a filter's text, so the sweep fails the suite
 unless exactly these twelve ran: a new scenario named after one of them
 would otherwise join the sum unnoticed.
 
-Create the five scratch databases once with `createdb <name>`. They are on
+Create the six scratch databases once with `createdb <name>`. They are on
 `postgres://$USER@localhost:5432` unless `--postgres` names another local
 server, without a database name. Each probe gets its own `DATABASE_URL`, and
 a `DATABASE_URL` exported in the calling shell reaches no suite: the canaries
@@ -64,7 +65,7 @@ Interrupting, hanging up on, or terminating the sweep kills the running
 suite's group as well and saves no manifest: the reports of the suites that
 had finished are still under `.test_files/performance/`, to pass by flag.
 
-`perf:epoch record --sweep <manifest>` records the eight reports of one
+`perf:epoch record --sweep <manifest>` records the nine reports of one
 snapshot: each from the manifest unless a flag (`--plans <path>`) names it.
 It refuses when a suite has neither, naming the suites, so a snapshot never
 silently lacks a dimension. That covers a suite that failed, one that was

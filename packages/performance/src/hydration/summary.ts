@@ -5,19 +5,23 @@ import type { HydrationMeasurement } from "./measureHydration";
 /** One terminal row per measured pull. */
 export function formatHydration(measurement: HydrationMeasurement): string {
   const { phases } = measurement;
+  const docs =
+    measurement.documents > 0 ? ` + ${measurement.documents} docs` : "";
   return [
-    `${measurement.folders} folders #${measurement.sample}`,
+    `${measurement.folders} folders${docs} #${measurement.sample}`,
     `${measurement.requests} requests`,
     `${measurement.serialRequests} in series`,
     `at most ${measurement.peakInFlight} at once`,
     `idle in ${measurement.totalMs} ms (list ${phases.list.durationMs}, metadata ${phases.metadata.durationMs}; ${measurement.waitingMs} waiting on requests)`,
     `${measurement.database.statements} statements`,
+    `${measurement.database.bytesReturned} PG bytes`,
     `${measurement.localSql.calls} local statements`,
   ].join(", ");
 }
 
-interface HydrationSummary {
+export interface HydrationSummary {
   readonly folders: number;
+  readonly documents: number;
   readonly samples: number;
   readonly medianRequests: number;
   /** The median request count over the folders pulled. */
@@ -33,6 +37,8 @@ interface HydrationSummary {
   /** Response body bytes of every request of the pull, on the wire. */
   readonly medianResponseBytes: number;
   readonly medianStatements: number;
+  /** Bytes PostgreSQL returned to the API across the pull. */
+  readonly medianPgBytesReturned: number;
   readonly medianLocalStatements: number;
   /** Each route's largest count across the samples. */
   readonly maxByRoute: readonly RequestCount[];
@@ -48,20 +54,23 @@ function maxByRoute(group: readonly HydrationMeasurement[]): RequestCount[] {
     .sort(byCountThenRoute);
 }
 
-/** Medians per tree size; maxima per route and of requests in flight. */
+/** Medians per `(folders, documents)` size; maxima per route and in-flight. */
 export function summarizeHydrations(
   measurements: readonly HydrationMeasurement[],
 ): HydrationSummary[] {
-  const groups = new Map<number, HydrationMeasurement[]>();
-  for (const measurement of measurements)
-    groups.set(measurement.folders, [
-      ...(groups.get(measurement.folders) ?? []),
-      measurement,
-    ]);
-  return [...groups].map(([folders, group]) => {
+  const groups = new Map<string, HydrationMeasurement[]>();
+  for (const measurement of measurements) {
+    const key = `${measurement.folders}:${measurement.documents}`;
+    groups.set(key, [...(groups.get(key) ?? []), measurement]);
+  }
+  return [...groups.values()].map((group) => {
+    const first = group[0];
+    const folders = first?.folders ?? 0;
+    const documents = first?.documents ?? 0;
     const medianRequests = median(group.map((m) => m.requests));
     return {
       folders,
+      documents,
       samples: group.length,
       medianRequests,
       requestsPerFolder: Math.round((medianRequests / folders) * 100) / 100,
@@ -73,6 +82,7 @@ export function summarizeHydrations(
       medianWaitingMs: median(group.map((m) => m.waitingMs)),
       medianResponseBytes: median(group.map((m) => m.http.responseBytes)),
       medianStatements: median(group.map((m) => m.database.statements)),
+      medianPgBytesReturned: median(group.map((m) => m.database.bytesReturned)),
       medianLocalStatements: median(group.map((m) => m.localSql.calls)),
       maxByRoute: maxByRoute(group),
     };

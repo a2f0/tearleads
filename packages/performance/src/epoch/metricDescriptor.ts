@@ -10,7 +10,8 @@ export type MetricDimension =
   | "Reload"
   | "Realtime"
   | "Rotations"
-  | "Baselines";
+  | "Baselines"
+  | "Hydration";
 
 export interface MetricDescriptor {
   readonly key: string;
