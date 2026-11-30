@@ -140,9 +140,10 @@ is the baseline; do not run it twice):
    only between sweeps run on an idle machine; say so in `--notes` when one
    was not. Run `perf:realtime-contention` (and local `workerd`) separately
    when hub contention or CPU/memory limits are in scope, and
-   `perf:hydration` separately, at the same `--folders` sizes before and
-   after, when a change touches a new device's first pull of the folder tree
-   (the command line pays it on every command).
+   `perf:hydration` separately, at the same `--folders` sizes and
+   `--latency-ms` before and after, when a change touches a new device's
+   first pull of the folder tree (the command line pays it on every
+   command).
 4. Record the baseline snapshot into the target epoch ledger:
 
    ```sh

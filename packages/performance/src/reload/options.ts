@@ -1,4 +1,8 @@
-import { ascendingIntegers, integer } from "../inProcess/optionValues";
+import {
+  ascendingIntegers,
+  integer,
+  nonNegativeInteger,
+} from "../inProcess/optionValues";
 
 export interface ReloadOptions {
   /** Note counts the account grows to, ascending. */
@@ -34,11 +38,6 @@ connection acknowledged after that delay so escaping pre-ack work is visible.
 With --peer-edits, an independent second device adds that many notes and a
 peer-edited reload is measured. Reports are saved under
 .test_files/performance/.`;
-
-function nonNegativeInteger(value: string, name: string, max: number): number {
-  if (value === "0") return 0;
-  return integer(value, name, 1, max);
-}
 
 interface MutableReloadOptions {
   documents: number[];

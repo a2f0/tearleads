@@ -9,6 +9,7 @@ import { createSdkHost } from "../sdkHost";
 import {
   peakInFlight,
   type RequestInterval,
+  type RequestTimeline,
   routeCounts,
   serialRequests,
   startedWithin,
@@ -114,11 +115,19 @@ async function waitUntil(check: () => boolean, what: string): Promise<void> {
  * Fails unless the device holds exactly the account's folders, each with its
  * metadata: a partial tree would be measured as a cheaper pull than it is.
  */
-async function assertWholeTree(
-  sdk: Tearleads,
-  nodes: ReadonlyArray<{ readonly metadataReady?: boolean | undefined }>,
-  expectedFolders: number,
-): Promise<void> {
+export async function assertWholeTree(input: {
+  readonly nodes: ReadonlyArray<{
+    readonly metadataReady?: boolean | undefined;
+  }>;
+  readonly expectedFolders: number;
+  readonly listPendingDownloads: () => Promise<
+    ReadonlyArray<{
+      readonly objectKind: string;
+      readonly lastError: string | null;
+    }>
+  >;
+}): Promise<void> {
+  const { nodes, expectedFolders } = input;
   if (nodes.length !== expectedFolders)
     throw new Error(
       `The new device holds ${nodes.length} folders, not ${expectedFolders}.`,
@@ -126,9 +135,7 @@ async function assertWholeTree(
   const unnamed = nodes.filter((node) => node.metadataReady === false).length;
   if (unnamed > 0)
     throw new Error(`${unnamed} folders have no synced metadata.`);
-  const pending = await sdk.containerContents
-    .documentQueries()
-    .listPendingDownloads();
+  const pending = await input.listPendingDownloads();
   const failed = pending.filter(
     (item) => item.objectKind === "container" && item.lastError !== null,
   );
@@ -138,33 +145,95 @@ async function assertWholeTree(
     );
 }
 
+/** The device's SDK and the timeline its requests are recorded on. */
+interface ColdDevice {
+  readonly sdk: Tearleads;
+  readonly timeline: RequestTimeline;
+}
+
+/** Injected seams for unit testing the pull's checks and failure cleanup. */
+export interface ColdPullServices {
+  readonly openLocalDatabase?: typeof openLocalDatabase;
+  readonly openDevice?: (input: {
+    readonly origin: string;
+    readonly trustOrigin: string;
+    readonly client: Awaited<ReturnType<typeof openLocalDatabase>>["client"];
+  }) => ColdDevice;
+  readonly waitForIdle?: (
+    sdk: Tearleads,
+    timeoutMs: number,
+  ) => Promise<boolean>;
+}
+
+function defaultOpenDevice(input: {
+  readonly origin: string;
+  readonly trustOrigin: string;
+  readonly client: Awaited<ReturnType<typeof openLocalDatabase>>["client"];
+}): ColdDevice {
+  const metrics = new TimelineRequestMetrics();
+  const historyKey = crypto.getRandomValues(new Uint8Array(32));
+  const sdk = createSdkHost(input.origin, crypto.randomUUID(), input.client, {
+    apiRequestMetrics: metrics,
+    identityTrustDomain: input.trustOrigin,
+    principalHistoryKeyProvider: async () => historyKey.slice(),
+  });
+  return { sdk, timeline: metrics.timeline };
+}
+
+function defaultWaitForIdle(sdk: Tearleads, timeoutMs: number) {
+  return getOrCreateDomainSyncCoordinator(sdk.domainScope).waitForIdle({
+    timeoutMs,
+  });
+}
+
+/**
+ * Waits until every sync lane is idle and no request is in flight. A request
+ * can outlive the lanes' idle moment, and one that finishes can queue more
+ * work, so each is checked again after the other.
+ */
+async function settle(
+  { sdk, timeline }: ColdDevice,
+  waitForIdle: NonNullable<ColdPullServices["waitForIdle"]>,
+): Promise<void> {
+  for (;;) {
+    if (!(await waitForIdle(sdk, PULL_TIMEOUT_MS)))
+      throw new Error("The new device's folder pull did not go idle.");
+    if (timeline.inFlight() === 0) return;
+    await waitUntil(() => timeline.inFlight() === 0, "the pull's requests");
+  }
+}
+
 /**
  * Signs a new device in to the account over an empty local database and
  * pulls its folder tree as the command line's `loadFolderTree` does: read
  * the memberships, list the folders, then wait until every sync lane is
  * idle. Nothing here lists or downloads documents.
  */
-export async function coldPull(input: {
-  /** Where the device sends its requests: the counting proxy. */
-  readonly origin: string;
-  /** The API's own origin, which the identity trusts whatever carries it. */
-  readonly trustOrigin: string;
-  readonly keyPackage: ExportedKeyPackage;
-  readonly expectedFolders: number;
-}): Promise<ColdPullOutcome> {
-  const local = await openLocalDatabase();
-  const metrics = new TimelineRequestMetrics();
-  const historyKey = crypto.getRandomValues(new Uint8Array(32));
+export async function coldPull(
+  input: {
+    /** Where the device sends its requests: the counting proxy. */
+    readonly origin: string;
+    /** The API's own origin, which the identity trusts whatever carries it. */
+    readonly trustOrigin: string;
+    readonly keyPackage: ExportedKeyPackage;
+    readonly expectedFolders: number;
+  },
+  services: ColdPullServices = {},
+): Promise<ColdPullOutcome> {
+  const openDevice = services.openDevice ?? defaultOpenDevice;
+  const waitForIdle = services.waitForIdle ?? defaultWaitForIdle;
+  const local = await (services.openLocalDatabase ?? openLocalDatabase)();
   const sqlWindow = local.captureSqlWindow();
   let attribution: LocalSqlAttribution | undefined;
-  let sdk: Tearleads | undefined;
+  let device: ColdDevice | undefined;
   try {
     const started = performance.now();
-    sdk = createSdkHost(input.origin, crypto.randomUUID(), local.client, {
-      apiRequestMetrics: metrics,
-      identityTrustDomain: input.trustOrigin,
-      principalHistoryKeyProvider: async () => historyKey.slice(),
+    device = openDevice({
+      origin: input.origin,
+      trustOrigin: input.trustOrigin,
+      client: local.client,
     });
+    const { sdk, timeline } = device;
     await sdk.identity.importKeyPackage(input.keyPackage);
     if (!(await sdk.session.login()))
       throw new Error("The new device could not sign in.");
@@ -177,15 +246,17 @@ export async function coldPull(input: {
     if (!(await store.refresh()))
       throw new Error("The new device could not list its folders.");
     const listed = performance.now();
-    const coordinator = getOrCreateDomainSyncCoordinator(sdk.domainScope);
-    if (!(await coordinator.waitForIdle({ timeoutMs: PULL_TIMEOUT_MS })))
-      throw new Error("The new device's folder pull did not go idle.");
+    await settle(device, waitForIdle);
     const idle = performance.now();
-    const { timeline } = metrics;
     if (timeline.failed() > 0)
       throw new Error(`${timeline.failed()} requests of the pull failed.`);
     const { nodes } = store.getSnapshot();
-    await assertWholeTree(sdk, nodes, input.expectedFolders);
+    await assertWholeTree({
+      nodes,
+      expectedFolders: input.expectedFolders,
+      listPendingDownloads: () =>
+        sdk.containerContents.documentQueries().listPendingDownloads(),
+    });
     attribution = sqlWindow.finish();
     return {
       folders: nodes.length,
@@ -202,7 +273,7 @@ export async function coldPull(input: {
   } finally {
     // A failed pull still stops the capture it started.
     if (!attribution) sqlWindow.finish();
-    sdk?.dispose();
+    device?.sdk.dispose();
     local.close();
   }
 }

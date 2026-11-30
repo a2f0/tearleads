@@ -18,6 +18,17 @@ export function integer(
   return Number(value);
 }
 
+/** A decimal integer flag value from 0 to `max`. */
+export function nonNegativeInteger(
+  value: string,
+  name: string,
+  max: number,
+): number {
+  if (value !== "0" && (!/^[1-9]\d*$/.test(value) || Number(value) > max))
+    throw new Error(`${name} must be an integer from 0 to ${max}.`);
+  return Number(value);
+}
+
 /** A comma-separated, strictly ascending list of such integers. */
 export function ascendingIntegers(
   value: string,

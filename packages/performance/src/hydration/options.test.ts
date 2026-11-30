@@ -35,7 +35,10 @@ test("invalid flags are refused", () => {
     "from 10 to 10000",
   );
   expect(() => parseHydrationOptions(["--latency-ms", "5001"])).toThrow(
-    "from 1 to 5000",
+    "from 0 to 5000",
+  );
+  expect(() => parseHydrationOptions(["--latency-ms", "-1"])).toThrow(
+    "from 0 to 5000",
   );
   expect(() => parseHydrationOptions(["--samples"])).toThrow("needs a value");
   expect(() => parseHydrationOptions(["--documents", "5"])).toThrow(

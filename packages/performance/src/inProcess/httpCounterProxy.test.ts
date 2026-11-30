@@ -158,22 +158,24 @@ test("holds every request for the configured latency before forwarding it", asyn
   });
   cleanups.push(() => upstream.stop(true));
 
-  const proxy = startHttpCounterProxy(upstream.url.origin, { latencyMs: 40 });
+  const proxy = startHttpCounterProxy(upstream.url.origin, { latencyMs: 200 });
   cleanups.push(() => proxy.stop());
 
   const sent = performance.now();
-  // Sent together, both wait once: latency delays requests, it does not queue them.
   const responses = await Promise.all([
     fetch(`${proxy.origin}/containers/c-1`),
     fetch(`${proxy.origin}/containers/c-2`),
   ]);
-  const elapsed = performance.now() - sent;
 
   expect(await Promise.all(responses.map((r) => r.text()))).toEqual([
     "ok",
     "ok",
   ]);
-  expect(arrivals.every((arrival) => arrival - sent >= 39)).toBe(true);
-  expect(elapsed).toBeLessThan(79);
+  const [first = 0, second = 0] = arrivals;
+  expect(arrivals).toHaveLength(2);
+  expect(Math.min(first, second) - sent).toBeGreaterThanOrEqual(200);
+  // Sent together, both wait once: latency delays requests, it does not
+  // queue them, so they reach the API less than one wait apart.
+  expect(Math.abs(first - second)).toBeLessThan(200);
   expect(proxy.snapshot().requests).toBe(2);
 });

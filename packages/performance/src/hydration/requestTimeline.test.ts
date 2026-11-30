@@ -6,6 +6,7 @@ import {
   routeCounts,
   serialRequests,
   startedWithin,
+  TimelineRequestMetrics,
 } from "./requestTimeline";
 
 const SYNC = "POST /documents/{documentId}/sync";
@@ -73,4 +74,34 @@ test("routes are counted, and a window keeps the requests it started", () => {
     { route: PROJECTION, count: 1 },
   ]);
   expect(startedWithin(all, 5, 9)).toEqual([interval(5, 9, SYNC)]);
+});
+
+test("the SDK's metrics record each request on the timeline and keep counting", () => {
+  const metrics = new TimelineRequestMetrics();
+  // Only the method and path template are read from an operation here.
+  const operation = {
+    id: "syncDocument",
+    method: "POST",
+    path: "/documents/{documentId}/sync",
+  } as unknown as Parameters<TimelineRequestMetrics["begin"]>[1];
+
+  const finish = metrics.begin("alice", operation);
+  expect(metrics.timeline.inFlight()).toBe(1);
+  expect(metrics.getSnapshot("alice").inFlight).toBe(1);
+
+  finish("succeeded", { totalMs: 12, databaseMs: 7 });
+  expect(metrics.timeline.inFlight()).toBe(0);
+  expect(metrics.timeline.intervals().map(({ route }) => route)).toEqual([
+    SYNC,
+  ]);
+  // The SDK's own counts and server timings still reach the base class.
+  const [endpoint] = metrics.getSnapshot("alice").endpoints;
+  expect(endpoint?.succeeded).toBe(1);
+  expect(endpoint?.inFlight).toBe(0);
+  expect(endpoint?.serverDuration).not.toBeNull();
+  expect(endpoint?.databaseDuration).not.toBeNull();
+
+  metrics.begin("alice", operation)("failed");
+  expect(metrics.timeline.failed()).toBe(1);
+  expect(metrics.getSnapshot("alice").failed).toBe(1);
 });

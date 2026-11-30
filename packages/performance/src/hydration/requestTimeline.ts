@@ -39,6 +39,8 @@ export function createRequestTimeline(
   };
 }
 
+export type RequestTimeline = ReturnType<typeof createRequestTimeline>;
+
 type BeginArguments = Parameters<ApiRequestMetrics["begin"]>;
 type Finish = ReturnType<ApiRequestMetrics["begin"]>;
 

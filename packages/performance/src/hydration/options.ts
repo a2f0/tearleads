@@ -2,6 +2,7 @@ import {
   ascendingIntegers,
   integer,
   MAX_TREE_SIZE,
+  nonNegativeInteger,
 } from "../inProcess/optionValues";
 
 export interface HydrationOptions {
@@ -67,8 +68,7 @@ function applyHydrationOption(
       options.samples = integer(value, flag, 1, 10);
       return;
     case "--latency-ms":
-      options.latencyMs =
-        value === "0" ? 0 : integer(value, flag, 1, MAX_LATENCY_MS);
+      options.latencyMs = nonNegativeInteger(value, flag, MAX_LATENCY_MS);
       return;
     default:
       throw new Error(`Unknown option ${flag}.`);

@@ -175,8 +175,14 @@ time: every request of a pull waits that long before it reaches the API.
 Sending requests together lowers `serialRequests` and the time under
 latency, and leaves `requests` alone; removing requests lowers all three.
 At 54 folders the pull makes 176 requests, 136 of them in series and at most
-4 at once; at 200 folders, 623 and 476. With `--latency-ms 300` the 54-folder
-pull takes 57.5 seconds, close to what the production account above took.
+4 at once, with no latency and with 300 ms alike; at 200 folders with no
+latency, 623 and 476. With `--latency-ms 300` the 54-folder pull takes 57.5
+seconds, close to what the production account above took.
+
+`serialRequests` is read from when requests overlapped, not from which one
+waited for which, so two unrelated requests that happen not to overlap count
+as a chain. Compare a change at the same `--folders` and the same
+`--latency-ms`.
 
 Request, statement and `serialRequests` counts should repeat on any machine
 to within a few; times will not. The latency is one fixed wait per request,
@@ -184,5 +190,5 @@ not a network: it has no jitter, bandwidth or connection limit. The pull
 lists and downloads no documents, as the command line's does not, and the
 device opens no socket. Reports are saved as
 `.test_files/performance/hydration-<run>.json`. The probe is not a
-[measurement sweep](measurement-sweep.md) suite, so run it by hand at the
-same sizes before and after a change.
+[measurement sweep](measurement-sweep.md) suite, and it seeds its tree on
+every run: there is no `--reuse`. Run it by hand before and after a change.
