@@ -1,8 +1,7 @@
 import { expect, test } from "bun:test";
 import {
+  ensureLocalSchemaMigrated,
   ensureSqlTables,
-  LOCAL_SCHEMA_MIGRATIONS_TABLE,
-  migrateLocalSchema,
 } from "@tearleads/client-sdk/sqlite";
 import { createTestExecSql } from "@tearleads/test-utils";
 import { birthCertificateClientProjection } from "./birthCertificateClientProjection";
@@ -58,11 +57,12 @@ test("birthCertificateClientProjection saves and deletes rows using issue_date",
   }
 });
 
-test("ensureSqlTables upgrades a legacy date_issued table via step 20", async () => {
+test("ensureSqlTables upgrades a legacy date_issued table via projection migrate hook", async () => {
   const { close, execSql } = await createTestExecSql(
     "birth-certificate-client-projection-legacy",
   );
   try {
+    await ensureLocalSchemaMigrated(execSql);
     await execSql(`
       CREATE TABLE "birth_certificate_projection" (
         "local_id" text PRIMARY KEY NOT NULL,
@@ -94,20 +94,15 @@ test("ensureSqlTables upgrades a legacy date_issued table via step 20", async ()
   }
 });
 
-test("ensureSqlTables rejects an unmigrated birth_certificate_projection lacking issue_date", async () => {
+test("ensureSqlTables rejects an unmigratable birth_certificate_projection lacking issue_date", async () => {
   const { close, execSql } = await createTestExecSql(
     "birth-certificate-client-projection-unmigrated",
   );
   try {
-    await migrateLocalSchema(execSql);
+    await ensureLocalSchemaMigrated(execSql);
     await execSql(
-      `CREATE TABLE "birth_certificate_projection" ("local_id" text PRIMARY KEY NOT NULL, "date_issued" text NOT NULL)`,
+      `CREATE TABLE "birth_certificate_projection" ("local_id" text PRIMARY KEY NOT NULL, "full_name" text NOT NULL)`,
     );
-    const latestVersionRows = await execSql(
-      `SELECT MAX(version) AS max_version FROM ${LOCAL_SCHEMA_MIGRATIONS_TABLE}`,
-    );
-    const { max_version: maxVersion } = latestVersionRows[0] ?? {};
-    expect(Number(maxVersion)).toBeGreaterThanOrEqual(20);
     await expect(
       ensureSqlTables(execSql, birthCertificateClientProjection.tables),
     ).rejects.toThrow(/reset/iu);

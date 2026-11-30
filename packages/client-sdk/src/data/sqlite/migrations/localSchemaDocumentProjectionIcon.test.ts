@@ -13,7 +13,7 @@ test("step 19 adds nullable icon to document_projection and keeps existing rows"
   );
   try {
     await migrateLocalSchema(execSql, {
-      migrations: localSchemaMigrations.filter((step) => step.version < 19),
+      migrations: localSchemaMigrations.slice(0, -1),
     });
     const projection = documentProjectionTables.find(
       ({ name }) => name === "document_projection",
@@ -49,7 +49,7 @@ test("step 19 skips a database that never created document_projection", async ()
   );
   try {
     await migrateLocalSchema(execSql, {
-      migrations: localSchemaMigrations.filter((step) => step.version < 19),
+      migrations: localSchemaMigrations.slice(0, -1),
     });
     expect((await migrateLocalSchema(execSql)).status).toBe("behind");
     await ensureSqlTables(execSql, documentProjectionTables);

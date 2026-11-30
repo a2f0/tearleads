@@ -397,7 +397,10 @@ function createSerializedSqlExec(execSql: ExecSql): ExecSql {
  * release it after rollback succeeded: a standalone RELEASE would commit. */
 export async function rollbackSqlSavepoint(
   locked: ExecSql,
-  name: "local_schema_migration" | `runtime_transaction_sp_${number}`,
+  name:
+    | "local_schema_migration"
+    | "sql_table_schema_migrate"
+    | `runtime_transaction_sp_${number}`,
 ): Promise<void> {
   if (!isSerializedSqlExec(locked))
     throw new Error("Savepoint requires the mutation lock");

@@ -63,7 +63,7 @@ interface EquipmentEditInputSpec {
   readonly type?: "date" | undefined;
 }
 
-const EQUIPMENT_EDIT_INPUTS = [
+const EQUIPMENT_EDIT_INPUTS: ReadonlyArray<EquipmentEditInputSpec> = [
   {
     key: "make",
     label: "Make",
@@ -94,7 +94,7 @@ const EQUIPMENT_EDIT_INPUTS = [
     ariaSuffix: "warranty expiration",
     type: "date",
   },
-] as const satisfies ReadonlyArray<EquipmentEditInputSpec>;
+];
 
 function EquipmentEditFields(params: Omit<EquipmentFieldsProps, "isEditing">) {
   const {
@@ -129,11 +129,11 @@ function EquipmentEditFields(params: Omit<EquipmentFieldsProps, "isEditing">) {
           <input
             id={inputIds[field.key]}
             aria-label={`${ariaLabelPrefix} ${field.ariaSuffix}`}
-            type={"type" in field ? field.type : "text"}
+            type={field.type ?? "text"}
             value={fields[field.key]}
             onChange={(event) => onChange({ [field.key]: event.target.value })}
             placeholder={
-              "placeholder" in field
+              field.placeholder
                 ? ready
                   ? field.placeholder
                   : "Loading..."

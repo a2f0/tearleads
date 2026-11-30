@@ -4,6 +4,7 @@ import type {
 } from "@tearleads/client-sdk";
 import {
   defineSqlTableSchema,
+  type ExecSql,
   getSQLitePersistenceRuntime,
 } from "@tearleads/client-sdk/sqlite";
 import { eq } from "drizzle-orm";
@@ -21,14 +22,19 @@ export function createDocumentSqlProjection<Table extends ProjectionTable>(
   toRow: (input: DocumentClientProjectionSaveInput) => Table["$inferInsert"],
   options?: {
     readonly requiredColumns?: ReadonlyArray<string> | undefined;
+    readonly migrate?: ((execSql: ExecSql) => Promise<void>) | undefined;
   },
 ): DocumentClientProjectionDefinition {
   const tableSchema = defineSqlTableSchema(table);
   return {
     tables: [
-      options?.requiredColumns
-        ? { ...tableSchema, requiredColumns: options.requiredColumns }
-        : tableSchema,
+      {
+        ...tableSchema,
+        ...(options?.requiredColumns
+          ? { requiredColumns: options.requiredColumns }
+          : {}),
+        ...(options?.migrate ? { migrate: options.migrate } : {}),
+      },
     ],
     async save(input) {
       const row = toRow(input);

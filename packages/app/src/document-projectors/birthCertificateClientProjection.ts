@@ -1,4 +1,5 @@
 import type { DocumentClientProjectionDefinition } from "@tearleads/client-sdk";
+import type { ExecSql } from "@tearleads/client-sdk/sqlite";
 import { sqliteTable, text } from "drizzle-orm/sqlite-core";
 import { readBirthCertificateFieldsFromRecord } from "../document-types/birth-certificate/birthCertificateDocumentDefinition";
 import { createDocumentSqlProjection } from "./createDocumentSqlProjection";
@@ -16,6 +17,26 @@ const birthCertificateProjection = sqliteTable("birth_certificate_projection", {
   issueDate: text("issue_date").notNull().default(""),
   updatedAt: text("updated_at").notNull(),
 });
+
+async function migrateBirthCertificateProjection(
+  execSql: ExecSql,
+): Promise<void> {
+  const columns = new Set(
+    (
+      await execSql(
+        "SELECT name FROM pragma_table_info('birth_certificate_projection')",
+      )
+    )
+      .map(({ name }) => name)
+      .filter((name): name is string => typeof name === "string")
+      .map((name) => name.toLowerCase()),
+  );
+  if (columns.has("date_issued") && !columns.has("issue_date")) {
+    await execSql(
+      'ALTER TABLE "birth_certificate_projection" RENAME COLUMN "date_issued" TO "issue_date"',
+    );
+  }
+}
 
 export const birthCertificateClientProjection: DocumentClientProjectionDefinition =
   createDocumentSqlProjection(
@@ -38,5 +59,8 @@ export const birthCertificateClientProjection: DocumentClientProjectionDefinitio
         updatedAt: input.updatedAt,
       };
     },
-    { requiredColumns: ["issue_date"] },
+    {
+      migrate: migrateBirthCertificateProjection,
+      requiredColumns: ["issue_date"],
+    },
   );

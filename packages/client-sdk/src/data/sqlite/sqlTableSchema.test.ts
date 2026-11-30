@@ -2,6 +2,7 @@ import { expect, test } from "bun:test";
 import { createTestExecSql } from "@tearleads/test-utils";
 import { integer, sqliteTable, text, unique } from "drizzle-orm/sqlite-core";
 import { readTableColumns } from "../../../test/helpers/data/sqlitePragma";
+import { ensureLocalSchemaMigrated } from "./migrations/migrateLocalSchema";
 import type { SqlTableSchema } from "./sqlSchema";
 import { defineSqlTableSchema, ensureSqlTables } from "./sqlTableSchema";
 
@@ -47,6 +48,88 @@ test("client sqlite schema renderer quotes identifiers and table unique constrai
       pk: 0,
       type: "TEXT",
     });
+  } finally {
+    close();
+  }
+});
+
+test("ensureSqlTables runs table migrate hooks before checking requiredColumns", async () => {
+  const { close, execSql } = await createTestExecSql(
+    "sql-table-schema-migrate-hook",
+  );
+  try {
+    await execSql(
+      'CREATE TABLE "host_projection" ("id" TEXT PRIMARY KEY NOT NULL, "old_name" TEXT NOT NULL DEFAULT \'\')',
+    );
+    await execSql(
+      `INSERT INTO "host_projection" ("id", "old_name") VALUES ('row-1', 'val')`,
+    );
+
+    const tableSchema: SqlTableSchema = {
+      ...defineSqlTableSchema(
+        sqliteTable("host_projection", {
+          id: text("id").primaryKey(),
+          newName: text("new_name").notNull().default(""),
+        }),
+      ),
+      requiredColumns: ["new_name"],
+      migrate: async (txExecSql) => {
+        const { new_name: newName, old_name: oldName } = await readTableColumns(
+          txExecSql,
+          "host_projection",
+        );
+        if (oldName && !newName) {
+          await txExecSql(
+            'ALTER TABLE "host_projection" RENAME COLUMN "old_name" TO "new_name"',
+          );
+        }
+      },
+    };
+
+    await ensureSqlTables(execSql, [tableSchema]);
+    expect(
+      await execSql('SELECT "id", "new_name" FROM "host_projection"'),
+    ).toEqual([{ id: "row-1", new_name: "val" }]);
+  } finally {
+    close();
+  }
+});
+
+test("ensureSqlTables rolls back table migrate changes when requiredColumns fails", async () => {
+  const { close, execSql } = await createTestExecSql(
+    "sql-table-schema-migrate-rollback",
+  );
+  try {
+    await execSql(
+      'CREATE TABLE "host_projection" ("id" TEXT PRIMARY KEY NOT NULL, "old_name" TEXT NOT NULL DEFAULT \'\')',
+    );
+    await execSql(
+      `INSERT INTO "host_projection" ("id", "old_name") VALUES ('row-1', 'before')`,
+    );
+    // Mark SDK migrations complete so rollback relies on the table-migrate savepoint.
+    await ensureLocalSchemaMigrated(execSql);
+
+    const tableSchema: SqlTableSchema = {
+      ...defineSqlTableSchema(
+        sqliteTable("host_projection", {
+          id: text("id").primaryKey(),
+          missingCol: text("missing_col").notNull().default(""),
+        }),
+      ),
+      requiredColumns: ["missing_col"],
+      migrate: async (txExecSql) => {
+        await txExecSql(
+          `UPDATE "host_projection" SET "old_name" = 'mutated' WHERE "id" = 'row-1'`,
+        );
+      },
+    };
+
+    await expect(ensureSqlTables(execSql, [tableSchema])).rejects.toThrow(
+      /host_projection is obsolete/i,
+    );
+    expect(
+      await execSql('SELECT "id", "old_name" FROM "host_projection"'),
+    ).toEqual([{ id: "row-1", old_name: "before" }]);
   } finally {
     close();
   }

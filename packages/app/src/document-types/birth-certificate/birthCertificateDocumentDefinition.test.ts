@@ -78,3 +78,11 @@ test("birth and issue dates must be real calendar dates while empty fields are a
     }).issues.map((issue) => issue.field),
   ).toEqual(["fullName", "dateOfBirth", "issueDate"]);
 });
+
+test("legacy dateIssued key is ignored after flag-day rename to issueDate", () => {
+  const parsed = readBirthCertificateFieldsFromRecord({
+    dateIssued: "1991-03-20",
+  });
+  expect(parsed.fields.issueDate).toBe("");
+  expect(parsed.issues).toEqual([]);
+});

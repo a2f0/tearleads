@@ -59,3 +59,10 @@ test("partial prescriptions accept blank values and flag malformed stored fields
     }).issues.map((issue) => issue.field),
   ).toEqual(["expirationDate"]);
 });
+
+test("legacy dateIssued key is ignored after flag-day rename to issueDate", () => {
+  const parsed = readPrescriptionFields({ dateIssued: "2026-01-01" });
+  const { issueDate } = parsed.fields;
+  expect(issueDate).toBe("");
+  expect(parsed.issues).toEqual([]);
+});

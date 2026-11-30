@@ -142,3 +142,19 @@ test("a saved service whose work was cleared is reported", () => {
     { field: "rows[0].work", message: "Expected a value.", value: "" },
   ]);
 });
+
+test("legacy registrationExpirationDate key is ignored after flag-day rename", async () => {
+  const doc = await createDocument("vehicle-legacy-key");
+  initializeStoredDocumentKind(doc, VEHICLE_DOCUMENT_KIND, projectors);
+  writeStoredDocumentFields(
+    doc,
+    VEHICLE_DOCUMENT_KIND,
+    { registrationExpirationDate: "2027-03-31" },
+    projectors,
+  );
+  const { expirationDate } = readStoredDocumentState(
+    doc,
+    projectors,
+  ).structuredFields;
+  expect(expirationDate).toBe("");
+});
