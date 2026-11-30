@@ -156,6 +156,9 @@ export function GroupDetailSection({
               </MiniAppSectionHeading>
               <GroupMembers
                 canMutateGroup={canMutateSelectedGroup}
+                // Per group, so an open member menu never carries over to
+                // another group that holds the same user.
+                key={selectedGroup.groupId}
                 members={members?.members ?? []}
                 mutating={mutating}
                 openRosterUser={openRosterUser}
