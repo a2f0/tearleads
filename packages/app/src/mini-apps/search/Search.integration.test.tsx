@@ -254,6 +254,48 @@ describe("Search mini-app real Tearleads SDK integration", () => {
     }
   });
 
+  test("Escape from a focused result clears the query and returns to the search box", async () => {
+    const { database, sdk } = await createRealSearchFixture(
+      "search-mini-app-escape-from-results",
+      { includeRoadmapDoc: true },
+    );
+    let view: ReturnType<typeof render> | null = null;
+    try {
+      view = renderSearchApp();
+      const input = view.getByRole("searchbox") as HTMLInputElement;
+      fireEvent.change(input, { target: { value: "994411" } });
+      await waitFor(() => {
+        expect(
+          view?.container.querySelector(
+            '[data-document-local-id="doc-roadmap"]',
+          ),
+        ).not.toBeNull();
+      });
+
+      fireEvent.keyDown(input, { key: "ArrowDown" });
+      const result = document.activeElement;
+      expect(result?.getAttribute("data-document-local-id")).toBe(
+        "doc-roadmap",
+      );
+      if (!(result instanceof HTMLElement)) {
+        throw new Error("Expected ArrowDown to focus the search result");
+      }
+
+      fireEvent.keyDown(result, { key: "Escape" });
+
+      expect(input.value).toBe("");
+      expect(document.activeElement).toBe(input);
+      expect(
+        view.container.querySelector('[data-document-local-id="doc-roadmap"]'),
+      ).toBeNull();
+      expect(view.getByText("Search local documents")).toBeTruthy();
+    } finally {
+      view?.unmount();
+      sdk.dispose();
+      database.close();
+    }
+  });
+
   test("settles without infinite re-renders and keeps measured tall-viewport limit across matched and empty queries", async () => {
     const restoreViewport = mockViewportSize(700, 900);
     const { database, sdk } = await createRealSearchFixture(
