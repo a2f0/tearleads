@@ -1,12 +1,16 @@
 import {
   DOCUMENT_SEARCH_MAX_ATTACHMENT_CHARS,
   DOCUMENT_SEARCH_MAX_STRUCTURED_CHARS,
+  type DocumentCalendarProjection,
+  type DocumentCalendarProjectionInput,
   type DocumentFieldValidationIssue,
   type DocumentProjection,
   type DocumentProjectorInput,
   type DocumentRowSummary,
   type DocumentSearchProjection,
   type DocumentSearchProjectionInput,
+  isDocumentCalendarRecurrence,
+  isValidIsoCalendarDate,
   joinDocumentSearchParts,
   readStringDocumentField,
   type StoredDocumentKind,
@@ -128,9 +132,38 @@ function extractTodoListSearchText(
   };
 }
 
+function extractTodoListCalendarItems(
+  input: DocumentCalendarProjectionInput,
+): DocumentCalendarProjection {
+  const items = [];
+  for (const row of input.rows ?? []) {
+    const completedAt = (row.fields[TODO_ITEM_FIELDS.completedAt] ?? "").trim();
+    const dueDate = (row.fields[TODO_ITEM_FIELDS.dueDate] ?? "").trim();
+    if (completedAt.length > 0 || !isValidIsoCalendarDate(dueDate)) {
+      continue;
+    }
+    const text = (row.fields[TODO_ITEM_FIELDS.text] ?? "").trim();
+    const rawRepeat = (row.fields[TODO_ITEM_FIELDS.repeat] ?? "").trim();
+    const repeat = isDocumentCalendarRecurrence(rawRepeat) ? rawRepeat : "";
+    items.push({
+      allDay: true,
+      category: "todo_due" as const,
+      itemKey: `todo:${row.id}`,
+      notes: row.fields[TODO_ITEM_FIELDS.notes] ?? "",
+      repeat,
+      repeatInterval: 1,
+      rowId: row.id,
+      startDate: dueDate,
+      title: text.length > 0 ? text : "Untitled task",
+    });
+  }
+  return { items };
+}
+
 export const todoListDocumentProjectorDefinition = {
   createIcon: ListChecksIcon,
   createLabel: "To-Do List",
+  extractCalendarItems: extractTodoListCalendarItems,
   extractSearchText: extractTodoListSearchText,
   kind: TODO_LIST_DOCUMENT_KIND,
   label: "to-do list",

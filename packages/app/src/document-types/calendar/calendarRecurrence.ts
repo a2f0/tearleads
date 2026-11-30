@@ -1,0 +1,286 @@
+import {
+  type DocumentCalendarRecurrence,
+  isValidIsoCalendarDate,
+} from "@tearleads/client-sdk";
+
+const MS_PER_DAY = 86_400_000;
+const MAX_OCCURRENCES_PER_ITEM = 500;
+
+export interface CalendarExpandableItem {
+  readonly allDay: boolean;
+  readonly endDate: string;
+  readonly endTime: string | null;
+  readonly exdates: ReadonlyArray<string>;
+  readonly repeat: DocumentCalendarRecurrence;
+  readonly repeatInterval: number;
+  readonly repeatUntil: string | null;
+  readonly startDate: string;
+  readonly startTime: string | null;
+}
+
+export interface CalendarOccurrence<TItem extends CalendarExpandableItem> {
+  readonly allDay: boolean;
+  readonly endDate: string;
+  readonly endTime: string | null;
+  readonly item: TItem;
+  readonly occurrenceDate: string;
+  readonly occurrenceKey: string;
+  readonly startDate: string;
+  readonly startTime: string | null;
+}
+
+function pad2(value: number): string {
+  return String(value).padStart(2, "0");
+}
+
+function pad4(value: number): string {
+  return String(value).padStart(4, "0");
+}
+
+/** Local viewer date as `YYYY-MM-DD`. */
+export function localTodayIso(now: Date = new Date()): string {
+  return `${pad4(now.getFullYear())}-${pad2(now.getMonth() + 1)}-${pad2(now.getDate())}`;
+}
+
+function parseIsoDateToUtcMs(dateIso: string): number {
+  const date = new Date(0);
+  date.setUTCFullYear(
+    Number(dateIso.slice(0, 4)),
+    Number(dateIso.slice(5, 7)) - 1,
+    Number(dateIso.slice(8, 10)),
+  );
+  return date.getTime();
+}
+
+function formatUtcMsToIsoDate(utcMs: number): string {
+  const date = new Date(utcMs);
+  return `${pad4(date.getUTCFullYear())}-${pad2(date.getUTCMonth() + 1)}-${pad2(date.getUTCDate())}`;
+}
+
+export function addDaysIso(dateIso: string, days: number): string {
+  return formatUtcMsToIsoDate(parseIsoDateToUtcMs(dateIso) + days * MS_PER_DAY);
+}
+
+function diffDaysIso(startIso: string, endIso: string): number {
+  return Math.round(
+    (parseIsoDateToUtcMs(endIso) - parseIsoDateToUtcMs(startIso)) / MS_PER_DAY,
+  );
+}
+
+/** Day of week in UTC: 0 = Sunday .. 6 = Saturday. */
+function getWeekdayUtc(dateIso: string): number {
+  return new Date(parseIsoDateToUtcMs(dateIso)).getUTCDay();
+}
+
+/**
+ * Add `months` to `anchorIso` while preserving the original anchor day and
+ * clamping to the target month's length (e.g., Jan 31 + 1m -> Feb 28/29,
+ * Jan 31 + 2m -> Mar 31; Feb 29 + 12m -> Feb 28, + 48m -> Feb 29).
+ */
+function addMonthsAnchoredIso(anchorIso: string, months: number): string {
+  const anchorYear = Number(anchorIso.slice(0, 4));
+  const anchorMonthIndex = Number(anchorIso.slice(5, 7)) - 1;
+  const anchorDay = Number(anchorIso.slice(8, 10));
+  const totalMonths = anchorYear * 12 + anchorMonthIndex + months;
+  const targetYear = Math.floor(totalMonths / 12);
+  const targetMonthIndex = ((totalMonths % 12) + 12) % 12;
+  const lastDayDate = new Date(0);
+  lastDayDate.setUTCFullYear(targetYear, targetMonthIndex + 1, 0);
+  const clampedDay = Math.min(anchorDay, lastDayDate.getUTCDate());
+  return `${pad4(targetYear)}-${pad2(targetMonthIndex + 1)}-${pad2(clampedDay)}`;
+}
+
+function isWeekdayIso(dateIso: string): boolean {
+  const day = getWeekdayUtc(dateIso);
+  return day >= 1 && day <= 5;
+}
+
+function advanceWeekdaysIso(dateIso: string, stepWeekdays: number): string {
+  // Fast jump whole 5-weekday weeks (7 calendar days each), then step remainder.
+  const fullWeeks = Math.floor(stepWeekdays / 5);
+  let remaining = stepWeekdays % 5;
+  let current = fullWeeks > 0 ? addDaysIso(dateIso, fullWeeks * 7) : dateIso;
+  while (remaining > 0) {
+    current = addDaysIso(current, 1);
+    if (isWeekdayIso(current)) {
+      remaining -= 1;
+    }
+  }
+  return current;
+}
+
+function nextCandidateStart(
+  anchorDate: string,
+  repeat: Exclude<DocumentCalendarRecurrence, "">,
+  interval: number,
+  stepIndex: number,
+): string {
+  switch (repeat) {
+    case "daily":
+      return addDaysIso(anchorDate, stepIndex * interval);
+    case "weekly":
+      return addDaysIso(anchorDate, stepIndex * interval * 7);
+    case "monthly":
+      return addMonthsAnchoredIso(anchorDate, stepIndex * interval);
+    case "yearly":
+      return addMonthsAnchoredIso(anchorDate, stepIndex * interval * 12);
+    case "weekdays": {
+      // A weekdays series anchored on Saturday or Sunday begins on the
+      // following Monday so every expanded occurrence lands on Mon-Fri.
+      let firstWeekday = anchorDate;
+      while (!isWeekdayIso(firstWeekday)) {
+        firstWeekday = addDaysIso(firstWeekday, 1);
+      }
+      return advanceWeekdaysIso(firstWeekday, stepIndex * interval);
+    }
+  }
+}
+
+function initialStepIndex(
+  anchorDate: string,
+  earliestStart: string,
+  repeat: Exclude<DocumentCalendarRecurrence, "">,
+  interval: number,
+): number {
+  if (earliestStart <= anchorDate) {
+    return 0;
+  }
+  const dayGap = diffDaysIso(anchorDate, earliestStart);
+  switch (repeat) {
+    case "daily":
+      return Math.max(0, Math.floor(dayGap / interval) - 1);
+    case "weekly":
+      return Math.max(0, Math.floor(dayGap / (interval * 7)) - 1);
+    case "weekdays": {
+      const approxWeekdays = Math.floor((dayGap * 5) / 7);
+      return Math.max(0, Math.floor(approxWeekdays / interval) - 2);
+    }
+    case "monthly": {
+      const anchorMonths =
+        Number(anchorDate.slice(0, 4)) * 12 +
+        (Number(anchorDate.slice(5, 7)) - 1);
+      const targetMonths =
+        Number(earliestStart.slice(0, 4)) * 12 +
+        (Number(earliestStart.slice(5, 7)) - 1);
+      return Math.max(
+        0,
+        Math.floor((targetMonths - anchorMonths) / interval) - 1,
+      );
+    }
+    case "yearly": {
+      const yearGap =
+        Number(earliestStart.slice(0, 4)) - Number(anchorDate.slice(0, 4));
+      return Math.max(0, Math.floor(yearGap / interval) - 1);
+    }
+  }
+}
+
+function expandRecurringOccurrences<TItem extends CalendarExpandableItem>(
+  item: TItem,
+  repeat: Exclude<DocumentCalendarRecurrence, "">,
+  durationDays: number,
+  rangeStart: string,
+  rangeEnd: string,
+  keyPrefix: string,
+  limit = MAX_OCCURRENCES_PER_ITEM,
+): CalendarOccurrence<TItem>[] {
+  const interval = Math.max(1, Math.floor(item.repeatInterval));
+  const untilBound =
+    item.repeatUntil && isValidIsoCalendarDate(item.repeatUntil)
+      ? item.repeatUntil < rangeEnd
+        ? item.repeatUntil
+        : rangeEnd
+      : rangeEnd;
+  if (untilBound < item.startDate) {
+    return [];
+  }
+
+  const maxResults = Math.max(1, Math.min(limit, MAX_OCCURRENCES_PER_ITEM));
+  const exdateSet = new Set(item.exdates);
+  const earliestStart = addDaysIso(rangeStart, -durationDays);
+  let step = initialStepIndex(item.startDate, earliestStart, repeat, interval);
+  const results: CalendarOccurrence<TItem>[] = [];
+
+  for (let guard = 0; guard < MAX_OCCURRENCES_PER_ITEM * 4; guard += 1) {
+    const occStart = nextCandidateStart(item.startDate, repeat, interval, step);
+    step += 1;
+    if (occStart > untilBound) {
+      break;
+    }
+    const occEnd =
+      durationDays > 0 ? addDaysIso(occStart, durationDays) : occStart;
+    if (occEnd < rangeStart || exdateSet.has(occStart)) {
+      continue;
+    }
+    results.push({
+      allDay: item.allDay,
+      endDate: occEnd,
+      endTime: item.endTime,
+      item,
+      occurrenceDate: occStart,
+      occurrenceKey: `${keyPrefix}:${occStart}`,
+      startDate: occStart,
+      startTime: item.startTime,
+    });
+    if (results.length >= maxResults) {
+      break;
+    }
+  }
+
+  return results;
+}
+
+/**
+ * Expand a single calendar item (either a one-off event or a recurring series)
+ * into concrete occurrences overlapping `[rangeStart, rangeEnd]` (inclusive).
+ */
+export function expandCalendarOccurrences<TItem extends CalendarExpandableItem>(
+  item: TItem,
+  rangeStart: string,
+  rangeEnd: string,
+  keyPrefix = "",
+  limit?: number | undefined,
+): CalendarOccurrence<TItem>[] {
+  if (
+    !isValidIsoCalendarDate(item.startDate) ||
+    !isValidIsoCalendarDate(rangeStart) ||
+    !isValidIsoCalendarDate(rangeEnd) ||
+    rangeEnd < rangeStart
+  ) {
+    return [];
+  }
+
+  const endDate =
+    isValidIsoCalendarDate(item.endDate) && item.endDate >= item.startDate
+      ? item.endDate
+      : item.startDate;
+  const durationDays = Math.max(0, diffDaysIso(item.startDate, endDate));
+
+  if (item.repeat === "") {
+    if (item.startDate > rangeEnd || endDate < rangeStart) {
+      return [];
+    }
+    return [
+      {
+        allDay: item.allDay,
+        endDate,
+        endTime: item.endTime,
+        item,
+        occurrenceDate: item.startDate,
+        occurrenceKey: `${keyPrefix}:${item.startDate}`,
+        startDate: item.startDate,
+        startTime: item.startTime,
+      },
+    ];
+  }
+
+  return expandRecurringOccurrences(
+    item,
+    item.repeat,
+    durationDays,
+    rangeStart,
+    rangeEnd,
+    keyPrefix,
+    limit,
+  );
+}

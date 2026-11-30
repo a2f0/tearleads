@@ -7,6 +7,7 @@ import {
 import type { ThemedIcon } from "../../components/icons/iconGlyph";
 import type { AppDocumentProjectorDefinition } from "../types";
 import type { DocumentAttachmentSlot } from "./documentAttachmentUtils";
+import { createExpirationCalendarExtractor } from "./documentCalendarExtractors";
 import {
   type DocumentFieldOption,
   getDocumentFieldOptionLabel,
@@ -130,6 +131,10 @@ export function createEquipmentDocumentType(
   };
   return {
     ...config,
+    extractCalendarItems: createExpirationCalendarExtractor({
+      fieldKey: "warrantyExpirationDate",
+      titleSuffix: " warranty expires",
+    }),
     photos,
     slots: [
       photoCollectionSlot(photos.slotId),
