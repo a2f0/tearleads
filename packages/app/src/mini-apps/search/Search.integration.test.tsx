@@ -289,6 +289,14 @@ describe("Search mini-app real Tearleads SDK integration", () => {
         view.container.querySelector('[data-document-local-id="doc-roadmap"]'),
       ).toBeNull();
       expect(view.getByText("Search local documents")).toBeTruthy();
+
+      // A toolbar control outside the results clears the query the same way.
+      fireEvent.change(input, { target: { value: "994411" } });
+      const scopeButton = view.getByRole("button", { name: "All folders" });
+      scopeButton.focus();
+      fireEvent.keyDown(scopeButton, { key: "Escape" });
+      expect(input.value).toBe("");
+      expect(document.activeElement).toBe(input);
     } finally {
       view?.unmount();
       sdk.dispose();

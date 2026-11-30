@@ -57,7 +57,7 @@ export const MINI_APP_KEYBOARD_SHORTCUTS = {
     },
     {
       chords: [["Escape"]],
-      description: "Clear the search query from the search box or results",
+      description: "Clear the search query from anywhere in Search",
       id: "search-clear",
     },
     {
