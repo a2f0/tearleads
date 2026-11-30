@@ -125,15 +125,17 @@ async function removeGroupMember(
       within(row).getByRole("button", { name: /^Actions for /u }),
     );
   });
-  const removeButton = within(document.body).getByRole("button", {
-    name: "Remove",
-  });
-  invariant(
-    removeButton instanceof HTMLButtonElement,
-    "Expected the Remove menu item.",
-  );
-  await waitFor(() => {
-    expect(removeButton.disabled).toBe(false);
+  // Looked up on every poll: a re-render can replace the menu's nodes.
+  const removeButton = await waitFor(() => {
+    const item = within(document.body).getByRole("button", {
+      name: "Remove",
+    });
+    invariant(
+      item instanceof HTMLButtonElement,
+      "Expected the Remove menu item.",
+    );
+    expect(item.disabled).toBe(false);
+    return item;
   });
   const requestStart = listProxiedApiRequests().length;
   await interact(() => {

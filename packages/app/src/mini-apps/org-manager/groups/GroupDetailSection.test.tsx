@@ -326,6 +326,34 @@ test("a right-click on a member row opens the same menu as its kebab", () => {
   expect(removedUserIds).toEqual(["peer"]);
 });
 
+test("an open member menu does not carry over to another group", () => {
+  const view = render(
+    <GroupDetailSection
+      {...memberControlProps}
+      selectedGroup={{ ...group, isBuiltin: false, name: "Operators" }}
+    />,
+  );
+  openRemoveItemFor(view, "peer");
+
+  // The next group holds the same member, so only the group can tell the
+  // two menus apart.
+  view.rerender(
+    <GroupDetailSection
+      {...memberControlProps}
+      selectedGroup={{
+        ...group,
+        groupId: "550e8400-e29b-41d4-a716-446655440011",
+        isBuiltin: false,
+        name: "Auditors",
+      }}
+    />,
+  );
+
+  expect(
+    screen.queryByRole("button", { name: ORG_MANAGER_LABELS.remove }),
+  ).toBeNull();
+});
+
 test("a group whose signed name does not open shows a placeholder", () => {
   const view = render(
     <GroupDetailSection
