@@ -45,7 +45,10 @@ export interface PosixVfs {
   admit(databaseFile: string, assertWritable: () => void): () => void;
   /** The VFS to open databases against: the cipher wrapper around this one. */
   readonly cipherVfsName: string;
-  /** The error behind the most recent failed operation, handed over once. */
+  /**
+   * The error behind a failed operation since the last call, handed over
+   * once. Call it before a statement to drop an error nobody collected.
+   */
   takeLastError(): unknown;
 }
 
@@ -62,6 +65,13 @@ interface OpenFile {
   readonly assertWritable: () => void;
   readonly deleteOnClose: boolean;
   readonly descriptor: number;
+  /**
+   * Whether the file's directory entry may not be on disk yet. A file SQLite
+   * may have just created has its directory flushed with its first sync, as
+   * SQLite's own Unix VFS does for a new journal: a journal lost to a power
+   * failure after pages were overwritten could not roll them back.
+   */
+  directorySyncPending: boolean;
   readonly path: string;
 }
 
@@ -79,6 +89,16 @@ interface VfsState {
 
 function errorCode(error: unknown): unknown {
   return error instanceof Error && "code" in error ? error.code : undefined;
+}
+
+/** Flushes the directory entry of `path`, so the file survives a power loss. */
+function syncDirectoryOf(path: string): void {
+  const directory = openSync(dirname(path), constants.O_RDONLY);
+  try {
+    fsyncSync(directory);
+  } finally {
+    closeSync(directory);
+  }
 }
 
 /** The lock check for a database or its journal; none for any other path. */
@@ -188,7 +208,12 @@ function ioMethods(state: VfsState): IoMethods {
     xSectorSize: () => DEFAULT_SECTOR_SIZE,
     xSync: (pFile) =>
       failing(capi.SQLITE_IOERR_FSYNC, () => {
-        fsyncSync(opened(state, pFile).descriptor);
+        const file = opened(state, pFile);
+        fsyncSync(file.descriptor);
+        if (file.directorySyncPending) {
+          syncDirectoryOf(file.path);
+          file.directorySyncPending = false;
+        }
         return capi.SQLITE_OK;
       }),
     xTruncate: (pFile, size) =>
@@ -226,11 +251,13 @@ function openFile(state: VfsState, zName: number, flags: number): OpenFile {
       `SQLite asked to open ${path ?? "a temporary file"}, outside a store.`,
     );
   }
-  if (flags & capi.SQLITE_OPEN_CREATE) assertWritable();
+  const mayCreate = (flags & capi.SQLITE_OPEN_CREATE) !== 0;
+  if (mayCreate) assertWritable();
   return {
     assertWritable,
     deleteOnClose: (flags & capi.SQLITE_OPEN_DELETEONCLOSE) !== 0,
     descriptor: openSync(path, openMode(capi, flags), 0o600),
+    directorySyncPending: mayCreate,
     path,
   };
 }
@@ -253,15 +280,8 @@ function deleteFile(
     if (errorCode(error) !== "ENOENT") throw error;
     return capi.SQLITE_IOERR_DELETE_NOENT;
   }
-  if (syncDirectory) {
-    // Deleting the journal is the commit; this makes it durable.
-    const directory = openSync(dirname(path), constants.O_RDONLY);
-    try {
-      fsyncSync(directory);
-    } finally {
-      closeSync(directory);
-    }
-  }
+  // Deleting the journal is the commit; this makes it durable.
+  if (syncDirectory) syncDirectoryOf(path);
   return capi.SQLITE_OK;
 }
 
@@ -353,7 +373,10 @@ function installPosixVfs(sqlite3: Sqlite3): PosixVfs {
       }
       state.admitted.set(databaseFile, assertWritable);
       return () => {
-        state.admitted.delete(databaseFile);
+        // Called again after the file was reopened, this is not its opener.
+        if (state.admitted.get(databaseFile) === assertWritable) {
+          state.admitted.delete(databaseFile);
+        }
       };
     },
     cipherVfsName: createCipherVfs(sqlite3, VFS_NAME),

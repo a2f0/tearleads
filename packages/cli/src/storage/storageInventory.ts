@@ -52,12 +52,21 @@ function entryNames(directory: string): string[] {
   }
 }
 
-/** The sizes of the regular files in `directory`; links are not followed. */
+/**
+ * The sizes of the regular files in `directory`; links are not followed. A
+ * file a running command removes while this looks is left out.
+ */
 function fileSizes(directory: string): number[] {
-  return entryNames(directory)
-    .map((name) => lstatSync(join(directory, name)))
-    .filter((entry) => entry.isFile())
-    .map((entry) => entry.size);
+  const sizes: number[] = [];
+  for (const name of entryNames(directory)) {
+    try {
+      const entry = lstatSync(join(directory, name));
+      if (entry.isFile()) sizes.push(entry.size);
+    } catch (error) {
+      if (errorCode(error) !== "ENOENT") throw error;
+    }
+  }
+  return sizes;
 }
 
 function summarize(store: StoreLocation): StoreSummary {
@@ -92,6 +101,22 @@ function removeIfEmpty(directory: string): void {
 }
 
 /**
+ * Removes everything in a store but its lock file, which its holder removes
+ * last. That includes a takeover marker left by a command that died: none
+ * can succeed while `lock` is live.
+ */
+export function removeStoreContents(store: StoreLocation, lock: StoreLock) {
+  const lockName = basename(store.lockFile);
+  for (const name of entryNames(store.directory)) {
+    if (name === lockName) continue;
+    // A clear stalled long enough to lose the lock must not remove what the
+    // next command has since written.
+    lock.assertHeld();
+    rmSync(join(store.directory, name), { force: true, recursive: true });
+  }
+}
+
+/**
  * Clears one store under its lock, so a command using it finishes first.
  * A store another clear removed in the meantime is already done.
  */
@@ -106,15 +131,8 @@ async function clearStore(
     if (errorCode(error) === "ENOENT") return;
     throw error;
   }
-  const lockName = basename(store.lockFile);
   try {
-    // Everything but the lock, which goes last. That includes a takeover
-    // marker left by a command that died: none can succeed while this
-    // process holds a live lock.
-    for (const name of entryNames(store.directory)) {
-      if (name === lockName) continue;
-      rmSync(join(store.directory, name), { force: true, recursive: true });
-    }
+    removeStoreContents(store, lock);
   } finally {
     lock.release();
   }

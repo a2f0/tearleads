@@ -315,6 +315,7 @@ const productionConfig = {
       // store, no command reaches these, and only their tests use them.
       project: [
         ...productionProject,
+        "!src/storage/fileBlobStore.ts",
         "!src/storage/persistentDatabase.ts",
         "!src/storage/posixSqliteVfs.ts",
         "!src/storage/storageKeys.ts",
