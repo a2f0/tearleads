@@ -275,6 +275,14 @@ export const subsystems: readonly Subsystem[] = [
     paths: [`${app}/mini-apps/search/`],
   },
   {
+    name: "Calendar",
+    package: "app",
+    responsibility:
+      "The calendar mini-app: multi-calendar Month/Week/Day/Agenda views, vault date overlays, local preferences, event/calendar modals, and Explorer hand-off.",
+    seam: "mini-apps/calendar",
+    paths: [`${app}/mini-apps/calendar/`],
+  },
+  {
     name: "Notes",
     package: "app",
     responsibility:

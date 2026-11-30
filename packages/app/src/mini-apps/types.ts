@@ -8,6 +8,7 @@ import type { SearchMiniAppMessage } from "./search/messages";
 
 const MINI_APP_IDS = [
   "backup-restore",
+  "calendar",
   "contacts",
   "display-properties",
   "explorer",

@@ -165,4 +165,49 @@ describe("CalendarEventForm", () => {
     fireEvent.keyDown(document, { key: "Escape" });
     expect(cancelCalls).toBe(1);
   });
+
+  test("shifts end date to preserve duration when start date changes and handles empty or invalid end dates", () => {
+    const view = render(
+      <CalendarEventForm
+        initialDraft={{
+          ...createEmptyCalendarEventDraft("2027-04-01"),
+          endDate: "2027-04-04",
+          title: "Conference",
+        }}
+        onCancel={() => undefined}
+        onSubmit={() => true}
+        submitLabel="Save Event"
+      />,
+    );
+
+    const startInput = view.getByLabelText("Start Date");
+    const endInput = view.getByLabelText("End Date");
+    if (
+      !(startInput instanceof HTMLInputElement) ||
+      !(endInput instanceof HTMLInputElement)
+    ) {
+      throw new Error("Expected date inputs.");
+    }
+
+    // 3-day duration is preserved when start shifts forward and backward.
+    fireEvent.change(startInput, { target: { value: "2027-04-10" } });
+    expect(endInput.value).toBe("2027-04-13");
+    fireEvent.change(startInput, { target: { value: "2027-04-02" } });
+    expect(endInput.value).toBe("2027-04-05");
+
+    // Empty end date falls back to the new start date.
+    fireEvent.change(endInput, { target: { value: "" } });
+    fireEvent.change(startInput, { target: { value: "2027-05-01" } });
+    expect(endInput.value).toBe("2027-05-01");
+
+    // When end date is before the existing start date, shifting start past it
+    // clamps end date to the new start date, while shifting start earlier keeps
+    // the later end date.
+    fireEvent.change(endInput, { target: { value: "2027-04-20" } });
+    fireEvent.change(startInput, { target: { value: "2027-04-15" } });
+    expect(endInput.value).toBe("2027-04-20");
+    fireEvent.change(endInput, { target: { value: "2027-04-10" } });
+    fireEvent.change(startInput, { target: { value: "2027-04-25" } });
+    expect(endInput.value).toBe("2027-04-25");
+  });
 });

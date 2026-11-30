@@ -14,6 +14,10 @@ export function createMiniApps(
       createComponent: () => EmptyMiniApp,
       title: "Backup / Restore",
     },
+    calendar: {
+      createComponent: () => EmptyMiniApp,
+      title: "Calendar",
+    },
     contacts: {
       createComponent: () => contactsComponent,
       title: "Contacts",

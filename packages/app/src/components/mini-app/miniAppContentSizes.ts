@@ -13,6 +13,7 @@ const DIAGNOSTICS = { height: 560, width: 800 } as const;
 // reports its measured, finite content size from its own component.
 export const MINI_APP_CONTENT_SIZES = {
   "backup-restore": FORM,
+  calendar: { height: 640, width: 920 },
   contacts: FORM,
   "display-properties": undefined,
   explorer: DOCUMENT,

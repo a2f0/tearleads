@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useReducer, useRef } from "react";
 import { MiniAppButton } from "../../components/mini-app/MiniAppLayout";
+import { useAppNavigationActions } from "../../navigation/AppNavigationProvider";
 import { createDocumentTypeApp } from "../shared/createDocumentTypeApp";
 import {
   StructuredDocument,
@@ -214,30 +215,72 @@ function useCalendarDocumentView(
   return { dispatch, nextRequestId, view };
 }
 
-function CalendarDocumentBody(params: {
-  initialEditing?: boolean | undefined;
+function CalendarCreateEventSection(params: {
+  disabled: boolean;
+  onCancel: () => void;
+  onSubmit: (draft: CalendarEventDraft) => Promise<boolean>;
+  today: string;
 }) {
+  const { disabled, onCancel, onSubmit, today } = params;
+  return (
+    <section aria-label="New event" className="calendar-doc-create-panel">
+      <CalendarEventForm
+        disabled={disabled}
+        initialDraft={createEmptyCalendarEventDraft(today)}
+        onCancel={onCancel}
+        onSubmit={onSubmit}
+        submitLabel="Add Event"
+      />
+    </section>
+  );
+}
+
+function useCalendarDocumentBodyState(initialEditing: boolean | undefined) {
   const calendar = useCalendarDocument();
   const { canWrite, events, fields, ready } = calendar;
   const [isEditingMetadata, , toggleMetadataEditing] =
-    useStructuredDocumentEditing(canWrite, params.initialEditing);
+    useStructuredDocumentEditing(canWrite, initialEditing);
   useStructuredDocumentEditAction({
     disabled: !ready || !canWrite,
     id: "calendar-toggle-edit",
     isEditing: isEditingMetadata,
     onToggleEditing: toggleMetadataEditing,
   });
-
   const { dispatch, nextRequestId, view } = useCalendarDocumentView(
     canWrite,
     events,
   );
-  const accentCssVar = resolveCalendarColorCssVar(fields.color);
-  const today = localTodayIso();
-  const deleteTarget =
-    view.status === "confirming-delete"
-      ? events.find((event) => event.id === view.eventId)
-      : undefined;
+  return {
+    accentCssVar: resolveCalendarColorCssVar(fields.color),
+    calendar,
+    deleteTarget:
+      view.status === "confirming-delete"
+        ? events.find((event) => event.id === view.eventId)
+        : undefined,
+    dispatch,
+    isEditingMetadata,
+    nextRequestId,
+    today: localTodayIso(),
+    view,
+  };
+}
+
+function CalendarDocumentBody(params: {
+  initialEditing?: boolean | undefined;
+  localId: string;
+}) {
+  const { openMiniApp } = useAppNavigationActions();
+  const {
+    accentCssVar,
+    calendar,
+    deleteTarget,
+    dispatch,
+    isEditingMetadata,
+    nextRequestId,
+    today,
+    view,
+  } = useCalendarDocumentBodyState(params.initialEditing);
+  const { canWrite, events, fields, ready } = calendar;
 
   return (
     <div className="calendar-doc">
@@ -254,23 +297,26 @@ function CalendarDocumentBody(params: {
         onCreate={() =>
           dispatch({ requestId: nextRequestId(), type: "create-opened" })
         }
+        onOpenInCalendar={() =>
+          openMiniApp({
+            appId: "calendar",
+            pathSegments: ["calendars", params.localId],
+          })
+        }
         ready={ready}
       />
       {view.status === "creating" ? (
-        <section aria-label="New event" className="calendar-doc-create-panel">
-          <CalendarEventForm
-            disabled={!ready || !canWrite}
-            initialDraft={createEmptyCalendarEventDraft(today)}
-            onCancel={() => dispatch({ type: "editor-closed" })}
-            onSubmit={async (draft) => {
-              const { requestId } = view;
-              const saved = await calendar.addEvent(draft);
-              if (saved) dispatch({ requestId, type: "create-saved" });
-              return saved;
-            }}
-            submitLabel="Add Event"
-          />
-        </section>
+        <CalendarCreateEventSection
+          disabled={!ready || !canWrite}
+          onCancel={() => dispatch({ type: "editor-closed" })}
+          onSubmit={async (draft) => {
+            const { requestId } = view;
+            const saved = await calendar.addEvent(draft);
+            if (saved) dispatch({ requestId, type: "create-saved" });
+            return saved;
+          }}
+          today={today}
+        />
       ) : null}
       <CalendarDocumentEventsSection
         accentCssVar={accentCssVar}
@@ -314,7 +360,12 @@ function CalendarDocument(params: {
 }) {
   return (
     <StructuredDocument
-      fields={<CalendarDocumentBody initialEditing={params.initialEditing} />}
+      fields={
+        <CalendarDocumentBody
+          initialEditing={params.initialEditing}
+          localId={params.localId}
+        />
+      }
     />
   );
 }

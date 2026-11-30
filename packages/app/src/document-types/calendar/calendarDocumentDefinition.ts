@@ -44,7 +44,7 @@ export type CalendarDocumentFields = Record<CalendarFieldKey, string>;
 
 const untitledTitle = "Untitled calendar";
 
-function isValidIanaTimeZone(value: string): boolean {
+export function isValidIanaTimeZone(value: string): boolean {
   try {
     new Intl.DateTimeFormat(undefined, { timeZone: value });
     return true;

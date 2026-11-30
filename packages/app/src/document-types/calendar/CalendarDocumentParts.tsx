@@ -1,5 +1,5 @@
 import { type FormEvent, useId, useRef, useState } from "react";
-import { PlusIcon } from "../../components/icons/themedIcons";
+import { CalendarIcon, PlusIcon } from "../../components/icons/themedIcons";
 import {
   MiniAppActions,
   MiniAppButton,
@@ -93,25 +93,38 @@ export function CalendarDocumentToolbar(params: {
   creating: boolean;
   eventCount: number;
   onCreate: () => void;
+  onOpenInCalendar: () => void;
   ready: boolean;
 }) {
-  const { canWrite, creating, eventCount, onCreate, ready } = params;
+  const { canWrite, creating, eventCount, onCreate, onOpenInCalendar, ready } =
+    params;
   return (
     <div className="calendar-doc-toolbar">
       <span className="calendar-doc-count">
         {eventCount === 1 ? "1 event" : `${eventCount} events`}
       </span>
-      {canWrite ? (
+      <div className="calendar-doc-toolbar-actions">
         <MiniAppButton
-          disabled={!ready || creating}
-          onClick={onCreate}
+          onClick={onOpenInCalendar}
           type="button"
+          variant="ghost"
           withIcon
         >
-          <PlusIcon aria-hidden size={16} />
-          New Event
+          <CalendarIcon aria-hidden size={16} />
+          Open in Calendar
         </MiniAppButton>
-      ) : null}
+        {canWrite ? (
+          <MiniAppButton
+            disabled={!ready || creating}
+            onClick={onCreate}
+            type="button"
+            withIcon
+          >
+            <PlusIcon aria-hidden size={16} />
+            New Event
+          </MiniAppButton>
+        ) : null}
+      </div>
     </div>
   );
 }
