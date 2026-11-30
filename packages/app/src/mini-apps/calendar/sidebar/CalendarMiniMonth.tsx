@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useMemo, useState } from "react";
 import {
   CaretLeftIcon,
   CaretRightIcon,
@@ -15,6 +15,11 @@ import {
   getWeekdayHeaders,
 } from "../model/calendarViewModel";
 
+interface MiniMonthNavState {
+  readonly anchorMonth: string;
+  readonly cursorMonth: string;
+}
+
 export function CalendarMiniMonth(params: {
   readonly anchorDate: string;
   readonly onSelectDate: (dateIso: string) => void;
@@ -23,20 +28,25 @@ export function CalendarMiniMonth(params: {
 }) {
   const { anchorDate, onSelectDate, todayIso, weekStartsOn } = params;
   const anchorMonth = startOfMonthIso(anchorDate);
-  const lastAnchorMonthRef = useRef(anchorMonth);
-  const [monthCursor, setMonthCursor] = useState<string>(anchorMonth);
-  useEffect(() => {
-    if (lastAnchorMonthRef.current !== anchorMonth) {
-      lastAnchorMonthRef.current = anchorMonth;
-      setMonthCursor(anchorMonth);
-    }
-  }, [anchorMonth]);
+  const [nav, setNav] = useState<MiniMonthNavState>(() => ({
+    anchorMonth,
+    cursorMonth: anchorMonth,
+  }));
+  const monthCursor =
+    nav.anchorMonth === anchorMonth ? nav.cursorMonth : anchorMonth;
   const cells = useMemo(
     () => buildCalendarMonthGrid(monthCursor, todayIso, weekStartsOn),
     [monthCursor, todayIso, weekStartsOn],
   );
   const weekdays = getWeekdayHeaders(weekStartsOn);
   const heading = formatCalendarHeading("month", monthCursor, weekStartsOn);
+
+  const stepMonth = (delta: -1 | 1) => {
+    setNav({
+      anchorMonth,
+      cursorMonth: addMonthsAnchoredIso(monthCursor, delta),
+    });
+  };
 
   return (
     <section aria-label="Mini calendar" className="calendar-mini-month">
@@ -45,9 +55,7 @@ export function CalendarMiniMonth(params: {
         <div className="calendar-mini-month-nav">
           <MiniAppButton
             aria-label="Previous month"
-            onClick={() =>
-              setMonthCursor((current) => addMonthsAnchoredIso(current, -1))
-            }
+            onClick={() => stepMonth(-1)}
             type="button"
             variant="ghost"
           >
@@ -55,9 +63,7 @@ export function CalendarMiniMonth(params: {
           </MiniAppButton>
           <MiniAppButton
             aria-label="Next month"
-            onClick={() =>
-              setMonthCursor((current) => addMonthsAnchoredIso(current, 1))
-            }
+            onClick={() => stepMonth(1)}
             type="button"
             variant="ghost"
           >
@@ -88,7 +94,8 @@ export function CalendarMiniMonth(params: {
                 .filter(Boolean)
                 .join(" ")}
               onClick={() => {
-                setMonthCursor(startOfMonthIso(cell.dateIso));
+                const targetMonth = startOfMonthIso(cell.dateIso);
+                setNav({ anchorMonth: targetMonth, cursorMonth: targetMonth });
                 onSelectDate(cell.dateIso);
               }}
               type="button"

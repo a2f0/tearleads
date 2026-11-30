@@ -101,7 +101,7 @@
 
 .calendar-timegrid-event {
   position: absolute;
-  inset-inline: var(--space-2xs);
+  box-sizing: border-box;
   display: flex;
   flex-direction: column;
   gap: var(--space-2xs);

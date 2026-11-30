@@ -32,6 +32,8 @@ export interface CalendarRenderedOccurrence {
 }
 
 export interface CalendarTimedBlock {
+  readonly columnCount: number;
+  readonly columnIndex: number;
   readonly entry: CalendarRenderedOccurrence;
   readonly heightPercent: number;
   readonly topPercent: number;
@@ -261,11 +263,45 @@ function parseMinutes(clockTime: string | null): number | null {
   return hours * 60 + minutes;
 }
 
+interface RawTimedBlock {
+  readonly endMinutes: number;
+  readonly entry: CalendarRenderedOccurrence;
+  readonly startMinutes: number;
+}
+
+function layoutTimedCluster(
+  cluster: ReadonlyArray<RawTimedBlock>,
+): CalendarTimedBlock[] {
+  const columnEndMinutes: number[] = [];
+  const placed: Array<{ columnIndex: number; raw: RawTimedBlock }> = [];
+  for (const raw of cluster) {
+    let columnIndex = columnEndMinutes.findIndex(
+      (endMinutes) => endMinutes <= raw.startMinutes,
+    );
+    if (columnIndex === -1) {
+      columnIndex = columnEndMinutes.length;
+      columnEndMinutes.push(raw.endMinutes);
+    } else {
+      columnEndMinutes[columnIndex] = raw.endMinutes;
+    }
+    placed.push({ columnIndex, raw });
+  }
+  const columnCount = Math.max(1, columnEndMinutes.length);
+  return placed.map(({ columnIndex, raw }) => ({
+    columnCount,
+    columnIndex,
+    entry: raw.entry,
+    heightPercent:
+      ((raw.endMinutes - raw.startMinutes) / MINUTES_PER_DAY) * 100,
+    topPercent: (raw.startMinutes / MINUTES_PER_DAY) * 100,
+  }));
+}
+
 export function buildTimedBlocksForDay(
   entries: ReadonlyArray<CalendarRenderedOccurrence>,
   dayIso: string,
 ): CalendarTimedBlock[] {
-  const blocks: CalendarTimedBlock[] = [];
+  const rawBlocks: RawTimedBlock[] = [];
   for (const entry of entries) {
     const { occurrence } = entry;
     if (occurrence.allDay || !occurrence.startTime) continue;
@@ -282,11 +318,32 @@ export function buildTimedBlocksForDay(
       MINUTES_PER_DAY,
       Math.max(startMinutes + MIN_TIMED_BLOCK_MINUTES, rawEnd),
     );
-    blocks.push({
-      entry,
-      heightPercent: ((endMinutes - startMinutes) / MINUTES_PER_DAY) * 100,
-      topPercent: (startMinutes / MINUTES_PER_DAY) * 100,
-    });
+    rawBlocks.push({ endMinutes, entry, startMinutes });
+  }
+  rawBlocks.sort(
+    (a, b) =>
+      a.startMinutes - b.startMinutes ||
+      b.endMinutes - a.endMinutes ||
+      compareLex(
+        a.entry.occurrence.occurrenceKey,
+        b.entry.occurrence.occurrenceKey,
+      ),
+  );
+
+  const blocks: CalendarTimedBlock[] = [];
+  let cluster: RawTimedBlock[] = [];
+  let clusterMaxEnd = -1;
+  for (const raw of rawBlocks) {
+    if (cluster.length > 0 && raw.startMinutes >= clusterMaxEnd) {
+      blocks.push(...layoutTimedCluster(cluster));
+      cluster = [];
+      clusterMaxEnd = -1;
+    }
+    cluster.push(raw);
+    clusterMaxEnd = Math.max(clusterMaxEnd, raw.endMinutes);
+  }
+  if (cluster.length > 0) {
+    blocks.push(...layoutTimedCluster(cluster));
   }
   return blocks;
 }

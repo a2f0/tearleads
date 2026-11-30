@@ -3,22 +3,9 @@ import type {
   ContainerNode,
   DocumentCalendarCategory,
 } from "@tearleads/client-sdk";
-import { useMiniAppRouteSegments } from "@tearleads/windowing";
-import {
-  useCallback,
-  useEffect,
-  useMemo,
-  useReducer,
-  useRef,
-  useState,
-} from "react";
+import { useCallback, useEffect, useMemo, useReducer, useState } from "react";
 import { localTodayIso } from "../../../document-types/calendar/calendarRecurrence";
-import { APP_DOCUMENT_PROJECTOR_DEFINITIONS } from "../../../document-types/projectors";
-import {
-  useTearleads,
-  useTearleadsRuntime,
-} from "../../../providers/sdk/TearleadsProvider";
-import { unknownErrorMessage } from "../../../utils/unknownErrorMessage";
+import { useTearleadsRuntime } from "../../../providers/sdk/TearleadsProvider";
 import { useMiniAppBusActions } from "../../shared/bus/bus";
 import {
   buildSortedContainerSelectOptions,
@@ -26,23 +13,12 @@ import {
 } from "../../shared/containers/containerTreeModel";
 import { useVisibleSearchFolders } from "../../shared/search/useVisibleSearchFolders";
 import {
-  INITIAL_CALENDAR_QUERY_STATE,
-  transitionCalendarQueryState,
-} from "../model/calendarBackfillMachine";
-import {
   INITIAL_CALENDAR_MODAL_STATE,
   transitionCalendarModal,
 } from "../model/calendarModalMachine";
-import {
-  type CalendarDisplayPreferences,
-  type CalendarOverlayCategory,
-  type CalendarViewMode,
-  type CalendarWeekStart,
-  ensureCalendarVisible,
-  loadCalendarPreferences,
-  saveCalendarPreferences,
-  toggleHiddenCalendarId,
-  toggleOverlayPreference,
+import type {
+  CalendarDisplayPreferences,
+  CalendarViewMode,
 } from "../model/calendarPreferences";
 import {
   buildCalendarDayEntries,
@@ -51,11 +27,8 @@ import {
   stepCalendarAnchorDate,
 } from "../model/calendarViewModel";
 import { useCalendarIndexBackfill } from "./useCalendarIndexBackfill";
-
-const APP_CALENDAR_DOCUMENT_KINDS: ReadonlyArray<string> =
-  APP_DOCUMENT_PROJECTOR_DEFINITIONS.filter(
-    (definition) => definition.extractCalendarItems !== undefined,
-  ).map((definition) => definition.kind);
+import { useCalendarPreferences } from "./useCalendarPreferences";
+import { useCalendarDataQuery } from "./useCalendarQuery";
 
 function isUnderContainerIds(
   node: ContainerNode,
@@ -112,39 +85,6 @@ function collectWritableFolderOptions(params: {
   };
 }
 
-function useIdentityCalendarPreferences(identityScope: string) {
-  const [preferences, setPreferences] = useState<CalendarDisplayPreferences>(
-    () => loadCalendarPreferences(identityScope),
-  );
-  const lastScopeRef = useRef(identityScope);
-
-  useEffect(() => {
-    if (lastScopeRef.current !== identityScope) {
-      lastScopeRef.current = identityScope;
-      setPreferences(loadCalendarPreferences(identityScope));
-    }
-  }, [identityScope]);
-
-  const updatePreferences = useCallback(
-    (
-      updater: (
-        current: CalendarDisplayPreferences,
-      ) => CalendarDisplayPreferences,
-    ) => {
-      setPreferences((current) => {
-        const next = updater(current);
-        if (next !== current) {
-          saveCalendarPreferences(identityScope, next);
-        }
-        return next;
-      });
-    },
-    [identityScope],
-  );
-
-  return { preferences, updatePreferences };
-}
-
 function buildActiveCategories(
   overlays: CalendarDisplayPreferences["overlays"],
 ): DocumentCalendarCategory[] {
@@ -155,102 +95,46 @@ function buildActiveCategories(
   return categories;
 }
 
-function useCalendarDataQuery(params: {
-  readonly categories: ReadonlyArray<DocumentCalendarCategory>;
-  readonly containersReady: boolean;
-  readonly currentOrganizationId: string | null;
-  readonly domainScope: unknown;
-  readonly rangeEnd: string;
-  readonly rangeStart: string;
-  readonly refreshRevision: number;
-  readonly trashContainerIds: ReadonlyArray<string>;
-  readonly visibleForeignSystemContainerNames: ReadonlyArray<string>;
-  readonly visibleSystemSlotList: ReadonlyArray<string>;
-}) {
-  const appData = useTearleadsRuntime();
-  const tearleads = useTearleads();
-  const [queryState, dispatchQuery] = useReducer(
-    transitionCalendarQueryState,
-    INITIAL_CALENDAR_QUERY_STATE,
+function msUntilNextLocalMidnight(): number {
+  const now = new Date();
+  const nextMidnight = new Date(
+    now.getFullYear(),
+    now.getMonth(),
+    now.getDate() + 1,
+    0,
+    0,
+    1,
   );
-  const requestIdRef = useRef(0);
-  const lastScopeRef = useRef(params.domainScope);
+  return Math.max(1000, nextMidnight.getTime() - now.getTime());
+}
+
+function useCalendarTodayIso(): string {
+  const [todayIso, setTodayIso] = useState<string>(() => localTodayIso());
 
   useEffect(() => {
-    const scopeChanged = lastScopeRef.current !== params.domainScope;
-    if (scopeChanged) {
-      lastScopeRef.current = params.domainScope;
-    }
-    requestIdRef.current += 1;
-    const requestId = requestIdRef.current;
-    if (appData.infra.dbStatus !== "ready" || !params.containersReady) {
-      dispatchQuery({ requestId, type: "reset" });
-      return;
-    }
-    dispatchQuery({ requestId, type: scopeChanged ? "reset" : "start" });
-
-    const scope = {
-      excludedContainerIds: params.trashContainerIds,
-      kind: "global" as const,
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    const refresh = () => {
+      const next = localTodayIso();
+      setTodayIso((current) => (current === next ? current : next));
     };
-    const shared = {
-      currentOrganizationId: params.currentOrganizationId,
-      documentKinds: APP_CALENDAR_DOCUMENT_KINDS,
-      scope,
-      visibleForeignSystemContainerNames:
-        params.visibleForeignSystemContainerNames,
-      visibleSystemSlots: params.visibleSystemSlotList,
+    const scheduleMidnight = () => {
+      if (timer !== null) clearTimeout(timer);
+      timer = setTimeout(() => {
+        refresh();
+        scheduleMidnight();
+      }, msUntilNextLocalMidnight());
     };
+    scheduleMidnight();
+    window.addEventListener("focus", refresh);
+    document.addEventListener("visibilitychange", refresh);
+    return () => {
+      if (timer !== null) clearTimeout(timer);
+      window.removeEventListener("focus", refresh);
+      document.removeEventListener("visibilitychange", refresh);
+    };
+  }, []);
 
-    void Promise.all([
-      tearleads.containerContents.listCalendarSources(shared),
-      tearleads.containerContents.queryCalendarItems({
-        ...shared,
-        categories: params.categories,
-        rangeEnd: params.rangeEnd,
-        rangeStart: params.rangeStart,
-      }),
-    ])
-      .then(([sourceResult, itemResult]) => {
-        dispatchQuery({
-          items: itemResult.items,
-          requestId,
-          sources: sourceResult.sources,
-          type: "succeed",
-          unhydratedDocumentCount: Math.max(
-            sourceResult.unhydratedDocumentCount,
-            itemResult.unhydratedDocumentCount,
-          ),
-        });
-      })
-      .catch((error) => {
-        appData.util.logError(
-          "Calendar: failed to query calendar data.",
-          error,
-        );
-        dispatchQuery({
-          message: unknownErrorMessage(error),
-          requestId,
-          type: "fail",
-        });
-      });
-  }, [
-    appData.infra.dbStatus,
-    appData.util.logError,
-    params.categories,
-    params.containersReady,
-    params.currentOrganizationId,
-    params.domainScope,
-    params.rangeEnd,
-    params.rangeStart,
-    params.refreshRevision,
-    params.trashContainerIds,
-    params.visibleForeignSystemContainerNames,
-    params.visibleSystemSlotList,
-    tearleads,
-  ]);
-
-  return queryState;
+  return todayIso;
 }
 
 function useCalendarDerivedState(params: {
@@ -336,62 +220,8 @@ function useCalendarDerivedState(params: {
   };
 }
 
-function useCalendarPreferencesActions(identityScope: string) {
-  const { preferences, updatePreferences } =
-    useIdentityCalendarPreferences(identityScope);
-  const { pathSegments, setPathSegments } = useMiniAppRouteSegments("calendar");
-
-  // Focus a specific calendar when opened via "Open in Calendar" route.
-  useEffect(() => {
-    if (pathSegments[0] === "calendars" && pathSegments[1]) {
-      const targetId = pathSegments[1];
-      updatePreferences((current) => ensureCalendarVisible(current, targetId));
-      setPathSegments([], { replace: true });
-    }
-  }, [pathSegments, setPathSegments, updatePreferences]);
-
-  const setView = useCallback(
-    (view: CalendarViewMode) =>
-      updatePreferences((current) =>
-        current.view === view ? current : { ...current, view },
-      ),
-    [updatePreferences],
-  );
-  const setWeekStartsOn = useCallback(
-    (weekStartsOn: CalendarWeekStart) =>
-      updatePreferences((current) =>
-        current.weekStartsOn === weekStartsOn
-          ? current
-          : { ...current, weekStartsOn },
-      ),
-    [updatePreferences],
-  );
-  const toggleCalendarVisibility = useCallback(
-    (calendarLocalId: string) =>
-      updatePreferences((current) =>
-        toggleHiddenCalendarId(current, calendarLocalId),
-      ),
-    [updatePreferences],
-  );
-  const toggleOverlay = useCallback(
-    (category: CalendarOverlayCategory) =>
-      updatePreferences((current) =>
-        toggleOverlayPreference(current, category),
-      ),
-    [updatePreferences],
-  );
-
-  return {
-    preferences,
-    setView,
-    setWeekStartsOn,
-    toggleCalendarVisibility,
-    toggleOverlay,
-  };
-}
-
 function useCalendarNavigationState(view: CalendarViewMode) {
-  const todayIso = localTodayIso();
+  const todayIso = useCalendarTodayIso();
   const [anchorDate, setAnchorDate] = useState<string>(todayIso);
   const goNext = useCallback(
     () => setAnchorDate((current) => stepCalendarAnchorDate(view, current, 1)),
@@ -417,7 +247,7 @@ export function useCalendarController() {
 
   const identityScope =
     appData.crypto.signingFingerprint ?? appData.auth.userId ?? "local";
-  const prefActions = useCalendarPreferencesActions(identityScope);
+  const prefActions = useCalendarPreferences(identityScope);
   const { preferences } = prefActions;
   const navigation = useCalendarNavigationState(preferences.view);
   const [modal, dispatchModal] = useReducer(

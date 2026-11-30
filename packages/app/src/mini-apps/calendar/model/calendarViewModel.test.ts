@@ -146,6 +146,65 @@ describe("calendarViewModel", () => {
     expect(blocks).toHaveLength(1);
     expect(blocks[0]?.topPercent).toBeCloseTo((9 / 24) * 100, 4);
     expect(blocks[0]?.heightPercent).toBeCloseTo((1.5 / 24) * 100, 4);
+    expect(blocks[0]?.columnIndex).toBe(0);
+    expect(blocks[0]?.columnCount).toBe(1);
+  });
+
+  test("assigns side-by-side columns to overlapping timed events without affecting non-overlapping clusters", () => {
+    const byDay = buildCalendarDayEntries({
+      calendarColorByLocalId: new Map([["cal-1", "blue"]]),
+      items: [
+        makeItem({
+          allDay: false,
+          endTime: "10:30",
+          itemKey: "event:a",
+          startTime: "09:00",
+          title: "Design Review",
+        }),
+        makeItem({
+          allDay: false,
+          endTime: "11:00",
+          itemKey: "event:b",
+          startTime: "09:30",
+          title: "1:1 Sync",
+        }),
+        makeItem({
+          allDay: false,
+          endTime: "10:00",
+          itemKey: "event:c",
+          startTime: "09:15",
+          title: "Quick Check-in",
+        }),
+        makeItem({
+          allDay: false,
+          endTime: "15:00",
+          itemKey: "event:d",
+          startTime: "14:00",
+          title: "Solo Afternoon",
+        }),
+      ],
+      rangeEnd: "2026-06-10",
+      rangeStart: "2026-06-10",
+    });
+
+    const blocks = buildTimedBlocksForDay(
+      byDay.get("2026-06-10") ?? [],
+      "2026-06-10",
+    );
+    const byTitle = new Map(
+      blocks.map((block) => [block.entry.occurrence.item.title, block]),
+    );
+    const overlapping = [
+      byTitle.get("Design Review"),
+      byTitle.get("1:1 Sync"),
+      byTitle.get("Quick Check-in"),
+    ];
+    expect(overlapping.map((b) => b?.columnCount)).toEqual([3, 3, 3]);
+    expect(new Set(overlapping.map((b) => b?.columnIndex))).toEqual(
+      new Set([0, 1, 2]),
+    );
+    expect(byTitle.get("Solo Afternoon")?.columnCount).toBe(1);
+    expect(byTitle.get("Solo Afternoon")?.columnIndex).toBe(0);
   });
 
   test("partitions my calendars vs shared calendars by organization", () => {

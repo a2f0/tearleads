@@ -85,27 +85,33 @@ function CalendarDayTimeColumn(params: {
           />
         );
       })}
-      {blocks.map((block) => (
-        <button
-          key={block.entry.occurrence.occurrenceKey}
-          className="calendar-timegrid-event"
-          onClick={() => onOpenEntry(block.entry)}
-          style={{
-            borderInlineStartColor: block.entry.colorCssVar,
-            height: `${block.heightPercent}%`,
-            top: `${block.topPercent}%`,
-          }}
-          title={block.entry.occurrence.item.title}
-          type="button"
-        >
-          <span className="calendar-timegrid-event-time">
-            {block.entry.occurrence.startTime}
-          </span>
-          <span className="calendar-timegrid-event-title">
-            {block.entry.occurrence.item.title}
-          </span>
-        </button>
-      ))}
+      {blocks.map((block) => {
+        const widthPercent = 100 / block.columnCount;
+        const startPercent = block.columnIndex * widthPercent;
+        return (
+          <button
+            key={block.entry.occurrence.occurrenceKey}
+            className="calendar-timegrid-event"
+            onClick={() => onOpenEntry(block.entry)}
+            style={{
+              borderInlineStartColor: block.entry.colorCssVar,
+              height: `${block.heightPercent}%`,
+              insetInlineStart: `calc(${startPercent}% + var(--space-2xs))`,
+              top: `${block.topPercent}%`,
+              width: `calc(${widthPercent}% - var(--space-xs))`,
+            }}
+            title={block.entry.occurrence.item.title}
+            type="button"
+          >
+            <span className="calendar-timegrid-event-time">
+              {block.entry.occurrence.startTime}
+            </span>
+            <span className="calendar-timegrid-event-title">
+              {block.entry.occurrence.item.title}
+            </span>
+          </button>
+        );
+      })}
     </div>
   );
 }

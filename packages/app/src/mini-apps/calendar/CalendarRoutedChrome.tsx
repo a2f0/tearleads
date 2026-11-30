@@ -9,18 +9,20 @@ import { CALENDAR_LABELS } from "./labels";
 export function useCalendarChromeActions(params: {
   readonly canCreateCalendar: boolean;
   readonly hasWritableCalendar: boolean;
+  readonly modalOpen: boolean;
   readonly onCreateCalendar: () => void;
   readonly onCreateEvent: () => void;
 }) {
   const {
     canCreateCalendar,
     hasWritableCalendar,
+    modalOpen,
     onCreateCalendar,
     onCreateEvent,
   } = params;
 
   useWindowFileMenuItem({
-    disabled: !hasWritableCalendar,
+    disabled: modalOpen || !hasWritableCalendar,
     id: "calendar-new-event",
     label: CALENDAR_LABELS.createEventAction,
     onClick: onCreateEvent,
@@ -28,7 +30,7 @@ export function useCalendarChromeActions(params: {
   });
 
   useWindowFileMenuItem({
-    disabled: !canCreateCalendar,
+    disabled: modalOpen || !canCreateCalendar,
     id: "calendar-new-calendar",
     label: CALENDAR_LABELS.createCalendarAction,
     onClick: onCreateCalendar,
@@ -38,7 +40,7 @@ export function useCalendarChromeActions(params: {
   const primaryAction = useMemo(() => {
     if (hasWritableCalendar) {
       return {
-        disabled: false,
+        disabled: modalOpen,
         icon: <PlusIcon aria-hidden size={18} />,
         id: "calendar-titlebar-new-event",
         label: CALENDAR_LABELS.createEventAction,
@@ -48,7 +50,7 @@ export function useCalendarChromeActions(params: {
     }
     if (canCreateCalendar) {
       return {
-        disabled: false,
+        disabled: modalOpen,
         icon: <PlusIcon aria-hidden size={18} />,
         id: "calendar-titlebar-new-calendar",
         label: CALENDAR_LABELS.createCalendarAction,
@@ -57,7 +59,13 @@ export function useCalendarChromeActions(params: {
       };
     }
     return null;
-  }, [canCreateCalendar, hasWritableCalendar, onCreateCalendar, onCreateEvent]);
+  }, [
+    canCreateCalendar,
+    hasWritableCalendar,
+    modalOpen,
+    onCreateCalendar,
+    onCreateEvent,
+  ]);
 
   useWindowTitleBarAction(primaryAction);
 }

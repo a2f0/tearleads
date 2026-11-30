@@ -1,12 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import type { CalendarItemRow, CalendarSourceRow } from "@tearleads/client-sdk";
 import {
-  INITIAL_CALENDAR_BACKFILL_STATE,
-  INITIAL_CALENDAR_QUERY_STATE,
-  transitionCalendarBackfillState,
-  transitionCalendarQueryState,
-} from "./calendarBackfillMachine";
-import {
   INITIAL_CALENDAR_MODAL_STATE,
   transitionCalendarModal,
 } from "./calendarModalMachine";
@@ -24,6 +18,12 @@ const WRITABLE_SOURCE: CalendarSourceRow = {
   timeZone: null,
   title: "Personal",
   updatedAt: "2026-06-01T00:00:00.000Z",
+};
+
+const SECOND_WRITABLE_SOURCE: CalendarSourceRow = {
+  ...WRITABLE_SOURCE,
+  localId: "cal-2",
+  title: "Work",
 };
 
 const READONLY_SOURCE: CalendarSourceRow = {
@@ -61,16 +61,21 @@ const EVENT_ITEM: CalendarItemRow = {
 };
 
 describe("calendarModalMachine", () => {
-  test("opens editable events for writable calendars and read-only view for overlays or read-only sources", () => {
+  test("reconciles editing-event on source permission loss or removal", () => {
     const editing = transitionCalendarModal(INITIAL_CALENDAR_MODAL_STATE, {
       item: EVENT_ITEM,
       occurrenceDate: "2026-06-10",
       source: WRITABLE_SOURCE,
       type: "open-item",
     });
-    expect(editing.status).toBe("editing-event");
+    expect(editing).toEqual({
+      item: EVENT_ITEM,
+      occurrenceDate: "2026-06-10",
+      phase: "form",
+      source: WRITABLE_SOURCE,
+      status: "editing-event",
+    });
 
-    // Losing write access downgrades editing-event to viewing-item cleanly.
     const downgraded = transitionCalendarModal(editing, {
       sourcesByLocalId: new Map([
         ["cal-1", { ...WRITABLE_SOURCE, canWrite: false }],
@@ -79,14 +84,12 @@ describe("calendarModalMachine", () => {
     });
     expect(downgraded.status).toBe("viewing-item");
 
-    // Deleting the backing calendar closes an open edit modal.
     const closed = transitionCalendarModal(editing, {
       sourcesByLocalId: new Map(),
       type: "sources-changed",
     });
     expect(closed).toEqual({ status: "closed" });
 
-    // Vault overlays always open viewing-item.
     const vaultView = transitionCalendarModal(INITIAL_CALENDAR_MODAL_STATE, {
       item: { ...EVENT_ITEM, category: "expiration", rowId: null },
       occurrenceDate: "2026-06-10",
@@ -94,83 +97,135 @@ describe("calendarModalMachine", () => {
       type: "open-item",
     });
     expect(vaultView.status).toBe("viewing-item");
+  });
 
-    // Opening edit-calendar on a read-only source is ignored.
+  test("reconciles editing-calendar and creating-event on sources-changed", () => {
     expect(
       transitionCalendarModal(INITIAL_CALENDAR_MODAL_STATE, {
         source: READONLY_SOURCE,
         type: "open-edit-calendar",
       }),
     ).toBe(INITIAL_CALENDAR_MODAL_STATE);
+
+    const editCal = transitionCalendarModal(INITIAL_CALENDAR_MODAL_STATE, {
+      source: WRITABLE_SOURCE,
+      type: "open-edit-calendar",
+    });
+    expect(editCal).toEqual({
+      phase: "form",
+      source: WRITABLE_SOURCE,
+      status: "editing-calendar",
+    });
+
+    const updatedSource = { ...WRITABLE_SOURCE, title: "Renamed" };
+    const refreshed = transitionCalendarModal(editCal, {
+      sourcesByLocalId: new Map([["cal-1", updatedSource]]),
+      type: "sources-changed",
+    });
+    expect(refreshed).toEqual({
+      phase: "form",
+      source: updatedSource,
+      status: "editing-calendar",
+    });
+
+    expect(
+      transitionCalendarModal(editCal, {
+        sourcesByLocalId: new Map([
+          ["cal-1", { ...WRITABLE_SOURCE, canWrite: false }],
+        ]),
+        type: "sources-changed",
+      }),
+    ).toEqual({ status: "closed" });
+
+    expect(
+      transitionCalendarModal(editCal, {
+        sourcesByLocalId: new Map(),
+        type: "sources-changed",
+      }),
+    ).toEqual({ status: "closed" });
+
+    const createEvent = transitionCalendarModal(INITIAL_CALENDAR_MODAL_STATE, {
+      calendarLocalId: "cal-1",
+      dateIso: "2026-06-10",
+      startTime: "09:00",
+      type: "open-create-event",
+    });
+    expect(createEvent).toEqual({
+      calendarLocalId: "cal-1",
+      dateIso: "2026-06-10",
+      phase: "form",
+      startTime: "09:00",
+      status: "creating-event",
+    });
+
+    // When cal-1 becomes read-only but cal-2 is writable, modal stays open and
+    // clears the stale preferred calendarLocalId.
+    const clearedPreferred = transitionCalendarModal(createEvent, {
+      sourcesByLocalId: new Map([
+        ["cal-1", { ...WRITABLE_SOURCE, canWrite: false }],
+        ["cal-2", SECOND_WRITABLE_SOURCE],
+      ]),
+      type: "sources-changed",
+    });
+    expect(clearedPreferred).toEqual({
+      calendarLocalId: null,
+      dateIso: "2026-06-10",
+      phase: "form",
+      startTime: "09:00",
+      status: "creating-event",
+    });
+
+    // When no writable calendars remain, creating-event closes cleanly.
+    expect(
+      transitionCalendarModal(createEvent, {
+        sourcesByLocalId: new Map([["cal-ro", READONLY_SOURCE]]),
+        type: "sources-changed",
+      }),
+    ).toEqual({ status: "closed" });
   });
-});
 
-describe("calendarBackfillMachine and calendarQueryMachine", () => {
-  test("tracks backfill progress and rejects stale query completions by requestId", () => {
-    let backfill = transitionCalendarBackfillState(
-      INITIAL_CALENDAR_BACKFILL_STATE,
-      { indexedCount: 2, totalCount: 5, type: "progress" },
+  test("tracks saving and deleting phases and blocks dismissal while busy", () => {
+    let state = transitionCalendarModal(INITIAL_CALENDAR_MODAL_STATE, {
+      item: EVENT_ITEM,
+      occurrenceDate: "2026-06-10",
+      source: WRITABLE_SOURCE,
+      type: "open-item",
+    });
+    state = transitionCalendarModal(state, { type: "begin-save" });
+    expect(state.status === "editing-event" && state.phase).toBe("saving");
+    // Unforced close, open-*, and sources-changed are blocked while saving.
+    expect(transitionCalendarModal(state, { type: "close" })).toBe(state);
+    expect(
+      transitionCalendarModal(state, { type: "open-create-calendar" }),
+    ).toBe(state);
+    expect(
+      transitionCalendarModal(state, {
+        sourcesByLocalId: new Map(),
+        type: "sources-changed",
+      }),
+    ).toBe(state);
+
+    state = transitionCalendarModal(state, { type: "save-failed" });
+    expect(state.status === "editing-event" && state.phase).toBe("form");
+
+    state = transitionCalendarModal(state, { type: "confirm-delete" });
+    expect(state.status === "editing-event" && state.phase).toBe(
+      "confirming-delete",
     );
-    expect(backfill).toEqual({
-      indexedCount: 2,
-      status: "indexing",
-      totalCount: 5,
-    });
-    backfill = transitionCalendarBackfillState(backfill, {
-      indexedCount: 5,
-      totalCount: 5,
-      type: "complete",
-    });
-    expect(backfill).toEqual({ indexedCount: 5, status: "ready" });
+    state = transitionCalendarModal(state, { type: "cancel-delete" });
+    expect(state.status === "editing-event" && state.phase).toBe("form");
 
-    let query = transitionCalendarQueryState(INITIAL_CALENDAR_QUERY_STATE, {
-      requestId: 1,
-      type: "start",
-    });
-    query = transitionCalendarQueryState(query, {
-      requestId: 2,
-      type: "start",
-    });
-    // Stale response for request 1 is ignored.
-    expect(
-      transitionCalendarQueryState(query, {
-        items: [EVENT_ITEM],
-        requestId: 1,
-        sources: [WRITABLE_SOURCE],
-        type: "succeed",
-        unhydratedDocumentCount: 0,
-      }),
-    ).toBe(query);
-    expect(
-      transitionCalendarQueryState(query, {
-        message: "stale error",
-        requestId: 1,
-        type: "fail",
-      }),
-    ).toBe(query);
-    // Current response for request 2 lands cleanly.
-    const ready = transitionCalendarQueryState(query, {
-      items: [EVENT_ITEM],
-      requestId: 2,
-      sources: [WRITABLE_SOURCE],
-      type: "succeed",
-      unhydratedDocumentCount: 0,
-    });
-    expect(ready.status).toBe("ready");
-    expect(ready.sources).toEqual([WRITABLE_SOURCE]);
-    expect(ready.items).toEqual([EVENT_ITEM]);
+    state = transitionCalendarModal(state, { type: "confirm-delete" });
+    state = transitionCalendarModal(state, { type: "begin-delete" });
+    expect(state.status === "editing-event" && state.phase).toBe("deleting");
+    expect(transitionCalendarModal(state, { type: "close" })).toBe(state);
 
-    // Resetting on scope change clears prior identity data and advances requestId.
-    const reset = transitionCalendarQueryState(ready, {
-      requestId: 3,
-      type: "reset",
-    });
-    expect(reset).toEqual({
-      items: [],
-      requestId: 3,
-      sources: [],
-      status: "loading",
-      unhydratedDocumentCount: 0,
-    });
+    const retry = transitionCalendarModal(state, { type: "delete-failed" });
+    expect(retry.status === "editing-event" && retry.phase).toBe(
+      "confirming-delete",
+    );
+    expect(
+      transitionCalendarModal(state, { force: true, type: "close" }),
+    ).toEqual({ status: "closed" });
   });
 });

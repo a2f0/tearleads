@@ -1,255 +1,90 @@
 import type { CalendarSourceRow } from "@tearleads/client-sdk";
-import { type FormEvent, useId, useRef, useState } from "react";
+import {
+  type Dispatch,
+  useCallback,
+  useEffect,
+  useId,
+  useRef,
+  useState,
+} from "react";
 import { ArrowSquareOutIcon } from "../../../components/icons/themedIcons";
 import {
-  MiniAppActions,
   MiniAppButton,
-  MiniAppInput,
   MiniAppModalBackdrop,
-  MiniAppModalForm,
   MiniAppModalPanel,
   MiniAppSelect,
   useModalEscapeAndFocusRestore,
 } from "../../../components/mini-app/MiniAppLayout";
-import { CalendarColorPicker } from "../../../document-types/calendar/CalendarColorPicker";
+import { resolveCalendarColorId } from "../../../document-types/calendar/calendarColors";
 import {
-  type CalendarColorId,
-  resolveCalendarColorId,
-} from "../../../document-types/calendar/calendarColors";
-import { CALENDAR_DOCUMENT_KIND } from "../../../document-types/calendar/calendarDocumentDefinition";
+  CALENDAR_DOCUMENT_KIND,
+  readCalendarFieldValues,
+} from "../../../document-types/calendar/calendarDocumentDefinition";
 import {
   DocumentsProvider,
   useDocument,
 } from "../../../stores/documents/DocumentsProvider";
 import type { ContainerSelectOption } from "../../shared/containers/containerTreeModel";
 import { CALENDAR_LABELS } from "../labels";
-import type { CalendarModalState } from "../model/calendarModalMachine";
+import type {
+  CalendarModalEvent,
+  CalendarModalState,
+  CalendarWritableModalPhase,
+} from "../model/calendarModalMachine";
+import {
+  CalendarMetadataForm,
+  type CalendarMetadataWriter,
+} from "./CalendarMetadataForm";
 
-interface CalendarMetadataDraft {
-  readonly calendarName: string;
-  readonly color: CalendarColorId;
-  readonly description: string;
-  readonly timeZone: string;
-}
-
-function isValidOptionalTimeZone(value: string): boolean {
-  const trimmed = value.trim();
-  if (trimmed.length === 0) return true;
-  try {
-    new Intl.DateTimeFormat(undefined, { timeZone: trimmed });
-    return true;
-  } catch {
-    return false;
-  }
-}
-
-function CalendarMetadataFields(params: {
-  readonly disabled: boolean;
-  readonly draft: CalendarMetadataDraft;
-  readonly folderSlot?: React.ReactNode;
-  readonly idPrefix: string;
-  readonly onPatch: (patch: Partial<CalendarMetadataDraft>) => void;
+function CalendarMetadataTargetBridge(params: {
+  readonly folderId: string;
+  readonly onWriterChange: (
+    folderId: string,
+    writer: CalendarMetadataWriter,
+  ) => void;
 }) {
-  const { disabled, draft, folderSlot, idPrefix, onPatch } = params;
-  return (
-    <>
-      <label className="calendar-event-form-field" htmlFor={`${idPrefix}-name`}>
-        <span>Calendar Name</span>
-        <MiniAppInput
-          id={`${idPrefix}-name`}
-          autoComplete="off"
-          disabled={disabled}
-          onChange={(event) => onPatch({ calendarName: event.target.value })}
-          placeholder="Family"
-          required
-          value={draft.calendarName}
-        />
-      </label>
-      <div className="calendar-event-form-field">
-        <span>Color</span>
-        <CalendarColorPicker
-          disabled={disabled}
-          onChange={(color) => onPatch({ color })}
-          value={draft.color}
-        />
-      </div>
-      {folderSlot ?? null}
-      <label className="calendar-event-form-field" htmlFor={`${idPrefix}-desc`}>
-        <span>Description</span>
-        <MiniAppInput
-          id={`${idPrefix}-desc`}
-          autoComplete="off"
-          disabled={disabled}
-          onChange={(event) => onPatch({ description: event.target.value })}
-          placeholder="Shared household events"
-          value={draft.description}
-        />
-      </label>
-      <label className="calendar-event-form-field" htmlFor={`${idPrefix}-tz`}>
-        <span>Time Zone</span>
-        <MiniAppInput
-          id={`${idPrefix}-tz`}
-          autoComplete="off"
-          disabled={disabled}
-          onChange={(event) => onPatch({ timeZone: event.target.value })}
-          placeholder="America/New_York"
-          value={draft.timeZone}
-        />
-      </label>
-    </>
-  );
-}
-
-function diffMetadataFields(
-  baseline: CalendarMetadataDraft,
-  next: CalendarMetadataDraft,
-  includeAll: boolean,
-): Record<string, string> {
-  const after = {
-    calendarName: next.calendarName.trim(),
-    color: next.color,
-    description: next.description.trim(),
-    timeZone: next.timeZone.trim(),
-  };
-  if (includeAll) return after;
-  const before = {
-    calendarName: baseline.calendarName.trim(),
-    color: baseline.color,
-    description: baseline.description.trim(),
-    timeZone: baseline.timeZone.trim(),
-  };
-  const patch: Record<string, string> = {};
-  const keys: ReadonlyArray<keyof typeof before> = [
-    "calendarName",
-    "color",
-    "description",
-    "timeZone",
-  ];
-  for (const key of keys) {
-    if (before[key] !== after[key]) {
-      patch[key] = after[key];
-    }
-  }
-  return patch;
-}
-
-function CalendarMetadataFormInsideProvider(params: {
-  readonly folderSlot?: React.ReactNode;
-  readonly initialDraft: CalendarMetadataDraft;
-  readonly isCreate: boolean;
-  readonly onCancel: () => void;
-  readonly onSaved: () => void;
-  readonly submitLabel: string;
-  readonly title: string;
-  readonly titleAction?: React.ReactNode;
-}) {
-  const {
-    folderSlot,
-    initialDraft,
-    isCreate,
-    onCancel,
-    onSaved,
-    submitLabel,
-    title,
-    titleAction,
-  } = params;
+  const { folderId, onWriterChange } = params;
   const document = useDocument();
-  const idPrefix = useId();
-  const titleId = useId();
-  const bodyRef = useRef<HTMLDivElement>(null);
-  const baselineRef = useRef<CalendarMetadataDraft>(initialDraft);
-  const submittingRef = useRef(false);
-  const [draft, setDraft] = useState<CalendarMetadataDraft>(initialDraft);
-  const [error, setError] = useState<string | null>(null);
-  const [submitting, setSubmitting] = useState(false);
-
-  useModalEscapeAndFocusRestore(() => {
-    if (!submittingRef.current) onCancel();
-  }, bodyRef);
-
-  const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
-    event.preventDefault();
-    if (submittingRef.current) return;
-    const trimmedName = draft.calendarName.trim();
-    if (trimmedName.length === 0) {
-      setError("Enter a calendar name.");
-      return;
-    }
-    if (!isValidOptionalTimeZone(draft.timeZone)) {
-      setError("Enter a valid IANA time zone (for example America/New_York).");
-      return;
-    }
-    const patch = diffMetadataFields(baselineRef.current, draft, isCreate);
-    if (Object.keys(patch).length === 0) {
-      onSaved();
-      return;
-    }
-    submittingRef.current = true;
-    setError(null);
-    setSubmitting(true);
-    try {
-      await document.setStructuredFields(CALENDAR_DOCUMENT_KIND, patch);
-      onSaved();
-    } catch {
-      setError("Could not save calendar. Please try again.");
-    } finally {
-      submittingRef.current = false;
-      setSubmitting(false);
-    }
-  };
-
-  const disabled = !document.ready || !document.canWrite || submitting;
-
-  return (
-    <div className="calendar-modal-body" ref={bodyRef} tabIndex={-1}>
-      <MiniAppModalForm
-        onSubmit={(event) => {
-          void handleSubmit(event);
-        }}
-      >
-        <div className="calendar-modal-header">
-          <h2 id={titleId}>{title}</h2>
-          {titleAction ?? null}
-        </div>
-        <CalendarMetadataFields
-          disabled={disabled}
-          draft={draft}
-          folderSlot={folderSlot}
-          idPrefix={idPrefix}
-          onPatch={(patch) => {
-            setDraft((current) => ({ ...current, ...patch }));
-            setError(null);
-          }}
-        />
-        {error ? (
-          <p className="calendar-event-form-error" role="alert">
-            {error}
-          </p>
-        ) : null}
-        <MiniAppActions>
-          <MiniAppButton disabled={submitting} onClick={onCancel} type="button">
-            Cancel
-          </MiniAppButton>
-          <MiniAppButton disabled={disabled} loading={submitting} type="submit">
-            {submitLabel}
-          </MiniAppButton>
-        </MiniAppActions>
-      </MiniAppModalForm>
-    </div>
-  );
+  const { canWrite, ready, setStructuredFields } = document;
+  useEffect(() => {
+    onWriterChange(folderId, {
+      canWrite,
+      ready,
+      savePatch: (patch) =>
+        setStructuredFields(CALENDAR_DOCUMENT_KIND, patch).then(() => {}),
+    });
+  }, [canWrite, folderId, onWriterChange, ready, setStructuredFields]);
+  return null;
 }
 
 function CalendarCreateModal(params: {
   readonly defaultFolderId: string | null;
+  readonly dispatchModal: Dispatch<CalendarModalEvent>;
   readonly folderOptions: ReadonlyArray<ContainerSelectOption>;
-  readonly onClose: () => void;
+  readonly phase: CalendarWritableModalPhase;
 }) {
-  const { defaultFolderId, folderOptions, onClose } = params;
+  const { defaultFolderId, dispatchModal, folderOptions, phase } = params;
   const folderSelectId = useId();
-  const [localId] = useState<string>(() => crypto.randomUUID());
+  const panelRef = useRef<HTMLDivElement>(null);
+  const localIdsByFolderRef = useRef<Map<string, string>>(new Map());
   const [folderId, setFolderId] = useState<string>(
     () => defaultFolderId ?? folderOptions[0]?.id ?? "",
   );
+  const [targetWriter, setTargetWriter] = useState<{
+    readonly folderId: string;
+    readonly writer: CalendarMetadataWriter;
+  } | null>(null);
+
+  const handleWriterChange = useCallback(
+    (targetFolderId: string, writer: CalendarMetadataWriter) => {
+      setTargetWriter({ folderId: targetFolderId, writer });
+    },
+    [],
+  );
+
+  useModalEscapeAndFocusRestore(() => {
+    dispatchModal({ type: "close" });
+  }, panelRef);
 
   const selectedFolderId =
     folderOptions.find((option) => option.id === folderId)?.id ??
@@ -257,10 +92,20 @@ function CalendarCreateModal(params: {
     folderOptions[0]?.id;
   if (!selectedFolderId) return null;
 
+  let localId = localIdsByFolderRef.current.get(selectedFolderId);
+  if (!localId) {
+    localId = crypto.randomUUID();
+    localIdsByFolderRef.current.set(selectedFolderId, localId);
+  }
+
+  const activeWriter =
+    targetWriter?.folderId === selectedFolderId ? targetWriter.writer : null;
+
   const folderSlot = (
     <label className="calendar-event-form-field" htmlFor={folderSelectId}>
       <span>Folder</span>
       <MiniAppSelect
+        disabled={phase === "saving"}
         id={folderSelectId}
         onChange={(event) => setFolderId(event.target.value)}
         value={selectedFolderId}
@@ -283,13 +128,20 @@ function CalendarCreateModal(params: {
         aria-modal="true"
         role="dialog"
       >
-        <DocumentsProvider
-          key={localId}
-          containerId={selectedFolderId}
-          initialDocumentKind={CALENDAR_DOCUMENT_KIND}
-          localId={localId}
-        >
-          <CalendarMetadataFormInsideProvider
+        <div className="calendar-modal-body" ref={panelRef} tabIndex={-1}>
+          <DocumentsProvider
+            key={localId}
+            containerId={selectedFolderId}
+            initialDocumentKind={CALENDAR_DOCUMENT_KIND}
+            localId={localId}
+          >
+            <CalendarMetadataTargetBridge
+              folderId={selectedFolderId}
+              onWriterChange={handleWriterChange}
+            />
+          </DocumentsProvider>
+          <CalendarMetadataForm
+            dispatchModal={dispatchModal}
             folderSlot={folderSlot}
             initialDraft={{
               calendarName: "",
@@ -298,23 +150,85 @@ function CalendarCreateModal(params: {
               timeZone: "",
             }}
             isCreate
-            onCancel={onClose}
-            onSaved={onClose}
+            phase={phase}
             submitLabel="Create Calendar"
             title={CALENDAR_LABELS.createCalendarAction}
+            writer={activeWriter}
           />
-        </DocumentsProvider>
+        </div>
       </MiniAppModalPanel>
     </MiniAppModalBackdrop>
   );
 }
 
-function CalendarEditModal(params: {
-  readonly onClose: () => void;
+function CalendarEditFormInsideProvider(params: {
+  readonly dispatchModal: Dispatch<CalendarModalEvent>;
   readonly onOpenInExplorer: (containerId: string, localId: string) => void;
+  readonly phase: CalendarWritableModalPhase;
   readonly source: CalendarSourceRow;
 }) {
-  const { onClose, onOpenInExplorer, source } = params;
+  const { dispatchModal, onOpenInExplorer, phase, source } = params;
+  const document = useDocument();
+
+  if (!document.ready) {
+    return <p className="calendar-modal-loading">Loading calendar…</p>;
+  }
+
+  const live = readCalendarFieldValues(document.structuredFields);
+  const writer: CalendarMetadataWriter = {
+    canWrite: document.canWrite,
+    ready: document.ready,
+    savePatch: (patch) =>
+      document
+        .setStructuredFields(CALENDAR_DOCUMENT_KIND, patch)
+        .then(() => {}),
+  };
+
+  return (
+    <CalendarMetadataForm
+      dispatchModal={dispatchModal}
+      initialDraft={{
+        calendarName: live.calendarName,
+        color: resolveCalendarColorId(live.color),
+        description: live.description,
+        timeZone: live.timeZone,
+      }}
+      isCreate={false}
+      phase={phase}
+      submitLabel="Save Calendar"
+      title={CALENDAR_LABELS.editCalendarAction}
+      titleAction={
+        <MiniAppButton
+          disabled={phase === "saving"}
+          onClick={() => {
+            dispatchModal({ type: "close" });
+            onOpenInExplorer(source.containerId, source.localId);
+          }}
+          type="button"
+          variant="ghost"
+          withIcon
+        >
+          <ArrowSquareOutIcon aria-hidden size={14} />
+          {CALENDAR_LABELS.openInExplorer}
+        </MiniAppButton>
+      }
+      writer={writer}
+    />
+  );
+}
+
+function CalendarEditModal(params: {
+  readonly dispatchModal: Dispatch<CalendarModalEvent>;
+  readonly onOpenInExplorer: (containerId: string, localId: string) => void;
+  readonly phase: CalendarWritableModalPhase;
+  readonly source: CalendarSourceRow;
+}) {
+  const { dispatchModal, onOpenInExplorer, phase, source } = params;
+  const panelRef = useRef<HTMLDivElement>(null);
+
+  useModalEscapeAndFocusRestore(() => {
+    dispatchModal({ type: "close" });
+  }, panelRef);
 
   return (
     <MiniAppModalBackdrop role="presentation">
@@ -323,43 +237,24 @@ function CalendarEditModal(params: {
         aria-modal="true"
         role="dialog"
       >
-        <DocumentsProvider
-          key={source.localId}
-          containerId={source.containerId}
-          {...(source.documentId === null
-            ? {}
-            : { documentId: source.documentId })}
-          initialDocumentKind={CALENDAR_DOCUMENT_KIND}
-          localId={source.localId}
-        >
-          <CalendarMetadataFormInsideProvider
-            initialDraft={{
-              calendarName: source.title,
-              color: resolveCalendarColorId(source.color),
-              description: source.description ?? "",
-              timeZone: source.timeZone ?? "",
-            }}
-            isCreate={false}
-            onCancel={onClose}
-            onSaved={onClose}
-            submitLabel="Save Calendar"
-            title={CALENDAR_LABELS.editCalendarAction}
-            titleAction={
-              <MiniAppButton
-                onClick={() => {
-                  onClose();
-                  onOpenInExplorer(source.containerId, source.localId);
-                }}
-                type="button"
-                variant="ghost"
-                withIcon
-              >
-                <ArrowSquareOutIcon aria-hidden size={14} />
-                {CALENDAR_LABELS.openInExplorer}
-              </MiniAppButton>
-            }
-          />
-        </DocumentsProvider>
+        <div className="calendar-modal-body" ref={panelRef} tabIndex={-1}>
+          <DocumentsProvider
+            key={source.localId}
+            containerId={source.containerId}
+            {...(source.documentId === null
+              ? {}
+              : { documentId: source.documentId })}
+            initialDocumentKind={CALENDAR_DOCUMENT_KIND}
+            localId={source.localId}
+          >
+            <CalendarEditFormInsideProvider
+              dispatchModal={dispatchModal}
+              onOpenInExplorer={onOpenInExplorer}
+              phase={phase}
+              source={source}
+            />
+          </DocumentsProvider>
+        </div>
       </MiniAppModalPanel>
     </MiniAppModalBackdrop>
   );
@@ -367,27 +262,34 @@ function CalendarEditModal(params: {
 
 export function CalendarManageModalHost(params: {
   readonly defaultFolderId: string | null;
+  readonly dispatchModal: Dispatch<CalendarModalEvent>;
   readonly folderOptions: ReadonlyArray<ContainerSelectOption>;
   readonly modal: CalendarModalState;
-  readonly onClose: () => void;
   readonly onOpenInExplorer: (containerId: string, localId: string) => void;
 }) {
-  const { defaultFolderId, folderOptions, modal, onClose, onOpenInExplorer } =
-    params;
+  const {
+    defaultFolderId,
+    dispatchModal,
+    folderOptions,
+    modal,
+    onOpenInExplorer,
+  } = params;
   if (modal.status === "creating-calendar") {
     return (
       <CalendarCreateModal
         defaultFolderId={defaultFolderId}
+        dispatchModal={dispatchModal}
         folderOptions={folderOptions}
-        onClose={onClose}
+        phase={modal.phase}
       />
     );
   }
   if (modal.status === "editing-calendar") {
     return (
       <CalendarEditModal
-        onClose={onClose}
+        dispatchModal={dispatchModal}
         onOpenInExplorer={onOpenInExplorer}
+        phase={modal.phase}
         source={modal.source}
       />
     );

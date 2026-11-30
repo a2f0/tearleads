@@ -1,14 +1,13 @@
 import {
   type DocumentSearchBackfillProgress,
-  type DocumentSearchBackfillStatus,
   subscribeToPersistedDocuments,
 } from "@tearleads/client-sdk";
-import { type Dispatch, useEffect, useReducer, useState } from "react";
+import { useEffect, useReducer, useState } from "react";
 import {
   useTearleads,
   useTearleadsRuntime,
 } from "../../../providers/sdk/TearleadsProvider";
-import { unknownErrorMessage } from "../../../utils/unknownErrorMessage";
+import { createIncrementalIndexSyncRunner } from "./createIncrementalIndexSyncRunner";
 import {
   INITIAL_SEARCH_BACKFILL_PROGRESS_THROTTLE_STATE,
   type SearchBackfillProgressThrottleEffect,
@@ -18,23 +17,11 @@ import {
 } from "./searchBackfillThrottleMachine";
 import {
   INITIAL_SEARCH_BACKFILL_STATE,
-  type SearchBackfillEvent,
   type SearchBackfillState,
   transitionSearchBackfillState,
 } from "./searchQueryMachine";
 
 const BACKFILL_PROGRESS_REFRESH_INTERVAL_MS = 500;
-
-interface IncrementalSyncRunnerParams {
-  readonly bumpProgressRefresh: () => void;
-  readonly bumpRefresh: () => void;
-  readonly containerContents: ReturnType<
-    typeof useTearleads
-  >["containerContents"];
-  readonly dispatchBackfill: Dispatch<SearchBackfillEvent>;
-  readonly logError: (message: string, error: unknown) => void;
-  readonly signal: AbortSignal;
-}
 
 function createBackfillProgressRefresher(params: {
   readonly bumpProgressRefresh: () => void;
@@ -99,124 +86,6 @@ function createBackfillProgressRefresher(params: {
   };
 }
 
-function handleSyncResult(params: {
-  readonly bumpRefresh: () => void;
-  readonly dispatchBackfill: Dispatch<SearchBackfillEvent>;
-  readonly forceRefresh: boolean;
-  readonly reportProgress: boolean;
-  readonly status: DocumentSearchBackfillStatus;
-}): void {
-  if (params.status.aborted) {
-    if (params.reportProgress) {
-      params.dispatchBackfill({ type: "reset" });
-    }
-    return;
-  }
-  params.dispatchBackfill({
-    indexedCount: params.status.indexedCount,
-    totalCount: params.status.totalCount,
-    type: "complete",
-  });
-  if (params.forceRefresh || params.status.indexedThisRun > 0) {
-    params.bumpRefresh();
-  }
-}
-
-function createIncrementalSearchSyncRunner(
-  params: IncrementalSyncRunnerParams,
-): {
-  readonly dispose: () => void;
-  readonly schedule: (options: {
-    readonly forceRefresh: boolean;
-    readonly reportProgress: boolean;
-  }) => void;
-} {
-  let active = true;
-  let inFlight = false;
-  let pendingSync: { forceRefresh: boolean } | null = null;
-  const progressRefresher = createBackfillProgressRefresher({
-    bumpProgressRefresh: params.bumpProgressRefresh,
-    intervalMs: BACKFILL_PROGRESS_REFRESH_INTERVAL_MS,
-    isActive: () => active,
-  });
-
-  const schedule = (options: {
-    readonly forceRefresh: boolean;
-    readonly reportProgress: boolean;
-  }): void => {
-    if (!active) {
-      return;
-    }
-    if (inFlight) {
-      pendingSync = {
-        forceRefresh:
-          (pendingSync?.forceRefresh ?? false) || options.forceRefresh,
-      };
-      return;
-    }
-    inFlight = true;
-    progressRefresher.reset();
-    void params.containerContents
-      .ensureDocumentSearchIndex({
-        ...(options.reportProgress
-          ? {
-              onProgress: (progress) => {
-                if (active) {
-                  params.dispatchBackfill({
-                    indexedCount: progress.indexedCount,
-                    totalCount: progress.totalCount,
-                    type: "progress",
-                  });
-                  progressRefresher.notifyProgress(progress);
-                }
-              },
-            }
-          : {}),
-        signal: params.signal,
-      })
-      .then((status) => {
-        if (!active) {
-          return;
-        }
-        handleSyncResult({
-          bumpRefresh: params.bumpRefresh,
-          dispatchBackfill: params.dispatchBackfill,
-          forceRefresh: options.forceRefresh,
-          reportProgress: options.reportProgress,
-          status,
-        });
-      })
-      .catch((error) => {
-        if (active) {
-          params.logError("Search: failed to backfill document index.", error);
-          params.dispatchBackfill({
-            message: unknownErrorMessage(error),
-            type: "fail",
-          });
-        }
-      })
-      .finally(() => {
-        progressRefresher.reset();
-        inFlight = false;
-        if (!active || !pendingSync) {
-          return;
-        }
-        const next = pendingSync;
-        pendingSync = null;
-        schedule({ forceRefresh: next.forceRefresh, reportProgress: false });
-      });
-  };
-
-  return {
-    dispose: () => {
-      active = false;
-      pendingSync = null;
-      progressRefresher.reset();
-    },
-    schedule,
-  };
-}
-
 /**
  * Lazily ensure and incrementally sync the encrypted FTS5 search index for the
  * active database scope, and bump `refreshRevision` whenever initial backfill,
@@ -245,16 +114,28 @@ export function useSearchIndexBackfill(): {
       return;
     }
 
+    let active = true;
     const controller = new AbortController();
-    const runner = createIncrementalSearchSyncRunner({
+    const progressRefresher = createBackfillProgressRefresher({
       bumpProgressRefresh: () =>
         setProgressRefreshRevision((value) => value + 1),
-      bumpRefresh: () => setRefreshRevision((value) => value + 1),
-      containerContents: tearleads.containerContents,
-      dispatchBackfill,
-      logError: (message, error) => appData.util.logError(message, error),
-      signal: controller.signal,
+      intervalMs: BACKFILL_PROGRESS_REFRESH_INTERVAL_MS,
+      isActive: () => active,
     });
+    const runner =
+      createIncrementalIndexSyncRunner<DocumentSearchBackfillProgress>({
+        bumpRefresh: () => setRefreshRevision((value) => value + 1),
+        dispatchBackfill,
+        ensureIndex: (options) =>
+          tearleads.containerContents.ensureDocumentSearchIndex(options),
+        errorLogMessage: "Search: failed to backfill document index.",
+        logError: (message, error) => appData.util.logError(message, error),
+        onBeforeRun: () => progressRefresher.reset(),
+        onDispose: () => progressRefresher.reset(),
+        onProgress: (progress) => progressRefresher.notifyProgress(progress),
+        onRunSettled: () => progressRefresher.reset(),
+        signal: controller.signal,
+      });
 
     runner.schedule({ forceRefresh: false, reportProgress: true });
 
@@ -268,6 +149,7 @@ export function useSearchIndexBackfill(): {
     window.addEventListener("focus", handleWindowFocus);
 
     return () => {
+      active = false;
       runner.dispose();
       unsubscribe();
       window.removeEventListener("focus", handleWindowFocus);

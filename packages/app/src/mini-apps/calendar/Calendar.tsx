@@ -130,6 +130,15 @@ function CalendarStatusBanner({
       </MiniAppStatus>
     );
   }
+  if (queryState.unhydratedDocumentCount > 0) {
+    const count = queryState.unhydratedDocumentCount;
+    return (
+      <MiniAppStatus as="span">
+        {count} {count === 1 ? "document is" : "documents are"} still
+        downloading; some dates may appear once synced.
+      </MiniAppStatus>
+    );
+  }
   return null;
 }
 
@@ -318,14 +327,10 @@ function CalendarContent() {
     [dispatchModal, sourcesByLocalId],
   );
 
-  const closeModal = useCallback(
-    () => dispatchModal({ type: "close" }),
-    [dispatchModal],
-  );
-
   useCalendarChromeActions({
     canCreateCalendar,
     hasWritableCalendar,
+    modalOpen: modal.status !== "closed",
     onCreateCalendar: openCreateCalendar,
     onCreateEvent: openCreateEvent,
   });
@@ -367,16 +372,16 @@ function CalendarContent() {
         />
       </MiniAppPanel>
       <CalendarEventModalHost
+        dispatchModal={dispatchModal}
         modal={controller.modal}
-        onClose={closeModal}
         onOpenInExplorer={controller.openDocumentInExplorer}
         writableCalendars={controller.writableCalendars}
       />
       <CalendarManageModalHost
         defaultFolderId={controller.defaultFolderId}
+        dispatchModal={dispatchModal}
         folderOptions={controller.writableFolderOptions}
         modal={controller.modal}
-        onClose={closeModal}
         onOpenInExplorer={controller.openDocumentInExplorer}
       />
     </MiniAppRoot>
