@@ -381,6 +381,8 @@ export function parseHydrationSection(
     return {
       folders: requireFiniteNumber(row, "folders", path),
       documents: requireFiniteNumber(row, "documents", path),
+      fanout: requireFiniteNumber(row, "fanout", path),
+      latencyMs: requireFiniteNumber(row, "latencyMs", path),
       medianRequests: requireFiniteNumber(row, "medianRequests", path),
       medianSerialRequests: requireFiniteNumber(
         row,

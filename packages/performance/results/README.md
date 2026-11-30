@@ -75,7 +75,7 @@ Baseline `e32782213` -> Latest `e32782213` (1 checkpoint recorded).
 | Baselines | Baseline first-unlink PG statements | 99 stmts | 99 stmts | — | baseline |
 | Hydration | Cold folder pull requests | 179 reqs | 179 reqs | — | baseline |
 | Hydration | Cold folder pull serial requests | 57 reqs | 57 reqs | — | baseline |
-| Hydration | Cold folder pull wall time (300ms RTT) | 24,203.5 ms | 24,203.5 ms | — | baseline |
+| Hydration | Cold folder pull wall time | 24,203.5 ms | 24,203.5 ms | — | baseline |
 | Hydration | Cold folder pull HTTP response bytes | 2,453,317 B | 2,453,317 B | — | baseline |
 | Hydration | Cold folder pull PG statements | 3,940.5 stmts | 3,940.5 stmts | — | baseline |
 | Hydration | Cold folder pull PG bytes returned | 31,209,287 B | 31,209,287 B | — | baseline |

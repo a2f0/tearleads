@@ -169,7 +169,7 @@ nothing for half a second.
 | `totalMs` | From building the SDK until every sync lane was idle |
 | `http` | Requests on the wire with request and response body bytes per route, from the counting proxy |
 | `database` | PostgreSQL traffic through the counting proxy, as in the realtime probes |
-| `apiSql` | In-process ORM statement, transaction, lock-hold, pure-repeat, and per-route attribution |
+| `apiSql` | With `--statements`: in-process ORM statement, transaction, lock-hold, pure-repeat, and per-route attribution |
 | `localSql` | The device's SQLite statement count, top normalized queries, mutation-lock holds, and `EXPLAIN QUERY PLAN` scan/temp-B-tree warnings |
 
 The summary gives medians per size and `requestsPerFolder`, the median

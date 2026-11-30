@@ -237,7 +237,7 @@ export const probeMetricDescriptors: readonly MetricDescriptor[] = [
   {
     key: "hydration.coldPull.totalMs",
     dimension: "Hydration",
-    label: "Cold folder pull wall time (300ms RTT)",
+    label: "Cold folder pull wall time",
     unit: "ms",
     direction: "lower-is-better",
     noiseThresholdPct: 3,

@@ -2,7 +2,7 @@
 
 Structured longitudinal performance snapshots capturing schema, wire, API DB,
 client SQLite, query plan, multi-party scenario, and scaling probe metrics
-across greenfield optimization PRs. Started 2026-11-30T20:44:16.489Z.
+across greenfield optimization PRs. Started 2026-11-30T21:28:04.112Z.
 
 ## Checkpoints
 
@@ -53,7 +53,7 @@ across greenfield optimization PRs. Started 2026-11-30T20:44:16.489Z.
 | Baselines | Baseline first-unlink PG statements | 99 stmts | 99 stmts | — | baseline |
 | Hydration | Cold folder pull requests | 179 reqs | 179 reqs | — | baseline |
 | Hydration | Cold folder pull serial requests | 57 reqs | 57 reqs | — | baseline |
-| Hydration | Cold folder pull wall time (300ms RTT) | 24,203.5 ms | 24,203.5 ms | — | baseline |
+| Hydration | Cold folder pull wall time | 24,203.5 ms | 24,203.5 ms | — | baseline |
 | Hydration | Cold folder pull HTTP response bytes | 2,453,317 B | 2,453,317 B | — | baseline |
 | Hydration | Cold folder pull PG statements | 3,940.5 stmts | 3,940.5 stmts | — | baseline |
 | Hydration | Cold folder pull PG bytes returned | 31,209,287 B | 31,209,287 B | — | baseline |
@@ -144,6 +144,6 @@ across greenfield optimization PRs. Started 2026-11-30T20:44:16.489Z.
 
 ## Latest Cold Hydration Scaling
 
-| Folders | Docs | Reqs | Serial | Total ms | List ms | Metadata ms | Resp B | PG Stmts | PG B | Local SQL |
-| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| 54 | 0 | 179 | 57 | 24,203.5 | 11,564 | 11,955 | 2,453,317 | 3,940.5 | 31,209,287 | 8,163 |
+| Folders | Docs | Latency ms | Reqs | Serial | Total ms | List ms | Metadata ms | Resp B | PG Stmts | PG B | Local SQL |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 54 | 0 | 300 | 179 | 57 | 24,203.5 | 11,564 | 11,955 | 2,453,317 | 3,940.5 | 31,209,287 | 8,163 |

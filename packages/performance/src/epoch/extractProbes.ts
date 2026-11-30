@@ -308,6 +308,12 @@ export async function extractHydrationMetrics(
   path: string,
 ): Promise<readonly EpochHydrationRow[]> {
   const summary = await readCompleteProbeSummary(path, "cold-folder-hydration");
+  const parsed: unknown = JSON.parse(await readFile(path, "utf8"));
+  const optionsObj = isObject(parsed)
+    ? requireObject(Reflect.get(parsed, "options"), `${path} options`)
+    : {};
+  const fanout = requireFiniteNumber(optionsObj, "fanout", path);
+  const latencyMs = requireFiniteNumber(optionsObj, "latencyMs", path);
   const measurements = await readProbeMeasurements(path);
   return summary.map((row) => {
     const folders = requireFiniteNumber(row, "folders", path);
@@ -327,6 +333,8 @@ export async function extractHydrationMetrics(
     return {
       folders,
       documents,
+      fanout,
+      latencyMs,
       medianRequests: requireFiniteNumber(row, "medianRequests", path),
       medianSerialRequests: requireFiniteNumber(
         row,

@@ -37,9 +37,10 @@ local. They write git-ignored reports under the measured checkout's
 the audit request authorizes both. Copy every report the audit cites into
 `measurements/`. Seeding a 10,000-folder tree takes over an hour; reuse a
 seeded scratch database with `--reuse` when one exists, and record which.
-`perf:hydration` seeds its tree on every run, without `--reuse`, and is not a
-sweep suite, so run it by hand at the same `--folders` sizes and
-`--latency-ms` before and after a change. `perf:provision` and `perf:seed`
+`perf:hydration` seeds its tree on every run, without `--reuse`; `perf:sweep`
+runs its 54-folder `--latency-ms 300` tier, and larger `--folders` or
+`--documents-per-folder` tiers can be run by hand at matching flags before and
+after a change. `perf:provision` and `perf:seed`
 create persistent accounts and `perf:database` deploys a temporary Worker on a
 deployed tier, so run them only with the user's approval; otherwise cite the
 latest result and its date.

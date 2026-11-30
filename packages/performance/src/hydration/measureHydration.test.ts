@@ -151,3 +151,70 @@ test("the summary gives medians per size and requests per folder", async () => {
     "50 folders #1, 150 requests, 100 in series, at most 4 at once, idle in 100 ms (list 20, metadata 75; 90 waiting on requests), 3500 statements, 400000 PG bytes, 7500 local statements",
   );
 });
+
+test("forwards expectedDocuments, records apiSql, and finishes apiStatements when pull fails", async () => {
+  let finished = 0;
+  const measurements: HydrationMeasurement[] = [];
+  const fakeSql = {
+    statements: 12,
+    txStatements: 10,
+    transactions: 2,
+    lockHoldStatements: 1,
+    sameKeyRepeats: 0,
+    pureReadRepeats: 0,
+    truncated: false,
+    top: [],
+    routes: [],
+  };
+  await measureHydrations({
+    account: {
+      grow: async () => undefined,
+      documents: () => 16,
+      keyPackage: async () => "k",
+    },
+    options: { folders: [12], fanout: 4, samples: 1, documentsPerFolder: 2 },
+    traffic: emptyTraffic,
+    http: emptyHttpTraffic,
+    apiStatements: () => ({
+      finish: () => {
+        finished += 1;
+        return fakeSql;
+      },
+    }),
+    pull: async (_key, expectedFolders, expectedDocuments) => {
+      expect(expectedFolders).toBe(12);
+      expect(expectedDocuments).toBe(16);
+      return outcome(12, 80, 16);
+    },
+    measured: async (m) => {
+      measurements.push(m);
+    },
+  });
+  expect(finished).toBe(1);
+  expect(measurements[0]?.apiSql).toEqual(fakeSql);
+  expect(measurements[0]?.documents).toBe(16);
+  expect(formatHydration(measurements[0] as HydrationMeasurement)).toContain(
+    "12 folders + 16 docs #1",
+  );
+
+  let failFinished = 0;
+  await expect(
+    measureHydrations({
+      account: { grow: async () => undefined, keyPackage: async () => "k" },
+      options: { folders: [12], fanout: 4, samples: 1 },
+      traffic: emptyTraffic,
+      http: emptyHttpTraffic,
+      apiStatements: () => ({
+        finish: () => {
+          failFinished += 1;
+          return fakeSql;
+        },
+      }),
+      pull: async () => {
+        throw new Error("pull failed");
+      },
+      measured: async () => undefined,
+    }),
+  ).rejects.toThrow("pull failed");
+  expect(failFinished).toBe(1);
+});

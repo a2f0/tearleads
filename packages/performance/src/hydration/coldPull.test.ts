@@ -121,6 +121,13 @@ function fakeDevice(
   script: {
     readonly login?: boolean;
     readonly nodes?: number;
+    readonly summariesByContainer?: ReadonlyMap<
+      string,
+      ReadonlyArray<{
+        readonly documentId: string | null;
+        readonly documentKind?: string;
+      }>
+    >;
     /** Errors the SDK logged during the pull. */
     readonly logged?: readonly string[];
     /** Runs when the folders are listed, to start or fail requests. */
@@ -130,7 +137,15 @@ function fakeDevice(
   } = {},
 ) {
   const timeline = createRequestTimeline();
-  const counts = { closed: 0, disposed: 0, sqlFinished: 0, idleWaits: 0 };
+  const counts = {
+    closed: 0,
+    connected: 0,
+    deviceFirstOpenedBeforeLogin: false,
+    disposed: 0,
+    idleWaits: 0,
+    loggedIn: false,
+    sqlFinished: 0,
+  };
   const attribution = {
     top: [],
     mutations: 4,
@@ -138,26 +153,48 @@ function fakeDevice(
     maxStatementsPerMutation: 9,
   };
   const nodes = Array.from({ length: script.nodes ?? 3 }, () => ({}));
+  const treeStore = {
+    updateRuntime: () => undefined,
+    getSnapshot: () => ({ ready: true, nodes }),
+    refresh: async () => {
+      timeline.begin(PROJECTION)("succeeded");
+      script.onRefresh?.(timeline);
+      return true;
+    },
+  };
   const sdk = {
     identity: { importKeyPackage: async () => undefined },
     session: {
       login: async () => {
+        counts.loggedIn = true;
         timeline.begin(VERIFY)("succeeded");
         return script.login ?? true;
       },
     },
+    events: {
+      setConnected: (connected: boolean) => {
+        if (connected) counts.connected += 1;
+      },
+    },
     organizations: { memberships: { refresh: async () => [{}] } },
+    deviceFirst: {
+      open: () => {
+        if (!counts.loggedIn) counts.deviceFirstOpenedBeforeLogin = true;
+        return {
+          containerStore: treeStore,
+          view: {
+            updateRuntime: () => undefined,
+            getSnapshot: () => ({
+              documentSummariesByContainerId:
+                script.summariesByContainer ?? new Map(),
+            }),
+          },
+        };
+      },
+    },
     containerContents: {
       workflowRuntime: () => ({}),
-      openTree: () => ({
-        updateRuntime: () => undefined,
-        getSnapshot: () => ({ ready: true, nodes }),
-        refresh: async () => {
-          timeline.begin(PROJECTION)("succeeded");
-          script.onRefresh?.(timeline);
-          return true;
-        },
-      }),
+      openTree: () => treeStore,
       documentQueries: () => ({ listPendingDownloads: async () => [] }),
     },
     dispose: () => {
@@ -219,10 +256,44 @@ test("a pull reports the device's tree, requests and local statements, then clea
   });
   expect(counts).toEqual({
     closed: 1,
+    connected: 0,
+    deviceFirstOpenedBeforeLogin: false,
     disposed: 1,
-    sqlFinished: 1,
     idleWaits: 1,
+    loggedIn: true,
+    sqlFinished: 1,
   });
+});
+
+test("a device-first pull opens before login, deduplicates notes across folders, and ignores contacts", async () => {
+  const summaries = new Map([
+    [
+      "folder-a",
+      [
+        { documentId: "note-1", documentKind: "note" },
+        { documentId: "note-2", documentKind: "note" },
+        { documentId: "self-contact", documentKind: "contact" },
+      ],
+    ],
+    [
+      "folder-b",
+      [
+        // Multi-linked note counted once; local-only null id ignored.
+        { documentId: "note-1", documentKind: "note" },
+        { documentId: "note-3", documentKind: "note" },
+        { documentId: null, documentKind: "note" },
+      ],
+    ],
+  ]);
+  const { counts, services } = fakeDevice({ summariesByContainer: summaries });
+  const outcome = await coldPull(
+    { ...pullInput, expectedDocuments: 3 },
+    services,
+  );
+  expect(outcome.folders).toBe(3);
+  expect(outcome.documents).toBe(3);
+  expect(counts.deviceFirstOpenedBeforeLogin).toBe(true);
+  expect(counts.connected).toBe(1);
 });
 
 test("a pull waits for a request still in flight when the lanes go idle", async () => {

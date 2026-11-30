@@ -243,6 +243,11 @@ function defaultWaitForIdle(sdk: Tearleads, timeoutMs: number) {
   });
 }
 
+/**
+ * Waits until every sync lane is idle and no request is in flight. A request
+ * can outlive the lanes' idle moment, and one that finishes can queue more
+ * work, so each is checked again after the other.
+ */
 async function settle(
   { sdk, timeline }: ColdDevice,
   waitForIdle: NonNullable<ColdPullServices["waitForIdle"]>,
@@ -322,11 +327,14 @@ async function pullStoreAndDocuments(
  */
 export async function coldPull(
   input: {
+    /** Where the device sends its requests: the counting proxy. */
     readonly origin: string;
+    /** The API's own origin, which the identity trusts whatever carries it. */
     readonly trustOrigin: string;
     readonly keyPackage: ExportedKeyPackage;
     readonly expectedFolders: number;
     readonly expectedDocuments?: number;
+    /** How long the pull may take; see `pullTimeoutMs`. */
     readonly timeoutMs?: number;
   },
   services: ColdPullServices = {},
@@ -396,6 +404,7 @@ export async function coldPull(
       },
     };
   } finally {
+    // A failed pull still stops the capture it started.
     if (!attribution) sqlWindow.finish();
     device?.sdk.dispose();
     local.close();

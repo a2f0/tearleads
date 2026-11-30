@@ -75,9 +75,8 @@ export async function measureHydrations<Keys>(input: {
       let apiSql: InProcessApiStatementAttribution | undefined;
       try {
         outcome = await input.pull(keyPackage, folders, expectedDocuments);
-        apiSql = apiCapture?.finish();
       } finally {
-        apiCapture?.finish();
+        apiSql = apiCapture?.finish();
       }
       await input.measured({
         ...outcome,

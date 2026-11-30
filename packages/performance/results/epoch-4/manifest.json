@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "epoch": 4,
   "title": "Greenfield Protocol, Database & Realtime Optimization Pass",
-  "startedAt": "2026-11-30T20:44:16.489Z",
+  "startedAt": "2026-11-30T21:28:04.112Z",
   "description": "Structured longitudinal performance snapshots capturing schema, wire, API DB, client SQLite, query plan, multi-party scenario, and scaling probe metrics across greenfield optimization PRs.",
   "entries": [
     {
@@ -10,12 +10,12 @@
       "seq": 0,
       "label": "Clean main baseline",
       "kind": "baseline",
-      "recordedAt": "2026-11-30T20:44:16.489Z",
+      "recordedAt": "2026-11-30T21:28:04.112Z",
       "revision": "e32782213f0f16065ce841116cd297a686e3a2d9",
       "dirty": false,
       "issues": [3497, 3498, 3499, 3500],
       "snapshotFile": "snapshots/000-baseline.json",
-      "notes": "Idle baseline at e32782213. Cross-epoch check from Epoch 3 004-final (8e1d8e757) caught a +148 scenario request (+3,659 API stmts, +4,861 SQLite stmts) and +3 rotation fresh-reader request (+530 KB PG bytes) regression introduced by #3502 concurrent 4-lane folder metadata sync re-pulling owed listing debts; 54-folder cold hydration baseline at 300ms RTT takes 24,203.5 ms, 179 requests (57 serial), 2.45 MB HTTP response, 3,940.5 PG statements, 31.21 MB PG bytes returned, and 8,163 local SQLite statements."
+      "notes": "Idle baseline measured cleanly on main at e32782213 (using perf:sweep and perf:hydration already on main at e32782213, recorded into Epoch 4 by the PR adding hydration ledger extraction). Cross-epoch check from Epoch 3 004-final (8e1d8e757) caught +148 scenario requests (+3,659 API stmts, +4,861 SQLite stmts) and +3 rotation fresh-reader requests (+530 KB PG bytes) from #3502 concurrent 4-lane folder metadata sync re-pulling owed listing debts; 54-folder cold hydration at 300ms RTT takes 24,203.5 ms, 179 requests (57 serial), 2.45 MB HTTP response, 3,940.5 PG statements, 31.21 MB PG bytes returned, and 8,163 local SQLite statements."
     }
   ]
 }

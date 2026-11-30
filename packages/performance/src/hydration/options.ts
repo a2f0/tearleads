@@ -22,6 +22,8 @@ export interface HydrationOptions {
    * >0 = full device-first folder + document pull).
    */
   readonly documentsPerFolder: number;
+  /** Capture per-route API ORM statements, transactions, and pure read repeats. */
+  readonly statements: boolean;
 }
 
 /** Registration provisions four folders; a tree needs some of its own. */
@@ -33,7 +35,7 @@ export const hydrationUsage = `Measure a new device's first pull of an account's
 
 DATABASE_URL=postgres://$USER@localhost:5432/<scratch> \\
   bun run perf:hydration [--folders 50,200] [--fanout 10] [--samples 3] \\
-    [--latency-ms 0] [--documents-per-folder 0]
+    [--latency-ms 0] [--documents-per-folder 0] [--statements]
 
 Boots the API in this process against a local scratch database and registers
 one account through the SDK. For each --folders size, the account's tree
@@ -42,9 +44,11 @@ the app creates them. With --documents-per-folder 0 (default), a new device
 pulls the folder tree as the command line does (memberships, folder listing,
 and folder metadata until sync is idle). With --documents-per-folder > 0, each
 created folder also holds that many notes and the new device opens device-first
-reconciliation until all folders and notes have downloaded. With --latency-ms,
-every request of a pull waits that long before it reaches the API. Reports are
-saved under .test_files/performance/.`;
+reconciliation until all folders and notes have downloaded. Pass --statements
+to capture per-route ORM statement attribution (off by default so timed
+wall-clock runs carry no observer overhead). With --latency-ms, every request
+of a pull waits that long before it reaches the API. Reports are saved under
+.test_files/performance/.`;
 
 interface MutableHydrationOptions {
   folders: number[];
@@ -52,6 +56,7 @@ interface MutableHydrationOptions {
   samples: number;
   latencyMs: number;
   documentsPerFolder: number;
+  statements: boolean;
 }
 
 function applyHydrationOption(
@@ -98,11 +103,16 @@ export function parseHydrationOptions(
     samples: 3,
     latencyMs: 0,
     documentsPerFolder: 0,
+    statements: false,
   };
   for (let index = 0; index < args.length; index += 1) {
     const flag = args[index];
     if (flag === "--help" || flag === "-h") return null;
     if (!flag) continue;
+    if (flag === "--statements") {
+      options.statements = true;
+      continue;
+    }
     const value = args[index + 1];
     if (value === undefined) throw new Error(`${flag} needs a value.`);
     index += 1;

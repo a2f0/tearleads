@@ -4,7 +4,7 @@
   "id": "000-baseline",
   "label": "Clean main baseline",
   "kind": "baseline",
-  "recordedAt": "2026-11-30T20:44:16.489Z",
+  "recordedAt": "2026-11-30T21:28:04.112Z",
   "revision": "e32782213f0f16065ce841116cd297a686e3a2d9",
   "dirty": false,
   "issues": [3497, 3498, 3499, 3500],
@@ -14,7 +14,7 @@
     "arch": "arm64",
     "cpu": "Apple M2 Pro"
   },
-  "notes": "Idle baseline at e32782213. Cross-epoch check from Epoch 3 004-final (8e1d8e757) caught a +148 scenario request (+3,659 API stmts, +4,861 SQLite stmts) and +3 rotation fresh-reader request (+530 KB PG bytes) regression introduced by #3502 concurrent 4-lane folder metadata sync re-pulling owed listing debts; 54-folder cold hydration baseline at 300ms RTT takes 24,203.5 ms, 179 requests (57 serial), 2.45 MB HTTP response, 3,940.5 PG statements, 31.21 MB PG bytes returned, and 8,163 local SQLite statements.",
+  "notes": "Idle baseline measured cleanly on main at e32782213 (using perf:sweep and perf:hydration already on main at e32782213, recorded into Epoch 4 by the PR adding hydration ledger extraction). Cross-epoch check from Epoch 3 004-final (8e1d8e757) caught +148 scenario requests (+3,659 API stmts, +4,861 SQLite stmts) and +3 rotation fresh-reader requests (+530 KB PG bytes) from #3502 concurrent 4-lane folder metadata sync re-pulling owed listing debts; 54-folder cold hydration at 300ms RTT takes 24,203.5 ms, 179 requests (57 serial), 2.45 MB HTTP response, 3,940.5 PG statements, 31.21 MB PG bytes returned, and 8,163 local SQLite statements.",
   "inventory": {
     "postgres": {
       "tables": 58,
@@ -882,6 +882,8 @@
     {
       "folders": 54,
       "documents": 0,
+      "fanout": 10,
+      "latencyMs": 300,
       "medianRequests": 179,
       "medianSerialRequests": 57,
       "medianTotalMs": 24203.5,

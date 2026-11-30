@@ -103,7 +103,7 @@ serial, `24,203.5 ms`, `2.45 MB` HTTP response, `3,940.5` PG statements,
   for `24 KB` HTTP; conditional `unchanged` policy reads returned `45.3 KB` for
   `<300 B` HTTP.
 - **Decisions**:
-  1. **Authorization-only policy verification (`D1`)**: Add
+  1. **Authorization-only policy verification (`E4-D1.1`)**: Add
      `verifyCurrentPrincipalPolicyAuthorization` omitting `artifactRead` so
      `loadPrincipalPoliciesForReferences`, conditional `unchanged` policy reads,
      and external `Admins` authority checks stop running the 31-column 4-way
@@ -112,16 +112,16 @@ serial, `24,203.5 ms`, `2.45 MB` HTTP response, `3,940.5` PG statements,
      selections in `loadProjectionPolicyEvidence`, and pass the already-verified
      policy into `buildPrincipalPolicyPageResponse` instead of verifying twice
      on page 1.
-  2. **Content-addressed `principal_history_progress` ciphertext elision (`D2`)**:
+  2. **Content-addressed `principal_history_progress` elision (`E4-D1.2`)**:
      Keep the live MVCC `SELECT` on `principal_history_progress` (`1,604` calls
      in sweep) so concurrent deletes or tamper are always caught, but pass the
      bounded process `ByteBudgetCache` SHA-256 digest into SQL (`CASE WHEN`
      `encode(sha256(convert_to(progress, 'UTF8')), 'hex') = $known THEN NULL`
      `ELSE progress END`), saving `~17.7 KB` per hit.
-  3. **Narrow `principal_heads` projection (`D3`)**: Add 7-column
+  3. **Narrow `principal_heads` projection (`E4-D1.3`)**: Add 7-column
      `getCurrentPrincipalHeadsFor` (`~280 B/row` vs. 22-column `~9,850 B/row`
      with ML-DSA-87 signatures and ML-KEM keys) in a single multi-type query.
-  4. **Recursive path CTE, bundle tx-cache seeding & read-only sync trim (`D4`)**:
+  4. **Recursive path CTE, bundle tx-cache & sync trim (`E4-D1.4`)**:
      Replace depth-by-depth `prefetchContainerPathRows` loops with one bounded
      `WITH RECURSIVE` CTE; seed `transactionAccessManifestBundles(tx)` in
      `getContainerPathRowsWithBundles`; skip epoch-1 `access_manifests` +
@@ -131,13 +131,13 @@ serial, `24,203.5 ms`, `2.45 MB` HTTP response, `3,940.5` PG statements,
      `POST /documents/:id/sync`; sort small `containerManifestBindingHistory`
      sets in JS (`compareCanonicalStrings`) and compare UUID watermarks natively
      to eliminate generic-plan `Sort` warnings.
-  5. **Demand-driven parent prefetch & `CROSS JOIN LATERAL` lane queries (`D5`)**:
+  5. **Demand-driven parent prefetch & `LATERAL` lane queries (`E4-D1.5`)**:
      Check parent watermarks before prefetching 8.5 KB manifest bundles in
      `listContainerParentLanes` (saving `~110 KB` on settled reloads), raise
      `listContainerDocumentLanes` access concurrency to batch size, and replace
      `L`-way `Promise.all` discovery loops with single `CROSS JOIN LATERAL`
      queries.
-  6. **Index & fresh-insert readback hygiene (`D6`)**: Drop 4 zero-caller
+  6. **Index & fresh-insert readback hygiene (`E4-D1.6`)**: Drop 4 zero-caller
      pre-`discovery_order` `*_updated_idx` PostgreSQL indexes, narrow
      `containers_org_depth_updated_idx` to `(organization_id, depth)` so
      `touchContainers` becomes HOT-eligible, and return in-memory rows after

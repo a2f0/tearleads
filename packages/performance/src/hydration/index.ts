@@ -62,7 +62,9 @@ async function main(): Promise<void> {
             options,
             traffic,
             http: httpProxy.snapshot,
-            apiStatements: () => captureInProcessApiStatements(),
+            ...(options.statements
+              ? { apiStatements: () => captureInProcessApiStatements() }
+              : {}),
             pull: (keyPackage, expectedFolders, expectedDocuments) =>
               coldPull({
                 origin: httpProxy.origin,
@@ -83,6 +85,11 @@ async function main(): Promise<void> {
             measured: async (measurement) => {
               measurements.push(measurement);
               console.log(formatHydration(measurement));
+              if (measurement.apiSql?.truncated) {
+                console.warn(
+                  `Warning: API statement capture truncated at sample #${measurement.sample} (${measurement.folders} folders).`,
+                );
+              }
               await progress();
             },
           });

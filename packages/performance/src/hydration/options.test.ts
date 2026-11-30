@@ -1,13 +1,14 @@
 import { expect, test } from "bun:test";
 import { parseHydrationOptions } from "./options";
 
-test("defaults cover two tree sizes without added latency or documents", () => {
+test("defaults cover two tree sizes without added latency, documents, or statement capture", () => {
   expect(parseHydrationOptions([])).toEqual({
     folders: [50, 200],
     fanout: 10,
     samples: 3,
     latencyMs: 0,
     documentsPerFolder: 0,
+    statements: false,
   });
   expect(parseHydrationOptions(["-h"])).toBeNull();
 });
@@ -25,6 +26,7 @@ test("flags set each option", () => {
       "300",
       "--documents-per-folder",
       "2",
+      "--statements",
     ]),
   ).toEqual({
     folders: [54, 500],
@@ -32,6 +34,7 @@ test("flags set each option", () => {
     samples: 1,
     latencyMs: 300,
     documentsPerFolder: 2,
+    statements: true,
   });
   expect(parseHydrationOptions(["--latency-ms", "0"])?.latencyMs).toBe(0);
   expect(

@@ -228,6 +228,7 @@ describe("extractInventoryMetrics and probe extractors", () => {
       JSON.stringify({
         scenario: "cold-folder-hydration",
         status: "complete",
+        options: { folders: [54], fanout: 10, samples: 2, latencyMs: 300 },
         summary: [
           {
             folders: 54,
@@ -253,6 +254,8 @@ describe("extractInventoryMetrics and probe extractors", () => {
       {
         folders: 54,
         documents: 0,
+        fanout: 10,
+        latencyMs: 300,
         medianRequests: 179,
         medianSerialRequests: 57,
         medianTotalMs: 24203.5,

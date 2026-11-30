@@ -72,7 +72,15 @@ async function growFolderTree(input: {
     );
 }
 
-async function seedFolderDocuments(input: {
+export function countSeededDocuments(
+  seededByFolder: ReadonlyMap<string, number>,
+): number {
+  let total = 0;
+  for (const count of seededByFolder.values()) total += count;
+  return total;
+}
+
+export async function seedFolderDocuments(input: {
   readonly created: readonly string[];
   readonly documentsPerFolder: number;
   readonly sdk: Tearleads;
@@ -212,9 +220,7 @@ export async function openFolderAccount(
     },
     /** Total user notes seeded into created folders so far. */
     documents(): number {
-      let total = 0;
-      for (const count of seededByFolder.values()) total += count;
-      return total;
+      return countSeededDocuments(seededByFolder);
     },
     /** Creates folders (and optional per-folder notes) until the tree holds `size` containers in all. */
     async grow(

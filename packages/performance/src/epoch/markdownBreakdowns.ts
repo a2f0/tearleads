@@ -242,6 +242,7 @@ function renderHydrationBreakdown(latest: EpochSnapshot): string[] {
       [
         "Folders",
         "Docs",
+        "Latency ms",
         "Reqs",
         "Serial",
         "Total ms",
@@ -255,6 +256,7 @@ function renderHydrationBreakdown(latest: EpochSnapshot): string[] {
       latest.hydration.map((row) => [
         fmtNum(row.folders),
         fmtNum(row.documents),
+        fmtNum(row.latencyMs),
         fmtNum(row.medianRequests),
         fmtNum(row.medianSerialRequests),
         fmtNum(row.medianTotalMs),
@@ -265,7 +267,7 @@ function renderHydrationBreakdown(latest: EpochSnapshot): string[] {
         fmtNum(row.medianPgBytesReturned),
         fmtNum(row.medianLocalStatements),
       ]),
-      [true, true, true, true, true, true, true, true, true, true, true],
+      [true, true, true, true, true, true, true, true, true, true, true, true],
     ),
   ];
 }

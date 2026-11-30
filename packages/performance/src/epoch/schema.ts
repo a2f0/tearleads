@@ -237,6 +237,8 @@ export interface EpochBaselineRow {
 export interface EpochHydrationRow {
   readonly folders: number;
   readonly documents: number;
+  readonly fanout: number;
+  readonly latencyMs: number;
   readonly medianRequests: number;
   readonly medianSerialRequests: number;
   readonly medianTotalMs: number;

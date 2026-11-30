@@ -384,4 +384,10 @@ test("pins the scenario set and the probe sizes", () => {
     suite: "inventory",
     missing: "a canary report",
   });
+  expect(planSweepSuite("hydration", {})).toEqual({
+    suite: "hydration",
+    script: "src/hydration/index.ts",
+    args: ["--folders", "54", "--samples", "2", "--latency-ms", "300"],
+    database: "tearleads_hydration_probe",
+  });
 });
