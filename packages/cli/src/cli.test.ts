@@ -352,7 +352,9 @@ test("logout removes one identity or every identity on the chosen target", async
   });
 
   expect(await runCli(["logout"], context)).toBe(0);
-  expect(await runCli(["logout", "work", "--env", "staging"], context)).toBe(0);
+  expect(
+    await runCli(["logout", "--identity", "work", "--env", "staging"], context),
+  ).toBe(0);
   expect(await runCli(["logout", "--env", "staging"], context)).toBe(0);
   expect(output.stdout).toEqual([
     "No production recovery key was saved.",
@@ -380,6 +382,56 @@ test("logout removes one identity or every identity on the chosen target", async
   ]);
   expect(keyStore.items.size).toBe(0);
   expect(keyStore.indexes.size).toBe(0);
+});
+
+test("logout reports missing keys, clears legacy single-key items, and recovers damaged indexes", async () => {
+  const { context, keyStore, output } = testContext();
+
+  // Pre-multi-identity single-key item is removed by plain logout.
+  keyStore.legacyItems.set("production", "legacy key");
+  expect(await runCli(["logout"], context)).toBe(0);
+  expect(output.stdout).toEqual([
+    "Removed the legacy production recovery key from the Keychain.",
+  ]);
+  expect(keyStore.legacyItems.size).toBe(0);
+
+  // Single-identity and --all logout report when key items were already missing.
+  await saveTestIdentity(keyStore, "production", "key a", {
+    label: "work",
+    signingFingerprint: FP_A,
+    userId: USER_A,
+  });
+  await keyStore.remove("production", FP_A);
+  output.stdout.length = 0;
+  expect(await runCli(["logout", "work"], context)).toBe(0);
+  expect(output.stdout).toEqual([
+    "Removed aaaa11112222 (work) from production (no recovery key was found in the Keychain).",
+  ]);
+
+  await saveTestIdentity(keyStore, "production", "key a", {
+    signingFingerprint: FP_A,
+    userId: USER_A,
+  });
+  await keyStore.remove("production", FP_A);
+  output.stdout.length = 0;
+  expect(await runCli(["logout", "--all"], context)).toBe(0);
+  expect(output.stdout).toEqual([
+    "Removed 1 saved production identity (no recovery keys were found in the Keychain).",
+  ]);
+
+  // Damaged index is cleared by logout --all (along with any legacy key).
+  await keyStore.saveIndex("staging", "v1.corrupted+data");
+  keyStore.legacyItems.set("staging", "legacy staging key");
+  output.stdout.length = 0;
+  expect(await runCli(["logout", "--all", "--env", "staging"], context)).toBe(
+    0,
+  );
+  expect(output.stdout).toEqual([
+    "Removed the damaged staging saved-identities index from the Keychain.",
+    "Removed the legacy staging recovery key from the Keychain.",
+  ]);
+  expect(keyStore.indexes.has("staging")).toBe(false);
+  expect(keyStore.legacyItems.has("staging")).toBe(false);
 });
 
 test("a malformed recovery key is refused before any request", async () => {

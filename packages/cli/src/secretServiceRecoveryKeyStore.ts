@@ -149,6 +149,14 @@ export function createSecretServiceRecoveryKeyStore(
         "the saved identities",
       );
     },
+    async removeLegacy(target) {
+      return removeKeyringItem(
+        secrets,
+        target,
+        { name: target, service: RECOVERY_KEY_SERVICE },
+        "the legacy recovery key",
+      );
+    },
     async save(target, signingFingerprint, recoveryKey) {
       return saveKeyringItem(
         secrets,

@@ -125,6 +125,17 @@ test("the saved-identities index is kept per target under its own service", asyn
   expect(await keychain.store.readIndex("production")).toBeNull();
 });
 
+test("removeLegacy removes a pre-multi-identity single-key item without reading it", async () => {
+  const keychain = fakeKeychain();
+  keychain.items.set(`${RECOVERY_KEY_SERVICE}\0production`, KEY);
+
+  // Greenfield: per-fingerprint read ignores legacy `-a <target>` items.
+  expect(await keychain.store.read("production", FP_A)).toBeNull();
+  expect(await keychain.store.removeLegacy("staging")).toBe(false);
+  expect(await keychain.store.removeLegacy("production")).toBe(true);
+  expect(keychain.items.has(`${RECOVERY_KEY_SERVICE}\0production`)).toBe(false);
+});
+
 test("a failed save reports macOS's reason from a throwaway probe write", async () => {
   const keychain = fakeKeychain({ locked: true });
 

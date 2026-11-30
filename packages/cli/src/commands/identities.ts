@@ -1,12 +1,11 @@
 import type { CommandInput } from "../cliContext";
-import { printable } from "../printable";
 import {
   displayPrefixLength,
   formatIdentityLine,
   formatIdentitySummary,
-  loadIdentityIndex,
-  switchActiveIdentity,
-} from "../savedIdentities";
+} from "../identityIndex";
+import { printable } from "../printable";
+import { loadIdentityIndex, switchActiveIdentity } from "../savedIdentities";
 
 /** `identities`: list saved identities for the target, marking the active one. */
 export async function listIdentities({
@@ -42,7 +41,12 @@ export async function switchIdentity({
   if (!identity) {
     throw new Error("switch needs an identity (fingerprint prefix or label).");
   }
-  const result = await switchActiveIdentity(context.keyStore, target, identity);
+  const result = await switchActiveIdentity(
+    context.keyStore,
+    target,
+    identity,
+    { dataDir: context.dataDir, waitMs: context.storeWaitMs },
+  );
   context.stdout(
     printable(
       result.changed

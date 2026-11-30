@@ -1,18 +1,23 @@
-import { expect, test } from "bun:test";
+import { afterEach, expect, test } from "bun:test";
+import { existsSync, mkdtempSync, readdirSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { testContext } from "./cli.testUtils";
 import {
-  assertLabelAvailable,
   decodeIdentityIndex,
   displayPrefixLength,
   encodeIdentityIndex,
   formatIdentityLine,
   formatIdentitySummary,
+  normalizeIdentityLabel,
+  resolveIdentitySelector,
+} from "./identityIndex";
+import {
+  assertLabelAvailable,
   loadIdentityIndex,
   loadSavedIdentity,
-  normalizeIdentityLabel,
   removeAllSavedIdentities,
   removeSavedIdentity,
-  resolveIdentitySelector,
   saveIdentity,
   switchActiveIdentity,
 } from "./savedIdentities";
@@ -23,6 +28,13 @@ const FP_C = `cccc99998888${"c".repeat(52)}`;
 const USER_A = "11111111-1111-4111-8111-111111111111";
 const USER_B = "22222222-2222-4222-8222-222222222222";
 const USER_C = "33333333-3333-4333-8333-333333333333";
+
+const createdDirs: string[] = [];
+afterEach(() => {
+  for (const directory of createdDirs.splice(0)) {
+    rmSync(directory, { force: true, recursive: true });
+  }
+});
 
 test("label normalization trims valid labels and rejects invalid ones", () => {
   expect(normalizeIdentityLabel("  Work Account  ")).toBe("Work Account");
@@ -55,7 +67,7 @@ test("index encoding round-trips labels with spaces, quotes, and Unicode", () =>
 
 test("decodeIdentityIndex rejects future versions and damaged payloads", () => {
   expect(() => decodeIdentityIndex("v2.e30", "staging")).toThrow(
-    "Saved identities for staging were written by a newer version of tearleads. Update tearleads to use them.",
+    "Saved identities for staging (com.tearleads.cli.identities / staging) were written by a newer version of tearleads. Update tearleads to use them.",
   );
   for (const damaged of [
     "not-versioned",
@@ -83,7 +95,7 @@ test("decodeIdentityIndex rejects future versions and damaged payloads", () => {
     ).toString("base64url")}`,
   ]) {
     expect(() => decodeIdentityIndex(damaged, "production")).toThrow(
-      "Saved identities for production could not be read; the stored index is damaged.",
+      "Saved identities for production could not be read; the stored index (com.tearleads.cli.identities / production) is damaged.",
     );
   }
 });
@@ -174,26 +186,30 @@ test("a failed index save rolls back a newly added recovery key", async () => {
   expect(await keyStore.read("production", FP_A)).toBe("key a");
 });
 
-test("selectors match exact labels and unique hex prefixes and reject ambiguity", () => {
+test("selectors match unique labels or prefixes and reject label/prefix collisions", () => {
   const index = {
     active: FP_A,
     identities: [
       { label: "work", signingFingerprint: FP_A, userId: USER_A },
-      { label: "aaaa", signingFingerprint: FP_B, userId: USER_B },
-      { signingFingerprint: FP_C, userId: USER_C },
+      { label: "aaaa11112222", signingFingerprint: FP_B, userId: USER_B },
+      { label: "cccc", signingFingerprint: FP_C, userId: USER_C },
     ],
   };
 
-  // Exact label wins case-insensitively, even when it looks like hex.
   expect(
     resolveIdentitySelector(index, "WORK", "production").signingFingerprint,
   ).toBe(FP_A);
+  // A label that matches the identity's own hex prefix is still unambiguous.
   expect(
-    resolveIdentitySelector(index, "AAAA", "production").signingFingerprint,
-  ).toBe(FP_B);
-  // Longer hex prefix still reaches FP_A.
+    resolveIdentitySelector(index, "CCCC", "production").signingFingerprint,
+  ).toBe(FP_C);
+  // A selector matching one identity's label AND another's prefix is refused.
+  expect(() =>
+    resolveIdentitySelector(index, "aaaa11112222", "production"),
+  ).toThrow("matches multiple saved identities on production");
+  // Longer hex prefix still uniquely selects FP_A.
   expect(
-    resolveIdentitySelector(index, "AAAA11112222", "production")
+    resolveIdentitySelector(index, "aaaa11112222a", "production")
       .signingFingerprint,
   ).toBe(FP_A);
   // Ambiguous hex prefix lists matching identities.
@@ -295,6 +311,73 @@ test("switching, loading, and removing identities keep state consistent", async 
   expect(keyStore.indexes.size).toBe(0);
 });
 
+test("missing recovery key and post-remove index failure report cleanly", async () => {
+  const { keyStore } = testContext();
+  await saveIdentity(keyStore, "production", {
+    label: "work",
+    recoveryKey: "key a",
+    signingFingerprint: FP_A,
+    userId: USER_A,
+  });
+  await saveIdentity(keyStore, "production", {
+    label: "personal",
+    recoveryKey: "key b",
+    signingFingerprint: FP_B,
+    userId: USER_B,
+  });
+
+  // Manually delete A's key item, leaving the index entry intact.
+  await keyStore.remove("production", FP_A);
+  await expect(
+    loadSavedIdentity(keyStore, "production", "work"),
+  ).rejects.toThrow(
+    "The saved recovery key for aaaa11112222 (work) on production is missing from the Keychain.",
+  );
+
+  // If saveIndex fails after remove deleted B's key, the key stays deleted and the error propagates.
+  const failingIndex = {
+    ...keyStore,
+    saveIndex: async () => {
+      throw new Error("index write failed");
+    },
+  };
+  await expect(
+    removeSavedIdentity(failingIndex, "production", "personal"),
+  ).rejects.toThrow("index write failed");
+  expect(await keyStore.read("production", FP_B)).toBeNull();
+});
+
+test("legacy single-key items and corrupted indexes are cleaned up safely", async () => {
+  const { keyStore } = testContext();
+  keyStore.legacyItems.set("production", "old single key");
+
+  // Single-identity logout when no new-format index exists clears the legacy item.
+  expect(await removeSavedIdentity(keyStore, "production")).toEqual({
+    legacyRemoved: true,
+    status: "none",
+  });
+  expect(keyStore.legacyItems.size).toBe(0);
+
+  // removeAllSavedIdentities clears a damaged index and any legacy key.
+  await keyStore.saveIndex("staging", "v1.not+valid+base64");
+  keyStore.legacyItems.set("staging", "old staging key");
+  expect(await removeAllSavedIdentities(keyStore, "staging")).toEqual({
+    corruptedIndexCleared: true,
+    legacyRemoved: true,
+    removedEntries: 0,
+    removedKeys: 0,
+  });
+  expect(keyStore.indexes.has("staging")).toBe(false);
+  expect(keyStore.legacyItems.has("staging")).toBe(false);
+
+  // A newer-version index is NOT silently deleted by removeAllSavedIdentities.
+  await keyStore.saveIndex("staging", "v2.e30");
+  await expect(removeAllSavedIdentities(keyStore, "staging")).rejects.toThrow(
+    "written by a newer version of tearleads",
+  );
+  expect(keyStore.indexes.has("staging")).toBe(true);
+});
+
 test("removeAllSavedIdentities removes every key and rolls back index on partial error", async () => {
   const { keyStore } = testContext();
   await saveIdentity(keyStore, "staging", {
@@ -307,6 +390,7 @@ test("removeAllSavedIdentities removes every key and rolls back index on partial
     signingFingerprint: FP_B,
     userId: USER_B,
   });
+  keyStore.legacyItems.set("staging", "legacy staging key");
 
   // Fail removing the second key after the first succeeds.
   const flaky = {
@@ -327,11 +411,61 @@ test("removeAllSavedIdentities removes every key and rolls back index on partial
   expect(remaining.identities.map((e) => e.signingFingerprint)).toEqual([FP_B]);
   expect(remaining.active).toBe(FP_B);
 
-  // Finishing with a working store removes the rest and deletes the index.
+  // Finishing with a working store removes the rest, the index, and the legacy key.
   expect(await removeAllSavedIdentities(keyStore, "staging")).toEqual({
+    corruptedIndexCleared: false,
+    legacyRemoved: true,
     removedEntries: 1,
     removedKeys: 1,
   });
   expect(keyStore.items.size).toBe(0);
   expect(keyStore.indexes.size).toBe(0);
+  expect(keyStore.legacyItems.size).toBe(0);
+});
+
+test("concurrent saveIdentity calls serialize and lose no entries", async () => {
+  const dataDir = mkdtempSync(join(tmpdir(), "tearleads-cli-idlock-"));
+  createdDirs.push(dataDir);
+  const { keyStore } = testContext({ dataDir });
+  // Delay readIndex slightly to expose any unserialized read-modify-write race.
+  const slowStore = {
+    ...keyStore,
+    readIndex: async (target: "production" | "staging" | "development") => {
+      await Bun.sleep(15);
+      return keyStore.readIndex(target);
+    },
+  };
+
+  await Promise.all([
+    saveIdentity(
+      slowStore,
+      "production",
+      {
+        label: "one",
+        recoveryKey: "key a",
+        signingFingerprint: FP_A,
+        userId: USER_A,
+      },
+      { dataDir },
+    ),
+    saveIdentity(
+      slowStore,
+      "production",
+      {
+        label: "two",
+        recoveryKey: "key b",
+        signingFingerprint: FP_B,
+        userId: USER_B,
+      },
+      { dataDir },
+    ),
+  ]);
+
+  const index = await loadIdentityIndex(keyStore, "production");
+  expect(
+    index.identities.map((entry) => entry.signingFingerprint).sort(),
+  ).toEqual([FP_A, FP_B]);
+  // Transient lock is cleaned up and no `<dataDir>/production` folder is created.
+  expect(readdirSync(dataDir)).toEqual([]);
+  expect(existsSync(join(dataDir, "production"))).toBe(false);
 });

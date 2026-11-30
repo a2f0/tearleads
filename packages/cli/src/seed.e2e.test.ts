@@ -133,6 +133,7 @@ test("seed uploads the pinned dataset and a fresh device can read it", async () 
       spyOn(oneTime.keyStore, "saveIndex"),
       spyOn(oneTime.keyStore, "remove"),
       spyOn(oneTime.keyStore, "removeIndex"),
+      spyOn(oneTime.keyStore, "removeLegacy"),
     ];
     const tool = documents.find((document) => document.kind === "tool");
     const file = tool?.attachments[0]?.file;

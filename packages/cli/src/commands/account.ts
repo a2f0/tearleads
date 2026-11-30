@@ -1,4 +1,5 @@
 import type { CommandInput } from "../cliContext";
+import { formatIdentitySummary, type SavedIdentity } from "../identityIndex";
 import { legalTermsAgreement } from "../legalTerms";
 import { plural } from "../plural";
 import { printable } from "../printable";
@@ -6,7 +7,6 @@ import { normalizeRecoveryKey } from "../recoveryKey";
 import { registerAccount } from "../registerAccount";
 import {
   assertLabelAvailable,
-  formatIdentitySummary,
   loadSavedIdentity,
   removeAllSavedIdentities,
   removeSavedIdentity,
@@ -17,11 +17,23 @@ import { deriveSigningFingerprint } from "../signingFingerprint";
 import type { StoreRequest } from "../storage/openStore";
 import { clearIdentityLocalData, clearLocalData } from "./storage";
 
-/** The recovery key and optional saved-identity metadata for a session. */
-export interface SessionCredential {
-  readonly expectedSigningFingerprint?: string | undefined;
-  readonly label?: string | undefined;
-  readonly recoveryKey: string;
+/** Either a one-time `--key-stdin` key or a saved identity from the store. */
+export type SessionCredential =
+  | {
+      readonly kind: "one-time";
+      readonly recoveryKey: string;
+    }
+  | {
+      readonly identity: SavedIdentity;
+      readonly kind: "saved";
+      readonly recoveryKey: string;
+    };
+
+function indexLockOptions(input: CommandInput) {
+  return {
+    dataDir: input.context.dataDir,
+    waitMs: input.context.storeWaitMs,
+  };
 }
 
 /** The API a command talks to: `--api-url`, or else the target's. */
@@ -43,6 +55,7 @@ export async function requireRecoveryKey({
 }: CommandInput): Promise<SessionCredential> {
   if (keyFromStdin) {
     return {
+      kind: "one-time",
       recoveryKey: normalizeRecoveryKey(
         await context.readRecoveryKey("Recovery key: "),
       ),
@@ -50,8 +63,8 @@ export async function requireRecoveryKey({
   }
   const resolved = await loadSavedIdentity(context.keyStore, target, identity);
   return {
-    expectedSigningFingerprint: resolved.identity.signingFingerprint,
-    label: resolved.identity.label,
+    identity: resolved.identity,
+    kind: "saved",
     recoveryKey: resolved.recoveryKey,
   };
 }
@@ -112,7 +125,10 @@ export async function withRecoveryKey<T>(
   return withSession(
     {
       apiBaseUrl: apiBaseUrl(input),
-      expectedSigningFingerprint: credential.expectedSigningFingerprint,
+      expectedSigningFingerprint:
+        credential.kind === "saved"
+          ? credential.identity.signingFingerprint
+          : undefined,
       registerShutdown: input.context.registerShutdown,
       recoveryKey: credential.recoveryKey,
       ...options,
@@ -152,12 +168,12 @@ export async function login(input: CommandInput): Promise<void> {
   const saved = await tracer.span(
     `save recovery key in ${context.keyStore.label}`,
     () =>
-      saveIdentity(context.keyStore, target, {
-        label,
-        recoveryKey,
-        signingFingerprint,
-        userId,
-      }),
+      saveIdentity(
+        context.keyStore,
+        target,
+        { label, recoveryKey, signingFingerprint, userId },
+        indexLockOptions(input),
+      ),
   );
   context.stdout(printable(`Signed in to ${target} as ${userId}.`));
   context.stdout(
@@ -199,12 +215,17 @@ export async function register(input: CommandInput): Promise<void> {
   const saved = await tracer.span(
     `save recovery key in ${context.keyStore.label}`,
     () =>
-      saveIdentity(context.keyStore, target, {
-        label,
-        recoveryKey,
-        signingFingerprint: account.signingFingerprint,
-        userId: account.userId,
-      }),
+      saveIdentity(
+        context.keyStore,
+        target,
+        {
+          label,
+          recoveryKey,
+          signingFingerprint: account.signingFingerprint,
+          userId: account.userId,
+        },
+        indexLockOptions(input),
+      ),
   );
   context.stdout(
     printable(
@@ -213,39 +234,59 @@ export async function register(input: CommandInput): Promise<void> {
   );
 }
 
-export async function logout({
-  context,
-  identity,
-  logoutAll,
-  target,
-}: CommandInput): Promise<void> {
-  if (logoutAll) {
-    const { removedEntries, removedKeys } = await removeAllSavedIdentities(
-      context.keyStore,
-      target,
+async function logoutAllIdentities(input: CommandInput): Promise<void> {
+  const { context, target } = input;
+  const result = await removeAllSavedIdentities(
+    context.keyStore,
+    target,
+    indexLockOptions(input),
+  );
+  const totalRemoved = result.removedKeys + (result.legacyRemoved ? 1 : 0);
+  if (result.corruptedIndexCleared) {
+    context.stdout(
+      `Removed the damaged ${target} saved-identities index from ${context.keyStore.label}.`,
     );
-    if (removedEntries === 0) {
-      context.stdout(`No ${target} recovery keys were saved.`);
-    } else if (removedKeys > 0) {
+    if (result.legacyRemoved) {
       context.stdout(
-        `Removed ${plural(removedKeys, `${target} recovery key`)} from ${context.keyStore.label}.`,
-      );
-    } else {
-      context.stdout(
-        `Removed ${plural(removedEntries, `saved ${target} identity`, `saved ${target} identities`)} (no recovery keys were found in ${context.keyStore.label}).`,
+        `Removed the legacy ${target} recovery key from ${context.keyStore.label}.`,
       );
     }
-    // The keys go first: a store another command is using fails this step,
-    // and that must not leave any key behind.
-    await clearLocalData(context, target, true);
+  } else if (totalRemoved > 0) {
+    context.stdout(
+      `Removed ${plural(totalRemoved, `${target} recovery key`)} from ${context.keyStore.label}.`,
+    );
+  } else if (result.removedEntries > 0) {
+    context.stdout(
+      `Removed ${plural(result.removedEntries, `saved ${target} identity`, `saved ${target} identities`)} (no recovery keys were found in ${context.keyStore.label}).`,
+    );
+  } else {
+    context.stdout(`No ${target} recovery keys were saved.`);
+  }
+  // The keys go first: a store another command is using fails this step,
+  // and that must not leave any key behind.
+  await clearLocalData(context, target, true);
+}
+
+export async function logout(input: CommandInput): Promise<void> {
+  const { context, identity, logoutAll, target } = input;
+  if (logoutAll) {
+    await logoutAllIdentities(input);
     return;
   }
-
-  const result = await removeSavedIdentity(context.keyStore, target, identity);
+  const result = await removeSavedIdentity(
+    context.keyStore,
+    target,
+    identity,
+    indexLockOptions(input),
+  );
   if (result.status === "none") {
-    context.stdout(`No ${target} recovery key was saved.`);
-    // Data left behind by an earlier, interrupted logout still goes once no
-    // saved identities remain for this target.
+    context.stdout(
+      result.legacyRemoved
+        ? `Removed the legacy ${target} recovery key from ${context.keyStore.label}.`
+        : `No ${target} recovery key was saved.`,
+    );
+    // Data left behind by an earlier, interrupted logout (or legacy login)
+    // still goes once no saved identities remain for this target.
     await clearLocalData(context, target, true);
     return;
   }
@@ -268,7 +309,6 @@ export async function logout({
     context,
     target,
     result.identity.signingFingerprint,
-    true,
   );
 }
 
@@ -276,12 +316,14 @@ export async function whoami(input: CommandInput): Promise<void> {
   // An --api-url origin is no target, so it is named alone.
   const target = input.apiUrl ?? `${input.target} (${apiBaseUrl(input)})`;
   const credential = await requireRecoveryKey(input);
+  const label =
+    credential.kind === "saved" ? credential.identity.label : undefined;
   const lines = await withRecoveryKey(
     input,
     credential,
     async ({ sdk, userId }) => [
       `target        ${target}`,
-      ...(credential.label ? [`label         ${credential.label}`] : []),
+      ...(label ? [`label         ${label}`] : []),
       `user          ${userId}`,
       `fingerprint   ${sdk.identity.signingFingerprint ?? "-"}`,
       `organization  ${sdk.session.organizationId ?? "-"}`,

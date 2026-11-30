@@ -1,6 +1,7 @@
 import type { CliContext } from "./cliContext";
+import type { SavedIdentity } from "./identityIndex";
 import { type RecoveryKeyStore, recoveryKeyAccount } from "./recoveryKeyStore";
-import { type SavedIdentity, saveIdentity } from "./savedIdentities";
+import { saveIdentity } from "./savedIdentities";
 import { deriveSigningFingerprint } from "./signingFingerprint";
 import type { TargetName } from "./targets";
 
@@ -11,21 +12,26 @@ export interface MemoryRecoveryKeyStore extends RecoveryKeyStore {
   readonly indexes: Map<TargetName, string>;
   /** Saved recovery keys, keyed by `${target}:${signingFingerprint}`. */
   readonly items: Map<string, string>;
+  /** Pre-multi-identity single-key items, keyed by target. */
+  readonly legacyItems: Map<TargetName, string>;
 }
 
 function memoryRecoveryKeyStore(): MemoryRecoveryKeyStore {
   const items = new Map<string, string>();
   const indexes = new Map<TargetName, string>();
+  const legacyItems = new Map<TargetName, string>();
   return {
     indexes,
     items,
     label: "the Keychain",
+    legacyItems,
     read: async (target, signingFingerprint) =>
       items.get(recoveryKeyAccount(target, signingFingerprint)) ?? null,
     readIndex: async (target) => indexes.get(target) ?? null,
     remove: async (target, signingFingerprint) =>
       items.delete(recoveryKeyAccount(target, signingFingerprint)),
     removeIndex: async (target) => indexes.delete(target),
+    removeLegacy: async (target) => legacyItems.delete(target),
     save: async (target, signingFingerprint, recoveryKey) => {
       items.set(recoveryKeyAccount(target, signingFingerprint), recoveryKey);
     },

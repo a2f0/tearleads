@@ -9,6 +9,8 @@ export interface RecoveryKeyStore {
   readIndex(target: TargetName): Promise<string | null>;
   remove(target: TargetName, signingFingerprint: string): Promise<boolean>;
   removeIndex(target: TargetName): Promise<boolean>;
+  /** Removes a pre-multi-identity single-key item stored under `<target>`. */
+  removeLegacy(target: TargetName): Promise<boolean>;
   save(
     target: TargetName,
     signingFingerprint: string,
@@ -157,9 +159,13 @@ async function diagnoseSaveFailure(
  * through `security -i` so the secret is read from stdin and never appears in
  * a process argument list. `security -i` reports success even when its command
  * fails, so a failed save repeats the write non-interactively with a throwaway
- * value to learn macOS's reason, then deletes that entry. The non-secret
- * saved-identities index is written directly so it is not bound by
- * `security -i`'s 4 KiB stdin line buffer.
+ * value to learn macOS's reason, then deletes that entry.
+ *
+ * The saved-identities index holds only non-secret metadata (signing
+ * fingerprints, user IDs, and local labels, never recovery keys). Writing it
+ * through `add-generic-password -w` avoids `security -i`'s 4 KiB stdin line
+ * buffer and gives direct exit codes, at the trade-off that the encoded index
+ * is briefly visible in process arguments while `security` runs.
  */
 export function createKeychainRecoveryKeyStore(
   run: CommandRunner = runCommand,
@@ -196,6 +202,14 @@ export function createKeychainRecoveryKeyStore(
         IDENTITIES_SERVICE,
         target,
         "the saved identities",
+      );
+    },
+    async removeLegacy(target) {
+      return removeKeychainItem(
+        run,
+        RECOVERY_KEY_SERVICE,
+        target,
+        "the legacy recovery key",
       );
     },
     async save(target, signingFingerprint, recoveryKey) {

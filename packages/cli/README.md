@@ -98,7 +98,9 @@ either an exact local label (case-insensitive) or a unique hex prefix of the
 signing fingerprint. `--identity` overrides the active identity for one
 command without changing which one is active. Removing the active identity
 leaves no active identity selected until you `switch` or log in again, so
-later commands never silently act on a different account.
+later commands never silently act on a different account. Keys saved by older
+single-identity versions of the CLI are not migrated; run `tearleads login`
+again, and `tearleads logout` or `logout --all` also clears any old key item.
 
 `register` creates the account a recovery key derives, the way a new app
 install does, then saves the key like `login`. Its organization is born with

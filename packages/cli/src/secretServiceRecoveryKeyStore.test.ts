@@ -98,6 +98,21 @@ test("the saved-identities index is saved, read, and removed per target", async 
   expect(await keyring.store.readIndex("production")).toBeNull();
 });
 
+test("removeLegacy removes a pre-multi-identity single-key item and checks keyring lock", async () => {
+  const keyring = fakeKeyring();
+  keyring.items.set(`${RECOVERY_KEY_SERVICE}\0production`, KEY);
+
+  expect(await keyring.store.read("production", FP_A)).toBeNull();
+  expect(await keyring.store.removeLegacy("staging")).toBe(false);
+  keyring.state.locked = true;
+  expect(await failure(keyring.store.removeLegacy("production"))).toStartWith(
+    `Could not remove the legacy recovery key from the keyring, which refused a test write (${LOCKED}).`,
+  );
+  keyring.state.locked = false;
+  expect(await keyring.store.removeLegacy("production")).toBe(true);
+  expect(keyring.items.has(`${RECOVERY_KEY_SERVICE}\0production`)).toBe(false);
+});
+
 test("a locked keyring is reported, not taken for a missing key or index", async () => {
   const keyring = fakeKeyring();
   await keyring.store.save("production", FP_A, KEY);

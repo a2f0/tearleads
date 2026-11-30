@@ -1,22 +1,25 @@
+import { lstatSync, mkdirSync } from "node:fs";
+import { join } from "node:path";
+import {
+  CorruptedIdentityIndexError,
+  decodeIdentityIndex,
+  encodeIdentityIndex,
+  formatIdentitySummary,
+  normalizeIdentityLabel,
+  resolveIdentitySelector,
+  type SavedIdentity,
+  type TargetIdentityIndex,
+} from "./identityIndex";
 import { plural } from "./plural";
 import type { RecoveryKeyStore } from "./recoveryKeyStore";
-import {
-  isSigningFingerprint,
-  SHORT_FINGERPRINT_LENGTH,
-  shortFingerprint,
-} from "./signingFingerprint";
+import { isSigningFingerprint, shortFingerprint } from "./signingFingerprint";
+import { acquireStoreLock } from "./storage/storageLock";
 import type { TargetName } from "./targets";
 
-export interface SavedIdentity {
-  readonly label?: string | undefined;
-  readonly signingFingerprint: string;
-  readonly userId: string;
-}
-
-export interface TargetIdentityIndex {
-  /** Active identity's signing fingerprint, or null when none is selected. */
-  readonly active: string | null;
-  readonly identities: readonly SavedIdentity[];
+export interface IdentityLockOptions {
+  /** Data directory hosting the transient per-target index lock, when present. */
+  readonly dataDir?: string | null | undefined;
+  readonly waitMs?: number | undefined;
 }
 
 export interface ResolvedSavedIdentity {
@@ -25,7 +28,7 @@ export interface ResolvedSavedIdentity {
 }
 
 export type RemoveIdentityResult =
-  | { readonly status: "none" }
+  | { readonly legacyRemoved: boolean; readonly status: "none" }
   | {
       readonly identity: SavedIdentity;
       readonly keyRemoved: boolean;
@@ -34,212 +37,66 @@ export type RemoveIdentityResult =
       readonly wasActive: boolean;
     };
 
-const MAX_IDENTITY_LABEL_LENGTH = 64;
-const INDEX_VERSION = 1;
-const VERSIONED_INDEX_PATTERN = /^v(\d+)\.([A-Za-z0-9_-]+)$/u;
-const HEX_PREFIX_PATTERN = /^[0-9a-f]{1,64}$/iu;
-// Control characters and bidirectional overrides are rejected in local labels.
-const UNSAFE_LABEL_CHARACTERS =
-  /[\p{Cc}\u200e\u200f\u202a-\u202e\u2066-\u2069]/u;
+export interface RemoveAllIdentitiesResult {
+  readonly corruptedIndexCleared: boolean;
+  readonly legacyRemoved: boolean;
+  readonly removedEntries: number;
+  readonly removedKeys: number;
+}
 
 const EMPTY_INDEX: TargetIdentityIndex = { active: null, identities: [] };
 
-/** Validates and trims a local identity label (`--label`). */
-export function normalizeIdentityLabel(raw: string): string {
-  const label = raw.trim();
-  if (label.length === 0) {
-    throw new Error("--label cannot be empty.");
-  }
-  if (UNSAFE_LABEL_CHARACTERS.test(label)) {
-    throw new Error("--label cannot contain control characters.");
-  }
-  if (label.length > MAX_IDENTITY_LABEL_LENGTH) {
-    throw new Error(
-      `--label must be at most ${MAX_IDENTITY_LABEL_LENGTH} characters.`,
-    );
-  }
-  if (isSigningFingerprint(label.toLowerCase())) {
-    throw new Error("--label cannot be a 64-character hex fingerprint.");
-  }
-  return label;
-}
+// Serializes same-process index mutations even when no dataDir lock exists.
+const inProcessLocks = new Map<string, Promise<void>>();
 
-/** Short label used in single-line status messages. */
-export function formatIdentitySummary(
-  identity: SavedIdentity,
-  prefixLength = SHORT_FINGERPRINT_LENGTH,
-): string {
-  const prefix = shortFingerprint(identity.signingFingerprint, prefixLength);
-  return identity.label ? `${prefix} (${identity.label})` : prefix;
-}
-
-/** Shortest fingerprint prefix (>= 12 chars) unique across `identities`. */
-export function displayPrefixLength(
-  identities: readonly SavedIdentity[],
-): number {
-  let length = SHORT_FINGERPRINT_LENGTH;
-  while (length < 64) {
-    const prefixes = new Set(
-      identities.map((entry) => entry.signingFingerprint.slice(0, length)),
-    );
-    if (prefixes.size === identities.length) return length;
-    length += 1;
+async function withProcessQueue<T>(
+  key: string,
+  work: () => Promise<T>,
+): Promise<T> {
+  const previous = inProcessLocks.get(key) ?? Promise.resolve();
+  const { promise: current, resolve: release } = Promise.withResolvers<void>();
+  const tail = previous.then(() => current);
+  inProcessLocks.set(key, tail);
+  await previous;
+  try {
+    return await work();
+  } finally {
+    release();
+    if (inProcessLocks.get(key) === tail) inProcessLocks.delete(key);
   }
-  return 64;
-}
-
-/** One line in `tearleads identities` output. */
-export function formatIdentityLine(
-  identity: SavedIdentity,
-  options: { readonly active: boolean; readonly prefixLength: number },
-): string {
-  const marker = options.active ? "*" : " ";
-  const prefix = identity.signingFingerprint.slice(0, options.prefixLength);
-  const label = identity.label ? `  ${identity.label}` : "";
-  return `${marker} ${prefix}  ${identity.userId}${label}`;
 }
 
 /**
- * Encodes the target index as versioned base64url ASCII so neither macOS
- * `security find-generic-password -w` nor Linux Secret Service alters Unicode,
- * spaces, or punctuation inside labels.
+ * Serializes index read-modify-write mutations per target: always within this
+ * process, and across processes via a transient lock file inside `dataDir`
+ * (removed on release, leaving `<dataDir>/<target>` untouched).
  */
-export function encodeIdentityIndex(index: TargetIdentityIndex): string {
-  const payload = Buffer.from(JSON.stringify(index), "utf8").toString(
-    "base64url",
-  );
-  return `v${INDEX_VERSION}.${payload}`;
-}
-
-function corruptedIndexError(target: TargetName): Error {
-  return new Error(
-    `Saved identities for ${target} could not be read; the stored index is damaged.`,
-  );
-}
-
-function parseSavedIdentity(
-  entry: unknown,
+async function withIdentityIndexLock<T>(
   target: TargetName,
-  seenFingerprints: Set<string>,
-  seenLabels: Set<string>,
-): SavedIdentity {
-  if (typeof entry !== "object" || entry === null) {
-    throw corruptedIndexError(target);
-  }
-  const signingFingerprint = Reflect.get(entry, "signingFingerprint");
-  const userId = Reflect.get(entry, "userId");
-  const rawLabel = Reflect.get(entry, "label");
-  if (
-    typeof signingFingerprint !== "string" ||
-    !isSigningFingerprint(signingFingerprint) ||
-    seenFingerprints.has(signingFingerprint) ||
-    typeof userId !== "string" ||
-    userId.trim().length === 0
-  ) {
-    throw corruptedIndexError(target);
-  }
-  seenFingerprints.add(signingFingerprint);
-  if (rawLabel === undefined) {
-    return { signingFingerprint, userId };
-  }
-  if (typeof rawLabel !== "string") {
-    throw corruptedIndexError(target);
-  }
-  let label: string;
-  try {
-    label = normalizeIdentityLabel(rawLabel);
-  } catch {
-    throw corruptedIndexError(target);
-  }
-  const lowered = label.toLowerCase();
-  if (label !== rawLabel || seenLabels.has(lowered)) {
-    throw corruptedIndexError(target);
-  }
-  seenLabels.add(lowered);
-  return { label, signingFingerprint, userId };
-}
-
-/** Parses and validates a target's encoded saved-identity index. */
-export function decodeIdentityIndex(
-  raw: string,
-  target: TargetName,
-): TargetIdentityIndex {
-  const match = VERSIONED_INDEX_PATTERN.exec(raw);
-  if (!match?.[1] || !match[2]) {
-    throw corruptedIndexError(target);
-  }
-  const version = Number(match[1]);
-  if (version > INDEX_VERSION) {
-    throw new Error(
-      `Saved identities for ${target} were written by a newer version of tearleads. Update tearleads to use them.`,
-    );
-  }
-  if (version !== INDEX_VERSION) {
-    throw corruptedIndexError(target);
-  }
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(Buffer.from(match[2], "base64url").toString("utf8"));
-  } catch {
-    throw corruptedIndexError(target);
-  }
-  if (typeof parsed !== "object" || parsed === null) {
-    throw corruptedIndexError(target);
-  }
-  const active = Reflect.get(parsed, "active");
-  const rawIdentities = Reflect.get(parsed, "identities");
-  if (
-    (active !== null && typeof active !== "string") ||
-    !Array.isArray(rawIdentities)
-  ) {
-    throw corruptedIndexError(target);
-  }
-  const seenFingerprints = new Set<string>();
-  const seenLabels = new Set<string>();
-  const identities = rawIdentities.map((entry) =>
-    parseSavedIdentity(entry, target, seenFingerprints, seenLabels),
-  );
-  if (active !== null && !seenFingerprints.has(active)) {
-    throw corruptedIndexError(target);
-  }
-  return { active, identities };
-}
-
-/** Matches a selector by exact label (case-insensitive) or unique hex prefix. */
-export function resolveIdentitySelector(
-  index: TargetIdentityIndex,
-  selector: string,
-  target: TargetName,
-): SavedIdentity {
-  const query = selector.trim();
-  if (query.length === 0) {
-    throw new Error("Identity cannot be empty.");
-  }
-  if (index.identities.length === 0) {
-    throw new Error(
-      `Not signed in to ${target}. Run \`tearleads login --env ${target}\` first.`,
-    );
-  }
-  const lowered = query.toLowerCase();
-  const byLabel = index.identities.find(
-    (entry) => entry.label?.toLowerCase() === lowered,
-  );
-  if (byLabel) return byLabel;
-  if (HEX_PREFIX_PATTERN.test(query)) {
-    const matches = index.identities.filter((entry) =>
-      entry.signingFingerprint.startsWith(lowered),
-    );
-    if (matches.length === 1 && matches[0]) return matches[0];
-    if (matches.length > 1) {
-      const prefixLength = displayPrefixLength(matches);
+  options: IdentityLockOptions | undefined,
+  work: () => Promise<T>,
+): Promise<T> {
+  const dataDir = options?.dataDir ?? null;
+  const queueKey = `${dataDir ?? ""}\0${target}`;
+  return withProcessQueue(queueKey, async () => {
+    if (dataDir === null) return work();
+    mkdirSync(dataDir, { mode: 0o700, recursive: true });
+    if (lstatSync(dataDir).isSymbolicLink()) {
       throw new Error(
-        `Identity "${query}" matches multiple saved identities on ${target}: ${matches.map((entry) => formatIdentitySummary(entry, prefixLength)).join(", ")}. Give a longer fingerprint prefix or a label.`,
+        `${dataDir} is a symbolic link; local data must be in a real directory.`,
       );
     }
-  }
-  throw new Error(
-    `No saved identity on ${target} matches "${query}". Run \`tearleads identities --env ${target}\` to see saved identities.`,
-  );
+    const lockFile = join(dataDir, `.${target}-identities.lock`);
+    const lock = await acquireStoreLock(
+      lockFile,
+      options?.waitMs === undefined ? {} : { waitMs: options.waitMs },
+    );
+    try {
+      return await work();
+    } finally {
+      lock.release();
+    }
+  });
 }
 
 /** Loads the saved-identity index for `target`; empty when none exists. */
@@ -295,46 +152,49 @@ export async function saveIdentity(
     readonly signingFingerprint: string;
     readonly userId: string;
   },
+  lockOptions?: IdentityLockOptions,
 ): Promise<SavedIdentity> {
   if (!isSigningFingerprint(input.signingFingerprint)) {
     throw new Error("A saved identity requires a valid signing fingerprint.");
   }
   const label =
     input.label === undefined ? undefined : normalizeIdentityLabel(input.label);
-  const current = await loadIdentityIndex(keyStore, target);
-  if (label !== undefined) {
-    checkLabelConflict(current, target, input.signingFingerprint, label);
-  }
-  const existing = current.identities.find(
-    (entry) => entry.signingFingerprint === input.signingFingerprint,
-  );
-  const nextLabel = label ?? existing?.label;
-  const saved: SavedIdentity = {
-    ...(nextLabel === undefined ? {} : { label: nextLabel }),
-    signingFingerprint: input.signingFingerprint,
-    userId: input.userId,
-  };
-  const nextIdentities = existing
-    ? current.identities.map((entry) =>
-        entry.signingFingerprint === input.signingFingerprint ? saved : entry,
-      )
-    : [...current.identities, saved];
-  const nextIndex: TargetIdentityIndex = {
-    active: input.signingFingerprint,
-    identities: nextIdentities,
-  };
-  await keyStore.save(target, input.signingFingerprint, input.recoveryKey);
-  try {
-    await keyStore.saveIndex(target, encodeIdentityIndex(nextIndex));
-  } catch (error) {
-    if (!existing) {
-      await keyStore
-        .remove(target, input.signingFingerprint)
-        .catch(() => undefined);
+  return withIdentityIndexLock(target, lockOptions, async () => {
+    const current = await loadIdentityIndex(keyStore, target);
+    if (label !== undefined) {
+      checkLabelConflict(current, target, input.signingFingerprint, label);
     }
-    throw error;
-  }
-  return saved;
+    const existing = current.identities.find(
+      (entry) => entry.signingFingerprint === input.signingFingerprint,
+    );
+    const nextLabel = label ?? existing?.label;
+    const saved: SavedIdentity = {
+      ...(nextLabel === undefined ? {} : { label: nextLabel }),
+      signingFingerprint: input.signingFingerprint,
+      userId: input.userId,
+    };
+    const nextIdentities = existing
+      ? current.identities.map((entry) =>
+          entry.signingFingerprint === input.signingFingerprint ? saved : entry,
+        )
+      : [...current.identities, saved];
+    const nextIndex: TargetIdentityIndex = {
+      active: input.signingFingerprint,
+      identities: nextIdentities,
+    };
+    await keyStore.save(target, input.signingFingerprint, input.recoveryKey);
+    try {
+      await keyStore.saveIndex(target, encodeIdentityIndex(nextIndex));
+    } catch (error) {
+      if (!existing) {
+        await keyStore
+          .remove(target, input.signingFingerprint)
+          .catch(() => undefined);
+      }
+      throw error;
+    }
+    return saved;
+  });
 }
 
 /** Switches the active saved identity for `target`. */
@@ -342,20 +202,23 @@ export async function switchActiveIdentity(
   keyStore: RecoveryKeyStore,
   target: TargetName,
   selector: string,
+  lockOptions?: IdentityLockOptions,
 ): Promise<{ readonly changed: boolean; readonly identity: SavedIdentity }> {
-  const index = await loadIdentityIndex(keyStore, target);
-  const identity = resolveIdentitySelector(index, selector, target);
-  if (index.active === identity.signingFingerprint) {
-    return { changed: false, identity };
-  }
-  await keyStore.saveIndex(
-    target,
-    encodeIdentityIndex({
-      active: identity.signingFingerprint,
-      identities: index.identities,
-    }),
-  );
-  return { changed: true, identity };
+  return withIdentityIndexLock(target, lockOptions, async () => {
+    const index = await loadIdentityIndex(keyStore, target);
+    const identity = resolveIdentitySelector(index, selector, target);
+    if (index.active === identity.signingFingerprint) {
+      return { changed: false, identity };
+    }
+    await keyStore.saveIndex(
+      target,
+      encodeIdentityIndex({
+        active: identity.signingFingerprint,
+        identities: index.identities,
+      }),
+    );
+    return { changed: true, identity };
+  });
 }
 
 /** Loads the active saved identity, or the one named by `selector`. */
@@ -380,7 +243,7 @@ export async function loadSavedIdentity(
     const active = index.identities.find(
       (entry) => entry.signingFingerprint === index.active,
     );
-    if (!active) throw corruptedIndexError(target);
+    if (!active) throw new CorruptedIdentityIndexError(target);
     identity = active;
   }
   const recoveryKey = await keyStore.read(target, identity.signingFingerprint);
@@ -395,66 +258,69 @@ export async function loadSavedIdentity(
 /**
  * Removes one saved identity's recovery key and updates the target's index.
  * Removing the active identity leaves no active identity until the user picks
- * another, so commands never silently act on a different account.
+ * another, so commands never silently act on a different account. When no
+ * multi-identity entries exist and no selector was given, also deletes any
+ * legacy single-key item stored under `<target>`.
  */
 export async function removeSavedIdentity(
   keyStore: RecoveryKeyStore,
   target: TargetName,
   selector?: string,
+  lockOptions?: IdentityLockOptions,
 ): Promise<RemoveIdentityResult> {
-  const index = await loadIdentityIndex(keyStore, target);
-  let targetIdentity: SavedIdentity;
-  if (selector !== undefined) {
-    targetIdentity = resolveIdentitySelector(index, selector, target);
-  } else if (index.identities.length === 0) {
-    return { status: "none" };
-  } else if (index.active === null) {
-    throw new Error(
-      `No active identity for ${target} (${plural(index.identities.length, "saved identity", "saved identities")}). Pass an identity to log out, or use --all to remove every saved identity.`,
-    );
-  } else {
-    const active = index.identities.find(
-      (entry) => entry.signingFingerprint === index.active,
-    );
-    if (!active) throw corruptedIndexError(target);
-    targetIdentity = active;
-  }
-  const keyRemoved = await keyStore.remove(
-    target,
-    targetIdentity.signingFingerprint,
-  );
-  const remaining = index.identities.filter(
-    (entry) => entry.signingFingerprint !== targetIdentity.signingFingerprint,
-  );
-  const wasActive = index.active === targetIdentity.signingFingerprint;
-  if (remaining.length === 0) {
-    await keyStore.removeIndex(target);
-  } else {
-    await keyStore.saveIndex(
+  return withIdentityIndexLock(target, lockOptions, async () => {
+    const index = await loadIdentityIndex(keyStore, target);
+    let targetIdentity: SavedIdentity;
+    if (selector !== undefined) {
+      targetIdentity = resolveIdentitySelector(index, selector, target);
+    } else if (index.identities.length === 0) {
+      const legacyRemoved = await keyStore.removeLegacy(target);
+      return { legacyRemoved, status: "none" };
+    } else if (index.active === null) {
+      throw new Error(
+        `No active identity for ${target} (${plural(index.identities.length, "saved identity", "saved identities")}). Pass an identity to log out, or use --all to remove every saved identity.`,
+      );
+    } else {
+      const active = index.identities.find(
+        (entry) => entry.signingFingerprint === index.active,
+      );
+      if (!active) throw new CorruptedIdentityIndexError(target);
+      targetIdentity = active;
+    }
+    const keyRemoved = await keyStore.remove(
       target,
-      encodeIdentityIndex({
-        active: wasActive ? null : index.active,
-        identities: remaining,
-      }),
+      targetIdentity.signingFingerprint,
     );
-  }
-  return {
-    identity: targetIdentity,
-    keyRemoved,
-    remainingCount: remaining.length,
-    status: "removed",
-    wasActive,
-  };
+    const remaining = index.identities.filter(
+      (entry) => entry.signingFingerprint !== targetIdentity.signingFingerprint,
+    );
+    const wasActive = index.active === targetIdentity.signingFingerprint;
+    if (remaining.length === 0) {
+      await keyStore.removeIndex(target);
+    } else {
+      await keyStore.saveIndex(
+        target,
+        encodeIdentityIndex({
+          active: wasActive ? null : index.active,
+          identities: remaining,
+        }),
+      );
+    }
+    return {
+      identity: targetIdentity,
+      keyRemoved,
+      remainingCount: remaining.length,
+      status: "removed",
+      wasActive,
+    };
+  });
 }
 
-/** Removes every saved identity and the target's index from `keyStore`. */
-export async function removeAllSavedIdentities(
+async function removeIndexedKeys(
   keyStore: RecoveryKeyStore,
   target: TargetName,
-): Promise<{ readonly removedEntries: number; readonly removedKeys: number }> {
-  const raw = await keyStore.readIndex(target);
-  if (raw === null) return { removedEntries: 0, removedKeys: 0 };
-  const index = decodeIdentityIndex(raw, target);
+  index: TargetIdentityIndex,
+): Promise<number> {
   const removedFingerprints = new Set<string>();
   let removedKeys = 0;
   try {
@@ -464,6 +330,7 @@ export async function removeAllSavedIdentities(
       }
       removedFingerprints.add(entry.signingFingerprint);
     }
+    return removedKeys;
   } catch (error) {
     if (removedFingerprints.size > 0) {
       const remaining = index.identities.filter(
@@ -482,6 +349,51 @@ export async function removeAllSavedIdentities(
     }
     throw error;
   }
-  await keyStore.removeIndex(target);
-  return { removedEntries: index.identities.length, removedKeys };
+}
+
+/**
+ * Removes every saved identity, the target's index, and any pre-multi-identity
+ * single-key item from `keyStore`. Also clears a damaged (non-future-version)
+ * index so the user can recover without editing the Keychain manually.
+ */
+export async function removeAllSavedIdentities(
+  keyStore: RecoveryKeyStore,
+  target: TargetName,
+  lockOptions?: IdentityLockOptions,
+): Promise<RemoveAllIdentitiesResult> {
+  return withIdentityIndexLock(target, lockOptions, async () => {
+    const raw = await keyStore.readIndex(target);
+    if (raw === null) {
+      const legacyRemoved = await keyStore.removeLegacy(target);
+      return {
+        corruptedIndexCleared: false,
+        legacyRemoved,
+        removedEntries: 0,
+        removedKeys: 0,
+      };
+    }
+    let index: TargetIdentityIndex;
+    try {
+      index = decodeIdentityIndex(raw, target);
+    } catch (error) {
+      if (!(error instanceof CorruptedIdentityIndexError)) throw error;
+      await keyStore.removeIndex(target);
+      const legacyRemoved = await keyStore.removeLegacy(target);
+      return {
+        corruptedIndexCleared: true,
+        legacyRemoved,
+        removedEntries: 0,
+        removedKeys: 0,
+      };
+    }
+    const removedKeys = await removeIndexedKeys(keyStore, target, index);
+    await keyStore.removeIndex(target);
+    const legacyRemoved = await keyStore.removeLegacy(target);
+    return {
+      corruptedIndexCleared: false,
+      legacyRemoved,
+      removedEntries: index.identities.length,
+      removedKeys,
+    };
+  });
 }

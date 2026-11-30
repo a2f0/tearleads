@@ -45,29 +45,21 @@ function describe(store: StoreSummary): string[] {
   ];
 }
 
-/**
- * Removes one identity's local data for `target` and says so; silent when
- * there was none and `quietWhenEmpty` is set.
- */
+/** Removes one identity's local data for `target` and prints when present. */
 export async function clearIdentityLocalData(
   context: CliContext,
   target: TargetName,
   signingFingerprint: string,
-  quietWhenEmpty = false,
 ): Promise<void> {
-  if (context.dataDir === null && quietWhenEmpty) return;
+  if (context.dataDir === null) return;
   const cleared = await clearIdentityStore(
-    requireDataDir(context),
+    context.dataDir,
     target,
     signingFingerprint,
   );
   if (cleared) {
     context.stdout(
       `Removed the ${target} local data of identity ${shortFingerprint(signingFingerprint)}.`,
-    );
-  } else if (!quietWhenEmpty) {
-    context.stdout(
-      `No ${target} local data was saved for identity ${shortFingerprint(signingFingerprint)}.`,
     );
   }
 }
