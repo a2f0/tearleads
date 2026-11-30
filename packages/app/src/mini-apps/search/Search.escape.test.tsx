@@ -118,8 +118,9 @@ describe("Search Escape clears the query", () => {
       });
       pressEscapeOn(header);
       expect(input.value).toBe("994411");
-      expect(document.activeElement).not.toBe(header);
-      expect(document.activeElement).not.toBe(input);
+      expect(
+        document.activeElement?.getAttribute("data-document-local-id"),
+      ).toBe("doc-roadmap");
     });
   });
 });
