@@ -1,13 +1,39 @@
 import { afterEach, expect, test } from "bun:test";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { ROUTED_TABLET_QUERY } from "@tearleads/windowing";
+import {
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  within,
+} from "@testing-library/react";
 import type { ComponentProps } from "react";
 import { compactFingerprint } from "../display";
 import { ORG_MANAGER_LABELS } from "../labels";
 import { GroupMembers } from "./GroupMembers";
 
+const originalMatchMedia = window.matchMedia;
+
 afterEach(() => {
   cleanup();
+  document.documentElement.removeAttribute("data-navigation-mode");
+  globalThis.localStorage.clear();
+  window.matchMedia = originalMatchMedia;
 });
+
+function usePhoneLayout() {
+  window.matchMedia = ((query: string) => ({
+    addEventListener: () => undefined,
+    addListener: () => undefined,
+    dispatchEvent: () => true,
+    matches: query !== ROUTED_TABLET_QUERY,
+    media: query,
+    onchange: null,
+    removeEventListener: () => undefined,
+    removeListener: () => undefined,
+  })) as unknown as typeof window.matchMedia;
+  document.documentElement.setAttribute("data-navigation-mode", "routed");
+}
 
 test("group members use roster display names before user ids", () => {
   const namedUserId = "550e8400-e29b-41d4-a716-446655440000";
@@ -97,6 +123,171 @@ test("a member menu closed by lost authority stays closed when it returns", () =
   expect(removeItem()).toBeNull();
   view.rerender(<GroupMembers {...menuProps} />);
   expect(removeItem()).toBeNull();
+});
+
+function membersTable(): HTMLElement {
+  return screen.getByRole("table", { name: ORG_MANAGER_LABELS.members });
+}
+
+function headerTexts(table: HTMLElement): Array<string | null> {
+  return Array.from(table.querySelectorAll("thead th"), (th) => th.textContent);
+}
+
+function resizeHandleLabels(table: HTMLElement): Array<string | null> {
+  return within(table)
+    .queryAllByRole("separator")
+    .map((handle) => handle.getAttribute("aria-label"));
+}
+
+test("group members show a table with a column menu and resizable columns", () => {
+  render(<GroupMembers {...menuProps} />);
+  const table = membersTable();
+
+  expect(headerTexts(table)).toEqual([
+    ORG_MANAGER_LABELS.user,
+    ORG_MANAGER_LABELS.role,
+    ORG_MANAGER_LABELS.status,
+    ORG_MANAGER_LABELS.rowActionsColumn,
+  ]);
+  // The kebab column is the trailing edge, so the gear rides in its header.
+  const columnsButton = within(table).getByRole("button", {
+    name: ORG_MANAGER_LABELS.columns,
+  });
+  expect(
+    table
+      .querySelector("thead th.mini-app-row-actions-column")
+      ?.contains(columnsButton),
+  ).toBe(true);
+  expect(resizeHandleLabels(table)).toEqual([
+    "Resize User and Role columns",
+    "Resize Role and Status columns",
+  ]);
+
+  fireEvent.click(columnsButton);
+  fireEvent.click(
+    screen.getByRole("checkbox", {
+      name: `${ORG_MANAGER_LABELS.role} ${ORG_MANAGER_LABELS.columnsMenuStateOn}`,
+    }),
+  );
+
+  expect(headerTexts(membersTable())).toEqual([
+    ORG_MANAGER_LABELS.user,
+    ORG_MANAGER_LABELS.status,
+    ORG_MANAGER_LABELS.rowActionsColumn,
+  ]);
+  expect(resizeHandleLabels(membersTable())).toEqual([
+    "Resize User and Status columns",
+  ]);
+});
+
+test("group members keep the column widths their reader chose", () => {
+  globalThis.localStorage.setItem(
+    "tearleads.org-manager.group-members:column-widths",
+    JSON.stringify({ role: 150 }),
+  );
+  render(<GroupMembers {...menuProps} />);
+
+  const roleColumn = membersTable().querySelectorAll("colgroup col").item(1);
+  expect(roleColumn instanceof HTMLElement && roleColumn.style.width).toBe(
+    "150px",
+  );
+});
+
+test("a read-only member table keeps its gear on the last data column", () => {
+  render(<GroupMembers {...menuProps} canMutateGroup={false} />);
+  const table = membersTable();
+  const lastHeader = Array.from(table.querySelectorAll("thead th")).at(-1);
+
+  expect(table.querySelector(".mini-app-row-actions-column")).toBeNull();
+  expect(
+    lastHeader?.contains(
+      within(table).getByRole("button", { name: ORG_MANAGER_LABELS.columns }),
+    ),
+  ).toBe(true);
+  expect(
+    within(table).queryAllByRole("button", { name: /^Actions for /u }),
+  ).toHaveLength(0);
+});
+
+test("a click or Enter on a member row opens the user, but its kebab does not", () => {
+  const openedUserIds: string[] = [];
+  render(
+    <GroupMembers
+      {...menuProps}
+      openRosterUser={(openedUserId) => openedUserIds.push(openedUserId)}
+    />,
+  );
+
+  fireEvent.click(memberRow("peer"));
+  const ownerRow = memberRow("owner");
+  ownerRow.focus();
+  fireEvent.keyDown(ownerRow, { key: "Enter" });
+  fireEvent.click(
+    within(memberRow("peer")).getByRole("button", { name: /^Actions for /u }),
+  );
+
+  expect(openedUserIds).toEqual(["peer", "owner"]);
+  expect(removeItem()).not.toBeNull();
+});
+
+test("member rows fold onto two lines on phones and keep removal progress", () => {
+  usePhoneLayout();
+  render(
+    <GroupMembers
+      {...menuProps}
+      protectedUserId="owner"
+      removingUserId="peer"
+    />,
+  );
+  const table = membersTable();
+  const lineTexts = (scope: Element) =>
+    Array.from(scope.querySelectorAll(".mini-app-compact-table-line"), (line) =>
+      Array.from(
+        line.querySelectorAll(".mini-app-compact-table-field"),
+        (field) => field.textContent,
+      ),
+    );
+
+  const header = table.querySelector("thead");
+  if (!header) {
+    throw new Error("Expected the member table header.");
+  }
+  expect(lineTexts(header)).toEqual([
+    [ORG_MANAGER_LABELS.user],
+    [ORG_MANAGER_LABELS.role, ORG_MANAGER_LABELS.status],
+  ]);
+  expect(lineTexts(memberRow("owner"))).toEqual([
+    [`${ORG_MANAGER_LABELS.user}: ${ORG_MANAGER_LABELS.self}`],
+    [
+      `${ORG_MANAGER_LABELS.role}: admin`,
+      `${ORG_MANAGER_LABELS.status}: ${ORG_MANAGER_LABELS.personalOrganizationOwner}`,
+    ],
+  ]);
+  expect(
+    within(memberRow("owner"))
+      .getByTitle(ORG_MANAGER_LABELS.personalOrganizationOwnerProtection)
+      .textContent?.endsWith(ORG_MANAGER_LABELS.personalOrganizationOwner),
+  ).toBe(true);
+  expect(lineTexts(memberRow("peer"))).toEqual([
+    [`${ORG_MANAGER_LABELS.user}: ${compactFingerprint("peer")}`],
+    [`${ORG_MANAGER_LABELS.role}: member`, ORG_MANAGER_LABELS.removingMember],
+  ]);
+  expect(within(memberRow("peer")).getByRole("status").textContent).toBe(
+    ORG_MANAGER_LABELS.removingMember,
+  );
+  // A folded table has no column edges to drag, but keeps the gear and kebab.
+  expect(resizeHandleLabels(table)).toEqual([]);
+  expect(
+    within(table).getByRole("button", { name: ORG_MANAGER_LABELS.columns }),
+  ).toBeTruthy();
+  expect(
+    within(memberRow("peer")).getByRole("button", { name: /^Actions for /u }),
+  ).toBeTruthy();
+  expect(
+    table
+      .closest(".mini-app-table-frame")
+      ?.classList.contains("mini-app-table-frame--two-line"),
+  ).toBe(true);
 });
 
 test("a member menu closed by its member leaving stays closed on return", () => {

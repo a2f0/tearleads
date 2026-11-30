@@ -297,7 +297,7 @@ export async function addPeerToAdminsGroup(
   );
   await waitForCondition(
     () =>
-      Array.from(pane.querySelectorAll("strong")).some(
+      Array.from(pane.querySelectorAll(".org-manager-member-row [title]")).some(
         (element) => element.getAttribute("title") === peerUserId,
       ),
     () =>
@@ -392,7 +392,7 @@ export async function createGroupAndAddPeer(
   );
   await waitForCondition(
     () =>
-      Array.from(pane.querySelectorAll("strong")).some(
+      Array.from(pane.querySelectorAll(".org-manager-member-row [title]")).some(
         (element) => element.getAttribute("title") === peerUserId,
       ),
     () =>

@@ -483,10 +483,11 @@ test("org manager groups view opens roster detail from a group member", () => {
     selectedGroupId: group.groupId,
   });
 
+  // The whole member row opens the user, as a directory row does.
   fireEvent.click(
-    view.getByRole("button", {
-      name: new RegExp(compactFingerprint(rosterUser.userId)),
-    }),
+    within(
+      view.getByRole("table", { name: ORG_MANAGER_LABELS.members }),
+    ).getByText(compactFingerprint(rosterUser.userId)),
   );
 
   expect(openedUserIds).toEqual([rosterUser.userId]);

@@ -132,8 +132,7 @@
   padding-top: var(--space-md);
 }
 
-.org-manager-detail-status,
-.org-manager-member-row .mini-app-row-text {
+.org-manager-detail-status {
   font-size: var(--font-size-sm);
   opacity: var(--opacity-muted);
 }
@@ -144,10 +143,6 @@
   align-items: center;
   gap: var(--space-sm);
   min-width: 0;
-}
-
-.org-manager-member-row {
-  justify-content: space-between;
 }
 
 .org-manager-roster-row {
@@ -175,22 +170,12 @@
   max-width: var(--form-measure);
 }
 
-.org-manager-member-row .mini-app-row-stack,
-.org-manager-member-button,
 .org-manager-roster-row .mini-app-row-stack,
 .org-manager-policy-history-row .mini-app-row-stack {
   flex: 1 1 auto;
   min-width: 0;
 }
 
-.org-manager-member-button strong {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.org-manager-member-row strong,
 .org-manager-roster-row strong,
 .org-manager-roster-row .mini-app-row-text,
 .org-manager-policy-history-row .mini-app-row-text,

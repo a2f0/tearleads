@@ -92,9 +92,9 @@ test("group creation and adding a peer have separate request budgets", async () 
           () => {
             expect(input.value).toBe("");
             expect(
-              Array.from(pane.querySelectorAll("strong")).some(
-                (element) => element.getAttribute("title") === peerId,
-              ),
+              Array.from(
+                pane.querySelectorAll(".org-manager-member-row [title]"),
+              ).some((element) => element.getAttribute("title") === peerId),
             ).toBe(true);
           },
           { timeout: 15_000 },
