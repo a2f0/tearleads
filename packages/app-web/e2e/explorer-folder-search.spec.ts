@@ -43,8 +43,9 @@ for (const width of [1280, 390]) {
     await page.goto("/app/explorer");
     await createNoteInOpenFolder(page);
 
-    // Back in the folder, the note is listed once its edit has saved.
-    await page.goto("/app/explorer");
+    // Back in the folder without a reload, so the debounced save still lands;
+    // the note is listed under its title once it has.
+    await page.goBack();
     const items = page.getByRole("table", { name: /^Items in / });
     await expect(items.getByText(NOTE_TEXT)).toBeVisible({ timeout: 30_000 });
 
@@ -77,7 +78,7 @@ for (const width of [1280, 390]) {
     });
     await expect(match).toBeVisible({ timeout: 30_000 });
     await expect(items).toHaveCount(0);
-    await expect(page).toHaveURL(/\/app\/explorer/u);
+    await expect(page).toHaveURL(/\/app\/explorer$/u);
 
     await match.click();
     await expect(
