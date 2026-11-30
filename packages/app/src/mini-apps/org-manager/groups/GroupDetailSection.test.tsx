@@ -7,7 +7,9 @@ import {
   act,
   cleanup,
   fireEvent,
+  type RenderResult,
   render,
+  screen,
   within,
 } from "@testing-library/react";
 import { useState } from "react";
@@ -19,6 +21,8 @@ import {
 import { GroupDetailSection } from "./GroupDetailSection";
 
 afterEach(cleanup);
+
+const MEMBER_ACTIONS_NAME = /^Actions for /u;
 
 const group: OrganizationGroupSummary = {
   createdAt: "2026-05-20T12:00:00.000Z",
@@ -85,20 +89,43 @@ const memberControlProps = {
   userId: "peer",
 };
 
+// Opens the member's row menu through its kebab and returns the Remove item.
+// The list keeps one menu, so opening the next row's replaces this one.
+function openRemoveItemFor(view: RenderResult, userId: string): HTMLElement {
+  fireEvent.click(
+    within(memberRowFor(view, userId)).getByRole("button", {
+      name: MEMBER_ACTIONS_NAME,
+    }),
+  );
+  return screen.getByRole("button", { name: ORG_MANAGER_LABELS.remove });
+}
+
+function memberRowFor(view: RenderResult, userId: string): HTMLElement {
+  const row = view.getByTitle(userId).closest(".org-manager-member-row");
+  if (!(row instanceof HTMLElement)) {
+    throw new Error(`Expected the member row for ${userId}.`);
+  }
+  return row;
+}
+
 test("member controls hide for non-admins and protect owner and self in built-in groups", () => {
   const props = memberControlProps;
-  const enabledRemoveButtons = () =>
-    view
-      .getAllByRole("button", { name: ORG_MANAGER_LABELS.remove })
-      .filter((button) => !button.hasAttribute("disabled"));
+  const removableUserIds = () =>
+    ["owner", "peer"].filter(
+      (userId) => !openRemoveItemFor(view, userId).hasAttribute("disabled"),
+    );
   const view = render(<GroupDetailSection {...props} />);
   expect(
-    view
-      .getByTitle(ORG_MANAGER_LABELS.personalOrganizationOwnerProtection)
-      .hasAttribute("disabled"),
-  ).toBe(true);
+    within(memberRowFor(view, "owner")).getByTitle(
+      ORG_MANAGER_LABELS.personalOrganizationOwnerProtection,
+    ).textContent,
+  ).toContain(ORG_MANAGER_LABELS.personalOrganizationOwner);
+  // The row offers its action through the kebab alone, not an inline button.
+  expect(
+    view.queryByRole("button", { name: ORG_MANAGER_LABELS.remove }),
+  ).toBeNull();
   // Built-in: neither the owner nor the signed-in user can be removed here.
-  expect(enabledRemoveButtons()).toHaveLength(0);
+  expect(removableUserIds()).toEqual([]);
   view.rerender(
     <GroupDetailSection
       {...props}
@@ -106,8 +133,9 @@ test("member controls hide for non-admins and protect owner and self in built-in
     />,
   );
   // Regular group: both rows, including the signed-in user, are removable.
-  expect(enabledRemoveButtons()).toHaveLength(2);
+  expect(removableUserIds()).toEqual(["owner", "peer"]);
   view.rerender(<GroupDetailSection {...props} mutating />);
+  expect(removableUserIds()).toEqual([]);
   const add = view.getByRole("button", { name: ORG_MANAGER_LABELS.add });
   expect(add.hasAttribute("disabled")).toBe(true);
   expect(add.querySelector(".mini-app-button-spinner")).toBeNull();
@@ -122,8 +150,12 @@ test("member controls hide for non-admins and protect owner and self in built-in
       />,
     );
     expect(
-      view.queryAllByRole("button", { name: ORG_MANAGER_LABELS.remove }),
+      view.queryAllByRole("button", { name: MEMBER_ACTIONS_NAME }),
     ).toHaveLength(0);
+    fireEvent.contextMenu(memberRowFor(view, "owner"));
+    expect(
+      screen.queryByRole("button", { name: ORG_MANAGER_LABELS.remove }),
+    ).toBeNull();
     expect(
       view.queryByRole("button", { name: ORG_MANAGER_LABELS.add }),
     ).toBeNull();
@@ -229,7 +261,7 @@ test("the roster picker falls back to IDs and keeps identity-link entry availabl
   expect(added).toEqual([userId, "tearleads://identity/test", userId]);
 });
 
-test("removing a member spins only that member's Remove until it settles", async () => {
+test("removing a member from its row menu marks only that row until it settles", async () => {
   const removal = Promise.withResolvers<void>();
   const removedUserIds: string[] = [];
   const view = render(
@@ -242,21 +274,23 @@ test("removing a member spins only that member's Remove until it settles", async
       selectedGroup={{ ...group, isBuiltin: false, name: "Operators" }}
     />,
   );
-  const removeButtonFor = (userId: string) =>
-    within(
-      view.getByTitle(userId).closest(".org-manager-member-row") as HTMLElement,
-    ).getByRole("button", { name: ORG_MANAGER_LABELS.remove });
+  const removingStatusFor = (userId: string) =>
+    within(memberRowFor(view, userId)).queryByRole("status");
 
-  fireEvent.click(removeButtonFor("owner"));
+  fireEvent.click(openRemoveItemFor(view, "owner"));
 
   expect(removedUserIds).toEqual(["owner"]);
+  // Choosing the action closes the menu.
   expect(
-    removeButtonFor("owner").querySelector(".mini-app-button-spinner"),
-  ).not.toBeNull();
-  expect(removeButtonFor("owner").getAttribute("aria-busy")).toBe("true");
-  expect(
-    removeButtonFor("peer").querySelector(".mini-app-button-spinner"),
+    screen.queryByRole("button", { name: ORG_MANAGER_LABELS.remove }),
   ).toBeNull();
+  expect(removingStatusFor("owner")?.textContent).toBe(
+    ORG_MANAGER_LABELS.removingMember,
+  );
+  expect(removingStatusFor("peer")).toBeNull();
+  // The running removal cannot be started a second time from the menu.
+  expect(openRemoveItemFor(view, "owner").hasAttribute("disabled")).toBe(true);
+  expect(openRemoveItemFor(view, "peer").hasAttribute("disabled")).toBe(false);
   expect(
     view
       .getByRole("button", { name: ORG_MANAGER_LABELS.add })
@@ -268,9 +302,28 @@ test("removing a member spins only that member's Remove until it settles", async
     await removal.promise;
   });
 
-  expect(
-    removeButtonFor("owner").querySelector(".mini-app-button-spinner"),
-  ).toBeNull();
+  expect(removingStatusFor("owner")).toBeNull();
+  expect(openRemoveItemFor(view, "owner").hasAttribute("disabled")).toBe(false);
+});
+
+test("a right-click on a member row opens the same menu as its kebab", () => {
+  const removedUserIds: string[] = [];
+  const view = render(
+    <GroupDetailSection
+      {...memberControlProps}
+      removeMember={(removedUserId) => {
+        removedUserIds.push(removedUserId);
+      }}
+      selectedGroup={{ ...group, isBuiltin: false, name: "Operators" }}
+    />,
+  );
+
+  fireEvent.contextMenu(view.getByTitle("peer"), { clientX: 10, clientY: 20 });
+  fireEvent.click(
+    screen.getByRole("button", { name: ORG_MANAGER_LABELS.remove }),
+  );
+
+  expect(removedUserIds).toEqual(["peer"]);
 });
 
 test("a group whose signed name does not open shows a placeholder", () => {

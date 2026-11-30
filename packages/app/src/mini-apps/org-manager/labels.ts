@@ -257,6 +257,7 @@ export const ORG_MANAGER_LABELS = {
   profileDocumentUnavailable: "This profile hasn't synced yet. Try Refresh.",
   rosterDetailTabsLabel: "Roster detail sections",
   remove: "Remove",
+  removingMember: "Removing...",
   revoke: "Revoke",
   revokeGrantConfirmationMessage:
     "This grant is removed right away, and the group or user loses access to this folder through it.",
