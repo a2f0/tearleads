@@ -144,8 +144,12 @@ export const probeMetricDescriptors: readonly MetricDescriptor[] = [
     label: "Rotation fresh-reader PG bytes returned",
     unit: "B",
     direction: "lower-is-better",
-    // The largest read path a probe drives: a repeat moved it 0.0004%.
-    noiseThresholdPct: 0.1,
+    // The largest read path a probe drives. One ordering repeats within
+    // 0.003%, but the hydration takes one of two from run to run: in two of
+    // four runs of one revision it read the organization policy once more,
+    // which returns 45 KB (0.32%). A threshold under that step reports the
+    // ordering as a regression half the time.
+    noiseThresholdPct: 0.5,
     pick: (s) =>
       largestRotationPhase(s, "fresh-reader-hydration")?.medianPgBytesReturned,
     pickPair: (b, a) => {
