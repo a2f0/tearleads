@@ -73,9 +73,6 @@ export const MINI_APP_ORDER = [
   "root",
 ] as const satisfies ReadonlyArray<MiniAppId>;
 
-// The routed shell shows Explorer at the root route.
-export const HOME_MINI_APP_ID: MiniAppId = "explorer";
-
 export const MINI_APP_MENU_ITEMS: ReadonlyArray<MiniAppMenuItem> =
   MINI_APP_ORDER.map((appId) => ({
     appId,
