@@ -1,4 +1,4 @@
-import { type KeyboardEvent, useRef } from "react";
+import { type KeyboardEvent, type RefObject, useRef } from "react";
 import {
   MagnifyingGlassIcon,
   XIcon,
@@ -11,18 +11,21 @@ import "./SearchQueryInput.css";
 /**
  * A search box: the query field with its glyph and a clear button. ArrowDown
  * hands focus to the results when the host can take it; Escape clears a
- * non-empty query and stops there, so it never also closes the host.
+ * non-empty query and stops there, so it never also closes the host. A host
+ * that moves focus back to the box passes `inputRef`.
  */
 export function SearchQueryInput(props: {
   readonly ariaLabel: string;
   readonly autoFocus?: boolean | undefined;
   readonly className?: string | undefined;
+  readonly inputRef?: RefObject<HTMLInputElement | null> | undefined;
   readonly onChangeQuery: (value: string) => void;
   readonly onFocusResults?: (() => boolean) | undefined;
   readonly placeholder: string;
   readonly query: string;
 }) {
-  const inputRef = useRef<HTMLInputElement>(null);
+  const ownInputRef = useRef<HTMLInputElement>(null);
+  const inputRef = props.inputRef ?? ownInputRef;
 
   function handleKeyDown(event: KeyboardEvent<HTMLInputElement>) {
     if (

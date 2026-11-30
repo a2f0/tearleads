@@ -1,8 +1,16 @@
-import { readdirSync, rmdirSync, rmSync, statSync } from "node:fs";
+import {
+  existsSync,
+  lstatSync,
+  readdirSync,
+  rmdirSync,
+  rmSync,
+  statSync,
+} from "node:fs";
 import { basename, join } from "node:path";
 import type { TargetName } from "../targets";
 import {
   acquireStoreLock,
+  type StoreLock,
   type StoreLockOptions,
   storeLockHolder,
 } from "./storageLock";
@@ -44,10 +52,25 @@ function entryNames(directory: string): string[] {
   }
 }
 
+/**
+ * The sizes of the regular files in `directory`; links are not followed. A
+ * file a running command removes while this looks is left out.
+ */
+function fileSizes(directory: string): number[] {
+  const sizes: number[] = [];
+  for (const name of entryNames(directory)) {
+    try {
+      const entry = lstatSync(join(directory, name));
+      if (entry.isFile()) sizes.push(entry.size);
+    } catch (error) {
+      if (errorCode(error) !== "ENOENT") throw error;
+    }
+  }
+  return sizes;
+}
+
 function summarize(store: StoreLocation): StoreSummary {
-  const blobSizes = entryNames(store.blobDirectory).map(
-    (name) => fileBytes(join(store.blobDirectory, name)) ?? 0,
-  );
+  const blobSizes = fileSizes(store.blobDirectory);
   return {
     blobBytes: blobSizes.reduce((total, bytes) => total + bytes, 0),
     blobCount: blobSizes.length,
@@ -78,8 +101,47 @@ function removeIfEmpty(directory: string): void {
 }
 
 /**
- * Removes every store saved for `target` and returns how many there were.
- * Each is cleared under its lock, so a command using one finishes first; a
+ * Removes everything in a store but its lock file, which its holder removes
+ * last. That includes a takeover marker left by a command that died: none
+ * can succeed while `lock` is live.
+ */
+export function removeStoreContents(store: StoreLocation, lock: StoreLock) {
+  const lockName = basename(store.lockFile);
+  for (const name of entryNames(store.directory)) {
+    if (name === lockName) continue;
+    // A clear stalled long enough to lose the lock must not remove what the
+    // next command has since written.
+    lock.assertHeld();
+    rmSync(join(store.directory, name), { force: true, recursive: true });
+  }
+}
+
+/**
+ * Clears one store under its lock, so a command using it finishes first.
+ * A store another clear removed in the meantime is already done.
+ */
+async function clearStore(
+  store: StoreLocation,
+  lockOptions: StoreLockOptions | undefined,
+): Promise<void> {
+  let lock: StoreLock;
+  try {
+    lock = await acquireStoreLock(store.lockFile, lockOptions);
+  } catch (error) {
+    if (errorCode(error) === "ENOENT") return;
+    throw error;
+  }
+  try {
+    removeStoreContents(store, lock);
+  } finally {
+    lock.release();
+  }
+  // A command that took the lock since then keeps its directory.
+  removeIfEmpty(store.directory);
+}
+
+/**
+ * Removes every store saved for `target` and returns how many are gone. A
  * store that stays busy stops the clear with `StoreBusyError`.
  */
 export async function clearStores(
@@ -88,21 +150,7 @@ export async function clearStores(
   lockOptions?: StoreLockOptions,
 ): Promise<number> {
   const stores = listStores(dataDir, target);
-  for (const store of stores) {
-    const lock = await acquireStoreLock(store.lockFile, lockOptions);
-    const lockName = basename(store.lockFile);
-    try {
-      for (const name of entryNames(store.directory)) {
-        // The lock, and a takeover marker beside it, go last.
-        if (name === lockName || name.startsWith(`${lockName}.`)) continue;
-        rmSync(join(store.directory, name), { force: true, recursive: true });
-      }
-    } finally {
-      lock.release();
-    }
-    // A command that took the lock since then keeps its directory.
-    removeIfEmpty(store.directory);
-  }
+  for (const store of stores) await clearStore(store, lockOptions);
   if (stores.length > 0) removeIfEmpty(targetDirectory(dataDir, target));
-  return stores.length;
+  return stores.filter((store) => !existsSync(store.directory)).length;
 }

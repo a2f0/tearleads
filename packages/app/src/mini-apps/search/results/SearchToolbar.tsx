@@ -1,4 +1,4 @@
-import { useId, useMemo } from "react";
+import { type RefObject, useId, useMemo } from "react";
 import { MiniAppButton } from "../../../components/mini-app/controls/MiniAppButton";
 import { MiniAppCheckbox } from "../../../components/mini-app/controls/MiniAppCheckbox";
 import { MiniAppSelectMenu } from "../../../components/mini-app/controls/MiniAppSelectMenu";
@@ -27,6 +27,7 @@ interface SearchToolbarProps {
   readonly onChangeSelectedFolderId: (containerId: string) => void;
   readonly onFocusResults?: (() => boolean) | undefined;
   readonly query: string;
+  readonly queryInputRef?: RefObject<HTMLInputElement | null> | undefined;
   readonly scopeKind: "folder" | "global";
   readonly selectedFolderId: string | null;
   readonly totalCount: number | null;
@@ -120,6 +121,7 @@ export function SearchToolbar(props: SearchToolbarProps) {
         <SearchQueryInput
           ariaLabel={SEARCH_LABELS.queryInputLabel}
           autoFocus
+          inputRef={props.queryInputRef}
           onChangeQuery={props.onChangeQuery}
           onFocusResults={props.onFocusResults}
           placeholder={SEARCH_LABELS.queryInputPlaceholder}

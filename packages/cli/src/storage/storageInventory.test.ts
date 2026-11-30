@@ -3,15 +3,24 @@ import {
   existsSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   rmSync,
   symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { clearStores, summarizeStores } from "./storageInventory";
-import { acquireStoreLock, StoreBusyError } from "./storageLock";
-import { targetDirectory } from "./storagePaths";
+import {
+  clearStores,
+  removeStoreContents,
+  summarizeStores,
+} from "./storageInventory";
+import {
+  acquireStoreLock,
+  StoreBusyError,
+  type StoreLock,
+} from "./storageLock";
+import { listStores, targetDirectory } from "./storagePaths";
 
 const FINGERPRINT_A = "a".repeat(64);
 const FINGERPRINT_B = "b".repeat(64);
@@ -48,7 +57,10 @@ test("a summary sizes each store and names a command using it", async () => {
   const dataDir = temporaryDirectory();
   expect(summarizeStores(dataDir, "production")).toEqual([]);
 
-  writeStore(dataDir, FINGERPRINT_A, ["12345", "1234567"]);
+  const first = writeStore(dataDir, FINGERPRINT_A, ["12345", "1234567"]);
+  // Neither a folder nor a link among the blobs is one, or is followed.
+  mkdirSync(join(first, "blobs", "folder"));
+  symlinkSync(join(first, "state.db"), join(first, "blobs", "linked.blob"));
   const empty = join(targetDirectory(dataDir, "production"), FINGERPRINT_B);
   mkdirSync(empty, { recursive: true });
   const lock = await acquireStoreLock(join(empty, "lock"));
@@ -98,6 +110,50 @@ test("clearing removes a target's stores and nothing else", async () => {
   expect(existsSync(join(outside, "keep.txt"))).toBe(true);
   expect(existsSync(staging)).toBe(true);
   expect(await clearStores(dataDir, "production")).toBe(0);
+});
+
+test("two clears of one target at once both finish", async () => {
+  const dataDir = temporaryDirectory();
+  const directory = writeStore(dataDir, FINGERPRINT_A, ["blob"]);
+  writeStore(dataDir, FINGERPRINT_B);
+
+  // The second waits on each lock and then finds the folder already gone.
+  expect(
+    await Promise.all([
+      clearStores(dataDir, "production"),
+      clearStores(dataDir, "production"),
+    ]),
+  ).toEqual([2, 2]);
+  expect(existsSync(directory)).toBe(false);
+});
+
+test("a marker left by a command that died does not keep a store", async () => {
+  const dataDir = temporaryDirectory();
+  const directory = writeStore(dataDir, FINGERPRINT_A);
+  writeFileSync(join(directory, "lock.takeover"), "{}");
+
+  expect(await clearStores(dataDir, "production")).toBe(1);
+  expect(existsSync(directory)).toBe(false);
+});
+
+test("a clear that lost its lock stops before removing more", () => {
+  const dataDir = temporaryDirectory();
+  const directory = writeStore(dataDir, FINGERPRINT_A, ["blob"]);
+  const [store] = listStores(dataDir, "production");
+  if (!store) throw new Error("expected a store");
+  // Held for the first removal only, as if the clear then stalled and
+  // another command took the store.
+  let checks = 0;
+  const lock: StoreLock = {
+    assertHeld() {
+      checks += 1;
+      if (checks > 1) throw new Error("lost the lock");
+    },
+    release() {},
+  };
+
+  expect(() => removeStoreContents(store, lock)).toThrow("lost the lock");
+  expect(readdirSync(directory)).toHaveLength(1);
 });
 
 test("clearing the last store removes the empty target directory", async () => {

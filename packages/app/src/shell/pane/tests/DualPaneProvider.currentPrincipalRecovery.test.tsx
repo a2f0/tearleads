@@ -119,13 +119,23 @@ async function removeGroupMember(
   invariant(member, "Expected the removable group member.");
   const row = member.closest<HTMLElement>(".org-manager-member-row");
   invariant(row, "Expected the group member row.");
-  const removeButton = within(row).getByRole("button", { name: "Remove" });
-  invariant(
-    removeButton instanceof HTMLButtonElement,
-    "Expected Remove button.",
-  );
-  await waitFor(() => {
-    expect(removeButton.disabled).toBe(false);
+  // Remove lives in the row's kebab menu, which renders outside the pane.
+  await interact(() => {
+    fireEvent.click(
+      within(row).getByRole("button", { name: /^Actions for /u }),
+    );
+  });
+  // Looked up on every poll: a re-render can replace the menu's nodes.
+  const removeButton = await waitFor(() => {
+    const item = within(document.body).getByRole("button", {
+      name: "Remove",
+    });
+    invariant(
+      item instanceof HTMLButtonElement,
+      "Expected the Remove menu item.",
+    );
+    expect(item.disabled).toBe(false);
+    return item;
   });
   const requestStart = listProxiedApiRequests().length;
   await interact(() => {

@@ -58,12 +58,24 @@ test("Peer 2 cannot remove Peer 1 from the personal org after becoming an admin"
     fireEvent.click(within(rightPane).getByRole("button", { name: "Groups" })),
   );
   await interact(() => fireEvent.click(within(rightPane).getByText("Admins")));
-  await waitFor(() => {
-    const ownerRemove = within(rightPane).getByTitle(
-      ORG_MANAGER_LABELS.personalOrganizationOwnerProtection,
-    );
-    expect(ownerRemove.hasAttribute("disabled")).toBe(true);
+  const ownerRow = await waitFor(() => {
+    const row = within(rightPane)
+      .getByTitle(ORG_MANAGER_LABELS.personalOrganizationOwnerProtection)
+      .closest<HTMLElement>(".org-manager-member-row");
+    invariant(row, "Expected the owner's group member row.");
+    return row;
   });
+  // Remove lives in the row's kebab menu, which renders outside the pane.
+  await interact(() =>
+    fireEvent.click(
+      within(ownerRow).getByRole("button", { name: /^Actions for /u }),
+    ),
+  );
+  expect(
+    within(document.body)
+      .getByRole("button", { name: ORG_MANAGER_LABELS.remove })
+      .hasAttribute("disabled"),
+  ).toBe(true);
 
   // Bypass the UI and send the fully signed group + org successors produced
   // by the real SDK, including container rekeying for the shrinking Admins set.

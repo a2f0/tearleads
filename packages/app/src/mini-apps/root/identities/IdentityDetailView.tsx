@@ -12,40 +12,26 @@ import {
   MiniAppStatus,
 } from "../../../components/mini-app/MiniAppLayout";
 import {
+  MiniAppColumnSetCells,
   MiniAppKeyValueList,
   MiniAppKeyValueRow,
   MiniAppTable,
   MiniAppTableActionButton,
-  MiniAppTableCell,
-  type MiniAppTableColumn,
   MiniAppTableEmptyRow,
   MiniAppTableFrame,
   MiniAppTableRow,
   MiniAppTableText,
+  useMiniAppColumnSet,
 } from "../../../components/mini-app/MiniAppTable";
-import { RosterSeatAndSyncCells } from "../organizations/RosterSeatAndSyncCells";
+import { rosterSeatAndSyncCells } from "../organizations/rosterSeatAndSyncCells";
+import {
+  ROOT_MEMBERSHIP_COLUMNS,
+  ROOT_SESSION_COLUMNS,
+} from "../tables/rootTableColumns";
+import { ROOT_TABLE_FRAME_CLASS_NAME } from "../tables/rootTableFrame";
 import { IdentitySuspension } from "./IdentitySuspension";
 import { compactRootIdentifier, formatRootTimestamp } from "./rootDisplay";
 import { useRootIdentityDetail } from "./useRootIdentityDetail";
-
-const SESSION_COLUMNS: ReadonlyArray<MiniAppTableColumn> = [
-  { header: "Last Active", id: "last-active", width: "10rem" },
-  { header: "Last IP", id: "last-ip", width: "9rem" },
-  { header: "IPs", id: "ips" },
-  { header: "Created", id: "created", width: "10rem" },
-  { header: "Signing Key", id: "signing-key" },
-];
-
-const ORGANIZATION_COLUMNS: ReadonlyArray<MiniAppTableColumn> = [
-  { header: "Organization", id: "name" },
-  { header: "Roster", id: "roster", width: "6rem" },
-  { header: "Seat", id: "seat", width: "4rem" },
-  { header: "Sync", id: "sync", width: "10rem" },
-  { header: "Billing", id: "billing", width: "7rem" },
-  { header: "Trial Ends", id: "trial-ends", width: "10rem" },
-  { header: "Period Ends", id: "period-ends", width: "10rem" },
-  { header: "Seats", id: "seats", width: "4rem" },
-];
 
 function CopyableValue({ label, value }: { label: string; value: string }) {
   return (
@@ -102,43 +88,50 @@ function SessionsTable({
 }: {
   sessions: ReadonlyArray<RootIdentitySession>;
 }) {
+  const { columns, visibleColumnIds } =
+    useMiniAppColumnSet(ROOT_SESSION_COLUMNS);
   return (
-    <MiniAppTableFrame>
-      <MiniAppTable aria-label="Live sessions" columns={SESSION_COLUMNS}>
+    <MiniAppTableFrame className={ROOT_TABLE_FRAME_CLASS_NAME.inset}>
+      <MiniAppTable aria-label="Live sessions" columns={columns}>
         {sessions.length === 0 ? (
-          <MiniAppTableEmptyRow colSpan={SESSION_COLUMNS.length}>
+          <MiniAppTableEmptyRow colSpan={columns.length}>
             No live sessions.
           </MiniAppTableEmptyRow>
         ) : (
           sessions.map((session) => (
             <MiniAppTableRow key={session.id}>
-              <MiniAppTableCell>
-                <MiniAppTableText truncate={false}>
-                  {formatRootTimestamp(session.lastActiveAt)}
-                </MiniAppTableText>
-              </MiniAppTableCell>
-              <MiniAppTableCell>
-                <MiniAppTableText>
-                  {session.lastActiveIp ?? "None"}
-                </MiniAppTableText>
-              </MiniAppTableCell>
-              <MiniAppTableCell>
-                <MiniAppTableText title={session.ipAddresses.join(", ")}>
-                  {session.ipAddresses.length === 0
-                    ? "None"
-                    : session.ipAddresses.join(", ")}
-                </MiniAppTableText>
-              </MiniAppTableCell>
-              <MiniAppTableCell>
-                <MiniAppTableText truncate={false}>
-                  {formatRootTimestamp(session.createdAt)}
-                </MiniAppTableText>
-              </MiniAppTableCell>
-              <MiniAppTableCell>
-                <MiniAppTableText title={session.signingKeyFingerprint}>
-                  {compactRootIdentifier(session.signingKeyFingerprint)}
-                </MiniAppTableText>
-              </MiniAppTableCell>
+              <MiniAppColumnSetCells
+                cells={{
+                  "last-active": (
+                    <MiniAppTableText truncate={false}>
+                      {formatRootTimestamp(session.lastActiveAt)}
+                    </MiniAppTableText>
+                  ),
+                  "last-ip": (
+                    <MiniAppTableText>
+                      {session.lastActiveIp ?? "None"}
+                    </MiniAppTableText>
+                  ),
+                  ips: (
+                    <MiniAppTableText title={session.ipAddresses.join(", ")}>
+                      {session.ipAddresses.length === 0
+                        ? "None"
+                        : session.ipAddresses.join(", ")}
+                    </MiniAppTableText>
+                  ),
+                  created: (
+                    <MiniAppTableText truncate={false}>
+                      {formatRootTimestamp(session.createdAt)}
+                    </MiniAppTableText>
+                  ),
+                  "signing-key": (
+                    <MiniAppTableText title={session.signingKeyFingerprint}>
+                      {compactRootIdentifier(session.signingKeyFingerprint)}
+                    </MiniAppTableText>
+                  ),
+                }}
+                columnIds={visibleColumnIds}
+              />
             </MiniAppTableRow>
           ))
         )}
@@ -154,11 +147,14 @@ function OrganizationsTable({
   organizations: ReadonlyArray<RootIdentityOrganization>;
   onSelectOrganization: (organizationId: string) => void;
 }) {
+  const { columns, visibleColumnIds } = useMiniAppColumnSet(
+    ROOT_MEMBERSHIP_COLUMNS,
+  );
   return (
-    <MiniAppTableFrame>
-      <MiniAppTable aria-label="Organizations" columns={ORGANIZATION_COLUMNS}>
+    <MiniAppTableFrame className={ROOT_TABLE_FRAME_CLASS_NAME.inset}>
+      <MiniAppTable aria-label="Organizations" columns={columns}>
         {organizations.length === 0 ? (
-          <MiniAppTableEmptyRow colSpan={ORGANIZATION_COLUMNS.length}>
+          <MiniAppTableEmptyRow colSpan={columns.length}>
             No organization memberships.
           </MiniAppTableEmptyRow>
         ) : (
@@ -170,45 +166,50 @@ function OrganizationsTable({
                 onSelectOrganization(organization.organizationId)
               }
             >
-              <MiniAppTableCell>
-                <MiniAppTableActionButton
-                  onClick={() =>
-                    onSelectOrganization(organization.organizationId)
-                  }
-                  title={organization.organizationId}
-                >
-                  {organization.organizationId}
-                  {organization.isDefaultOrganization ? " (default)" : ""}
-                </MiniAppTableActionButton>
-              </MiniAppTableCell>
-              <MiniAppTableCell>
-                <MiniAppTableText>
-                  {organization.roster.status}
-                </MiniAppTableText>
-              </MiniAppTableCell>
-              <RosterSeatAndSyncCells roster={organization.roster} />
-              <MiniAppTableCell>
-                <MiniAppTableText>
-                  {organization.billing?.status ?? "none"}
-                </MiniAppTableText>
-              </MiniAppTableCell>
-              <MiniAppTableCell>
-                <MiniAppTableText truncate={false}>
-                  {formatRootTimestamp(organization.billing?.trialEndsAt)}
-                </MiniAppTableText>
-              </MiniAppTableCell>
-              <MiniAppTableCell>
-                <MiniAppTableText truncate={false}>
-                  {formatRootTimestamp(
-                    organization.billing?.currentPeriodEndsAt,
-                  )}
-                </MiniAppTableText>
-              </MiniAppTableCell>
-              <MiniAppTableCell>
-                <MiniAppTableText>
-                  {organization.billing?.seatCount ?? 0}
-                </MiniAppTableText>
-              </MiniAppTableCell>
+              <MiniAppColumnSetCells
+                cells={{
+                  name: (
+                    <MiniAppTableActionButton
+                      onClick={() =>
+                        onSelectOrganization(organization.organizationId)
+                      }
+                      title={organization.organizationId}
+                    >
+                      {organization.organizationId}
+                      {organization.isDefaultOrganization ? " (default)" : ""}
+                    </MiniAppTableActionButton>
+                  ),
+                  roster: (
+                    <MiniAppTableText>
+                      {organization.roster.status}
+                    </MiniAppTableText>
+                  ),
+                  ...rosterSeatAndSyncCells(organization.roster),
+                  billing: (
+                    <MiniAppTableText>
+                      {organization.billing?.status ?? "none"}
+                    </MiniAppTableText>
+                  ),
+                  "trial-ends": (
+                    <MiniAppTableText truncate={false}>
+                      {formatRootTimestamp(organization.billing?.trialEndsAt)}
+                    </MiniAppTableText>
+                  ),
+                  "period-ends": (
+                    <MiniAppTableText truncate={false}>
+                      {formatRootTimestamp(
+                        organization.billing?.currentPeriodEndsAt,
+                      )}
+                    </MiniAppTableText>
+                  ),
+                  seats: (
+                    <MiniAppTableText>
+                      {organization.billing?.seatCount ?? 0}
+                    </MiniAppTableText>
+                  ),
+                }}
+                columnIds={visibleColumnIds}
+              />
             </MiniAppTableRow>
           ))
         )}

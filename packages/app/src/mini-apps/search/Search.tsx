@@ -3,7 +3,7 @@ import {
   useContextMenuState,
   useMiniAppRouteSegments,
 } from "@tearleads/windowing";
-import { useRef } from "react";
+import { type RefObject, useRef } from "react";
 import { useMiniAppItemView } from "../../components/mini-app/item-view/miniAppItemView";
 import {
   MiniAppRoot,
@@ -21,6 +21,7 @@ import { SearchErrorBanners } from "../shared/search/SearchStatusBanners";
 import { readDisplayedSearchResults } from "../shared/search/searchQueryMachine";
 import { useSearchResultsViewport } from "../shared/search/useSearchResultsViewport";
 import type { MiniAppId } from "../types";
+import { useSearchEscapeClear } from "./hooks/useSearchEscapeClear";
 import {
   useApplySearchScrollRestore,
   usePendingSearchScrollRestore,
@@ -84,6 +85,7 @@ function SearchToolbarFromModel(props: {
   readonly hasQuery: boolean;
   readonly model: SearchModel;
   readonly onFocusResults: () => boolean;
+  readonly queryInputRef: RefObject<HTMLInputElement | null>;
 }) {
   const { displayedTotalCount, hasQuery, model } = props;
   return (
@@ -102,11 +104,23 @@ function SearchToolbarFromModel(props: {
       onChangeSelectedFolderId={model.setSelectedFolderId}
       onFocusResults={props.onFocusResults}
       query={model.query}
+      queryInputRef={props.queryInputRef}
       scopeKind={model.scopeKind}
       selectedFolderId={model.selectedFolderId}
       totalCount={displayedTotalCount}
     />
   );
+}
+
+function focusFirstResult(panel: HTMLElement | null): boolean {
+  const target = panel?.querySelector<HTMLElement>(
+    '[data-keyboard-item-key][tabindex="0"]:not(:disabled)',
+  );
+  if (!target) {
+    return false;
+  }
+  target.focus();
+  return true;
 }
 
 function SearchContent() {
@@ -135,6 +149,7 @@ function SearchContent() {
     showItemViewSwitch: hasQuery && totalCount > 0,
   });
   useSearchStatusBar(model.backfillState, model.queryState);
+  const escapeClear = useSearchEscapeClear(model.query, model.setQuery);
 
   const avatarUrlByLocalId = useDocumentRowAvatarUrls(
     model.documentAvatarSource,
@@ -144,25 +159,19 @@ function SearchContent() {
     useContextMenuState<DocumentSearchResultRow>();
   const contextRow = contextMenu?.id ?? null;
 
-  function focusFirstResult(): boolean {
-    const target = panelRef.current?.querySelector<HTMLElement>(
-      '[data-keyboard-item-key][tabindex="0"]:not(:disabled)',
-    );
-    if (!target) {
-      return false;
-    }
-    target.focus();
-    return true;
-  }
-
   return (
     <MiniAppRoot className="search">
-      <div className="search-panel mini-app-panel" ref={panelRef}>
+      <div
+        className="search-panel mini-app-panel"
+        ref={panelRef}
+        {...escapeClear.panelProps}
+      >
         <SearchToolbarFromModel
           displayedTotalCount={displayedTotalCount}
           hasQuery={hasQuery}
           model={model}
-          onFocusResults={focusFirstResult}
+          onFocusResults={() => focusFirstResult(panelRef.current)}
+          queryInputRef={escapeClear.queryInputRef}
         />
         <SearchErrorBanners
           backfillState={model.backfillState}
