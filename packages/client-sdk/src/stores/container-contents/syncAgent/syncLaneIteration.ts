@@ -32,6 +32,7 @@ import {
   restoreOwedContainerMetadataReads,
   settleOwedContainerMetadataRead,
 } from "./metadataRevalidation";
+import { syncFoldersTogether } from "./metadataSyncPool";
 import {
   bumpMetadataSyncSeq,
   clearMetadataSyncQueueIfUnchanged,
@@ -46,12 +47,6 @@ type ContainerContentsStorePrimeDocumentRuntime = ReturnType<
   typeof createContainerContentsDocumentsRuntime
 >;
 type SyncContainerMetadata = typeof syncContainerMetadataState;
-
-/**
- * Folders whose metadata syncs at once: as many requests as the document
- * lanes and the destination prefetch keep in flight.
- */
-const METADATA_SYNC_CONCURRENCY = 4;
 
 function requestContainerContentsStoreSync(
   state: ContainerContentsStoreSyncState,
@@ -330,30 +325,18 @@ async function syncEveryContainerMetadata(
   const pending = Array.from(state.containersById.values()).filter(
     (containerState) => !input.isCreatePending(containerState.container.id),
   );
-  // Folders' metadata documents are independent, so their syncs share the
-  // network instead of each waiting for the one before. The first failure
-  // stops new syncs; those in flight settle before it is rethrown.
-  let failure: { readonly error: unknown } | undefined;
-  const syncNext = async (): Promise<void> => {
-    for (
-      let containerState = pending.shift();
-      containerState !== undefined && !failure && isCurrent();
-      containerState = pending.shift()
-    ) {
-      try {
-        await syncSingleContainerMetadata({ ...input, containerState });
-      } catch (error) {
-        failure ??= { error };
-      }
-    }
-  };
-  await Promise.all(
-    Array.from(
-      { length: Math.min(METADATA_SYNC_CONCURRENCY, pending.length) },
-      syncNext,
-    ),
-  );
-  if (failure) throw failure.error;
+  await syncFoldersTogether({
+    folders: pending,
+    isCurrent,
+    onLaterFailure: (error) => {
+      const { log, logError } = state.runtime.util;
+      const message = "Container contents: another metadata sync failed";
+      if (logError) logError(message, error);
+      else log(message);
+    },
+    sync: (containerState) =>
+      syncSingleContainerMetadata({ ...input, containerState }),
+  });
   return isCurrent();
 }
 
