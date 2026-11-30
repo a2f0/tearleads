@@ -21,6 +21,8 @@ export function testContext(
     readonly apiBaseUrl?: string;
     /** The terminal's answer to a question; without it, nothing can be asked. */
     readonly answer?: string;
+    /** Where local data is kept; without it, the platform has no place. */
+    readonly dataDir?: string;
     readonly password?: string;
     readonly recoveryKey?: string;
     /** False to stand for piped stdin; prompts answer as a terminal would. */
@@ -35,6 +37,7 @@ export function testContext(
   const keyStore = memoryRecoveryKeyStore();
   const context: CliContext = {
     apiBaseUrl: () => options.apiBaseUrl ?? "http://127.0.0.1:9",
+    dataDir: options.dataDir ?? null,
     keyStore,
     readPassword: async () => {
       if (options.password === undefined) {

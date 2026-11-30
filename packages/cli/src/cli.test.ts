@@ -35,7 +35,7 @@ test("--api-url is a one-time-key origin in place of --env", async () => {
     ),
     ...[["login"], ["logout"]].map((argv): [string[], string] => [
       [...argv, "--key-stdin"],
-      "--key-stdin applies to every command but login and logout.",
+      "--key-stdin applies to every command but login, logout, and storage.",
     ]),
     [
       ["seed", "--api-url", "http://127.0.0.1:1"],
