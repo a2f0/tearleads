@@ -39,6 +39,9 @@
     "reload": {
       "cache": false
     },
+    "hydration": {
+      "cache": false
+    },
     "rotations": {
       "cache": false
     },

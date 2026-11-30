@@ -22,16 +22,16 @@ times how long that work makes other sockets wait. Run it with
 `bun run perf:realtime-contention`.
 
 The [document reload probe](#document-reload) counts the requests a returning
-client makes when it reloads, as its account grows. Run it with
-`bun run perf:reload`.
+client makes when it reloads, as its account grows (`bun run perf:reload`).
 
 The [request-volume canaries](#request-volume-canaries) record app canary traffic,
 payload audit (`--payload-audit`, `--stacks`), API SQL (`--statements`), and
 SQLite (`--client-statements`) via `bun run perf:canaries`. The
 [scenario profiler and probes](scenarios-and-probes.md) profile
 `packages/bob-and-alice` (`perf:scenarios`), key rotations (`perf:rotations`),
-and rotation baselines (`perf:baselines`). The [statement capture](#statement-capture)
-records API and SQLite statements for any package (`bun run perf:statements`).
+rotation baselines (`perf:baselines`), and a new device's first folder pull
+(`perf:hydration`). The [statement capture](#statement-capture) records API and
+SQLite statements for any package (`bun run perf:statements`).
 
 The [PostgreSQL plan analyzer and static inventory](plans-and-inventory.md)
 screen captured `SELECT`s with `EXPLAIN (GENERIC_PLAN)` (`bun run perf:plans`)
@@ -47,9 +47,9 @@ as this README describes, and record a run that supports a shipped change in
 
 | Skill | Tasks |
 | --- | --- |
-| `full-optimization` | Auto-discovers open optimization/bug issues, runs combined `database-efficiency-audit` + `protocol-efficiency-audit`, and tracks multi-epoch `perf:sweep` and `perf:epoch record` / `analyze` checkpoints across `perf:canaries`, `perf:scenarios`, `perf:inventory`, `perf:plans`, `perf:reload`, `perf:realtime`, `perf:rotations`, and `perf:baselines` |
-| `protocol-efficiency-audit` | `perf:canaries --payload-audit [--stacks]` for app canary requests, wire bytes, WS hints, ceiling drift, and pane/field/echo attribution; `perf:scenarios --payload-audit` for multi-party `bob-and-alice` HTTP/409/payload traces; `perf:reload` (`--ack-delay-ms`, `--peer-edits`), `perf:rotations`, and `perf:baselines` (`--race`) for scaled reload, rotation/revocation, and baseline staging costs; `perf:inventory` for static route/table/field census; `perf:realtime` and `perf:realtime-contention` for the hub; `perf:provision`, `perf:seed --cloudflare`, and `perf:database` results for deployed costs |
-| `database-efficiency-audit` | `perf:canaries --statements --param-hash --client-statements`, `perf:scenarios --statements --param-hash --client-statements`, and `perf:statements` for API route/tx/lock-hold/pure-repeat and client SQLite baselines; `perf:plans` for Postgres generic-plan screening; `perf:inventory` for schema/index/unread-column census; `perf:realtime` and `perf:realtime-contention` for hub statements and stalls; `perf:reload`, `perf:rotations`, and `perf:baselines` for scaled API and client SQLite statements/plans; `perf:database`, `perf:provision --cloudflare`, and `perf:seed --cloudflare` results for deployed costs |
+| `full-optimization` | Auto-discovers open optimization/bug issues, runs combined `database-efficiency-audit` + `protocol-efficiency-audit`, and tracks multi-epoch `perf:sweep` and `perf:epoch record` / `analyze` checkpoints across `perf:canaries`, `perf:scenarios`, `perf:inventory`, `perf:plans`, `perf:reload`, `perf:realtime`, `perf:rotations`, and `perf:baselines`; `perf:hydration`, outside the sweep, when a change touches a new device's folder pull |
+| `protocol-efficiency-audit` | `perf:canaries --payload-audit [--stacks]` for app canary requests, wire bytes, WS hints, ceiling drift, and pane/field/echo attribution; `perf:scenarios --payload-audit` for multi-party `bob-and-alice` HTTP/409/payload traces; `perf:reload` (`--ack-delay-ms`, `--peer-edits`), `perf:hydration` (`--latency-ms`), `perf:rotations`, and `perf:baselines` (`--race`) for scaled reload, new-device folder pull, rotation/revocation, and baseline staging costs; `perf:inventory` for static route/table/field census; `perf:realtime` and `perf:realtime-contention` for the hub; `perf:provision`, `perf:seed --cloudflare`, and `perf:database` results for deployed costs |
+| `database-efficiency-audit` | `perf:canaries --statements --param-hash --client-statements`, `perf:scenarios --statements --param-hash --client-statements`, and `perf:statements` for API route/tx/lock-hold/pure-repeat and client SQLite baselines; `perf:plans` for Postgres generic-plan screening; `perf:inventory` for schema/index/unread-column census; `perf:realtime` and `perf:realtime-contention` for hub statements and stalls; `perf:reload`, `perf:hydration`, `perf:rotations`, and `perf:baselines` for scaled API and client SQLite statements/plans; `perf:database`, `perf:provision --cloudflare`, and `perf:seed --cloudflare` results for deployed costs |
 
 The audits run local tasks themselves. A task that touches a deployed tier
 (`perf:provision`, `perf:seed`, `perf:database`) creates accounts or a

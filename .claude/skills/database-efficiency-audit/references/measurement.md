@@ -21,6 +21,7 @@ revision makes a proposal Measured.
 | `bun run perf:realtime` | Statements, round trips, rows, and bytes per realtime hub interest pass, counted at the PostgreSQL wire of a local database | The hub's container-interest reads (`realtime/containerInterest*`) in `api-access-and-projections`. They never reach `api.request.cost` or the canaries |
 | `bun run perf:realtime-contention` | How long other sockets wait while those passes run | Whether a statement or row saving there also shortens the hub's stalls |
 | `bun run perf:reload` | PostgreSQL traffic and attributed client SQLite statements, mutation-lock waits/holds, and `EXPLAIN QUERY PLAN` flags for one returning client's reload, by account size, against a local database (`--ack-delay-ms`, `--peer-edits`) | `client-sync-persistence` and `api-listings-and-sync-reads`: how a reload's statements on both sides grow with the account |
+| `bun run perf:hydration` | PostgreSQL traffic and attributed client SQLite statements, mutation-lock holds, and `EXPLAIN QUERY PLAN` flags for a new device's first pull of the folder tree into an empty database, by tree size, against a local database | `client-sync-persistence` and `api-access-and-projections`: statements per folder on both sides when nothing is held locally, which no reload, canary, or scenario reaches at size |
 | `bun run perf:scenarios` | Per-scenario API ORM statements (`--statements --param-hash`) and client SQLite statements/lock holds (`--client-statements`) across every `packages/bob-and-alice` multi-party scenario | Access-control, shrink-carry, revocation, purge, and baseline scenarios that app canaries do not exercise |
 | `bun run perf:rotations` | Scaled local PostgreSQL wire traffic and actor SQLite attribution/`EXPLAIN QUERY PLAN` flags across `--rotations` and `--depth` for group shrinks, revocations, stale-writer repair, and fresh-device hydration | `api-access-and-projections` and `client-sync-persistence`: how statement volume and local plans scale with rotation history |
 | `bun run perf:baselines` | Scaled local PostgreSQL wire traffic, actor SQLite plans, and peak RSS across `--sizes-mb` (inline vs. `/baseline-stages`) and `--race` (`409` tail retry) for large rotation baselines | Document sync and baseline staging tables: per-segment SQL volume and fresh-reader hydration plans |
@@ -29,12 +30,14 @@ revision makes a proposal Measured.
 | `bun run perf:database` | One warm driver exchange through Hyperdrive, against the same statements batched in one exchange | Turning a serial round-trip saving into production latency |
 | `bun run perf:provision --cloudflare` / `perf:seed --cloudflare` | Statements, in-transaction statements, payload bytes, and database wait per request on a deployed tier | Production statements per request in `api-auth-and-registration` and recovery flows, beside the PGlite capture |
 
-The realtime probes and `perf:reload` are local. They create a scratch
-database and write git-ignored reports under the measured checkout's
-`.test_files/performance/`; the audit request authorizes both. Copy every
-report the audit cites into `measurements/`. Seeding a 10,000-folder tree
-takes over an hour; reuse a seeded scratch database with `--reuse` when one
-exists, and record which.
+The realtime probes, `perf:reload`, and `perf:hydration` are local. They
+create a scratch database and write git-ignored reports under the measured
+checkout's `.test_files/performance/`; the audit request authorizes both. Copy
+every report the audit cites into `measurements/`. Seeding a 10,000-folder
+tree takes over an hour; reuse a seeded scratch database with `--reuse` when
+one exists, and record which. `perf:hydration` seeds its tree on every run,
+without `--reuse`, and is not a sweep suite, so run it by hand at the same
+`--folders` sizes and `--latency-ms` before and after a change.
 `perf:database` deploys a temporary Worker and `perf:provision` creates
 persistent accounts on a deployed tier, so run them only with the user's
 approval; otherwise cite the latest result and its date.

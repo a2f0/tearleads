@@ -54,6 +54,7 @@ compactness move together:
 | API statements (total / in-tx / pure repeats) | `perf:canaries --statements --param-hash` | | |
 | Client SQLite statements / max mutation-lock hold ms | `perf:canaries --client-statements` | | |
 | Reload requests / API stmts / SQLite stmts (N docs) | `perf:reload` | | |
+| New-device folder pull requests per folder / in series / API stmts / SQLite stmts (N folders) | `perf:hydration` | | |
 | Postgres generic-plan warnings (`Seq Scan`/`Sort`) | `perf:plans` | | |
 
 ## Hand-off rule

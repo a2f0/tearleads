@@ -145,3 +145,42 @@ test("supports cancel, pre-arrival release, and unblocking held requests on prox
   await proxy.stop();
   await inFlight;
 });
+
+test("holds every request for the configured latency before forwarding it", async () => {
+  const arrivals: number[] = [];
+  let bothArrived: () => void = () => undefined;
+  const together = new Promise<void>((resolve) => {
+    bothArrived = resolve;
+  });
+  const upstream = Bun.serve({
+    hostname: "127.0.0.1",
+    port: 0,
+    fetch: async () => {
+      arrivals.push(performance.now());
+      if (arrivals.length === 2) bothArrived();
+      // Answers only once both are here: a proxy that held the second
+      // request behind the first would never get an answer.
+      await together;
+      return new Response("ok");
+    },
+  });
+  cleanups.push(() => upstream.stop(true));
+
+  const proxy = startHttpCounterProxy(upstream.url.origin, { latencyMs: 100 });
+  cleanups.push(() => proxy.stop());
+
+  const sent = performance.now();
+  const responses = await Promise.all([
+    fetch(`${proxy.origin}/containers/c-1`),
+    fetch(`${proxy.origin}/containers/c-2`),
+  ]);
+
+  expect(await Promise.all(responses.map((r) => r.text()))).toEqual([
+    "ok",
+    "ok",
+  ]);
+  expect(arrivals).toHaveLength(2);
+  // A timer may fire a moment early, never a whole tenth of the wait.
+  expect(Math.min(...arrivals) - sent).toBeGreaterThanOrEqual(90);
+  expect(proxy.snapshot().requests).toBe(2);
+});

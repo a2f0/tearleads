@@ -2,7 +2,8 @@
 
 Companion reference to [`packages/performance/README.md`](README.md) for
 profiling multi-party keying, revocation, and baseline workflows inspired by
-[`packages/bob-and-alice`](../bob-and-alice/README.md).
+[`packages/bob-and-alice`](../bob-and-alice/README.md), and a new device's
+first pull of an account's folder tree.
 
 ## Multi-party bob-and-alice scenarios (`perf:scenarios`)
 
@@ -114,3 +115,83 @@ segment upload and stage-resume counts, HTTP requests/`409`s/wire bytes,
 PostgreSQL statements/round trips/rows/bytes, actor local SQLite attribution and
 `EXPLAIN QUERY PLAN` flags, and process CPU/peak RSS delta. Reports are saved
 under `.test_files/performance/baselines-<run>.json` and `.md`.
+
+## New-device folder pull (`perf:hydration`)
+
+A device with an empty local database pulls every folder before it can list
+or name one. The command line does this on every command, and the app does
+it on a new install. A production account of 54 folders took the command
+line about a minute, which is its limit for the pull, in 183 requests. This
+probe measures that pull as the tree grows: how many requests it makes for
+each folder, and how many of them run one after another.
+
+```sh
+createdb tearleads_hydration_probe
+bun run build:runtime
+DATABASE_URL="postgres://$USER@localhost:5432/tearleads_hydration_probe" \
+  bun run perf:hydration
+DATABASE_URL="postgres://$USER@localhost:5432/tearleads_hydration_probe" \
+  bun run perf:hydration --folders 54,500 --fanout 10 --samples 2 \
+    --latency-ms 300
+```
+
+It boots the API in this process, as the
+[reload probe](README.md#document-reload) does, and registers a new account
+through the SDK on every run. For each `--folders` size (default `50,200`),
+the account's tree grows to that many folders in all, counting the root and
+the system folders registration provisions. The tree is breadth first, with
+`--fanout` children per folder (default 10), created through the SDK's folder
+store as the [realtime probe](README.md#realtime-hub-interest-authorization)
+creates them, so seeding is as slow as it is there.
+
+Then, `--samples` times (default 3), a new device signs in with the account's
+keys over an empty in-memory database and pulls the tree as the command
+line's [`loadFolderTree`](../cli/src/folderTree.ts) does: it reads the
+memberships, opens the folder store and refreshes it, and waits until the
+sync coordinator is idle and no request is in flight. A pull is refused, not
+measured, if a request failed, if the SDK logged an error, if the device
+holds a different number of folders than the account, or if a folder's
+metadata did not sync. Only the measured devices reach the API through the
+counting HTTP proxy, so seeding is neither counted nor slowed by
+`--latency-ms`, and a pull starts only once the seeding device has sent
+nothing for half a second.
+
+| Field | What it measures |
+| --- | --- |
+| `requests`, `byRoute` | The device's API requests, by route template, from the SDK's request metrics |
+| `phases` | `signIn`, `list` (the memberships, the folder listing and each folder's proof) and `metadata` (the folders' metadata documents, until idle): the time each took and the requests it started |
+| `serialRequests` | The most requests that ran one after another, none overlapping the next: the round trips the pull waits for in series |
+| `peakInFlight` | The most requests in flight at once |
+| `totalMs` | From building the SDK until every sync lane was idle |
+| `http` | Requests on the wire with request and response body bytes per route, from the counting proxy |
+| `database` | PostgreSQL traffic through the counting proxy, as in the realtime probes |
+| `localSql` | The device's SQLite statement count, top normalized queries, mutation-lock holds, and `EXPLAIN QUERY PLAN` scan/temp-B-tree warnings |
+
+The summary gives medians per size and `requestsPerFolder`, the median
+request count over the folders pulled.
+
+Against a local API a round trip costs almost nothing, so a pull that sends
+its requests in series looks as fast as one that sends them together.
+`serialRequests` counts that difference, and `--latency-ms` turns it into
+time: every request of a pull waits that long before it reaches the API.
+Sending requests together lowers `serialRequests` and the time under
+latency, and leaves `requests` alone; removing requests lowers all three.
+When the probe was added, on 2026-11-29 at `8d41f6ac7`, a 54-folder pull made
+176 requests, 136 of them in series and at most 4 at once, with no latency
+and with 300 ms alike; a 200-folder pull with no latency made 623 and 476.
+With `--latency-ms 300` the 54-folder pull took 57.5 seconds, close to what
+the production account above took.
+
+`serialRequests` is read from when requests overlapped, not from which one
+waited for which, so two unrelated requests that happen not to overlap count
+as a chain. Compare a change at the same `--folders` and the same
+`--latency-ms`.
+
+Request, statement and `serialRequests` counts should repeat on any machine
+to within a few; times will not. The latency is one fixed wait per request,
+not a network: it has no jitter, bandwidth or connection limit. The pull
+lists and downloads no documents, as the command line's does not, and the
+device opens no socket. Reports are saved as
+`.test_files/performance/hydration-<run>.json`. The probe is not a
+[measurement sweep](measurement-sweep.md) suite, and it seeds its tree on
+every run: there is no `--reuse`. Run it by hand before and after a change.
