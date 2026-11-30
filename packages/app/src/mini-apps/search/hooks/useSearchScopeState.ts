@@ -6,15 +6,15 @@ import type {
 } from "@tearleads/client-sdk";
 import { useMiniAppRouteSegments } from "@tearleads/windowing";
 import { type Dispatch, useCallback, useEffect, useMemo, useRef } from "react";
-import { CONTACTS_CONTAINER_NAME } from "../../../stores/systemContainers";
 import { useMiniAppMessage } from "../../shared/bus/bus";
 import { useActiveExplorerContainerId } from "../../shared/containers/activeExplorerContainer";
+import { getNextSearchSort } from "../../shared/search/searchQueryMachine";
+import { useVisibleSearchFolders } from "../../shared/search/useVisibleSearchFolders";
 import type { MiniAppId } from "../../types";
 import type { SearchMiniAppMessage } from "../messages";
-import {
-  getNextSearchSort,
-  type SearchScopeEvent,
-  type SearchScopeState,
+import type {
+  SearchScopeEvent,
+  SearchScopeState,
 } from "../model/searchStateMachine";
 import { ALL_DOCUMENT_TYPES_FILTER } from "../results/SearchToolbar";
 import {
@@ -23,11 +23,6 @@ import {
   type SearchRoute,
 } from "../routes";
 import { useHistoryBackedSearchState } from "./useSearchHistorySync";
-import { useVisibleSearchFolders } from "./useVisibleSearchFolders";
-
-const VISIBLE_FOREIGN_SYSTEM_CONTAINER_NAMES: ReadonlyArray<string> = [
-  CONTACTS_CONTAINER_NAME,
-];
 
 function getRouteKey(route: SearchRoute): string {
   return route.kind === "folder" ? `folder:${route.containerId}` : "global";
@@ -358,7 +353,8 @@ export function useSearchScopeState() {
     setQuery: state.setQuery,
     sort: state.sort,
     toggleSort,
-    visibleForeignSystemContainerNames: VISIBLE_FOREIGN_SYSTEM_CONTAINER_NAMES,
+    visibleForeignSystemContainerNames:
+      folders.visibleForeignSystemContainerNames,
     visibleSystemSlots: folders.visibleSystemSlotList,
   };
 }

@@ -24,7 +24,10 @@ function outcome(folders: number, totalMs: number): ColdPullOutcome {
       metadata: { durationMs: totalMs - 25, requests: folders * 2 },
     },
     requests: folders * 3,
-    byRoute: [{ route: SYNC, count: folders }],
+    waitingMs: totalMs - 10,
+    byRoute: [
+      { route: SYNC, count: folders, peakInFlight: 1, waitingMs: totalMs - 30 },
+    ],
     peakInFlight: 4,
     serialRequests: folders * 2,
     localSql: {
@@ -126,6 +129,7 @@ test("the summary gives medians per size and requests per folder", async () => {
       medianTotalMs: 200,
       medianListMs: 20,
       medianMetadataMs: 175,
+      medianWaitingMs: 190,
       medianResponseBytes: 50_000,
       medianStatements: 3500,
       medianLocalStatements: 7500,
@@ -135,6 +139,6 @@ test("the summary gives medians per size and requests per folder", async () => {
   const [first] = measurements;
   if (!first) throw new Error("No measurement.");
   expect(formatHydration(first)).toBe(
-    "50 folders #1, 150 requests, 100 in series, at most 4 at once, idle in 100 ms (list 20, metadata 75), 3500 statements, 7500 local statements",
+    "50 folders #1, 150 requests, 100 in series, at most 4 at once, idle in 100 ms (list 20, metadata 75; 90 waiting on requests), 3500 statements, 7500 local statements",
   );
 });

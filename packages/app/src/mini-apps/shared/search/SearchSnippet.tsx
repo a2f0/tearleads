@@ -1,5 +1,6 @@
 import type { DocumentSearchSnippetSegment } from "@tearleads/client-sdk";
 import { Fragment } from "react";
+import "./SearchResults.css";
 
 /**
  * Safely render highlighted search text segments using semantic `<mark>` tags

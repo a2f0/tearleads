@@ -101,15 +101,46 @@ export function startedWithin(
   );
 }
 
-/** Request counts per route template, largest first, then by route. */
-export function routeCounts(
-  intervals: readonly RequestInterval[],
-): RequestCount[] {
-  const counts = new Map<string, number>();
-  for (const { route } of intervals)
-    counts.set(route, (counts.get(route) ?? 0) + 1);
-  return [...counts]
-    .map(([route, count]) => ({ route, count }))
+/** A route's requests, and how the pull waited for them. */
+export interface RouteWait extends RequestCount {
+  /** The most of the route's requests in flight at once. */
+  readonly peakInFlight: number;
+  /** Wall time with at least one of the route's requests in flight. */
+  readonly waitingMs: number;
+}
+
+/** Wall time with at least one of the requests in flight. */
+export function waitingMs(intervals: readonly RequestInterval[]): number {
+  const byStart = [...intervals].sort((a, b) => a.startedAt - b.startedAt);
+  let total = 0;
+  let coveredUntil = Number.NEGATIVE_INFINITY;
+  for (const { startedAt, endedAt } of byStart) {
+    if (endedAt <= coveredUntil) continue;
+    total += endedAt - Math.max(startedAt, coveredUntil);
+    coveredUntil = endedAt;
+  }
+  return total;
+}
+
+/**
+ * Each route's request count, the most it had in flight at once and the time
+ * the pull had one of them in flight, largest count first, then by route. A
+ * route that waits about one round trip for each request is sent in series.
+ */
+export function routeWaits(intervals: readonly RequestInterval[]): RouteWait[] {
+  const byRoute = new Map<string, RequestInterval[]>();
+  for (const interval of intervals)
+    byRoute.set(interval.route, [
+      ...(byRoute.get(interval.route) ?? []),
+      interval,
+    ]);
+  return [...byRoute]
+    .map(([route, requests]) => ({
+      route,
+      count: requests.length,
+      peakInFlight: peakInFlight(requests),
+      waitingMs: Math.round(waitingMs(requests)),
+    }))
     .sort(byCountThenRoute);
 }
 

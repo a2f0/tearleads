@@ -15,8 +15,8 @@ import {
   miniAppRowActionsColumn,
   useMiniAppColumnVisibility,
 } from "../../../components/mini-app/MiniAppTable";
-import { SEARCH_LABELS } from "../labels";
 import { SearchCompactSortHeader } from "./SearchCompactSortHeader";
+import { SEARCH_RESULT_LABELS } from "./searchResultLabels";
 
 /** The columns after a result's name, each of which the column menu can hide. */
 export type SearchDetailColumnId = "folder" | "type" | "modified" | "sync";
@@ -42,10 +42,10 @@ const DEFAULT_HIDDEN_SEARCH_COLUMNS: ReadonlyArray<SearchDetailColumnId> = [
 ];
 
 const DETAIL_COLUMN_LABELS: Readonly<Record<SearchDetailColumnId, string>> = {
-  folder: SEARCH_LABELS.folderColumn,
-  modified: SEARCH_LABELS.modifiedColumn,
-  sync: SEARCH_LABELS.syncColumn,
-  type: SEARCH_LABELS.typeColumn,
+  folder: SEARCH_RESULT_LABELS.folderColumn,
+  modified: SEARCH_RESULT_LABELS.modifiedColumn,
+  sync: SEARCH_RESULT_LABELS.syncColumn,
+  type: SEARCH_RESULT_LABELS.typeColumn,
 };
 
 const COLUMN_MENU_OPTIONS: ReadonlyArray<
@@ -61,26 +61,28 @@ function buildDetailColumn(
     case "folder":
       return {
         header: (
-          <MiniAppTableText>{SEARCH_LABELS.folderColumn}</MiniAppTableText>
+          <MiniAppTableText>
+            {SEARCH_RESULT_LABELS.folderColumn}
+          </MiniAppTableText>
         ),
         id,
-        resizeLabel: SEARCH_LABELS.folderColumn,
+        resizeLabel: SEARCH_RESULT_LABELS.folderColumn,
         width: "12rem",
       };
     case "type":
       return {
         ariaSort: getMiniAppTableSortAria(sort, "type"),
-        header: sortableHeader("type", SEARCH_LABELS.typeColumn),
+        header: sortableHeader("type", SEARCH_RESULT_LABELS.typeColumn),
         id,
-        resizeLabel: SEARCH_LABELS.typeColumn,
+        resizeLabel: SEARCH_RESULT_LABELS.typeColumn,
         width: "8rem",
       };
     case "modified":
       return {
         ariaSort: getMiniAppTableSortAria(sort, "modified"),
-        header: sortableHeader("modified", SEARCH_LABELS.modifiedColumn),
+        header: sortableHeader("modified", SEARCH_RESULT_LABELS.modifiedColumn),
         id,
-        resizeLabel: SEARCH_LABELS.modifiedColumn,
+        resizeLabel: SEARCH_RESULT_LABELS.modifiedColumn,
         width: MINI_APP_TABLE_DATE_COLUMN_WIDTH,
       };
     case "sync":
@@ -89,7 +91,7 @@ function buildDetailColumn(
       return {
         header: (
           <span className="mini-app-row-actions-heading">
-            {SEARCH_LABELS.syncColumn}
+            {SEARCH_RESULT_LABELS.syncColumn}
           </span>
         ),
         id,
@@ -128,12 +130,12 @@ function buildSearchTableColumns(params: {
   return [
     {
       ariaSort: getMiniAppTableSortAria(sort, "name"),
-      header: sortableHeader("name", SEARCH_LABELS.nameColumn),
+      header: sortableHeader("name", SEARCH_RESULT_LABELS.nameColumn),
       id: "name",
       // No width: the document column takes whatever the measured columns
       // leave, which is also what lets the reader resize them.
       minWidth: "14rem",
-      resizeLabel: SEARCH_LABELS.nameColumn,
+      resizeLabel: SEARCH_RESULT_LABELS.nameColumn,
     },
     ...detailColumnIds.map((id) => buildDetailColumn(id, sortableHeader, sort)),
     actions,
@@ -168,12 +170,12 @@ export function useSearchTableColumns(params: {
   const columns = useMemo(() => {
     const columnMenu = compact ? null : (
       <MiniAppColumnMenuButton
-        ariaLabel={SEARCH_LABELS.columnsMenuButton}
+        ariaLabel={SEARCH_RESULT_LABELS.columnsMenuButton}
         hiddenColumns={hiddenColumns}
         options={COLUMN_MENU_OPTIONS}
         stateLabels={{
-          off: SEARCH_LABELS.columnsMenuStateOff,
-          on: SEARCH_LABELS.columnsMenuStateOn,
+          off: SEARCH_RESULT_LABELS.columnsMenuStateOff,
+          on: SEARCH_RESULT_LABELS.columnsMenuStateOn,
         }}
         toggleColumn={toggleColumn}
       />
@@ -181,7 +183,7 @@ export function useSearchTableColumns(params: {
     // The kebab column is the table's trailing edge, so the column-menu button
     // rides in its header to stay flush right.
     const actions = miniAppRowActionsColumn(
-      SEARCH_LABELS.actionsColumn,
+      SEARCH_RESULT_LABELS.actionsColumn,
       columnMenu,
     );
     return buildSearchTableColumns({

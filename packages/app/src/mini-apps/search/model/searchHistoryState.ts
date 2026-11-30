@@ -3,11 +3,13 @@ import type {
   DocumentSearchSort,
   DomainScope,
 } from "@tearleads/client-sdk";
+import {
+  INITIAL_SEARCH_QUERY_STATE,
+  type SearchQueryState,
+} from "../../shared/search/searchQueryMachine";
 import type { SearchRoute } from "../routes";
 import {
   createInitialSearchScopeState,
-  INITIAL_SEARCH_QUERY_STATE,
-  type SearchQueryState,
   type SearchScopeState,
 } from "./searchStateMachine";
 
@@ -107,7 +109,7 @@ export function createRestoredSearchQueryState(
   if (!snapshot || snapshot.query.trim().length === 0 || !snapshot.results) {
     return INITIAL_SEARCH_QUERY_STATE;
   }
-  // Leave queryToken undefined so useSearchQueryExecution immediately runs a
+  // Leave queryToken undefined so useDocumentSearchQuery immediately runs a
   // fresh local FTS5 query in the background (picking up edits or deletions
   // made while away) while keeping the restored rows visible on frame 0.
   return {

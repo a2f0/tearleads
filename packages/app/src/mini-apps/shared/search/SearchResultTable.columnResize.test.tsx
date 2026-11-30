@@ -7,13 +7,13 @@ import {
 import { cleanup, fireEvent, render } from "@testing-library/react";
 import { createRef } from "react";
 import { MINI_APP_TABLE_DATE_COLUMN_WIDTH } from "../../../components/mini-app/MiniAppTable";
-import { SEARCH_LABELS } from "../labels";
 import {
   SEARCH_COLUMN_WIDTHS_STORAGE_KEY,
   SearchResultTable,
   type SearchResultTableProps,
 } from "./SearchResultTable";
 import { SEARCH_HIDDEN_COLUMNS_STORAGE_KEY } from "./searchResultColumns";
+import { SEARCH_RESULT_LABELS } from "./searchResultLabels";
 
 const ROOT_NODE: ContainerNode = {
   createdAt: "2026-01-01T00:00:00.000Z",
@@ -142,8 +142,8 @@ describe("SearchResultTable column resizing", () => {
         .getAllByRole("separator")
         .map((handle) => handle.getAttribute("aria-label")),
     ).toEqual([
-      `Resize ${SEARCH_LABELS.nameColumn} and ${SEARCH_LABELS.typeColumn} columns`,
-      `Resize ${SEARCH_LABELS.typeColumn} and ${SEARCH_LABELS.modifiedColumn} columns`,
+      `Resize ${SEARCH_RESULT_LABELS.nameColumn} and ${SEARCH_RESULT_LABELS.typeColumn} columns`,
+      `Resize ${SEARCH_RESULT_LABELS.typeColumn} and ${SEARCH_RESULT_LABELS.modifiedColumn} columns`,
     ]);
 
     expect(colWidths(view.container)).toEqual([
@@ -157,10 +157,10 @@ describe("SearchResultTable column resizing", () => {
     );
 
     for (const name of [
-      SEARCH_LABELS.nameColumn,
-      SEARCH_LABELS.typeColumn,
-      SEARCH_LABELS.modifiedColumn,
-      SEARCH_LABELS.actionsColumn,
+      SEARCH_RESULT_LABELS.nameColumn,
+      SEARCH_RESULT_LABELS.typeColumn,
+      SEARCH_RESULT_LABELS.modifiedColumn,
+      SEARCH_RESULT_LABELS.actionsColumn,
     ]) {
       expect(view.getByRole("columnheader", { name })).toBeTruthy();
     }
@@ -171,7 +171,7 @@ describe("SearchResultTable column resizing", () => {
     rectSpy = mockHeaderWidths();
     const view = renderSearchTable();
     const folderTypeHandle = view.getByRole("separator", {
-      name: `Resize ${SEARCH_LABELS.folderColumn} and ${SEARCH_LABELS.typeColumn} columns`,
+      name: `Resize ${SEARCH_RESULT_LABELS.folderColumn} and ${SEARCH_RESULT_LABELS.typeColumn} columns`,
     });
 
     press(folderTypeHandle, 550);
@@ -203,7 +203,7 @@ describe("SearchResultTable column resizing", () => {
 
     doubleClick(
       remounted.getByRole("separator", {
-        name: `Resize ${SEARCH_LABELS.folderColumn} and ${SEARCH_LABELS.typeColumn} columns`,
+        name: `Resize ${SEARCH_RESULT_LABELS.folderColumn} and ${SEARCH_RESULT_LABELS.typeColumn} columns`,
       }),
     );
     expect(colWidths(remounted.container).slice(0, 3)).toEqual([
@@ -246,7 +246,7 @@ describe("SearchResultTable column resizing", () => {
     rectSpy = mockHeaderWidths();
     const view = renderSearchTable();
     const nameFolderHandle = view.getByRole("separator", {
-      name: `Resize ${SEARCH_LABELS.nameColumn} and ${SEARCH_LABELS.folderColumn} columns`,
+      name: `Resize ${SEARCH_RESULT_LABELS.nameColumn} and ${SEARCH_RESULT_LABELS.folderColumn} columns`,
     });
 
     fireEvent.keyDown(nameFolderHandle, { key: "ArrowLeft" });
@@ -273,7 +273,9 @@ describe("SearchResultTable column menu", () => {
     name: string,
   ) {
     fireEvent.click(
-      view.getByRole("button", { name: SEARCH_LABELS.columnsMenuButton }),
+      view.getByRole("button", {
+        name: SEARCH_RESULT_LABELS.columnsMenuButton,
+      }),
     );
     fireEvent.click(view.getByRole("checkbox", { name }));
   }
@@ -286,7 +288,9 @@ describe("SearchResultTable column menu", () => {
 
     expect(view.container.querySelectorAll("thead th")).toHaveLength(4);
     expect(
-      view.queryByRole("columnheader", { name: SEARCH_LABELS.folderColumn }),
+      view.queryByRole("columnheader", {
+        name: SEARCH_RESULT_LABELS.folderColumn,
+      }),
     ).toBeNull();
     expect(view.container.querySelector(".search-result-folder")).toBeNull();
     expect(view.container.querySelector(".search-sync-badge")).toBeNull();
@@ -295,7 +299,9 @@ describe("SearchResultTable column menu", () => {
     ).toBe(true);
     expect(
       lastHeaderCell?.contains(
-        view.getByRole("button", { name: SEARCH_LABELS.columnsMenuButton }),
+        view.getByRole("button", {
+          name: SEARCH_RESULT_LABELS.columnsMenuButton,
+        }),
       ),
     ).toBe(true);
   });
@@ -305,12 +311,12 @@ describe("SearchResultTable column menu", () => {
 
     toggleColumn(
       view,
-      `${SEARCH_LABELS.syncColumn} ${SEARCH_LABELS.columnsMenuStateOff}`,
+      `${SEARCH_RESULT_LABELS.syncColumn} ${SEARCH_RESULT_LABELS.columnsMenuStateOff}`,
     );
 
     expect(view.container.querySelector(".search-sync-badge")).not.toBeNull();
     expect(
-      view.getByRole("columnheader", { name: SEARCH_LABELS.syncColumn }),
+      view.getByRole("columnheader", { name: SEARCH_RESULT_LABELS.syncColumn }),
     ).toBeTruthy();
     expect(colWidths(view.container).at(-2)).toBe("2.5rem");
     expect(
@@ -332,11 +338,13 @@ describe("SearchResultTable column menu", () => {
 
     toggleColumn(
       view,
-      `${SEARCH_LABELS.folderColumn} ${SEARCH_LABELS.columnsMenuStateOff}`,
+      `${SEARCH_RESULT_LABELS.folderColumn} ${SEARCH_RESULT_LABELS.columnsMenuStateOff}`,
     );
 
     expect(
-      view.getByRole("columnheader", { name: SEARCH_LABELS.folderColumn }),
+      view.getByRole("columnheader", {
+        name: SEARCH_RESULT_LABELS.folderColumn,
+      }),
     ).toBeTruthy();
     expect(
       view.container.querySelector(".search-result-folder"),
@@ -368,11 +376,13 @@ describe("SearchResultTable column menu", () => {
 
     toggleColumn(
       view,
-      `${SEARCH_LABELS.typeColumn} ${SEARCH_LABELS.columnsMenuStateOn}`,
+      `${SEARCH_RESULT_LABELS.typeColumn} ${SEARCH_RESULT_LABELS.columnsMenuStateOn}`,
     );
 
     expect(
-      view.queryByRole("columnheader", { name: SEARCH_LABELS.typeColumn }),
+      view.queryByRole("columnheader", {
+        name: SEARCH_RESULT_LABELS.typeColumn,
+      }),
     ).toBeNull();
     expect(view.queryByText("Note")).toBeNull();
     expect(colWidths(view.container)).toEqual([
@@ -392,7 +402,9 @@ describe("SearchResultTable column menu", () => {
     const view = renderSearchTable({ compact: true });
 
     expect(
-      view.queryByRole("button", { name: SEARCH_LABELS.columnsMenuButton }),
+      view.queryByRole("button", {
+        name: SEARCH_RESULT_LABELS.columnsMenuButton,
+      }),
     ).toBeNull();
   });
 });

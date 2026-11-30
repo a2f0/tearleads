@@ -7,3 +7,33 @@
 /* The item list's summary cell and row-button styles live in
    MiniAppItemView.css and mini-apps/shared/explorer-items/ExplorerItemList.css
    so Explorer, Favorites, and Search stay visually identical. */
+
+/*
+ * The folder header keeps its name, search box, and menu on one row: the
+ * trailing group stays unwrapped and centres on the header, and the name
+ * truncates before the box narrows. The box stops at a width that still shows
+ * a few characters of the query beside its glyph and clear button.
+ */
+.mini-app-header .explorer-detail-header-actions {
+  flex: 0 1 auto;
+  flex-wrap: nowrap;
+  align-self: center;
+}
+
+.explorer-detail-header-actions .explorer-folder-search {
+  flex: 0 1 16rem;
+  width: 16rem;
+  min-width: 8rem;
+}
+
+/* On a phone the folder's name keeps more of the row. */
+.routed-pane--mobile .explorer-detail-header-actions .explorer-folder-search {
+  flex-basis: 10rem;
+  width: 10rem;
+  min-width: 6rem;
+}
+
+/* Only carries the drop handlers; the results lay out as the listing does. */
+.explorer-folder-search-drop {
+  display: contents;
+}
