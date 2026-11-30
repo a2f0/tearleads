@@ -20,7 +20,7 @@ Runs the measurement suites one at a time with the arguments every epoch
 checkpoint uses, and saves a manifest that \`perf:epoch record --sweep\` reads.
 
   --suite <name>      One of ${sweepSuiteNames.join(", ")}.
-                      Repeat to run several; the default is all eight.
+                      Repeat to run several; the default is all nine.
   --canaries <path>   Reuse this canary report for the inventory and the plan
                       screen when the canaries are not part of this sweep.
   --postgres <url>    Server for the scratch databases, without a database

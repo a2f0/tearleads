@@ -232,6 +232,46 @@ function renderScalingProbeTables(latest: EpochSnapshot): string[] {
   return lines;
 }
 
+function renderHydrationBreakdown(latest: EpochSnapshot): string[] {
+  if (!latest.hydration || latest.hydration.length === 0) return [];
+  return [
+    "",
+    "## Latest Cold Hydration Scaling",
+    "",
+    ...formatMarkdownTable(
+      [
+        "Folders",
+        "Docs",
+        "Latency ms",
+        "Reqs",
+        "Serial",
+        "Total ms",
+        "List ms",
+        "Metadata ms",
+        "Resp B",
+        "PG Stmts",
+        "PG B",
+        "Local SQL",
+      ],
+      latest.hydration.map((row) => [
+        fmtNum(row.folders),
+        fmtNum(row.documents),
+        fmtNum(row.latencyMs),
+        fmtNum(row.medianRequests),
+        fmtNum(row.medianSerialRequests),
+        fmtNum(row.medianTotalMs),
+        fmtNum(row.medianListMs),
+        fmtNum(row.medianMetadataMs),
+        fmtNum(row.medianResponseBytes),
+        fmtNum(row.medianPgStatements),
+        fmtNum(row.medianPgBytesReturned),
+        fmtNum(row.medianLocalStatements),
+      ]),
+      [true, true, true, true, true, true, true, true, true, true, true, true],
+    ),
+  ];
+}
+
 /** Renders the latest snapshot's per-canary, scenario, and probe tables. */
 export function renderLatestBreakdowns(latest: EpochSnapshot): string[] {
   return [
@@ -239,5 +279,6 @@ export function renderLatestBreakdowns(latest: EpochSnapshot): string[] {
     ...renderScenarioBreakdown(latest),
     ...renderProbeBreakdowns(latest),
     ...renderScalingProbeTables(latest),
+    ...renderHydrationBreakdown(latest),
   ];
 }

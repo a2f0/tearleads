@@ -97,6 +97,23 @@ test("a partial tree is refused, not measured", async () => {
       ],
     }),
   ).rejects.toThrow("1 folders did not load: 403 forbidden");
+  await expect(
+    assertWholeTree({
+      ...wholeTree,
+      expectedDocuments: 4,
+      discoveredNotes: 2,
+    }),
+  ).rejects.toThrow("The new device discovered 2 notes, not 4.");
+  await expect(
+    assertWholeTree({
+      ...wholeTree,
+      expectedDocuments: 2,
+      discoveredNotes: 2,
+      listPendingDownloads: async () => [
+        { objectKind: "document", lastError: null },
+      ],
+    }),
+  ).rejects.toThrow("1 documents did not finish downloading: still queued");
 });
 
 /** A device whose pull the test scripts, over a database that counts its cleanup. */
@@ -104,6 +121,13 @@ function fakeDevice(
   script: {
     readonly login?: boolean;
     readonly nodes?: number;
+    readonly summariesByContainer?: ReadonlyMap<
+      string,
+      ReadonlyArray<{
+        readonly documentId: string | null;
+        readonly documentKind?: string;
+      }>
+    >;
     /** Errors the SDK logged during the pull. */
     readonly logged?: readonly string[];
     /** Runs when the folders are listed, to start or fail requests. */
@@ -113,7 +137,15 @@ function fakeDevice(
   } = {},
 ) {
   const timeline = createRequestTimeline();
-  const counts = { closed: 0, disposed: 0, sqlFinished: 0, idleWaits: 0 };
+  const counts = {
+    closed: 0,
+    connected: 0,
+    deviceFirstOpenedBeforeLogin: false,
+    disposed: 0,
+    idleWaits: 0,
+    loggedIn: false,
+    sqlFinished: 0,
+  };
   const attribution = {
     top: [],
     mutations: 4,
@@ -121,26 +153,48 @@ function fakeDevice(
     maxStatementsPerMutation: 9,
   };
   const nodes = Array.from({ length: script.nodes ?? 3 }, () => ({}));
+  const treeStore = {
+    updateRuntime: () => undefined,
+    getSnapshot: () => ({ ready: true, nodes }),
+    refresh: async () => {
+      timeline.begin(PROJECTION)("succeeded");
+      script.onRefresh?.(timeline);
+      return true;
+    },
+  };
   const sdk = {
     identity: { importKeyPackage: async () => undefined },
     session: {
       login: async () => {
+        counts.loggedIn = true;
         timeline.begin(VERIFY)("succeeded");
         return script.login ?? true;
       },
     },
+    events: {
+      setConnected: (connected: boolean) => {
+        if (connected) counts.connected += 1;
+      },
+    },
     organizations: { memberships: { refresh: async () => [{}] } },
+    deviceFirst: {
+      open: () => {
+        if (!counts.loggedIn) counts.deviceFirstOpenedBeforeLogin = true;
+        return {
+          containerStore: treeStore,
+          view: {
+            updateRuntime: () => undefined,
+            getSnapshot: () => ({
+              documentSummariesByContainerId:
+                script.summariesByContainer ?? new Map(),
+            }),
+          },
+        };
+      },
+    },
     containerContents: {
       workflowRuntime: () => ({}),
-      openTree: () => ({
-        updateRuntime: () => undefined,
-        getSnapshot: () => ({ ready: true, nodes }),
-        refresh: async () => {
-          timeline.begin(PROJECTION)("succeeded");
-          script.onRefresh?.(timeline);
-          return true;
-        },
-      }),
+      openTree: () => treeStore,
       documentQueries: () => ({ listPendingDownloads: async () => [] }),
     },
     dispose: () => {
@@ -187,6 +241,7 @@ test("a pull reports the device's tree, requests and local statements, then clea
   const { counts, attribution, services } = fakeDevice();
   const outcome = await coldPull(pullInput, services);
   expect(outcome.folders).toBe(3);
+  expect(outcome.documents).toBe(0);
   expect(outcome.requests).toBe(2);
   expect(outcome.byRoute.map(({ route, count }) => ({ route, count }))).toEqual(
     [
@@ -201,10 +256,44 @@ test("a pull reports the device's tree, requests and local statements, then clea
   });
   expect(counts).toEqual({
     closed: 1,
+    connected: 0,
+    deviceFirstOpenedBeforeLogin: false,
     disposed: 1,
-    sqlFinished: 1,
     idleWaits: 1,
+    loggedIn: true,
+    sqlFinished: 1,
   });
+});
+
+test("a device-first pull opens before login, deduplicates notes across folders, and ignores contacts", async () => {
+  const summaries = new Map([
+    [
+      "folder-a",
+      [
+        { documentId: "note-1", documentKind: "note" },
+        { documentId: "note-2", documentKind: "note" },
+        { documentId: "self-contact", documentKind: "contact" },
+      ],
+    ],
+    [
+      "folder-b",
+      [
+        // Multi-linked note counted once; local-only null id ignored.
+        { documentId: "note-1", documentKind: "note" },
+        { documentId: "note-3", documentKind: "note" },
+        { documentId: null, documentKind: "note" },
+      ],
+    ],
+  ]);
+  const { counts, services } = fakeDevice({ summariesByContainer: summaries });
+  const outcome = await coldPull(
+    { ...pullInput, expectedDocuments: 3 },
+    services,
+  );
+  expect(outcome.folders).toBe(3);
+  expect(outcome.documents).toBe(3);
+  expect(counts.deviceFirstOpenedBeforeLogin).toBe(true);
+  expect(counts.connected).toBe(1);
 });
 
 test("a pull waits for a request still in flight when the lanes go idle", async () => {
@@ -260,10 +349,11 @@ test("a pull that cannot be trusted is refused and still cleans up", async () =>
   }
 });
 
-test("a pull's time limit grows with its folders and the latency", () => {
+test("a pull's time limit grows with its folders, documents, and latency", () => {
   const local = pullTimeoutMs(200, 0);
   expect(local).toBe(30 * 60_000);
   // Every request the pull could send, held for the latency in series.
   expect(pullTimeoutMs(200, 5_000) - local).toBe(200 * 4 * 5_000);
   expect(pullTimeoutMs(10_000, 300) - local).toBe(10_000 * 4 * 300);
+  expect(pullTimeoutMs(54, 300, 100) - local).toBe(154 * 4 * 300);
 });

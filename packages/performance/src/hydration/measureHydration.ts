@@ -1,3 +1,4 @@
+import type { InProcessApiStatementAttribution } from "../inProcess/apiStatements";
 import {
   type HttpWireTraffic,
   httpTrafficSince,
@@ -14,6 +15,8 @@ export interface HydrationMeasurement extends ColdPullOutcome {
    */
   readonly http: HttpWireTraffic;
   readonly database: PostgresTraffic;
+  /** Per-route ORM statements, transactions, and pure read repeats for the pull. */
+  readonly apiSql?: InProcessApiStatementAttribution;
 }
 
 /**
@@ -23,38 +26,64 @@ export interface HydrationMeasurement extends ColdPullOutcome {
  */
 export async function measureHydrations<Keys>(input: {
   readonly account: {
-    grow(size: number, fanout: number): Promise<void>;
+    grow(
+      size: number,
+      fanout: number,
+      documentsPerFolder?: number,
+    ): Promise<void>;
+    documents?: () => number;
     keyPackage(): Promise<Keys>;
   };
   readonly options: {
     readonly folders: readonly number[];
     readonly fanout: number;
     readonly samples: number;
+    readonly documentsPerFolder?: number;
   };
   readonly pull: (
     keyPackage: Keys,
     expectedFolders: number,
+    expectedDocuments: number,
   ) => Promise<ColdPullOutcome>;
   readonly traffic: () => PostgresTraffic;
   readonly http: () => HttpWireTraffic;
-  readonly grown?: ((folders: number, durationMs: number) => void) | undefined;
+  readonly apiStatements?:
+    | (() => { finish(): InProcessApiStatementAttribution })
+    | undefined;
+  readonly grown?:
+    | ((folders: number, documents: number, durationMs: number) => void)
+    | undefined;
   readonly measured: (measurement: HydrationMeasurement) => Promise<void>;
 }): Promise<void> {
   const { account, options } = input;
   const keyPackage = await account.keyPackage();
+  const documentsPerFolder = options.documentsPerFolder ?? 0;
   for (const folders of options.folders) {
     const started = performance.now();
-    await account.grow(folders, options.fanout);
-    input.grown?.(folders, Math.round(performance.now() - started));
+    await account.grow(folders, options.fanout, documentsPerFolder);
+    const expectedDocuments = account.documents?.() ?? 0;
+    input.grown?.(
+      folders,
+      expectedDocuments,
+      Math.round(performance.now() - started),
+    );
     for (let sample = 1; sample <= options.samples; sample += 1) {
       const traffic = input.traffic();
       const http = input.http();
-      const outcome = await input.pull(keyPackage, folders);
+      const apiCapture = input.apiStatements?.();
+      let outcome: ColdPullOutcome;
+      let apiSql: InProcessApiStatementAttribution | undefined;
+      try {
+        outcome = await input.pull(keyPackage, folders, expectedDocuments);
+      } finally {
+        apiSql = apiCapture?.finish();
+      }
       await input.measured({
         ...outcome,
         sample,
         http: httpTrafficSince(input.http(), http),
         database: trafficSince(input.traffic(), traffic),
+        ...(apiSql ? { apiSql } : {}),
       });
     }
   }
