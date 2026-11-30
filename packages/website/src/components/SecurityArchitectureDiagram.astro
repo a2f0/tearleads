@@ -2,36 +2,37 @@
 /**
  * Fig. 2 on /security: the client and service boundaries drawn as two app
  * windows. Solid frame: plaintext is available after unlock. Dashed frame: the
- * service stores and delivers encrypted records. The caption states both, so
- * the meaning never rests on the border style alone.
+ * service stores and delivers encrypted and signed records without plaintext
+ * keys. The caption states both, so the meaning never rests on the border style
+ * alone.
  */
 const localSteps = [
   {
     title: "Unlock the local keyring",
-    body: "Each storage scope has a root key protected by a host wrapping key. An optional PIN adds another layer.",
+    body: "Each storage scope wraps a random root key under a host wrapping key, optionally outer-wrapped with a PIN-derived key.",
   },
   {
-    title: "Derive separate local keys",
-    body: "One key each for the database, the local file store, and the saved identity.",
+    title: "Derive domain-separated keys",
+    body: "HKDF-SHA256 derives independent keys for SQLite, the local file store, and persisted identities.",
   },
   {
-    title: "Keep local storage encrypted",
-    body: "The app reads and writes through the encrypted database and file store.",
+    title: "Encrypt local storage at rest",
+    body: "Reads and writes pass through ChaCha20-encrypted SQLite and chunked AES-256-GCM file storage.",
   },
 ];
 
 const serviceRecords = [
   {
     term: "Encrypted payloads",
-    body: "Document updates, files, and encrypted metadata.",
+    body: "AES-256-GCM document updates, file payloads, and encrypted metadata.",
   },
   {
-    term: "Wrapped keys",
-    body: "Encrypted key envelopes that authorized clients can open.",
+    term: "Wrapped key envelopes",
+    body: "ML-KEM-1024 and AES-256-GCM key wraps that only authorized holders can open.",
   },
   {
-    term: "Signed access records",
-    body: "Signed policies, grants, and content-write headers.",
+    term: "Signed authority records",
+    body: "ML-DSA-87 principal policies, access events (and derived manifests), and write headers.",
   },
 ];
 ---
@@ -41,10 +42,10 @@ const serviceRecords = [
     <div class="security-zone security-zone--device">
       <div class="security-zone-bar">
         <h3>Your device</h3>
-        <span class="security-zone-label">Client boundary</span>
+        <span class="security-zone-label">Trusted client boundary</span>
       </div>
       <div class="security-zone-body">
-        <p class="security-zone-intro">Keys are unwrapped and content is decrypted here.</p>
+        <p class="security-zone-intro">Keys are unwrapped and content is decrypted locally.</p>
         <ol class="security-local-flow" role="list">
           {localSteps.map((step, index) => (
             <li>
@@ -56,7 +57,7 @@ const serviceRecords = [
             </li>
           ))}
         </ol>
-        <p class="security-zone-note">The unlocked app can read plaintext.</p>
+        <p class="security-zone-note">The unlocked client can read plaintext keys and content.</p>
       </div>
     </div>
 
@@ -70,10 +71,10 @@ const serviceRecords = [
     <div class="security-zone security-zone--service">
       <div class="security-zone-bar">
         <h3>Sync and storage</h3>
-        <span class="security-zone-label">Service boundary</span>
+        <span class="security-zone-label">Untrusted service boundary</span>
       </div>
       <div class="security-zone-body">
-        <p class="security-zone-intro">The API stores and delivers encrypted records.</p>
+        <p class="security-zone-intro">The API stores and indexes ciphertext, wraps, and signed state.</p>
         <dl class="security-service-records">
           {serviceRecords.map((record) => (
             <div>
@@ -82,14 +83,14 @@ const serviceRecords = [
             </div>
           ))}
         </dl>
-        <p class="security-zone-note">The service holds no plaintext content keys.</p>
+        <p class="security-zone-note">Holds no plaintext content, container, or principal keys.</p>
       </div>
     </div>
   </div>
   <figcaption id="architecture-caption">
-    <span class="security-figure-label">Fig. 2</span> Local storage and synced content use separate key layers. Sync exchanges
-    encrypted records and access metadata, not the local database. Solid frame:
+    <span class="security-figure-label">Fig. 2</span> Local at-rest storage and synced content use independent key hierarchies. Sync exchanges
+    ciphertext, wrapped key envelopes, and signed access state—never the local database. Solid frame:
     plaintext is available after unlock. Dashed frame: the service stores and
-    delivers encrypted records.
+    delivers encrypted and signed records without plaintext keys.
   </figcaption>
 </figure>
