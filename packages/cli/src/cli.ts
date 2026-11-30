@@ -8,6 +8,7 @@ import { isTargetName } from "./targets";
 import { createTracer } from "./trace";
 
 export const usage = `Usage: tearleads <command> [--env production|staging|development] [--org <id>] [--trace]
+       tearleads <command> --ephemeral
        tearleads <command> --key-stdin [--api-url <origin>]
        tearleads register|seed --roster [--accept-terms]
        tearleads restore-keepass <file.kdbx> [--name <folder>] [--key-file <path>]
@@ -35,8 +36,14 @@ Commands:
            (status), or remove it and keep the recovery key (clear).
 
 --env defaults to production; development is the local API at
-http://localhost:3001. Every command signs in, works on an in-memory
-database, and revokes its session before exiting.
+http://localhost:3001. Every command that reads or writes an account signs
+in and revokes its session before exiting.
+
+whoami, orgs, ls, seed, and the restore commands keep the account's data in
+an encrypted local store between runs, so a later run pulls only what
+changed. --ephemeral makes one of them start from an empty database in
+memory instead and leave nothing behind, as verify-seed and any command with
+--key-stdin always do. storage shows and clears the store.
 
 --key-stdin reads a one-time recovery key for any command but login, logout,
 and storage, from the terminal without echo or from piped stdin, and keeps it
@@ -102,6 +109,7 @@ function parse(argv: readonly string[]) {
       "accept-terms": { type: "boolean", default: false },
       "api-url": { type: "string" },
       env: { type: "string" },
+      ephemeral: { type: "boolean", default: false },
       help: { type: "boolean", short: "h", default: false },
       "key-file": { type: "string" },
       name: { type: "string" },
@@ -129,6 +137,15 @@ const SAVED_KEY_COMMANDS: ReadonlySet<string> = new Set([
   "storage",
 ]);
 
+// These never open a store, so there is nothing for --ephemeral to turn off.
+const NO_LOCAL_DATA_COMMANDS: ReadonlySet<string> = new Set([
+  "login",
+  "logout",
+  "register",
+  "storage",
+  "verify-seed",
+]);
+
 // Plain http would send the session token unencrypted anywhere else.
 const LOOPBACK_HOSTS: ReadonlySet<string> = new Set([
   "127.0.0.1",
@@ -154,6 +171,9 @@ function misappliedFlag(
   }
   if (values["key-stdin"] && SAVED_KEY_COMMANDS.has(commandName)) {
     return "--key-stdin applies to every command but login, logout, and storage.";
+  }
+  if (values.ephemeral && NO_LOCAL_DATA_COMMANDS.has(commandName)) {
+    return "--ephemeral applies to commands that keep local data: whoami, orgs, ls, seed, and the restore commands.";
   }
   if (values["key-file"] !== undefined && commandName !== "restore-keepass") {
     return "--key-file applies to restore-keepass.";
@@ -305,6 +325,7 @@ export async function runCli(
       ...options,
       ...command.operands,
       acceptTerms: values["accept-terms"],
+      ephemeral: values.ephemeral,
       keyFromStdin: values["key-stdin"],
       organizationId: values.org,
       roster: values.roster,

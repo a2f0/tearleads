@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from "bun:test";
-import { createHash } from "node:crypto";
+import { createHmac } from "node:crypto";
 import {
   existsSync,
   mkdtempSync,
@@ -19,8 +19,9 @@ const created: string[] = [];
 const text = (value: string): BlobBytes => new TextEncoder().encode(value);
 const read = (bytes: Uint8Array | null) =>
   bytes === null ? null : new TextDecoder().decode(bytes);
-const nameFor = (storageKey: string) =>
-  `${createHash("sha256").update(storageKey).digest("hex")}.blob`;
+const NAME_KEY = new Uint8Array(32).fill(9);
+const nameFor = (storageKey: string, nameKey = NAME_KEY) =>
+  `${createHmac("sha256", nameKey).update(storageKey).digest("hex")}.blob`;
 
 function blobDirectory(): string {
   const directory = mkdtempSync(join(tmpdir(), "tearleads-cli-blobs-"));
@@ -29,7 +30,7 @@ function blobDirectory(): string {
 }
 
 function fileStore(directory: string, assertWritable: () => void = () => {}) {
-  return createFileBlobStore({ assertWritable, directory });
+  return createFileBlobStore({ assertWritable, directory, nameKey: NAME_KEY });
 }
 
 afterEach(() => {
@@ -38,7 +39,7 @@ afterEach(() => {
   }
 });
 
-test("a blob is one private file named for its key's hash", async () => {
+test("a blob is one private file named for its key under the name key", async () => {
   const directory = blobDirectory();
   const store = fileStore(directory);
   // A key shaped like a path names a file here, not a place to write.
@@ -61,6 +62,42 @@ test("a blob is one private file named for its key's hash", async () => {
   await store.deleteBytes(storageKey);
   await store.deleteBytes(storageKey);
   expect(await store.readBytes(storageKey)).toBeNull();
+  expect(readdirSync(directory)).toEqual([]);
+
+  // Another name key files the same storage key under another name, so the
+  // names give nothing away to someone who knows a blob's id.
+  const otherNames = createFileBlobStore({
+    assertWritable: () => {},
+    directory,
+    nameKey: new Uint8Array(32).fill(10),
+  });
+  await otherNames.writeBytes(storageKey, text("renamed"));
+  expect(readdirSync(directory)).toEqual([
+    nameFor(storageKey, new Uint8Array(32).fill(10)),
+  ]);
+  expect(await store.readBytes(storageKey)).toBeNull();
+});
+
+test("a source that misreports its bytes is refused", async () => {
+  const directory = blobDirectory();
+  const store = fileStore(directory);
+  const bytes = text("0123456789");
+  const sourceReturning = (length: (requested: number) => number) => ({
+    byteLength: bytes.byteLength,
+    read: async (_offset: number, byteLength: number) =>
+      new Uint8Array(length(byteLength)),
+  });
+
+  for (const length of [(n: number) => n - 1, (n: number) => n + 1]) {
+    await expect(
+      store.writeByteSource("key", sourceReturning(length)),
+    ).rejects.toThrow("A blob byte source returned an incomplete read.");
+  }
+  for (const byteLength of [Number.NaN, -1, 1.5]) {
+    await expect(
+      store.writeByteSource("key", { byteLength, read: async () => bytes }),
+    ).rejects.toThrow("Blob byte source length");
+  }
   expect(readdirSync(directory)).toEqual([]);
 });
 
@@ -125,7 +162,20 @@ test("a refused write leaves the stored blob and no partial file", async () => {
   await expect(store.writeBytes("key", text("unlocked"))).rejects.toThrow(
     "lost the lock",
   );
+  // Without the lock, a write stops before it reads any of its source.
+  let reads = 0;
+  await expect(
+    store.writeByteSource("key", {
+      byteLength: 4,
+      read: async () => {
+        reads += 1;
+        return text("late");
+      },
+    }),
+  ).rejects.toThrow("lost the lock");
+  expect(reads).toBe(0);
   await expect(store.deleteBytes("key")).rejects.toThrow("lost the lock");
+  held = true;
   await expect(
     store.writeByteSource("key", {
       byteLength: 4,
@@ -138,7 +188,6 @@ test("a refused write leaves the stored blob and no partial file", async () => {
   expect(readdirSync(directory)).toEqual([nameFor("key")]);
   expect(read(await store.readBytes("key"))).toBe("kept");
   // A failed change does not block the next one.
-  held = true;
   await store.writeBytes("key", text("after"));
   expect(read(await store.readBytes("key"))).toBe("after");
 });
@@ -169,6 +218,13 @@ test("opening a store removes writes a killed command left unfinished", () => {
   writeFileSync(`${finished}.tmp.0d0c`, "partial");
   writeFileSync(join(directory, "unrelated.txt"), "not ours");
 
+  // Not without the store lock, which says no other command is writing.
+  expect(() =>
+    fileStore(directory, () => {
+      throw new Error("lost the lock");
+    }),
+  ).toThrow("lost the lock");
+  expect(readdirSync(directory)).toHaveLength(3);
   fileStore(directory);
 
   expect(readdirSync(directory).sort()).toEqual(

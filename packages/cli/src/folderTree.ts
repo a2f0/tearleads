@@ -63,8 +63,8 @@ async function assertNoFailedFolderPulls(session: CliSession): Promise<void> {
 
 /**
  * Pulls the signed-in organization's folders from the API into this run's
- * empty database and waits, within `timeoutMs` overall, until every sync lane
- * is idle. Fails rather than return a partial tree when any request failed.
+ * database and waits, within `timeoutMs` overall, until every sync lane is
+ * idle. Fails rather than return a partial tree when any request failed.
  */
 function selectOrganization(
   session: CliSession,
@@ -77,9 +77,10 @@ function selectOrganization(
   if (!membership) {
     throw new Error(`You are not a member of organization ${organizationId}.`);
   }
-  // A paused organization's sync is held and this run starts from an empty
-  // database, so there would be nothing to list. A pause on the personal
-  // organization holds only the devices it was chosen on, never this run.
+  // A paused organization's sync is held, so what this run could list would
+  // be nothing, or whatever an earlier run saved before the pause. A pause on
+  // the personal organization holds only the devices it was chosen on, never
+  // this run.
   if (membership.syncPaused && !membership.isPersonalOrganizationOwner) {
     throw new Error(
       `Sync of organization ${organizationId} is paused for your devices; resume it in the app to list it here.`,

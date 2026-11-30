@@ -4,6 +4,7 @@ import { printable } from "../printable";
 import { normalizeRecoveryKey } from "../recoveryKey";
 import { registerAccount } from "../registerAccount";
 import { type CliSession, type SessionOptions, withSession } from "../session";
+import type { StoreRequest } from "../storage/openStore";
 import { clearLocalData } from "./storage";
 
 /** The API a command talks to: `--api-url`, or else the target's. */
@@ -38,7 +39,36 @@ export async function requireRecoveryKey({
 type SavedSessionOptions = Pick<
   SessionOptions,
   "documentProjectors" | "verificationDeadline" | "automaticSessionRenewal"
->;
+> & {
+  /** Start from an empty device whatever the command line says. */
+  readonly ephemeral?: boolean;
+};
+
+/**
+ * The store a command keeps its local data in, or none. A one-time key, an
+ * `--api-url` origin, and `--ephemeral` all leave nothing behind, and a
+ * platform with no data directory has nowhere to keep it.
+ */
+function commandStore(input: CommandInput): StoreRequest | undefined {
+  const { context, target } = input;
+  if (
+    input.ephemeral ||
+    input.keyFromStdin ||
+    input.apiUrl !== undefined ||
+    context.dataDir === null
+  ) {
+    return undefined;
+  }
+  return {
+    dataDir: context.dataDir,
+    onWait: (holderPid) =>
+      context.stderr(
+        `Waiting for another tearleads command${holderPid === null ? "" : ` (process ${holderPid})`} to finish with this account's local data...`,
+      ),
+    target,
+    waitMs: context.storeWaitMs,
+  };
+}
 
 /**
  * Runs `work` signed in with the target's saved recovery key, or with
@@ -57,7 +87,7 @@ export async function withRecoveryKey<T>(
   input: CommandInput,
   recoveryKey: string,
   work: (session: CliSession) => Promise<T>,
-  options: SavedSessionOptions = {},
+  { ephemeral, ...options }: SavedSessionOptions = {},
 ): Promise<T> {
   return withSession(
     {
@@ -65,6 +95,7 @@ export async function withRecoveryKey<T>(
       registerShutdown: input.context.registerShutdown,
       recoveryKey,
       ...options,
+      store: ephemeral ? undefined : commandStore(input),
       tracer: input.tracer,
     },
     work,

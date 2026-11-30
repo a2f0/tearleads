@@ -37,6 +37,7 @@ without the Keychain or a keyring at all, skip `login` and pass
 
 ```text
 Usage: tearleads <command> [--env production|staging|development] [--org <id>] [--trace]
+       tearleads <command> --ephemeral
 
 Commands:
   login    Save a recovery key (seed phrase) for the target in the macOS
@@ -298,8 +299,31 @@ lines in it can include folder names, which are the directory names; see
 
 ## Local data
 
-The CLI has one directory per target for data it keeps between commands, with
-one folder inside per identity, named for its signing fingerprint:
+`whoami`, `orgs`, `ls`, `seed`, `restore-keepass`, and
+`restore-matrix-secrets` keep the account's data in an encrypted store on
+this machine: the SQLite database the client syncs into, and attachment
+bytes. A later run starts from it and pulls only what changed since. In the
+CLI's own tests, a second `ls` of a new account makes 9 API requests where
+the first made 24, and a second `seed` 167 where the first made 498.
+
+The store also carries what makes a device continuous from one run to the
+next: the checkpoints that stop the API from rolling an organization's access
+history back, the identities this account has verified, and the record of
+writes still in progress.
+
+Some runs start from an empty database in memory and leave nothing behind:
+
+- `--ephemeral`, on any of the commands above.
+- `--key-stdin` and `--api-url`, whose key or origin is for that run only.
+- `verify-seed`, which proves a device with nothing saved can read the
+  dataset back.
+- The member accounts `seed --roster` signs in as.
+- `login` and `register`, which only check that the key signs in.
+
+### Where it lives
+
+One directory per target, with one folder inside per identity, named for its
+signing fingerprint:
 
 | Platform | Directory |
 | --- | --- |
@@ -308,7 +332,25 @@ one folder inside per identity, named for its signing fingerprint:
 
 `TEARLEADS_DATA_DIR`, an absolute path, replaces everything before
 `<target>`. On any other platform it is the only way to have a data
-directory.
+directory; without one, every command runs as with `--ephemeral`.
+
+```text
+<target>/<signing fingerprint>/
+  lock              held by the command using the store
+  state.db          the database, encrypted with ChaCha20
+  state.db-journal  present only while a write is in progress
+  blobs/            attachment bytes, encrypted with AES-256-GCM
+```
+
+The folders are mode `0700` and the files `0600`. A symbolic link in place
+of any of them is refused.
+
+Every key is derived from the identity's signing key, so the store has no
+secret of its own: whoever holds the recovery key can read it, and nobody
+else. The database key, the blob key, and the key blob file names are made
+under are separate, and differ per target.
+
+### Inspecting and clearing
 
 ```sh
 bun run tearleads storage path     # the target's directory
@@ -320,13 +362,23 @@ Each takes `--env`. `storage` reads the directory only: it never signs in or
 reads the recovery key. `logout` removes the recovery key first and then
 clears the same data.
 
-No command writes there yet: every command still works on an in-memory
-database, as [How it works](#how-it-works) describes.
+### One command at a time
 
-One command at a time uses an identity's folder, holding a `lock` file in it
-that names its process. `storage clear` and `logout` wait up to 30 seconds
-for a command that holds it, then stop and leave that data in place. A lock
-left by a command that was killed is taken over by the next one.
+A command holds the store's `lock` file, which names its process, from
+before it opens the database until after it closes it. A second command for
+the same identity and target says it is waiting, waits up to 30 seconds, and
+then stops; `--ephemeral` runs it without the store instead. A lock left by
+a command that was killed is taken over by the next one, and a write that
+command left unfinished is rolled back when the database is next opened.
+
+### When the store cannot be opened
+
+A command stops, and changes nothing, when the database is damaged or was
+written with another key, or when a newer version of the CLI wrote it. The
+message names the two ways on: `tearleads storage clear` removes the store,
+and the next command pulls everything again; `--ephemeral` leaves it alone
+and runs without it. Clearing also drops the checkpoints described above, so
+the store is never cleared for you.
 
 ## Tracing
 
@@ -355,17 +407,20 @@ names, so treat a saved trace like the account's data.
 
 ## How it works
 
-Every command starts a fresh client with an in-memory SQLite database, signs
-in, pulls what it needs from the API, and revokes its session before it exits.
-Nothing but the recovery key outlives a command, so each run costs a full
-pull of the folders it lists. Organization names show as "name not synced"
-until their profile documents are pulled, which this version does not yet do.
+Every command that reads or writes an account starts a client, signs in,
+pulls what it needs from the API, and revokes its session before it exits.
+The client's database is the account's [local store](#local-data), or an
+empty one in memory for a run that keeps nothing. The session itself is
+never kept: each command signs in again. Organization names show as "name
+not synced" until their profile documents are pulled, which this version
+does not yet do.
 
 A command fails rather than print a partial result when any API request
 fails or gets no response, and also when its session cannot be revoked.
 Names from the API are printed with control characters escaped.
 `ls --org <id>` refuses an organization you do not belong to or whose sync
-you paused, so it never downloads paused content.
+you paused, so it never downloads paused content, and does not list what an
+earlier run saved of it.
 
 The recovery key is the whole identity: anyone holding it can act as you.
 On macOS it reaches the Keychain through `security -i` on stdin, never through
