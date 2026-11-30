@@ -5,7 +5,8 @@ import {
 import { type HTMLAttributes, type KeyboardEvent, useRef } from "react";
 
 // Escape in table or grid header chrome belongs to the window, which returns
-// focus to the active result.
+// focus to the active result. Keep this in step with windowing's
+// `isCompositeHeaderChrome`; Search.escape.test.tsx fails if they diverge.
 const RESULT_HEADER_CHROME_SELECTOR = `[${KEYBOARD_COMPOSITE_HEADER_ATTR}="true"], [${KEYBOARD_COMPOSITE_ATTR}="true"] thead`;
 
 function isClearQueryEscape(event: KeyboardEvent<HTMLElement>): boolean {
