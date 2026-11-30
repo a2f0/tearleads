@@ -4,10 +4,11 @@ import {
   peakInFlight,
   quiet,
   type RequestInterval,
-  routeCounts,
+  routeWaits,
   serialRequests,
   startedWithin,
   TimelineRequestMetrics,
+  waitingMs,
 } from "./requestTimeline";
 
 const SYNC = "POST /documents/{documentId}/sync";
@@ -71,11 +72,35 @@ test("routes are counted, and a window keeps the requests it started", () => {
     interval(5, 9, SYNC),
     interval(9, 30, SYNC),
   ];
-  expect(routeCounts(all)).toEqual([
-    { route: SYNC, count: 2 },
-    { route: PROJECTION, count: 1 },
+  expect(routeWaits(all)).toEqual([
+    { route: SYNC, count: 2, peakInFlight: 1, waitingMs: 25 },
+    { route: PROJECTION, count: 1, peakInFlight: 1, waitingMs: 4 },
   ]);
   expect(startedWithin(all, 5, 9)).toEqual([interval(5, 9, SYNC)]);
+});
+
+test("time waiting on requests counts overlapping requests once", () => {
+  // Two together, a gap, then one that contains another.
+  const requests = [
+    interval(0, 10),
+    interval(4, 12),
+    interval(20, 50),
+    interval(25, 30),
+  ];
+  expect(waitingMs(requests)).toBe(42);
+  expect(waitingMs([])).toBe(0);
+});
+
+test("a route sent in series waits a round trip for each request", () => {
+  // Four folder proofs sent together, then four syncs one after another.
+  const pull = [
+    ...[0, 1, 2, 3].map((worker) => interval(worker, 10, PROJECTION)),
+    ...[10, 20, 30, 40].map((start) => interval(start, start + 10, SYNC)),
+  ];
+  expect(routeWaits(pull)).toEqual([
+    { route: PROJECTION, count: 4, peakInFlight: 4, waitingMs: 10 },
+    { route: SYNC, count: 4, peakInFlight: 1, waitingMs: 40 },
+  ]);
 });
 
 test("the SDK's metrics record each request on the timeline and keep counting", () => {
