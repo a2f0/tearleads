@@ -28,11 +28,14 @@ concrete mini-app implementations.
 
 The window core (`@tearleads/windowing`) is app-agnostic: it stores a window's
 `appId` as an opaque string and never imports mini-app code. Its launcher runs
-the mini-apps from a definition: [`registry.ts`](registry.ts) gives it
-`MINI_APP_LAUNCHER`,
-every mini-app's definition (title, icon, component, sidebar default) with the
-menu order and Explorer as both the routed shell's home and the empty
-desktop's default window. The package opens them in windows (`MiniAppWindow`,
+the mini-apps from a definition: [`registry.ts`](registry.ts) builds it with
+`createMiniAppLauncher`: every mini-app's definition (title, icon, component,
+sidebar default) with the menu order and the user's start screen (Favorites,
+Explorer, or Search, picked in Settings > General and held by
+[`StartScreenProvider`](../navigation/StartScreenProvider.tsx)) as both the
+routed shell's home and the empty desktop's default window. Each pane builds
+its launcher from that choice; `MINI_APP_LAUNCHER` starts on the default,
+Explorer. The package opens them in windows (`MiniAppWindow`,
 whose `AppBoundary` slot takes `LauncherMiniAppBoundary` from
 [`../components/mini-app/MiniAppBoundary.tsx`][file-2]) or shows one at a time
 in its

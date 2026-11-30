@@ -8,6 +8,7 @@ import {
   writeSync,
 } from "node:fs";
 import { hostname } from "node:os";
+import { errorCode } from "./errorCode";
 
 /**
  * One store has one writer at a time: SQLite reaches the file through a VFS
@@ -21,7 +22,8 @@ import { hostname } from "node:os";
  * reused process id). A holder that stalls that long, as when suspended,
  * finds out through `assertHeld`, which reads the file again on every call:
  * the VFS calls it before each lock and write, so a holder that lost the lock
- * stops instead of writing beside the new one.
+ * stops instead of writing beside the new one. `assertHeld` also renews an
+ * overdue heartbeat, since a busy holder may not run its timer.
  */
 export interface StoreLock {
   /** Throws once another process has taken the lock over. */
@@ -36,6 +38,8 @@ export interface StoreLockOptions {
   /** How the lock names this machine; a holder elsewhere cannot be probed. */
   readonly hostname?: string;
   readonly isProcessAlive?: (pid: number) => boolean;
+  /** Called once, when the lock is busy and this command starts to wait. */
+  readonly onWait?: ((holderPid: number | null) => void) | undefined;
   /** How long a lock goes without a heartbeat before a waiter takes it. */
   readonly staleAfterMs?: number;
   /** How long to wait for a busy store before giving up. */
@@ -78,10 +82,6 @@ export class StoreBusyError extends Error {
     );
     this.name = "StoreBusyError";
   }
-}
-
-function errorCode(error: unknown): unknown {
-  return error instanceof Error && "code" in error ? error.code : undefined;
 }
 
 function processIsAlive(pid: number): boolean {
@@ -229,8 +229,10 @@ async function waitForLock(
   text: string,
   live: Liveness,
   waitMs: number,
+  onWait: StoreLockOptions["onWait"],
 ): Promise<void> {
   const deadline = Date.now() + waitMs;
+  let waiting = false;
   while (!createExclusive(lockFile, text)) {
     const observed = observe(lockFile);
     if (
@@ -243,6 +245,8 @@ async function waitForLock(
     if (Date.now() >= deadline) {
       throw new StoreBusyError(observed?.holder ?? null);
     }
+    if (!waiting) onWait?.(observed?.holder?.pid ?? null);
+    waiting = true;
     await new Promise((resolve) => setTimeout(resolve, POLL_MS));
   }
 }
@@ -266,6 +270,7 @@ export async function acquireStoreLock(
     `${JSON.stringify(holder)}\n`,
     live,
     options.waitMs ?? WAIT_MS,
+    options.onWait,
   );
 
   let status: "held" | "lost" | "released" = "held";
@@ -281,15 +286,20 @@ export async function acquireStoreLock(
     clearInterval(heartbeat);
     return false;
   };
-  const heartbeat = setInterval(() => {
-    if (!stillOurs()) return;
+  const heartbeatMs = options.heartbeatMs ?? HEARTBEAT_MS;
+  let renewedAtMs = Date.now();
+  const renew = (): void => {
     try {
       const now = new Date();
       utimesSync(lockFile, now, now);
+      renewedAtMs = now.getTime();
     } catch {
       // The lock went between the read and the renewal; the next check says so.
     }
-  }, options.heartbeatMs ?? HEARTBEAT_MS);
+  };
+  const heartbeat = setInterval(() => {
+    if (stillOurs()) renew();
+  }, heartbeatMs);
   // A command that has finished must not wait on its heartbeat to exit.
   heartbeat.unref();
 
@@ -300,6 +310,10 @@ export async function acquireStoreLock(
           "This command lost its hold on the account's local data to another tearleads command, so it stopped before writing.",
         );
       }
+      // The timer alone is not enough: a long run of statements never
+      // returns to the event loop, so no timer fires while a waiter watches
+      // the heartbeat age.
+      if (Date.now() - renewedAtMs >= heartbeatMs) renew();
     },
     release() {
       if (stillOurs()) rmSync(lockFile, { force: true });

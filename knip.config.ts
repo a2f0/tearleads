@@ -311,14 +311,7 @@ const productionConfig = {
     },
     "packages/cli": {
       entry: ["src/index.ts!"],
-      // Persistent storage lands in steps (#3418): until the session opens a
-      // store, no command reaches these, and only their tests use them.
-      project: [
-        ...productionProject,
-        "!src/storage/persistentDatabase.ts",
-        "!src/storage/posixSqliteVfs.ts",
-        "!src/storage/storageKeys.ts",
-      ],
+      project: productionProject,
     },
     "packages/crypto": { project: productionProject },
     "packages/diagnostics": { project: productionProject },

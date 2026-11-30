@@ -27,6 +27,16 @@ test("unknown commands, options, and targets are usage errors", async () => {
 test("--api-url is a one-time-key origin in place of --env", async () => {
   const cases: [string[], string][] = [
     [["verify-seed", "--roster"], "--roster applies to seed."],
+    ...["login", "logout", "register", "verify-seed"].map(
+      (command): [string[], string] => [
+        [command, "--ephemeral"],
+        "--ephemeral applies to commands that keep local data: whoami, orgs, ls, seed, and the restore commands.",
+      ],
+    ),
+    [
+      ["storage", "status", "--ephemeral"],
+      "--ephemeral applies to commands that keep local data: whoami, orgs, ls, seed, and the restore commands.",
+    ],
     ...[["whoami"], ["seed"], ["verify-seed", "--key-stdin"]].map(
       (argv): [string[], string] => [
         [...argv, "--accept-terms"],

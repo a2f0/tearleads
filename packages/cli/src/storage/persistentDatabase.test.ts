@@ -151,8 +151,15 @@ test("a command that lost its lock cannot read or write the store", async () => 
   await run("INSERT INTO notes (body) VALUES ('kept')");
 
   held = false;
-  await expect(run("INSERT INTO notes (body) VALUES ('lost')")).rejects.toThrow(
-    "lost the lock",
+  const refused = run("INSERT INTO notes (body) VALUES ('lost')").catch(
+    (error: unknown) => error,
+  );
+  expect(await refused).toBeInstanceOf(Error);
+  expect(await refused).toHaveProperty("message", "lost the lock");
+  // SQLite's own account of the failure travels with it.
+  expect(await refused).toHaveProperty(
+    "cause.message",
+    expect.stringContaining("SQLITE_IOERR"),
   );
   await expect(run("SELECT * FROM notes")).rejects.toThrow("lost the lock");
   held = true;
@@ -161,12 +168,63 @@ test("a command that lost its lock cannot read or write the store", async () => 
   ]);
 });
 
+test("an error nobody collected is not blamed on a later statement", async () => {
+  let held = true;
+  const lock: StoreLock = {
+    assertHeld() {
+      if (!held) throw new Error("lost the lock");
+    },
+    release() {},
+  };
+  const first = await openPersistentDatabase({
+    databaseFile: join(storeDirectory(), "state.db"),
+    key: KEY,
+    lock,
+  });
+  const second = await open(storeDirectory());
+  await first.client.exec({ sql: "CREATE TABLE notes (body TEXT NOT NULL)" });
+  await first.client.exec({ sql: "BEGIN" });
+  await first.client.exec({ sql: "INSERT INTO notes (body) VALUES ('open')" });
+  // Closing mid-transaction without the lock fails inside SQLite's rollback,
+  // where no statement is waiting to report it.
+  held = false;
+  first.close();
+
+  // The other store's next failure is its own.
+  await expect(second.run("SELECT * FROM missing")).rejects.toThrow(
+    "no such table: missing",
+  );
+});
+
+test("closing a store twice leaves a later open of it alone", async () => {
+  const directory = storeDirectory();
+  const lock: StoreLock = { assertHeld() {}, release() {} };
+  const options = { databaseFile: join(directory, "state.db"), key: KEY, lock };
+  const first = await openPersistentDatabase(options);
+  first.close();
+  const second = await openPersistentDatabase(options);
+  cleanups.push(() => second.close());
+
+  first.close();
+  // A write opens the journal, which only an admitted store may.
+  await second.client.exec({ sql: "CREATE TABLE notes (body TEXT NOT NULL)" });
+  expect(
+    (await second.client.exec({ sql: "SELECT count(*) AS n FROM notes" })).rows,
+  ).toEqual([{ n: 0 }]);
+});
+
 test("a link in place of the database is not followed", async () => {
   const directory = storeDirectory();
   const elsewhere = join(storeDirectory(), "elsewhere.db");
   symlinkSync(elsewhere, join(directory, "state.db"));
 
-  await expect(open(directory)).rejects.toThrow();
+  // The file-system error arrives as itself, with SQLite's as its cause.
+  await expect(open(directory)).rejects.toMatchObject({
+    cause: expect.objectContaining({
+      message: expect.stringContaining("SQLITE_CANTOPEN"),
+    }),
+    code: "ELOOP",
+  });
   expect(existsSync(elsewhere)).toBe(false);
 });
 

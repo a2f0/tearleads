@@ -20,7 +20,7 @@ test("a store key is HKDF-SHA-256 of the signing key under fixed labels", async 
   ).toBe("989885c181f29d652e1b9b7a8e25e99d77af5ec2c9d2df2d182f0be138b5d3fd");
 });
 
-test("each identity and target gets its own key", async () => {
+test("each identity, target, and use gets its own key", async () => {
   const production = await deriveStorageKey({
     purpose: "sqlite",
     signingPrivateKey,
@@ -37,6 +37,14 @@ test("each identity and target gets its own key", async () => {
     target: "production",
   });
 
+  const blobs = await deriveStorageKey({
+    purpose: "blobs",
+    signingPrivateKey,
+    target: "production",
+  });
+
   expect(production).toHaveLength(32);
-  expect(new Set([production, staging, otherIdentity].map(hex)).size).toBe(3);
+  expect(
+    new Set([production, staging, otherIdentity, blobs].map(hex)).size,
+  ).toBe(4);
 });

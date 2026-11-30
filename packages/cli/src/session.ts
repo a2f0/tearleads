@@ -3,11 +3,17 @@ import {
   createMemoryBlobStore,
   type DocumentProjectorDefinition,
   Tearleads,
+  type TearleadsOptions,
 } from "@tearleads/client-sdk";
+import {
+  generateIdentityKeyPairsFromSeedPhrase,
+  toFingerprint,
+} from "@tearleads/crypto";
 import { isOpfsInstallWarning, openLocalDatabase } from "./localDatabase";
 import { TracingApiRequestMetrics } from "./sdkTracing";
 import type { RegisterSeedShutdown } from "./seedCommandLifetime";
 import { commandLoginLifetime } from "./sessionLoginState";
+import { openStore, type StoreRequest } from "./storage/openStore";
 import { disabledTracer, type Tracer } from "./trace";
 
 type ExpectedSeedFailure =
@@ -38,6 +44,11 @@ export interface SessionOptions {
   readonly automaticSessionRenewal?: boolean | undefined;
   readonly verificationDeadline?: AbortSignal | undefined;
   readonly recoveryKey: string;
+  /**
+   * The store this session keeps its local data in between commands. Without
+   * one it starts from an empty database in memory and leaves nothing behind.
+   */
+  readonly store?: StoreRequest | undefined;
   readonly tracer?: Tracer | undefined;
 }
 
@@ -117,8 +128,10 @@ async function revoke(sdk: Tearleads): Promise<boolean> {
 
 /**
  * Signs in as the identity derived from `recoveryKey`, runs `work`, then
- * revokes the session and discards the in-memory database. A session that
- * cannot be revoked fails the command, unless `work` already failed.
+ * revokes the session and closes its local data: the identity's store when
+ * `store` names one, and otherwise a database in memory that is discarded.
+ * A session that cannot be revoked fails the command, unless `work` already
+ * failed.
  */
 export async function withSession<T>(
   options: SessionOptions,
@@ -153,10 +166,66 @@ async function signIn(
   }
 }
 
+/** The SDK options that say where a session's local data lives. */
+type LocalDataOptions = Pick<
+  TearleadsOptions,
+  | "blobStore"
+  | "blobStoreFactory"
+  | "database"
+  | "peerScope"
+  | "principalHistoryKeyProvider"
+>;
+
+/**
+ * Opens the session's local data: the store, named for the identity the
+ * recovery key derives and so opened before the SDK exists, or a database in
+ * memory.
+ */
+async function openLocalData(
+  store: StoreRequest | undefined,
+  recoveryKey: string,
+  tracer: Tracer,
+): Promise<{ close(): void; readonly options: LocalDataOptions }> {
+  if (!store) {
+    const database = await tracer.span("open local database", () =>
+      openLocalDatabase(),
+    );
+    return {
+      close: database.close,
+      options: {
+        blobStoreFactory: () => createMemoryBlobStore(),
+        database: { client: database.client, id: crypto.randomUUID() },
+      },
+    };
+  }
+  const { signingKeyPair } =
+    generateIdentityKeyPairsFromSeedPhrase(recoveryKey);
+  const signingFingerprint = await toFingerprint(
+    signingKeyPair.signingPublicKey,
+  );
+  const opened = await tracer.span("open local store", () =>
+    openStore(store, {
+      signingFingerprint,
+      signingPrivateKey: signingKeyPair.signingPrivateKey,
+    }),
+  );
+  return {
+    close: opened.close,
+    options: {
+      blobStore: opened.blobStore,
+      database: { client: opened.client, id: crypto.randomUUID() },
+      // One store is one writer scope for the documents it holds.
+      peerScope: `tearleads-cli:${store.target}`,
+      principalHistoryKeyProvider: opened.principalHistoryKeyProvider,
+    },
+  };
+}
+
 async function runSession<T>(
   {
     apiBaseUrl,
     recoveryKey,
+    store,
     tracer,
     documentProjectors,
     registerShutdown,
@@ -165,9 +234,7 @@ async function runSession<T>(
   }: SessionOptions & { tracer: Tracer },
   work: (session: CliSession) => Promise<T>,
 ): Promise<T> {
-  const database = await tracer.span("open local database", () =>
-    openLocalDatabase(),
-  );
+  const localData = await openLocalData(store, recoveryKey, tracer);
   const loggedErrors: string[] = [];
   const lifetime = commandLoginLifetime(() => revoke(sdk));
   const sdk = new Tearleads({
@@ -182,8 +249,7 @@ async function runSession<T>(
     requestSignal: lifetime.signal,
     automaticSessionRenewal:
       automaticSessionRenewal ?? !(registerShutdown || verificationDeadline),
-    blobStoreFactory: () => createMemoryBlobStore(),
-    database: { client: database.client, id: crypto.randomUUID() },
+    ...localData.options,
     documentProjectors,
     identityProvisioning: "manual",
     logger: {
@@ -249,6 +315,6 @@ async function runSession<T>(
   } finally {
     if (signedIn) await lifetime.stop();
     sdk.dispose();
-    database.close();
+    localData.close();
   }
 }
