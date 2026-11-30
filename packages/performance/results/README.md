@@ -25,6 +25,7 @@ bun run perf:epoch record [--epoch <n>] --id <seq-slug> --label '<description>' 
   --sweep .test_files/performance/sweep-<run>.json
 bun run perf:epoch analyze --from 000-baseline --to <latest-id>
 bun run perf:epoch analyze --from-epoch <n> --to-epoch <m>
+bun run perf:epoch annotate --id <seq-slug> --pr <number>
 bun run perf:epoch render [--epoch <n>]
 ```
 
@@ -78,6 +79,6 @@ Baseline `200b32be7` -> Latest `8e1d8e757` (5 checkpoints recorded).
 | --- | --- | --- | --- | --- | --- | --- |
 | `000-baseline` | baseline | `200b32be7` | — | — | Clean main baseline (200b32be7) | Epoch baseline |
 | `001-client-sqlite-set-reads` | checkpoint | `d7d0adf0d` | #3470 | — | Client SQLite set reads and no-op skips | 5 improved, 0 regressed, 0 tradeoffs |
-| `002-heads-only-document-probe` | checkpoint | `2b1dc380b` | — | — | Heads-only rows for the launch document probe | 4 improved, 2 regressed, 2 tradeoffs |
-| `003-api-create-read-backs` | checkpoint | `73daed494` | — | — | API create and registration read-backs | 9 improved, 2 regressed, 1 tradeoffs |
-| `004-final` | final | `8e1d8e757` | — | — | Epoch 3 final sweep | 3 improved, 0 regressed, 0 tradeoffs |
+| `002-heads-only-document-probe` | checkpoint | `2b1dc380b` | #3472 | — | Heads-only rows for the launch document probe | 4 improved, 2 regressed, 2 tradeoffs |
+| `003-api-create-read-backs` | checkpoint | `73daed494` | #3478 | — | API create and registration read-backs | 9 improved, 2 regressed, 1 tradeoffs |
+| `004-final` | final | `8e1d8e757` | #3481 | — | Epoch 3 final sweep | 3 improved, 0 regressed, 0 tradeoffs |
