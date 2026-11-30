@@ -1,0 +1,32 @@
+/*
+ * Semantic calendar palette tokens.
+ * Companion to styles.css, imported immediately after styles.dusk.css in
+ * TearleadsFrame. Calendar documents store only the semantic key ("blue",
+ * "green", …); CSS resolves each key into light and dark surface accents so
+ * shared calendars stay legible under every theme.
+ */
+:root {
+  --calendar-color-blue: #2563eb;
+  --calendar-color-green: #1f7a4c;
+  --calendar-color-amber: #b45309;
+  --calendar-color-red: #c22b3d;
+  --calendar-color-purple: #7c3aed;
+  --calendar-color-teal: #0f766e;
+  --calendar-color-pink: #be185d;
+  --calendar-color-slate: #475569;
+
+  --calendar-overlay-expiration: var(--calendar-color-amber);
+  --calendar-overlay-birthday: var(--calendar-color-pink);
+  --calendar-overlay-todo-due: var(--calendar-color-teal);
+}
+
+:root[data-theme-scheme="dark"] {
+  --calendar-color-blue: #60a5fa;
+  --calendar-color-green: #4ade80;
+  --calendar-color-amber: #fbbf24;
+  --calendar-color-red: #f87171;
+  --calendar-color-purple: #a78bfa;
+  --calendar-color-teal: #2dd4bf;
+  --calendar-color-pink: #f472b6;
+  --calendar-color-slate: #94a3b8;
+}

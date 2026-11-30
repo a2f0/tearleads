@@ -20,6 +20,7 @@ export const BracketsCurlyIcon = themedIcon("brackets-curly");
 export const BroomIcon = themedIcon("broom");
 export const BuildingOfficeIcon = themedIcon("building-office");
 export const BuildingsIcon = themedIcon("buildings");
+export const CalendarIcon = themedIcon("calendar");
 export const CarIcon = themedIcon("car");
 export const CaretDownIcon = themedIcon("caret-down");
 export const CaretLeftIcon = themedIcon("caret-left");

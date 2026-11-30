@@ -1,0 +1,141 @@
+.calendar-doc {
+  display: grid;
+  gap: var(--space-md);
+  min-width: 0;
+  max-width: var(--form-measure);
+}
+
+.calendar-doc-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-sm);
+}
+
+.calendar-doc-count {
+  font-size: var(--font-size-sm);
+  opacity: var(--opacity-muted);
+}
+
+.calendar-doc-create-panel {
+  padding: var(--space-sm);
+  border: var(--border);
+  border-radius: var(--app-radius-control);
+}
+
+.calendar-doc-events {
+  display: grid;
+  gap: var(--space-xs);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.calendar-doc-event {
+  display: grid;
+  grid-template-columns: var(--space-xs) minmax(0, 1fr) auto;
+  align-items: start;
+  gap: var(--space-sm);
+  padding: var(--space-sm);
+  border: var(--border);
+  border-radius: var(--app-radius-control);
+}
+
+.calendar-doc-event--editing {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.calendar-doc-event-accent {
+  align-self: stretch;
+  border-radius: var(--app-radius-control);
+}
+
+.calendar-doc-event-body {
+  display: grid;
+  gap: var(--space-2xs);
+  min-width: 0;
+}
+
+.calendar-doc-event-title {
+  overflow-wrap: anywhere;
+}
+
+.calendar-doc-event-meta {
+  font-size: var(--font-size-xs);
+  opacity: var(--opacity-muted);
+}
+
+.calendar-doc-event-notes {
+  margin: 0;
+  font-size: var(--font-size-xs);
+  opacity: var(--opacity-muted);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.calendar-doc-empty {
+  margin: 0;
+  font-size: var(--font-size-sm);
+  opacity: var(--opacity-muted);
+}
+
+.calendar-color-picker {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-sm);
+  align-items: center;
+}
+
+.calendar-color-swatch {
+  appearance: none;
+  margin: 0;
+  width: 1.5rem;
+  height: 1.5rem;
+  padding: 0;
+  border: var(--border);
+  border-radius: 999px;
+  cursor: pointer;
+}
+
+.calendar-color-swatch--selected {
+  outline: 2px solid var(--border-strong-color);
+  outline-offset: 2px;
+}
+
+.calendar-color-swatch:disabled {
+  cursor: default;
+  opacity: var(--opacity-disabled);
+}
+
+.calendar-event-form {
+  display: grid;
+  gap: var(--space-sm);
+  min-width: 0;
+}
+
+.calendar-event-form-row {
+  display: grid;
+  gap: var(--space-sm);
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 9rem), 1fr));
+}
+
+.calendar-event-form-field {
+  display: grid;
+  gap: var(--space-2xs);
+  min-width: 0;
+  font-size: var(--font-size-sm);
+}
+
+.calendar-event-form-checkbox {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-xs);
+  font-size: var(--font-size-sm);
+}
+
+.calendar-event-form-error {
+  margin: 0;
+  color: var(--color-danger);
+  font-size: var(--font-size-sm);
+}

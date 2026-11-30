@@ -1,0 +1,142 @@
+import { afterEach, expect, test } from "bun:test";
+import { hasPendingLocalDocumentWrites } from "@tearleads/client-sdk";
+import { cleanup, fireEvent, waitFor, within } from "@testing-library/react";
+import { MOCK_SERVER_RESET_TIMEOUT_MS } from "../../../test/helpers/msw/server";
+import { renderLifecyclePane } from "../../../test/helpers/paneLifecycleTestUtils";
+import {
+  cleanupPaneTestEnvironment,
+  createTestHostConfig,
+  generateIdentityAndWaitForDb,
+  getPaneStatusText,
+  openExplorer,
+  openExplorerNewStructuredDocumentRoute,
+  PANE_ASYNC_TEST_TIMEOUT_MS,
+  renderPane,
+  waitForPersistedPaneLocalIdentity,
+} from "../../../test/helpers/paneTestUtils";
+import { createPersistedPaneStorage } from "../../../test/helpers/persistedPaneStorage";
+
+afterEach(async () => {
+  cleanup();
+  await cleanupPaneTestEnvironment();
+}, MOCK_SERVER_RESET_TIMEOUT_MS);
+
+test(
+  "Explorer creates a calendar, edits metadata and events, deletes an event, and persists across restart",
+  async () => {
+    const storage = createPersistedPaneStorage();
+    const localIdentityNamespace = "calendar-document-reopen";
+    const hostConfig = createTestHostConfig({
+      localIdentityNamespace,
+    }).withOverrides({ createSQLiteRuntime: storage.createRuntime });
+    const { view, sdk } = renderLifecyclePane(hostConfig);
+    await generateIdentityAndWaitForDb(view);
+    const explorer = await openExplorer(view);
+    const panel = within(explorer);
+    await openExplorerNewStructuredDocumentRoute(explorer);
+    fireEvent.click(panel.getByRole("button", { name: "Calendar" }));
+
+    const nameInput = await waitFor(() => {
+      const control = panel.getByRole<HTMLInputElement>("textbox", {
+        name: "Calendar Name",
+      });
+      expect(control.disabled).toBe(false);
+      return control;
+    });
+    fireEvent.change(nameInput, { target: { value: "Household" } });
+    fireEvent.click(panel.getByRole("radio", { name: "Green" }));
+    await waitFor(() => expect(nameInput.value).toBe("Household"));
+
+    // Add a recurring timed event.
+    fireEvent.click(panel.getByRole("button", { name: "New Event" }));
+    const createRegion = within(
+      await panel.findByRole("region", { name: "New event" }),
+    );
+    fireEvent.change(createRegion.getByLabelText("Event Title"), {
+      target: { value: "Family Dinner" },
+    });
+    fireEvent.change(createRegion.getByLabelText("Start Date"), {
+      target: { value: "2027-03-14" },
+    });
+    fireEvent.click(createRegion.getByLabelText("All-day event"));
+    fireEvent.change(createRegion.getByLabelText("Start Time"), {
+      target: { value: "18:00" },
+    });
+    fireEvent.change(createRegion.getByLabelText("End Time"), {
+      target: { value: "20:00" },
+    });
+    fireEvent.change(createRegion.getByLabelText("Repeat"), {
+      target: { value: "weekly" },
+    });
+    fireEvent.change(createRegion.getByLabelText("Location"), {
+      target: { value: "Home" },
+    });
+    fireEvent.click(createRegion.getByRole("button", { name: "Add Event" }));
+
+    await waitFor(() => {
+      const list = panel.getByRole("list", { name: "Calendar events" });
+      expect(list.textContent).toContain("Family Dinner");
+      expect(list.textContent).toContain("18:00–20:00");
+      expect(list.textContent).toContain("Weekly");
+      expect(list.textContent).toContain("Home");
+    });
+
+    // Add a second event, then delete it via confirmation dialog.
+    fireEvent.click(panel.getByRole("button", { name: "New Event" }));
+    const secondCreate = within(
+      await panel.findByRole("region", { name: "New event" }),
+    );
+    fireEvent.change(secondCreate.getByLabelText("Event Title"), {
+      target: { value: "Cancel Me" },
+    });
+    fireEvent.change(secondCreate.getByLabelText("Start Date"), {
+      target: { value: "2027-03-20" },
+    });
+    fireEvent.click(secondCreate.getByRole("button", { name: "Add Event" }));
+    await panel.findByRole("button", { name: "Edit Cancel Me" });
+
+    fireEvent.click(panel.getByRole("button", { name: "Edit Cancel Me" }));
+    fireEvent.click(panel.getByRole("button", { name: "Delete" }));
+    const dialog = within(
+      await within(view.baseElement).findByRole("dialog", {
+        name: "Delete event?",
+      }),
+    );
+    fireEvent.click(dialog.getByRole("button", { name: "Delete" }));
+    await waitFor(() =>
+      expect(
+        panel.queryByRole("button", { name: "Edit Cancel Me" }),
+      ).toBeNull(),
+    );
+
+    await waitFor(() =>
+      expect(hasPendingLocalDocumentWrites(sdk().domainScope)).toBe(false),
+    );
+    await waitForPersistedPaneLocalIdentity(localIdentityNamespace);
+    view.unmount();
+    await waitFor(
+      () =>
+        expect(storage.workers.every((worker) => worker.terminated)).toBe(true),
+      { timeout: PANE_ASYNC_TEST_TIMEOUT_MS },
+    );
+
+    const reopened = renderPane({ hostConfig });
+    await waitFor(
+      () =>
+        expect(getPaneStatusText(reopened)).toMatch(/sqlite worker:\s*ready/u),
+      { timeout: PANE_ASYNC_TEST_TIMEOUT_MS },
+    );
+    const restarted = await openExplorer(reopened);
+    fireEvent.click(
+      await within(restarted).findByRole("button", { name: "Household" }),
+    );
+    const restored = within(restarted);
+    await waitFor(() => {
+      const list = restored.getByRole("list", { name: "Calendar events" });
+      expect(list.textContent).toContain("Family Dinner");
+      expect(list.textContent).toContain("Weekly");
+      expect(list.textContent).not.toContain("Cancel Me");
+    });
+  },
+  PANE_ASYNC_TEST_TIMEOUT_MS,
+);

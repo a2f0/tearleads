@@ -10,6 +10,7 @@ import {
   type ValidatedDocumentFields,
 } from "@tearleads/client-sdk";
 import { AddressBookIcon, UserIcon } from "../../components/icons/themedIcons";
+import { createBirthdayCalendarExtractor } from "../shared/documentCalendarExtractors";
 import {
   addDateOnlyFormatIssue,
   structuredFieldsProjector,
@@ -108,6 +109,9 @@ export const contactDocumentProjectorDefinition: AppDocumentProjectorDefinition 
     photos: CONTACT_PHOTOS,
     createIcon: AddressBookIcon,
     createLabel: "Contact",
+    extractCalendarItems: createBirthdayCalendarExtractor({
+      fieldKey: "birthday",
+    }),
     extractSearchText: extractContactSearchText,
     kind: CONTACT_DOCUMENT_KIND,
     label: "contact",

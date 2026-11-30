@@ -5,6 +5,7 @@ import {
   type ValidatedDocumentFields,
 } from "@tearleads/client-sdk";
 import { CertificateIcon } from "../../components/icons/themedIcons";
+import { createBirthdayCalendarExtractor } from "../shared/documentCalendarExtractors";
 import {
   addDateOnlyFormatIssue,
   structuredFieldsProjector,
@@ -64,6 +65,15 @@ export const birthCertificateDocumentProjectorDefinition: AppDocumentProjectorDe
   {
     createIcon: CertificateIcon,
     createLabel: "Birth Certificate",
+    extractCalendarItems: createBirthdayCalendarExtractor({
+      fieldKey: "dateOfBirth",
+      resolveSubject: ({ structuredFields, title }) => {
+        const { fullName } = structuredFields;
+        return typeof fullName === "string" && fullName.trim().length > 0
+          ? fullName.trim()
+          : title;
+      },
+    }),
     kind: BIRTH_CERTIFICATE_DOCUMENT_KIND,
     label: "birth certificate",
     project: structuredFieldsProjector(

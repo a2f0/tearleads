@@ -15,6 +15,7 @@ import { BracketsCurlyIcon } from "@phosphor-icons/react/dist/csr/BracketsCurly"
 import { BroomIcon } from "@phosphor-icons/react/dist/csr/Broom";
 import { BuildingOfficeIcon } from "@phosphor-icons/react/dist/csr/BuildingOffice";
 import { BuildingsIcon } from "@phosphor-icons/react/dist/csr/Buildings";
+import { CalendarIcon } from "@phosphor-icons/react/dist/csr/Calendar";
 import { CarIcon } from "@phosphor-icons/react/dist/csr/Car";
 import { CaretDownIcon } from "@phosphor-icons/react/dist/csr/CaretDown";
 import { CaretLeftIcon } from "@phosphor-icons/react/dist/csr/CaretLeft";
@@ -144,6 +145,7 @@ export const PHOSPHOR_GLYPHS: Readonly<Record<IconName, IconGlyph>> = {
   broom: BroomIcon,
   "building-office": BuildingOfficeIcon,
   buildings: BuildingsIcon,
+  calendar: CalendarIcon,
   car: CarIcon,
   "caret-down": CaretDownIcon,
   "caret-left": CaretLeftIcon,

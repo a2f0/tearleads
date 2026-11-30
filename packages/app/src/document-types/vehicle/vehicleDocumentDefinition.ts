@@ -8,6 +8,7 @@ import {
 } from "@tearleads/client-sdk";
 import { CarIcon } from "../../components/icons/themedIcons";
 import type { DocumentAttachmentSlot } from "../shared/documentAttachmentUtils";
+import { createExpirationCalendarExtractor } from "../shared/documentCalendarExtractors";
 import {
   addDateOnlyFormatIssue,
   addFormatIssue,
@@ -180,6 +181,10 @@ function projectVehicle(input: DocumentProjectorInput): DocumentProjection {
 export const vehicleDocumentProjectorDefinition = {
   createIcon: CarIcon,
   createLabel: "Vehicle",
+  extractCalendarItems: createExpirationCalendarExtractor({
+    fieldKey: "expirationDate",
+    titleSuffix: " registration expires",
+  }),
   kind: VEHICLE_DOCUMENT_KIND,
   label: "vehicle",
   photos: VEHICLE_PHOTOS,
