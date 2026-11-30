@@ -25,61 +25,66 @@ const tables: readonly {
   readonly rows: readonly Primitive[];
 }[] = [
   {
-    title: "Synced content and sharing",
-    caption: "Cryptographic primitives for synced content and sharing",
+    title: "Synced content and access plane",
+    caption: "Cryptographic primitives for synced content and the access plane",
     rows: [
       {
         purpose: "Document and file records",
         tokens: ["AES-256-GCM", "HKDF-SHA256"],
-        role: "Authenticated encryption with a separate derived key for each content record.",
+        role: "Authenticated encryption with a domain-separated per-record key derived via HKDF, paired with a signed content-write header.",
       },
       {
-        purpose: "Recipient key delivery",
+        purpose: "Key encapsulation and wrapping",
         tokens: ["ML-KEM-1024", "AES-256-GCM"],
-        role: "Wraps container keys for users and groups. Content keys are wrapped under container keys with AES-256-GCM.",
+        role: "Encapsulates principal keys to members and container KEKs to users, groups, and parent-derived KEK keypairs. Content keys and KEK keyrings wrap under container KEKs with context-bound AES-256-GCM AAD.",
       },
       {
         purpose: "Digital signatures",
         tokens: ["ML-DSA-87"],
-        role: "Authenticates signed policies, access events, and content-write headers.",
+        role: "Authenticates principal policy states, access events, content-write headers, transparency tree heads, and origin-bound sign-in challenges.",
+      },
+      {
+        purpose: "Commitments and fingerprints",
+        tokens: ["SHA-256", "HKDF-SHA256"],
+        role: "Computes public-key fingerprints, canonical state and manifest hashes, Merkle roots, streamed ciphertext digests, and document content-key commitments.",
       },
     ],
   },
   {
-    title: "On your device",
-    caption: "Cryptographic primitives for local storage and recovery",
+    title: "Local storage and recovery",
+    caption: "Cryptographic primitives for local at-rest storage and recovery",
     rows: [
       {
         purpose: "Local key separation",
         tokens: ["HKDF-SHA256"],
-        role: "Derives each local storage key from the root key for its scope.",
+        role: "Derives domain-separated keys for SQLite, the local file store, and saved identities from each scope's wrapped root key.",
       },
       {
         purpose: "Local database",
         tokens: ["ChaCha20", "(SQLite3MultipleCiphers)"],
         joiner: " ",
-        role: "Encrypts the SQLite database file at rest.",
+        role: "Encrypts the local SQLite database file at rest.",
       },
       {
         purpose: "Local file store",
         tokens: ["AES-256-GCM"],
-        role: "Encrypts stored file bytes in authenticated chunks.",
+        role: "Encrypts local OPFS files in authenticated 5 MiB chunks with namespace, storage key, and chunk index bound in AAD.",
       },
       {
         purpose: "PIN lock",
         tokens: ["PBKDF2-SHA256", "AES-256-GCM"],
-        role: "Derives a wrapping key from the PIN.",
+        role: "Outer-wraps the host-encrypted root-key envelope under a key derived from the optional local PIN (310,000 iterations).",
       },
       {
         purpose: "Password-protected backups",
         tokens: ["PBKDF2-SHA256", "AES-256-GCM"],
-        role: "Derives the backup key from the backup password.",
+        role: "Encrypts exported backup archives under a key derived from the backup password (250,000 iterations).",
       },
       {
         purpose: "Recovery phrase",
         tokens: ["BIP39", "24 words"],
         joiner: ", ",
-        role: "Encodes the entropy from which an identity's signing and key-encapsulation keys are derived.",
+        role: "Encodes 256 bits of entropy from which an identity's ML-DSA-87 signing and ML-KEM-1024 encapsulation seeds are derived via HKDF-SHA256.",
       },
     ],
   },
@@ -90,13 +95,14 @@ const tables: readonly {
   <SectionHeader
     titleId="cryptography-title"
     title="Cryptography"
-    lede="Content encryption, recipient key delivery, signatures, and local storage each have a distinct role in the protocol."
+    lede="Payload encryption, recipient key encapsulation, state authentication, commitments, and local at-rest storage use explicit, domain-separated primitives."
   />
   <p class="site-prose security-pq">
-    Public-key operations in the client and API keying protocol are post-quantum
-    only: <span class="site-mono">ML-KEM-1024</span> (FIPS 203) for key delivery
-    and <span class="site-mono">ML-DSA-87</span> (FIPS 204) for signatures. This
-    covers the keying path, not TLS connections or deployment tooling.
+    Asymmetric operations in the client and API keying protocol are post-quantum
+    only: <span class="site-mono">ML-KEM-1024</span> (NIST FIPS 203) for key
+    encapsulation and <span class="site-mono">ML-DSA-87</span> (NIST FIPS 204)
+    for signatures, with no classical RSA, ECDH, X25519, or Ed25519 fallback.
+    Transport TLS and deployment SSH keys sit outside this protocol scope.
   </p>
 
   {tables.map((table) => (
@@ -135,34 +141,39 @@ const tables: readonly {
     <h3 id="local-storage">Local storage and PIN protection</h3>
     <div class="site-prose">
       <p>
-        The app uses separate keyring scopes for its SQLite database, local files,
-        and saved identities. Each scope has its own wrapped root key. The browser
-        uses the origin-private file system (OPFS) for persistent database and file
-        storage. The encrypted identity registry lives in <code>localStorage</code>.
-        The keyring manifest and wrapping key normally live in IndexedDB.
+        The client isolates local at-rest keys across three keyring scopes—SQLite,
+        the local file store, and persisted identities—each backed by its own
+        context-bound wrapped root key. Persistent SQLite and file chunks live in
+        the browser's Origin Private File System (OPFS), the encrypted identity
+        registry lives in <code>localStorage</code>, and the keyring manifest and
+        host wrapping key live in IndexedDB (falling back to <code>localStorage</code>
+        only where IndexedDB is unavailable and persistent storage is absent).
       </p>
       <p>
-        The web app persists a Web Crypto key; the desktop and mobile apps
-        store exported key bytes in IndexedDB instead. Tearleads does not keep
-        this key in a hardware-backed keychain on any platform, so its
-        protection depends on how the browser, WebView, and operating system
-        protect the app's stored data.
+        The web app persists a non-extractable Web Crypto <code>CryptoKey</code> in
+        IndexedDB; the desktop and mobile WebView shells persist exported raw
+        AES-256 key bytes in IndexedDB instead to avoid OS keychain prompts in
+        WebView storage. Tearleads does not store this wrapping key in a
+        hardware-backed OS keychain or secure enclave on any platform, so
+        at-rest protection without a PIN relies on browser, WebView, and OS
+        profile isolation.
       </p>
       <p>
-        An optional PIN adds a PBKDF2-SHA256 and AES-256-GCM wrapper around the
-        host-wrapped root key, so reopening requires both the host key and the
-        PIN. On the desktop and mobile apps, which store the wrapping key as raw
-        bytes, someone with a copy of the app's stored data, such as a device
-        backup, can try PINs offline, and without a PIN can decrypt that copy
-        directly. In a browser, a copy of the browser's stored data may allow
-        the same. No PIN is required by default, and a local PIN does not change
-        remote sharing permissions.
+        Configuring an optional PIN wraps the host-encrypted root-key envelope
+        under a PBKDF2-SHA256 and AES-256-GCM key, requiring both the host
+        wrapping key and the PIN to reopen the scope. On desktop and mobile
+        shells (where the host key is stored as raw bytes), an attacker who
+        obtains a copy of the app's storage—such as an unencrypted device
+        backup—can test PINs offline, or decrypt the copy directly if no PIN was
+        set; a copy of a browser profile's storage can permit the same. No PIN
+        is set by default, and a local PIN does not alter remote access-plane
+        authorization.
       </p>
     </div>
     <DocsDiagram svg={localStorageSvg} label="Local storage and PIN protection diagram" captionId="local-storage-caption">
-      <span class="security-figure-label">Fig. 4</span> To reopen the database, follow the path for your PIN setting.
-      Both paths use the host key to unlock the SQLite scope’s root key. Local
-      files and saved identities follow the same pattern with their own roots.
+      <span class="security-figure-label">Fig. 4</span> Unsealing the SQLite scope at startup with and without an optional PIN.
+      Both paths require the host wrapping key to recover the scope's root key; the local
+      file store and saved identities follow the same construction under separate roots.
     </DocsDiagram>
   </div>
 </section>
