@@ -296,8 +296,9 @@ function CalendarDocumentBody(params: {
           eventTitle={deleteTarget.title}
           onCancel={() => dispatch({ type: "delete-cancelled" })}
           onConfirm={async () => {
-            const removed = await calendar.removeEvent(deleteTarget.id);
-            if (removed) dispatch({ type: "delete-confirmed" });
+            const eventId = deleteTarget.id;
+            const removed = await calendar.removeEvent(eventId);
+            if (removed) dispatch({ eventId, type: "delete-confirmed" });
             return removed;
           }}
         />

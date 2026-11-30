@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { cleanup, fireEvent, render, waitFor } from "@testing-library/react";
+import { CalendarDeleteDialog } from "./CalendarDocumentParts";
 import { CalendarEventForm } from "./CalendarEventForm";
 import {
   type CalendarEventDraft,
@@ -137,5 +138,31 @@ describe("CalendarEventForm", () => {
     const alert = await view.findByRole("alert");
     expect(alert.textContent).toBe("Could not save event. Please try again.");
     expect(view.getByRole("button", { name: "Save Event" })).toBeTruthy();
+  });
+
+  test("CalendarDeleteDialog ignores Escape while deleting and surfaces failed deletes", async () => {
+    let cancelCalls = 0;
+    const pending = Promise.withResolvers<boolean>();
+    const view = render(
+      <CalendarDeleteDialog
+        eventTitle="Dentist"
+        onCancel={() => {
+          cancelCalls += 1;
+        }}
+        onConfirm={() => pending.promise}
+      />,
+    );
+
+    fireEvent.click(view.getByRole("button", { name: "Delete" }));
+    fireEvent.keyDown(document, { key: "Escape" });
+    expect(cancelCalls).toBe(0);
+
+    pending.resolve(false);
+    const alert = await view.findByRole("alert");
+    expect(alert.textContent).toBe("Could not delete event. Please try again.");
+
+    // Once settled, Escape cancels cleanly again.
+    fireEvent.keyDown(document, { key: "Escape" });
+    expect(cancelCalls).toBe(1);
   });
 });

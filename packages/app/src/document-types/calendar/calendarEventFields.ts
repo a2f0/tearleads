@@ -101,7 +101,7 @@ export function createEmptyCalendarEventDraft(
 
 function parseRepeatInterval(raw: string): number {
   const trimmed = raw.trim();
-  if (trimmed.length === 0) return 1;
+  if (!/^\d+$/u.test(trimmed)) return 1;
   const parsed = Number(trimmed);
   if (!Number.isInteger(parsed) || parsed < 1) return 1;
   return Math.min(999, parsed);
@@ -296,7 +296,8 @@ export function compareCalendarEvents(
     compareStartDate(a.startDate, b.startDate) ||
     Number(b.allDay) - Number(a.allDay) ||
     compareLex(a.startTime, b.startTime) ||
-    a.title.localeCompare(b.title) ||
+    compareLex(a.title.toLowerCase(), b.title.toLowerCase()) ||
+    compareLex(a.title, b.title) ||
     compareLex(a.id, b.id)
   );
 }

@@ -101,6 +101,7 @@
 }
 
 .calendar-color-swatch--selected {
+  border: 2px solid var(--border-strong-color);
   box-shadow:
     0 0 0 2px var(--color-light),
     0 0 0 4px var(--border-strong-color);

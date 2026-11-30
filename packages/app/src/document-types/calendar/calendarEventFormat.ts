@@ -7,6 +7,24 @@ function formatEventTimePart(event: CalendarEventRecord): string {
   return event.startTime;
 }
 
+function nextOccurrenceLookaheadDays(event: CalendarEventRecord): number {
+  const interval = Math.max(1, Math.floor(event.repeatInterval));
+  switch (event.repeat) {
+    case "yearly":
+      return Math.max(366, interval * 366 + 4);
+    case "monthly":
+      return Math.max(366, interval * 32 + 4);
+    case "weekly":
+      return Math.max(366, interval * 7 + 4);
+    case "weekdays":
+      return Math.max(366, Math.ceil((interval * 7) / 5) + 7);
+    case "daily":
+      return Math.max(366, interval + 4);
+    default:
+      return 366;
+  }
+}
+
 export function formatCalendarEventSchedule(
   event: CalendarEventRecord,
   today: string,
@@ -28,7 +46,7 @@ export function formatCalendarEventSchedule(
       startTime: event.startTime || null,
     },
     today,
-    addDaysIso(today, 366),
+    addDaysIso(today, nextOccurrenceLookaheadDays(event)),
     event.id,
     1,
   )[0];

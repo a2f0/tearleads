@@ -221,6 +221,20 @@ describe("documentCalendarExtractors", () => {
       },
       {
         category: "birthday",
+        expectedDate: "1990-01-12",
+        expectedRepeat: "yearly",
+        expectedTitle: "Jo's Birthday",
+        kind: "contact",
+        structuredFields: {
+          birthday: "1990-01-12",
+          firstName: "Jordan",
+          lastName: "Park",
+          nickname: "Jo",
+        },
+        title: "Jo",
+      },
+      {
+        category: "birthday",
         expectedDate: "1995-04-20",
         expectedRepeat: "yearly",
         expectedTitle: "Birthday",

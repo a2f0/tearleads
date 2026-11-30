@@ -367,6 +367,7 @@ export function CalendarEventForm(params: {
       setError(validationError);
       return;
     }
+    setError(null);
     setSubmitting(true);
     try {
       const saved = await onSubmit(resolved, baselineRef.current);

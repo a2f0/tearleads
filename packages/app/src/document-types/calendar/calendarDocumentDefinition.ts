@@ -126,7 +126,9 @@ function addRepeatRowIssues(
   }
   const intervalTrimmed = repeatInterval.trim();
   if (intervalTrimmed.length > 0) {
-    const parsed = Number(intervalTrimmed);
+    const parsed = /^\d+$/u.test(intervalTrimmed)
+      ? Number(intervalTrimmed)
+      : Number.NaN;
     if (!Number.isInteger(parsed) || parsed < 1 || parsed > 999) {
       addFormatIssue(
         issues,
@@ -244,6 +246,11 @@ function extractCalendarSearchText(
   };
 }
 
+function normalizeValidTimeZone(value: string): string | null {
+  const trimmed = value.trim();
+  return trimmed.length > 0 && isValidIanaTimeZone(trimmed) ? trimmed : null;
+}
+
 function toCalendarDocumentItem(
   row: DocumentRowSummary,
   fallbackTimeZone: string | null,
@@ -267,7 +274,7 @@ function toCalendarDocumentItem(
     rowId: event.id,
     startDate: event.startDate,
     startTime: event.allDay ? null : event.startTime || null,
-    timeZone: event.timeZone || fallbackTimeZone,
+    timeZone: normalizeValidTimeZone(event.timeZone) ?? fallbackTimeZone,
     title: event.title || "Untitled event",
   };
 }
@@ -277,7 +284,7 @@ function extractCalendarDocumentItems(
 ): DocumentCalendarProjection {
   const fields = readCalendarFields(input.structuredFields, []);
   const color = resolveCalendarColorId(fields.color);
-  const fallbackTimeZone = fields.timeZone.trim() || null;
+  const fallbackTimeZone = normalizeValidTimeZone(fields.timeZone);
   const items: DocumentCalendarItemInput[] = [];
   for (const row of input.rows ?? []) {
     const item = toCalendarDocumentItem(row, fallbackTimeZone);

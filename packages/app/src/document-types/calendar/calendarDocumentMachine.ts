@@ -7,13 +7,13 @@
  * session when cancelling delete confirmation, and closes stale targets if
  * write access is lost or another peer removes the open event.
  *
- * | state \ event     | create-opened(r) | edit-opened(e,r) | editor-closed | create-saved(r)   | edit-saved(e,r)       | delete-requested(e) | delete-cancelled | delete-confirmed | events-changed      | write-access |
- * | ----------------- | ---------------- | ---------------- | ------------- | ----------------- | --------------------- | ------------------- | ---------------- | ---------------- | ------------------- | ------------ |
- * | locked            | (same)           | (same)           | (same)        | (same)            | (same)                | (same)              | (same)           | (same)           | (same)              | browsing/+   |
- * | browsing          | creating(r)      | editing(e,r)     | (same)        | (same)            | (same)                | confirming(e)       | (same)           | (same)           | (same)              | locked/-     |
- * | creating(r0)      | creating(r)      | editing(e,r)     | browsing      | browsing if r==r0 | (same)                | confirming(e)       | (same)           | (same)           | (same)              | locked/-     |
- * | editing(e0,r0)    | creating(r)      | editing(e,r)     | browsing      | (same)            | browsing if e,r match | confirming(e,r0)    | (same)           | (same)           | browsing if e0 gone | locked/-     |
- * | confirming(e0,r?) | (same)           | (same)           | (same)        | (same)            | (same)                | (same)              | editing or brow. | browsing         | browsing if e0 gone | locked/-     |
+ * | state \ event     | create-opened(r) | edit-opened(e,r) | editor-closed | create-saved(r)   | edit-saved(e,r)       | delete-requested(e) | delete-cancelled | delete-confirmed(e)   | events-changed      | write-access |
+ * | ----------------- | ---------------- | ---------------- | ------------- | ----------------- | --------------------- | ------------------- | ---------------- | --------------------- | ------------------- | ------------ |
+ * | locked            | (same)           | (same)           | (same)        | (same)            | (same)                | (same)              | (same)           | (same)                | (same)              | browsing/+   |
+ * | browsing          | creating(r)      | editing(e,r)     | (same)        | (same)            | (same)                | confirming(e)       | (same)           | (same)                | (same)              | locked/-     |
+ * | creating(r0)      | creating(r)      | editing(e,r)     | browsing      | browsing if r==r0 | (same)                | confirming(e)       | (same)           | (same)                | (same)              | locked/-     |
+ * | editing(e0,r0)    | creating(r)      | editing(e,r)     | browsing      | (same)            | browsing if e,r match | confirming(e,r0)    | (same)           | (same)                | browsing if e0 gone | locked/-     |
+ * | confirming(e0,r?) | (same)           | (same)           | (same)        | (same)            | (same)                | (same)              | editing or brow. | browsing if e==e0     | browsing if e0 gone | locked/-     |
  */
 export type CalendarDocumentViewState =
   | { readonly status: "browsing" }
@@ -34,7 +34,7 @@ export type CalendarDocumentViewEvent =
   | { readonly requestId: number; readonly type: "create-opened" }
   | { readonly requestId: number; readonly type: "create-saved" }
   | { readonly type: "delete-cancelled" }
-  | { readonly type: "delete-confirmed" }
+  | { readonly eventId: string; readonly type: "delete-confirmed" }
   | { readonly eventId: string; readonly type: "delete-requested" }
   | {
       readonly eventId: string;
@@ -156,7 +156,10 @@ export function transitionCalendarDocumentView(
     case "delete-cancelled":
       return onDeleteCancelled(state);
     case "delete-confirmed":
-      return state.status === "confirming-delete" ? BROWSING : state;
+      return state.status === "confirming-delete" &&
+        state.eventId === event.eventId
+        ? BROWSING
+        : state;
     case "events-changed":
       return onEventsChanged(state, event.eventIds);
     default: {

@@ -153,6 +153,25 @@ describe("calendarDocumentProjectorDefinition", () => {
     expect(fields).toContain("rows[0].repeatUntil");
     expect(fields).toContain("rows[0].exdates");
     expect(fields).toContain("rows[1].startDate");
+
+    // Invalid IANA time zones project as null so consumers never crash.
+    const extracted = calendarDocumentProjectorDefinition.extractCalendarItems({
+      documentKind: CALENDAR_DOCUMENT_KIND,
+      rows: [
+        {
+          fields: {
+            startDate: "2026-07-05",
+            timeZone: "Not/A_Zone",
+            title: "Bad TZ",
+          },
+          id: "tz-1",
+        },
+      ],
+      structuredFields: { timeZone: "Mars/Olympus" },
+      title: "Untitled calendar",
+    });
+    expect(extracted.source?.timeZone).toBeNull();
+    expect(extracted.items[0]?.timeZone).toBeNull();
   });
 
   test("validates event drafts, diffs only changed cells, and sorts events deterministically", () => {
@@ -228,6 +247,17 @@ describe("calendarDocumentProjectorDefinition", () => {
       "2020-06-15 · All day · Next 2026-06-15",
     );
 
+    const triennial = makeRecord("tri", {
+      endDate: "2022-06-15",
+      repeat: "yearly",
+      repeatInterval: 3,
+      startDate: "2022-06-15",
+      title: "Renewal",
+    });
+    expect(formatCalendarEventSchedule(triennial, "2026-05-01")).toBe(
+      "2022-06-15 · All day · Next 2028-06-15",
+    );
+
     const endedSeries = makeRecord("ended", {
       endDate: "2020-06-15",
       repeat: "yearly",
@@ -297,8 +327,18 @@ describe("calendarDocumentMachine", () => {
     expect(
       transitionCalendarDocumentView(confirming, { type: "delete-cancelled" }),
     ).toEqual(editing);
+    // Stale delete completion for another event must not close e1's dialog.
     expect(
-      transitionCalendarDocumentView(confirming, { type: "delete-confirmed" }),
+      transitionCalendarDocumentView(confirming, {
+        eventId: "other",
+        type: "delete-confirmed",
+      }),
+    ).toBe(confirming);
+    expect(
+      transitionCalendarDocumentView(confirming, {
+        eventId: "e1",
+        type: "delete-confirmed",
+      }),
     ).toEqual({ status: "browsing" });
   });
 

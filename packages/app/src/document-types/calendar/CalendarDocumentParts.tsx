@@ -125,13 +125,22 @@ export function CalendarDeleteDialog(params: {
   const titleId = useId();
   const messageId = useId();
   const cancelButtonRef = useRef<HTMLButtonElement>(null);
+  const deletingRef = useRef(false);
   const [deleting, setDeleting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  useModalEscapeAndFocusRestore(onCancel, cancelButtonRef);
+  const handleCancel = () => {
+    if (!deletingRef.current) {
+      onCancel();
+    }
+  };
+
+  useModalEscapeAndFocusRestore(handleCancel, cancelButtonRef);
 
   const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
+    if (deletingRef.current) return;
+    deletingRef.current = true;
     setDeleting(true);
     setError(null);
     try {
@@ -140,6 +149,7 @@ export function CalendarDeleteDialog(params: {
         setError("Could not delete event. Please try again.");
       }
     } finally {
+      deletingRef.current = false;
       setDeleting(false);
     }
   };
@@ -169,7 +179,7 @@ export function CalendarDeleteDialog(params: {
           <MiniAppActions>
             <MiniAppButton
               disabled={deleting}
-              onClick={onCancel}
+              onClick={handleCancel}
               ref={cancelButtonRef}
               type="button"
             >
