@@ -52,6 +52,7 @@ across greenfield optimization PRs. Started 2026-11-29T18:29:52.344Z.
 | Realtime | Realtime hub auth statements | 10 stmts | 10 stmts | 0 | unchanged |
 | Realtime | Realtime hub auth PG bytes | 115,393 B | 115,392 B | -1 (0%) | unchanged |
 | Rotations | Rotation group-shrink PG statements | 584 stmts | 573 stmts | -11 (-1.9%) | improved |
+| Rotations | Rotation fresh-reader requests | 57 reqs | 57 reqs | 0 | unchanged |
 | Rotations | Rotation fresh-reader PG bytes returned | 14,219,925 B | 14,220,291 B | +366 (+0%) | unchanged |
 | Baselines | Baseline first-unlink PG statements | 101 stmts | 99 stmts | -2 (-2%) | improved |
 
@@ -186,8 +187,9 @@ or 58 requests: the extra organization-policy read returns 45 KB from
 PostgreSQL, 0.32% of the row. A first closing sweep, taken at #3479 before the
 ratchet merged, measured 14,265,602 B and this one 14,220,291 B, and three
 reruns of the rotation suite at that revision gave the higher figure once and
-the lower twice. The row's noise threshold is now 0.5%, where it was 0.1%, and
-applies to every comparison, earlier steps included. The two client SQLite
+the lower twice. The byte row is now compared only between snapshots whose
+hydration made the same number of requests, in every comparison, and a request
+row beside it shows which ordering a snapshot took. The two client SQLite
 timing rows that improve from 003 to this snapshot measure the load 003 was
 swept under, not a change. Left for a later pass: the audit's unimplemented
 proposals, the policy read that returns 45 KB from PostgreSQL to send 300 B,

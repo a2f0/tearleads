@@ -229,3 +229,48 @@ test("a wider read shows in the bytes rows when no statement count moves", () =>
   ]);
   expect(parseRotationsSection([rotation()], "snapshot")).toEqual([rotation()]);
 });
+
+test("the fresh reader's other ordering is not read as a wider read", () => {
+  const rotation = (medianRequests: number, medianPgBytesReturned: number) => ({
+    phase: "fresh-reader-hydration",
+    rotations: 4,
+    depth: 3,
+    medianWallMs: 2_900,
+    medianRequests,
+    maxConflicts: 0,
+    medianPgStatements: 1_370,
+    medianLocalSqlCalls: 2_879,
+    medianPgBytesReturned,
+  });
+  const verdictsAfter = (after: ReturnType<typeof rotation>) =>
+    Object.fromEntries(
+      compareSnapshots(
+        {
+          ...snapshot("000", reloadRow(23_899)),
+          rotations: [rotation(57, 14_220_291)],
+        },
+        { ...snapshot("001", reloadRow(23_899)), rotations: [after] },
+      ).metrics.map((metric) => [metric.key, metric.verdict]),
+    );
+
+  // One more policy read (45 KB from PostgreSQL) is the hydration's other
+  // ordering: the request row shows it inside its noise, and the bytes of
+  // two different orderings are not compared.
+  const otherOrdering = verdictsAfter(rotation(58, 14_265_602));
+  expect(otherOrdering["rotations.freshReader.requests"]).toBe("unchanged");
+  // (`toHaveProperty` would read the dotted key as a path and always pass.)
+  expect(Object.keys(otherOrdering)).not.toContain(
+    "rotations.freshReader.pgBytesReturned",
+  );
+
+  // The same ordering returning 20 KB more is a wider read.
+  expect(verdictsAfter(rotation(57, 14_240_291))).toMatchObject({
+    "rotations.freshReader.requests": "unchanged",
+    "rotations.freshReader.pgBytesReturned": "regressed",
+  });
+
+  // Two more requests are a change, not an ordering.
+  expect(
+    verdictsAfter(rotation(59, 14_310_000))["rotations.freshReader.requests"],
+  ).toBe("regressed");
+});

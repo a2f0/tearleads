@@ -139,23 +139,42 @@ export const probeMetricDescriptors: readonly MetricDescriptor[] = [
     },
   },
   {
+    key: "rotations.freshReader.requests",
+    dimension: "Rotations",
+    label: "Rotation fresh-reader requests",
+    unit: "reqs",
+    direction: "lower-is-better",
+    // The hydration takes one of two orderings from run to run: in two of
+    // four runs of one revision it read the organization policy once more
+    // (58 requests, not 57). One request is that ordering; two are a change.
+    noiseThresholdPct: 2,
+    pick: (s) =>
+      largestRotationPhase(s, "fresh-reader-hydration")?.medianRequests,
+    pickPair: (b, a) => {
+      const pair = sharedRotationPhase(b, a, "fresh-reader-hydration");
+      return pair
+        ? [pair[0].medianRequests, pair[1].medianRequests]
+        : undefined;
+    },
+  },
+  {
     key: "rotations.freshReader.pgBytesReturned",
     dimension: "Rotations",
     label: "Rotation fresh-reader PG bytes returned",
     unit: "B",
     direction: "lower-is-better",
-    // The largest read path a probe drives. One ordering repeats within
-    // 0.003%, but the hydration takes one of two from run to run: in two of
-    // four runs of one revision it read the organization policy once more,
-    // which returns 45 KB (0.32%). A threshold under that step reports the
-    // ordering as a regression half the time. At 0.5% the row hides up to
-    // about 71 KB, so a smaller over-fetch on this path has to show in the
-    // realtime and settled-reload byte rows.
-    noiseThresholdPct: 0.5,
+    // The largest read path a probe drives: a repeat of one ordering moved
+    // it 0.003%. The extra policy read of the other ordering returns 45 KB
+    // (0.32%), so two snapshots are compared only when they made the same
+    // number of requests; the row above shows when they did not.
+    noiseThresholdPct: 0.1,
     pick: (s) =>
       largestRotationPhase(s, "fresh-reader-hydration")?.medianPgBytesReturned,
     pickPair: (b, a) => {
       const pair = sharedRotationPhase(b, a, "fresh-reader-hydration");
+      if (pair?.[0].medianRequests !== pair?.[1].medianRequests) {
+        return undefined;
+      }
       const before = pair?.[0].medianPgBytesReturned;
       const after = pair?.[1].medianPgBytesReturned;
       return before !== undefined && after !== undefined

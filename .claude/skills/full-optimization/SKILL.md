@@ -378,8 +378,11 @@ After the last optimization PR merges:
     PostgreSQL bytes the same way: four runs of one revision split two and
     two on one more policy read, a 0.32% step over a 0.1% threshold. Rerun
     the one suite (`bun run perf:sweep --suite rotations`) before believing
-    a regression, and set a row's noise threshold above an ordering step it
-    is known to take. The PostgreSQL concurrency lane needs the same care:
+    a regression. When a row takes a known ordering step, compare it only
+    between runs of the same ordering (the byte row's `pickPair` skips a
+    pair whose request counts differ, and a request row shows the ordering)
+    in preference to a threshold wide enough to hide a real over-fetch. The
+    PostgreSQL concurrency lane needs the same care:
     at a load average near 30 it had 22 timeouts and no assertion failure,
     and passed on the rerun.
 11. **Ratchet a request ceiling from a distribution, under real load.** Each

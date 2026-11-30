@@ -68,6 +68,7 @@ Baseline `200b32be7` -> Latest `8e1d8e757` (5 checkpoints recorded).
 | Realtime | Realtime hub auth statements | 10 stmts | 10 stmts | 0 | unchanged |
 | Realtime | Realtime hub auth PG bytes | 115,393 B | 115,392 B | -1 (0%) | unchanged |
 | Rotations | Rotation group-shrink PG statements | 584 stmts | 573 stmts | -11 (-1.9%) | improved |
+| Rotations | Rotation fresh-reader requests | 57 reqs | 57 reqs | 0 | unchanged |
 | Rotations | Rotation fresh-reader PG bytes returned | 14,219,925 B | 14,220,291 B | +366 (+0%) | unchanged |
 | Baselines | Baseline first-unlink PG statements | 101 stmts | 99 stmts | -2 (-2%) | improved |
 
