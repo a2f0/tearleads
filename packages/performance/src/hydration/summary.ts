@@ -10,7 +10,7 @@ export function formatHydration(measurement: HydrationMeasurement): string {
     `${measurement.requests} requests`,
     `${measurement.serialRequests} in series`,
     `at most ${measurement.peakInFlight} at once`,
-    `idle in ${measurement.totalMs} ms (list ${phases.list.durationMs}, metadata ${phases.metadata.durationMs})`,
+    `idle in ${measurement.totalMs} ms (list ${phases.list.durationMs}, metadata ${phases.metadata.durationMs}; ${measurement.waitingMs} waiting on requests)`,
     `${measurement.database.statements} statements`,
     `${measurement.localSql.calls} local statements`,
   ].join(", ");
@@ -28,6 +28,8 @@ interface HydrationSummary {
   readonly medianTotalMs: number;
   readonly medianListMs: number;
   readonly medianMetadataMs: number;
+  /** The median wall time with at least one request in flight. */
+  readonly medianWaitingMs: number;
   /** Response body bytes of every request of the pull, on the wire. */
   readonly medianResponseBytes: number;
   readonly medianStatements: number;
@@ -68,6 +70,7 @@ export function summarizeHydrations(
       medianTotalMs: median(group.map((m) => m.totalMs)),
       medianListMs: median(group.map((m) => m.phases.list.durationMs)),
       medianMetadataMs: median(group.map((m) => m.phases.metadata.durationMs)),
+      medianWaitingMs: median(group.map((m) => m.waitingMs)),
       medianResponseBytes: median(group.map((m) => m.http.responseBytes)),
       medianStatements: median(group.map((m) => m.database.statements)),
       medianLocalStatements: median(group.map((m) => m.localSql.calls)),

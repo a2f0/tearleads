@@ -4,16 +4,17 @@ import {
 } from "@tearleads/client-sdk";
 import type { ExportedKeyPackage } from "../inProcess/multiUserDevice";
 import { type LocalSqlAttribution, openLocalDatabase } from "../localDatabase";
-import type { RequestCount } from "../reload/requestCounts";
 import { createSdkHost } from "../sdkHost";
 import {
   peakInFlight,
   type RequestInterval,
   type RequestTimeline,
-  routeCounts,
+  type RouteWait,
+  routeWaits,
   serialRequests,
   startedWithin,
   TimelineRequestMetrics,
+  waitingMs,
 } from "./requestTimeline";
 
 const PULL_TIMEOUT_MS = 30 * 60_000;
@@ -49,7 +50,13 @@ export interface ColdPullOutcome {
     readonly metadata: PullPhase;
   };
   readonly requests: number;
-  readonly byRoute: readonly RequestCount[];
+  /**
+   * Wall time with at least one request in flight. The rest of `totalMs` is
+   * the device's own work: local SQLite, verification and timers.
+   */
+  readonly waitingMs: number;
+  /** Each route's requests, with how many ran at once and for how long. */
+  readonly byRoute: readonly RouteWait[];
   /** The most requests in flight at once. */
   readonly peakInFlight: number;
   /** The most requests that ran one after another, none overlapping. */
@@ -106,7 +113,8 @@ export function summarizePull({
       ),
     },
     requests: intervals.length,
-    byRoute: routeCounts(intervals),
+    waitingMs: Math.round(waitingMs(intervals)),
+    byRoute: routeWaits(intervals),
     peakInFlight: peakInFlight(intervals),
     serialRequests: serialRequests(intervals),
   };

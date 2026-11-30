@@ -156,7 +156,12 @@ name and icon since #2539).
   command line) pulls the whole folder tree before it can name a folder.
   Measure it with `perf:hydration --folders ... --latency-ms ...`: requests
   per folder, and `serialRequests`, the round trips it waits for in series.
-  A local run without `--latency-ms` hides requests sent in series.
+  A local run without `--latency-ms` hides requests sent in series. Each
+  `byRoute` entry gives the route's `peakInFlight` and `waitingMs`, which
+  name the requests in the chain: a route that never has two in flight and
+  waits a round trip for each request is the one to send together or batch.
+  A loop that awaits one folder's requests before starting the next is the
+  usual cause; search the lane body for `await` inside a `for` over folders.
 
 ## `projections-and-keying`
 

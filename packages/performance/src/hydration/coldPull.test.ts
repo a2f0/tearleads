@@ -49,10 +49,12 @@ test("a pull's requests are split by the phase that started them", () => {
       metadata: { durationMs: 60, requests: 3 },
     },
     requests: 6,
+    // Every millisecond but the gaps between requests: 2, 3, 9, 1 and 1.
+    waitingMs: 87,
     byRoute: [
-      { route: SYNC, count: 3 },
-      { route: PROJECTION, count: 2 },
-      { route: VERIFY, count: 1 },
+      { route: SYNC, count: 3, peakInFlight: 1, waitingMs: 61 },
+      { route: PROJECTION, count: 2, peakInFlight: 2, waitingMs: 19 },
+      { route: VERIFY, count: 1, peakInFlight: 1, waitingMs: 7 },
     ],
     peakInFlight: 2,
     serialRequests: 5,
@@ -186,10 +188,12 @@ test("a pull reports the device's tree, requests and local statements, then clea
   const outcome = await coldPull(pullInput, services);
   expect(outcome.folders).toBe(3);
   expect(outcome.requests).toBe(2);
-  expect(outcome.byRoute).toEqual([
-    { route: PROJECTION, count: 1 },
-    { route: VERIFY, count: 1 },
-  ]);
+  expect(outcome.byRoute.map(({ route, count }) => ({ route, count }))).toEqual(
+    [
+      { route: PROJECTION, count: 1 },
+      { route: VERIFY, count: 1 },
+    ],
+  );
   expect(outcome.localSql).toEqual({
     calls: 42,
     durationMs: 4,
@@ -214,7 +218,9 @@ test("a pull waits for a request still in flight when the lanes go idle", async 
   });
   const outcome = await coldPull(pullInput, services);
   // The late request is counted, and idle is confirmed again after it.
-  expect(outcome.byRoute).toContainEqual({ route: SYNC, count: 1 });
+  expect(outcome.byRoute).toContainEqual(
+    expect.objectContaining({ route: SYNC, count: 1 }),
+  );
   expect(outcome.requests).toBe(3);
   expect(counts.idleWaits).toBe(2);
 });
