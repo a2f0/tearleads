@@ -43,7 +43,7 @@ whoami, orgs, ls, seed, and the restore commands keep the account's data in
 an encrypted local store between runs, so a later run pulls only what
 changed. --ephemeral makes one of them start from an empty database in
 memory instead and leave nothing behind, as verify-seed and any command with
---key-stdin always do. storage shows and clears the store.
+--key-stdin or --api-url always do. storage shows and clears the store.
 
 --key-stdin reads a one-time recovery key for any command but login, logout,
 and storage, from the terminal without echo or from piped stdin, and keeps it

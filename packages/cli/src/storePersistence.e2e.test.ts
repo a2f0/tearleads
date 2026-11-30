@@ -13,8 +13,11 @@ import { join } from "node:path";
 import { initializeApiDatabase, routeApp } from "@tearleads/api/test-runtime";
 import { runCli } from "./cli";
 import { testContext } from "./cli.testUtils";
+import { whoami } from "./commands/account";
 import { registerCliTestAccount } from "./registerCliAccount.testUtils";
+import { withSession } from "./session";
 import { acquireStoreLock } from "./storage/storageLock";
+import { disabledTracer } from "./trace";
 
 let apiBaseUrl = "";
 // Every `method pathname` the API received, in order.
@@ -57,7 +60,7 @@ async function signedIn(options: { storeWaitMs?: number } = {}) {
       ? readdirSync(target).map((name) => join(target, name))
       : [];
   };
-  return { account, dataDir, run, stores };
+  return { account, context: cli.context, dataDir, run, stores };
 }
 
 beforeAll(async () => {
@@ -131,7 +134,7 @@ test("a later run starts from the store and pulls less", async () => {
   const warm = await pulls();
 
   expect(warm.lines).toEqual(cold.lines);
-  expect(warm.requests.length).toBeLessThan(cold.requests.length);
+  expect(warm.requests.length).toBeLessThan(cold.requests.length / 2);
 }, 60_000);
 
 test("a later run still shows what another device changed", async () => {
@@ -168,6 +171,48 @@ test("--ephemeral and a one-time key leave no local data", async () => {
   expect((await run("login", "--ephemeral")).stderr).toEqual([
     "--ephemeral applies to commands that keep local data: whoami, orgs, ls, seed, and the restore commands.",
   ]);
+}, 60_000);
+
+test("a command against another origin keeps no local data", async () => {
+  const { context, stores } = await signedIn();
+
+  // The command line only allows --api-url with a one-time key. Signed in
+  // with the saved key instead, the origin alone still keeps the target's
+  // store out of it: what another API says must not mix into that store.
+  await whoami({
+    apiUrl: apiBaseUrl,
+    context,
+    organizationId: undefined,
+    target: "production",
+    tracer: disabledTracer,
+  });
+
+  expect(stores()).toEqual([]);
+}, 60_000);
+
+test("a session that fails before it signs in gives the store back", async () => {
+  const { account, dataDir, run, stores } = await signedIn();
+
+  // The store is open by the time the session is set up; a failure there
+  // must not leave its lock held.
+  await expect(
+    withSession(
+      {
+        apiBaseUrl,
+        recoveryKey: account.seedPhrase,
+        registerShutdown: () => {
+          throw new Error("no signal handlers here");
+        },
+        store: { dataDir, target: "production" },
+      },
+      async () => undefined,
+    ),
+  ).rejects.toThrow("no signal handlers here");
+
+  const [store] = stores();
+  if (!store) throw new Error("expected a store");
+  expect(readdirSync(store).sort()).toEqual(["blobs", "state.db"]);
+  expect((await run("whoami")).exitCode).toBe(0);
 }, 60_000);
 
 test("a store that cannot be read stops the command and says what to do", async () => {

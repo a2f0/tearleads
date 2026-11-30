@@ -302,9 +302,9 @@ lines in it can include folder names, which are the directory names; see
 `whoami`, `orgs`, `ls`, `seed`, `restore-keepass`, and
 `restore-matrix-secrets` keep the account's data in an encrypted store on
 this machine: the SQLite database the client syncs into, and attachment
-bytes. A later run starts from it and pulls only what changed since. In the
-CLI's own tests, a second `ls` of a new account makes 9 API requests where
-the first made 24, and a second `seed` 167 where the first made 498.
+bytes. A later run starts from it and pulls only what changed since: in the
+CLI's own tests, a second `ls` and a second `seed` each make fewer than half
+the API requests the first one did.
 
 The store also carries what makes a device continuous from one run to the
 next: the checkpoints that stop the API from rolling an organization's access
