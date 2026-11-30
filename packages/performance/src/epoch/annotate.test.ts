@@ -123,6 +123,21 @@ test("annotate refuses a snapshot that was never recorded, and a call that chang
   expect(() => parseEpochOptions(["annotate", "--id", "001-step"])).toThrow(
     "annotate needs --pr, --issues, or --notes.",
   );
+  expect(() =>
+    parseEpochOptions(["annotate", "--id", "001-step", "--notes", "  "]),
+  ).toThrow("--notes must not be empty.");
+  // Repeated, --issues adds to the list, as it does for record.
+  expect(
+    parseEpochOptions([
+      "annotate",
+      "--id",
+      "a",
+      "--issues",
+      "9",
+      "--issues",
+      "#3,9",
+    ]),
+  ).toEqual({ mode: "annotate", id: "a", issues: [3, 9] });
   expect(() => parseEpochOptions(["annotate", "--pr", "42"])).toThrow(
     "--id is required.",
   );
@@ -135,4 +150,22 @@ test("annotate refuses a snapshot that was never recorded, and a call that chang
   expect(
     parseEpochOptions(["annotate", "--epoch", "3", "--id", "a", "--pr", "5"]),
   ).toEqual({ mode: "annotate", epoch: 3, id: "a", pr: 5 });
+});
+
+test("annotate leaves a snapshot holding fields it does not read", async () => {
+  const { host, read } = await recordedLedger();
+  const path = join(host.resultsDir, "epoch-2/snapshots/001-step.json");
+  const withExtra = `${JSON.stringify(
+    { ...JSON.parse(await read("snapshots/001-step.json")), later: [1, 2] },
+    null,
+    2,
+  )}\n`;
+  await writeFile(path, withExtra);
+  const manifest = await read("manifest.json");
+
+  await expect(
+    runEpochCommand(["annotate", "--id", "001-step", "--pr", "42"], host),
+  ).rejects.toThrow("holds fields this version does not read");
+  expect(await read("snapshots/001-step.json")).toBe(withExtra);
+  expect(await read("manifest.json")).toBe(manifest);
 });

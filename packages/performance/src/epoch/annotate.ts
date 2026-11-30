@@ -1,14 +1,15 @@
+import { readFile } from "node:fs/promises";
+import { join } from "node:path";
 import { upsertManifestEntry } from "./manifestEntry";
-import type { EpochOptions } from "./options";
+import type { AnnotateOptions } from "./options";
 import type { EpochSnapshot } from "./schema";
 import {
+  epochDir,
   loadAllSnapshots,
   loadManifest,
   resolveTargetEpoch,
   writeEpochViews,
 } from "./storage";
-
-type AnnotateOptions = Extract<EpochOptions, { mode: "annotate" }>;
 
 /**
  * The snapshot with the given pull request, issues, or notes in place of its
@@ -72,6 +73,16 @@ export async function runAnnotateMode(
   if (!current || !entry) {
     throw new Error(
       `Epoch ${targetEpoch} has no snapshot '${options.id}' under ${resultsDir}.`,
+    );
+  }
+  // The snapshot is written back from what the loader read of it, and the
+  // loader keeps only the fields it knows. A file holding more (written by a
+  // later version, or by hand) would lose them, so it is left alone.
+  const path = join(epochDir(resultsDir, targetEpoch), entry.snapshotFile);
+  const onDisk: unknown = JSON.parse(await readFile(path, "utf8"));
+  if (!Bun.deepEquals(onDisk, current, true)) {
+    throw new Error(
+      `${path} holds fields this version does not read; annotating it would drop them.`,
     );
   }
   const snapshot = annotatedSnapshot(current, options);

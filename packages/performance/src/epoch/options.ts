@@ -157,7 +157,7 @@ function parseRenderOptions(
   };
 }
 
-type AnnotateOptions = Extract<EpochOptions, { mode: "annotate" }>;
+export type AnnotateOptions = Extract<EpochOptions, { mode: "annotate" }>;
 
 interface AnnotateMutableFlags {
   id?: string;
@@ -179,7 +179,10 @@ function applyAnnotateFlag(
   else if (arg === "--epoch") flags.epoch = parseEpochNumber(value, arg);
   else if (arg === "--pr") flags.pr = parsePositiveInt(value, arg);
   else if (arg === "--issues") {
-    flags.issues = [...new Set(parseIssueList(value))].sort((a, b) => a - b);
+    // Repeated, it adds to the list, as it does for `record`.
+    flags.issues = [
+      ...new Set([...(flags.issues ?? []), ...parseIssueList(value)]),
+    ].sort((a, b) => a - b);
   } else throw new Error(`Unknown option: ${arg}`);
 }
 
