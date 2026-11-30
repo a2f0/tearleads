@@ -9,6 +9,11 @@ import {
   useState,
 } from "react";
 import {
+  DEFAULT_SEARCH_SORT,
+  type SearchQueryState,
+} from "../../shared/search/searchQueryMachine";
+import { useDebouncedSearchQuery } from "../../shared/search/useDebouncedSearchQuery";
+import {
   extractSearchHistoryResults,
   readSearchHistorySnapshot,
   reconcileRestoredSearchScopeState,
@@ -16,15 +21,11 @@ import {
   writeSearchHistorySnapshot,
 } from "../model/searchHistoryState";
 import {
-  DEFAULT_SEARCH_SORT,
-  type SearchQueryState,
   type SearchScopeState,
   transitionSearchScopeState,
 } from "../model/searchStateMachine";
 import { ALL_DOCUMENT_TYPES_FILTER } from "../results/SearchToolbar";
 import type { SearchRoute } from "../routes";
-
-const SEARCH_DEBOUNCE_MS = 130;
 
 interface SearchHistoryPersistableScope {
   readonly documentKindFilter: string;
@@ -50,41 +51,6 @@ function useInitialSearchHistorySnapshot(
     );
   }
   return initialSnapshotRef.current;
-}
-
-function useDebouncedSearchQuery(initialQuery: string) {
-  const [query, setQueryState] = useState(initialQuery);
-  const [effectiveQuery, setEffectiveQuery] = useState(initialQuery);
-  const effectiveQueryRef = useRef(effectiveQuery);
-  effectiveQueryRef.current = effectiveQuery;
-
-  useEffect(() => {
-    if (query.trim().length === 0) {
-      setEffectiveQuery("");
-      return;
-    }
-    if (query === effectiveQueryRef.current) {
-      return;
-    }
-    const timer = setTimeout(() => {
-      setEffectiveQuery(query);
-    }, SEARCH_DEBOUNCE_MS);
-    return () => clearTimeout(timer);
-  }, [query]);
-
-  const setQuery = useCallback((value: string) => {
-    setQueryState(value);
-    if (value.trim().length === 0) {
-      setEffectiveQuery("");
-    }
-  }, []);
-
-  const setImmediateQuery = useCallback((value: string) => {
-    setQueryState(value);
-    setEffectiveQuery(value);
-  }, []);
-
-  return { effectiveQuery, query, setImmediateQuery, setQuery };
 }
 
 export function useHistoryBackedSearchState(params: {

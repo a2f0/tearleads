@@ -254,7 +254,7 @@ export const subsystems: readonly Subsystem[] = [
     name: "Explorer",
     package: "app",
     responsibility:
-      "The container/document explorer mini-app: tree, detail panels, sidebar windows, attribution, and its presentation store.",
+      "The container/document explorer mini-app: tree, detail panels, folder search, sidebar windows, attribution, and its presentation store.",
     seam: "mini-apps/explorer; stores/explorer",
     paths: [`${app}/mini-apps/explorer/`, `${app}/stores/explorer/`],
   },
@@ -270,7 +270,7 @@ export const subsystems: readonly Subsystem[] = [
     name: "Search",
     package: "app",
     responsibility:
-      "The client-side document search mini-app: global and current-folder hybrid FTS5 search UI, snippet highlights, filters, and Explorer hand-off.",
+      "The client-side document search mini-app: global and current-folder scope, filters, history, and Explorer hand-off.",
     seam: "mini-apps/search",
     paths: [`${app}/mini-apps/search/`],
   },
@@ -342,7 +342,7 @@ export const subsystems: readonly Subsystem[] = [
     name: "Mini-App Platform",
     package: "app",
     responsibility:
-      "The window/mini-app host: the mini-app registry and its windowing launcher definition, the SDK-independent message bus, the app-shell-to-pane launcher bridge, the bootstrap/unlock gates, and shared cross-mini-app building blocks (e.g. the blob-pick host).",
+      "The window/mini-app host: the mini-app registry and its windowing launcher definition, the SDK-independent message bus, the app-shell-to-pane launcher bridge, the bootstrap/unlock gates, and shared cross-mini-app building blocks (e.g. blob-pick host, search results).",
     seam: "mini-apps/registry; mini-apps/shared/bus; mini-apps/shared",
     paths: [
       `${app}/mini-apps/catalog.ts`,

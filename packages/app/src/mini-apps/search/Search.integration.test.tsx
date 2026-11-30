@@ -1,21 +1,8 @@
 import { afterEach, describe, expect, spyOn, test } from "bun:test";
-import {
-  createMemoryBlobStore,
-  type DocumentSearchInput,
-  type DocumentSearchResult,
-  defaultContainerContentsPersistence,
-  defaultDocumentsPersistence,
-  initializeStoredDocumentKind,
-  Tearleads,
+import type {
+  DocumentSearchInput,
+  DocumentSearchResult,
 } from "@tearleads/client-sdk";
-import type { ExecSql } from "@tearleads/client-sdk/sqlite";
-import { bytesToBase64 } from "@tearleads/encoding";
-import {
-  createDocument,
-  encodeVersionVector,
-  exportFullHistorySnapshot,
-} from "@tearleads/loro";
-import { createTestExecSql } from "@tearleads/test-utils";
 import { WindowStateProvider } from "@tearleads/windowing";
 import {
   act,
@@ -25,12 +12,8 @@ import {
   waitFor,
 } from "@testing-library/react";
 import { createMiniApps } from "../../../test/helpers/miniAppBusFixtures";
-import { APP_DOCUMENT_PROJECTOR_DEFINITIONS } from "../../document-types/projectors";
+import { createRealSearchSdkFixture } from "../../../test/helpers/realSearchSdkFixture";
 import { AppNavigationProvider } from "../../navigation/AppNavigationProvider";
-import * as DatabaseProvider from "../../providers/db/DatabaseProvider";
-import * as TearleadsProvider from "../../providers/sdk/TearleadsProvider";
-import * as SystemBootstrapProvider from "../../providers/system-bootstrap/SystemBootstrapProvider";
-import * as UserSystemContainersProvider from "../../providers/system-bootstrap/UserSystemContainersProvider";
 import { MiniAppBusProvider } from "../shared/bus/bus";
 import { Search } from "./Search";
 
@@ -44,115 +27,13 @@ afterEach(() => {
   window.history.replaceState(null, "", "/");
 });
 
-async function seedRoadmapNote(execSql: ExecSql) {
-  const doc = await createDocument("search-real-sdk-peer");
-  try {
-    initializeStoredDocumentKind(doc, "note");
-    doc
-      .getText("text")
-      .insert(0, "Quarterly Roadmap\nShip hybrid search with SN994411");
-    doc.commit();
-    const version = encodeVersionVector(doc);
-    await defaultDocumentsPersistence.createDocumentWithHistoryCheckpoint(
-      execSql,
-      {
-        accessEpoch: 1,
-        containerId: "folder-root",
-        documentId: null,
-        documentKind: "note",
-        id: "doc-roadmap",
-        snapshotEndVersion: version,
-        text: "Quarterly Roadmap",
-        title: "Quarterly Roadmap",
-      },
-      {
-        endVersionVector: version,
-        snapshot: bytesToBase64(exportFullHistorySnapshot(doc)),
-      },
-      { updatedAt: "2026-01-02T00:00:00.000Z" },
-      async () => undefined,
-    );
-  } finally {
-    doc.free();
-  }
-}
-
 async function createRealSearchFixture(
   dbName: string,
   options?: { readonly includeRoadmapDoc?: boolean },
 ) {
-  const database = await createTestExecSql(dbName);
-  const execSql = database.execSql as ExecSql;
-  const sdk = new Tearleads({
-    blobStoreFactory: () => createMemoryBlobStore(),
-    database: { execSql, id: dbName },
-    documentProjectors: APP_DOCUMENT_PROJECTOR_DEFINITIONS,
-  });
-  await defaultContainerContentsPersistence.ensureSchema(execSql);
-  await defaultDocumentsPersistence.ensureSchema(execSql);
-  await defaultContainerContentsPersistence.saveContainer(
-    execSql,
-    {
-      effectiveAccessLevel: "admin",
-      icon: null,
-      id: "folder-root",
-      metadataDocumentId: null,
-      name: "Home",
-      organizationId: "org-1",
-      parentId: null,
-      systemSlot: null,
-    },
-    null,
-    { localUpdatedAt: "2026-01-01T00:00:00.000Z" },
-  );
-  if (options?.includeRoadmapDoc) {
-    await seedRoadmapNote(execSql);
-  }
-  sdk.session.setContext({
-    containerId: "folder-root",
-    organizationId: "org-1",
-  });
-  sdk.deviceFirst
-    .open()
-    .view.updateRuntime(sdk.containerContents.workflowRuntime());
-
-  const loggedErrors: Array<{ error: unknown; message: string }> = [];
-  const runtimeInput = sdk.runtime.input();
-  const runtimeSnapshot = {
-    ...runtimeInput,
-    auth: { ...runtimeInput.auth, authToken: null, organizationId: "org-1" },
-    infra: { ...runtimeInput.infra, dbId: dbName, dbStatus: "ready" as const },
-    util: {
-      ...runtimeInput.util,
-      logError: (message: string, error?: unknown) => {
-        loggedErrors.push({ error, message });
-      },
-    },
-  };
-  activeSpies.push(
-    spyOn(DatabaseProvider, "useDatabase").mockReturnValue({
-      clearWorker: () => undefined,
-      status: "ready",
-      waitingForAnotherTab: false,
-    } as unknown as ReturnType<typeof DatabaseProvider.useDatabase>),
-    spyOn(SystemBootstrapProvider, "useSystemBootstrap").mockReturnValue({
-      isBootstrapping: false,
-    } as unknown as ReturnType<
-      typeof SystemBootstrapProvider.useSystemBootstrap
-    >),
-    spyOn(
-      UserSystemContainersProvider,
-      "useUserSystemContainers",
-    ).mockReturnValue([]),
-    spyOn(TearleadsProvider, "useTearleads").mockReturnValue(sdk),
-    spyOn(TearleadsProvider, "useTearleadsRuntime").mockReturnValue(
-      runtimeSnapshot as unknown as ReturnType<
-        typeof TearleadsProvider.useTearleadsRuntime
-      >,
-    ),
-  );
-
-  return { database, loggedErrors, sdk };
+  const fixture = await createRealSearchSdkFixture(dbName, options);
+  activeSpies.push(...fixture.spies);
+  return fixture;
 }
 
 function renderSearchApp() {

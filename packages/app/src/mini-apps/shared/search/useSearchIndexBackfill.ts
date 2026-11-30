@@ -15,13 +15,13 @@ import {
   type SearchBackfillProgressThrottleEvent,
   type SearchBackfillProgressThrottleState,
   transitionSearchBackfillProgressThrottle,
-} from "../model/searchBackfillThrottleMachine";
+} from "./searchBackfillThrottleMachine";
 import {
   INITIAL_SEARCH_BACKFILL_STATE,
   type SearchBackfillEvent,
   type SearchBackfillState,
   transitionSearchBackfillState,
-} from "../model/searchStateMachine";
+} from "./searchQueryMachine";
 
 const BACKFILL_PROGRESS_REFRESH_INTERVAL_MS = 500;
 

@@ -2,15 +2,15 @@ import { useWindowStatusBar } from "@tearleads/windowing";
 import { useMemo } from "react";
 import { MiniAppProgressBar } from "../../../components/mini-app/controls/MiniAppProgressBar";
 import { MiniAppStatus } from "../../../components/mini-app/MiniAppLayout";
+import type {
+  SearchBackfillState,
+  SearchQueryState,
+} from "../../shared/search/searchQueryMachine";
 import {
   getSearchBackfillProgressLabel,
   getSearchUnhydratedNotice,
   SEARCH_LABELS,
 } from "../labels";
-import type {
-  SearchBackfillState,
-  SearchQueryState,
-} from "../model/searchStateMachine";
 
 function SearchIndexingStatus(props: {
   readonly indexedCount: number;

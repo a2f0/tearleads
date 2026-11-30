@@ -406,7 +406,7 @@ test.each(["kebab", "icon", "name", "touch"])(
 // The header spreads its children apart, so the kebab shares a trailing group
 // with the sync badge rather than being a third child — otherwise the badge
 // strands in the middle of the header instead of sitting beside the kebab.
-test("the header kebab is the trailing control, after the sync indicator", () => {
+test("the header kebab is the trailing control, after the search box and sync indicator", () => {
   const { documentQueries } = createDeferredDocumentQueries();
   const props = renderContainerDetail({ documentQueries });
   const view = render(
@@ -422,7 +422,15 @@ test("the header kebab is the trailing control, after the sync indicator", () =>
   expect(actions.lastElementChild).toBe(
     view.getByRole("button", { name: headerActionsLabel(containerA) }),
   );
-  expect(actions.children).toHaveLength(2);
+  // The search box sits directly beside the kebab, right-aligned with it.
+  expect(actions.children).toHaveLength(3);
+  expect(
+    actions.children[1]?.contains(
+      view.getByRole("searchbox", {
+        name: EXPLORER_LABELS.folderSearchInputLabel,
+      }),
+    ),
+  ).toBe(true);
   // The identity block and that group are the header's only children, so
   // space-between still pins the folder name left and the controls right.
   expect(header.children).toHaveLength(2);
