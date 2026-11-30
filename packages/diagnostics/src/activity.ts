@@ -7,6 +7,7 @@ export type { ApiNetworkFailureInput };
 const DIAGNOSTIC_AREAS = [
   "app",
   "backup-restore",
+  "calendar",
   "contacts",
   "display-properties",
   "explorer",

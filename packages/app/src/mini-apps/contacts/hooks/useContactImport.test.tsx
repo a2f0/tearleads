@@ -86,6 +86,7 @@ function createMiniApps(
 ): Readonly<Record<MiniAppId, MiniAppDefinition>> {
   return {
     "backup-restore": { createComponent: () => EmptyMiniApp, title: "Backup" },
+    calendar: { createComponent: () => EmptyMiniApp, title: "Calendar" },
     contacts: { createComponent: () => contactsComponent, title: "Contacts" },
     "display-properties": {
       createComponent: () => EmptyMiniApp,

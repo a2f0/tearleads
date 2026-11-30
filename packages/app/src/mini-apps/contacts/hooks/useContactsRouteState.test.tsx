@@ -15,6 +15,7 @@ const TEST_MINI_APPS = {
     createComponent: () => EmptyMiniApp,
     title: "Backup / Restore",
   },
+  calendar: { createComponent: () => EmptyMiniApp, title: "Calendar" },
   contacts: { createComponent: () => EmptyMiniApp, title: "Contacts" },
   "display-properties": {
     createComponent: () => EmptyMiniApp,

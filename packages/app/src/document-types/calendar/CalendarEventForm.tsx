@@ -1,5 +1,8 @@
-import { isDocumentCalendarRecurrence } from "@tearleads/client-sdk";
-import { type FormEvent, useId, useRef, useState } from "react";
+import {
+  isDocumentCalendarRecurrence,
+  isValidIsoCalendarDate,
+} from "@tearleads/client-sdk";
+import { type FormEvent, type ReactNode, useId, useRef, useState } from "react";
 import {
   MiniAppActions,
   MiniAppButton,
@@ -13,6 +16,25 @@ import {
   type CalendarEventDraft,
   validateCalendarEventDraft,
 } from "./calendarEventFields";
+import { addDaysIso, diffDaysIso } from "./calendarRecurrence";
+
+function shiftEndDateForStartChange(
+  draft: CalendarEventDraft,
+  nextStartDate: string,
+): string {
+  if (
+    isValidIsoCalendarDate(draft.startDate) &&
+    isValidIsoCalendarDate(draft.endDate) &&
+    isValidIsoCalendarDate(nextStartDate) &&
+    draft.endDate >= draft.startDate
+  ) {
+    const durationDays = diffDaysIso(draft.startDate, draft.endDate);
+    return addDaysIso(nextStartDate, durationDays);
+  }
+  return draft.endDate.length === 0 || draft.endDate < nextStartDate
+    ? nextStartDate
+    : draft.endDate;
+}
 
 function CalendarEventTimeRangeFields(params: {
   disabled: boolean;
@@ -91,10 +113,7 @@ function CalendarEventTimingFields(params: {
             onChange={(event) => {
               const startDate = event.target.value;
               onPatch({
-                endDate:
-                  draft.endDate.length === 0 || draft.endDate < startDate
-                    ? startDate
-                    : draft.endDate,
+                endDate: shiftEndDateForStartChange(draft, startDate),
                 startDate,
               });
             }}
@@ -324,8 +343,60 @@ function CalendarEventTitleField(params: {
   );
 }
 
+function CalendarEventFormBody(params: {
+  disabled: boolean;
+  draft: CalendarEventDraft;
+  headerSlot?: ReactNode;
+  idPrefix: string;
+  onPatch: (patch: Partial<CalendarEventDraft>) => void;
+  onRepeatIntervalTextChange: (value: string) => void;
+  repeatIntervalText: string;
+}) {
+  const {
+    disabled,
+    draft,
+    headerSlot,
+    idPrefix,
+    onPatch,
+    onRepeatIntervalTextChange,
+    repeatIntervalText,
+  } = params;
+  return (
+    <>
+      {headerSlot ?? null}
+      <CalendarEventTitleField
+        disabled={disabled}
+        idPrefix={idPrefix}
+        onChange={(title) => onPatch({ title })}
+        title={draft.title}
+      />
+      <CalendarEventTimingFields
+        disabled={disabled}
+        draft={draft}
+        idPrefix={idPrefix}
+        onPatch={onPatch}
+      />
+      <CalendarEventRepeatFields
+        disabled={disabled}
+        draft={draft}
+        idPrefix={idPrefix}
+        onPatch={onPatch}
+        onRepeatIntervalTextChange={onRepeatIntervalTextChange}
+        repeatIntervalText={repeatIntervalText}
+      />
+      <CalendarEventDetailsFields
+        disabled={disabled}
+        draft={draft}
+        idPrefix={idPrefix}
+        onPatch={onPatch}
+      />
+    </>
+  );
+}
+
 export function CalendarEventForm(params: {
   disabled?: boolean | undefined;
+  headerSlot?: ReactNode;
   initialDraft: CalendarEventDraft;
   onCancel: () => void;
   onDelete?: (() => void) | undefined;
@@ -337,6 +408,7 @@ export function CalendarEventForm(params: {
 }) {
   const {
     disabled = false,
+    headerSlot,
     initialDraft,
     onCancel,
     onDelete,
@@ -347,6 +419,7 @@ export function CalendarEventForm(params: {
   // Capture the baseline once on open so concurrent peer changes to untouched
   // cells are preserved when diffing on save.
   const baselineRef = useRef<CalendarEventDraft>(initialDraft);
+  const submittingRef = useRef(false);
   const [draft, setDraft] = useState<CalendarEventDraft>(initialDraft);
   const [repeatIntervalText, setRepeatIntervalText] = useState<string>(
     String(initialDraft.repeatInterval),
@@ -361,12 +434,14 @@ export function CalendarEventForm(params: {
 
   const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
+    if (submittingRef.current) return;
     const resolved = resolveSubmittedDraft(draft, repeatIntervalText);
     const validationError = validateCalendarEventDraft(resolved);
     if (validationError !== null) {
       setError(validationError);
       return;
     }
+    submittingRef.current = true;
     setError(null);
     setSubmitting(true);
     try {
@@ -375,6 +450,7 @@ export function CalendarEventForm(params: {
         setError("Could not save event. Please try again.");
       }
     } finally {
+      submittingRef.current = false;
       setSubmitting(false);
     }
   };
@@ -389,21 +465,10 @@ export function CalendarEventForm(params: {
         void handleSubmit(event);
       }}
     >
-      <CalendarEventTitleField
-        disabled={controlsDisabled}
-        idPrefix={idPrefix}
-        onChange={(title) => patchDraft({ title })}
-        title={draft.title}
-      />
-      <CalendarEventTimingFields
+      <CalendarEventFormBody
         disabled={controlsDisabled}
         draft={draft}
-        idPrefix={idPrefix}
-        onPatch={patchDraft}
-      />
-      <CalendarEventRepeatFields
-        disabled={controlsDisabled}
-        draft={draft}
+        headerSlot={headerSlot}
         idPrefix={idPrefix}
         onPatch={patchDraft}
         onRepeatIntervalTextChange={(value) => {
@@ -411,12 +476,6 @@ export function CalendarEventForm(params: {
           setError(null);
         }}
         repeatIntervalText={repeatIntervalText}
-      />
-      <CalendarEventDetailsFields
-        disabled={controlsDisabled}
-        draft={draft}
-        idPrefix={idPrefix}
-        onPatch={patchDraft}
       />
       {error ? (
         <p className="calendar-event-form-error" role="alert">

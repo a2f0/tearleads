@@ -3,6 +3,7 @@ import {
   AddressBookIcon,
   ArchiveIcon,
   BuildingsIcon,
+  CalendarIcon,
   FolderIcon,
   FolderUserIcon,
   IdentificationCardIcon,
@@ -21,6 +22,7 @@ import type { MiniAppId } from "./types";
 
 export const MINI_APP_TITLES: Readonly<Record<MiniAppId, string>> = {
   "backup-restore": "Backup / Restore",
+  calendar: "Calendar",
   contacts: "Contacts",
   // Keep the route ID stable for existing links.
   "display-properties": "Settings",
@@ -40,6 +42,7 @@ export const MINI_APP_TITLES: Readonly<Record<MiniAppId, string>> = {
 // mini app is a compile error here until its icon is supplied.
 export const MINI_APP_ICONS: Readonly<Record<MiniAppId, IconGlyph>> = {
   "backup-restore": ArchiveIcon,
+  calendar: CalendarIcon,
   contacts: AddressBookIcon,
   "display-properties": MonitorIcon,
   explorer: FolderIcon,
@@ -63,6 +66,7 @@ export const MINI_APP_ORDER = [
   "explorer",
   "favorites",
   "search",
+  "calendar",
   "contacts",
   "shared-with-me",
   "org-manager",

@@ -7,6 +7,23 @@ import type { MiniAppId } from "../types";
  * popover while that mini-app is active.
  */
 export const MINI_APP_KEYBOARD_SHORTCUTS = {
+  calendar: [
+    {
+      chords: [["t"]],
+      description: "Jump to today",
+      id: "calendar-today",
+    },
+    {
+      chords: [["1"], ["2"], ["3"], ["4"]],
+      description: "Switch between Month, Week, Day, and Agenda views",
+      id: "calendar-view-switch",
+    },
+    {
+      chords: [["n"]],
+      description: "Create a new event",
+      id: "calendar-new-event",
+    },
+  ],
   contacts: [
     {
       chords: [["ArrowRight"]],

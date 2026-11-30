@@ -12,6 +12,7 @@ const EmptyMiniApp = () => null;
 
 const TEST_MINI_APPS: Readonly<Record<MiniAppId, MiniAppDefinition>> = {
   "backup-restore": { createComponent: () => EmptyMiniApp, title: "Backup" },
+  calendar: { createComponent: () => EmptyMiniApp, title: "Calendar" },
   contacts: { createComponent: () => EmptyMiniApp, title: "Contacts" },
   "display-properties": {
     createComponent: () => EmptyMiniApp,

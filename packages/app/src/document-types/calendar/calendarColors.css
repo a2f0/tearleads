@@ -13,6 +13,10 @@
   --calendar-color-teal: #0f766e;
   --calendar-color-pink: #be185d;
   --calendar-color-slate: #475569;
+
+  --calendar-overlay-expiration: var(--calendar-color-amber);
+  --calendar-overlay-birthday: var(--calendar-color-pink);
+  --calendar-overlay-todo-due: var(--calendar-color-teal);
 }
 
 :root[data-theme-scheme="dark"] {

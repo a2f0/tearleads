@@ -1,0 +1,40 @@
+import type { DocumentCalendarCategory } from "@tearleads/client-sdk";
+
+export const CALENDAR_LABELS = {
+  agendaEmpty: "No upcoming events or dates in the next 30 days.",
+  allDay: "All day",
+  createCalendarAction: "New Calendar",
+  createEventAction: "New Event",
+  editCalendarAction: "Edit Calendar",
+  emptyCalendarsHint:
+    "Create a calendar to start scheduling events, or browse dates from your vault below.",
+  myCalendarsHeading: "My Calendars",
+  nextPeriod: "Next period",
+  openInExplorer: "Open in Explorer",
+  prevPeriod: "Previous period",
+  readOnlyCalendar: "Read-only calendar",
+  sharedCalendarsHeading: "Shared Calendars",
+  title: "Calendar",
+  todayAction: "Today",
+  vaultHeading: "From Your Vault",
+  weekStartMonday: "Mon",
+  weekStartSunday: "Sun",
+} as const;
+
+export const CALENDAR_CATEGORY_LABELS: Readonly<
+  Record<DocumentCalendarCategory, string>
+> = {
+  birthday: "Birthdays",
+  event: "Event",
+  expiration: "Expirations & Renewals",
+  todo_due: "To-Do Due Dates",
+};
+
+export const CALENDAR_CATEGORY_BADGES: Readonly<
+  Record<DocumentCalendarCategory, string>
+> = {
+  birthday: "Birthday",
+  event: "Event",
+  expiration: "Expiration",
+  todo_due: "To-Do Due",
+};

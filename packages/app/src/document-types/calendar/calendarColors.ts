@@ -1,3 +1,5 @@
+import type { DocumentCalendarCategory } from "@tearleads/client-sdk";
+
 export interface CalendarColorOption {
   readonly cssVar: string;
   readonly id: CalendarColorId;
@@ -41,4 +43,20 @@ export function resolveCalendarColorCssVar(
     CALENDAR_COLOR_MAP.get(resolveCalendarColorId(value))?.cssVar ??
     "var(--calendar-color-blue)"
   );
+}
+
+export function resolveCalendarItemColorCssVar(input: {
+  readonly calendarColor: string | null | undefined;
+  readonly category: DocumentCalendarCategory;
+}): string {
+  switch (input.category) {
+    case "expiration":
+      return "var(--calendar-overlay-expiration)";
+    case "birthday":
+      return "var(--calendar-overlay-birthday)";
+    case "todo_due":
+      return "var(--calendar-overlay-todo-due)";
+    case "event":
+      return resolveCalendarColorCssVar(input.calendarColor);
+  }
 }

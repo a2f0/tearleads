@@ -61,7 +61,7 @@ export function addDaysIso(dateIso: string, days: number): string {
   return formatUtcMsToIsoDate(parseIsoDateToUtcMs(dateIso) + days * MS_PER_DAY);
 }
 
-function diffDaysIso(startIso: string, endIso: string): number {
+export function diffDaysIso(startIso: string, endIso: string): number {
   return Math.round(
     (parseIsoDateToUtcMs(endIso) - parseIsoDateToUtcMs(startIso)) / MS_PER_DAY,
   );
@@ -77,7 +77,10 @@ function getWeekdayUtc(dateIso: string): number {
  * clamping to the target month's length (e.g., Jan 31 + 1m -> Feb 28/29,
  * Jan 31 + 2m -> Mar 31; Feb 29 + 12m -> Feb 28, + 48m -> Feb 29).
  */
-function addMonthsAnchoredIso(anchorIso: string, months: number): string {
+export function addMonthsAnchoredIso(
+  anchorIso: string,
+  months: number,
+): string {
   const anchorYear = Number(anchorIso.slice(0, 4));
   const anchorMonthIndex = Number(anchorIso.slice(5, 7)) - 1;
   const anchorDay = Number(anchorIso.slice(8, 10));
@@ -88,6 +91,23 @@ function addMonthsAnchoredIso(anchorIso: string, months: number): string {
   lastDayDate.setUTCFullYear(targetYear, targetMonthIndex + 1, 0);
   const clampedDay = Math.min(anchorDay, lastDayDate.getUTCDate());
   return `${pad4(targetYear)}-${pad2(targetMonthIndex + 1)}-${pad2(clampedDay)}`;
+}
+
+export function startOfMonthIso(dateIso: string): string {
+  return `${dateIso.slice(0, 7)}-01`;
+}
+
+export function startOfWeekIso(
+  dateIso: string,
+  weekStartsOn: 0 | 1 = 0,
+): string {
+  const weekday = getWeekdayUtc(dateIso);
+  const delta = (weekday - weekStartsOn + 7) % 7;
+  return addDaysIso(dateIso, -delta);
+}
+
+export function endOfWeekIso(dateIso: string, weekStartsOn: 0 | 1 = 0): string {
+  return addDaysIso(startOfWeekIso(dateIso, weekStartsOn), 6);
 }
 
 function isWeekdayIso(dateIso: string): boolean {

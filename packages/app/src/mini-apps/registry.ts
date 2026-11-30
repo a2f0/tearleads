@@ -1,6 +1,7 @@
 import type { LauncherDefinition } from "@tearleads/windowing";
 import { DEFAULT_START_SCREEN_APP_ID } from "../navigation/StartScreenProvider";
 import { BackupRestoreApp } from "./backup-restore/BackupRestoreApp";
+import { CalendarApp } from "./calendar/CalendarApp";
 import { MINI_APP_ICONS, MINI_APP_ORDER, MINI_APP_TITLES } from "./catalog";
 import { ContactsApp } from "./contacts/ContactsApp";
 import { ExplorerApp } from "./explorer/ExplorerApp";
@@ -26,6 +27,13 @@ export const MINI_APPS: Readonly<Record<MiniAppId, MiniAppDefinition>> = {
     icon: MINI_APP_ICONS["backup-restore"],
     initialShowSidebar: false,
     title: MINI_APP_TITLES["backup-restore"],
+  },
+  calendar: {
+    createComponent: () => CalendarApp,
+    icon: MINI_APP_ICONS.calendar,
+    keyboardShortcuts: MINI_APP_KEYBOARD_SHORTCUTS.calendar,
+    title: MINI_APP_TITLES.calendar,
+    windowSize: { height: 680, width: 960 },
   },
   contacts: {
     startMenuVisibility: "hidden",
