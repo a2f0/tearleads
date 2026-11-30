@@ -47,7 +47,7 @@ function lockEnding(localFailure: boolean, released: boolean): LockEnding {
   return released ? "released" : "release-failed";
 }
 
-export const RESET_STACKS = ["postgres", "storage", "edge", "website"] as const;
+const RESET_STACKS = ["postgres", "storage", "edge", "website"] as const;
 
 export function refuseOverrides(run: Pick<ResetRun, "root" | "tier">) {
   for (const stack of RESET_STACKS) {
@@ -92,6 +92,7 @@ export class ResetRun {
     readonly root: string,
     readonly tier: "prod" | "staging",
     pinnedSha = "",
+    private readonly priorTierCompleted = false,
   ) {
     this.sha = pinnedSha;
     process.umask(0o077);
@@ -325,8 +326,12 @@ export class ResetRun {
   private recoveryAdvice(ending: LockEnding) {
     const record = `${this.dir}/timings.json`;
     switch (ending) {
-      case "released":
-        return `Stopped at ${LOCAL_ONLY_STEP}, before any cloud call, so no cloud resource changed. Released lock: ${this.lock}\nRead ${record} and the private command logs beside it, fix the reported configuration, then rerun ${this.tier} only.`;
+      case "released": {
+        const nextAction = this.priorTierCompleted
+          ? `rerun ${this.tier} only (an earlier tier already completed)`
+          : "rerun the command";
+        return `Stopped at ${LOCAL_ONLY_STEP}, before any cloud call, so no cloud resource changed. Released lock: ${this.lock}\nRead ${record} and the private command logs beside it, fix the reported configuration, then ${nextAction}.`;
+      }
       case "release-failed":
         return `Stopped at ${LOCAL_ONLY_STEP}, before any cloud call, so no cloud resource changed, but the lock could not be released: ${this.lock}\nIdentify its owner from ${record} and docs/developer/operations/greenfield-reset.md before removing it.`;
       case "preserved":

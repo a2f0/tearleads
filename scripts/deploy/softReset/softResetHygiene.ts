@@ -23,8 +23,8 @@ const OPENAPI_IGNORE_FILES = [
 
 export interface ResetHygiene {
   readonly schema: ResetSchema;
-  readonly localSchemaVersion: number | null;
-  readonly backupFormatVersion: number | null;
+  readonly localSchemaVersion: number;
+  readonly backupFormatVersion: number;
 }
 
 function stripComments(source: string): string {
@@ -46,7 +46,9 @@ function checkOpenApiIgnores(root: string) {
 
 function checkSdkSchemaMigrateShims(root: string) {
   const schemaDir = join(root, "packages/client-sdk/src/data/sqlite/schema");
-  if (!lstatSync(schemaDir, { throwIfNoEntry: false })?.isDirectory()) return;
+  if (!lstatSync(schemaDir).isDirectory()) {
+    throw new Error("Expected client SQLite schema directory.");
+  }
   for (const entry of readdirSync(schemaDir, { withFileTypes: true })) {
     if (
       !entry.isFile() ||
@@ -65,12 +67,14 @@ function checkSdkSchemaMigrateShims(root: string) {
   }
 }
 
-function checkLocalSchemaMigrations(root: string): number | null {
+function checkLocalSchemaMigrations(root: string): number {
   const migrationsFile = join(
     root,
     "packages/client-sdk/src/data/sqlite/migrations/localSchemaMigrations.ts",
   );
-  if (!existsSync(migrationsFile)) return null;
+  if (!existsSync(migrationsFile)) {
+    throw new Error("Missing client SQLite migration registry.");
+  }
   const source = stripComments(readFileSync(migrationsFile, "utf8"));
   if (
     !/export\s+const\s+LOCAL_SCHEMA_BASELINE\s*:\s*LocalSchemaStep\s*=\s*\{\s*name\s*:\s*"baseline"\s*,\s*version\s*:\s*1\s*,?\s*\}/.test(
@@ -104,18 +108,17 @@ function checkLocalSchemaMigrations(root: string): number | null {
   return versions.at(-1) ?? 1;
 }
 
-function checkBackupFormatGuard(root: string): number | null {
+function checkBackupFormatGuard(root: string): number {
   const payloadFile = join(
     root,
     "packages/app/src/providers/db/localBackupPayload.ts",
   );
-  if (!existsSync(payloadFile)) return null;
   const formatFile = join(
     root,
     "packages/app/src/providers/db/localBackupFormat.ts",
   );
-  if (!existsSync(formatFile)) {
-    throw new Error("Missing localBackupFormat.ts alongside backup payload.");
+  if (!existsSync(payloadFile) || !existsSync(formatFile)) {
+    throw new Error("Missing local backup format modules.");
   }
   const payloadSource = stripComments(readFileSync(payloadFile, "utf8"));
   const formatSource = stripComments(readFileSync(formatFile, "utf8"));
@@ -136,8 +139,7 @@ function checkBackupFormatGuard(root: string): number | null {
     );
   const combined = `${payloadSource}\n${formatSource}`;
   const legacyComparison =
-    /\bversion["')\s,]*<=?\s*BACKUP_FORMAT_VERSION\b/.test(combined) ||
-    /\bBACKUP_FORMAT_VERSION\s*>=?\s*(?:readProperty\s*\([^)]*"version"\s*,?\s*\)|[A-Za-z0-9_$.]+\.version)\b/.test(
+    /(?<![!=])<=?\s*BACKUP_FORMAT_VERSION\b|\bBACKUP_FORMAT_VERSION\s*>=?/.test(
       combined,
     );
   if (!strictPayloadRefusal || !strictEnvelopeRefusal || legacyComparison) {
@@ -224,11 +226,11 @@ export async function verifyMergedOriginHead(run: ResetRun) {
 
 export function printResetAudit(root: string, tiers: readonly ResetTier[]) {
   const hygiene = checkPreResetTiers(root, tiers);
-  console.log(`AUDIT — local reset & compatibility hygiene passed (no cloud calls).
+  console.log(`AUDIT — heuristic local reset & compatibility hygiene passed (no cloud calls).
 Tiers checked: ${tiers.join(", ")}
 API migrations: ${hygiene.schema.migrations.length} journaled entries from 0000_greenfield_baseline (${hygiene.schema.names.length} public tables)
-Client SQLite ledger: ${hygiene.localSchemaVersion === null ? "not present in checkout" : `version ${hygiene.localSchemaVersion} (contiguous steps from baseline v1)`}
-Local backup format: ${hygiene.backupFormatVersion === null ? "not present in checkout" : `v${hygiene.backupFormatVersion} (strict refusal of older backups)`}
+Client SQLite ledger: version ${hygiene.localSchemaVersion} (contiguous steps from baseline v1)
+Local backup format: v${hygiene.backupFormatVersion} (strict refusal of older backups)
 OpenAPI flag-day ignores: none
 Terraform overrides: none
 Named compatibility targets to audit & gut before teardown (via ship-pr):

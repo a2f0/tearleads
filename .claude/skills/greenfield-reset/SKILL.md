@@ -14,21 +14,24 @@ reviewing this skill does not request a reset.
 ## Scope and authorization
 
 - Resolve environments from the current request and conversation. Never infer
-  production deletion from a bare, ambiguous “reset.” If scope is missing,
-  prepare the inventory and plans (`bun run soft-reset --audit` and `--preview`),
-  then ask one concrete scope question before any destructive operation.
+  production deletion from a bare, ambiguous “reset.” If scope is missing, run
+  local-only `bun run soft-reset --audit` (and read-only stack `output`/`plan`
+  inspections per the runbook when credentials exist), then ask one concrete
+  scope question before any destructive operation.
 - An explicit request to destroy and rebuild an identified environment already
   authorizes its application database, blob storage, server, and replacement
   runtime credentials. Immediately before each destructive phase, summarize
-  the inspected plan and live server/database/bucket identities and verify they
-  still match that request. Continue under the existing authorization when
-  they match. If the scope or identities differ, stop and resolve that concrete
-  discrepancy before deletion. A completed past reset does not authorize a new
-  reset task.
+  the inspected plan and live server/database/bucket identities (`soft-reset`
+  records `plan-summary.json` and verifies identities before downtime) and
+  verify they still match that request. Continue under the existing
+  authorization when they match. If the scope or identities differ, stop and
+  resolve that concrete discrepancy before deletion. A completed past reset does
+  not authorize a new reset task.
 - A full invocation includes the compatibility scrub, `ship-pr` for necessary
   source changes, `bun run soft-reset` infrastructure rebuild, all supported
   release targets, and website refresh. Honor explicit narrower scope,
-  including web-only (`soft-reset` only) or plan/audit-only requests.
+  including web-only (`soft-reset` only), local `--audit`, or non-destructive
+  Terraform plan inspection requests.
 - Preserve Terraform backend state, downloadable release buckets, signing
   credentials, store registrations, and payment-provider configuration. Treat
   deletion of external provider records as separate scope; inventory them and
@@ -43,14 +46,15 @@ reviewing this skill does not request a reset.
 ## Workflow
 
 1. **Inventory and preflight.** Run `bun run soft-reset [prod|staging|both] --audit`
-   to verify journaled API Drizzle (`0000_greenfield_baseline` onward) and
-   contiguous client SQLite migration ledgers, strict backup-version refusal,
-   absence of temporary OpenAPI compatibility ignore files or foreign Terraform
-   overrides, and absence of active `~/.local/state/tearleads-soft-reset/*.lock`
-   locks. Capture release manifests, store build numbers, signing, Docker, and
-   store access before downtime when native/desktop releases are in scope.
-   Resolve concrete blockers (such as stale screenshot provenance via
-   `take-screenshots`) before destroying a healthy environment.
+   for heuristic local checks of journaled API Drizzle (`0000_greenfield_baseline`
+   onward) and contiguous client SQLite migration ledgers, strict backup-version
+   refusal, absence of temporary OpenAPI compatibility ignore files or foreign
+   Terraform overrides, and absence of active
+   `~/.local/state/tearleads-soft-reset/*.lock` locks. Capture release manifests,
+   store build numbers, signing, Docker, and store access before downtime when
+   native/desktop releases are in scope. Resolve concrete blockers (such as
+   stale screenshot provenance via `take-screenshots`) before destroying a
+   healthy environment.
 2. **Scrub and ship.** A greenfield reset is an opportunity to delete transitional
    compatibility scaffolding while data is being wiped anyway. Audit callers and
    tests across these named targets and gut what is no longer earned:
@@ -139,14 +143,17 @@ credentials into the skill. Delete temporary release scratchpad records once
 the work ships.
 
 A `soft-reset` failure in `credentials` makes no cloud calls and releases its
-lock automatically; fix the reported issue and rerun that tier only. Any later
-failure or interruption preserves
-`~/.local/state/tearleads-soft-reset/<tier>.lock` and `private/` logs with no
-rollback: inspect live state per the infrastructure
+lock automatically; fix the reported issue and rerun the command (or rerun
+`prod` only if `staging` already completed under `both`). Any later failure or
+interruption preserves `~/.local/state/tearleads-soft-reset/<tier>.lock` and
+`private/` logs with no rollback: inspect live state per the infrastructure
 runbook and recover manually rather than blindly rerunning destructive steps.
-Continue independent authorized release work while an external store step is
-pending. Report any credential, permission, or provider failure with the exact
-remaining step; do not mark the reset complete while required work is pending.
+For release phases, reuse success records only for the same run, revision, and
+artifact/build identity with provider readback, and never re-upload a build
+just because a logging or build-number capture helper failed. Continue
+independent authorized release work while an external store step is pending.
+Report any credential, permission, or provider failure with the exact remaining
+step; do not mark the reset complete while required work is pending.
 
 Finish with the PR/revision, reset environments (including before/after database
 branch IDs and migration counts from `summary.json`), deployed services, desktop

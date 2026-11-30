@@ -294,11 +294,12 @@ async function runTierReset(
   tier: ResetTier,
   pinnedSha: string,
   siblingTiers: readonly ResetTier[],
+  priorTierCompleted: boolean,
 ): Promise<{ readonly code: number; readonly sha: string }> {
   let run: ResetRun | undefined;
   let completion: Awaited<ReturnType<typeof reset>> | undefined;
   try {
-    run = new ResetRun(root, tier, pinnedSha);
+    run = new ResetRun(root, tier, pinnedSha, priorTierCompleted);
     completion = await reset(run, siblingTiers);
   } catch (error) {
     // Provider stdout/stderr and parse errors stay private, never interpolate
@@ -313,12 +314,17 @@ async function runTierReset(
   }
   const code = run ? await run.finish(completion !== undefined) : 1;
   if (code === 0 && run && completion) {
-    recordResetSummary(
-      run,
-      completion.before,
-      completion.after,
-      completion.hygiene,
-    );
+    try {
+      recordResetSummary(
+        run,
+        completion.before,
+        completion.after,
+        completion.hygiene,
+      );
+    } catch {
+      console.error("Writing reset summary failed; inspect run directory.");
+      return { code: 1, sha: run.sourceSha };
+    }
   }
   return { code, sha: run?.sourceSha ?? pinnedSha };
 }
@@ -347,7 +353,13 @@ switch (cli.status) {
       let pinnedSha = "";
       for (const [index, tier] of cli.tiers.entries()) {
         const siblings = cli.tiers.slice(index + 1);
-        const result = await runTierReset(root, tier, pinnedSha, siblings);
+        const result = await runTierReset(
+          root,
+          tier,
+          pinnedSha,
+          siblings,
+          index > 0,
+        );
         if (result.code !== 0) {
           process.exitCode = result.code;
           break;
@@ -363,7 +375,7 @@ Usage: bun run soft-reset [prod|staging|both] [--preview]
        bun run soft-reset <prod|staging> --apply --confirm "RESET <tier> APPLICATION DATA"
        bun run soft-reset both --apply --confirm "RESET staging AND prod APPLICATION DATA"
 
-Audit compatibility hygiene, journaled API/SQLite migrations, and overrides.
+Audit heuristic compatibility hygiene, journaled API/SQLite migrations, and overrides.
 Require a clean merged revision when origin is configured; verify identities/plans.
 Deploy API maintenance in place, enforce its 930-second drain, and verify 503/DNS.
 Drop owned application objects; recreate PostgreSQL and application blob R2.
@@ -371,8 +383,8 @@ Deploy API (migrations), verify schema/empty data, deploy app/demo and website.
 Verify public health without creating accounts. Record step, plan, and reset summaries.
 When resetting both tiers, staging completes through restored service before prod starts.
 No native mobile/desktop builds or releases. Hostnames and downloads stay intact.
-A credentials failure releases the lock; fix it and rerun that tier. Later failures
-preserve a blocking lock; recovery is manual, never a blind rerun.`);
+A credentials failure releases the lock; fix it and rerun (or prod only after staging).
+Later failures preserve a blocking lock; recovery is manual, never a blind rerun.`);
     break;
   case "invalid":
     console.error(

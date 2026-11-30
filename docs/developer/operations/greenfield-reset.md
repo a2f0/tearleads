@@ -53,17 +53,18 @@ bun run soft-reset both --apply --confirm "RESET staging AND prod APPLICATION DA
 ```
 
 No arguments, help, preview, and `--audit` load no credentials and call no
-providers (`--audit` checks journaled API Drizzle and contiguous client SQLite
-migration ledgers, strict backup-version refusal, absence of OpenAPI
-compatibility ignore files or Terraform overrides, and absence of active reset
-locks). Apply requires the exact tier and confirmation phrase; there is no
-default production tier, force flag, automatic retry, or resume mode, and `both`
-completes `staging` through restored service before starting `prod`. Run from a
-clean checkout merged into `origin/main` (checked when `origin` is configured)
-with dependencies installed. The source commit, tracked/untracked status, and
-absence of `postgres`/`storage`/`edge`/`website` overrides are checked before
-and after every phase. Coordinate exclusive provider access: the local lock does
-not serialize other machines or unrelated operator commands.
+providers (`--audit` runs heuristic local checks on journaled API Drizzle and
+contiguous client SQLite migration ledgers, strict backup-version refusal,
+absence of OpenAPI compatibility ignore files or Terraform overrides, and
+absence of active reset locks). Apply requires the exact tier and confirmation
+phrase; there is no default production tier, force flag, automatic retry, or
+resume mode, and `both` completes `staging` through restored service before
+starting `prod`. Run from a clean checkout merged into `origin/main` (checked
+when `origin` is configured) with dependencies installed. The source commit,
+tracked/untracked status, and absence of `postgres`/`storage`/`edge`/`website`
+overrides are checked before and after every phase. Coordinate exclusive
+provider access: the local lock does not serialize other machines or unrelated
+operator commands.
 
 ### Prerequisites and ordering
 

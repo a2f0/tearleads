@@ -77,7 +77,7 @@ export function fixture(tier: "prod" | "staging" = "prod") {
     "terraform/scripts/common.sh",
     `
 load_secrets_env() {
-  if [ -e "$SOFT_RESET_FIXTURE/missing-secrets" ]; then
+  if [ -e "$SOFT_RESET_FIXTURE/missing-secrets" ] || [ -e "$SOFT_RESET_FIXTURE/missing-$1-secrets" ]; then
     echo "ERROR: fixture .secrets/$1 is missing" >&2
     return 1
   fi
@@ -110,6 +110,24 @@ tier_demo_hostname() { [ "$1" = prod ] && printf demo.example.test || printf dem
   write("packages/api/scripts/workerDefines.ts", "");
   write("packages/app-web/package.json", "{}");
   write("packages/website/package.json", "{}");
+  write(
+    "packages/client-sdk/src/data/sqlite/migrations/localSchemaMigrations.ts",
+    `export const LOCAL_SCHEMA_BASELINE: LocalSchemaStep = { name: "baseline", version: 1 };
+export const localSchemaMigrations = [{ name: "step_two", version: 2 }];
+export function assertLocalSchemaMigrations() {}\n`,
+  );
+  write(
+    "packages/client-sdk/src/data/sqlite/schema/users.ts",
+    "export const usersTable = {};\n",
+  );
+  write(
+    "packages/app/src/providers/db/localBackupPayload.ts",
+    'export const BACKUP_FORMAT_VERSION = 17;\nif (readProperty(payload, "version") !== BACKUP_FORMAT_VERSION) { throw new Error("unsupported"); }\n',
+  );
+  write(
+    "packages/app/src/providers/db/localBackupFormat.ts",
+    'if (readProperty(envelope, "version") !== BACKUP_FORMAT_VERSION) { throw new Error("unsupported"); }\n',
+  );
   const folder = "packages/api-shared/drizzle";
   const tables = [
     "users",

@@ -123,6 +123,7 @@ export async function publicHealth(
   run: ResetRun,
   urls: string[],
   maxAttempts = 1,
+  retryDelayMs = 1500,
 ) {
   for (const url of urls) {
     let ok = false;
@@ -146,7 +147,7 @@ export async function publicHealth(
         ok = true;
         break;
       }
-      if (attempt < maxAttempts) await Bun.sleep(250);
+      if (attempt < maxAttempts) await Bun.sleep(retryDelayMs);
     }
     if (!ok) throw new Error("Public health check did not return HTTP 200.");
   }
@@ -182,7 +183,7 @@ export async function maintenanceHealth(run: ResetRun, urls: string[]) {
       "API maintenance response is not active or hostname did not resolve.",
     );
   }
-  await publicHealth(run, otherUrls, 3);
+  await publicHealth(run, otherUrls, 4, 1500);
 }
 
 export function recordPlanSummary(

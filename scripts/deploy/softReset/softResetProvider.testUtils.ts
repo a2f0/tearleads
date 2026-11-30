@@ -161,8 +161,9 @@ if (tool.startsWith("run-")) {
       output({
         name: fault("wrong-database") ? "wrong" : database,
         branch: "main",
-        branch_id:
-          fault("changed-public-inventory") && tierState("website-deployed")
+        branch_id: fault("invalid-branch-id")
+          ? "bad branch\nSECRET_CANARY"
+          : fault("changed-public-inventory") && tierState("website-deployed")
             ? "changed-after-deploy"
             : fault("changed-maintenance-inventory") &&
                 tierState("maintenance-complete") &&
@@ -337,6 +338,14 @@ if (tool.startsWith("run-")) {
         "HTTP/2 503\r\nretry-after: 930\r\nx-tearleads-maintenance: reset\r\n\r\n\n503",
       );
     }
+  } else if (
+    fault("transient-maintenance-app-blip") &&
+    tierState("maintenance-complete") &&
+    !tierState("api-deployed") &&
+    !fault("transient-blip-seen")
+  ) {
+    writeFileSync(join(root, "transient-blip-seen"), "");
+    console.log("502");
   } else if (
     fault("maintenance-app-down") &&
     tierState("maintenance-complete") &&
