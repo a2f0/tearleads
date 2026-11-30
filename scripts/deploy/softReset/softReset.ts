@@ -6,42 +6,60 @@ import {
   databaseCheck,
   emptyBucket,
   inventory,
+  maintenanceHealth,
   publicHealth,
   recordInventory,
+  recordPlanSummary,
+  recordResetSummary,
   sameInventory,
 } from "./softResetChecks";
-import { applyPlan, type Identity, parse, savedPlan } from "./softResetPlans";
+import {
+  checkPreResetTiers,
+  checkResetHygiene,
+  printResetAudit,
+  type ResetTier,
+  verifyMergedOriginHead,
+} from "./softResetHygiene";
+import {
+  applyPlan,
+  type Identity,
+  object,
+  parse,
+  savedPlan,
+} from "./softResetPlans";
 import type { InterruptPolicy } from "./softResetProcessState";
 import { LOCAL_ONLY_STEP, ResetRun, refuseOverrides } from "./softResetRuntime";
-import { readResetSchema } from "./softResetSchema";
 
-async function preflight(run: ResetRun) {
-  const buildCheck = (mode: string) =>
+function parseCredentialsIdentity(output: string): Identity {
+  const { account, organization, domain } = parse(output);
+  if (
+    typeof account !== "string" ||
+    !account ||
+    typeof organization !== "string" ||
+    !organization ||
+    typeof domain !== "string" ||
+    !domain
+  )
+    throw new Error("Missing configured resource identity.");
+  return { account, organization, domain };
+}
+
+async function preflight(run: ResetRun, siblingTiers: readonly ResetTier[]) {
+  const buildCheck = (mode: string, tier: ResetTier = run.tier) =>
     run.exec(
-      [
-        "bash",
-        "scripts/deploy/softReset/softResetPreflight.sh",
-        run.tier,
-        mode,
-      ],
+      ["bash", "scripts/deploy/softReset/softResetPreflight.sh", tier, mode],
       mode === "api" ? "terraform-state" : "bounded-command",
     );
-  const { identity, schema } = await run.step(LOCAL_ONLY_STEP, async () => {
+  const { identity, hygiene } = await run.step(LOCAL_ONLY_STEP, async () => {
     refuseOverrides(run);
-    const schema = readResetSchema(run.root);
-    const { account, organization, domain } = parse(
-      await buildCheck("credentials"),
-    );
-    if (
-      typeof account !== "string" ||
-      !account ||
-      typeof organization !== "string" ||
-      !organization ||
-      typeof domain !== "string" ||
-      !domain
-    )
-      throw new Error("Missing configured resource identity.");
-    return { identity: { account, organization, domain }, schema };
+    for (const sibling of siblingTiers)
+      refuseOverrides({ root: run.root, tier: sibling });
+    const hygiene = checkResetHygiene(run.root);
+    await verifyMergedOriginHead(run);
+    const identity = parseCredentialsIdentity(await buildCheck("credentials"));
+    for (const sibling of siblingTiers)
+      parseCredentialsIdentity(await buildCheck("credentials", sibling));
+    return { identity, hygiene };
   });
   const before = await run.step("inventory", async () => {
     const snapshot = await inventory(run, identity);
@@ -88,7 +106,7 @@ async function preflight(run: ResetRun) {
   });
   await run.step("web-readiness", () => buildCheck("web"));
   await run.step("api-readiness", () => buildCheck("api"));
-  return { identity, before, postgres, storage, schema };
+  return { identity, before, postgres, storage, hygiene };
 }
 
 async function verifyFresh(
@@ -119,17 +137,24 @@ function commandHelpers(run: ResetRun) {
   return { helper, teardown };
 }
 
-async function reset(run: ResetRun) {
-  const { identity, before, postgres, storage, schema } = await preflight(run);
+async function replaceDataStacks(
+  run: ResetRun,
+  identity: Identity,
+  before: Awaited<ReturnType<typeof inventory>>,
+  postgres: Awaited<ReturnType<typeof savedPlan>>,
+  storage: Awaited<ReturnType<typeof savedPlan>>,
+) {
   const { helper, teardown } = commandHelpers(run);
   // This existing helper retires DOs/crons and drains for 930s. Never replace
   // it with wrangler delete (which also detaches the custom domain).
   await run.step("maintenance", () =>
     teardown("bounded-command", "packages/api/scripts/deployApiMaintenance.sh"),
   );
-  await run.step("recheck-identities", async () =>
-    sameInventory(before, await inventory(run, identity)),
-  );
+  await run.step("recheck-identities", async () => {
+    const current = await inventory(run, identity);
+    sameInventory(before, current);
+    await maintenanceHealth(run, current.urls);
+  });
   await run.step("drop-owned", () =>
     teardown("terraform-state", "terraform/scripts/drop-postgres-owned.sh"),
   );
@@ -173,8 +198,31 @@ async function reset(run: ResetRun) {
       await savedPlan(run, identity, "storage", "create"),
     ),
   );
-  const after = await run.step("verify-fresh", () =>
-    verifyFresh(run, identity, before),
+  return run.step("verify-fresh", () => verifyFresh(run, identity, before));
+}
+
+async function reset(run: ResetRun, siblingTiers: readonly ResetTier[]) {
+  const { identity, before, postgres, storage, hygiene } = await preflight(
+    run,
+    siblingTiers,
+  );
+  const { helper } = commandHelpers(run);
+  const managedCount = (changes: unknown) =>
+    Array.isArray(changes)
+      ? changes.filter((entry) => object(entry).mode === "managed").length
+      : 0;
+  recordPlanSummary(
+    run,
+    before,
+    managedCount(postgres.json.resource_changes),
+    managedCount(storage.json.resource_changes),
+  );
+  const after = await replaceDataStacks(
+    run,
+    identity,
+    before,
+    postgres,
+    storage,
   );
   await run.step("deploy-api", () =>
     helper("terraform-state", "packages/api/scripts/deployApi.sh"),
@@ -183,7 +231,7 @@ async function reset(run: ResetRun) {
     helper("bounded-command", "packages/api/scripts/verifyApi.sh"),
   );
   await run.step("verify-schema", () =>
-    databaseCheck(run, after.connection, schema),
+    databaseCheck(run, after.connection, hygiene.schema),
   );
   await run.step("deploy-app-demo", () =>
     helper("bounded-command", "packages/app-web/scripts/deployAppWeb.sh"),
@@ -199,33 +247,60 @@ async function reset(run: ResetRun) {
     sameInventory(after, await inventory(run, identity));
     await publicHealth(run, after.urls);
   });
+  return { before, after, hygiene };
 }
-const args = process.argv.slice(2);
-const tier = args[0];
-const preview =
-  args.length === 0 ||
-  (args.length === 1 && ["--help", "-h"].includes(tier ?? "")) ||
-  ((tier === "prod" || tier === "staging") &&
-    (args.length === 1 || (args.length === 2 && args[1] === "--preview")));
-const apply =
-  (tier === "prod" || tier === "staging") &&
-  args.length === 4 &&
-  args[1] === "--apply" &&
-  args[2] === "--confirm" &&
-  args[3] === `RESET ${tier} APPLICATION DATA`;
-if (!preview && !apply) {
-  console.error(
-    'Invalid authorization: use bun run soft-reset <prod|staging> --apply --confirm "RESET <tier> APPLICATION DATA".',
-  );
-  process.exit(1);
+
+type CliCommand =
+  | { readonly status: "preview" }
+  | { readonly status: "audit"; readonly tiers: readonly ResetTier[] }
+  | { readonly status: "apply"; readonly tiers: readonly ResetTier[] }
+  | { readonly status: "invalid" };
+
+function resolveTargetTiers(target: string | undefined): ResetTier[] | null {
+  if (target === "prod" || target === "staging") return [target];
+  if (target === "both") return ["staging", "prod"];
+  return null;
 }
-if (apply && (tier === "prod" || tier === "staging")) {
+
+function parseCliArgs(args: readonly string[]): CliCommand {
+  const [target, mode, flag, phrase] = args;
+  const tiers = resolveTargetTiers(target);
+  if (args.length === 0) return { status: "preview" };
+  if (args.length === 1) {
+    if (target === "--help" || target === "-h" || tiers !== null)
+      return { status: "preview" };
+    if (target === "--audit")
+      return { status: "audit", tiers: ["staging", "prod"] };
+    return { status: "invalid" };
+  }
+  if (tiers === null) return { status: "invalid" };
+  if (args.length === 2 && mode === "--preview") return { status: "preview" };
+  if (args.length === 2 && mode === "--audit")
+    return { status: "audit", tiers };
+  const expected =
+    target === "both"
+      ? "RESET staging AND prod APPLICATION DATA"
+      : `RESET ${target} APPLICATION DATA`;
+  return args.length === 4 &&
+    mode === "--apply" &&
+    flag === "--confirm" &&
+    phrase === expected
+    ? { status: "apply", tiers }
+    : { status: "invalid" };
+}
+
+async function runTierReset(
+  root: string,
+  tier: ResetTier,
+  pinnedSha: string,
+  siblingTiers: readonly ResetTier[],
+  priorTierCompleted: boolean,
+): Promise<{ readonly code: number; readonly sha: string }> {
   let run: ResetRun | undefined;
-  let success = false;
+  let completion: Awaited<ReturnType<typeof reset>> | undefined;
   try {
-    run = new ResetRun(resolve(import.meta.dir, "../../.."), tier);
-    await reset(run);
-    success = true;
+    run = new ResetRun(root, tier, pinnedSha, priorTierCompleted);
+    completion = await reset(run, siblingTiers);
   } catch (error) {
     // Provider stdout/stderr and parse errors stay private, never interpolate
     // their bodies into terminal diagnostics.
@@ -236,19 +311,84 @@ if (apply && (tier === "prod" || tier === "staging")) {
           ? error.message
           : "Reset failed.",
     );
-  } finally {
-    process.exitCode = run ? await run.finish(success) : 1;
   }
-} else
-  console.log(`PREVIEW — no credentials loaded and no cloud calls.
-Usage: bun run soft-reset [prod|staging] [--preview]
-       bun run soft-reset <prod|staging> --apply --confirm "RESET <tier> APPLICATION DATA"
+  const code = run ? await run.finish(completion !== undefined) : 1;
+  if (code === 0 && run && completion) {
+    try {
+      recordResetSummary(
+        run,
+        completion.before,
+        completion.after,
+        completion.hygiene,
+      );
+    } catch {
+      console.error("Writing reset summary failed; inspect run directory.");
+      return { code: 1, sha: run.sourceSha };
+    }
+  }
+  return { code, sha: run?.sourceSha ?? pinnedSha };
+}
 
-Preflight clean source, identities, plans, screenshots and web builds.
-Deploy API maintenance in place and enforce its 930-second drain.
+const root = resolve(import.meta.dir, "../../..");
+const cli = parseCliArgs(process.argv.slice(2));
+switch (cli.status) {
+  case "audit":
+    try {
+      printResetAudit(root, cli.tiers);
+    } catch (error) {
+      console.error(error instanceof Error ? error.message : "Audit failed.");
+      process.exitCode = 1;
+    }
+    break;
+  case "apply":
+    if (cli.tiers.length > 1) {
+      try {
+        checkPreResetTiers(root, cli.tiers);
+      } catch (error) {
+        console.error(error instanceof Error ? error.message : "Reset failed.");
+        process.exit(1);
+      }
+    }
+    {
+      let pinnedSha = "";
+      for (const [index, tier] of cli.tiers.entries()) {
+        const siblings = cli.tiers.slice(index + 1);
+        const result = await runTierReset(
+          root,
+          tier,
+          pinnedSha,
+          siblings,
+          index > 0,
+        );
+        if (result.code !== 0) {
+          process.exitCode = result.code;
+          break;
+        }
+        pinnedSha = result.sha;
+      }
+    }
+    break;
+  case "preview":
+    console.log(`PREVIEW — no credentials loaded and no cloud calls.
+Usage: bun run soft-reset [prod|staging|both] [--preview]
+       bun run soft-reset [prod|staging|both] --audit
+       bun run soft-reset <prod|staging> --apply --confirm "RESET <tier> APPLICATION DATA"
+       bun run soft-reset both --apply --confirm "RESET staging AND prod APPLICATION DATA"
+
+Audit heuristic compatibility hygiene, journaled API/SQLite migrations, and overrides.
+Require a clean merged revision when origin is configured; verify identities/plans.
+Deploy API maintenance in place, enforce its 930-second drain, and verify 503/DNS.
 Drop owned application objects; recreate PostgreSQL and application blob R2.
 Deploy API (migrations), verify schema/empty data, deploy app/demo and website.
-Verify public health without creating accounts. Record step and total timings.
+Verify public health without creating accounts. Record step, plan, and reset summaries.
+When resetting both tiers, staging completes through restored service before prod starts.
 No native mobile/desktop builds or releases. Hostnames and downloads stay intact.
-A credentials failure releases the lock; fix it and rerun. Later failures
-preserve a blocking lock; recovery is manual, never a blind rerun.`);
+A credentials failure releases the lock; fix it and rerun (or prod only after staging).
+Later failures preserve a blocking lock; recovery is manual, never a blind rerun.`);
+    break;
+  case "invalid":
+    console.error(
+      'Invalid authorization: use bun run soft-reset <prod|staging> --apply --confirm "RESET <tier> APPLICATION DATA" (or both with "RESET staging AND prod APPLICATION DATA").',
+    );
+    process.exit(1);
+}

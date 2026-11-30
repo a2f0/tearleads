@@ -51,7 +51,8 @@ function fromUtcDate(date: Date): string {
   return `${pad(date.getUTCFullYear(), 4)}-${pad(date.getUTCMonth() + 1, 2)}-${pad(date.getUTCDate(), 2)}`;
 }
 
-function addDays(dateOnly: string, days: number): string {
+/** Advance or rewind an ISO calendar date (`YYYY-MM-DD`) by whole UTC days. */
+export function addTodoDays(dateOnly: string, days: number): string {
   const date = toUtcDate(dateOnly);
   date.setUTCDate(date.getUTCDate() + days);
   return fromUtcDate(date);
@@ -81,14 +82,14 @@ function isWeekend(dateOnly: string): boolean {
 function advance(dateOnly: string, repeat: TodoRecurrence): string {
   switch (repeat) {
     case "daily":
-      return addDays(dateOnly, 1);
+      return addTodoDays(dateOnly, 1);
     case "weekdays": {
-      let next = addDays(dateOnly, 1);
-      while (isWeekend(next)) next = addDays(next, 1);
+      let next = addTodoDays(dateOnly, 1);
+      while (isWeekend(next)) next = addTodoDays(next, 1);
       return next;
     }
     case "weekly":
-      return addDays(dateOnly, 7);
+      return addTodoDays(dateOnly, 7);
     case "monthly":
       return addMonths(dateOnly, 1);
     case "yearly":

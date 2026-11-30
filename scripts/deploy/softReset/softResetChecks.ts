@@ -1,5 +1,6 @@
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
+import type { ResetHygiene } from "./softResetHygiene";
 import {
   type Identity,
   object,
@@ -28,7 +29,7 @@ export async function inventory(run: ResetRun, identity: Identity) {
     database.branch !== "main" ||
     database.organization !== identity.organization ||
     typeof database.branch_id !== "string" ||
-    !database.branch_id ||
+    !/^[A-Za-z0-9_-]{1,64}$/.test(database.branch_id) ||
     bucket.name !== `tearleads-blobs-${run.tier}` ||
     bucket.account_id !== identity.account
   )
@@ -118,26 +119,142 @@ export function bindConnection(snapshot: Inventory, plan: ProviderRecord) {
   }
 }
 
-export async function publicHealth(run: ResetRun, urls: string[]) {
+export async function publicHealth(
+  run: ResetRun,
+  urls: string[],
+  maxAttempts = 1,
+  retryDelayMs = 1500,
+) {
   for (const url of urls) {
-    const code = await run.exec(
-      [
-        "curl",
-        "--silent",
-        "--show-error",
-        "--max-time",
-        "20",
-        "--output",
-        "/dev/null",
-        "--write-out",
-        "%{http_code}",
-        `${url}/`,
-      ],
-      "bounded-command",
-    );
-    if (code !== "200")
-      throw new Error("Public health check did not return HTTP 200.");
+    let ok = false;
+    for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+      const code = await run.exec(
+        [
+          "curl",
+          "--silent",
+          "--show-error",
+          "--max-time",
+          "20",
+          "--output",
+          "/dev/null",
+          "--write-out",
+          "%{http_code}",
+          `${url}/`,
+        ],
+        "bounded-command",
+      );
+      if (code === "200") {
+        ok = true;
+        break;
+      }
+      if (attempt < maxAttempts) await Bun.sleep(retryDelayMs);
+    }
+    if (!ok) throw new Error("Public health check did not return HTTP 200.");
   }
+}
+
+export async function maintenanceHealth(run: ResetRun, urls: string[]) {
+  const [apiUrl, ...otherUrls] = urls;
+  if (!apiUrl) throw new Error("Missing API public hostname.");
+  const response = await run.exec(
+    [
+      "curl",
+      "--silent",
+      "--show-error",
+      "--max-time",
+      "20",
+      "--dump-header",
+      "-",
+      "--output",
+      "/dev/null",
+      "--write-out",
+      "\n%{http_code}",
+      `${apiUrl}/`,
+    ],
+    "bounded-command",
+  );
+  const lines = response.replaceAll("\r", "").split("\n");
+  const code = lines.at(-1)?.trim();
+  const servingMaintenance = lines.some((line) =>
+    /^x-tearleads-maintenance:\s*reset$/i.test(line.trim()),
+  );
+  if (code !== "503" || !servingMaintenance) {
+    throw new Error(
+      "API maintenance response is not active or hostname did not resolve.",
+    );
+  }
+  await publicHealth(run, otherUrls, 4, 1500);
+}
+
+export function recordPlanSummary(
+  run: ResetRun,
+  before: Inventory,
+  postgresResources: number,
+  storageResources: number,
+) {
+  const summary = {
+    tier: run.tier,
+    source: run.sourceSha,
+    database: before.database,
+    bucket: before.bucket,
+    urls: before.urls,
+    destroyResources: {
+      postgres: postgresResources,
+      storage: storageResources,
+    },
+  };
+  writeFileSync(
+    join(run.dir, "plan-summary.json"),
+    JSON.stringify(summary, null, 2),
+    { mode: 0o600 },
+  );
+  console.log(
+    `Verified ${run.tier} target at ${run.sourceSha.slice(0, 12)}: db=${String(before.database.name)} (${String(before.database.branch_id)}), bucket=${String(before.bucket.name)}, urls=${before.urls.join(", ")}`,
+  );
+}
+
+export function recordResetSummary(
+  run: ResetRun,
+  before: Inventory,
+  after: Inventory,
+  hygiene: ResetHygiene,
+) {
+  const retained = [
+    "Terraform backend state and immutable R2 download buckets",
+    "Code-signing keys, mobile store registrations, and external Stripe/store billing records",
+    `Persistent .secrets/${run.tier}/worker.env keys (DOCUMENT_SYNC_CURSOR_HMAC_KEY, TWO_FACTOR_SECRET_KEY unless rotated separately)`,
+  ];
+  const followUp = [
+    "Existing client devices keep local identity-trust pins and must clear local app data before registering or logging in.",
+    "External Stripe/store subscriptions and webhooks outlive a database reset; reconcile provider records separately if needed.",
+    "Native desktop and mobile releases are separate from soft-reset; use docs/developer/operations/greenfield-reset-releases.md when full app releases are in scope.",
+  ];
+  writeFileSync(
+    join(run.dir, "summary.json"),
+    JSON.stringify(
+      {
+        tier: run.tier,
+        source: run.sourceSha,
+        databaseBranchBefore: before.database.branch_id,
+        databaseBranchAfter: after.database.branch_id,
+        bucket: after.bucket.name,
+        urls: after.urls,
+        apiMigrations: hygiene.schema.migrations.length,
+        publicTables: hygiene.schema.names.length,
+        localSchemaVersion: hygiene.localSchemaVersion,
+        backupFormatVersion: hygiene.backupFormatVersion,
+        retained,
+        followUp,
+      },
+      null,
+      2,
+    ),
+    { mode: 0o600 },
+  );
+  console.log(
+    `Completed ${run.tier} application reset at ${run.sourceSha.slice(0, 12)}: branch ${String(before.database.branch_id)} -> ${String(after.database.branch_id)}, ${hygiene.schema.migrations.length} migrations, ${hygiene.schema.names.length} empty tables.`,
+  );
+  for (const note of followUp) console.log(`Note: ${note}`);
 }
 
 export async function emptyBucket(

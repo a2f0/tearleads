@@ -30,7 +30,11 @@ export const TODO_LIST_DOCUMENT_KIND = "todo_list" satisfies StoredDocumentKind;
 // The list's own fields; its items are the document's rows.
 export const TODO_LIST_FIELDS = [
   { key: "listName", label: "List Name", placeholder: "Weekend errands" },
-  { key: "description", label: "Description" },
+  {
+    key: "description",
+    label: "Description",
+    placeholder: "Optional context or shared notes",
+  },
 ] as const;
 
 type TodoListFieldKey = (typeof TODO_LIST_FIELDS)[number]["key"];

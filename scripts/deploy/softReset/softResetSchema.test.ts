@@ -26,6 +26,30 @@ test("reset preflight rejects SQL outside the migration journal", () => {
   }
 });
 
+test("reset preflight rejects replacing 0000_greenfield_baseline", () => {
+  const f = fixture();
+  try {
+    f.write("packages/api-shared/drizzle/0000_collapsed.sql", "SELECT 1;");
+    rmSync(
+      join(f.repo, "packages/api-shared/drizzle/0000_greenfield_baseline.sql"),
+    );
+    f.write(
+      "packages/api-shared/drizzle/meta/_journal.json",
+      JSON.stringify({
+        entries: [
+          { idx: 0, tag: "0000_collapsed", when: 1000 },
+          { idx: 1, tag: "0001_rename_users", when: 2000 },
+        ],
+      }),
+    );
+    expect(() => readResetSchema(f.repo)).toThrow(
+      "Invalid reset migration journal entry at index 0",
+    );
+  } finally {
+    rmSync(f.root, { recursive: true, force: true });
+  }
+});
+
 test.each([
   { idx: 0, tag: "0001_rename_users", when: 2000 },
   { idx: 1, tag: "0001_rename_users", when: 1000 },

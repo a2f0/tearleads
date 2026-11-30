@@ -1,15 +1,22 @@
 import { useId } from "react";
-import { BroomIcon } from "../../components/icons/themedIcons";
+import {
+  BroomIcon,
+  CaretDownIcon,
+  CheckCircleIcon,
+  ListChecksIcon,
+} from "../../components/icons/themedIcons";
+import { MiniAppSelectMenu } from "../../components/mini-app/controls/MiniAppSelectMenu";
+import type { MiniAppSelectMenuOption } from "../../components/mini-app/controls/MiniAppSelectMenuState";
 import {
   MiniAppButton,
   MiniAppCheckbox,
+  MiniAppModalHighlight,
   MiniAppProgressBar,
-  MiniAppSelect,
 } from "../../components/mini-app/MiniAppLayout";
+import { classNames } from "../../components/shared/classNames";
 import {
   StructuredDocumentField,
   StructuredDocumentFields,
-  StructuredDocumentReadFields,
 } from "../shared/StructuredDocument";
 import { TodoConfirmDialog } from "./TodoConfirmDialog";
 import { TodoItemEditor } from "./TodoItemEditor";
@@ -39,6 +46,9 @@ const SORT_OPTIONS: ReadonlyArray<{ label: string; value: TodoSortMode }> = [
   { label: "Priority", value: "priority" },
 ];
 
+const SORT_MENU_OPTIONS: ReadonlyArray<MiniAppSelectMenuOption> =
+  SORT_OPTIONS.map((option) => ({ id: option.value, label: option.label }));
+
 function isSortMode(value: string): value is TodoSortMode {
   return SORT_OPTIONS.some((option) => option.value === value);
 }
@@ -53,10 +63,9 @@ export function TodoListHeaderFields(params: {
   const { disabled, fields, isEditing, onChange } = params;
   const id = useId();
   if (!isEditing) {
-    return fields.description.trim().length > 0 ? (
-      <StructuredDocumentReadFields
-        fields={[{ label: "Description", value: fields.description }]}
-      />
+    const description = fields.description.trim();
+    return description.length > 0 ? (
+      <p className="todo-list-description">{description}</p>
     ) : null;
   }
   return (
@@ -72,7 +81,7 @@ export function TodoListHeaderFields(params: {
             autoComplete="off"
             disabled={disabled}
             onChange={(event) => onChange({ [field.key]: event.target.value })}
-            placeholder={"placeholder" in field ? field.placeholder : undefined}
+            placeholder={field.placeholder}
             value={fields[field.key]}
           />
         </StructuredDocumentField>
@@ -81,14 +90,24 @@ export function TodoListHeaderFields(params: {
   );
 }
 
-export function TodoListProgress(params: { completed: number; total: number }) {
-  const { completed, total } = params;
+export function TodoListProgress(params: {
+  completed: number;
+  overdue: number;
+  total: number;
+}) {
+  const { completed, overdue, total } = params;
   if (total === 0) return null;
-  const label = `${completed} of ${total} done`;
+  const label =
+    completed === total ? `All ${total} done` : `${completed} of ${total} done`;
   return (
     <div className="todo-progress">
       <MiniAppProgressBar label={label} percent={(completed / total) * 100} />
-      <span>{label}</span>
+      <div className="todo-progress-meta">
+        <span>{label}</span>
+        {overdue > 0 ? (
+          <span className="todo-progress-overdue">{overdue} overdue</span>
+        ) : null}
+      </div>
     </div>
   );
 }
@@ -107,33 +126,37 @@ export function TodoListToolbar(params: {
   return (
     <div className="todo-toolbar">
       <div className="todo-toolbar-field">
-        <label htmlFor={sortId}>Sort</label>
-        <MiniAppSelect
+        <label className="todo-toolbar-label" htmlFor={sortId}>
+          Sort
+        </label>
+        <MiniAppSelectMenu
+          ariaLabel="Sort"
+          className="todo-sort-select"
           id={sortId}
-          onChange={(event) => {
-            const { value } = event.target;
+          onChange={(value) => {
             if (isSortMode(value)) params.onSortMode(value);
           }}
+          options={SORT_MENU_OPTIONS}
+          portaled
           value={params.sortMode}
-        >
-          {SORT_OPTIONS.map((option) => (
-            <option key={option.value} value={option.value}>
-              {option.label}
-            </option>
-          ))}
-        </MiniAppSelect>
-      </div>
-      <div className="todo-toolbar-field">
-        <MiniAppCheckbox
-          id={mineId}
-          checked={params.mineOnly}
-          disabled={!params.mineAvailable}
-          onChange={(event) => params.onMineOnly(event.target.checked)}
         />
-        <label htmlFor={mineId}>Assigned to me</label>
       </div>
+      {params.mineAvailable ? (
+        <label
+          className="mini-app-checkbox-label todo-mine-toggle"
+          htmlFor={mineId}
+        >
+          <MiniAppCheckbox
+            id={mineId}
+            checked={params.mineOnly}
+            onChange={(event) => params.onMineOnly(event.target.checked)}
+          />
+          <span>Assigned to me</span>
+        </label>
+      ) : null}
       {params.canClear ? (
         <MiniAppButton
+          className="todo-toolbar-clear"
           onClick={params.onClear}
           type="button"
           variant="ghost"
@@ -170,30 +193,101 @@ function TodoNodeList(params: {
   );
 }
 
-/** The open items, then the completed ones folded under "Done". */
+function TodoEmptyOpenState(params: {
+  canWrite: boolean;
+  mineOnly: boolean;
+  onShowAll: () => void;
+  totalCount: number;
+}) {
+  if (params.totalCount === 0) {
+    return (
+      <div className="todo-empty-card">
+        <ListChecksIcon aria-hidden className="todo-empty-icon" size={24} />
+        <div className="todo-empty-copy">
+          <strong>No items yet</strong>
+          <span>
+            {params.canWrite
+              ? "Add an item above to start your list."
+              : "This to-do list has no items."}
+          </span>
+        </div>
+      </div>
+    );
+  }
+  if (params.mineOnly) {
+    return (
+      <div className="todo-empty-card todo-empty-card--inline">
+        <span className="todo-empty-text">Nothing open is assigned to you</span>
+        <MiniAppButton onClick={params.onShowAll} type="button" variant="ghost">
+          Show all items
+        </MiniAppButton>
+      </div>
+    );
+  }
+  return (
+    <div className="todo-empty-card todo-empty-card--inline">
+      <CheckCircleIcon aria-hidden className="todo-empty-icon" size={18} />
+      <span className="todo-empty-text">Everything is done</span>
+    </div>
+  );
+}
+
+/** The open items, then the completed ones under a collapsible "Done" header. */
 export function TodoListSections(params: {
   context: TodoRowContext;
+  doneExpanded: boolean;
   doneNodes: ReadonlyArray<TodoNode>;
-  emptyLabel: string;
+  mineOnly: boolean;
+  onShowAll: () => void;
+  onToggleDone: (expanded: boolean) => void;
   openNodes: ReadonlyArray<TodoNode>;
+  totalCount: number;
 }) {
-  const { context, doneNodes, openNodes } = params;
+  const { context, doneExpanded, doneNodes, openNodes } = params;
+  const donePanelId = useId();
   return (
     <>
       {openNodes.length > 0 ? (
         <TodoNodeList context={context} label="Open items" nodes={openNodes} />
       ) : (
-        <p className="todo-empty">{params.emptyLabel}</p>
+        <TodoEmptyOpenState
+          canWrite={context.canWrite}
+          mineOnly={params.mineOnly}
+          onShowAll={params.onShowAll}
+          totalCount={params.totalCount}
+        />
       )}
       {doneNodes.length > 0 ? (
-        <details className="todo-done">
-          <summary>Done ({doneNodes.length})</summary>
-          <TodoNodeList
-            context={context}
-            label="Done items"
-            nodes={doneNodes}
-          />
-        </details>
+        <section aria-label="Completed items" className="todo-done">
+          <div className="todo-done-header">
+            <button
+              aria-controls={doneExpanded ? donePanelId : undefined}
+              aria-expanded={doneExpanded}
+              className="todo-done-toggle"
+              onClick={() => params.onToggleDone(!doneExpanded)}
+              type="button"
+            >
+              <CaretDownIcon
+                aria-hidden
+                className={classNames(
+                  "todo-done-chevron",
+                  doneExpanded && "todo-done-chevron--open",
+                )}
+                size={14}
+              />
+              <span>Done ({doneNodes.length})</span>
+            </button>
+          </div>
+          {doneExpanded ? (
+            <div id={donePanelId}>
+              <TodoNodeList
+                context={context}
+                label="Done items"
+                nodes={doneNodes}
+              />
+            </div>
+          ) : null}
+        </section>
       ) : null}
     </>
   );
@@ -212,6 +306,8 @@ export function TodoListDialogs(params: {
 }) {
   const { model, onCancel, view } = params;
   if (view.status === "confirming-delete") {
+    const item = model.itemsById.get(view.itemId);
+    const title = item?.text.trim() || "Untitled item";
     // Counted from the live list: exactly what confirming removes.
     const subtaskCount = Math.max(
       0,
@@ -220,26 +316,32 @@ export function TodoListDialogs(params: {
     return (
       <TodoConfirmDialog
         confirmLabel="Delete"
-        message={
-          subtaskCount > 0
-            ? `This deletes the item and its ${plural(subtaskCount, "subtask", "subtasks")}.`
-            : "This deletes the item."
-        }
         onCancel={onCancel}
         onConfirm={() => params.onConfirmDelete(view.itemId)}
         title="Delete item?"
-      />
+      >
+        This deletes <MiniAppModalHighlight>{title}</MiniAppModalHighlight>
+        {subtaskCount > 0
+          ? ` and its ${plural(subtaskCount, "subtask", "subtasks")}.`
+          : "."}
+      </TodoConfirmDialog>
     );
   }
   if (view.status === "confirming-clear") {
+    const count = planClearCompleted(model).length;
     return (
       <TodoConfirmDialog
         confirmLabel="Clear"
-        message={`This deletes ${plural(planClearCompleted(model).length, "completed item", "completed items")}. Open subtasks of a completed item are kept.`}
         onCancel={onCancel}
         onConfirm={params.onConfirmClear}
         title="Clear completed items?"
-      />
+      >
+        This deletes{" "}
+        <MiniAppModalHighlight>
+          {plural(count, "completed item", "completed items")}
+        </MiniAppModalHighlight>
+        . Open subtasks of a completed item are kept.
+      </TodoConfirmDialog>
     );
   }
   return null;
@@ -250,6 +352,7 @@ export function TodoItemEditorPanel(params: {
   controller: TodoListController;
   editorId: string;
   item: TodoItem;
+  onClose: () => void;
 }) {
   const { controller, item } = params;
   const { addItem, applyWrites, model, updateItem } = controller.todo;
@@ -262,7 +365,7 @@ export function TodoItemEditorPanel(params: {
       item={item}
       onAddSubtask={(text) => addItem({ parentId: item.id, text })}
       onChange={(patch) => updateItem(item.id, patch)}
-      onClose={() => controller.dispatch({ type: "edit-closed" })}
+      onClose={params.onClose}
       onDelete={() =>
         controller.dispatch({ itemId: item.id, type: "delete-requested" })
       }
@@ -271,6 +374,7 @@ export function TodoItemEditorPanel(params: {
       }
       parentCandidates={todoParentCandidates(model, item.id)}
       parentId={rootId ?? ""}
+      today={controller.context.today}
     />
   );
 }

@@ -1,4 +1,4 @@
-import { type FormEvent, useId, useRef } from "react";
+import { type FormEvent, type ReactNode, useId, useRef } from "react";
 import {
   MiniAppActions,
   MiniAppButton,
@@ -12,13 +12,13 @@ import {
 // and removals are local CRDT edits with no round-trip, so there is no busy
 // state to guard.
 export function TodoConfirmDialog(params: {
+  children: ReactNode;
   confirmLabel: string;
-  message: string;
   onCancel: () => void;
   onConfirm: () => void;
   title: string;
 }) {
-  const { confirmLabel, message, onCancel, onConfirm, title } = params;
+  const { children, confirmLabel, onCancel, onConfirm, title } = params;
   const titleId = useId();
   const messageId = useId();
   const cancelButtonRef = useRef<HTMLButtonElement>(null);
@@ -40,7 +40,7 @@ export function TodoConfirmDialog(params: {
       >
         <MiniAppModalForm onSubmit={handleSubmit}>
           <h2 id={titleId}>{title}</h2>
-          <p id={messageId}>{message}</p>
+          <p id={messageId}>{children}</p>
           <MiniAppActions>
             <MiniAppButton
               onClick={onCancel}

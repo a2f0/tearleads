@@ -11,8 +11,11 @@ import {
 } from "node:fs";
 import { basename, join } from "node:path";
 
-const { SOFT_RESET_FIXTURE: root, TEARLEADS_TEARDOWN_TIER: teardownTier } =
-  process.env;
+const {
+  PGDATABASE: pgDatabase,
+  SOFT_RESET_FIXTURE: root,
+  TEARLEADS_TEARDOWN_TIER: teardownTier,
+} = process.env;
 if (!root) throw new Error("fixture only");
 const tool = basename(process.argv[2] ?? "");
 const args = process.argv.slice(3);
@@ -25,7 +28,12 @@ appendFileSync(
   `${JSON.stringify({ tool, tier: teardownTier ?? null })}\n`,
 );
 const account = "a".repeat(32);
-const tier = readFileSync(join(root, "tier"), "utf8");
+const tier =
+  args[0] === "prod" || args[0] === "staging"
+    ? args[0]
+    : pgDatabase?.startsWith("tearleads-")
+      ? pgDatabase.slice("tearleads-".length)
+      : readFileSync(join(root, "tier"), "utf8");
 const database = `tearleads-${tier}`;
 const bucket = `tearleads-blobs-${tier}`;
 const postgres = {
@@ -91,6 +99,12 @@ const storage = {
   },
 };
 const fault = (name: string) => existsSync(join(root, name));
+const tierState = (name: string) =>
+  fault("multi-tier") ? fault(`${tier}-${name}`) : fault(name);
+const markTierState = (name: string) => {
+  writeFileSync(join(root, name), "");
+  writeFileSync(join(root, `${tier}-${name}`), "");
+};
 if (fault("fail") && readFileSync(join(root, "fail"), "utf8") === tool) {
   console.error("SECRET_CANARY");
   process.exit(9);
@@ -131,29 +145,28 @@ if (tool === "deployApiMaintenance.sh" && fault("block-maintenance")) {
   process.on("SIGTERM", () => {});
   await new Promise(() => setInterval(() => {}, 1000));
 }
-if (tool === "deployApiMaintenance.sh")
-  writeFileSync(join(root, "maintenance-complete"), "");
+if (tool === "deployApiMaintenance.sh") markTierState("maintenance-complete");
 if (
   tool === "deployApiMaintenance.sh" &&
   fault("change-storage-plan-after-show")
 )
   appendFileSync(readFileSync(join(root, "storage-plan-path"), "utf8"), "\n");
-if (tool === "deployWebsite.sh")
-  writeFileSync(join(root, "website-deployed"), "");
+if (tool === "deployWebsite.sh") markTierState("website-deployed");
 if (tool.startsWith("run-")) {
   const stack = tool.split("-")[1];
-  const recreated = fault(`${stack}-created`);
+  const recreated = tierState(`${stack}-created`);
   if (args[1] === "output") {
     if (args[3] === "hyperdrive_id") console.log("a".repeat(32));
     else if (stack === "postgres" && args[3] === "database")
       output({
         name: fault("wrong-database") ? "wrong" : database,
         branch: "main",
-        branch_id:
-          fault("changed-public-inventory") && fault("website-deployed")
+        branch_id: fault("invalid-branch-id")
+          ? "bad branch\nSECRET_CANARY"
+          : fault("changed-public-inventory") && tierState("website-deployed")
             ? "changed-after-deploy"
             : fault("changed-maintenance-inventory") &&
-                fault("maintenance-complete") &&
+                tierState("maintenance-complete") &&
                 !recreated
               ? "changed-before-drop"
               : recreated && !fault("old-branch")
@@ -182,7 +195,7 @@ if (tool.startsWith("run-")) {
         blob_s3_endpoint: `https://${account}.r2.cloudflarestorage.com`,
         blob_s3_access_key_id: "fixture",
         blob_s3_secret_access_key:
-          fault("changed-blob-credentials") && fault("postgres-destroyed")
+          fault("changed-blob-credentials") && tierState("postgres-destroyed")
             ? "CHANGED_BLOB_SECRET_CANARY"
             : "SECRET_CANARY",
       });
@@ -205,7 +218,7 @@ if (tool.startsWith("run-")) {
   if (args[1] === "plan") {
     const action = args.includes("-destroy")
       ? "delete"
-      : fault(`${stack}-destroyed`) && !recreated
+      : tierState(`${stack}-destroyed`) && !recreated
         ? "create"
         : "no-op";
     const values = stack === "postgres" ? postgres : storage;
@@ -289,10 +302,7 @@ if (tool.startsWith("run-")) {
   if (args[1] === "apply") {
     const plan = JSON.parse(readFileSync(args[2] ?? "", "utf8"));
     const action = plan.resource_changes[0].change.actions[0];
-    writeFileSync(
-      join(root, `${stack}-${action === "delete" ? "destroyed" : "created"}`),
-      "",
-    );
+    markTierState(`${stack}-${action === "delete" ? "destroyed" : "created"}`);
   }
 } else if (tool === "terraform") {
   const file = args.at(-1) ?? "";
@@ -316,8 +326,36 @@ if (tool.startsWith("run-")) {
       basename(file) === "storage-no-op.tfplan")
   )
     appendFileSync(file, "\n");
-} else if (tool === "curl") console.log("200");
-else if (tool === "psql") {
+} else if (tool === "curl") {
+  if (args.includes("--dump-header")) {
+    if (fault("maintenance-nxdomain")) process.exit(6);
+    if (fault("maintenance-not-serving")) {
+      console.log("HTTP/2 200\r\n\r\n\n200");
+    } else if (fault("maintenance-missing-header")) {
+      console.log("HTTP/2 503\r\n\r\n\n503");
+    } else {
+      console.log(
+        "HTTP/2 503\r\nretry-after: 930\r\nx-tearleads-maintenance: reset\r\n\r\n\n503",
+      );
+    }
+  } else if (
+    fault("transient-maintenance-app-blip") &&
+    tierState("maintenance-complete") &&
+    !tierState("api-deployed") &&
+    !fault("transient-blip-seen")
+  ) {
+    writeFileSync(join(root, "transient-blip-seen"), "");
+    console.log("502");
+  } else if (
+    fault("maintenance-app-down") &&
+    tierState("maintenance-complete") &&
+    !tierState("api-deployed")
+  ) {
+    console.log("502");
+  } else {
+    console.log("200");
+  }
+} else if (tool === "psql") {
   // PostgreSQL catalog name columns use C order even in locale databases.
   const tables = [
     "blob_stages",
@@ -367,7 +405,7 @@ else if (tool === "psql") {
     );
   } else
     output(
-      fault("api-deployed")
+      tierState("api-deployed")
         ? tables.map((name) => ({ name, rows: 0 }))
         : fault("old-relations")
           ? ["users"]
@@ -383,9 +421,10 @@ else if (tool === "psql") {
     if (key in process.env) throw new Error(`Unexpected inherited ${key}`);
   }
   output(fault("old-blobs") ? { Contents: [{ Key: "old" }] } : {});
-} else if (tool === "deployApi.sh")
-  writeFileSync(join(root, "api-deployed"), "");
-else if (
+} else if (tool === "deployApi.sh") {
+  if (fault("fail-staging-deploy-api") && tier === "staging") process.exit(11);
+  markTierState("api-deployed");
+} else if (
   tool === "bun" &&
   args[0] === "scripts/workerDefines.ts" &&
   !fault("empty-worker-defines")
