@@ -380,7 +380,7 @@ After the last optimization PR merges:
     the one suite (`bun run perf:sweep --suite rotations`) before believing
     a regression. When a row takes a known ordering step, compare it only
     between runs of the same ordering (the byte row's `pickPair` skips a
-    pair whose request counts differ, and a request row shows the ordering)
+    pair one request apart, and a request row shows the ordering)
     in preference to a threshold wide enough to hide a real over-fetch. The
     PostgreSQL concurrency lane needs the same care:
     at a load average near 30 it had 22 timeouts and no assertion failure,

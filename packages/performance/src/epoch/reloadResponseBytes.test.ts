@@ -269,8 +269,14 @@ test("the fresh reader's other ordering is not read as a wider read", () => {
     "rotations.freshReader.pgBytesReturned": "regressed",
   });
 
-  // Two more requests are a change, not an ordering.
-  expect(
-    verdictsAfter(rotation(59, 14_310_000))["rotations.freshReader.requests"],
-  ).toBe("regressed");
+  // Two more requests are a change, not an ordering, and so are seven
+  // fewer: their bytes are compared.
+  expect(verdictsAfter(rotation(59, 14_310_000))).toMatchObject({
+    "rotations.freshReader.requests": "regressed",
+    "rotations.freshReader.pgBytesReturned": "regressed",
+  });
+  expect(verdictsAfter(rotation(50, 13_900_000))).toMatchObject({
+    "rotations.freshReader.requests": "improved",
+    "rotations.freshReader.pgBytesReturned": "improved",
+  });
 });
