@@ -412,7 +412,7 @@ export const subsystems: readonly Subsystem[] = [
     name: "Navigation",
     package: "app",
     responsibility:
-      "App navigation: windowing's launcher navigation for mini-app ids, the identity-link launch bridge, and touch row sizing.",
+      "Launcher navigation for mini-app ids, the user's start screen, the identity-link launch bridge, and touch row sizing.",
     seam: "navigation/AppNavigationProvider",
     paths: [`${app}/navigation/`],
   },
