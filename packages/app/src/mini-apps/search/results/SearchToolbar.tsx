@@ -1,17 +1,14 @@
-import { type KeyboardEvent, useId, useMemo, useRef } from "react";
-import {
-  MagnifyingGlassIcon,
-  XIcon,
-} from "../../../components/icons/themedIcons";
+import { useId, useMemo } from "react";
 import { MiniAppButton } from "../../../components/mini-app/controls/MiniAppButton";
 import { MiniAppCheckbox } from "../../../components/mini-app/controls/MiniAppCheckbox";
-import { MiniAppInput } from "../../../components/mini-app/controls/MiniAppFormControls";
 import { MiniAppSelectMenu } from "../../../components/mini-app/controls/MiniAppSelectMenu";
 import { APP_DOCUMENT_TYPE_PROJECTOR_DEFINITIONS } from "../../../document-types/projectors";
 import { ContainerSelect } from "../../shared/containers/ContainerSelect";
 import type { ContainerSelectOption } from "../../shared/containers/containerTreeModel";
 import { DocumentIcon } from "../../shared/explorer-items/DocumentIcon";
-import { getSearchResultCountLabel, SEARCH_LABELS } from "../labels";
+import { SearchQueryInput } from "../../shared/search/SearchQueryInput";
+import { getSearchResultCountLabel } from "../../shared/search/searchResultLabels";
+import { SEARCH_LABELS } from "../labels";
 
 export const ALL_DOCUMENT_TYPES_FILTER = "all";
 
@@ -33,73 +30,6 @@ interface SearchToolbarProps {
   readonly scopeKind: "folder" | "global";
   readonly selectedFolderId: string | null;
   readonly totalCount: number | null;
-}
-
-function SearchQueryInput(props: {
-  readonly onChangeQuery: (value: string) => void;
-  readonly onFocusResults?: (() => boolean) | undefined;
-  readonly query: string;
-}) {
-  const inputRef = useRef<HTMLInputElement>(null);
-
-  function handleKeyDown(event: KeyboardEvent<HTMLInputElement>) {
-    if (
-      event.key === "ArrowDown" &&
-      !event.altKey &&
-      !event.ctrlKey &&
-      !event.metaKey &&
-      !event.shiftKey
-    ) {
-      if (props.onFocusResults?.()) {
-        event.preventDefault();
-      }
-      return;
-    }
-
-    if (event.key === "Escape" && props.query.length > 0) {
-      event.preventDefault();
-      event.stopPropagation();
-      props.onChangeQuery("");
-    }
-  }
-
-  return (
-    <div className="search-query-row">
-      <div className="search-query-input-wrap">
-        <MagnifyingGlassIcon
-          aria-hidden="true"
-          className="search-query-icon"
-          focusable="false"
-          size={16}
-        />
-        <MiniAppInput
-          aria-label={SEARCH_LABELS.queryInputLabel}
-          autoFocus
-          className="search-query-input"
-          onChange={(event) => props.onChangeQuery(event.target.value)}
-          onKeyDown={handleKeyDown}
-          placeholder={SEARCH_LABELS.queryInputPlaceholder}
-          ref={inputRef}
-          type="search"
-          value={props.query}
-        />
-        {props.query.length > 0 ? (
-          <button
-            aria-label={SEARCH_LABELS.clearQueryAction}
-            className="search-query-clear"
-            onClick={() => {
-              props.onChangeQuery("");
-              inputRef.current?.focus();
-            }}
-            title={SEARCH_LABELS.clearQueryAction}
-            type="button"
-          >
-            <XIcon aria-hidden="true" focusable="false" size={14} />
-          </button>
-        ) : null}
-      </div>
-    </div>
-  );
 }
 
 function SearchScopeOptionControls(props: {
@@ -186,11 +116,16 @@ export function SearchToolbar(props: SearchToolbarProps) {
 
   return (
     <div className="search-toolbar">
-      <SearchQueryInput
-        onChangeQuery={props.onChangeQuery}
-        onFocusResults={props.onFocusResults}
-        query={props.query}
-      />
+      <div className="search-query-row">
+        <SearchQueryInput
+          ariaLabel={SEARCH_LABELS.queryInputLabel}
+          autoFocus
+          onChangeQuery={props.onChangeQuery}
+          onFocusResults={props.onFocusResults}
+          placeholder={SEARCH_LABELS.queryInputPlaceholder}
+          query={props.query}
+        />
+      </div>
       <div className="search-controls-row">
         <fieldset
           aria-label={SEARCH_LABELS.scopeGroupLabel}

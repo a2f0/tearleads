@@ -1,0 +1,150 @@
+import type {
+  DocumentSearchResultRow,
+  DocumentSearchScope,
+  DocumentSearchSort,
+  DocumentSearchSortKey,
+} from "@tearleads/client-sdk";
+import { useContextMenuState } from "@tearleads/windowing";
+import { useCallback, useMemo, useState } from "react";
+import type { DocumentAvatarSource } from "../../../document-types/shared/avatar/documentAvatarSource";
+import { useDocumentRowAvatarUrls } from "../../shared/explorer-items/documentAvatar";
+import { SearchContextMenu } from "../../shared/search/SearchContextMenu";
+import { SearchResultsBody } from "../../shared/search/SearchResultsBody";
+import { SearchErrorBanners } from "../../shared/search/SearchStatusBanners";
+import {
+  DEFAULT_SEARCH_SORT,
+  getNextSearchSort,
+  readDisplayedSearchResults,
+} from "../../shared/search/searchQueryMachine";
+import { useDocumentSearchQuery } from "../../shared/search/useDocumentSearchQuery";
+import { useSearchIndexBackfill } from "../../shared/search/useSearchIndexBackfill";
+import { useSearchResultsViewport } from "../../shared/search/useSearchResultsViewport";
+import { useVisibleSearchFolders } from "../../shared/search/useVisibleSearchFolders";
+import { useExplorerItemView } from "../detail/item-views/explorerItemViewContext";
+import { EXPLORER_LABELS } from "../labels";
+
+interface ExplorerFolderSearchResultsProps {
+  readonly containerId: string;
+  readonly documentAvatarSource: DocumentAvatarSource | null;
+  readonly online: boolean;
+  readonly openContainer: (containerId: string) => void;
+  readonly openDocument: (localId: string, containerId: string) => void;
+  /** The folder header's query, already debounced and never empty. */
+  readonly query: string;
+}
+
+// Search the open folder and everything under it, the scope Explorer's
+// toolbar used to hand to the Search app, drawn in the folder's item view.
+function useExplorerFolderSearch(params: {
+  readonly containerId: string;
+  readonly query: string;
+}) {
+  const { containerId, query } = params;
+  const folders = useVisibleSearchFolders();
+  const view = useExplorerItemView();
+  const [sort, setSort] = useState<DocumentSearchSort>(DEFAULT_SEARCH_SORT);
+  const { backfillState, progressRefreshRevision, refreshRevision } =
+    useSearchIndexBackfill();
+  const searchScope = useMemo<DocumentSearchScope>(
+    () => ({
+      containerId,
+      includeSubfolders: true,
+      kind: "folder",
+      trashContainerIds: folders.trashContainerIds,
+    }),
+    [containerId, folders.trashContainerIds],
+  );
+  const viewport = useSearchResultsViewport({
+    resetKey: [query.trim(), containerId, sort.key, sort.direction].join(":"),
+    view,
+  });
+  const queryState = useDocumentSearchQuery({
+    containersReady: folders.containersReady,
+    currentOrganizationId: folders.currentOrganizationId,
+    documentKindsFilterList: undefined,
+    effectiveQuery: query,
+    limit: viewport.itemRange.limit,
+    offset: viewport.itemRange.offset,
+    progressRefreshRevision,
+    refreshRevision,
+    searchScope,
+    sort,
+    visibleForeignSystemContainerNames:
+      folders.visibleForeignSystemContainerNames,
+    visibleSystemSlots: folders.visibleSystemSlotList,
+  });
+  const toggleSort = useCallback((key: DocumentSearchSortKey) => {
+    setSort((current) => getNextSearchSort(current, key));
+  }, []);
+
+  return {
+    backfillState,
+    nodesById: folders.nodesById,
+    queryState,
+    sort,
+    toggleSort,
+    viewport,
+  };
+}
+
+/**
+ * The matches for the folder header's search, in place of the folder's item
+ * list. Opening a match stays in Explorer: a document opens in this pane and
+ * its containing folder opens in the tree.
+ */
+export function ExplorerFolderSearchResults(
+  props: ExplorerFolderSearchResultsProps,
+) {
+  const search = useExplorerFolderSearch(props);
+  const results = readDisplayedSearchResults(search.queryState);
+  const avatarUrlByLocalId = useDocumentRowAvatarUrls(
+    props.documentAvatarSource,
+    results.rows,
+  );
+  const { closeContextMenu, contextMenu, openContextMenu } =
+    useContextMenuState<DocumentSearchResultRow>();
+  const contextRow = contextMenu?.id ?? null;
+  const { openDocument: openDocumentById } = props;
+  const openDocument = useCallback(
+    (row: DocumentSearchResultRow) => {
+      openDocumentById(row.localId, row.containerId);
+    },
+    [openDocumentById],
+  );
+
+  return (
+    <>
+      <SearchErrorBanners
+        backfillState={search.backfillState}
+        queryState={search.queryState}
+      />
+      <SearchResultsBody
+        avatarUrlByLocalId={avatarUrlByLocalId}
+        backfillState={search.backfillState}
+        contextRowLocalId={contextRow?.localId ?? null}
+        hasQuery={props.query.trim().length > 0}
+        isSearching={search.queryState.status === "searching"}
+        noMatchesDescription={EXPLORER_LABELS.folderSearchNoMatchesDescription}
+        nodesById={search.nodesById}
+        onOpenDocument={openDocument}
+        onRowContextMenu={openContextMenu}
+        onSort={search.toggleSort}
+        online={props.online}
+        prompt={null}
+        results={results}
+        sort={search.sort}
+        viewport={search.viewport}
+      />
+      {contextMenu && contextRow ? (
+        <SearchContextMenu
+          onClose={closeContextMenu}
+          onOpenContainingFolder={props.openContainer}
+          onOpenDocument={openDocument}
+          openDocumentLabel={EXPLORER_LABELS.folderSearchOpenAction}
+          position={contextMenu.position}
+          row={contextRow}
+        />
+      ) : null}
+    </>
+  );
+}

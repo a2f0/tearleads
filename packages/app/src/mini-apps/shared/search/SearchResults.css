@@ -1,0 +1,60 @@
+/* Row button, primary visual+copy alignment, item icons, frame flex, and sync
+   badge layout all come from the shared MiniAppItemView.css primitives. */
+.search-result-title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 500;
+}
+
+.search-result-title mark,
+.search-snippet mark {
+  background: var(
+    --color-accent-subtle,
+    color-mix(in srgb, currentColor 16%, transparent)
+  );
+  color: inherit;
+  border-radius: 2px;
+  padding-inline: 1px;
+}
+
+.search-snippet {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--font-size-xs);
+  opacity: var(--opacity-muted);
+}
+
+.mini-app-item-row-name.search-result-folder {
+  display: inline-flex;
+  max-width: 100%;
+}
+
+.search-result-folder-path {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.search-result-linked-badge {
+  flex: 0 0 auto;
+  font-size: var(--font-size-xs);
+  opacity: var(--opacity-muted);
+}
+
+.search-result-summary-meta {
+  display: flex;
+  align-items: center;
+  gap: var(--space-xs);
+  min-width: 0;
+  font-size: var(--font-size-xs);
+  opacity: var(--opacity-muted);
+}
+
+.search-result-summary-meta > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}

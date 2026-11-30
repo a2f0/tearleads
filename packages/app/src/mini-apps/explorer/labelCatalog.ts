@@ -53,7 +53,12 @@ export const EXPLORER_LABELS = {
   removeFromFavoritesAction: "Remove from Favorites",
   retry: "Retry",
   searchFolderAction: "Search in this folder",
-  searchToolbarAction: "Search",
+  // The folder header's inline search box, and its results.
+  folderSearchInputLabel: "Search this folder",
+  folderSearchInputPlaceholder: "Search…",
+  folderSearchNoMatchesDescription:
+    "Try fewer words, or search from a folder higher up.",
+  folderSearchOpenAction: "Open",
   sharedWithMeSection: "Shared with me",
   unknownDate: "Unknown",
 } as const;

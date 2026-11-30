@@ -3,13 +3,13 @@ import type {
   DocumentSearchSortKey,
 } from "@tearleads/client-sdk";
 import { MiniAppCompactSortMenu } from "../../../components/mini-app/MiniAppTable";
-import { SEARCH_LABELS } from "../labels";
+import { SEARCH_RESULT_LABELS } from "./searchResultLabels";
 
 const COMPACT_SORT_LABELS: Readonly<Record<DocumentSearchSortKey, string>> = {
-  modified: SEARCH_LABELS.modifiedColumnCompact,
-  name: SEARCH_LABELS.nameColumn,
-  relevance: SEARCH_LABELS.relevanceSortLabel,
-  type: SEARCH_LABELS.typeColumn,
+  modified: SEARCH_RESULT_LABELS.modifiedColumnCompact,
+  name: SEARCH_RESULT_LABELS.nameColumn,
+  relevance: SEARCH_RESULT_LABELS.relevanceSortLabel,
+  type: SEARCH_RESULT_LABELS.typeColumn,
 };
 
 const COMPACT_SORT_KEYS: readonly DocumentSearchSortKey[] = [
@@ -27,14 +27,14 @@ export function SearchCompactSortHeader(params: {
     <MiniAppCompactSortMenu
       keys={COMPACT_SORT_KEYS}
       labels={COMPACT_SORT_LABELS}
-      leadingLabel={SEARCH_LABELS.nameColumn}
+      leadingLabel={SEARCH_RESULT_LABELS.nameColumn}
       onSort={params.onSort}
       sort={params.sort}
       sortLabels={{
-        ascending: SEARCH_LABELS.columnSortedAscending,
-        descending: SEARCH_LABELS.columnSortedDescending,
-        menu: SEARCH_LABELS.sortMenuLabel,
-        reverse: SEARCH_LABELS.sortReverseAction,
+        ascending: SEARCH_RESULT_LABELS.columnSortedAscending,
+        descending: SEARCH_RESULT_LABELS.columnSortedDescending,
+        menu: SEARCH_RESULT_LABELS.sortMenuLabel,
+        reverse: SEARCH_RESULT_LABELS.sortReverseAction,
       }}
     />
   );

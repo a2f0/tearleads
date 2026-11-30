@@ -3,11 +3,13 @@ import type {
   DocumentSearchSort,
   DomainScope,
 } from "@tearleads/client-sdk";
+import {
+  INITIAL_SEARCH_QUERY_STATE,
+  type SearchQueryState,
+} from "../../shared/search/searchQueryMachine";
 import type { SearchRoute } from "../routes";
 import {
   createInitialSearchScopeState,
-  INITIAL_SEARCH_QUERY_STATE,
-  type SearchQueryState,
   type SearchScopeState,
 } from "./searchStateMachine";
 

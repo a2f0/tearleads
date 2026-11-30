@@ -8,8 +8,17 @@ import {
 import { useTearleadsExternalStoreSnapshot } from "../../../providers/sdk/useTearleadsSubscription";
 import { getVisibleExplorerNodes } from "../../../stores/explorer/ExplorerSystemContainers";
 import { useExplorerSystemProvisioning } from "../../../stores/explorer/useExplorerSystemProvisioning";
-import { isTrashSystemContainerNode } from "../../../stores/systemContainers";
-import { buildSortedContainerSelectOptions } from "../../shared/containers/containerTreeModel";
+import {
+  CONTACTS_CONTAINER_NAME,
+  isTrashSystemContainerNode,
+} from "../../../stores/systemContainers";
+import { buildSortedContainerSelectOptions } from "../containers/containerTreeModel";
+
+// System containers from outside the current organization that a search still
+// reaches into, by name.
+const VISIBLE_FOREIGN_SYSTEM_CONTAINER_NAMES: ReadonlyArray<string> = [
+  CONTACTS_CONTAINER_NAME,
+];
 
 function collectTrashContainerIds(
   nodes: ReadonlyArray<ContainerNode>,
@@ -30,6 +39,11 @@ function collectTrashContainerIds(
   return ids;
 }
 
+/**
+ * The folders a document search can see and the visibility rules it must pass
+ * to the index: the visible container tree, the Trash containers to exclude,
+ * and the system slots this identity shows.
+ */
 export function useVisibleSearchFolders() {
   const appData = useTearleadsRuntime();
   const tearleads = useTearleads();
@@ -85,6 +99,7 @@ export function useVisibleSearchFolders() {
     folderOptions,
     nodesById,
     trashContainerIds,
+    visibleForeignSystemContainerNames: VISIBLE_FOREIGN_SYSTEM_CONTAINER_NAMES,
     visibleSystemSlotList,
   };
 }

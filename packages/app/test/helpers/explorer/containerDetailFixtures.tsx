@@ -92,7 +92,11 @@ export function containerDetailElement(props: {
   onContainerContextMenu?:
     | ((event: MouseEvent<HTMLElement>, containerId: string) => void)
     | undefined;
+  selectDocumentProjection?:
+    | ((documentId: string, containerId: string) => void)
+    | undefined;
   selectedNode: ContainerNode;
+  setSelectedId?: ((id: string | null) => void) | undefined;
   showHeaderSyncIndicator?: boolean | undefined;
   uploadManager?: ExplorerUploadManager;
 }) {
@@ -113,9 +117,11 @@ export function containerDetailElement(props: {
       onContainerContextMenu={props.onContainerContextMenu ?? (() => undefined)}
       onItemContextMenu={() => undefined}
       refreshError={null}
-      selectDocumentProjection={() => undefined}
+      selectDocumentProjection={
+        props.selectDocumentProjection ?? (() => undefined)
+      }
       selectedNode={props.selectedNode}
-      setSelectedId={() => undefined}
+      setSelectedId={props.setSelectedId ?? (() => undefined)}
       showHeaderSyncIndicator={props.showHeaderSyncIndicator ?? false}
       visibleSystemSlots={new Set()}
     />

@@ -7,16 +7,16 @@ import {
 import { cleanup, fireEvent, render } from "@testing-library/react";
 import { createRef } from "react";
 import { CONTAINER_SELECT_LABELS } from "../shared/containers/ContainerSelect";
-import { SearchContextMenu } from "./context-menu/SearchContextMenu";
+import { SearchContextMenu } from "../shared/search/SearchContextMenu";
+import { SearchResultGrid } from "../shared/search/SearchResultGrid";
+import { SearchResultTable } from "../shared/search/SearchResultTable";
+import { SearchHighlightedText } from "../shared/search/SearchSnippet";
+import { SEARCH_HIDDEN_COLUMNS_STORAGE_KEY } from "../shared/search/searchResultColumns";
 import { SEARCH_LABELS } from "./labels";
-import { SearchResultGrid } from "./results/SearchResultGrid";
-import { SearchResultTable } from "./results/SearchResultTable";
-import { SearchHighlightedText } from "./results/SearchSnippet";
 import {
   ALL_DOCUMENT_TYPES_FILTER,
   SearchToolbar,
 } from "./results/SearchToolbar";
-import { SEARCH_HIDDEN_COLUMNS_STORAGE_KEY } from "./results/searchResultColumns";
 import { formatSearchRouteSegments, parseSearchRouteSegments } from "./routes";
 
 afterEach(() => {
@@ -275,6 +275,7 @@ describe("Search UI components", () => {
           onOpenContainingFolder={(id) => openedFolders.push(id)}
           onOpenDocument={(row) => openedDocs.push(row.localId)}
           onSearchInFolder={(id) => scopedFolders.push(id)}
+          openDocumentLabel={SEARCH_LABELS.openInExplorerAction}
           position={{ x: 10, y: 20 }}
           row={SAMPLE_RESULT}
         />

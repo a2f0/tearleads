@@ -349,7 +349,6 @@ function ExplorerContent() {
     historyCanGoBack,
     itemView,
     model,
-    openSearchInContainer,
     openStructuredDocumentGrid,
     triggerUpload: toolbarUpload.triggerUpload,
   });

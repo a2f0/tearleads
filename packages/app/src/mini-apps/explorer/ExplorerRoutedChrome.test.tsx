@@ -40,6 +40,10 @@ test("folder toolbar opens container info", async () => {
     ).toBeTruthy();
   });
 
+  // Searching a folder happens in its header, so the toolbar offers no
+  // hand-off to the Search app.
+  expect(view.queryByRole("button", { name: "Search" })).toBeNull();
+
   fireEvent.click(
     view.getByRole("button", {
       name: EXPLORER_LABELS.documentInfoGetInfoAction,
