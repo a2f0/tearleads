@@ -8,6 +8,11 @@ export type CalendarQueryScope = DocumentSearchScope;
 
 export interface ListCalendarSourcesInput {
   readonly currentOrganizationId?: string | null | undefined;
+  /**
+   * Optional document-kind filter applied to both source lookup and
+   * `unhydratedDocumentCount`. When omitted, `unhydratedDocumentCount` counts
+   * every unhydrated visible document in `scope`.
+   */
   readonly documentKinds?: ReadonlyArray<string> | undefined;
   readonly scope: CalendarQueryScope;
   readonly visibleForeignSystemContainerNames?:
@@ -39,6 +44,11 @@ export interface ListCalendarSourcesResult {
 export interface QueryCalendarItemsInput {
   readonly categories?: ReadonlyArray<DocumentCalendarCategory> | undefined;
   readonly currentOrganizationId?: string | null | undefined;
+  /**
+   * Optional document-kind filter applied to both item lookup and
+   * `unhydratedDocumentCount`. When omitted, `unhydratedDocumentCount` counts
+   * every unhydrated visible document in `scope`.
+   */
   readonly documentKinds?: ReadonlyArray<string> | undefined;
   readonly rangeEnd: string;
   readonly rangeStart: string;

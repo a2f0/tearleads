@@ -541,17 +541,31 @@ sensitive fields from indexed text and snippets.
 
 ### Local calendar index
 
-`tearleads.containerContents.ensureDocumentCalendarIndex(options?)` initializes
-the local SQLite calendar tables (`document_calendar_index` and
-`document_calendar_items`) and incrementally backfills hydrated documents whose
-projector definition supplies `extractCalendarItems` whenever
-`snapshot_end_version` or index version changes, single-flighting per database.
+`tearleads.containerContents.ensureDocumentCalendarIndex(options?)` (and the
+lower-level `backfillDocumentCalendarIndex` / `ensureDocumentCalendarSchema`
+workflows) initializes the local SQLite calendar tables
+(`document_calendar_index` and `document_calendar_items`) and incrementally
+backfills hydrated documents whose projector definition supplies
+`extractCalendarItems` whenever `snapshot_end_version` or index version
+changes, single-flighting per database.
 `tearleads.containerContents.listCalendarSources(input)` (and
 `listLocalCalendarSources`) lists visible hydrated calendar documents, and
 `tearleads.containerContents.queryCalendarItems(input)` (and
 `queryLocalCalendarItems`) queries non-repeating items and active recurring
 series overlapping `[rangeStart, rangeEnd]`, honoring the same Trash,
-ancestor-visibility, hidden-kind, and tombstone-hold rules as search.
+ancestor-visibility, hidden-kind, and tombstone-hold rules as search. Pass
+`documentKinds` to scope `unhydratedDocumentCount` to calendar-capable kinds;
+when omitted, it counts all unhydrated visible documents in scope.
+
+Document projectors supply `extractCalendarItems` returning source metadata and
+items, normalized by `normalizeDocumentCalendarProjection` (also invoked by
+`extractStoredDocumentCalendarProjection`). Root exports also expose
+`DOCUMENT_CALENDAR_CATEGORIES`, `DOCUMENT_CALENDAR_RECURRENCES`,
+`isValidIsoCalendarDate`, and `isValidCalendarClockTime`. Normalization drops
+items with invalid dates, unknown categories, or empty/`>256`-char `itemKey`s,
+clamps `endDate`/`repeatUntil` earlier than `startDate` up to `startDate`,
+caps each document at 5,000 deduplicated items (last `itemKey` wins), and
+canonically sorts `exdates`.
 
 ### Two-factor sign-in
 

@@ -266,3 +266,32 @@ test("extractStoredDocumentCalendarProjection extracts calendar documents and sk
     extractStoredDocumentCalendarProjection(hiddenDoc, registry),
   ).toBeNull();
 });
+
+test("normalizeDocumentCalendarProjection clamps repeatUntil < startDate and drops over-long itemKey", () => {
+  const normalized = normalizeDocumentCalendarProjection({
+    items: [
+      {
+        category: "event",
+        itemKey: "k".repeat(257),
+        startDate: "2026-06-10",
+        title: "Too long key",
+      },
+      {
+        category: "event",
+        itemKey: "clamped-until",
+        repeat: "weekly",
+        repeatUntil: "2026-06-01",
+        startDate: "2026-06-10",
+        title: "Clamped recurrence",
+      },
+    ],
+  });
+
+  expect(normalized.items).toHaveLength(1);
+  expect(normalized.items[0]).toMatchObject({
+    itemKey: "clamped-until",
+    repeat: "weekly",
+    repeatUntil: "2026-06-10",
+    startDate: "2026-06-10",
+  });
+});

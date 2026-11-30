@@ -1,4 +1,5 @@
 import { createDocument } from "@tearleads/loro";
+import { isDocumentCalendarRecurrence } from "../../../data/documents";
 import {
   type DocumentProjectorDefinition,
   initializeStoredDocumentKind,
@@ -48,6 +49,8 @@ export const CALENDAR_TEST_PROJECTORS: ReadonlyArray<DocumentProjectorDefinition
               startTime,
               title,
             } = row.fields;
+            const normalizedRepeat =
+              repeat && isDocumentCalendarRecurrence(repeat) ? repeat : "";
             return {
               allDay: allDay !== "false",
               category: "event" as const,
@@ -57,7 +60,7 @@ export const CALENDAR_TEST_PROJECTORS: ReadonlyArray<DocumentProjectorDefinition
               itemKey: `event:${row.id}`,
               location,
               notes,
-              repeat: (repeat ?? "") as "" | "daily" | "weekly",
+              repeat: normalizedRepeat,
               repeatInterval: repeatInterval ? Number(repeatInterval) : 1,
               repeatUntil,
               rowId: row.id,

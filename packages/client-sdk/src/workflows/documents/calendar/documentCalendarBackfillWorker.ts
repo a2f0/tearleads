@@ -1,5 +1,8 @@
 import { extractStoredDocumentCalendarProjection } from "../../../data/documents/documentCalendarExtractor";
-import { DOCUMENT_CALENDAR_INDEX_VERSION } from "../../../data/documents/documentCalendarProjection";
+import {
+  DOCUMENT_CALENDAR_INDEX_VERSION,
+  type NormalizedDocumentCalendarProjection,
+} from "../../../data/documents/documentCalendarProjection";
 import type {
   resolveDocumentProjectorRegistry,
   StoredDocumentKind,
@@ -26,6 +29,11 @@ export interface DocumentCalendarBackfillProgress {
 
 export const CALENDAR_BACKFILL_BATCH_SIZE = 16;
 const MAX_CONCURRENT_VERSION_RETRIES = 2;
+
+const EMPTY_CALENDAR_PROJECTION: NormalizedDocumentCalendarProjection = {
+  items: [],
+  source: null,
+};
 
 const HIDDEN_KIND_SET: ReadonlySet<string> = new Set(
   HIDDEN_DOCUMENT_SUMMARY_KINDS,
@@ -288,15 +296,14 @@ async function commitCalendarProjectionInTransaction(input: {
   ) {
     return "skipped";
   }
-  if (projection === null) {
-    await deleteDocumentCalendarIndexInTransaction(lockedExecSql, localId);
-    return "skipped";
-  }
+  // Even when `extractCalendarItems` dynamically returns `null`, stamp an empty
+  // ledger row for the current `(index_version, snapshot_end_version)` so later
+  // backfill passes do not repeatedly restore this document's history.
   await upsertDocumentCalendarIndexInTransaction({
     execSql: lockedExecSql,
     indexVersion: DOCUMENT_CALENDAR_INDEX_VERSION,
     localId,
-    projection,
+    projection: projection ?? EMPTY_CALENDAR_PROJECTION,
     snapshotEndVersion: capturedVersion,
   });
   return "indexed";

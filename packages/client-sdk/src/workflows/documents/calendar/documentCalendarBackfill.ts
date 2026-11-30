@@ -258,6 +258,33 @@ function startCalendarBackfillRun(params: {
   return createdHandle;
 }
 
+function waitForPromiseOrAbort(
+  promise: Promise<unknown>,
+  signal: AbortSignal | undefined,
+): Promise<void> {
+  const settled = promise.then(
+    () => undefined,
+    () => undefined,
+  );
+  if (!signal) {
+    return settled;
+  }
+  if (signal.aborted) {
+    return Promise.resolve();
+  }
+  return new Promise<void>((resolve) => {
+    const onAbort = () => {
+      signal.removeEventListener("abort", onAbort);
+      resolve();
+    };
+    signal.addEventListener("abort", onAbort, { once: true });
+    void settled.then(() => {
+      signal.removeEventListener("abort", onAbort);
+      resolve();
+    });
+  });
+}
+
 /**
  * Lazily ensure and incrementally sync the encrypted local calendar index for
  * hydrated documents whose document kind declares a calendar extractor and
@@ -288,7 +315,7 @@ export async function backfillDocumentCalendarIndex(
     }
     const existing = indexer.activeRun;
     if (existing && existing.documentProjectors !== resolvedProjectors) {
-      await existing.promise.catch(() => undefined);
+      await waitForPromiseOrAbort(existing.promise, options.signal);
       continue;
     }
     let runHandle: ActiveCalendarBackfillRun;

@@ -75,6 +75,7 @@ describe("local calendar sources and range queries", () => {
             fields: {
               allDay: "true",
               endDate: "2026-05-03",
+              exdates: "2026-05-22,2026-05-08",
               repeat: "weekly",
               repeatInterval: "1",
               repeatUntil: "2026-06-01",
@@ -288,6 +289,41 @@ describe("local calendar sources and range queries", () => {
         "event:evt-timed",
         "field:expirationDate",
       ]);
+      const sprint = juneItems.items.find(
+        (item) => item.itemKey === "event:evt-multiday-repeat",
+      );
+      expect(sprint?.exdates).toEqual(["2026-05-08", "2026-05-22"]);
+
+      const bySource = await queryLocalCalendarItems({
+        execSql,
+        rangeEnd: "2026-06-30",
+        rangeStart: "2026-06-01",
+        scope,
+        sourceLocalIds: ["doc-contact"],
+      });
+      expect(bySource.items.map((item) => item.itemKey)).toEqual([
+        "field:birthday",
+      ]);
+
+      const emptySourceResult = await queryLocalCalendarItems({
+        execSql,
+        rangeEnd: "2026-06-30",
+        rangeStart: "2026-06-01",
+        scope,
+        sourceLocalIds: [],
+      });
+      expect(emptySourceResult.items).toEqual([]);
+
+      const passportKindOnly = await queryLocalCalendarItems({
+        documentKinds: ["passport"],
+        execSql,
+        rangeEnd: "2026-06-30",
+        rangeStart: "2026-06-01",
+        scope,
+      });
+      expect(passportKindOnly.items.map((item) => item.localId)).toEqual([
+        "doc-passport",
+      ]);
 
       const expirationsOnly = await queryLocalCalendarItems({
         categories: ["expiration"],
@@ -321,6 +357,140 @@ describe("local calendar sources and range queries", () => {
         scope: { ...scope, includeTrash: true },
       });
       expect(withTrash.sources.map((s) => s.localId)).toContain("cal-trash");
+    } finally {
+      close();
+    }
+  });
+
+  test("honors folder scope recursion and excludes hidden tombstone holds", async () => {
+    const { close, execSql } = await createTestExecSql(
+      "calendar-folder-scope-and-tombstones",
+    );
+    try {
+      await ensureSearchTestSchemas(execSql);
+      await saveTestContainer({
+        execSql,
+        id: "folder-parent",
+        name: "Parent",
+        parentId: null,
+        timestamp: "2026-06-01T00:00:00.000Z",
+      });
+      await saveTestContainer({
+        execSql,
+        id: "folder-child",
+        name: "Child",
+        parentId: "folder-parent",
+        timestamp: "2026-06-01T00:00:00.000Z",
+      });
+
+      const parentCal = await createCalendarTestDoc({
+        calendarName: "Parent Cal",
+        events: [
+          {
+            id: "evt-parent",
+            fields: {
+              allDay: "true",
+              startDate: "2026-06-10",
+              title: "Parent Event",
+            },
+          },
+        ],
+      });
+      const childCal = await createCalendarTestDoc({
+        calendarName: "Child Cal",
+        events: [
+          {
+            id: "evt-child",
+            fields: {
+              allDay: "true",
+              startDate: "2026-06-12",
+              title: "Child Event",
+            },
+          },
+        ],
+      });
+
+      await createPersistedDocument({
+        containerId: "folder-parent",
+        doc: parentCal,
+        documentId: "remote-parent-cal",
+        documentKind: "calendar",
+        execSql,
+        localId: "cal-parent",
+        projectSearch: false,
+        title: "Parent Cal",
+        updatedAt: "2026-06-01T00:00:00.000Z",
+      });
+      await createPersistedDocument({
+        containerId: "folder-child",
+        doc: childCal,
+        documentId: "remote-child-cal",
+        documentKind: "calendar",
+        execSql,
+        localId: "cal-child",
+        projectSearch: false,
+        title: "Child Cal",
+        updatedAt: "2026-06-01T00:00:00.000Z",
+      });
+
+      await backfillDocumentCalendarIndex(execSql, {
+        documentProjectors: CALENDAR_TEST_PROJECTORS,
+      });
+
+      const directOnly = await queryLocalCalendarItems({
+        execSql,
+        rangeEnd: "2026-06-30",
+        rangeStart: "2026-06-01",
+        scope: {
+          containerId: "folder-parent",
+          includeSubfolders: false,
+          kind: "folder",
+        },
+      });
+      expect(directOnly.items.map((item) => item.localId)).toEqual([
+        "cal-parent",
+      ]);
+
+      const recursive = await queryLocalCalendarItems({
+        execSql,
+        rangeEnd: "2026-06-30",
+        rangeStart: "2026-06-01",
+        scope: {
+          containerId: "folder-parent",
+          includeSubfolders: true,
+          kind: "folder",
+        },
+      });
+      expect(recursive.items.map((item) => item.localId)).toEqual([
+        "cal-parent",
+        "cal-child",
+      ]);
+
+      // Hidden tombstone hold hides the child calendar from sources and items.
+      await execSql(
+        `INSERT INTO container_document_tombstone_holds (
+           container_id, document_id, hidden, tombstoned_at, updated_at
+         ) VALUES (?, ?, 1, ?, ?)`,
+        [
+          "folder-child",
+          "remote-child-cal",
+          "2026-06-02T00:00:00.000Z",
+          "2026-06-02T00:00:00.000Z",
+        ],
+      );
+      const afterHold = await queryLocalCalendarItems({
+        execSql,
+        rangeEnd: "2026-06-30",
+        rangeStart: "2026-06-01",
+        scope: {
+          containerId: "folder-parent",
+          includeSubfolders: true,
+          kind: "folder",
+        },
+      });
+      expect(afterHold.items.map((item) => item.localId)).toEqual([
+        "cal-parent",
+      ]);
     } finally {
       close();
     }

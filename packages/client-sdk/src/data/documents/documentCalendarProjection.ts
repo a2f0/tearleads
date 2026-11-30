@@ -282,16 +282,47 @@ function normalizeCalendarSource(
   };
 }
 
+function normalizeRecurrenceFields(
+  item: DocumentCalendarItemInput,
+  startDate: string,
+): Pick<
+  NormalizedDocumentCalendarItem,
+  "exdates" | "repeat" | "repeatInterval" | "repeatUntil"
+> {
+  const rawRepeat = item.repeat ?? "";
+  const repeat: DocumentCalendarRecurrence = isDocumentCalendarRecurrence(
+    rawRepeat,
+  )
+    ? rawRepeat
+    : "";
+  if (repeat === "") {
+    return { exdates: [], repeat: "", repeatInterval: 1, repeatUntil: null };
+  }
+  const parsedRepeatUntil = normalizeIsoDate(item.repeatUntil);
+  return {
+    exdates: normalizeExdates(item.exdates),
+    repeat,
+    repeatInterval: normalizeRepeatInterval(item.repeatInterval),
+    repeatUntil:
+      parsedRepeatUntil === null
+        ? null
+        : parsedRepeatUntil < startDate
+          ? startDate
+          : parsedRepeatUntil,
+  };
+}
+
 function normalizeCalendarItem(
   item: DocumentCalendarItemInput,
 ): NormalizedDocumentCalendarItem | null {
-  const itemKey = normalizeInlineText(
-    item.itemKey,
-    DOCUMENT_CALENDAR_MAX_ITEM_KEY_CHARS,
-  );
+  const itemKey =
+    typeof item.itemKey === "string"
+      ? item.itemKey.replaceAll(INLINE_WHITESPACE_PATTERN, " ").trim()
+      : "";
   const startDate = normalizeIsoDate(item.startDate);
   if (
     itemKey.length === 0 ||
+    itemKey.length > DOCUMENT_CALENDAR_MAX_ITEM_KEY_CHARS ||
     !startDate ||
     !isDocumentCalendarCategory(item.category)
   ) {
@@ -313,23 +344,14 @@ function normalizeCalendarItem(
       ? null
       : parsedEndTime;
 
-  const rawRepeat = item.repeat ?? "";
-  const repeat: DocumentCalendarRecurrence = isDocumentCalendarRecurrence(
-    rawRepeat,
-  )
-    ? rawRepeat
-    : "";
-  const repeatInterval =
-    repeat === "" ? 1 : normalizeRepeatInterval(item.repeatInterval);
-  const repeatUntil = repeat === "" ? null : normalizeIsoDate(item.repeatUntil);
-  const exdates = repeat === "" ? [] : normalizeExdates(item.exdates);
+  const recurrence = normalizeRecurrenceFields(item, startDate);
 
   return {
     allDay,
     category: item.category,
     endDate,
     endTime,
-    exdates,
+    ...recurrence,
     itemKey,
     location: normalizeInlineText(
       item.location,
@@ -339,9 +361,6 @@ function normalizeCalendarItem(
       item.notes,
       DOCUMENT_CALENDAR_MAX_NOTES_CHARS,
     ),
-    repeat,
-    repeatInterval,
-    repeatUntil,
     rowId: normalizeNullableInlineText(
       item.rowId,
       DOCUMENT_CALENDAR_MAX_ITEM_KEY_CHARS,
