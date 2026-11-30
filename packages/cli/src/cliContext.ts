@@ -7,6 +7,11 @@ import type { Tracer } from "./trace";
 export interface CliContext {
   readonly registerShutdown?: RegisterSeedShutdown;
   apiBaseUrl(target: TargetName): string;
+  /**
+   * The directory local data is kept under, one folder per target; null on a
+   * platform with no place for it and no TEARLEADS_DATA_DIR.
+   */
+  readonly dataDir: string | null;
   readonly keyStore: RecoveryKeyStore;
   readRecoveryKey(prompt: string): Promise<string>;
   /** Reads a password, such as a KeePass master password, without echo. */
@@ -45,6 +50,9 @@ export interface MatrixSecretsRestoreOptions {
   readonly folderName?: string | undefined;
 }
 
+/** `storage <action>`: show where local data is, what is there, or remove it. */
+export type StorageAction = "path" | "status" | "clear";
+
 export interface CommandInput {
   /** `--accept-terms`: agree to the legal terms for accounts it creates. */
   readonly acceptTerms?: boolean;
@@ -57,6 +65,8 @@ export interface CommandInput {
   readonly organizationId: string | undefined;
   /** `seed --roster`: also seed the dataset's groups and their members. */
   readonly roster?: boolean;
+  /** `storage <action>`: what to do with the target's local data. */
+  readonly storageAction?: StorageAction | undefined;
   readonly target: TargetName;
   readonly tracer: Tracer;
 }

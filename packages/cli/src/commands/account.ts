@@ -4,6 +4,7 @@ import { printable } from "../printable";
 import { normalizeRecoveryKey } from "../recoveryKey";
 import { registerAccount } from "../registerAccount";
 import { type CliSession, type SessionOptions, withSession } from "../session";
+import { clearLocalData } from "./storage";
 
 /** The API a command talks to: `--api-url`, or else the target's. */
 export function apiBaseUrl(input: CommandInput): string {
@@ -119,6 +120,9 @@ export async function logout({ context, target }: CommandInput): Promise<void> {
       ? `Removed the ${target} recovery key from ${context.keyStore.label}.`
       : `No ${target} recovery key was saved.`,
   );
+  // The key goes first: a store another command is using fails this step,
+  // and that must not leave the key behind.
+  await clearLocalData(context, target, true);
 }
 
 export async function whoami(input: CommandInput): Promise<void> {

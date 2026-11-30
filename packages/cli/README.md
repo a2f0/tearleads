@@ -23,7 +23,7 @@ bun run tearleads ls
 piped stdin, checks that it signs in, and saves it under
 `com.tearleads.cli.recovery-key`: in the macOS login Keychain, or on Linux in
 the desktop keyring (GNOME Keyring, or another Secret Service). `logout`
-removes it.
+removes it, along with the target's [local data](#local-data).
 
 On Linux, the keyring is the one logging in to the desktop unlocks; Linux Mint,
 Ubuntu, and other GNOME-based desktops include it and libsecret. Run the CLI
@@ -42,7 +42,7 @@ Commands:
   login    Save a recovery key (seed phrase) for the target in the macOS
            Keychain or the Linux desktop keyring.
   register Create the account for a recovery key, then save it like login.
-  logout   Remove the target's saved recovery key.
+  logout   Remove the target's saved recovery key and its local data.
   whoami   Show the signed-in user, signing fingerprint, and organization.
   orgs     List the organizations you belong to.
   verify-seed  Read back the original fixture contents and attachment bytes.
@@ -54,6 +54,8 @@ Commands:
   restore-matrix-secrets  Restore a matrix-secrets folder into a new folder
            under your root: one folder per directory, one .env file per .env
            file, and one passcode per other file.
+  storage  Show where the target's local data is kept (path), what is there
+           (status), or remove it and keep the recovery key (clear).
 ```
 
 `--env` defaults to `production` (`https://api.tearleads.com`). `staging` is
@@ -77,9 +79,10 @@ with `--key-stdin`. Nothing is asked when the account already exists.
 
 ### One-time keys
 
-`--key-stdin` makes any command but `login` and `logout` read a one-time
-recovery key, from the terminal without echo or from piped stdin, instead of
-the saved one. The key stays in memory for that command and is never saved,
+`--key-stdin` makes any command but `login`, `logout`, and `storage` read a
+one-time recovery key, from the terminal without echo or from piped stdin,
+instead of the saved one. The key stays in memory for that command and is
+never saved,
 so nothing touches the Keychain or keyring: use it over SSH, in a container,
 or on a machine with no desktop session. `restore-keepass` also asks for the
 master password, and piped stdin carries only one secret, so with
@@ -293,6 +296,37 @@ key `login` saved or a [`--key-stdin`](#one-time-keys) key. `--trace` names
 documents by position ("file 3 of 70"), never by name or contents, but SDK log
 lines in it can include folder names, which are the directory names; see
 [Tracing](#tracing).
+
+## Local data
+
+The CLI has one directory per target for data it keeps between commands, with
+one folder inside per identity, named for its signing fingerprint:
+
+| Platform | Directory |
+| --- | --- |
+| macOS | `~/Library/Application Support/tearleads/cli/<target>` |
+| Linux | `${XDG_DATA_HOME:-~/.local/share}/tearleads/cli/<target>` |
+
+`TEARLEADS_DATA_DIR` names another directory, as an absolute path, in place
+of `tearleads/cli`; elsewhere it is the only way to have one.
+
+```sh
+bun run tearleads storage path     # the target's directory
+bun run tearleads storage status   # each identity's database and blob sizes
+bun run tearleads storage clear    # remove the data, keep the recovery key
+```
+
+Each takes `--env`. `storage` reads the directory only: it never signs in or
+reads the recovery key. `logout` removes the recovery key first and then
+clears the same data.
+
+No command writes there yet: every command still works on an in-memory
+database, as [How it works](#how-it-works) describes.
+
+One command at a time uses an identity's folder, holding a `lock` file in it
+that names its process. `storage clear` and `logout` wait up to 30 seconds
+for a command that holds it, then stop and leave that data in place. A lock
+left by a command that was killed is taken over by the next one.
 
 ## Tracing
 
