@@ -66,10 +66,19 @@ beforeAll(async () => {
     new Response(child.stderr).text(),
   ]);
   expect(code, `${stdout}\n${stderr}`).toBe(0);
-  for (const path of ["/docs/", "/security/", ...publishedDocs.map(docPath)]) {
+  for (const path of [
+    "/",
+    "/docs/",
+    "/features/",
+    "/features/sharing/",
+    "/security/",
+    ...publishedDocs.map(docPath),
+  ]) {
     pages.set(
       path,
-      await Bun.file(resolve(output, `.${path}index.html`)).text(),
+      await Bun.file(
+        resolve(output, path === "/" ? "index.html" : `.${path}index.html`),
+      ).text(),
     );
   }
   const apiRoot = resolve(output, "docs/api");
@@ -106,7 +115,13 @@ test("published documents keep no repository-relative links", () => {
 
 test("links between published documents and the security page reach a rendered anchor", () => {
   const misses: string[] = [];
-  for (const path of ["/security/", ...publishedDocs.map(docPath)]) {
+  for (const path of [
+    "/",
+    "/features/",
+    "/features/sharing/",
+    "/security/",
+    ...publishedDocs.map(docPath),
+  ]) {
     const html = pages.get(path) ?? "";
     for (const href of hrefs(html)) {
       const match = /^(\/(?:docs\/[^#]*|security\/))?#(.+)$/.exec(href);

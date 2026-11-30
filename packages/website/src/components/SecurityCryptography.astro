@@ -156,8 +156,7 @@ const tables: readonly {
         IndexedDB; the desktop and mobile shells store exported raw AES-256 key
         bytes in IndexedDB instead. Tearleads does not store this wrapping key
         in a hardware-backed OS keychain or secure enclave on any platform, so
-        at-rest protection without a PIN relies on browser, WebView, and OS
-        profile isolation.
+        at-rest protection relies on browser, WebView, and OS profile isolation.
       </p>
       <p>
         Configuring an optional PIN wraps the host-encrypted root-key envelope

@@ -13,6 +13,7 @@ import SecuritySharingDiagram from "../components/SecuritySharingDiagram.astro";
 import Layout from "../layouts/Layout.astro";
 import {
   apiReferenceListing,
+  docForSlug,
   docPath,
   sourceUrl,
   technicalDocs,
@@ -37,6 +38,9 @@ const contents = [
   { href: "#documents", label: "Documentation" },
 ];
 
+const glossarySyncPath = docPath(docForSlug("glossary/sync"));
+const glossaryAccessPath = docPath(docForSlug("glossary/access"));
+const glossaryPrincipalsPath = docPath(docForSlug("glossary/principals"));
 const zanzibarPaperUrl =
   "https://www.usenix.org/conference/atc19/presentation/pang";
 ---
@@ -77,7 +81,7 @@ const zanzibarPaperUrl =
             If the API or its storage becomes compromised, the service still holds
             no plaintext content, container, or principal keys, and an honest
             client detects and rejects forged or tampered authorization state
-            rather than trusting server <a href="/docs/glossary/sync/#projection-row">projection rows</a>
+            rather than trusting server <a href={`${glossarySyncPath}#projection-row`}>projection rows</a>
             (the database's denormalized lookup tables). Under the assumptions
             above, client-side verification fails closed against adversarial
             server behavior, including:
@@ -90,10 +94,10 @@ const zanzibarPaperUrl =
               unauthorized principals
             </li>
             <li>
-              <strong>Invalid <a href="/docs/glossary/access/#access-plane">access-plane</a> mutations:</strong>
+              <strong>Invalid <a href={`${glossaryAccessPath}#access-plane`}>access-plane</a> mutations:</strong>
               honoring unsigned or forged access events, container grants,
               parent moves, document links, or attachment bind events, or
-              <a href="/docs/glossary/principals/#principal-policy-state">principal-policy</a>
+              <a href={`${glossaryPrincipalsPath}#principal-policy-state`}>principal-policy</a>
               shrink transitions that reuse an earlier key epoch
             </li>
             <li>
@@ -141,7 +145,7 @@ const zanzibarPaperUrl =
             permissions are expressed as relationships, and evaluation walks upward
             from the target resource. A file (blob) is reachable through active
             signed attachment bindings to documents, a document through its signed
-            <a href="/docs/glossary/access/#document-link-set-manifest">link-set manifest</a>
+            <a href={`${glossaryAccessPath}#document-link-set-manifest`}>link-set manifest</a>
             (the signed record of which folders it belongs to) to every container
             (an Explorer folder) it is linked into, and a container through signed
             parent edges up to an organization root. Additive grants at different
@@ -259,10 +263,11 @@ const zanzibarPaperUrl =
               Removing group members rotates the group key and every granted
               container's KEK in one atomic commit; removing a direct grant or
               moving a container rotates that container's KEK, and unlinking a
-              document rotates its content key. Revocation prevents removed
-              principals from deriving post-rotation epochs, while previously
-              received keys, nested subtrees, and retained history follow the
-              bounds under <a href="#trust-boundaries">Trust boundaries</a>.
+              document rotates its content key. Rotation leaves prior keys no
+              forward bridge to post-rotation epochs (unless the user still holds
+              a separate valid access path), while previously received keys,
+              nested subtrees, and retained history follow the bounds
+              under <a href="#trust-boundaries">Trust boundaries</a>.
             </p>
           </div>
         </div>

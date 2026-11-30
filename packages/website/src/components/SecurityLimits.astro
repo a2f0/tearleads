@@ -21,7 +21,7 @@ const limits = [
   },
   {
     term: "Availability and withholding",
-    body: "Denial of service sits outside the security boundary: a compromised service can withhold ciphertext, policy bundles, key wraps, or updates and refuse writes. When required verification evidence is absent, workflows fail closed rather than proceed with unverified state. An authorized writer can likewise submit undecryptable payloads or mismatched content-key wraps, causing bounded availability failures without bypassing confidentiality or authorization.",
+    body: "Denial of service sits outside the security boundary: a compromised service can withhold ciphertext, policy bundles, key wraps, or updates and refuse writes. When required verification evidence is absent, workflows fail closed rather than proceed with unverified state. An authorized writer can likewise submit undecryptable payloads or mismatched content-key wraps, causing availability failures (until repaired in a new epoch) without bypassing confidentiality or authorization.",
   },
   {
     term: "Endpoint and recovery-key compromise",
