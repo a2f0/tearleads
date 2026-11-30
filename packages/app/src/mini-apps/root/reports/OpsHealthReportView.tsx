@@ -11,14 +11,17 @@ import {
   MiniAppStatus,
 } from "../../../components/mini-app/MiniAppLayout";
 import {
+  MiniAppColumnSetCells,
   MiniAppTable,
-  MiniAppTableCell,
   MiniAppTableEmptyRow,
   MiniAppTableFrame,
   MiniAppTableRow,
   MiniAppTableText,
+  useMiniAppColumnSet,
 } from "../../../components/mini-app/MiniAppTable";
 import { formatRootTimestamp } from "../identities/rootDisplay";
+import { ROOT_DOCUMENT_UPDATE_COUNT_COLUMNS } from "../tables/rootTableColumns";
+import { ROOT_TABLE_FRAME_CLASS_NAME } from "../tables/rootTableFrame";
 import { type OpsHealthColumn, OpsHealthTable } from "./OpsHealthTable";
 import { useRootOpsHealthReport } from "./useRootOpsHealthReport";
 
@@ -39,31 +42,31 @@ const lastError = (value: string | null) => value ?? "None";
 const SEAT_SYNC_COLUMNS: ReadonlyArray<OpsHealthColumn<Rows<"seatSync">>> = [
   {
     id: "condition",
-    header: "Condition",
+    label: "Condition",
     cell: (row) =>
       row.conditions
         .map((condition) => SEAT_SYNC_CONDITION_LABELS[condition])
         .join(", "),
   },
-  { id: "attempts", header: "Attempts", cell: (row) => row.attemptCount },
+  { id: "attempts", label: "Attempts", cell: (row) => row.attemptCount },
   {
     id: "revision",
-    header: "Applied / desired",
+    label: "Applied / desired",
     cell: (row) => `${row.appliedRevision} / ${row.desiredRevision}`,
   },
   {
     id: "next",
-    header: "Next attempt",
+    label: "Next attempt",
     cell: (row) => date(row.nextAttemptAt),
   },
   {
     id: "synced",
-    header: "Last synced",
+    label: "Last synced",
     cell: (row) => formatRootTimestamp(row.lastSyncedAt),
   },
   {
     id: "error",
-    header: "Last error",
+    label: "Last error",
     cell: (row) => lastError(row.lastError),
   },
 ];
@@ -71,10 +74,10 @@ const SEAT_SYNC_COLUMNS: ReadonlyArray<OpsHealthColumn<Rows<"seatSync">>> = [
 const TRIAL_EXPIRY_COLUMNS: ReadonlyArray<
   OpsHealthColumn<Rows<"trialExpiry">>
 > = [
-  { id: "ended", header: "Trial ended", cell: (row) => date(row.trialEndsAt) },
+  { id: "ended", label: "Trial ended", cell: (row) => date(row.trialEndsAt) },
   {
     id: "attempts",
-    header: "Attempts",
+    label: "Attempts",
     cell: (row) =>
       row.requiresAttention
         ? `${row.attemptCount} (needs attention)`
@@ -82,12 +85,12 @@ const TRIAL_EXPIRY_COLUMNS: ReadonlyArray<
   },
   {
     id: "next",
-    header: "Next attempt",
+    label: "Next attempt",
     cell: (row) => date(row.nextAttemptAt),
   },
   {
     id: "error",
-    header: "Last error",
+    label: "Last error",
     cell: (row) => lastError(row.lastError),
   },
 ];
@@ -95,39 +98,34 @@ const TRIAL_EXPIRY_COLUMNS: ReadonlyArray<
 const PURGE_COLUMNS: ReadonlyArray<OpsHealthColumn<Rows<"purges">>> = [
   {
     id: "state",
-    header: "State",
+    label: "State",
     cell: (row) => (row.status === "deleting" ? "Claim lapsed" : "Not started"),
   },
-  { id: "after", header: "Purge after", cell: (row) => date(row.purgeAfter) },
+  { id: "after", label: "Purge after", cell: (row) => date(row.purgeAfter) },
   {
     id: "started",
-    header: "Purge started",
+    label: "Purge started",
     cell: (row) => date(row.purgeStartedAt),
   },
 ];
 
 const TRIALS_ENDING_COLUMNS: ReadonlyArray<
   OpsHealthColumn<Rows<"trialsEnding">>
-> = [
-  { id: "ends", header: "Trial ends", cell: (row) => date(row.trialEndsAt) },
-];
+> = [{ id: "ends", label: "Trial ends", cell: (row) => date(row.trialEndsAt) }];
 
 const PURGES_DUE_COLUMNS: ReadonlyArray<OpsHealthColumn<Rows<"purgesDue">>> = [
-  { id: "disabled", header: "Disabled", cell: (row) => date(row.disabledAt) },
-  { id: "after", header: "Purge after", cell: (row) => date(row.purgeAfter) },
+  { id: "disabled", label: "Disabled", cell: (row) => date(row.disabledAt) },
+  { id: "after", label: "Purge after", cell: (row) => date(row.purgeAfter) },
 ];
-
-const DOCUMENT_UPDATE_COUNT_HEADERS = [
-  { id: "document", header: "Document ID" },
-  { id: "stored", header: "Stored count" },
-  { id: "actual", header: "Actual count" },
-] as const;
 
 function DocumentUpdateCountsSection({
   section,
 }: {
   section: RootOpsHealthReport["documentUpdateCounts"];
 }) {
+  const { columns, visibleColumnIds } = useMiniAppColumnSet(
+    ROOT_DOCUMENT_UPDATE_COUNT_COLUMNS,
+  );
   return (
     <>
       <MiniAppInfoHeading>Document update counts</MiniAppInfoHeading>
@@ -136,29 +134,29 @@ function DocumentUpdateCountsSection({
           ? "Trigger count_document_updates is active on document_updates."
           : "Trigger count_document_updates is missing or disabled on document_updates."}
       </MiniAppStatus>
-      <MiniAppTableFrame>
-        <MiniAppTable
-          aria-label="Document update counts"
-          columns={DOCUMENT_UPDATE_COUNT_HEADERS}
-        >
+      <MiniAppTableFrame className={ROOT_TABLE_FRAME_CLASS_NAME.inset}>
+        <MiniAppTable aria-label="Document update counts" columns={columns}>
           {section.rows.length === 0 ? (
-            <MiniAppTableEmptyRow
-              colSpan={DOCUMENT_UPDATE_COUNT_HEADERS.length}
-            >
+            <MiniAppTableEmptyRow colSpan={columns.length}>
               No document update-count drift detected.
             </MiniAppTableEmptyRow>
           ) : (
             section.rows.map((row) => (
               <MiniAppTableRow key={row.documentId}>
-                <MiniAppTableCell>
-                  <MiniAppTableText>{row.documentId}</MiniAppTableText>
-                </MiniAppTableCell>
-                <MiniAppTableCell>
-                  <MiniAppTableText>{row.storedCount}</MiniAppTableText>
-                </MiniAppTableCell>
-                <MiniAppTableCell>
-                  <MiniAppTableText>{row.actualCount}</MiniAppTableText>
-                </MiniAppTableCell>
+                <MiniAppColumnSetCells
+                  cells={{
+                    document: (
+                      <MiniAppTableText>{row.documentId}</MiniAppTableText>
+                    ),
+                    stored: (
+                      <MiniAppTableText>{row.storedCount}</MiniAppTableText>
+                    ),
+                    actual: (
+                      <MiniAppTableText>{row.actualCount}</MiniAppTableText>
+                    ),
+                  }}
+                  columnIds={visibleColumnIds}
+                />
               </MiniAppTableRow>
             ))
           )}
@@ -199,6 +197,7 @@ export function OpsHealthReportView({
       {report && (
         <>
           <OpsHealthTable
+            sectionId="seat-sync"
             label="Seat sync"
             description={`Stripe seat syncs the worker retries: a failed last attempt, a sync due for more than ${overdue}, or a claim whose lease lapsed.`}
             empty="No seat sync problems."
@@ -207,6 +206,7 @@ export function OpsHealthReportView({
             onSelectOrganization={onSelectOrganization}
           />
           <OpsHealthTable
+            sectionId="trial-expiry"
             label="Trial expiry"
             description={`Ended trials the expiry sweep failed on, or has not reached ${overdue} after they ended.`}
             empty="No trial expiry problems."
@@ -215,6 +215,7 @@ export function OpsHealthReportView({
             onSelectOrganization={onSelectOrganization}
           />
           <OpsHealthTable
+            sectionId="purges"
             label="Purges"
             description={`Disabled organizations whose purge has been due for more than ${overdue}, and purges whose claim lapsed.`}
             empty="No purge problems."
@@ -223,6 +224,7 @@ export function OpsHealthReportView({
             onSelectOrganization={onSelectOrganization}
           />
           <OpsHealthTable
+            sectionId="trials-ending"
             label="Trials ending soon"
             description={`Trials ending within ${upcoming}, soonest first.`}
             empty="No trials end soon."
@@ -231,6 +233,7 @@ export function OpsHealthReportView({
             onSelectOrganization={onSelectOrganization}
           />
           <OpsHealthTable
+            sectionId="purges-due"
             label="Purges due soon"
             description={`Disabled organizations whose purge falls due within ${upcoming}.`}
             empty="No purges fall due soon."

@@ -9,24 +9,22 @@ import {
   MiniAppToolbar,
 } from "../../../components/mini-app/MiniAppLayout";
 import {
+  MiniAppColumnSetCells,
   MiniAppTable,
   MiniAppTableActionButton,
-  MiniAppTableCell,
   MiniAppTableEmptyRow,
   MiniAppTableFrame,
   MiniAppTableRow,
   MiniAppTableText,
+  useMiniAppColumnSet,
 } from "../../../components/mini-app/MiniAppTable";
 import { useTearleads } from "../../../providers/sdk/TearleadsProvider";
 import { formatRootTimestamp } from "../identities/rootDisplay";
 import { OrganizationSearchForm } from "../reports/OrganizationSearchForm";
+import { ROOT_ORGANIZATION_COLUMNS } from "../tables/rootTableColumns";
+import { ROOT_TABLE_FRAME_CLASS_NAME } from "../tables/rootTableFrame";
 import { useRootPage } from "./useRootPage";
 
-const COLUMNS = [
-  { id: "id", header: "Organization ID" },
-  { id: "billing", header: "Billing", width: "7rem" },
-  { id: "created", header: "Created", width: "10rem" },
-];
 export function OrganizationsView({
   onSelectOrganization,
 }: {
@@ -59,6 +57,9 @@ export function OrganizationsView({
     items,
     primary: true,
   });
+  const { columns, visibleColumnIds } = useMiniAppColumnSet(
+    ROOT_ORGANIZATION_COLUMNS,
+  );
   useWindowRefreshMenuItem({
     disabled: loading,
     onRefresh: refresh,
@@ -76,15 +77,15 @@ export function OrganizationsView({
         onRefresh={refresh}
       />
       {error && <MiniAppStatus tone="error">{error}</MiniAppStatus>}
-      <MiniAppTableFrame className="mini-app-table-frame--bleed mini-app-table-frame--edges">
+      <MiniAppTableFrame className={ROOT_TABLE_FRAME_CLASS_NAME.list}>
         <MiniAppTable
           {...keyboard.containerProps}
           aria-label="Organizations"
-          columns={COLUMNS}
+          columns={columns}
           ref={keyboard.setContainerNode}
         >
           {items.length === 0 ? (
-            <MiniAppTableEmptyRow colSpan={COLUMNS.length}>
+            <MiniAppTableEmptyRow colSpan={columns.length}>
               {loading ? "Loading organizations..." : "No organizations found."}
             </MiniAppTableEmptyRow>
           ) : (
@@ -94,29 +95,34 @@ export function OrganizationsView({
                 interactive
                 onActivate={() => onSelectOrganization(org.organizationId)}
               >
-                <MiniAppTableCell>
-                  <MiniAppTableActionButton
-                    {...keyboard.getItemProps({
-                      index,
-                      key: org.organizationId,
-                      onActivate: () =>
-                        onSelectOrganization(org.organizationId),
-                    })}
-                    onClick={() => onSelectOrganization(org.organizationId)}
-                  >
-                    {org.organizationId}
-                  </MiniAppTableActionButton>
-                </MiniAppTableCell>
-                <MiniAppTableCell>
-                  <MiniAppTableText>
-                    {org.billingStatus ?? "Missing"}
-                  </MiniAppTableText>
-                </MiniAppTableCell>
-                <MiniAppTableCell>
-                  <MiniAppTableText truncate={false}>
-                    {formatRootTimestamp(org.createdAt)}
-                  </MiniAppTableText>
-                </MiniAppTableCell>
+                <MiniAppColumnSetCells
+                  cells={{
+                    id: (
+                      <MiniAppTableActionButton
+                        {...keyboard.getItemProps({
+                          index,
+                          key: org.organizationId,
+                          onActivate: () =>
+                            onSelectOrganization(org.organizationId),
+                        })}
+                        onClick={() => onSelectOrganization(org.organizationId)}
+                      >
+                        {org.organizationId}
+                      </MiniAppTableActionButton>
+                    ),
+                    billing: (
+                      <MiniAppTableText>
+                        {org.billingStatus ?? "Missing"}
+                      </MiniAppTableText>
+                    ),
+                    created: (
+                      <MiniAppTableText truncate={false}>
+                        {formatRootTimestamp(org.createdAt)}
+                      </MiniAppTableText>
+                    ),
+                  }}
+                  columnIds={visibleColumnIds}
+                />
               </MiniAppTableRow>
             ))
           )}
