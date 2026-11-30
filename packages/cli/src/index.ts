@@ -1,9 +1,11 @@
+import { homedir } from "node:os";
 import { runCli } from "./cli";
 import type { CliContext } from "./cliContext";
 import { readLine, readPassword, readSecret } from "./prompt";
 import { createKeychainRecoveryKeyStore } from "./recoveryKeyStore";
 import { createSecretServiceRecoveryKeyStore } from "./secretServiceRecoveryKeyStore";
 import { runSeedCommandWithDeadline } from "./seedCommandLifetime";
+import { resolveDataDir } from "./storage/storagePaths";
 import { targets } from "./targets";
 
 const { platform } = process;
@@ -20,8 +22,16 @@ if (
 
 const { TEARLEADS_TRACE } = process.env;
 const argv = process.argv.slice(2);
+let dataDir: string | null;
+try {
+  dataDir = resolveDataDir({ env: process.env, homeDir: homedir(), platform });
+} catch (error) {
+  console.error(error instanceof Error ? error.message : String(error));
+  process.exit(2);
+}
 const context: CliContext = {
   apiBaseUrl: (target) => targets[target],
+  dataDir,
   keyStore:
     platform === "linux"
       ? createSecretServiceRecoveryKeyStore()

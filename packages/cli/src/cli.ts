@@ -1,7 +1,8 @@
 import { parseArgs } from "node:util";
-import type { CliContext, CommandInput } from "./cliContext";
+import type { CliContext, CommandInput, StorageAction } from "./cliContext";
 import { login, logout, register, whoami } from "./commands/account";
 import { listFolders, listOrganizations } from "./commands/browse";
+import { storage } from "./commands/storage";
 import { printable } from "./printable";
 import { isTargetName } from "./targets";
 import { createTracer } from "./trace";
@@ -11,6 +12,7 @@ export const usage = `Usage: tearleads <command> [--env production|staging|devel
        tearleads register|seed --roster [--accept-terms]
        tearleads restore-keepass <file.kdbx> [--name <folder>] [--key-file <path>]
        tearleads restore-matrix-secrets <directory> [--name <folder>]
+       tearleads storage path|status|clear [--env <target>]
 
 Commands:
   login    Save a recovery key (seed phrase) for the target in the macOS
@@ -18,7 +20,7 @@ Commands:
            without echo, or from piped stdin.
   register Create the account for a recovery key, as a new app install does,
            then save the key like login. An existing account is left as is.
-  logout   Remove the target's saved recovery key.
+  logout   Remove the target's saved recovery key and its local data.
   whoami   Show the signed-in user, signing fingerprint, and organization.
   orgs     List the organizations you belong to.
   seed     Sync the Continuity screenshot dataset to your personal organization.
@@ -29,15 +31,17 @@ Commands:
   restore-matrix-secrets  Restore a matrix-secrets folder into a new folder
            under your root: one folder per directory, one .env file per .env
            file, and one passcode per other file.
+  storage  Show where the target's local data is kept (path), what is there
+           (status), or remove it and keep the recovery key (clear).
 
 --env defaults to production; development is the local API at
 http://localhost:3001. Every command signs in, works on an in-memory
 database, and revokes its session before exiting.
 
---key-stdin reads a one-time recovery key for any command but login and
-logout, from the terminal without echo or from piped stdin, and keeps it out
-of the Keychain or keyring. restore-keepass also reads the master password, so
-with --key-stdin it needs a terminal to ask for both.
+--key-stdin reads a one-time recovery key for any command but login, logout,
+and storage, from the terminal without echo or from piped stdin, and keeps it
+out of the Keychain or keyring. restore-keepass also reads the master password,
+so with --key-stdin it needs a terminal to ask for both.
 
 Creating an account means agreeing to the Tearleads Privacy Policy and Terms of
 Service. register, and seed --roster for each member account it creates, print
@@ -80,6 +84,7 @@ const commands = {
       input,
     ),
   seed: async (input) => (await import("./commands/seed")).seed(input),
+  storage,
   "verify-seed": async (input) =>
     (await import("./commands/verifySeed")).verifySeed(input),
   whoami,
@@ -116,9 +121,13 @@ const RESTORE_COMMANDS: ReadonlySet<string> = new Set([
   "restore-matrix-secrets",
 ]);
 
-// login saves the key and logout removes it; every other command can sign in
-// with a one-time key instead of the saved one.
-const SAVED_KEY_COMMANDS: ReadonlySet<string> = new Set(["login", "logout"]);
+// login saves the key, logout removes it, and storage never signs in; every
+// other command can sign in with a one-time key instead of the saved one.
+const SAVED_KEY_COMMANDS: ReadonlySet<string> = new Set([
+  "login",
+  "logout",
+  "storage",
+]);
 
 // Plain http would send the session token unencrypted anywhere else.
 const LOOPBACK_HOSTS: ReadonlySet<string> = new Set([
@@ -144,7 +153,7 @@ function misappliedFlag(
     return "--accept-terms applies to register and seed --roster.";
   }
   if (values["key-stdin"] && SAVED_KEY_COMMANDS.has(commandName)) {
-    return "--key-stdin applies to every command but login and logout.";
+    return "--key-stdin applies to every command but login, logout, and storage.";
   }
   if (values["key-file"] !== undefined && commandName !== "restore-keepass") {
     return "--key-file applies to restore-keepass.";
@@ -155,7 +164,16 @@ function misappliedFlag(
   return null;
 }
 
-type CommandOperands = Pick<CommandInput, "keepass" | "matrixSecrets">;
+type CommandOperands = Pick<
+  CommandInput,
+  "keepass" | "matrixSecrets" | "storageAction"
+>;
+
+const STORAGE_ACTIONS: readonly StorageAction[] = ["path", "status", "clear"];
+
+function isStorageAction(value: string | undefined): value is StorageAction {
+  return STORAGE_ACTIONS.some((action) => action === value);
+}
 
 // What each restore command's one operand is, for its usage errors.
 const RESTORE_OPERANDS: Readonly<Record<string, string>> = {
@@ -172,6 +190,12 @@ function commandOperands(
   operands: readonly string[],
   values: ParsedValues,
 ): CommandOperands | string {
+  if (commandName === "storage") {
+    const [action, ...extra] = operands;
+    return isStorageAction(action) && extra.length === 0
+      ? { storageAction: action }
+      : `storage takes one of ${STORAGE_ACTIONS.join(", ")}.`;
+  }
   const operand = RESTORE_OPERANDS[commandName];
   if (operand === undefined) {
     return operands.length > 0
