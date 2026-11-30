@@ -23,6 +23,16 @@ export type EpochOptions =
       readonly resultsDir?: string;
     }
   | {
+      /** Changes what is said of a recorded snapshot, not what it measured. */
+      readonly mode: "annotate";
+      readonly epoch?: number;
+      readonly id: string;
+      readonly pr?: number;
+      readonly issues?: readonly number[];
+      readonly notes?: string;
+      readonly resultsDir?: string;
+    }
+  | {
       readonly mode: "analyze";
       readonly epoch?: number;
       readonly fromEpoch?: number;
@@ -40,6 +50,7 @@ export type EpochOptions =
 
 export const epochUsage = `Usage:
   bun run perf:epoch record [--epoch <n>] --id <id> --label <text> [options]
+  bun run perf:epoch annotate [--epoch <n>] --id <id> [--pr <number>] [--issues <csv>] [--notes <text>]
   bun run perf:epoch analyze [--epoch <n>] [--from-epoch <n>] [--to-epoch <n>] [--from <id>] [--to <id>] [--json]
   bun run perf:epoch render [--epoch <n>]
 
@@ -66,7 +77,12 @@ Record options:
   --realtime <path>     Path to perf:realtime JSON report
   --rotations <path>    Path to perf:rotations JSON report
   --baselines <path>    Path to perf:baselines JSON report
-  --results-dir <path>  Override results directory (default: packages/performance/results)`;
+  --results-dir <path>  Override results directory (default: packages/performance/results)
+
+Annotate sets the pull request, issues, or notes of a snapshot already
+recorded, and renders the views again. A checkpoint is recorded before its
+pull request exists, so its number is added this way. Each flag given
+replaces that field; the measurements, revision, and date do not change.`;
 
 function nextValue(
   args: readonly string[],
@@ -138,6 +154,68 @@ function parseRenderOptions(
     mode: "render",
     ...(epoch !== undefined ? { epoch } : {}),
     ...(resultsDir ? { resultsDir } : {}),
+  };
+}
+
+export type AnnotateOptions = Extract<EpochOptions, { mode: "annotate" }>;
+
+interface AnnotateMutableFlags {
+  id?: string;
+  epoch?: number;
+  pr?: number;
+  issues?: number[];
+  notes?: string;
+  resultsDir?: string;
+}
+
+function applyAnnotateFlag(
+  arg: string,
+  value: string,
+  flags: AnnotateMutableFlags,
+): void {
+  if (arg === "--id") flags.id = value;
+  else if (arg === "--notes") flags.notes = value;
+  else if (arg === "--results-dir") flags.resultsDir = value;
+  else if (arg === "--epoch") flags.epoch = parseEpochNumber(value, arg);
+  else if (arg === "--pr") flags.pr = parsePositiveInt(value, arg);
+  else if (arg === "--issues") {
+    // Repeated, it adds to the list, as it does for `record`.
+    flags.issues = [
+      ...new Set([...(flags.issues ?? []), ...parseIssueList(value)]),
+    ].sort((a, b) => a - b);
+  } else throw new Error(`Unknown option: ${arg}`);
+}
+
+function requireAnnotation(flags: AnnotateMutableFlags): string {
+  if (flags.id === undefined) throw new Error("--id is required.");
+  if (
+    flags.pr === undefined &&
+    flags.issues === undefined &&
+    flags.notes === undefined
+  ) {
+    throw new Error("annotate needs --pr, --issues, or --notes.");
+  }
+  if (flags.notes !== undefined && flags.notes.trim().length === 0) {
+    throw new Error("--notes must not be empty.");
+  }
+  return flags.id;
+}
+
+function parseAnnotateOptions(rest: readonly string[]): AnnotateOptions {
+  const flags: AnnotateMutableFlags = {};
+  for (let i = 0; i < rest.length; i += 2) {
+    const arg = rest[i] ?? "";
+    applyAnnotateFlag(arg, nextValue(rest, i, arg), flags);
+  }
+  const id = requireAnnotation(flags);
+  return {
+    mode: "annotate",
+    id,
+    ...(flags.epoch !== undefined ? { epoch: flags.epoch } : {}),
+    ...(flags.pr !== undefined ? { pr: flags.pr } : {}),
+    ...(flags.issues !== undefined ? { issues: flags.issues } : {}),
+    ...(flags.notes !== undefined ? { notes: flags.notes } : {}),
+    ...(flags.resultsDir !== undefined ? { resultsDir: flags.resultsDir } : {}),
   };
 }
 
@@ -298,5 +376,6 @@ export function parseEpochOptions(
   if (subcommand === "render") return parseRenderOptions(rest);
   if (subcommand === "analyze") return parseAnalyzeOptions(rest);
   if (subcommand === "record") return parseRecordOptions(rest);
+  if (subcommand === "annotate") return parseAnnotateOptions(rest);
   throw new Error(`Unknown subcommand: ${subcommand}`);
 }

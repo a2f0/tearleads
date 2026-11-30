@@ -353,6 +353,7 @@ export function formatResultsIndexMarkdown(
     "  --sweep .test_files/performance/sweep-<run>.json",
     "bun run perf:epoch analyze --from 000-baseline --to <latest-id>",
     "bun run perf:epoch analyze --from-epoch <n> --to-epoch <m>",
+    "bun run perf:epoch annotate --id <seq-slug> --pr <number>",
     "bun run perf:epoch render [--epoch <n>]",
     "```",
   ];
