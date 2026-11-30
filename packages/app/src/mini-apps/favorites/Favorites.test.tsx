@@ -14,7 +14,10 @@ import {
 import { cleanup, fireEvent, render, waitFor } from "@testing-library/react";
 import { createMiniApps } from "../../../test/helpers/miniAppBusFixtures";
 import { WithWindowToolbar } from "../../../test/helpers/windowToolbarProbe";
-import { AppNavigationProvider } from "../../navigation/AppNavigationProvider";
+import {
+  AppNavigationProvider,
+  useAppNavigationState,
+} from "../../navigation/AppNavigationProvider";
 import * as DatabaseProvider from "../../providers/db/DatabaseProvider";
 import * as TearleadsProvider from "../../providers/sdk/TearleadsProvider";
 import * as SystemBootstrapProvider from "../../providers/system-bootstrap/SystemBootstrapProvider";
@@ -26,6 +29,7 @@ import {
   FavoritesStorageProvider,
   useFavorites,
 } from "../../stores/favorites/FavoritesProvider";
+import { MINI_APP_TITLES } from "../catalog";
 import { MiniAppBusProvider } from "../shared/bus/bus";
 import { Favorites } from "./Favorites";
 import { FAVORITES_LABELS } from "./labels";
@@ -212,6 +216,11 @@ function ExplorerRouteProbe() {
   );
 }
 
+function ActiveAppProbe() {
+  const { route } = useAppNavigationState();
+  return <output data-testid="active-app">{route.appId ?? ""}</output>;
+}
+
 function RefreshProbe() {
   const refreshItem = useWindowRefreshMenuItemValue();
   return (
@@ -270,6 +279,7 @@ function renderFavoritesHarness() {
           <FavoritesStorageProvider scopeId="favorites-test">
             <WithWindowToolbar>
               <AddFavoritesButtons />
+              <ActiveAppProbe />
               <ExplorerRouteProbe />
               <RefreshProbe />
               <Favorites />
@@ -281,6 +291,23 @@ function renderFavoritesHarness() {
   );
 }
 
+test("the empty list names Explorer by its catalog title and links to it", async () => {
+  setupFavoritesRuntimeMocks({ documents: new Map(), nodes: [ROOT_NODE] });
+
+  const view = renderFavoritesHarness();
+  const link = view.getByRole("button", { name: MINI_APP_TITLES.explorer });
+  expect(link.closest("td")?.textContent).toBe(
+    `No favorites yet. Add a folder or document from ${MINI_APP_TITLES.explorer}.`,
+  );
+
+  expect(view.getByTestId("active-app").textContent).not.toBe("explorer");
+
+  fireEvent.click(link);
+  await waitFor(() => {
+    expect(view.getByTestId("active-app").textContent).toBe("explorer");
+  });
+});
+
 test("defaults to compact rows, cycles the three-way view switcher, resolves pinned items, opens in Explorer, and removes favorites", async () => {
   setupFavoritesRuntimeMocks({
     documents: new Map([[BUDGET_SUMMARY.id, BUDGET_SUMMARY]]),
@@ -289,7 +316,9 @@ test("defaults to compact rows, cycles the three-way view switcher, resolves pin
 
   const view = renderFavoritesHarness();
 
-  expect(view.getByText(FAVORITES_LABELS.emptyList)).toBeTruthy();
+  expect(
+    view.getByRole("button", { name: FAVORITES_LABELS.emptyListLink }),
+  ).toBeTruthy();
   expect(
     view.container
       .querySelector(".favorites-item-table-wrap")

@@ -191,6 +191,7 @@ function FavoritesContent() {
     frameRef: viewport.frameRef,
     isLoading: model.isLoading,
     onItemContextMenu: handleItemContextMenu,
+    onOpenExplorer: model.openExplorer,
     onOpenItem: model.openItem,
     onSort: model.toggleSort,
     resetKey: viewport.resetKey,

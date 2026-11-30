@@ -285,7 +285,9 @@ test("waits for containersReady before resolving pinned documents on cold boot",
 
   const view = renderHarness();
   expect(view.getByText(FAVORITES_LABELS.loadingLabel)).toBeTruthy();
-  expect(view.queryByText(FAVORITES_LABELS.emptyList)).toBeNull();
+  expect(
+    view.queryByRole("button", { name: FAVORITES_LABELS.emptyListLink }),
+  ).toBeNull();
   expect(harness.getLoadDocumentSummaryCalls()).toBe(0);
 
   act(() => {
