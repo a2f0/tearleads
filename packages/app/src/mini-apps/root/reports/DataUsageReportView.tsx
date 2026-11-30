@@ -8,26 +8,30 @@ import {
   MiniAppToolbar,
 } from "../../../components/mini-app/MiniAppLayout";
 import {
+  MiniAppColumnSetCells,
   MiniAppTable,
   MiniAppTableActionButton,
-  MiniAppTableCell,
   MiniAppTableEmptyRow,
   MiniAppTableFrame,
   MiniAppTableRow,
   MiniAppTableText,
+  useMiniAppColumnSet,
 } from "../../../components/mini-app/MiniAppTable";
 import { useTearleads } from "../../../providers/sdk/TearleadsProvider";
 import { formatByteLength } from "../../../utils/formatByteLength";
 import { DATA_USAGE_LABELS } from "../../shared/dataUsageLabels";
 import { useRootPage } from "../organizations/useRootPage";
+import { ROOT_DATA_USAGE_COLUMNS } from "../tables/rootTableColumns";
+import { ROOT_TABLE_FRAME_CLASS_NAME } from "../tables/rootTableFrame";
 import { OrganizationSearchForm } from "./OrganizationSearchForm";
 
-const COLUMNS = [
-  { id: "id", header: "Organization ID" },
-  { id: "documents", header: "Documents" },
-  { id: "blobs", header: "Files" },
-  { id: "total", header: "Total usage" },
-];
+function ByteLengthText({ bytes }: { bytes: number }) {
+  return (
+    <MiniAppTableText title={`${bytes.toLocaleString()} bytes`}>
+      {formatByteLength(bytes)}
+    </MiniAppTableText>
+  );
+}
 export function DataUsageReportView({
   onSelectOrganization,
 }: {
@@ -55,6 +59,9 @@ export function DataUsageReportView({
   );
   const { items, error, loading, nextCursor, loadMore, refresh } =
     useRootPage(request);
+  const { columns, visibleColumnIds } = useMiniAppColumnSet(
+    ROOT_DATA_USAGE_COLUMNS,
+  );
   useWindowRefreshMenuItem({
     disabled: loading,
     onRefresh: refresh,
@@ -76,10 +83,10 @@ export function DataUsageReportView({
         onRefresh={refresh}
       />
       {error && <MiniAppStatus tone="error">{error}</MiniAppStatus>}
-      <MiniAppTableFrame>
-        <MiniAppTable aria-label="Data usage by organization" columns={COLUMNS}>
+      <MiniAppTableFrame className={ROOT_TABLE_FRAME_CLASS_NAME.list}>
+        <MiniAppTable aria-label="Data usage by organization" columns={columns}>
           {items.length === 0 ? (
-            <MiniAppTableEmptyRow colSpan={COLUMNS.length}>
+            <MiniAppTableEmptyRow colSpan={columns.length}>
               {loading ? "Loading organizations..." : "No organizations found."}
             </MiniAppTableEmptyRow>
           ) : (
@@ -89,26 +96,25 @@ export function DataUsageReportView({
                 interactive
                 onActivate={() => onSelectOrganization(org.organizationId)}
               >
-                <MiniAppTableCell>
-                  <MiniAppTableActionButton
-                    onClick={() => onSelectOrganization(org.organizationId)}
-                  >
-                    {org.organizationId}
-                  </MiniAppTableActionButton>
-                </MiniAppTableCell>
-                {(
-                  [
-                    ["documents", dataUsage.documents.byteLength],
-                    ["blobs", dataUsage.blobs.byteLength],
-                    ["total", dataUsage.totalByteLength],
-                  ] as const
-                ).map(([id, bytes]) => (
-                  <MiniAppTableCell key={id}>
-                    <MiniAppTableText title={`${bytes.toLocaleString()} bytes`}>
-                      {formatByteLength(bytes)}
-                    </MiniAppTableText>
-                  </MiniAppTableCell>
-                ))}
+                <MiniAppColumnSetCells
+                  cells={{
+                    id: (
+                      <MiniAppTableActionButton
+                        onClick={() => onSelectOrganization(org.organizationId)}
+                      >
+                        {org.organizationId}
+                      </MiniAppTableActionButton>
+                    ),
+                    documents: (
+                      <ByteLengthText bytes={dataUsage.documents.byteLength} />
+                    ),
+                    blobs: (
+                      <ByteLengthText bytes={dataUsage.blobs.byteLength} />
+                    ),
+                    total: <ByteLengthText bytes={dataUsage.totalByteLength} />,
+                  }}
+                  columnIds={visibleColumnIds}
+                />
               </MiniAppTableRow>
             ))
           )}

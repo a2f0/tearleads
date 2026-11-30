@@ -3,6 +3,12 @@ export {
   type MiniAppColumnMenuOption,
 } from "./tables/MiniAppColumnMenuButton";
 export {
+  type MiniAppColumnSet,
+  MiniAppColumnSetCells,
+  type MiniAppColumnSetColumn,
+  useMiniAppColumnSet,
+} from "./tables/MiniAppColumnSet";
+export {
   getVisibleMiniAppTableColumnIds,
   loadMiniAppHiddenColumns,
   type MiniAppColumnVisibility,

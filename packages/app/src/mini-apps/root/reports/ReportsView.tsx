@@ -13,6 +13,7 @@ import {
   MiniAppTableText,
 } from "../../../components/mini-app/MiniAppTable";
 import type { RootReportId } from "../routes";
+import { ROOT_TABLE_FRAME_CLASS_NAME } from "../tables/rootTableFrame";
 import { ROOT_REPORTS } from "./rootReports";
 
 const COLUMNS: ReadonlyArray<MiniAppTableColumn> = [
@@ -38,7 +39,7 @@ export function ReportsView({
       <MiniAppSectionHeading>
         <h2>Reports</h2>
       </MiniAppSectionHeading>
-      <MiniAppTableFrame className="mini-app-table-frame--bleed mini-app-table-frame--edges">
+      <MiniAppTableFrame className={ROOT_TABLE_FRAME_CLASS_NAME.list}>
         <MiniAppTable aria-label="Reports" columns={columns}>
           {ROOT_REPORTS.map(({ description, icon: ReportIcon, id, label }) => (
             <MiniAppTableRow

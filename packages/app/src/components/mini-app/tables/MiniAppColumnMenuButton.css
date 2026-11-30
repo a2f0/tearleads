@@ -1,3 +1,15 @@
+/*
+ * The trigger's side, on the root so a column whose heading carries the
+ * trigger can widen by it (MiniAppColumnSet.tsx); touch grows it to 44px.
+ */
+:root {
+  --mini-app-column-menu-button-size: 1.5rem;
+}
+
+:root[data-navigation-mode="routed"] {
+  --mini-app-column-menu-button-size: var(--control-height);
+}
+
 .mini-app-column-menu {
   display: inline-flex;
   justify-content: flex-end;
@@ -7,8 +19,8 @@
 .mini-app-column-menu-button {
   display: grid;
   place-items: center;
-  width: 1.5rem;
-  height: 1.5rem;
+  width: var(--mini-app-column-menu-button-size);
+  height: var(--mini-app-column-menu-button-size);
   padding: 0;
   border: var(--border-width) solid transparent;
   border-radius: var(--app-radius-control);
@@ -93,11 +105,6 @@
  * any virtual-row math. The checkbox stays a compact glyph — the whole 44px
  * item row is the tap target that toggles it.
  */
-:root[data-navigation-mode="routed"] .mini-app-column-menu-button {
-  width: var(--control-height);
-  height: var(--control-height);
-}
-
 :root[data-navigation-mode="routed"] .mini-app-column-menu-button svg {
   width: var(--control-icon-size);
   height: var(--control-icon-size);

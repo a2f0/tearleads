@@ -10,13 +10,14 @@ import {
   MiniAppToolbar,
 } from "../../../components/mini-app/MiniAppLayout";
 import {
+  MiniAppColumnSetCells,
   MiniAppTable,
   MiniAppTableActionButton,
-  MiniAppTableCell,
   MiniAppTableEmptyRow,
   MiniAppTableFrame,
   MiniAppTableRow,
   MiniAppTableText,
+  useMiniAppColumnSet,
 } from "../../../components/mini-app/MiniAppTable";
 import { useTearleads } from "../../../providers/sdk/TearleadsProvider";
 import {
@@ -24,17 +25,13 @@ import {
   formatRootTimestamp,
 } from "../identities/rootDisplay";
 import { useRootPage } from "../organizations/useRootPage";
+import {
+  ROOT_AUDIT_COLUMNS,
+  type RootAuditColumnId,
+} from "../tables/rootTableColumns";
+import { ROOT_TABLE_FRAME_CLASS_NAME } from "../tables/rootTableFrame";
 import { rootAuditActionLabel } from "./auditLabels";
 import { useAuditSubjectDraft } from "./useAuditSubjectDraft";
-
-const COLUMNS = [
-  { id: "when", header: "When", width: "10rem" },
-  { id: "operator", header: "Operator" },
-  { id: "action", header: "Action" },
-  { id: "target", header: "Target" },
-  { id: "filter", header: "Filter" },
-  { id: "ip", header: "IP", width: "9rem" },
-];
 
 interface AuditLinks {
   onSelectIdentity: (userId: string) => void;
@@ -70,48 +67,59 @@ function AuditTarget({
   return <MiniAppTableText muted>None</MiniAppTableText>;
 }
 
-function AuditRow({ event, ...links }: AuditLinks & { event: RootAuditEvent }) {
+function AuditRow({
+  columnIds,
+  event,
+  ...links
+}: AuditLinks & {
+  columnIds: ReadonlyArray<RootAuditColumnId>;
+  event: RootAuditEvent;
+}) {
   const { actorSigningKeyFingerprint, actorUserId } = event;
   return (
     <MiniAppTableRow>
-      <MiniAppTableCell>
-        <MiniAppTableText truncate={false}>
-          {formatRootTimestamp(event.occurredAt)}
-        </MiniAppTableText>
-      </MiniAppTableCell>
-      <MiniAppTableCell>
-        {actorUserId === null ? (
-          <MiniAppTableText>API CLI</MiniAppTableText>
-        ) : (
-          <MiniAppTableActionButton
-            onClick={() => links.onSelectIdentity(actorUserId)}
-            title={actorSigningKeyFingerprint ?? actorUserId}
-          >
-            {compactRootIdentifier(actorSigningKeyFingerprint ?? actorUserId)}
-          </MiniAppTableActionButton>
-        )}
-      </MiniAppTableCell>
-      <MiniAppTableCell>
-        <MiniAppTableText title={event.action}>
-          {rootAuditActionLabel(event.action)}
-        </MiniAppTableText>
-      </MiniAppTableCell>
-      <MiniAppTableCell>
-        <AuditTarget event={event} {...links} />
-      </MiniAppTableCell>
-      <MiniAppTableCell>
-        <MiniAppTableText
-          muted={event.filter === null}
-          title={event.filter ?? undefined}
-        >
-          {event.filter ?? "None"}
-        </MiniAppTableText>
-      </MiniAppTableCell>
-      <MiniAppTableCell>
-        <MiniAppTableText muted={event.sourceIpAddress === null}>
-          {event.sourceIpAddress ?? "Unknown"}
-        </MiniAppTableText>
-      </MiniAppTableCell>
+      <MiniAppColumnSetCells
+        cells={{
+          when: (
+            <MiniAppTableText truncate={false}>
+              {formatRootTimestamp(event.occurredAt)}
+            </MiniAppTableText>
+          ),
+          operator:
+            actorUserId === null ? (
+              <MiniAppTableText>API CLI</MiniAppTableText>
+            ) : (
+              <MiniAppTableActionButton
+                onClick={() => links.onSelectIdentity(actorUserId)}
+                title={actorSigningKeyFingerprint ?? actorUserId}
+              >
+                {compactRootIdentifier(
+                  actorSigningKeyFingerprint ?? actorUserId,
+                )}
+              </MiniAppTableActionButton>
+            ),
+          action: (
+            <MiniAppTableText title={event.action}>
+              {rootAuditActionLabel(event.action)}
+            </MiniAppTableText>
+          ),
+          target: <AuditTarget event={event} {...links} />,
+          filter: (
+            <MiniAppTableText
+              muted={event.filter === null}
+              title={event.filter ?? undefined}
+            >
+              {event.filter ?? "None"}
+            </MiniAppTableText>
+          ),
+          ip: (
+            <MiniAppTableText muted={event.sourceIpAddress === null}>
+              {event.sourceIpAddress ?? "Unknown"}
+            </MiniAppTableText>
+          ),
+        }}
+        columnIds={columnIds}
+      />
     </MiniAppTableRow>
   );
 }
@@ -149,6 +157,7 @@ export function AuditView({
   );
   const { items, error, loading, nextCursor, loadMore, refresh } =
     useRootPage(request);
+  const { columns, visibleColumnIds } = useMiniAppColumnSet(ROOT_AUDIT_COLUMNS);
   useWindowRefreshMenuItem({
     disabled: loading,
     onRefresh: refresh,
@@ -177,15 +186,20 @@ export function AuditView({
         <MiniAppStatus>Enter a full user or organization ID.</MiniAppStatus>
       )}
       {error && <MiniAppStatus tone="error">{error}</MiniAppStatus>}
-      <MiniAppTableFrame className="mini-app-table-frame--bleed mini-app-table-frame--edges">
-        <MiniAppTable aria-label="Audit events" columns={COLUMNS}>
+      <MiniAppTableFrame className={ROOT_TABLE_FRAME_CLASS_NAME.list}>
+        <MiniAppTable aria-label="Audit events" columns={columns}>
           {items.length === 0 ? (
-            <MiniAppTableEmptyRow colSpan={COLUMNS.length}>
+            <MiniAppTableEmptyRow colSpan={columns.length}>
               {loading ? "Loading audit events..." : "No audit events."}
             </MiniAppTableEmptyRow>
           ) : (
             items.map((event) => (
-              <AuditRow event={event} key={event.id} {...links} />
+              <AuditRow
+                columnIds={visibleColumnIds}
+                event={event}
+                key={event.id}
+                {...links}
+              />
             ))
           )}
         </MiniAppTable>
