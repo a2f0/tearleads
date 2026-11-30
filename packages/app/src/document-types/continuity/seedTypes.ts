@@ -13,6 +13,7 @@ export interface SeedContact {
   // Contact structured fields. Display name is DERIVED (nickname, else
   // "firstName lastName") — there is intentionally no displayName/email/phone.
   readonly fields: {
+    readonly birthday?: string;
     readonly firstName?: string;
     readonly lastName?: string;
     readonly nickname?: string;

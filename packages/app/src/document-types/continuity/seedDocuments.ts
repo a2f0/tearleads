@@ -48,6 +48,9 @@ function resolveSeedSlot(
   return definition;
 }
 
+// The pinned Continuity seed emits `dateIssued` on its birth_certificate
+// entry (and contains no eyeglass_prescription or vehicle entries). Map that
+// contract alias onto the normalized `issueDate` key.
 function resolveSeedFields(
   file: SeedFile,
 ): Readonly<Record<string, string>> | undefined {

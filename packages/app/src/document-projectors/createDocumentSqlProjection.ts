@@ -19,9 +19,17 @@ type ProjectionTable = SQLiteTable & { readonly localId: SQLiteColumn };
 export function createDocumentSqlProjection<Table extends ProjectionTable>(
   table: Table,
   toRow: (input: DocumentClientProjectionSaveInput) => Table["$inferInsert"],
+  options?: {
+    readonly requiredColumns?: ReadonlyArray<string> | undefined;
+  },
 ): DocumentClientProjectionDefinition {
+  const tableSchema = defineSqlTableSchema(table);
   return {
-    tables: [defineSqlTableSchema(table)],
+    tables: [
+      options?.requiredColumns
+        ? { ...tableSchema, requiredColumns: options.requiredColumns }
+        : tableSchema,
+    ],
     async save(input) {
       const row = toRow(input);
       await getSQLitePersistenceRuntime(input.execSql).runMutation(

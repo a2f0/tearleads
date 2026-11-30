@@ -18,21 +18,25 @@ const birthCertificateProjection = sqliteTable("birth_certificate_projection", {
 });
 
 export const birthCertificateClientProjection: DocumentClientProjectionDefinition =
-  createDocumentSqlProjection(birthCertificateProjection, (input) => {
-    const fields = readBirthCertificateFieldsFromRecord(
-      input.structuredFields,
-    ).fields;
-    return {
-      localId: input.localId,
-      documentId: input.documentId,
-      containerId: input.containerId,
-      certificateNumber: fields.certificateNumber,
-      fullName: fields.fullName,
-      dateOfBirth: fields.dateOfBirth,
-      placeOfBirth: fields.placeOfBirth,
-      parentNames: fields.parentNames,
-      issuingAuthority: fields.issuingAuthority,
-      issueDate: fields.issueDate,
-      updatedAt: input.updatedAt,
-    };
-  });
+  createDocumentSqlProjection(
+    birthCertificateProjection,
+    (input) => {
+      const fields = readBirthCertificateFieldsFromRecord(
+        input.structuredFields,
+      ).fields;
+      return {
+        localId: input.localId,
+        documentId: input.documentId,
+        containerId: input.containerId,
+        certificateNumber: fields.certificateNumber,
+        fullName: fields.fullName,
+        dateOfBirth: fields.dateOfBirth,
+        placeOfBirth: fields.placeOfBirth,
+        parentNames: fields.parentNames,
+        issuingAuthority: fields.issuingAuthority,
+        issueDate: fields.issueDate,
+        updatedAt: input.updatedAt,
+      };
+    },
+    { requiredColumns: ["issue_date"] },
+  );

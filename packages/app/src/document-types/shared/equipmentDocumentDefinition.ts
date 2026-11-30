@@ -13,8 +13,7 @@ import {
 } from "./documentFieldOptions";
 import {
   addDateOnlyFormatIssue,
-  addFormatIssue,
-  isValidDateOnly,
+  addDateOrderIssue,
   structuredFieldsProjector,
 } from "./documentFieldUtils";
 import {
@@ -71,18 +70,13 @@ export function readEquipmentFieldsFromRecord(
     "warrantyExpirationDate",
     fields.warrantyExpirationDate,
   );
-  if (
-    isValidDateOnly(fields.purchaseDate) &&
-    isValidDateOnly(fields.warrantyExpirationDate) &&
-    fields.warrantyExpirationDate < fields.purchaseDate
-  ) {
-    addFormatIssue(
-      issues,
-      "warrantyExpirationDate",
-      fields.warrantyExpirationDate,
+  addDateOrderIssue(issues, {
+    endDate: fields.warrantyExpirationDate,
+    endField: "warrantyExpirationDate",
+    message:
       "Expected a warranty expiration date on or after the purchase date.",
-    );
-  }
+    startDate: fields.purchaseDate,
+  });
   return { fields, issues };
 }
 

@@ -141,6 +141,7 @@ describe("app document search projectors exclude sensitive fields", () => {
     try {
       initializeStoredDocumentKind(doc, "contact");
       writeStoredDocumentFields(doc, "contact", {
+        birthday: "1906-12-09",
         encapsulationPublicKey: "mlkem768_raw_public_key_blob_xyz",
         firstName: "Grace",
         isSelf: "true",
@@ -164,6 +165,7 @@ describe("app document search projectors exclude sensitive fields", () => {
       expect(combined).toContain("Grace");
       expect(combined).toContain("Hopper");
       expect(combined).toContain("Admiral");
+      expect(combined).toContain("1906-12-09");
       expect(combined).toContain("grace@navy.example");
       expect(combined).not.toContain("mlkem768_raw_public_key_blob_xyz");
       expect(combined).not.toContain("usr_internal_998877");

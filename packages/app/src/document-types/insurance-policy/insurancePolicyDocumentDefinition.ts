@@ -12,6 +12,7 @@ import {
 } from "../shared/documentFieldOptions";
 import {
   addDateOnlyFormatIssue,
+  addDateOrderIssue,
   addFormatIssue,
   identifierEnding,
   structuredFieldsProjector,
@@ -120,24 +121,12 @@ export function readInsurancePolicyFields(
 
   addDateOnlyFormatIssue(issues, "effectiveDate", fields.effectiveDate);
   addDateOnlyFormatIssue(issues, "expirationDate", fields.expirationDate);
-  const datesValid = !issues.some(
-    (issue) =>
-      issue.field === "effectiveDate" || issue.field === "expirationDate",
-  );
-  // Both dates are YYYY-MM-DD here, so string order is calendar order.
-  if (
-    datesValid &&
-    fields.effectiveDate.length > 0 &&
-    fields.expirationDate.length > 0 &&
-    fields.expirationDate < fields.effectiveDate
-  ) {
-    addFormatIssue(
-      issues,
-      "expirationDate",
-      fields.expirationDate,
-      "Expected an expiration date on or after the effective date.",
-    );
-  }
+  addDateOrderIssue(issues, {
+    endDate: fields.expirationDate,
+    endField: "expirationDate",
+    message: "Expected an expiration date on or after the effective date.",
+    startDate: fields.effectiveDate,
+  });
   const rxBin = fields.rxBin.trim();
   if (rxBin.length > 0 && !RX_BIN_PATTERN.test(rxBin)) {
     addFormatIssue(issues, "rxBin", fields.rxBin, "Expected a 6-digit Rx BIN.");

@@ -6,8 +6,7 @@ import {
 import { EyeglassesIcon } from "../../components/icons/themedIcons";
 import {
   addDateOnlyFormatIssue,
-  addFormatIssue,
-  isValidDateOnly,
+  addDateOrderIssue,
   structuredFieldsProjector,
 } from "../shared/documentFieldUtils";
 import type { AppDocumentProjectorDefinition } from "../types";
@@ -44,18 +43,12 @@ export function readPrescriptionFields(
     if (type === "date") addDateOnlyFormatIssue(issues, key, value);
   }
   const { issueDate = "", expirationDate = "" } = fields;
-  if (
-    isValidDateOnly(issueDate) &&
-    isValidDateOnly(expirationDate) &&
-    expirationDate < issueDate
-  ) {
-    addFormatIssue(
-      issues,
-      "expirationDate",
-      expirationDate,
-      "Expected an expiration date on or after the issue date.",
-    );
-  }
+  addDateOrderIssue(issues, {
+    endDate: expirationDate,
+    endField: "expirationDate",
+    message: "Expected an expiration date on or after the issue date.",
+    startDate: issueDate,
+  });
   return { fields, issues };
 }
 
