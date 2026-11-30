@@ -47,6 +47,12 @@ type ContainerContentsStorePrimeDocumentRuntime = ReturnType<
 >;
 type SyncContainerMetadata = typeof syncContainerMetadataState;
 
+/**
+ * Folders whose metadata syncs at once: as many requests as the document
+ * lanes and the destination prefetch keep in flight.
+ */
+const METADATA_SYNC_CONCURRENCY = 4;
+
 function requestContainerContentsStoreSync(
   state: ContainerContentsStoreSyncState,
 ) {
@@ -321,12 +327,34 @@ async function syncEveryContainerMetadata(
     if (!isCurrent()) return false;
     state.owedMetadataReadsRestored = true;
   }
-  for (const containerState of Array.from(state.containersById.values())) {
-    if (input.isCreatePending(containerState.container.id)) continue;
-    await syncSingleContainerMetadata({ ...input, containerState });
-    if (!isCurrent()) return false;
-  }
-  return true;
+  const pending = Array.from(state.containersById.values()).filter(
+    (containerState) => !input.isCreatePending(containerState.container.id),
+  );
+  // Folders' metadata documents are independent, so their syncs share the
+  // network instead of each waiting for the one before. The first failure
+  // stops new syncs; those in flight settle before it is rethrown.
+  let failure: { readonly error: unknown } | undefined;
+  const syncNext = async (): Promise<void> => {
+    for (
+      let containerState = pending.shift();
+      containerState !== undefined && !failure && isCurrent();
+      containerState = pending.shift()
+    ) {
+      try {
+        await syncSingleContainerMetadata({ ...input, containerState });
+      } catch (error) {
+        failure ??= { error };
+      }
+    }
+  };
+  await Promise.all(
+    Array.from(
+      { length: Math.min(METADATA_SYNC_CONCURRENCY, pending.length) },
+      syncNext,
+    ),
+  );
+  if (failure) throw failure.error;
+  return isCurrent();
 }
 
 /**

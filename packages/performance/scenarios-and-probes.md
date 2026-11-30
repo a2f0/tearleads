@@ -180,7 +180,15 @@ When the probe was added, on 2026-11-29 at `8d41f6ac7`, a 54-folder pull made
 176 requests, 136 of them in series and at most 4 at once, with no latency
 and with 300 ms alike; a 200-folder pull with no latency made 623 and 476.
 With `--latency-ms 300` the 54-folder pull took 57.5 seconds, close to what
-the production account above took.
+the production account above took. Each folder's metadata then synced after
+the one before it: two requests a folder, 108 of the 136 in series.
+
+Since 2026-11-30 the SDK syncs four folders' metadata at once. The 54-folder
+pull makes 179 requests, 56 in series and at most 5 at once, and takes 22
+seconds at 300 ms; the 200-folder pull with no latency makes 626, 176 in
+series. The three more requests are folders read again because their listing
+landed while they were being read. The pull still makes three requests for
+each folder, none of them batched.
 
 `serialRequests` is read from when requests overlapped, not from which one
 waited for which, so two unrelated requests that happen not to overlap count
