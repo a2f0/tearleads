@@ -15,7 +15,7 @@ const fields: BirthCertificateDocumentFields = {
   placeOfBirth: "Aurelia, Utopia",
   parentNames: "Rosa María Reyes",
   issuingAuthority: "Aurelia Civil Registry",
-  dateIssued: "1991-03-20",
+  issueDate: "1991-03-20",
 };
 
 test("read mode shows every birth certificate field without inputs", () => {
@@ -53,7 +53,7 @@ test("editing changes only the selected field and uses date controls", () => {
     { dateOfBirth: "1991-03-15" },
   ]);
   expect(
-    (view.getByLabelText("Birth certificate date issued") as HTMLInputElement)
+    (view.getByLabelText("Birth certificate issue date") as HTMLInputElement)
       .type,
   ).toBe("date");
 });

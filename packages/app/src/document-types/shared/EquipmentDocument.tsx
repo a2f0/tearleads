@@ -37,10 +37,12 @@ interface EquipmentFieldInputIds {
   equipmentType: string;
   make: string;
   model: string;
+  purchaseDate: string;
   serialNumber: string;
+  warrantyExpirationDate: string;
 }
 
-export function EquipmentFields(params: {
+interface EquipmentFieldsProps {
   // The capitalized kind name that prefixes every control's accessible name,
   // e.g. "Tool" → "Tool make".
   ariaLabelPrefix: string;
@@ -51,17 +53,95 @@ export function EquipmentFields(params: {
   onChange: (patch: Partial<EquipmentDocumentFields>) => void;
   ready: boolean;
   typeOptions: ReadonlyArray<DocumentFieldOption>;
-}) {
+}
+
+const EQUIPMENT_EDIT_INPUTS = [
+  {
+    key: "make",
+    label: "Make",
+    ariaSuffix: "make",
+    placeholder: "Bosch",
+  },
+  {
+    key: "model",
+    label: "Model",
+    ariaSuffix: "model",
+    placeholder: "SHPM88Z75N",
+  },
+  {
+    key: "serialNumber",
+    label: "Serial Number",
+    ariaSuffix: "serial number",
+    placeholder: "FD9912345678",
+  },
+  {
+    key: "purchaseDate",
+    label: "Purchase Date",
+    ariaSuffix: "purchase date",
+    type: "date",
+  },
+  {
+    key: "warrantyExpirationDate",
+    label: "Warranty Expiration",
+    ariaSuffix: "warranty expiration",
+    type: "date",
+  },
+] as const;
+
+function EquipmentEditFields(params: Omit<EquipmentFieldsProps, "isEditing">) {
   const {
     ariaLabelPrefix,
     disabled = false,
     fields,
     inputIds,
-    isEditing,
     onChange,
     ready,
     typeOptions,
   } = params;
+
+  return (
+    <StructuredDocumentFields>
+      <StructuredDocumentField inputId={inputIds.equipmentType} label="Type">
+        <DocumentFieldOptionSelect
+          ariaLabel={`${ariaLabelPrefix} type`}
+          disabled={disabled}
+          id={inputIds.equipmentType}
+          onChange={(value) => onChange({ equipmentType: value })}
+          options={typeOptions}
+          placeholder={ready ? "Select a type" : "Loading..."}
+          value={fields.equipmentType}
+        />
+      </StructuredDocumentField>
+      {EQUIPMENT_EDIT_INPUTS.map((field) => (
+        <StructuredDocumentField
+          key={field.key}
+          inputId={inputIds[field.key]}
+          label={field.label}
+        >
+          <input
+            id={inputIds[field.key]}
+            aria-label={`${ariaLabelPrefix} ${field.ariaSuffix}`}
+            type={"type" in field ? field.type : "text"}
+            value={fields[field.key]}
+            onChange={(event) => onChange({ [field.key]: event.target.value })}
+            placeholder={
+              "placeholder" in field
+                ? ready
+                  ? field.placeholder
+                  : "Loading..."
+                : undefined
+            }
+            disabled={disabled}
+            autoComplete="off"
+          />
+        </StructuredDocumentField>
+      ))}
+    </StructuredDocumentFields>
+  );
+}
+
+export function EquipmentFields(params: EquipmentFieldsProps) {
+  const { fields, isEditing, typeOptions } = params;
   const typeLabel = getDocumentFieldOptionLabel(
     typeOptions,
     fields.equipmentType,
@@ -79,62 +159,17 @@ export function EquipmentFields(params: {
           { label: "Make", value: fields.make },
           { label: "Model", value: fields.model },
           { label: "Serial Number", value: fields.serialNumber },
+          { label: "Purchase Date", value: fields.purchaseDate },
+          {
+            label: "Warranty Expiration",
+            value: fields.warrantyExpirationDate,
+          },
         ]}
       />
     );
   }
 
-  return (
-    <StructuredDocumentFields>
-      <StructuredDocumentField inputId={inputIds.equipmentType} label="Type">
-        <DocumentFieldOptionSelect
-          ariaLabel={`${ariaLabelPrefix} type`}
-          disabled={disabled}
-          id={inputIds.equipmentType}
-          onChange={(value) => onChange({ equipmentType: value })}
-          options={typeOptions}
-          placeholder={ready ? "Select a type" : "Loading..."}
-          value={fields.equipmentType}
-        />
-      </StructuredDocumentField>
-      <StructuredDocumentField inputId={inputIds.make} label="Make">
-        <input
-          id={inputIds.make}
-          aria-label={`${ariaLabelPrefix} make`}
-          value={fields.make}
-          onChange={(event) => onChange({ make: event.target.value })}
-          placeholder={ready ? "Bosch" : "Loading..."}
-          disabled={disabled}
-          autoComplete="off"
-        />
-      </StructuredDocumentField>
-      <StructuredDocumentField inputId={inputIds.model} label="Model">
-        <input
-          id={inputIds.model}
-          aria-label={`${ariaLabelPrefix} model`}
-          value={fields.model}
-          onChange={(event) => onChange({ model: event.target.value })}
-          placeholder={ready ? "SHPM88Z75N" : "Loading..."}
-          disabled={disabled}
-          autoComplete="off"
-        />
-      </StructuredDocumentField>
-      <StructuredDocumentField
-        inputId={inputIds.serialNumber}
-        label="Serial Number"
-      >
-        <input
-          id={inputIds.serialNumber}
-          aria-label={`${ariaLabelPrefix} serial number`}
-          value={fields.serialNumber}
-          onChange={(event) => onChange({ serialNumber: event.target.value })}
-          placeholder={ready ? "FD9912345678" : "Loading..."}
-          disabled={disabled}
-          autoComplete="off"
-        />
-      </StructuredDocumentField>
-    </StructuredDocumentFields>
-  );
+  return <EquipmentEditFields {...params} />;
 }
 
 export function EquipmentDocumentFieldsPane(params: {
@@ -196,7 +231,9 @@ function EquipmentDocument(params: EquipmentDocumentProps) {
     equipmentType: useId(),
     make: useId(),
     model: useId(),
+    purchaseDate: useId(),
     serialNumber: useId(),
+    warrantyExpirationDate: useId(),
   };
   return (
     <StructuredDocument

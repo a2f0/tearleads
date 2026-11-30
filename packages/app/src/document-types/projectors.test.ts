@@ -139,6 +139,7 @@ test("contact fields are stored as a structured document", async () => {
 
   initializeStoredDocumentKind(doc, "contact");
   writeStoredDocumentFields(doc, "contact", {
+    birthday: "1815-12-10",
     encapsulationPublicKey: "enc-pub",
     firstName: "Ada",
     isSelf: "1",
@@ -149,6 +150,7 @@ test("contact fields are stored as a structured document", async () => {
 
   expect(readContactDocument(doc)).toEqual({
     fields: {
+      birthday: "1815-12-10",
       encapsulationPublicKey: "enc-pub",
       firstName: "Ada",
       isSelf: "1",

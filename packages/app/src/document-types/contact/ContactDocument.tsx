@@ -22,6 +22,7 @@ function toContactFieldValues(
   fields: ReturnType<typeof readContactFields>,
 ): ContactFieldValues {
   return {
+    birthday: fields.birthday,
     firstName: fields.firstName,
     lastName: fields.lastName,
     nickname: fields.nickname,

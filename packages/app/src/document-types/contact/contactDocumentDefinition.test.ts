@@ -29,6 +29,7 @@ for (const rows of [
     expect(projected.title).toBe("Countess");
     expect(projected.fieldValidationIssues).toEqual([]);
     expect(projected.structuredFields).toEqual({
+      birthday: "",
       firstName: "Ada",
       lastName: "",
       nickname: "Countess",
@@ -38,3 +39,22 @@ for (const rows of [
     });
   });
 }
+
+test("contact birthday validates calendar dates", () => {
+  const project = contactDocumentProjectorDefinition.project;
+  if (!project) throw new Error("Missing contact projector");
+  expect(
+    project({
+      documentKind: "contact",
+      structuredFields: { birthday: "1815-12-10", firstName: "Ada" },
+      text: "",
+    }).fieldValidationIssues,
+  ).toEqual([]);
+  expect(
+    project({
+      documentKind: "contact",
+      structuredFields: { birthday: "2023-02-29", firstName: "Ada" },
+      text: "",
+    }).fieldValidationIssues.map((issue) => issue.field),
+  ).toEqual(["birthday"]);
+});

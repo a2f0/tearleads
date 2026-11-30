@@ -9,6 +9,7 @@ import type {
 afterEach(cleanup);
 
 const values: ContactFieldValues = {
+  birthday: "1815-12-10",
   firstName: "Ada",
   lastName: "Lovelace",
   nickname: "Countess",
@@ -65,6 +66,7 @@ test("read mode with no filled-in fields says so", () => {
       isEditing={false}
       onFieldCommit={() => undefined}
       values={{
+        birthday: "",
         firstName: "",
         lastName: " ",
         nickname: "",
@@ -147,4 +149,23 @@ test("edit mode does not commit when a field is left unchanged on blur", () => {
   fireEvent.blur(nicknameInput);
 
   expect(commits).toEqual([]);
+});
+
+test("edit mode renders birthday with a date input and commits changes on blur", () => {
+  const commits: Array<{ key: ContactFieldKey; value: string }> = [];
+  const view = render(
+    <ContactFields
+      isEditing={true}
+      onFieldCommit={(key, value) => commits.push({ key, value })}
+      values={values}
+    />,
+  );
+
+  const birthdayInput = view.getByLabelText("Birthday") as HTMLInputElement;
+  expect(birthdayInput.type).toBe("date");
+  expect(birthdayInput.value).toBe("1815-12-10");
+  fireEvent.change(birthdayInput, { target: { value: "1815-12-11" } });
+  fireEvent.blur(birthdayInput);
+
+  expect(commits).toEqual([{ key: "birthday", value: "1815-12-11" }]);
 });

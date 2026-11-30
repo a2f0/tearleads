@@ -37,6 +37,9 @@ test("snapshot equality observes hydration, sync identity and every row field", 
     false,
   );
   expect(sameContactEntry(entry, { ...entry, syncing: true })).toBe(false);
+  expect(sameContactEntry(entry, { ...entry, birthday: "1990-05-12" })).toBe(
+    false,
+  );
   const hydrated = { ...entry, rows: [row] };
   expect(
     sameContactEntry(hydrated, {

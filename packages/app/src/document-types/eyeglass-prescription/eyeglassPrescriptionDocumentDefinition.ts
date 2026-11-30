@@ -6,6 +6,8 @@ import {
 import { EyeglassesIcon } from "../../components/icons/themedIcons";
 import {
   addDateOnlyFormatIssue,
+  addFormatIssue,
+  isValidDateOnly,
   structuredFieldsProjector,
 } from "../shared/documentFieldUtils";
 import type { AppDocumentProjectorDefinition } from "../types";
@@ -16,7 +18,7 @@ export const EYEGLASS_PRESCRIPTION_DOCUMENT_KIND =
 export const PRESCRIPTION_FIELDS = [
   { key: "patientName", label: "Patient Name", type: "text" },
   { key: "prescriber", label: "Prescriber", type: "text" },
-  { key: "dateIssued", label: "Date Issued", type: "date" },
+  { key: "issueDate", label: "Issue Date", type: "date" },
   { key: "expirationDate", label: "Expiration Date", type: "date" },
   { key: "rightSphere", label: "Right (OD) Sphere", type: "text" },
   { key: "rightCylinder", label: "Right (OD) Cylinder", type: "text" },
@@ -41,6 +43,19 @@ export function readPrescriptionFields(
     fields[key] = value;
     if (type === "date") addDateOnlyFormatIssue(issues, key, value);
   }
+  const { issueDate = "", expirationDate = "" } = fields;
+  if (
+    isValidDateOnly(issueDate) &&
+    isValidDateOnly(expirationDate) &&
+    expirationDate < issueDate
+  ) {
+    addFormatIssue(
+      issues,
+      "expirationDate",
+      expirationDate,
+      "Expected an expiration date on or after the issue date.",
+    );
+  }
   return { fields, issues };
 }
 
@@ -54,8 +69,8 @@ export const eyeglassPrescriptionDocumentProjectorDefinition: AppDocumentProject
     label: "eyeglass prescription",
     project: structuredFieldsProjector(
       readPrescriptionFields,
-      ({ patientName, dateIssued }) => {
-        const detail = [patientName?.trim(), dateIssued?.trim()]
+      ({ patientName, issueDate }) => {
+        const detail = [patientName?.trim(), issueDate?.trim()]
           .filter(Boolean)
           .join(" · ");
         return detail ? `Eyeglass Prescription ${detail}` : untitledTitle;

@@ -29,7 +29,7 @@ const FIELDS: ReadonlyArray<{
   { key: "parentNames", label: "Parent Names", type: "text" },
   { key: "certificateNumber", label: "Certificate Number", type: "text" },
   { key: "issuingAuthority", label: "Issuing Authority", type: "text" },
-  { key: "dateIssued", label: "Date Issued", type: "date" },
+  { key: "issueDate", label: "Issue Date", type: "date" },
 ];
 
 export function BirthCertificateFields(params: {

@@ -13,7 +13,7 @@ const birthCertificateProjection = sqliteTable("birth_certificate_projection", {
   placeOfBirth: text("place_of_birth").notNull().default(""),
   parentNames: text("parent_names").notNull().default(""),
   issuingAuthority: text("issuing_authority").notNull().default(""),
-  dateIssued: text("date_issued").notNull().default(""),
+  issueDate: text("issue_date").notNull().default(""),
   updatedAt: text("updated_at").notNull(),
 });
 
@@ -32,7 +32,7 @@ export const birthCertificateClientProjection: DocumentClientProjectionDefinitio
       placeOfBirth: fields.placeOfBirth,
       parentNames: fields.parentNames,
       issuingAuthority: fields.issuingAuthority,
-      dateIssued: fields.dateIssued,
+      issueDate: fields.issueDate,
       updatedAt: input.updatedAt,
     };
   });

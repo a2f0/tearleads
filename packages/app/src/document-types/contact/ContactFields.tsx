@@ -73,6 +73,7 @@ function ContactEditFieldRow({
       <MiniAppInput
         id={inputId}
         aria-label={descriptor.label}
+        type={descriptor.type}
         value={localValue}
         onChange={(event) => setLocalValue(event.target.value)}
         onBlur={commitOnBlur}

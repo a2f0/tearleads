@@ -17,7 +17,7 @@ test("birth certificate fields survive a Loro snapshot and project a human title
     placeOfBirth: "Aurelia, Utopia",
     parentNames: "Rosa María Reyes",
     issuingAuthority: "Aurelia Civil Registry, Utopia",
-    dateIssued: "1991-03-20",
+    issueDate: "1991-03-20",
   };
   initializeStoredDocumentKind(
     document,
@@ -67,14 +67,14 @@ test("birth and issue dates must be real calendar dates while empty fields are a
   expect(
     readBirthCertificateFieldsFromRecord({
       dateOfBirth: "2024-02-29",
-      dateIssued: "2024-03-01",
+      issueDate: "2024-03-01",
     }).issues,
   ).toEqual([]);
   expect(
     readBirthCertificateFieldsFromRecord({
       dateOfBirth: "2023-02-29",
-      dateIssued: "2024-13-01",
+      issueDate: "2024-13-01",
       fullName: 42,
     }).issues.map((issue) => issue.field),
-  ).toEqual(["fullName", "dateOfBirth", "dateIssued"]);
+  ).toEqual(["fullName", "dateOfBirth", "issueDate"]);
 });

@@ -48,6 +48,21 @@ function resolveSeedSlot(
   return definition;
 }
 
+function resolveSeedFields(
+  file: SeedFile,
+): Readonly<Record<string, string>> | undefined {
+  if (
+    file.kind !== "birth_certificate" ||
+    !file.fields ||
+    !("dateIssued" in file.fields) ||
+    "issueDate" in file.fields
+  ) {
+    return file.fields;
+  }
+  const { dateIssued, ...rest } = file.fields;
+  return { ...rest, issueDate: dateIssued };
+}
+
 export interface SeedDocument {
   key: string;
   kind: StoredDocumentKind;
@@ -80,7 +95,7 @@ export function continuityDocuments(spec: SeedSpec): SeedDocument[] {
       return {
         key: `file/${index}`,
         kind: file.kind,
-        fields: file.fields,
+        fields: resolveSeedFields(file),
         // Tracker readings carry a measurement time; passcode rows do not.
         rows: TRACKER_KINDS.has(file.kind)
           ? file.rows?.map(seedTrackerRow)
