@@ -64,12 +64,44 @@ describe("restoreKeepass.sh", () => {
     expect(stdout.at(-1)).toEndWith("[--trace] [--name=-old]");
   });
 
+  test("uses a saved identity with --identity instead of --key-stdin", () => {
+    const spaced = run(
+      "staging",
+      "My Vault.kdbx",
+      "--identity",
+      "Work Vault",
+      "--name",
+      "Vault",
+    );
+    expect(spaced.code).toBe(0);
+    expect(spaced.stdout).toEqual([
+      ...setup,
+      `bun [run] [tearleads] [restore-keepass] [${caller}/My Vault.kdbx] [--env] [staging] [--identity=Work Vault] [--trace] [--name=Vault]`,
+    ]);
+
+    const inline = run("prod", "My Vault.kdbx", "--identity=abcdef123456");
+    expect(inline.code).toBe(0);
+    expect(inline.stdout.at(-1)).toBe(
+      `bun [run] [tearleads] [restore-keepass] [${caller}/My Vault.kdbx] [--env] [production] [--identity=abcdef123456] [--trace]`,
+    );
+  });
+
   test.each([
     [["qa", "My Vault.kdbx"], "Usage: scripts/dev/restoreKeepass.sh"],
     [["staging"], "Usage: scripts/dev/restoreKeepass.sh"],
     [["staging", "missing.kdbx"], "Cannot read"],
     [["staging", "My Vault.kdbx", "--key-file"], "--key-file needs a value."],
     [["staging", "My Vault.kdbx", "--name"], "--name needs a value."],
+    [["staging", "My Vault.kdbx", "--identity"], "--identity needs a value."],
+    [
+      ["staging", "My Vault.kdbx", "--identity", "   "],
+      "--identity needs a value.",
+    ],
+    [["staging", "My Vault.kdbx", "--identity="], "--identity needs a value."],
+    [
+      ["staging", "My Vault.kdbx", "--identity", "a", "--identity", "b"],
+      "Use --identity only once.",
+    ],
     [["staging", "My Vault.kdbx", "--key-file", "nope.keyx"], "Cannot read"],
     [["staging", "My Vault.kdbx", "--key-file=nope.keyx"], "Cannot read"],
     [["staging", "My Vault.kdbx", "--env", "prod"], "--env does not apply"],
@@ -80,7 +112,7 @@ describe("restoreKeepass.sh", () => {
     ],
     [
       ["staging", "My Vault.kdbx", "--key-stdin"],
-      "--key-stdin does not apply: the script always passes it.",
+      "--key-stdin does not apply: it is the default unless --identity is given.",
     ],
     [["staging", "My Vault.kdbx", "--nmae", "Vault"], "Unknown option --nmae"],
     [["staging", "My Vault.kdbx", "extra"], "Unknown option extra"],

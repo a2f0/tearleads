@@ -66,8 +66,14 @@ export interface CommandInput {
   readonly context: CliContext;
   /** `--ephemeral`: use no local data, and leave none. */
   readonly ephemeral?: boolean;
+  /** Saved identity selector (fingerprint prefix or label). */
+  readonly identity?: string | undefined;
   readonly keyFromStdin?: boolean;
   readonly keepass?: KeepassRestoreOptions | undefined;
+  /** `--label`: optional local label when saving an identity. */
+  readonly label?: string | undefined;
+  /** `logout --all`: remove every saved identity for the target. */
+  readonly logoutAll?: boolean;
   readonly matrixSecrets?: MatrixSecretsRestoreOptions | undefined;
   readonly organizationId: string | undefined;
   /** `seed --roster`: also seed the dataset's groups and their members. */

@@ -15,7 +15,7 @@ import {
   prepareContinuityAttachments,
 } from "app/continuity";
 import { runCli } from "./cli";
-import { testContext } from "./cli.testUtils";
+import { saveTestIdentity, testContext } from "./cli.testUtils";
 import { loadFolderTree } from "./folderTree";
 import { registerCliTestAccount } from "./registerCliAccount.testUtils";
 import { resolveSeedAccount, seedLocalId } from "./seedAccount";
@@ -83,7 +83,7 @@ async function startApi(failUpload: () => boolean, failCreate: () => boolean) {
   const apiBaseUrl = server.url.origin;
   const { seedPhrase } = await registerCliTestAccount(apiBaseUrl);
   const { context, keyStore, output } = testContext({ apiBaseUrl });
-  await keyStore.save("staging", seedPhrase);
+  await saveTestIdentity(keyStore, "staging", seedPhrase);
   return {
     device: { apiBaseUrl, recoveryKey: seedPhrase },
     output,

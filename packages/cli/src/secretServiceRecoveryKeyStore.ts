@@ -1,7 +1,9 @@
 import {
+  IDENTITIES_SERVICE,
   PROBE_PASSWORD,
   RECOVERY_KEY_SERVICE,
   type RecoveryKeyStore,
+  recoveryKeyAccount,
 } from "./recoveryKeyStore";
 import type { TargetName } from "./targets";
 
@@ -27,6 +29,77 @@ function describeFailure(error: unknown, secret?: string): string {
   return text.replace(/\s+/gu, " ").trim();
 }
 
+async function attempt<T>(
+  failure: string,
+  work: () => Promise<T>,
+  secret?: string,
+): Promise<T> {
+  try {
+    return await work();
+  } catch (error) {
+    throw new Error(
+      `Could not ${failure} (${describeFailure(error, secret)}). ${UNLOCK_HINT}.`,
+    );
+  }
+}
+
+/** Throws unless the keyring takes a write, so an empty answer is true. */
+async function confirmUnlocked(
+  secrets: SecretsApi,
+  target: TargetName,
+  failure: string,
+): Promise<void> {
+  const probe: SecretItem = {
+    name: `${target}.probe`,
+    service: RECOVERY_KEY_SERVICE,
+  };
+  await attempt(`${failure}, which refused a test write`, () =>
+    secrets.set({ ...probe, value: PROBE_PASSWORD }),
+  );
+  await attempt(failure, () => secrets.delete(probe));
+}
+
+async function readKeyringItem(
+  secrets: SecretsApi,
+  target: TargetName,
+  item: SecretItem,
+  noun: string,
+): Promise<string | null> {
+  const failure = `read ${noun} from the keyring`;
+  const value = await attempt(failure, () => secrets.get(item));
+  if (value === null) await confirmUnlocked(secrets, target, failure);
+  return value;
+}
+
+async function removeKeyringItem(
+  secrets: SecretsApi,
+  target: TargetName,
+  item: SecretItem,
+  noun: string,
+): Promise<boolean> {
+  const failure = `remove ${noun} from the keyring`;
+  const removed = await attempt(failure, () => secrets.delete(item));
+  if (!removed) await confirmUnlocked(secrets, target, failure);
+  return removed;
+}
+
+async function saveKeyringItem(
+  secrets: SecretsApi,
+  item: SecretItem,
+  value: string,
+  noun: string,
+  redactSecret?: string,
+): Promise<void> {
+  const failure = `save ${noun} in the keyring`;
+  await attempt(failure, () => secrets.set({ ...item, value }), redactSecret);
+  const saved = await attempt(failure, () => secrets.get(item));
+  if (saved !== value) {
+    throw new Error(
+      `Could not ${failure}: the keyring accepted it, but it did not read back.`,
+    );
+  }
+}
+
 /**
  * The Linux desktop keyring, through the Secret Service (`Bun.secrets` over
  * libsecret). A locked keyring that cannot prompt answers a lookup with
@@ -36,65 +109,73 @@ function describeFailure(error: unknown, secret?: string): string {
 export function createSecretServiceRecoveryKeyStore(
   secrets: SecretsApi = Bun.secrets,
 ): RecoveryKeyStore {
-  const item = (target: TargetName): SecretItem => ({
-    name: target,
-    service: RECOVERY_KEY_SERVICE,
-  });
-
-  async function attempt<T>(
-    failure: string,
-    work: () => Promise<T>,
-    secret?: string,
-  ): Promise<T> {
-    try {
-      return await work();
-    } catch (error) {
-      throw new Error(
-        `Could not ${failure} (${describeFailure(error, secret)}). ${UNLOCK_HINT}.`,
-      );
-    }
-  }
-
-  /** Throws unless the keyring takes a write, so an empty answer is true. */
-  async function confirmUnlocked(target: TargetName, failure: string) {
-    const probe = { ...item(target), name: `${target}.probe` };
-    await attempt(`${failure}, which refused a test write`, () =>
-      secrets.set({ ...probe, value: PROBE_PASSWORD }),
-    );
-    await attempt(failure, () => secrets.delete(probe));
-  }
-
   return {
     label: "the keyring",
-    async read(target) {
-      const failure = "read the recovery key from the keyring";
-      const recoveryKey = await attempt(failure, () =>
-        secrets.get(item(target)),
+    async read(target, signingFingerprint) {
+      return readKeyringItem(
+        secrets,
+        target,
+        {
+          name: recoveryKeyAccount(target, signingFingerprint),
+          service: RECOVERY_KEY_SERVICE,
+        },
+        "the recovery key",
       );
-      if (recoveryKey === null) await confirmUnlocked(target, failure);
-      return recoveryKey;
     },
-    async remove(target) {
-      const failure = "remove the recovery key from the keyring";
-      const removed = await attempt(failure, () =>
-        secrets.delete(item(target)),
+    async readIndex(target) {
+      return readKeyringItem(
+        secrets,
+        target,
+        { name: target, service: IDENTITIES_SERVICE },
+        "the saved identities",
       );
-      if (!removed) await confirmUnlocked(target, failure);
-      return removed;
     },
-    async save(target, recoveryKey) {
-      const failure = "save the recovery key in the keyring";
-      await attempt(
-        failure,
-        () => secrets.set({ ...item(target), value: recoveryKey }),
+    async remove(target, signingFingerprint) {
+      return removeKeyringItem(
+        secrets,
+        target,
+        {
+          name: recoveryKeyAccount(target, signingFingerprint),
+          service: RECOVERY_KEY_SERVICE,
+        },
+        "the recovery key",
+      );
+    },
+    async removeIndex(target) {
+      return removeKeyringItem(
+        secrets,
+        target,
+        { name: target, service: IDENTITIES_SERVICE },
+        "the saved identities",
+      );
+    },
+    async removeLegacy(target) {
+      return removeKeyringItem(
+        secrets,
+        target,
+        { name: target, service: RECOVERY_KEY_SERVICE },
+        "the legacy recovery key",
+      );
+    },
+    async save(target, signingFingerprint, recoveryKey) {
+      return saveKeyringItem(
+        secrets,
+        {
+          name: recoveryKeyAccount(target, signingFingerprint),
+          service: RECOVERY_KEY_SERVICE,
+        },
+        recoveryKey,
+        "the recovery key",
         recoveryKey,
       );
-      const saved = await attempt(failure, () => secrets.get(item(target)));
-      if (saved !== recoveryKey) {
-        throw new Error(
-          `Could not ${failure}: the keyring accepted it, but it did not read back.`,
-        );
-      }
+    },
+    async saveIndex(target, value) {
+      return saveKeyringItem(
+        secrets,
+        { name: target, service: IDENTITIES_SERVICE },
+        value,
+        "the saved identities",
+      );
     },
   };
 }

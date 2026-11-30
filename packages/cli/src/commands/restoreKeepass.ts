@@ -13,7 +13,7 @@ import { plural } from "../plural";
 import { printable } from "../printable";
 import { createRestoreFolders, partialRestoreError } from "../restoreFolders";
 import { resolveSeedAccount } from "../seedAccount";
-import { apiLabel, requireRecoveryKey, withRecoveryKey } from "./account";
+import { apiLabel, requireCredential, withCredential } from "./account";
 
 // KeePass key files are small (XML, 32 or 64 bytes, or any file hashed whole).
 const KEY_FILE_MAX_BYTES = 1024 * 1024;
@@ -112,7 +112,7 @@ export async function restoreKeepass(input: CommandInput): Promise<void> {
     );
   }
   // Ask for the vault's password only once the restore can sign in.
-  const recoveryKey = await requireRecoveryKey(input);
+  const credential = await requireCredential(input);
   const bytes = await readLocalFile(
     options.file,
     "KeePass database",
@@ -126,9 +126,9 @@ export async function restoreKeepass(input: CommandInput): Promise<void> {
   const database = await tracer.span("decrypt KeePass database", () =>
     readKeepassDatabase(bytes, { keyFile, password }),
   );
-  const result = await withRecoveryKey(
+  const result = await withCredential(
     input,
-    recoveryKey,
+    credential,
     async (session) => {
       const { folders, rootId, signingPrivateKey } = await resolveSeedAccount(
         session,

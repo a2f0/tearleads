@@ -1,10 +1,8 @@
 import { chmodSync, lstatSync, mkdirSync, readdirSync } from "node:fs";
 import { isAbsolute, join } from "node:path";
+import { isSigningFingerprint } from "../signingFingerprint";
 import type { TargetName } from "../targets";
 import { errorCode } from "./errorCode";
-
-/** A signing fingerprint: the SHA-256 of a signing public key, in hex. */
-const SIGNING_FINGERPRINT = /^[0-9a-f]{64}$/u;
 
 interface DataDirEnvironment {
   readonly env: Readonly<Record<string, string | undefined>>;
@@ -61,7 +59,7 @@ export function storeLocation(
   target: TargetName,
   signingFingerprint: string,
 ): StoreLocation {
-  if (!SIGNING_FINGERPRINT.test(signingFingerprint)) {
+  if (!isSigningFingerprint(signingFingerprint)) {
     throw new Error("A store is named for a signing fingerprint.");
   }
   const directory = join(targetDirectory(dataDir, target), signingFingerprint);
@@ -126,7 +124,7 @@ export function listStores(
     }
     return readdirSync(directory, { withFileTypes: true })
       .filter(
-        (entry) => entry.isDirectory() && SIGNING_FINGERPRINT.test(entry.name),
+        (entry) => entry.isDirectory() && isSigningFingerprint(entry.name),
       )
       .map((entry) => entry.name)
       .sort()

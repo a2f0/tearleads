@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { initializeApiDatabase, routeApp } from "@tearleads/api/test-runtime";
 import { runCli } from "./cli";
-import { testContext } from "./cli.testUtils";
+import { saveTestIdentity, testContext } from "./cli.testUtils";
 import { registerCliTestAccount } from "./registerCliAccount.testUtils";
 import { onFreshDevice } from "./seedDevice.testUtils";
 
@@ -46,7 +46,7 @@ test("a seed retry never reuploads a bound avatar whose bytes cannot be download
     const { seedPhrase, rootContainerId } =
       await registerCliTestAccount(apiBaseUrl);
     const { context, keyStore } = testContext({ apiBaseUrl });
-    await keyStore.save("staging", seedPhrase);
+    await saveTestIdentity(keyStore, "staging", seedPhrase);
     const seed = () => runCli(["seed", "--env", "staging"], context);
     interruptBirth = true;
     expect(await seed()).toBe(1);

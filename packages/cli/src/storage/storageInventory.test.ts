@@ -11,6 +11,7 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
+  clearIdentityStore,
   clearStores,
   removeStoreContents,
   summarizeStores,
@@ -182,4 +183,45 @@ test("a store another command is using is not cleared", async () => {
   }
   expect(await clearStores(dataDir, "production")).toBe(1);
   expect(existsSync(directory)).toBe(false);
+});
+
+test("clearIdentityStore removes only the chosen identity and keeps sibling stores", async () => {
+  const dataDir = temporaryDirectory();
+  const dirA = writeStore(dataDir, FINGERPRINT_A, ["blob"]);
+  const dirB = writeStore(dataDir, FINGERPRINT_B, ["other"]);
+
+  expect(await clearIdentityStore(dataDir, "production", FINGERPRINT_A)).toBe(
+    true,
+  );
+  expect(existsSync(dirA)).toBe(false);
+  expect(existsSync(dirB)).toBe(true);
+  // Clearing an already absent store returns false without touching siblings.
+  expect(await clearIdentityStore(dataDir, "production", FINGERPRINT_A)).toBe(
+    false,
+  );
+  expect(await clearIdentityStore(dataDir, "production", FINGERPRINT_B)).toBe(
+    true,
+  );
+  expect(existsSync(targetDirectory(dataDir, "production"))).toBe(false);
+});
+
+test("clearIdentityStore refuses symlinked target directories and ignores symlinked identity paths", async () => {
+  const dataDir = temporaryDirectory();
+  const outside = temporaryDirectory();
+  writeFileSync(join(outside, "keep.txt"), "keep");
+  const production = targetDirectory(dataDir, "production");
+  mkdirSync(production, { recursive: true });
+  symlinkSync(outside, join(production, FINGERPRINT_A));
+
+  expect(await clearIdentityStore(dataDir, "production", FINGERPRINT_A)).toBe(
+    false,
+  );
+  expect(existsSync(join(outside, "keep.txt"))).toBe(true);
+
+  symlinkSync(outside, targetDirectory(dataDir, "staging"));
+  await expect(
+    clearIdentityStore(dataDir, "staging", FINGERPRINT_A),
+  ).rejects.toThrow(
+    "is a symbolic link; local data must be in a real directory.",
+  );
 });

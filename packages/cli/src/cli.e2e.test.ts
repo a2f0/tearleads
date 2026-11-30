@@ -45,10 +45,12 @@ test("login verifies and saves the key; later commands sign in with it", async (
   });
 
   expect(await runCli(["login"], context)).toBe(0);
-  expect(keyStore.items.get("production")).toBe(account.seedPhrase);
+  expect(await keyStore.read("production", account.signingFingerprint)).toBe(
+    account.seedPhrase,
+  );
   expect(output.stdout).toEqual([
     `Signed in to production as ${account.userId}.`,
-    "The recovery key is saved in the Keychain.",
+    `Saved identity ${account.signingFingerprint.slice(0, 12)} in the Keychain as the active production identity.`,
   ]);
 
   output.stdout.length = 0;

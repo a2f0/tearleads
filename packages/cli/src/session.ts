@@ -39,6 +39,11 @@ export interface SessionOptions {
   readonly documentProjectors?:
     | readonly DocumentProjectorDefinition[]
     | undefined;
+  /**
+   * When signing in with a saved identity, the fingerprint that key was filed
+   * under. Refuses to open local data or sign in if the key derives another.
+   */
+  readonly expectedSigningFingerprint?: string | undefined;
   readonly registerShutdown?: RegisterSeedShutdown | undefined;
   readonly apiBaseUrl: string;
   readonly automaticSessionRenewal?: boolean | undefined;
@@ -187,6 +192,7 @@ interface LocalData {
 async function openLocalData(
   store: StoreRequest | undefined,
   recoveryKey: string,
+  expectedSigningFingerprint: string | undefined,
   tracer: Tracer,
 ): Promise<LocalData> {
   if (!store) {
@@ -202,17 +208,31 @@ async function openLocalData(
       signingFingerprint: null,
     };
   }
-  const { signingKeyPair } =
+  const { encapsulationKeyPair, signingKeyPair } =
     generateIdentityKeyPairsFromSeedPhrase(recoveryKey);
-  const signingFingerprint = await toFingerprint(
-    signingKeyPair.signingPublicKey,
-  );
-  const opened = await tracer.span("open local store", () =>
-    openStore(store, {
-      signingFingerprint,
-      signingPrivateKey: signingKeyPair.signingPrivateKey,
-    }),
-  );
+  encapsulationKeyPair.secretKey.fill(0);
+  let signingFingerprint: string;
+  let opened: Awaited<ReturnType<typeof openStore>>;
+  try {
+    signingFingerprint = await toFingerprint(signingKeyPair.signingPublicKey);
+    if (
+      expectedSigningFingerprint !== undefined &&
+      signingFingerprint !== expectedSigningFingerprint
+    ) {
+      throw new Error(
+        "The recovery key read for this command belongs to a different identity than the one selected.",
+      );
+    }
+    opened = await tracer.span("open local store", () =>
+      openStore(store, {
+        signingFingerprint,
+        signingPrivateKey: signingKeyPair.signingPrivateKey,
+      }),
+    );
+  } catch (error) {
+    signingKeyPair.signingPrivateKey.fill(0);
+    throw error;
+  }
   return {
     close() {
       try {
@@ -235,7 +255,19 @@ async function openLocalData(
  * The store was named and keyed for the identity before the SDK derived it;
  * an SDK that derived another must not use that identity's store.
  */
-function assertStoreIdentity(sdk: Tearleads, localData: LocalData): void {
+function assertStoreIdentity(
+  sdk: Tearleads,
+  localData: LocalData,
+  expectedSigningFingerprint: string | undefined,
+): void {
+  if (
+    expectedSigningFingerprint !== undefined &&
+    sdk.identity.signingFingerprint !== expectedSigningFingerprint
+  ) {
+    throw new Error(
+      "The recovery key read for this command belongs to a different identity than the one selected.",
+    );
+  }
   if (
     localData.signingFingerprint !== null &&
     sdk.identity.signingFingerprint !== localData.signingFingerprint
@@ -253,6 +285,7 @@ async function runSession<T>(
   const localData = await openLocalData(
     options.store,
     options.recoveryKey,
+    options.expectedSigningFingerprint,
     options.tracer,
   );
   // Whatever happens next, the store's lock goes back.
@@ -266,6 +299,7 @@ async function runSession<T>(
 async function runWithLocalData<T>(
   {
     apiBaseUrl,
+    expectedSigningFingerprint,
     recoveryKey,
     tracer,
     documentProjectors,
@@ -327,7 +361,7 @@ async function runWithLocalData<T>(
     await tracer.span("derive keys from recovery key", () =>
       sdk.identity.importSeedPhrase(recoveryKey),
     );
-    assertStoreIdentity(sdk, localData);
+    assertStoreIdentity(sdk, localData, expectedSigningFingerprint);
     if (lifetime.stopping()) throw new Error("Command interrupted.");
     signedIn = await signIn(sdk, tracer, lifetime);
     if (lifetime.stopping()) throw new Error("Command interrupted.");

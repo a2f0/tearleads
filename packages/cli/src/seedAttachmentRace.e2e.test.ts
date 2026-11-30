@@ -3,7 +3,7 @@ import { initializeApiDatabase, routeApp } from "@tearleads/api/test-runtime";
 import { resolveDocumentCreateAuthor } from "@tearleads/client-sdk";
 import { continuityDocuments, loadContinuityAssets } from "app/continuity";
 import { runCli } from "./cli";
-import { testContext } from "./cli.testUtils";
+import { saveTestIdentity, testContext } from "./cli.testUtils";
 import { registerCliTestAccount } from "./registerCliAccount.testUtils";
 import { restoreAttachmentMetadata } from "./seedAttachmentMetadata.testUtils";
 import { onFreshDevice } from "./seedDevice.testUtils";
@@ -78,7 +78,7 @@ test.each([
         await registerCliTestAccount(apiBaseUrl);
       const device = { apiBaseUrl, rootContainerId, recoveryKey: seedPhrase };
       const { context, keyStore } = testContext({ apiBaseUrl });
-      await keyStore.save("staging", seedPhrase);
+      await saveTestIdentity(keyStore, "staging", seedPhrase);
       expect(await runCli(["seed", "--env", "staging"], context)).toBe(1);
       interrupt = false;
       let contactId: string | null = null;

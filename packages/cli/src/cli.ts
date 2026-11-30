@@ -2,83 +2,18 @@ import { parseArgs } from "node:util";
 import type { CliContext, CommandInput, StorageAction } from "./cliContext";
 import { login, logout, register, whoami } from "./commands/account";
 import { listFolders, listOrganizations } from "./commands/browse";
+import { listIdentities, switchIdentity } from "./commands/identities";
 import { storage } from "./commands/storage";
+import { normalizeIdentityLabel } from "./identityIndex";
 import { printable } from "./printable";
 import { isTargetName } from "./targets";
 import { createTracer } from "./trace";
+import { usage } from "./usage";
 
-export const usage = `Usage: tearleads <command> [--env production|staging|development] [--org <id>] [--trace]
-       tearleads <command> --ephemeral
-       tearleads <command> --key-stdin [--api-url <origin>]
-       tearleads register|seed --roster [--accept-terms]
-       tearleads restore-keepass <file.kdbx> [--name <folder>] [--key-file <path>]
-       tearleads restore-matrix-secrets <directory> [--name <folder>]
-       tearleads storage path|status|clear [--env <target>]
-
-Commands:
-  login    Save a recovery key (seed phrase) for the target in the macOS
-           Keychain or the Linux desktop keyring. Reads it from the terminal
-           without echo, or from piped stdin.
-  register Create the account for a recovery key, as a new app install does,
-           then save the key like login. An existing account is left as is.
-  logout   Remove the target's saved recovery key and its local data.
-  whoami   Show the signed-in user, signing fingerprint, and organization.
-  orgs     List the organizations you belong to.
-  seed     Sync the Continuity screenshot dataset to your personal organization.
-  verify-seed  Check the original fixture contents and bytes from a fresh session.
-  ls       List the folders of your organization, or of --org <id>.
-  restore-keepass  Restore a KeePass (.kdbx) database into a new folder under
-           your root: one folder per group, one passcode per entry.
-  restore-matrix-secrets  Restore a matrix-secrets folder into a new folder
-           under your root: one folder per directory, one .env file per .env
-           file, and one passcode per other file.
-  storage  Show where the target's local data is kept (path), what is there
-           (status), or remove it and keep the recovery key (clear).
-
---env defaults to production; development is the local API at
-http://localhost:3001. Every command that reads or writes an account signs
-in and revokes its session before exiting.
-
-whoami, orgs, ls, seed, and the restore commands keep the account's data in
-an encrypted local store between runs, so a later run pulls only what
-changed. --ephemeral makes one of them start from an empty database in
-memory instead and leave nothing behind, as verify-seed and any command with
---key-stdin or --api-url always do. storage shows and clears the store.
-
---key-stdin reads a one-time recovery key for any command but login, logout,
-and storage, from the terminal without echo or from piped stdin, and keeps it
-out of the Keychain or keyring. restore-keepass also reads the master password,
-so with --key-stdin it needs a terminal to ask for both.
-
-Creating an account means agreeing to the Tearleads Privacy Policy and Terms of
-Service. register, and seed --roster for each member account it creates, print
-both documents' addresses and ask you to type yes. --accept-terms agrees
-without asking, as it must when no terminal can ask (for example with
---key-stdin).
-
---api-url <origin> uses that API instead of an --env target, such as a local
-test API. It needs --key-stdin, so no target's saved key is sent to it, and
-plain http only for a loopback host.
-
-seed --roster also gives each member of the dataset's groups (today a Family
-group) an account derived from yours, adds them to your organization's roster,
-and then to the group. Each member takes a seat on a billed organization.
-
-restore-keepass decrypts the database on this machine first, reading the
-master password without echo (or from piped stdin). --name names the new
-folder (default: the database's name); --key-file adds a key file. Every run
-makes a new folder; the recycle bin, attachments, and history are left out.
-
-restore-matrix-secrets reads the folder on this machine first. --name names
-the new folder (default: the directory's name). Comments in .env files, hidden
-entries, symbolic links, and files over 1 MiB are left out; every run makes a
-new folder.
-
---trace (or TEARLEADS_TRACE=1) prints timestamped progress to stderr: each
-step, API request, and sync lane run with its duration, then a summary of
-where the time went.`;
+export { usage } from "./usage";
 
 const commands = {
+  identities: listIdentities,
   login,
   logout,
   ls: listFolders,
@@ -92,6 +27,7 @@ const commands = {
     ),
   seed: async (input) => (await import("./commands/seed")).seed(input),
   storage,
+  switch: switchIdentity,
   "verify-seed": async (input) =>
     (await import("./commands/verifySeed")).verifySeed(input),
   whoami,
@@ -107,14 +43,17 @@ function parse(argv: readonly string[]) {
     allowPositionals: true,
     options: {
       "accept-terms": { type: "boolean", default: false },
+      all: { type: "boolean", default: false },
       "api-url": { type: "string" },
       env: { type: "string" },
       ephemeral: { type: "boolean", default: false },
       help: { type: "boolean", short: "h", default: false },
+      identity: { type: "string" },
       "key-file": { type: "string" },
+      "key-stdin": { type: "boolean", default: false },
+      label: { type: "string" },
       name: { type: "string" },
       org: { type: "string" },
-      "key-stdin": { type: "boolean", default: false },
       roster: { type: "boolean", default: false },
       trace: { type: "boolean", default: false },
     },
@@ -123,26 +62,57 @@ function parse(argv: readonly string[]) {
   return { positionals, values };
 }
 
+/**
+ * The command name from `argv` (first positional), or undefined when parsing
+ * fails or no positional is given. Used by the CLI entrypoint so free-form
+ * operands such as `--label seed` or `switch seed` never match a command.
+ */
+export function commandNameFromArgv(
+  argv: readonly string[],
+): string | undefined {
+  try {
+    return parse(argv).positionals[0];
+  } catch {
+    return undefined;
+  }
+}
+
 // The commands that make a restore folder, which --name names.
 const RESTORE_COMMANDS: ReadonlySet<string> = new Set([
   "restore-keepass",
   "restore-matrix-secrets",
 ]);
 
-// login saves the key, logout removes it, and storage never signs in; every
-// other command can sign in with a one-time key instead of the saved one.
-const SAVED_KEY_COMMANDS: ReadonlySet<string> = new Set([
+// Commands that manage saved identities or local storage never sign in with a
+// one-time key.
+const NO_KEY_STDIN_COMMANDS: ReadonlySet<string> = new Set([
+  "identities",
   "login",
   "logout",
   "storage",
+  "switch",
 ]);
+
+// Commands that do not accept `--identity <id>` as a selector flag.
+const NO_IDENTITY_FLAG_COMMANDS: ReadonlySet<string> = new Set([
+  "identities",
+  "login",
+  "register",
+  "storage",
+  "switch",
+]);
+
+// Commands that save an identity and can name it with `--label`.
+const LABEL_COMMANDS: ReadonlySet<string> = new Set(["login", "register"]);
 
 // These never open a store, so there is nothing for --ephemeral to turn off.
 const NO_LOCAL_DATA_COMMANDS: ReadonlySet<string> = new Set([
+  "identities",
   "login",
   "logout",
   "register",
   "storage",
+  "switch",
   "verify-seed",
 ]);
 
@@ -155,22 +125,73 @@ const LOOPBACK_HOSTS: ReadonlySet<string> = new Set([
 
 type ParsedValues = ReturnType<typeof parse>["values"];
 
+type CommandOperands = Pick<
+  CommandInput,
+  "identity" | "keepass" | "matrixSecrets" | "storageAction"
+>;
+
+function misappliedLogoutFlag(
+  values: ParsedValues,
+  operands: CommandOperands,
+): string | null {
+  if (
+    values.all &&
+    (operands.identity !== undefined || values.identity !== undefined)
+  ) {
+    return "Use either an identity or --all with logout.";
+  }
+  if (operands.identity !== undefined && values.identity !== undefined) {
+    return "Pass the identity to logout either as an argument or with --identity, not both.";
+  }
+  return null;
+}
+
+/** Identity- and logout-flag conflicts, or null. */
+function misappliedIdentityFlag(
+  commandName: string,
+  values: ParsedValues,
+  operands: CommandOperands,
+): string | null {
+  if (values.all && commandName !== "logout") {
+    return "--all applies to logout.";
+  }
+  if (values.label !== undefined) {
+    if (!LABEL_COMMANDS.has(commandName)) {
+      return "--label applies to login and register.";
+    }
+    if (values["key-stdin"]) {
+      return "--label cannot be used with --key-stdin.";
+    }
+  }
+  if (values.identity !== undefined) {
+    if (NO_IDENTITY_FLAG_COMMANDS.has(commandName)) {
+      return "--identity applies to commands that use a saved identity (not login, register, identities, switch, or storage).";
+    }
+    if (values["key-stdin"]) {
+      return "Use either --identity or --key-stdin.";
+    }
+  }
+  return commandName === "logout"
+    ? misappliedLogoutFlag(values, operands)
+    : null;
+}
+
 /** A flag given to a command it does not apply to, or null. */
 function misappliedFlag(
   commandName: string,
   values: ParsedValues,
+  operands: CommandOperands,
 ): string | null {
   if (values.roster && commandName !== "seed") {
     return "--roster applies to seed.";
   }
-  // Only these create accounts, which is what the terms govern.
   const createsAccounts =
     commandName === "register" || (commandName === "seed" && values.roster);
   if (values["accept-terms"] && !createsAccounts) {
     return "--accept-terms applies to register and seed --roster.";
   }
-  if (values["key-stdin"] && SAVED_KEY_COMMANDS.has(commandName)) {
-    return "--key-stdin applies to every command but login, logout, and storage.";
+  if (values["key-stdin"] && NO_KEY_STDIN_COMMANDS.has(commandName)) {
+    return "--key-stdin applies to commands that sign in, not login, logout, identities, switch, or storage.";
   }
   if (values.ephemeral && NO_LOCAL_DATA_COMMANDS.has(commandName)) {
     return "--ephemeral applies to commands that keep local data: whoami, orgs, ls, seed, and the restore commands.";
@@ -181,13 +202,8 @@ function misappliedFlag(
   if (values.name !== undefined && !RESTORE_COMMANDS.has(commandName)) {
     return "--name applies to restore-keepass and restore-matrix-secrets.";
   }
-  return null;
+  return misappliedIdentityFlag(commandName, values, operands);
 }
-
-type CommandOperands = Pick<
-  CommandInput,
-  "keepass" | "matrixSecrets" | "storageAction"
->;
 
 const STORAGE_ACTIONS: readonly StorageAction[] = ["path", "status", "clear"];
 
@@ -201,27 +217,33 @@ const RESTORE_OPERANDS: Readonly<Record<string, string>> = {
   "restore-matrix-secrets": "matrix-secrets folder",
 };
 
-/**
- * The command's operands, or the usage error they make: each restore command
- * takes the one file or folder it restores, and no other command takes any.
- */
-function commandOperands(
+function identityOperands(
+  commandName: "logout" | "switch",
+  operands: readonly string[],
+): CommandOperands | string {
+  const [identity, ...extra] = operands;
+  if (identity === undefined) {
+    return commandName === "switch"
+      ? "switch needs an identity (fingerprint prefix or label)."
+      : {};
+  }
+  if (extra.length > 0) {
+    return commandName === "switch"
+      ? "switch takes one identity; quote a label that has spaces."
+      : "logout takes at most one identity; quote a label that has spaces.";
+  }
+  const trimmed = identity.trim();
+  return trimmed.length === 0
+    ? `${commandName} needs a non-empty identity.`
+    : { identity: trimmed };
+}
+
+function restoreOperands(
   commandName: string,
+  operand: string,
   operands: readonly string[],
   values: ParsedValues,
 ): CommandOperands | string {
-  if (commandName === "storage") {
-    const [action, ...extra] = operands;
-    return isStorageAction(action) && extra.length === 0
-      ? { storageAction: action }
-      : `storage takes one of ${STORAGE_ACTIONS.join(", ")}.`;
-  }
-  const operand = RESTORE_OPERANDS[commandName];
-  if (operand === undefined) {
-    return operands.length > 0
-      ? `Unknown command: ${[commandName, ...operands].join(" ")}`
-      : {};
-  }
   const [path, ...rest] = operands;
   if (path === undefined) {
     return `${commandName} needs the ${operand} to restore.`;
@@ -233,6 +255,30 @@ function commandOperands(
   return commandName === "restore-keepass"
     ? { keepass: { file: path, folderName, keyFile: values["key-file"] } }
     : { matrixSecrets: { directory: path, folderName } };
+}
+
+/** The command's operands, or the usage error they make. */
+function commandOperands(
+  commandName: string,
+  operands: readonly string[],
+  values: ParsedValues,
+): CommandOperands | string {
+  if (commandName === "storage") {
+    const [action, ...extra] = operands;
+    return isStorageAction(action) && extra.length === 0
+      ? { storageAction: action }
+      : `storage takes one of ${STORAGE_ACTIONS.join(", ")}.`;
+  }
+  if (commandName === "switch" || commandName === "logout") {
+    return identityOperands(commandName, operands);
+  }
+  const operand = RESTORE_OPERANDS[commandName];
+  if (operand !== undefined) {
+    return restoreOperands(commandName, operand, operands, values);
+  }
+  return operands.length > 0
+    ? `Unknown command: ${[commandName, ...operands].join(" ")}`
+    : {};
 }
 
 /** The named command and its operands, or the usage error they make. */
@@ -251,37 +297,66 @@ function resolveCommand(
   return typeof resolved === "string" ? resolved : { name, operands: resolved };
 }
 
-/** The command's API, or the usage error that stops it before any request. */
+function isAllowedApiOrigin(parsed: URL): boolean {
+  const protocolOk =
+    parsed.protocol === "https:" ||
+    (parsed.protocol === "http:" && LOOPBACK_HOSTS.has(parsed.hostname));
+  return (
+    protocolOk &&
+    parsed.pathname === "/" &&
+    !parsed.search &&
+    !parsed.hash &&
+    !parsed.username &&
+    !parsed.password
+  );
+}
+
+function parseApiUrl(
+  values: ParsedValues,
+): { readonly apiUrl?: string } | string {
+  const apiUrl = values["api-url"];
+  if (apiUrl === undefined) return {};
+  if (values.env !== undefined) return "Use either --env or --api-url.";
+  if (!values["key-stdin"]) return "--api-url needs --key-stdin.";
+  const parsed = URL.canParse(apiUrl) ? new URL(apiUrl) : null;
+  if (!parsed || !isAllowedApiOrigin(parsed)) {
+    return `--api-url ${apiUrl} is not an https origin, or an http origin on a loopback host such as http://127.0.0.1:3001.`;
+  }
+  return { apiUrl: parsed.origin };
+}
+
+function parseLabelOption(
+  raw: string | undefined,
+): { readonly label?: string } | string {
+  if (raw === undefined) return {};
+  try {
+    return { label: normalizeIdentityLabel(raw) };
+  } catch (error) {
+    return error instanceof Error ? error.message : String(error);
+  }
+}
+
+/** The command's validated options, or the usage error that stops it early. */
 function commandOptions(
   commandName: string,
   values: ParsedValues,
-): Pick<CommandInput, "apiUrl" | "target"> | string {
+  operands: CommandOperands,
+): Pick<CommandInput, "apiUrl" | "identity" | "label" | "target"> | string {
   const target = values.env ?? "production";
   if (!isTargetName(target)) {
     return `Unknown --env ${target}; use production, staging, or development.`;
   }
-  const misapplied = misappliedFlag(commandName, values);
+  const misapplied = misappliedFlag(commandName, values, operands);
   if (misapplied !== null) return misapplied;
-  const apiUrl = values["api-url"];
-  if (apiUrl === undefined) return { target };
-  if (values.env !== undefined) return "Use either --env or --api-url.";
-  if (!values["key-stdin"]) return "--api-url needs --key-stdin.";
-  const parsed = URL.canParse(apiUrl) ? new URL(apiUrl) : null;
-  if (
-    !parsed ||
-    !(
-      parsed.protocol === "https:" ||
-      (parsed.protocol === "http:" && LOOPBACK_HOSTS.has(parsed.hostname))
-    ) ||
-    parsed.pathname !== "/" ||
-    parsed.search ||
-    parsed.hash ||
-    parsed.username ||
-    parsed.password
-  ) {
-    return `--api-url ${apiUrl} is not an https origin, or an http origin on a loopback host such as http://127.0.0.1:3001.`;
+  const label = parseLabelOption(values.label);
+  if (typeof label === "string") return label;
+  const identity = values.identity?.trim();
+  if (values.identity !== undefined && !identity) {
+    return "--identity cannot be empty.";
   }
-  return { apiUrl: parsed.origin, target };
+  const apiUrl = parseApiUrl(values);
+  if (typeof apiUrl === "string") return apiUrl;
+  return { ...apiUrl, ...label, identity, target };
 }
 
 /** Runs one command and returns the process exit code. */
@@ -310,7 +385,7 @@ export async function runCli(
     context.stderr(usage);
     return 2;
   }
-  const options = commandOptions(command.name, values);
+  const options = commandOptions(command.name, values, command.operands);
   if (typeof options === "string") {
     context.stderr(options);
     return 2;
@@ -326,7 +401,9 @@ export async function runCli(
       ...command.operands,
       acceptTerms: values["accept-terms"],
       ephemeral: values.ephemeral,
+      identity: command.operands.identity ?? options.identity,
       keyFromStdin: values["key-stdin"],
+      logoutAll: values.all,
       organizationId: values.org,
       roster: values.roster,
       tracer,

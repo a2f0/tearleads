@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { initializeApiDatabase, routeApp } from "@tearleads/api/test-runtime";
 import { continuityDocuments, loadContinuityAssets } from "app/continuity";
 import { runCli } from "./cli";
-import { testContext } from "./cli.testUtils";
+import { saveTestIdentity, testContext } from "./cli.testUtils";
 import { loadFolderTree } from "./folderTree";
 import { registerCliTestAccount } from "./registerCliAccount.testUtils";
 import { onFreshDevice } from "./seedDevice.testUtils";
@@ -52,7 +52,7 @@ test.each(["missing", "different", "lost", "empty", "edited shell"] as const)(
       const { seedPhrase, rootContainerId } =
         await registerCliTestAccount(apiBaseUrl);
       const { context, keyStore, output } = testContext({ apiBaseUrl });
-      await keyStore.save("staging", seedPhrase);
+      await saveTestIdentity(keyStore, "staging", seedPhrase);
       const seed = () => runCli(["seed", "--env", "staging"], context);
       inject = true;
       expect(await seed()).toBe(1);

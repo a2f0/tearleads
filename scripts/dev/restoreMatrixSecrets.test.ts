@@ -28,10 +28,15 @@ beforeAll(() => {
 afterAll(() => sandbox.close());
 
 const run = (...args: string[]) => sandbox.run(...args);
-const restore = (directory: string, env: string, ...options: string[]) =>
+const restore = (
+  directory: string,
+  env: string,
+  auth = "--key-stdin",
+  ...options: string[]
+) =>
   [
     "bun [run] [tearleads] [restore-matrix-secrets]",
-    `[${directory}] [--env] [${env}] [--key-stdin] [--trace]`,
+    `[${directory}] [--env] [${env}] [${auth}] [--trace]`,
     ...options.map((option) => `[${option}]`),
   ].join(" ");
 
@@ -46,7 +51,12 @@ describe("restoreMatrixSecrets.sh", () => {
     expect(code).toBe(0);
     expect(stdout).toEqual([
       ...setup,
-      restore(`${caller}/matrix secrets`, "staging", "--name=Matrix Secrets"),
+      restore(
+        `${caller}/matrix secrets`,
+        "staging",
+        "--key-stdin",
+        "--name=Matrix Secrets",
+      ),
     ]);
   });
 
@@ -55,7 +65,7 @@ describe("restoreMatrixSecrets.sh", () => {
     const { code, stdout } = run("prod", absolute, "--name=Secrets");
     expect(code).toBe(0);
     expect(stdout.at(-1)).toBe(
-      restore(absolute, "production", "--name=Secrets"),
+      restore(absolute, "production", "--key-stdin", "--name=Secrets"),
     );
     expect(run("dev", ".secrets").stdout).toEqual([
       ...setup,
@@ -69,6 +79,33 @@ describe("restoreMatrixSecrets.sh", () => {
     expect(stdout.at(-1)).toEndWith("[--trace] [--name=-old]");
   });
 
+  test("uses a saved identity with --identity instead of --key-stdin", () => {
+    const spaced = run(
+      "staging",
+      "matrix secrets",
+      "--identity",
+      "Work Secrets",
+      "--name",
+      "Secrets",
+    );
+    expect(spaced.code).toBe(0);
+    expect(spaced.stdout).toEqual([
+      ...setup,
+      restore(
+        `${caller}/matrix secrets`,
+        "staging",
+        "--identity=Work Secrets",
+        "--name=Secrets",
+      ),
+    ]);
+
+    const inline = run("prod", ".secrets", "--identity=abcdef123456");
+    expect(inline.code).toBe(0);
+    expect(inline.stdout.at(-1)).toBe(
+      restore(`${caller}/.secrets`, "production", "--identity=abcdef123456"),
+    );
+  });
+
   test.each([
     [["qa", "matrix secrets"], "Usage: scripts/dev/restoreMatrixSecrets.sh"],
     [["staging"], "Usage: scripts/dev/restoreMatrixSecrets.sh"],
@@ -77,6 +114,16 @@ describe("restoreMatrixSecrets.sh", () => {
     [["staging", "missing"], "Cannot read the folder"],
     [["staging", "secrets.env"], "Cannot read the folder"],
     [["staging", "matrix secrets", "--name"], "--name needs a value."],
+    [["staging", "matrix secrets", "--identity"], "--identity needs a value."],
+    [
+      ["staging", "matrix secrets", "--identity", "   "],
+      "--identity needs a value.",
+    ],
+    [["staging", "matrix secrets", "--identity="], "--identity needs a value."],
+    [
+      ["staging", "matrix secrets", "--identity", "a", "--identity", "b"],
+      "Use --identity only once.",
+    ],
     [["staging", "matrix secrets", "--env", "prod"], "--env does not apply"],
     [["staging", "matrix secrets", "--env=prod"], "--env=prod does not apply"],
     [
@@ -85,7 +132,7 @@ describe("restoreMatrixSecrets.sh", () => {
     ],
     [
       ["staging", "matrix secrets", "--key-stdin"],
-      "--key-stdin does not apply: the script always passes it.",
+      "--key-stdin does not apply: it is the default unless --identity is given.",
     ],
     [
       ["staging", "matrix secrets", "--key-file", "vault.keyx"],

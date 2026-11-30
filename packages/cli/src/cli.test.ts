@@ -1,7 +1,12 @@
 import { expect, test } from "bun:test";
-import { runCli, usage } from "./cli";
-import { testContext } from "./cli.testUtils";
+import { commandNameFromArgv, runCli, usage } from "./cli";
+import { saveTestIdentity, testContext } from "./cli.testUtils";
 import { type TargetName, targets } from "./targets";
+
+const FP_A = `aaaa11112222${"a".repeat(52)}`;
+const FP_B = `bbbb33334444${"b".repeat(52)}`;
+const USER_A = "11111111-1111-4111-8111-111111111111";
+const USER_B = "22222222-2222-4222-8222-222222222222";
 
 test("help prints usage", async () => {
   for (const argv of [[], ["help"], ["--help"], ["ls", "-h"]]) {
@@ -12,7 +17,12 @@ test("help prints usage", async () => {
 });
 
 test("unknown commands, options, and targets are usage errors", async () => {
-  for (const argv of [["nope"], ["ls", "extra"], ["ls", "--bogus"]]) {
+  for (const argv of [
+    ["nope"],
+    ["ls", "extra"],
+    ["identities", "extra"],
+    ["ls", "--bogus"],
+  ]) {
     const { context, output } = testContext();
     expect(await runCli(argv, context)).toBe(2);
     expect(output.stderr.at(-1)).toBe(usage);
@@ -29,6 +39,8 @@ test("--ephemeral applies only to commands that keep local data", async () => {
     ["login"],
     ["logout"],
     ["register"],
+    ["identities"],
+    ["switch", "aaaa"],
     ["verify-seed"],
     ["storage", "status"],
   ]) {
@@ -37,6 +49,79 @@ test("--ephemeral applies only to commands that keep local data", async () => {
     expect(output.stderr).toEqual([
       "--ephemeral applies to commands that keep local data: whoami, orgs, ls, seed, and the restore commands.",
     ]);
+  }
+});
+
+test("multi-identity commands and flags reject invalid combinations", async () => {
+  const operandErrors: [string[], string][] = [
+    [["switch"], "switch needs an identity (fingerprint prefix or label)."],
+    [
+      ["switch", "my", "account"],
+      "switch takes one identity; quote a label that has spaces.",
+    ],
+    [["switch", "   "], "switch needs a non-empty identity."],
+    [
+      ["logout", "my", "account"],
+      "logout takes at most one identity; quote a label that has spaces.",
+    ],
+    [["logout", "   "], "logout needs a non-empty identity."],
+  ];
+  for (const [argv, message] of operandErrors) {
+    const { context, output } = testContext();
+    expect(await runCli(argv, context)).toBe(2);
+    expect(output.stderr).toEqual([message, usage]);
+  }
+
+  const flagErrors: [string[], string][] = [
+    [["whoami", "--all"], "--all applies to logout."],
+    [
+      ["logout", "work", "--all"],
+      "Use either an identity or --all with logout.",
+    ],
+    [
+      ["logout", "--identity", "work", "--all"],
+      "Use either an identity or --all with logout.",
+    ],
+    [
+      ["logout", "work", "--identity", "work"],
+      "Pass the identity to logout either as an argument or with --identity, not both.",
+    ],
+    [["whoami", "--label", "work"], "--label applies to login and register."],
+    [
+      ["register", "--key-stdin", "--label", "work"],
+      "--label cannot be used with --key-stdin.",
+    ],
+    [["login", "--label", "   "], "--label cannot be empty."],
+    [
+      ["login", "--label", "a".repeat(64)],
+      "--label cannot be a 64-character hex fingerprint.",
+    ],
+    [
+      ["login", "--identity", "work"],
+      "--identity applies to commands that use a saved identity (not login, register, identities, switch, or storage).",
+    ],
+    [
+      ["identities", "--identity", "work"],
+      "--identity applies to commands that use a saved identity (not login, register, identities, switch, or storage).",
+    ],
+    [
+      ["switch", "work", "--identity", "work"],
+      "--identity applies to commands that use a saved identity (not login, register, identities, switch, or storage).",
+    ],
+    [
+      ["storage", "status", "--identity", "work"],
+      "--identity applies to commands that use a saved identity (not login, register, identities, switch, or storage).",
+    ],
+    [
+      ["whoami", "--identity", "work", "--key-stdin"],
+      "Use either --identity or --key-stdin.",
+    ],
+    [["whoami", "--identity", "   "], "--identity cannot be empty."],
+  ];
+  for (const [argv, message] of flagErrors) {
+    const { context, output } = testContext();
+    expect(await runCli(argv, context)).toBe(2);
+    expect(output.stderr).toEqual([message]);
   }
 });
 
@@ -49,10 +134,12 @@ test("--api-url is a one-time-key origin in place of --env", async () => {
         "--accept-terms applies to register and seed --roster.",
       ],
     ),
-    ...[["login"], ["logout"]].map((argv): [string[], string] => [
-      [...argv, "--key-stdin"],
-      "--key-stdin applies to every command but login, logout, and storage.",
-    ]),
+    ...[["login"], ["logout"], ["identities"], ["switch", "aaaa"]].map(
+      (argv): [string[], string] => [
+        [...argv, "--key-stdin"],
+        "--key-stdin applies to commands that sign in, not login, logout, identities, switch, or storage.",
+      ],
+    ),
     [
       ["seed", "--api-url", "http://127.0.0.1:1"],
       "--api-url needs --key-stdin.",
@@ -89,7 +176,7 @@ test("--api-url is a one-time-key origin in place of --env", async () => {
 
 test("--env development resolves the local API", async () => {
   const { context, keyStore, output } = testContext();
-  await keyStore.save("development", "abandon ability able");
+  await saveTestIdentity(keyStore, "development", "abandon ability able");
   const requested: string[] = [];
   // Stops at URL resolution, before the session makes any request.
   const resolving = {
@@ -146,7 +233,7 @@ test("restore commands take one path, and only they take --name and --key-file",
 
 test("restore-keepass reads the file before asking for a password", async () => {
   const { context, keyStore, output } = testContext();
-  await keyStore.save("production", "abandon ability able");
+  await saveTestIdentity(keyStore, "production", "abandon ability able");
   const missing = "/nonexistent/tearleads/vault.kdbx";
   expect(await runCli(["restore-keepass", missing], context)).toBe(1);
   expect(output.stderr).toHaveLength(1);
@@ -155,7 +242,7 @@ test("restore-keepass reads the file before asking for a password", async () => 
 
 test("restore-matrix-secrets reads the folder before signing in", async () => {
   const { context, keyStore, output } = testContext();
-  await keyStore.save("production", "abandon ability able");
+  await saveTestIdentity(keyStore, "production", "abandon ability able");
   const missing = "/nonexistent/tearleads/matrix-secrets";
   expect(await runCli(["restore-matrix-secrets", missing], context)).toBe(1);
   expect(output.stderr).toEqual([`No matrix-secrets folder at ${missing}.`]);
@@ -193,7 +280,7 @@ test("--key-stdin asks for the key instead of reading the saved one", async () =
     const { context, keyStore, output } = testContext({
       recoveryKey: "not a key!",
     });
-    await keyStore.save("production", "abandon ability able");
+    await saveTestIdentity(keyStore, "production", "abandon ability able");
     expect(await runCli([...argv, "--key-stdin"], context)).toBe(1);
     expect(output.stderr).toHaveLength(1);
     expect(output.stderr[0]).toStartWith("A recovery key is a list of words");
@@ -210,17 +297,173 @@ test("restore-keepass --key-stdin refuses piped stdin before reading a secret", 
   ]);
 });
 
-test("logout removes only the chosen target's key", async () => {
+test("identities and switch list and change the active identity per target", async () => {
   const { context, keyStore, output } = testContext();
-  await keyStore.save("staging", "abandon ability able");
+
+  expect(await runCli(["identities"], context)).toBe(0);
+  expect(output.stdout).toEqual([
+    "No saved identities for production. Run `tearleads login --env production` to add one.",
+  ]);
+
+  await saveTestIdentity(keyStore, "production", "key a", {
+    label: "work",
+    signingFingerprint: FP_A,
+    userId: USER_A,
+  });
+  await saveTestIdentity(keyStore, "production", "key b", {
+    signingFingerprint: FP_B,
+    userId: USER_B,
+  });
+
+  output.stdout.length = 0;
+  expect(await runCli(["identities"], context)).toBe(0);
+  expect(output.stdout).toEqual([
+    `  aaaa11112222  ${USER_A}  work`,
+    `* bbbb33334444  ${USER_B}`,
+  ]);
+
+  output.stdout.length = 0;
+  expect(await runCli(["switch", "work"], context)).toBe(0);
+  expect(await runCli(["switch", "aaaa1111"], context)).toBe(0);
+  expect(output.stdout).toEqual([
+    "Switched active production identity to aaaa11112222 (work).",
+    "Active production identity is already aaaa11112222 (work).",
+  ]);
+
+  output.stdout.length = 0;
+  expect(await runCli(["identities"], context)).toBe(0);
+  expect(output.stdout).toEqual([
+    `* aaaa11112222  ${USER_A}  work`,
+    `  bbbb33334444  ${USER_B}`,
+  ]);
+});
+
+test("logout removes one identity or every identity on the chosen target", async () => {
+  const { context, keyStore, output } = testContext();
+  await saveTestIdentity(keyStore, "staging", "key a", {
+    label: "work",
+    signingFingerprint: FP_A,
+    userId: USER_A,
+  });
+  await saveTestIdentity(keyStore, "staging", "key b", {
+    label: "personal",
+    signingFingerprint: FP_B,
+    userId: USER_B,
+  });
 
   expect(await runCli(["logout"], context)).toBe(0);
+  expect(
+    await runCli(["logout", "--identity", "work", "--env", "staging"], context),
+  ).toBe(0);
   expect(await runCli(["logout", "--env", "staging"], context)).toBe(0);
   expect(output.stdout).toEqual([
     "No production recovery key was saved.",
-    "Removed the staging recovery key from the Keychain.",
+    "Removed the staging recovery key for aaaa11112222 (work) from the Keychain.",
+    "Removed the staging recovery key for bbbb33334444 (personal) from the Keychain.",
   ]);
   expect(keyStore.items.size).toBe(0);
+  expect(keyStore.indexes.size).toBe(0);
+
+  // logout --all removes multiple identities at once.
+  await saveTestIdentity(keyStore, "staging", "key a", {
+    signingFingerprint: FP_A,
+    userId: USER_A,
+  });
+  await saveTestIdentity(keyStore, "staging", "key b", {
+    signingFingerprint: FP_B,
+    userId: USER_B,
+  });
+  output.stdout.length = 0;
+  expect(await runCli(["logout", "--all", "--env", "staging"], context)).toBe(
+    0,
+  );
+  expect(output.stdout).toEqual([
+    "Removed 2 staging recovery keys from the Keychain.",
+  ]);
+  expect(keyStore.items.size).toBe(0);
+  expect(keyStore.indexes.size).toBe(0);
+});
+
+test("logout reports missing keys, clears legacy single-key items, and recovers damaged indexes", async () => {
+  const { context, keyStore, output } = testContext();
+
+  // Pre-multi-identity single-key item is removed by plain logout even when
+  // coexisting with a newly saved identity.
+  keyStore.legacyItems.set("production", "legacy key");
+  await saveTestIdentity(keyStore, "production", "key a", {
+    label: "work",
+    signingFingerprint: FP_A,
+    userId: USER_A,
+  });
+  expect(await runCli(["logout"], context)).toBe(0);
+  expect(output.stdout).toEqual([
+    "Removed the production recovery key for aaaa11112222 (work) from the Keychain.",
+    "Removed the legacy production recovery key from the Keychain.",
+  ]);
+  expect(keyStore.legacyItems.size).toBe(0);
+
+  // Plain logout with an empty index also removes a legacy single-key item.
+  keyStore.legacyItems.set("production", "legacy key");
+  output.stdout.length = 0;
+  expect(await runCli(["logout"], context)).toBe(0);
+  expect(output.stdout).toEqual([
+    "Removed the legacy production recovery key from the Keychain.",
+  ]);
+  expect(keyStore.legacyItems.size).toBe(0);
+
+  // Single-identity and --all logout report when key items were already missing.
+  await saveTestIdentity(keyStore, "production", "key a", {
+    label: "work",
+    signingFingerprint: FP_A,
+    userId: USER_A,
+  });
+  await keyStore.remove("production", FP_A);
+  output.stdout.length = 0;
+  expect(await runCli(["logout", "work"], context)).toBe(0);
+  expect(output.stdout).toEqual([
+    "Removed aaaa11112222 (work) from production (no recovery key was found in the Keychain).",
+  ]);
+
+  await saveTestIdentity(keyStore, "production", "key a", {
+    signingFingerprint: FP_A,
+    userId: USER_A,
+  });
+  await keyStore.remove("production", FP_A);
+  output.stdout.length = 0;
+  expect(await runCli(["logout", "--all"], context)).toBe(0);
+  expect(output.stdout).toEqual([
+    "Removed 1 saved production identity (no recovery keys were found in the Keychain).",
+  ]);
+
+  // Damaged index is cleared by logout --all, salvaging discoverable keys and warning.
+  await keyStore.save("staging", FP_A, "key a");
+  await keyStore.saveIndex(
+    "staging",
+    `v1.${Buffer.from(`{"broken":"${FP_A}"`).toString("base64url")}`,
+  );
+  keyStore.legacyItems.set("staging", "legacy staging key");
+  output.stdout.length = 0;
+  expect(await runCli(["logout", "--all", "--env", "staging"], context)).toBe(
+    0,
+  );
+  expect(output.stdout).toEqual([
+    "Removed the damaged staging saved-identities index from the Keychain.",
+    "Removed 2 staging recovery keys from the Keychain.",
+    "Other staging recovery keys that could not be read from the damaged index may remain under com.tearleads.cli.recovery-key in the Keychain.",
+  ]);
+  expect(keyStore.items.size).toBe(0);
+  expect(keyStore.indexes.has("staging")).toBe(false);
+  expect(keyStore.legacyItems.has("staging")).toBe(false);
+});
+
+test("commandNameFromArgv reads the command positional, not option values or operands", () => {
+  expect(commandNameFromArgv(["--env", "staging", "seed"])).toBe("seed");
+  expect(commandNameFromArgv(["login", "--label", "seed"])).toBe("login");
+  expect(commandNameFromArgv(["switch", "seed"])).toBe("switch");
+  expect(commandNameFromArgv(["whoami", "--identity", "restore-keepass"])).toBe(
+    "whoami",
+  );
+  expect(commandNameFromArgv(["--bogus", "seed"])).toBeUndefined();
 });
 
 test("a malformed recovery key is refused before any request", async () => {
@@ -231,4 +474,5 @@ test("a malformed recovery key is refused before any request", async () => {
   expect(await runCli(["login"], context)).toBe(1);
   expect(output.stderr[0]).toContain("A recovery key is a list of words");
   expect(keyStore.items.size).toBe(0);
+  expect(keyStore.indexes.size).toBe(0);
 });

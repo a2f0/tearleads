@@ -21,9 +21,12 @@ bun run tearleads ls
 
 `login` reads the recovery key (seed phrase) without echoing it, or from
 piped stdin, checks that it signs in, and saves it under
-`com.tearleads.cli.recovery-key`: in the macOS login Keychain, or on Linux in
+`com.tearleads.cli.recovery-key` (keyed per target and signing fingerprint),
+with each target's saved-identity index and active pointer under
+`com.tearleads.cli.identities`: in the macOS login Keychain, or on Linux in
 the desktop keyring (GNOME Keyring, or another Secret Service). `logout`
-removes it, along with the target's [local data](#local-data).
+removes the active (or named) identity's key and [local data](#local-data),
+or every saved identity for the target with `--all`.
 
 On Linux, the keyring is the one logging in to the desktop unlocks; Linux Mint,
 Ubuntu, and other GNOME-based desktops include it and libsecret. Run the CLI
@@ -36,33 +39,68 @@ without the Keychain or a keyring at all, skip `login` and pass
 ## Usage
 
 ```text
-Usage: tearleads <command> [--env production|staging|development] [--org <id>] [--trace]
+Usage: tearleads <command> [--env production|staging|development] [--identity <id>] [--org <id>] [--trace]
        tearleads <command> --ephemeral
+       tearleads login [--label <label>] [--env <target>]
+       tearleads register [--label <label>] [--accept-terms]
+       tearleads identities [--env <target>]
+       tearleads switch <identity> [--env <target>]
+       tearleads logout [<identity> | --all] [--env <target>]
 
 Commands:
-  login    Save a recovery key (seed phrase) for the target in the macOS
-           Keychain or the Linux desktop keyring.
-  register Create the account for a recovery key, then save it like login.
-  logout   Remove the target's saved recovery key and its local data.
-  whoami   Show the signed-in user, signing fingerprint, and organization.
-  orgs     List the organizations you belong to.
+  login      Save a recovery key (seed phrase) for the target in the macOS
+             Keychain or the Linux desktop keyring and make it active.
+  register   Create the account for a recovery key, then save it like login.
+  identities List the target's saved identities and mark the active one.
+  switch     Choose which saved identity is active for the target.
+  logout     Remove the active (or named) saved identity's recovery key and
+             local data, or every identity for the target with --all.
+  whoami     Show the signed-in user, signing fingerprint, and organization.
+  orgs       List the organizations you belong to.
   verify-seed  Read back the original fixture contents and attachment bytes.
-  seed     Sync the Continuity screenshot dataset to your personal organization.
-           With --roster, also seed its groups and their members.
-  ls       List the folders of your organization, or of --org <id>.
+  seed       Sync the Continuity screenshot dataset to your personal organization.
+             With --roster, also seed its groups and their members.
+  ls         List the folders of your organization, or of --org <id>.
   restore-keepass  Restore a KeePass (.kdbx) database into a new folder under
-           your root: one folder per group, one passcode per entry.
+             your root: one folder per group, one passcode per entry.
   restore-matrix-secrets  Restore a matrix-secrets folder into a new folder
-           under your root: one folder per directory, one .env file per .env
-           file, and one passcode per other file.
-  storage  Show where the target's local data is kept (path), what is there
-           (status), or remove it and keep the recovery key (clear).
+             under your root: one folder per directory, one .env file per .env
+             file, and one passcode per other file.
+  storage    Show where the target's local data is kept (path), what is there
+             (status), or remove it and keep the recovery keys (clear).
 ```
 
 `--env` defaults to `production` (`https://api.tearleads.com`). `staging` is
 `https://api-staging.tearleads.com`, and `development` is the local API
 started by `scripts/dev/runApi.sh` (`http://localhost:3001`, the URL the app
-uses in dev). Each target keeps its own saved key.
+uses in dev). Each target keeps its own saved identities and active pointer.
+
+### Multiple identities
+
+Each target can hold several saved identities at once, each filed under its
+signing fingerprint. Logging in or registering saves the key and makes that
+identity active for the target; pass `--label <name>` to attach a local label
+(unique per target, case-insensitive). Re-logging in as an already saved
+identity keeps its label unless `--label` replaces it.
+
+```sh
+bun run tearleads login --label work
+bun run tearleads login --label personal
+bun run tearleads identities
+bun run tearleads whoami --identity work
+bun run tearleads switch work
+bun run tearleads logout personal
+bun run tearleads logout --all
+```
+
+`switch <identity>`, `--identity <identity>`, and `logout <identity>` match
+either an exact local label (case-insensitive) or a unique hex prefix of the
+signing fingerprint. `--identity` overrides the active identity for one
+command without changing which one is active. Removing the active identity
+leaves no active identity selected until you `switch` or log in again, so
+later commands never silently act on a different account. Keys saved by older
+single-identity versions of the CLI are not migrated; run `tearleads login`
+again, and `tearleads logout` or `logout --all` also clears any old key item.
 
 `register` creates the account a recovery key derives, the way a new app
 install does, then saves the key like `login`. Its organization is born with
@@ -80,13 +118,15 @@ with `--key-stdin`. Nothing is asked when the account already exists.
 
 ### One-time keys
 
-`--key-stdin` makes any command but `login`, `logout`, and `storage` read a
-one-time recovery key, from the terminal without echo or from piped stdin,
-instead of the saved one. The key stays in memory for that command and is
-never saved, so nothing touches the Keychain or keyring: use it over SSH, in
-a container, or on a machine with no desktop session. `restore-keepass` also
-asks for the master password, and piped stdin carries only one secret, so
-with `--key-stdin` it needs a terminal to ask for both.
+`--key-stdin` makes any command that signs in (not `login`, `logout`,
+`identities`, `switch`, or `storage`) read a one-time recovery key, from the
+terminal without echo or from piped stdin, instead of a saved identity. It
+stays outside the saved set and cannot be combined with `--identity` or
+`--label`. The key stays in memory for that command and is never saved, so
+nothing touches the Keychain or keyring: use it over SSH, in a container, or
+on a machine with no desktop session. `restore-keepass` also asks for the
+master password, and piped stdin carries only one secret, so with `--key-stdin`
+it needs a terminal to ask for both.
 
 `--api-url <origin>` points a command at an API other than the named targets,
 such as a test API on a random port; it requires `--key-stdin`, so no saved
@@ -111,11 +151,12 @@ bun run tearleads seed --env staging
 
 Paste the account's recovery key at the login prompt. For production, use
 `--env production` on both commands; for a local API, `--env development`.
-`scripts/dev/seedFromContinuity.sh <dev|staging|prod>` runs the install,
-build, and traced `seed --roster --accept-terms` in one step, with
-[`--key-stdin`](#one-time-keys) so it asks for the recovery key and saves
-nothing in the Keychain or keyring; see [Roster and groups](#roster-and-groups)
-for the seats that costs.
+`scripts/dev/seedFromContinuity.sh <dev|staging|prod> [--identity <id>]` runs
+the install, build, and traced `seed --roster --accept-terms` in one step. By
+default it uses [`--key-stdin`](#one-time-keys) so it asks for the recovery
+key and saves nothing in the Keychain or keyring; pass `--identity <id>` to
+use a saved identity instead. See [Roster and groups](#roster-and-groups) for
+the seats that costs.
 `--accept-terms` agrees to the Privacy Policy and Terms of Service for each
 member account the seed creates, without asking. Once the command
 reports success, open the web app in that environment and sign in with the
@@ -207,12 +248,13 @@ bun run tearleads restore-keepass vault.kdbx --name "Family Vault" --key-file va
 ```
 
 `scripts/dev/restoreKeepass.sh <dev|staging|prod> <file.kdbx> [options]` runs
-the install, build, and traced restore in one step, with
+the install, build, and traced restore in one step. By default it uses
 [`--key-stdin`](#one-time-keys) as `scripts/dev/seedFromContinuity.sh` does for
-`seed`, so nothing is saved in the Keychain or keyring. It passes `--name` and
-`--key-file` through and resolves relative paths from the directory you run it
-in. Run it from a terminal: it prompts for the recovery key and then the master
-password, so it cannot take them from piped stdin.
+`seed`, so nothing is saved in the Keychain or keyring; pass `--identity <id>`
+to use a saved identity instead. It passes `--name`, `--key-file`, and
+`--identity` through and resolves relative paths from the directory you run it
+in. Without `--identity`, run it from a terminal: it prompts for the recovery
+key and then the master password, so it cannot take them from piped stdin.
 
 `restore-keepass` reads the master password without echo (or from piped stdin)
 and decrypts the file on this machine before it signs in, so a wrong password
@@ -251,12 +293,14 @@ bun run tearleads restore-matrix-secrets ~/github/matrix-secrets --env staging
 bun run tearleads restore-matrix-secrets ~/github/tearleads/.secrets --name "Tearleads secrets"
 ```
 
-`scripts/dev/restoreMatrixSecrets.sh <dev|staging|prod> <directory> [--name <folder>]`
-runs the install, build, and restore in one step, always with `--trace` and
-[`--key-stdin`](#one-time-keys), as `scripts/dev/restoreKeepass.sh` does for
-`restore-keepass`, so nothing is saved in the Keychain or keyring. It passes
-`--name` through and resolves a relative folder from the directory you run it
-in. Run it from a terminal: it prompts for the recovery key.
+`scripts/dev/restoreMatrixSecrets.sh <dev|staging|prod> <directory> [options]`
+runs the install, build, and restore in one step, always with `--trace`. By
+default it uses [`--key-stdin`](#one-time-keys), as
+`scripts/dev/restoreKeepass.sh` does for `restore-keepass`, so nothing is saved
+in the Keychain or keyring; pass `--identity <id>` to use a saved identity
+instead. It passes `--name` and `--identity` through and resolves a relative
+folder from the directory you run it in. Without `--identity`, run it from a
+terminal: it prompts for the recovery key.
 
 ```sh
 scripts/dev/restoreMatrixSecrets.sh staging ~/github/matrix-secrets
@@ -359,8 +403,11 @@ bun run tearleads storage clear    # remove the data, keep the recovery key
 ```
 
 Each takes `--env`. `storage` reads the directory only: it never signs in or
-reads the recovery key. `logout` removes the recovery key first and then
-clears the same data.
+reads the recovery keys. `logout` removes the active (or named) identity's
+recovery key first and then clears its local data; if clearing stops (for
+instance while another command holds the store lock), the key is already gone
+and `storage clear` or `logout --all` removes the remaining folder.
+`logout --all` removes every saved key and all local data for the target.
 
 ### One command at a time
 

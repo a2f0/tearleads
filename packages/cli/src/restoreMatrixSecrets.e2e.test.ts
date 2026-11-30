@@ -13,9 +13,10 @@ import { join } from "node:path";
 import { initializeApiDatabase, routeApp } from "@tearleads/api/test-runtime";
 import { PASSCODE_ATTRIBUTE_VALUE_FIELD } from "app/passcode";
 import { runCli } from "./cli";
-import { testContext } from "./cli.testUtils";
+import { saveTestIdentity, testContext } from "./cli.testUtils";
 import { registerCliTestAccount } from "./registerCliAccount.testUtils";
 import { readRestoredDocuments } from "./restoredDocuments.testUtils";
+import { removeAllSavedIdentities } from "./savedIdentities";
 
 const PRIVATE_KEY =
   "-----BEGIN PRIVATE KEY-----\nMIGTAgEAMBMG\n-----END PRIVATE KEY-----\n";
@@ -67,7 +68,7 @@ test("restore-matrix-secrets restores directories as folders, .env files and oth
       apiBaseUrl,
       recoveryKey: seedPhrase,
     });
-    await keyStore.save("staging", seedPhrase);
+    await saveTestIdentity(keyStore, "staging", seedPhrase);
 
     // A missing folder stops before any request.
     requests = 0;
@@ -85,7 +86,9 @@ test("restore-matrix-secrets restores directories as folders, .env files and oth
     // A second run never merges into the first; --name names the third,
     // which signs in with a one-time key instead of the saved one.
     for (const extra of [[], [], ["--name", " Secrets ", "--key-stdin"]]) {
-      if (extra.includes("--key-stdin")) await keyStore.remove("staging");
+      if (extra.includes("--key-stdin")) {
+        await removeAllSavedIdentities(keyStore, "staging");
+      }
       const argv = ["restore-matrix-secrets", secrets, "--env", "staging"];
       expect(await runCli([...argv, ...extra], context)).toBe(0);
     }

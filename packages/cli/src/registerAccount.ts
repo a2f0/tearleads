@@ -10,6 +10,7 @@ export interface RegisteredAccount {
   readonly created: boolean;
   readonly organizationId: string;
   readonly rootContainerId: string;
+  readonly signingFingerprint: string;
   readonly userId: string;
 }
 
@@ -24,10 +25,14 @@ interface RegisterInput {
 async function readAccount({ sdk, userId }: CliSession) {
   const { organizationId } = sdk.session;
   const { rootContainerId } = sdk.runtime.input().auth;
+  const { signingFingerprint } = sdk.identity;
   if (!organizationId || !rootContainerId) {
     throw new Error("The API did not return the account's organization.");
   }
-  return { organizationId, rootContainerId, userId };
+  if (!signingFingerprint) {
+    throw new Error("The signed-in session has no signing fingerprint.");
+  }
+  return { organizationId, rootContainerId, signingFingerprint, userId };
 }
 
 /**

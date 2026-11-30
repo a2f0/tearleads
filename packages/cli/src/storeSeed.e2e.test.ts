@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { initializeApiDatabase, routeApp } from "@tearleads/api/test-runtime";
 import { runCli } from "./cli";
-import { testContext } from "./cli.testUtils";
+import { saveTestIdentity, testContext } from "./cli.testUtils";
 import { registerCliTestAccount } from "./registerCliAccount.testUtils";
 
 let apiBaseUrl = "";
@@ -36,7 +36,7 @@ test("seed reruns from its store, and verify-seed reads from an empty device", a
   const dataDir = mkdtempSync(join(tmpdir(), "tearleads-cli-seed-store-"));
   created.push(dataDir);
   const { context, keyStore, output } = testContext({ apiBaseUrl, dataDir });
-  await keyStore.save("production", account.seedPhrase);
+  await saveTestIdentity(keyStore, "production", account.seedPhrase);
   const run = async (...argv: string[]) => {
     output.stdout.length = 0;
     output.stderr.length = 0;

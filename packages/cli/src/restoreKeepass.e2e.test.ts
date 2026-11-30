@@ -8,9 +8,10 @@ import {
   createKeepassTestKeyFile,
 } from "@tearleads/keepass/test-database";
 import { runCli } from "./cli";
-import { testContext } from "./cli.testUtils";
+import { saveTestIdentity, testContext } from "./cli.testUtils";
 import { registerCliTestAccount } from "./registerCliAccount.testUtils";
 import { readRestoredDocuments } from "./restoredDocuments.testUtils";
+import { removeAllSavedIdentities } from "./savedIdentities";
 
 const MASTER_PASSWORD = "correct horse";
 
@@ -82,7 +83,7 @@ test("restore-keepass restores groups as folders and entries as passcodes", asyn
 
     // A wrong master password stops before any request.
     const refused = testContext({ apiBaseUrl, password: "wrong" });
-    await refused.keyStore.save("staging", seedPhrase);
+    await saveTestIdentity(refused.keyStore, "staging", seedPhrase);
     requests = 0;
     expect(
       await runCli(
@@ -100,7 +101,7 @@ test("restore-keepass restores groups as folders and entries as passcodes", asyn
       password: MASTER_PASSWORD,
       recoveryKey: seedPhrase,
     });
-    await keyStore.save("staging", seedPhrase);
+    await saveTestIdentity(keyStore, "staging", seedPhrase);
     for (let run = 0; run < 2; run++) {
       expect(
         await runCli(["restore-keepass", file, "--env", "staging"], context),
@@ -185,7 +186,7 @@ test("restore-keepass restores groups as folders and entries as passcodes", asyn
       "The master password or key file is wrong.",
     ]);
     // Signed in with a one-time key instead of the saved one.
-    await keyStore.remove("staging");
+    await removeAllSavedIdentities(keyStore, "staging");
     const argv = [
       "restore-keepass",
       keyed,
