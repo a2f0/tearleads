@@ -176,6 +176,20 @@ export function getExplorerItemListFrameHandlers(
   };
 }
 
+/**
+ * Whether focus sits in a dialog or popup menu, which Explorer's one-shot
+ * auto-focus must never take it from.
+ */
+export function isFocusInExplorerPopup(doc: Document): boolean {
+  const active = doc.activeElement;
+  return (
+    active instanceof HTMLElement &&
+    active.closest(
+      '[role="dialog"], [role="alertdialog"], [role="menu"], .menu',
+    ) !== null
+  );
+}
+
 function shouldAbortExplorerAutoFocus(
   frame: HTMLElement | null | undefined,
 ): boolean {
@@ -184,11 +198,7 @@ function shouldAbortExplorerAutoFocus(
   if (!(active instanceof HTMLElement) || active === doc.body) {
     return false;
   }
-  if (
-    active.closest(
-      '[role="dialog"], [role="alertdialog"], [role="menu"], .menu',
-    ) !== null
-  ) {
+  if (isFocusInExplorerPopup(doc)) {
     return true;
   }
   const contentPane = frame?.closest('[data-keyboard-pane="content"]') ?? null;

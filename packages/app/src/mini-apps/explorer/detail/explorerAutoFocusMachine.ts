@@ -1,5 +1,6 @@
 export type ExplorerAutoFocusState =
   | { readonly status: "idle" }
+  | { readonly status: "opening" }
   | {
       readonly originId: string | null;
       readonly status: "awaiting-target";
@@ -27,6 +28,16 @@ export const INITIAL_EXPLORER_AUTO_FOCUS_STATE: ExplorerAutoFocusState = {
   status: "idle",
 };
 
+/**
+ * Where a newly opened Explorer starts: the first folder it shows focuses its
+ * search box. Opening on anything else (a document, the hub, an info page)
+ * settles to `idle`, so a folder reached later never takes focus from the
+ * sidebar or the list.
+ */
+export const OPENING_EXPLORER_AUTO_FOCUS_STATE: ExplorerAutoFocusState = {
+  status: "opening",
+};
+
 function syncExplorerAutoFocusRoute(
   state: ExplorerAutoFocusState,
   inContainerView: boolean,
@@ -37,6 +48,9 @@ function syncExplorerAutoFocusRoute(
   }
   if (!inContainerView) {
     return INITIAL_EXPLORER_AUTO_FOCUS_STATE;
+  }
+  if (state.status === "opening") {
+    return state;
   }
   if (state.status === "awaiting-target") {
     if (selectedId === state.targetId) {
@@ -52,10 +66,12 @@ function syncExplorerAutoFocusRoute(
 }
 
 /**
- * Explicit state machine for Explorer's one-shot keyboard subfolder drill-in
- * auto-focus. Once `targetId` is reached (`ready`), `originId` is dropped so
- * navigating back to `originId` before the list finishes loading clears the
- * request instead of leaving stale focus armed for a later click.
+ * Explicit state machine for Explorer's one-shot detail auto-focus: the search
+ * box of the first folder shown after opening (`opening`), and the list after
+ * a keyboard subfolder drill-in. Once `targetId` is reached (`ready`),
+ * `originId` is dropped so navigating back to `originId` before the list
+ * finishes loading clears the request instead of leaving stale focus armed for
+ * a later click.
  */
 export function transitionExplorerAutoFocus(
   state: ExplorerAutoFocusState,

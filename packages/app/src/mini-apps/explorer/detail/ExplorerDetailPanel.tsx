@@ -46,7 +46,7 @@ import {
 } from "./ExplorerDocumentRouteDetail";
 import { ExplorerSectionsPanel } from "./ExplorerSectionsPanel";
 import {
-  INITIAL_EXPLORER_AUTO_FOCUS_STATE,
+  OPENING_EXPLORER_AUTO_FOCUS_STATE,
   transitionExplorerAutoFocus,
 } from "./explorerAutoFocusMachine";
 import type { ExplorerDocumentVersionCopy } from "./history/useExplorerDocumentVersionCopy";
@@ -227,7 +227,7 @@ function isContainerReadOnly(
 export function ExplorerDetailPanel(params: ExplorerDetailPanelProps) {
   const [autoFocusState, dispatchAutoFocus] = useReducer(
     transitionExplorerAutoFocus,
-    INITIAL_EXPLORER_AUTO_FOCUS_STATE,
+    OPENING_EXPLORER_AUTO_FOCUS_STATE,
   );
   const selectedId = params.selectedNode?.id ?? null;
   const inContainerView =
@@ -261,6 +261,7 @@ export function ExplorerDetailPanel(params: ExplorerDetailPanelProps) {
     shouldAutoFocusList:
       effectiveAutoFocus.status === "ready" &&
       selectedId === effectiveAutoFocus.targetId,
+    shouldAutoFocusSearch: effectiveAutoFocus.status === "opening",
   });
 }
 
@@ -270,6 +271,7 @@ function renderExplorerRouteDetail(
     onAutoFocusListConsumed: () => void;
     onKeyboardOpenContainer: (containerId: string) => void;
     shouldAutoFocusList: boolean;
+    shouldAutoFocusSearch: boolean;
   },
 ) {
   const { route, selectedDocument, selectedNode } = params;
@@ -472,6 +474,7 @@ function renderExplorerRouteDetail(
           selectDocumentProjection={params.selectDocumentProjection}
           setSelectedId={params.setSelectedId}
           shouldAutoFocusList={params.shouldAutoFocusList}
+          shouldAutoFocusSearch={params.shouldAutoFocusSearch}
           showHeaderSyncIndicator={params.showHeaderSyncIndicator}
           visibleSystemSlots={params.visibleSystemSlots}
         />

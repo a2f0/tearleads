@@ -168,6 +168,9 @@ interface ExplorerContainerDetailProps {
   selectedNode: ContainerNode;
   setSelectedId: (id: string | null) => void;
   shouldAutoFocusList?: boolean | undefined;
+  // Explorer just opened on this folder: focus its search box once. The
+  // request is spent through `onAutoFocusListConsumed`, the same one-shot.
+  shouldAutoFocusSearch?: boolean | undefined;
   showHeaderSyncIndicator: boolean;
   visibleSystemSlots: ReadonlySet<NonNullable<ContainerNode["systemSlot"]>>;
 }
@@ -383,7 +386,10 @@ export function ExplorerContainerDetail(params: ExplorerContainerDetailProps) {
     selectedNode,
     uploadManager,
   });
-  const search = useExplorerFolderHeaderSearch(selectedNode.id);
+  const search = useExplorerFolderHeaderSearch(selectedNode.id, {
+    onConsumed: params.onAutoFocusListConsumed,
+    requested: params.shouldAutoFocusSearch,
+  });
   const searching = !recoveryCollection && search.effectiveQuery.length > 0;
   const { setSelectedId } = params;
   const openMatchFolder = (containerId: string) => {
