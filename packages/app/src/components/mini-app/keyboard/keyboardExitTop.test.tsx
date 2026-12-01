@@ -94,7 +94,7 @@ function GridExitHarness(props: {
   );
 }
 
-test("useKeyboardListNavigation exits from the topmost focusable row on plain non-repeating ArrowUp", () => {
+test("useKeyboardListNavigation exits from the topmost focusable row on plain ArrowUp, tapped or held", () => {
   const items: ReadonlyArray<DemoItem> = [
     { disabled: true, id: "0", label: "Row 0" },
     { id: "1", label: "Row 1" },
@@ -109,17 +109,34 @@ test("useKeyboardListNavigation exits from the topmost focusable row on plain no
   fireEvent.keyDown(row2, { key: "ArrowUp" });
   expect(document.activeElement).toBe(row1);
 
-  // Held key-repeat, Home, PageUp, and modified ArrowUp stay on Row 1.
-  expect(fireEvent.keyDown(row1, { key: "ArrowUp", repeat: true })).toBe(false);
-  expect(document.activeElement).toBe(row1);
+  // Home, PageUp, and modified ArrowUp stay on Row 1.
   fireEvent.keyDown(row1, { key: "Home" });
   fireEvent.keyDown(row1, { key: "PageUp" });
   fireEvent.keyDown(row1, { altKey: true, key: "ArrowUp" });
   expect(document.activeElement).toBe(row1);
 
-  // A fresh ArrowUp tap skips disabled Row 0 and focuses the search box.
+  // A held ArrowUp's repeat skips disabled Row 0 and focuses the search box.
+  expect(fireEvent.keyDown(row1, { key: "ArrowUp", repeat: true })).toBe(false);
+  expect(document.activeElement).toBe(searchInput);
+
+  // The rest of the hold is swallowed in the box until the key is released.
+  expect(fireEvent.keyDown(searchInput, { key: "ArrowUp", repeat: true })).toBe(
+    false,
+  );
+  expect(document.activeElement).toBe(searchInput);
+  fireEvent.keyUp(searchInput, { key: "ArrowUp" });
+  expect(fireEvent.keyDown(searchInput, { key: "ArrowUp", repeat: true })).toBe(
+    true,
+  );
+
+  // A fresh ArrowUp tap exits too, and any fresh key press ends the swallow.
+  row1.focus();
   expect(fireEvent.keyDown(row1, { key: "ArrowUp" })).toBe(false);
   expect(document.activeElement).toBe(searchInput);
+  expect(fireEvent.keyDown(searchInput, { key: "a" })).toBe(true);
+  expect(fireEvent.keyDown(searchInput, { key: "ArrowUp", repeat: true })).toBe(
+    true,
+  );
 
   // When onExitTop returns false, focusIndex pulls a partly scrolled frame back to the top row.
   view.rerender(<ListExitHarness allowExit={false} items={items} />);
@@ -151,13 +168,17 @@ test("useKeyboardGridNavigation prefers the nearest focusable column on the row 
   expect(fireEvent.keyDown(tile3, { key: "ArrowUp" })).toBe(false);
   expect(document.activeElement).toBe(tile1);
 
-  // Held key-repeat on the top row stays on Tile 1 instead of overshooting or sliding sideways.
+  // A held ArrowUp's repeat from Tile 1 (top row, col 1) exits to the search box.
   expect(fireEvent.keyDown(tile1, { key: "ArrowUp", repeat: true })).toBe(
     false,
   );
-  expect(document.activeElement).toBe(tile1);
+  expect(document.activeElement).toBe(searchInput);
+  expect(fireEvent.keyDown(searchInput, { key: "ArrowUp", repeat: true })).toBe(
+    false,
+  );
 
-  // A fresh ArrowUp from Tile 1 (top row, col 1) exits to the search box.
+  // A fresh ArrowUp from Tile 1 exits as well.
+  tile1.focus();
   expect(fireEvent.keyDown(tile1, { key: "ArrowUp" })).toBe(false);
   expect(document.activeElement).toBe(searchInput);
 
