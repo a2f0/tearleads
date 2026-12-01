@@ -181,7 +181,9 @@ test("ls fails instead of printing a partial tree when the listing fails", async
 
 test("ls fails when a folder's metadata cannot be pulled", async () => {
   const { context, output } = await signedInContext();
-  failing = /^POST \/documents\/[^/]+\/sync$/u;
+  // Folder pulls that coalesce go out as one batch query; a lone pull uses its
+  // own sync route. Which one runs depends on timing, so both must fail.
+  failing = /^POST \/documents\/(?:[^/]+\/sync|pulls\/query)$/u;
 
   expect(await runCli(["ls"], context)).toBe(1);
   expect(output.stdout).toEqual([]);
