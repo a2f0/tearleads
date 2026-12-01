@@ -8,16 +8,16 @@ import {
   startOfMonthIso,
   startOfWeekIso,
 } from "../../../document-types/calendar/calendarRecurrence";
-import { computeInitialAgendaRange } from "./calendarAgendaMachine";
 import type {
   CalendarViewMode,
   CalendarWeekStart,
 } from "./calendarPreferences";
-
-export interface CalendarVisibleRange {
-  readonly rangeEnd: string;
-  readonly rangeStart: string;
-}
+import {
+  ALL_CALENDAR_DATES_RANGE,
+  type CalendarVisibleRange,
+  compareLex,
+  MAX_CALENDAR_ISO_DATE,
+} from "./calendarRange";
 
 export interface CalendarMonthCell {
   readonly dateIso: string;
@@ -29,12 +29,6 @@ export interface CalendarMonthCell {
 export interface CalendarRenderedOccurrence {
   readonly colorCssVar: string;
   readonly occurrence: CalendarOccurrence<CalendarItemRow>;
-}
-
-export interface CalendarAgendaDayGroup {
-  readonly dateIso: string;
-  readonly entries: ReadonlyArray<CalendarRenderedOccurrence>;
-  readonly isToday: boolean;
 }
 
 export interface CalendarTimedBlock {
@@ -116,7 +110,7 @@ export function computeCalendarVisibleRange(
     case "day":
       return { rangeEnd: anchorDate, rangeStart: anchorDate };
     case "agenda":
-      return computeInitialAgendaRange(anchorDate);
+      return ALL_CALENDAR_DATES_RANGE;
   }
 }
 
@@ -171,46 +165,15 @@ export function listDatesInRange(
 ): string[] {
   const dates: string[] = [];
   let current = rangeStart;
-  while (current <= rangeEnd && dates.length < 62) {
+  while (current.length === 10 && current <= rangeEnd && dates.length < 62) {
     dates.push(current);
+    if (current >= MAX_CALENDAR_ISO_DATE) break;
     current = addDaysIso(current, 1);
   }
   return dates;
 }
 
-function compareLex(a: string, b: string): number {
-  return a < b ? -1 : a > b ? 1 : 0;
-}
-
-export function buildCalendarAgendaDays(params: {
-  readonly entriesByDay: ReadonlyMap<
-    string,
-    ReadonlyArray<CalendarRenderedOccurrence>
-  >;
-  readonly rangeEnd: string;
-  readonly rangeStart: string;
-  readonly todayIso: string;
-}): CalendarAgendaDayGroup[] {
-  const { entriesByDay, rangeEnd, rangeStart, todayIso } = params;
-  const dateSet = new Set<string>();
-  for (const [dateIso, entries] of entriesByDay) {
-    if (entries.length > 0 && dateIso >= rangeStart && dateIso <= rangeEnd) {
-      dateSet.add(dateIso);
-    }
-  }
-  if (todayIso >= rangeStart && todayIso <= rangeEnd) {
-    dateSet.add(todayIso);
-  }
-  return Array.from(dateSet)
-    .sort(compareLex)
-    .map((dateIso) => ({
-      dateIso,
-      entries: entriesByDay.get(dateIso) ?? [],
-      isToday: dateIso === todayIso,
-    }));
-}
-
-function compareRenderedOccurrences(
+export function compareCalendarRenderedOccurrences(
   a: CalendarRenderedOccurrence,
   b: CalendarRenderedOccurrence,
 ): number {
@@ -223,6 +186,32 @@ function compareRenderedOccurrences(
     ) ||
     compareLex(a.occurrence.occurrenceKey, b.occurrence.occurrenceKey)
   );
+}
+
+export function appendCalendarOccurrenceDays(
+  byDay: Map<string, CalendarRenderedOccurrence[]>,
+  colorCssVar: string,
+  occurrence: CalendarOccurrence<CalendarItemRow>,
+  rangeStart: string,
+  rangeEnd: string,
+): void {
+  const spanStart =
+    occurrence.startDate < rangeStart ? rangeStart : occurrence.startDate;
+  const spanEnd = occurrence.endDate > rangeEnd ? rangeEnd : occurrence.endDate;
+  let cursor = spanStart;
+  let guard = 0;
+  while (
+    cursor.length === 10 &&
+    cursor <= spanEnd &&
+    guard < MAX_OCCURRENCE_SPAN_DAYS
+  ) {
+    const list = byDay.get(cursor) ?? [];
+    list.push({ colorCssVar, occurrence });
+    byDay.set(cursor, list);
+    if (cursor >= MAX_CALENDAR_ISO_DATE) break;
+    cursor = addDaysIso(cursor, 1);
+    guard += 1;
+  }
 }
 
 export function buildCalendarDayEntries(input: {
@@ -247,24 +236,18 @@ export function buildCalendarDayEntries(input: {
       keyPrefix,
     );
     for (const occurrence of occurrences) {
-      const spanStart =
-        occurrence.startDate < rangeStart ? rangeStart : occurrence.startDate;
-      const spanEnd =
-        occurrence.endDate > rangeEnd ? rangeEnd : occurrence.endDate;
-      let cursor = spanStart;
-      let guard = 0;
-      while (cursor <= spanEnd && guard < MAX_OCCURRENCE_SPAN_DAYS) {
-        const list = byDay.get(cursor) ?? [];
-        list.push({ colorCssVar, occurrence });
-        byDay.set(cursor, list);
-        cursor = addDaysIso(cursor, 1);
-        guard += 1;
-      }
+      appendCalendarOccurrenceDays(
+        byDay,
+        colorCssVar,
+        occurrence,
+        rangeStart,
+        rangeEnd,
+      );
     }
   }
 
   for (const entries of byDay.values()) {
-    entries.sort(compareRenderedOccurrences);
+    entries.sort(compareCalendarRenderedOccurrences);
   }
   return byDay;
 }

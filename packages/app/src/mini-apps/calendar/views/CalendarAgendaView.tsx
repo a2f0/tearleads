@@ -13,6 +13,8 @@ import { CALENDAR_CATEGORY_BADGES, CALENDAR_LABELS } from "../labels";
 import {
   buildCalendarAgendaDays,
   type CalendarAgendaDayGroup,
+} from "../model/calendarAgendaModel";
+import {
   type CalendarRenderedOccurrence,
   formatCalendarDayLabel,
 } from "../model/calendarViewModel";
@@ -124,16 +126,19 @@ export function CalendarAgendaView(params: {
     todayIso,
   } = params;
   const longPress = useLongPress(true, { emulateRightClick: true });
-  const agendaDays = useMemo(
+  const standaloneDays = useMemo(
     () =>
-      buildCalendarAgendaDays({
-        entriesByDay,
-        rangeEnd,
-        rangeStart,
-        todayIso,
-      }),
-    [entriesByDay, rangeEnd, rangeStart, todayIso],
+      infinite
+        ? null
+        : buildCalendarAgendaDays({
+            entriesByDay,
+            rangeEnd,
+            rangeStart,
+            todayIso,
+          }),
+    [entriesByDay, infinite, rangeEnd, rangeStart, todayIso],
   );
+  const agendaDays = infinite ? infinite.days : (standaloneDays ?? []);
   const { bottomRunwayPx, daysRef, frameRef, onScroll, onWheel, topRunwayPx } =
     useCalendarAgendaScroll({
       agendaDays,
