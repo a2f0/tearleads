@@ -137,6 +137,7 @@ test("transitionExplorerAutoFocus drops originId after reaching targetId so retu
   expect(
     transitionExplorerAutoFocus(awaiting, {
       inContainerView: true,
+      noFolderToShow: false,
       selectedId: "root",
       type: "sync-route",
     }),
@@ -145,6 +146,7 @@ test("transitionExplorerAutoFocus drops originId after reaching targetId so retu
   // Arrived at archive: promotes to ready and drops originId.
   const ready = transitionExplorerAutoFocus(awaiting, {
     inContainerView: true,
+    noFolderToShow: false,
     selectedId: "archive",
     type: "sync-route",
   });
@@ -153,6 +155,7 @@ test("transitionExplorerAutoFocus drops originId after reaching targetId so retu
   // Navigating back to root before archive consumed focus MUST clear to idle.
   const returnedToOrigin = transitionExplorerAutoFocus(ready, {
     inContainerView: true,
+    noFolderToShow: false,
     selectedId: "root",
     type: "sync-route",
   });

@@ -90,7 +90,7 @@ export function renderContainerDetail(params: {
 export function containerDetailElement(props: {
   documentQueries: ContainerDocumentQueries;
   documentListRevision: number;
-  onAutoFocusListConsumed?: (() => void) | undefined;
+  onAutoFocusSearchConsumed?: (() => void) | undefined;
   onContainerContextMenu?:
     | ((event: MouseEvent<HTMLElement>, containerId: string) => void)
     | undefined;
@@ -118,7 +118,7 @@ export function containerDetailElement(props: {
       documentQueries={props.documentQueries}
       uploadManager={props.uploadManager ?? idleUploadManager}
       online
-      onAutoFocusListConsumed={props.onAutoFocusListConsumed}
+      onAutoFocusSearchConsumed={props.onAutoFocusSearchConsumed}
       onContainerContextMenu={props.onContainerContextMenu ?? (() => undefined)}
       onItemContextMenu={() => undefined}
       refreshError={null}

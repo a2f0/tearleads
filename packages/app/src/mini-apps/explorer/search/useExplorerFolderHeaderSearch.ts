@@ -1,14 +1,7 @@
-import {
-  type RefObject,
-  useCallback,
-  useEffect,
-  useRef,
-  useState,
-} from "react";
+import { type RefObject, useCallback, useRef, useState } from "react";
 import { focusFirstResultRow } from "../../shared/search/focusFirstResultRow";
 import { focusSearchQueryInput } from "../../shared/search/focusSearchQueryInput";
 import { useDebouncedSearchQuery } from "../../shared/search/useDebouncedSearchQuery";
-import { isFocusInExplorerPopup } from "../detail/item-views/explorerItemList";
 
 export interface ExplorerFolderHeaderSearch {
   readonly inputRef: RefObject<HTMLInputElement | null>;
@@ -23,16 +16,9 @@ export interface ExplorerFolderHeaderSearch {
  * in, so opening another folder (a match's own, say) shows that folder's
  * items, and so does opening a match's folder when that is this one. ArrowDown
  * in the box moves to the first row of whichever list is showing, and ArrowUp
- * at the top of that list moves back to the box. `autoFocus` focuses the box
- * once, as Explorer opens, unless a dialog or popup menu holds focus.
+ * at the top of that list moves back to the box.
  */
-export function useExplorerFolderHeaderSearch(
-  folderId: string,
-  autoFocus?: {
-    readonly onConsumed?: (() => void) | undefined;
-    readonly requested: boolean | undefined;
-  },
-) {
+export function useExplorerFolderHeaderSearch(folderId: string) {
   const panelRef = useRef<HTMLDivElement | null>(null);
   const inputRef = useRef<HTMLInputElement | null>(null);
   const { effectiveQuery, query, setQuery } = useDebouncedSearchQuery("");
@@ -49,18 +35,6 @@ export function useExplorerFolderHeaderSearch(
     () => focusSearchQueryInput(inputRef.current),
     [],
   );
-  const autoFocusRequested = autoFocus?.requested === true;
-  const onAutoFocusConsumed = autoFocus?.onConsumed;
-  useEffect(() => {
-    if (!autoFocusRequested) {
-      return;
-    }
-    onAutoFocusConsumed?.();
-    const input = inputRef.current;
-    if (input && !isFocusInExplorerPopup(input.ownerDocument)) {
-      focusSearchQueryInput(input);
-    }
-  }, [autoFocusRequested, onAutoFocusConsumed]);
   const header: ExplorerFolderHeaderSearch = {
     inputRef,
     onChangeQuery: setQuery,

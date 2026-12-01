@@ -11,8 +11,11 @@ export type ExplorerAutoFocusState =
       readonly targetId: string;
     };
 
+/** What took (or gave up) a one-shot focus: the folder's search box or list. */
+export type ExplorerAutoFocusTarget = "list" | "search";
+
 export type ExplorerAutoFocusEvent =
-  | { readonly type: "consume" }
+  | { readonly target: ExplorerAutoFocusTarget; readonly type: "consume" }
   | {
       readonly originId: string | null;
       readonly targetId: string;
@@ -20,6 +23,8 @@ export type ExplorerAutoFocusEvent =
     }
   | {
       readonly inContainerView: boolean;
+      /** No folder is coming: the workspace is empty or its folders unavailable. */
+      readonly noFolderToShow: boolean;
       readonly selectedId: string | null;
       readonly type: "sync-route";
     };
@@ -30,9 +35,9 @@ export const INITIAL_EXPLORER_AUTO_FOCUS_STATE: ExplorerAutoFocusState = {
 
 /**
  * Where a newly opened Explorer starts: the first folder it shows focuses its
- * search box. Opening on anything else (a document, the hub, an info page)
- * settles to `idle`, so a folder reached later never takes focus from the
- * sidebar or the list.
+ * search box. Opening on anything else (a document, the hub, an info page, an
+ * empty or unavailable workspace) settles to `idle`, so a folder reached later
+ * never takes focus from the sidebar or the list.
  */
 export const OPENING_EXPLORER_AUTO_FOCUS_STATE: ExplorerAutoFocusState = {
   status: "opening",
@@ -40,9 +45,9 @@ export const OPENING_EXPLORER_AUTO_FOCUS_STATE: ExplorerAutoFocusState = {
 
 function syncExplorerAutoFocusRoute(
   state: ExplorerAutoFocusState,
-  inContainerView: boolean,
-  selectedId: string | null,
+  event: Extract<ExplorerAutoFocusEvent, { type: "sync-route" }>,
 ): ExplorerAutoFocusState {
+  const { inContainerView, selectedId } = event;
   if (state.status === "idle") {
     return state;
   }
@@ -50,7 +55,9 @@ function syncExplorerAutoFocusRoute(
     return INITIAL_EXPLORER_AUTO_FOCUS_STATE;
   }
   if (state.status === "opening") {
-    return state;
+    return selectedId === null && event.noFolderToShow
+      ? INITIAL_EXPLORER_AUTO_FOCUS_STATE
+      : state;
   }
   if (state.status === "awaiting-target") {
     if (selectedId === state.targetId) {
@@ -63,6 +70,23 @@ function syncExplorerAutoFocusRoute(
   return selectedId === state.targetId
     ? state
     : INITIAL_EXPLORER_AUTO_FOCUS_STATE;
+}
+
+// Each target spends only its own request, so a search box still waiting for
+// its window cannot cancel a drill-in's list focus, nor the list the box's.
+function isRequestFor(
+  state: ExplorerAutoFocusState,
+  target: ExplorerAutoFocusTarget,
+): boolean {
+  switch (state.status) {
+    case "idle":
+      return false;
+    case "opening":
+      return target === "search";
+    case "awaiting-target":
+    case "ready":
+      return target === "list";
+  }
 }
 
 /**
@@ -79,9 +103,9 @@ export function transitionExplorerAutoFocus(
 ): ExplorerAutoFocusState {
   switch (event.type) {
     case "consume":
-      return state.status === "idle"
-        ? state
-        : INITIAL_EXPLORER_AUTO_FOCUS_STATE;
+      return isRequestFor(state, event.target)
+        ? INITIAL_EXPLORER_AUTO_FOCUS_STATE
+        : state;
 
     case "request":
       return event.originId === event.targetId
@@ -93,10 +117,6 @@ export function transitionExplorerAutoFocus(
           };
 
     case "sync-route":
-      return syncExplorerAutoFocusRoute(
-        state,
-        event.inContainerView,
-        event.selectedId,
-      );
+      return syncExplorerAutoFocusRoute(state, event);
   }
 }
