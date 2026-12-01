@@ -10,10 +10,7 @@ import {
 import { loadCurrentDocumentManifestBundle } from "../documents/documentManifestBundle";
 import { loadAuthorizedDocumentPurgeEvent } from "../documents/mutations/documentPurgeEventAccess";
 import { DocumentMutationError } from "../documents/mutations/errors";
-import {
-  StoredDocumentManifestError,
-  verifyStoredDocumentManifest,
-} from "../documents/storedDocumentManifestVerification";
+import { verifyStoredDocumentManifest } from "../documents/storedDocumentManifestVerification";
 import { DocumentWriterProjectionError } from "../documents/writerProjectionError";
 import { requireDirectOrganizationAccess } from "../organizations/access";
 import type { ProjectionPolicyHistoryScope } from "./projectionPolicyHistoryGrant";
@@ -159,7 +156,6 @@ async function assertSingleDocumentAccess(
 
 function isSkippableMultiDocumentError(error: unknown): boolean {
   return (
-    error instanceof StoredDocumentManifestError ||
     (error instanceof PrincipalPolicyError && error.status === 403) ||
     (error instanceof DocumentWriterProjectionError &&
       (error.status === 403 || error.status === 404)) ||

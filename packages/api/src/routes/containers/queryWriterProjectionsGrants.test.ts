@@ -105,28 +105,34 @@ test("batch policy-history grants exclude unauthorized items and survive sibling
   });
 
   const orgId = asVerifiedContainerManifest(root.bundle).state.organizationId;
-  const grant = wire.policyEvidenceByOrganization[orgId]?.organization?.grant;
+  const orgEvidence = wire.policyEvidenceByOrganization[orgId];
+  const grant = orgEvidence?.organization?.grant;
+  const groupGrant = orgEvidence?.groups[0]?.grant;
   invariant(typeof grant === "string", "expected organization history grant");
+  invariant(typeof groupGrant === "string", "expected group history grant");
 
-  const readHistory = () =>
-    routeApp.request(`/principals/history?grant=${encodeURIComponent(grant)}`, {
+  const readHistory = (token = grant) =>
+    routeApp.request(`/principals/history?grant=${encodeURIComponent(token)}`, {
       headers: { Authorization: `Bearer ${member.token}` },
     });
 
   expect((await readHistory()).status).toBe(200);
+  expect((await readHistory(groupGrant)).status).toBe(200);
 
-  // Losing access to sharedChildA must NOT break sharedChildB's history grant.
+  // Losing access to sharedChildA must NOT break sharedChildB's org or group grant.
   await db
     .delete(containers)
     .where(eq(containers.id, sharedChildA.containerId));
   expect((await readHistory()).status).toBe(200);
+  expect((await readHistory(groupGrant)).status).toBe(200);
 
   // Once sharedChildB is also gone, privateChild (unauthorized in the batch)
-  // must NOT keep the grant alive.
+  // must NOT keep either the org or group grant alive.
   await db
     .delete(containers)
     .where(eq(containers.id, sharedChildB.containerId));
   expect((await readHistory()).status).toBe(403);
+  expect((await readHistory(groupGrant)).status).toBe(403);
 });
 
 test("document batch policy-history grants survive a deleted linked container on an earlier sibling and org policy failures map per item", async () => {

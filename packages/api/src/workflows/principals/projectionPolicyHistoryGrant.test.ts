@@ -211,3 +211,90 @@ test("legacy v1 JSON grants remain accepted across rolling deploys", () => {
     expectRejected(v1Token, crypto.randomUUID());
   });
 });
+
+test("multi-object v2 grants round-trip mixed additionalObjectIds and reject malformed or duplicate tails", () => {
+  withConfiguredKey(() => {
+    const base = grant();
+    const siblingUuid = crypto.randomUUID();
+    const siblingCustom = "custom-object-id-2";
+    const multiGrant: ProjectionPolicyHistoryGrant = {
+      ...base,
+      additionalObjectIds: [
+        base.objectId,
+        siblingUuid,
+        siblingCustom,
+        siblingUuid,
+      ],
+    };
+    const token = issueProjectionPolicyHistoryGrant(multiGrant);
+    expect(readProjectionPolicyHistoryGrant(token, base.userId)).toEqual({
+      ...base,
+      additionalObjectIds: [siblingUuid, siblingCustom],
+    });
+
+    // Tampered tail without valid HMAC is rejected.
+    const [validMultiPayload, validMultiSig] = token.split(".");
+    if (!validMultiPayload || !validMultiSig) throw new Error("missing parts");
+    const tamperedBytes = Buffer.from(validMultiPayload, "base64url");
+    tamperedBytes[tamperedBytes.length - 1] =
+      (tamperedBytes[tamperedBytes.length - 1] ?? 0) ^ 0xff;
+    expectRejected(
+      `${tamperedBytes.toString("base64url")}.${validMultiSig}`,
+      base.userId,
+    );
+
+    // Validly signed payloads with count=0, count=32, duplicate id, or primary id in tail.
+    const singleToken = issueProjectionPolicyHistoryGrant(base);
+    const [singlePayload] = singleToken.split(".");
+    if (!singlePayload) throw new Error("missing single payload");
+    const singleBytes = Buffer.from(singlePayload, "base64url");
+
+    const zeroCount = Buffer.concat([singleBytes, Buffer.from([0])]);
+    expectRejected(signedRawPayload(zeroCount, base.userId), base.userId);
+
+    const overMaxCount = Buffer.concat([
+      singleBytes,
+      Buffer.from([
+        32,
+        ...Array.from({ length: 32 }, (_, idx) => [
+          0,
+          0x00,
+          0x02,
+          0x61,
+          0x30 + (idx % 10),
+        ]).flat(),
+      ]),
+    ]);
+    expectRejected(signedRawPayload(overMaxCount, base.userId), base.userId);
+
+    const primaryUuidBytes = Buffer.from(
+      base.objectId.replaceAll("-", ""),
+      "hex",
+    );
+    const primaryRepeatedInTail = Buffer.concat([
+      singleBytes,
+      Buffer.from([1, 1]),
+      primaryUuidBytes,
+    ]);
+    expectRejected(
+      signedRawPayload(primaryRepeatedInTail, base.userId),
+      base.userId,
+    );
+
+    const siblingUuidBytes = Buffer.from(
+      siblingUuid.replaceAll("-", ""),
+      "hex",
+    );
+    const duplicateSiblingInTail = Buffer.concat([
+      singleBytes,
+      Buffer.from([2, 1]),
+      siblingUuidBytes,
+      Buffer.from([1]),
+      siblingUuidBytes,
+    ]);
+    expectRejected(
+      signedRawPayload(duplicateSiblingInTail, base.userId),
+      base.userId,
+    );
+  });
+});
