@@ -8,16 +8,15 @@ import {
   startOfMonthIso,
   startOfWeekIso,
 } from "../../../document-types/calendar/calendarRecurrence";
-import {
-  ALL_CALENDAR_DATES_RANGE,
-  type CalendarVisibleRange,
-} from "./calendarAgendaMachine";
 import type {
   CalendarViewMode,
   CalendarWeekStart,
 } from "./calendarPreferences";
-
-export type { CalendarVisibleRange };
+import {
+  ALL_CALENDAR_DATES_RANGE,
+  type CalendarVisibleRange,
+  compareLex,
+} from "./calendarRange";
 
 export interface CalendarMonthCell {
   readonly dateIso: string;
@@ -170,10 +169,6 @@ export function listDatesInRange(
     current = addDaysIso(current, 1);
   }
   return dates;
-}
-
-function compareLex(a: string, b: string): number {
-  return a < b ? -1 : a > b ? 1 : 0;
 }
 
 export function compareCalendarRenderedOccurrences(

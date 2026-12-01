@@ -1,28 +1,34 @@
 import { describe, expect, test } from "bun:test";
 import {
-  ALL_CALENDAR_DATES_RANGE,
   createInitialCalendarAgendaState,
   resolveAgendaJumpDayIso,
+  stepCalendarAnchorDate,
   transitionCalendarAgendaState,
 } from "./calendarAgendaMachine";
+import { ALL_CALENDAR_DATES_RANGE, clampIsoDate } from "./calendarRange";
 
 describe("calendarAgendaMachine", () => {
-  test("initializes in jumping state and settles to browsing with layout or awaiting-layout without layout", () => {
+  test("initializes in jumping state, handles query-failed, and settles to browsing or awaiting-layout", () => {
     const initial = createInitialCalendarAgendaState("2026-12-01");
     expect(initial).toEqual({
       anchorDate: "2026-12-01",
-      horizonEnd: "2027-12-01",
-      horizonStart: "2025-12-01",
       jumpId: 1,
       status: "jumping",
       targetDate: "2026-12-01",
+      windowCenterDate: "2026-12-01",
     });
     expect(ALL_CALENDAR_DATES_RANGE).toEqual({
       rangeEnd: "9999-12-31",
       rangeStart: "0001-01-01",
     });
+    expect(clampIsoDate("-0001-05-15")).toBe("0001-01-01");
+    expect(clampIsoDate("0000-12-31")).toBe("0001-01-01");
+    expect(clampIsoDate("10000-01-15")).toBe("9999-12-31");
+    expect(stepCalendarAnchorDate("agenda", "9999-12-15", 1)).toBe(
+      "9999-12-31",
+    );
 
-    // Scroll events and stale jumpIds are ignored while jumping.
+    // Scroll events, shift-window, and stale jumpIds are ignored while jumping.
     expect(
       transitionCalendarAgendaState(initial, {
         dateIso: "2026-12-10",
@@ -31,9 +37,8 @@ describe("calendarAgendaMachine", () => {
     ).toBe(initial);
     expect(
       transitionCalendarAgendaState(initial, {
-        currentHorizon: "2025-12-01",
-        direction: "backward",
-        type: "extend-horizon",
+        nextCenterDate: "2026-10-01",
+        type: "shift-window",
       }),
     ).toBe(initial);
     expect(
@@ -44,6 +49,16 @@ describe("calendarAgendaMachine", () => {
       }),
     ).toBe(initial);
 
+    // Query failure exits jumping cleanly into browsing so user scroll is unblocked.
+    expect(
+      transitionCalendarAgendaState(initial, { type: "query-failed" }),
+    ).toEqual({
+      anchorDate: "2026-12-01",
+      jumpId: 1,
+      status: "browsing",
+      windowCenterDate: "2026-12-01",
+    });
+
     // Settling without measured layout enters awaiting-layout until layout-measured or user-scrolled.
     const awaiting = transitionCalendarAgendaState(initial, {
       hasLayout: false,
@@ -52,12 +67,18 @@ describe("calendarAgendaMachine", () => {
     });
     expect(awaiting).toEqual({
       anchorDate: "2026-12-01",
-      horizonEnd: "2027-12-01",
-      horizonStart: "2025-12-01",
       jumpId: 1,
       status: "awaiting-layout",
       targetDate: "2026-12-01",
+      windowCenterDate: "2026-12-01",
     });
+    // shift-window is ignored during awaiting-layout so hidden panes preserve targetDate.
+    expect(
+      transitionCalendarAgendaState(awaiting, {
+        nextCenterDate: "2026-10-01",
+        type: "shift-window",
+      }),
+    ).toBe(awaiting);
     expect(
       transitionCalendarAgendaState(awaiting, {
         jumpId: 99,
@@ -71,10 +92,9 @@ describe("calendarAgendaMachine", () => {
       }),
     ).toEqual({
       anchorDate: "2026-12-01",
-      horizonEnd: "2027-12-01",
-      horizonStart: "2025-12-01",
       jumpId: 1,
       status: "browsing",
+      windowCenterDate: "2026-12-01",
     });
     expect(
       transitionCalendarAgendaState(awaiting, { type: "user-scrolled" }).status,
@@ -90,7 +110,7 @@ describe("calendarAgendaMachine", () => {
     ).toBe("browsing");
   });
 
-  test("tracks visible day, steps, enters agenda, and grows recurrence horizon monotonically without trimming", () => {
+  test("tracks visible day, shifts windowCenterDate in browsing, and resets windowCenterDate on explicit jumps", () => {
     let state = transitionCalendarAgendaState(
       createInitialCalendarAgendaState("2026-12-01"),
       { hasLayout: true, jumpId: 1, type: "jump-settled" },
@@ -108,26 +128,21 @@ describe("calendarAgendaMachine", () => {
       type: "visible-day-changed",
     });
     expect(state.anchorDate).toBe("2032-04-10");
+    expect(state.windowCenterDate).toBe("2026-12-01");
 
-    // Extending forward from an effective horizon of 2035-06-14 advances straight to 2036-06-13
-    // while keeping horizonStart intact (never trimming past events).
+    // Shifting window slides windowCenterDate while preserving anchorDate.
     state = transitionCalendarAgendaState(state, {
-      currentHorizon: "2035-06-14",
-      direction: "forward",
-      type: "extend-horizon",
+      nextCenterDate: "2032-04-10",
+      type: "shift-window",
     });
-    expect(state.horizonStart).toBe("2025-12-01");
-    expect(state.horizonEnd).toBe("2036-06-13");
-
-    // Extending backward from an effective horizon of 2019-03-15 steps back to 2018-03-15
-    // while keeping horizonEnd at 2036-06-13.
-    state = transitionCalendarAgendaState(state, {
-      currentHorizon: "2019-03-15",
-      direction: "backward",
-      type: "extend-horizon",
-    });
-    expect(state.horizonStart).toBe("2018-03-15");
-    expect(state.horizonEnd).toBe("2036-06-13");
+    expect(state.windowCenterDate).toBe("2032-04-10");
+    expect(state.anchorDate).toBe("2032-04-10");
+    expect(
+      transitionCalendarAgendaState(state, {
+        nextCenterDate: "2032-04-10",
+        type: "shift-window",
+      }),
+    ).toBe(state);
 
     const stepped = transitionCalendarAgendaState(state, {
       delta: 1,
@@ -135,6 +150,7 @@ describe("calendarAgendaMachine", () => {
       view: "agenda",
     });
     expect(stepped.anchorDate).toBe("2032-05-10");
+    expect(stepped.windowCenterDate).toBe("2032-05-10");
     expect(stepped.status).toBe("jumping");
 
     const reentered = transitionCalendarAgendaState(state, {
@@ -143,15 +159,15 @@ describe("calendarAgendaMachine", () => {
     expect(reentered.status).toBe("jumping");
     if (reentered.status === "jumping") {
       expect(reentered.targetDate).toBe("2032-04-10");
+      expect(reentered.windowCenterDate).toBe("2032-04-10");
     }
 
-    // Navigating to 2045 expands horizonEnd to cover 2046 while preserving 2018 horizonStart.
     const distant = transitionCalendarAgendaState(state, {
       targetDate: "2045-01-15",
       type: "navigate",
     });
-    expect(distant.horizonStart).toBe("2018-03-15");
-    expect(distant.horizonEnd).toBe("2046-01-15");
+    expect(distant.anchorDate).toBe("2045-01-15");
+    expect(distant.windowCenterDate).toBe("2045-01-15");
 
     expect(
       resolveAgendaJumpDayIso(

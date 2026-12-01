@@ -9,11 +9,11 @@ import {
 } from "@testing-library/react";
 import { useMemo, useReducer } from "react";
 import {
-  ALL_CALENDAR_DATES_RANGE,
   createInitialCalendarAgendaState,
   transitionCalendarAgendaState,
 } from "../model/calendarAgendaMachine";
 import { buildCalendarAgendaModel } from "../model/calendarAgendaModel";
+import { ALL_CALENDAR_DATES_RANGE } from "../model/calendarRange";
 import { CalendarAgendaView } from "./CalendarAgendaView";
 
 afterEach(() => {
@@ -70,7 +70,7 @@ function makeItem(
   };
 }
 
-test("mounting hidden (awaiting-layout) pins Today on first ResizeObserver measurement and supports boundary wheel horizon extension", async () => {
+test("mounting hidden (awaiting-layout) ignores boundary wheel until ResizeObserver pins Today, then shifts window on boundary wheel", async () => {
   let layoutVisible = false;
   let resizeCallback: ResizeObserverCallback | null = null;
   const OriginalResizeObserver = globalThis.ResizeObserver;
@@ -127,12 +127,12 @@ test("mounting hidden (awaiting-layout) pins Today on first ResizeObserver measu
     configurable: true,
     get(this: HTMLElement) {
       return layoutVisible && this.classList.contains("calendar-agenda")
-        ? 720
+        ? 12000
         : 0;
     },
   });
 
-  const observed: { horizonStart: string } = { horizonStart: "" };
+  const observed = { status: "", windowCenterDate: "" };
 
   function HiddenMountHarness() {
     const [state, dispatchAgenda] = useReducer(
@@ -140,19 +140,22 @@ test("mounting hidden (awaiting-layout) pins Today on first ResizeObserver measu
       "2026-12-01",
       createInitialCalendarAgendaState,
     );
-    observed.horizonStart = state.horizonStart;
+    observed.status = state.status;
+    observed.windowCenterDate = state.windowCenterDate;
     const agendaModel = useMemo(
       () =>
         buildCalendarAgendaModel({
           calendarColorByLocalId: new Map([[SAMPLE_SOURCE.localId, "blue"]]),
-          horizonEnd: state.horizonEnd,
-          horizonStart: state.horizonStart,
           items: [
-            makeItem("bday", "Birthday", "1990-05-14", { repeat: "yearly" }),
+            makeItem("daily", "Daily Standup", "2026-06-01", {
+              repeat: "daily",
+              repeatUntil: "2027-06-01",
+            }),
           ],
           todayIso: "2026-12-01",
+          windowCenterDate: state.windowCenterDate,
         }),
-      [state.horizonEnd, state.horizonStart],
+      [state.windowCenterDate],
     );
     const sourcesByLocalId = useMemo(
       () => new Map([[SAMPLE_SOURCE.localId, SAMPLE_SOURCE]]),
@@ -160,11 +163,10 @@ test("mounting hidden (awaiting-layout) pins Today on first ResizeObserver measu
     );
     const infinite = useMemo(
       () => ({
-        canExtendBackward: agendaModel.canExtendBackward,
-        canExtendForward: agendaModel.canExtendForward,
+        days: agendaModel.days,
         dispatchAgenda,
-        effectiveHorizonEnd: agendaModel.effectiveHorizonEnd,
-        effectiveHorizonStart: agendaModel.effectiveHorizonStart,
+        hasEarlierDays: agendaModel.hasEarlierDays,
+        hasLaterDays: agendaModel.hasLaterDays,
         isAllEventsLoaded: true,
         state,
       }),
@@ -187,10 +189,19 @@ test("mounting hidden (awaiting-layout) pins Today on first ResizeObserver measu
   try {
     const view = render(<HiddenMountHarness />);
     const frame = view.getByRole("region", { name: "Agenda" });
-    await waitFor(() => expect(frame.scrollTop).toBe(72));
+    await waitFor(() => {
+      expect(frame.scrollTop).toBe(72);
+      expect(observed.status).toBe("awaiting-layout");
+    });
 
-    // Pane becomes visible -> ResizeObserver fires and Today (index 1 after
-    // 2026-05-14 -> offsetTop 168) pins to the top!
+    // While hidden (awaiting-layout), boundary wheel-up at scrollTop = 0 MUST NOT
+    // shift windowCenterDate or drop the pending Today pin!
+    frame.scrollTop = 0;
+    fireEvent.wheel(frame, { deltaY: -40 });
+    expect(observed.status).toBe("awaiting-layout");
+    expect(observed.windowCenterDate).toBe("2026-12-01");
+
+    // Pane becomes visible -> ResizeObserver fires and Today (index 60 -> 72 + 60 * 96 = 5832) pins to top!
     layoutVisible = true;
     act(() => {
       resizeCallback?.(
@@ -198,12 +209,17 @@ test("mounting hidden (awaiting-layout) pins Today on first ResizeObserver measu
         {} as ResizeObserver,
       );
     });
-    await waitFor(() => expect(frame.scrollTop).toBe(168));
+    await waitFor(() => {
+      expect(frame.scrollTop).toBe(72 + 60 * 96);
+      expect(observed.status).toBe("browsing");
+    });
 
-    // Wheel-up while clamped at scrollTop = 0 extends recurring horizonStart back a year!
+    // Now in browsing, wheel-up while clamped at scrollTop = 0 shifts windowCenterDate backward!
     frame.scrollTop = 0;
     fireEvent.wheel(frame, { deltaY: -40 });
-    await waitFor(() => expect(observed.horizonStart).toBe("2024-12-01"));
+    await waitFor(() => {
+      expect(observed.windowCenterDate < "2026-12-01").toBe(true);
+    });
   } finally {
     globalThis.ResizeObserver = OriginalResizeObserver;
     for (const [prop, descriptor] of saved) {

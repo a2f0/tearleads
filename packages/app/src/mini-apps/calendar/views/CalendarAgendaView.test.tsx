@@ -4,12 +4,16 @@ import { cleanup, fireEvent, render, waitFor } from "@testing-library/react";
 import { useMemo, useReducer } from "react";
 import { CALENDAR_LABELS } from "../labels";
 import {
-  ALL_CALENDAR_DATES_RANGE,
   type CalendarAgendaEvent,
   createInitialCalendarAgendaState,
   transitionCalendarAgendaState,
 } from "../model/calendarAgendaMachine";
-import { buildCalendarAgendaModel } from "../model/calendarAgendaModel";
+import {
+  AGENDA_FUTURE_ACTIVE_DAYS,
+  AGENDA_PAST_ACTIVE_DAYS,
+  buildCalendarAgendaModel,
+} from "../model/calendarAgendaModel";
+import { ALL_CALENDAR_DATES_RANGE } from "../model/calendarRange";
 import { formatCalendarHeading } from "../model/calendarViewModel";
 import { CalendarAgendaView } from "./CalendarAgendaView";
 
@@ -187,12 +191,11 @@ function AllEventsAgendaHarness(params: {
     () =>
       buildCalendarAgendaModel({
         calendarColorByLocalId: new Map([[SAMPLE_SOURCE.localId, "blue"]]),
-        horizonEnd: state.horizonEnd,
-        horizonStart: state.horizonStart,
         items,
         todayIso,
+        windowCenterDate: state.windowCenterDate,
       }),
-    [items, state.horizonEnd, state.horizonStart, todayIso],
+    [items, state.windowCenterDate, todayIso],
   );
   const sourcesByLocalId = useMemo(
     () => new Map([[SAMPLE_SOURCE.localId, SAMPLE_SOURCE]]),
@@ -200,11 +203,10 @@ function AllEventsAgendaHarness(params: {
   );
   const infinite = useMemo(
     () => ({
-      canExtendBackward: agendaModel.canExtendBackward,
-      canExtendForward: agendaModel.canExtendForward,
+      days: agendaModel.days,
       dispatchAgenda,
-      effectiveHorizonEnd: agendaModel.effectiveHorizonEnd,
-      effectiveHorizonStart: agendaModel.effectiveHorizonStart,
+      hasEarlierDays: agendaModel.hasEarlierDays,
+      hasLaterDays: agendaModel.hasLaterDays,
       isAllEventsLoaded: true,
       state,
     }),
@@ -229,7 +231,7 @@ function AllEventsAgendaHarness(params: {
   );
 }
 
-test("Agenda renders all past and future events immediately with Today pinned at the top, extends recurring horizons without jump, and preserves anchor on filter changes", async () => {
+test("Agenda renders sparse multi-year events immediately with Today pinned at top and preserves anchor on filter changes", async () => {
   const restoreLayout = installAgendaLayoutMock();
   const dispatchRef: {
     current: ((event: CalendarAgendaEvent) => void) | null;
@@ -237,14 +239,9 @@ test("Agenda renders all past and future events immediately with Today pinned at
 
   try {
     const items: CalendarItemRow[] = [
-      // Distant past one-off event (6 years ago):
       makeCalendarItem("2020", "2020 Archive", "2020-03-15"),
-      // Recent past one-off event:
       makeCalendarItem("nov", "November Retro", "2026-11-20"),
-      // Today (2026-12-01) has NO events.
-      // Distant future one-off expiration (9 years ahead):
       makeCalendarItem("2035", "Passport Renewal", "2035-06-14"),
-      // Yearly recurring series starting in 2018 (earlier than 2020):
       makeCalendarItem("anniv", "Annual Checkup", "2018-09-10", {
         repeat: "yearly",
       }),
@@ -260,13 +257,10 @@ test("Agenda renders all past and future events immediately with Today pinned at
 
     const frame = view.getByRole("region", { name: "Agenda" });
 
-    // Every one-off event from 2020 through 2035 is IMMEDIATELY in the list on open!
     expect(view.getByText("2020 Archive")).toBeTruthy();
     expect(view.getByText("November Retro")).toBeTruthy();
     expect(view.getByText("Passport Renewal")).toBeTruthy();
 
-    // Today renders its day heading and muted "No events" placeholder, pinned
-    // right at the top of the viewport (frame.scrollTop === todaySection.offsetTop).
     const todaySection = frame.querySelector<HTMLElement>(
       '[data-agenda-day="2026-12-01"]',
     );
@@ -281,33 +275,15 @@ test("Agenda renders all past and future events immediately with Today pinned at
       "December 2026",
     );
 
-    // Scroll backward near 2020 Archive (first rendered day, at offsetTop 72):
-    // At scrollTop = 100, 2020 Archive is at viewportOffset 72 - 100 = -28px.
-    // Because Annual Checkup started in 2018 (< 2020-03-15), scrolling near the top
-    // extends the recurrence horizon back 1 year to include 2019-09-10 (+96px above),
-    // while keeping 2020 Archive anchored at exact -28px AND keeping 2035 at the bottom!
-    frame.scrollTop = 100;
-    fireEvent.scroll(frame);
-
-    const archive2020 = frame.querySelector<HTMLElement>(
-      '[data-agenda-day="2020-03-15"]',
-    );
-    expect(frame.querySelector('[data-agenda-day="2019-09-10"]')).toBeTruthy();
-    expect(view.getByText("Passport Renewal")).toBeTruthy();
-    expect((archive2020?.offsetTop ?? 0) - frame.scrollTop).toBe(-28);
-    expect(view.getByTestId("toolbar-heading").textContent).toBe("March 2020");
-
-    // Scroll all the way down to Passport Renewal in June 2035 -> heading tracks June 2035
-    // AND recurring Annual Checkup expands forward into 2036!
+    // Scroll to Passport Renewal in June 2035 -> heading tracks June 2035.
     const passportSection = frame.querySelector<HTMLElement>(
       '[data-agenda-day="2035-06-14"]',
     );
     frame.scrollTop = passportSection?.offsetTop ?? 0;
     fireEvent.scroll(frame);
     expect(view.getByTestId("toolbar-heading").textContent).toBe("June 2035");
-    expect(frame.querySelector('[data-agenda-day="2035-09-10"]')).toBeTruthy();
 
-    // Filtering out an earlier event ("November Retro") keeps Passport Renewal anchored.
+    // Filtering out an earlier event ("November Retro") keeps Passport Renewal anchored at 0px.
     view.rerender(
       <AllEventsAgendaHarness
         items={items.filter((item) => item.rowId !== "nov")}
@@ -334,4 +310,76 @@ test("Agenda renders all past and future events immediately with Today pinned at
   const probe = document.createElement("section");
   probe.className = "calendar-agenda";
   expect(probe.clientHeight).toBe(0);
+});
+
+test("Agenda caps rendered DOM days at <= 121 on dense series and shifts window backward and forward without pixel jumps", async () => {
+  const restoreLayout = installAgendaLayoutMock();
+  const maxActiveDays = AGENDA_PAST_ACTIVE_DAYS + 1 + AGENDA_FUTURE_ACTIVE_DAYS;
+
+  try {
+    const items: CalendarItemRow[] = [
+      makeCalendarItem("daily", "Daily Standup", "2026-06-01", {
+        repeat: "daily",
+        repeatUntil: "2027-06-01",
+      }),
+    ];
+
+    const view = render(
+      <AllEventsAgendaHarness items={items} todayIso="2026-12-01" />,
+    );
+    const frame = view.getByRole("region", { name: "Agenda" });
+
+    await waitFor(() => {
+      const todaySection = frame.querySelector<HTMLElement>(
+        '[data-agenda-day="2026-12-01"]',
+      );
+      expect(frame.scrollTop).toBe(todaySection?.offsetTop ?? -1);
+    });
+    expect(frame.querySelectorAll("[data-agenda-day]")).toHaveLength(
+      maxActiveDays,
+    );
+    expect(frame.querySelector('[data-agenda-day="2026-10-02"]')).toBeTruthy();
+    expect(frame.querySelector('[data-agenda-day="2026-09-15"]')).toBeNull();
+
+    // Scroll near the top: 2026-10-03 is index 1 (offsetTop = 72 + 96 = 168).
+    // At scrollTop = 196, 2026-10-03 has viewportOffset = 168 - 196 = -28px.
+    frame.scrollTop = 196;
+    fireEvent.scroll(frame);
+
+    await waitFor(() => {
+      expect(
+        frame.querySelector('[data-agenda-day="2026-09-15"]'),
+      ).toBeTruthy();
+    });
+    expect(frame.querySelectorAll("[data-agenda-day]")).toHaveLength(
+      maxActiveDays,
+    );
+    const oct3AfterBackShift = frame.querySelector<HTMLElement>(
+      '[data-agenda-day="2026-10-03"]',
+    );
+    expect((oct3AfterBackShift?.offsetTop ?? 0) - frame.scrollTop).toBe(-28);
+
+    // Scroll near the bottom of the shifted window (ends at 2026-12-21):
+    // 2026-12-20 is index 119; set scrollTop = octOffset + 12px -> viewportOffset = -12px.
+    const dec20Before = frame.querySelector<HTMLElement>(
+      '[data-agenda-day="2026-12-20"]',
+    );
+    frame.scrollTop = (dec20Before?.offsetTop ?? 0) + 12;
+    fireEvent.scroll(frame);
+
+    await waitFor(() => {
+      expect(
+        frame.querySelector('[data-agenda-day="2027-01-25"]'),
+      ).toBeTruthy();
+    });
+    expect(frame.querySelectorAll("[data-agenda-day]")).toHaveLength(
+      maxActiveDays,
+    );
+    const dec20After = frame.querySelector<HTMLElement>(
+      '[data-agenda-day="2026-12-20"]',
+    );
+    expect((dec20After?.offsetTop ?? 0) - frame.scrollTop).toBe(-12);
+  } finally {
+    restoreLayout();
+  }
 });

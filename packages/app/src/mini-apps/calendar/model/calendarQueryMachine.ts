@@ -1,5 +1,5 @@
 import type { CalendarItemRow, CalendarSourceRow } from "@tearleads/client-sdk";
-import type { CalendarVisibleRange } from "./calendarAgendaMachine";
+import type { CalendarVisibleRange } from "./calendarRange";
 
 /**
  * Request-id-tagged query state for loading calendar sources and items for the

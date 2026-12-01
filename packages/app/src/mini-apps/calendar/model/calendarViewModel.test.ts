@@ -2,8 +2,11 @@ import { describe, expect, test } from "bun:test";
 import type { CalendarItemRow, CalendarSourceRow } from "@tearleads/client-sdk";
 import { stepCalendarAnchorDate } from "./calendarAgendaMachine";
 import {
+  AGENDA_FUTURE_ACTIVE_DAYS,
+  AGENDA_PAST_ACTIVE_DAYS,
   buildCalendarAgendaDays,
   buildCalendarAgendaModel,
+  pickShiftedWindowCenterDate,
 } from "./calendarAgendaModel";
 import {
   buildCalendarDayEntries,
@@ -103,7 +106,7 @@ describe("calendarViewModel", () => {
     );
   });
 
-  test("builds agenda day groups sorted chronologically and always includes Today when in range", () => {
+  test("builds agenda day groups and bounds active-day window across sparse decades and dense daily series without gaps", () => {
     const byDay = buildCalendarDayEntries({
       calendarColorByLocalId: new Map([["cal-1", "blue"]]),
       items: [
@@ -132,8 +135,8 @@ describe("calendarViewModel", () => {
     });
     expect(
       groups.map((g) => ({
-        dateIso: g.dateIso,
         count: g.entries.length,
+        dateIso: g.dateIso,
         isToday: g.isToday,
       })),
     ).toEqual([
@@ -143,20 +146,19 @@ describe("calendarViewModel", () => {
     ]);
 
     // Outside Today's range, Today is not fabricated into distant windows.
-    const distant = buildCalendarAgendaDays({
-      entriesByDay: new Map(),
-      rangeEnd: "2028-06-30",
-      rangeStart: "2028-06-01",
-      todayIso: "2026-12-01",
-    });
-    expect(distant).toEqual([]);
+    expect(
+      buildCalendarAgendaDays({
+        entriesByDay: new Map(),
+        rangeEnd: "2028-06-30",
+        rangeStart: "2028-06-01",
+        todayIso: "2026-12-01",
+      }),
+    ).toEqual([]);
 
-    // buildCalendarAgendaModel includes ALL one-off events across distant years
-    // and slices recurring series right up to the farthest finite item.
-    const model = buildCalendarAgendaModel({
+    // Sparse multi-decade one-off items + yearly birthday fit inside <= 121 active days
+    // with zero gaps across decades and year-9999 clamping on open-ended recurrences.
+    const sparse = buildCalendarAgendaModel({
       calendarColorByLocalId: new Map([["cal-1", "blue"]]),
-      horizonEnd: "2027-12-01",
-      horizonStart: "2025-12-01",
       items: [
         makeItem({
           endDate: "2018-04-02",
@@ -166,10 +168,10 @@ describe("calendarViewModel", () => {
         }),
         makeItem({
           category: "expiration",
-          endDate: "2035-09-14",
+          endDate: "2055-09-14",
           itemKey: "field:expirationDate",
           localId: "passport-1",
-          startDate: "2035-09-14",
+          startDate: "2055-09-14",
           title: "Passport expires",
         }),
         makeItem({
@@ -183,15 +185,76 @@ describe("calendarViewModel", () => {
         }),
       ],
       todayIso: "2026-12-01",
+      windowCenterDate: "2026-12-01",
     });
-    expect(model.entriesByDay.has("2018-04-02")).toBe(true);
-    expect(model.entriesByDay.has("2035-09-14")).toBe(true);
-    // Yearly birthday expanded across the full 2018..2035 span automatically:
-    expect(model.entriesByDay.has("2019-05-10")).toBe(true);
-    expect(model.entriesByDay.has("2034-05-10")).toBe(true);
-    // And since Alex Birthday started in 1985 (< 2018) with no repeatUntil, both directions can still extend:
-    expect(model.canExtendBackward).toBe(true);
-    expect(model.canExtendForward).toBe(true);
+    expect(sparse.entriesByDay.has("2018-04-02")).toBe(true);
+    expect(sparse.entriesByDay.has("2055-09-14")).toBe(true);
+    expect(sparse.entriesByDay.has("2019-05-10")).toBe(true);
+    expect(sparse.entriesByDay.has("2054-05-10")).toBe(true);
+    expect(sparse.hasEarlierDays).toBe(false);
+    expect(sparse.hasLaterDays).toBe(true);
+    expect(sparse.days.length).toBeLessThanOrEqual(
+      AGENDA_PAST_ACTIVE_DAYS + 1 + AGENDA_FUTURE_ACTIVE_DAYS,
+    );
+
+    // Dense daily series (> 1,800 occurrences) strictly caps rendered days at 121
+    // and slides backward/forward via pickShiftedWindowCenterDate without gaps.
+    const denseItems = [
+      makeItem({
+        endDate: "2024-01-01",
+        itemKey: "event:daily",
+        repeat: "daily",
+        repeatUntil: "2028-12-31",
+        startDate: "2024-01-01",
+        title: "Daily Standup",
+      }),
+    ];
+    const dense = buildCalendarAgendaModel({
+      calendarColorByLocalId: new Map([["cal-1", "blue"]]),
+      items: denseItems,
+      todayIso: "2026-12-01",
+      windowCenterDate: "2026-12-01",
+    });
+    expect(dense.days).toHaveLength(
+      AGENDA_PAST_ACTIVE_DAYS + 1 + AGENDA_FUTURE_ACTIVE_DAYS,
+    );
+    expect(dense.hasEarlierDays).toBe(true);
+    expect(dense.hasLaterDays).toBe(true);
+    expect(dense.sliceStart).toBe("2026-10-02");
+    expect(dense.sliceEnd).toBe("2027-01-30");
+
+    const backCenter = pickShiftedWindowCenterDate(
+      dense.days,
+      "backward",
+      "2026-12-01",
+    );
+    expect(backCenter < "2026-12-01").toBe(true);
+    const shiftedBack = buildCalendarAgendaModel({
+      calendarColorByLocalId: new Map([["cal-1", "blue"]]),
+      items: denseItems,
+      todayIso: "2026-12-01",
+      windowCenterDate: backCenter,
+    });
+    expect(shiftedBack.sliceStart < dense.sliceStart).toBe(true);
+    expect(shiftedBack.sliceEnd >= dense.sliceStart).toBe(true);
+
+    // Near year 9999, open-ended yearly recurrence stops cleanly at 9999 without 5-digit overflow.
+    const nearMax = buildCalendarAgendaModel({
+      calendarColorByLocalId: new Map([["cal-1", "blue"]]),
+      items: [
+        makeItem({
+          endDate: "2026-06-15",
+          itemKey: "event:yearly",
+          repeat: "yearly",
+          startDate: "2026-06-15",
+          title: "Millennium Check",
+        }),
+      ],
+      todayIso: "2026-12-01",
+      windowCenterDate: "9990-01-01",
+    });
+    expect(nearMax.days.at(-1)?.dateIso).toBe("9999-06-15");
+    expect(nearMax.hasLaterDays).toBe(false);
   });
 
   test("builds 42-cell month grids and expands multi-day, recurring, and overlay items", () => {
@@ -219,11 +282,11 @@ describe("calendarViewModel", () => {
         }),
         makeItem({
           category: "expiration",
+          endDate: "2026-06-10",
           itemKey: "field:expirationDate",
           localId: "passport-1",
           rowId: null,
           startDate: "2026-06-10",
-          endDate: "2026-06-10",
           title: "Passport expires",
         }),
       ],

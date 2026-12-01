@@ -4,6 +4,7 @@ import type {
   DocumentCalendarCategory,
 } from "@tearleads/client-sdk";
 import {
+  type MutableRefObject,
   useCallback,
   useEffect,
   useMemo,
@@ -11,7 +12,6 @@ import {
   useRef,
   useState,
 } from "react";
-import { localTodayIso } from "../../../document-types/calendar/calendarRecurrence";
 import { useTearleadsRuntime } from "../../../providers/sdk/TearleadsProvider";
 import { useMiniAppBusActions } from "../../shared/bus/bus";
 import {
@@ -19,12 +19,7 @@ import {
   type ContainerSelectOption,
 } from "../../shared/containers/containerTreeModel";
 import { useVisibleSearchFolders } from "../../shared/search/useVisibleSearchFolders";
-import {
-  ALL_CALENDAR_DATES_RANGE,
-  type CalendarAgendaState,
-  createInitialCalendarAgendaState,
-  transitionCalendarAgendaState,
-} from "../model/calendarAgendaMachine";
+import type { CalendarAgendaState } from "../model/calendarAgendaMachine";
 import {
   buildCalendarAgendaModel,
   type CalendarAgendaModel,
@@ -38,6 +33,7 @@ import type {
   CalendarViewMode,
 } from "../model/calendarPreferences";
 import type { CalendarQueryState } from "../model/calendarQueryMachine";
+import { ALL_CALENDAR_DATES_RANGE } from "../model/calendarRange";
 import {
   buildCalendarDayEntries,
   computeCalendarVisibleRange,
@@ -45,6 +41,7 @@ import {
 } from "../model/calendarViewModel";
 import type { CalendarAgendaInfiniteBinding } from "./useCalendarAgendaScroll";
 import { useCalendarIndexBackfill } from "./useCalendarIndexBackfill";
+import { useCalendarNavigationState } from "./useCalendarNavigation";
 import { useCalendarPreferences } from "./useCalendarPreferences";
 import { useCalendarDataQuery } from "./useCalendarQuery";
 
@@ -113,48 +110,6 @@ function buildActiveCategories(
   return categories;
 }
 
-function msUntilNextLocalMidnight(): number {
-  const now = new Date();
-  const nextMidnight = new Date(
-    now.getFullYear(),
-    now.getMonth(),
-    now.getDate() + 1,
-    0,
-    0,
-    1,
-  );
-  return Math.max(1000, nextMidnight.getTime() - now.getTime());
-}
-
-function useCalendarTodayIso(): string {
-  const [todayIso, setTodayIso] = useState<string>(() => localTodayIso());
-
-  useEffect(() => {
-    let timer: ReturnType<typeof setTimeout> | null = null;
-    const refresh = () => {
-      const next = localTodayIso();
-      setTodayIso((current) => (current === next ? current : next));
-    };
-    const scheduleMidnight = () => {
-      if (timer !== null) clearTimeout(timer);
-      timer = setTimeout(() => {
-        refresh();
-        scheduleMidnight();
-      }, msUntilNextLocalMidnight());
-    };
-    scheduleMidnight();
-    window.addEventListener("focus", refresh);
-    document.addEventListener("visibilitychange", refresh);
-    return () => {
-      if (timer !== null) clearTimeout(timer);
-      window.removeEventListener("focus", refresh);
-      document.removeEventListener("visibilitychange", refresh);
-    };
-  }, []);
-
-  return todayIso;
-}
-
 function useCalendarDayProjection(params: {
   readonly agendaState: CalendarAgendaState;
   readonly hiddenCalendarIds: ReadonlyArray<string>;
@@ -196,15 +151,13 @@ function useCalendarDayProjection(params: {
       view === "agenda"
         ? buildCalendarAgendaModel({
             calendarColorByLocalId,
-            horizonEnd: agendaState.horizonEnd,
-            horizonStart: agendaState.horizonStart,
             items: visibleItems,
             todayIso,
+            windowCenterDate: agendaState.windowCenterDate,
           })
         : null,
     [
-      agendaState.horizonEnd,
-      agendaState.horizonStart,
+      agendaState.windowCenterDate,
       calendarColorByLocalId,
       todayIso,
       view,
@@ -275,56 +228,6 @@ function useCalendarDerivedState(params: {
   };
 }
 
-function useCalendarNavigationState(
-  view: CalendarViewMode,
-  setViewPreference: (nextView: CalendarViewMode) => void,
-) {
-  const todayIso = useCalendarTodayIso();
-  const [agendaState, dispatchAgenda] = useReducer(
-    transitionCalendarAgendaState,
-    todayIso,
-    createInitialCalendarAgendaState,
-  );
-  const { anchorDate } = agendaState;
-  const goNext = useCallback(
-    () => dispatchAgenda({ delta: 1, type: "step", view }),
-    [view],
-  );
-  const goPrev = useCallback(
-    () => dispatchAgenda({ delta: -1, type: "step", view }),
-    [view],
-  );
-  const goToday = useCallback(
-    () => dispatchAgenda({ targetDate: localTodayIso(), type: "navigate" }),
-    [],
-  );
-  const selectDate = useCallback(
-    (dateIso: string) =>
-      dispatchAgenda({ targetDate: dateIso, type: "navigate" }),
-    [],
-  );
-  const setView = useCallback(
-    (nextView: CalendarViewMode) => {
-      if (nextView === "agenda" && view !== "agenda") {
-        dispatchAgenda({ type: "enter-agenda" });
-      }
-      setViewPreference(nextView);
-    },
-    [setViewPreference, view],
-  );
-  return {
-    agendaState,
-    anchorDate,
-    dispatchAgenda,
-    goNext,
-    goPrev,
-    goToday,
-    selectDate,
-    setView,
-    todayIso,
-  };
-}
-
 function useAgendaInfiniteBinding(params: {
   readonly agendaModel: CalendarAgendaModel | null;
   readonly agendaState: CalendarAgendaState;
@@ -338,30 +241,25 @@ function useAgendaInfiniteBinding(params: {
     queryState.loadedRange !== null &&
     queryState.loadedRange.rangeStart === ALL_CALENDAR_DATES_RANGE.rangeStart &&
     queryState.loadedRange.rangeEnd === ALL_CALENDAR_DATES_RANGE.rangeEnd;
-  const canExtendBackward = agendaModel?.canExtendBackward ?? false;
-  const canExtendForward = agendaModel?.canExtendForward ?? false;
-  const effectiveHorizonEnd =
-    agendaModel?.effectiveHorizonEnd ?? agendaState.horizonEnd;
-  const effectiveHorizonStart =
-    agendaModel?.effectiveHorizonStart ?? agendaState.horizonStart;
+  const days = agendaModel?.days;
+  const hasEarlierDays = agendaModel?.hasEarlierDays ?? false;
+  const hasLaterDays = agendaModel?.hasLaterDays ?? false;
 
   return useMemo(
     () => ({
-      canExtendBackward,
-      canExtendForward,
+      days,
       dispatchAgenda,
-      effectiveHorizonEnd,
-      effectiveHorizonStart,
+      hasEarlierDays,
+      hasLaterDays,
       isAllEventsLoaded,
       state: agendaState,
     }),
     [
       agendaState,
-      canExtendBackward,
-      canExtendForward,
+      days,
       dispatchAgenda,
-      effectiveHorizonEnd,
-      effectiveHorizonStart,
+      hasEarlierDays,
+      hasLaterDays,
       isAllEventsLoaded,
     ],
   );
@@ -392,7 +290,6 @@ function useCalendarRangeQuery(params: {
     containersReady: folders.containersReady,
     currentOrganizationId: folders.currentOrganizationId,
     domainScope: folders.domainScope,
-    jumpId: navigation.agendaState.jumpId,
     rangeEnd: visibleRange.rangeEnd,
     rangeStart: visibleRange.rangeStart,
     refreshRevision,
@@ -404,21 +301,55 @@ function useCalendarRangeQuery(params: {
   return { queryState, visibleRange };
 }
 
+function useCalendarQueryErrorSync(params: {
+  readonly dispatchAgenda: ReturnType<
+    typeof useCalendarNavigationState
+  >["dispatchAgenda"];
+  readonly queryFailedRef: MutableRefObject<boolean>;
+  readonly queryState: CalendarQueryState;
+}): void {
+  const { dispatchAgenda, queryFailedRef, queryState } = params;
+  const lastFailedRequestIdRef = useRef(0);
+  useEffect(() => {
+    const isError = queryState.status === "error";
+    queryFailedRef.current = isError;
+    if (isError && queryState.requestId !== lastFailedRequestIdRef.current) {
+      lastFailedRequestIdRef.current = queryState.requestId;
+      dispatchAgenda({ type: "query-failed" });
+    }
+  }, [dispatchAgenda, queryFailedRef, queryState.requestId, queryState.status]);
+}
+
+function useErrorRetryCounter() {
+  const [errorRetryCount, setErrorRetryCount] = useState(0);
+  const queryFailedRef = useRef(false);
+  const retryFailedQuery = useCallback(() => {
+    if (queryFailedRef.current) {
+      queryFailedRef.current = false;
+      setErrorRetryCount((count) => count + 1);
+    }
+  }, []);
+  return { errorRetryCount, queryFailedRef, retryFailedQuery };
+}
+
 export function useCalendarController() {
   const appData = useTearleadsRuntime();
   const { openMiniApp } = useMiniAppBusActions();
   const folders = useVisibleSearchFolders();
   const { backfillState, refreshRevision } = useCalendarIndexBackfill();
+  const { errorRetryCount, queryFailedRef, retryFailedQuery } =
+    useErrorRetryCounter();
 
   const identityScope =
     appData.crypto.signingFingerprint ?? appData.auth.userId ?? "local";
   const { setView: setViewPreference, ...restPrefActions } =
     useCalendarPreferences(identityScope);
   const { preferences } = restPrefActions;
-  const navigation = useCalendarNavigationState(
-    preferences.view,
+  const navigation = useCalendarNavigationState({
+    onRetryFailedQuery: retryFailedQuery,
     setViewPreference,
-  );
+    view: preferences.view,
+  });
   const [modal, dispatchModal] = useReducer(
     transitionCalendarModal,
     INITIAL_CALENDAR_MODAL_STATE,
@@ -433,7 +364,12 @@ export function useCalendarController() {
     folders,
     navigation,
     preferences,
-    refreshRevision,
+    refreshRevision: refreshRevision + errorRetryCount,
+  });
+  useCalendarQueryErrorSync({
+    dispatchAgenda: navigation.dispatchAgenda,
+    queryFailedRef,
+    queryState,
   });
   const { agendaModel, ...derived } = useCalendarDerivedState({
     agendaState: navigation.agendaState,

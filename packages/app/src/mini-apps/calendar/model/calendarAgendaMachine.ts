@@ -1,62 +1,36 @@
 import {
-  addDaysIso,
   addMonthsAnchoredIso,
-  diffDaysIso,
   startOfMonthIso,
 } from "../../../document-types/calendar/calendarRecurrence";
 import type { CalendarViewMode } from "./calendarPreferences";
-
-const RECURRENCE_INITIAL_PAST_DAYS = 365;
-const RECURRENCE_INITIAL_FUTURE_DAYS = 365;
-const RECURRENCE_STEP_DAYS = 365;
-
-export const MIN_CALENDAR_ISO_DATE = "0001-01-01";
-export const MAX_CALENDAR_ISO_DATE = "9999-12-31";
-
-export interface CalendarVisibleRange {
-  readonly rangeEnd: string;
-  readonly rangeStart: string;
-}
-
-export const ALL_CALENDAR_DATES_RANGE: CalendarVisibleRange = {
-  rangeEnd: MAX_CALENDAR_ISO_DATE,
-  rangeStart: MIN_CALENDAR_ISO_DATE,
-};
+import { addDaysClampedIso, clampIsoDate } from "./calendarRange";
 
 export type CalendarAgendaDirection = "backward" | "forward";
 
 export type CalendarAgendaState =
   | {
       readonly anchorDate: string;
-      readonly horizonEnd: string;
-      readonly horizonStart: string;
       readonly jumpId: number;
       readonly status: "jumping";
       readonly targetDate: string;
+      readonly windowCenterDate: string;
     }
   | {
       readonly anchorDate: string;
-      readonly horizonEnd: string;
-      readonly horizonStart: string;
       readonly jumpId: number;
       readonly status: "awaiting-layout";
       readonly targetDate: string;
+      readonly windowCenterDate: string;
     }
   | {
       readonly anchorDate: string;
-      readonly horizonEnd: string;
-      readonly horizonStart: string;
       readonly jumpId: number;
       readonly status: "browsing";
+      readonly windowCenterDate: string;
     };
 
 export type CalendarAgendaEvent =
   | { readonly type: "enter-agenda" }
-  | {
-      readonly currentHorizon: string;
-      readonly direction: CalendarAgendaDirection;
-      readonly type: "extend-horizon";
-    }
   | {
       readonly hasLayout: boolean;
       readonly jumpId: number;
@@ -64,6 +38,11 @@ export type CalendarAgendaEvent =
     }
   | { readonly jumpId: number; readonly type: "layout-measured" }
   | { readonly targetDate: string; readonly type: "navigate" }
+  | { readonly type: "query-failed" }
+  | {
+      readonly nextCenterDate: string;
+      readonly type: "shift-window";
+    }
   | {
       readonly delta: -1 | 1;
       readonly type: "step";
@@ -71,26 +50,6 @@ export type CalendarAgendaEvent =
     }
   | { readonly type: "user-scrolled" }
   | { readonly dateIso: string; readonly type: "visible-day-changed" };
-
-function clampIsoDate(dateIso: string): string {
-  if (dateIso < MIN_CALENDAR_ISO_DATE) return MIN_CALENDAR_ISO_DATE;
-  if (dateIso > MAX_CALENDAR_ISO_DATE) return MAX_CALENDAR_ISO_DATE;
-  return dateIso;
-}
-
-export function addDaysClampedIso(dateIso: string, days: number): string {
-  if (days < 0 && dateIso <= MIN_CALENDAR_ISO_DATE) {
-    return MIN_CALENDAR_ISO_DATE;
-  }
-  if (days > 0 && dateIso >= MAX_CALENDAR_ISO_DATE) {
-    return MAX_CALENDAR_ISO_DATE;
-  }
-  const minDelta = diffDaysIso(dateIso, MIN_CALENDAR_ISO_DATE);
-  if (days <= minDelta) return MIN_CALENDAR_ISO_DATE;
-  const maxDelta = diffDaysIso(dateIso, MAX_CALENDAR_ISO_DATE);
-  if (days >= maxDelta) return MAX_CALENDAR_ISO_DATE;
-  return clampIsoDate(addDaysIso(dateIso, days));
-}
 
 export function stepCalendarAnchorDate(
   view: CalendarViewMode,
@@ -111,32 +70,6 @@ export function stepCalendarAnchorDate(
   }
 }
 
-function computeInitialRecurrenceHorizon(
-  anchorDate: string,
-): CalendarVisibleRange {
-  const clamped = clampIsoDate(anchorDate);
-  return {
-    rangeEnd: addDaysClampedIso(clamped, RECURRENCE_INITIAL_FUTURE_DAYS),
-    rangeStart: addDaysClampedIso(clamped, -RECURRENCE_INITIAL_PAST_DAYS),
-  };
-}
-
-function expandHorizonToCoverTarget(
-  horizonStart: string,
-  horizonEnd: string,
-  targetDate: string,
-): CalendarVisibleRange {
-  const targetWindow = computeInitialRecurrenceHorizon(targetDate);
-  return {
-    rangeEnd:
-      targetWindow.rangeEnd > horizonEnd ? targetWindow.rangeEnd : horizonEnd,
-    rangeStart:
-      targetWindow.rangeStart < horizonStart
-        ? targetWindow.rangeStart
-        : horizonStart,
-  };
-}
-
 export function resolveAgendaJumpDayIso(
   days: ReadonlyArray<{ readonly dateIso: string }>,
   targetDate: string,
@@ -153,14 +86,12 @@ export function createInitialCalendarAgendaState(
   initialDate: string,
 ): CalendarAgendaState {
   const targetDate = clampIsoDate(initialDate);
-  const horizon = computeInitialRecurrenceHorizon(targetDate);
   return {
     anchorDate: targetDate,
-    horizonEnd: horizon.rangeEnd,
-    horizonStart: horizon.rangeStart,
     jumpId: 1,
     status: "jumping",
     targetDate,
+    windowCenterDate: targetDate,
   };
 }
 
@@ -169,18 +100,12 @@ function handleNavigate(
   rawTargetDate: string,
 ): CalendarAgendaState {
   const targetDate = clampIsoDate(rawTargetDate);
-  const horizon = expandHorizonToCoverTarget(
-    state.horizonStart,
-    state.horizonEnd,
-    targetDate,
-  );
   return {
     anchorDate: targetDate,
-    horizonEnd: horizon.rangeEnd,
-    horizonStart: horizon.rangeStart,
     jumpId: state.jumpId + 1,
     status: "jumping",
     targetDate,
+    windowCenterDate: targetDate,
   };
 }
 
@@ -195,67 +120,30 @@ function handleJumpSettled(
   if (!hasLayout) {
     return {
       anchorDate: state.anchorDate,
-      horizonEnd: state.horizonEnd,
-      horizonStart: state.horizonStart,
       jumpId: state.jumpId,
       status: "awaiting-layout",
       targetDate: state.targetDate,
+      windowCenterDate: state.windowCenterDate,
     };
   }
   return {
     anchorDate: state.anchorDate,
-    horizonEnd: state.horizonEnd,
-    horizonStart: state.horizonStart,
     jumpId: state.jumpId,
     status: "browsing",
+    windowCenterDate: state.windowCenterDate,
   };
 }
 
-function handleLayoutMeasured(
-  state: CalendarAgendaState,
-  jumpId: number,
-): CalendarAgendaState {
-  if (state.status !== "awaiting-layout" || state.jumpId !== jumpId) {
+function toBrowsingState(state: CalendarAgendaState): CalendarAgendaState {
+  if (state.status === "browsing") {
     return state;
   }
   return {
     anchorDate: state.anchorDate,
-    horizonEnd: state.horizonEnd,
-    horizonStart: state.horizonStart,
     jumpId: state.jumpId,
     status: "browsing",
+    windowCenterDate: state.windowCenterDate,
   };
-}
-
-function handleExtendHorizon(
-  state: CalendarAgendaState,
-  direction: CalendarAgendaDirection,
-  currentHorizon: string,
-): CalendarAgendaState {
-  if (state.status === "jumping") {
-    return state;
-  }
-  const browsingBase = {
-    anchorDate: state.anchorDate,
-    horizonEnd: state.horizonEnd,
-    horizonStart: state.horizonStart,
-    jumpId: state.jumpId,
-    status: "browsing" as const,
-  };
-  if (direction === "backward") {
-    const baseline =
-      currentHorizon < state.horizonStart ? currentHorizon : state.horizonStart;
-    const nextStart = addDaysClampedIso(baseline, -RECURRENCE_STEP_DAYS);
-    return nextStart === state.horizonStart
-      ? state
-      : { ...browsingBase, horizonStart: nextStart };
-  }
-  const baseline =
-    currentHorizon > state.horizonEnd ? currentHorizon : state.horizonEnd;
-  const nextEnd = addDaysClampedIso(baseline, RECURRENCE_STEP_DAYS);
-  return nextEnd === state.horizonEnd
-    ? state
-    : { ...browsingBase, horizonEnd: nextEnd };
 }
 
 export function transitionCalendarAgendaState(
@@ -275,32 +163,35 @@ export function transitionCalendarAgendaState(
     case "jump-settled":
       return handleJumpSettled(state, event.jumpId, event.hasLayout);
     case "layout-measured":
-      return handleLayoutMeasured(state, event.jumpId);
+      return state.status === "awaiting-layout" && state.jumpId === event.jumpId
+        ? toBrowsingState(state)
+        : state;
     case "user-scrolled":
-      if (state.status !== "awaiting-layout") {
-        return state;
-      }
-      return {
-        anchorDate: state.anchorDate,
-        horizonEnd: state.horizonEnd,
-        horizonStart: state.horizonStart,
-        jumpId: state.jumpId,
-        status: "browsing",
-      };
+      return state.status === "awaiting-layout"
+        ? toBrowsingState(state)
+        : state;
+    case "query-failed":
+      return state.status === "jumping" ? toBrowsingState(state) : state;
     case "visible-day-changed": {
       if (state.status === "jumping" || state.anchorDate === event.dateIso) {
         return state;
       }
       return {
         anchorDate: clampIsoDate(event.dateIso),
-        horizonEnd: state.horizonEnd,
-        horizonStart: state.horizonStart,
         jumpId: state.jumpId,
         status: "browsing",
+        windowCenterDate: state.windowCenterDate,
       };
     }
-    case "extend-horizon":
-      return handleExtendHorizon(state, event.direction, event.currentHorizon);
+    case "shift-window": {
+      if (state.status !== "browsing") {
+        return state;
+      }
+      const nextCenter = clampIsoDate(event.nextCenterDate);
+      return nextCenter === state.windowCenterDate
+        ? state
+        : { ...state, windowCenterDate: nextCenter };
+    }
     default: {
       const unreachable: never = event;
       throw new Error(`Unknown calendar agenda event ${String(unreachable)}`);

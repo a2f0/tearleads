@@ -1,4 +1,4 @@
-import { afterEach, expect, test } from "bun:test";
+import { afterEach, expect, spyOn, test } from "bun:test";
 import { hasPendingLocalDocumentWrites } from "@tearleads/client-sdk";
 import { cleanup, fireEvent, waitFor, within } from "@testing-library/react";
 import { MOCK_SERVER_RESET_TIMEOUT_MS } from "../../../test/helpers/msw/server";
@@ -387,6 +387,24 @@ test(
     expect(
       calendarWindow.querySelector(".calendar-toolbar-heading")?.textContent,
     ).toBe(initialHeading);
+
+    // If a query fails in Agenda view, clicking Today retries the constant-range query and recovers.
+    const querySpy = spyOn(
+      sdk().containerContents,
+      "queryCalendarItems",
+    ).mockRejectedValueOnce(new Error("Agenda read failed"));
+    try {
+      fireEvent.click(cal.getByLabelText("Birthdays"));
+      await waitFor(() =>
+        expect(cal.getByText("Agenda read failed")).toBeTruthy(),
+      );
+      fireEvent.click(cal.getByRole("button", { name: "Today" }));
+      await waitFor(() =>
+        expect(cal.queryByText("Agenda read failed")).toBeNull(),
+      );
+    } finally {
+      querySpy.mockRestore();
+    }
   },
   PANE_ASYNC_TEST_TIMEOUT_MS,
 );

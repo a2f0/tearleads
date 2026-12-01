@@ -2,13 +2,7 @@ import {
   type DocumentCalendarCategory,
   isDatabaseUnavailableError,
 } from "@tearleads/client-sdk";
-import {
-  type Dispatch,
-  type MutableRefObject,
-  useEffect,
-  useReducer,
-  useRef,
-} from "react";
+import { type Dispatch, useEffect, useReducer, useRef } from "react";
 import { APP_DOCUMENT_PROJECTOR_DEFINITIONS } from "../../../document-types/projectors";
 import {
   useTearleads,
@@ -31,7 +25,6 @@ interface CalendarDataQueryParams {
   readonly containersReady: boolean;
   readonly currentOrganizationId: string | null;
   readonly domainScope: unknown;
-  readonly jumpId?: number | undefined;
   readonly rangeEnd: string;
   readonly rangeStart: string;
   readonly refreshRevision: number;
@@ -44,9 +37,7 @@ function runCalendarRangeQuery(input: {
   readonly categories: ReadonlyArray<DocumentCalendarCategory>;
   readonly currentOrganizationId: string | null;
   readonly dispatchQuery: Dispatch<CalendarQueryEvent>;
-  readonly errorAtJumpIdRef: MutableRefObject<number>;
   readonly isCancelled: () => boolean;
-  readonly jumpId: number;
   readonly logError: (message: string, error: unknown) => void;
   readonly rangeEnd: string;
   readonly rangeStart: string;
@@ -60,9 +51,7 @@ function runCalendarRangeQuery(input: {
     categories,
     currentOrganizationId,
     dispatchQuery,
-    errorAtJumpIdRef,
     isCancelled,
-    jumpId,
     logError,
     rangeEnd,
     rangeStart,
@@ -110,7 +99,6 @@ function runCalendarRangeQuery(input: {
     .catch((error) => {
       if (isCancelled() || isDatabaseUnavailableError(error)) return;
       logError("Calendar: failed to query calendar data.", error);
-      errorAtJumpIdRef.current = jumpId;
       dispatchQuery({
         message: unknownErrorMessage(error),
         range: requestedRange,
@@ -131,7 +119,6 @@ export function useCalendarDataQuery(params: CalendarDataQueryParams) {
     containersReady,
     currentOrganizationId,
     domainScope,
-    jumpId = 0,
     rangeEnd,
     rangeStart,
     refreshRevision,
@@ -147,18 +134,10 @@ export function useCalendarDataQuery(params: CalendarDataQueryParams) {
   );
   const requestIdRef = useRef(0);
   const lastScopeRef = useRef(domainScope);
-  const jumpIdRef = useRef(jumpId);
-  jumpIdRef.current = jumpId;
-  const errorAtJumpIdRef = useRef(0);
-  const retryToken =
-    queryState.status === "error" && jumpId !== errorAtJumpIdRef.current
-      ? jumpId
-      : 0;
 
   useEffect(() => {
-    // Re-run whenever persisted document projections or post-error jumps advance.
+    // Re-run whenever persisted document projections or explicit retries advance.
     void refreshRevision;
-    void retryToken;
     let cancelled = false;
     const scopeChanged = lastScopeRef.current !== domainScope;
     if (scopeChanged) {
@@ -176,9 +155,7 @@ export function useCalendarDataQuery(params: CalendarDataQueryParams) {
       categories,
       currentOrganizationId,
       dispatchQuery,
-      errorAtJumpIdRef,
       isCancelled: () => cancelled,
-      jumpId: jumpIdRef.current,
       logError: appData.util.logError,
       rangeEnd,
       rangeStart,
@@ -202,7 +179,6 @@ export function useCalendarDataQuery(params: CalendarDataQueryParams) {
     rangeEnd,
     rangeStart,
     refreshRevision,
-    retryToken,
     tearleads,
     trashContainerIds,
     visibleForeignSystemContainerNames,
