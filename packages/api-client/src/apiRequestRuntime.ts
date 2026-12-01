@@ -482,7 +482,7 @@ export class ApiRequestRuntime {
   ): RequestFailure {
     if (input.options?.stillCurrent?.() === false)
       return retiredRequest(input.method, input.path);
-    if (input.kind === "network") {
+    if (input.kind === "network" && !input.suppressNetworkNotification) {
       this.onNetworkError?.();
     }
     return this.requestFailure({

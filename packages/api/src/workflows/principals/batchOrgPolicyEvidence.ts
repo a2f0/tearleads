@@ -1,4 +1,5 @@
 import type { DatabaseTransaction } from "@tearleads/api-shared/postgres";
+import { MAX_WRITER_PROJECTION_BATCH_ITEMS } from "@tearleads/validators/request";
 import type {
   AccessManifestBundleWireResponse,
   ProjectionPolicyEvidenceResponse,
@@ -25,6 +26,12 @@ export interface BatchOrgPolicyFailure {
   readonly status: 403 | 409;
 }
 
+/**
+ * Record an ALREADY-AUTHORIZED batch item's bundles for organization policy
+ * loading. Callers MUST invoke this strictly after per-item access resolution
+ * succeeds so unauthorized request IDs never enter `authorizedObjectIds` /
+ * `additionalObjectIds`.
+ */
 export function recordBatchOrgBundles(
   byOrg: Map<string, BatchOrgEvidenceAcc>,
   organizationId: string,
@@ -74,7 +81,11 @@ export async function loadBatchOrgPolicyEvidence(input: {
   > = {};
   const failedOrgs = new Map<string, BatchOrgPolicyFailure>();
   for (const [organizationId, acc] of input.byOrg) {
-    const [, ...additionalObjectIds] = [...acc.authorizedObjectIds];
+    const [, ...rawAdditional] = [...acc.authorizedObjectIds];
+    const additionalObjectIds = rawAdditional.slice(
+      0,
+      MAX_WRITER_PROJECTION_BATCH_ITEMS - 1,
+    );
     try {
       policyEvidenceByOrganization[organizationId] =
         await loadProjectionPolicyEvidence({

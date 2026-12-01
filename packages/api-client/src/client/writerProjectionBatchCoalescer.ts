@@ -50,6 +50,11 @@ export class WriterProjectionBatchCoalescer {
 
   constructor(private readonly context: ApiClientContext) {}
 
+  /**
+   * Coalesce status-bearing `getContainerWriterProjectionResult` reads (which
+   * never carry `listing`; unstored listing-hinted reads go through
+   * `queryContainers` or plain `getContainerWriterProjection`).
+   */
   readContainer(
     containerId: string,
     stillCurrent: () => boolean,
@@ -320,11 +325,7 @@ export class WriterProjectionBatchCoalescer {
         return;
       }
       for (const entry of chunk) {
-        entry.resolve(
-          entry.stillCurrent()
-            ? batchResult
-            : retiredRequest("GET", entry.singlePath),
-        );
+        entry.resolve(this.entryFailureFromBatch(entry, batchResult));
       }
       return;
     }
@@ -332,6 +333,26 @@ export class WriterProjectionBatchCoalescer {
     await Promise.all(
       chunk.map((entry) => this.settleQueuedEntry(entry, byId.get(entry.id))),
     );
+  }
+
+  private entryFailureFromBatch<T>(
+    entry: QueuedRead<T>,
+    batchResult: Extract<RequestResult<never>, { readonly ok: false }>,
+  ): RequestResult<T> {
+    if (!entry.stillCurrent() || batchResult.kind === "cancelled") {
+      return retiredRequest("GET", entry.singlePath);
+    }
+    return this.context.runtime.responseRequest.reportFailure({
+      ...(batchResult.code === undefined ? {} : { code: batchResult.code }),
+      kind: batchResult.kind,
+      message: `GET ${entry.singlePath}: ${batchResult.message}`,
+      method: "GET",
+      options: { reportErrors: false },
+      path: entry.singlePath,
+      status: batchResult.status,
+      statusText: batchResult.statusText,
+      suppressNetworkNotification: true,
+    });
   }
 
   private async settleQueuedEntry<T>(

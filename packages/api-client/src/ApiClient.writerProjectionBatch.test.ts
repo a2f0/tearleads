@@ -337,7 +337,12 @@ testApiClient(
         stillCurrent: () => secondStillCurrent,
       }),
     ]);
-    expect(activeRes.ok).toBe(false);
+    expect(activeRes).toMatchObject({
+      method: "GET",
+      ok: false,
+      path: "/containers/fail-1/writer-projection",
+      status: 500,
+    });
     expect(retiredRes).toMatchObject({ kind: "cancelled", ok: false });
   },
 );

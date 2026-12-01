@@ -153,6 +153,7 @@ export interface ResponseRequestValidationFailureInput {
   readonly path: string;
   readonly status: number | null;
   readonly statusText: string;
+  readonly suppressNetworkNotification?: boolean | undefined;
 }
 
 export interface OperationResponseRequestFn {
