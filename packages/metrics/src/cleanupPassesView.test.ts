@@ -18,6 +18,8 @@ const deslop: CleanupPass = {
   subject: "refactor(app): deslop <helpers> (#12)",
   before: totals(1_500, 400, 30),
   after: totals(1_250, 420, 28),
+  agent: "Gemini 4 Neon",
+  effort: "high",
 };
 
 const greenfield: CleanupPass = {
@@ -39,6 +41,8 @@ describe("renderCleanupPasses", () => {
       "De-slop: 1 pass, −230 code lines · Greenfield: 1 pass, 0 code lines",
     );
     expect(html).toContain("refactor(app): deslop &lt;helpers&gt;</td>");
+    expect(html).toContain("<td>Gemini 4 Neon (high)</td>");
+    expect(html).toContain("<td>—</td>");
     expect(html).toContain('<span class="badge badge-good">−250</span>');
     expect(html).toContain('<span class="badge badge-bad">+20</span>');
     expect(html).toContain('<span class="badge badge-good">−2</span>');

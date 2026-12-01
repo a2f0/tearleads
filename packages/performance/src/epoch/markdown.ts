@@ -171,41 +171,122 @@ function renderScorecardRows(
   return rows;
 }
 
+function formatAgentAttribution(entry: {
+  readonly agent?: string;
+  readonly effort?: string;
+}): string | undefined {
+  if (entry.agent && entry.effort) return `${entry.agent} (${entry.effort})`;
+  if (entry.agent) return entry.agent;
+  if (entry.effort) return `effort: ${entry.effort}`;
+  return undefined;
+}
+
+function renderCheckpointRow(
+  entry: EpochManifest["entries"][number],
+  diff: EpochComparison | null,
+  showAgent: boolean,
+): string[] {
+  const prCell = entry.pr ? `#${entry.pr}` : "—";
+  const issuesCell =
+    entry.issues.length > 0
+      ? entry.issues.map((id) => `#${id}`).join(", ")
+      : "—";
+  const summaryCell =
+    diff === null
+      ? "Epoch baseline"
+      : `${diff.improvements.length} improved, ${diff.regressions.length} regressed, ${diff.tradeoffs.length} tradeoffs`;
+  return [
+    `\`${entry.id}\``,
+    entry.kind,
+    `\`${entry.revision.slice(0, 9)}\``,
+    prCell,
+    issuesCell,
+    ...(showAgent ? [formatAgentAttribution(entry) ?? "—"] : []),
+    entry.label,
+    summaryCell,
+  ];
+}
+
 function renderCheckpointLog(
   manifest: EpochManifest,
   snapshots: readonly EpochSnapshot[],
 ): string[] {
   const byId = new Map(snapshots.map((snap) => [snap.id, snap]));
-  const rows: string[][] = [];
-  for (const [index, entry] of manifest.entries.entries()) {
+  const showAgent = manifest.entries.some(
+    (entry) => entry.agent !== undefined || entry.effort !== undefined,
+  );
+  const rows = manifest.entries.map((entry, index) => {
     const current = byId.get(entry.id);
     const prevEntry = index > 0 ? manifest.entries[index - 1] : undefined;
     const prev = prevEntry ? byId.get(prevEntry.id) : undefined;
     const diff = prev && current ? compareSnapshots(prev, current) : null;
-    const prCell = entry.pr ? `#${entry.pr}` : "—";
-    const issuesCell =
-      entry.issues.length > 0
-        ? entry.issues.map((id) => `#${id}`).join(", ")
-        : "—";
-    const summaryCell =
-      diff === null
-        ? "Epoch baseline"
-        : `${diff.improvements.length} improved, ${diff.regressions.length} regressed, ${diff.tradeoffs.length} tradeoffs`;
-    rows.push([
-      `\`${entry.id}\``,
-      entry.kind,
-      `\`${entry.revision.slice(0, 9)}\``,
-      prCell,
-      issuesCell,
-      entry.label,
-      summaryCell,
-    ]);
-  }
+    return renderCheckpointRow(entry, diff, showAgent);
+  });
+  const headers = [
+    "Checkpoint",
+    "Kind",
+    "Revision",
+    "PR",
+    "Issues",
+    ...(showAgent ? ["Agent"] : []),
+    "Label",
+    "Step Summary",
+  ];
   return formatMarkdownTable(
-    ["Checkpoint", "Kind", "Revision", "PR", "Issues", "Label", "Step Summary"],
+    headers,
     rows,
-    [false, false, false, false, false, false, false],
+    headers.map(() => false),
   );
+}
+
+function renderStepComparison(
+  before: EpochSnapshot,
+  after: EpochSnapshot,
+): string[] {
+  const diff = compareSnapshots(before, after);
+  const headingLabel = after.label.replace(/\s*\r?\n\s*/gu, " ").trim();
+  const agentText = formatAgentAttribution(after);
+  const lines = [
+    "",
+    `### \`${before.id}\` -> \`${after.id}\``,
+    "",
+    ...wrapProse(
+      `${headingLabel}. Revisions: \`${before.revision.slice(0, 9)}\` -> \`${after.revision.slice(0, 9)}\`. ` +
+        `${agentText ? `Agent: ${agentText}. ` : ""}` +
+        `Improved: **${diff.improvements.length}**, Regressed: **${diff.regressions.length}**, ` +
+        `Tradeoffs: **${diff.tradeoffs.length}**.`,
+    ),
+  ];
+  if (after.notes) lines.push("", ...wrapProse(`Notes: ${after.notes}`));
+  const moved = diff.metrics.filter((item) => item.verdict !== "unchanged");
+  if (moved.length > 0) {
+    lines.push(
+      "",
+      ...formatMarkdownTable(
+        ["Dimension", "Metric", "Before", "After", "Delta", "Verdict"],
+        moved.map((item) => [
+          item.dimension,
+          item.label,
+          `${fmtNum(item.before)} ${item.unit}`,
+          `${fmtNum(item.after)} ${item.unit}`,
+          fmtDelta(item),
+          verdictBadge(item.verdict),
+        ]),
+        [false, false, true, true, true, false],
+      ),
+    );
+  }
+  if (diff.tradeoffs.length > 0) {
+    lines.push("", "**Tradeoffs:**", "");
+    for (const tradeoff of diff.tradeoffs) {
+      lines.push(
+        ...wrapBullet(
+          `**${tradeoff.regressedDimension}** regressed (${tradeoff.regressedSummary}) while ${tradeoff.improvedDimensions.map((dimension) => `**${dimension}**`).join(", ")} improved (${tradeoff.improvedSummary})`,
+        ),
+      );
+    }
+  }
+  return lines;
 }
 
 function renderStepComparisons(snapshots: readonly EpochSnapshot[]): string[] {
@@ -214,48 +295,7 @@ function renderStepComparisons(snapshots: readonly EpochSnapshot[]): string[] {
   for (let index = 1; index < snapshots.length; index += 1) {
     const before = snapshots[index - 1];
     const after = snapshots[index];
-    if (!before || !after) continue;
-    const diff = compareSnapshots(before, after);
-    const headingLabel = after.label.replace(/\s*\r?\n\s*/gu, " ").trim();
-    lines.push(
-      "",
-      `### \`${before.id}\` -> \`${after.id}\``,
-      "",
-      ...wrapProse(
-        `${headingLabel}. Revisions: \`${before.revision.slice(0, 9)}\` -> \`${after.revision.slice(0, 9)}\`. ` +
-          `Improved: **${diff.improvements.length}**, Regressed: **${diff.regressions.length}**, ` +
-          `Tradeoffs: **${diff.tradeoffs.length}**.`,
-      ),
-    );
-    if (after.notes) lines.push("", ...wrapProse(`Notes: ${after.notes}`));
-    const moved = diff.metrics.filter((item) => item.verdict !== "unchanged");
-    if (moved.length > 0) {
-      lines.push(
-        "",
-        ...formatMarkdownTable(
-          ["Dimension", "Metric", "Before", "After", "Delta", "Verdict"],
-          moved.map((item) => [
-            item.dimension,
-            item.label,
-            `${fmtNum(item.before)} ${item.unit}`,
-            `${fmtNum(item.after)} ${item.unit}`,
-            fmtDelta(item),
-            verdictBadge(item.verdict),
-          ]),
-          [false, false, true, true, true, false],
-        ),
-      );
-    }
-    if (diff.tradeoffs.length > 0) {
-      lines.push("", "**Tradeoffs:**", "");
-      for (const tradeoff of diff.tradeoffs) {
-        lines.push(
-          ...wrapBullet(
-            `**${tradeoff.regressedDimension}** regressed (${tradeoff.regressedSummary}) while ${tradeoff.improvedDimensions.map((dimension) => `**${dimension}**`).join(", ")} improved (${tradeoff.improvedSummary})`,
-          ),
-        );
-      }
-    }
+    if (before && after) lines.push(...renderStepComparison(before, after));
   }
   return lines;
 }
@@ -350,6 +390,7 @@ export function formatResultsIndexMarkdown(
     "```sh",
     "bun run perf:sweep",
     "bun run perf:epoch record [--epoch <n>] --id <seq-slug> --label '<description>' \\",
+    "  --agent '<agent>' --effort '<effort>' \\",
     "  --sweep .test_files/performance/sweep-<run>.json",
     "bun run perf:epoch analyze --from 000-baseline --to <latest-id>",
     "bun run perf:epoch analyze --from-epoch <n> --to-epoch <m>",

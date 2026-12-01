@@ -145,14 +145,12 @@ is the baseline; do not run it twice):
    when hub contention or CPU/memory limits are in scope, and pass larger
    `--folders` or `--documents-per-folder` to `perf:hydration` separately when
    exploring cold-hydration scale axes beyond the sweep's 54-folder baseline.
-4. Record the baseline snapshot into the target epoch ledger:
+4. Record the baseline snapshot into the target epoch ledger (including
+   `--agent` and `--effort` for the active agent/model and effort level):
 
    ```sh
-   bun run perf:epoch record \
-     --epoch <N> \
-     --id 000-baseline \
-     --kind baseline \
-     --label "Clean main baseline" \
+   bun run perf:epoch record --epoch <N> --id 000-baseline --kind baseline \
+     --label "Clean main baseline" --agent "<agent>" --effort "<effort>" \
      --issues <comma-separated-issue-numbers> \
      --sweep .test_files/performance/sweep-<run>.json
    ```
@@ -214,9 +212,15 @@ For each planned PR:
 4. Measure the checkpoint and inspect tradeoffs:
    - Re-run the whole sweep (`bun run perf:sweep`): a snapshot holds all
      nine suites, and a slice often moves a suite it was not aimed at.
-   - Record the checkpoint with
-     `bun run perf:epoch record --id <seq-slug> --label '<text>' --sweep <manifest>`
-     and inspect `bun run perf:epoch analyze --from <prev> --to <curr>`.
+   - Record the checkpoint with the active agent and effort level (use
+     `perf:epoch annotate` later if attribution must be updated), then inspect
+     `bun run perf:epoch analyze --from <prev> --to <curr>`:
+
+     ```sh
+     bun run perf:epoch record --id <seq-slug> --label '<text>' \
+       --agent '<agent>' --effort '<effort>' --sweep <manifest>
+     ```
+
    - Format `packages/performance/results/epoch-<N>/` with Biome and stage
      `packages/performance/results/README.md` alongside the snapshot files.
    - Verify the metrics site renders the new checkpoint cleanly
@@ -255,7 +259,8 @@ For each planned PR:
 After the last optimization PR merges:
 
 1. Run the complete sweep on clean `main` (`bun run perf:sweep`) and record
-   the `--kind final` snapshot via `perf:epoch record --sweep <manifest>`.
+   the `--kind final` snapshot via
+   `perf:epoch record --agent '<agent>' --effort '<effort>' --sweep <manifest>`.
 2. Inspect `bun run perf:epoch analyze --from 000-baseline --to <final>` (and
    `bun run perf:epoch analyze --from-epoch <N-1> --to-epoch <N>` when `N > 2`)
    and confirm `packages/performance/results/epoch-<N>/TRENDS.md` and
@@ -273,12 +278,11 @@ After the last optimization PR merges:
    copies of this skill, and run `bun run agent-tool teardown`.
 5. Refresh the metrics site inputs, verify its build, and deploy when
    authorized:
-   - While `HEAD` points to a merged `main` commit (before creating closeout
-     branch commits, or after temporarily switching to `main` so
-     `git log --first-parent HEAD` never records an unmerged branch SHA), run
-     `bun run agent:run --label metrics-lines -- bun run metrics:lines` to
-     append newly merged commit days to
-     `packages/metrics/data/codebaseLines.json`, then run
+   - While `HEAD` points to a merged `main` commit (never an unmerged branch
+     SHA), run `bun run agent:run --label metrics-lines -- bun run metrics:lines`
+     to update `packages/metrics/data/codebaseLines.json` (pass `--pr <number>`
+     with `--agent '<agent>' --effort '<effort>'` only for cleanup passes this
+     pass completed), then run
      `bun run agent:run --label metrics-build -- bun run build:metrics` and
      `bun run agent-tool bun test --log -- --cwd packages/metrics src scripts`.
    - After the closeout PR merges onto `main` and the checkout is reset to

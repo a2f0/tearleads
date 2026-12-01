@@ -37,6 +37,8 @@ export interface CleanupPass {
   readonly subject: string;
   readonly before: CodeTotals;
   readonly after: CodeTotals;
+  readonly agent?: string;
+  readonly effort?: string;
 }
 
 export interface CodebaseLinesHistory {
@@ -157,6 +159,19 @@ function parseCleanupPassKind(value: unknown, path: string): CleanupPassKind {
   return kind;
 }
 
+function optionalNonEmptyString(
+  record: Record<string, unknown>,
+  key: string,
+  path: string,
+): string | undefined {
+  const value = record[key];
+  if (value === undefined) return undefined;
+  if (typeof value !== "string" || value.trim().length === 0) {
+    throw new Error(`Expected non-empty string at ${path}.${key}`);
+  }
+  return value.trim();
+}
+
 function parseCleanupPass(value: unknown, index: number): CleanupPass {
   const path = `cleanupPasses[${index}]`;
   if (!isRecord(value)) {
@@ -167,6 +182,8 @@ function parseCleanupPass(value: unknown, index: number): CleanupPass {
   if (pr === 0) {
     throw new Error(`Expected a pull request number at ${path}.pr`);
   }
+  const agent = optionalNonEmptyString(value, "agent", path);
+  const effort = optionalNonEmptyString(value, "effort", path);
   return {
     kind: parseCleanupPassKind(kind, `${path}.kind`),
     pr,
@@ -176,6 +193,8 @@ function parseCleanupPass(value: unknown, index: number): CleanupPass {
     subject: requireString(value, "subject", path),
     before: parseCodeTotals(before, `${path}.before`),
     after: parseCodeTotals(after, `${path}.after`),
+    ...(agent !== undefined ? { agent } : {}),
+    ...(effort !== undefined ? { effort } : {}),
   };
 }
 

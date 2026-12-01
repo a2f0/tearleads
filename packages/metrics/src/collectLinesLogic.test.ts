@@ -1,12 +1,23 @@
-import { describe, expect, test } from "bun:test";
-import type { CleanupPass, CodebaseDaySnapshot } from "./codebaseLines";
+import { afterEach, describe, expect, test } from "bun:test";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import {
+  type CleanupPass,
+  CODEBASE_LINES_SCHEMA_VERSION,
+  type CodebaseDaySnapshot,
+  loadCodebaseLinesHistory,
+} from "./codebaseLines";
 import {
   classifyCleanupSubject,
+  finalizeCleanupPasses,
   findPendingPassTargets,
   findPendingTargets,
+  parseCollectLinesArgs,
   selectCleanupPassTargets,
   selectLatestCommitsByDate,
   toCompactSplitMap,
+  validateTargetPrs,
 } from "./collectLinesLogic";
 
 describe("collectLinesLogic", () => {
@@ -157,5 +168,235 @@ describe("collectLinesLogic", () => {
         (target) => target.revision,
       ),
     ).toEqual(["ddd444", "eee555", "fff666"]);
+  });
+
+  test("parses collectLines CLI flags and rejects empty or invalid values", () => {
+    expect(parseCollectLinesArgs([])).toEqual({ full: false, prs: [] });
+    expect(
+      parseCollectLinesArgs([
+        "--full",
+        "--agent",
+        " Gemini 4 Neon ",
+        "--effort",
+        " High ",
+        "--pr",
+        "#3539",
+        "--pr",
+        "3536",
+        "--pr",
+        "3539",
+      ]),
+    ).toEqual({
+      full: true,
+      agent: "Gemini 4 Neon",
+      effort: "high",
+      prs: [3536, 3539],
+    });
+    expect(() => parseCollectLinesArgs(["--agent", "  "])).toThrow(
+      /--agent must not be empty/u,
+    );
+    expect(() => parseCollectLinesArgs(["--effort", "  "])).toThrow(
+      /--effort must not be empty/u,
+    );
+    expect(() => parseCollectLinesArgs(["--pr", "3539"])).toThrow(
+      /--pr requires --agent or --effort/u,
+    );
+    expect(() => parseCollectLinesArgs(["--agent", "Gemini 4 Neon"])).toThrow(
+      /require at least one --pr/u,
+    );
+    expect(() => parseCollectLinesArgs(["--effort", "high"])).toThrow(
+      /require at least one --pr/u,
+    );
+    expect(() =>
+      parseCollectLinesArgs(["--pr", "0", "--agent", "Claude"]),
+    ).toThrow(/positive integer/u);
+    expect(() => parseCollectLinesArgs(["--bogus"])).toThrow(
+      /Unknown option: --bogus/u,
+    );
+  });
+
+  test("finalizeCleanupPasses stamps targeted PRs without backfilling or mutating history", () => {
+    const totals = {
+      source: { files: 1, blank: 0, comment: 0, code: 10 },
+      test: { files: 0, blank: 0, comment: 0, code: 0 },
+    };
+    const oldTarget = {
+      kind: "deslop" as const,
+      pr: 10,
+      date: "2026-11-30",
+      revision: "aaa111",
+      parent: "000000",
+      subject: "refactor(app): deslop old (#10)",
+    };
+    const newTarget = {
+      kind: "deslop" as const,
+      pr: 12,
+      date: "2026-12-01",
+      revision: "ccc333",
+      parent: "bbb222",
+      subject: "refactor(app): deslop new (#12)",
+    };
+    const oldPass: CleanupPass = {
+      ...oldTarget,
+      before: totals,
+      after: totals,
+    };
+    const measuredNew: CleanupPass = {
+      ...newTarget,
+      before: totals,
+      after: totals,
+    };
+    const existingOnDisk = new Map([[oldPass.revision, oldPass]]);
+
+    // Incremental run stamps only the targeted PR and preserves unattributed history.
+    const incremental = finalizeCleanupPasses({
+      passTargets: [oldTarget, newTarget],
+      existingPassesByRevision: existingOnDisk,
+      measuredPasses: [measuredNew],
+      options: {
+        full: false,
+        agent: "Gemini 4 Neon",
+        effort: "high",
+        prs: [12],
+      },
+    });
+    expect(existingOnDisk.size).toBe(1);
+    expect(incremental.updatedCount).toBe(0);
+    expect(incremental.passes[0]).not.toHaveProperty("agent");
+    expect(incremental.passes[1]).toMatchObject({
+      pr: 12,
+      agent: "Gemini 4 Neon",
+      effort: "high",
+    });
+
+    // Full rebuild carries forward prior attribution when re-measured without flags.
+    const attributedHistory = new Map([
+      [oldPass.revision, oldPass],
+      [
+        measuredNew.revision,
+        { ...measuredNew, agent: "Gemini 4 Neon", effort: "high" },
+      ],
+    ]);
+    const rebuilt = finalizeCleanupPasses({
+      passTargets: [oldTarget, newTarget],
+      existingPassesByRevision: attributedHistory,
+      measuredPasses: [oldPass, measuredNew],
+      options: { full: true, prs: [] },
+    });
+    expect(rebuilt.passes[0]).not.toHaveProperty("agent");
+    expect(rebuilt.passes[1]).toMatchObject({
+      pr: 12,
+      agent: "Gemini 4 Neon",
+      effort: "high",
+    });
+
+    // Explicit --pr annotates an already-recorded pass without re-measuring.
+    const annotated = finalizeCleanupPasses({
+      passTargets: [oldTarget, newTarget],
+      existingPassesByRevision: attributedHistory,
+      measuredPasses: [],
+      options: {
+        full: false,
+        agent: "Claude Opus 4.7",
+        effort: "max",
+        prs: [12],
+      },
+    });
+    expect(annotated.updatedCount).toBe(1);
+    expect(annotated.passes[0]).not.toHaveProperty("agent");
+    expect(annotated.passes[1]).toMatchObject({
+      pr: 12,
+      agent: "Claude Opus 4.7",
+      effort: "max",
+    });
+
+    expect(() => validateTargetPrs([oldTarget], [999])).toThrow(
+      /Unknown cleanup pass PR: #999/u,
+    );
+  });
+});
+
+const tempDirs: string[] = [];
+afterEach(async () => {
+  for (const dir of tempDirs.splice(0)) {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+describe("loadCodebaseLinesHistory attribution", () => {
+  test("reads optional agent and effort and rejects empty strings", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "tearleads-metrics-lines-test-"));
+    tempDirs.push(dir);
+    const totals = {
+      source: { files: 1, blank: 0, comment: 0, code: 10 },
+      test: { files: 0, blank: 0, comment: 0, code: 0 },
+    };
+    const validPath = join(dir, "valid.json");
+    await writeFile(
+      validPath,
+      JSON.stringify({
+        schemaVersion: CODEBASE_LINES_SCHEMA_VERSION,
+        generatedAt: "2026-12-01T00:00:00.000Z",
+        days: [],
+        cleanupPasses: [
+          {
+            kind: "deslop",
+            pr: 10,
+            date: "2026-11-30",
+            revision: "aaa111",
+            parent: "000000",
+            subject: "refactor(app): deslop old (#10)",
+            before: totals,
+            after: totals,
+          },
+          {
+            kind: "deslop",
+            pr: 12,
+            date: "2026-12-01",
+            revision: "ccc333",
+            parent: "bbb222",
+            subject: "refactor(app): deslop new (#12)",
+            before: totals,
+            after: totals,
+            agent: " Gemini 4 Neon ",
+            effort: " high ",
+          },
+        ],
+      }),
+    );
+    const loaded = await loadCodebaseLinesHistory(validPath);
+    expect(loaded.cleanupPasses[0]).not.toHaveProperty("agent");
+    expect(loaded.cleanupPasses[0]).not.toHaveProperty("effort");
+    expect(loaded.cleanupPasses[1]).toMatchObject({
+      pr: 12,
+      agent: "Gemini 4 Neon",
+      effort: "high",
+    });
+
+    const invalidPath = join(dir, "invalid.json");
+    await writeFile(
+      invalidPath,
+      JSON.stringify({
+        schemaVersion: CODEBASE_LINES_SCHEMA_VERSION,
+        generatedAt: "2026-12-01T00:00:00.000Z",
+        days: [],
+        cleanupPasses: [
+          {
+            kind: "deslop",
+            pr: 13,
+            date: "2026-12-01",
+            revision: "ddd444",
+            parent: "ccc333",
+            subject: "refactor(app): deslop empty (#13)",
+            before: totals,
+            after: totals,
+            agent: "   ",
+          },
+        ],
+      }),
+    );
+    await expect(loadCodebaseLinesHistory(invalidPath)).rejects.toThrow(
+      /Expected non-empty string at cleanupPasses\[0\]\.agent/u,
+    );
   });
 });

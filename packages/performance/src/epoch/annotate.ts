@@ -33,10 +33,14 @@ function annotatedSnapshot(
     issues,
     runtime,
     notes,
+    agent,
+    effort,
     ...sections
   } = snapshot;
   const nextPr = options.pr ?? pr;
   const nextNotes = options.notes ?? notes;
+  const nextAgent = options.agent ?? agent;
+  const nextEffort = options.effort ?? effort;
   return {
     schemaVersion,
     epoch,
@@ -50,6 +54,8 @@ function annotatedSnapshot(
     issues: options.issues ?? issues,
     runtime,
     ...(nextNotes !== undefined ? { notes: nextNotes } : {}),
+    ...(nextAgent !== undefined ? { agent: nextAgent } : {}),
+    ...(nextEffort !== undefined ? { effort: nextEffort } : {}),
     ...sections,
   };
 }

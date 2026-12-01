@@ -124,6 +124,20 @@ function requireKind(
   return kind;
 }
 
+function requireOptionalNonEmptyString(
+  record: Record<string, unknown>,
+  key: string,
+  path: string,
+): string | undefined {
+  const value = requireOptionalString(record, key, path);
+  if (value === undefined) return undefined;
+  const trimmed = value.trim();
+  if (trimmed.length === 0) {
+    throw new Error(`${path} field '${key}' must not be empty.`);
+  }
+  return trimmed;
+}
+
 function parseManifestEntry(
   raw: unknown,
   path: string,
@@ -132,6 +146,8 @@ function parseManifestEntry(
   const entry = requireObject(raw, `${path} entries[${idx}]`);
   const pr = requireOptionalPositiveInt(entry, "pr", path);
   const notes = requireOptionalString(entry, "notes", path);
+  const agent = requireOptionalNonEmptyString(entry, "agent", path);
+  const effort = requireOptionalNonEmptyString(entry, "effort", path);
   return {
     id: requireString(entry, "id", path),
     seq: requireFiniteNumber(entry, "seq", path),
@@ -144,6 +160,8 @@ function parseManifestEntry(
     issues: requireNumberArray(entry, "issues", path),
     snapshotFile: requireString(entry, "snapshotFile", path),
     ...(notes !== undefined ? { notes } : {}),
+    ...(agent !== undefined ? { agent } : {}),
+    ...(effort !== undefined ? { effort } : {}),
   };
 }
 
@@ -275,6 +293,8 @@ function parseEpochSnapshot(
   }
   const pr = requireOptionalPositiveInt(obj, "pr", path);
   const notes = requireOptionalString(obj, "notes", path);
+  const agent = requireOptionalNonEmptyString(obj, "agent", path);
+  const effort = requireOptionalNonEmptyString(obj, "effort", path);
   return {
     schemaVersion: EPOCH_SCHEMA_VERSION,
     epoch: expectedEpoch,
@@ -288,6 +308,8 @@ function parseEpochSnapshot(
     issues: requireNumberArray(obj, "issues", path),
     runtime: parseRuntime(Reflect.get(obj, "runtime"), path),
     ...(notes !== undefined ? { notes } : {}),
+    ...(agent !== undefined ? { agent } : {}),
+    ...(effort !== undefined ? { effort } : {}),
     ...parseOptionalSections(obj, path),
   };
 }

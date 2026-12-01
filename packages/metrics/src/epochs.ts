@@ -41,6 +41,8 @@ export interface EpochCheckpoint {
   readonly pr?: number;
   readonly issues: readonly number[];
   readonly notes?: string;
+  readonly agent?: string;
+  readonly effort?: string;
   readonly values: Readonly<Record<string, number>>;
   readonly rawSnapshot: Readonly<Record<string, unknown>>;
   readonly topApiRoutes: readonly TopApiRoute[];
@@ -87,6 +89,16 @@ function requireString(
     throw new Error(`Expected non-empty string at ${path}.${key}`);
   }
   return value;
+}
+
+function readOptionalString(
+  record: Record<string, unknown>,
+  key: string,
+): string | undefined {
+  const value = record[key];
+  if (typeof value !== "string") return undefined;
+  const trimmed = value.trim();
+  return trimmed.length > 0 ? trimmed : undefined;
 }
 
 function readOptionalNumber(
@@ -196,6 +208,12 @@ async function loadCheckpointEntry(
   const pr = readOptionalNumber(entry, "pr");
   const { notes: rawNotes, kind: rawKind } = entry;
   const notes = typeof rawNotes === "string" ? rawNotes : undefined;
+  const agent =
+    readOptionalString(entry, "agent") ??
+    readOptionalString(rawSnapshot, "agent");
+  const effort =
+    readOptionalString(entry, "effort") ??
+    readOptionalString(rawSnapshot, "effort");
   return {
     key: `e${epoch}/${id}`,
     epoch,
@@ -209,6 +227,8 @@ async function loadCheckpointEntry(
     ...(pr !== undefined ? { pr } : {}),
     issues: readNumberArray(entry, "issues"),
     ...(notes ? { notes } : {}),
+    ...(agent ? { agent } : {}),
+    ...(effort ? { effort } : {}),
     values: extractMetricValues(rawSnapshot),
     rawSnapshot,
     topApiRoutes: parseTopRoutes(rawSnapshot),

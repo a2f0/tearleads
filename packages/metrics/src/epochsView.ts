@@ -21,6 +21,7 @@ import {
 import { renderMetricTrendSvg, renderSparklineSvg } from "./svgCharts";
 import {
   escapeHtml,
+  formatAgentEffort,
   formatIsoDate,
   formatMetricValue,
   formatNumber,
@@ -206,6 +207,16 @@ function renderHotspotBars(
   return `<div class="hotspot-col"><h4>${escapeHtml(title)}</h4>${rows}</div>`;
 }
 
+function formatAgentBadge(
+  agent: string | undefined,
+  effort: string | undefined,
+): string {
+  const label = formatAgentEffort(agent, effort);
+  return label
+    ? ` · <span class="badge badge-neutral">${escapeHtml(label)}</span>`
+    : "";
+}
+
 function renderCheckpointInspector(
   latest: EpochCheckpoint | undefined,
 ): string {
@@ -217,6 +228,7 @@ function renderCheckpointInspector(
   const issuesLinks = latest.issues
     .map((num) => `<a href="${GITHUB_REPO_URL}/issues/${num}">#${num}</a>`)
     .join(", ");
+  const agentBadge = formatAgentBadge(latest.agent, latest.effort);
   const apiBars = renderHotspotBars(
     "Top API routes (SQL statements)",
     latest.topApiRoutes.map((r) => ({
@@ -237,7 +249,7 @@ function renderCheckpointInspector(
     `<section class="panel inspector" id="cp-inspector" data-active-cp="${escapeHtml(latest.key)}">`,
     `<div class="panel-head"><div><h3>Checkpoint inspector · <span id="insp-id">${escapeHtml(latest.shortName)}</span></h3>`,
     `<p class="insp-title" id="insp-label">${escapeHtml(latest.label)}</p></div>`,
-    `<div class="insp-meta" id="insp-meta">${prLink} · ${commitLink} · <span>${escapeHtml(formatIsoDate(latest.recordedAt))}</span>${issuesLinks ? ` · ${issuesLinks}` : ""}</div></div>`,
+    `<div class="insp-meta" id="insp-meta">${prLink} · ${commitLink} · <span>${escapeHtml(formatIsoDate(latest.recordedAt))}</span>${issuesLinks ? ` · ${issuesLinks}` : ""}${agentBadge}</div></div>`,
     `<p class="insp-notes" id="insp-notes">${escapeHtml(latest.notes ?? "No notes recorded for this checkpoint.")}</p>`,
     `<div class="hotspot-grid" id="insp-hotspots">${apiBars}${sqlBars}</div>`,
     `</section>`,
@@ -272,6 +284,9 @@ export function buildEpochClientPayload(ledger: EpochLedger): unknown {
         pr: cp.pr ?? null,
         issues: cp.issues,
         notes: cp.notes ?? "No notes recorded for this checkpoint.",
+        agent: cp.agent ?? null,
+        effort: cp.effort ?? null,
+        agentLabel: formatAgentEffort(cp.agent, cp.effort) ?? null,
         topApiRoutes: cp.topApiRoutes,
         topClientQueries: cp.topClientQueries,
       },

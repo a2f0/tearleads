@@ -10,6 +10,8 @@ export type EpochOptions =
       readonly pr?: number;
       readonly issues: readonly number[];
       readonly notes?: string;
+      readonly agent?: string;
+      readonly effort?: string;
       /** A `perf:sweep` manifest naming the reports no flag names. */
       readonly sweep?: string;
       readonly canaries?: string;
@@ -31,6 +33,8 @@ export type EpochOptions =
       readonly pr?: number;
       readonly issues?: readonly number[];
       readonly notes?: string;
+      readonly agent?: string;
+      readonly effort?: string;
       readonly resultsDir?: string;
     }
   | {
@@ -51,7 +55,7 @@ export type EpochOptions =
 
 export const epochUsage = `Usage:
   bun run perf:epoch record [--epoch <n>] --id <id> --label <text> [options]
-  bun run perf:epoch annotate [--epoch <n>] --id <id> [--pr <number>] [--issues <csv>] [--notes <text>]
+  bun run perf:epoch annotate [--epoch <n>] --id <id> [--pr <number>] [--issues <csv>] [--notes <text>] [--agent <text>] [--effort <text>]
   bun run perf:epoch analyze [--epoch <n>] [--from-epoch <n>] [--to-epoch <n>] [--from <id>] [--to <id>] [--json]
   bun run perf:epoch render [--epoch <n>]
 
@@ -67,6 +71,8 @@ Record options:
   --pr <number>         Optional PR number
   --issues <csv>        Comma-separated GitHub issue numbers (e.g. 3396,3342)
   --notes <text>        Optional tradeoff or measurement note
+  --agent <text>        Optional agent/model that completed the operation
+  --effort <text>       Optional effort level used for the operation (e.g. low, medium, high, max)
   --sweep <path>        perf:sweep manifest; supplies every report path below
                         that is not passed explicitly. All nine reports must
                         come from the manifest or a flag.
@@ -167,7 +173,17 @@ interface AnnotateMutableFlags {
   pr?: number;
   issues?: number[];
   notes?: string;
+  agent?: string;
+  effort?: string;
   resultsDir?: string;
+}
+
+function requireTrimmedFlag(value: string, flag: string): string {
+  const trimmed = value.trim();
+  if (trimmed.length === 0) {
+    throw new Error(`${flag} must not be empty.`);
+  }
+  return trimmed;
 }
 
 function applyAnnotateFlag(
@@ -177,7 +193,10 @@ function applyAnnotateFlag(
 ): void {
   if (arg === "--id") flags.id = value;
   else if (arg === "--notes") flags.notes = value;
-  else if (arg === "--results-dir") flags.resultsDir = value;
+  else if (arg === "--agent") flags.agent = requireTrimmedFlag(value, arg);
+  else if (arg === "--effort") {
+    flags.effort = requireTrimmedFlag(value, arg).toLowerCase();
+  } else if (arg === "--results-dir") flags.resultsDir = value;
   else if (arg === "--epoch") flags.epoch = parseEpochNumber(value, arg);
   else if (arg === "--pr") flags.pr = parsePositiveInt(value, arg);
   else if (arg === "--issues") {
@@ -193,9 +212,13 @@ function requireAnnotation(flags: AnnotateMutableFlags): string {
   if (
     flags.pr === undefined &&
     flags.issues === undefined &&
-    flags.notes === undefined
+    flags.notes === undefined &&
+    flags.agent === undefined &&
+    flags.effort === undefined
   ) {
-    throw new Error("annotate needs --pr, --issues, or --notes.");
+    throw new Error(
+      "annotate needs --pr, --issues, --notes, --agent, or --effort.",
+    );
   }
   if (flags.notes !== undefined && flags.notes.trim().length === 0) {
     throw new Error("--notes must not be empty.");
@@ -217,6 +240,8 @@ function parseAnnotateOptions(rest: readonly string[]): AnnotateOptions {
     ...(flags.pr !== undefined ? { pr: flags.pr } : {}),
     ...(flags.issues !== undefined ? { issues: flags.issues } : {}),
     ...(flags.notes !== undefined ? { notes: flags.notes } : {}),
+    ...(flags.agent !== undefined ? { agent: flags.agent } : {}),
+    ...(flags.effort !== undefined ? { effort: flags.effort } : {}),
     ...(flags.resultsDir !== undefined ? { resultsDir: flags.resultsDir } : {}),
   };
 }
@@ -266,6 +291,8 @@ const recordStringFlags = new Set([
   "--id",
   "--label",
   "--notes",
+  "--agent",
+  "--effort",
   "--sweep",
   "--canaries",
   "--inventory",
@@ -278,6 +305,23 @@ const recordStringFlags = new Set([
   "--hydration",
   "--results-dir",
 ]);
+
+function pickRecordAttribution(strings: ReadonlyMap<string, string>) {
+  const rawAgent = strings.get("--agent");
+  const rawEffort = strings.get("--effort");
+  const agent =
+    rawAgent !== undefined
+      ? requireTrimmedFlag(rawAgent, "--agent")
+      : undefined;
+  const effort =
+    rawEffort !== undefined
+      ? requireTrimmedFlag(rawEffort, "--effort").toLowerCase()
+      : undefined;
+  return {
+    ...(agent !== undefined ? { agent } : {}),
+    ...(effort !== undefined ? { effort } : {}),
+  };
+}
 
 function pickRecordPaths(strings: ReadonlyMap<string, string>) {
   const notes = strings.get("--notes");
@@ -294,6 +338,7 @@ function pickRecordPaths(strings: ReadonlyMap<string, string>) {
   const resultsDir = strings.get("--results-dir");
   return {
     ...(notes !== undefined ? { notes } : {}),
+    ...pickRecordAttribution(strings),
     ...(sweep !== undefined ? { sweep } : {}),
     ...(canaries !== undefined ? { canaries } : {}),
     ...(inventory !== undefined ? { inventory } : {}),

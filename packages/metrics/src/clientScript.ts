@@ -156,7 +156,8 @@ function inspectorAndDimensionWiring(): string {
     const prHtml = cp.pr ? '<a href="${GITHUB_REPO_URL}/pull/' + cp.pr + '">PR #' + cp.pr + "</a>" : '<span class="muted">unlinked PR</span>';
     const revHtml = '<a href="${GITHUB_REPO_URL}/commit/' + esc(cp.revision) + '"><code>' + esc(cp.revision.slice(0, 9)) + "</code></a>";
     const issuesHtml = cp.issues.length ? " · " + cp.issues.map(n => '<a href="${GITHUB_REPO_URL}/issues/' + n + '">#' + n + "</a>").join(", ") : "";
-    document.getElementById("insp-meta").innerHTML = prHtml + " · " + revHtml + " · <span>" + esc(cp.recordedAt) + "</span>" + issuesHtml;
+    const agentHtml = cp.agentLabel ? ' · <span class="badge badge-neutral">' + esc(cp.agentLabel) + "</span>" : "";
+    document.getElementById("insp-meta").innerHTML = prHtml + " · " + revHtml + " · <span>" + esc(cp.recordedAt) + "</span>" + issuesHtml + agentHtml;
     document.getElementById("insp-notes").textContent = cp.notes;
     const apiItems = cp.topApiRoutes.map(r => ({ label: r.route, value: r.statements, detail: r.statements.toLocaleString("en-US") + " stmts · " + r.requests.toLocaleString("en-US") + " reqs" }));
     const sqlItems = cp.topClientQueries.map(q => ({ label: q.sql.length > 74 ? q.sql.slice(0, 73) + "…" : q.sql, value: q.count, detail: q.count.toLocaleString("en-US") + " runs · " + q.durationMs.toFixed(1) + " ms" }));

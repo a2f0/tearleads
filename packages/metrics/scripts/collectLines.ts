@@ -26,16 +26,20 @@ import {
 import {
   type CleanupPassTarget,
   type DayCommitTarget,
+  finalizeCleanupPasses,
   findPendingPassTargets,
   findPendingTargets,
+  parseCollectLinesArgs,
   selectCleanupPassTargets,
   selectLatestCommitsByDate,
   toCompactSplitMap,
+  validateTargetPrs,
 } from "../src/collectLinesLogic";
 import {
   type ParsedTokeiSummary,
   summarizeTokeiOutput,
 } from "../src/tokeiParser";
+import { formatAgentEffort } from "../src/web";
 
 const scriptDir = dirname(fileURLToPath(import.meta.url));
 const packageDir = resolve(scriptDir, "..");
@@ -206,30 +210,52 @@ function formatHistory(history: CodebaseLinesHistory): string {
   ].join("\n");
 }
 
+async function readExistingHistoryOrEmpty(
+  filePath: string,
+): Promise<PriorHistory> {
+  try {
+    return await readExistingHistory(filePath);
+  } catch (error) {
+    console.warn(
+      `Ignoring unreadable existing history during --full rebuild: ${error instanceof Error ? error.message : String(error)}`,
+    );
+    return emptyHistory();
+  }
+}
+
+function formatPassAttribution(pass: CleanupPass): string {
+  const label = formatAgentEffort(pass.agent, pass.effort);
+  return label ? ` [${label}]` : "";
+}
+
 function printPasses(passes: readonly CleanupPass[]): void {
   for (const pass of passes) {
     const before = pass.before.source.code + pass.before.test.code;
     const after = pass.after.source.code + pass.after.test.code;
     const delta = after - before;
     console.log(
-      `  ${pass.date} ${pass.kind} #${pass.pr}: ${before} -> ${after} code lines (${delta > 0 ? "+" : ""}${delta})`,
+      `  ${pass.date} ${pass.kind} #${pass.pr}: ${before} -> ${after} code lines (${delta > 0 ? "+" : ""}${delta})${formatPassAttribution(pass)}`,
     );
   }
 }
 
 async function main(): Promise<void> {
-  const fullRebuild = process.argv.includes("--full");
+  const options = parseCollectLinesArgs(process.argv.slice(2));
   const dayTargets = listDailyCommitTargets(repoRoot);
   const passTargets = listCleanupPassTargets(repoRoot);
-  const prior = fullRebuild
-    ? emptyHistory()
+  validateTargetPrs(passTargets, options.prs);
+  const existingOnDisk = options.full
+    ? await readExistingHistoryOrEmpty(defaultOutputPath)
     : await readExistingHistory(defaultOutputPath);
+  const priorDays = options.full
+    ? new Map<string, CodebaseDaySnapshot>()
+    : new Map(existingOnDisk.byDate);
+  const priorPasses = options.full
+    ? new Map<string, CleanupPass>()
+    : existingOnDisk.passesByRevision;
 
-  const pendingDays = findPendingTargets(dayTargets, prior.byDate);
-  const pendingPasses = findPendingPassTargets(
-    passTargets,
-    prior.passesByRevision,
-  );
+  const pendingDays = findPendingTargets(dayTargets, priorDays);
+  const pendingPasses = findPendingPassTargets(passTargets, priorPasses);
   console.log(
     `Codebase line history: ${dayTargets.length} commit days on HEAD (${pendingDays.length} to measure), ${passTargets.length} cleanup passes (${pendingPasses.length} to measure).`,
   );
@@ -242,25 +268,26 @@ async function main(): Promise<void> {
           passes: measurePasses(measure, pendingPasses),
         }));
   for (const snapshot of measured.days) {
-    prior.byDate.set(snapshot.date, snapshot);
-  }
-  for (const pass of measured.passes) {
-    prior.passesByRevision.set(pass.revision, pass);
+    priorDays.set(snapshot.date, snapshot);
   }
 
   const orderedDays = dayTargets
-    .map((target) => prior.byDate.get(target.date))
+    .map((target) => priorDays.get(target.date))
     .filter((entry): entry is CodebaseDaySnapshot => entry !== undefined);
-  const orderedPasses = passTargets
-    .map((target) => prior.passesByRevision.get(target.revision))
-    .filter((entry): entry is CleanupPass => entry !== undefined);
+  const { passes: orderedPasses, updatedCount } = finalizeCleanupPasses({
+    passTargets,
+    existingPassesByRevision: existingOnDisk.passesByRevision,
+    measuredPasses: measured.passes,
+    options,
+  });
   printPasses(orderedPasses);
 
   const changed =
     measured.days.length + measured.passes.length > 0 ||
-    orderedDays.length !== prior.byDate.size ||
-    orderedPasses.length !== prior.passesByRevision.size ||
-    prior.generatedAt === null;
+    updatedCount > 0 ||
+    orderedDays.length !== priorDays.size ||
+    orderedPasses.length !== existingOnDisk.passesByRevision.size ||
+    existingOnDisk.generatedAt === null;
   if (!changed) {
     console.log(
       `Codebase line history is already up to date (${defaultOutputPath}).`,

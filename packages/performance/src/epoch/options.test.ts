@@ -19,6 +19,10 @@ describe("parseEpochOptions", () => {
         "3410",
         "--issues",
         "#3396,3342",
+        "--agent",
+        " Claude Opus 4.7 ",
+        "--effort",
+        " high ",
         "--canaries",
         "c.json",
         "--hydration",
@@ -32,6 +36,8 @@ describe("parseEpochOptions", () => {
       kind: "baseline",
       pr: 3410,
       issues: [3342, 3396],
+      agent: "Claude Opus 4.7",
+      effort: "high",
       canaries: "c.json",
       hydration: "h.json",
     });
@@ -94,6 +100,28 @@ describe("parseEpochOptions", () => {
     expect(() =>
       parseEpochOptions(["record", "--id", "a", "--label", "b", "--json"]),
     ).toThrow(/Unknown option: --json/u);
+    expect(() =>
+      parseEpochOptions([
+        "record",
+        "--id",
+        "a",
+        "--label",
+        "b",
+        "--agent",
+        " ",
+      ]),
+    ).toThrow(/--agent must not be empty/u);
+    expect(() =>
+      parseEpochOptions([
+        "record",
+        "--id",
+        "a",
+        "--label",
+        "b",
+        "--effort",
+        " ",
+      ]),
+    ).toThrow(/--effort must not be empty/u);
     expect(() => parseEpochOptions(["bogus"])).toThrow(/Unknown subcommand/u);
   });
 });

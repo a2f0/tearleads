@@ -260,6 +260,8 @@ async function buildSnapshot(
     issues: options.issues,
     runtime: canariesExtracted?.runtime ?? currentRuntime(),
     ...(options.notes ? { notes: options.notes } : {}),
+    ...(options.agent ? { agent: options.agent } : {}),
+    ...(options.effort ? { effort: options.effort } : {}),
     ...(inventory ? { inventory } : {}),
     ...(canariesExtracted ? { canaries: canariesExtracted.metrics } : {}),
     ...(scenarios ? { scenarios } : {}),

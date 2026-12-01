@@ -1,6 +1,7 @@
-import { describe, expect, test } from "bun:test";
-import { readFile } from "node:fs/promises";
-import { dirname, resolve } from "node:path";
+import { afterEach, describe, expect, test } from "bun:test";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { METRIC_SPECS } from "./epochDescriptors";
 import { fieldNum, largestHydrationRow } from "./epochMetricHelpers";
@@ -243,5 +244,81 @@ describe("epochs", () => {
         "medianRequests",
       ),
     ).toBeUndefined();
+  });
+
+  const tempDirs: string[] = [];
+  afterEach(async () => {
+    for (const dir of tempDirs.splice(0)) {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("loads agent and effort from manifest entries with snapshot fallback", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "tearleads-metrics-epochs-"));
+    tempDirs.push(dir);
+    const epochDir = join(dir, "epoch-5");
+    await mkdir(join(epochDir, "snapshots"), { recursive: true });
+    await writeFile(
+      join(epochDir, "snapshots", "000-manifest.json"),
+      JSON.stringify({
+        agent: "Snapshot Agent",
+        effort: "medium",
+      }),
+    );
+    await writeFile(
+      join(epochDir, "snapshots", "001-fallback.json"),
+      JSON.stringify({
+        agent: "Gemini 4 Neon",
+        effort: "high",
+      }),
+    );
+    await writeFile(
+      join(epochDir, "manifest.json"),
+      JSON.stringify({
+        schemaVersion: 1,
+        epoch: 5,
+        title: "Epoch 5",
+        startedAt: "2026-12-01T00:00:00.000Z",
+        description: "Test epoch",
+        entries: [
+          {
+            id: "000-manifest",
+            seq: 0,
+            label: "Manifest wins",
+            kind: "baseline",
+            recordedAt: "2026-12-01T00:00:00.000Z",
+            revision: "a".repeat(40),
+            dirty: false,
+            issues: [],
+            snapshotFile: "snapshots/000-manifest.json",
+            agent: "Claude Opus 4.7",
+            effort: "max",
+          },
+          {
+            id: "001-fallback",
+            seq: 1,
+            label: "Snapshot fallback",
+            kind: "checkpoint",
+            recordedAt: "2026-12-01T01:00:00.000Z",
+            revision: "b".repeat(40),
+            dirty: false,
+            issues: [],
+            snapshotFile: "snapshots/001-fallback.json",
+          },
+        ],
+      }),
+    );
+
+    const ledger = await loadEpochLedger(dir);
+    expect(ledger.checkpoints[0]).toMatchObject({
+      id: "000-manifest",
+      agent: "Claude Opus 4.7",
+      effort: "max",
+    });
+    expect(ledger.checkpoints[1]).toMatchObject({
+      id: "001-fallback",
+      agent: "Gemini 4 Neon",
+      effort: "high",
+    });
   });
 });
