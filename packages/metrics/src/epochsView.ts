@@ -21,6 +21,7 @@ import {
 import { renderMetricTrendSvg, renderSparklineSvg } from "./svgCharts";
 import {
   escapeHtml,
+  formatAgentEffort,
   formatIsoDate,
   formatMetricValue,
   formatNumber,
@@ -210,10 +211,7 @@ function formatAgentBadge(
   agent: string | undefined,
   effort: string | undefined,
 ): string {
-  const label =
-    agent && effort
-      ? `${agent} (${effort})`
-      : (agent ?? (effort ? `effort: ${effort}` : undefined));
+  const label = formatAgentEffort(agent, effort);
   return label
     ? ` · <span class="badge badge-neutral">${escapeHtml(label)}</span>`
     : "";

@@ -219,4 +219,14 @@ test("record and annotate persist agent and effort in snapshots, manifests, and 
   expect(trends).toContain("| Agent |");
   expect(trends).toContain("| Gemini 4 Neon (high) |");
   expect(trends).toContain("Agent: Gemini 4 Neon (high).");
+
+  // Storage rejects empty agent/effort strings on disk so manifest and snapshot stay strict.
+  const snapPath = join(host.resultsDir, "epoch-2/snapshots/001-step.json");
+  await writeFile(
+    snapPath,
+    `${JSON.stringify({ ...afterPr, agent: "  " }, null, 2)}\n`,
+  );
+  await expect(
+    runEpochCommand(["annotate", "--id", "001-step", "--pr", "56"], host),
+  ).rejects.toThrow("field 'agent' must not be empty");
 });

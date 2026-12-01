@@ -23,6 +23,7 @@ cross-dimension tradeoff analysis.
 ```sh
 bun run perf:sweep
 bun run perf:epoch record [--epoch <n>] --id <seq-slug> --label '<description>' \
+  --agent '<agent>' --effort '<effort>' \
   --sweep .test_files/performance/sweep-<run>.json
 bun run perf:epoch analyze --from 000-baseline --to <latest-id>
 bun run perf:epoch analyze --from-epoch <n> --to-epoch <m>

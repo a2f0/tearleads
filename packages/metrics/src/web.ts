@@ -70,6 +70,16 @@ export function formatSignedPercent(pct: number): string {
   return `${sign}${pct.toFixed(1)}%`;
 }
 
+export function formatAgentEffort(
+  agent: string | undefined,
+  effort: string | undefined,
+): string | undefined {
+  if (agent && effort) return `${agent} (${effort})`;
+  if (agent) return agent;
+  if (effort) return `effort: ${effort}`;
+  return undefined;
+}
+
 const SHORT_MONTHS = [
   "Jan",
   "Feb",

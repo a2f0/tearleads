@@ -1,5 +1,13 @@
-import { describe, expect, test } from "bun:test";
-import type { CleanupPass, CodebaseDaySnapshot } from "./codebaseLines";
+import { afterEach, describe, expect, test } from "bun:test";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import {
+  type CleanupPass,
+  CODEBASE_LINES_SCHEMA_VERSION,
+  type CodebaseDaySnapshot,
+  loadCodebaseLinesHistory,
+} from "./codebaseLines";
 import {
   applyPassAttribution,
   classifyCleanupSubject,
@@ -193,6 +201,12 @@ describe("collectLinesLogic", () => {
       /--pr requires --agent or --effort/u,
     );
     expect(() =>
+      parseCollectLinesArgs(["--full", "--agent", "Gemini 4 Neon"]),
+    ).toThrow(/--full with --agent or --effort requires --pr/u);
+    expect(() => parseCollectLinesArgs(["--full", "--effort", "high"])).toThrow(
+      /--full with --agent or --effort requires --pr/u,
+    );
+    expect(() =>
       parseCollectLinesArgs(["--pr", "0", "--agent", "Claude"]),
     ).toThrow(/positive integer/u);
     expect(() => parseCollectLinesArgs(["--bogus"])).toThrow(
@@ -280,5 +294,90 @@ describe("collectLinesLogic", () => {
         targetPrs: [999],
       }),
     ).toThrow(/Unknown cleanup pass PR: #999/u);
+  });
+});
+
+const tempDirs: string[] = [];
+afterEach(async () => {
+  for (const dir of tempDirs.splice(0)) {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+describe("loadCodebaseLinesHistory attribution", () => {
+  test("reads optional agent and effort and rejects empty strings", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "tearleads-metrics-lines-test-"));
+    tempDirs.push(dir);
+    const totals = {
+      source: { files: 1, blank: 0, comment: 0, code: 10 },
+      test: { files: 0, blank: 0, comment: 0, code: 0 },
+    };
+    const validPath = join(dir, "valid.json");
+    await writeFile(
+      validPath,
+      JSON.stringify({
+        schemaVersion: CODEBASE_LINES_SCHEMA_VERSION,
+        generatedAt: "2026-12-01T00:00:00.000Z",
+        days: [],
+        cleanupPasses: [
+          {
+            kind: "deslop",
+            pr: 10,
+            date: "2026-11-30",
+            revision: "aaa111",
+            parent: "000000",
+            subject: "refactor(app): deslop old (#10)",
+            before: totals,
+            after: totals,
+          },
+          {
+            kind: "deslop",
+            pr: 12,
+            date: "2026-12-01",
+            revision: "ccc333",
+            parent: "bbb222",
+            subject: "refactor(app): deslop new (#12)",
+            before: totals,
+            after: totals,
+            agent: " Gemini 4 Neon ",
+            effort: " high ",
+          },
+        ],
+      }),
+    );
+    const loaded = await loadCodebaseLinesHistory(validPath);
+    expect(loaded.cleanupPasses[0]).not.toHaveProperty("agent");
+    expect(loaded.cleanupPasses[0]).not.toHaveProperty("effort");
+    expect(loaded.cleanupPasses[1]).toMatchObject({
+      pr: 12,
+      agent: "Gemini 4 Neon",
+      effort: "high",
+    });
+
+    const invalidPath = join(dir, "invalid.json");
+    await writeFile(
+      invalidPath,
+      JSON.stringify({
+        schemaVersion: CODEBASE_LINES_SCHEMA_VERSION,
+        generatedAt: "2026-12-01T00:00:00.000Z",
+        days: [],
+        cleanupPasses: [
+          {
+            kind: "deslop",
+            pr: 13,
+            date: "2026-12-01",
+            revision: "ddd444",
+            parent: "ccc333",
+            subject: "refactor(app): deslop empty (#13)",
+            before: totals,
+            after: totals,
+            agent: "   ",
+          },
+        ],
+      }),
+    );
+    await expect(loadCodebaseLinesHistory(invalidPath)).rejects.toThrow(
+      /Expected non-empty string at cleanupPasses\[0\]\.agent/u,
+    );
   });
 });

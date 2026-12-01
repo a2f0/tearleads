@@ -7,6 +7,7 @@
 import type { CleanupPass, CleanupPassKind, CodeTotals } from "./codebaseLines";
 import {
   escapeHtml,
+  formatAgentEffort,
   formatIsoDate,
   formatNumber,
   GITHUB_REPO_URL,
@@ -36,13 +37,6 @@ function deltaCell(value: number): string {
   return `<td class="num"><span class="badge ${tone}">${escapeHtml(formatSignedCount(value))}</span></td>`;
 }
 
-function formatPassAgent(pass: CleanupPass): string {
-  if (pass.agent && pass.effort) return `${pass.agent} (${pass.effort})`;
-  if (pass.agent) return pass.agent;
-  if (pass.effort) return `effort: ${pass.effort}`;
-  return "—";
-}
-
 function renderPassRow(pass: CleanupPass): string {
   const title = pass.subject.replace(/ \(#\d+\)$/u, "");
   return [
@@ -50,7 +44,7 @@ function renderPassRow(pass: CleanupPass): string {
     `<td>${escapeHtml(formatIsoDate(pass.date))}</td>`,
     `<td>${escapeHtml(KIND_LABELS[pass.kind])}</td>`,
     `<td><a href="${GITHUB_REPO_URL}/pull/${pass.pr}">#${pass.pr}</a> ${escapeHtml(title)}</td>`,
-    `<td>${escapeHtml(formatPassAgent(pass))}</td>`,
+    `<td>${escapeHtml(formatAgentEffort(pass.agent, pass.effort) ?? "—")}</td>`,
     deltaCell(pass.after.source.code - pass.before.source.code),
     deltaCell(pass.after.test.code - pass.before.test.code),
     deltaCell(totalFiles(pass.after) - totalFiles(pass.before)),

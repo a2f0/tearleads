@@ -175,12 +175,15 @@ export function parseCollectLinesArgs(
     index = applyCollectLinesFlag(args, index, flags);
   }
   const uniquePrs = [...new Set(flags.prs)].sort((left, right) => left - right);
-  if (
-    uniquePrs.length > 0 &&
-    flags.agent === undefined &&
-    flags.effort === undefined
-  ) {
+  const hasAttribution =
+    flags.agent !== undefined || flags.effort !== undefined;
+  if (uniquePrs.length > 0 && !hasAttribution) {
     throw new Error("--pr requires --agent or --effort.");
+  }
+  if (flags.full && hasAttribution && uniquePrs.length === 0) {
+    throw new Error(
+      "--full with --agent or --effort requires --pr to avoid overwriting historical passes.",
+    );
   }
   return {
     full: flags.full,

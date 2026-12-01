@@ -149,13 +149,8 @@ is the baseline; do not run it twice):
    `--agent` and `--effort` for the active agent/model and effort level):
 
    ```sh
-   bun run perf:epoch record \
-     --epoch <N> \
-     --id 000-baseline \
-     --kind baseline \
-     --label "Clean main baseline" \
-     --agent "<agent>" \
-     --effort "<effort>" \
+   bun run perf:epoch record --epoch <N> --id 000-baseline --kind baseline \
+     --label "Clean main baseline" --agent "<agent>" --effort "<effort>" \
      --issues <comma-separated-issue-numbers> \
      --sweep .test_files/performance/sweep-<run>.json
    ```
@@ -217,12 +212,15 @@ For each planned PR:
 4. Measure the checkpoint and inspect tradeoffs:
    - Re-run the whole sweep (`bun run perf:sweep`): a snapshot holds all
      nine suites, and a slice often moves a suite it was not aimed at.
-   - Record the checkpoint with `bun run perf:epoch record --id <seq-slug>`
-     `--label '<text>' --agent '<agent>' --effort '<effort>' --sweep <manifest>`
-     and inspect `bun run perf:epoch analyze --from <prev> --to <curr>`.
-     (Use `bun run perf:epoch annotate --id <seq-slug> --agent '<agent>'`
-     `--effort '<effort>'` if attribution needs to be added or updated after
-     recording.)
+   - Record the checkpoint (or update attribution via `annotate`), then inspect
+     `bun run perf:epoch analyze --from <prev> --to <curr>`:
+
+     ```sh
+     bun run perf:epoch record --id <seq-slug> --label '<text>' \
+       --agent '<agent>' --effort '<effort>' --sweep <manifest>
+     bun run perf:epoch annotate --id <seq-slug> --agent '<agent>' --effort '<effort>'
+     ```
+
    - Format `packages/performance/results/epoch-<N>/` with Biome and stage
      `packages/performance/results/README.md` alongside the snapshot files.
    - Verify the metrics site renders the new checkpoint cleanly
@@ -280,13 +278,11 @@ After the last optimization PR merges:
    copies of this skill, and run `bun run agent-tool teardown`.
 5. Refresh the metrics site inputs, verify its build, and deploy when
    authorized:
-   - While `HEAD` points to a merged `main` commit (before creating closeout
-     branch commits, or after temporarily switching to `main` so
-     `git log --first-parent HEAD` never records an unmerged branch SHA), run
-     `bun run agent:run --label metrics-lines -- bun run metrics:lines` with
-     `--agent '<agent>' --effort '<effort>'` to append newly merged commit days
-     and attribute any newly recorded cleanup passes in
-     `packages/metrics/data/codebaseLines.json`, then run
+   - While `HEAD` points to a merged `main` commit (never an unmerged branch
+     SHA), run `bun run agent:run --label metrics-lines -- bun run metrics:lines`
+     to update `packages/metrics/data/codebaseLines.json` (pass `--pr <number>`
+     with `--agent '<agent>' --effort '<effort>'` only for cleanup passes this
+     pass completed), then run
      `bun run agent:run --label metrics-build -- bun run build:metrics` and
      `bun run agent-tool bun test --log -- --cwd packages/metrics src scripts`.
    - After the closeout PR merges onto `main` and the checkout is reset to

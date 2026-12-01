@@ -124,6 +124,20 @@ function requireKind(
   return kind;
 }
 
+function requireOptionalNonEmptyString(
+  record: Record<string, unknown>,
+  key: string,
+  path: string,
+): string | undefined {
+  const value = requireOptionalString(record, key, path);
+  if (value === undefined) return undefined;
+  const trimmed = value.trim();
+  if (trimmed.length === 0) {
+    throw new Error(`${path} field '${key}' must not be empty.`);
+  }
+  return trimmed;
+}
+
 function parseManifestEntry(
   raw: unknown,
   path: string,
@@ -132,8 +146,8 @@ function parseManifestEntry(
   const entry = requireObject(raw, `${path} entries[${idx}]`);
   const pr = requireOptionalPositiveInt(entry, "pr", path);
   const notes = requireOptionalString(entry, "notes", path);
-  const agent = requireOptionalString(entry, "agent", path);
-  const effort = requireOptionalString(entry, "effort", path);
+  const agent = requireOptionalNonEmptyString(entry, "agent", path);
+  const effort = requireOptionalNonEmptyString(entry, "effort", path);
   return {
     id: requireString(entry, "id", path),
     seq: requireFiniteNumber(entry, "seq", path),
@@ -279,8 +293,8 @@ function parseEpochSnapshot(
   }
   const pr = requireOptionalPositiveInt(obj, "pr", path);
   const notes = requireOptionalString(obj, "notes", path);
-  const agent = requireOptionalString(obj, "agent", path);
-  const effort = requireOptionalString(obj, "effort", path);
+  const agent = requireOptionalNonEmptyString(obj, "agent", path);
+  const effort = requireOptionalNonEmptyString(obj, "effort", path);
   return {
     schemaVersion: EPOCH_SCHEMA_VERSION,
     epoch: expectedEpoch,

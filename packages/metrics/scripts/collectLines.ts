@@ -38,6 +38,7 @@ import {
   type ParsedTokeiSummary,
   summarizeTokeiOutput,
 } from "../src/tokeiParser";
+import { formatAgentEffort } from "../src/web";
 
 const scriptDir = dirname(fileURLToPath(import.meta.url));
 const packageDir = resolve(scriptDir, "..");
@@ -208,11 +209,22 @@ function formatHistory(history: CodebaseLinesHistory): string {
   ].join("\n");
 }
 
+async function readExistingHistoryOrEmpty(
+  filePath: string,
+): Promise<PriorHistory> {
+  try {
+    return await readExistingHistory(filePath);
+  } catch (error) {
+    console.warn(
+      `Ignoring unreadable existing history during --full rebuild: ${error instanceof Error ? error.message : String(error)}`,
+    );
+    return emptyHistory();
+  }
+}
+
 function formatPassAttribution(pass: CleanupPass): string {
-  if (pass.agent && pass.effort) return ` [${pass.agent}, ${pass.effort}]`;
-  if (pass.agent) return ` [${pass.agent}]`;
-  if (pass.effort) return ` [effort: ${pass.effort}]`;
-  return "";
+  const label = formatAgentEffort(pass.agent, pass.effort);
+  return label ? ` [${label}]` : "";
 }
 
 function printPasses(passes: readonly CleanupPass[]): void {
@@ -230,7 +242,9 @@ async function main(): Promise<void> {
   const options = parseCollectLinesArgs(process.argv.slice(2));
   const dayTargets = listDailyCommitTargets(repoRoot);
   const passTargets = listCleanupPassTargets(repoRoot);
-  const existingOnDisk = await readExistingHistory(defaultOutputPath);
+  const existingOnDisk = options.full
+    ? await readExistingHistoryOrEmpty(defaultOutputPath)
+    : await readExistingHistory(defaultOutputPath);
   const prior = options.full ? emptyHistory() : existingOnDisk;
 
   const pendingDays = findPendingTargets(dayTargets, prior.byDate);
@@ -265,7 +279,9 @@ async function main(): Promise<void> {
   const { passes: orderedPasses, updatedCount } = applyPassAttribution({
     passes: rawOrderedPasses,
     newlyMeasuredRevisions: new Set(
-      measured.passes.map((pass) => pass.revision),
+      measured.passes
+        .filter((pass) => !existingOnDisk.passesByRevision.has(pass.revision))
+        .map((pass) => pass.revision),
     ),
     priorPassesByRevision: existingOnDisk.passesByRevision,
     ...(options.agent !== undefined ? { agent: options.agent } : {}),
