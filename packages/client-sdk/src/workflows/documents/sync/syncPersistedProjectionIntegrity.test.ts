@@ -13,7 +13,7 @@ import {
 } from "../../../../test/helpers/workflows/documentSyncFixtures";
 import { createMaterializedSyncFixture } from "../../../../test/helpers/workflows/materializedSyncFixture";
 
-test.each(["rollback", "invalid_shape"] as const)(
+test.each(["rollback", "invalid_shape", "missing_dependency"] as const)(
   "persisted read-only sync refetches once after a cached %s failure",
   async (code) => {
     const fixture = await createReadOnlyResponseFixture();
@@ -159,6 +159,7 @@ test("persisted read-only sync propagates rollback after the evicted refetch", a
 test.each([
   "equivocation",
   "invalid_shape",
+  "missing_dependency",
   "object_mismatch",
   "stale_predecessor",
 ] as const)(
@@ -204,6 +205,49 @@ test.each([
     }
   },
 );
+
+test("persisted read-only sync propagates missing_dependency when the refetched projection still lacks it", async () => {
+  const fixture = await createReadOnlyResponseFixture();
+  const { close, execSql } = await createTestExecSql(
+    "persisted-read-only-repeated-missing-dependency",
+  );
+  let projectionFetches = 0;
+  let projectionEvictions = 0;
+
+  try {
+    await expect(
+      syncRemoteDocument({
+        apiClient: readOnlySyncApi({
+          fixture,
+          onProjectionEviction: () => {
+            projectionEvictions += 1;
+          },
+          onProjectionFetch: () => {
+            projectionFetches += 1;
+          },
+        }),
+        author: fixture.author,
+        documentId: fixture.writerProjection.documentId,
+        execSql,
+        localVersionVector: null,
+        persistedState: persistedStateFromProjection(fixture.writerProjection),
+        resolveProjectionUserKey: async () => {
+          throw new KeyingVerificationError(
+            "missing_dependency",
+            "container manifest still unavailable after refetch",
+          );
+        },
+        targetSecretKey: fixture.secretKey,
+        writerProjection: fixture.writerProjection,
+        resolveWriterPublicKey: writerKeyResolver(fixture),
+      }),
+    ).rejects.toMatchObject({ code: "missing_dependency" });
+    expect(projectionFetches).toBe(1);
+    expect(projectionEvictions).toBe(1);
+  } finally {
+    close();
+  }
+});
 
 test("remote sync rejects resolver-backed local trust before submission", async () => {
   const fixture = await createMaterializedSyncFixture();

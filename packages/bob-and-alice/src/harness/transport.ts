@@ -75,7 +75,8 @@ export class DeviceTransport {
     this.server = Bun.serve({
       hostname: "127.0.0.1",
       port: 0,
-      idleTimeout: 60,
+      // Match the upstream API server and 120s sync watchdog.
+      idleTimeout: 120,
       fetch: (request) => this.forward(request),
     });
   }

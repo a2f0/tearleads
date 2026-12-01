@@ -141,6 +141,9 @@ export function startApiServer(): Promise<string> {
     const server = Bun.serve<WsSocketData>({
       hostname: "127.0.0.1",
       port: 0,
+      // Match the 120s sync watchdog so parallel CI contention does not hit
+      // Bun's 10s default socket idle timeout mid-request (ECONNRESET).
+      idleTimeout: 120,
       fetch: (request, bunServer) =>
         request.headers.get("upgrade")?.toLowerCase() === "websocket"
           ? upgradeEventsWebSocket(request, bunServer, consumeTicket)

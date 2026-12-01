@@ -28,7 +28,7 @@ export function handleReadOnlyProjectionCompletionError(
   if (
     input.allowCachedProjectionRefresh &&
     error instanceof KeyingVerificationError &&
-    error.code === "invalid_shape"
+    (error.code === "invalid_shape" || error.code === "missing_dependency")
   ) {
     return REFRESH_CACHED_PROJECTION;
   }
