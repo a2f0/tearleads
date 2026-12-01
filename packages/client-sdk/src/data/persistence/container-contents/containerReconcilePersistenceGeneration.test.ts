@@ -3,19 +3,30 @@ import { createTestExecSql } from "@tearleads/test-utils";
 import { createExecSql, type ExecSql } from "../../sqlite/sqlSchema";
 import { sqlDocumentsPersistence } from "../documents/documentsPersistence";
 import { sqlContainerContentsPersistence } from "./containerContentsPersistence";
+import { selectContainerWithMetadataRecord } from "./containerMetadataRows";
+
+function trackTransactionStart(execSql: ExecSql) {
+  let started = false;
+  const guardedExecSql = createExecSql({
+    exec: async ({ sql, bind, rowMode }) => {
+      const rows = await execSql(sql, bind, rowMode ? { rowMode } : undefined);
+      if (sql.trim().toUpperCase().startsWith("BEGIN")) {
+        started = true;
+      }
+      return { rows };
+    },
+  });
+  return {
+    execSql: guardedExecSql,
+    isStarted: () => started,
+  };
+}
 
 test("document reassignment rolls back when its generation changes before commit", async () => {
   const { close, execSql } = await createTestExecSql(
     "container-document-reassignment-generation",
   );
-  let transactionStarted = false;
-  const guardedExecSql = (async (...args: Parameters<ExecSql>) => {
-    const rows = await execSql(...args);
-    if (args[0].trim().toUpperCase().startsWith("BEGIN")) {
-      transactionStarted = true;
-    }
-    return rows;
-  }) as ExecSql;
+  const tracked = trackTransactionStart(execSql);
 
   try {
     await sqlContainerContentsPersistence.ensureSchema(execSql);
@@ -30,15 +41,15 @@ test("document reassignment rolls back when its generation changes before commit
     });
 
     await sqlContainerContentsPersistence.reassignContainerDocuments(
-      guardedExecSql,
+      tracked.execSql,
       {
         fromContainerId: "stale-root",
-        stillCurrent: () => !transactionStarted,
+        stillCurrent: () => !tracked.isStarted(),
         toContainerId: "replacement-root",
       },
     );
 
-    expect(transactionStarted).toBe(true);
+    expect(tracked.isStarted()).toBe(true);
     await expect(
       sqlDocumentsPersistence.loadDocument(execSql, "local-document"),
     ).resolves.toMatchObject({ containerId: "stale-root" });
@@ -51,14 +62,7 @@ test("system reconciliation rolls back when its generation changes before commit
   const { close, execSql } = await createTestExecSql(
     "system-container-reconciliation-generation",
   );
-  let transactionStarted = false;
-  const guardedExecSql = (async (...args: Parameters<ExecSql>) => {
-    const rows = await execSql(...args);
-    if (args[0].trim().toUpperCase().startsWith("BEGIN")) {
-      transactionStarted = true;
-    }
-    return rows;
-  }) as ExecSql;
+  const tracked = trackTransactionStart(execSql);
 
   try {
     await sqlContainerContentsPersistence.ensureSchema(execSql);
@@ -89,16 +93,16 @@ test("system reconciliation rolls back when its generation changes before commit
     }
 
     await sqlContainerContentsPersistence.reconcileLocalSystemContainer(
-      guardedExecSql,
+      tracked.execSql,
       {
         localContainerId: "local-system",
         remoteContainerId: "remote-system",
         remoteOrganizationId: "remote-organization",
-        stillCurrent: () => !transactionStarted,
+        stillCurrent: () => !tracked.isStarted(),
       },
     );
 
-    expect(transactionStarted).toBe(true);
+    expect(tracked.isStarted()).toBe(true);
     await expect(
       sqlContainerContentsPersistence.containerExists(execSql, "local-system"),
     ).resolves.toBe(true);
@@ -110,27 +114,27 @@ test("system reconciliation rolls back when its generation changes before commit
   }
 });
 
-test("root reconciliation rolls back when its generation changes before commit", async () => {
+test("root reconciliation rolls back reparent, reassign, and delete when generation changes", async () => {
   const { close, execSql } = await createTestExecSql(
     "root-container-reconciliation-generation",
   );
-  let transactionStarted = false;
-  const guardedExecSql = (async (...args: Parameters<ExecSql>) => {
-    const rows = await execSql(...args);
-    if (args[0].trim().toUpperCase().startsWith("BEGIN")) {
-      transactionStarted = true;
-    }
-    return rows;
-  }) as ExecSql;
+  const tracked = trackTransactionStart(execSql);
 
   try {
     await sqlContainerContentsPersistence.ensureSchema(execSql);
+    await sqlDocumentsPersistence.ensureSchema(execSql);
     for (const container of [
       {
         id: "local-root",
         name: "Local root",
         organizationId: "local-organization",
         parentId: null,
+      },
+      {
+        id: "local-child",
+        name: "Local child",
+        organizationId: "local-organization",
+        parentId: "local-root",
       },
       {
         id: "remote-root",
@@ -150,31 +154,107 @@ test("root reconciliation rolls back when its generation changes before commit",
         null,
       );
     }
+    await sqlDocumentsPersistence.saveDocument(execSql, {
+      accessEpoch: 1,
+      containerId: "local-root",
+      documentId: null,
+      id: "local-root-doc",
+      snapshotEndVersion: "before",
+      text: "before",
+    });
 
     await sqlContainerContentsPersistence.reconcileLocalRootContainer(
-      guardedExecSql,
+      tracked.execSql,
       {
-        descendantReparents: [],
+        descendantReparents: [
+          { containerId: "local-child", parentContainerId: "remote-root" },
+        ],
         localRootContainerId: "local-root",
         remoteOrganizationId: "remote-organization",
         remoteRootContainerId: "remote-root",
-        stillCurrent: () => !transactionStarted,
+        stillCurrent: () => !tracked.isStarted(),
       },
     );
 
-    expect(transactionStarted).toBe(true);
+    expect(tracked.isStarted()).toBe(true);
     await expect(
       sqlContainerContentsPersistence.containerExists(execSql, "local-root"),
     ).resolves.toBe(true);
     await expect(
-      sqlContainerContentsPersistence.containerExists(execSql, "remote-root"),
-    ).resolves.toBe(true);
+      selectContainerWithMetadataRecord(execSql, "local-child"),
+    ).resolves.toMatchObject({
+      container: {
+        organizationId: "local-organization",
+        parentId: "local-root",
+      },
+    });
+    await expect(
+      sqlDocumentsPersistence.loadDocument(execSql, "local-root-doc"),
+    ).resolves.toMatchObject({ containerId: "local-root" });
   } finally {
     close();
   }
 });
 
-test("reconcile operations short-circuit without touching SQLite when ids match or stale", async () => {
+test.each<readonly [string, (execSql: ExecSql) => Promise<void>]>([
+  [
+    "reassign same container id",
+    (execSql) =>
+      sqlContainerContentsPersistence.reassignContainerDocuments(execSql, {
+        fromContainerId: "same",
+        toContainerId: "same",
+      }),
+  ],
+  [
+    "reassign stale generation",
+    (execSql) =>
+      sqlContainerContentsPersistence.reassignContainerDocuments(execSql, {
+        fromContainerId: "from",
+        stillCurrent: () => false,
+        toContainerId: "to",
+      }),
+  ],
+  [
+    "reconcile root same container id",
+    (execSql) =>
+      sqlContainerContentsPersistence.reconcileLocalRootContainer(execSql, {
+        descendantReparents: [],
+        localRootContainerId: "same",
+        remoteOrganizationId: "org",
+        remoteRootContainerId: "same",
+      }),
+  ],
+  [
+    "reconcile root stale generation",
+    (execSql) =>
+      sqlContainerContentsPersistence.reconcileLocalRootContainer(execSql, {
+        descendantReparents: [],
+        localRootContainerId: "local",
+        remoteOrganizationId: "org",
+        remoteRootContainerId: "remote",
+        stillCurrent: () => false,
+      }),
+  ],
+  [
+    "reconcile system same container id",
+    (execSql) =>
+      sqlContainerContentsPersistence.reconcileLocalSystemContainer(execSql, {
+        localContainerId: "same",
+        remoteContainerId: "same",
+        remoteOrganizationId: "org",
+      }),
+  ],
+  [
+    "reconcile system stale generation",
+    (execSql) =>
+      sqlContainerContentsPersistence.reconcileLocalSystemContainer(execSql, {
+        localContainerId: "local",
+        remoteContainerId: "remote",
+        remoteOrganizationId: "org",
+        stillCurrent: () => false,
+      }),
+  ],
+])("short-circuits without touching SQLite: %s", async (_label, run) => {
   let sqlCalls = 0;
   const countingExecSql = createExecSql({
     exec: async () => {
@@ -183,54 +263,7 @@ test("reconcile operations short-circuit without touching SQLite when ids match 
     },
   });
 
-  await sqlContainerContentsPersistence.reassignContainerDocuments(
-    countingExecSql,
-    { fromContainerId: "same", toContainerId: "same" },
-  );
-  await sqlContainerContentsPersistence.reassignContainerDocuments(
-    countingExecSql,
-    {
-      fromContainerId: "from",
-      stillCurrent: () => false,
-      toContainerId: "to",
-    },
-  );
-  await sqlContainerContentsPersistence.reconcileLocalRootContainer(
-    countingExecSql,
-    {
-      descendantReparents: [],
-      localRootContainerId: "same",
-      remoteOrganizationId: "org",
-      remoteRootContainerId: "same",
-    },
-  );
-  await sqlContainerContentsPersistence.reconcileLocalRootContainer(
-    countingExecSql,
-    {
-      descendantReparents: [],
-      localRootContainerId: "local",
-      remoteOrganizationId: "org",
-      remoteRootContainerId: "remote",
-      stillCurrent: () => false,
-    },
-  );
-  await sqlContainerContentsPersistence.reconcileLocalSystemContainer(
-    countingExecSql,
-    {
-      localContainerId: "same",
-      remoteContainerId: "same",
-      remoteOrganizationId: "org",
-    },
-  );
-  await sqlContainerContentsPersistence.reconcileLocalSystemContainer(
-    countingExecSql,
-    {
-      localContainerId: "local",
-      remoteContainerId: "remote",
-      remoteOrganizationId: "org",
-      stillCurrent: () => false,
-    },
-  );
+  await run(countingExecSql);
 
   expect(sqlCalls).toBe(0);
 });

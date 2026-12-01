@@ -13,6 +13,7 @@ import {
   documents,
 } from "../../sqlite/schema/documentRecordSchema";
 import {
+  type ClientSQLiteDatabase,
   type ClientSQLiteTransactionScope,
   getClientSQLitePersistenceRuntime,
 } from "../../sqlite/sqlitePersistenceRuntime";
@@ -261,9 +262,7 @@ export async function selectContainerMetadataRecord(
   };
 }
 
-function selectContainersWithMetadataQuery(
-  db: ReturnType<typeof getClientSQLitePersistenceRuntime>["db"],
-) {
+function selectContainersWithMetadataQuery(db: ClientSQLiteDatabase) {
   return db
     .select({
       container: containerRecordSelection,
