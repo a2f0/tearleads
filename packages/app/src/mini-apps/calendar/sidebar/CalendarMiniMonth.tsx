@@ -1,3 +1,4 @@
+import { useLongPress } from "@tearleads/windowing";
 import { useMemo, useState } from "react";
 import {
   CaretLeftIcon,
@@ -8,6 +9,7 @@ import {
   addMonthsAnchoredIso,
   startOfMonthIso,
 } from "../../../document-types/calendar/calendarRecurrence";
+import type { CalendarDateContextMenuHandler } from "../context-menu/CalendarContextMenu";
 import type { CalendarWeekStart } from "../model/calendarPreferences";
 import {
   buildCalendarMonthGrid,
@@ -22,11 +24,19 @@ interface MiniMonthNavState {
 
 export function CalendarMiniMonth(params: {
   readonly anchorDate: string;
+  readonly onDateContextMenu: CalendarDateContextMenuHandler;
   readonly onSelectDate: (dateIso: string) => void;
   readonly todayIso: string;
   readonly weekStartsOn: CalendarWeekStart;
 }) {
-  const { anchorDate, onSelectDate, todayIso, weekStartsOn } = params;
+  const {
+    anchorDate,
+    onDateContextMenu,
+    onSelectDate,
+    todayIso,
+    weekStartsOn,
+  } = params;
+  const longPress = useLongPress(true, { emulateRightClick: true });
   const anchorMonth = startOfMonthIso(anchorDate);
   const [nav, setNav] = useState<MiniMonthNavState>(() => ({
     anchorMonth,
@@ -71,7 +81,7 @@ export function CalendarMiniMonth(params: {
           </MiniAppButton>
         </div>
       </div>
-      <div className="calendar-mini-month-grid">
+      <div {...longPress} className="calendar-mini-month-grid">
         {weekdays.map((day) => (
           <span key={day} className="calendar-mini-month-weekday">
             {day.slice(0, 2)}
@@ -93,11 +103,13 @@ export function CalendarMiniMonth(params: {
               ]
                 .filter(Boolean)
                 .join(" ")}
+              data-context-menu="true"
               onClick={() => {
                 const targetMonth = startOfMonthIso(cell.dateIso);
                 setNav({ anchorMonth: targetMonth, cursorMonth: targetMonth });
                 onSelectDate(cell.dateIso);
               }}
+              onContextMenu={(event) => onDateContextMenu(event, cell.dateIso)}
               type="button"
             >
               {cell.dayNumber}

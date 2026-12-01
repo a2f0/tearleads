@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import type { CalendarItemRow, CalendarSourceRow } from "@tearleads/client-sdk";
 import {
   INITIAL_CALENDAR_MODAL_STATE,
+  isCalendarModalOpenEvent,
   transitionCalendarModal,
 } from "./calendarModalMachine";
 
@@ -238,5 +239,41 @@ describe("calendarModalMachine", () => {
     expect(
       transitionCalendarModal(state, { opId: 2, type: "delete-succeeded" }),
     ).toEqual({ status: "closed" });
+  });
+
+  test("identifies modal-opening events exhaustively", () => {
+    expect(isCalendarModalOpenEvent({ type: "open-create-calendar" })).toBe(
+      true,
+    );
+    expect(
+      isCalendarModalOpenEvent({
+        dateIso: "2026-06-10",
+        type: "open-create-event",
+      }),
+    ).toBe(true);
+    expect(
+      isCalendarModalOpenEvent({
+        source: WRITABLE_SOURCE,
+        type: "open-edit-calendar",
+      }),
+    ).toBe(true);
+    expect(
+      isCalendarModalOpenEvent({
+        item: EVENT_ITEM,
+        occurrenceDate: "2026-06-10",
+        source: WRITABLE_SOURCE,
+        type: "open-item",
+      }),
+    ).toBe(true);
+    expect(isCalendarModalOpenEvent({ type: "close" })).toBe(false);
+    expect(isCalendarModalOpenEvent({ opId: 1, type: "begin-save" })).toBe(
+      false,
+    );
+    expect(
+      isCalendarModalOpenEvent({
+        sourcesByLocalId: new Map(),
+        type: "sources-changed",
+      }),
+    ).toBe(false);
   });
 });
