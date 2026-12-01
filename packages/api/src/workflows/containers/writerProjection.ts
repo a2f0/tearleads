@@ -25,10 +25,7 @@ import {
   principalPoliciesForAccessPath,
   resolveSingleContainerAccessProjection,
 } from "./writerProjection/accessPaths";
-import {
-  createContainerWriterProjectionContext,
-  settledContextPrincipalPolicies,
-} from "./writerProjection/context";
+import { createContainerWriterProjectionContext } from "./writerProjection/context";
 import { loadContainerKekState } from "./writerProjection/kek";
 import { prefetchContainerKeyingPath } from "./writerProjection/keyingPrefetch";
 import { loadContainerKekKeyring } from "./writerProjection/keyringDelivery";
@@ -63,7 +60,10 @@ async function resolveContainerProjectionWithAccess(input: {
   readonly executor: DatabaseSession;
   readonly minimumAccessLevel: ContainerAccessLevel;
   readonly userId: string;
-}): Promise<ContainerKeyingPathResponse> {
+}): Promise<{
+  readonly keyingPath: ContainerKeyingPathResponse;
+  readonly principalPolicies: readonly PrincipalPolicyAuthorization[];
+}> {
   const context =
     input.context ?? createContainerWriterProjectionContext(input.executor);
   const access = await resolveContainerAccessProjection({
@@ -110,19 +110,25 @@ async function resolveContainerProjectionWithAccess(input: {
   }
 
   return {
-    containerId: input.containerId,
-    organizationId: targetManifest.state.organizationId,
-    path: access.path,
-    containerKeks,
+    keyingPath: {
+      containerId: input.containerId,
+      organizationId: targetManifest.state.organizationId,
+      path: access.path,
+      containerKeks,
+    },
+    principalPolicies: access.principalPolicies,
   };
 }
 
-export async function resolveContainerReaderKeyingPath(input: {
+export async function resolveContainerReaderKeyingPathWithPolicies(input: {
   readonly context?: ContainerWriterProjectionContext;
   readonly containerId: string;
   readonly executor: DatabaseSession;
   readonly userId: string;
-}): Promise<ContainerKeyingPathResponse> {
+}): Promise<{
+  readonly keyingPath: ContainerKeyingPathResponse;
+  readonly principalPolicies: readonly PrincipalPolicyAuthorization[];
+}> {
   return resolveContainerProjectionWithAccess({
     ...input,
     minimumAccessLevel: "read",
@@ -130,12 +136,12 @@ export async function resolveContainerReaderKeyingPath(input: {
 }
 
 async function resolveContainerReaderProjection(
-  input: Parameters<typeof resolveContainerReaderKeyingPath>[0],
+  input: Parameters<typeof resolveContainerReaderKeyingPathWithPolicies>[0],
 ): Promise<ContainerWriterProjectionResponse> {
   const context =
     input.context ?? createContainerWriterProjectionContext(input.executor);
-  const path = await resolveContainerReaderKeyingPath({ ...input, context });
-  const verifiedPolicies = await settledContextPrincipalPolicies(context);
+  const { keyingPath: path, principalPolicies } =
+    await resolveContainerReaderKeyingPathWithPolicies({ ...input, context });
   try {
     return {
       ...path,
@@ -151,7 +157,7 @@ async function resolveContainerReaderProjection(
           ...path.path,
           ...path.containerKeks.flatMap((kek) => kek.containerManifestHistory),
         ],
-        verifiedPolicies,
+        verifiedPolicies: principalPolicies,
       }),
     };
   } catch (error) {
@@ -338,10 +344,7 @@ export async function runContainerWriterProjectionWorkflow(
   const { markers, projection } = await runPrincipalHistoryTransaction(
     db,
     async (tx) => {
-      const context: ContainerWriterProjectionContext = {
-        ...createContainerWriterProjectionContext(tx),
-        principalPolicyByReference: new Map(),
-      };
+      const context = createContainerWriterProjectionContext(tx);
       return {
         markers: context.verificationMarkers,
         projection: await resolveContainerReaderProjection({

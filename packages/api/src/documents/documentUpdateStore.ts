@@ -88,14 +88,16 @@ function buildClientFrontierRows(
   );
 }
 
+/** Validates `localVersionVector` syntax, throwing `DocumentUpdateReadError` (400) if malformed. */
+function assertValidClientFrontier(localVersionVector: string | null): void {
+  buildClientFrontierRows(localVersionVector);
+}
+
 function serializeClientFrontierRows(
   rows: readonly ClientFrontierRow[],
 ): string {
   return JSON.stringify(
-    rows.map((row) => ({
-      counter: row.counter,
-      peer_id: row.peerId,
-    })),
+    rows.map((r) => ({ counter: r.counter, peer_id: r.peerId })),
   );
 }
 
@@ -418,7 +420,7 @@ export async function listMissingDocumentUpdatePage(
 ): Promise<MissingDocumentUpdatePage> {
   await assertMinLsnSatisfied(executor, input.minLsn);
   if (input.afterSequence >= input.upperBoundSequence) {
-    buildClientFrontierRows(input.localVersionVector);
+    assertValidClientFrontier(input.localVersionVector);
     return {
       hasMore: false,
       lastUpdateId: null,

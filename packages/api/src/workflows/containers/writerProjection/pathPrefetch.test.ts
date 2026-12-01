@@ -11,6 +11,7 @@ import {
 import { CONTAINER_NOT_FOUND_ERROR_CODE } from "@tearleads/validators/response";
 import { and, eq, inArray } from "drizzle-orm";
 import { createOwnedTree } from "../../../../test/helpers/ownedContainerTree";
+import { getContainerAncestorPathRowsWithBundles } from "../../../access/read/accessManifestStore";
 import {
   resolveContainerAccessProjection,
   resolveContainerAccessProjectionBatch,
@@ -110,6 +111,89 @@ test("the single access walk uses one recursive path read regardless of depth", 
     tree.close();
   }
 }, 180_000);
+
+test("ancestor path reads stop at maxDepth, break cycles, ignore invalid UUIDs, and return null bundles for missing heads or manifests", async () => {
+  const organizationId = crypto.randomUUID();
+  const cycleA = crypto.randomUUID();
+  const cycleB = crypto.randomUUID();
+  const headlessId = crypto.randomUUID();
+  const danglingManifestId = crypto.randomUUID();
+  const level1 = crypto.randomUUID();
+  const level2 = crypto.randomUUID();
+  const level3 = crypto.randomUUID();
+
+  await db.insert(containers).values([
+    { id: cycleA, organizationId, parentId: cycleB },
+    { id: cycleB, organizationId, parentId: cycleA },
+    { id: headlessId, organizationId: crypto.randomUUID(), parentId: null },
+    {
+      id: danglingManifestId,
+      organizationId: crypto.randomUUID(),
+      parentId: null,
+    },
+    { id: level1, organizationId, parentId: null },
+    { id: level2, organizationId, parentId: level1 },
+    { id: level3, organizationId, parentId: level2 },
+  ]);
+  await db.insert(accessManifestHeads).values({
+    epoch: 1,
+    manifestHash: `missing-manifest-${crypto.randomUUID()}`,
+    objectId: danglingManifestId,
+    objectKind: "container",
+    organizationId,
+  });
+
+  try {
+    // Cycle guard + invalid UUID dropping
+    const cycleRows = await getContainerAncestorPathRowsWithBundles(
+      db,
+      ["not-a-uuid", cycleA],
+      10,
+    );
+    expect(cycleRows.map((row) => row.container.id).sort()).toEqual(
+      [cycleA, cycleB].sort(),
+    );
+    expect(cycleRows.every((row) => row.bundle === null)).toBe(true);
+
+    // maxDepth bound stops at 2 levels (level3 -> level2, omitting level1)
+    const boundedRows = await getContainerAncestorPathRowsWithBundles(
+      db,
+      [level3],
+      2,
+    );
+    expect(boundedRows.map((row) => row.container.id).sort()).toEqual(
+      [level2, level3].sort(),
+    );
+
+    // Missing head and dangling head both preserve container row with bundle: null
+    const partialRows = await getContainerAncestorPathRowsWithBundles(
+      db,
+      [headlessId, danglingManifestId],
+      4,
+    );
+    expect(partialRows).toHaveLength(2);
+    for (const row of partialRows) {
+      expect(row.bundle).toBeNull();
+    }
+  } finally {
+    await db
+      .delete(accessManifestHeads)
+      .where(eq(accessManifestHeads.objectId, danglingManifestId));
+    await db
+      .delete(containers)
+      .where(
+        inArray(containers.id, [
+          cycleA,
+          cycleB,
+          headlessId,
+          danglingManifestId,
+          level1,
+          level2,
+          level3,
+        ]),
+      );
+  }
+});
 
 async function headManifestHash(containerId: string): Promise<string> {
   const [head] = await db

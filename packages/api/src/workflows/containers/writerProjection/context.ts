@@ -72,23 +72,6 @@ export function createContainerWriterProjectionContext(
   };
 }
 
-export async function settledContextPrincipalPolicies(
-  context: ContainerWriterProjectionContext,
-): Promise<PrincipalPolicyAuthorization[]> {
-  const settled = await Promise.allSettled(
-    context.principalPolicyByReference?.values() ?? [],
-  );
-  const policies = new Set<PrincipalPolicyAuthorization>(
-    context.principalPolicyAuthorizationEvidence,
-  );
-  for (const result of settled) {
-    if (result.status === "fulfilled" && result.value) {
-      policies.add(result.value);
-    }
-  }
-  return [...policies];
-}
-
 export async function cachedProjectionValue<K, V>(
   cache: Map<K, Promise<V>>,
   key: K,

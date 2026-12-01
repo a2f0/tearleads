@@ -235,8 +235,10 @@ function buildBindingHistoriesFromRows(input: {
   });
   parsedRows.sort(
     (left, right) =>
-      compareCanonicalStrings(left.containerId, right.containerId) ||
-      left.depth - right.depth,
+      compareCanonicalStrings(
+        left.containerId.toLowerCase(),
+        right.containerId.toLowerCase(),
+      ) || left.depth - right.depth,
   );
   const historyByContainerId = new Map<
     string,

@@ -72,6 +72,20 @@ async function loadBindingPayloads(
   });
 }
 
+function policyExactHeadMatches(
+  policy: PrincipalPolicyAuthorization,
+  reference: ReferencedPrincipalHead,
+): boolean {
+  return (
+    policy.principalType === reference.principalType &&
+    policy.principalId === reference.principalId &&
+    policy.version === reference.version &&
+    policy.stateHash === reference.stateHash &&
+    policy.keyEpoch === reference.keyEpoch &&
+    policy.state.keyFingerprint === reference.keyFingerprint
+  );
+}
+
 function filterUnverifiedPrincipalReferences(
   required: readonly ReferencedPrincipalHead[],
   verifiedPolicies: readonly PrincipalPolicyAuthorization[],
@@ -96,9 +110,7 @@ function filterUnverifiedPrincipalReferences(
     if (
       distinctVersions.size === 1 &&
       first &&
-      verifiedPolicies.some((policy) =>
-        principalPolicyMatchesReference({ policy, reference: first }),
-      )
+      verifiedPolicies.some((policy) => policyExactHeadMatches(policy, first))
     ) {
       continue;
     }

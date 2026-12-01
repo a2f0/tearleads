@@ -1,14 +1,16 @@
 import type { DatabaseSession } from "@tearleads/api-shared/postgres";
 import { gatherWithExecutor } from "@tearleads/api-shared/postgres";
+import type { PrincipalPolicyAuthorization } from "@tearleads/crypto";
 import type { ContainerKeyingPathResponse } from "@tearleads/validators/response";
 import {
   type ContainerWriterProjectionContext,
   ContainerWriterProjectionError,
-  resolveContainerReaderKeyingPath,
+  resolveContainerReaderKeyingPathWithPolicies,
 } from "../containers/writerProjection";
 
 interface AuthorizingContainerPathCandidates {
   readonly paths: ContainerKeyingPathResponse[];
+  readonly principalPolicies: PrincipalPolicyAuthorization[];
 }
 
 export async function resolveAuthorizingContainerPathCandidates(input: {
@@ -20,11 +22,11 @@ export async function resolveAuthorizingContainerPathCandidates(input: {
   const results = await gatherWithExecutor(
     input.executor,
     input.containerIds,
-    async (containerId): Promise<ContainerKeyingPathResponse | null> => {
+    async (containerId) => {
       try {
         // Document sync also uses this projection for read-only pulls. Mutations
         // still verify write access before accepting document updates.
-        return await resolveContainerReaderKeyingPath({
+        return await resolveContainerReaderKeyingPathWithPolicies({
           containerId,
           context: input.context,
           executor: input.executor,
@@ -42,9 +44,14 @@ export async function resolveAuthorizingContainerPathCandidates(input: {
     },
   );
 
-  return {
-    paths: results.flatMap((projection) =>
-      projection === null ? [] : [projection],
-    ),
-  };
+  const paths: ContainerKeyingPathResponse[] = [];
+  const principalPolicies = new Set<PrincipalPolicyAuthorization>();
+  for (const projection of results) {
+    if (!projection) continue;
+    paths.push(projection.keyingPath);
+    for (const policy of projection.principalPolicies) {
+      principalPolicies.add(policy);
+    }
+  }
+  return { paths, principalPolicies: [...principalPolicies] };
 }

@@ -18,8 +18,10 @@ import {
   getPrincipalPolicyArtifactsForState,
   memberEnvelopesDigestSql,
   type PrincipalPolicyArtifactRead,
+  payloadCiphertextMatchSql,
   principalPolicyArtifactsFromRows,
   rememberPrincipalPolicyArtifacts,
+  resolveCachedArtifactCheckResult,
 } from "./principalPolicyArtifacts";
 import {
   principalStateSelect,
@@ -202,10 +204,7 @@ function appendCachedArtifactCheckReads(
   cached: CachedPrincipalPolicyArtifacts,
 ) {
   const payload = principalStatePayloads;
-  const payloadMatch =
-    cached.payloadSha256 !== null
-      ? sql<boolean>`encode(sha256(convert_to(${payload.ciphertext}, 'UTF8')), 'hex') = ${cached.payloadSha256}`
-      : sql<boolean>`false`;
+  const payloadMatch = payloadCiphertextMatchSql(cached);
   query
     .unionAll(
       executor
@@ -262,39 +261,17 @@ function resolveCachedEntryArtifacts(
   cached: CachedPrincipalPolicyArtifacts,
   rows: Awaited<ReturnType<typeof buildEntryRead>>,
 ) {
-  const digestRow = rows.find((row) => row.kind === "envelopes_digest");
-  if (digestRow?.wrappedKey !== cached.envelopesSha256) return null;
-  const payloadRow = rows.find((row) => row.kind === "payload");
-  const matched =
-    payloadRow?.payloadMatched === true && payloadRow.ciphertext === null;
-  const ciphertext = payloadRow
-    ? matched
-      ? cached.payloadCiphertext
-      : payloadRow.ciphertext
-    : null;
-  if (payloadRow && ciphertext === null) return null;
-  const resolved = {
-    payload:
-      payloadRow && ciphertext !== null
-        ? {
-            principalType: input.principalType,
-            principalId: input.principalId,
-            stateHash,
-            ciphertext,
-            createdAt: payloadRow.createdAt,
-          }
-        : null,
-    memberEnvelopes: cached.memberEnvelopes.map((e) => ({ ...e })),
-  };
-  if (ciphertext !== cached.payloadCiphertext) {
-    rememberPrincipalPolicyArtifacts(
-      input.principalType,
-      input.principalId,
-      stateHash,
-      resolved,
-    );
-  }
-  return resolved;
+  return resolveCachedArtifactCheckResult(
+    input.principalType,
+    input.principalId,
+    stateHash,
+    cached,
+    {
+      envelopesDigest: rows.find((row) => row.kind === "envelopes_digest")
+        ?.wrappedKey,
+      payloadRow: rows.find((row) => row.kind === "payload"),
+    },
+  );
 }
 
 /** Single-version only: large pages keep the cheaper two-query join plan. */

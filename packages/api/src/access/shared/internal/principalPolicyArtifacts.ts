@@ -21,8 +21,15 @@ export interface CachedPrincipalPolicyArtifacts {
   readonly payloadSha256: string | null;
 }
 
+/**
+ * Process-local immutable policy-artifact cache bounded to 8 MiB per Workers
+ * isolate (<7% of the 128 MiB isolate ceiling; 16 MiB combined with
+ * `principalHistoryProgressStore`). Every read still executes a live MVCC SQL
+ * query checking payload SHA-256 and netstring-framed envelope digest before
+ * reusing cached bytes.
+ */
 const artifactsByState = new ByteBudgetCache<CachedPrincipalPolicyArtifacts>(
-  16 * 1024 * 1024,
+  8 * 1024 * 1024,
 );
 
 function artifactsCacheKey(
@@ -210,6 +217,14 @@ async function readPrincipalPolicyArtifactRows(
     );
 }
 
+export function payloadCiphertextMatchSql(
+  cached: CachedPrincipalPolicyArtifacts,
+) {
+  return cached.payloadSha256 !== null
+    ? sql<boolean>`encode(sha256(convert_to(${principalStatePayloads.ciphertext}, 'UTF8')), 'hex') = ${cached.payloadSha256}`
+    : sql<boolean>`false`;
+}
+
 async function readCachedArtifactCheckRows(
   principalType: ManagedRecipientPrincipalType,
   principalId: string,
@@ -217,10 +232,7 @@ async function readCachedArtifactCheckRows(
   cached: CachedPrincipalPolicyArtifacts,
   executor: DatabaseSession,
 ) {
-  const payloadMatch =
-    cached.payloadSha256 !== null
-      ? sql<boolean>`encode(sha256(convert_to(${principalStatePayloads.ciphertext}, 'UTF8')), 'hex') = ${cached.payloadSha256}`
-      : sql<boolean>`false`;
+  const payloadMatch = payloadCiphertextMatchSql(cached);
   return executor
     .select({
       kind: sql<"payload" | "envelopes_digest">`'payload'`,
@@ -256,19 +268,29 @@ async function readCachedArtifactCheckRows(
     );
 }
 
-function resolveCachedArtifactCheckResult(
+export interface CachedArtifactCheckInput {
+  readonly envelopesDigest: string | null | undefined;
+  readonly payloadRow:
+    | {
+        readonly ciphertext: string | null;
+        readonly createdAt: Date | null | undefined;
+        readonly payloadMatched: boolean;
+      }
+    | undefined;
+}
+
+export function resolveCachedArtifactCheckResult(
   principalType: ManagedRecipientPrincipalType,
   principalId: string,
   stateHash: string,
   cached: CachedPrincipalPolicyArtifacts,
-  checkRows: Awaited<ReturnType<typeof readCachedArtifactCheckRows>>,
+  check: CachedArtifactCheckInput,
 ): {
   payload: StoredPrincipalStatePayload | null;
   memberEnvelopes: PrincipalStateMemberEnvelope[];
 } | null {
-  const digestRow = checkRows.find((row) => row.kind === "envelopes_digest");
-  if (digestRow?.envelopesDigest !== cached.envelopesSha256) return null;
-  const payloadRow = checkRows.find((row) => row.kind === "payload");
+  if (check.envelopesDigest !== cached.envelopesSha256) return null;
+  const { payloadRow } = check;
   if (!payloadRow) {
     return {
       payload: null,
@@ -329,7 +351,11 @@ export async function getPrincipalPolicyArtifactsForState(
       principalId,
       stateHash,
       cached,
-      checkRows,
+      {
+        envelopesDigest: checkRows.find((r) => r.kind === "envelopes_digest")
+          ?.envelopesDigest,
+        payloadRow: checkRows.find((r) => r.kind === "payload"),
+      },
     );
     if (hit) return hit;
     evictPrincipalPolicyArtifacts(principalType, principalId, stateHash);

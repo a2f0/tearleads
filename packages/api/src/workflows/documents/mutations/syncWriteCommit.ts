@@ -154,7 +154,7 @@ export interface SyncDocumentWriteInput {
   readonly fingerprint: string;
   readonly request: DocumentSyncRequest;
   readonly seed?: CreateSeedContext;
-  readonly signingPublicKey: Uint8Array;
+  readonly signingPublicKey: Uint8Array | null;
   readonly tx: DatabaseTransaction;
   readonly userId: string;
 }

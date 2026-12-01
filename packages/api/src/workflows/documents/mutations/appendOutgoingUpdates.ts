@@ -263,6 +263,12 @@ async function verifyAndCollectNewOutgoingUpdates(input: {
       continue;
     }
 
+    if (!appendInput.signingPublicKey) {
+      throw new DocumentMutationError(
+        "Document signing key is required for outgoing updates",
+        403,
+      );
+    }
     const verifiedHeader = await verifyOutgoingWriteHeader({
       contentKeyCommitment: appendInput.contentKeyCommitment,
       documentId: appendInput.documentId,

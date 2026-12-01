@@ -17,9 +17,22 @@ interface CachedProgressValue {
   readonly version: number;
 }
 
+/**
+ * Process-local ciphertext cache bounded to 8 MiB per Workers isolate (<7% of
+ * the 128 MiB isolate ceiling; 16 MiB combined with `principalPolicyArtifacts`).
+ * Every read still executes a live MVCC SQL query and verifies SHA-256 +
+ * authenticated MAC against the database row before returning cached bytes.
+ */
 const progressByScope = new ByteBudgetCache<CachedProgressValue>(
-  16 * 1024 * 1024,
+  8 * 1024 * 1024,
 );
+
+class PrincipalHistoryProgressStoreError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "PrincipalHistoryProgressStoreError";
+  }
+}
 
 function progressScopeCacheKey(input: PrincipalHistoryProgressScope): string {
   return JSON.stringify([
@@ -146,7 +159,9 @@ export async function selectPrincipalHistoryProgress(
       return { ...rest, progress: cached.progress };
     }
     if (progress === null) {
-      throw new Error("Stored principal history progress is invalid");
+      throw new PrincipalHistoryProgressStoreError(
+        "Stored principal history progress is invalid",
+      );
     }
     rememberCachedProgress(input, rest.version, progress, input.throughVersion);
     return { ...rest, progress };

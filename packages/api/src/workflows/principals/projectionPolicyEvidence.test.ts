@@ -1,11 +1,17 @@
 import { expect, spyOn, test } from "bun:test";
-import { db } from "@tearleads/api-shared/postgres";
+import {
+  db,
+  withDatabaseStatementCounter,
+} from "@tearleads/api-shared/postgres";
+import { principalStates } from "@tearleads/api-shared/schema";
 import { createTestUser } from "@tearleads/test-utils";
 import { isAccessManifestBundleWireResponse } from "@tearleads/validators/response";
+import { and, eq } from "drizzle-orm";
 import { bootstrapRoot } from "../../../test/helpers/keyingWriterProjectionKit";
 import { getDefaultOrganizationId } from "../../../test/helpers/organizationMembership";
 import { registerAndAuthenticateUsers } from "../../../test/helpers/principalPolicyReadFixtures";
 import { recoverRegisteredRootKek } from "../../../test/helpers/registeredRootKek";
+import { resolveContainerReaderKeyingPathWithPolicies } from "../containers/writerProjection";
 import * as directories from "./projectionDirectoryBindings";
 import { loadProjectionPolicyEvidence } from "./projectionPolicyEvidence";
 
@@ -58,4 +64,117 @@ test("projection evidence rejects foreign manifests and missing group bindings",
   expect(
     (await loadProjectionPolicyEvidence(input)).groups.length,
   ).toBeGreaterThan(0);
+});
+
+test("projection evidence reuses matching live policies and rejects superseded or forged policies", async () => {
+  const owner = createTestUser();
+  await registerAndAuthenticateUsers(owner);
+  const organizationId = await getDefaultOrganizationId(owner.userId);
+  const root = await recoverRegisteredRootKek({
+    owner,
+    root: await bootstrapRoot(owner),
+  });
+  const rootBundle = root.bundle;
+  if (!isAccessManifestBundleWireResponse(rootBundle))
+    throw new Error("Invalid fixture bundle");
+
+  const { principalPolicies } =
+    await resolveContainerReaderKeyingPathWithPolicies({
+      containerId: root.kekState.containerId,
+      executor: db,
+      userId: owner.userId,
+    });
+  const scope = {
+    organizationId,
+    objectKind: "container" as const,
+    objectId: root.kekState.containerId,
+    userId: owner.userId,
+  };
+
+  const uncachedCounter = { statements: 0 };
+  const uncached = await withDatabaseStatementCounter(uncachedCounter, () =>
+    loadProjectionPolicyEvidence({
+      executor: db,
+      scope,
+      bundles: [rootBundle],
+    }),
+  );
+  const reusedCounter = { statements: 0 };
+  const reused = await withDatabaseStatementCounter(reusedCounter, () =>
+    loadProjectionPolicyEvidence({
+      executor: db,
+      scope,
+      bundles: [rootBundle],
+      verifiedPolicies: principalPolicies,
+    }),
+  );
+  expect(reusedCounter.statements).toBeLessThan(uncachedCounter.statements);
+  expect(reused.groups.map((g) => g.head)).toEqual(
+    uncached.groups.map((g) => g.head),
+  );
+
+  // Tamper the stored group policy signature in DB, and pass a forged/superseded
+  // verifiedPolicies entry (mismatching stateHash or carrying retainedHistory at
+  // a newer version): the filter must NOT skip DB verification for that group.
+  const groupPolicy = principalPolicies.find(
+    (policy) => policy.principalType === "group",
+  );
+  if (!groupPolicy) throw new Error("Expected a group policy");
+
+  const [storedRow] = await db
+    .select({ signature: principalStates.signature })
+    .from(principalStates)
+    .where(
+      and(
+        eq(principalStates.principalType, "group"),
+        eq(principalStates.principalId, groupPolicy.principalId),
+        eq(principalStates.version, groupPolicy.version),
+      ),
+    );
+  if (!storedRow) throw new Error("Expected stored group state");
+
+  await db
+    .update(principalStates)
+    .set({ signature: "AA==" })
+    .where(
+      and(
+        eq(principalStates.principalType, "group"),
+        eq(principalStates.principalId, groupPolicy.principalId),
+        eq(principalStates.version, groupPolicy.version),
+      ),
+    );
+  try {
+    const supersededPolicy = {
+      ...groupPolicy,
+      version: groupPolicy.version + 1,
+      stateHash: `superseded-${groupPolicy.stateHash}`,
+      state: {
+        ...groupPolicy.state,
+        version: groupPolicy.version + 1,
+        stateHash: `superseded-${groupPolicy.stateHash}`,
+      },
+      retainedHistory: [
+        { state: groupPolicy.state, projection: [], grants: [] },
+      ],
+    };
+    await expect(
+      loadProjectionPolicyEvidence({
+        executor: db,
+        scope,
+        bundles: [rootBundle],
+        verifiedPolicies: [supersededPolicy],
+      }),
+    ).rejects.toMatchObject({ status: 409 });
+  } finally {
+    await db
+      .update(principalStates)
+      .set({ signature: storedRow.signature })
+      .where(
+        and(
+          eq(principalStates.principalType, "group"),
+          eq(principalStates.principalId, groupPolicy.principalId),
+          eq(principalStates.version, groupPolicy.version),
+        ),
+      );
+  }
 });

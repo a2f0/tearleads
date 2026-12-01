@@ -18,7 +18,6 @@ import {
   type ContainerWriterProjectionContext,
   createContainerWriterProjectionContext,
 } from "../containers/writerProjection";
-import { settledContextPrincipalPolicies } from "../containers/writerProjection/context";
 import { flushVerificationMarkersAfterRead } from "../containers/writerProjection/verificationMarkers";
 import { runPrincipalHistoryTransaction } from "../principals/principalHistoryTransaction";
 import { loadObservedDocumentManifestBundle } from "./documentManifestBundle";
@@ -95,7 +94,7 @@ async function resolveAuthorizingContainerPaths(input: {
     throw new DocumentWriterProjectionError("Forbidden", 403);
   }
 
-  return candidates.paths;
+  return candidates;
 }
 
 async function resolveDocumentWriterProjection(input: {
@@ -124,7 +123,7 @@ async function resolveDocumentWriterProjection(input: {
   let documentKekTargets: Awaited<
     ReturnType<typeof resolveCurrentDocumentKekTargets>
   >;
-  let authorizingContainerPaths: Awaited<
+  let authorizingCandidates: Awaited<
     ReturnType<typeof resolveAuthorizingContainerPaths>
   >;
   try {
@@ -136,7 +135,7 @@ async function resolveDocumentWriterProjection(input: {
       input.executor,
       true,
     );
-    authorizingContainerPaths = await resolveAuthorizingContainerPaths({
+    authorizingCandidates = await resolveAuthorizingContainerPaths({
       containerIds: documentState.linkedContainerIds,
       context: containerProjectionContext,
       executor: input.executor,
@@ -155,6 +154,7 @@ async function resolveDocumentWriterProjection(input: {
     }
     throw error;
   }
+  const authorizingContainerPaths = authorizingCandidates.paths;
   const contentKeyBundle = await loadWriterProjectionContentKey(
     input.executor,
     input.documentId,
@@ -188,9 +188,7 @@ async function resolveDocumentWriterProjection(input: {
       documentManifest,
       ...verificationMaterial,
       authorizingContainerPaths,
-      verifiedPolicies: await settledContextPrincipalPolicies(
-        containerProjectionContext,
-      ),
+      verifiedPolicies: authorizingCandidates.principalPolicies,
     }),
   };
 }
@@ -205,10 +203,8 @@ export async function runDocumentWriterProjectionWorkflow(
   const { markers, projection } = await runPrincipalHistoryTransaction(
     db,
     async (tx) => {
-      const containerProjectionContext: ContainerWriterProjectionContext = {
-        ...createContainerWriterProjectionContext(tx),
-        principalPolicyByReference: new Map(),
-      };
+      const containerProjectionContext =
+        createContainerWriterProjectionContext(tx);
       const { bundle: documentManifest, observed } =
         await loadObservedDocumentManifestBundle(
           tx,

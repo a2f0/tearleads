@@ -335,7 +335,7 @@ export function appendAttachmentBindDocumentSync(
 async function loadSyncSigningKey(
   tx: DatabaseTransaction,
   input: SyncDocumentInput,
-): Promise<Uint8Array> {
+): Promise<Uint8Array | null> {
   const signerCheck = {
     ...input,
     error: (message: string, status: 403) =>
@@ -345,7 +345,7 @@ async function loadSyncSigningKey(
     return loadSignerPublicKey(tx, signerCheck);
   }
   await assertSignerFingerprintCurrent(tx, signerCheck);
-  return new Uint8Array(0);
+  return null;
 }
 
 export async function runDocumentSyncWorkflow(

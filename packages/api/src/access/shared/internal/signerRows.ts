@@ -26,6 +26,8 @@ type IdentityMemo = Map<string, Promise<StoredUserIdentity | undefined>>;
 
 const transactionIdentities = new WeakMap<DatabaseSession, IdentityMemo>();
 const transactionSigners = new WeakMap<DatabaseSession, SignerCache>();
+// Kept separate from `IdentityMemo` and `SignerCache` so a 64-byte fingerprint
+// check never masquerades as a full identity or signer-public-key row.
 const transactionFingerprints = new WeakMap<
   DatabaseSession,
   Map<string, Promise<string | undefined>>
