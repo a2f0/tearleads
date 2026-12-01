@@ -4,8 +4,8 @@
   "id": "004-pipeline-crawl-and-sqlite",
   "label": "Pipeline crawl metadata, batch cross-lane projections, skip empty leaves, and trim SQLite",
   "kind": "checkpoint",
-  "recordedAt": "2026-12-01T15:08:47.031Z",
-  "revision": "c2ad6681387b2039a64f9b032ccd00a81232b796",
+  "recordedAt": "2026-12-01T16:34:44.799Z",
+  "revision": "d472b1842dfa60ca74b2ec6e9a3343e63a439149",
   "dirty": false,
   "issues": [3497],
   "runtime": {
@@ -14,7 +14,7 @@
     "arch": "arm64",
     "cpu": "Apple M2 Pro"
   },
-  "notes": "PR 5 (Fixes #3497): mid-crawl metadata sync, cross-lane batch destination projections, hasChildContainers leaf watermarks, parallel cold group policy page-1 prefetch, SQLite batching/indexes (with step 20 legacy index drop), and retired app clientProjection scrubbing",
+  "notes": "PR 5 (Fixes #3497): mid-crawl metadata sync, cross-lane batch destination projections, hasChildContainers empty-leaf crawl skip, parallel cold group policy page-1 prefetch, SQLite batching/indexes (with step 20 legacy index drop), and retired app clientProjection scrubbing. Per-step +2 canary requests (+50 KB response) vs 003 is DualPaneProvider.sharing's concurrent sender-recite ordering (5-sample run on d472b1842: 3x 28 req / 270.8 KB, 2x 31 req / 301.8 KB vs 1-sample sweep at 34 req / 321.6 KB).",
   "inventory": {
     "postgres": {
       "tables": 58,
@@ -57,29 +57,29 @@
   },
   "canaries": {
     "canaryCount": 9,
-    "wallMs": 121169,
-    "requests": 200,
-    "requestBytes": 1607395,
-    "responseBytes": 1144157,
-    "redundantBytes": 68498,
-    "echoBytes": 18417,
-    "redeliveredBytes": 42637,
+    "wallMs": 121214,
+    "requests": 206,
+    "requestBytes": 1608383,
+    "responseBytes": 1194960,
+    "redundantBytes": 94135,
+    "echoBytes": 18544,
+    "redeliveredBytes": 68147,
     "reDownloadedUploadBytes": 7444,
     "exactHeadRereads": 7,
-    "manifestCitations": 430,
+    "manifestCitations": 483,
     "wsHints": 18,
-    "apiStatements": 26296,
-    "apiTxStatements": 21282,
-    "apiLockHoldStatements": 15324,
+    "apiStatements": 26408,
+    "apiTxStatements": 21392,
+    "apiLockHoldStatements": 15339,
     "apiSameKeyRepeats": 1874,
     "apiPureReadRepeats": 1218,
-    "clientSqlStatements": 68147,
-    "clientSqlInLock": 36999,
-    "clientSqlDurationMs": 11192.7,
-    "clientSqlMutations": 6079,
-    "clientSqlTxControls": 8222,
-    "clientSqlMaxHoldMs": 47.1,
-    "clientSqlMaxWaitMs": 35.1,
+    "clientSqlStatements": 68236,
+    "clientSqlInLock": 37042,
+    "clientSqlDurationMs": 11422.8,
+    "clientSqlMutations": 6093,
+    "clientSqlTxControls": 8246,
+    "clientSqlMaxHoldMs": 53.2,
+    "clientSqlMaxWaitMs": 42.3,
     "topApiRoutes": [
       {
         "route": "POST /auth/register",
@@ -91,10 +91,10 @@
       },
       {
         "route": "POST /documents/{documentId}/sync",
-        "requests": 115,
-        "statements": 2884,
-        "txStatements": 2769,
-        "lockHoldStatements": 1848,
+        "requests": 116,
+        "statements": 2910,
+        "txStatements": 2794,
+        "lockHoldStatements": 1865,
         "pureReadRepeats": 56
       },
       {
@@ -116,7 +116,7 @@
       {
         "route": "POST /containers/documents/query",
         "requests": 141,
-        "statements": 1601,
+        "statements": 1602,
         "txStatements": 0,
         "lockHoldStatements": 0,
         "pureReadRepeats": 0
@@ -131,11 +131,19 @@
       },
       {
         "route": "POST /containers/parent-lanes/query",
-        "requests": 62,
-        "statements": 1058,
-        "txStatements": 1041,
+        "requests": 64,
+        "statements": 1084,
+        "txStatements": 1067,
         "lockHoldStatements": 0,
         "pureReadRepeats": 0
+      },
+      {
+        "route": "GET /documents/{documentId}/writer-projection",
+        "requests": 31,
+        "statements": 719,
+        "txStatements": 719,
+        "lockHoldStatements": 0,
+        "pureReadRepeats": 2
       },
       {
         "route": "GET /containers/{containerId}/writer-projection",
@@ -146,18 +154,10 @@
         "pureReadRepeats": 0
       },
       {
-        "route": "GET /documents/{documentId}/writer-projection",
-        "requests": 28,
-        "statements": 653,
-        "txStatements": 653,
-        "lockHoldStatements": 0,
-        "pureReadRepeats": 2
-      },
-      {
         "route": "GET /principals/{principalType}/{principalId}/policy",
-        "requests": 103,
-        "statements": 604,
-        "txStatements": 604,
+        "requests": 102,
+        "statements": 599,
+        "txStatements": 599,
         "lockHoldStatements": 0,
         "pureReadRepeats": 1
       }
@@ -165,59 +165,59 @@
     "topClientQueries": [
       {
         "sql": "select \"version\", \"state_hash\" from \"principal_policy_checkpoints\" where (\"principal_policy_checkpoints\".\"principal_type\" = ? and \"principal_policy_checkpoints\"…",
-        "count": 4356,
-        "durationMs": 265.4
+        "count": 4367,
+        "durationMs": 325.7
       },
       {
         "sql": "select \"id\", \"generation\", \"invalidated_through\" from \"document_discovery_sequence\" limit ?",
-        "count": 2902,
-        "durationMs": 167
+        "count": 2906,
+        "durationMs": 167.3
       },
       {
         "sql": "select \"documents\".\"local_id\", \"documents\".\"document_id\", \"documents\".\"recovery_generation\", \"documents\".\"recovery_document_id\", \"documents\".\"snapshot_end_versi…",
         "count": 2393,
-        "durationMs": 333.4
+        "durationMs": 318.8
       },
       {
         "sql": "select \"principal_history_stages\".\"id\", \"principal_history_stages\".\"organization_id\", \"principal_history_stages\".\"current_json\", \"principal_history_stages\".\"aft…",
-        "count": 1191,
-        "durationMs": 144.3
+        "count": 1195,
+        "durationMs": 140
       },
       {
         "sql": "select \"containers\".\"effective_access_level\", \"containers\".\"id\", \"containers\".\"organization_id\", \"containers\".\"parent_id\", \"containers\".\"metadata_document_id\", …",
-        "count": 515,
-        "durationMs": 80.6
+        "count": 519,
+        "durationMs": 81.9
       },
       {
         "sql": "select \"id\", \"organization_id\", \"current_json\", \"after_version\", \"complete\", \"progress\" from \"principal_history_stages\" where \"principal_history_stages\".\"id\" = …",
-        "count": 447,
-        "durationMs": 27.4
+        "count": 450,
+        "durationMs": 29.4
       },
       {
         "sql": "select \"principal_type\", \"principal_id\", \"version\", \"state_hash\" from \"principal_policy_checkpoints\" where ((\"principal_policy_checkpoints\".\"principal_type\" = ?…",
         "count": 346,
-        "durationMs": 18.5
+        "durationMs": 18.7
       },
       {
         "sql": "select distinct \"document_id\" from \"document_container_projection\" where \"document_container_projection\".\"container_id\" in (?) order by \"document_container_proj…",
         "count": 343,
-        "durationMs": 78.5
+        "durationMs": 78
       },
       {
         "sql": "select \"document_projection\".\"local_id\", \"document_projection\".\"document_id\", \"document_projection\".\"container_id\", \"document_projection\".\"document_kind\", \"docu…",
         "count": 307,
-        "durationMs": 32.6
+        "durationMs": 32
       },
       {
         "sql": "select \"principal_type\", \"principal_id\", \"version\", \"state_hash\" from \"principal_policy_checkpoints\" where ((\"principal_policy_checkpoints\".\"principal_type\" = ?…",
         "count": 199,
-        "durationMs": 17.9
+        "durationMs": 19.3
       }
     ],
     "byCanary": [
       {
         "canary": "DeviceFirstOfflineRequestVolume",
-        "wallMs": 5983,
+        "wallMs": 5902,
         "requests": 0,
         "requestBytes": 0,
         "responseBytes": 0,
@@ -226,12 +226,12 @@
         "apiStatements": 1199,
         "apiTxStatements": 816,
         "apiPureReadRepeats": 38,
-        "clientSqlStatements": 2527,
-        "clientSqlMaxHoldMs": 31
+        "clientSqlStatements": 2526,
+        "clientSqlMaxHoldMs": 30.5
       },
       {
         "canary": "DualPaneProvider.groupsRequestVolume",
-        "wallMs": 7497,
+        "wallMs": 7731,
         "requests": 55,
         "requestBytes": 681323,
         "responseBytes": 489087,
@@ -240,26 +240,26 @@
         "apiStatements": 2086,
         "apiTxStatements": 1637,
         "apiPureReadRepeats": 105,
-        "clientSqlStatements": 4526,
-        "clientSqlMaxHoldMs": 47.1
+        "clientSqlStatements": 4522,
+        "clientSqlMaxHoldMs": 49.6
       },
       {
         "canary": "DualPaneProvider.sharing",
-        "wallMs": 25411,
-        "requests": 28,
-        "requestBytes": 105383,
-        "responseBytes": 270776,
-        "redundantBytes": 10891,
+        "wallMs": 25874,
+        "requests": 34,
+        "requestBytes": 106371,
+        "responseBytes": 321579,
+        "redundantBytes": 36528,
         "exactHeadRereads": 1,
-        "apiStatements": 8122,
-        "apiTxStatements": 7132,
+        "apiStatements": 8239,
+        "apiTxStatements": 7247,
         "apiPureReadRepeats": 405,
-        "clientSqlStatements": 20477,
-        "clientSqlMaxHoldMs": 46
+        "clientSqlStatements": 20628,
+        "clientSqlMaxHoldMs": 47.5
       },
       {
         "canary": "ExplorerUploadRequestVolume",
-        "wallMs": 4663,
+        "wallMs": 4399,
         "requests": 5,
         "requestBytes": 34558,
         "responseBytes": 2176,
@@ -268,12 +268,12 @@
         "apiStatements": 948,
         "apiTxStatements": 562,
         "apiPureReadRepeats": 53,
-        "clientSqlStatements": 1534,
-        "clientSqlMaxHoldMs": 29.9
+        "clientSqlStatements": 1533,
+        "clientSqlMaxHoldMs": 30.9
       },
       {
         "canary": "FolderMutationRequestVolume",
-        "wallMs": 7265,
+        "wallMs": 7218,
         "requests": 22,
         "requestBytes": 116637,
         "responseBytes": 37451,
@@ -282,12 +282,12 @@
         "apiStatements": 1456,
         "apiTxStatements": 1065,
         "apiPureReadRepeats": 62,
-        "clientSqlStatements": 3372,
-        "clientSqlMaxHoldMs": 30.3
+        "clientSqlStatements": 3368,
+        "clientSqlMaxHoldMs": 31.2
       },
       {
         "canary": "GroupMutationRequestVolume",
-        "wallMs": 8199,
+        "wallMs": 8219,
         "requests": 26,
         "requestBytes": 165084,
         "responseBytes": 213230,
@@ -297,11 +297,11 @@
         "apiTxStatements": 1748,
         "apiPureReadRepeats": 129,
         "clientSqlStatements": 4946,
-        "clientSqlMaxHoldMs": 47
+        "clientSqlMaxHoldMs": 53.2
       },
       {
         "canary": "OrganizationBootstrapRequestVolume",
-        "wallMs": 6723,
+        "wallMs": 6716,
         "requests": 19,
         "requestBytes": 485640,
         "responseBytes": 38561,
@@ -311,173 +311,173 @@
         "apiTxStatements": 1240,
         "apiPureReadRepeats": 66,
         "clientSqlStatements": 3144,
-        "clientSqlMaxHoldMs": 30.7
+        "clientSqlMaxHoldMs": 30.9
       },
       {
         "canary": "PaneReconnectRequestVolume",
-        "wallMs": 13259,
+        "wallMs": 13403,
         "requests": 11,
         "requestBytes": 5005,
         "responseBytes": 51063,
         "redundantBytes": 1482,
         "exactHeadRereads": 0,
-        "apiStatements": 2402,
-        "apiTxStatements": 1876,
+        "apiStatements": 2407,
+        "apiTxStatements": 1881,
         "apiPureReadRepeats": 83,
-        "clientSqlStatements": 7368,
-        "clientSqlMaxHoldMs": 31.2
+        "clientSqlStatements": 7385,
+        "clientSqlMaxHoldMs": 30.7
       },
       {
         "canary": "PaneRestartRequestVolume",
-        "wallMs": 42169,
+        "wallMs": 41752,
         "requests": 34,
         "requestBytes": 13765,
         "responseBytes": 41813,
         "redundantBytes": 1909,
         "exactHeadRereads": 0,
-        "apiStatements": 6232,
-        "apiTxStatements": 5206,
+        "apiStatements": 6222,
+        "apiTxStatements": 5196,
         "apiPureReadRepeats": 277,
-        "clientSqlStatements": 20253,
-        "clientSqlMaxHoldMs": 29.7
+        "clientSqlStatements": 20184,
+        "clientSqlMaxHoldMs": 30.8
       }
     ]
   },
   "scenarios": {
     "scenarioCount": 12,
-    "wallMs": 252051,
-    "requests": 3571,
+    "wallMs": 248973,
+    "requests": 3578,
     "conflicts": 81,
-    "requestBytes": 60520777,
-    "responseBytes": 123689771,
-    "apiStatements": 98234,
-    "pureReadRepeats": 5329,
-    "clientSqlStatements": 227427,
+    "requestBytes": 60521498,
+    "responseBytes": 123730176,
+    "apiStatements": 98350,
+    "pureReadRepeats": 5332,
+    "clientSqlStatements": 227262,
     "byScenario": [
       {
         "scenario": "attachmentAccess",
-        "wallMs": 14673,
+        "wallMs": 13572,
         "requests": 246,
         "conflicts": 2,
-        "requestBytes": 1486020,
-        "responseBytes": 2797541,
-        "apiStatements": 6029,
+        "requestBytes": 1486095,
+        "responseBytes": 2815712,
+        "apiStatements": 6022,
         "pureReadRepeats": 293,
-        "clientSqlStatements": 12064
+        "clientSqlStatements": 12060
       },
       {
         "scenario": "billingPurgeRecovery",
-        "wallMs": 25141,
+        "wallMs": 24465,
         "requests": 372,
         "conflicts": 11,
-        "requestBytes": 4360134,
-        "responseBytes": 3582508,
+        "requestBytes": 4360074,
+        "responseBytes": 3582499,
         "apiStatements": 10642,
         "pureReadRepeats": 515,
-        "clientSqlStatements": 23135
+        "clientSqlStatements": 23130
       },
       {
         "scenario": "concurrentFirstWriters",
-        "wallMs": 12086,
-        "requests": 206,
+        "wallMs": 12108,
+        "requests": 207,
         "conflicts": 3,
-        "requestBytes": 1181862,
-        "responseBytes": 3207578,
-        "apiStatements": 4894,
+        "requestBytes": 1181787,
+        "responseBytes": 3207444,
+        "apiStatements": 4916,
         "pureReadRepeats": 194,
-        "clientSqlStatements": 12264
+        "clientSqlStatements": 12224
       },
       {
         "scenario": "deviceFirstCatchUp",
-        "wallMs": 20203,
-        "requests": 229,
+        "wallMs": 20132,
+        "requests": 231,
         "conflicts": 2,
-        "requestBytes": 2174153,
-        "responseBytes": 1694348,
-        "apiStatements": 7018,
-        "pureReadRepeats": 315,
-        "clientSqlStatements": 15840
+        "requestBytes": 2174921,
+        "responseBytes": 1694942,
+        "apiStatements": 7062,
+        "pureReadRepeats": 317,
+        "clientSqlStatements": 15857
       },
       {
         "scenario": "documentPurge",
-        "wallMs": 21231,
-        "requests": 339,
+        "wallMs": 21149,
+        "requests": 341,
         "conflicts": 8,
-        "requestBytes": 2576794,
-        "responseBytes": 4080343,
-        "apiStatements": 9055,
+        "requestBytes": 2576664,
+        "responseBytes": 4080069,
+        "apiStatements": 9099,
         "pureReadRepeats": 437,
-        "clientSqlStatements": 21270
+        "clientSqlStatements": 21219
       },
       {
         "scenario": "firstMemberAdd",
-        "wallMs": 5340,
+        "wallMs": 5478,
         "requests": 39,
         "conflicts": 0,
         "requestBytes": 759629,
         "responseBytes": 327426,
         "apiStatements": 1900,
         "pureReadRepeats": 113,
-        "clientSqlStatements": 2888
+        "clientSqlStatements": 2886
       },
       {
         "scenario": "groupShrinkCarry",
-        "wallMs": 54539,
-        "requests": 852,
+        "wallMs": 54429,
+        "requests": 854,
         "conflicts": 19,
-        "requestBytes": 4210976,
-        "responseBytes": 15269330,
-        "apiStatements": 23676,
+        "requestBytes": 4210826,
+        "responseBytes": 15284196,
+        "apiStatements": 23722,
         "pureReadRepeats": 1478,
-        "clientSqlStatements": 58846
+        "clientSqlStatements": 58840
       },
       {
         "scenario": "multiLinkDocument",
-        "wallMs": 15742,
+        "wallMs": 15721,
         "requests": 232,
         "conflicts": 6,
         "requestBytes": 1375541,
         "responseBytes": 3473789,
         "apiStatements": 6480,
         "pureReadRepeats": 374,
-        "clientSqlStatements": 15604
+        "clientSqlStatements": 15591
       },
       {
         "scenario": "nestedTree",
-        "wallMs": 26618,
+        "wallMs": 26284,
         "requests": 411,
         "conflicts": 13,
-        "requestBytes": 2014245,
-        "responseBytes": 7559029,
-        "apiStatements": 11139,
+        "requestBytes": 2014281,
+        "responseBytes": 7574201,
+        "apiStatements": 11140,
         "pureReadRepeats": 690,
-        "clientSqlStatements": 26556
+        "clientSqlStatements": 26559
       },
       {
         "scenario": "realtimeHints",
-        "wallMs": 13316,
+        "wallMs": 13035,
         "requests": 167,
         "conflicts": 3,
-        "requestBytes": 1607049,
-        "responseBytes": 1055607,
-        "apiStatements": 5052,
-        "pureReadRepeats": 257,
-        "clientSqlStatements": 9934
+        "requestBytes": 1607156,
+        "responseBytes": 1046753,
+        "apiStatements": 5051,
+        "pureReadRepeats": 258,
+        "clientSqlStatements": 9856
       },
       {
         "scenario": "rotationHistory",
-        "wallMs": 22097,
+        "wallMs": 21593,
         "requests": 387,
         "conflicts": 11,
-        "requestBytes": 1745009,
-        "responseBytes": 7048139,
-        "apiStatements": 9633,
+        "requestBytes": 1745159,
+        "responseBytes": 7049012,
+        "apiStatements": 9600,
         "pureReadRepeats": 540,
-        "clientSqlStatements": 23454
+        "clientSqlStatements": 23468
       },
       {
         "scenario": "stagedBaseline",
-        "wallMs": 21065,
+        "wallMs": 21007,
         "requests": 91,
         "conflicts": 3,
         "requestBytes": 37029365,
@@ -497,12 +497,12 @@
     "materializeQueries": 1,
     "flagged": [
       {
-        "count": 305,
+        "count": 306,
         "warnings": ["Sort"],
         "sqlPrefix": "select publication::text as publication, (select coalesce(jsonb_agg(rows), '[]'::jsonb) from (select \"documents\".\"discov…"
       },
       {
-        "count": 259,
+        "count": 260,
         "warnings": ["Sort", "Materialize", "Seq Scan"],
         "sqlPrefix": "select publication::text as publication, (select coalesce(jsonb_agg(rows), '[]'::jsonb) from ( -- Direct membership is t…"
       }
@@ -514,88 +514,88 @@
       "folders": 1,
       "reload": "first",
       "medianRequests": 3,
-      "medianSettledMs": 227,
+      "medianSettledMs": 293,
       "medianApiStatements": 39,
       "medianClientStatements": 378,
       "medianResponseBytes": 10105,
-      "medianPgBytesReturned": 266220
+      "medianPgBytesReturned": 266230
     },
     {
       "documents": 10,
       "folders": 1,
       "reload": "settled",
       "medianRequests": 2,
-      "medianSettledMs": 196.5,
+      "medianSettledMs": 189,
       "medianApiStatements": 31,
       "medianClientStatements": 86,
       "medianResponseBytes": 4674,
-      "medianPgBytesReturned": 196515
+      "medianPgBytesReturned": 196521
     },
     {
       "documents": 13,
       "folders": 1,
       "reload": "peer-edited",
       "medianRequests": 10,
-      "medianSettledMs": 553,
+      "medianSettledMs": 533,
       "medianApiStatements": 230,
       "medianClientStatements": 749,
       "medianResponseBytes": 69941,
-      "medianPgBytesReturned": 952683
+      "medianPgBytesReturned": 952715
     },
     {
       "documents": 100,
       "folders": 10,
       "reload": "first",
       "medianRequests": 3,
-      "medianSettledMs": 553,
+      "medianSettledMs": 536,
       "medianApiStatements": 65,
       "medianClientStatements": 2478,
       "medianResponseBytes": 71298,
-      "medianPgBytesReturned": 527502
+      "medianPgBytesReturned": 527518
     },
     {
       "documents": 100,
       "folders": 10,
       "reload": "settled",
       "medianRequests": 2,
-      "medianSettledMs": 274,
+      "medianSettledMs": 257,
       "medianApiStatements": 49,
       "medianClientStatements": 105,
       "medianResponseBytes": 23899,
-      "medianPgBytesReturned": 340564
+      "medianPgBytesReturned": 340573
     },
     {
       "documents": 103,
       "folders": 10,
       "reload": "peer-edited",
       "medianRequests": 10,
-      "medianSettledMs": 563,
+      "medianSettledMs": 538,
       "medianApiStatements": 248,
       "medianClientStatements": 813,
       "medianResponseBytes": 89183,
-      "medianPgBytesReturned": 1096722
+      "medianPgBytesReturned": 1096767
     }
   ],
   "realtime": [
     {
       "size": 100,
       "pass": "declaration",
-      "medianDurationMs": 20.1,
-      "medianCpuMs": 9.4,
+      "medianDurationMs": 18.6,
+      "medianCpuMs": 8.1,
       "statements": 10,
       "roundTrips": 10,
       "rows": 17,
-      "bytesReturned": 75859
+      "bytesReturned": 75857
     },
     {
       "size": 100,
       "pass": "revalidation",
-      "medianDurationMs": 19.5,
-      "medianCpuMs": 7.1,
+      "medianDurationMs": 18.3,
+      "medianCpuMs": 8.7,
       "statements": 10,
       "roundTrips": 10,
       "rows": 17,
-      "bytesReturned": 75859
+      "bytesReturned": 75857
     }
   ],
   "rotations": [
@@ -603,177 +603,177 @@
       "phase": "group-share",
       "rotations": 1,
       "depth": 3,
-      "medianWallMs": 1148,
+      "medianWallMs": 1101,
       "medianRequests": 8,
       "maxConflicts": 0,
       "medianPgStatements": 330,
       "medianLocalSqlCalls": 563,
-      "medianPgBytesReturned": 1560538
+      "medianPgBytesReturned": 1560457
     },
     {
       "phase": "group-share",
       "rotations": 4,
       "depth": 3,
-      "medianWallMs": 1036,
+      "medianWallMs": 1131,
       "medianRequests": 8,
       "maxConflicts": 0,
       "medianPgStatements": 330,
       "medianLocalSqlCalls": 563,
-      "medianPgBytesReturned": 1560099
+      "medianPgBytesReturned": 1560097
     },
     {
       "phase": "group-shrink",
       "rotations": 1,
       "depth": 3,
-      "medianWallMs": 1273,
+      "medianWallMs": 1529,
       "medianRequests": 9,
       "maxConflicts": 1,
       "medianPgStatements": 562,
       "medianLocalSqlCalls": 902,
-      "medianPgBytesReturned": 3099461
+      "medianPgBytesReturned": 3099486
     },
     {
       "phase": "group-shrink",
       "rotations": 4,
       "depth": 3,
-      "medianWallMs": 1673,
+      "medianWallMs": 1687,
       "medianRequests": 9,
       "maxConflicts": 1,
       "medianPgStatements": 563,
       "medianLocalSqlCalls": 900,
-      "medianPgBytesReturned": 3470936
+      "medianPgBytesReturned": 3470873
     },
     {
       "phase": "stale-writer-repair",
       "rotations": 1,
       "depth": 3,
-      "medianWallMs": 652,
+      "medianWallMs": 756,
       "medianRequests": 12,
       "maxConflicts": 2,
       "medianPgStatements": 324,
       "medianLocalSqlCalls": 471,
-      "medianPgBytesReturned": 2194995
+      "medianPgBytesReturned": 2195197
     },
     {
       "phase": "stale-writer-repair",
       "rotations": 4,
       "depth": 3,
-      "medianWallMs": 812,
+      "medianWallMs": 839,
       "medianRequests": 12,
       "maxConflicts": 2,
       "medianPgStatements": 346,
       "medianLocalSqlCalls": 495,
-      "medianPgBytesReturned": 3238130
+      "medianPgBytesReturned": 3238060
     },
     {
       "phase": "direct-revoke",
       "rotations": 1,
       "depth": 3,
-      "medianWallMs": 881,
+      "medianWallMs": 905,
       "medianRequests": 9,
       "maxConflicts": 1,
       "medianPgStatements": 348,
       "medianLocalSqlCalls": 556,
-      "medianPgBytesReturned": 2391166
+      "medianPgBytesReturned": 2391259
     },
     {
       "phase": "direct-revoke",
       "rotations": 4,
       "depth": 3,
-      "medianWallMs": 932,
+      "medianWallMs": 938,
       "medianRequests": 9,
       "maxConflicts": 1,
       "medianPgStatements": 350,
       "medianLocalSqlCalls": 563,
-      "medianPgBytesReturned": 2617649
+      "medianPgBytesReturned": 2617587
     },
     {
       "phase": "grantee-subtree-repair",
       "rotations": 1,
       "depth": 3,
-      "medianWallMs": 851,
+      "medianWallMs": 722,
       "medianRequests": 7,
       "maxConflicts": 1,
       "medianPgStatements": 238,
       "medianLocalSqlCalls": 461,
-      "medianPgBytesReturned": 1809193
+      "medianPgBytesReturned": 1809248
     },
     {
       "phase": "grantee-subtree-repair",
       "rotations": 4,
       "depth": 3,
-      "medianWallMs": 882,
+      "medianWallMs": 839,
       "medianRequests": 7,
       "maxConflicts": 1,
       "medianPgStatements": 248,
       "medianLocalSqlCalls": 478,
-      "medianPgBytesReturned": 2506251
+      "medianPgBytesReturned": 2506195
     },
     {
       "phase": "subtree-move",
       "rotations": 1,
       "depth": 3,
-      "medianWallMs": 544,
+      "medianWallMs": 463,
       "medianRequests": 5,
       "maxConflicts": 0,
       "medianPgStatements": 162,
       "medianLocalSqlCalls": 299,
-      "medianPgBytesReturned": 1177754
+      "medianPgBytesReturned": 1177770
     },
     {
       "phase": "subtree-move",
       "rotations": 4,
       "depth": 3,
-      "medianWallMs": 544,
+      "medianWallMs": 547,
       "medianRequests": 5,
       "maxConflicts": 0,
       "medianPgStatements": 162,
       "medianLocalSqlCalls": 299,
-      "medianPgBytesReturned": 1478826
+      "medianPgBytesReturned": 1478813
     },
     {
       "phase": "fresh-reader-hydration",
       "rotations": 1,
       "depth": 3,
-      "medianWallMs": 1896,
-      "medianRequests": 30,
+      "medianWallMs": 1963,
+      "medianRequests": 29,
       "maxConflicts": 0,
-      "medianPgStatements": 784,
-      "medianLocalSqlCalls": 2634,
-      "medianPgBytesReturned": 5432290
+      "medianPgStatements": 760,
+      "medianLocalSqlCalls": 2631,
+      "medianPgBytesReturned": 5400798
     },
     {
       "phase": "fresh-reader-hydration",
       "rotations": 4,
       "depth": 3,
-      "medianWallMs": 2196,
+      "medianWallMs": 2126,
       "medianRequests": 29,
       "maxConflicts": 0,
       "medianPgStatements": 772,
-      "medianLocalSqlCalls": 2678,
-      "medianPgBytesReturned": 6536490
+      "medianLocalSqlCalls": 2661,
+      "medianPgBytesReturned": 6536417
     },
     {
       "phase": "roster-vouched-share",
       "rotations": 1,
       "depth": 3,
-      "medianWallMs": 373,
-      "medianRequests": 9,
+      "medianWallMs": 435,
+      "medianRequests": 8,
       "maxConflicts": 0,
-      "medianPgStatements": 182,
-      "medianLocalSqlCalls": 325,
-      "medianPgBytesReturned": 788474
+      "medianPgStatements": 173,
+      "medianLocalSqlCalls": 290,
+      "medianPgBytesReturned": 766116
     },
     {
       "phase": "roster-vouched-share",
       "rotations": 4,
       "depth": 3,
-      "medianWallMs": 382,
+      "medianWallMs": 386,
       "medianRequests": 10,
       "maxConflicts": 0,
-      "medianPgStatements": 206,
+      "medianPgStatements": 205,
       "medianLocalSqlCalls": 325,
-      "medianPgBytesReturned": 855939
+      "medianPgBytesReturned": 855511
     }
   ],
   "baselines": [
@@ -782,96 +782,96 @@
       "sizeMiB": 1,
       "race": false,
       "baselineMode": null,
-      "medianWallMs": 441,
+      "medianWallMs": 423,
       "medianRequests": 4,
       "maxConflicts": 0,
       "medianPgStatements": 87,
       "medianLocalSqlCalls": 219,
-      "peakRssDeltaMiB": 112.3
+      "peakRssDeltaMiB": 158.4
     },
     {
       "phase": "seed-history",
       "sizeMiB": 5,
       "race": false,
       "baselineMode": null,
-      "medianWallMs": 1186,
+      "medianWallMs": 1179,
       "medianRequests": 4,
       "maxConflicts": 0,
       "medianPgStatements": 87,
       "medianLocalSqlCalls": 219,
-      "peakRssDeltaMiB": 408.8
+      "peakRssDeltaMiB": 302.5
     },
     {
       "phase": "first-unlink-rotate",
       "sizeMiB": 1,
       "race": false,
       "baselineMode": "inline",
-      "medianWallMs": 537,
+      "medianWallMs": 506,
       "medianRequests": 3,
       "maxConflicts": 0,
       "medianPgStatements": 87,
       "medianLocalSqlCalls": 338,
-      "peakRssDeltaMiB": 49.4
+      "peakRssDeltaMiB": 55.9
     },
     {
       "phase": "first-unlink-rotate",
       "sizeMiB": 5,
       "race": false,
       "baselineMode": "inline",
-      "medianWallMs": 1510,
+      "medianWallMs": 1419,
       "medianRequests": 3,
       "maxConflicts": 0,
       "medianPgStatements": 88,
       "medianLocalSqlCalls": 338,
-      "peakRssDeltaMiB": 181
+      "peakRssDeltaMiB": 98.3
     },
     {
       "phase": "fresh-reader-sync",
       "sizeMiB": 1,
       "race": false,
       "baselineMode": null,
-      "medianWallMs": 939,
+      "medianWallMs": 913,
       "medianRequests": 14,
       "maxConflicts": 0,
       "medianPgStatements": 296,
-      "medianLocalSqlCalls": 1278,
-      "peakRssDeltaMiB": 34.4
+      "medianLocalSqlCalls": 1276,
+      "peakRssDeltaMiB": 42.7
     },
     {
       "phase": "fresh-reader-sync",
       "sizeMiB": 5,
       "race": false,
       "baselineMode": null,
-      "medianWallMs": 1438,
+      "medianWallMs": 1327,
       "medianRequests": 14,
       "maxConflicts": 0,
       "medianPgStatements": 296,
-      "medianLocalSqlCalls": 1278,
-      "peakRssDeltaMiB": 108.1
+      "medianLocalSqlCalls": 1276,
+      "peakRssDeltaMiB": 158.8
     },
     {
       "phase": "second-unlink-rotate",
       "sizeMiB": 1,
       "race": false,
       "baselineMode": "inline",
-      "medianWallMs": 607,
+      "medianWallMs": 579,
       "medianRequests": 3,
       "maxConflicts": 0,
       "medianPgStatements": 88,
       "medianLocalSqlCalls": 419,
-      "peakRssDeltaMiB": 79.6
+      "peakRssDeltaMiB": 25.4
     },
     {
       "phase": "second-unlink-rotate",
       "sizeMiB": 5,
       "race": false,
       "baselineMode": "inline",
-      "medianWallMs": 1496,
+      "medianWallMs": 1581,
       "medianRequests": 3,
       "maxConflicts": 0,
       "medianPgStatements": 89,
       "medianLocalSqlCalls": 419,
-      "peakRssDeltaMiB": 2.6
+      "peakRssDeltaMiB": 164.3
     }
   ],
   "hydration": [
@@ -880,15 +880,15 @@
       "documents": 0,
       "fanout": 10,
       "latencyMs": 300,
-      "medianRequests": 21,
-      "medianSerialRequests": 15.5,
-      "medianTotalMs": 7926.5,
-      "medianListMs": 6693,
-      "medianMetadataMs": 525,
-      "medianResponseBytes": 2052332,
-      "medianPgStatements": 970.5,
-      "medianPgBytesReturned": 7296856.5,
-      "medianLocalStatements": 6673
+      "medianRequests": 20.5,
+      "medianSerialRequests": 15,
+      "medianTotalMs": 7947,
+      "medianListMs": 6724.5,
+      "medianMetadataMs": 498.5,
+      "medianResponseBytes": 2052325.5,
+      "medianPgStatements": 958.5,
+      "medianPgBytesReturned": 7272385,
+      "medianLocalStatements": 6670
     }
   ]
 }

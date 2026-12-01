@@ -85,7 +85,7 @@ serial, `24,203.5 ms`, `2.45 MB` HTTP response, `3,940.5` PG statements,
     candidate / byte-floor / page-row reads, and one post-tx
     `readCommitCheckpoint`.
 
-### `E4-P4` — Pipeline crawl metadata & leaf watermarks (`#3497` — `shipped`)
+### `E4-P4` — Pipeline crawl metadata & skip empty leaves (`#3497` — `shipped`)
 
 - **Context**: `hydrateRemoteContainers` called `scheduleSync()` only once at
   the end of the entire BFS crawl, keeping metadata lanes idle for `11.6 s`
@@ -114,13 +114,14 @@ serial, `24,203.5 ms`, `2.45 MB` HTTP response, `3,940.5` PG statements,
     once the verified organization directory confirms their signed `groupHeads`
     (`3 -> 2` serial policy RTTs), and parallelize public projection group
     recoveries by authority tier.
-  - Add `hasChildContainers` (`EXISTS` against `containers_parent_discovery_idx`)
-    to `ContainerSummary` and mark newly discovered empty leaf folders
-    (`{ checked: true, watermark: null }`) in the batch's `recordLaneFetches`
-    transaction so leaf folders skip empty `parent-lanes/query` round trips.
-  - Count `inFlightBatchedEntries` in `DocumentPullBatchCoalescer` so
-    overlapping pipelined metadata pull waves flush immediately without waiting
-    for the `10 ms` fallback timer.
+  - Add `hasChildContainers` (`EXISTS` against `containers_parent_discovery_idx`
+    joined to `access_manifest_heads` and `access_manifests`) to
+    `ContainerSummary` so newly discovered empty leaf folders skip empty
+    non-reconnect `parent-lanes/query` round trips while leaving `checked_at`
+    unset until an acknowledged reconnect or explicit parent-lane listing runs.
+  - Count `inFlightBatchedEntries` in `SlotGatedBatchFlusher` so overlapping
+    pipelined metadata pull waves flush immediately without waiting for the
+    `10 ms` fallback timer.
 
 ### `E4-D1` — Cut PostgreSQL over-fetching on sync reads (`#3500` — `shipped`)
 
