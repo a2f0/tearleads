@@ -5,6 +5,8 @@ import {
 
 const MS_PER_DAY = 86_400_000;
 const MAX_OCCURRENCES_PER_ITEM = 500;
+export const MIN_CALENDAR_ISO_DATE = "0001-01-01";
+export const MAX_CALENDAR_ISO_DATE = "9999-12-31";
 
 export interface CalendarExpandableItem {
   readonly allDay: boolean;
@@ -213,7 +215,7 @@ function computeClampedOccurrenceEnd(
     return occStart;
   }
   const rawOccEnd = addDaysIso(occStart, durationDays);
-  return rawOccEnd.length === 10 ? rawOccEnd : "9999-12-31";
+  return rawOccEnd.length === 10 ? rawOccEnd : MAX_CALENDAR_ISO_DATE;
 }
 
 function expandRecurringOccurrences<TItem extends CalendarExpandableItem>(

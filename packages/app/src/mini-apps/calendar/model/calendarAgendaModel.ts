@@ -148,7 +148,10 @@ function collectOccurrencesBeforeDate(
   maxOccurrences: number,
   minEndDate = MIN_CALENDAR_ISO_DATE,
 ): CalendarOccurrence<CalendarItemRow>[] {
-  if (beforeExclusiveIso <= MIN_CALENDAR_ISO_DATE) {
+  if (
+    !isValidIsoCalendarDate(item.startDate) ||
+    beforeExclusiveIso <= MIN_CALENDAR_ISO_DATE
+  ) {
     return [];
   }
   const latestStart = addDaysClampedIso(beforeExclusiveIso, -1);

@@ -246,3 +246,74 @@ test("mounting hidden (awaiting-layout) ignores boundary wheel until ResizeObser
     }
   }
 });
+
+test("manual user scroll during awaiting-data transitions to browsing so later data arrival does not yank scroll", () => {
+  const observed = { status: "" };
+  function AwaitingDataScrollHarness(props: {
+    readonly isAllEventsLoaded: boolean;
+  }) {
+    const [state, dispatchAgenda] = useReducer(
+      transitionCalendarAgendaState,
+      "2026-12-01",
+      createInitialCalendarAgendaState,
+    );
+    observed.status = state.status;
+    const agendaModel = useMemo(
+      () =>
+        buildCalendarAgendaModel({
+          calendarColorByLocalId: new Map([[SAMPLE_SOURCE.localId, "blue"]]),
+          items: [makeItem("one", "Event", "2026-12-01")],
+          todayIso: "2026-12-01",
+          windowCenterDate: state.windowCenterDate,
+        }),
+      [state.windowCenterDate],
+    );
+    const sourcesByLocalId = useMemo(
+      () => new Map([[SAMPLE_SOURCE.localId, SAMPLE_SOURCE]]),
+      [],
+    );
+    const infinite = useMemo(
+      () => ({
+        days: agendaModel.days,
+        dispatchAgenda,
+        hasEarlierDays: false,
+        hasLaterDays: false,
+        isAllEventsLoaded: props.isAllEventsLoaded,
+        state,
+      }),
+      [agendaModel, props.isAllEventsLoaded, state],
+    );
+    return (
+      <div>
+        <button
+          onClick={() => dispatchAgenda({ type: "query-failed" })}
+          type="button"
+        >
+          Fail Query
+        </button>
+        <CalendarAgendaView
+          entriesByDay={agendaModel.entriesByDay}
+          infinite={infinite}
+          onDateContextMenu={() => undefined}
+          onOpenEntry={() => undefined}
+          rangeEnd={ALL_CALENDAR_DATES_RANGE.rangeEnd}
+          rangeStart={ALL_CALENDAR_DATES_RANGE.rangeStart}
+          sourcesByLocalId={sourcesByLocalId}
+          todayIso="2026-12-01"
+        />
+      </div>
+    );
+  }
+
+  const view = render(<AwaitingDataScrollHarness isAllEventsLoaded={false} />);
+  const frame = view.getByRole("region", { name: "Agenda" });
+  fireEvent.click(view.getByRole("button", { name: "Fail Query" }));
+  expect(observed.status).toBe("awaiting-data");
+
+  frame.scrollTop = 40;
+  fireEvent.scroll(frame);
+  expect(observed.status).toBe("browsing");
+
+  view.rerender(<AwaitingDataScrollHarness isAllEventsLoaded={true} />);
+  expect(frame.scrollTop).toBe(40);
+});

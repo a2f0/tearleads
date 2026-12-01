@@ -237,7 +237,10 @@ function processAgendaUserScroll(params: {
   if (delta === 0 || infinite.state.status === "jumping") {
     return;
   }
-  if (infinite.state.status === "awaiting-layout") {
+  if (
+    infinite.state.status === "awaiting-layout" ||
+    infinite.state.status === "awaiting-data"
+  ) {
     infinite.dispatchAgenda({ type: "user-scrolled" });
   }
   if (

@@ -191,6 +191,23 @@ describe("calendarAgendaModel", () => {
     expect(malformedUntil.entriesByDay.has("2026-11-01")).toBe(true);
     expect(malformedUntil.entriesByDay.has("2027-01-01")).toBe(true);
     expect(malformedUntil.hasLaterDays).toBe(true);
+
+    // Malformed recurring startDate returns immediately without scanning chunks.
+    const malformedStart = buildCalendarAgendaModel({
+      calendarColorByLocalId: colorMap,
+      items: [
+        makeItem({
+          endDate: "",
+          itemKey: "event:bad-start",
+          repeat: "daily",
+          startDate: "",
+          title: "Corrupt Start",
+        }),
+      ],
+      todayIso: "2026-12-01",
+      windowCenterDate: "2026-12-01",
+    });
+    expect(malformedStart.days.map((d) => d.dateIso)).toEqual(["2026-12-01"]);
   });
 
   test("handles multi-day recurring series, >400-day spans covering centerDate, year-9999 clamp, and 1,000 yearly birthdays", () => {

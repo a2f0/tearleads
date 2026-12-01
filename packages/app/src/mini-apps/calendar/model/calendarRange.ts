@@ -1,10 +1,11 @@
 import {
   addDaysIso,
   diffDaysIso,
+  MAX_CALENDAR_ISO_DATE,
+  MIN_CALENDAR_ISO_DATE,
 } from "../../../document-types/calendar/calendarRecurrence";
 
-export const MIN_CALENDAR_ISO_DATE = "0001-01-01";
-export const MAX_CALENDAR_ISO_DATE = "9999-12-31";
+export { MAX_CALENDAR_ISO_DATE, MIN_CALENDAR_ISO_DATE };
 
 export interface CalendarVisibleRange {
   readonly rangeEnd: string;

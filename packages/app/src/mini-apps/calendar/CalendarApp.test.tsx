@@ -409,8 +409,10 @@ test(
       await waitFor(() =>
         expect(cal.getByText("Agenda read failed")).toBeTruthy(),
       );
+      expect(querySpy).toHaveBeenCalledTimes(1);
       fireEvent.click(cal.getByRole("button", { name: "Today" }));
       await waitFor(() => {
+        expect(querySpy).toHaveBeenCalledTimes(2);
         expect(retryCompleted).toBe(true);
         expect(cal.queryByText("Agenda read failed")).toBeNull();
         expect(agenda.textContent).toContain("Autumn Milestone");
