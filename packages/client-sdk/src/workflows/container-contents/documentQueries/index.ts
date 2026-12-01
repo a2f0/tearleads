@@ -58,6 +58,7 @@ import {
 import { listContainerDocumentSidebarWindow } from "./sidebarWindow";
 import {
   clampContainerItemWindowValue,
+  DOCUMENT_PENDING_STATE_JOINS_SQL,
   getContainerContentsContainerItemOrderBy,
   getContainerContentsContainerItemsBaseSql,
   getContainerContentsDocumentPendingStateCtes,
@@ -332,10 +333,7 @@ async function loadContainerContentsDocumentSyncState(
         COALESCE(document_attachments.pending_attachment_bytes, 0) AS pending_attachment_bytes,
         NULL AS sync_last_error
       FROM document_projection d
-      LEFT JOIN document_pending_update_counts document_updates
-        ON document_updates.local_id = d.local_id
-      LEFT JOIN document_pending_attachment_counts document_attachments
-        ON document_attachments.local_id = d.local_id
+      ${DOCUMENT_PENDING_STATE_JOINS_SQL}
       WHERE d.local_id = ?
       LIMIT 1
     `,

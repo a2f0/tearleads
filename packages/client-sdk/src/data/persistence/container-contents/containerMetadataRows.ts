@@ -261,65 +261,10 @@ export async function selectContainerMetadataRecord(
   };
 }
 
-/**
- * One container with its metadata record from ONE joined statement, matching
- * `selectContainersWithMetadataRecords` for single-container reads and commits.
- */
-export async function selectContainerWithMetadataRecord(
-  execSql: ExecSql,
-  containerId: string,
-): Promise<{
-  container: ContainerRecord;
-  record: ContainerMetadataRecord | null;
-} | null> {
-  const { db } = getClientSQLitePersistenceRuntime(execSql);
-  const [row] = await db
-    .select({
-      container: containerRecordSelection,
-      metadataUpdates: documentHistoryCheckpoints.snapshot,
-      record: documentRecordSelection,
-    })
-    .from(containers)
-    .leftJoin(
-      documents,
-      and(
-        eq(documents.appKind, CONTAINER_METADATA_APP_KIND),
-        eq(documents.localId, containers.id),
-      ),
-    )
-    .leftJoin(
-      documentHistoryCheckpoints,
-      and(
-        eq(documentHistoryCheckpoints.appKind, CONTAINER_METADATA_APP_KIND),
-        eq(documentHistoryCheckpoints.localId, documents.localId),
-      ),
-    )
-    .where(eq(containers.id, containerId))
-    .limit(1);
-  if (!row) return null;
-  const container = mapSelectedContainerRecord(row.container);
-  if (!row.record) return { container, record: null };
-  return {
-    container,
-    record: {
-      ...mapSelectedDocumentRecord(row.record),
-      metadataUpdates: row.metadataUpdates ?? "",
-    },
-  };
-}
-
-/**
- * Every container with its metadata record, in container-list order, from ONE
- * joined statement: the list and each record it pairs with come from one
- * snapshot instead of one read per container.
- */
-export async function selectContainersWithMetadataRecords(
-  execSql: ExecSql,
-): Promise<
-  Array<{ container: ContainerRecord; record: ContainerMetadataRecord | null }>
-> {
-  const { db } = getClientSQLitePersistenceRuntime(execSql);
-  const rows = await db
+function selectContainersWithMetadataQuery(
+  db: ReturnType<typeof getClientSQLitePersistenceRuntime>["db"],
+) {
+  return db
     .select({
       container: containerRecordSelection,
       metadataUpdates: documentHistoryCheckpoints.snapshot,
@@ -341,17 +286,53 @@ export async function selectContainersWithMetadataRecords(
         eq(documentHistoryCheckpoints.appKind, CONTAINER_METADATA_APP_KIND),
         eq(documentHistoryCheckpoints.localId, documents.localId),
       ),
-    )
-    .orderBy(containerListOrder);
-  return rows.map((row) => {
-    const container = mapSelectedContainerRecord(row.container);
-    if (!row.record) return { container, record: null };
-    return {
-      container,
-      record: {
-        ...mapSelectedDocumentRecord(row.record),
-        metadataUpdates: row.metadataUpdates ?? "",
-      },
-    };
-  });
+    );
+}
+
+function mapContainerWithMetadataRow(
+  row: Awaited<ReturnType<typeof selectContainersWithMetadataQuery>>[number],
+): { container: ContainerRecord; record: ContainerMetadataRecord | null } {
+  const container = mapSelectedContainerRecord(row.container);
+  if (!row.record) return { container, record: null };
+  return {
+    container,
+    record: {
+      ...mapSelectedDocumentRecord(row.record),
+      metadataUpdates: row.metadataUpdates ?? "",
+    },
+  };
+}
+
+/**
+ * One container with its metadata record from ONE joined statement, matching
+ * `selectContainersWithMetadataRecords` for single-container reads and commits.
+ */
+export async function selectContainerWithMetadataRecord(
+  execSql: ExecSql,
+  containerId: string,
+): Promise<{
+  container: ContainerRecord;
+  record: ContainerMetadataRecord | null;
+} | null> {
+  const { db } = getClientSQLitePersistenceRuntime(execSql);
+  const [row] = await selectContainersWithMetadataQuery(db)
+    .where(eq(containers.id, containerId))
+    .limit(1);
+  return row ? mapContainerWithMetadataRow(row) : null;
+}
+
+/**
+ * Every container with its metadata record, in container-list order, from ONE
+ * joined statement: the list and each record it pairs with come from one
+ * snapshot instead of one read per container.
+ */
+export async function selectContainersWithMetadataRecords(
+  execSql: ExecSql,
+): Promise<
+  Array<{ container: ContainerRecord; record: ContainerMetadataRecord | null }>
+> {
+  const { db } = getClientSQLitePersistenceRuntime(execSql);
+  const rows =
+    await selectContainersWithMetadataQuery(db).orderBy(containerListOrder);
+  return rows.map(mapContainerWithMetadataRow);
 }
