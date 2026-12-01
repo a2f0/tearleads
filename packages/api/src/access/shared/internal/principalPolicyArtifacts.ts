@@ -1,5 +1,4 @@
 import { Buffer } from "node:buffer";
-import { createHash } from "node:crypto";
 import type { DatabaseSession } from "@tearleads/api-shared/postgres";
 import {
   principalMemberEnvelopes,
@@ -12,6 +11,7 @@ import type {
 import { compareCanonicalStrings } from "@tearleads/crypto";
 import { and, eq, sql } from "drizzle-orm";
 import { ByteBudgetCache } from "../../../utils/byteBudgetCache";
+import { sha256Hex } from "../../../utils/sha256";
 import type { StoredPrincipalStatePayload } from "./principalStateRecords";
 
 export interface CachedPrincipalPolicyArtifacts {
@@ -38,10 +38,6 @@ function artifactsCacheKey(
   stateHash: string,
 ): string {
   return `${principalType}:${principalId}:${stateHash}`;
-}
-
-function sha256Hex(value: string): string {
-  return createHash("sha256").update(value, "utf8").digest("hex");
 }
 
 function netstringField(value: string, suffix: string): string {

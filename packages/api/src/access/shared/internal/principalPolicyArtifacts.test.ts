@@ -149,6 +149,27 @@ test("cached policy artifacts elide SQL bytes and detect deletions or delimiter-
     expect(warmEntryCounter.statements).toBe(1);
     expect(warmEntryRead.artifacts).toEqual(cold);
 
+    // Payload-only rewrite while member envelopes still match: check query
+    // returns updated ciphertext in 1 statement and re-caches it.
+    await db
+      .update(principalStatePayloads)
+      .set({ ciphertext: "payload-ciphertext-v2" })
+      .where(eq(principalStatePayloads.stateHash, stateHash));
+    const rewriteCounter = { statements: 0 };
+    const rewritten = await withDatabaseStatementCounter(rewriteCounter, () =>
+      getPrincipalPolicyArtifactsForState("group", principalId, stateHash, db),
+    );
+    expect(rewriteCounter.statements).toBe(1);
+    expect(rewritten.payload?.ciphertext).toBe("payload-ciphertext-v2");
+    expect(rewritten.memberEnvelopes).toEqual(cold.memberEnvelopes);
+    const afterRewrite = await getPrincipalPolicyArtifactsForState(
+      "group",
+      principalId,
+      stateHash,
+      db,
+    );
+    expect(afterRewrite).toEqual(rewritten);
+
     // Delimiter-injection tamper: collapse 4 rows into 1 row embedding ASCII RS/US
     // delimiters inside wrapped_key. Length-prefixed framing must reject the cache.
     await db

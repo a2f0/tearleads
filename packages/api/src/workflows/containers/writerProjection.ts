@@ -15,7 +15,10 @@ import {
 } from "@tearleads/validators/response";
 import { uniqueSortedStrings } from "../../utils/array";
 import { runPrincipalHistoryTransaction } from "../principals/principalHistoryTransaction";
-import { loadProjectionPolicyEvidence } from "../principals/projectionPolicyEvidence";
+import {
+  ExecutorVerifiedPrincipalPolicies,
+  loadProjectionPolicyEvidence,
+} from "../principals/projectionPolicyEvidence";
 import { PrincipalPolicyError } from "../principals/shared";
 import {
   asContainerWriterProjectionError,
@@ -127,12 +130,20 @@ export async function resolveContainerReaderKeyingPathWithPolicies(input: {
   readonly userId: string;
 }): Promise<{
   readonly keyingPath: ContainerKeyingPathResponse;
-  readonly principalPolicies: readonly PrincipalPolicyAuthorization[];
+  readonly verifiedPolicies: ExecutorVerifiedPrincipalPolicies;
 }> {
-  return resolveContainerProjectionWithAccess({
-    ...input,
-    minimumAccessLevel: "read",
-  });
+  const { keyingPath, principalPolicies } =
+    await resolveContainerProjectionWithAccess({
+      ...input,
+      minimumAccessLevel: "read",
+    });
+  return {
+    keyingPath,
+    verifiedPolicies: ExecutorVerifiedPrincipalPolicies.fromAccessVerification(
+      input.executor,
+      principalPolicies,
+    ),
+  };
 }
 
 async function resolveContainerReaderProjection(
@@ -140,7 +151,7 @@ async function resolveContainerReaderProjection(
 ): Promise<ContainerWriterProjectionResponse> {
   const context =
     input.context ?? createContainerWriterProjectionContext(input.executor);
-  const { keyingPath: path, principalPolicies } =
+  const { keyingPath: path, verifiedPolicies } =
     await resolveContainerReaderKeyingPathWithPolicies({ ...input, context });
   try {
     return {
@@ -157,7 +168,7 @@ async function resolveContainerReaderProjection(
           ...path.path,
           ...path.containerKeks.flatMap((kek) => kek.containerManifestHistory),
         ],
-        verifiedPolicies: principalPolicies,
+        verifiedPolicies,
       }),
     };
   } catch (error) {

@@ -105,7 +105,7 @@ serial, `24,203.5 ms`, `2.45 MB` HTTP response, `3,940.5` PG statements,
   1. **Content-addressed policy artifact elision (`E4-D1.1`)**: Keep live MVCC
      payload and member-envelope integrity checks on every verification (`#3500`
      without skipping `verifyPrincipalPolicyCurrent`'s `payloadCiphertextHash` /
-     `memberEnvelopesRoot` checks), using a 16 MiB `ByteBudgetCache` plus SQL
+     `memberEnvelopesRoot` checks), using a 2 MiB `ByteBudgetCache` plus SQL
      SHA-256 elision for `principal_state_payloads.ciphertext` and a
      length-prefixed netstring SHA-256 digest over ordered
      `principal_member_envelopes`. Reuse already-verified single-version
@@ -113,7 +113,7 @@ serial, `24,203.5 ms`, `2.45 MB` HTTP response, `3,940.5` PG statements,
      bundle into `buildPrincipalPolicyPage` when `pinned === currentState`.
   2. **Content-addressed `principal_history_progress` elision (`E4-D1.2`)**:
      Keep the live MVCC `SELECT` on `principal_history_progress` while passing
-     the 16 MiB `ByteBudgetCache` SHA-256 digest into SQL (`CASE WHEN`
+     the 2 MiB `ByteBudgetCache` SHA-256 digest into SQL (`CASE WHEN`
      `encode(sha256(convert_to(progress, 'UTF8')), 'hex') = $known THEN NULL`
      `ELSE progress END`), saving `~17.7 KB` per hit and healing on discard.
   3. **Narrow `principal_heads` projection (`E4-D1.3`)**: Add 6-column

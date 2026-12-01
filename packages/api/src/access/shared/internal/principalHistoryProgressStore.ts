@@ -1,4 +1,3 @@
-import { createHash } from "node:crypto";
 import type { DatabaseSession } from "@tearleads/api-shared/postgres";
 import {
   type PrincipalHistoryVerificationKind,
@@ -8,8 +7,9 @@ import {
   compareCanonicalStrings,
   type ReferencedPrincipalHead,
 } from "@tearleads/crypto";
-import { and, asc, desc, eq, lte, sql } from "drizzle-orm";
+import { and, asc, desc, eq, getTableColumns, lte, sql } from "drizzle-orm";
 import { ByteBudgetCache } from "../../../utils/byteBudgetCache";
+import { sha256Hex } from "../../../utils/sha256";
 
 interface CachedProgressValue {
   readonly progress: string;
@@ -43,10 +43,6 @@ function progressScopeCacheKey(input: PrincipalHistoryProgressScope): string {
     input.inputHash,
     input.protectionId,
   ]);
-}
-
-function sha256Hex(value: string): string {
-  return createHash("sha256").update(value, "utf8").digest("hex");
 }
 
 function rememberCachedProgress(
@@ -126,24 +122,17 @@ export async function selectPrincipalHistoryProgress(
     lte(principalHistoryProgress.version, input.throughVersion),
   );
   if (cached) {
-    const matchExpr = sql<boolean>`encode(sha256(convert_to(${principalHistoryProgress.progress}, 'UTF8')), 'hex') = ${cached.sha256}`;
+    const { progress: progressColumn, ...otherColumns } = getTableColumns(
+      principalHistoryProgress,
+    );
+    const matchExpr = sql<boolean>`encode(sha256(convert_to(${progressColumn}, 'UTF8')), 'hex') = ${cached.sha256}`;
     const [row] = await executor
       .select({
-        id: principalHistoryProgress.id,
-        principalType: principalHistoryProgress.principalType,
-        principalId: principalHistoryProgress.principalId,
-        verificationKind: principalHistoryProgress.verificationKind,
-        inputHash: principalHistoryProgress.inputHash,
-        protectionId: principalHistoryProgress.protectionId,
-        version: principalHistoryProgress.version,
-        keyEpoch: principalHistoryProgress.keyEpoch,
-        stateHash: principalHistoryProgress.stateHash,
-        keyFingerprint: principalHistoryProgress.keyFingerprint,
+        ...otherColumns,
         progress: sql<
           string | null
-        >`case when ${matchExpr} then null else ${principalHistoryProgress.progress} end`,
+        >`case when ${matchExpr} then null else ${progressColumn} end`,
         progressMatched: matchExpr,
-        updatedAt: principalHistoryProgress.updatedAt,
       })
       .from(principalHistoryProgress)
       .where(where)

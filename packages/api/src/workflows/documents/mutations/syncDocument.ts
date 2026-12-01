@@ -36,7 +36,7 @@ import {
   type SyncDocumentWriteInput,
   touchAcceptedSyncTargets,
 } from "./syncWriteCommit";
-import type { SyncDocumentInput } from "./types";
+import type { SyncDocumentInput, SyncSigningAuthority } from "./types";
 
 async function syncDocumentTransaction(
   input: SyncDocumentWriteInput & { readonly cursorHmacKey: string },
@@ -234,6 +234,10 @@ async function commitDocumentCreateSeed(
   try {
     const committed = await commitSyncDocumentWrites({
       ...input,
+      signingAuthority: {
+        kind: "write",
+        signingPublicKey: input.signingPublicKey,
+      },
       tx: input.executor,
     });
     await assertCreateSeedPullRequest({
@@ -335,20 +339,23 @@ export function appendAttachmentBindDocumentSync(
 
 // Only `outgoingUpdates` verify against `signingPublicKey`; `containerRekeys`
 // resolves its own signer key inside `applyContainerRekeys`.
-async function loadSyncSigningKey(
+async function loadSyncSigningAuthority(
   tx: DatabaseTransaction,
   input: SyncDocumentInput,
-): Promise<Uint8Array | null> {
+): Promise<SyncSigningAuthority> {
   const signerCheck = {
     ...input,
     error: (message: string, status: 403) =>
       new DocumentMutationError(message, status),
   };
   if (input.request.outgoingUpdates.length > 0) {
-    return loadSignerPublicKey(tx, signerCheck);
+    return {
+      kind: "write",
+      signingPublicKey: await loadSignerPublicKey(tx, signerCheck),
+    };
   }
   await assertSignerFingerprintCurrent(tx, signerCheck);
-  return null;
+  return { kind: "readOnly" };
 }
 
 export async function runDocumentSyncWorkflow(
@@ -367,7 +374,7 @@ export async function runDocumentSyncWorkflow(
         enforceSyncEligibility: true,
         fingerprint: input.fingerprint,
         request: input.request,
-        signingPublicKey: await loadSyncSigningKey(tx, input),
+        signingAuthority: await loadSyncSigningAuthority(tx, input),
         tx,
         userId: input.userId,
       }),

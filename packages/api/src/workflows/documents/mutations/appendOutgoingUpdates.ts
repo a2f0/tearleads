@@ -263,7 +263,7 @@ async function verifyAndCollectNewOutgoingUpdates(input: {
       continue;
     }
 
-    if (!appendInput.signingPublicKey) {
+    if (appendInput.signingAuthority.kind !== "write") {
       throw new DocumentMutationError(
         "Document signing key is required for outgoing updates",
         403,
@@ -277,7 +277,7 @@ async function verifyAndCollectNewOutgoingUpdates(input: {
       expectedTargetHash: appendInput.request.expectedTargetHash,
       organizationId: appendInput.organizationId,
       requestContentKeyEpoch: appendInput.request.contentKeyEpoch,
-      signingPublicKey: appendInput.signingPublicKey,
+      signingPublicKey: appendInput.signingAuthority.signingPublicKey,
       update,
       userId: appendInput.userId,
       writeAuthorization: appendInput.writeAuthorization,

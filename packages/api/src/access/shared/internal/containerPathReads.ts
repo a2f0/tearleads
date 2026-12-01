@@ -30,6 +30,9 @@ function toPathRowsWithBundles(
     let bundle: StoredAccessManifestBundle | null = null;
     try {
       if (manifest?.objectKind === "container") {
+        // Matches `loadAccessManifestBundles`: `StoredAccessManifestBundle` is
+        // unverified storage representation; every reader verifies hash and
+        // signature (`verifyContainerAccessManifest`) before trusting it.
         bundle = toStoredAccessManifestBundle(manifest, event);
         memo?.set(bundle.manifestHash, bundle);
       }

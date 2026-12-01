@@ -94,7 +94,7 @@ test("read-only sync rejects mismatched signer fingerprint and outgoing updates 
         fingerprint: owner.fingerprint,
         organizationId,
         request: signedWrite.request,
-        signingPublicKey: null,
+        signingAuthority: { kind: "readOnly" },
         userId: owner.userId,
         writeAuthorization: {
           authorizingContainerPaths: [],

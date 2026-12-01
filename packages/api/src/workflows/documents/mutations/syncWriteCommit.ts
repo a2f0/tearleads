@@ -36,7 +36,10 @@ import {
   lockSyncDocumentPullWatermark,
   lockSyncDocumentWriteFrontier,
 } from "./syncWriteFrontier";
-import type { DocumentWriteAuthorizationProof } from "./types";
+import type {
+  DocumentWriteAuthorizationProof,
+  SyncSigningAuthority,
+} from "./types";
 
 // Updates are stamped with the epoch of the manifest that authorized the write;
 // a read-only pull never inserts, so it falls back to the current link set.
@@ -154,7 +157,7 @@ export interface SyncDocumentWriteInput {
   readonly fingerprint: string;
   readonly request: DocumentSyncRequest;
   readonly seed?: CreateSeedContext;
-  readonly signingPublicKey: Uint8Array | null;
+  readonly signingAuthority: SyncSigningAuthority;
   readonly tx: DatabaseTransaction;
   readonly userId: string;
 }
@@ -461,7 +464,7 @@ export async function commitSyncDocumentWrites(
     hasRestoredPeerOwners: createdDocument?.hasRestoredPeerOwners ?? true,
     organizationId: currentTargets.organizationId,
     request: input.request,
-    signingPublicKey: input.signingPublicKey,
+    signingAuthority: input.signingAuthority,
     stagedBaseline,
     userId: input.userId,
     writeAuthorization,

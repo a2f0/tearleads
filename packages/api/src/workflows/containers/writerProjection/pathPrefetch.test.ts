@@ -11,7 +11,10 @@ import {
 import { CONTAINER_NOT_FOUND_ERROR_CODE } from "@tearleads/validators/response";
 import { and, eq, inArray } from "drizzle-orm";
 import { createOwnedTree } from "../../../../test/helpers/ownedContainerTree";
-import { getContainerAncestorPathRowsWithBundles } from "../../../access/read/accessManifestStore";
+import {
+  getAccessManifestBundle,
+  getContainerAncestorPathRowsWithBundles,
+} from "../../../access/read/accessManifestStore";
 import {
   resolveContainerAccessProjection,
   resolveContainerAccessProjectionBatch,
@@ -268,6 +271,40 @@ test("an unreadable or incomplete bundle refuses only its own containers in a pr
         userId,
       }),
     ).rejects.toEqual(single);
+
+    // A manifest whose content was tampered so it no longer matches manifestHash
+    // is memoized only as unverified storage representation inside a transaction:
+    // both the prefetched walk and a follow-up walk in the same transaction
+    // verify the hash and reject with 409.
+    const tampered = await tree.createChild(tree.rootId);
+    const tamperedHash = await headManifestHash(tampered);
+    await db
+      .update(accessManifests)
+      .set({ structuralHash: "tampered-structural-hash" })
+      .where(eq(accessManifests.manifestHash, tamperedHash));
+    await db.transaction(async (tx) => {
+      const batch = await resolveContainerAccessProjectionBatch({
+        containerIds: [healthy, tampered],
+        executor: tx,
+        minimumAccessLevel: "read",
+        userId,
+      });
+      expect(batch.get(healthy)?.status).toBe("fulfilled");
+      expect(batch.get(tampered)).toMatchObject({
+        status: "rejected",
+        reason: { status: 409 },
+      });
+      // Memo holds raw row by hash, yet verification still rejects it on reuse.
+      expect(await getAccessManifestBundle(tamperedHash, tx)).not.toBeNull();
+      await expect(
+        resolveContainerAccessProjection({
+          containerId: tampered,
+          executor: tx,
+          minimumAccessLevel: "read",
+          userId,
+        }),
+      ).rejects.toMatchObject({ status: 409 });
+    });
   } finally {
     tree.close();
   }

@@ -188,7 +188,7 @@ async function resolveDocumentWriterProjection(input: {
       documentManifest,
       ...verificationMaterial,
       authorizingContainerPaths,
-      verifiedPolicies: authorizingCandidates.principalPolicies,
+      verifiedPolicies: authorizingCandidates.verifiedPolicies,
     }),
   };
 }

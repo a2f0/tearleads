@@ -1,16 +1,16 @@
 import type { DatabaseSession } from "@tearleads/api-shared/postgres";
 import { gatherWithExecutor } from "@tearleads/api-shared/postgres";
-import type { PrincipalPolicyAuthorization } from "@tearleads/crypto";
 import type { ContainerKeyingPathResponse } from "@tearleads/validators/response";
 import {
   type ContainerWriterProjectionContext,
   ContainerWriterProjectionError,
   resolveContainerReaderKeyingPathWithPolicies,
 } from "../containers/writerProjection";
+import { ExecutorVerifiedPrincipalPolicies } from "../principals/projectionPolicyEvidence";
 
 interface AuthorizingContainerPathCandidates {
   readonly paths: ContainerKeyingPathResponse[];
-  readonly principalPolicies: PrincipalPolicyAuthorization[];
+  readonly verifiedPolicies: ExecutorVerifiedPrincipalPolicies;
 }
 
 export async function resolveAuthorizingContainerPathCandidates(input: {
@@ -45,16 +45,17 @@ export async function resolveAuthorizingContainerPathCandidates(input: {
   );
 
   const paths: ContainerKeyingPathResponse[] = [];
-  const policiesByReference = new Map<string, PrincipalPolicyAuthorization>();
+  const policyGroups: ExecutorVerifiedPrincipalPolicies[] = [];
   for (const projection of results) {
     if (!projection) continue;
     paths.push(projection.keyingPath);
-    for (const policy of projection.principalPolicies) {
-      policiesByReference.set(
-        `${policy.principalType}:${policy.principalId}:${policy.version}:${policy.stateHash}`,
-        policy,
-      );
-    }
+    policyGroups.push(projection.verifiedPolicies);
   }
-  return { paths, principalPolicies: [...policiesByReference.values()] };
+  return {
+    paths,
+    verifiedPolicies: ExecutorVerifiedPrincipalPolicies.merge(
+      input.executor,
+      policyGroups,
+    ),
+  };
 }

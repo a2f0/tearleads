@@ -13,7 +13,10 @@ import { registerAndAuthenticateUsers } from "../../../test/helpers/principalPol
 import { recoverRegisteredRootKek } from "../../../test/helpers/registeredRootKek";
 import { resolveContainerReaderKeyingPathWithPolicies } from "../containers/writerProjection";
 import * as directories from "./projectionDirectoryBindings";
-import { loadProjectionPolicyEvidence } from "./projectionPolicyEvidence";
+import {
+  ExecutorVerifiedPrincipalPolicies,
+  loadProjectionPolicyEvidence,
+} from "./projectionPolicyEvidence";
 
 test("projection evidence rejects foreign manifests and missing group bindings", async () => {
   const owner = createTestUser();
@@ -78,7 +81,7 @@ test("projection evidence reuses matching live policies and rejects superseded o
   if (!isAccessManifestBundleWireResponse(rootBundle))
     throw new Error("Invalid fixture bundle");
 
-  const { principalPolicies } =
+  const { verifiedPolicies } =
     await resolveContainerReaderKeyingPathWithPolicies({
       containerId: root.kekState.containerId,
       executor: db,
@@ -105,7 +108,7 @@ test("projection evidence reuses matching live policies and rejects superseded o
       executor: db,
       scope,
       bundles: [rootBundle],
-      verifiedPolicies: principalPolicies,
+      verifiedPolicies,
     }),
   );
   expect(reusedCounter.statements).toBeLessThan(uncachedCounter.statements);
@@ -113,10 +116,10 @@ test("projection evidence reuses matching live policies and rejects superseded o
     uncached.groups.map((g) => g.head),
   );
 
-  // Tamper the stored group policy signature in DB, and pass a forged/superseded
-  // verifiedPolicies entry (mismatching stateHash or carrying retainedHistory at
-  // a newer version): the filter must NOT skip DB verification for that group.
-  const groupPolicy = principalPolicies.find(
+  // Tamper the stored group policy signature in DB, and pass either a witness
+  // minted on a different executor or a superseded policy carrying retainedHistory:
+  // neither may bypass DB verification for that group.
+  const groupPolicy = verifiedPolicies.policies.find(
     (policy) => policy.principalType === "group",
   );
   if (!groupPolicy) throw new Error("Expected a group policy");
@@ -158,11 +161,24 @@ test("projection evidence reuses matching live policies and rejects superseded o
       ],
     };
     await expect(
+      db.transaction((tx) =>
+        loadProjectionPolicyEvidence({
+          executor: tx,
+          scope,
+          bundles: [rootBundle],
+          verifiedPolicies,
+        }),
+      ),
+    ).rejects.toMatchObject({ status: 409 });
+    await expect(
       loadProjectionPolicyEvidence({
         executor: db,
         scope,
         bundles: [rootBundle],
-        verifiedPolicies: [supersededPolicy],
+        verifiedPolicies:
+          ExecutorVerifiedPrincipalPolicies.fromAccessVerification(db, [
+            supersededPolicy,
+          ]),
       }),
     ).rejects.toMatchObject({ status: 409 });
   } finally {
