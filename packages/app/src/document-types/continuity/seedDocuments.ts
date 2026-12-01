@@ -57,6 +57,32 @@ export interface SeedDocument {
   attachments: readonly (SeedAttachment & { multiple?: boolean | undefined })[];
 }
 
+export function seedFileDocument(file: SeedFile, key: string): SeedDocument {
+  const used = new Set<string>();
+  return {
+    key,
+    kind: file.kind,
+    fields: file.fields,
+    // Tracker readings carry a measurement time; passcode/calendar rows do not.
+    rows: TRACKER_KINDS.has(file.kind)
+      ? file.rows?.map(seedTrackerRow)
+      : file.rows,
+    attachments: file.attachments.map((attachment) => {
+      if (attachment.slot) {
+        const definition = resolveSeedSlot(file, attachment.slot, used);
+        return {
+          ...attachment,
+          slot: definition.slotId,
+          multiple: definition.multiple,
+        };
+      }
+      if (SLOTS[file.kind])
+        throw new Error(`Missing ${file.kind} attachment slot`);
+      return attachment;
+    }),
+  };
+}
+
 export function continuityDocuments(spec: SeedSpec): SeedDocument[] {
   return [
     ...(spec.contacts ?? []).map((contact, index) => ({
@@ -75,30 +101,8 @@ export function continuityDocuments(spec: SeedSpec): SeedDocument[] {
       text: note.text,
       attachments: [],
     })),
-    ...(spec.files ?? []).map((file, index) => {
-      const used = new Set<string>();
-      return {
-        key: `file/${index}`,
-        kind: file.kind,
-        fields: file.fields,
-        // Tracker readings carry a measurement time; passcode rows do not.
-        rows: TRACKER_KINDS.has(file.kind)
-          ? file.rows?.map(seedTrackerRow)
-          : file.rows,
-        attachments: file.attachments.map((attachment) => {
-          if (attachment.slot) {
-            const definition = resolveSeedSlot(file, attachment.slot, used);
-            return {
-              ...attachment,
-              slot: definition.slotId,
-              multiple: definition.multiple,
-            };
-          }
-          if (SLOTS[file.kind])
-            throw new Error(`Missing ${file.kind} attachment slot`);
-          return attachment;
-        }),
-      };
-    }),
+    ...(spec.files ?? []).map((file, index) =>
+      seedFileDocument(file, `file/${index}`),
+    ),
   ];
 }

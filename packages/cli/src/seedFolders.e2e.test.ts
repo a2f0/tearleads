@@ -102,16 +102,27 @@ function seedFamily(recoveryKey: string, withRoster = true) {
 
 async function familyFixture() {
   const { spec } = await loadContinuityAssets();
-  const [family] = continuityFolders(spec);
+  const folders = continuityFolders(spec);
+  const [family, album] = folders;
   const [note] = family?.notes ?? [];
-  if (!family || !note || note.additions.length === 0) {
-    throw new Error("The pinned dataset has no shared folder note.");
+  const [calendar] = family?.calendars ?? [];
+  if (!family || !note || note.additions.length === 0 || !calendar || !album) {
+    throw new Error(
+      "The pinned dataset needs a shared Family folder with a note and calendar plus a Family Photos album.",
+    );
   }
   const expectedText = note.additions.reduce(
     (text, { text: line }) => appendNoteAddition(text, line) ?? text,
     note.document.text ?? "",
   );
-  return { family, note, expectedText };
+  const totals = {
+    folders: folders.length,
+    notes: folders.reduce((sum, item) => sum + item.notes.length, 0),
+    files: folders.reduce((sum, item) => sum + item.files.length, 0),
+    calendars: folders.reduce((sum, item) => sum + item.calendars.length, 0),
+    grants: folders.reduce((sum, item) => sum + item.grants.length, 0),
+  };
+  return { album, calendar, expectedText, family, note, totals };
 }
 
 function rootFolder(session: CliSession, nodes: FolderNodes, name: string) {
@@ -162,49 +173,76 @@ async function groupAccess(sdk: Tearleads, name: string, folderId: string) {
     .map(({ accessLevel }) => accessLevel);
 }
 
+/** All documents in `folderId`, synced and opened. */
+async function readFolderDocuments(sdk: Tearleads, folderId: string) {
+  const rows = [];
+  for (;;) {
+    const batch =
+      await sdk.containerContents.discoverContainerDocuments(folderId);
+    if (!batch?.length) break;
+    rows.push(...batch);
+  }
+  const opened = [];
+  for (const row of rows) {
+    if (!row.documentId) continue;
+    const store = sdk.containerContents.documentLinks().openDocument({
+      containerId: folderId,
+      localId: row.id,
+      documentId: row.documentId,
+    });
+    expect(await store.ensureInitialized()).toBe(true);
+    expect(await store.requestRemoteSyncAndWait()).toBe(true);
+    opened.push({ row, snapshot: store.getSnapshot() });
+  }
+  return opened;
+}
+
 /** The folder's one note: its summary, synced text, and distinct writers. */
-async function readFolderNote(sdk: Tearleads, folderId: string) {
-  const rows = await sdk.containerContents.discoverContainerDocuments(folderId);
-  expect(rows).toHaveLength(1);
-  const [row] = rows ?? [];
-  if (!row?.documentId) throw new Error("Missing the folder note.");
-  const store = sdk.containerContents.documentLinks().openDocument({
-    containerId: folderId,
-    localId: row.id,
-    documentId: row.documentId,
-  });
-  expect(await store.ensureInitialized()).toBe(true);
-  expect(await store.requestRemoteSyncAndWait()).toBe(true);
+async function readFolderNoteFromOpened(
+  sdk: Tearleads,
+  opened: Awaited<ReturnType<typeof readFolderDocuments>>,
+) {
+  const notes = opened.filter(
+    ({ snapshot }) => snapshot.documentKind === "note",
+  );
+  expect(notes).toHaveLength(1);
+  const [found] = notes;
+  if (!found?.row.documentId) throw new Error("Missing the folder note.");
   const attribution = await sdk.containerContents.loadDocumentEditAttribution(
-    row.documentId,
+    found.row.documentId,
   );
   return {
-    row,
-    text: store.getSnapshot().text,
+    row: found.row,
+    text: found.snapshot.text,
     writers: new Set(
       attribution?.segments.map(({ writerUserId }) => writerUserId),
     ),
   };
 }
 
-test("seedFolders shares each folder with its groups and members add their lines", async () => {
-  const { family, note, expectedText } = await familyFixture();
+async function readFolderNote(sdk: Tearleads, folderId: string) {
+  return readFolderNoteFromOpened(
+    sdk,
+    await readFolderDocuments(sdk, folderId),
+  );
+}
+
+test("seedFolders shares each folder with its groups, seeds notes, calendars, and album photos", async () => {
+  const { album, calendar, expectedText, family, note, totals } =
+    await familyFixture();
   const { seedPhrase } = await registerCliTestAccount(apiBaseUrl);
 
   expect(await seedFamily(seedPhrase)).toEqual({
-    folders: 1,
-    notes: 1,
-    grants: family.grants.length,
+    ...totals,
     additions: note.additions.length,
     moved: 0,
     left: 0,
     signIns: note.additions.length,
   });
-  // A rerun, as from a fresh device, reuses the folder, keeps the grant, and
+  // A rerun, as from a fresh device, reuses the folders, keeps the grants, and
   // sees every line already in the note, so no member signs in.
   expect(await seedFamily(seedPhrase)).toEqual({
-    folders: 1,
-    notes: 1,
+    ...totals,
     grants: 0,
     additions: 0,
     moved: 0,
@@ -217,20 +255,36 @@ test("seedFolders shares each folder with its groups and members add their lines
     const { nodes } = await loadFolderTree(session);
     const folderId = rootFolder(session, nodes, family.name);
     expect(await groupAccess(sdk, family.name, folderId)).toEqual(["write"]);
-    const { text, writers } = await readFolderNote(sdk, folderId);
+    const familyDocs = await readFolderDocuments(sdk, folderId);
+    const seededCalendar = familyDocs.find(
+      ({ snapshot }) => snapshot.documentKind === "calendar",
+    );
+    const { calendarName } = calendar.fields ?? {};
+    expect(seededCalendar?.snapshot.title).toBe(calendarName);
+    expect(seededCalendar?.snapshot.rows).toHaveLength(
+      calendar.rows?.length ?? 0,
+    );
+    const { text, writers } = await readFolderNoteFromOpened(sdk, familyDocs);
     expect(text).toBe(expectedText);
     // The owner and each member wrote their own part of the note.
     expect(writers.has(userId)).toBe(true);
     expect(writers.size).toBe(1 + note.additions.length);
+
+    const albumId = rootFolder(session, nodes, album.name);
+    expect(await groupAccess(sdk, family.name, albumId)).toEqual(["write"]);
+    const albumDocs = await readFolderDocuments(sdk, albumId);
+    expect(
+      albumDocs.filter(({ snapshot }) => snapshot.documentKind === "image"),
+    ).toHaveLength(album.files.length);
   });
 }, 300_000);
 
 test("a note the owner moved out of its folder stays unshared, without lines", async () => {
-  const { family, note } = await familyFixture();
+  const { family, note, totals } = await familyFixture();
   const { seedPhrase } = await registerCliTestAccount(apiBaseUrl);
   // A plain seed writes the note in the folder, with no grant and no lines.
   expect(await seedFamily(seedPhrase, false)).toMatchObject({
-    notes: 1,
+    ...totals,
     grants: 0,
     additions: 0,
   });
@@ -256,9 +310,7 @@ test("a note the owner moved out of its folder stays unshared, without lines", a
   // The seed shares its own folder but keeps the note where the owner put
   // it, so no member signs in to add a line to the moved note.
   expect(await seedFamily(seedPhrase)).toEqual({
-    folders: 1,
-    notes: 1,
-    grants: family.grants.length,
+    ...totals,
     additions: 0,
     moved: 1,
     left: 0,
@@ -275,7 +327,7 @@ test("a note the owner moved out of its folder stays unshared, without lines", a
 }, 300_000);
 
 test("a folder of the user's own by the dataset's name is left alone", async () => {
-  const { family, note, expectedText } = await familyFixture();
+  const { expectedText, family, note, totals } = await familyFixture();
   const { spec, datasetSha256, readAttachment } = await loadContinuityAssets();
   const other = continuityDocuments(spec).find(
     (document) => document.kind === "note",
@@ -307,17 +359,14 @@ test("a folder of the user's own by the dataset's name is left alone", async () 
   // The seed makes its own folder, numbered past the user's, and a rerun
   // finds it again through its note.
   expect(await seedFamily(seedPhrase)).toEqual({
-    folders: 1,
-    notes: 1,
-    grants: family.grants.length,
+    ...totals,
     additions: note.additions.length,
     moved: 0,
     left: 0,
     signIns: note.additions.length,
   });
   expect(await seedFamily(seedPhrase)).toEqual({
-    folders: 1,
-    notes: 1,
+    ...totals,
     grants: 0,
     additions: 0,
     moved: 0,
@@ -339,7 +388,7 @@ test("a folder of the user's own by the dataset's name is left alone", async () 
   // The seed knows its folder by id, not by name or by where its note is, so
   // the user's folder stays unshared.
   expect(await seedFamily(seedPhrase)).toMatchObject({
-    folders: 1,
+    folders: totals.folders,
     grants: 0,
     additions: 0,
     signIns: 0,
@@ -351,7 +400,7 @@ test("a folder of the user's own by the dataset's name is left alone", async () 
 }, 300_000);
 
 test("a seed folder the owner moved out of the root is left whole", async () => {
-  const { family, expectedText } = await familyFixture();
+  const { album, expectedText, family, totals } = await familyFixture();
   const { seedPhrase } = await registerCliTestAccount(apiBaseUrl);
   await seedFamily(seedPhrase);
   const familyId = await asOwner(seedPhrase, async (session) => {
@@ -372,8 +421,10 @@ test("a seed folder the owner moved out of the root is left whole", async () => 
   });
   // A folder in Trash is out of the root the same way.
   expect(await seedFamily(seedPhrase)).toEqual({
-    folders: 0,
+    folders: totals.folders - 1,
     notes: 0,
+    files: album.files.length,
+    calendars: 0,
     grants: 0,
     additions: 0,
     moved: 0,
@@ -404,8 +455,9 @@ test("a seed folder emptied from Trash stops the folder step", async () => {
     const rootId = sdk.runtime.input().auth.rootContainerId;
     if (!rootId) throw new Error("Missing the personal root.");
     const familyId = rootFolder(session, nodes, family.name);
-    const { row } = await readFolderNote(sdk, familyId);
-    await moveFolderNote(sdk, row, rootId);
+    for (const { row } of await readFolderDocuments(sdk, familyId)) {
+      await moveFolderNote(sdk, row, rootId);
+    }
     // Emptying a folder from Trash deletes it on the server, which keeps its id.
     expect(
       await sdk.containerContents.openTree().deleteContainer(familyId),

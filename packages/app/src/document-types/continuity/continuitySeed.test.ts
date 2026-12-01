@@ -42,7 +42,16 @@ test("pinned Continuity yields every promised document, title, image, and tracke
     new TextDecoder().decode(await readAttachment("expectations.json")),
   );
   const documents = continuityDocuments(spec);
-  for (const document of documents) {
+  const folders = continuityFolders(spec, { referenceDate: "2026-12-01" });
+  const allDocuments = [
+    ...documents,
+    ...folders.flatMap((folder) => [
+      ...folder.notes.map(({ document }) => document),
+      ...folder.files,
+      ...folder.calendars,
+    ]),
+  ];
+  for (const document of allDocuments) {
     expect(project(document).fieldValidationIssues).toEqual([]);
   }
 
@@ -80,7 +89,7 @@ test("pinned Continuity yields every promised document, title, image, and tracke
     ["passcode", expected.passcodes],
   ];
   for (const [kind, details] of promised) {
-    const ofKind = documents.filter((document) => document.kind === kind);
+    const ofKind = allDocuments.filter((document) => document.kind === kind);
     expect(ofKind).toHaveLength(details.length);
     for (const detail of details) {
       const matches = ofKind.filter(
@@ -158,7 +167,7 @@ test("pinned Continuity groups resolve to the roster names the screenshot run as
   ).toEqual(expected.groups);
 });
 
-test("pinned Continuity folders hold notes whose additions produce the promised text", async () => {
+test("pinned Continuity folders hold notes, files, and calendars matching expectations", async () => {
   const { spec, readAttachment } = await loadContinuityAssets();
   const expected = JSON.parse(
     new TextDecoder().decode(await readAttachment("expectations.json")),
@@ -170,17 +179,41 @@ test("pinned Continuity folders hold notes whose additions produce the promised 
     ]),
   );
   expect(
-    continuityFolders(spec).map(({ name, grants, notes }) => ({
-      name,
-      grants,
-      notes: notes.map(({ document, additions }) => ({
-        title: project(document).title,
-        text: additions.reduce(
-          (text, { text: line }) => appendNoteAddition(text, line) ?? text,
-          document.text ?? "",
-        ),
-        authors: additions.map(({ author }) => authors.get(author)),
-      })),
-    })),
+    continuityFolders(spec, { referenceDate: "2026-12-01" }).map(
+      ({ name, grants, notes, files, calendars }) => ({
+        name,
+        grants,
+        notes: notes.map(({ document, additions }) => ({
+          title: project(document).title,
+          text: additions.reduce(
+            (text, { text: line }) => appendNoteAddition(text, line) ?? text,
+            document.text ?? "",
+          ),
+          authors: additions.map(({ author }) => authors.get(author)),
+        })),
+        ...(files.length
+          ? {
+              files: files.map((file) => ({
+                kind: file.kind,
+                title: project(file).title,
+                imageCount: file.attachments.length,
+              })),
+            }
+          : {}),
+        ...(calendars.length
+          ? {
+              calendars: calendars.map((calendar) => {
+                const { color, timeZone } = calendar.fields ?? {};
+                return {
+                  name: project(calendar).title,
+                  color,
+                  timeZone,
+                  eventTitles: (calendar.rows ?? []).map(({ title }) => title),
+                };
+              }),
+            }
+          : {}),
+      }),
+    ),
   ).toEqual(expected.folders);
 });

@@ -66,6 +66,7 @@ test("every captured product screen is listed, in the gallery's order", async ()
   const names = [
     "home",
     "explorer",
+    "calendar",
     "contacts",
     "org-manager",
     "org-manager-roster",
@@ -90,8 +91,10 @@ test("every captured product screen is listed, in the gallery's order", async ()
     "birth-certificate-image",
     "credit-card-image",
     "passcode-detail",
+    "family-photo-album",
     "family-photo-1",
     "family-photo-2",
+    "family-photo-3",
     "tool-detail-1",
     "tool-detail-2",
     "appliance-detail-1",

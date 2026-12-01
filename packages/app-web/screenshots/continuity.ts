@@ -14,6 +14,20 @@ export const seedIdentity = JSON.parse(
 export interface DocumentExpectation {
   title: string;
   imageCount: number;
+  folder?: string;
+}
+
+export interface FolderFileExpectation {
+  kind: string;
+  title: string;
+  imageCount: number;
+}
+
+export interface FolderCalendarExpectation {
+  name: string;
+  color: string;
+  timeZone: string;
+  eventTitles: readonly string[];
 }
 
 export interface EquipmentExpectation extends DocumentExpectation {
@@ -67,12 +81,18 @@ export const seedExpectations = JSON.parse(
     name: string;
     grants: ReadonlyArray<{ group: string; access: string }>;
     notes: FolderNoteExpectation[];
+    files?: FolderFileExpectation[];
+    calendars?: FolderCalendarExpectation[];
   }>;
 };
 
 // These positional IDs are the website gallery's explicit fixture contract.
 const galleryTitles = {
-  photos: ["Sunday dinner at Mom's.jpg", "Waterfront walk with Pepper.jpg"],
+  photos: [
+    "Sunday dinner at Mom's.jpg",
+    "Waterfront walk with Pepper.jpg",
+    "Porch afternoon at Mom and Dad's.jpg",
+  ],
   tools: ["Drill Alderforge AF-D18", "Circular Saw Alderforge AF-CS165"],
   appliances: [
     "Washing Machine Hearthmere HM-W8",
@@ -88,16 +108,27 @@ const galleryMatches = Object.entries(galleryTitles).every(([kind, titles]) => {
 });
 
 // The authorship and history captures need a folder note that members of a
-// writing group add to, and the passcode capture one with extra attributes.
+// writing group add to, the calendar capture needs a shared calendar with
+// events, the album capture needs a folder holding multiple photos, and the
+// passcode capture needs one with extra attributes.
 const sharedNote = seedExpectations.folders
   .find(({ grants }) => grants.some(({ access }) => access === "write"))
   ?.notes.find(({ authors }) => authors.length >= 2);
+const sharedCalendar = seedExpectations.folders
+  .flatMap(({ calendars }) => calendars ?? [])
+  .find(({ eventTitles }) => eventTitles.length >= 5);
+const photoAlbum = seedExpectations.folders.find(
+  ({ files }) =>
+    (files?.filter(({ kind }) => kind === "image").length ?? 0) > 1,
+);
 
 if (
-  seedExpectations.schemaVersion !== 5 ||
+  seedExpectations.schemaVersion !== 6 ||
   !seedExpectations.groups.some((group) => group.members.length > 0) ||
   !galleryMatches ||
   !sharedNote ||
+  !sharedCalendar ||
+  !photoAlbum ||
   !seedExpectations.passcodes.some(
     ({ attributeCount }) => attributeCount > 0,
   ) ||

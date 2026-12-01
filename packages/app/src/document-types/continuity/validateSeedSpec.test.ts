@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { validateSeedSpec } from "./validateSeedSpec";
 
 const seed = {
-  schemaVersion: 5,
+  schemaVersion: 6,
   identitySeedPhrase: "validated by the SDK",
 };
 
@@ -12,6 +12,7 @@ test("seed validation rejects unsupported versions and malformed document data",
     null,
     { ...seed, schemaVersion: 3 },
     { ...seed, schemaVersion: 4 },
+    { ...seed, schemaVersion: 5 },
     { ...seed, identitySeedPhrase: "" },
     { ...seed, files: {} },
     { ...seed, notes: [{ text: "" }] },
@@ -195,6 +196,56 @@ test("seed folders grant seeded groups and take additions only from writers", ()
           {
             ...note,
             additions: [...note.additions, { author: "rosa", text: "- pie" }],
+          },
+        ],
+      },
+    ],
+    [{ ...folder, files: [{ kind: "unknown", attachments: [] }] }],
+    [
+      {
+        ...folder,
+        calendars: [
+          {
+            name: "Family",
+            color: "magenta",
+            timeZone: "America/Los_Angeles",
+            events: [
+              {
+                title: "Dinner",
+                start: { kind: "offsetDays", days: 0 },
+              },
+            ],
+          },
+        ],
+      },
+    ],
+    [
+      {
+        ...folder,
+        calendars: [
+          {
+            name: "Family",
+            color: "teal",
+            timeZone: "Not/A_Zone",
+            events: [
+              {
+                title: "Dinner",
+                start: { kind: "offsetDays", days: 0 },
+              },
+            ],
+          },
+        ],
+      },
+    ],
+    [
+      {
+        ...folder,
+        calendars: [
+          {
+            name: "Family",
+            color: "teal",
+            timeZone: "America/Los_Angeles",
+            events: [],
           },
         ],
       },

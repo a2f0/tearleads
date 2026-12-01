@@ -15,9 +15,11 @@ Options:
                       label) from the Keychain or desktop keyring instead of
                       prompting for a one-time key with --key-stdin.
 
-The seed passes --roster, so it also seeds the dataset's groups: each group
-member gets an account derived from yours, joins your roster, and takes a
-seat in your organization. It also passes --accept-terms, which agrees to the
+The seed passes --roster, so it also seeds the dataset's groups and shared
+folders (including the Family folder's collaborative note and current-date
+Family calendar, plus the Family Photos album container): each group member
+gets an account derived from yours, joins your roster, and takes a seat in
+your organization. It also passes --accept-terms, which agrees to the
 Tearleads Privacy Policy and Terms of Service for each member account it
 creates instead of asking you to type yes.
 

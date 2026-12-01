@@ -4,6 +4,7 @@ import {
   optionalArray,
   record,
 } from "./seedSpecValues";
+import { validSeedCalendars } from "./validateSeedCalendars";
 
 const FOLDER_ACCESS = new Set(["read", "write"]);
 
@@ -72,6 +73,7 @@ function validNotes(notes: unknown, authors: ReadonlySet<unknown>) {
 export function validSeedFolders(
   folders: unknown,
   groups: readonly unknown[],
+  validFile: (value: unknown) => boolean,
 ): boolean {
   const groupNames = new Set(
     groups.flatMap((group) => {
@@ -83,13 +85,18 @@ export function validSeedFolders(
   return (
     optionalArray(folders, (folder) => {
       if (!record(folder)) return false;
-      const { name, grants, notes } = folder;
+      const { calendars, files, name, grants, notes } = folder;
       return (
         nonEmptyString(name) &&
         name.trim() === name &&
         !name.includes("/") &&
         validGrants(grants, groupNames) &&
-        validNotes(notes, writers(Array.isArray(grants) ? grants : [], groups))
+        validNotes(
+          notes,
+          writers(Array.isArray(grants) ? grants : [], groups),
+        ) &&
+        optionalArray(files, validFile) &&
+        validSeedCalendars(calendars)
       );
     }) &&
     (!Array.isArray(folders) ||
