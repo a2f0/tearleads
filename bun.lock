@@ -321,6 +321,15 @@
         "@types/bun": "catalog:",
       },
     },
+    "packages/metrics": {
+      "name": "metrics",
+      "version": "0.1.84",
+      "devDependencies": {
+        "@a2f0/agent-tool": "0.1.84",
+        "@types/bun": "catalog:",
+        "wrangler": "4.123.0",
+      },
+    },
     "packages/performance": {
       "name": "@tearleads/performance",
       "version": "0.1.16",
@@ -449,7 +458,7 @@
     },
   },
   "catalog": {
-    "@a2f0/continuity": "github:a2f0/continuity#6c064025f3be7b82914cc36cccd1dcef2494a3b0",
+    "@a2f0/continuity": "github:a2f0/continuity#67948986997fe77145f9a263293ef648bb4676da",
     "@types/bun": "1.4.3",
     "@types/invariant": "2.2.37",
     "ajv": "8.20.0",
@@ -475,7 +484,7 @@
   "packages": {
     "@a2f0/agent-tool": ["@a2f0/agent-tool@0.1.84", "", { "dependencies": { "@resvg/resvg-wasm": "2.6.2" }, "bin": { "agent-tool": "src/index.ts" } }, "sha512-tK2Mch/XwHgoJWrxliSMslRb2BjNW2CxKZzfCkkeNUKIV4VAT1Ts7MgFgHWe6C0mx9UKUW0MrHUE9FedAzIxgw=="],
 
-    "@a2f0/continuity": ["@a2f0/continuity@github:a2f0/continuity#6c06402", {}, "a2f0-continuity-6c06402", "sha512-LDe72yq1m3Yl7a0qivzkwJnnMbG4CXwfHGuR15ZqjoSoG3ACYjWlqpRyvk2VDiesKRzYwD6/vxreUMtjoGm/ng=="],
+    "@a2f0/continuity": ["@a2f0/continuity@github:a2f0/continuity#6794898", {}, "a2f0-continuity-6794898", "sha512-/Mp/zCGoz59Q2pJgJHo7ZncqnU2ZRDpyh1ClG6v5bHdWUvJkQ8mXRInMnvC3Y7USqGIxaXTSAEKcnZ+9QT/A6g=="],
 
     "@a2f0/ct-client": ["@a2f0/ct-client@0.1.6", "", {}, "sha512-DlDg2DKCilbrX5jIh3D+jctG66+xwpjnead8L4YY3jnIVFZ4fOBHbpJk7yY9KFBcuhNAy9UhvbgmHJgI97dI4w=="],
 
@@ -1732,6 +1741,8 @@
     "mdurl": ["mdurl@2.1.0", "", {}, "sha512-1+HBaOx0zi/dQWht8rNv9MYf9qqpqL/kxI0hXImU6Y547zM6Sni8BQibt7ifgMcYtQg41ao3Ivd6cnSM86inpg=="],
 
     "merge2": ["merge2@1.4.1", "", {}, "sha512-8q7VEgMJW4J8tcfVPy8g09NcQwZdbwFEqhe/WZkoIzjn/3TGDwtOCYtXGxA3O8tPzpczCCDgv+P2P5y00ZJOOg=="],
+
+    "metrics": ["metrics@workspace:packages/metrics"],
 
     "micromark": ["micromark@4.0.3", "", { "dependencies": { "@types/debug": "^4.0.0", "debug": "^4.0.0", "decode-named-character-reference": "^1.0.0", "devlop": "^1.0.0", "micromark-core-commonmark": "^2.0.0", "micromark-factory-space": "^2.0.0", "micromark-util-character": "^2.0.0", "micromark-util-chunked": "^2.0.0", "micromark-util-combine-extensions": "^2.0.0", "micromark-util-decode-numeric-character-reference": "^2.0.0", "micromark-util-edit-map": "^1.0.0", "micromark-util-encode": "^2.0.0", "micromark-util-normalize-identifier": "^2.0.0", "micromark-util-resolve-all": "^2.0.0", "micromark-util-sanitize-uri": "^2.0.0", "micromark-util-subtokenize": "^2.0.0", "micromark-util-symbol": "^2.0.0", "micromark-util-types": "^2.0.0" } }, "sha512-oGYfQzHSG5dOMovQcJ3fyTmZlWAWpi0XA0sJwJs+i6OT88o1+Jtw/8z0CmdowSLxGhhFK89rQ/oXph/wN02PNw=="],
 

@@ -72,7 +72,7 @@ function mapCalendarSourceRow(row: SqlRow): CalendarSourceRow {
   };
 }
 
-function mapCalendarItemRow(row: SqlRow): CalendarItemRow | null {
+export function mapCalendarItemRow(row: SqlRow): CalendarItemRow | null {
   const rawCategory = readString(row, "category");
   if (!isDocumentCalendarCategory(rawCategory)) {
     return null;

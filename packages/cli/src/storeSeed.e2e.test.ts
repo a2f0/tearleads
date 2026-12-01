@@ -3,6 +3,7 @@ import { existsSync, mkdtempSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { initializeApiDatabase, routeApp } from "@tearleads/api/test-runtime";
+import { continuityDocuments, loadContinuityAssets } from "app/continuity";
 import { runCli } from "./cli";
 import { saveTestIdentity, testContext } from "./cli.testUtils";
 import { registerCliTestAccount } from "./registerCliAccount.testUtils";
@@ -53,9 +54,15 @@ test("seed reruns from its store, and verify-seed reads from an empty device", a
     const target = join(dataDir, "production");
     return existsSync(target) ? readdirSync(target) : [];
   };
+  const { spec } = await loadContinuityAssets();
+  const documents = continuityDocuments(spec);
+  const attachments = documents.reduce(
+    (sum, doc) => sum + doc.attachments.length,
+    0,
+  );
   const seeded = [
-    "Synced 30 Continuity documents to your production account.",
-    "Seeded 1 folder with 1 note.",
+    `Synced ${documents.length} Continuity documents to your production account.`,
+    "Seeded 2 folders with 1 note, 3 files, and 1 calendar.",
   ];
 
   const cold = await run("seed");
@@ -76,7 +83,10 @@ test("seed reruns from its store, and verify-seed reads from an empty device", a
   });
   expect(verified.stdout).toEqual([
     expect.stringMatching(
-      /^Verified 30 documents, 24 attachments and \d+ plaintext bytes\.$/u,
+      new RegExp(
+        `^Verified ${documents.length} documents, ${attachments} attachments and \\d+ plaintext bytes\\.$`,
+        "u",
+      ),
     ),
   ]);
   expect(verified.requests).toBeGreaterThan(warm.requests);
@@ -86,7 +96,12 @@ test("seed reruns from its store, and verify-seed reads from an empty device", a
   // owner's run creates leave no stores beside the owner's.
   const roster = await run("seed", "--roster", "--accept-terms");
   expect(roster.exitCode).toBe(0);
-  expect(roster.stdout).toContain("Seeded 3 roster members in 1 group.");
+  const rosterMembers = new Set(
+    (spec.groups ?? []).flatMap((group) => group.members),
+  ).size;
+  expect(roster.stdout).toContain(
+    `Seeded ${rosterMembers} roster members in ${spec.groups?.length ?? 0} group.`,
+  );
   expect(stores()).toHaveLength(1);
 
   // The seeded folders are listed from the store.

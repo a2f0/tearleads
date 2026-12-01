@@ -139,6 +139,11 @@
             "alt": "Explorer, listing folders, notes, and records such as a credit card, a birth certificate, and tools."
           },
           {
+            "name": "calendar",
+            "label": "Calendar",
+            "alt": "Calendar showing a populated month grid with recurring and upcoming Family calendar events."
+          },
+          {
             "name": "contacts",
             "label": "Contacts",
             "alt": "Contacts: a list of people with their profile photos."
@@ -165,7 +170,7 @@
           {
             "name": "note-blame",
             "label": "Note authorship",
-            "alt": "Document Info for a note in a shared Family folder, with each of four family members' text highlighted in their color."
+            "alt": "Document Info for a note in a shared Family folder, with each of five family members' text highlighted in their color."
           },
           {
             "name": "note-history",
@@ -205,11 +210,21 @@
             "alt": "An alarm system passcode, with its username, a masked code, and additional attributes."
           },
           {
+            "name": "family-photo-album",
+            "label": "Family photo album",
+            "alt": "The shared Family Photos container listing three family photographs."
+          },
+          {
             "name": "family-photo-1",
             "label": "Family dinner",
             "alt": "A family photo, Sunday dinner at Mom's, opened with its file details."
           },
           { "name": "family-photo-2", "label": "Family walk" },
+          {
+            "name": "family-photo-3",
+            "label": "Family porch",
+            "alt": "A family photo, Porch afternoon at Mom and Dad's, opened with its file details."
+          },
           {
             "name": "tool-detail-1",
             "label": "Drill",
@@ -234,6 +249,35 @@
     "targets": {
       "website": {
         "dir": "packages/website/public",
+        "outputs": [
+          { "path": "favicon.svg", "layers": [{ "source": "logo" }] },
+          {
+            "path": "favicon.ico",
+            "sizes": [16, 32, 48],
+            "layers": [{ "source": "logo" }]
+          },
+          {
+            "path": "apple-touch-icon.png",
+            "size": 180,
+            "opaque": true,
+            "layers": [
+              { "fill": "#ffffff" },
+              { "source": "logo", "scale": 0.8 }
+            ]
+          },
+          {
+            "path": "og-image.png",
+            "size": [1200, 630],
+            "opaque": true,
+            "layers": [
+              { "fill": "#ffffff" },
+              { "source": "logo", "scale": 0.5 }
+            ]
+          }
+        ]
+      },
+      "metrics": {
+        "dir": "packages/metrics/dist",
         "outputs": [
           { "path": "favicon.svg", "layers": [{ "source": "logo" }] },
           {

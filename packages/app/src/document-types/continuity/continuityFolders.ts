@@ -1,4 +1,8 @@
-import type { SeedDocument } from "./seedDocuments";
+import {
+  resolveSeedCalendarDocument,
+  type SeedCalendarDateOptions,
+} from "./seedCalendar";
+import { type SeedDocument, seedFileDocument } from "./seedDocuments";
 import type { SeedFolderAccess, SeedNoteAddition, SeedSpec } from "./seedTypes";
 
 export interface ContinuityFolderNote {
@@ -15,10 +19,15 @@ export interface ContinuityFolder {
     readonly access: SeedFolderAccess;
   }[];
   readonly notes: readonly ContinuityFolderNote[];
+  readonly files: readonly SeedDocument[];
+  readonly calendars: readonly SeedDocument[];
 }
 
-/** The dataset's folders, each note keyed by its folder and position. */
-export function continuityFolders(spec: SeedSpec): ContinuityFolder[] {
+/** The dataset's folders, each note, file, and calendar keyed by position. */
+export function continuityFolders(
+  spec: SeedSpec,
+  calendarOptions?: SeedCalendarDateOptions,
+): ContinuityFolder[] {
   return (spec.folders ?? []).map((folder, folderIndex) => ({
     name: folder.name,
     grants: folder.grants ?? [],
@@ -31,6 +40,16 @@ export function continuityFolders(spec: SeedSpec): ContinuityFolder[] {
       },
       additions: note.additions ?? [],
     })),
+    files: (folder.files ?? []).map((file, fileIndex) =>
+      seedFileDocument(file, `folder/${folderIndex}/file/${fileIndex}`),
+    ),
+    calendars: (folder.calendars ?? []).map((calendar, calendarIndex) =>
+      resolveSeedCalendarDocument(
+        calendar,
+        `folder/${folderIndex}/calendar/${calendarIndex}`,
+        calendarOptions,
+      ),
+    ),
   }));
 }
 

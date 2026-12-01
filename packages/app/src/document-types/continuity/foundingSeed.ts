@@ -1,6 +1,7 @@
 import {
   type DocumentAttachment,
   type DocumentFoundingUpdate,
+  isValidIsoCalendarDate,
   sameDocumentAttachments,
   type Tearleads,
 } from "@tearleads/client-sdk";
@@ -13,6 +14,7 @@ function foundedWithFixture(
   intents: readonly DocumentAttachment[],
 ) {
   const rows = document.rows ?? [];
+  const dynamicDateKeys = new Set(document.relativeDates?.rowKeys ?? []);
   return (
     content.documentKind === document.kind &&
     content.text === (document.text ?? "") &&
@@ -21,9 +23,12 @@ function foundedWithFixture(
     ) &&
     content.rows.length === rows.length &&
     rows.every((row, index) =>
-      Object.entries(row).every(
-        ([key, value]) => content.rows[index]?.fields[key] === value,
-      ),
+      Object.entries(row).every(([key, value]) => {
+        const stored = content.rows[index]?.fields[key];
+        return dynamicDateKeys.has(key)
+          ? typeof stored === "string" && isValidIsoCalendarDate(stored)
+          : stored === value;
+      }),
     ) &&
     sameDocumentAttachments(intents, content.attachments)
   );

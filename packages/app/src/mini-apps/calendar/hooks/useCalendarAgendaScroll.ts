@@ -12,15 +12,12 @@ import {
   type CalendarAgendaDirection,
   type CalendarAgendaEvent,
   type CalendarAgendaState,
-  canExtendAgendaBackward,
-  canExtendAgendaForward,
   resolveAgendaJumpDayIso,
 } from "../model/calendarAgendaMachine";
-import type { CalendarQueryState } from "../model/calendarQueryMachine";
-import type {
-  CalendarAgendaDayGroup,
-  CalendarVisibleRange,
-} from "../model/calendarViewModel";
+import {
+  type CalendarAgendaDayGroup,
+  pickShiftedWindowCenterDate,
+} from "../model/calendarAgendaModel";
 import {
   AGENDA_RUNWAY_PX,
   type AgendaScrollRefs,
@@ -33,22 +30,12 @@ import {
 } from "./calendarAgendaScrollDom";
 
 export interface CalendarAgendaInfiniteBinding {
+  readonly days: ReadonlyArray<CalendarAgendaDayGroup>;
   readonly dispatchAgenda: (event: CalendarAgendaEvent) => void;
-  readonly loadedRange: CalendarVisibleRange | null;
-  readonly queryFailedRange: CalendarVisibleRange | null;
-  readonly queryStatus: CalendarQueryState["status"];
+  readonly hasEarlierDays: boolean;
+  readonly hasLaterDays: boolean;
+  readonly isAllEventsLoaded: boolean;
   readonly state: CalendarAgendaState;
-}
-
-function rangeMatchesState(
-  range: CalendarVisibleRange | null,
-  state: CalendarAgendaState,
-): boolean {
-  return (
-    range !== null &&
-    range.rangeStart === state.rangeStart &&
-    range.rangeEnd === state.rangeEnd
-  );
 }
 
 function pinAgendaTargetDay(params: {
@@ -106,128 +93,13 @@ function restoreMeasuredAnchor(
   ).anchor;
 }
 
-function settleAgendaJump(params: {
-  readonly agendaDays: ReadonlyArray<CalendarAgendaDayGroup>;
-  readonly daysEl: HTMLElement;
-  readonly dispatchAgenda: (event: CalendarAgendaEvent) => void;
-  readonly frame: HTMLElement;
-  readonly hasLayout: boolean;
-  readonly refs: AgendaScrollRefs;
-  readonly state: Extract<CalendarAgendaState, { readonly status: "jumping" }>;
-  readonly topRunwayPx: number;
-  readonly viewportHeight: number;
-}): void {
-  const {
-    agendaDays,
-    daysEl,
-    dispatchAgenda,
-    frame,
-    hasLayout,
-    refs,
-    state,
-    topRunwayPx,
-    viewportHeight,
-  } = params;
-  if (frame.clientHeight > 0 && viewportHeight === 0) {
-    return;
-  }
-  pinAgendaTargetDay({
-    agendaDays,
-    daysEl,
-    frame,
-    hasLayout,
-    refs,
-    targetDate: state.targetDate,
-    topRunwayPx,
-  });
-  refs.pendingLayoutJumpTargetRef.current = hasLayout ? null : state.targetDate;
-  dispatchAgenda({ jumpId: state.jumpId, type: "jump-settled" });
-}
-
-function settleAgendaExtension(params: {
-  readonly agendaDays: ReadonlyArray<CalendarAgendaDayGroup>;
-  readonly daysEl: HTMLElement;
-  readonly dispatchAgenda: (event: CalendarAgendaEvent) => void;
-  readonly frame: HTMLElement;
-  readonly hasLayout: boolean;
-  readonly refs: AgendaScrollRefs;
-  readonly state: Extract<
-    CalendarAgendaState,
-    { readonly status: "extending" }
-  >;
-  readonly topRunwayPx: number;
-}): void {
-  const {
-    agendaDays,
-    daysEl,
-    dispatchAgenda,
-    frame,
-    hasLayout,
-    refs,
-    state,
-    topRunwayPx,
-  } = params;
-  const firstRenderedDay = agendaDays[0]?.dateIso ?? null;
-  const lastRenderedDay = agendaDays.at(-1)?.dateIso ?? null;
-
-  if (hasLayout) {
-    restoreMeasuredAnchor(frame, daysEl, refs);
-  } else {
-    const foundEarlier =
-      state.direction === "backward" &&
-      firstRenderedDay !== null &&
-      (state.previousFirstDay === null ||
-        firstRenderedDay < state.previousFirstDay);
-    if (foundEarlier) {
-      applyProgrammaticScrollTop(frame, topRunwayPx, refs);
-    }
-  }
-
-  const stillAtEdge = isNearScrollEdge({
-    daysEl,
-    direction: state.direction,
-    frame,
-    hasLayout,
-    scrollTop: frame.scrollTop,
-    topRunwayPx,
-  });
-  dispatchAgenda({
-    firstRenderedDay,
-    lastRenderedDay,
-    rangeEnd: state.rangeEnd,
-    rangeStart: state.rangeStart,
-    stillAtEdge,
-    type: "extension-settled",
-  });
-}
-
-function reconcileBrowsingLayout(params: {
-  readonly agendaDays: ReadonlyArray<CalendarAgendaDayGroup>;
-  readonly daysEl: HTMLElement;
-  readonly frame: HTMLElement;
-  readonly hasLayout: boolean;
-  readonly refs: AgendaScrollRefs;
-  readonly topRunwayPx: number;
-}): void {
-  const { agendaDays, daysEl, frame, hasLayout, refs, topRunwayPx } = params;
-  if (!hasLayout) {
-    return;
-  }
-  const deferredTarget = refs.pendingLayoutJumpTargetRef.current;
-  if (deferredTarget !== null) {
-    refs.pendingLayoutJumpTargetRef.current = null;
-    pinAgendaTargetDay({
-      agendaDays,
-      daysEl,
-      frame,
-      hasLayout: true,
-      refs,
-      targetDate: deferredTarget,
-      topRunwayPx,
-    });
-    return;
-  }
-  restoreMeasuredAnchor(frame, daysEl, refs);
+function hasMoreInDirection(
+  infinite: CalendarAgendaInfiniteBinding,
+  direction: CalendarAgendaDirection,
+): boolean {
+  return direction === "backward"
+    ? infinite.hasEarlierDays
+    : infinite.hasLaterDays;
 }
 
 function reconcileAgendaLayoutEffect(params: {
@@ -248,70 +120,94 @@ function reconcileAgendaLayoutEffect(params: {
     topRunwayPx,
     viewportHeight,
   } = params;
-  if (!infinite) {
+  if (!infinite?.isAllEventsLoaded || !frame || !daysEl) {
     return;
   }
-  const { dispatchAgenda, loadedRange, queryFailedRange, queryStatus, state } =
-    infinite;
-  const loadedMatches = rangeMatchesState(loadedRange, state);
+  const { dispatchAgenda, state } = infinite;
+  const hasLayout = hasMeasuredAgendaLayout(frame, daysEl);
 
-  // Settle an in-range jump against already-loaded data even if an earlier
-  // out-of-range extension failed.
-  if (state.status === "jumping" && loadedMatches && frame && daysEl) {
-    settleAgendaJump({
+  if (state.status === "jumping" || state.status === "awaiting-data") {
+    if (frame.clientHeight > 0 && viewportHeight === 0) {
+      return;
+    }
+    pinAgendaTargetDay({
       agendaDays,
       daysEl,
-      dispatchAgenda,
+      frame,
+      hasLayout,
+      refs,
+      targetDate: state.targetDate,
+      topRunwayPx,
+    });
+    dispatchAgenda({
+      hasLayout,
+      jumpId: state.jumpId,
+      type: "jump-settled",
+    });
+    return;
+  }
+
+  if (state.status === "awaiting-layout") {
+    if (!hasLayout || (frame.clientHeight > 0 && viewportHeight === 0)) {
+      return;
+    }
+    pinAgendaTargetDay({
+      agendaDays,
+      daysEl,
+      frame,
+      hasLayout: true,
+      refs,
+      targetDate: state.targetDate,
+      topRunwayPx,
+    });
+    dispatchAgenda({ jumpId: state.jumpId, type: "layout-measured" });
+    return;
+  }
+
+  if (hasLayout) {
+    restoreMeasuredAnchor(frame, daysEl, refs);
+  }
+}
+
+function maybeShiftActiveWindow(params: {
+  readonly agendaDays: ReadonlyArray<CalendarAgendaDayGroup>;
+  readonly currentScrollTop: number;
+  readonly daysEl: HTMLElement;
+  readonly direction: CalendarAgendaDirection;
+  readonly frame: HTMLElement;
+  readonly infinite: CalendarAgendaInfiniteBinding;
+  readonly topRunwayPx: number;
+}): void {
+  const {
+    agendaDays,
+    currentScrollTop,
+    daysEl,
+    direction,
+    frame,
+    infinite,
+    topRunwayPx,
+  } = params;
+  if (
+    !hasMoreInDirection(infinite, direction) ||
+    !isNearScrollEdge({
+      daysEl,
+      direction,
       frame,
       hasLayout: hasMeasuredAgendaLayout(frame, daysEl),
-      refs,
-      state,
+      scrollTop: currentScrollTop,
       topRunwayPx,
-      viewportHeight,
-    });
-    return;
-  }
-
-  if (
-    queryStatus === "error" &&
-    state.status !== "browsing" &&
-    rangeMatchesState(queryFailedRange, state)
+    })
   ) {
-    dispatchAgenda({
-      fallbackRange: loadedRange,
-      rangeEnd: state.rangeEnd,
-      rangeStart: state.rangeStart,
-      type: "query-failed",
-    });
     return;
   }
-  if (queryStatus !== "ready" || !loadedMatches || !frame || !daysEl) {
-    return;
-  }
-  const hasLayout = hasMeasuredAgendaLayout(frame, daysEl);
-  if (state.status === "extending") {
-    settleAgendaExtension({
+  infinite.dispatchAgenda({
+    nextCenterDate: pickShiftedWindowCenterDate(
       agendaDays,
-      daysEl,
-      dispatchAgenda,
-      frame,
-      hasLayout,
-      refs,
-      state,
-      topRunwayPx,
-    });
-    return;
-  }
-  if (state.status === "browsing") {
-    reconcileBrowsingLayout({
-      agendaDays,
-      daysEl,
-      frame,
-      hasLayout,
-      refs,
-      topRunwayPx,
-    });
-  }
+      direction,
+      infinite.state.windowCenterDate,
+    ),
+    type: "shift-window",
+  });
 }
 
 function processAgendaUserScroll(params: {
@@ -332,15 +228,20 @@ function processAgendaUserScroll(params: {
   }
   const delta = currentScrollTop - refs.lastScrollTopRef.current;
   refs.lastScrollTopRef.current = currentScrollTop;
-  refs.pendingLayoutJumpTargetRef.current = null;
   const measured = daysEl
     ? measureAgendaScrollPosition(frame, daysEl)
     : { anchor: null, topVisibleDay: null };
   if (daysEl) {
     refs.anchorSnapshotRef.current = measured.anchor;
   }
-  if (delta === 0 || infinite.state.status !== "browsing") {
+  if (delta === 0 || infinite.state.status === "jumping") {
     return;
+  }
+  if (
+    infinite.state.status === "awaiting-layout" ||
+    infinite.state.status === "awaiting-data"
+  ) {
+    infinite.dispatchAgenda({ type: "user-scrolled" });
   }
   if (
     measured.topVisibleDay &&
@@ -354,24 +255,15 @@ function processAgendaUserScroll(params: {
   if (!daysEl) {
     return;
   }
-  const direction: CalendarAgendaDirection = delta < 0 ? "backward" : "forward";
-  if (
-    isNearScrollEdge({
-      daysEl,
-      direction,
-      frame,
-      hasLayout: hasMeasuredAgendaLayout(frame, daysEl),
-      scrollTop: currentScrollTop,
-      topRunwayPx,
-    })
-  ) {
-    infinite.dispatchAgenda({
-      direction,
-      firstRenderedDay: agendaDays[0]?.dateIso ?? null,
-      lastRenderedDay: agendaDays.at(-1)?.dateIso ?? null,
-      type: "reach-edge",
-    });
-  }
+  maybeShiftActiveWindow({
+    agendaDays,
+    currentScrollTop,
+    daysEl,
+    direction: delta < 0 ? "backward" : "forward",
+    frame,
+    infinite,
+    topRunwayPx,
+  });
 }
 
 function processBoundaryWheel(params: {
@@ -395,11 +287,17 @@ function processBoundaryWheel(params: {
   if (!atTop && !atBottom) {
     return;
   }
+  const direction: CalendarAgendaDirection = atTop ? "backward" : "forward";
+  if (!hasMoreInDirection(infinite, direction)) {
+    return;
+  }
   infinite.dispatchAgenda({
-    direction: atTop ? "backward" : "forward",
-    firstRenderedDay: agendaDays[0]?.dateIso ?? null,
-    lastRenderedDay: agendaDays.at(-1)?.dateIso ?? null,
-    type: "reach-edge",
+    nextCenterDate: pickShiftedWindowCenterDate(
+      agendaDays,
+      direction,
+      infinite.state.windowCenterDate,
+    ),
+    type: "shift-window",
   });
 }
 
@@ -418,23 +316,16 @@ export function useCalendarAgendaScroll(params: {
   const { frame, frameRef, viewportHeight } = useMiniAppFrameBox<HTMLElement>();
   const daysRef = useRef<HTMLDivElement | null>(null);
   const lastScrollTopRef = useRef(0);
-  const pendingLayoutJumpTargetRef = useRef<string | null>(null);
   const programmaticScrollTopRef = useRef<number | null>(null);
   const anchorSnapshotRef = useRef<AgendaViewportAnchor | null>(null);
   const refs = useMemo<AgendaScrollRefs>(
-    () => ({
-      anchorSnapshotRef,
-      lastScrollTopRef,
-      pendingLayoutJumpTargetRef,
-      programmaticScrollTopRef,
-    }),
+    () => ({ anchorSnapshotRef, lastScrollTopRef, programmaticScrollTopRef }),
     [],
   );
 
-  const topRunwayPx =
-    infinite && canExtendAgendaBackward(infinite.state) ? AGENDA_RUNWAY_PX : 0;
+  const topRunwayPx = infinite?.hasEarlierDays ? AGENDA_RUNWAY_PX : 0;
   const bottomRunwayPx = infinite
-    ? canExtendAgendaForward(infinite.state)
+    ? infinite.hasLaterDays
       ? viewportHeight + AGENDA_RUNWAY_PX
       : Math.max(0, viewportHeight)
     : 0;

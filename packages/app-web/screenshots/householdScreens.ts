@@ -17,8 +17,53 @@ export async function openExplorerDocument(
   await row.click();
 }
 
+// Each detail screen starts from a fresh root Explorer view (routed runs
+// reload `/app/explorer`; windowed runs open a new Explorer window).
+async function openExplorerFolder(
+  scope: Page | Locator,
+  folderName: string,
+  expectedChildTitle: string,
+): Promise<void> {
+  const page = "page" in scope ? scope.page() : scope;
+  const row = scope.locator(".explorer-item-row-button").filter({
+    has: page.locator(".explorer-item-name").getByText(folderName, {
+      exact: true,
+    }),
+  });
+  await expect(row).toHaveCount(1, { timeout: 20_000 });
+  await row.click();
+  await expect(
+    scope.locator(".explorer-item-row-button", { hasText: expectedChildTitle }),
+  ).toHaveCount(1, { timeout: 30_000 });
+}
+
+function photoAlbumScreen() {
+  const albumFolder = seedExpectations.photos.find(
+    (photo) => photo.folder,
+  )?.folder;
+  if (!albumFolder) {
+    throw new Error("Continuity has no family photo album folder.");
+  }
+  const albumPhotos = seedExpectations.photos.filter(
+    (photo) => photo.folder === albumFolder,
+  );
+  return async (scope: Page | Locator) => {
+    const first = albumPhotos[0];
+    if (!first) throw new Error("Family photo album has no photos.");
+    await openExplorerFolder(scope, albumFolder, first.title);
+    for (const photo of albumPhotos) {
+      await expect(
+        scope.locator(".explorer-item-row-button", { hasText: photo.title }),
+      ).toHaveCount(1, { timeout: 30_000 });
+    }
+  };
+}
+
 function photoDetail(expected: DocumentExpectation) {
   return async (scope: Page | Locator) => {
+    if (expected.folder) {
+      await openExplorerFolder(scope, expected.folder, expected.title);
+    }
     await openExplorerDocument(scope, expected.title);
     await assertImagesDecoded(
       scope.locator("img.file-document-media-preview"),
@@ -103,6 +148,10 @@ function trackerDetail(
 }
 
 export const HOUSEHOLD_SCREENS = [
+  {
+    name: "family-photo-album",
+    open: photoAlbumScreen(),
+  },
   ...seedExpectations.photos.map((expected, index) => ({
     name: `family-photo-${index + 1}`,
     open: photoDetail(expected),

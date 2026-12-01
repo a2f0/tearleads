@@ -46,6 +46,11 @@ export async function loadContinuityAssets(
     ...(spec.files ?? []).flatMap((file) =>
       file.attachments.map((attachment) => attachment.file),
     ),
+    ...(spec.folders ?? []).flatMap((folder) =>
+      (folder.files ?? []).flatMap((file) =>
+        file.attachments.map((attachment) => attachment.file),
+      ),
+    ),
   ]);
   const seedSha256 = seedDigest(seedBytes);
   const digests = [seedSha256];

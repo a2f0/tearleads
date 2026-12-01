@@ -15,7 +15,7 @@ async function fixture() {
   await mkdir(join(root, "tearleads"));
   const contents = {
     "seed.json": JSON.stringify({
-      schemaVersion: 5,
+      schemaVersion: 6,
       identitySeedPhrase: "fixture",
       contacts: [
         {
@@ -24,9 +24,22 @@ async function fixture() {
           avatar: { file: "photo.jpg", mimeType: "image/jpeg" },
         },
       ],
+      folders: [
+        {
+          name: "Family Photos",
+          files: [
+            {
+              kind: "image",
+              fields: { fileName: "Porch.jpg" },
+              attachments: [{ file: "album.jpg", mimeType: "image/jpeg" }],
+            },
+          ],
+        },
+      ],
     }),
     "expectations.json": "{}",
     "photo.jpg": "photo bytes",
+    "album.jpg": "album bytes",
   };
   const files: Array<{ path: string; bytes: number; sha256: string }> = [];
   for (const [name, bytes] of Object.entries(contents)) {

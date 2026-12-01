@@ -183,6 +183,10 @@ const baseConfig = {
       entry: ["src/**/*.test.ts"],
       project: ["src/**/*.ts"],
     },
+    "packages/metrics": {
+      entry: ["src/**/*.test.ts", "scripts/**/*.test.ts"],
+      project: ["src/**/*.ts", "scripts/**/*.ts"],
+    },
     "packages/performance": {
       entry: [
         "src/**/*.test.ts",
@@ -322,6 +326,14 @@ const productionConfig = {
     },
     "packages/loro": { project: productionProject },
     "packages/matrix-secrets": { project: productionProject },
+    "packages/metrics": {
+      entry: ["scripts/buildSite.ts!", "scripts/collectLines.ts!"],
+      project: [
+        ...productionProject,
+        "scripts/**/*.ts!",
+        "!scripts/**/*.test.ts",
+      ],
+    },
     "packages/performance": {
       entry: [
         "src/index.ts!",

@@ -6,12 +6,6 @@ import { localSchemaMigrations } from "./localSchemaMigrations";
 import { migrateLocalSchema } from "./migrateLocalSchema";
 
 const CREATED_AT = "2026-11-01T00:00:00.000Z";
-const VERSION_18_STEPS = localSchemaMigrations.filter(
-  ({ version }) => version < 19,
-);
-const VERSION_19_STEPS = localSchemaMigrations.filter(
-  ({ version }) => version < 20,
-);
 
 test("step 19 adds nullable icon to document_projection and keeps existing rows", async () => {
   const { close, execSql } = await createTestExecSql(
@@ -19,7 +13,7 @@ test("step 19 adds nullable icon to document_projection and keeps existing rows"
   );
   try {
     await migrateLocalSchema(execSql, {
-      migrations: VERSION_18_STEPS,
+      migrations: localSchemaMigrations.slice(0, 17),
     });
     const projection = documentProjectionTables.find(
       ({ name }) => name === "document_projection",
@@ -55,7 +49,7 @@ test("step 19 skips a database that never created document_projection", async ()
   );
   try {
     await migrateLocalSchema(execSql, {
-      migrations: VERSION_18_STEPS,
+      migrations: localSchemaMigrations.slice(0, 17),
     });
     expect((await migrateLocalSchema(execSql)).status).toBe("behind");
     await ensureSqlTables(execSql, documentProjectionTables);
@@ -64,13 +58,13 @@ test("step 19 skips a database that never created document_projection", async ()
   }
 });
 
-test("step 20 drops legacy single-column document_projection_container_idx and ensure creates widened index", async () => {
+test("step 21 drops legacy single-column document_projection_container_idx and ensure creates widened index", async () => {
   const { close, execSql } = await createTestExecSql(
     "local-schema-document-projection-container-idx",
   );
   try {
     await migrateLocalSchema(execSql, {
-      migrations: VERSION_19_STEPS,
+      migrations: localSchemaMigrations.slice(0, 19),
     });
     const projection = documentProjectionTables.find(
       ({ name }) => name === "document_projection",

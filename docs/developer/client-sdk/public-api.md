@@ -544,18 +544,27 @@ sensitive fields from indexed text and snippets.
 `tearleads.containerContents.ensureDocumentCalendarIndex(options?)` (and the
 lower-level `backfillDocumentCalendarIndex` / `ensureDocumentCalendarSchema`
 workflows) initializes the local SQLite calendar tables
-(`document_calendar_index` and `document_calendar_items`) and incrementally
-backfills hydrated documents whose projector definition supplies
-`extractCalendarItems` whenever `snapshot_end_version` or index version
-changes, single-flighting per database.
+(`document_calendar_index`, `document_calendar_items`, and the external-content
+FTS5 virtual tables `document_calendar_items_fts_word` and
+`document_calendar_items_fts_trigram`) and incrementally backfills hydrated
+documents whose projector definition supplies `extractCalendarItems` whenever
+`snapshot_end_version` or index version changes, single-flighting per database.
 `tearleads.containerContents.listCalendarSources(input)` (and
-`listLocalCalendarSources`) lists visible hydrated calendar documents, and
+`listLocalCalendarSources`) lists visible hydrated calendar documents,
 `tearleads.containerContents.queryCalendarItems(input)` (and
 `queryLocalCalendarItems`) queries non-repeating items and active recurring
-series overlapping `[rangeStart, rangeEnd]`, honoring the same Trash,
-ancestor-visibility, hidden-kind, and tombstone-hold rules as search. Pass
-`documentKinds` to scope `unhydratedDocumentCount` to calendar-capable kinds;
-when omitted, it counts all unhydrated visible documents in scope.
+series overlapping `[rangeStart, rangeEnd]`, and
+`tearleads.containerContents.searchCalendarItems(input)` (and
+`searchLocalCalendarItems`) runs hybrid `unicode61` + `trigram` FTS5 search
+across `title`, `location`, and `notes` for all dates, supporting
+`excludedSourceLocalIds` to hide calendar sources in SQL without dropping
+enabled vault overlays (`expiration`, `birthday`, `todo_due`) and returning
+`<mark>`-ready highlight segments (`CalendarSearchResultRow`,
+`SearchCalendarItemsInput`, `SearchCalendarItemsResult`). All three honor the
+same Trash, ancestor-visibility, hidden-kind, and tombstone-hold rules as
+document search. Pass `documentKinds` to scope `unhydratedDocumentCount` to
+calendar-capable kinds; when omitted, it counts all unhydrated visible documents
+in scope.
 
 Document projectors supply `extractCalendarItems` returning source metadata and
 items, normalized by `normalizeDocumentCalendarProjection` (also invoked by

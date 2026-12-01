@@ -1,5 +1,6 @@
 @import "../../document-types/calendar/CalendarDocument.css";
 @import "./CalendarViews.css";
+@import "./search/CalendarSearch.css";
 
 .calendar-app {
   display: flex;

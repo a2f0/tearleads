@@ -76,6 +76,61 @@ export interface SeedFolderNote extends SeedNote {
 
 export type SeedFolderAccess = "read" | "write";
 
+export type SeedCalendarColor =
+  | "blue"
+  | "green"
+  | "amber"
+  | "red"
+  | "purple"
+  | "teal"
+  | "pink"
+  | "slate";
+
+export type SeedCalendarRepeat =
+  | "daily"
+  | "weekdays"
+  | "weekly"
+  | "monthly"
+  | "yearly";
+
+/**
+ * A date resolved relative to the seed date so seeded calendars populate the
+ * current month without putting a real clock in Continuity's genesis output.
+ */
+export type SeedCalendarDateSpec =
+  | { readonly kind: "offsetDays"; readonly days: number }
+  | {
+      readonly kind: "monthDay";
+      readonly day: number;
+      readonly monthOffset?: number;
+    }
+  | {
+      readonly kind: "firstWeekdayOfMonth";
+      readonly weekday: 0 | 1 | 2 | 3 | 4 | 5 | 6;
+      readonly monthOffset?: number;
+    };
+
+export interface SeedCalendarEvent {
+  readonly title: string;
+  readonly start: SeedCalendarDateSpec;
+  readonly durationDays?: number;
+  readonly allDay?: boolean;
+  readonly startTime?: string;
+  readonly endTime?: string;
+  readonly location?: string;
+  readonly notes?: string;
+  readonly repeat?: SeedCalendarRepeat;
+  readonly repeatInterval?: number;
+}
+
+export interface SeedCalendar {
+  readonly name: string;
+  readonly description?: string;
+  readonly color: SeedCalendarColor;
+  readonly timeZone: string;
+  readonly events: readonly SeedCalendarEvent[];
+}
+
 /** A folder under the account root, opened to the dataset's groups. */
 export interface SeedFolder {
   readonly name: string;
@@ -85,10 +140,12 @@ export interface SeedFolder {
     readonly access: SeedFolderAccess;
   }[];
   readonly notes?: readonly SeedFolderNote[];
+  readonly files?: readonly SeedFile[];
+  readonly calendars?: readonly SeedCalendar[];
 }
 
 export interface SeedSpec {
-  readonly schemaVersion: 5;
+  readonly schemaVersion: 6;
   /**
    * Fixed BIP39 seed phrase of the account the screenshot run seeds and signs
    * in as. Its deterministic signing key makes the Contacts system slot,

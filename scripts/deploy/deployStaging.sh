@@ -9,12 +9,13 @@
 #   5. Terraform apply (edge stack: API, app, and demo hostnames)
 #   6. API verification over the public hostname
 #   7. Website deploy (build, Wrangler, independent domain Terraform)
+#   8. Metrics deploy (build, Wrangler, independent domain Terraform)
 #
 # The edge stack attaches hostnames to Workers that must already exist, so the
 # API and app Workers publish before it runs.
 #
 # Pass --skip-terraform when a caller already prepared storage, the database,
-# the edge hostnames, and the website domains; --skip-infra is its alias now
+# the edge hostnames, and the website and metrics domains; --skip-infra is its alias now
 # that no server exists.
 
 set -euo pipefail
@@ -89,8 +90,10 @@ fi
 step_timings_run "api-verify" "${REPO_ROOT}/packages/api/scripts/verifyApi.sh" staging
 if [[ "$SKIP_TERRAFORM" == true ]]; then
   step_timings_run "website" "${REPO_ROOT}/scripts/deploy/deployStagingWebsite.sh" --skip-terraform
+  step_timings_run "metrics" "${REPO_ROOT}/scripts/deploy/deployStagingMetrics.sh" --skip-terraform
 else
   step_timings_run "website" "${REPO_ROOT}/scripts/deploy/deployStagingWebsite.sh"
+  step_timings_run "metrics" "${REPO_ROOT}/scripts/deploy/deployStagingMetrics.sh"
 fi
 
 echo "=== Deployment finished ==="

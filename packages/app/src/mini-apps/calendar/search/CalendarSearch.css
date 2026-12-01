@@ -1,0 +1,72 @@
+.calendar-toolbar-search {
+  width: min(14rem, 100%);
+  min-width: 10rem;
+}
+
+.calendar-search-results {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  gap: var(--space-sm);
+  min-height: 0;
+  min-width: 0;
+}
+
+.calendar-search-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-xs);
+  padding-bottom: var(--space-xs);
+  border-bottom: var(--border);
+}
+
+.calendar-search-summary {
+  font-size: var(--font-size-xs);
+  opacity: var(--opacity-muted);
+}
+
+.calendar-search-body {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  min-height: 0;
+  overflow-y: auto;
+  padding-inline-end: var(--space-xs);
+}
+
+.calendar-search-row--relevance {
+  grid-template-columns: var(--space-xs) 9.5rem minmax(0, 1fr) auto;
+}
+
+.calendar-search-when {
+  display: grid;
+  gap: 0.1rem;
+}
+
+.calendar-search-when-date {
+  font-weight: 600;
+  color: inherit;
+}
+
+.calendar-search-snippet {
+  font-size: var(--font-size-xs);
+  opacity: var(--opacity-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+}
+
+.calendar-search-day--past .calendar-agenda-day-heading {
+  opacity: var(--opacity-muted);
+}
+
+.calendar-search-row mark {
+  padding: 0 0.1em;
+  border-radius: 2px;
+  background: var(--emphasis-surface);
+  color: var(--emphasis-text);
+}

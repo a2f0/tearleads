@@ -4,6 +4,7 @@ import {
   primaryKey,
   sqliteTable,
   text,
+  unique,
 } from "drizzle-orm/sqlite-core";
 import { defineSqlTableSchema, type SqlTableSchema } from "../sqlTableSchema";
 
@@ -36,10 +37,16 @@ export const documentCalendarIndex = sqliteTable(
  * Normalized calendar items projected from hydrated Loro documents (both
  * calendar events and virtual dates such as expirations, birthdays, and to-do
  * due dates).
+ *
+ * An explicit `INTEGER PRIMARY KEY` column (`calendar_item_rowid`) anchors both
+ * external-content FTS5 virtual tables (`document_calendar_items_fts_word` with
+ * `unicode61` and `document_calendar_items_fts_trigram` with `trigram`) so
+ * SQLite `VACUUM` never renumbers rowids under FTS5.
  */
 export const documentCalendarItems = sqliteTable(
   "document_calendar_items",
   {
+    calendarItemRowId: integer("calendar_item_rowid"),
     localId: text("local_id").notNull(),
     itemKey: text("item_key").notNull(),
     category: text("category").notNull(),
@@ -59,7 +66,8 @@ export const documentCalendarItems = sqliteTable(
     rowId: text("row_id"),
   },
   (table) => [
-    primaryKey({ columns: [table.localId, table.itemKey] }),
+    primaryKey({ columns: [table.calendarItemRowId] }),
+    unique().on(table.localId, table.itemKey),
     index("document_calendar_items_repeat_dates_idx").on(
       table.repeat,
       table.startDate,
@@ -74,8 +82,38 @@ export const documentCalendarItems = sqliteTable(
 
 export const DOCUMENT_CALENDAR_INDEX_TABLE = "document_calendar_index";
 export const DOCUMENT_CALENDAR_ITEMS_TABLE = "document_calendar_items";
+export const DOCUMENT_CALENDAR_ITEMS_FTS_WORD_TABLE =
+  "document_calendar_items_fts_word";
+export const DOCUMENT_CALENDAR_ITEMS_FTS_TRIGRAM_TABLE =
+  "document_calendar_items_fts_trigram";
+
+export const DOCUMENT_CALENDAR_ITEMS_FTS_TABLES = [
+  DOCUMENT_CALENDAR_ITEMS_FTS_WORD_TABLE,
+  DOCUMENT_CALENDAR_ITEMS_FTS_TRIGRAM_TABLE,
+] as const;
+
+export const DOCUMENT_CALENDAR_ITEMS_FTS_WORD_DDL = `CREATE VIRTUAL TABLE IF NOT EXISTS "${DOCUMENT_CALENDAR_ITEMS_FTS_WORD_TABLE}" USING fts5(
+  title,
+  location,
+  notes,
+  content='${DOCUMENT_CALENDAR_ITEMS_TABLE}',
+  content_rowid='calendar_item_rowid',
+  tokenize='unicode61 remove_diacritics 2'
+)`;
+
+export const DOCUMENT_CALENDAR_ITEMS_FTS_TRIGRAM_DDL = `CREATE VIRTUAL TABLE IF NOT EXISTS "${DOCUMENT_CALENDAR_ITEMS_FTS_TRIGRAM_TABLE}" USING fts5(
+  title,
+  location,
+  notes,
+  content='${DOCUMENT_CALENDAR_ITEMS_TABLE}',
+  content_rowid='calendar_item_rowid',
+  tokenize='trigram remove_diacritics 1'
+)`;
 
 export const documentCalendarTables: ReadonlyArray<SqlTableSchema> = [
   defineSqlTableSchema(documentCalendarIndex),
-  defineSqlTableSchema(documentCalendarItems),
+  {
+    ...defineSqlTableSchema(documentCalendarItems),
+    requiredColumns: ["calendar_item_rowid"],
+  },
 ];

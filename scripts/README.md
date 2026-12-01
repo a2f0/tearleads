@@ -66,6 +66,15 @@ see the
 [website deployment guide](../packages/website/README.md) for credentials and
 dry-run options.
 
+For metrics-only deployments, run
+[`./scripts/deploy/deployStagingMetrics.sh`](deploy/deployStagingMetrics.sh) or
+[`./scripts/deploy/deployProductionMetrics.sh`](deploy/deployProductionMetrics.sh).
+Both use the shared helper in
+[`packages/metrics/scripts/deployMetrics.sh`](../packages/metrics/scripts/deployMetrics.sh);
+see the
+[metrics deployment guide](../packages/metrics/README.md) for hostnames and
+options.
+
 Windows desktop releases use
 [`./scripts/release/windowsRelease.sh`](release/windowsRelease.sh) with
 `build staging` or `build production` to dispatch GitHub Actions.

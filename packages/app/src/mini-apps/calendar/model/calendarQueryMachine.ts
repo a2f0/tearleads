@@ -1,9 +1,5 @@
 import type { CalendarItemRow, CalendarSourceRow } from "@tearleads/client-sdk";
-
-export interface CalendarQueryRange {
-  readonly rangeEnd: string;
-  readonly rangeStart: string;
-}
+import type { CalendarVisibleRange } from "./calendarRange";
 
 /**
  * Request-id-tagged query state for loading calendar sources and items for the
@@ -12,7 +8,7 @@ export interface CalendarQueryRange {
 export type CalendarQueryState =
   | {
       readonly items: ReadonlyArray<CalendarItemRow>;
-      readonly loadedRange: CalendarQueryRange | null;
+      readonly loadedRange: CalendarVisibleRange | null;
       readonly requestId: number;
       readonly sources: ReadonlyArray<CalendarSourceRow>;
       readonly status: "loading";
@@ -20,16 +16,15 @@ export type CalendarQueryState =
     }
   | {
       readonly items: ReadonlyArray<CalendarItemRow>;
-      readonly loadedRange: CalendarQueryRange | null;
+      readonly loadedRange: CalendarVisibleRange | null;
       readonly requestId: number;
       readonly sources: ReadonlyArray<CalendarSourceRow>;
       readonly status: "ready";
       readonly unhydratedDocumentCount: number;
     }
   | {
-      readonly failedRange: CalendarQueryRange;
       readonly items: ReadonlyArray<CalendarItemRow>;
-      readonly loadedRange: CalendarQueryRange | null;
+      readonly loadedRange: CalendarVisibleRange | null;
       readonly message: string;
       readonly requestId: number;
       readonly sources: ReadonlyArray<CalendarSourceRow>;
@@ -40,7 +35,6 @@ export type CalendarQueryState =
 export type CalendarQueryEvent =
   | {
       readonly message: string;
-      readonly range: CalendarQueryRange;
       readonly requestId: number;
       readonly type: "fail";
     }
@@ -48,7 +42,7 @@ export type CalendarQueryEvent =
   | { readonly requestId: number; readonly type: "start" }
   | {
       readonly items: ReadonlyArray<CalendarItemRow>;
-      readonly range: CalendarQueryRange;
+      readonly range: CalendarVisibleRange;
       readonly requestId: number;
       readonly sources: ReadonlyArray<CalendarSourceRow>;
       readonly type: "succeed";
@@ -100,7 +94,6 @@ export function transitionCalendarQueryState(
     case "fail":
       if (event.requestId !== state.requestId) return state;
       return {
-        failedRange: event.range,
         items: state.items,
         loadedRange: state.loadedRange,
         message: event.message,

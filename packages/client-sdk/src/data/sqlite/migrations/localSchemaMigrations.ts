@@ -1,4 +1,5 @@
 import type { ExecSql } from "../sqlExec";
+import { migrateCalendarItemsRowId } from "./migrateCalendarItemRowId";
 
 export interface LocalSchemaMigrationContext {
   /**
@@ -438,6 +439,13 @@ export const localSchemaMigrations: ReadonlyArray<LocalSchemaMigration> = [
     version: 19,
   },
   {
+    // Anchor `document_calendar_items` with an explicit INTEGER PRIMARY KEY
+    // (`calendar_item_rowid`) so external-content FTS5 tables survive VACUUM.
+    name: "add_calendar_item_rowid",
+    up: migrateCalendarItemsRowId,
+    version: 20,
+  },
+  {
     // Drop the 1-column legacy index replaced by the 3-column
     // `document_projection_container_updated_idx` created on table ensure.
     name: "drop_legacy_document_projection_container_index",
@@ -448,7 +456,7 @@ export const localSchemaMigrations: ReadonlyArray<LocalSchemaMigration> = [
         );
       }
     },
-    version: 20,
+    version: 21,
   },
 ];
 

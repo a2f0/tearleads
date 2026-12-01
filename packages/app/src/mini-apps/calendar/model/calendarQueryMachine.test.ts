@@ -119,7 +119,6 @@ describe("calendarQueryMachine", () => {
     expect(
       transitionCalendarQueryState(query, {
         message: "stale error",
-        range: { rangeEnd: "2026-06-30", rangeStart: "2026-06-01" },
         requestId: 1,
         type: "fail",
       }),
@@ -144,17 +143,12 @@ describe("calendarQueryMachine", () => {
 
     const failed = transitionCalendarQueryState(ready, {
       message: "query failed",
-      range: { rangeEnd: "2026-07-31", rangeStart: "2026-07-01" },
       requestId: 2,
       type: "fail",
     });
     expect(failed.status).toBe("error");
     if (failed.status === "error") {
       expect(failed.message).toBe("query failed");
-      expect(failed.failedRange).toEqual({
-        rangeEnd: "2026-07-31",
-        rangeStart: "2026-07-01",
-      });
       expect(failed.loadedRange).toEqual({
         rangeEnd: "2026-06-30",
         rangeStart: "2026-06-01",

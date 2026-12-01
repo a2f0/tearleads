@@ -4,6 +4,7 @@ import type {
   DocumentCalendarCategory,
 } from "@tearleads/client-sdk";
 import {
+  type Dispatch,
   useCallback,
   useEffect,
   useMemo,
@@ -11,7 +12,6 @@ import {
   useRef,
   useState,
 } from "react";
-import { localTodayIso } from "../../../document-types/calendar/calendarRecurrence";
 import { useTearleadsRuntime } from "../../../providers/sdk/TearleadsProvider";
 import { useMiniAppBusActions } from "../../shared/bus/bus";
 import {
@@ -19,12 +19,14 @@ import {
   type ContainerSelectOption,
 } from "../../shared/containers/containerTreeModel";
 import { useVisibleSearchFolders } from "../../shared/search/useVisibleSearchFolders";
-import {
-  type CalendarAgendaState,
-  createInitialCalendarAgendaState,
-  resolveEffectiveRenderRange,
-  transitionCalendarAgendaState,
+import type {
+  CalendarAgendaEvent,
+  CalendarAgendaState,
 } from "../model/calendarAgendaMachine";
+import {
+  buildCalendarAgendaModel,
+  type CalendarAgendaModel,
+} from "../model/calendarAgendaModel";
 import {
   INITIAL_CALENDAR_MODAL_STATE,
   transitionCalendarModal,
@@ -34,13 +36,19 @@ import type {
   CalendarViewMode,
 } from "../model/calendarPreferences";
 import type { CalendarQueryState } from "../model/calendarQueryMachine";
+import { ALL_CALENDAR_DATES_RANGE } from "../model/calendarRange";
 import {
   buildCalendarDayEntries,
   computeCalendarVisibleRange,
   partitionCalendarSources,
 } from "../model/calendarViewModel";
+import { useCalendarSearch } from "../search/useCalendarSearch";
 import type { CalendarAgendaInfiniteBinding } from "./useCalendarAgendaScroll";
 import { useCalendarIndexBackfill } from "./useCalendarIndexBackfill";
+import {
+  useCalendarAgendaReducer,
+  useCalendarNavigationActions,
+} from "./useCalendarNavigation";
 import { useCalendarPreferences } from "./useCalendarPreferences";
 import { useCalendarDataQuery } from "./useCalendarQuery";
 
@@ -109,75 +117,26 @@ function buildActiveCategories(
   return categories;
 }
 
-function msUntilNextLocalMidnight(): number {
-  const now = new Date();
-  const nextMidnight = new Date(
-    now.getFullYear(),
-    now.getMonth(),
-    now.getDate() + 1,
-    0,
-    0,
-    1,
-  );
-  return Math.max(1000, nextMidnight.getTime() - now.getTime());
-}
-
-function useCalendarTodayIso(): string {
-  const [todayIso, setTodayIso] = useState<string>(() => localTodayIso());
-
-  useEffect(() => {
-    let timer: ReturnType<typeof setTimeout> | null = null;
-    const refresh = () => {
-      const next = localTodayIso();
-      setTodayIso((current) => (current === next ? current : next));
-    };
-    const scheduleMidnight = () => {
-      if (timer !== null) clearTimeout(timer);
-      timer = setTimeout(() => {
-        refresh();
-        scheduleMidnight();
-      }, msUntilNextLocalMidnight());
-    };
-    scheduleMidnight();
-    window.addEventListener("focus", refresh);
-    document.addEventListener("visibilitychange", refresh);
-    return () => {
-      if (timer !== null) clearTimeout(timer);
-      window.removeEventListener("focus", refresh);
-      document.removeEventListener("visibilitychange", refresh);
-    };
-  }, []);
-
-  return todayIso;
-}
-
-function useCalendarDerivedState(params: {
-  readonly currentOrganizationId: string | null;
+function useCalendarDayProjection(params: {
+  readonly agendaState: CalendarAgendaState;
   readonly hiddenCalendarIds: ReadonlyArray<string>;
-  readonly items: ReadonlyArray<
-    ReturnType<typeof useCalendarDataQuery>["items"][number]
-  >;
-  readonly nodesById: ReadonlyMap<string, ContainerNode>;
+  readonly items: CalendarQueryState["items"];
   readonly rangeEnd: string;
   readonly rangeStart: string;
   readonly sources: ReadonlyArray<CalendarSourceRow>;
-  readonly trashContainerIds: ReadonlyArray<string>;
+  readonly todayIso: string;
+  readonly view: CalendarViewMode;
 }) {
   const {
-    currentOrganizationId,
+    agendaState,
     hiddenCalendarIds,
     items,
-    nodesById,
     rangeEnd,
     rangeStart,
     sources,
-    trashContainerIds,
+    todayIso,
+    view,
   } = params;
-
-  const sourcesByLocalId = useMemo(
-    () => new Map(sources.map((source) => [source.localId, source])),
-    [sources],
-  );
   const hiddenCalendarSet = useMemo(
     () => new Set(hiddenCalendarIds),
     [hiddenCalendarIds],
@@ -194,15 +153,63 @@ function useCalendarDerivedState(params: {
     () => new Map(sources.map((source) => [source.localId, source.color])),
     [sources],
   );
+  const agendaModel = useMemo<CalendarAgendaModel | null>(
+    () =>
+      view === "agenda"
+        ? buildCalendarAgendaModel({
+            calendarColorByLocalId,
+            items: visibleItems,
+            todayIso,
+            windowCenterDate: agendaState.windowCenterDate,
+          })
+        : null,
+    [
+      agendaState.windowCenterDate,
+      calendarColorByLocalId,
+      todayIso,
+      view,
+      visibleItems,
+    ],
+  );
   const entriesByDay = useMemo(
     () =>
-      buildCalendarDayEntries({
-        calendarColorByLocalId,
-        items: visibleItems,
-        rangeEnd,
-        rangeStart,
-      }),
-    [calendarColorByLocalId, rangeEnd, rangeStart, visibleItems],
+      agendaModel
+        ? agendaModel.entriesByDay
+        : buildCalendarDayEntries({
+            calendarColorByLocalId,
+            items: visibleItems,
+            rangeEnd,
+            rangeStart,
+          }),
+    [agendaModel, calendarColorByLocalId, rangeEnd, rangeStart, visibleItems],
+  );
+  return {
+    agendaModel,
+    calendarColorByLocalId,
+    entriesByDay,
+    hiddenCalendarSet,
+  };
+}
+
+function useCalendarDerivedState(params: {
+  readonly agendaState: CalendarAgendaState;
+  readonly currentOrganizationId: string | null;
+  readonly hiddenCalendarIds: ReadonlyArray<string>;
+  readonly items: CalendarQueryState["items"];
+  readonly nodesById: ReadonlyMap<string, ContainerNode>;
+  readonly rangeEnd: string;
+  readonly rangeStart: string;
+  readonly sources: ReadonlyArray<CalendarSourceRow>;
+  readonly todayIso: string;
+  readonly trashContainerIds: ReadonlyArray<string>;
+  readonly view: CalendarViewMode;
+}) {
+  const { currentOrganizationId, nodesById, sources, trashContainerIds } =
+    params;
+  const projection = useCalendarDayProjection(params);
+  const sourcesByLocalId = useMemo(
+    () => new Map(sources.map((source) => [source.localId, source])),
+    [sources],
   );
   const { myCalendars, sharedCalendars } = useMemo(
     () => partitionCalendarSources(sources, currentOrganizationId),
@@ -223,9 +230,8 @@ function useCalendarDerivedState(params: {
   );
 
   return {
+    ...projection,
     defaultFolderId: writableFolders.defaultFolderId,
-    entriesByDay,
-    hiddenCalendarSet,
     myCalendars,
     sharedCalendars,
     sourcesByLocalId,
@@ -234,178 +240,115 @@ function useCalendarDerivedState(params: {
   };
 }
 
-function useCalendarNavigationState(
-  view: CalendarViewMode,
-  setViewPreference: (nextView: CalendarViewMode) => void,
-) {
-  const todayIso = useCalendarTodayIso();
-  const [agendaState, dispatchAgenda] = useReducer(
-    transitionCalendarAgendaState,
-    todayIso,
-    createInitialCalendarAgendaState,
-  );
-  const { anchorDate } = agendaState;
-  const goNext = useCallback(
-    () => dispatchAgenda({ delta: 1, type: "step", view }),
-    [view],
-  );
-  const goPrev = useCallback(
-    () => dispatchAgenda({ delta: -1, type: "step", view }),
-    [view],
-  );
-  const goToday = useCallback(
-    () => dispatchAgenda({ targetDate: localTodayIso(), type: "navigate" }),
-    [],
-  );
-  const selectDate = useCallback(
-    (dateIso: string) =>
-      dispatchAgenda({ targetDate: dateIso, type: "navigate" }),
-    [],
-  );
-  const setView = useCallback(
-    (nextView: CalendarViewMode) => {
-      if (nextView === "agenda" && view !== "agenda") {
-        dispatchAgenda({ type: "enter-agenda" });
-      }
-      setViewPreference(nextView);
-    },
-    [setViewPreference, view],
-  );
-  return {
-    agendaState,
-    anchorDate,
-    dispatchAgenda,
-    goNext,
-    goPrev,
-    goToday,
-    selectDate,
-    setView,
-    todayIso,
-  };
-}
+const EMPTY_AGENDA_DAYS: CalendarAgendaInfiniteBinding["days"] = [];
 
 function useAgendaInfiniteBinding(params: {
+  readonly agendaModel: CalendarAgendaModel | null;
   readonly agendaState: CalendarAgendaState;
-  readonly dispatchAgenda: ReturnType<
-    typeof useCalendarNavigationState
-  >["dispatchAgenda"];
+  readonly dispatchAgenda: Dispatch<CalendarAgendaEvent>;
   readonly queryState: CalendarQueryState;
 }): CalendarAgendaInfiniteBinding {
-  const { agendaState, dispatchAgenda, queryState } = params;
-  const queryFailedRange =
-    queryState.status === "error" ? queryState.failedRange : null;
+  const { agendaModel, agendaState, dispatchAgenda, queryState } = params;
+  const isAllEventsLoaded =
+    queryState.loadedRange !== null &&
+    queryState.loadedRange.rangeStart === ALL_CALENDAR_DATES_RANGE.rangeStart &&
+    queryState.loadedRange.rangeEnd === ALL_CALENDAR_DATES_RANGE.rangeEnd;
+  const days = agendaModel?.days ?? EMPTY_AGENDA_DAYS;
+  const hasEarlierDays = agendaModel?.hasEarlierDays ?? false;
+  const hasLaterDays = agendaModel?.hasLaterDays ?? false;
+
   return useMemo(
     () => ({
+      days,
       dispatchAgenda,
-      loadedRange: queryState.loadedRange,
-      queryFailedRange,
-      queryStatus: queryState.status,
+      hasEarlierDays,
+      hasLaterDays,
+      isAllEventsLoaded,
       state: agendaState,
     }),
     [
       agendaState,
+      days,
       dispatchAgenda,
-      queryFailedRange,
-      queryState.loadedRange,
-      queryState.status,
+      hasEarlierDays,
+      hasLaterDays,
+      isAllEventsLoaded,
     ],
   );
 }
 
-function useCalendarRangeData(params: {
+function useCalendarRangeQuery(params: {
+  readonly activeCategories: ReadonlyArray<DocumentCalendarCategory>;
+  readonly anchorDate: string;
   readonly folders: ReturnType<typeof useVisibleSearchFolders>;
-  readonly navigation: ReturnType<typeof useCalendarNavigationState>;
   readonly preferences: CalendarDisplayPreferences;
   readonly refreshRevision: number;
 }) {
-  const { folders, navigation, preferences, refreshRevision } = params;
-  const requestedRange = useMemo(
+  const {
+    activeCategories,
+    anchorDate,
+    folders,
+    preferences,
+    refreshRevision,
+  } = params;
+  const visibleRange = useMemo(
     () =>
-      preferences.view === "agenda"
-        ? {
-            rangeEnd: navigation.agendaState.rangeEnd,
-            rangeStart: navigation.agendaState.rangeStart,
-          }
-        : computeCalendarVisibleRange(
-            preferences.view,
-            navigation.anchorDate,
-            preferences.weekStartsOn,
-          ),
-    [
-      navigation.agendaState.rangeEnd,
-      navigation.agendaState.rangeStart,
-      navigation.anchorDate,
-      preferences.view,
-      preferences.weekStartsOn,
-    ],
+      computeCalendarVisibleRange(
+        preferences.view,
+        anchorDate,
+        preferences.weekStartsOn,
+      ),
+    [anchorDate, preferences.view, preferences.weekStartsOn],
   );
-  const activeCategories = useMemo(
-    () => buildActiveCategories(preferences.overlays),
-    [preferences.overlays],
-  );
-  const lastJumpIdRef = useRef(navigation.agendaState.jumpId);
-  const [errorRetryCount, setErrorRetryCount] = useState(0);
   const queryState = useCalendarDataQuery({
     categories: activeCategories,
     containersReady: folders.containersReady,
     currentOrganizationId: folders.currentOrganizationId,
     domainScope: folders.domainScope,
-    rangeEnd: requestedRange.rangeEnd,
-    rangeStart: requestedRange.rangeStart,
-    refreshRevision: refreshRevision + errorRetryCount,
+    rangeEnd: visibleRange.rangeEnd,
+    rangeStart: visibleRange.rangeStart,
+    refreshRevision,
     trashContainerIds: folders.trashContainerIds,
     visibleForeignSystemContainerNames:
       folders.visibleForeignSystemContainerNames,
     visibleSystemSlotList: folders.visibleSystemSlotList,
   });
-  useEffect(() => {
-    const currentJumpId = navigation.agendaState.jumpId;
-    if (lastJumpIdRef.current === currentJumpId) {
-      return;
-    }
-    lastJumpIdRef.current = currentJumpId;
-    if (queryState.status === "error") {
-      setErrorRetryCount((count) => count + 1);
-    }
-  }, [navigation.agendaState.jumpId, queryState.status]);
-  const visibleRange = useMemo(
-    () =>
-      resolveEffectiveRenderRange({
-        agendaState: navigation.agendaState,
-        loadedRange: queryState.loadedRange,
-        requestedRange,
-        view: preferences.view,
-      }),
-    [
-      navigation.agendaState,
-      preferences.view,
-      queryState.loadedRange,
-      requestedRange,
-    ],
-  );
-  const agendaInfinite = useAgendaInfiniteBinding({
-    agendaState: navigation.agendaState,
-    dispatchAgenda: navigation.dispatchAgenda,
-    queryState,
-  });
-
-  return { agendaInfinite, queryState, visibleRange };
+  return { queryState, visibleRange };
 }
 
-export function useCalendarController() {
-  const appData = useTearleadsRuntime();
-  const { openMiniApp } = useMiniAppBusActions();
-  const folders = useVisibleSearchFolders();
-  const { backfillState, refreshRevision } = useCalendarIndexBackfill();
+function useCalendarQueryErrorSync(params: {
+  readonly dispatchAgenda: Dispatch<CalendarAgendaEvent>;
+  readonly queryState: CalendarQueryState;
+}): void {
+  const { dispatchAgenda, queryState } = params;
+  const lastFailedRequestIdRef = useRef(0);
+  useEffect(() => {
+    if (
+      queryState.status === "error" &&
+      queryState.requestId !== lastFailedRequestIdRef.current
+    ) {
+      lastFailedRequestIdRef.current = queryState.requestId;
+      dispatchAgenda({ type: "query-failed" });
+    }
+  }, [dispatchAgenda, queryState.requestId, queryState.status]);
+}
 
-  const identityScope =
-    appData.crypto.signingFingerprint ?? appData.auth.userId ?? "local";
-  const prefActions = useCalendarPreferences(identityScope);
-  const { preferences } = prefActions;
-  const navigation = useCalendarNavigationState(
-    preferences.view,
-    prefActions.setView,
+function useCalendarOpenInExplorer() {
+  const { openMiniApp } = useMiniAppBusActions();
+  return useCallback(
+    (containerId: string, localId: string) => {
+      openMiniApp({
+        appId: "explorer",
+        pathSegments: ["containers", containerId, "documents", localId],
+      });
+    },
+    [openMiniApp],
   );
+}
+
+function useCalendarModalState(
+  sourcesByLocalId: ReadonlyMap<string, CalendarSourceRow>,
+) {
   const [modal, dispatchModal] = useReducer(
     transitionCalendarModal,
     INITIAL_CALENDAR_MODAL_STATE,
@@ -415,15 +358,50 @@ export function useCalendarController() {
     modalOpIdRef.current += 1;
     return modalOpIdRef.current;
   }, []);
+  useEffect(() => {
+    dispatchModal({ sourcesByLocalId, type: "sources-changed" });
+  }, [sourcesByLocalId]);
+  return { dispatchModal, modal, nextModalOpId };
+}
 
-  const { agendaInfinite, queryState, visibleRange } = useCalendarRangeData({
+export function useCalendarController() {
+  const appData = useTearleadsRuntime();
+  const openDocumentInExplorer = useCalendarOpenInExplorer();
+  const folders = useVisibleSearchFolders();
+  const { backfillState, refreshRevision } = useCalendarIndexBackfill();
+  const [retryNonce, setRetryNonce] = useState(0);
+  const bumpRetryNonce = useCallback(() => setRetryNonce((n) => n + 1), []);
+  const identityScope =
+    appData.crypto.signingFingerprint ?? appData.auth.userId ?? "local";
+  const { setView: setViewPreference, ...restPrefActions } =
+    useCalendarPreferences(identityScope);
+  const { preferences } = restPrefActions;
+  const agenda = useCalendarAgendaReducer();
+  const activeCategories = useMemo(
+    () => buildActiveCategories(preferences.overlays),
+    [preferences.overlays],
+  );
+
+  const { queryState, visibleRange } = useCalendarRangeQuery({
+    activeCategories,
+    anchorDate: agenda.anchorDate,
     folders,
-    navigation,
     preferences,
-    refreshRevision,
+    refreshRevision: refreshRevision + retryNonce,
   });
-
-  const derived = useCalendarDerivedState({
+  useCalendarQueryErrorSync({
+    dispatchAgenda: agenda.dispatchAgenda,
+    queryState,
+  });
+  const navActions = useCalendarNavigationActions({
+    dispatchAgenda: agenda.dispatchAgenda,
+    isQueryError: queryState.status === "error",
+    onRetryQuery: bumpRetryNonce,
+    setViewPreference,
+    view: preferences.view,
+  });
+  const { agendaModel, ...derived } = useCalendarDerivedState({
+    agendaState: agenda.agendaState,
     currentOrganizationId: folders.currentOrganizationId,
     hiddenCalendarIds: preferences.hiddenCalendarIds,
     items: queryState.items,
@@ -431,37 +409,43 @@ export function useCalendarController() {
     rangeEnd: visibleRange.rangeEnd,
     rangeStart: visibleRange.rangeStart,
     sources: queryState.sources,
+    todayIso: agenda.todayIso,
     trashContainerIds: folders.trashContainerIds,
+    view: preferences.view,
   });
-
-  useEffect(() => {
-    dispatchModal({
-      sourcesByLocalId: derived.sourcesByLocalId,
-      type: "sources-changed",
-    });
-  }, [derived.sourcesByLocalId]);
-
-  const openDocumentInExplorer = useCallback(
-    (containerId: string, localId: string) => {
-      openMiniApp({
-        appId: "explorer",
-        pathSegments: ["containers", containerId, "documents", localId],
-      });
-    },
-    [openMiniApp],
-  );
+  const modalState = useCalendarModalState(derived.sourcesByLocalId);
+  const agendaInfinite = useAgendaInfiniteBinding({
+    agendaModel,
+    agendaState: agenda.agendaState,
+    dispatchAgenda: agenda.dispatchAgenda,
+    queryState,
+  });
+  const search = useCalendarSearch({
+    calendarColorByLocalId: derived.calendarColorByLocalId,
+    categories: activeCategories,
+    containersReady: folders.containersReady,
+    currentOrganizationId: folders.currentOrganizationId,
+    domainScope: folders.domainScope,
+    hiddenCalendarIds: preferences.hiddenCalendarIds,
+    refreshRevision,
+    todayIso: agenda.todayIso,
+    trashContainerIds: folders.trashContainerIds,
+    visibleForeignSystemContainerNames:
+      folders.visibleForeignSystemContainerNames,
+    visibleSystemSlotList: folders.visibleSystemSlotList,
+  });
 
   return {
     ...derived,
-    ...prefActions,
-    ...navigation,
+    ...restPrefActions,
+    ...agenda,
+    ...navActions,
+    ...modalState,
     agendaInfinite,
     backfillState,
-    dispatchModal,
-    modal,
-    nextModalOpId,
     openDocumentInExplorer,
     queryState,
+    search,
     visibleRange,
   };
 }

@@ -1,4 +1,5 @@
 import {
+  type CalendarQueryScope,
   type DocumentCalendarCategory,
   isDatabaseUnavailableError,
 } from "@tearleads/client-sdk";
@@ -15,7 +16,7 @@ import {
   transitionCalendarQueryState,
 } from "../model/calendarQueryMachine";
 
-const APP_CALENDAR_DOCUMENT_KINDS: ReadonlyArray<string> =
+export const APP_CALENDAR_DOCUMENT_KINDS: ReadonlyArray<string> =
   APP_DOCUMENT_PROJECTOR_DEFINITIONS.filter(
     (definition) => definition.extractCalendarItems !== undefined,
   ).map((definition) => definition.kind);
@@ -61,13 +62,15 @@ function runCalendarRangeQuery(input: {
     visibleForeignSystemContainerNames,
     visibleSystemSlotList,
   } = input;
+  const scope: CalendarQueryScope = {
+    includeTrash: false,
+    kind: "global",
+    trashContainerIds,
+  };
   const shared = {
     currentOrganizationId,
     documentKinds: APP_CALENDAR_DOCUMENT_KINDS,
-    scope: {
-      excludedContainerIds: trashContainerIds,
-      kind: "global" as const,
-    },
+    scope,
     visibleForeignSystemContainerNames,
     visibleSystemSlots: visibleSystemSlotList,
   };
@@ -101,7 +104,6 @@ function runCalendarRangeQuery(input: {
       logError("Calendar: failed to query calendar data.", error);
       dispatchQuery({
         message: unknownErrorMessage(error),
-        range: requestedRange,
         requestId,
         type: "fail",
       });
@@ -136,7 +138,7 @@ export function useCalendarDataQuery(params: CalendarDataQueryParams) {
   const lastScopeRef = useRef(domainScope);
 
   useEffect(() => {
-    // Re-run whenever persisted document projections or error retries bump the revision.
+    // Re-run whenever persisted document projections or explicit retries advance.
     void refreshRevision;
     let cancelled = false;
     const scopeChanged = lastScopeRef.current !== domainScope;
