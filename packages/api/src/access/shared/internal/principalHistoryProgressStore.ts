@@ -45,6 +45,8 @@ function progressScopeCacheKey(input: PrincipalHistoryProgressScope): string {
   ]);
 }
 
+// Callers pass `head.version` as `throughVersion`; if a bounded historical read
+// misses on a cold cache, a later head read overwrites it in one round trip.
 function rememberCachedProgress(
   scope: PrincipalHistoryProgressScope,
   version: number,

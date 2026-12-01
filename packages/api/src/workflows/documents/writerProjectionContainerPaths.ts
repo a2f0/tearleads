@@ -4,13 +4,11 @@ import type { ContainerKeyingPathResponse } from "@tearleads/validators/response
 import {
   type ContainerWriterProjectionContext,
   ContainerWriterProjectionError,
-  resolveContainerReaderKeyingPathWithPolicies,
+  resolveContainerReaderKeyingPath,
 } from "../containers/writerProjection";
-import { ExecutorVerifiedPrincipalPolicies } from "../principals/projectionPolicyEvidence";
 
 interface AuthorizingContainerPathCandidates {
   readonly paths: ContainerKeyingPathResponse[];
-  readonly verifiedPolicies: ExecutorVerifiedPrincipalPolicies;
 }
 
 export async function resolveAuthorizingContainerPathCandidates(input: {
@@ -22,11 +20,11 @@ export async function resolveAuthorizingContainerPathCandidates(input: {
   const results = await gatherWithExecutor(
     input.executor,
     input.containerIds,
-    async (containerId) => {
+    async (containerId): Promise<ContainerKeyingPathResponse | null> => {
       try {
         // Document sync also uses this projection for read-only pulls. Mutations
         // still verify write access before accepting document updates.
-        return await resolveContainerReaderKeyingPathWithPolicies({
+        return await resolveContainerReaderKeyingPath({
           containerId,
           context: input.context,
           executor: input.executor,
@@ -44,18 +42,9 @@ export async function resolveAuthorizingContainerPathCandidates(input: {
     },
   );
 
-  const paths: ContainerKeyingPathResponse[] = [];
-  const policyGroups: ExecutorVerifiedPrincipalPolicies[] = [];
-  for (const projection of results) {
-    if (!projection) continue;
-    paths.push(projection.keyingPath);
-    policyGroups.push(projection.verifiedPolicies);
-  }
   return {
-    paths,
-    verifiedPolicies: ExecutorVerifiedPrincipalPolicies.merge(
-      input.executor,
-      policyGroups,
+    paths: results.flatMap((projection) =>
+      projection === null ? [] : [projection],
     ),
   };
 }

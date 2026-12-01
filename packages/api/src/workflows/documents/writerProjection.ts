@@ -94,7 +94,7 @@ async function resolveAuthorizingContainerPaths(input: {
     throw new DocumentWriterProjectionError("Forbidden", 403);
   }
 
-  return candidates;
+  return candidates.paths;
 }
 
 async function resolveDocumentWriterProjection(input: {
@@ -123,7 +123,7 @@ async function resolveDocumentWriterProjection(input: {
   let documentKekTargets: Awaited<
     ReturnType<typeof resolveCurrentDocumentKekTargets>
   >;
-  let authorizingCandidates: Awaited<
+  let authorizingContainerPaths: Awaited<
     ReturnType<typeof resolveAuthorizingContainerPaths>
   >;
   try {
@@ -135,7 +135,7 @@ async function resolveDocumentWriterProjection(input: {
       input.executor,
       true,
     );
-    authorizingCandidates = await resolveAuthorizingContainerPaths({
+    authorizingContainerPaths = await resolveAuthorizingContainerPaths({
       containerIds: documentState.linkedContainerIds,
       context: containerProjectionContext,
       executor: input.executor,
@@ -154,7 +154,6 @@ async function resolveDocumentWriterProjection(input: {
     }
     throw error;
   }
-  const authorizingContainerPaths = authorizingCandidates.paths;
   const contentKeyBundle = await loadWriterProjectionContentKey(
     input.executor,
     input.documentId,
@@ -188,7 +187,6 @@ async function resolveDocumentWriterProjection(input: {
       documentManifest,
       ...verificationMaterial,
       authorizingContainerPaths,
-      verifiedPolicies: authorizingCandidates.verifiedPolicies,
     }),
   };
 }

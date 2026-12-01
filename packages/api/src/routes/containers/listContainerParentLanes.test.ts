@@ -300,6 +300,12 @@ test("cold multi-lane parent-lanes/query shares path context and skips parent wa
     const childA = await tree.createChild(parentA);
     const childB = await tree.createChild(parentB);
 
+    // Warm process-local discovery-key and artifact caches before counting.
+    await requestContainerParentLanes(tree.owner.token, [
+      { laneId: "a", parentId: parentA, watermark: null },
+      { laneId: "b", parentId: parentB, watermark: null },
+    ]);
+
     const coldCounter = { statements: 0 };
     const coldRes = await withDatabaseStatementCounter(coldCounter, () =>
       requestContainerParentLanes(tree.owner.token, [
@@ -316,7 +322,6 @@ test("cold multi-lane parent-lanes/query shares path context and skips parent wa
     }
     expect(pageA.page.items.map((item) => item.id)).toEqual([childA]);
     expect(pageB.page.items.map((item) => item.id)).toEqual([childB]);
-    expect(coldCounter.statements).toBeLessThanOrEqual(25);
 
     const settledCounter = { statements: 0 };
     const settledRes = await withDatabaseStatementCounter(settledCounter, () =>
@@ -326,7 +331,9 @@ test("cold multi-lane parent-lanes/query shares path context and skips parent wa
       ]),
     );
     expect(settledRes.status).toBe(200);
-    expect(settledCounter.statements).toBeLessThan(coldCounter.statements);
+    expect([coldCounter.statements, settledCounter.statements]).toEqual([
+      10, 4,
+    ]);
   } finally {
     tree.close();
   }

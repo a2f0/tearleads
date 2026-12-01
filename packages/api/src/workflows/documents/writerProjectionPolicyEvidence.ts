@@ -1,9 +1,6 @@
 import type { DatabaseSession } from "@tearleads/api-shared/postgres";
 import type { DocumentWriterProjectionResponse } from "@tearleads/validators/response";
-import {
-  type ExecutorVerifiedPrincipalPolicies,
-  loadProjectionPolicyEvidence,
-} from "../principals/projectionPolicyEvidence";
+import { loadProjectionPolicyEvidence } from "../principals/projectionPolicyEvidence";
 import { PrincipalPolicyError } from "../principals/shared";
 import { DocumentWriterProjectionError } from "./writerProjectionError";
 
@@ -20,7 +17,6 @@ export async function loadDocumentProjectionPolicyEvidence(
     organizationId: string;
     documentId: string;
     userId: string;
-    verifiedPolicies?: ExecutorVerifiedPrincipalPolicies;
   },
 ) {
   try {
@@ -44,7 +40,6 @@ export async function loadDocumentProjectionPolicyEvidence(
           ),
         ]),
       ],
-      verifiedPolicies: input.verifiedPolicies,
     });
   } catch (error) {
     if (error instanceof PrincipalPolicyError)

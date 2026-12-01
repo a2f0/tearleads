@@ -15,10 +15,7 @@ import {
 } from "@tearleads/validators/response";
 import { uniqueSortedStrings } from "../../utils/array";
 import { runPrincipalHistoryTransaction } from "../principals/principalHistoryTransaction";
-import {
-  ExecutorVerifiedPrincipalPolicies,
-  loadProjectionPolicyEvidence,
-} from "../principals/projectionPolicyEvidence";
+import { loadProjectionPolicyEvidence } from "../principals/projectionPolicyEvidence";
 import { PrincipalPolicyError } from "../principals/shared";
 import {
   asContainerWriterProjectionError,
@@ -63,10 +60,7 @@ async function resolveContainerProjectionWithAccess(input: {
   readonly executor: DatabaseSession;
   readonly minimumAccessLevel: ContainerAccessLevel;
   readonly userId: string;
-}): Promise<{
-  readonly keyingPath: ContainerKeyingPathResponse;
-  readonly principalPolicies: readonly PrincipalPolicyAuthorization[];
-}> {
+}): Promise<ContainerKeyingPathResponse> {
   const context =
     input.context ?? createContainerWriterProjectionContext(input.executor);
   const access = await resolveContainerAccessProjection({
@@ -113,46 +107,29 @@ async function resolveContainerProjectionWithAccess(input: {
   }
 
   return {
-    keyingPath: {
-      containerId: input.containerId,
-      organizationId: targetManifest.state.organizationId,
-      path: access.path,
-      containerKeks,
-    },
-    principalPolicies: access.principalPolicies,
+    containerId: input.containerId,
+    organizationId: targetManifest.state.organizationId,
+    path: access.path,
+    containerKeks,
   };
 }
 
-export async function resolveContainerReaderKeyingPathWithPolicies(input: {
+export async function resolveContainerReaderKeyingPath(input: {
   readonly context?: ContainerWriterProjectionContext;
   readonly containerId: string;
   readonly executor: DatabaseSession;
   readonly userId: string;
-}): Promise<{
-  readonly keyingPath: ContainerKeyingPathResponse;
-  readonly verifiedPolicies: ExecutorVerifiedPrincipalPolicies;
-}> {
-  const { keyingPath, principalPolicies } =
-    await resolveContainerProjectionWithAccess({
-      ...input,
-      minimumAccessLevel: "read",
-    });
-  return {
-    keyingPath,
-    verifiedPolicies: ExecutorVerifiedPrincipalPolicies.fromAccessVerification(
-      input.executor,
-      principalPolicies,
-    ),
-  };
+}): Promise<ContainerKeyingPathResponse> {
+  return resolveContainerProjectionWithAccess({
+    ...input,
+    minimumAccessLevel: "read",
+  });
 }
 
 async function resolveContainerReaderProjection(
-  input: Parameters<typeof resolveContainerReaderKeyingPathWithPolicies>[0],
+  input: Parameters<typeof resolveContainerReaderKeyingPath>[0],
 ): Promise<ContainerWriterProjectionResponse> {
-  const context =
-    input.context ?? createContainerWriterProjectionContext(input.executor);
-  const { keyingPath: path, verifiedPolicies } =
-    await resolveContainerReaderKeyingPathWithPolicies({ ...input, context });
+  const path = await resolveContainerReaderKeyingPath(input);
   try {
     return {
       ...path,
@@ -168,7 +145,6 @@ async function resolveContainerReaderProjection(
           ...path.path,
           ...path.containerKeks.flatMap((kek) => kek.containerManifestHistory),
         ],
-        verifiedPolicies,
       }),
     };
   } catch (error) {

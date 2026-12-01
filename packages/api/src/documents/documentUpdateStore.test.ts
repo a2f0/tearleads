@@ -10,6 +10,7 @@ import {
   importUpdates,
 } from "@tearleads/loro";
 import { asc, eq } from "drizzle-orm";
+import { countDocumentUpdatesThrough } from "./documentUpdateCount";
 import { insertDocumentUpdateSpans } from "./documentUpdateSpans";
 import {
   DocumentUpdateReadError,
@@ -184,7 +185,10 @@ test("document update pages retain their upper bound across concurrent writes", 
   expect(await readDocumentUpdateUpperBound(db, documentId)).toEqual({
     id: secondId,
     sequence: upperBoundSequence,
-    updateCount: 2,
+    updateCount: await countDocumentUpdatesThrough(db, {
+      documentId,
+      sequence: upperBoundSequence,
+    }),
   });
   const firstPage = await listMissingDocumentUpdatePage(db, {
     afterSequence: 0,
@@ -208,6 +212,14 @@ test("document update pages retain their upper bound across concurrent writes", 
     partialEndVersionVector: third.partialEndVersionVector,
     partialStartVersionVector: third.partialStartVersionVector,
   });
+
+  const afterThird = await readDocumentUpdateUpperBound(db, documentId);
+  expect(afterThird?.updateCount).toBe(
+    await countDocumentUpdatesThrough(db, {
+      documentId,
+      sequence: afterThird?.sequence ?? 0,
+    }),
+  );
 
   const secondPage = await listMissingDocumentUpdatePage(db, {
     afterSequence: firstPage.lastSequence,

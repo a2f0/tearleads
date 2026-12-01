@@ -96,20 +96,7 @@ test("read-only sync rejects mismatched signer fingerprint and outgoing updates 
         request: signedWrite.request,
         signingAuthority: { kind: "readOnly" },
         userId: owner.userId,
-        writeAuthorization: {
-          authorizingContainerPaths: [],
-          documentKekTargets: {
-            epoch: 1,
-            linkSetEpoch: 1,
-            linkSetManifestHash:
-              signedWrite.request.expectedLinkSetManifestHash,
-            organizationId,
-            targetHash: signedWrite.request.expectedTargetHash,
-            targets: [],
-          } as never,
-          documentManifest: {} as never,
-          principalPolicies: [],
-        },
+        writeAuthorization: null,
       }),
     ),
   ).rejects.toMatchObject({

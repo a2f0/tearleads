@@ -15,6 +15,7 @@ import {
   type StoredPrincipalState,
 } from "../../access/read/principalStateStore";
 import { principalHistoryHead } from "./principalHistoryRecords";
+import { memoizedTransactionPrincipalPolicies } from "./principalPolicyProjection";
 import { loadPrincipalPolicySelections } from "./principalPolicySelections";
 import { loadProjectionDirectoryBindings } from "./projectionDirectoryBindings";
 import {
@@ -70,49 +71,6 @@ async function loadBindingPayloads(
       payload: toPrincipalStatePayloadResponse(payload),
     };
   });
-}
-
-const executorVerifiedPoliciesBrand: unique symbol = Symbol(
-  "ExecutorVerifiedPrincipalPolicies",
-);
-
-/**
- * Opaque witness binding cryptographically verified `PrincipalPolicyAuthorization`
- * values to the exact `DatabaseSession` that verified them against live heads.
- */
-export class ExecutorVerifiedPrincipalPolicies {
-  readonly [executorVerifiedPoliciesBrand] = true;
-
-  private constructor(
-    readonly executor: DatabaseSession,
-    readonly policies: readonly PrincipalPolicyAuthorization[],
-  ) {}
-
-  static fromAccessVerification(
-    executor: DatabaseSession,
-    policies: readonly PrincipalPolicyAuthorization[],
-  ): ExecutorVerifiedPrincipalPolicies {
-    return new ExecutorVerifiedPrincipalPolicies(executor, policies);
-  }
-
-  static merge(
-    executor: DatabaseSession,
-    groups: readonly ExecutorVerifiedPrincipalPolicies[],
-  ): ExecutorVerifiedPrincipalPolicies {
-    const byReference = new Map<string, PrincipalPolicyAuthorization>();
-    for (const group of groups) {
-      if (group.executor !== executor) continue;
-      for (const policy of group.policies) {
-        byReference.set(
-          `${policy.principalType}:${policy.principalId}:${policy.version}:${policy.stateHash}`,
-          policy,
-        );
-      }
-    }
-    return new ExecutorVerifiedPrincipalPolicies(executor, [
-      ...byReference.values(),
-    ]);
-  }
 }
 
 function policyExactHeadMatches(
@@ -176,7 +134,6 @@ export async function loadProjectionPolicyEvidence(input: {
   readonly executor: DatabaseSession;
   readonly scope: ProjectionPolicyHistoryScope;
   readonly bundles: readonly AccessManifestBundleWireResponse[];
-  readonly verifiedPolicies?: ExecutorVerifiedPrincipalPolicies | undefined;
 }): Promise<ProjectionPolicyEvidenceResponse> {
   const { organizationId } = input.scope;
   const references = projectionPolicyReferences(input.bundles, organizationId);
@@ -214,9 +171,7 @@ export async function loadProjectionPolicyEvidence(input: {
   ];
   const { accepted, remaining } = partitionVerifiedPrincipalReferences(
     required,
-    input.verifiedPolicies?.executor === input.executor
-      ? input.verifiedPolicies.policies
-      : [],
+    memoizedTransactionPrincipalPolicies(input.executor),
   );
   const selections: PrincipalPolicyAuthorization[] = [
     ...accepted,

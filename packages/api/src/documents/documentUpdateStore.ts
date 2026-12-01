@@ -198,7 +198,6 @@ async function listMissingDocumentUpdateCandidates(
     ${limit}
   `);
   const candidates: MissingDocumentUpdateCandidate[] = [];
-
   for (const row of result.rows) {
     const candidate = missingDocumentUpdateCandidateSchema.safeParse(row);
     if (!candidate.success) {
@@ -211,6 +210,7 @@ async function listMissingDocumentUpdateCandidates(
   return candidates;
 }
 
+/** Freeze upper-bound id, sequence, and trigger-maintained `documents.update_count` in one MVCC snapshot. */
 export async function readDocumentUpdateUpperBound(
   executor: DatabaseSession,
   documentId: string,
@@ -219,20 +219,17 @@ export async function readDocumentUpdateUpperBound(
     .select({
       id: documentUpdates.id,
       sequence: documentUpdates.sequence,
-      updateCount: sql<number | null>`(
-        select ${documents.updateCount}
-        from ${documents}
-        where ${documents.id} = ${documentUpdates.documentId}
-      )`,
+      updateCount: sql<
+        number | null
+      >`(select ${documents.updateCount} from ${documents} where ${documents.id} = ${documentUpdates.documentId})`,
     })
     .from(documentUpdates)
     .where(eq(documentUpdates.documentId, documentId))
     .orderBy(desc(documentUpdates.sequence))
     .limit(1);
   if (!row) return null;
-  if (!Number.isSafeInteger(row.sequence) || row.sequence < 1) {
+  if (!Number.isSafeInteger(row.sequence) || row.sequence < 1)
     throw new Error("Invalid document update sequence upper bound");
-  }
   return {
     id: row.id,
     sequence: row.sequence,
@@ -421,6 +418,7 @@ export async function listMissingDocumentUpdatePage(
   await assertMinLsnSatisfied(executor, input.minLsn);
   if (input.afterSequence >= input.upperBoundSequence) {
     assertValidClientFrontier(input.localVersionVector);
+    // `hasMore: false` needs no `lastUpdateId`; inverted cursors fail earlier.
     return {
       hasMore: false,
       lastUpdateId: null,

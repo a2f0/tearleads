@@ -36,9 +36,10 @@ function toPathRowsWithBundles(
         bundle = toStoredAccessManifestBundle(manifest, event);
         memo?.set(bundle.manifestHash, bundle);
       }
-    } catch {
-      // Unreadable bundles are never memoized; preserve the walk's error
-      // ordering and per-container failure mapping.
+    } catch (error) {
+      if (!(error instanceof Error)) throw error;
+      // Malformed stored JSON/version rows are never memoized (matching
+      // `rememberInsertedAccessManifestBundle`); the walk maps them to 409.
     }
     return { container, bundle };
   });

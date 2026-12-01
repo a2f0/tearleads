@@ -11,12 +11,9 @@ import { bootstrapRoot } from "../../../test/helpers/keyingWriterProjectionKit";
 import { getDefaultOrganizationId } from "../../../test/helpers/organizationMembership";
 import { registerAndAuthenticateUsers } from "../../../test/helpers/principalPolicyReadFixtures";
 import { recoverRegisteredRootKek } from "../../../test/helpers/registeredRootKek";
-import { resolveContainerReaderKeyingPathWithPolicies } from "../containers/writerProjection";
+import { resolveContainerReaderKeyingPath } from "../containers/writerProjection";
 import * as directories from "./projectionDirectoryBindings";
-import {
-  ExecutorVerifiedPrincipalPolicies,
-  loadProjectionPolicyEvidence,
-} from "./projectionPolicyEvidence";
+import { loadProjectionPolicyEvidence } from "./projectionPolicyEvidence";
 
 test("projection evidence rejects foreign manifests and missing group bindings", async () => {
   const owner = createTestUser();
@@ -69,7 +66,7 @@ test("projection evidence rejects foreign manifests and missing group bindings",
   ).toBeGreaterThan(0);
 });
 
-test("projection evidence reuses matching live policies and rejects superseded or forged policies", async () => {
+test("projection evidence reuses matching policies only within the same transaction and produces identical output", async () => {
   const owner = createTestUser();
   await registerAndAuthenticateUsers(owner);
   const organizationId = await getDefaultOrganizationId(owner.userId);
@@ -80,13 +77,6 @@ test("projection evidence reuses matching live policies and rejects superseded o
   const rootBundle = root.bundle;
   if (!isAccessManifestBundleWireResponse(rootBundle))
     throw new Error("Invalid fixture bundle");
-
-  const { verifiedPolicies } =
-    await resolveContainerReaderKeyingPathWithPolicies({
-      containerId: root.kekState.containerId,
-      executor: db,
-      userId: owner.userId,
-    });
   const scope = {
     organizationId,
     objectKind: "container" as const,
@@ -94,91 +84,78 @@ test("projection evidence reuses matching live policies and rejects superseded o
     userId: owner.userId,
   };
 
+  // Warm process-local caches so statement comparison isolates selection reuse.
+  await loadProjectionPolicyEvidence({
+    executor: db,
+    scope,
+    bundles: [rootBundle],
+  });
+
   const uncachedCounter = { statements: 0 };
-  const uncached = await withDatabaseStatementCounter(uncachedCounter, () =>
-    loadProjectionPolicyEvidence({
-      executor: db,
-      scope,
-      bundles: [rootBundle],
-    }),
+  const uncached = await db.transaction((tx) =>
+    withDatabaseStatementCounter(uncachedCounter, () =>
+      loadProjectionPolicyEvidence({
+        executor: tx,
+        scope,
+        bundles: [rootBundle],
+      }),
+    ),
   );
+
   const reusedCounter = { statements: 0 };
-  const reused = await withDatabaseStatementCounter(reusedCounter, () =>
-    loadProjectionPolicyEvidence({
-      executor: db,
-      scope,
-      bundles: [rootBundle],
-      verifiedPolicies,
-    }),
-  );
+  const reused = await db.transaction(async (tx) => {
+    await resolveContainerReaderKeyingPath({
+      containerId: root.kekState.containerId,
+      executor: tx,
+      userId: owner.userId,
+    });
+    return withDatabaseStatementCounter(reusedCounter, () =>
+      loadProjectionPolicyEvidence({
+        executor: tx,
+        scope,
+        bundles: [rootBundle],
+      }),
+    );
+  });
   expect(reusedCounter.statements).toBeLessThan(uncachedCounter.statements);
-  expect(reused.groups.map((g) => g.head)).toEqual(
-    uncached.groups.map((g) => g.head),
-  );
+  expect(reused).toEqual(uncached);
 
-  // Tamper the stored group policy signature in DB, and pass either a witness
-  // minted on a different executor or a superseded policy carrying retainedHistory:
-  // neither may bypass DB verification for that group.
-  const groupPolicy = verifiedPolicies.policies.find(
-    (policy) => policy.principalType === "group",
-  );
-  if (!groupPolicy) throw new Error("Expected a group policy");
-
+  // Root-executor calls never share or retain the per-transaction policy memo:
+  // tampering a group signature after a root access walk still fails closed.
+  await resolveContainerReaderKeyingPath({
+    containerId: root.kekState.containerId,
+    executor: db,
+    userId: owner.userId,
+  });
+  const groupHead = uncached.groups[0]?.head;
+  if (!groupHead) throw new Error("Expected group head");
   const [storedRow] = await db
     .select({ signature: principalStates.signature })
     .from(principalStates)
     .where(
       and(
         eq(principalStates.principalType, "group"),
-        eq(principalStates.principalId, groupPolicy.principalId),
-        eq(principalStates.version, groupPolicy.version),
+        eq(principalStates.principalId, groupHead.principalId),
+        eq(principalStates.version, groupHead.version),
       ),
     );
   if (!storedRow) throw new Error("Expected stored group state");
-
   await db
     .update(principalStates)
     .set({ signature: "AA==" })
     .where(
       and(
         eq(principalStates.principalType, "group"),
-        eq(principalStates.principalId, groupPolicy.principalId),
-        eq(principalStates.version, groupPolicy.version),
+        eq(principalStates.principalId, groupHead.principalId),
+        eq(principalStates.version, groupHead.version),
       ),
     );
   try {
-    const supersededPolicy = {
-      ...groupPolicy,
-      version: groupPolicy.version + 1,
-      stateHash: `superseded-${groupPolicy.stateHash}`,
-      state: {
-        ...groupPolicy.state,
-        version: groupPolicy.version + 1,
-        stateHash: `superseded-${groupPolicy.stateHash}`,
-      },
-      retainedHistory: [
-        { state: groupPolicy.state, projection: [], grants: [] },
-      ],
-    };
-    await expect(
-      db.transaction((tx) =>
-        loadProjectionPolicyEvidence({
-          executor: tx,
-          scope,
-          bundles: [rootBundle],
-          verifiedPolicies,
-        }),
-      ),
-    ).rejects.toMatchObject({ status: 409 });
     await expect(
       loadProjectionPolicyEvidence({
         executor: db,
         scope,
         bundles: [rootBundle],
-        verifiedPolicies:
-          ExecutorVerifiedPrincipalPolicies.fromAccessVerification(db, [
-            supersededPolicy,
-          ]),
       }),
     ).rejects.toMatchObject({ status: 409 });
   } finally {
@@ -188,8 +165,8 @@ test("projection evidence reuses matching live policies and rejects superseded o
       .where(
         and(
           eq(principalStates.principalType, "group"),
-          eq(principalStates.principalId, groupPolicy.principalId),
-          eq(principalStates.version, groupPolicy.version),
+          eq(principalStates.principalId, groupHead.principalId),
+          eq(principalStates.version, groupHead.version),
         ),
       );
   }

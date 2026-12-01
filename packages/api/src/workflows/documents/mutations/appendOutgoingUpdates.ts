@@ -358,6 +358,12 @@ export async function appendDocumentUpdates(
       insertedUpdateIds: new Set(),
     };
   }
+  if (input.signingAuthority.kind !== "write") {
+    throw new DocumentMutationError(
+      "Document signing key is required for outgoing updates",
+      403,
+    );
+  }
 
   const outgoingUpdates = uniqueOutgoingUpdates(input.request.outgoingUpdates);
   const updateIds = uniqueSortedStrings(

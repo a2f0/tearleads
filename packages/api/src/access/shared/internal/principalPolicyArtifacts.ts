@@ -138,15 +138,22 @@ export function rememberPrincipalPolicyArtifacts(
       128,
     0,
   );
+  const envelopesSha256 = computeMemberEnvelopesDigest(
+    artifacts.memberEnvelopes,
+  );
+  const payloadSha256 = payloadCiphertext ? sha256Hex(payloadCiphertext) : null;
+  const digestBytes =
+    (envelopesSha256.length + (payloadSha256?.length ?? 0)) * 2;
+  // `ByteBudgetCache.set` additionally charges UTF-16 key length and Map overhead.
   artifactsByState.set(
     artifactsCacheKey(principalType, principalId, stateHash),
     {
-      envelopesSha256: computeMemberEnvelopesDigest(artifacts.memberEnvelopes),
+      envelopesSha256,
       memberEnvelopes: artifacts.memberEnvelopes.map((e) => ({ ...e })),
       payloadCiphertext,
-      payloadSha256: payloadCiphertext ? sha256Hex(payloadCiphertext) : null,
+      payloadSha256,
     },
-    payloadBytes + envelopeBytes + 128,
+    payloadBytes + envelopeBytes + digestBytes + 128,
   );
 }
 
