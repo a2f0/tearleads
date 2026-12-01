@@ -18,6 +18,13 @@ export type CalendarAgendaState =
   | {
       readonly anchorDate: string;
       readonly jumpId: number;
+      readonly status: "awaiting-data";
+      readonly targetDate: string;
+      readonly windowCenterDate: string;
+    }
+  | {
+      readonly anchorDate: string;
+      readonly jumpId: number;
       readonly status: "awaiting-layout";
       readonly targetDate: string;
       readonly windowCenterDate: string;
@@ -114,7 +121,10 @@ function handleJumpSettled(
   jumpId: number,
   hasLayout: boolean,
 ): CalendarAgendaState {
-  if (state.status !== "jumping" || state.jumpId !== jumpId) {
+  if (
+    (state.status !== "jumping" && state.status !== "awaiting-data") ||
+    state.jumpId !== jumpId
+  ) {
     return state;
   }
   if (!hasLayout) {
@@ -146,6 +156,32 @@ function toBrowsingState(state: CalendarAgendaState): CalendarAgendaState {
   };
 }
 
+function handleQueryFailed(state: CalendarAgendaState): CalendarAgendaState {
+  if (state.status !== "jumping") {
+    return state;
+  }
+  return {
+    anchorDate: state.anchorDate,
+    jumpId: state.jumpId,
+    status: "awaiting-data",
+    targetDate: state.targetDate,
+    windowCenterDate: state.windowCenterDate,
+  };
+}
+
+function handleShiftWindow(
+  state: CalendarAgendaState,
+  rawNextCenter: string,
+): CalendarAgendaState {
+  if (state.status !== "browsing") {
+    return state;
+  }
+  const nextCenter = clampIsoDate(rawNextCenter);
+  return nextCenter === state.windowCenterDate
+    ? state
+    : { ...state, windowCenterDate: nextCenter };
+}
+
 export function transitionCalendarAgendaState(
   state: CalendarAgendaState,
   event: CalendarAgendaEvent,
@@ -167,12 +203,13 @@ export function transitionCalendarAgendaState(
         ? toBrowsingState(state)
         : state;
     case "user-scrolled":
-      return state.status === "awaiting-layout"
+      return state.status === "awaiting-layout" ||
+        state.status === "awaiting-data"
         ? toBrowsingState(state)
         : state;
     case "query-failed":
-      return state.status === "jumping" ? toBrowsingState(state) : state;
-    case "visible-day-changed": {
+      return handleQueryFailed(state);
+    case "visible-day-changed":
       if (state.status === "jumping" || state.anchorDate === event.dateIso) {
         return state;
       }
@@ -182,16 +219,8 @@ export function transitionCalendarAgendaState(
         status: "browsing",
         windowCenterDate: state.windowCenterDate,
       };
-    }
-    case "shift-window": {
-      if (state.status !== "browsing") {
-        return state;
-      }
-      const nextCenter = clampIsoDate(event.nextCenterDate);
-      return nextCenter === state.windowCenterDate
-        ? state
-        : { ...state, windowCenterDate: nextCenter };
-    }
+    case "shift-window":
+      return handleShiftWindow(state, event.nextCenterDate);
     default: {
       const unreachable: never = event;
       throw new Error(`Unknown calendar agenda event ${String(unreachable)}`);

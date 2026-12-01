@@ -126,9 +126,9 @@ export function CalendarAgendaView(params: {
     todayIso,
   } = params;
   const longPress = useLongPress(true, { emulateRightClick: true });
-  const fallbackDays = useMemo(
+  const standaloneDays = useMemo(
     () =>
-      infinite?.days
+      infinite
         ? null
         : buildCalendarAgendaDays({
             entriesByDay,
@@ -136,9 +136,9 @@ export function CalendarAgendaView(params: {
             rangeStart,
             todayIso,
           }),
-    [entriesByDay, infinite?.days, rangeEnd, rangeStart, todayIso],
+    [entriesByDay, infinite, rangeEnd, rangeStart, todayIso],
   );
-  const agendaDays = infinite?.days ?? fallbackDays ?? [];
+  const agendaDays = infinite ? infinite.days : (standaloneDays ?? []);
   const { bottomRunwayPx, daysRef, frameRef, onScroll, onWheel, topRunwayPx } =
     useCalendarAgendaScroll({
       agendaDays,

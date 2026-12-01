@@ -30,7 +30,7 @@ import {
 } from "./calendarAgendaScrollDom";
 
 export interface CalendarAgendaInfiniteBinding {
-  readonly days?: ReadonlyArray<CalendarAgendaDayGroup> | undefined;
+  readonly days: ReadonlyArray<CalendarAgendaDayGroup>;
   readonly dispatchAgenda: (event: CalendarAgendaEvent) => void;
   readonly hasEarlierDays: boolean;
   readonly hasLaterDays: boolean;
@@ -126,7 +126,7 @@ function reconcileAgendaLayoutEffect(params: {
   const { dispatchAgenda, state } = infinite;
   const hasLayout = hasMeasuredAgendaLayout(frame, daysEl);
 
-  if (state.status === "jumping") {
+  if (state.status === "jumping" || state.status === "awaiting-data") {
     if (frame.clientHeight > 0 && viewportHeight === 0) {
       return;
     }

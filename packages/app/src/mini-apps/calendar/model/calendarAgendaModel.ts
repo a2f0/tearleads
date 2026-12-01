@@ -1,12 +1,14 @@
-import type {
-  CalendarItemRow,
-  DocumentCalendarRecurrence,
+import {
+  type CalendarItemRow,
+  type DocumentCalendarRecurrence,
+  isValidIsoCalendarDate,
 } from "@tearleads/client-sdk";
 import { resolveCalendarItemColorCssVar } from "../../../document-types/calendar/calendarColors";
 import {
   addDaysIso,
   addMonthsAnchoredIso,
   type CalendarOccurrence,
+  diffDaysIso,
   expandCalendarOccurrences,
 } from "../../../document-types/calendar/calendarRecurrence";
 import {
@@ -25,7 +27,7 @@ import {
 export const AGENDA_PAST_ACTIVE_DAYS = 60;
 export const AGENDA_FUTURE_ACTIVE_DAYS = 60;
 const SHIFT_EDGE_STEP_DAYS = 20;
-const MAX_SPAN_DAYS_PER_ITEM = 400;
+const COMPACT_SET_THRESHOLD = 122;
 
 export interface CalendarAgendaDayGroup {
   readonly dateIso: string;
@@ -119,10 +121,32 @@ function stepBackRecurrenceBound(
   }
 }
 
+function computeItemDurationDays(item: CalendarItemRow): number {
+  if (!isValidIsoCalendarDate(item.endDate) || item.endDate < item.startDate) {
+    return 0;
+  }
+  return Math.max(0, diffDaysIso(item.startDate, item.endDate));
+}
+
+function resolveBackwardUntil(
+  repeatUntil: string | null,
+  latestStart: string,
+): string {
+  if (
+    repeatUntil &&
+    isValidIsoCalendarDate(repeatUntil) &&
+    repeatUntil < latestStart
+  ) {
+    return repeatUntil;
+  }
+  return latestStart;
+}
+
 function collectOccurrencesBeforeDate(
   item: CalendarItemRow,
   beforeExclusiveIso: string,
   maxOccurrences: number,
+  minEndDate = MIN_CALENDAR_ISO_DATE,
 ): CalendarOccurrence<CalendarItemRow>[] {
   if (beforeExclusiveIso <= MIN_CALENDAR_ISO_DATE) {
     return [];
@@ -135,25 +159,35 @@ function collectOccurrencesBeforeDate(
   if (item.repeat === "") {
     return expandCalendarOccurrences(
       item,
-      MIN_CALENDAR_ISO_DATE,
+      minEndDate,
       latestStart,
       keyPrefix,
       1,
     );
   }
 
-  const until =
-    item.repeatUntil && item.repeatUntil < latestStart
-      ? item.repeatUntil
-      : latestStart;
-  if (until < item.startDate) {
+  const until = resolveBackwardUntil(item.repeatUntil, latestStart);
+  const durationDays = computeItemDurationDays(item);
+  const minStartFloor =
+    durationDays > 0
+      ? addDaysClampedIso(minEndDate, -durationDays)
+      : minEndDate;
+  const stopStart =
+    minStartFloor > item.startDate ? minStartFloor : item.startDate;
+  if (until < stopStart) {
     return [];
   }
+
+  // Query disjoint start-date chunks with zero duration so multi-day recurring
+  // items never duplicate across chunk boundaries or exhaust per-chunk limits,
+  // then restore each occurrence's clamped endDate.
+  const startOnlyItem: CalendarItemRow =
+    durationDays > 0 ? { ...item, endDate: item.startDate } : item;
   const interval = Math.max(1, Math.floor(item.repeatInterval));
   const collected: CalendarOccurrence<CalendarItemRow>[] = [];
   let chunkEnd = until;
 
-  while (chunkEnd >= item.startDate && collected.length < maxOccurrences) {
+  while (chunkEnd >= stopStart && collected.length < maxOccurrences) {
     const needed = maxOccurrences - collected.length + 8;
     const rawStart = stepBackRecurrenceBound(
       chunkEnd,
@@ -161,16 +195,23 @@ function collectOccurrencesBeforeDate(
       interval,
       needed,
     );
-    const chunkStart = rawStart < item.startDate ? item.startDate : rawStart;
+    const chunkStart = rawStart < stopStart ? stopStart : rawStart;
     const batch = expandCalendarOccurrences(
-      item,
+      startOnlyItem,
       chunkStart,
       chunkEnd,
       keyPrefix,
-      needed + 16,
-    ).filter((occ) => occ.startDate < beforeExclusiveIso);
+      needed + 24,
+    ).map((occ) => ({
+      ...occ,
+      endDate:
+        durationDays > 0
+          ? addDaysClampedIso(occ.startDate, durationDays)
+          : occ.startDate,
+      item,
+    }));
     collected.unshift(...batch);
-    if (chunkStart <= item.startDate) {
+    if (chunkStart <= stopStart) {
       break;
     }
     chunkEnd = addDaysClampedIso(chunkStart, -1);
@@ -179,22 +220,154 @@ function collectOccurrencesBeforeDate(
   return collected.slice(-maxOccurrences);
 }
 
-function recordActiveDatesFromOccurrence(
-  occ: CalendarOccurrence<CalendarItemRow>,
-  pastSet: Set<string>,
-  futureSet: Set<string>,
-  centerDate: string,
+interface ActiveDateCollector {
+  futureCeiling: string;
+  readonly futureDates: Set<string>;
+  readonly futureLimit: number;
+  pastFloor: string;
+  readonly pastDates: Set<string>;
+  readonly pastLimit: number;
+}
+
+function addPastActiveDate(
+  collector: ActiveDateCollector,
+  dateIso: string,
 ): void {
-  let cursor = occ.startDate;
-  let guard = 0;
-  while (cursor <= occ.endDate && guard < MAX_SPAN_DAYS_PER_ITEM) {
-    if (cursor < centerDate) {
-      pastSet.add(cursor);
-    } else if (cursor > centerDate) {
-      futureSet.add(cursor);
-    }
+  if (dateIso < collector.pastFloor) {
+    return;
+  }
+  collector.pastDates.add(dateIso);
+  if (collector.pastDates.size < COMPACT_SET_THRESHOLD) {
+    return;
+  }
+  const kept = Array.from(collector.pastDates)
+    .sort(compareLex)
+    .slice(-collector.pastLimit);
+  collector.pastDates.clear();
+  for (const d of kept) {
+    collector.pastDates.add(d);
+  }
+  collector.pastFloor = kept[0] ?? collector.pastFloor;
+}
+
+function addFutureActiveDate(
+  collector: ActiveDateCollector,
+  dateIso: string,
+): void {
+  if (dateIso > collector.futureCeiling) {
+    return;
+  }
+  collector.futureDates.add(dateIso);
+  if (collector.futureDates.size < COMPACT_SET_THRESHOLD) {
+    return;
+  }
+  const kept = Array.from(collector.futureDates)
+    .sort(compareLex)
+    .slice(0, collector.futureLimit);
+  collector.futureDates.clear();
+  for (const d of kept) {
+    collector.futureDates.add(d);
+  }
+  collector.futureCeiling = kept.at(-1) ?? collector.futureCeiling;
+}
+
+function recordPastSpanDates(
+  startDate: string,
+  endDate: string,
+  centerDate: string,
+  collector: ActiveDateCollector,
+): void {
+  const pastStart =
+    endDate < centerDate ? endDate : addDaysClampedIso(centerDate, -1);
+  const pastStop =
+    startDate > collector.pastFloor ? startDate : collector.pastFloor;
+  if (pastStart >= centerDate || pastStart < pastStop) return;
+  let cursor = pastStart;
+  for (let count = 0; count < collector.pastLimit; count += 1) {
+    if (cursor.length !== 10 || cursor < pastStop) break;
+    addPastActiveDate(collector, cursor);
+    if (cursor <= MIN_CALENDAR_ISO_DATE) break;
+    cursor = addDaysIso(cursor, -1);
+  }
+}
+
+function recordFutureSpanDates(
+  startDate: string,
+  endDate: string,
+  centerDate: string,
+  collector: ActiveDateCollector,
+): void {
+  const futureStart =
+    startDate > centerDate ? startDate : addDaysClampedIso(centerDate, 1);
+  const futureStop =
+    endDate < collector.futureCeiling ? endDate : collector.futureCeiling;
+  if (futureStart <= centerDate || futureStart > futureStop) return;
+  let cursor = futureStart;
+  for (let count = 0; count < collector.futureLimit; count += 1) {
+    if (cursor.length !== 10 || cursor > futureStop) break;
+    addFutureActiveDate(collector, cursor);
+    if (cursor >= MAX_CALENDAR_ISO_DATE) break;
     cursor = addDaysIso(cursor, 1);
-    guard += 1;
+  }
+}
+
+function recordActiveDatesFromSpan(
+  startDate: string,
+  endDate: string,
+  centerDate: string,
+  collector: ActiveDateCollector,
+): void {
+  recordPastSpanDates(startDate, endDate, centerDate, collector);
+  recordFutureSpanDates(startDate, endDate, centerDate, collector);
+}
+
+function collectItemActiveDates(
+  item: CalendarItemRow,
+  centerDate: string,
+  collector: ActiveDateCollector,
+): void {
+  if (item.repeat === "" && item.startDate === item.endDate) {
+    if (isValidIsoCalendarDate(item.startDate)) {
+      if (item.startDate < centerDate) {
+        addPastActiveDate(collector, item.startDate);
+      } else if (item.startDate > centerDate) {
+        addFutureActiveDate(collector, item.startDate);
+      }
+    }
+    return;
+  }
+
+  const keyPrefix = `${item.localId}:${item.itemKey}`;
+  const pastOccs = collectOccurrencesBeforeDate(
+    item,
+    centerDate,
+    collector.pastLimit,
+    collector.pastFloor,
+  );
+  for (const occ of pastOccs) {
+    recordActiveDatesFromSpan(
+      occ.startDate,
+      occ.endDate,
+      centerDate,
+      collector,
+    );
+  }
+  if (centerDate <= collector.futureCeiling) {
+    const futureOccs = expandCalendarOccurrences(
+      item,
+      centerDate,
+      collector.futureCeiling,
+      keyPrefix,
+      collector.futureLimit + 1,
+    );
+    for (const occ of futureOccs) {
+      recordActiveDatesFromSpan(
+        occ.startDate,
+        occ.endDate,
+        centerDate,
+        collector,
+      );
+    }
   }
 }
 
@@ -209,37 +382,27 @@ function computeActiveAgendaSliceBounds(params: {
   readonly sliceStart: string;
 } {
   const { centerDate, items, todayIso } = params;
-  const pastLimit = AGENDA_PAST_ACTIVE_DAYS + 1;
-  const futureLimit = AGENDA_FUTURE_ACTIVE_DAYS + 1;
-  const pastDates = new Set<string>();
-  const futureDates = new Set<string>();
+  const collector: ActiveDateCollector = {
+    futureCeiling: MAX_CALENDAR_ISO_DATE,
+    futureDates: new Set<string>(),
+    futureLimit: AGENDA_FUTURE_ACTIVE_DAYS + 1,
+    pastDates: new Set<string>(),
+    pastFloor: MIN_CALENDAR_ISO_DATE,
+    pastLimit: AGENDA_PAST_ACTIVE_DAYS + 1,
+  };
 
   if (todayIso < centerDate) {
-    pastDates.add(todayIso);
+    addPastActiveDate(collector, todayIso);
   } else if (todayIso > centerDate) {
-    futureDates.add(todayIso);
+    addFutureActiveDate(collector, todayIso);
   }
 
   for (const item of items) {
-    const keyPrefix = `${item.localId}:${item.itemKey}`;
-    const pastOccs = collectOccurrencesBeforeDate(item, centerDate, pastLimit);
-    for (const occ of pastOccs) {
-      recordActiveDatesFromOccurrence(occ, pastDates, futureDates, centerDate);
-    }
-    const futureOccs = expandCalendarOccurrences(
-      item,
-      centerDate,
-      MAX_CALENDAR_ISO_DATE,
-      keyPrefix,
-      futureLimit + 1,
-    );
-    for (const occ of futureOccs) {
-      recordActiveDatesFromOccurrence(occ, pastDates, futureDates, centerDate);
-    }
+    collectItemActiveDates(item, centerDate, collector);
   }
 
-  const sortedPast = Array.from(pastDates).sort(compareLex);
-  const sortedFuture = Array.from(futureDates).sort(compareLex);
+  const sortedPast = Array.from(collector.pastDates).sort(compareLex);
+  const sortedFuture = Array.from(collector.futureDates).sort(compareLex);
   const hasEarlierDays = sortedPast.length > AGENDA_PAST_ACTIVE_DAYS;
   const hasLaterDays = sortedFuture.length > AGENDA_FUTURE_ACTIVE_DAYS;
   const keptPast = hasEarlierDays

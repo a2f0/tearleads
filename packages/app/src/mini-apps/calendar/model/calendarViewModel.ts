@@ -16,6 +16,7 @@ import {
   ALL_CALENDAR_DATES_RANGE,
   type CalendarVisibleRange,
   compareLex,
+  MAX_CALENDAR_ISO_DATE,
 } from "./calendarRange";
 
 export interface CalendarMonthCell {
@@ -164,8 +165,9 @@ export function listDatesInRange(
 ): string[] {
   const dates: string[] = [];
   let current = rangeStart;
-  while (current <= rangeEnd && dates.length < 62) {
+  while (current.length === 10 && current <= rangeEnd && dates.length < 62) {
     dates.push(current);
+    if (current >= MAX_CALENDAR_ISO_DATE) break;
     current = addDaysIso(current, 1);
   }
   return dates;
@@ -198,10 +200,15 @@ export function appendCalendarOccurrenceDays(
   const spanEnd = occurrence.endDate > rangeEnd ? rangeEnd : occurrence.endDate;
   let cursor = spanStart;
   let guard = 0;
-  while (cursor <= spanEnd && guard < MAX_OCCURRENCE_SPAN_DAYS) {
+  while (
+    cursor.length === 10 &&
+    cursor <= spanEnd &&
+    guard < MAX_OCCURRENCE_SPAN_DAYS
+  ) {
     const list = byDay.get(cursor) ?? [];
     list.push({ colorCssVar, occurrence });
     byDay.set(cursor, list);
+    if (cursor >= MAX_CALENDAR_ISO_DATE) break;
     cursor = addDaysIso(cursor, 1);
     guard += 1;
   }

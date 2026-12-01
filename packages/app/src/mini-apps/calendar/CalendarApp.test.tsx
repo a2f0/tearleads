@@ -389,19 +389,33 @@ test(
     ).toBe(initialHeading);
 
     // If a query fails in Agenda view, clicking Today retries the constant-range query and recovers.
+    let retryCompleted = false;
+    const realQuery = sdk().containerContents.queryCalendarItems.bind(
+      sdk().containerContents,
+    );
     const querySpy = spyOn(
       sdk().containerContents,
       "queryCalendarItems",
-    ).mockRejectedValueOnce(new Error("Agenda read failed"));
+    ).mockImplementation(async (input) => {
+      if (querySpy.mock.calls.length === 1) {
+        throw new Error("Agenda read failed");
+      }
+      const result = await realQuery(input);
+      retryCompleted = true;
+      return result;
+    });
     try {
       fireEvent.click(cal.getByLabelText("Birthdays"));
       await waitFor(() =>
         expect(cal.getByText("Agenda read failed")).toBeTruthy(),
       );
       fireEvent.click(cal.getByRole("button", { name: "Today" }));
-      await waitFor(() =>
-        expect(cal.queryByText("Agenda read failed")).toBeNull(),
-      );
+      await waitFor(() => {
+        expect(retryCompleted).toBe(true);
+        expect(cal.queryByText("Agenda read failed")).toBeNull();
+        expect(agenda.textContent).toContain("Autumn Milestone");
+        expect(agenda.textContent).toContain("Spring Conference");
+      });
     } finally {
       querySpy.mockRestore();
     }

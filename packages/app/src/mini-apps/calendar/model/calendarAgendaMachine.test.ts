@@ -8,7 +8,7 @@ import {
 import { ALL_CALENDAR_DATES_RANGE, clampIsoDate } from "./calendarRange";
 
 describe("calendarAgendaMachine", () => {
-  test("initializes in jumping state, handles query-failed, and settles to browsing or awaiting-layout", () => {
+  test("initializes in jumping state, preserves targetDate in awaiting-data on query-failed, and settles on layout", () => {
     const initial = createInitialCalendarAgendaState("2026-12-01");
     expect(initial).toEqual({
       anchorDate: "2026-12-01",
@@ -49,15 +49,29 @@ describe("calendarAgendaMachine", () => {
       }),
     ).toBe(initial);
 
-    // Query failure exits jumping cleanly into browsing so user scroll is unblocked.
-    expect(
-      transitionCalendarAgendaState(initial, { type: "query-failed" }),
-    ).toEqual({
+    // Query failure enters awaiting-data (preserving targetDate so a subsequent
+    // background/backfill success still pins Today, while unblocking manual user scroll).
+    const awaitingData = transitionCalendarAgendaState(initial, {
+      type: "query-failed",
+    });
+    expect(awaitingData).toEqual({
       anchorDate: "2026-12-01",
       jumpId: 1,
-      status: "browsing",
+      status: "awaiting-data",
+      targetDate: "2026-12-01",
       windowCenterDate: "2026-12-01",
     });
+    expect(
+      transitionCalendarAgendaState(awaitingData, {
+        hasLayout: true,
+        jumpId: 1,
+        type: "jump-settled",
+      }).status,
+    ).toBe("browsing");
+    expect(
+      transitionCalendarAgendaState(awaitingData, { type: "user-scrolled" })
+        .status,
+    ).toBe("browsing");
 
     // Settling without measured layout enters awaiting-layout until layout-measured or user-scrolled.
     const awaiting = transitionCalendarAgendaState(initial, {
@@ -72,7 +86,6 @@ describe("calendarAgendaMachine", () => {
       targetDate: "2026-12-01",
       windowCenterDate: "2026-12-01",
     });
-    // shift-window is ignored during awaiting-layout so hidden panes preserve targetDate.
     expect(
       transitionCalendarAgendaState(awaiting, {
         nextCenterDate: "2026-10-01",
@@ -99,15 +112,6 @@ describe("calendarAgendaMachine", () => {
     expect(
       transitionCalendarAgendaState(awaiting, { type: "user-scrolled" }).status,
     ).toBe("browsing");
-
-    // Settling with measured layout goes directly to browsing.
-    expect(
-      transitionCalendarAgendaState(initial, {
-        hasLayout: true,
-        jumpId: 1,
-        type: "jump-settled",
-      }).status,
-    ).toBe("browsing");
   });
 
   test("tracks visible day, shifts windowCenterDate in browsing, and resets windowCenterDate on explicit jumps", () => {
@@ -130,7 +134,6 @@ describe("calendarAgendaMachine", () => {
     expect(state.anchorDate).toBe("2032-04-10");
     expect(state.windowCenterDate).toBe("2026-12-01");
 
-    // Shifting window slides windowCenterDate while preserving anchorDate.
     state = transitionCalendarAgendaState(state, {
       nextCenterDate: "2032-04-10",
       type: "shift-window",

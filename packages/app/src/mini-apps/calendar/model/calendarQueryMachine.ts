@@ -23,7 +23,6 @@ export type CalendarQueryState =
       readonly unhydratedDocumentCount: number;
     }
   | {
-      readonly failedRange: CalendarVisibleRange;
       readonly items: ReadonlyArray<CalendarItemRow>;
       readonly loadedRange: CalendarVisibleRange | null;
       readonly message: string;
@@ -36,7 +35,6 @@ export type CalendarQueryState =
 export type CalendarQueryEvent =
   | {
       readonly message: string;
-      readonly range: CalendarVisibleRange;
       readonly requestId: number;
       readonly type: "fail";
     }
@@ -96,7 +94,6 @@ export function transitionCalendarQueryState(
     case "fail":
       if (event.requestId !== state.requestId) return state;
       return {
-        failedRange: event.range,
         items: state.items,
         loadedRange: state.loadedRange,
         message: event.message,

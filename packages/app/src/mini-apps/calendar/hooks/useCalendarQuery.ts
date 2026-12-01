@@ -101,7 +101,6 @@ function runCalendarRangeQuery(input: {
       logError("Calendar: failed to query calendar data.", error);
       dispatchQuery({
         message: unknownErrorMessage(error),
-        range: requestedRange,
         requestId,
         type: "fail",
       });

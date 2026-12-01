@@ -134,7 +134,8 @@ test("mounting hidden (awaiting-layout) ignores boundary wheel until ResizeObser
 
   const observed = { status: "", windowCenterDate: "" };
 
-  function HiddenMountHarness() {
+  function HiddenMountHarness(props: { readonly isAllEventsLoaded?: boolean }) {
+    const { isAllEventsLoaded = true } = props;
     const [state, dispatchAgenda] = useReducer(
       transitionCalendarAgendaState,
       "2026-12-01",
@@ -167,28 +168,42 @@ test("mounting hidden (awaiting-layout) ignores boundary wheel until ResizeObser
         dispatchAgenda,
         hasEarlierDays: agendaModel.hasEarlierDays,
         hasLaterDays: agendaModel.hasLaterDays,
-        isAllEventsLoaded: true,
+        isAllEventsLoaded,
         state,
       }),
-      [agendaModel, state],
+      [agendaModel, isAllEventsLoaded, state],
     );
     return (
-      <CalendarAgendaView
-        entriesByDay={agendaModel.entriesByDay}
-        infinite={infinite}
-        onDateContextMenu={() => undefined}
-        onOpenEntry={() => undefined}
-        rangeEnd={ALL_CALENDAR_DATES_RANGE.rangeEnd}
-        rangeStart={ALL_CALENDAR_DATES_RANGE.rangeStart}
-        sourcesByLocalId={sourcesByLocalId}
-        todayIso="2026-12-01"
-      />
+      <div>
+        <button
+          onClick={() => dispatchAgenda({ type: "query-failed" })}
+          type="button"
+        >
+          Fail Query
+        </button>
+        <CalendarAgendaView
+          entriesByDay={agendaModel.entriesByDay}
+          infinite={infinite}
+          onDateContextMenu={() => undefined}
+          onOpenEntry={() => undefined}
+          rangeEnd={ALL_CALENDAR_DATES_RANGE.rangeEnd}
+          rangeStart={ALL_CALENDAR_DATES_RANGE.rangeStart}
+          sourcesByLocalId={sourcesByLocalId}
+          todayIso="2026-12-01"
+        />
+      </div>
     );
   }
 
   try {
-    const view = render(<HiddenMountHarness />);
+    // First load fails before data arrives -> enters awaiting-data (preserving Today target),
+    // then a background refresh completes (isAllEventsLoaded = true) -> enters awaiting-layout!
+    const view = render(<HiddenMountHarness isAllEventsLoaded={false} />);
     const frame = view.getByRole("region", { name: "Agenda" });
+    fireEvent.click(view.getByRole("button", { name: "Fail Query" }));
+    expect(observed.status).toBe("awaiting-data");
+
+    view.rerender(<HiddenMountHarness isAllEventsLoaded={true} />);
     await waitFor(() => {
       expect(frame.scrollTop).toBe(72);
       expect(observed.status).toBe("awaiting-layout");

@@ -1,6 +1,13 @@
-import { useCallback, useEffect, useReducer, useState } from "react";
+import {
+  type Dispatch,
+  useCallback,
+  useEffect,
+  useReducer,
+  useState,
+} from "react";
 import { localTodayIso } from "../../../document-types/calendar/calendarRecurrence";
 import {
+  type CalendarAgendaEvent,
   createInitialCalendarAgendaState,
   transitionCalendarAgendaState,
 } from "../model/calendarAgendaMachine";
@@ -48,58 +55,70 @@ function useCalendarTodayIso(): string {
   return todayIso;
 }
 
-export function useCalendarNavigationState(params: {
-  readonly onRetryFailedQuery: () => void;
-  readonly setViewPreference: (nextView: CalendarViewMode) => void;
-  readonly view: CalendarViewMode;
-}) {
-  const { onRetryFailedQuery, setViewPreference, view } = params;
+export function useCalendarAgendaReducer() {
   const todayIso = useCalendarTodayIso();
   const [agendaState, dispatchAgenda] = useReducer(
     transitionCalendarAgendaState,
     todayIso,
     createInitialCalendarAgendaState,
   );
-  const { anchorDate } = agendaState;
+  return {
+    agendaState,
+    anchorDate: agendaState.anchorDate,
+    dispatchAgenda,
+    todayIso,
+  };
+}
+
+export function useCalendarNavigationActions(params: {
+  readonly dispatchAgenda: Dispatch<CalendarAgendaEvent>;
+  readonly isQueryError: boolean;
+  readonly onRetryQuery: () => void;
+  readonly setViewPreference: (nextView: CalendarViewMode) => void;
+  readonly view: CalendarViewMode;
+}) {
+  const {
+    dispatchAgenda,
+    isQueryError,
+    onRetryQuery,
+    setViewPreference,
+    view,
+  } = params;
+  const maybeRetry = useCallback(() => {
+    if (isQueryError) {
+      onRetryQuery();
+    }
+  }, [isQueryError, onRetryQuery]);
+
   const goNext = useCallback(() => {
-    onRetryFailedQuery();
+    maybeRetry();
     dispatchAgenda({ delta: 1, type: "step", view });
-  }, [onRetryFailedQuery, view]);
+  }, [dispatchAgenda, maybeRetry, view]);
   const goPrev = useCallback(() => {
-    onRetryFailedQuery();
+    maybeRetry();
     dispatchAgenda({ delta: -1, type: "step", view });
-  }, [onRetryFailedQuery, view]);
+  }, [dispatchAgenda, maybeRetry, view]);
   const goToday = useCallback(() => {
-    onRetryFailedQuery();
+    maybeRetry();
     dispatchAgenda({ targetDate: localTodayIso(), type: "navigate" });
-  }, [onRetryFailedQuery]);
+  }, [dispatchAgenda, maybeRetry]);
   const selectDate = useCallback(
     (dateIso: string) => {
-      onRetryFailedQuery();
+      maybeRetry();
       dispatchAgenda({ targetDate: dateIso, type: "navigate" });
     },
-    [onRetryFailedQuery],
+    [dispatchAgenda, maybeRetry],
   );
   const setView = useCallback(
     (nextView: CalendarViewMode) => {
-      onRetryFailedQuery();
+      maybeRetry();
       if (nextView === "agenda" && view !== "agenda") {
         dispatchAgenda({ type: "enter-agenda" });
       }
       setViewPreference(nextView);
     },
-    [onRetryFailedQuery, setViewPreference, view],
+    [dispatchAgenda, maybeRetry, setViewPreference, view],
   );
 
-  return {
-    agendaState,
-    anchorDate,
-    dispatchAgenda,
-    goNext,
-    goPrev,
-    goToday,
-    selectDate,
-    setView,
-    todayIso,
-  };
+  return { goNext, goPrev, goToday, selectDate, setView };
 }
