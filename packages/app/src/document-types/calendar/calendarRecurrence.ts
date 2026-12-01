@@ -5,6 +5,8 @@ import {
 
 const MS_PER_DAY = 86_400_000;
 const MAX_OCCURRENCES_PER_ITEM = 500;
+export const MIN_CALENDAR_ISO_DATE = "0001-01-01";
+export const MAX_CALENDAR_ISO_DATE = "9999-12-31";
 
 export interface CalendarExpandableItem {
   readonly allDay: boolean;
@@ -195,6 +197,27 @@ function initialStepIndex(
   }
 }
 
+function resolveUntilBound(
+  repeatUntil: string | null,
+  rangeEnd: string,
+): string {
+  if (!repeatUntil || !isValidIsoCalendarDate(repeatUntil)) {
+    return rangeEnd;
+  }
+  return repeatUntil < rangeEnd ? repeatUntil : rangeEnd;
+}
+
+function computeClampedOccurrenceEnd(
+  occStart: string,
+  durationDays: number,
+): string {
+  if (durationDays <= 0) {
+    return occStart;
+  }
+  const rawOccEnd = addDaysIso(occStart, durationDays);
+  return rawOccEnd.length === 10 ? rawOccEnd : MAX_CALENDAR_ISO_DATE;
+}
+
 function expandRecurringOccurrences<TItem extends CalendarExpandableItem>(
   item: TItem,
   repeat: Exclude<DocumentCalendarRecurrence, "">,
@@ -205,12 +228,7 @@ function expandRecurringOccurrences<TItem extends CalendarExpandableItem>(
   limit = MAX_OCCURRENCES_PER_ITEM,
 ): CalendarOccurrence<TItem>[] {
   const interval = Math.max(1, Math.floor(item.repeatInterval));
-  const untilBound =
-    item.repeatUntil && isValidIsoCalendarDate(item.repeatUntil)
-      ? item.repeatUntil < rangeEnd
-        ? item.repeatUntil
-        : rangeEnd
-      : rangeEnd;
+  const untilBound = resolveUntilBound(item.repeatUntil, rangeEnd);
   if (untilBound < item.startDate) {
     return [];
   }
@@ -224,11 +242,10 @@ function expandRecurringOccurrences<TItem extends CalendarExpandableItem>(
   for (let guard = 0; guard < MAX_OCCURRENCES_PER_ITEM * 4; guard += 1) {
     const occStart = nextCandidateStart(item.startDate, repeat, interval, step);
     step += 1;
-    if (occStart > untilBound) {
+    if (occStart.length !== 10 || occStart > untilBound) {
       break;
     }
-    const occEnd =
-      durationDays > 0 ? addDaysIso(occStart, durationDays) : occStart;
+    const occEnd = computeClampedOccurrenceEnd(occStart, durationDays);
     if (occEnd < rangeStart || exdateSet.has(occStart)) {
       continue;
     }

@@ -101,7 +101,6 @@ function runCalendarRangeQuery(input: {
       logError("Calendar: failed to query calendar data.", error);
       dispatchQuery({
         message: unknownErrorMessage(error),
-        range: requestedRange,
         requestId,
         type: "fail",
       });
@@ -136,7 +135,7 @@ export function useCalendarDataQuery(params: CalendarDataQueryParams) {
   const lastScopeRef = useRef(domainScope);
 
   useEffect(() => {
-    // Re-run whenever persisted document projections or error retries bump the revision.
+    // Re-run whenever persisted document projections or explicit retries advance.
     void refreshRevision;
     let cancelled = false;
     const scopeChanged = lastScopeRef.current !== domainScope;
