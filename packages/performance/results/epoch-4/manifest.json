@@ -42,6 +42,18 @@
       "issues": [3499, 3500],
       "snapshotFile": "snapshots/002-batch-writer-projections.json",
       "notes": "Batched container and document writer projections (POST /containers/writer-projections/query with includeMetadataDocument: true, POST /documents/writer-projections/query, body knownCitations up to 512 manifest/KEK digests and 64 directory digests, ApiClient microtask coalescer), compact binary v2 policy-history grants (~505 -> ~203 chars), and .limit(1) lateral subqueries on containerPathReads. Resolves #3499: 54-folder cold hydration drops from 175 to 73 HTTP requests (-58.3%, 0 GET /documents/:id/writer-projection and 0 GET /containers/:id/writer-projection), 55 -> 31.5 serial requests (-42.7%), 23.4 s -> 15.6 s wall time at 300ms RTT (-33.3%), 2.45 MB -> 2.05 MB HTTP response (-16.3%), 3,330 -> 2,200 PG statements (-33.9%), and 19.00 MB -> 10.33 MB PG bytes returned (-45.6%, -66.9% vs 31.21 MB baseline). Rotation fresh-reader requests drop 57 -> 37 (-35.1%, PG bytes -34.1%), Bob-and-Alice requests drop -471 (-11.2%, API statements -6,450), canary requests drop 230 -> 211 (-8.3%, response bytes -119 KB / -9.4%), and generic plan Seq Scans drop 2 -> 1. Tradeoff: +2 static-inventory unreadResponseFields (policyEvidenceByOrganization is consumed by the wire decoder in packages/validators/src/response/writerProjectionBatchWire.ts outside inventory's client/app scan roots, and metadataDocumentFailure carries diagnostic batch failure details when prefetch falls back to per-document error reporting)."
+    },
+    {
+      "id": "003-batch-document-pulls",
+      "seq": 3,
+      "label": "Batch read-only document pulls & 32-way metadata pool",
+      "kind": "checkpoint",
+      "recordedAt": "2026-12-01T10:25:08.526Z",
+      "revision": "04e5db5d9164dc317b893275674cd9ae7d970919",
+      "dirty": false,
+      "issues": [3498, 3500],
+      "snapshotFile": "snapshots/003-batch-document-pulls.json",
+      "notes": "Batched read-only document pulls (POST /documents/pulls/query up to 32 unique documents per snapshot, DocumentPullBatchCoalescer with zero-timer worker-slot accounting and per-item describeErrorResponse parity, METADATA_SYNC_CONCURRENCY = 32, and batched API head/KEK/bundle/upper-bound/baseline/null-frontier candidate/byte-floor/page-row SQL reads). Resolves #3498 and #3500: 54-folder cold hydration drops from 73 to 23 HTTP requests (-68.5%, -87.2% vs 179 baseline), 31.5 -> 20 serial requests (-36.5%, -64.9% vs 57 baseline), 15.6 s -> 11.0 s wall time at 300ms RTT (-29.5%, -54.4% vs 24.2 s baseline), 2,199.5 -> 999.5 PG statements (-54.6%, -74.6% vs 3,940.5 baseline), and 10.33 MB -> 7.27 MB PG bytes returned (-29.6%, -76.7% vs 31.21 MB baseline). Bob-and-Alice HTTP requests drop -125 (-851 / -19.1% vs baseline, API statements -2,817 / -20,258 vs baseline), rotation fresh-reader requests drop 37 -> 32 (-46.7% vs baseline), and canary requests drop 211 -> 204 (-18.7% vs baseline). Minor +74 (+1.0%) cold-pull client SQLite statements (7,555 -> 7,629, still -534 / -6.5% vs 8,163 baseline) from 32 concurrent metadata planners reading unprimed checkpoints before batch persistence (addressed in E4-D2)."
     }
   ]
 }
