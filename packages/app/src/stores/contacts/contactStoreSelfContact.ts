@@ -2,6 +2,7 @@ import {
   type DocumentStore,
   deriveStableDocumentId,
 } from "@tearleads/client-sdk";
+import { contactEntryToStructuredFieldPatch } from "../../document-types/contact/contactDocumentModel";
 import { writeContactPatch } from "./contactStoreFieldWrites";
 import { ensureContactDocumentStore } from "./contactStoreInitialization";
 import {
@@ -131,6 +132,15 @@ export async function ensureSelfContactFromRuntime(
       }
       const store = ensureContactDocumentStore(state, contactId, {
         deferRemoteSync,
+        ...(queued.status === "create"
+          ? {
+              initialFields: contactEntryToStructuredFieldPatch({
+                encapsulationPublicKey: identity.encapsulationPublicKey,
+                isSelf: true,
+                userId: identity.userId,
+              }),
+            }
+          : {}),
       });
       const ready = await store.ensureInitialized();
       if (!ready || !current()) return false;

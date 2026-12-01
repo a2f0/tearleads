@@ -16,6 +16,9 @@ import { requireSignerCanManageGroup } from "./groupMutationAuthorization";
 
 /** Exact current directory, strict Admins and group evidence for one mutation. */
 export async function loadCurrentGroupPolicyMutationContext(input: {
+  readonly authority?:
+    | Awaited<ReturnType<typeof loadCurrentOrganizationMutationAuthority>>
+    | undefined;
   readonly execSql: ExecSql;
   readonly groupId: string;
   readonly organizationId: string;
@@ -28,7 +31,7 @@ export async function loadCurrentGroupPolicyMutationContext(input: {
 }) {
   input = { ...input };
   const { authority, currentOrgAdminUserIds } =
-    await loadCurrentOrganizationMutationAuthority(input);
+    input.authority ?? (await loadCurrentOrganizationMutationAuthority(input));
   const group = await authority.readGroup(input.groupId);
   const stillCurrent = () =>
     input.stillCurrent() && authority.stillCurrent() && group.stillCurrent();

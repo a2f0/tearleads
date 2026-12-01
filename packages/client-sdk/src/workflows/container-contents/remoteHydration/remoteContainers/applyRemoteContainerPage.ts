@@ -180,6 +180,7 @@ export async function applyRemoteContainerPage(
         isRootLane: input.isRootLane,
         expectedHydrationTombstone:
           input.expectedHydrationTombstones.get(container.id) ?? null,
+        policyOperation: input.policyOperation,
         prefetchedProjection: prepared.prefetchedProjections.get(container.id),
         remoteContainer: container,
         state,

@@ -11,6 +11,7 @@ import type { ContainerMutationServiceApi } from "../../containers";
 import type { shareRemoteContainerWithGroup } from "../../organizations/groupShare";
 import type { CurrentPrincipalPolicyReader } from "../../principals/currentPrincipalPolicyReader";
 import type { PrincipalPolicyHistoryReader } from "../../principals/principalPolicyHistoryReader";
+import type { PrincipalPolicyOperation } from "../../principals/principalPolicyService";
 import type {
   ContainerContentsPersistence,
   ContainerCreateIntentRecord,
@@ -173,6 +174,7 @@ export interface ContainerCreateIntentSyncInput {
   isCurrent: () => boolean;
   isRemoteSyncBlocked: (organizationId: string) => boolean;
   intent: ContainerCreateIntentRecord;
+  policyOperation?: PrincipalPolicyOperation | undefined;
   requestRemoteReconciliation: (parentContainerId: string | null) => void;
   /** Asks for a later pass; without it a held create waits for the next one. */
   requestSyncAfter?: ((delayMs: number) => void) | undefined;

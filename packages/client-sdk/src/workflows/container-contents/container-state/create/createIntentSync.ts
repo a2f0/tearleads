@@ -274,6 +274,7 @@ async function createPendingRemoteContainer(input: {
           containerId: containerState.container.id,
           ...(metadataSeedUpdate ? { metadataSeedUpdate } : {}),
           parentContainerId: parentState.container.id,
+          policyOperation: syncInput.policyOperation,
           resolveProjectionUserKey: state.resolveProjectionUserKey,
           runtime: state.runtime,
           stillCurrent: syncInput.isCurrent,
@@ -412,6 +413,7 @@ export async function syncPendingContainerCreateIntents(input: {
   host: ContainerCreateIntentSyncHost;
   isCurrent: () => boolean;
   isRemoteSyncBlocked: (organizationId: string) => boolean;
+  policyOperation?: ContainerCreateIntentSyncInput["policyOperation"];
   requestRemoteReconciliation: (parentContainerId: string | null) => void;
   requestSyncAfter?: ((delayMs: number) => void) | undefined;
   state: ContainerCreateIntentSyncState;
@@ -452,6 +454,7 @@ export async function syncPendingContainerCreateIntents(input: {
           isCurrent: input.isCurrent,
           isRemoteSyncBlocked: input.isRemoteSyncBlocked,
           intent,
+          policyOperation: input.policyOperation,
           requestRemoteReconciliation: input.requestRemoteReconciliation,
           requestSyncAfter: input.requestSyncAfter,
           state,

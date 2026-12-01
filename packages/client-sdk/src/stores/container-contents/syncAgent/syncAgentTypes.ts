@@ -90,6 +90,15 @@ export interface ContainerContentsStoreSyncState {
   logLabel?: string | undefined;
   metadataDocumentIdsNeedingSync: Set<string>;
   /**
+   * Per-metadata-document listing-debt sequence. Bumped when
+   * `oweContainerMetadataRead` queues or finishes persisting a counted listing
+   * debt. Snapshotted right before the post-pull `findOwedContainerMetadataRead`
+   * check so an in-flight pull still settles debts owed during its HTTP read,
+   * while any debt queued or persisted after that check preserves
+   * `metadataDocumentIdsNeedingSync` and requests a follow-up pass.
+   */
+  metadataListingDebtSeqById: Map<string, number>;
+  /**
    * Per-metadata-document enqueue sequence. Bumped for a specific id whenever a
    * remote event re-queues it in {@link metadataDocumentIdsNeedingSync}. A sync
    * pass snapshots the id's sequence before its GET and only clears the id if it

@@ -398,10 +398,6 @@ class DeviceFirstService implements DeviceFirst {
   ): ReconciliationHost {
     const runtimeService = this.runtimeService;
     const requestDocumentContentPull = createReconciledDocumentContentPuller({
-      getContainer: (id) =>
-        store.getSnapshot().containers.find((node) => node.id === id) ?? null,
-      pullDocumentContent: (input) =>
-        this.containerContents.pullDocumentContent(input),
       requestRegisteredDocumentRemoteSync: (localId, documentId) =>
         requestRegisteredDocumentRemoteSync(domainScope, localId, documentId),
     });

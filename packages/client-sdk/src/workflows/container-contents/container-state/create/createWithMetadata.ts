@@ -306,7 +306,9 @@ async function createContainerWithMetadataWithRepairs(
       parentProjection,
       state: repairState,
       warmReferencedPrincipalPolicies:
-        input.runtime.principalPolicies.createWarmer(),
+        input.runtime.principalPolicies.createWarmer({
+          operation: input.policyOperation,
+        }),
       stillCurrent: input.stillCurrent,
     });
     if (repair.kind === "retry") {
@@ -326,6 +328,7 @@ export async function createRemoteContainerWithMetadataDocument(input: {
   metadataSeedUpdate?: ContainerWithMetadataPlanInput["metadataSeedUpdate"];
   parentContainerId: string;
   parentProjection?: ContainerWriterProjectionResponse | undefined;
+  policyOperation?: ContainerWithMetadataPlanInput["policyOperation"];
   resolveProjectionUserKey: ProjectionUserKeyResolver;
   runtime: ContainerWorkflowRuntime;
   stillCurrent?: (() => boolean) | undefined;
@@ -370,6 +373,7 @@ export async function createRemoteContainerWithMetadataDocument(input: {
     parentContainerId: input.parentContainerId,
     parentProjection,
     parentSecretKey,
+    policyOperation: input.policyOperation,
     resolveProjectionUserKey: input.resolveProjectionUserKey,
     runtime: input.runtime,
     stillCurrent: input.stillCurrent,

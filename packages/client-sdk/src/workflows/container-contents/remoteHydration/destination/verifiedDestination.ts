@@ -17,6 +17,7 @@ import {
   isKeyingVerificationError,
   runWithSecurityIncidentReporting,
 } from "../../../../data/shared/securityIncidents";
+import type { PrincipalPolicyOperation } from "../../../principals/principalPolicyService";
 import type { RemoteContainer, RemoteContainerHydrationState } from "../types";
 import type { PrefetchedDestinationProjection } from "./destinationPrefetch";
 import {
@@ -123,6 +124,7 @@ function assertDestinationProjectionIdentity(
 
 async function verifyDestinationRole(input: {
   heldBinding: HeldContainerBinding | null;
+  policyOperation?: PrincipalPolicyOperation | undefined;
   prefetched: PrefetchedDestinationProjection | undefined;
   verifyCurrentPlacement: boolean;
   onVerifiedCheckpoint:
@@ -147,6 +149,7 @@ async function verifyDestinationRole(input: {
     resolveUserKey: runtime.resolveTrustedUserIdentity,
     stillCurrent: isCurrent,
     warmReferencedPrincipalPolicies: runtime.principalPolicies.createWarmer({
+      operation: input.policyOperation,
       preferLocalCurrent: true,
     }),
   };
@@ -202,6 +205,7 @@ type VerifyRemoteContainerDestinationInput = {
   supersededListing?: boolean | undefined;
   /** Fetched ahead by page hydration; ignored when placement is refreshed. */
   prefetchedProjection?: PrefetchedDestinationProjection | undefined;
+  policyOperation?: PrincipalPolicyOperation | undefined;
   refresh?: boolean;
   onVerifiedCheckpoint?:
     | ((checkpoint: AccessManifestCheckpoint) => void)
@@ -231,6 +235,7 @@ async function resolveDestinationRole(
   }
   const verified = await verifyDestinationRole({
     heldBinding: input.heldBinding,
+    policyOperation: input.policyOperation,
     prefetched: input.refresh ? undefined : input.prefetchedProjection,
     isCurrent,
     listed,

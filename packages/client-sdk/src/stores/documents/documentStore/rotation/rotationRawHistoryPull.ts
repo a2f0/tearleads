@@ -11,6 +11,10 @@ import {
   runDocumentSyncLoroWork,
   settleDocumentSyncLoroWindow,
 } from "../../../../workflows/documents";
+import {
+  createPrincipalPolicyOperation,
+  type PrincipalPolicyOperation,
+} from "../../../../workflows/principals/principalPolicyService";
 import type { DocumentState, DocumentStoreState } from "../state";
 import {
   type DocumentStoreSyncGeneration,
@@ -68,6 +72,7 @@ export async function pullVerifiedRawHistoryForRotation(input: {
 }) {
   const { author, documentId, encapsulationKeyPair } =
     assertRotationRecoveryPrerequisites(input.state);
+  const policyOperation = createPrincipalPolicyOperation();
   let pullContinuation: DocumentSyncPullContinuation | undefined;
   const seenPullCursors = new Set<string>();
   let planningRecord = input.currentRecord;
@@ -83,6 +88,7 @@ export async function pullVerifiedRawHistoryForRotation(input: {
       documentId,
       encapsulationKeyPair,
       planningRecord,
+      policyOperation,
       pullContinuation,
       writerProjection,
     });
@@ -123,6 +129,7 @@ async function pullRawRotationPage(
   input: RawRotationPullInput,
   page: ReturnType<typeof assertRotationRecoveryPrerequisites> & {
     readonly planningRecord: NonNullable<DocumentStoreState["record"]>;
+    readonly policyOperation: PrincipalPolicyOperation;
     readonly pullContinuation: DocumentSyncPullContinuation | undefined;
     readonly writerProjection: Parameters<
       RemoteDocumentService["syncRemoteDocument"]
@@ -189,7 +196,10 @@ async function pullRawRotationPage(
         writerKeyLabel: "writer key",
       }),
       warmReferencedPrincipalPolicies:
-        input.state.runtime.principalPolicies.createWarmer(),
+        input.state.runtime.principalPolicies.createWarmer({
+          operation: page.policyOperation,
+          preferLocalCurrent: true,
+        }),
       writerProjection,
     });
     if (!synced) {

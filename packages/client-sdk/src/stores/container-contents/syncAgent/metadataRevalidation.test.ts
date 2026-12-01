@@ -24,10 +24,13 @@ function storeState(execSql: ExecSql, heldDocumentIds = ["metadata-1"]) {
         { record: { documentId } },
       ]),
     ),
+    lifecycleGeneration: 0,
     metadataDocumentIdsNeedingSync: new Set<string>(),
+    metadataListingDebtSeqById: new Map<string, number>(),
     metadataSyncSignalSeqById: new Map<string, number>(),
     persistence,
     runtime: { infra: { execSql } },
+    syncLane: null,
   } as unknown as Parameters<typeof oweContainerMetadataRead>[0];
 }
 
@@ -62,12 +65,14 @@ test("an owed metadata read survives a restart until a read pays it", async () =
       documentId: "metadata-1",
     });
     expect([...before.metadataDocumentIdsNeedingSync]).toEqual(["metadata-1"]);
-    expect(before.metadataSyncSignalSeqById.get("metadata-1")).toBe(1);
+    // Counted listing debts settle against the saved cursor, without bumping seq.
+    expect(before.metadataSyncSignalSeqById.get("metadata-1")).toBeUndefined();
 
     // A new process starts with empty memory and requeues the debt.
     const after = storeState(execSql);
     expect(await restoreOwedContainerMetadataReads(after, () => true)).toBe(1);
     expect([...after.metadataDocumentIdsNeedingSync]).toEqual(["metadata-1"]);
+    expect(after.metadataSyncSignalSeqById.get("metadata-1")).toBe(1);
     const owed = await findOwedContainerMetadataRead(after, {
       documentId: "metadata-1",
       execSql,

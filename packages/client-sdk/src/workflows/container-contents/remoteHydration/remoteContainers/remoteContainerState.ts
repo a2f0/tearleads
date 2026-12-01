@@ -9,6 +9,7 @@ import {
   isKeyingVerificationError,
   runWithSecurityIncidentReporting,
 } from "../../../../data/shared/securityIncidents";
+import type { PrincipalPolicyOperation } from "../../../principals/principalPolicyService";
 import { invalidateContainerProjectionCaches } from "../../container-state/projectionCache";
 import type { ContainerHydrationTombstone } from "../../containerPersistence";
 import { installContainerMetadataRecord } from "../../metadata/metadataPersistence";
@@ -45,11 +46,7 @@ import {
 // hydration must not revert parentId to the server value nor collapse
 // localUpdatedAt — doing so silently undoes a queued move and falsely reads
 // "synced". Move intents are read via listUnsyncedMoveIntents so a blocked
-// move — one whose destination parent has not synced yet, the common boot-time
-// case — is protected too. Pending *metadata*
-// updates are handled separately (listRemoteContainerIdsWithPendingMetadataUpdates);
-// structural intents live in the local outbox's container lanes, which that
-// query does not cover.
+// move is protected too; pending metadata updates are checked separately.
 export async function listRemoteContainerIdsWithPendingStructuralIntents(input: {
   remoteContainers: ReadonlyArray<RemoteContainer>;
   state: RemoteContainerHydrationState;
@@ -326,6 +323,7 @@ interface UpsertRemoteContainerStateInput {
   expectedHydrationTombstone?: ContainerHydrationTombstone | null | undefined;
   isCurrent?: (() => boolean) | undefined;
   isRootLane?: boolean | undefined;
+  policyOperation?: PrincipalPolicyOperation | undefined;
   prefetchedProjection?: PrefetchedDestinationProjection | undefined;
   remoteContainer: RemoteContainer;
   state: RemoteContainerHydrationState;

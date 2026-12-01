@@ -57,10 +57,13 @@ function fixture() {
         previousStates: full.previousStates,
         historyPage: full.historyPage,
       };
+      const beforeState = JSON.stringify(page.currentState);
       if (after > 0) control.corrupt?.(page);
+      const stateChanged = JSON.stringify(page.currentState) !== beforeState;
       return HttpResponse.json(
         !control.ignoreKnown &&
-          query.get("knownStateHash") === bundle.currentState.stateHash
+          !stateChanged &&
+          query.get("knownStateHash") === page.currentState.stateHash
           ? { ...page, currentState: null }
           : page,
       );
@@ -102,6 +105,12 @@ testApiClient(
     }
     expect(versions).toEqual(Array.from({ length: 33 }, (_, i) => i + 33));
     expect(f.cursors).toEqual([0, 0, 32, 64]);
+    expect(f.knownHashes).toEqual([
+      null,
+      null,
+      f.bundle.currentState.stateHash,
+      f.bundle.currentState.stateHash,
+    ]);
   },
 );
 

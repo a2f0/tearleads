@@ -80,11 +80,11 @@ Six guards are parameters with registered negative controls:
 
 [`MetadataListingConvergence.cfg`](./MetadataListingConvergence.cfg) allows two
 peer edits, one other touch, one crash, one disconnect, one resumed pull and one
-withheld cursor. TLC explores 841,971 generated states, 201,675 distinct states,
+withheld cursor. TLC explores 647,377 generated states, 154,634 distinct states,
 and depth 27.
 [`MetadataListingConvergenceVoids.cfg`](./MetadataListingConvergenceVoids.cfg)
 trades one peer edit for a void one and carries the `CoverByProcessedCount`
-control: 1,683,749 generated states, 403,282 distinct states, and depth 27.
+control: 1,294,561 generated states, 309,200 distinct states, and depth 27.
 
 The model has one container, with the client holding every update the server
 does at the start, as after registration or a create. `OtherTouch` changes only

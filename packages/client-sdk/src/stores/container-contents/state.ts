@@ -127,6 +127,7 @@ export function createContainerContentsStoreState(
     locallyAcceptedMetadataUpdateIds: new Set(),
     logLabel,
     metadataDocumentIdsNeedingSync: new Set(),
+    metadataListingDebtSeqById: new Map(),
     metadataSyncSignalSeqById: new Map(),
     owedMetadataReadsRestored: false,
     persistence,
@@ -227,6 +228,7 @@ function resetContainerContentsStore(
   // clearDocumentStoreState in the document store lane.
   state.locallyAcceptedMetadataUpdateIds = new Set();
   state.metadataDocumentIdsNeedingSync = new Set();
+  state.metadataListingDebtSeqById = new Map();
   state.metadataSyncSignalSeqById = new Map();
   state.owedMetadataReadsRestored = false;
   state.plannedMetadataDocumentIds = new Set();

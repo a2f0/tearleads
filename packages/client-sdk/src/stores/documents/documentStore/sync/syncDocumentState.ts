@@ -104,6 +104,27 @@ export function prepareDocumentStoreSyncQueue(
   };
 }
 
+async function prepareOutgoingQueueForSync(input: {
+  readonly currentDoc: DocumentState;
+  readonly generation: DocumentStoreSyncGeneration;
+  readonly pendingUpdates: PendingUpdateRecord[];
+  readonly state: DocumentStoreState;
+}): Promise<{
+  readonly pendingUpdates: PendingUpdateRecord[];
+  readonly record: DocumentRecord;
+} | null> {
+  const preparedCoverage = await prepareDocumentOutgoingCoverage(input);
+  if (!preparedCoverage) return null;
+  const pendingUpdates = await mergeQueuedDocumentUpdates({
+    currentDoc: input.currentDoc,
+    generation: input.generation,
+    pendingUpdates: preparedCoverage.pendingUpdates,
+    state: input.state,
+  });
+  return isDocumentStoreSyncGenerationCurrent(input.state, input.generation)
+    ? { pendingUpdates, record: preparedCoverage.record }
+    : null;
+}
 /** Another pass picks up whatever this stale one could not finish. */
 function requestSyncAgain(
   state: DocumentStoreState,
@@ -196,6 +217,58 @@ async function pullAndFinalizeDocumentSync(input: {
   return finalRecord;
 }
 
+async function ensurePreparedRemoteDocument(input: {
+  readonly consumedRemoteUpdateSignalSeq: number;
+  readonly currentDoc: DocumentState;
+  readonly encapsulationKeyPair: EncapsulationKeyPair;
+  readonly generation: DocumentStoreSyncGeneration;
+  readonly nextRecord: DocumentRecord;
+  readonly pendingUpdates: PendingUpdateRecord[];
+  readonly policyOperation: PrincipalPolicyOperation;
+  readonly state: DocumentStoreState;
+}): Promise<
+  | { readonly kind: "done"; readonly record: DocumentRecord }
+  | {
+      readonly kind: "ready";
+      readonly pendingUpdates: PendingUpdateRecord[];
+      readonly record: DocumentRecord;
+    }
+> {
+  const { currentDoc, generation, state } = input;
+  const planningRecord = input.nextRecord;
+  let pendingUpdates = input.pendingUpdates;
+  if (!planningRecord.documentId && pendingUpdates.length >= 2) {
+    pendingUpdates = await mergeQueuedDocumentUpdates({
+      currentDoc,
+      generation,
+      pendingUpdates,
+      state,
+    });
+    if (!isDocumentStoreSyncGenerationCurrent(state, generation)) {
+      return {
+        kind: "done",
+        record: requestSyncAgain(state, planningRecord),
+      };
+    }
+  }
+  const created = await ensureSeededRemoteDocument({
+    ...input,
+    nextRecord: planningRecord,
+    pendingUpdates,
+  });
+  if (!isDocumentStoreSyncGenerationCurrent(state, generation)) {
+    return { kind: "done", record: requestSyncAgain(state, planningRecord) };
+  }
+  if (!created.record?.documentId) {
+    return { kind: "done", record: planningRecord };
+  }
+  return {
+    kind: "ready",
+    pendingUpdates: created.pendingUpdates,
+    record: created.record,
+  };
+}
+
 export async function syncDocumentState(
   state: DocumentStoreState,
   currentDoc: DocumentState,
@@ -205,10 +278,6 @@ export async function syncDocumentState(
   policyOperation: PrincipalPolicyOperation,
   loroWindow: DocumentSyncLoroWindow,
 ): Promise<DocumentRecord> {
-  // Snapshot the remote-update signal sequence before any await. The GET below
-  // fetches server state as of its own snapshot; any remote event delivered
-  // after this point describes an update that may not be in that response, so
-  // finalizeDocumentSync must not clear the signal if this sequence has moved.
   const consumedRemoteUpdateSignalSeq = state.remoteUpdateSignalSeq;
   const wasRemoteProbe = state.remoteUpdatePending;
   const wasRemoteSyncBlocked = isDocumentStoreRemoteSyncBlocked(state);
@@ -219,25 +288,15 @@ export async function syncDocumentState(
     if (isDocumentStoreRemoteSyncBlocked(state)) {
       return nextRecord;
     }
-    // If remote sync was unblocked while listing pending updates, this pass
-    // captured a pre-unblock signal sequence and wasRemoteProbe=false; yield to
-    // the fresh pass so the probe pulls once and clears its signal cleanly.
     if (wasRemoteSyncBlocked) {
       return requestSyncAgain(state, nextRecord);
     }
   }
-  // Create the remote document even when nothing is queued to send: a note
-  // created and never edited enqueues no updates, but its local row is still a
-  // pending create the write queue reports — it must flush, not sit. Defer
-  // while the container itself still awaits its remote create — with OR
-  // without queued edits, since the create cannot succeed before its parent
-  // exists and attempting it just records a spurious failure. The structural
-  // lane primes this store again as soon as the container create lands.
   const createGate = await remoteCreateGate(state, nextRecord, generation);
   if (createGate === "stale" || createGate === "busy")
     return requestSyncAgain(state, nextRecord);
   if (createGate === "defer") return nextRecord;
-  const created = await ensureSeededRemoteDocument({
+  const ensured = await ensurePreparedRemoteDocument({
     consumedRemoteUpdateSignalSeq,
     currentDoc,
     encapsulationKeyPair,
@@ -247,26 +306,19 @@ export async function syncDocumentState(
     policyOperation,
     state,
   });
-  let nextRemoteRecord = created.record;
-  pendingUpdates = created.pendingUpdates;
-  if (!isDocumentStoreSyncGenerationCurrent(state, generation))
-    return requestSyncAgain(state, nextRecord);
-  if (!nextRemoteRecord?.documentId) return nextRecord;
+  if (ensured.kind === "done") return ensured.record;
+  let nextRemoteRecord = ensured.record;
+  pendingUpdates = ensured.pendingUpdates;
 
-  const preparedCoverage = await prepareDocumentOutgoingCoverage({
+  const preparedAfterCreate = await prepareOutgoingQueueForSync({
     currentDoc,
     generation,
     pendingUpdates,
     state,
   });
-  if (!preparedCoverage) return requestSyncAgain(state, nextRemoteRecord);
-  nextRemoteRecord = preparedCoverage.record;
-  pendingUpdates = await mergeQueuedDocumentUpdates({
-    currentDoc,
-    generation,
-    pendingUpdates: preparedCoverage.pendingUpdates,
-    state,
-  });
+  if (!preparedAfterCreate) return requestSyncAgain(state, nextRemoteRecord);
+  nextRemoteRecord = preparedAfterCreate.record;
+  pendingUpdates = preparedAfterCreate.pendingUpdates;
 
   if (
     shouldSkipCleanScheduledDocumentSync({

@@ -54,7 +54,8 @@ export async function* readProjectionPolicyHistoryPages(
     yield invalid("Invalid projection history source or cursor");
     return;
   }
-  const { source, knownCurrentState } = start;
+  const { source } = start;
+  let knownCurrentState = start.knownCurrentState;
   let afterVersion = start.afterVersion;
   const context = new PrincipalHistoryRequestContext(
     runtime,
@@ -111,6 +112,7 @@ export async function* readProjectionPolicyHistoryPages(
       return;
     }
     pinnedBytes ??= bytes;
+    knownCurrentState ??= structuredClone(page.currentState);
     context.afterReadPage();
     const next = page.historyPage.nextAfterVersion;
     yield { ...result, data: page };
