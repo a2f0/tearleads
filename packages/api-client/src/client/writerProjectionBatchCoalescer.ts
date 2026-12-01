@@ -84,6 +84,8 @@ export class WriterProjectionBatchCoalescer {
     onFlush: () => this.drainAndFlushDocuments(),
   });
   readonly holdDocumentSlot = this.documentFlusher.holdSlot;
+  readonly noteSiblingDocumentSlotParked = (): (() => void) =>
+    this.documentFlusher.noteSingularStart();
 
   constructor(private readonly context: ApiClientContext) {}
 

@@ -1,7 +1,7 @@
 import {
-  type DocumentPullBatchFlushEvent,
-  type DocumentPullBatchFlushState,
-  transitionDocumentPullBatchFlush,
+  type SlotGatedBatchFlushEvent,
+  type SlotGatedBatchFlushState,
+  transitionSlotGatedBatchFlush,
 } from "./documentPullBatchFlushState";
 
 /**
@@ -9,12 +9,11 @@ import {
  * `WriterProjectionBatchCoalescer`. Standalone callers (`heldSlots.size === 0`)
  * flush immediately on `queueMicrotask`; pooled callers (`holdSlot()`) wait
  * until every held slot is accounted for (queued, in-flight batched, or
- * in-flight singular) or `maxWaitMs` elapses.
+ * in-flight singular/parked) or `maxWaitMs` elapses.
  */
 export class SlotGatedBatchFlusher {
-  private flushState: DocumentPullBatchFlushState<
-    ReturnType<typeof setTimeout>
-  > = { status: "idle" };
+  private flushState: SlotGatedBatchFlushState<ReturnType<typeof setTimeout>> =
+    { status: "idle" };
   private readonly heldSlots = new Set<object>();
   private inFlightBatchedEntries = 0;
   private inFlightSingularEntries = 0;
@@ -78,9 +77,9 @@ export class SlotGatedBatchFlusher {
   }
 
   private applyFlushEvent(
-    event: DocumentPullBatchFlushEvent<ReturnType<typeof setTimeout>>,
+    event: SlotGatedBatchFlushEvent<ReturnType<typeof setTimeout>>,
   ): void {
-    const { effect, nextState } = transitionDocumentPullBatchFlush(
+    const { effect, nextState } = transitionSlotGatedBatchFlush(
       this.flushState,
       event,
     );

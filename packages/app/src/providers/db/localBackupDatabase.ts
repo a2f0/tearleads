@@ -326,10 +326,8 @@ async function replaceDatabaseFromBackup(
     // It reads the ledger as SQLite stored it under the backup's own DDL
     // (which can coerce or constrain the payload's rows), so a backup
     // this build cannot migrate never replaces the live data.
-    await migrateLocalSchema(execSql, {
-      crossTabLockHeld: true,
-      verify: dropRetiredAppClientProjectionTables,
-    });
+    await migrateLocalSchema(execSql, { crossTabLockHeld: true });
+    await dropRetiredAppClientProjectionTables(execSql);
     await execSql("COMMIT");
   } catch (error) {
     await execSql("ROLLBACK").catch(() => undefined);

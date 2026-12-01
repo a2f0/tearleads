@@ -6,6 +6,7 @@ import {
   isDatabaseTransactionBusyError,
   isLocalSchemaMigrationLockTimeoutError,
   requestPersistentStorage,
+  runSerializedSqlMutation,
   type SQLiteRuntime,
 } from "@tearleads/client-sdk/sqlite";
 import { dropRetiredAppClientProjectionTables } from "../../document-projectors/retiredClientProjections";
@@ -338,12 +339,16 @@ export async function bootSQLiteRuntime(
     // holds a transaction, so the whole migration runs again; it records itself
     // only once it commits.
     await retryWhileAnotherTabHoldsDatabase(
-      () =>
-        ensureLocalSchemaMigrated(
-          createExecSql(runtime.client),
+      async () => {
+        const execSql = createExecSql(runtime.client);
+        await ensureLocalSchemaMigrated(execSql, undefined, {
+          lockWaitTimeoutMs: options?.lockWaitTimeoutMs,
+        });
+        await runSerializedSqlMutation(
+          execSql,
           dropRetiredAppClientProjectionTables,
-          { lockWaitTimeoutMs: options?.lockWaitTimeoutMs },
-        ),
+        );
+      },
       "the schema migration",
       log,
       options,

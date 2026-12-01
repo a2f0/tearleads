@@ -9,7 +9,10 @@ import {
   defaultContainerContentsPersistence,
 } from "../../../workflows/container-contents/containerPersistence";
 import { createContainerContentsStoreState } from "../state";
-import { findOwedContainerMetadataRead } from "./metadataRevalidation";
+import {
+  findOwedContainerMetadataRead,
+  keptContainerMetadataSignals,
+} from "./metadataRevalidation";
 import { selectFoldersForMetadataSync } from "./metadataSyncFolderSelection";
 
 test("selectFoldersForMetadataSync skips synced idle folders while selecting durable owed revalidations even when unqueued in memory", async () => {
@@ -96,6 +99,28 @@ test("selectFoldersForMetadataSync skips synced idle folders while selecting dur
       advertisedUpdateCount: 3,
       documentId: "meta-owed",
     });
+
+    // If a listing renews `advertisedUpdateCount` (3 -> 5) between selection's
+    // snapshot (`owedByDocumentId`) and the folder's post-pull check, comparing
+    // `owedRead` (5) against `owedReadBefore` (3) keeps signals and schedules
+    // a follow-up read.
+    const owedReadBefore = selected?.owedByDocumentId?.get("meta-owed") ?? null;
+    await defaultContainerContentsPersistence.requestContainerMetadataRevalidation(
+      execSql,
+      { advertisedUpdateCount: 5, documentId: "meta-owed" },
+    );
+    const owedReadAfter = await findOwedContainerMetadataRead(state, {
+      documentId: "meta-owed",
+      execSql,
+    });
+    const kept = await keptContainerMetadataSignals({
+      containerState: durableOwed,
+      execSql,
+      owedRead: owedReadAfter,
+      owedReadBefore,
+      synced: { record: durableOwed.record } as never,
+    });
+    expect(kept).toEqual({ followUp: true, keep: true });
   } finally {
     await close();
   }

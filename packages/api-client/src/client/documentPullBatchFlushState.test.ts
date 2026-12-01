@@ -1,8 +1,8 @@
 import { expect, test } from "bun:test";
-import { transitionDocumentPullBatchFlush } from "./documentPullBatchFlushState";
+import { transitionSlotGatedBatchFlush } from "./documentPullBatchFlushState";
 
-test("transitionDocumentPullBatchFlush covers timer arming, cancellation, and firing", () => {
-  const step1 = transitionDocumentPullBatchFlush(
+test("transitionSlotGatedBatchFlush covers timer arming, cancellation, and firing", () => {
+  const step1 = transitionSlotGatedBatchFlush(
     { status: "idle" },
     { allSlotsAccountedFor: false, queueLength: 2, type: "reconcile" },
   );
@@ -11,7 +11,7 @@ test("transitionDocumentPullBatchFlush covers timer arming, cancellation, and fi
     nextState: { status: "idle" },
   });
 
-  const step2 = transitionDocumentPullBatchFlush(step1.nextState, {
+  const step2 = transitionSlotGatedBatchFlush(step1.nextState, {
     timer: "t1",
     type: "timer-armed",
   });
@@ -20,7 +20,7 @@ test("transitionDocumentPullBatchFlush covers timer arming, cancellation, and fi
     nextState: { status: "waiting", timer: "t1" },
   });
 
-  const step3 = transitionDocumentPullBatchFlush(step2.nextState, {
+  const step3 = transitionSlotGatedBatchFlush(step2.nextState, {
     allSlotsAccountedFor: true,
     queueLength: 3,
     type: "reconcile",
@@ -30,7 +30,7 @@ test("transitionDocumentPullBatchFlush covers timer arming, cancellation, and fi
     nextState: { status: "queued" },
   });
 
-  const lateTimer = transitionDocumentPullBatchFlush(step3.nextState, {
+  const lateTimer = transitionSlotGatedBatchFlush(step3.nextState, {
     timer: "t2",
     type: "timer-armed",
   });
@@ -39,7 +39,7 @@ test("transitionDocumentPullBatchFlush covers timer arming, cancellation, and fi
     nextState: { status: "queued" },
   });
 
-  const fired = transitionDocumentPullBatchFlush(
+  const fired = transitionSlotGatedBatchFlush(
     { status: "waiting", timer: "t1" },
     { type: "timer-fired" },
   );

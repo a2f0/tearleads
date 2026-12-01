@@ -100,7 +100,7 @@ test("client sqlite schema creates tables and indexes", async () => {
       "document_history_updates_scope_created_idx",
       "document_history_updates_update_id_idx",
       "document_pending_attachments_storage_key_idx",
-      "document_projection_container_idx",
+      "document_projection_container_updated_idx",
       "document_projection_document_idx",
       "document_projection_orphan_organization_idx",
       "document_projection_text_missing_names_idx",

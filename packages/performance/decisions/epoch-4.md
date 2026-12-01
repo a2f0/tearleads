@@ -221,8 +221,9 @@ serial, `24,203.5 ms`, `2.45 MB` HTTP response, `3,940.5` PG statements,
   - Add partial/covering SQLite indexes (`containers_metadata_document_idx`,
     `pending_document_discoveries_document_idx`,
     `container_document_tombstone_holds_container_idx`, widened
-    `document_projection_container_idx`, and `documents_sync_failure_idx` for
-    `PENDING_WRITE_SOURCE_SQL`).
+    `document_projection_container_updated_idx` (with local migration step 20
+    dropping legacy `document_projection_container_idx`), and
+    `documents_sync_failure_idx` for `PENDING_WRITE_SOURCE_SQL`).
 
 ## Declined / refuted candidates
 

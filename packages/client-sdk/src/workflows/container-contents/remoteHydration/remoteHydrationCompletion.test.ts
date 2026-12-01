@@ -352,3 +352,101 @@ test("empty-leaf skip still crawls newly discovered leaves under resetAllLaneWat
     await close();
   }
 });
+
+test("a child created after an empty-leaf snapshot is discovered by the post-acknowledgement reconnect crawl", async () => {
+  const { close, execSql } = await createTestExecSql("empty-leaf-late-child");
+  const root = containerItem("late-root", null, 0, true);
+  const leaf = containerItem("late-leaf", root.id, 1, false);
+  const lateChild = containerItem("late-child", leaf.id, 2, false);
+  const directory = await createSignedContainerDirectory(
+    [root, leaf, lateChild].map(
+      ({ id, metadataDocumentId, organizationId, parentId }) => ({
+        id,
+        metadataDocumentId,
+        organizationId,
+        parentId,
+      }),
+    ),
+  );
+
+  try {
+    await defaultContainerContentsPersistence.ensureSchema(execSql);
+    let childCreatedOnServer = false;
+    const seenParents: Array<string | null> = [];
+    const state = {
+      containersById: new Map<string, ContainerState>(),
+      persistence: defaultContainerContentsPersistence,
+      runtime: withPrincipalPolicies({
+        organizations: containerContentsOrganizationHost,
+        resolveTrustedUserIdentity: directory.resolveTrustedUserIdentity,
+        apiClient: {
+          getContainerWriterProjection: directory.getContainerWriterProjection,
+          getCurrentPrincipalPolicy: async () => null,
+          listContainerParentLanes: async (request: {
+            lanes: ReadonlyArray<{ laneId: string; parentId: string | null }>;
+          }): Promise<ListContainerParentLanesResponse> => {
+            for (const lane of request.lanes) seenParents.push(lane.parentId);
+            return {
+              results: request.lanes.map(({ laneId, parentId }) => ({
+                laneId,
+                page: {
+                  hasMore: false,
+                  items:
+                    parentId === null
+                      ? [root]
+                      : parentId === root.id
+                        ? [
+                            childCreatedOnServer
+                              ? { ...leaf, hasChildContainers: true }
+                              : leaf,
+                          ]
+                        : parentId === leaf.id && childCreatedOnServer
+                          ? [lateChild]
+                          : [],
+                  nextWatermark: {
+                    id: `wm-${parentId ?? "root"}`,
+                    updatedAt: timestamp,
+                  },
+                  tombstones: [],
+                },
+              })),
+            };
+          },
+        },
+        auth: { isAuthenticated: true, organizationId: root.organizationId },
+        infra: { dbStatus: "ready", execSql },
+        state: { domainScope: createDomainScope(), online: true },
+        util: { log: () => {} },
+      }),
+    } as unknown as RemoteContainerHydrationState;
+
+    const host = {
+      persistContainerState: async () => ({ status: "missing" as const }),
+      updateSnapshot: () => {},
+    };
+
+    // Cold pull before WS acknowledgement: leaf hasChildContainers=false -> skipped.
+    await hydrateRemoteContainers({
+      followDiscoveredParentLanes: true,
+      host,
+      state,
+    });
+    expect(seenParents).toEqual([null, root.id]);
+    expect(state.containersById.has(lateChild.id)).toBe(false);
+
+    // Peer creates lateChild after the parent listing's snapshot; acknowledged
+    // reconnect catch-up crawls all held parent lanes, including leaf.
+    childCreatedOnServer = true;
+    seenParents.length = 0;
+    await hydrateRemoteContainers({
+      followDiscoveredParentLanes: true,
+      host,
+      reconnect: { isCurrent: () => true, record: () => {} },
+      state,
+    });
+    expect(seenParents).toContain(leaf.id);
+    expect(state.containersById.has(lateChild.id)).toBe(true);
+  } finally {
+    await close();
+  }
+});

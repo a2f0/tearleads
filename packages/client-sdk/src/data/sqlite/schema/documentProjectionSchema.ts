@@ -101,7 +101,7 @@ export const documentProjection = sqliteTable(
   },
   (table) => [
     primaryKey({ columns: [table.localId] }),
-    index("document_projection_container_idx")
+    index("document_projection_container_updated_idx")
       .on(table.containerId, table.updatedAt, table.localId)
       .where(sql`${table.containerId} IS NOT NULL`),
     index("document_projection_orphan_organization_idx")

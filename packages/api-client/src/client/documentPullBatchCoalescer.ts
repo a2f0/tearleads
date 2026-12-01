@@ -209,10 +209,18 @@ export class DocumentPullBatchCoalescer {
   });
   readonly holdSlot = this.flusher.holdSlot;
 
-  constructor(private readonly context: ApiClientContext) {}
+  constructor(
+    private readonly context: ApiClientContext,
+    private readonly onSiblingSlotParked?: (() => () => void) | undefined,
+  ) {}
 
   noteSingularSyncStart(): () => void {
-    return this.flusher.noteSingularStart();
+    const releaseLocal = this.flusher.noteSingularStart();
+    const releaseSibling = this.onSiblingSlotParked?.();
+    return () => {
+      releaseSibling?.();
+      releaseLocal();
+    };
   }
 
   enqueue(input: {
@@ -230,6 +238,7 @@ export class DocumentPullBatchCoalescer {
     const itemBytes = new TextEncoder().encode(
       JSON.stringify(input.item),
     ).byteLength;
+    const releaseSibling = this.onSiblingSlotParked?.();
     return new Promise((resolve) => {
       this.queue.push({
         documentId: input.documentId,
@@ -237,7 +246,10 @@ export class DocumentPullBatchCoalescer {
         item: input.item,
         itemBytes,
         options: input.options,
-        resolve,
+        resolve: (result) => {
+          releaseSibling?.();
+          resolve(result);
+        },
         singlePath,
         stillCurrent,
       });
