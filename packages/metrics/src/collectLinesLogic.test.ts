@@ -50,19 +50,24 @@ describe("collectLinesLogic", () => {
     ]);
   });
 
-  test("compacts split line stats to 4-int tuples and drops zero-code entries", () => {
+  test("compacts split line stats to 4-int tuples and drops empty entries", () => {
     const compacted = toCompactSplitMap({
       "packages/api": {
         source: { files: 10, blank: 20, comment: 5, code: 300 },
         test: { files: 4, blank: 8, comment: 2, code: 120 },
       },
+      commentOnly: {
+        source: { files: 1, blank: 3, comment: 2, code: 0 },
+        test: { files: 0, blank: 0, comment: 0, code: 0 },
+      },
       empty: {
-        source: { files: 1, blank: 3, comment: 0, code: 0 },
+        source: { files: 0, blank: 0, comment: 0, code: 0 },
         test: { files: 0, blank: 0, comment: 0, code: 0 },
       },
     });
     expect(compacted).toEqual({
       "packages/api": [10, 300, 4, 120],
+      commentOnly: [1, 0, 0, 0],
     });
   });
 });

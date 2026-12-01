@@ -14,7 +14,9 @@
         "$TURBO_ROOT$/terraform/scripts/run-metrics-stack.sh",
         "$TURBO_ROOT$/terraform/scripts/destroy-stack.sh",
         "$TURBO_ROOT$/terraform/scripts/teardownGuard.sh",
-        "$TURBO_ROOT$/terraform/stacks/*/metrics/**",
+        "$TURBO_ROOT$/terraform/stacks/*/metrics/*.tf",
+        "$TURBO_ROOT$/terraform/stacks/*/metrics/.terraform.lock.hcl",
+        "!$TURBO_ROOT$/terraform/**/.terraform/**",
         "data/**"
       ]
     },

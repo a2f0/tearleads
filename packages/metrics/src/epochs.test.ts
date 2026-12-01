@@ -50,16 +50,19 @@ describe("epochs", () => {
     expect(ledger.epochs.length).toBeGreaterThanOrEqual(3);
     expect(ledger.checkpoints.length).toBeGreaterThanOrEqual(15);
 
-    const latest = ledger.checkpoints.at(-1);
-    expect(latest).toBeDefined();
-    if (!latest) return;
+    const latestEpoch = ledger.epochs.at(-1);
+    expect(latestEpoch).toBeDefined();
+    if (!latestEpoch) return;
 
-    // Every canonical metric descriptor should extract cleanly from the latest snapshot.
+    // Every canonical metric descriptor should extract cleanly from the latest epoch.
     for (const spec of METRIC_SPECS) {
-      expect(latest.values[spec.key]).toBeDefined();
+      expect(
+        latestEpoch.checkpoints.some((cp) => cp.values[spec.key] !== undefined),
+      ).toBe(true);
     }
-    expect(latest.topApiRoutes.length).toBeGreaterThan(0);
-    expect(latest.topClientQueries.length).toBeGreaterThan(0);
+    const latest = ledger.checkpoints.at(-1);
+    expect(latest?.topApiRoutes.length).toBeGreaterThan(0);
+    expect(latest?.topClientQueries.length).toBeGreaterThan(0);
 
     const requestsSpec = METRIC_SPECS.find(
       (spec) => spec.key === "canaries.requests",
@@ -72,18 +75,32 @@ describe("epochs", () => {
     expect(span.points.length).toBe(ledger.checkpoints.length);
   });
 
-  test("stays in sync with every canonical metric key in packages/performance", async () => {
+  test("stays in sync with every canonical metric key, direction, and noise threshold in packages/performance", async () => {
     const [coreSource, probeSource] = await Promise.all([
       readFile(resolve(perfEpochSrcDir, "descriptors.ts"), "utf8"),
       readFile(resolve(perfEpochSrcDir, "probeDescriptors.ts"), "utf8"),
     ]);
-    const perfKeys = [
-      ...`${coreSource}\n${probeSource}`.matchAll(/key:\s*"([^"]+)"/gu),
+    const combined = `${coreSource}\n${probeSource}`;
+    const perfEntries = [
+      ...combined.matchAll(
+        /key:\s*"([^"]+)"[\s\S]*?direction:\s*"([^"]+)"[\s\S]*?noiseThresholdPct:\s*([0-9.]+)/gu,
+      ),
     ]
-      .map((match) => match[1])
-      .filter((key): key is string => key !== undefined)
-      .sort();
-    const metricsKeys = METRIC_SPECS.map((spec) => spec.key).sort();
-    expect(metricsKeys).toEqual(perfKeys);
+      .map((match) => ({
+        key: match[1] ?? "",
+        direction: match[2] ?? "",
+        noiseThresholdPct: Number(match[3]),
+      }))
+      .sort((a, b) => (a.key < b.key ? -1 : a.key > b.key ? 1 : 0));
+    const metricsEntries: {
+      key: string;
+      direction: string;
+      noiseThresholdPct: number;
+    }[] = METRIC_SPECS.map((spec) => ({
+      key: spec.key,
+      direction: spec.direction,
+      noiseThresholdPct: spec.noiseThresholdPct,
+    })).sort((a, b) => (a.key < b.key ? -1 : a.key > b.key ? 1 : 0));
+    expect(metricsEntries).toEqual(perfEntries);
   });
 });

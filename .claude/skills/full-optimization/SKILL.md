@@ -220,7 +220,8 @@ For each planned PR:
    - Format `packages/performance/results/epoch-<N>/` with Biome and stage
      `packages/performance/results/README.md` alongside the snapshot files.
    - Verify the metrics site renders the new checkpoint cleanly
-     (`bun run build:metrics` and `bun run --filter=metrics test`;
+     (`bun run agent:run --label metrics-build -- bun run build:metrics` and
+     `bun run agent-tool bun test --log -- packages/metrics/src packages/metrics/scripts`;
      `packages/metrics` reads `packages/performance/results/` directly at build
      time, so update `packages/metrics/src/epochDescriptors.ts` if a new
      scorecard metric or snapshot shape was introduced).
@@ -269,9 +270,11 @@ After the last optimization PR merges:
    final report. Append the pass's lessons learned to both byte-identical
    copies of this skill, and run `bun run agent-tool teardown`.
 5. Refresh the metrics site inputs and verify its build:
-   - Run `bun run metrics:lines` to append any newly merged commit days to
+   - Run `bun run agent:run --label metrics-lines -- bun run metrics:lines` to
+     append any newly merged commit days to
      `packages/metrics/data/codebaseLines.json`, then run
-     `bun run build:metrics` and `bun run --filter=metrics test`.
+     `bun run agent:run --label metrics-build -- bun run build:metrics` and
+     `bun run agent-tool bun test --log -- packages/metrics/src packages/metrics/scripts`.
    - When deployment is authorized, publish the updated metrics dashboard with
      `scripts/deploy/deployStagingMetrics.sh` and/or
      `scripts/deploy/deployProductionMetrics.sh`.

@@ -44,7 +44,12 @@ export function toCompactSplitMap(
 ): Record<string, SplitCounts> {
   const out: Record<string, SplitCounts> = {};
   for (const [key, split] of Object.entries(entries)) {
-    if (split.source.code + split.test.code === 0) continue;
+    if (
+      split.source.files + split.test.files === 0 &&
+      split.source.code + split.test.code === 0
+    ) {
+      continue;
+    }
     out[key] = [
       split.source.files,
       split.source.code,

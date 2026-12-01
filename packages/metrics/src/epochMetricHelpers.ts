@@ -73,24 +73,23 @@ export function nestedNum(
   return num(getNested(root, path));
 }
 
-function pickRecordByMax(
+function pickBestRecord(
   items: unknown,
-  score: (item: Record<string, unknown>) => number,
+  compare: (
+    left: Record<string, unknown>,
+    right: Record<string, unknown>,
+  ) => number,
   filter?: (item: Record<string, unknown>) => boolean,
 ): Record<string, unknown> | undefined {
   if (!Array.isArray(items)) return undefined;
-  let best: Record<string, unknown> | undefined;
-  let bestScore = -Infinity;
+  const matched: Record<string, unknown>[] = [];
   for (const entry of items) {
     if (!isRecord(entry)) continue;
     if (filter && !filter(entry)) continue;
-    const value = score(entry);
-    if (value >= bestScore) {
-      bestScore = value;
-      best = entry;
-    }
+    matched.push(entry);
   }
-  return best;
+  if (matched.length === 0) return undefined;
+  return matched.sort(compare)[0];
 }
 
 function field(row: Record<string, unknown> | undefined, key: string): unknown {
@@ -107,9 +106,12 @@ export function fieldNum(
 export function settledReloadRow(
   snapshot: Record<string, unknown>,
 ): Record<string, unknown> | undefined {
-  return pickRecordByMax(
+  return pickBestRecord(
     field(snapshot, "reload"),
-    (row) => fieldNum(row, "documents") ?? -1,
+    (left, right) =>
+      (fieldNum(right, "documents") ?? -1) -
+        (fieldNum(left, "documents") ?? -1) ||
+      (fieldNum(right, "folders") ?? -1) - (fieldNum(left, "folders") ?? -1),
     (row) => field(row, "reload") === "settled",
   );
 }
@@ -117,9 +119,10 @@ export function settledReloadRow(
 export function largestRealtimeRow(
   snapshot: Record<string, unknown>,
 ): Record<string, unknown> | undefined {
-  return pickRecordByMax(
+  return pickBestRecord(
     field(snapshot, "realtime"),
-    (row) => fieldNum(row, "size") ?? -1,
+    (left, right) =>
+      (fieldNum(right, "size") ?? -1) - (fieldNum(left, "size") ?? -1),
     (row) => field(row, "pass") === "declaration",
   );
 }
@@ -128,9 +131,12 @@ export function largestRotationRow(
   snapshot: Record<string, unknown>,
   phase: string,
 ): Record<string, unknown> | undefined {
-  return pickRecordByMax(
+  return pickBestRecord(
     field(snapshot, "rotations"),
-    (row) => fieldNum(row, "rotations") ?? -1,
+    (left, right) =>
+      (fieldNum(right, "rotations") ?? -1) -
+        (fieldNum(left, "rotations") ?? -1) ||
+      (fieldNum(right, "depth") ?? -1) - (fieldNum(left, "depth") ?? -1),
     (row) => field(row, "phase") === phase,
   );
 }
@@ -139,20 +145,26 @@ export function largestBaselineRow(
   snapshot: Record<string, unknown>,
   phase: string,
 ): Record<string, unknown> | undefined {
-  return pickRecordByMax(
+  return pickBestRecord(
     field(snapshot, "baselines"),
-    (row) => fieldNum(row, "sizeMiB") ?? -1,
-    (row) => field(row, "phase") === phase && field(row, "race") !== true,
+    (left, right) =>
+      (fieldNum(right, "sizeMiB") ?? -1) - (fieldNum(left, "sizeMiB") ?? -1) ||
+      Number(field(right, "race") === true) -
+        Number(field(left, "race") === true),
+    (row) => field(row, "phase") === phase,
   );
 }
 
 export function largestHydrationRow(
   snapshot: Record<string, unknown>,
 ): Record<string, unknown> | undefined {
-  return pickRecordByMax(
+  return pickBestRecord(
     field(snapshot, "hydration"),
-    (row) =>
-      (fieldNum(row, "folders") ?? 0) * 100_000 +
-      (fieldNum(row, "documents") ?? 0),
+    (left, right) =>
+      (fieldNum(right, "folders") ?? -1) - (fieldNum(left, "folders") ?? -1) ||
+      (fieldNum(right, "documents") ?? -1) -
+        (fieldNum(left, "documents") ?? -1) ||
+      (fieldNum(right, "latencyMs") ?? -1) -
+        (fieldNum(left, "latencyMs") ?? -1),
   );
 }
