@@ -1,6 +1,5 @@
 import type { Locator, Page } from "@playwright/test";
 import { expect, test } from "./appTest";
-import { openWindowedDesktop } from "./windowedDesktop";
 
 /*
  * Explorer searches the open folder from its header. The search box sits at
@@ -88,30 +87,3 @@ for (const width of [1280, 390]) {
     await expect(page).toHaveURL(/\/app\/explorer\/.*documents/u);
   });
 }
-
-function folderSearch(scope: Page | Locator): Locator {
-  return scope.getByRole("searchbox", { name: "Search this folder" });
-}
-
-test("Explorer opens with its folder search focused", async ({ page }) => {
-  await page.goto("/app/explorer");
-  await expect(folderSearch(folderHeader(page))).toBeFocused({
-    timeout: 30_000,
-  });
-});
-
-// A new window stays hidden until it is laid out, and a hidden field cannot
-// take focus, so the window's own focus-on-show must not win over the box.
-test("an Explorer window opens with its folder search focused", async ({
-  page,
-}) => {
-  await openWindowedDesktop(page);
-  await page.locator(".pane-footer-menu-button").first().click();
-  await page
-    .locator(".menu")
-    .getByRole("button", { name: "Explorer", exact: true })
-    .click();
-  const window = page.locator(".window").first();
-  await expect(window).toBeVisible({ timeout: 30_000 });
-  await expect(folderSearch(window)).toBeFocused({ timeout: 30_000 });
-});

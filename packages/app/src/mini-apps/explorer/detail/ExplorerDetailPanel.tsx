@@ -431,6 +431,7 @@ function renderExplorerRouteDetail(
           online={params.online}
           onAutoFocusListConsumed={params.onAutoFocusListConsumed}
           onAutoFocusSearchConsumed={params.onAutoFocusSearchConsumed}
+          openingFocus={params.openingFocus}
           onContainerContextMenu={params.onContainerContextMenu}
           onItemContextMenu={params.onItemContextMenu}
           onKeyboardOpenContainer={params.onKeyboardOpenContainer}

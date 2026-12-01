@@ -17,35 +17,52 @@ function isHidden(input: HTMLInputElement): boolean {
   return view?.getComputedStyle(input).visibility === "hidden";
 }
 
-// Focus on the page, in this box's own window, or outside every window (a
-// launcher menu, a desktop icon) may move to the box. Focus another window or
-// a dialog or popup menu holds stays put.
-function mayTakeFocus(input: HTMLInputElement, host: Element | null): boolean {
+type OpenSearchFocusMove = "now" | "on-window-focus" | "never";
+
+// The box takes focus at once only from the page, its own window, or the
+// element that held focus as Explorer opened (a nav link or a desktop icon):
+// focus anywhere else was moved there since. It then waits for its window to
+// take focus, which the window system gives only the front window once shown.
+// A dialog or popup menu keeps focus.
+function decideOpenSearchFocus(
+  input: HTMLInputElement,
+  host: Element | null,
+  openingFocus: Element | null,
+): OpenSearchFocusMove {
   const doc = input.ownerDocument;
-  const active = doc.activeElement;
-  if (!(active instanceof HTMLElement) || active === doc.body) {
-    return true;
-  }
   if (isFocusInExplorerPopup(doc)) {
-    return false;
+    return "never";
   }
-  const activeHost = active.closest(PANE_HOST_SELECTOR);
-  return activeHost === null || activeHost === host;
+  if (isHidden(input)) {
+    return "on-window-focus";
+  }
+  const active = doc.activeElement;
+  return active === null ||
+    active === doc.body ||
+    active === host ||
+    active === openingFocus
+    ? "now"
+    : "on-window-focus";
 }
 
 /**
- * Focuses the search box of the folder Explorer opens on, once. A box in a
- * window that is still hidden cannot take focus, so it waits for the window to
- * focus itself, which the window system does only for the front window once it
- * shows, and then takes that focus. `onConsumed` runs when the request is
- * settled, whether or not the box took focus.
+ * Focuses the search box of the folder Explorer opens on, once. A box whose
+ * window is still hidden, or behind focus the user has moved elsewhere, waits
+ * a short while for its window to be focused and then takes that focus.
+ * `onConsumed` runs when the request is settled, whether or not the box took
+ * focus.
  */
 export function useExplorerOpenSearchFocus(
   inputRef: RefObject<HTMLInputElement | null>,
-  requested: boolean | undefined,
-  onConsumed: (() => void) | undefined,
+  request: {
+    readonly onConsumed: (() => void) | undefined;
+    /** The element that held focus when Explorer opened. */
+    readonly openingFocus: Element | null | undefined;
+    readonly requested: boolean | undefined;
+  },
 ): void {
-  const consume = useEffectEvent(() => onConsumed?.());
+  const { openingFocus = null, requested } = request;
+  const consume = useEffectEvent(() => request.onConsumed?.());
 
   useEffect(() => {
     if (!requested) {
@@ -53,10 +70,13 @@ export function useExplorerOpenSearchFocus(
     }
     const input = inputRef.current;
     const host = input?.closest<HTMLElement>(PANE_HOST_SELECTOR) ?? null;
-    if (!input || !host || !isHidden(input)) {
-      if (input && mayTakeFocus(input, host)) {
-        focusSearchQueryInput(input);
-      }
+    const move = input
+      ? decideOpenSearchFocus(input, host, openingFocus)
+      : "never";
+    if (move === "now") {
+      focusSearchQueryInput(input);
+    }
+    if (move !== "on-window-focus" || !host) {
       consume();
       return;
     }
@@ -78,5 +98,5 @@ export function useExplorerOpenSearchFocus(
       host.removeEventListener("focus", takeWindowFocus);
       window.clearTimeout(timer);
     };
-  }, [inputRef, requested]);
+  }, [inputRef, openingFocus, requested]);
 }

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useReducer } from "react";
+import { useCallback, useEffect, useReducer, useState } from "react";
 import type { ExplorerFolderState } from "../shared/ExplorerFolderStatus";
 import {
   OPENING_EXPLORER_AUTO_FOCUS_STATE,
@@ -9,7 +9,9 @@ import {
  * Runs Explorer's one-shot detail auto-focus for the route on screen: the
  * search box of the folder Explorer opens on, then the list after each keyboard
  * subfolder drill-in. The route is folded in during render, so a view never
- * shows with a request that no longer applies to it.
+ * shows with a request that no longer applies to it. `openingFocus` is the
+ * element that held focus as Explorer opened, which the search box may take
+ * focus from.
  */
 export function useExplorerDetailAutoFocus(params: {
   folderState: ExplorerFolderState;
@@ -20,6 +22,9 @@ export function useExplorerDetailAutoFocus(params: {
   const [state, dispatch] = useReducer(
     transitionExplorerAutoFocus,
     OPENING_EXPLORER_AUTO_FOCUS_STATE,
+  );
+  const [openingFocus] = useState(() =>
+    typeof document === "undefined" ? null : document.activeElement,
   );
   const noFolderToShow =
     folderState === "empty" || folderState === "unavailable";
@@ -58,6 +63,7 @@ export function useExplorerDetailAutoFocus(params: {
     onAutoFocusListConsumed,
     onAutoFocusSearchConsumed,
     onKeyboardOpenContainer,
+    openingFocus,
     shouldAutoFocusList:
       effective.status === "ready" && selectedId === effective.targetId,
     shouldAutoFocusSearch: effective.status === "opening",

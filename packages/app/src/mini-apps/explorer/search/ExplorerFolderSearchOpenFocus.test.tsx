@@ -1,5 +1,5 @@
 import { afterEach, expect, spyOn, test } from "bun:test";
-import { act, cleanup, render } from "@testing-library/react";
+import { act, cleanup, render, renderHook } from "@testing-library/react";
 import { useState } from "react";
 import {
   containerDetailElement,
@@ -11,7 +11,9 @@ import {
   OPENING_EXPLORER_AUTO_FOCUS_STATE,
   transitionExplorerAutoFocus,
 } from "../detail/explorerAutoFocusMachine";
+import { useExplorerDetailAutoFocus } from "../detail/useExplorerDetailAutoFocus";
 import { EXPLORER_LABELS } from "../labels";
+import type { ExplorerFolderState } from "../shared/ExplorerFolderStatus";
 import { OPEN_SEARCH_FOCUS_WAIT_MS } from "./useExplorerOpenSearchFocus";
 
 afterEach(() => {
@@ -30,11 +32,13 @@ const { documentQueries } = createDeferredDocumentQueries();
 
 // Explorer's window around the folder pane, spending the request the way the
 // detail panel's machine does: once consumed, the folder is no longer asked.
-function OpeningFolder(props: {
+interface OpeningFolderProps {
   hidden?: boolean;
-  onConsumed: () => void;
+  openingFocus?: Element | null;
   requested?: boolean;
-}) {
+}
+
+function OpeningFolder(props: OpeningFolderProps & { onConsumed: () => void }) {
   const [requested, setRequested] = useState(props.requested ?? true);
   return (
     <section
@@ -50,15 +54,14 @@ function OpeningFolder(props: {
           props.onConsumed();
           setRequested(false);
         },
+        openingFocus: props.openingFocus,
         shouldAutoFocusSearch: requested,
       })}
     </section>
   );
 }
 
-function renderOpeningFolder(
-  props: { hidden?: boolean; requested?: boolean } = {},
-) {
+function renderOpeningFolder(props: OpeningFolderProps = {}) {
   let consumed = 0;
   const onConsumed = () => {
     consumed += 1;
@@ -78,12 +81,12 @@ function renderOpeningFolder(
     consumed: () => consumed,
     host,
     input,
-    rerender: (next: { hidden?: boolean }) =>
+    rerender: (next: OpeningFolderProps) =>
       view.rerender(<OpeningFolder {...next} onConsumed={onConsumed} />),
   };
 }
 
-function focusInNewElement(attributes: Record<string, string>): () => void {
+function focusInNewElement(attributes: Record<string, string> = {}) {
   const container = document.createElement("div");
   for (const [name, value] of Object.entries(attributes)) {
     container.setAttribute(name, value);
@@ -92,7 +95,28 @@ function focusInNewElement(attributes: Record<string, string>): () => void {
   container.append(button);
   document.body.append(container);
   button.focus();
-  return () => container.remove();
+  return { button, remove: () => container.remove() };
+}
+
+// Holds the hook's bounded wait for its window so a test can end it.
+function captureOpenFocusWait() {
+  const waits: Array<() => void> = [];
+  const originalSetTimeout = window.setTimeout.bind(window);
+  const spy = spyOn(window, "setTimeout").mockImplementation(((
+    handler: TimerHandler,
+    timeout?: number,
+    ...args: unknown[]
+  ) => {
+    if (
+      timeout === OPEN_SEARCH_FOCUS_WAIT_MS &&
+      typeof handler === "function"
+    ) {
+      waits.push(() => handler());
+      return 0;
+    }
+    return originalSetTimeout(handler, timeout, ...args);
+  }) as typeof window.setTimeout);
+  return { restore: () => spy.mockRestore(), waits };
 }
 
 test("an opening Explorer keeps its search focus while the first folder loads", () => {
@@ -178,23 +202,57 @@ test("a folder reached after opening leaves focus where it is", () => {
   expect(consumed()).toBe(0);
 });
 
-test("opening on a folder never takes focus from a dialog or another window", () => {
-  for (const attributes of [
-    { role: "dialog" },
-    { "data-keyboard-pane-host": "true" },
-  ]) {
-    const remove = focusInNewElement(attributes);
-    try {
-      const focused = document.activeElement;
-      const { consumed, input } = renderOpeningFolder();
+test("opening on a folder never takes focus from a dialog", () => {
+  const { remove } = focusInNewElement({ role: "dialog" });
+  try {
+    const focused = document.activeElement;
+    const { consumed, input } = renderOpeningFolder();
 
-      expect(document.activeElement).toBe(focused);
+    expect(document.activeElement).toBe(focused);
+    expect(document.activeElement).not.toBe(input);
+    // The request is spent, so the box never grabs focus later.
+    expect(consumed()).toBe(1);
+  } finally {
+    remove();
+  }
+});
+
+test("focus still where it was as Explorer opened moves to the search box", () => {
+  // A nav link or desktop icon that opened Explorer keeps focus meanwhile.
+  const { button, remove } = focusInNewElement();
+  try {
+    const { consumed, input } = renderOpeningFolder({ openingFocus: button });
+
+    expect(document.activeElement).toBe(input);
+    expect(consumed()).toBe(1);
+  } finally {
+    remove();
+  }
+});
+
+test("focus moved elsewhere since opening stays there unless the window takes focus", () => {
+  // Another window, a taskbar button: focus the user moved before the first
+  // folder arrived.
+  for (const attributes of [{ "data-keyboard-pane-host": "true" }, {}]) {
+    const opener = focusInNewElement();
+    const { button, remove } = focusInNewElement(attributes);
+    const wait = captureOpenFocusWait();
+    try {
+      const { consumed, input } = renderOpeningFolder({
+        openingFocus: opener.button,
+      });
+      expect(document.activeElement).toBe(button);
+      expect(consumed()).toBe(0);
+
+      act(() => wait.waits[0]?.());
+      expect(document.activeElement).toBe(button);
       expect(document.activeElement).not.toBe(input);
-      // The request is still spent, so the box never grabs focus later.
       expect(consumed()).toBe(1);
     } finally {
+      wait.restore();
       cleanup();
       remove();
+      opener.remove();
     }
   }
 });
@@ -202,7 +260,7 @@ test("opening on a folder never takes focus from a dialog or another window", ()
 test("a window still hidden when its folder renders hands its own focus to the search box", () => {
   // Focus sits in the window that opened Explorer, as it does until the new
   // window shows and the window system focuses it.
-  const remove = focusInNewElement({ "data-keyboard-pane-host": "true" });
+  const { remove } = focusInNewElement({ "data-keyboard-pane-host": "true" });
   try {
     const { consumed, host, input, rerender } = renderOpeningFolder({
       hidden: true,
@@ -221,28 +279,13 @@ test("a window still hidden when its folder renders hands its own focus to the s
 });
 
 test("a hidden window that never takes focus gives the request up", () => {
-  const waits: Array<() => void> = [];
-  const originalSetTimeout = window.setTimeout.bind(window);
-  const setTimeoutSpy = spyOn(window, "setTimeout").mockImplementation(((
-    handler: TimerHandler,
-    timeout?: number,
-    ...args: unknown[]
-  ) => {
-    if (
-      timeout === OPEN_SEARCH_FOCUS_WAIT_MS &&
-      typeof handler === "function"
-    ) {
-      waits.push(() => handler());
-      return 0;
-    }
-    return originalSetTimeout(handler, timeout, ...args);
-  }) as typeof window.setTimeout);
+  const wait = captureOpenFocusWait();
   try {
     const { consumed, host, input, rerender } = renderOpeningFolder({
       hidden: true,
     });
-    expect(waits).toHaveLength(1);
-    act(() => waits[0]?.());
+    expect(wait.waits).toHaveLength(1);
+    act(() => wait.waits[0]?.());
     expect(consumed()).toBe(1);
 
     // A later click that focuses the window no longer moves focus to the box.
@@ -251,6 +294,29 @@ test("a hidden window that never takes focus gives the request up", () => {
     expect(document.activeElement).toBe(host);
     expect(document.activeElement).not.toBe(input);
   } finally {
-    setTimeoutSpy.mockRestore();
+    wait.restore();
+  }
+});
+
+test("an empty or unavailable workspace settles the opening request; a loading one keeps it", () => {
+  const states: ReadonlyArray<[ExplorerFolderState, boolean]> = [
+    ["loading", true],
+    ["syncing", true],
+    ["available", true],
+    ["empty", false],
+    ["unavailable", false],
+  ];
+  for (const [folderState, keepsRequest] of states) {
+    const { result } = renderHook(() =>
+      useExplorerDetailAutoFocus({
+        folderState,
+        inContainerView: true,
+        selectedId: null,
+      }),
+    );
+    expect([folderState, result.current.shouldAutoFocusSearch]).toEqual([
+      folderState,
+      keepsRequest,
+    ]);
   }
 });

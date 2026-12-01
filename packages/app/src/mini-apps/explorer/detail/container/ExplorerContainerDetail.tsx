@@ -165,6 +165,8 @@ interface ExplorerContainerDetailProps {
     row: ContainerItemRow,
   ) => void;
   onKeyboardOpenContainer?: ((containerId: string) => void) | undefined;
+  // The element that held focus when Explorer opened.
+  openingFocus?: Element | null | undefined;
   refreshError: string | null;
   selectDocumentProjection: (documentId: string, containerId: string) => void;
   selectedNode: ContainerNode;
@@ -389,11 +391,11 @@ export function ExplorerContainerDetail(params: ExplorerContainerDetailProps) {
     uploadManager,
   });
   const search = useExplorerFolderHeaderSearch(selectedNode.id);
-  useExplorerOpenSearchFocus(
-    search.header.inputRef,
-    params.shouldAutoFocusSearch,
-    params.onAutoFocusSearchConsumed,
-  );
+  useExplorerOpenSearchFocus(search.header.inputRef, {
+    onConsumed: params.onAutoFocusSearchConsumed,
+    openingFocus: params.openingFocus,
+    requested: params.shouldAutoFocusSearch,
+  });
   const searching = !recoveryCollection && search.effectiveQuery.length > 0;
   const { setSelectedId } = params;
   const openMatchFolder = (containerId: string) => {
