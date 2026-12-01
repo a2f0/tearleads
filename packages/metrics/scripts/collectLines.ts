@@ -169,7 +169,18 @@ async function main(): Promise<void> {
   };
 
   await mkdir(dirname(defaultOutputPath), { recursive: true });
-  await writeFile(defaultOutputPath, `${JSON.stringify(history)}\n`, "utf8");
+  const dayLines = orderedDays.map((day) => `    ${JSON.stringify(day)}`);
+  const formatted = [
+    "{",
+    `  "schemaVersion": ${history.schemaVersion},`,
+    `  "generatedAt": ${JSON.stringify(history.generatedAt)},`,
+    '  "days": [',
+    dayLines.join(",\n"),
+    "  ]",
+    "}",
+    "",
+  ].join("\n");
+  await writeFile(defaultOutputPath, formatted, "utf8");
   console.log(`Wrote ${orderedDays.length} days to ${defaultOutputPath}`);
 }
 

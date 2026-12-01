@@ -335,8 +335,8 @@ terraform/scripts/run-downloads-stack.sh "$TIER" apply "$RUN_DIR/downloads.tfpla
 
 [`scripts/deploy/destroyStaging.sh`](../../scripts/deploy/destroyStaging.sh) and
 [`scripts/deploy/destroyProduction.sh`](../../scripts/deploy/destroyProduction.sh)
-remove every resource of their tier, including the downloads bucket and the
-website, through
+remove every resource of their tier, including the downloads bucket, the
+website, and metrics, through
 [`scripts/deploy/destroyTier.sh`](../../scripts/deploy/destroyTier.sh), timing
 each step. The production script asks for the domain unless given
 `--auto-approve`; the production teardown steps refuse to run outside it. The

@@ -3,7 +3,9 @@ import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { buildClientScript } from "./clientScript";
 import { loadCodebaseLinesHistory } from "./codebaseLines";
+import { buildCodebaseClientPayload } from "./codebaseView";
 import { loadEpochLedger } from "./epochs";
+import { sumSelectedSeries } from "./pageLogic";
 import { renderSite } from "./site";
 import {
   PRODUCTION_ORIGIN,
@@ -74,5 +76,19 @@ describe("renderSite", () => {
     expect(parseDeployEnvironment("production")).toBe("production");
     expect(() => parseDeployEnvironment("preview")).toThrow();
     expect(() => new Function(buildClientScript())).not.toThrow();
+  });
+
+  test("selecting all modules in the client payload matches every day's total code", async () => {
+    const codebase = await loadCodebaseLinesHistory(codebaseLinesPath);
+    const payload = buildCodebaseClientPayload(codebase);
+    const summed = sumSelectedSeries(payload.days, payload.modules);
+    expect(summed.sourceCode.length).toBe(codebase.days.length);
+    for (let index = 0; index < codebase.days.length; index++) {
+      const day = codebase.days[index];
+      expect(day).toBeDefined();
+      if (!day) continue;
+      expect(summed.sourceCode[index]).toBe(day.source.code);
+      expect(summed.testCode[index]).toBe(day.test.code);
+    }
   });
 });

@@ -196,7 +196,17 @@ test("destroyMetrics enforces production teardown guard and tears down domain be
     "prod",
   );
   expect(allowed.exitCode, allowed.stderr).toBe(0);
-  expect(allowed.calls.at(-1)).toBe(
+  const planIdx = allowed.calls.findIndex((call) =>
+    call.includes("plan -input=false -destroy"),
+  );
+  const applyIdx = allowed.calls.findIndex(
+    (call) =>
+      call.includes("apply -input=false") && call.includes("destroy.tfplan"),
+  );
+  const destroyWorkerIdx = allowed.calls.indexOf(
     "bun|run destroy:assets --env prod --force|",
   );
+  expect(planIdx).toBeGreaterThanOrEqual(0);
+  expect(applyIdx).toBeGreaterThan(planIdx);
+  expect(destroyWorkerIdx).toBeGreaterThan(applyIdx);
 });

@@ -164,10 +164,11 @@ export function sumSelectedSeries(
     for (const mod of selectedModules) {
       const tuple = day.modules[mod];
       if (!tuple) continue;
-      sc += tuple[0];
-      tc += tuple[1];
-      sf += tuple[2];
-      tf += tuple[3];
+      // Shared SplitCounts order: [sourceFiles, sourceCode, testFiles, testCode]
+      sf += tuple[0];
+      sc += tuple[1];
+      tf += tuple[2];
+      tc += tuple[3];
     }
     sourceCode.push(sc);
     testCode.push(tc);

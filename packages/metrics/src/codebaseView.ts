@@ -14,17 +14,21 @@ interface ModuleRanking {
   readonly sourceFiles: number;
   readonly testFiles: number;
   readonly totalCode: number;
+  readonly peakCode: number;
 }
 
 function rankModules(history: CodebaseLinesHistory): ModuleRanking[] {
   const latest = history.days.at(-1);
   if (!latest) return [];
-  const names = new Set<string>();
+  const peaks = new Map<string, number>();
   for (const day of history.days) {
-    for (const key of Object.keys(day.modules)) names.add(key);
+    for (const [key, tuple] of Object.entries(day.modules)) {
+      const total = tuple[1] + tuple[3];
+      if (total > (peaks.get(key) ?? 0)) peaks.set(key, total);
+    }
   }
-  return [...names]
-    .map((name) => {
+  return [...peaks.entries()]
+    .map(([name, peakCode]) => {
       const mod = latest.modules[name];
       const sourceFiles = mod ? mod[0] : 0;
       const sourceCode = mod ? mod[1] : 0;
@@ -37,12 +41,14 @@ function rankModules(history: CodebaseLinesHistory): ModuleRanking[] {
         sourceFiles,
         testFiles,
         totalCode: sourceCode + testCode,
+        peakCode,
       };
     })
-    .filter((item) => item.totalCode > 0)
+    .filter((item) => item.peakCode > 0)
     .sort(
       (left, right) =>
         right.totalCode - left.totalCode ||
+        right.peakCode - left.peakCode ||
         (left.name < right.name ? -1 : left.name > right.name ? 1 : 0),
     );
 }
@@ -87,8 +93,9 @@ function renderModuleFilters(modules: readonly ModuleRanking[]): string {
 }
 
 function renderModuleBreakdown(modules: readonly ModuleRanking[]): string {
-  const maxTotal = Math.max(1, ...modules.map((item) => item.totalCode));
-  const rows = modules
+  const active = modules.filter((item) => item.totalCode > 0);
+  const maxTotal = Math.max(1, ...active.map((item) => item.totalCode));
+  const rows = active
     .slice(0, 24)
     .map((mod) => {
       const srcPct = (mod.sourceCode / maxTotal) * 100;
@@ -138,21 +145,24 @@ function renderLanguageBreakdown(history: CodebaseLinesHistory): string {
   ].join("\n");
 }
 
-export function buildCodebaseClientPayload(
-  history: CodebaseLinesHistory,
-): unknown {
+export function buildCodebaseClientPayload(history: CodebaseLinesHistory): {
+  readonly modules: readonly string[];
+  readonly days: readonly {
+    readonly date: string;
+    readonly modules: Readonly<
+      Record<string, readonly [number, number, number, number]>
+    >;
+  }[];
+} {
   const modules = rankModules(history).map((item) => item.name);
   return {
     modules,
     days: history.days.map((day) => ({
       date: day.date,
       modules: Object.fromEntries(
-        Object.entries(day.modules)
-          .filter(([, tuple]) => tuple[1] + tuple[3] > 0)
-          .map(([name, tuple]) => [
-            name,
-            [tuple[1], tuple[3], tuple[0], tuple[2]],
-          ]),
+        Object.entries(day.modules).filter(
+          ([, tuple]) => tuple[1] + tuple[3] > 0,
+        ),
       ),
     })),
   };

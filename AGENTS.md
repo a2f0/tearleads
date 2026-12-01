@@ -197,8 +197,8 @@ deleted as soon as the default branch contains the new contract.
   import each other or become dependencies of reusable packages.
 - Support packages must not import `packages/api`, `packages/app`,
   `packages/app-web`, `packages/app-capacitor`, `packages/app-electrobun`,
-  `packages/client-sdk`, or `packages/website` implementation code unless an
-  architecture rule explicitly allows it.
+  `packages/client-sdk`, `packages/metrics`, or `packages/website`
+  implementation code unless an architecture rule explicitly allows it.
 - Package-private source paths stay private unless they are exported in
   `package.json` and documented as public API.
 

@@ -68,21 +68,23 @@ describe("pageLogic state machine & pure helpers", () => {
       {
         date: "2026-04-01",
         modules: {
-          "packages/api": [100, 50, 5, 3] as const,
-          "packages/app": [200, 100, 8, 4] as const,
+          "packages/api": [5, 100, 3, 50] as const,
+          "packages/app": [8, 200, 4, 100] as const,
         },
       },
       {
         date: "2026-04-02",
         modules: {
-          "packages/api": [120, 60, 6, 3] as const,
-          "packages/app": [240, 120, 9, 5] as const,
+          "packages/api": [6, 120, 3, 60] as const,
+          "packages/app": [9, 240, 5, 120] as const,
         },
       },
     ];
     const summed = sumSelectedSeries(days, ["packages/api"]);
     expect(summed.sourceCode).toEqual([100, 120]);
     expect(summed.testCode).toEqual([50, 60]);
+    expect(summed.sourceFiles).toEqual([5, 6]);
+    expect(summed.testFiles).toEqual([3, 3]);
     expect(summed.testRatioPct).toEqual([50, 50]);
 
     const line = buildSvgLinePath([0, 50, 100], 220, 136, 10, 18, 26, 0, 100);

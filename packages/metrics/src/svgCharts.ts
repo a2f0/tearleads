@@ -284,7 +284,7 @@ function renderCodebaseHitPoints(input: {
           ? `, ${input.secondaryLabel}: ${formatNumber(sVal)} ${input.unit}`
           : "";
       const tip = `${formatIsoDate(date)} — ${input.primaryLabel}: ${formatNumber(pVal)} ${input.unit}${sText}`;
-      return `<circle class="pt cb-pt" cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="3.4" fill="var(--accent)" stroke="var(--surface)" stroke-width="1.5" tabindex="${pos === hitIndices.length - 1 ? "0" : "-1"}" role="button" data-day-index="${idx}" data-date="${escapeHtml(date)}" aria-label="${escapeHtml(tip)}" />`;
+      return `<circle class="pt cb-pt" cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="3.4" fill="var(--accent)" stroke="var(--surface)" stroke-width="1.5" tabindex="${pos === hitIndices.length - 1 ? "0" : "-1"}" data-day-index="${idx}" data-date="${escapeHtml(date)}" aria-label="${escapeHtml(tip)}" />`;
     })
     .join("");
 }
