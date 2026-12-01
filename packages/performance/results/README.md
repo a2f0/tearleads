@@ -86,4 +86,4 @@ Baseline `e32782213` -> Latest `e0f282cc2` (2 checkpoints recorded).
 | Checkpoint | Kind | Revision | PR | Issues | Label | Step Summary |
 | --- | --- | --- | --- | --- | --- | --- |
 | `000-baseline` | baseline | `e32782213` | — | #3497, #3498, #3499, #3500 | Clean main baseline | Epoch baseline |
-| `001-api-policy-and-projection-reads` | checkpoint | `e0f282cc2` | — | #3500 | SDK metadata debts (#3515) + API policy and projection reads | 25 improved, 3 regressed, 3 tradeoffs |
+| `001-api-policy-and-projection-reads` | checkpoint | `e0f282cc2` | #3518 | #3500 | SDK metadata debts (#3515) + API policy and projection reads | 25 improved, 3 regressed, 3 tradeoffs |

@@ -9,7 +9,7 @@ across greenfield optimization PRs. Started 2026-11-30T21:28:04.112Z.
 | Checkpoint | Kind | Revision | PR | Issues | Label | Step Summary |
 | --- | --- | --- | --- | --- | --- | --- |
 | `000-baseline` | baseline | `e32782213` | — | #3497, #3498, #3499, #3500 | Clean main baseline | Epoch baseline |
-| `001-api-policy-and-projection-reads` | checkpoint | `e0f282cc2` | — | #3500 | SDK metadata debts (#3515) + API policy and projection reads | 25 improved, 3 regressed, 3 tradeoffs |
+| `001-api-policy-and-projection-reads` | checkpoint | `e0f282cc2` | #3518 | #3500 | SDK metadata debts (#3515) + API policy and projection reads | 25 improved, 3 regressed, 3 tradeoffs |
 
 ## Cumulative Scorecard (`000-baseline` -> `001-api-policy-and-projection-reads`)
 

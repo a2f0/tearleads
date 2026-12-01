@@ -95,7 +95,7 @@ serial, `24,203.5 ms`, `2.45 MB` HTTP response, `3,940.5` PG statements,
     leaf child-lane watermarks from the batch `REPEATABLE READ` snapshot
     watermark so leaf folders do not issue empty child-lane queries.
 
-### `E4-D1` — Cut PostgreSQL over-fetching on sync reads (`#3500` — `in-progress`)
+### `E4-D1` — Cut PostgreSQL over-fetching on sync reads (`#3500` — `shipped`)
 
 - **Context**: Cold 54-folder pull returned `31.21 MB` from PostgreSQL to send
   `2.45 MB` over HTTP (`12.7x` amplification); settled reload returned `574 KB`
@@ -136,7 +136,7 @@ serial, `24,203.5 ms`, `2.45 MB` HTTP response, `3,940.5` PG statements,
      `listContainerParentLanes` (`574 KB -> 340 KB` PG bytes on settled reloads)
      while keeping `CONTAINER_DOCUMENT_LANE_CONCURRENCY = 4` aligned with the
      Cloudflare Workers `POSTGRES_POOL_MAX = 4` connection ceiling.
-  6. **Index hygiene (`E4-D1.6`, `planned`)**: Drop 4 zero-caller
+  6. **Index hygiene (`E4-D1.6`, `shipped`)**: Drop 4 zero-caller
      pre-`discovery_order` `*_updated_idx` PostgreSQL indexes (`190 -> 186`
      indexes) and narrow `containers_org_depth_updated_idx` to
      `containers_org_depth_idx` `(organization_id, depth)` in a dedicated
