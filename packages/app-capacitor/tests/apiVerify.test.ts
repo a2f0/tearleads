@@ -16,9 +16,9 @@ async function writeExecutable(path: string, source: string) {
 
 // Runs verifyApi.sh against stub nameservers that publish the API record from
 // the given A lookup on (0: never), with curl and sleep recorded, not run.
-// Without nameservers, the zone's NS lookup fails as an unreachable resolver's
-// does: exit 9, with its diagnostic on stdout.
-async function verify(publishedFromLookup: number, nameservers = true) {
+// The zone's first nsFailures NS lookups fail as an unreachable resolver's
+// do: exit 9, with the diagnostic on stdout.
+async function verify(publishedFromLookup: number, nsFailures = 0) {
   const root = await mkdtemp(resolve(tmpdir(), "tearleads-api-verify-"));
   const log = resolve(root, "calls.log");
   try {
@@ -39,7 +39,9 @@ async function verify(publishedFromLookup: number, nameservers = true) {
         'echo "dig|$*" >> "$VERIFY_TEST_LOG"',
         'case "$*" in',
         "  '+short NS fixture.test +time=2 +tries=1')",
-        '    [ -n "$VERIFY_TEST_NAMESERVERS" ] || { echo ";; connection timed out; no servers could be reached"; exit 9; }',
+        '    if [ "$(grep -c "^dig|+short NS " "$VERIFY_TEST_LOG")" -le "$VERIFY_TEST_NS_FAILURES" ]; then',
+        '      echo ";; connection timed out; no servers could be reached"; exit 9',
+        "    fi",
         "    printf 'ns1.fixture.test.\\nns2.fixture.test.\\n' ;;",
         "  '+short A api-staging.fixture.test @ns'*)",
         '    lookups=$(grep -c "^dig|+short A " "$VERIFY_TEST_LOG")',
@@ -61,7 +63,7 @@ async function verify(publishedFromLookup: number, nameservers = true) {
         PATH: `${root}/bin:/usr/bin:/bin`,
         VERIFY_TEST_LOG: log,
         VERIFY_TEST_PUBLISHED_FROM: String(publishedFromLookup),
-        VERIFY_TEST_NAMESERVERS: nameservers ? "1" : "",
+        VERIFY_TEST_NS_FAILURES: String(nsFailures),
       },
       stdout: "pipe",
       stderr: "pipe",
@@ -117,10 +119,21 @@ test("verification fails without calling the API when no nameserver publishes th
 });
 
 test("verification names an NS lookup failure instead of waiting for the record", async () => {
-  const result = await verify(1, false);
+  const result = await verify(1, 3);
   expect(result.exitCode).toBe(1);
   expect(result.stderr).toContain(
     "Could not look up the fixture.test nameservers",
   );
-  expect(result.calls).toEqual(["dig|+short NS fixture.test +time=2 +tries=1"]);
+  const lookup = "dig|+short NS fixture.test +time=2 +tries=1";
+  expect(result.calls).toEqual([lookup, "sleep|2", lookup, "sleep|2", lookup]);
+});
+
+test("verification retries an NS lookup whose reply was dropped", async () => {
+  const result = await verify(1, 1);
+  expect(result.exitCode, result.stderr).toBe(0);
+  const lookup = "dig|+short NS fixture.test +time=2 +tries=1";
+  expect(result.calls.slice(0, 3)).toEqual([lookup, "sleep|2", lookup]);
+  expect(result.calls.filter((call) => call.startsWith("curl"))).toHaveLength(
+    1,
+  );
 });

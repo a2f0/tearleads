@@ -28,7 +28,17 @@ ZONE="${TF_VAR_domain:?}"
 # failed `dig +short` prints its ";;" diagnostic on stdout, so only answer-
 # shaped lines count.
 command -v dig >/dev/null || { echo "Missing required tool: dig" >&2; exit 1; }
-NAMESERVERS="$(dig +short NS "$ZONE" +time=2 +tries=1 | grep -E '^[A-Za-z0-9.-]+\.$' || true)"
+# The API is already live here, so one dropped reply must not fail the step.
+NAMESERVERS=""
+for attempt in {1..3}; do
+  NAMESERVERS="$(dig +short NS "$ZONE" +time=2 +tries=1 | grep -E '^[A-Za-z0-9.-]+\.$' || true)"
+  if [[ -n "$NAMESERVERS" ]]; then
+    break
+  fi
+  if [[ "$attempt" -lt 3 ]]; then
+    sleep 2
+  fi
+done
 if [[ -z "$NAMESERVERS" ]]; then
   echo "ERROR: Could not look up the $ZONE nameservers." >&2
   exit 1
