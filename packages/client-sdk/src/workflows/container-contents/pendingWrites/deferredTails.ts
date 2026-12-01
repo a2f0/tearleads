@@ -1,4 +1,5 @@
 import { mergeVersionVectors, satisfiesVersionVector } from "@tearleads/loro";
+import { readRowNonEmptyString } from "../../../data/sqlite/rows/sqlRowReaders";
 import type { ExecSql } from "../../../data/sqlite/sqlSchema";
 import {
   getContainerDisplayNameSql,
@@ -6,7 +7,6 @@ import {
 } from "../documentQueries/sql";
 import type { PendingWriteCandidate } from "./aggregation";
 import type { PendingWriteQueueObjectKind } from "./pendingWritesTypes";
-import { readString } from "./rowReaders";
 
 // Deliberately never loads document content: the diagnostic listing runs
 // repeatedly while sync drains, and materializing every content blob would
@@ -115,31 +115,34 @@ function getObjectKind(appKind: string): PendingWriteQueueObjectKind {
 function mapDeferredTailCandidate(
   row: Record<string, unknown>,
 ): PendingWriteCandidate | null {
-  const appKind = readString(row, "app_kind");
-  const localId = readString(row, "local_id");
-  const currentVersion = readString(row, "snapshot_end_version");
+  const appKind = readRowNonEmptyString(row, "app_kind");
+  const localId = readRowNonEmptyString(row, "local_id");
+  const currentVersion = readRowNonEmptyString(row, "snapshot_end_version");
   if (!appKind || !localId || !currentVersion) {
     return null;
   }
   if (
     !hasUncoveredTail({
       currentVersion,
-      latestPendingEndVersion: readString(row, "latest_pending_end_version"),
-      pendingBaseVersion: readString(row, "pending_base_version"),
+      latestPendingEndVersion: readRowNonEmptyString(
+        row,
+        "latest_pending_end_version",
+      ),
+      pendingBaseVersion: readRowNonEmptyString(row, "pending_base_version"),
     })
   ) {
     return null;
   }
 
   const objectKind = getObjectKind(appKind);
-  const updatedAt = readString(row, "updated_at");
+  const updatedAt = readRowNonEmptyString(row, "updated_at");
   return {
     byteLength: 0,
     containerId:
       objectKind === "container"
-        ? readString(row, "metadata_container_id")
+        ? readRowNonEmptyString(row, "metadata_container_id")
         : objectKind === "document"
-          ? readString(row, "document_container_id")
+          ? readRowNonEmptyString(row, "document_container_id")
           : null,
     count: 1,
     createdAt: updatedAt,
@@ -148,27 +151,27 @@ function mapDeferredTailCandidate(
     // Carry the scope's recorded sync failure so a covering deferred-update
     // candidate never hides the diagnostic a suppressed failure-only item
     // would have shown.
-    lastAttemptedAt: readString(row, "failure_attempted_at"),
-    lastError: readString(row, "failure_message"),
+    lastAttemptedAt: readRowNonEmptyString(row, "failure_attempted_at"),
+    lastError: readRowNonEmptyString(row, "failure_message"),
     localId,
     name:
       objectKind === "container"
-        ? readString(row, "container_name")
+        ? readRowNonEmptyString(row, "container_name")
         : objectKind === "document"
-          ? readString(row, "document_name")
+          ? readRowNonEmptyString(row, "document_name")
           : null,
     namespace: objectKind === "unknown" ? appKind : null,
     objectKind,
     organizationId:
       objectKind === "container"
-        ? readString(row, "metadata_organization_id")
+        ? readRowNonEmptyString(row, "metadata_organization_id")
         : objectKind === "document"
-          ? readString(row, "document_organization_id")
+          ? readRowNonEmptyString(row, "document_organization_id")
           : null,
     remoteId:
       objectKind === "container"
-        ? readString(row, "container_remote_id")
-        : readString(row, "stored_remote_id"),
+        ? readRowNonEmptyString(row, "container_remote_id")
+        : readRowNonEmptyString(row, "stored_remote_id"),
     status: "pending",
     targetContainerId: null,
     updatedAt,
@@ -227,13 +230,16 @@ export async function hasDeferredTailScopeWork(
   if (!row) {
     return false;
   }
-  const currentVersion = readString(row, "snapshot_end_version");
+  const currentVersion = readRowNonEmptyString(row, "snapshot_end_version");
   if (!currentVersion) {
     return false;
   }
   return hasUncoveredTail({
     currentVersion,
-    latestPendingEndVersion: readString(row, "latest_pending_end_version"),
-    pendingBaseVersion: readString(row, "pending_base_version"),
+    latestPendingEndVersion: readRowNonEmptyString(
+      row,
+      "latest_pending_end_version",
+    ),
+    pendingBaseVersion: readRowNonEmptyString(row, "pending_base_version"),
   });
 }

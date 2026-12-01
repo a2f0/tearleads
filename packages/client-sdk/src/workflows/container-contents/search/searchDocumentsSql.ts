@@ -1,10 +1,11 @@
 import { deriveOrganizationTrashSystemSlot } from "@tearleads/validators/containerSystemSlot";
 import { HIDDEN_DOCUMENT_SUMMARY_KINDS } from "../../../data/documents/documentSummary";
+import { readRowNumber } from "../../../data/sqlite/rows/sqlRowReaders";
 import {
   DOCUMENT_SEARCH_FTS_TRIGRAM_TABLE,
   DOCUMENT_SEARCH_FTS_WORD_TABLE,
 } from "../../../data/sqlite/schema/documentSearchSchema";
-import type { ExecSql, SqlRow } from "../../../data/sqlite/sqlSchema";
+import type { ExecSql } from "../../../data/sqlite/sqlSchema";
 import { hydratedProjectionSql } from "../documentQueries/hydrationSql";
 import { getContainerDisplayNameSql } from "../documentQueries/sql";
 import type { ParsedHybridSearchQuery } from "./searchQueryParser";
@@ -16,11 +17,6 @@ export interface ContainerVisibilityOptions {
     | ReadonlyArray<string>
     | undefined;
   readonly visibleSystemSlots?: ReadonlyArray<string> | undefined;
-}
-
-function readNumber(row: SqlRow | undefined, key: string): number {
-  const value = row?.[key];
-  return typeof value === "number" && Number.isFinite(value) ? value : 0;
 }
 
 function buildContainerSystemSlotFilter(
@@ -453,5 +449,5 @@ export async function countUnhydratedDocumentsInScope(
        AND stored.snapshot_end_version = ''`,
     candidates.bind,
   );
-  return readNumber(rows[0], "unhydrated_count");
+  return readRowNumber(rows[0], "unhydrated_count");
 }

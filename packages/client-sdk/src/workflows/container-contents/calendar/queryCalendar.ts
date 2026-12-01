@@ -13,6 +13,11 @@ import {
 import { ensureContainerTables } from "../../../data/persistence/container-contents/containerPersistence";
 import { sqlDocumentsPersistence } from "../../../data/persistence/documents/documentsPersistence";
 import {
+  readRowNonEmptyString,
+  readRowNumber,
+  readRowString,
+} from "../../../data/sqlite/rows/sqlRowReaders";
+import {
   DOCUMENT_CALENDAR_INDEX_TABLE,
   DOCUMENT_CALENDAR_ITEMS_TABLE,
 } from "../../../data/sqlite/schema/documentCalendarSchema";
@@ -33,51 +38,36 @@ import type {
   QueryCalendarItemsResult,
 } from "./calendarTypes";
 
-function readString(row: SqlRow, key: string): string {
-  const value = row[key];
-  return typeof value === "string" ? value : "";
-}
-
-function readNullableString(row: SqlRow, key: string): string | null {
-  const value = row[key];
-  return typeof value === "string" && value.length > 0 ? value : null;
-}
-
-function readNumber(row: SqlRow | undefined, key: string): number {
-  const value = row?.[key];
-  return typeof value === "number" && Number.isFinite(value) ? value : 0;
-}
-
 function mapCalendarSourceRow(row: SqlRow): CalendarSourceRow {
   return {
     canWrite: canWriteEffectiveAccessLevel(
       normalizeEffectiveAccessLevel(
-        readNullableString(row, "effective_access_level"),
+        readRowNonEmptyString(row, "effective_access_level"),
       ),
     ),
-    color: readNullableString(row, "calendar_color"),
-    containerId: readString(row, "container_id"),
-    containerName: readString(row, "container_name"),
-    description: readNullableString(row, "calendar_description"),
-    documentId: readNullableString(row, "document_id"),
+    color: readRowNonEmptyString(row, "calendar_color"),
+    containerId: readRowString(row, "container_id"),
+    containerName: readRowString(row, "container_name"),
+    description: readRowNonEmptyString(row, "calendar_description"),
+    documentId: readRowNonEmptyString(row, "document_id"),
     linkedContainerCount: Math.max(
       1,
-      readNumber(row, "linked_container_count"),
+      readRowNumber(row, "linked_container_count"),
     ),
-    localId: readString(row, "local_id"),
-    organizationId: readString(row, "organization_id"),
-    timeZone: readNullableString(row, "calendar_time_zone"),
-    title: readString(row, "title"),
-    updatedAt: readString(row, "updated_at"),
+    localId: readRowString(row, "local_id"),
+    organizationId: readRowString(row, "organization_id"),
+    timeZone: readRowNonEmptyString(row, "calendar_time_zone"),
+    title: readRowString(row, "title"),
+    updatedAt: readRowString(row, "updated_at"),
   };
 }
 
 export function mapCalendarItemRow(row: SqlRow): CalendarItemRow | null {
-  const rawCategory = readString(row, "category");
+  const rawCategory = readRowString(row, "category");
   if (!isDocumentCalendarCategory(rawCategory)) {
     return null;
   }
-  const rawRepeat = readString(row, "repeat");
+  const rawRepeat = readRowString(row, "repeat");
   const repeat: DocumentCalendarRecurrence = isDocumentCalendarRecurrence(
     rawRepeat,
   )
@@ -85,34 +75,37 @@ export function mapCalendarItemRow(row: SqlRow): CalendarItemRow | null {
     : "";
   const category: DocumentCalendarCategory = rawCategory;
   return {
-    allDay: readNumber(row, "all_day") !== 0,
-    calendarColor: readNullableString(row, "calendar_color"),
+    allDay: readRowNumber(row, "all_day") !== 0,
+    calendarColor: readRowNonEmptyString(row, "calendar_color"),
     canWrite: canWriteEffectiveAccessLevel(
       normalizeEffectiveAccessLevel(
-        readNullableString(row, "effective_access_level"),
+        readRowNonEmptyString(row, "effective_access_level"),
       ),
     ),
     category,
-    containerId: readString(row, "container_id"),
-    documentId: readNullableString(row, "document_id"),
-    documentKind: readString(row, "document_kind"),
-    documentTitle: readString(row, "document_title"),
-    endDate: readString(row, "end_date"),
-    endTime: readNullableString(row, "end_time"),
-    exdates: parseCalendarExdates(readString(row, "exdates")),
-    itemKey: readString(row, "item_key"),
-    localId: readString(row, "local_id"),
-    location: readString(row, "location"),
-    notes: readString(row, "notes"),
+    containerId: readRowString(row, "container_id"),
+    documentId: readRowNonEmptyString(row, "document_id"),
+    documentKind: readRowString(row, "document_kind"),
+    documentTitle: readRowString(row, "document_title"),
+    endDate: readRowString(row, "end_date"),
+    endTime: readRowNonEmptyString(row, "end_time"),
+    exdates: parseCalendarExdates(readRowString(row, "exdates")),
+    itemKey: readRowString(row, "item_key"),
+    localId: readRowString(row, "local_id"),
+    location: readRowString(row, "location"),
+    notes: readRowString(row, "notes"),
     repeat,
-    repeatInterval: Math.max(1, Math.floor(readNumber(row, "repeat_interval"))),
-    repeatUntil: readNullableString(row, "repeat_until"),
-    rowId: readNullableString(row, "row_id"),
-    startDate: readString(row, "start_date"),
-    startTime: readNullableString(row, "start_time"),
-    timeZone: readNullableString(row, "time_zone"),
-    title: readString(row, "title"),
-    updatedAt: readString(row, "updated_at"),
+    repeatInterval: Math.max(
+      1,
+      Math.floor(readRowNumber(row, "repeat_interval")),
+    ),
+    repeatUntil: readRowNonEmptyString(row, "repeat_until"),
+    rowId: readRowNonEmptyString(row, "row_id"),
+    startDate: readRowString(row, "start_date"),
+    startTime: readRowNonEmptyString(row, "start_time"),
+    timeZone: readRowNonEmptyString(row, "time_zone"),
+    title: readRowString(row, "title"),
+    updatedAt: readRowString(row, "updated_at"),
   };
 }
 

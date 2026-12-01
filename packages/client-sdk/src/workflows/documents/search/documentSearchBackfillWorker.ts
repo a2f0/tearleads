@@ -7,12 +7,16 @@ import {
   deleteDocumentSearchIndexInTransaction,
   upsertDocumentSearchIndexInTransaction,
 } from "../../../data/persistence/documents/internal/documentSearchIndexPersistence";
+import {
+  readRowNonEmptyString,
+  readRowNumber,
+  readRowString,
+} from "../../../data/sqlite/rows/sqlRowReaders";
 import { DOCUMENT_SEARCH_CONTENT_TABLE } from "../../../data/sqlite/schema/documentSearchSchema";
 import { getClientSQLitePersistenceRuntime } from "../../../data/sqlite/sqlitePersistenceRuntime";
 import {
   type ExecSql,
   runSerializedSqlMutation,
-  type SqlRow,
 } from "../../../data/sqlite/sqlSchema";
 import { restorePersistedDocumentContent } from "../historyContent";
 
@@ -28,21 +32,6 @@ function hiddenKindsSqlList(): string {
   return HIDDEN_DOCUMENT_SUMMARY_KINDS.map(
     (kind) => `'${kind.replaceAll("'", "''")}'`,
   ).join(", ");
-}
-
-function readNumber(row: SqlRow | undefined, key: string): number {
-  const value = row?.[key];
-  return typeof value === "number" && Number.isFinite(value) ? value : 0;
-}
-
-function readString(row: SqlRow | undefined, key: string): string | null {
-  const value = row?.[key];
-  return typeof value === "string" && value.length > 0 ? value : null;
-}
-
-function readStringOrEmpty(row: SqlRow | undefined, key: string): string {
-  const value = row?.[key];
-  return typeof value === "string" ? value : "";
 }
 
 // Hydrated visible documents: excludes remote discovery shells (empty
@@ -83,8 +72,8 @@ export async function readSearchIndexCounts(
     [DOCUMENT_SEARCH_INDEX_VERSION],
   );
   return {
-    indexedCount: readNumber(rows[0], "indexed_count"),
-    totalCount: readNumber(rows[0], "total_count"),
+    indexedCount: readRowNumber(rows[0], "indexed_count"),
+    totalCount: readRowNumber(rows[0], "total_count"),
   };
 }
 
@@ -109,7 +98,7 @@ export async function pruneOrphanedSearchEntries(
     return false;
   }
   const orphanIds = orphanRows.flatMap((row) => {
-    const localId = readString(row, "local_id");
+    const localId = readRowNonEmptyString(row, "local_id");
     return localId ? [localId] : [];
   });
   for (const localId of orphanIds) {
@@ -169,7 +158,7 @@ export async function listUnindexedCandidateIds(
     bind,
   );
   return rows.flatMap((row) => {
-    const localId = readString(row, "local_id");
+    const localId = readRowNonEmptyString(row, "local_id");
     return localId ? [localId] : [];
   });
 }
@@ -245,7 +234,7 @@ async function attemptIndexPersistedDocument(input: {
           await deleteDocumentSearchIndexInTransaction(lockedExecSql, localId);
           return "skipped";
         }
-        const liveVersion = readStringOrEmpty(liveRow, "snapshot_end_version");
+        const liveVersion = readRowString(liveRow, "snapshot_end_version");
         // A newer edit committed while we were restoring history: retry against
         // the latest snapshot instead of stamping stale text with a newer version.
         if (liveVersion !== capturedVersion) {
@@ -260,10 +249,9 @@ async function attemptIndexPersistedDocument(input: {
         );
         if (
           current[0] &&
-          readNumber(current[0], "index_version") ===
+          readRowNumber(current[0], "index_version") ===
             DOCUMENT_SEARCH_INDEX_VERSION &&
-          readStringOrEmpty(current[0], "snapshot_end_version") ===
-            capturedVersion
+          readRowString(current[0], "snapshot_end_version") === capturedVersion
         ) {
           return "skipped";
         }

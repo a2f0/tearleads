@@ -1,4 +1,8 @@
 import { CREATE_INTENT_HOLD_KINDS } from "../../../data/containers/shared/createIntentHoldMachine";
+import {
+  readRowNonEmptyString,
+  readRowNumber,
+} from "../../../data/sqlite/rows/sqlRowReaders";
 import { LOCAL_INTENT_LANES } from "../../../data/sqlite/schema";
 import type { ExecSql } from "../../../data/sqlite/sqlSchema";
 import {
@@ -10,7 +14,6 @@ import type {
   PendingWriteCandidateInclusion,
 } from "./aggregation";
 import type { PendingWriteQueueOperationBlockedReason } from "./pendingWritesTypes";
-import { readNumber, readString } from "./rowReaders";
 
 const CONTAINER_DISPLAY_NAME_SQL = getContainerDisplayNameSql("container");
 const DOCUMENT_ORGANIZATION_SQL = getContainerOrganizationAttributionSql({
@@ -409,8 +412,8 @@ const PENDING_WRITE_SOURCE_SQL = `
 function mapPendingWriteSourceRow(
   row: Record<string, unknown>,
 ): PendingWriteCandidate | null {
-  const localId = readString(row, "local_id");
-  const operationKind = readString(row, "operation_kind");
+  const localId = readRowNonEmptyString(row, "local_id");
+  const operationKind = readRowNonEmptyString(row, "operation_kind");
   if (
     !localId ||
     (operationKind !== "attachment" &&
@@ -421,45 +424,49 @@ function mapPendingWriteSourceRow(
   ) {
     return null;
   }
-  const rawObjectKind = readString(row, "object_kind");
+  const rawObjectKind = readRowNonEmptyString(row, "object_kind");
   const objectKind =
     rawObjectKind === "container" || rawObjectKind === "document"
       ? rawObjectKind
       : "unknown";
-  const rawInclusion = readString(row, "inclusion");
+  const rawInclusion = readRowNonEmptyString(row, "inclusion");
   const inclusion: PendingWriteCandidateInclusion =
     rawInclusion === "unless-item-covered" ||
     rawInclusion === "unless-operation-covered"
       ? rawInclusion
       : "always";
 
-  const blockedReason = parseBlockedReason(readString(row, "hold_kind"));
+  const blockedReason = parseBlockedReason(
+    readRowNonEmptyString(row, "hold_kind"),
+  );
 
   return {
     ...(blockedReason ? { blockedReason } : {}),
-    byteLength: readNumber(row, "byte_length"),
-    containerId: readString(row, "container_id"),
+    byteLength: readRowNumber(row, "byte_length"),
+    containerId: readRowNonEmptyString(row, "container_id"),
     // Diagnostic-only revalidation items carry NO local operations; clamping
     // them to 1 would falsely report pending local data.
     count:
       operationKind === "revalidation"
         ? 0
-        : Math.max(1, readNumber(row, "operation_count")),
-    createdAt: readString(row, "created_at"),
+        : Math.max(1, readRowNumber(row, "operation_count")),
+    createdAt: readRowNonEmptyString(row, "created_at"),
     inclusion,
     kind: operationKind,
-    lastAttemptedAt: readString(row, "last_attempted_at"),
-    lastError: readString(row, "last_error"),
+    lastAttemptedAt: readRowNonEmptyString(row, "last_attempted_at"),
+    lastError: readRowNonEmptyString(row, "last_error"),
     localId,
-    name: readString(row, "name"),
-    namespace: readString(row, "namespace"),
+    name: readRowNonEmptyString(row, "name"),
+    namespace: readRowNonEmptyString(row, "namespace"),
     objectKind,
-    organizationId: readString(row, "organization_id"),
-    remoteId: readString(row, "remote_id"),
+    organizationId: readRowNonEmptyString(row, "organization_id"),
+    remoteId: readRowNonEmptyString(row, "remote_id"),
     status:
-      readString(row, "operation_status") === "blocked" ? "blocked" : "pending",
-    targetContainerId: readString(row, "target_container_id"),
-    updatedAt: readString(row, "updated_at"),
+      readRowNonEmptyString(row, "operation_status") === "blocked"
+        ? "blocked"
+        : "pending",
+    targetContainerId: readRowNonEmptyString(row, "target_container_id"),
+    updatedAt: readRowNonEmptyString(row, "updated_at"),
   };
 }
 

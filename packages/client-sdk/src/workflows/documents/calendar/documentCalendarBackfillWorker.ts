@@ -13,12 +13,16 @@ import {
   deleteDocumentCalendarIndexInTransaction,
   upsertDocumentCalendarIndexInTransaction,
 } from "../../../data/persistence/documents/internal/documentCalendarIndexPersistence";
+import {
+  readRowNonEmptyString,
+  readRowNumber,
+  readRowString,
+} from "../../../data/sqlite/rows/sqlRowReaders";
 import { DOCUMENT_CALENDAR_INDEX_TABLE } from "../../../data/sqlite/schema/documentCalendarSchema";
 import { getClientSQLitePersistenceRuntime } from "../../../data/sqlite/sqlitePersistenceRuntime";
 import {
   type ExecSql,
   runSerializedSqlMutation,
-  type SqlRow,
 } from "../../../data/sqlite/sqlSchema";
 import { restorePersistedDocumentContent } from "../historyContent";
 
@@ -38,21 +42,6 @@ const EMPTY_CALENDAR_PROJECTION: NormalizedDocumentCalendarProjection = {
 const HIDDEN_KIND_SET: ReadonlySet<string> = new Set(
   HIDDEN_DOCUMENT_SUMMARY_KINDS,
 );
-
-function readNumber(row: SqlRow | undefined, key: string): number {
-  const value = row?.[key];
-  return typeof value === "number" && Number.isFinite(value) ? value : 0;
-}
-
-function readString(row: SqlRow | undefined, key: string): string | null {
-  const value = row?.[key];
-  return typeof value === "string" && value.length > 0 ? value : null;
-}
-
-function readStringOrEmpty(row: SqlRow | undefined, key: string): string {
-  const value = row?.[key];
-  return typeof value === "string" ? value : "";
-}
 
 const HYDRATED_DOCUMENTS_FROM = `
   FROM document_projection d
@@ -111,8 +100,8 @@ export async function readCalendarIndexCounts(
     [DOCUMENT_CALENDAR_INDEX_VERSION, ...where.bind],
   );
   return {
-    indexedCount: readNumber(rows[0], "indexed_count"),
-    totalCount: readNumber(rows[0], "total_count"),
+    indexedCount: readRowNumber(rows[0], "indexed_count"),
+    totalCount: readRowNumber(rows[0], "total_count"),
   };
 }
 
@@ -143,7 +132,7 @@ export async function pruneOrphanedCalendarEntries(
     return false;
   }
   const orphanIds = orphanRows.flatMap((row) => {
-    const localId = readString(row, "local_id");
+    const localId = readRowNonEmptyString(row, "local_id");
     return localId ? [localId] : [];
   });
   for (const localId of orphanIds) {
@@ -211,7 +200,7 @@ export async function listUnindexedCalendarCandidateIds(
     bind,
   );
   return rows.flatMap((row) => {
-    const localId = readString(row, "local_id");
+    const localId = readRowNonEmptyString(row, "local_id");
     return localId ? [localId] : [];
   });
 }
@@ -277,7 +266,7 @@ async function commitCalendarProjectionInTransaction(input: {
     await deleteDocumentCalendarIndexInTransaction(lockedExecSql, localId);
     return "skipped";
   }
-  const liveVersion = readStringOrEmpty(liveRow, "snapshot_end_version");
+  const liveVersion = readRowString(liveRow, "snapshot_end_version");
   if (liveVersion !== capturedVersion) {
     return "retry";
   }
@@ -290,9 +279,9 @@ async function commitCalendarProjectionInTransaction(input: {
   );
   if (
     current[0] &&
-    readNumber(current[0], "index_version") ===
+    readRowNumber(current[0], "index_version") ===
       DOCUMENT_CALENDAR_INDEX_VERSION &&
-    readStringOrEmpty(current[0], "snapshot_end_version") === capturedVersion
+    readRowString(current[0], "snapshot_end_version") === capturedVersion
   ) {
     return "skipped";
   }

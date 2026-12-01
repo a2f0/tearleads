@@ -2,6 +2,7 @@ import {
   DOCUMENT_SEARCH_INDEX_VERSION,
   type DocumentSearchProjection,
 } from "../../../documents/documentSearchProjection";
+import { readRowString } from "../../../sqlite/rows/sqlRowReaders";
 import {
   DOCUMENT_SEARCH_CONTENT_TABLE,
   DOCUMENT_SEARCH_FTS_TABLES,
@@ -30,11 +31,8 @@ interface StoredSearchContentRow {
 
 type SearchFtsTableName = (typeof DOCUMENT_SEARCH_FTS_TABLES)[number];
 
-function readString(row: SqlRow, key: string): string {
-  const value = row[key];
-  return typeof value === "string" ? value : "";
-}
-
+// Unlike readRowNumber, a missing rowid reads as null rather than 0, so the
+// caller can tell "no row" from a real rowid.
 function readNumber(row: SqlRow, key: string): number | null {
   const value = row[key];
   return typeof value === "number" && Number.isFinite(value) ? value : null;
@@ -49,7 +47,7 @@ async function listExistingFtsTables(
         AND name IN (?, ?)`,
     [DOCUMENT_SEARCH_FTS_WORD_TABLE, DOCUMENT_SEARCH_FTS_TRIGRAM_TABLE],
   );
-  const found = new Set(rows.map((row) => readString(row, "name")));
+  const found = new Set(rows.map((row) => readRowString(row, "name")));
   return DOCUMENT_SEARCH_FTS_TABLES.filter((table) => found.has(table));
 }
 
@@ -82,11 +80,11 @@ async function loadExistingSearchContentRow(
     return null;
   }
   return {
-    attachmentText: readString(row, "attachment_text"),
-    bodyText: readString(row, "body_text"),
+    attachmentText: readRowString(row, "attachment_text"),
+    bodyText: readRowString(row, "body_text"),
     rowid,
-    structuredText: readString(row, "structured_text"),
-    title: readString(row, "title"),
+    structuredText: readRowString(row, "structured_text"),
+    title: readRowString(row, "title"),
   };
 }
 

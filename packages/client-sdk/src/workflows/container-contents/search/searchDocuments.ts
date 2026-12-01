@@ -1,5 +1,10 @@
 import { ensureContainerTables } from "../../../data/persistence/container-contents/containerPersistence";
 import { sqlDocumentsPersistence } from "../../../data/persistence/documents/documentsPersistence";
+import {
+  readRowNonEmptyString,
+  readRowNumber,
+  readRowString,
+} from "../../../data/sqlite/rows/sqlRowReaders";
 import { DOCUMENT_SEARCH_CONTENT_TABLE } from "../../../data/sqlite/schema/documentSearchSchema";
 import type { ExecSql, SqlRow } from "../../../data/sqlite/sqlSchema";
 import { ensureDocumentSearchSchema } from "../../documents";
@@ -32,21 +37,6 @@ const DEFAULT_SEARCH_SORT: DocumentSearchSort = {
   direction: "asc",
   key: "relevance",
 };
-
-function readString(row: SqlRow, key: string): string {
-  const value = row[key];
-  return typeof value === "string" ? value : "";
-}
-
-function readNullableString(row: SqlRow, key: string): string | null {
-  const value = row[key];
-  return typeof value === "string" && value.length > 0 ? value : null;
-}
-
-function readNumber(row: SqlRow | undefined, key: string): number {
-  const value = row?.[key];
-  return typeof value === "number" && Number.isFinite(value) ? value : 0;
-}
 
 function normalizeLimit(value: number | undefined): number {
   if (value === undefined || !Number.isFinite(value)) {
@@ -84,28 +74,28 @@ function mapSearchResultRow(
   row: SqlRow,
   highlightTerms: ReadonlyArray<string>,
 ): DocumentSearchResultRow {
-  const title = readString(row, "title");
+  const title = readRowString(row, "title");
   return {
-    containerId: readString(row, "container_id"),
-    documentId: readNullableString(row, "document_id"),
-    documentKind: readString(row, "document_kind"),
-    icon: readNullableString(row, "icon"),
+    containerId: readRowString(row, "container_id"),
+    documentId: readRowNonEmptyString(row, "document_id"),
+    documentKind: readRowString(row, "document_kind"),
+    icon: readRowNonEmptyString(row, "icon"),
     linkedContainerCount: Math.max(
       1,
-      readNumber(row, "linked_container_count"),
+      readRowNumber(row, "linked_container_count"),
     ),
-    localId: readString(row, "local_id"),
-    matchSource: readNumber(row, "match_tier") === 0 ? "word" : "trigram",
+    localId: readRowString(row, "local_id"),
+    matchSource: readRowNumber(row, "match_tier") === 0 ? "word" : "trigram",
     snippet: buildDocumentSearchSnippet({
-      attachmentText: readString(row, "attachment_text"),
-      bodyText: readString(row, "body_text"),
-      structuredText: readString(row, "structured_text"),
+      attachmentText: readRowString(row, "attachment_text"),
+      bodyText: readRowString(row, "body_text"),
+      structuredText: readRowString(row, "structured_text"),
       terms: highlightTerms,
     }),
     syncState: mapContainerContentsDocumentSyncStateRow(row),
     title,
     titleSegments: highlightSearchText(title, highlightTerms),
-    updatedAt: readString(row, "updated_at"),
+    updatedAt: readRowString(row, "updated_at"),
   };
 }
 
@@ -113,11 +103,11 @@ function matchesAllFoldedShortTerms(
   row: SqlRow,
   foldedShortTerms: ReadonlyArray<string>,
 ): boolean {
-  if (readNumber(row, "match_tier") === 0) {
+  if (readRowNumber(row, "match_tier") === 0) {
     return true;
   }
   const haystack = foldSearchText(
-    `${readString(row, "title")} ${readString(row, "structured_text")} ${readString(row, "attachment_text")} ${readString(row, "body_text")}`,
+    `${readRowString(row, "title")} ${readRowString(row, "structured_text")} ${readRowString(row, "attachment_text")} ${readRowString(row, "body_text")}`,
   );
   return foldedShortTerms.every((term) => haystack.includes(term));
 }
@@ -200,7 +190,7 @@ async function queryPagedMatchedRows(params: {
     );
     const matchingLocalIds = candidateRows
       .filter((row) => matchesAllFoldedShortTerms(row, foldedShortTerms))
-      .map((row) => readString(row, "local_id"));
+      .map((row) => readRowString(row, "local_id"));
     const totalCount = matchingLocalIds.length;
     if (limit === 0 || offset >= totalCount) {
       return { pageRows: [], totalCount };
@@ -226,7 +216,7 @@ async function queryPagedMatchedRows(params: {
     );
     return {
       pageRows: [],
-      totalCount: readNumber(countRows[0], "total_count"),
+      totalCount: readRowNumber(countRows[0], "total_count"),
     };
   }
 
@@ -251,7 +241,7 @@ async function queryPagedMatchedRows(params: {
   if (pageRows.length > 0) {
     return {
       pageRows,
-      totalCount: readNumber(pageRows[0], "total_count"),
+      totalCount: readRowNumber(pageRows[0], "total_count"),
     };
   }
   if (offset === 0) {
@@ -265,7 +255,7 @@ async function queryPagedMatchedRows(params: {
   );
   return {
     pageRows: [],
-    totalCount: readNumber(countRows[0], "total_count"),
+    totalCount: readRowNumber(countRows[0], "total_count"),
   };
 }
 
