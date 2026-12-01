@@ -9,7 +9,7 @@ Coordinate a complete, repeatable, multi-PR greenfield optimization and
 bug-scrubbing cycle across Tearleads (`packages/api`, `packages/api-shared`,
 `packages/api-client`, `packages/validators`, `packages/client-sdk`,
 `packages/sqlite-worker`, `packages/app`, `packages/bob-and-alice`,
-`packages/performance`, and `formal/`).
+`packages/performance`, `packages/metrics`, and `formal/`).
 
 This is the top-level rollup skill. Unlike the read-only
 `database-efficiency-audit` and `protocol-efficiency-audit` skills (which
@@ -219,6 +219,12 @@ For each planned PR:
      and inspect `bun run perf:epoch analyze --from <prev> --to <curr>`.
    - Format `packages/performance/results/epoch-<N>/` with Biome and stage
      `packages/performance/results/README.md` alongside the snapshot files.
+   - Verify the metrics site renders the new checkpoint cleanly
+     (`bun run agent:run --label metrics-build -- bun run build:metrics` and
+     `bun run agent-tool bun test --log -- packages/metrics/src packages/metrics/scripts`;
+     `packages/metrics` reads `packages/performance/results/` directly at build
+     time, so update `packages/metrics/src/epochDescriptors.ts` if a new
+     scorecard metric or snapshot shape was introduced).
    - Review every row under **Regressions** and **Tradeoffs Detected**. Either
      eliminate an unintended regression or document the explicit tradeoff in
      the checkpoint's note and the PR body. Write the note once the analysis
@@ -263,7 +269,16 @@ After the last optimization PR merges:
    issues; otherwise list them in the final snapshot's `--notes` and in the
    final report. Append the pass's lessons learned to both byte-identical
    copies of this skill, and run `bun run agent-tool teardown`.
-5. Show the user the result in the final report, not only the PR list: the
+5. Refresh the metrics site inputs and verify its build:
+   - Run `bun run agent:run --label metrics-lines -- bun run metrics:lines` to
+     append any newly merged commit days to
+     `packages/metrics/data/codebaseLines.json`, then run
+     `bun run agent:run --label metrics-build -- bun run build:metrics` and
+     `bun run agent-tool bun test --log -- packages/metrics/src packages/metrics/scripts`.
+   - When deployment is authorized, publish the updated metrics dashboard with
+     `scripts/deploy/deployStagingMetrics.sh` and/or
+     `scripts/deploy/deployProductionMetrics.sh`.
+6. Show the user the result in the final report, not only the PR list: the
    path to `packages/performance/results/epoch-<N>/TRENDS.md`, the rows of
    its cumulative scorecard that moved from the baseline to the final
    snapshot, and which per-step regressions were load or an ordering and

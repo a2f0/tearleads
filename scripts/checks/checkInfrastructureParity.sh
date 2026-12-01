@@ -72,6 +72,10 @@ assert_worker_names() {
     grep -Fq "\"name\": \"tearleads-$variant-$tier\"" "$REPO_ROOT/packages/app-web/wrangler.$variant.jsonc" ||
       { echo "ERROR: packages/app-web/wrangler.$variant.jsonc must name the $tier Worker tearleads-$variant-$tier." >&2; return 1; }
   done
+  grep -Fq 'worker_name           = "tearleads-metrics-${var.deployment_tier}"' "$STACKS/$tier/metrics/main.tf" ||
+    { echo "ERROR: $tier metrics stack must attach the metrics hostname to its asset Worker." >&2; return 1; }
+  grep -Fq "\"name\": \"tearleads-metrics-$tier\"" "$REPO_ROOT/packages/metrics/wrangler.jsonc" ||
+    { echo "ERROR: packages/metrics/wrangler.jsonc must name the $tier Worker tearleads-metrics-$tier." >&2; return 1; }
 }
 
 assert_api_deploy_ordering() {
@@ -93,10 +97,10 @@ assert_tier_deploy_ordering() {
   local deploy_file="$1"
   local previous=0
   local step line
-  for step in prepare-storage.sh prepare-postgres.sh deployApi.sh AppWeb.sh run-edge-stack.sh verifyApi.sh Website.sh; do
+  for step in prepare-storage.sh prepare-postgres.sh deployApi.sh AppWeb.sh run-edge-stack.sh verifyApi.sh Website.sh Metrics.sh; do
     line="$(awk -v needle="$step" 'index($0, needle) && index($0, "step_timings_run") { print NR; exit }' "$deploy_file")"
     if [ -z "$line" ] || [ "$line" -le "$previous" ]; then
-      echo "ERROR: Tier deploy must run storage, database, API, app-web, edge, verification, then website: $deploy_file" >&2
+      echo "ERROR: Tier deploy must run storage, database, API, app-web, edge, verification, website, then metrics: $deploy_file" >&2
       return 1
     fi
     previous="$line"
@@ -104,6 +108,7 @@ assert_tier_deploy_ordering() {
 }
 
 compare_stack edge
+compare_stack metrics
 compare_stack postgres normalize_destroy_guards
 compare_tier_files "$REPO_ROOT/scripts/deploy/deployStaging.sh" "$REPO_ROOT/scripts/deploy/deployProduction.sh"
 assert_worker_names staging

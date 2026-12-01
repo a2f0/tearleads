@@ -1,0 +1,188 @@
+/**
+ * Pure static site renderer for metrics.tearleads.com and
+ * metrics-staging.tearleads.com.
+ */
+
+import { buildClientScript } from "./clientScript";
+import type { CodebaseLinesHistory } from "./codebaseLines";
+import { buildCodebaseClientPayload, renderCodebaseView } from "./codebaseView";
+import type { EpochLedger } from "./epochs";
+import { buildEpochClientPayload, renderEpochsView } from "./epochsView";
+import { renderStyles } from "./styles";
+import { DARK, FONT_SANS, LIGHT, themeCssVariables } from "./theme";
+import {
+  buildHeaders,
+  type DeployEnvironment,
+  escapeHtml,
+  formatIsoDate,
+  GITHUB_REPO_URL,
+  PRODUCTION_ORIGIN,
+  robotsTxt,
+  SITE_NAME,
+  scriptJson,
+  sitemapXml,
+  WEBSITE_ORIGIN,
+} from "./web";
+
+const TITLE = "Tearleads Metrics · Performance Epochs & Codebase Growth";
+const DESCRIPTION =
+  "Longitudinal performance epoch scorecards, step-delta matrices, and daily codebase line counts across Tearleads.";
+
+export interface RenderSiteInput {
+  readonly epochs: EpochLedger;
+  readonly codebase: CodebaseLinesHistory;
+  readonly environment: DeployEnvironment;
+}
+
+function renderHead(environment: DeployEnvironment, styles: string): string {
+  const isProduction = environment === "production";
+  const isStaging = environment === "staging";
+  const canonicalLines = isProduction
+    ? [
+        `<link rel="canonical" href="${PRODUCTION_ORIGIN}/">`,
+        `<meta property="og:url" content="${PRODUCTION_ORIGIN}/">`,
+        `<meta property="og:image" content="${PRODUCTION_ORIGIN}/og-image.png">`,
+        `<meta property="og:image:width" content="1200">`,
+        `<meta property="og:image:height" content="630">`,
+        `<meta property="og:image:alt" content="The Tearleads logo">`,
+        '<meta name="twitter:card" content="summary_large_image">',
+      ]
+    : [];
+  const robotsLine = isStaging
+    ? ['<meta name="robots" content="noindex, nofollow">']
+    : [];
+  const structured = isProduction
+    ? [
+        `<script type="application/ld+json">${scriptJson({
+          "@context": "https://schema.org",
+          "@type": "WebSite",
+          name: SITE_NAME,
+          url: `${PRODUCTION_ORIGIN}/`,
+          description: DESCRIPTION,
+        })}</script>`,
+      ]
+    : [];
+
+  return [
+    '<meta charset="utf-8">',
+    '<meta name="viewport" content="width=device-width, initial-scale=1">',
+    `<title>${escapeHtml(TITLE)}</title>`,
+    `<meta name="description" content="${escapeHtml(DESCRIPTION)}">`,
+    ...robotsLine,
+    ...canonicalLines,
+    `<meta name="theme-color" content="${LIGHT.bg}" media="(prefers-color-scheme: light)">`,
+    `<meta name="theme-color" content="${DARK.bg}" media="(prefers-color-scheme: dark)">`,
+    '<meta property="og:type" content="website">',
+    `<meta property="og:site_name" content="${SITE_NAME}">`,
+    `<meta property="og:title" content="${escapeHtml(TITLE)}">`,
+    `<meta property="og:description" content="${escapeHtml(DESCRIPTION)}">`,
+    '<link rel="icon" href="/favicon.ico" sizes="any">',
+    '<link rel="icon" href="/favicon.svg" type="image/svg+xml">',
+    '<link rel="apple-touch-icon" href="/apple-touch-icon.png">',
+    ...structured,
+    `<style>\n${styles}\n</style>`,
+  ].join("\n");
+}
+
+function renderIndexPage(input: RenderSiteInput): string {
+  const epochsRendered = renderEpochsView(input.epochs);
+  const codebaseHtml = renderCodebaseView(input.codebase);
+  const styles = renderStyles(epochsRendered.scopes);
+  const latestEpoch = input.epochs.epochs.at(-1);
+  const latestDay = input.codebase.days.at(-1);
+  const subtitle = [
+    `Tracking ${input.epochs.checkpoints.length} performance checkpoints across ${input.epochs.epochs.length} epochs`,
+    latestEpoch ? `(active: Epoch ${latestEpoch.epoch})` : "",
+    latestDay
+      ? `and ${input.codebase.days.length} commit days of codebase lines through ${formatIsoDate(latestDay.date)}.`
+      : ".",
+  ]
+    .filter(Boolean)
+    .join(" ");
+
+  return `<!doctype html>
+<html lang="en">
+<head>
+${renderHead(input.environment, styles)}
+</head>
+<body>
+<input type="radio" class="tab-radio" name="primary-tab" id="tab-epochs" checked>
+<input type="radio" class="tab-radio" name="primary-tab" id="tab-codebase">
+${epochsRendered.radios}
+<div class="shell">
+<header class="topbar">
+<div class="topbar-inner">
+<a class="brand" href="/"><span class="brand-dot" aria-hidden="true"></span><span>Tearleads Metrics</span></a>
+<nav class="top-links" aria-label="Tearleads links">
+<a href="${WEBSITE_ORIGIN}/">tearleads.com</a>
+<a href="${GITHUB_REPO_URL}">GitHub</a>
+</nav>
+</div>
+</header>
+<main>
+<section class="hero">
+<h1>Engineering &amp; Performance Metrics</h1>
+<p>${escapeHtml(subtitle)}</p>
+</section>
+<nav class="primary-tabs" aria-label="Metric sections">
+<label for="tab-epochs" class="primary-tab">Performance Epochs (${input.epochs.checkpoints.length})</label>
+<label for="tab-codebase" class="primary-tab">Codebase Lines (${input.codebase.days.length} days)</label>
+</nav>
+${epochsRendered.html}
+${codebaseHtml}
+</main>
+<footer>
+<span>Built from <code>packages/performance/results/</code> and <code>packages/metrics/data/codebaseLines.json</code>.</span>
+<span><a href="${WEBSITE_ORIGIN}/">tearleads.com</a> · <a href="${GITHUB_REPO_URL}">github.com/a2f0/tearleads</a></span>
+</footer>
+</div>
+<div class="tooltip" id="tooltip" role="tooltip" hidden></div>
+<script type="application/json" id="epochs-data">${scriptJson(buildEpochClientPayload(input.epochs))}</script>
+<script type="application/json" id="codebase-data">${scriptJson(buildCodebaseClientPayload(input.codebase))}</script>
+<script>
+${buildClientScript()}
+</script>
+</body>
+</html>
+`;
+}
+
+function renderNotFoundPage(): string {
+  return `<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<title>Page not found · ${SITE_NAME}</title>
+<link rel="icon" href="/favicon.ico" sizes="any">
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<style>:root{color-scheme:light dark;${themeCssVariables(LIGHT)}}@media (prefers-color-scheme:dark){:root{${themeCssVariables(DARK)}}}body{margin:0;background:var(--bg);color:var(--ink);font:14px/1.55 ${FONT_SANS}}main{max-width:760px;margin:0 auto;padding:48px 20px}a{color:var(--accent)}h1{font-size:24px;font-weight:650}</style>
+</head>
+<body>
+<main>
+<h1>Page not found</h1>
+<p>There is nothing at this address. Return to <a href="/">Tearleads Metrics</a>.</p>
+</main>
+</body>
+</html>
+`;
+}
+
+export function renderSite(input: RenderSiteInput): Map<string, string> {
+  const isProduction = input.environment === "production";
+  const lastMod =
+    input.epochs.latestRecordedAt > input.codebase.generatedAt
+      ? input.epochs.latestRecordedAt
+      : input.codebase.generatedAt;
+  const files = new Map<string, string>([
+    ["index.html", renderIndexPage(input)],
+    ["404.html", renderNotFoundPage()],
+    ["robots.txt", robotsTxt(isProduction)],
+    ["_headers", buildHeaders(input.environment)],
+  ]);
+  if (isProduction) {
+    files.set("sitemap.xml", sitemapXml(lastMod));
+  }
+  return files;
+}

@@ -37,6 +37,7 @@ instead of a fresh hook install. The API keeps its data in memory by default;
 | [`packages/app-capacitor`](packages/app-capacitor/README.md) | iOS and Android app and store releases |
 | [`packages/app-electrobun`](packages/app-electrobun/README.md) | Desktop app and desktop releases |
 | [`packages/website`](packages/website/README.md) | Marketing site at tearleads.com |
+| [`packages/metrics`](packages/metrics/README.md) | Static performance-epoch and codebase-growth site at metrics.tearleads.com |
 | [`packages/client-sdk`](packages/client-sdk/README.md) | React-free client runtime, published to npm |
 | [`packages/windowing`](packages/windowing/README.md) | Window management for React, published to npm |
 | [`packages/api`](packages/api/README.md), [`packages/api-shared`](packages/api-shared/README.md), [`packages/api-client`](packages/api-client/README.md) | HTTP API, its persistence layer, and the typed API client |

@@ -11,7 +11,7 @@
 set -euo pipefail
 
 usage() {
-  echo "Usage: $(basename "$0") <staging|prod> <edge|postgres|storage|downloads|website>" >&2
+  echo "Usage: $(basename "$0") <staging|prod> <edge|postgres|storage|downloads|website|metrics>" >&2
 }
 
 if [[ $# -ne 2 ]]; then
@@ -21,7 +21,7 @@ fi
 TIER="$1"
 STACK="$2"
 case "$STACK" in
-  edge | postgres | storage | downloads | website) ;;
+  edge | postgres | storage | downloads | website | metrics) ;;
   *)
     usage
     exit 1

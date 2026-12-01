@@ -54,6 +54,8 @@
         "$TURBO_ROOT$/packages/api-cli/scripts/**",
         "$TURBO_ROOT$/packages/website/scripts/**",
         "$TURBO_ROOT$/packages/website/wrangler.jsonc",
+        "$TURBO_ROOT$/packages/metrics/scripts/**",
+        "$TURBO_ROOT$/packages/metrics/wrangler.jsonc",
         "$TURBO_ROOT$/packages/api/wrangler.jsonc",
         "$TURBO_ROOT$/packages/app-web/wrangler.*.jsonc",
         "$TURBO_ROOT$/packages/app-web/scripts/**"

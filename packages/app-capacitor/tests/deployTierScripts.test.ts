@@ -27,6 +27,7 @@ const fixtures: readonly TierFixture[] = [
       ["edge", "terraform/scripts/run-edge-stack.sh"],
       ["api-verify", "packages/api/scripts/verifyApi.sh"],
       ["website", "scripts/deploy/deployStagingWebsite.sh"],
+      ["metrics", "scripts/deploy/deployStagingMetrics.sh"],
       ["app-web", "packages/app-web/scripts/deployStagingAppWeb.sh"],
     ],
   },
@@ -44,6 +45,7 @@ const fixtures: readonly TierFixture[] = [
       ["edge", "terraform/scripts/run-edge-stack.sh"],
       ["api-verify", "packages/api/scripts/verifyApi.sh"],
       ["website", "scripts/deploy/deployProductionWebsite.sh"],
+      ["metrics", "scripts/deploy/deployProductionMetrics.sh"],
       ["app-web", "packages/app-web/scripts/deployProductionAppWeb.sh"],
     ],
   },
@@ -111,6 +113,7 @@ for (const fixture of fixtures) {
           ...(flag ? [] : [`edge|${fixture.tier} apply -auto-approve`]),
           `api-verify|${fixture.tier}`,
           `website|${flag ? "--skip-terraform" : ""}`,
+          `metrics|${flag ? "--skip-terraform" : ""}`,
         ]);
         if (!flag) {
           await rm(resolve(root, ".git"), { recursive: true });

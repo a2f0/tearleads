@@ -116,6 +116,7 @@ if check_command terraform; then
     "$TERRAFORM_DIR/modules/cloudflare-website" \
     "$TERRAFORM_DIR/modules/r2-object-storage" \
     "$TERRAFORM_DIR/stacks/prod/continuity" \
+    "$TERRAFORM_DIR/stacks/prod/metrics" \
     "$TERRAFORM_DIR/stacks/prod/postgres" \
     "$TERRAFORM_DIR/stacks/prod/website" \
     "$TERRAFORM_DIR/stacks/staging/postgres"; do

@@ -25,6 +25,7 @@ function teardownSteps(tier: Tier) {
     ],
     ["downloads", "terraform/scripts/destroy-stack.sh", `${tier} downloads`],
     ["website", "packages/website/scripts/destroyWebsite.sh", tier],
+    ["metrics", "packages/metrics/scripts/destroyMetrics.sh", tier],
   ] as const;
 }
 
@@ -211,6 +212,7 @@ const guardedSteps = [
   ["packages/api/scripts/destroyApi.sh", []],
   ["packages/app-web/scripts/destroyAppWeb.sh", []],
   ["packages/website/scripts/destroyWebsite.sh", []],
+  ["packages/metrics/scripts/destroyMetrics.sh", []],
 ] as const;
 
 async function runGuardedStep(
@@ -235,7 +237,7 @@ async function runGuardedStep(
         resolve(root, "bin", command),
         `#!/bin/sh\nprintf '%s\\n' ${record}\n`,
       );
-    for (const stack of ["edge", "postgres", "storage", "website"])
+    for (const stack of ["edge", "postgres", "storage", "website", "metrics"])
       await writeExecutable(
         resolve(root, `terraform/scripts/run-${stack}-stack.sh`),
         `#!/bin/sh\nprintf '%s\\n' ${record}\necho '{}'\n`,
@@ -252,7 +254,13 @@ async function runGuardedStep(
       resolve(root, "terraform/stacks/prod/edge/main.tf"),
       'locals {\n  edge = "fixture"\n}\n',
     );
-    for (const directory of ["api", "api-shared", "app-web", "website"])
+    for (const directory of [
+      "api",
+      "api-shared",
+      "app-web",
+      "website",
+      "metrics",
+    ])
       await mkdir(resolve(root, "packages", directory), { recursive: true });
     await writeExecutable(
       resolve(root, "terraform/scripts/common.sh"),

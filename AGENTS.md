@@ -153,6 +153,11 @@ deleted as soon as the default branch contains the new contract.
   `RoutedPane`'s chrome props.
 - `packages/website`: marketing/docs site. It may share UI, but must not import
   application implementation code.
+- `packages/metrics`: static performance-epoch and codebase-growth site
+  (`metrics.tearleads.com` / `metrics-staging.tearleads.com`). Reads
+  `packages/performance/results/` and `packages/metrics/data/codebaseLines.json`
+  at build time; no inbound imports and no TypeScript imports from
+  `packages/performance`.
 - `packages/performance`: SDK/DB probes; no inbound imports or live CI runs.
 - `packages/cli`: the `tearleads` command line, an SDK host; no inbound
   imports.
@@ -187,13 +192,13 @@ deleted as soon as the default branch contains the new contract.
 - Production source must not import `@tearleads/test-utils` or
   `@tearleads/bob-and-alice`; keep shared test helpers in tests or documented
   test helper directories.
-- Deployment target packages (`app-web`, `app-capacitor`, `app-electrobun`, and
-  `website`) should consume shared packages and app facades, not import each
-  other or become dependencies of reusable packages.
+- Deployment target packages (`app-web`, `app-capacitor`, `app-electrobun`,
+  `metrics`, and `website`) should consume shared packages and app facades, not
+  import each other or become dependencies of reusable packages.
 - Support packages must not import `packages/api`, `packages/app`,
   `packages/app-web`, `packages/app-capacitor`, `packages/app-electrobun`,
-  `packages/client-sdk`, or `packages/website` implementation code unless an
-  architecture rule explicitly allows it.
+  `packages/client-sdk`, `packages/metrics`, or `packages/website`
+  implementation code unless an architecture rule explicitly allows it.
 - Package-private source paths stay private unless they are exported in
   `package.json` and documented as public API.
 
