@@ -136,17 +136,37 @@
 }
 
 .calendar-agenda {
-  display: grid;
-  gap: var(--space-md);
+  position: relative;
+  display: flex;
   flex: 1 1 auto;
-  align-content: start;
+  flex-direction: column;
+  min-height: 0;
   overflow-y: auto;
+  overflow-anchor: none;
   padding-inline-end: var(--space-xs);
 }
 
+.calendar-agenda-days {
+  display: grid;
+  gap: var(--space-md);
+  align-content: start;
+}
+
+.calendar-agenda-runway {
+  flex: 0 0 auto;
+}
+
 .calendar-agenda-empty {
+  margin: 0;
   padding: var(--space-md);
   font-size: var(--font-size-sm);
+  opacity: var(--opacity-muted);
+}
+
+.calendar-agenda-day-empty {
+  margin: 0;
+  padding: var(--space-xs) var(--space-sm);
+  font-size: var(--font-size-xs);
   opacity: var(--opacity-muted);
 }
 

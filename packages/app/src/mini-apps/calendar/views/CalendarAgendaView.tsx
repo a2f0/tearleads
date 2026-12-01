@@ -1,14 +1,20 @@
 import type { CalendarSourceRow } from "@tearleads/client-sdk";
 import { useLongPress } from "@tearleads/windowing";
+import { useMemo } from "react";
 import {
   type CalendarDateContextMenuHandler,
   handleDelegatedCalendarDateContextMenu,
 } from "../context-menu/CalendarContextMenu";
+import {
+  type CalendarAgendaInfiniteBinding,
+  useCalendarAgendaScroll,
+} from "../hooks/useCalendarAgendaScroll";
 import { CALENDAR_CATEGORY_BADGES, CALENDAR_LABELS } from "../labels";
 import {
+  buildCalendarAgendaDays,
+  type CalendarAgendaDayGroup,
   type CalendarRenderedOccurrence,
   formatCalendarDayLabel,
-  listDatesInRange,
 } from "../model/calendarViewModel";
 
 function formatOccurrenceTime(entry: CalendarRenderedOccurrence): string {
@@ -21,11 +27,83 @@ function formatOccurrenceTime(entry: CalendarRenderedOccurrence): string {
     : occurrence.startTime;
 }
 
+function CalendarAgendaDaySection(params: {
+  readonly group: CalendarAgendaDayGroup;
+  readonly onOpenEntry: (entry: CalendarRenderedOccurrence) => void;
+  readonly sourcesByLocalId: ReadonlyMap<string, CalendarSourceRow>;
+}) {
+  const { group, onOpenEntry, sourcesByLocalId } = params;
+
+  return (
+    <section className="calendar-agenda-day" data-agenda-day={group.dateIso}>
+      <h3
+        className={
+          group.isToday
+            ? "calendar-agenda-day-heading calendar-agenda-day-heading--today"
+            : "calendar-agenda-day-heading"
+        }
+        data-context-menu="true"
+        data-date={group.dateIso}
+      >
+        {formatCalendarDayLabel(group.dateIso)}
+        {group.isToday ? " · Today" : ""}
+      </h3>
+      {group.entries.length === 0 ? (
+        <p className="calendar-agenda-day-empty">
+          {CALENDAR_LABELS.agendaTodayEmpty}
+        </p>
+      ) : (
+        <ul className="calendar-agenda-list">
+          {group.entries.map((entry) => {
+            const { item } = entry.occurrence;
+            const source = sourcesByLocalId.get(item.localId);
+            const badge =
+              item.category === "event"
+                ? (source?.title ?? item.documentTitle)
+                : CALENDAR_CATEGORY_BADGES[item.category];
+            return (
+              <li
+                key={entry.occurrence.occurrenceKey}
+                className="calendar-agenda-item"
+              >
+                <button
+                  className="calendar-agenda-row"
+                  onClick={() => onOpenEntry(entry)}
+                  type="button"
+                >
+                  <span
+                    aria-hidden="true"
+                    className="calendar-agenda-accent"
+                    style={{ backgroundColor: entry.colorCssVar }}
+                  />
+                  <span className="calendar-agenda-time">
+                    {formatOccurrenceTime(entry)}
+                  </span>
+                  <span className="calendar-agenda-main">
+                    <strong>{item.title}</strong>
+                    {item.location ? (
+                      <span className="calendar-agenda-sub">
+                        {item.location}
+                      </span>
+                    ) : null}
+                  </span>
+                  <span className="calendar-agenda-badge">{badge}</span>
+                </button>
+              </li>
+            );
+          })}
+        </ul>
+      )}
+    </section>
+  );
+}
+
 export function CalendarAgendaView(params: {
   readonly entriesByDay: ReadonlyMap<
     string,
     ReadonlyArray<CalendarRenderedOccurrence>
   >;
+  readonly infinite?: CalendarAgendaInfiniteBinding | undefined;
   readonly onDateContextMenu: CalendarDateContextMenuHandler;
   readonly onOpenEntry: (entry: CalendarRenderedOccurrence) => void;
   readonly rangeEnd: string;
@@ -35,6 +113,7 @@ export function CalendarAgendaView(params: {
 }) {
   const {
     entriesByDay,
+    infinite,
     onDateContextMenu,
     onOpenEntry,
     rangeEnd,
@@ -43,20 +122,21 @@ export function CalendarAgendaView(params: {
     todayIso,
   } = params;
   const longPress = useLongPress(true, { emulateRightClick: true });
-  const daysWithItems = listDatesInRange(rangeStart, rangeEnd)
-    .map((dateIso) => ({
-      dateIso,
-      entries: entriesByDay.get(dateIso) ?? [],
-    }))
-    .filter((group) => group.entries.length > 0);
-
-  if (daysWithItems.length === 0) {
-    return (
-      <section aria-label="Agenda" className="calendar-agenda-empty">
-        <p>{CALENDAR_LABELS.agendaEmpty}</p>
-      </section>
-    );
-  }
+  const agendaDays = useMemo(
+    () =>
+      buildCalendarAgendaDays({
+        entriesByDay,
+        rangeEnd,
+        rangeStart,
+        todayIso,
+      }),
+    [entriesByDay, rangeEnd, rangeStart, todayIso],
+  );
+  const { bottomRunwayPx, daysRef, frameRef, onScroll, topRunwayPx } =
+    useCalendarAgendaScroll({
+      agendaDays,
+      infinite,
+    });
 
   return (
     <section
@@ -66,63 +146,37 @@ export function CalendarAgendaView(params: {
       onContextMenu={(event) =>
         handleDelegatedCalendarDateContextMenu(event, onDateContextMenu)
       }
+      onScroll={onScroll}
+      ref={frameRef}
     >
-      {daysWithItems.map((group) => (
-        <section key={group.dateIso} className="calendar-agenda-day">
-          <h3
-            className={
-              group.dateIso === todayIso
-                ? "calendar-agenda-day-heading calendar-agenda-day-heading--today"
-                : "calendar-agenda-day-heading"
-            }
-            data-context-menu="true"
-            data-date={group.dateIso}
-          >
-            {formatCalendarDayLabel(group.dateIso)}
-            {group.dateIso === todayIso ? " · Today" : ""}
-          </h3>
-          <ul className="calendar-agenda-list">
-            {group.entries.map((entry) => {
-              const { item } = entry.occurrence;
-              const source = sourcesByLocalId.get(item.localId);
-              const badge =
-                item.category === "event"
-                  ? (source?.title ?? item.documentTitle)
-                  : CALENDAR_CATEGORY_BADGES[item.category];
-              return (
-                <li
-                  key={entry.occurrence.occurrenceKey}
-                  className="calendar-agenda-item"
-                >
-                  <button
-                    className="calendar-agenda-row"
-                    onClick={() => onOpenEntry(entry)}
-                    type="button"
-                  >
-                    <span
-                      aria-hidden="true"
-                      className="calendar-agenda-accent"
-                      style={{ backgroundColor: entry.colorCssVar }}
-                    />
-                    <span className="calendar-agenda-time">
-                      {formatOccurrenceTime(entry)}
-                    </span>
-                    <span className="calendar-agenda-main">
-                      <strong>{item.title}</strong>
-                      {item.location ? (
-                        <span className="calendar-agenda-sub">
-                          {item.location}
-                        </span>
-                      ) : null}
-                    </span>
-                    <span className="calendar-agenda-badge">{badge}</span>
-                  </button>
-                </li>
-              );
-            })}
-          </ul>
-        </section>
-      ))}
+      {topRunwayPx > 0 ? (
+        <div
+          aria-hidden="true"
+          className="calendar-agenda-runway"
+          style={{ height: topRunwayPx }}
+        />
+      ) : null}
+      <div className="calendar-agenda-days" ref={daysRef}>
+        {agendaDays.length === 0 ? (
+          <p className="calendar-agenda-empty">{CALENDAR_LABELS.agendaEmpty}</p>
+        ) : (
+          agendaDays.map((group) => (
+            <CalendarAgendaDaySection
+              key={group.dateIso}
+              group={group}
+              onOpenEntry={onOpenEntry}
+              sourcesByLocalId={sourcesByLocalId}
+            />
+          ))
+        )}
+      </div>
+      {bottomRunwayPx > 0 ? (
+        <div
+          aria-hidden="true"
+          className="calendar-agenda-runway"
+          style={{ height: bottomRunwayPx }}
+        />
+      ) : null}
     </section>
   );
 }
