@@ -3,6 +3,9 @@ import type { CalendarItemRow, CalendarSourceRow } from "@tearleads/client-sdk";
 import { stepCalendarAnchorDate } from "./calendarAgendaMachine";
 import {
   buildCalendarAgendaDays,
+  buildCalendarAgendaModel,
+} from "./calendarAgendaModel";
+import {
   buildCalendarDayEntries,
   buildCalendarMonthGrid,
   buildTimedBlocksForDay,
@@ -81,8 +84,8 @@ describe("calendarViewModel", () => {
       rangeStart: "2026-06-10",
     });
     expect(computeCalendarVisibleRange("agenda", "2026-06-01", 0)).toEqual({
-      rangeEnd: "2026-09-29",
-      rangeStart: "2026-03-03",
+      rangeEnd: "9999-12-31",
+      rangeStart: "0001-01-01",
     });
 
     expect(stepCalendarAnchorDate("month", "2026-01-31", 1)).toBe("2026-02-01");
@@ -147,6 +150,48 @@ describe("calendarViewModel", () => {
       todayIso: "2026-12-01",
     });
     expect(distant).toEqual([]);
+
+    // buildCalendarAgendaModel includes ALL one-off events across distant years
+    // and slices recurring series right up to the farthest finite item.
+    const model = buildCalendarAgendaModel({
+      calendarColorByLocalId: new Map([["cal-1", "blue"]]),
+      horizonEnd: "2027-12-01",
+      horizonStart: "2025-12-01",
+      items: [
+        makeItem({
+          endDate: "2018-04-02",
+          itemKey: "event:2018",
+          startDate: "2018-04-02",
+          title: "Archive Launch",
+        }),
+        makeItem({
+          category: "expiration",
+          endDate: "2035-09-14",
+          itemKey: "field:expirationDate",
+          localId: "passport-1",
+          startDate: "2035-09-14",
+          title: "Passport expires",
+        }),
+        makeItem({
+          category: "birthday",
+          endDate: "1985-05-10",
+          itemKey: "field:birthDate",
+          localId: "contact-1",
+          repeat: "yearly",
+          startDate: "1985-05-10",
+          title: "Alex Birthday",
+        }),
+      ],
+      todayIso: "2026-12-01",
+    });
+    expect(model.entriesByDay.has("2018-04-02")).toBe(true);
+    expect(model.entriesByDay.has("2035-09-14")).toBe(true);
+    // Yearly birthday expanded across the full 2018..2035 span automatically:
+    expect(model.entriesByDay.has("2019-05-10")).toBe(true);
+    expect(model.entriesByDay.has("2034-05-10")).toBe(true);
+    // And since Alex Birthday started in 1985 (< 2018) with no repeatUntil, both directions can still extend:
+    expect(model.canExtendBackward).toBe(true);
+    expect(model.canExtendForward).toBe(true);
   });
 
   test("builds 42-cell month grids and expands multi-day, recurring, and overlay items", () => {

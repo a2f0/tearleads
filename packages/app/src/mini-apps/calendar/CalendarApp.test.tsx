@@ -279,11 +279,11 @@ test(
 );
 
 test(
-  "Calendar Agenda view anchors empty Today at the top and loads distant past and future events on bidirectional scroll",
+  "Calendar Agenda view renders all past and future events across years with empty Today anchored at the top",
   async () => {
     const today = localTodayIso();
-    const distantPast = addDaysIso(today, -120);
-    const distantFuture = addDaysIso(today, 150);
+    const fiveYearsAgo = addDaysIso(today, -365 * 5);
+    const eightYearsAhead = addDaysIso(today, 365 * 8);
 
     const { view, sdk } = renderLifecyclePane(
       createTestHostConfig({
@@ -295,7 +295,7 @@ test(
     const calendarWindow = await openCalendarWindow(view);
     const cal = within(calendarWindow);
 
-    // Create a calendar and two events outside the initial [-90d, +120d] window,
+    // Create a calendar and two events years in the past and future,
     // leaving Today itself with 0 events.
     const [newCalButton] = cal.getAllByRole("button", { name: "New Calendar" });
     if (!newCalButton) throw new Error("Expected New Calendar button.");
@@ -320,8 +320,8 @@ test(
     await waitFor(() => expect(cal.getByLabelText("Archive")).toBeTruthy());
 
     for (const [title, dateIso] of [
-      ["Autumn Milestone", distantPast],
-      ["Spring Conference", distantFuture],
+      ["Autumn Milestone", fiveYearsAgo],
+      ["Spring Conference", eightYearsAhead],
     ] as const) {
       const [newEventBtn] = cal.getAllByRole("button", { name: "New Event" });
       if (!newEventBtn) throw new Error("Expected New Event button.");
@@ -355,32 +355,20 @@ test(
       expect(hasPendingLocalDocumentWrites(sdk().domainScope)).toBe(false),
     );
 
-    // Switch to Agenda view: Today renders with "No events" while distant events
-    // outside [-90d, +120d] have not been loaded yet.
+    // Switch to Agenda view: Today renders with "No events" AND all past/future
+    // events across years are immediately present in chronological order!
     fireEvent.click(cal.getByRole("button", { name: "Agenda" }));
     const agenda = cal.getByRole("region", { name: "Agenda" });
     await waitFor(() => {
-      const todaySection = agenda.querySelector(`[data-agenda-day="${today}"]`);
-      expect(todaySection).toBeTruthy();
-      expect(todaySection?.textContent).toContain("No events");
-      expect(agenda.scrollTop).toBe(72);
+      const dayDates = Array.from(
+        agenda.querySelectorAll("[data-agenda-day]"),
+      ).map((el) => el.getAttribute("data-agenda-day"));
+      expect(dayDates).toEqual([fiveYearsAgo, today, eightYearsAhead]);
     });
-    expect(agenda.textContent).not.toContain("Autumn Milestone");
-    expect(agenda.textContent).not.toContain("Spring Conference");
-
-    // Scroll backwards (upward) to load the distant past chunk from SQLite.
-    agenda.scrollTop = 0;
-    fireEvent.scroll(agenda);
-    await waitFor(() => {
-      expect(agenda.textContent).toContain("Autumn Milestone");
-    });
-
-    // Scroll forwards (downward) to load the distant future chunk from SQLite.
-    agenda.scrollTop = 200;
-    fireEvent.scroll(agenda);
-    await waitFor(() => {
-      expect(agenda.textContent).toContain("Spring Conference");
-    });
+    const todaySection = agenda.querySelector(`[data-agenda-day="${today}"]`);
+    expect(todaySection?.textContent).toContain("No events");
+    expect(agenda.textContent).toContain("Autumn Milestone");
+    expect(agenda.textContent).toContain("Spring Conference");
 
     // Toolbar Next / Previous period buttons step Agenda by month and Today returns.
     const initialHeading = calendarWindow.querySelector(

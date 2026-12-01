@@ -13,6 +13,8 @@ import { CALENDAR_CATEGORY_BADGES, CALENDAR_LABELS } from "../labels";
 import {
   buildCalendarAgendaDays,
   type CalendarAgendaDayGroup,
+} from "../model/calendarAgendaModel";
+import {
   type CalendarRenderedOccurrence,
   formatCalendarDayLabel,
 } from "../model/calendarViewModel";

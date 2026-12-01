@@ -14,7 +14,6 @@ export interface AgendaViewportAnchor {
 export interface AgendaScrollRefs {
   readonly anchorSnapshotRef: MutableRefObject<AgendaViewportAnchor | null>;
   readonly lastScrollTopRef: MutableRefObject<number>;
-  readonly pendingLayoutJumpTargetRef: MutableRefObject<string | null>;
   readonly programmaticScrollTopRef: MutableRefObject<number | null>;
 }
 
@@ -32,11 +31,14 @@ export function applyProgrammaticScrollTop(
   nextScrollTop: number,
   refs: AgendaScrollRefs,
 ): void {
+  const previous = frame.scrollTop;
   const target = Math.max(0, Math.round(nextScrollTop));
   frame.scrollTop = target;
   const applied = frame.scrollTop;
   refs.lastScrollTopRef.current = applied;
-  refs.programmaticScrollTopRef.current = applied;
+  if (applied !== previous) {
+    refs.programmaticScrollTopRef.current = applied;
+  }
 }
 
 export function consumeProgrammaticScroll(
