@@ -61,12 +61,12 @@
       "seq": 4,
       "label": "Pipeline crawl metadata, batch cross-lane projections, skip empty leaves, and trim SQLite",
       "kind": "checkpoint",
-      "recordedAt": "2026-12-01T14:06:32.119Z",
-      "revision": "df23140e56af1f4dba17f888b9468c8911c78e71",
+      "recordedAt": "2026-12-01T15:08:47.031Z",
+      "revision": "c2ad6681387b2039a64f9b032ccd00a81232b796",
       "dirty": false,
-      "issues": [],
+      "issues": [3497],
       "snapshotFile": "snapshots/004-pipeline-crawl-and-sqlite.json",
-      "notes": "PR 5 (Fixes #3497): mid-crawl metadata sync, cross-lane batch destination projections, hasChildContainers leaf watermarks, parallel cold group policy page-1 prefetch, SQLite batching/indexes, and dead app clientProjection removal"
+      "notes": "PR 5 (Fixes #3497): mid-crawl metadata sync, cross-lane batch destination projections, hasChildContainers leaf watermarks, parallel cold group policy page-1 prefetch, SQLite batching/indexes (with step 20 legacy index drop), and retired app clientProjection scrubbing"
     }
   ]
 }
