@@ -12,7 +12,9 @@ import {
 } from "./contentKeyStore";
 import type { ContentKeyStoreCarriedState } from "./contentKeyStoreTypes";
 import {
+  documentContentKeyBundleCacheKey,
   loadDocumentContentKeyBundle,
+  loadDocumentContentKeyBundles,
   loadDocumentContentKeyEpochRow,
   loadLatestDocumentContentKeyEpochRow,
   toStoredBundle,
@@ -50,12 +52,24 @@ import {
   type DocumentKekTargetsRead,
 } from "./documentKekTargets";
 
+export { documentContentKeyBundleCacheKey };
+
 export async function getDocumentContentKeyBundle(
   documentId: string,
   contentKeyEpoch: number,
   executor: DatabaseSession,
 ): Promise<StoredDocumentContentKeyBundle | null> {
   return loadDocumentContentKeyBundle(documentId, contentKeyEpoch, executor);
+}
+
+export async function getDocumentContentKeyBundles(
+  requests: ReadonlyArray<{
+    readonly contentKeyEpoch: number;
+    readonly documentId: string;
+  }>,
+  executor: DatabaseSession,
+): Promise<Map<string, StoredDocumentContentKeyBundle>> {
+  return loadDocumentContentKeyBundles(requests, executor);
 }
 
 async function getLatestDocumentContentKeyBundle(
@@ -331,7 +345,7 @@ function carriedState(
  * getLatestCurrentDocumentContentKeyBundle instead.
  */
 export async function requireAndRefreshCurrentDocumentContentKeyBundle(input: {
-  /** The immediate create's stored result; no writes may intervene. */
+  /** The immediate create's stored result, or a batch-preloaded bundle. */
   readonly createdBundle?: StoredDocumentContentKeyBundle | undefined;
   readonly documentId: string;
   readonly contentKeyEpoch: number;
@@ -339,6 +353,8 @@ export async function requireAndRefreshCurrentDocumentContentKeyBundle(input: {
   readonly expectedTargetHash: string;
   readonly allowHistoricalParentEpochs?: boolean;
   readonly executor: DatabaseSession;
+  /** False on pure read-only batch pulls so validation stays side-effect-free. */
+  readonly persistMetadataRefresh?: boolean | undefined;
   readonly resolvedTargets?: DocumentKekTargetsRead;
 }): Promise<StoredDocumentContentKeyBundleWithTargets> {
   const { executor } = input;
@@ -387,11 +403,14 @@ export async function requireAndRefreshCurrentDocumentContentKeyBundle(input: {
       throw staleBundle("Document content-key bundle is stale");
     }
 
-    const storedBundle = await addDocumentContentKeyTargetsToExistingBundle({
-      existingBundle: bundle,
-      nextBundle: refreshedBundle,
-      executor,
-    });
+    const storedBundle =
+      input.persistMetadataRefresh === false
+        ? refreshedBundle
+        : await addDocumentContentKeyTargetsToExistingBundle({
+            existingBundle: bundle,
+            nextBundle: refreshedBundle,
+            executor,
+          });
     assertStoredTargetsMatchCurrent({
       currentTargets,
       targets: storedBundle.targets,

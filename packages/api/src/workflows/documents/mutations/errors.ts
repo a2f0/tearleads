@@ -8,6 +8,8 @@ import {
   type DocumentBaselineStageErrorCode,
   type DocumentMutationErrorCode,
   type DocumentPeerFrontier,
+  type DocumentSyncErrorResponse,
+  isDocumentSyncErrorCode,
   isPrincipalPolicyStaleErrorResponse,
   type ReferencedPrincipalStateResponse,
 } from "@tearleads/validators/response";
@@ -275,4 +277,41 @@ export function toMutationError(error: unknown): DocumentMutationError | null {
   }
 
   return null;
+}
+
+export function buildDocumentSyncErrorBody(input: {
+  readonly code?: DocumentMutationErrorCode | undefined;
+  readonly details?: DocumentMutationError["details"];
+  readonly error: string;
+}): DocumentSyncErrorResponse {
+  const code = isDocumentSyncErrorCode(input.code)
+    ? input.code
+    : DOCUMENT_SYNC_ERROR_CODES.conflict;
+  if (code === DOCUMENT_SYNC_ERROR_CODES.stateStale) {
+    return {
+      code,
+      error: input.error,
+      ...(input.details?.principalHeads
+        ? { principalHeads: [...input.details.principalHeads] }
+        : {}),
+    };
+  }
+  if (
+    code === DOCUMENT_SYNC_ERROR_CODES.peerOwned ||
+    code === DOCUMENT_SYNC_ERROR_CODES.dependencyUncommitted
+  ) {
+    return {
+      code,
+      error: input.error,
+      ...(input.details?.peerFrontiers
+        ? { peerFrontiers: [...input.details.peerFrontiers] }
+        : {}),
+    };
+  }
+  const baselineStageCode = input.details?.baselineStageCode;
+  return {
+    ...(baselineStageCode === undefined ? {} : { baselineStageCode }),
+    code,
+    error: input.error,
+  };
 }

@@ -1,5 +1,6 @@
 import { z } from "zod";
 import {
+  documentPullQueryRuntimeRefinements,
   documentSyncRequestRuntimeRefinements,
   documentSyncResponseRuntimeRefinements,
 } from "../documentSyncRefinements";
@@ -7,11 +8,19 @@ import {
   DocumentSyncRequestSchema,
   isDocumentSyncRequest,
 } from "../request/document";
+import {
+  isQueryDocumentPullsRequest,
+  QueryDocumentPullsRequestSchema,
+} from "../request/documentPullQuery";
 import { SessionFailureResponseSchema } from "../response/auth/sessionFailure";
 import {
   DocumentSyncResponseSchema,
   isDocumentSyncResponse,
 } from "../response/documentMutation";
+import {
+  isQueryDocumentPullsResponse,
+  QueryDocumentPullsResponseSchema,
+} from "../response/documentPullQuery";
 import {
   DocumentNotFoundErrorResponseSchema,
   DocumentSyncErrorResponseSchema,
@@ -63,6 +72,38 @@ export const documentSyncOperation = defineJsonOperation({
   ],
 });
 
+export const queryDocumentPullsOperation = defineJsonOperation({
+  auth: "session",
+  body: QueryDocumentPullsRequestSchema,
+  failureResponses: {
+    400: ErrorResponseSchema,
+    401: SessionFailureResponseSchema,
+    413: ErrorResponseSchema,
+    500: ErrorResponseSchema,
+    503: ErrorResponseSchema,
+  },
+  failureStatuses: [400, 401, 413, 500, 503],
+  id: "documents.pulls.query",
+  summary: "Query read-only document pulls in batch",
+  description:
+    "Returns bounded read-only paginated Loro update pull pages for up to 32 unique documents in one database snapshot, sharing container path access checks, current-epoch KEK resolution, and commit LSN evaluation. Per-document existence, access, billing, or sync-state conflicts report per item while sibling documents still resolve; replica lag returns 503 for the batch, and 413 means the serialized request exceeds the document sync byte limit.",
+  method: "POST",
+  params: z.strictObject({}),
+  path: "/documents/pulls/query",
+  responseDescriptions: {
+    413: `Serialized document pull batch requests are limited to ${MAX_DOCUMENT_SYNC_REQUEST_BYTES} bytes`,
+  },
+  responses: {
+    200: QueryDocumentPullsResponseSchema,
+  },
+  runtimeRefinements: documentPullQueryRuntimeRefinements,
+});
+
 export const isDocumentSyncOperationRequest = isDocumentSyncRequest;
 
 export const isDocumentSyncOperationResponse = isDocumentSyncResponse;
+
+export const isQueryDocumentPullsOperationRequest = isQueryDocumentPullsRequest;
+
+export const isQueryDocumentPullsOperationResponse =
+  isQueryDocumentPullsResponse;

@@ -1,5 +1,7 @@
 export {
+  documentContentKeyBundleCacheKey,
   getDocumentContentKeyBundle,
+  getDocumentContentKeyBundles,
   getLatestCurrentDocumentContentKeyBundle,
   getLatestDocumentContentKeyBundleProjection,
   getLatestDocumentContentKeyEpoch,

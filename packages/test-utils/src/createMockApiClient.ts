@@ -78,6 +78,7 @@ export function createMockApiClient(
     initiateMultipartBlobStage: async () => null,
     uploadMultipartBlobPartBytes: async () => null,
     allowDocumentPeerRestore: async () => null,
+    holdDocumentPullBatchSlot: () => () => undefined,
     syncDocument: async () => null,
     unlinkDocument: async () => null,
     ...overrides,

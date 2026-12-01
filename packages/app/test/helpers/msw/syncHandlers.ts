@@ -94,6 +94,9 @@ export const syncHandlers = [
   http.post("http://localhost:3001/documents/:documentId/sync", () => {
     return HttpResponse.json({ error: "Unauthorized" }, { status: 401 });
   }),
+  http.post("http://localhost:3001/documents/pulls/query", () => {
+    return HttpResponse.json({ error: "Unauthorized" }, { status: 401 });
+  }),
   http.get(
     "http://localhost:3001/documents/:documentId/writer-projection",
     () => {

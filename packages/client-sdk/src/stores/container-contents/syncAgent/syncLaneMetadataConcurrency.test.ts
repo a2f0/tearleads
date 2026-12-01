@@ -13,9 +13,10 @@ import {
   createContainerContentsStoreState,
   updateContainerContentsSnapshot,
 } from "../state";
+import { METADATA_SYNC_CONCURRENCY } from "./metadataSyncPool";
 import { runContainerContentsStoreSyncIteration } from "./syncLaneIteration";
 
-const FOLDERS = 10;
+const FOLDERS = METADATA_SYNC_CONCURRENCY + 6;
 
 /** A metadata sync that stays in flight until the test releases it. */
 function gatedMetadataSync() {
@@ -103,19 +104,19 @@ async function openIteration(name: string) {
 
 // A new device holds no folder's metadata, and a round trip per folder in
 // series is most of what its first pull waits for.
-test("the sync lane syncs folders' metadata four at a time", async () => {
+test("the sync lane syncs folders' metadata up to the batch concurrency limit", async () => {
   const { close, gate, ids, run } = await openIteration(
     "sync-lane-metadata-concurrency",
   );
   try {
     const done = run();
-    await untilStarted(gate.started, 4);
-    expect(gate.started).toEqual(ids.slice(0, 4));
+    await untilStarted(gate.started, METADATA_SYNC_CONCURRENCY);
+    expect(gate.started).toEqual(ids.slice(0, METADATA_SYNC_CONCURRENCY));
 
     // A finished sync hands its place to the next folder, in listed order.
     gate.release("folder-2");
-    await untilStarted(gate.started, 5);
-    expect(gate.started).toEqual(ids.slice(0, 5));
+    await untilStarted(gate.started, METADATA_SYNC_CONCURRENCY + 1);
+    expect(gate.started).toEqual(ids.slice(0, METADATA_SYNC_CONCURRENCY + 1));
 
     for (const id of ids) {
       await untilStarted(gate.started, ids.indexOf(id) + 1);
@@ -123,14 +124,14 @@ test("the sync lane syncs folders' metadata four at a time", async () => {
     }
     await done;
     expect(gate.started).toEqual(ids);
-    expect(gate.peak()).toBe(4);
+    expect(gate.peak()).toBe(METADATA_SYNC_CONCURRENCY);
   } finally {
     close();
   }
 });
 
 test("a failed metadata sync starts no more and is thrown once the rest settle", async () => {
-  const { close, gate, run } = await openIteration(
+  const { close, gate, ids, run } = await openIteration(
     "sync-lane-metadata-concurrency-failure",
   );
   try {
@@ -138,16 +139,18 @@ test("a failed metadata sync starts no more and is thrown once the rest settle",
     const done = run().finally(() => {
       settled = true;
     });
-    await untilStarted(gate.started, 4);
+    await untilStarted(gate.started, METADATA_SYNC_CONCURRENCY);
     gate.release("folder-1", new Error("metadata sync failed"));
     await new Promise((resolve) => setTimeout(resolve, 5));
-    // The pass waits for the syncs still in flight, and starts no fifth.
+    // The pass waits for the syncs still in flight, and starts no additional one.
     expect(settled).toBe(false);
-    expect(gate.started).toHaveLength(4);
+    expect(gate.started).toHaveLength(METADATA_SYNC_CONCURRENCY);
 
-    for (const id of ["folder-0", "folder-2", "folder-3"]) gate.release(id);
+    for (const id of ids.slice(0, METADATA_SYNC_CONCURRENCY)) {
+      if (id !== "folder-1") gate.release(id);
+    }
     await expect(done).rejects.toThrow("metadata sync failed");
-    expect(gate.started).toHaveLength(4);
+    expect(gate.started).toHaveLength(METADATA_SYNC_CONCURRENCY);
   } finally {
     close();
   }

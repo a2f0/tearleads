@@ -1,4 +1,3 @@
-import { Buffer } from "node:buffer";
 import type { DatabaseSession } from "@tearleads/api-shared/postgres";
 import {
   documents,
@@ -20,6 +19,7 @@ import {
   type DocumentUpdatePageWriteHeader,
   loadDocumentUpdatePageRows,
   type StoredDocumentUpdate,
+  selectLoadedPageUpdatesWithinBytes,
 } from "./documentUpdatePageRows";
 
 interface SqlNamedColumn {
@@ -37,7 +37,7 @@ type MissingDocumentUpdateCandidate = z.output<
   typeof missingDocumentUpdateCandidateSchema
 >;
 
-interface MissingDocumentUpdatePage {
+export interface MissingDocumentUpdatePage {
   readonly hasMore: boolean;
   readonly lastUpdateId: string | null;
   readonly lastSequence: number;
@@ -89,7 +89,9 @@ function buildClientFrontierRows(
 }
 
 /** Validates `localVersionVector` syntax, throwing `DocumentUpdateReadError` (400) if malformed. */
-function assertValidClientFrontier(localVersionVector: string | null): void {
+export function assertValidClientFrontier(
+  localVersionVector: string | null,
+): void {
   buildClientFrontierRows(localVersionVector);
 }
 
@@ -136,7 +138,7 @@ export async function assertMinLsnSatisfied(
  * every pull that starts before it and keep a later baseline whose cursor
  * precedes it from redirecting a new reader.
  */
-async function listMissingDocumentUpdateCandidates(
+export async function listMissingDocumentUpdateCandidates(
   executor: DatabaseSession,
   input: {
     readonly afterSequence?: number | undefined;
@@ -458,41 +460,12 @@ export async function listMissingDocumentUpdatePage(
     executor,
     loadable.map(({ id }) => id),
   );
-  const byId = new Map(rows.map((row) => [row.update.id, row]));
-  const writeHeaders = new Map<string, DocumentUpdatePageWriteHeader>();
-  const loaded = loadable.map((candidate) => {
-    const row = byId.get(candidate.id);
-    if (!row || row.update.sequence !== candidate.sequence)
-      throw new DocumentUpdateReadError(
-        "Document update changed while loading page; retry",
-        409,
-      );
-    if (row.writeHeader) writeHeaders.set(row.update.id, row.writeHeader);
-    return row.update;
+  return selectLoadedPageUpdatesWithinBytes({
+    afterSequence: input.afterSequence,
+    candidates,
+    createConflictError: (message) => new DocumentUpdateReadError(message, 409),
+    loadable,
+    maxSerializedBytes: input.maxSerializedBytes,
+    rowsById: new Map(rows.map((row) => [row.update.id, row])),
   });
-  const selected: StoredDocumentUpdate[] = [];
-  let selectedBytes = 2; // JSON array brackets.
-  for (const update of loaded) {
-    const updateBytes = Buffer.byteLength(JSON.stringify(update), "utf8");
-    const addedBytes = updateBytes + (selected.length === 0 ? 0 : 1);
-    if (selectedBytes + addedBytes > input.maxSerializedBytes) {
-      break;
-    }
-    selected.push(update);
-    selectedBytes += addedBytes;
-  }
-  if (candidates.length > 0 && selected.length === 0) {
-    throw new DocumentUpdateReadError(
-      "Document update exceeds the pull page byte ceiling",
-      409,
-    );
-  }
-
-  return {
-    hasMore: selected.length < candidates.length,
-    lastUpdateId: selected.at(-1)?.id ?? null,
-    lastSequence: selected.at(-1)?.sequence ?? input.afterSequence,
-    updates: selected,
-    writeHeaders,
-  };
 }

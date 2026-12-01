@@ -200,7 +200,7 @@ function exceedsCrossFieldScanBounds(
  * A raw-history pull starts from a null version vector, and a processed
  * cursor needs the non-null one it was recorded with.
  */
-function addPullFrontierIssues(
+export function addPullFrontierIssues(
   request: {
     readonly historyMode?: "raw" | undefined;
     readonly localVersionVector: string | null;

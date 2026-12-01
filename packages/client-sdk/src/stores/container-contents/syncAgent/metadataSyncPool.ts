@@ -1,8 +1,10 @@
+import { MAX_DOCUMENT_PULL_BATCH_ITEMS } from "@tearleads/validators/request";
+
 /**
- * Folders whose metadata syncs at once: as many requests as the document
- * lanes and the destination prefetch keep in flight.
+ * Folders whose metadata syncs at once: sized to one full `documents.pulls.query`
+ * batch so concurrent folder metadata reads coalesce into minimal round trips.
  */
-const METADATA_SYNC_CONCURRENCY = 4;
+export const METADATA_SYNC_CONCURRENCY = MAX_DOCUMENT_PULL_BATCH_ITEMS;
 
 /**
  * Syncs folders' metadata a few at a time, in the order given. Each folder's
@@ -13,6 +15,7 @@ const METADATA_SYNC_CONCURRENCY = 4;
  */
 export async function syncFoldersTogether<Folder>(input: {
   readonly folders: readonly Folder[];
+  readonly holdBatchSlot?: (() => () => void) | undefined;
   readonly isCurrent: () => boolean;
   readonly onLaterFailure: (error: unknown) => void;
   readonly sync: (folder: Folder) => Promise<void>;
@@ -20,17 +23,22 @@ export async function syncFoldersTogether<Folder>(input: {
   const pending = [...input.folders];
   let failure: { readonly error: unknown } | undefined;
   const syncNext = async (): Promise<void> => {
-    for (
-      let folder = pending.shift();
-      folder !== undefined && !failure && input.isCurrent();
-      folder = pending.shift()
-    ) {
-      try {
-        await input.sync(folder);
-      } catch (error) {
-        if (failure) input.onLaterFailure(error);
-        failure ??= { error };
+    const releaseSlot = input.holdBatchSlot?.();
+    try {
+      for (
+        let folder = pending.shift();
+        folder !== undefined && !failure && input.isCurrent();
+        folder = pending.shift()
+      ) {
+        try {
+          await input.sync(folder);
+        } catch (error) {
+          if (failure) input.onLaterFailure(error);
+          failure ??= { error };
+        }
       }
+    } finally {
+      releaseSlot?.();
     }
   };
   await Promise.all(

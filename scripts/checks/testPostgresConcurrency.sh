@@ -87,6 +87,7 @@ exec bun test \
   src/routes/documents/baselineStageSweepRace.pg.test.ts \
   src/routes/documents/baselineStageCommit.test.ts \
   src/routes/documents/syncPaginationConcurrency.pg.test.ts \
+  src/routes/documents/queryDocumentPullsConcurrency.pg.test.ts \
   src/routes/documents/syncProcessedThroughRace.pg.test.ts \
   src/routes/documents/syncProcessedThrough.test.ts \
   src/routes/documents/syncPagination.test.ts \

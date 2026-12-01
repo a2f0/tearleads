@@ -199,6 +199,7 @@ export interface DocumentSyncApi extends Partial<DocumentBaselineStageApi> {
   getContainerWriterProjection?: ContainerRekeyApi["getContainerWriterProjection"];
   clearWriterProjectionCaches?(): void;
   evictDocumentWriterProjection?(documentId: string): void;
+  holdDocumentPullBatchSlot?(): () => void;
   getDocumentPurgeProof?(
     documentId: string,
     options?: {

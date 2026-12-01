@@ -13,7 +13,10 @@ import type {
   DocumentUpdatePageWriteHeader,
   StoredDocumentUpdate,
 } from "../../../documents/documentUpdatePageRows";
-import { listMissingDocumentUpdatePage } from "../../../documents/documentUpdateStore";
+import {
+  listMissingDocumentUpdatePage,
+  type MissingDocumentUpdatePage,
+} from "../../../documents/documentUpdateStore";
 import { DocumentMutationError } from "./errors";
 import { writeHeaderRecord } from "./shared/records";
 
@@ -143,6 +146,26 @@ export async function materializeSyncResponseEntriesToBytes<
   return selected;
 }
 
+export async function materializeMissingSyncUpdatePageEntries(
+  page: MissingDocumentUpdatePage,
+  expectedTargetHash: string,
+) {
+  const entries = await materializeSyncResponseEntriesToBytes(
+    page.updates,
+    (update) =>
+      toSyncResponseEntry(update, page.writeHeaders, expectedTargetHash),
+  );
+
+  return {
+    entries,
+    page: {
+      hasMore: page.hasMore || entries.length < page.updates.length,
+      lastUpdateId: entries.at(-1)?.update.id ?? page.lastUpdateId,
+      lastSequence: entries.at(-1)?.sequence ?? page.lastSequence,
+    },
+  };
+}
+
 export async function listMissingSyncUpdateEntries(input: {
   readonly documentId: string;
   readonly executor: DatabaseSession;
@@ -169,18 +192,8 @@ export async function listMissingSyncUpdateEntries(input: {
   // A page already fits its response byte floors, which count each entry's
   // write header and authorization targets, so its write headers load as one
   // set. A baseline segment's group fields ride on its update row.
-  const entries = await materializeSyncResponseEntriesToBytes(
-    page.updates,
-    (update) =>
-      toSyncResponseEntry(update, page.writeHeaders, input.expectedTargetHash),
+  return materializeMissingSyncUpdatePageEntries(
+    page,
+    input.expectedTargetHash,
   );
-
-  return {
-    entries,
-    page: {
-      hasMore: page.hasMore || entries.length < page.updates.length,
-      lastUpdateId: entries.at(-1)?.update.id ?? page.lastUpdateId,
-      lastSequence: entries.at(-1)?.sequence ?? page.lastSequence,
-    },
-  };
 }

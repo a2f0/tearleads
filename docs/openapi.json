@@ -3973,6 +3973,237 @@
         "additionalProperties": {},
         "description": "Confirms the updated member-restoration policy on a recovered document's pre-purge peer rows."
       },
+      "DocumentPullBatchFailure": {
+        "anyOf": [
+          {
+            "type": "object",
+            "properties": {
+              "body": {
+                "$ref": "#/components/schemas/ErrorResponse"
+              },
+              "status": {
+                "type": "number",
+                "const": 400
+              }
+            },
+            "required": [
+              "body",
+              "status"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "body": {
+                "$ref": "#/components/schemas/PaymentRequiredErrorResponse"
+              },
+              "status": {
+                "type": "number",
+                "const": 402
+              }
+            },
+            "required": [
+              "body",
+              "status"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "body": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/OrganizationTwoFactorRequiredResponse"
+                  },
+                  {
+                    "$ref": "#/components/schemas/ErrorResponse"
+                  }
+                ]
+              },
+              "status": {
+                "type": "number",
+                "const": 403
+              }
+            },
+            "required": [
+              "body",
+              "status"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "body": {
+                "$ref": "#/components/schemas/DocumentNotFoundErrorResponse"
+              },
+              "status": {
+                "type": "number",
+                "const": 404
+              }
+            },
+            "required": [
+              "body",
+              "status"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "body": {
+                "$ref": "#/components/schemas/DocumentSyncErrorResponse"
+              },
+              "status": {
+                "type": "number",
+                "const": 409
+              }
+            },
+            "required": [
+              "body",
+              "status"
+            ],
+            "additionalProperties": false
+          }
+        ],
+        "description": "Per-document validation, billing, authorization, existence, or sync-state failure inside a batched document-pull response."
+      },
+      "DocumentPullBatchResultItem": {
+        "anyOf": [
+          {
+            "type": "object",
+            "properties": {
+              "documentId": {
+                "type": "string"
+              },
+              "sync": {
+                "$ref": "#/components/schemas/DocumentSyncResponse"
+              }
+            },
+            "required": [
+              "documentId",
+              "sync"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "deferred": {
+                "type": "boolean",
+                "const": true
+              },
+              "documentId": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "deferred",
+              "documentId"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "documentId": {
+                "type": "string"
+              },
+              "failure": {
+                "$ref": "#/components/schemas/DocumentPullBatchFailure"
+              }
+            },
+            "required": [
+              "documentId",
+              "failure"
+            ],
+            "additionalProperties": false
+          }
+        ],
+        "description": "Per-document pull page, deferral to a singular pull when the shared batch page budget is full or a per-item replica LSN lags, or typed failure."
+      },
+      "DocumentPullQueryItem": {
+        "type": "object",
+        "properties": {
+          "contentKeyEpoch": {
+            "exclusiveMinimum": 0,
+            "maximum": 1.7976931348623157e+308,
+            "type": "integer",
+            "description": "Expected document content-key epoch."
+          },
+          "documentId": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Document id to pull."
+          },
+          "expectedLinkSetManifestHash": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Expected document link-set manifest hash."
+          },
+          "expectedTargetHash": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Expected document KEK target hash."
+          },
+          "historyMode": {
+            "type": "string",
+            "const": "raw",
+            "description": "Optional raw-history recovery mode."
+          },
+          "localVersionVector": {
+            "anyOf": [
+              {
+                "maxLength": 16777216,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Encoded client Loro version vector, or null for a full pull."
+          },
+          "maxPageUpdates": {
+            "maximum": 64,
+            "minimum": 1,
+            "type": "integer",
+            "description": "Maximum updates to return in this pull page."
+          },
+          "minLsn": {
+            "pattern": "^[0-9A-Fa-f]{1,8}\\/[0-9A-Fa-f]{1,8}$",
+            "type": "string",
+            "description": "Minimum PostgreSQL commit LSN the replica must have reached."
+          },
+          "processedThroughUpdateId": {
+            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+            "type": "string",
+            "description": "Optional processed update cursor recorded under localVersionVector."
+          },
+          "pullCursor": {
+            "maxLength": 512,
+            "minLength": 1,
+            "type": "string",
+            "description": "Optional continuation cursor from the preceding pull page."
+          },
+          "supportsPullPagination": {
+            "type": "boolean",
+            "const": true,
+            "description": "Confirms the caller supports paginated pulls."
+          }
+        },
+        "required": [
+          "contentKeyEpoch",
+          "documentId",
+          "expectedLinkSetManifestHash",
+          "expectedTargetHash",
+          "localVersionVector",
+          "supportsPullPagination"
+        ],
+        "additionalProperties": false,
+        "description": "One read-only paginated document pull inside a batched document-pull query."
+      },
       "DocumentPurgeProofResponse": {
         "type": "object",
         "properties": {
@@ -9127,6 +9358,32 @@
         "additionalProperties": false,
         "description": "An identity's signed statement that one fresh personal organization replaces a purged one, binding the new organization's root and reserved group heads."
       },
+      "OrganizationTwoFactorRequiredResponse": {
+        "type": "object",
+        "properties": {
+          "code": {
+            "type": "string",
+            "const": "organization_two_factor_required",
+            "description": "Always `organization_two_factor_required`."
+          },
+          "error": {
+            "type": "string",
+            "description": "Human-readable refusal summary."
+          },
+          "organizationId": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Organization whose two-factor policy refused the session."
+          }
+        },
+        "required": [
+          "code",
+          "error",
+          "organizationId"
+        ],
+        "additionalProperties": {},
+        "description": "Refusal when an organization requires two-factor sign-in for a session that did not pass a second factor."
+      },
       "PaymentRequiredErrorResponse": {
         "type": "object",
         "properties": {
@@ -10662,6 +10919,44 @@
         ],
         "additionalProperties": false,
         "description": "Batched container writer projections sharing one `bundles` dictionary and per-organization `policyEvidenceByOrganization`."
+      },
+      "QueryDocumentPullsRequest": {
+        "type": "object",
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DocumentPullQueryItem"
+            },
+            "maxItems": 32,
+            "minItems": 1,
+            "description": "Unique document pull requests evaluated in one shared snapshot."
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "additionalProperties": false,
+        "description": "Batch request for up to 32 pure read-only paginated document pulls."
+      },
+      "QueryDocumentPullsResponse": {
+        "type": "object",
+        "properties": {
+          "results": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DocumentPullBatchResultItem"
+            },
+            "maxItems": 32,
+            "minItems": 1,
+            "description": "Per-document pull response or failure in request order."
+          }
+        },
+        "required": [
+          "results"
+        ],
+        "additionalProperties": false,
+        "description": "Batched read-only document pull responses in request order."
       },
       "QueryDocumentWriterProjectionsRequest": {
         "type": "object",
@@ -18672,6 +18967,136 @@
           {
             "description": "a container response keyring is null exactly for container key epoch 1",
             "id": "response.organization-provisioning-container-keyring"
+          }
+        ]
+      }
+    },
+    "/documents/pulls/query": {
+      "post": {
+        "operationId": "documents.pulls.query",
+        "summary": "Query read-only document pulls in batch",
+        "description": "Returns bounded read-only paginated Loro update pull pages for up to 32 unique documents in one database snapshot, sharing container path access checks, current-epoch KEK resolution, and commit LSN evaluation. Per-document existence, access, billing, or sync-state conflicts report per item while sibling documents still resolve; replica lag returns 503 for the batch, and 413 means the serialized request exceeds the document sync byte limit.",
+        "tags": [
+          "Documents"
+        ],
+        "parameters": [],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/QueryDocumentPullsRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/QueryDocumentPullsResponse"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SessionFailureResponse"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Serialized document pull batch requests are limited to 16777216 bytes"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "x-tearleads-runtime-refinements": [
+          {
+            "description": "items must not repeat a documentId",
+            "id": "request.document-pull-query-unique-ids"
+          },
+          {
+            "description": "historyMode \"raw\" requires localVersionVector to be null so the complete retained history is requested",
+            "id": "request.raw-history-null-frontier"
+          },
+          {
+            "description": "processedThroughUpdateId requires a non-null localVersionVector, so a raw-history pull carries none",
+            "id": "request.processed-cursor-frontier"
+          },
+          {
+            "description": "results must not repeat a documentId",
+            "id": "response.document-pull-query-unique-ids"
+          },
+          {
+            "description": "baselineId and baselineSegmentIndex must be absent together or both present; baselineSegmentCount and baselineSegmentsDigest appear only together and only with them, marking a baseline's final segment; only a final segment may carry coversThroughUpdateId",
+            "id": "response.rotation-baseline-segment-fields"
+          },
+          {
+            "description": "commitLsnMode \"untracked\" requires the commitLsn \"0/0\" sentinel",
+            "id": "response.untracked-commit-lsn-sentinel"
+          },
+          {
+            "description": "commitLsn \"0/0\" requires commitLsnMode \"untracked\" in the same response",
+            "id": "response.untracked-commit-lsn-mode"
+          },
+          {
+            "description": "pullPage.hasMore is true exactly when pullPage.nextCursor is non-null",
+            "id": "response.pull-page-continuation"
+          },
+          {
+            "description": "pullPage.throughUpdateId is null exactly when pullPage.throughUpdateCount is 0",
+            "id": "response.pull-page-update-count"
+          },
+          {
+            "description": "contentKeyBundles carries each content-key epoch at most once",
+            "id": "response.historical-content-key-bundles"
           }
         ]
       }
