@@ -19,9 +19,10 @@ Each tier reads only `.secrets/staging/` or `.secrets/prod/`: `shared.env`, then
 
 ## Public Hostnames
 
-Production uses `tearleads.com`, `app.tearleads.com`, `demo.tearleads.com`, and
-`api.tearleads.com`. Staging uses `website-staging.tearleads.com`,
-`app-staging.tearleads.com`, `demo-staging.tearleads.com`, and
+Production uses `tearleads.com`, `app.tearleads.com`, `demo.tearleads.com`,
+`metrics.tearleads.com`, and `api.tearleads.com`. Staging uses
+`website-staging.tearleads.com`, `app-staging.tearleads.com`,
+`demo-staging.tearleads.com`, `metrics-staging.tearleads.com`, and
 `api-staging.tearleads.com`. The demo hosts serve the two-pane demo variant of
 the same bundle. [Realtime events](api/realtime-hints.md) share each tier's API
 hostname at `/events`.
@@ -272,8 +273,10 @@ Each tier is four Cloudflare Workers plus independent Terraform stacks:
   inside one transaction and cross-region round trips exceed Cloudflare's
   response timeout even though the write commits.
 - [`packages/app-web`](../../packages/app-web/) deploys `tearleads-app-<tier>`
-  and `tearleads-demo-<tier>` as Workers Static Assets, and
-  [`packages/website`](../../packages/website/) deploys the marketing site.
+  and `tearleads-demo-<tier>` as Workers Static Assets,
+  [`packages/website`](../../packages/website/) deploys the marketing site, and
+  [`packages/metrics`](../../packages/metrics/) deploys
+  `tearleads-metrics-<tier>`.
 - `terraform/stacks/<tier>/postgres` owns the tier's PlanetScale Postgres and
   Hyperdrive configuration, `terraform/stacks/<tier>/storage` its R2 blob
   bucket and API credentials, and `terraform/stacks/<tier>/edge` the custom
@@ -283,7 +286,9 @@ Each tier is four Cloudflare Workers plus independent Terraform stacks:
   release publication fills. `terraform/stacks/<tier>/website` holds the
   website's domain; production's also turns on the zone's Always Use HTTPS,
   which needs Zone Settings Edit on its token. The provider's destroy only
-  forgets that setting, so a teardown leaves it on. Production also has a
+  forgets that setting, so a teardown leaves it on.
+  `terraform/stacks/<tier>/metrics` owns the `metrics.<domain>` or
+  `metrics-staging.<domain>` custom domain. Production also has a
   `continuity` stack for the `continuity.<domain>` site, whose assets the
   a2f0/continuity repository publishes.
 
@@ -302,8 +307,8 @@ stack uses the AWS provider.
 [`scripts/deploy/deployProduction.sh`](../../scripts/deploy/deployProduction.sh)
 run the whole sequence: storage, database, API migrations and Worker, app
 bundles, edge hostnames (which need the Workers to exist), API verification,
-then website. Staging applies its storage and Postgres stacks on every full
-deploy; production only checks that they are already provisioned.
+website, then metrics. Staging applies its storage and Postgres stacks on every
+full deploy; production only checks that they are already provisioned.
 `--skip-terraform` skips every Terraform apply.
 [`packages/api/scripts/deployApi.sh`](../../packages/api/scripts/deployApi.sh)
 migrates with the PlanetScale migration login, syncs the Worker secrets from the

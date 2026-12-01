@@ -261,6 +261,35 @@
           }
         ]
       },
+      "metrics": {
+        "dir": "packages/metrics/dist",
+        "outputs": [
+          { "path": "favicon.svg", "layers": [{ "source": "logo" }] },
+          {
+            "path": "favicon.ico",
+            "sizes": [16, 32, 48],
+            "layers": [{ "source": "logo" }]
+          },
+          {
+            "path": "apple-touch-icon.png",
+            "size": 180,
+            "opaque": true,
+            "layers": [
+              { "fill": "#ffffff" },
+              { "source": "logo", "scale": 0.8 }
+            ]
+          },
+          {
+            "path": "og-image.png",
+            "size": [1200, 630],
+            "opaque": true,
+            "layers": [
+              { "fill": "#ffffff" },
+              { "source": "logo", "scale": 0.5 }
+            ]
+          }
+        ]
+      },
       "app-web": {
         "dir": "packages/app-web/dist",
         "outputs": [

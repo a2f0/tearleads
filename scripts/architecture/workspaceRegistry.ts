@@ -117,6 +117,12 @@ export const workspaceRegistry = [
     role: "shared-library",
   },
   {
+    directory: "metrics",
+    key: "metrics",
+    packageName: "metrics",
+    role: "deployment-target",
+  },
+  {
     directory: "performance",
     key: "performance",
     packageName: "@tearleads/performance",

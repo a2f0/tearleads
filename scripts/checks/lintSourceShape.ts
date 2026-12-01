@@ -115,6 +115,8 @@ const ignoredPathPatterns = [
   /^packages\/[^/]+\/test-timings\.json$/,
   // `bun run perf:epoch` generates structured performance snapshots and trend views.
   /^packages\/performance\/results\/epoch-\d+\//,
+  // `bun run metrics:lines` generates historic daily codebase line counts via tokei.
+  /^packages\/metrics\/data\/codebaseLines\.json$/,
   /^packages\/app-capacitor\/ios\/App\/App\.xcodeproj\/project\.pbxproj$/,
   /^playwright-report\//,
   /^scripts\/checks\/lintSourceShape\.ts$/,
