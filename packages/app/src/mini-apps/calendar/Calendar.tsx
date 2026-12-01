@@ -230,6 +230,7 @@ function CalendarActiveView(params: {
       return (
         <CalendarAgendaView
           entriesByDay={entriesByDay}
+          infinite={controller.agendaInfinite}
           onDateContextMenu={onDateContextMenu}
           onOpenEntry={onOpenEntry}
           rangeEnd={visibleRange.rangeEnd}

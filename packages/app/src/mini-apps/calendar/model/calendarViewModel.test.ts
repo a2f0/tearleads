@@ -1,13 +1,14 @@
 import { describe, expect, test } from "bun:test";
 import type { CalendarItemRow, CalendarSourceRow } from "@tearleads/client-sdk";
+import { stepCalendarAnchorDate } from "./calendarAgendaMachine";
 import {
+  buildCalendarAgendaDays,
   buildCalendarDayEntries,
   buildCalendarMonthGrid,
   buildTimedBlocksForDay,
   computeCalendarVisibleRange,
   formatCalendarHeading,
   partitionCalendarSources,
-  stepCalendarAnchorDate,
 } from "./calendarViewModel";
 
 function makeItem(overrides: Partial<CalendarItemRow> = {}): CalendarItemRow {
@@ -80,17 +81,72 @@ describe("calendarViewModel", () => {
       rangeStart: "2026-06-10",
     });
     expect(computeCalendarVisibleRange("agenda", "2026-06-01", 0)).toEqual({
-      rangeEnd: "2026-06-30",
-      rangeStart: "2026-06-01",
+      rangeEnd: "2026-09-29",
+      rangeStart: "2026-03-03",
     });
 
     expect(stepCalendarAnchorDate("month", "2026-01-31", 1)).toBe("2026-02-01");
     expect(stepCalendarAnchorDate("week", "2026-06-10", -1)).toBe("2026-06-03");
     expect(stepCalendarAnchorDate("day", "2026-06-10", 1)).toBe("2026-06-11");
-    expect(stepCalendarAnchorDate("agenda", "2026-06-01", 1)).toBe(
-      "2026-07-01",
+    expect(stepCalendarAnchorDate("agenda", "2026-06-15", 1)).toBe(
+      "2026-07-15",
+    );
+    expect(stepCalendarAnchorDate("agenda", "2026-06-15", -1)).toBe(
+      "2026-05-15",
     );
     expect(formatCalendarHeading("month", "2026-06-15", 0)).toBe("June 2026");
+    expect(formatCalendarHeading("agenda", "2026-12-01", 0)).toBe(
+      "December 2026",
+    );
+  });
+
+  test("builds agenda day groups sorted chronologically and always includes Today when in range", () => {
+    const byDay = buildCalendarDayEntries({
+      calendarColorByLocalId: new Map([["cal-1", "blue"]]),
+      items: [
+        makeItem({
+          endDate: "2026-11-20",
+          itemKey: "event:past",
+          startDate: "2026-11-20",
+          title: "Past Retro",
+        }),
+        makeItem({
+          endDate: "2026-12-18",
+          itemKey: "event:future",
+          startDate: "2026-12-18",
+          title: "Future Planning",
+        }),
+      ],
+      rangeEnd: "2027-01-31",
+      rangeStart: "2026-11-01",
+    });
+
+    const groups = buildCalendarAgendaDays({
+      entriesByDay: byDay,
+      rangeEnd: "2027-01-31",
+      rangeStart: "2026-11-01",
+      todayIso: "2026-12-01",
+    });
+    expect(
+      groups.map((g) => ({
+        dateIso: g.dateIso,
+        count: g.entries.length,
+        isToday: g.isToday,
+      })),
+    ).toEqual([
+      { count: 1, dateIso: "2026-11-20", isToday: false },
+      { count: 0, dateIso: "2026-12-01", isToday: true },
+      { count: 1, dateIso: "2026-12-18", isToday: false },
+    ]);
+
+    // Outside Today's range, Today is not fabricated into distant windows.
+    const distant = buildCalendarAgendaDays({
+      entriesByDay: new Map(),
+      rangeEnd: "2028-06-30",
+      rangeStart: "2028-06-01",
+      todayIso: "2026-12-01",
+    });
+    expect(distant).toEqual([]);
   });
 
   test("builds 42-cell month grids and expands multi-day, recurring, and overlay items", () => {

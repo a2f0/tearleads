@@ -1,7 +1,8 @@
 import type { DocumentCalendarCategory } from "@tearleads/client-sdk";
 
 export const CALENDAR_LABELS = {
-  agendaEmpty: "No upcoming events or dates in the next 30 days.",
+  agendaEmpty: "No events in this date range.",
+  agendaTodayEmpty: "No events",
   allDay: "All day",
   createCalendarAction: "New Calendar",
   createEventAction: "New Event",

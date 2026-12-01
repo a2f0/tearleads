@@ -2,13 +2,13 @@ import type { CalendarItemRow, CalendarSourceRow } from "@tearleads/client-sdk";
 import { resolveCalendarItemColorCssVar } from "../../../document-types/calendar/calendarColors";
 import {
   addDaysIso,
-  addMonthsAnchoredIso,
   type CalendarOccurrence,
   endOfWeekIso,
   expandCalendarOccurrences,
   startOfMonthIso,
   startOfWeekIso,
 } from "../../../document-types/calendar/calendarRecurrence";
+import { computeInitialAgendaRange } from "./calendarAgendaMachine";
 import type {
   CalendarViewMode,
   CalendarWeekStart,
@@ -31,6 +31,12 @@ export interface CalendarRenderedOccurrence {
   readonly occurrence: CalendarOccurrence<CalendarItemRow>;
 }
 
+export interface CalendarAgendaDayGroup {
+  readonly dateIso: string;
+  readonly entries: ReadonlyArray<CalendarRenderedOccurrence>;
+  readonly isToday: boolean;
+}
+
 export interface CalendarTimedBlock {
   readonly columnCount: number;
   readonly columnIndex: number;
@@ -39,7 +45,7 @@ export interface CalendarTimedBlock {
   readonly topPercent: number;
 }
 
-const AGENDA_HORIZON_DAYS = 29;
+const MAX_OCCURRENCE_SPAN_DAYS = 400;
 const MINUTES_PER_DAY = 24 * 60;
 const MIN_TIMED_BLOCK_MINUTES = 30;
 const DEFAULT_TIMED_DURATION_MINUTES = 60;
@@ -110,27 +116,7 @@ export function computeCalendarVisibleRange(
     case "day":
       return { rangeEnd: anchorDate, rangeStart: anchorDate };
     case "agenda":
-      return {
-        rangeEnd: addDaysIso(anchorDate, AGENDA_HORIZON_DAYS),
-        rangeStart: anchorDate,
-      };
-  }
-}
-
-export function stepCalendarAnchorDate(
-  view: CalendarViewMode,
-  anchorDate: string,
-  delta: -1 | 1,
-): string {
-  switch (view) {
-    case "month":
-      return addMonthsAnchoredIso(startOfMonthIso(anchorDate), delta);
-    case "week":
-      return addDaysIso(anchorDate, delta * 7);
-    case "day":
-      return addDaysIso(anchorDate, delta);
-    case "agenda":
-      return addDaysIso(anchorDate, delta * (AGENDA_HORIZON_DAYS + 1));
+      return computeInitialAgendaRange(anchorDate);
   }
 }
 
@@ -141,13 +127,13 @@ export function formatCalendarHeading(
 ): string {
   switch (view) {
     case "month":
+    case "agenda":
       return MONTH_YEAR_FORMATTER.format(
         toUtcDate(startOfMonthIso(anchorDate)),
       );
     case "day":
       return FULL_DAY_FORMATTER.format(toUtcDate(anchorDate));
-    case "week":
-    case "agenda": {
+    case "week": {
       const range = computeCalendarVisibleRange(view, anchorDate, weekStartsOn);
       return `${SHORT_DAY_FORMATTER.format(toUtcDate(range.rangeStart))} – ${SHORT_DAY_FORMATTER.format(toUtcDate(range.rangeEnd))}`;
     }
@@ -196,6 +182,34 @@ function compareLex(a: string, b: string): number {
   return a < b ? -1 : a > b ? 1 : 0;
 }
 
+export function buildCalendarAgendaDays(params: {
+  readonly entriesByDay: ReadonlyMap<
+    string,
+    ReadonlyArray<CalendarRenderedOccurrence>
+  >;
+  readonly rangeEnd: string;
+  readonly rangeStart: string;
+  readonly todayIso: string;
+}): CalendarAgendaDayGroup[] {
+  const { entriesByDay, rangeEnd, rangeStart, todayIso } = params;
+  const dateSet = new Set<string>();
+  for (const [dateIso, entries] of entriesByDay) {
+    if (entries.length > 0 && dateIso >= rangeStart && dateIso <= rangeEnd) {
+      dateSet.add(dateIso);
+    }
+  }
+  if (todayIso >= rangeStart && todayIso <= rangeEnd) {
+    dateSet.add(todayIso);
+  }
+  return Array.from(dateSet)
+    .sort(compareLex)
+    .map((dateIso) => ({
+      dateIso,
+      entries: entriesByDay.get(dateIso) ?? [],
+      isToday: dateIso === todayIso,
+    }));
+}
+
 function compareRenderedOccurrences(
   a: CalendarRenderedOccurrence,
   b: CalendarRenderedOccurrence,
@@ -239,7 +253,7 @@ export function buildCalendarDayEntries(input: {
         occurrence.endDate > rangeEnd ? rangeEnd : occurrence.endDate;
       let cursor = spanStart;
       let guard = 0;
-      while (cursor <= spanEnd && guard < 62) {
+      while (cursor <= spanEnd && guard < MAX_OCCURRENCE_SPAN_DAYS) {
         const list = byDay.get(cursor) ?? [];
         list.push({ colorCssVar, occurrence });
         byDay.set(cursor, list);

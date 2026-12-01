@@ -12,7 +12,10 @@ import {
   openExplorerNewStructuredDocumentRoute,
   PANE_ASYNC_TEST_TIMEOUT_MS,
 } from "../../../test/helpers/paneTestUtils";
-import { localTodayIso } from "../../document-types/calendar/calendarRecurrence";
+import {
+  addDaysIso,
+  localTodayIso,
+} from "../../document-types/calendar/calendarRecurrence";
 
 afterEach(async () => {
   cleanup();
@@ -271,6 +274,131 @@ test(
       },
       { timeout: PANE_ASYNC_TEST_TIMEOUT_MS },
     );
+  },
+  PANE_ASYNC_TEST_TIMEOUT_MS,
+);
+
+test(
+  "Calendar Agenda view anchors empty Today at the top and loads distant past and future events on bidirectional scroll",
+  async () => {
+    const today = localTodayIso();
+    const distantPast = addDaysIso(today, -120);
+    const distantFuture = addDaysIso(today, 150);
+
+    const { view, sdk } = renderLifecyclePane(
+      createTestHostConfig({
+        localIdentityNamespace: "calendar-agenda-infinite-scroll",
+      }),
+    );
+    await generateIdentityAndWaitForDb(view);
+
+    const calendarWindow = await openCalendarWindow(view);
+    const cal = within(calendarWindow);
+
+    // Create a calendar and two events outside the initial [-90d, +120d] window,
+    // leaving Today itself with 0 events.
+    const [newCalButton] = cal.getAllByRole("button", { name: "New Calendar" });
+    if (!newCalButton) throw new Error("Expected New Calendar button.");
+    fireEvent.click(newCalButton);
+    const createCalDialog = within(
+      await within(view.baseElement).findByRole("dialog", {
+        name: "New Calendar",
+      }),
+    );
+    const calNameInput = await waitFor(() => {
+      const input = createCalDialog.getByLabelText("Calendar Name");
+      if (!(input instanceof HTMLInputElement)) {
+        throw new Error("Expected Calendar Name input.");
+      }
+      expect(input.disabled).toBe(false);
+      return input;
+    });
+    fireEvent.change(calNameInput, { target: { value: "Archive" } });
+    fireEvent.click(
+      createCalDialog.getByRole("button", { name: "Create Calendar" }),
+    );
+    await waitFor(() => expect(cal.getByLabelText("Archive")).toBeTruthy());
+
+    for (const [title, dateIso] of [
+      ["Autumn Milestone", distantPast],
+      ["Spring Conference", distantFuture],
+    ] as const) {
+      const [newEventBtn] = cal.getAllByRole("button", { name: "New Event" });
+      if (!newEventBtn) throw new Error("Expected New Event button.");
+      fireEvent.click(newEventBtn);
+      const dialog = within(
+        await within(view.baseElement).findByRole("dialog", {
+          name: "New Event",
+        }),
+      );
+      const titleInput = await waitFor(() => {
+        const input = dialog.getByLabelText("Event Title");
+        if (!(input instanceof HTMLInputElement)) {
+          throw new Error("Expected Event Title input.");
+        }
+        expect(input.disabled).toBe(false);
+        return input;
+      });
+      fireEvent.change(titleInput, { target: { value: title } });
+      fireEvent.change(dialog.getByLabelText("Start Date"), {
+        target: { value: dateIso },
+      });
+      fireEvent.change(dialog.getByLabelText("End Date"), {
+        target: { value: dateIso },
+      });
+      fireEvent.click(dialog.getByRole("button", { name: "Add Event" }));
+      await waitFor(() =>
+        expect(within(view.baseElement).queryByRole("dialog")).toBeNull(),
+      );
+    }
+    await waitFor(() =>
+      expect(hasPendingLocalDocumentWrites(sdk().domainScope)).toBe(false),
+    );
+
+    // Switch to Agenda view: Today renders with "No events" while distant events
+    // outside [-90d, +120d] have not been loaded yet.
+    fireEvent.click(cal.getByRole("button", { name: "Agenda" }));
+    const agenda = cal.getByRole("region", { name: "Agenda" });
+    await waitFor(() => {
+      const todaySection = agenda.querySelector(`[data-agenda-day="${today}"]`);
+      expect(todaySection).toBeTruthy();
+      expect(todaySection?.textContent).toContain("No events");
+      expect(agenda.scrollTop).toBe(72);
+    });
+    expect(agenda.textContent).not.toContain("Autumn Milestone");
+    expect(agenda.textContent).not.toContain("Spring Conference");
+
+    // Scroll backwards (upward) to load the distant past chunk from SQLite.
+    agenda.scrollTop = 0;
+    fireEvent.scroll(agenda);
+    await waitFor(() => {
+      expect(agenda.textContent).toContain("Autumn Milestone");
+    });
+
+    // Scroll forwards (downward) to load the distant future chunk from SQLite.
+    agenda.scrollTop = 200;
+    fireEvent.scroll(agenda);
+    await waitFor(() => {
+      expect(agenda.textContent).toContain("Spring Conference");
+    });
+
+    // Toolbar Next / Previous period buttons step Agenda by month and Today returns.
+    const initialHeading = calendarWindow.querySelector(
+      ".calendar-toolbar-heading",
+    )?.textContent;
+    fireEvent.click(cal.getByRole("button", { name: "Next period" }));
+    expect(
+      calendarWindow.querySelector(".calendar-toolbar-heading")?.textContent,
+    ).not.toBe(initialHeading);
+    fireEvent.click(cal.getByRole("button", { name: "Previous period" }));
+    expect(
+      calendarWindow.querySelector(".calendar-toolbar-heading")?.textContent,
+    ).toBe(initialHeading);
+    fireEvent.click(cal.getByRole("button", { name: "Next period" }));
+    fireEvent.click(cal.getByRole("button", { name: "Today" }));
+    expect(
+      calendarWindow.querySelector(".calendar-toolbar-heading")?.textContent,
+    ).toBe(initialHeading);
   },
   PANE_ASYNC_TEST_TIMEOUT_MS,
 );

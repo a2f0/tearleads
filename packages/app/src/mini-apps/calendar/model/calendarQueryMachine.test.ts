@@ -109,6 +109,7 @@ describe("calendarQueryMachine", () => {
     expect(
       transitionCalendarQueryState(query, {
         items: [SAMPLE_ITEM],
+        range: { rangeEnd: "2026-06-30", rangeStart: "2026-06-01" },
         requestId: 1,
         sources: [SAMPLE_SOURCE],
         type: "succeed",
@@ -118,6 +119,7 @@ describe("calendarQueryMachine", () => {
     expect(
       transitionCalendarQueryState(query, {
         message: "stale error",
+        range: { rangeEnd: "2026-06-30", rangeStart: "2026-06-01" },
         requestId: 1,
         type: "fail",
       }),
@@ -125,6 +127,7 @@ describe("calendarQueryMachine", () => {
 
     const ready = transitionCalendarQueryState(query, {
       items: [SAMPLE_ITEM],
+      range: { rangeEnd: "2026-06-30", rangeStart: "2026-06-01" },
       requestId: 2,
       sources: [SAMPLE_SOURCE],
       type: "succeed",
@@ -133,16 +136,29 @@ describe("calendarQueryMachine", () => {
     expect(ready.status).toBe("ready");
     expect(ready.sources).toEqual([SAMPLE_SOURCE]);
     expect(ready.items).toEqual([SAMPLE_ITEM]);
+    expect(ready.loadedRange).toEqual({
+      rangeEnd: "2026-06-30",
+      rangeStart: "2026-06-01",
+    });
     expect(ready.unhydratedDocumentCount).toBe(2);
 
     const failed = transitionCalendarQueryState(ready, {
       message: "query failed",
+      range: { rangeEnd: "2026-07-31", rangeStart: "2026-07-01" },
       requestId: 2,
       type: "fail",
     });
     expect(failed.status).toBe("error");
     if (failed.status === "error") {
       expect(failed.message).toBe("query failed");
+      expect(failed.failedRange).toEqual({
+        rangeEnd: "2026-07-31",
+        rangeStart: "2026-07-01",
+      });
+      expect(failed.loadedRange).toEqual({
+        rangeEnd: "2026-06-30",
+        rangeStart: "2026-06-01",
+      });
     }
 
     const reset = transitionCalendarQueryState(ready, {
@@ -151,6 +167,7 @@ describe("calendarQueryMachine", () => {
     });
     expect(reset).toEqual({
       items: [],
+      loadedRange: null,
       requestId: 3,
       sources: [],
       status: "loading",

@@ -1,5 +1,10 @@
 import type { CalendarItemRow, CalendarSourceRow } from "@tearleads/client-sdk";
 
+export interface CalendarQueryRange {
+  readonly rangeEnd: string;
+  readonly rangeStart: string;
+}
+
 /**
  * Request-id-tagged query state for loading calendar sources and items for the
  * active visible range. Stale responses from earlier queries are ignored.
@@ -7,6 +12,7 @@ import type { CalendarItemRow, CalendarSourceRow } from "@tearleads/client-sdk";
 export type CalendarQueryState =
   | {
       readonly items: ReadonlyArray<CalendarItemRow>;
+      readonly loadedRange: CalendarQueryRange | null;
       readonly requestId: number;
       readonly sources: ReadonlyArray<CalendarSourceRow>;
       readonly status: "loading";
@@ -14,13 +20,16 @@ export type CalendarQueryState =
     }
   | {
       readonly items: ReadonlyArray<CalendarItemRow>;
+      readonly loadedRange: CalendarQueryRange | null;
       readonly requestId: number;
       readonly sources: ReadonlyArray<CalendarSourceRow>;
       readonly status: "ready";
       readonly unhydratedDocumentCount: number;
     }
   | {
+      readonly failedRange: CalendarQueryRange;
       readonly items: ReadonlyArray<CalendarItemRow>;
+      readonly loadedRange: CalendarQueryRange | null;
       readonly message: string;
       readonly requestId: number;
       readonly sources: ReadonlyArray<CalendarSourceRow>;
@@ -31,6 +40,7 @@ export type CalendarQueryState =
 export type CalendarQueryEvent =
   | {
       readonly message: string;
+      readonly range: CalendarQueryRange;
       readonly requestId: number;
       readonly type: "fail";
     }
@@ -38,6 +48,7 @@ export type CalendarQueryEvent =
   | { readonly requestId: number; readonly type: "start" }
   | {
       readonly items: ReadonlyArray<CalendarItemRow>;
+      readonly range: CalendarQueryRange;
       readonly requestId: number;
       readonly sources: ReadonlyArray<CalendarSourceRow>;
       readonly type: "succeed";
@@ -46,6 +57,7 @@ export type CalendarQueryEvent =
 
 export const INITIAL_CALENDAR_QUERY_STATE: CalendarQueryState = {
   items: [],
+  loadedRange: null,
   requestId: 0,
   sources: [],
   status: "loading",
@@ -60,6 +72,7 @@ export function transitionCalendarQueryState(
     case "reset":
       return {
         items: [],
+        loadedRange: null,
         requestId: event.requestId,
         sources: [],
         status: "loading",
@@ -68,6 +81,7 @@ export function transitionCalendarQueryState(
     case "start":
       return {
         items: state.items,
+        loadedRange: state.loadedRange,
         requestId: event.requestId,
         sources: state.sources,
         status: "loading",
@@ -77,6 +91,7 @@ export function transitionCalendarQueryState(
       if (event.requestId !== state.requestId) return state;
       return {
         items: event.items,
+        loadedRange: event.range,
         requestId: event.requestId,
         sources: event.sources,
         status: "ready",
@@ -85,7 +100,9 @@ export function transitionCalendarQueryState(
     case "fail":
       if (event.requestId !== state.requestId) return state;
       return {
+        failedRange: event.range,
         items: state.items,
+        loadedRange: state.loadedRange,
         message: event.message,
         requestId: event.requestId,
         sources: state.sources,
