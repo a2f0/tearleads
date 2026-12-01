@@ -22,7 +22,7 @@ import {
   getCurrentPrincipalHeadsFor,
   principalCurrentStateKey,
 } from "../../../access/read/principalStateStore";
-import { assertMinLsnSatisfied } from "../../../documents/documentUpdateStore";
+import { isMinLsnSatisfied } from "../../../documents/commitLsn";
 import { uniqueSortedStrings } from "../../../utils/array";
 import { OrganizationTwoFactorRequiredError } from "../../../utils/requestTwoFactorStanding";
 import {
@@ -355,7 +355,39 @@ async function collectPostLockAuthorizedItems(input: {
   return postLock;
 }
 
+async function filterSatisfiedMinLsnItems(
+  tx: DatabaseTransaction,
+  prelock: readonly PrelockAuthorizedPullItem[],
+  deferredDocIds: Set<string>,
+  hasPriorFailures: boolean,
+): Promise<PrelockAuthorizedPullItem[]> {
+  const satisfiedByLsn = new Map<string, boolean>();
+  for (const entry of prelock) {
+    const { minLsn } = entry.item;
+    if (minLsn !== undefined && !satisfiedByLsn.has(minLsn)) {
+      satisfiedByLsn.set(minLsn, await isMinLsnSatisfied(tx, minLsn));
+    }
+  }
+  const ready: PrelockAuthorizedPullItem[] = [];
+  for (const entry of prelock) {
+    const { minLsn } = entry.item;
+    if (minLsn !== undefined && satisfiedByLsn.get(minLsn) === false) {
+      deferredDocIds.add(entry.documentId);
+      continue;
+    }
+    ready.push(entry);
+  }
+  if (ready.length === 0 && !hasPriorFailures && deferredDocIds.size > 0) {
+    throw new DocumentMutationError(
+      "Requested minimum commit LSN has not been reached",
+      503,
+    );
+  }
+  return ready;
+}
+
 export async function lockAndAuthorizeDocumentPullBatch(input: {
+  readonly deferredDocIds: Set<string>;
   readonly failures: Map<string, DocumentPullBatchFailure>;
   readonly fingerprint: string;
   readonly items: readonly DocumentPullQueryItem[];
@@ -375,16 +407,15 @@ export async function lockAndAuthorizeDocumentPullBatch(input: {
     }
     return [];
   }
-  const prelock = await authorizePrelockPullItems(input);
-  if (prelock.length === 0) return [];
-  const distinctMinLsns = new Set(
-    prelock
-      .map((entry) => entry.item.minLsn)
-      .filter((lsn): lsn is string => lsn !== undefined),
+  const prelockAll = await authorizePrelockPullItems(input);
+  if (prelockAll.length === 0) return [];
+  const prelock = await filterSatisfiedMinLsnItems(
+    input.tx,
+    prelockAll,
+    input.deferredDocIds,
+    input.failures.size > 0,
   );
-  for (const minLsn of distinctMinLsns) {
-    await assertMinLsnSatisfied(input.tx, minLsn);
-  }
+  if (prelock.length === 0) return [];
   const sortedDocIds = uniqueSortedStrings(
     prelock.map((entry) => entry.documentId),
   );

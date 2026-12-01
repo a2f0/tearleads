@@ -253,19 +253,25 @@ testApiClient(
     expect(rUnscoped).toMatchObject({ ok: false, status: 402 });
     expect(r2fa).toMatchObject({
       kind: "http",
-      message: expect.stringContaining("Two-factor authentication required"),
+      message:
+        "POST /documents/doc-2fa/sync: 403 Forbidden: Two-factor authentication required",
       ok: false,
       status: 403,
+      statusText: "Forbidden",
     });
     expect(rDeleted).toMatchObject({
       code: "document_not_found",
       ok: false,
       status: 404,
+      statusText: "Not Found",
     });
     expect(rStale).toMatchObject({
       code: "document_sync_state_stale",
+      message:
+        "POST /documents/doc-stale/sync: 409 Conflict: Document KEK targets are stale",
       ok: false,
       status: 409,
+      statusText: "Conflict",
     });
     expect(
       client.getRequestFailure({
@@ -318,10 +324,98 @@ testApiClient(
       path: "/documents/doc-1/sync",
       status: 500,
     });
+    if (!e1.ok) {
+      expect(e1.message).not.toContain("/documents/pulls/query");
+    }
     expect(e2).toMatchObject({
       ok: false,
       path: "/documents/doc-2/sync",
       status: 500,
     });
+  },
+);
+
+testApiClient(
+  "deferred batch items fall back singly with bounded concurrency while writes and custom options bypass batching",
+  async () => {
+    let inFlightSingle = 0;
+    let peakSingle = 0;
+    const singleIds: string[] = [];
+    const batchCalls: string[][] = [];
+
+    server.use(
+      http.post(`${apiBaseUrl}/documents/pulls/query`, async ({ request }) => {
+        const body = (await request.json()) as {
+          items: Array<{ documentId: string }>;
+        };
+        batchCalls.push(body.items.map((i) => i.documentId));
+        return HttpResponse.json({
+          results: body.items.map((item, idx) =>
+            idx === 0
+              ? {
+                  documentId: item.documentId,
+                  sync: syncResponseFor(item.documentId),
+                }
+              : { deferred: true, documentId: item.documentId },
+          ),
+        });
+      }),
+      http.post(
+        `${apiBaseUrl}/documents/:documentId/sync`,
+        async ({ params }) => {
+          const docId = String(Reflect.get(params, "documentId"));
+          singleIds.push(docId);
+          inFlightSingle += 1;
+          peakSingle = Math.max(peakSingle, inFlightSingle);
+          await new Promise((resolve) => setTimeout(resolve, 5));
+          inFlightSingle -= 1;
+          return HttpResponse.json(syncResponseFor(docId));
+        },
+      ),
+    );
+
+    const client = new ApiClient(apiBaseUrl);
+    const deferredBatch = await Promise.all(
+      Array.from({ length: 7 }, (_, idx) =>
+        client.syncDocumentResult(`def-${idx}`, createDocumentSyncRequest()),
+      ),
+    );
+    expect(deferredBatch.every((r) => r.ok)).toBe(true);
+    expect(batchCalls).toHaveLength(1);
+    expect(singleIds.sort()).toEqual([
+      "def-1",
+      "def-2",
+      "def-3",
+      "def-4",
+      "def-5",
+      "def-6",
+    ]);
+    expect(peakSingle).toBeLessThanOrEqual(4);
+
+    // Requests with custom headers, signal, onSessionRenewed, or write fields bypass batching.
+    batchCalls.length = 0;
+    singleIds.length = 0;
+    const controller = new AbortController();
+    await Promise.all([
+      client.syncDocumentResult("opt-headers", createDocumentSyncRequest(), {
+        headers: { "X-Custom": "1" },
+      }),
+      client.syncDocumentResult("opt-signal", createDocumentSyncRequest(), {
+        signal: controller.signal,
+      }),
+      client.syncDocumentResult("opt-renew", createDocumentSyncRequest(), {
+        onSessionRenewed: () => undefined,
+      }),
+      client.syncDocumentResult("opt-retry", createDocumentSyncRequest(), {
+        retryOnSessionExpired: false,
+      }),
+    ]);
+    expect(batchCalls).toHaveLength(0);
+    expect(singleIds.sort()).toEqual([
+      "opt-headers",
+      "opt-renew",
+      "opt-retry",
+      "opt-signal",
+    ]);
   },
 );

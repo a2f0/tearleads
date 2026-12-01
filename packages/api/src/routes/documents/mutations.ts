@@ -355,7 +355,10 @@ async function respondWithQueryDocumentPulls(
     );
   } catch (error) {
     const result = handleDocumentMutationError(error);
-    return c.json({ error: result.error }, result.status === 503 ? 503 : 400);
+    if (result.status === 400 || result.status === 503) {
+      return c.json({ error: result.error }, result.status);
+    }
+    throw error;
   }
 }
 

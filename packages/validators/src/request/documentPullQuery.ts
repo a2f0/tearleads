@@ -23,6 +23,7 @@ import {
 } from "../util/documentSyncLimits";
 import { isUuidV4String, UUID_V4_PATTERN } from "../util/uuid";
 import { isWalLsnString, WAL_LSN_PATTERN } from "../util/walLsn";
+import { addPullFrontierIssues } from "./documentSyncSchema";
 
 export const MAX_DOCUMENT_PULL_BATCH_ITEMS = 32;
 
@@ -67,29 +68,7 @@ const DocumentPullQueryItemViewSchema = z.strictObject({
 
 export const DocumentPullQueryItemSchema = registerJsonSchemaRuntimeRefinements(
   registerJsonSchemaView(
-    DocumentPullQueryItemViewSchema.superRefine((request, context) => {
-      if (
-        request.processedThroughUpdateId !== undefined &&
-        request.localVersionVector === null
-      ) {
-        context.addIssue({
-          code: "custom",
-          message:
-            "a processed cursor needs the version vector it was recorded with",
-          path: ["processedThroughUpdateId"],
-        });
-      }
-      if (
-        request.historyMode === "raw" &&
-        request.localVersionVector !== null
-      ) {
-        context.addIssue({
-          code: "custom",
-          message: "raw-history pulls must start from a null version vector",
-          path: ["localVersionVector"],
-        });
-      }
-    }),
+    DocumentPullQueryItemViewSchema.superRefine(addPullFrontierIssues),
     DocumentPullQueryItemViewSchema,
   ),
   documentSyncRequestPullFrontierRefinements,

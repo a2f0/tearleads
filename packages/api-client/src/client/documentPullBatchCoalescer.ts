@@ -26,9 +26,23 @@ import {
   type RequestResultOptions,
 } from "../types";
 import type { ApiClientContext } from "./apiClientContext";
+import {
+  type DocumentPullBatchFlushEvent,
+  type DocumentPullBatchFlushState,
+  transitionDocumentPullBatchFlush,
+} from "./documentPullBatchFlushState";
 
 const BATCH_PLANNER_MAX_WAIT_MS = 10;
 const BATCH_BODY_OVERHEAD_BYTES = 64;
+const FALLBACK_SINGLE_CONCURRENCY = 4;
+
+const HTTP_STATUS_TEXT: Readonly<Record<number, string>> = {
+  400: "Bad Request",
+  402: "Payment Required",
+  403: "Forbidden",
+  404: "Not Found",
+  409: "Conflict",
+};
 
 interface QueuedDocumentPull {
   readonly documentId: string;
@@ -136,10 +150,60 @@ function createBatchResourceActivity(
   };
 }
 
+async function runBoundedFallbacks(
+  entries: readonly QueuedDocumentPull[],
+): Promise<void> {
+  const pending = [...entries];
+  const worker = async (): Promise<void> => {
+    for (
+      let entry = pending.shift();
+      entry !== undefined;
+      entry = pending.shift()
+    ) {
+      entry.resolve(
+        entry.stillCurrent()
+          ? await entry.fallbackSingle()
+          : retiredRequest("POST", entry.singlePath),
+      );
+    }
+  };
+  await Promise.all(
+    Array.from(
+      { length: Math.min(FALLBACK_SINGLE_CONCURRENCY, pending.length) },
+      worker,
+    ),
+  );
+}
+
+function partitionBatchResults(
+  chunk: readonly QueuedDocumentPull[],
+  results: readonly DocumentPullBatchResultItem[],
+) {
+  const byId = new Map(results.map((item) => [item.documentId, item]));
+  const deferredEntries: QueuedDocumentPull[] = [];
+  const immediateEntries: Array<{
+    readonly entry: QueuedDocumentPull;
+    readonly item: Exclude<
+      DocumentPullBatchResultItem,
+      { readonly deferred: true }
+    >;
+  }> = [];
+  for (const entry of chunk) {
+    const item = byId.get(entry.documentId);
+    if (!item || "deferred" in item) {
+      deferredEntries.push(entry);
+    } else {
+      immediateEntries.push({ entry, item });
+    }
+  }
+  return { deferredEntries, immediateEntries };
+}
+
 export class DocumentPullBatchCoalescer {
   private queue: QueuedDocumentPull[] = [];
-  private microtaskScheduled = false;
-  private holdTimer: ReturnType<typeof setTimeout> | null = null;
+  private flushState: DocumentPullBatchFlushState<
+    ReturnType<typeof setTimeout>
+  > = { status: "idle" };
   private readonly heldSlots = new Set<object>();
   private inFlightSingularSyncs = 0;
 
@@ -196,40 +260,57 @@ export class DocumentPullBatchCoalescer {
     });
   }
 
-  private scheduleFlushIfReady(): void {
-    if (this.queue.length === 0) {
-      this.clearHoldTimer();
-      return;
-    }
-    const allSlotsAccountedFor =
-      this.queue.length >= MAX_DOCUMENT_PULL_BATCH_ITEMS ||
-      this.queue.length + this.inFlightSingularSyncs >= this.heldSlots.size;
-    if (allSlotsAccountedFor) {
-      this.clearHoldTimer();
-      if (!this.microtaskScheduled) {
-        this.microtaskScheduled = true;
-        queueMicrotask(() => {
-          this.microtaskScheduled = false;
-          void this.flushDrained(this.queue.splice(0));
-        });
+  private applyFlushEvent(
+    event: DocumentPullBatchFlushEvent<ReturnType<typeof setTimeout>>,
+  ): void {
+    const { effect, nextState } = transitionDocumentPullBatchFlush(
+      this.flushState,
+      event,
+    );
+    this.flushState = nextState;
+    switch (effect.kind) {
+      case "none":
+        return;
+      case "cancel-timer":
+        clearTimeout(effect.timer);
+        return;
+      case "cancel-timer-and-queue-microtask":
+        clearTimeout(effect.timer);
+        this.enqueueFlushMicrotask();
+        return;
+      case "queue-microtask":
+        this.enqueueFlushMicrotask();
+        return;
+      case "arm-timer": {
+        const timer = setTimeout(() => {
+          this.applyFlushEvent({ type: "timer-fired" });
+          if (this.queue.length > 0) {
+            void this.flushDrained(this.queue.splice(0));
+          }
+        }, BATCH_PLANNER_MAX_WAIT_MS);
+        this.applyFlushEvent({ timer, type: "timer-armed" });
       }
-      return;
-    }
-    if (this.holdTimer === null) {
-      this.holdTimer = setTimeout(() => {
-        this.holdTimer = null;
-        if (this.queue.length > 0) {
-          void this.flushDrained(this.queue.splice(0));
-        }
-      }, BATCH_PLANNER_MAX_WAIT_MS);
     }
   }
 
-  private clearHoldTimer(): void {
-    if (this.holdTimer !== null) {
-      clearTimeout(this.holdTimer);
-      this.holdTimer = null;
-    }
+  private enqueueFlushMicrotask(): void {
+    queueMicrotask(() => {
+      this.applyFlushEvent({ type: "microtask-fired" });
+      if (this.queue.length > 0) {
+        void this.flushDrained(this.queue.splice(0));
+      }
+    });
+  }
+
+  private scheduleFlushIfReady(): void {
+    const allSlotsAccountedFor =
+      this.queue.length >= MAX_DOCUMENT_PULL_BATCH_ITEMS ||
+      this.queue.length + this.inFlightSingularSyncs >= this.heldSlots.size;
+    this.applyFlushEvent({
+      allSlotsAccountedFor,
+      queueLength: this.queue.length,
+      type: "reconcile",
+    });
   }
 
   private async flushDrained(
@@ -278,15 +359,7 @@ export class DocumentPullBatchCoalescer {
         batchResult.status === 404 ||
         batchResult.status === 405
       ) {
-        await Promise.all(
-          chunk.map(async (entry) =>
-            entry.resolve(
-              entry.stillCurrent()
-                ? await entry.fallbackSingle()
-                : retiredRequest("POST", entry.singlePath),
-            ),
-          ),
-        );
+        await runBoundedFallbacks(chunk);
         return;
       }
       for (const entry of chunk) {
@@ -294,14 +367,16 @@ export class DocumentPullBatchCoalescer {
       }
       return;
     }
-    const byId = new Map(
-      batchResult.data.results.map((item) => [item.documentId, item]),
+    const { deferredEntries, immediateEntries } = partitionBatchResults(
+      chunk,
+      batchResult.data.results,
     );
-    await Promise.all(
-      chunk.map((entry) =>
-        this.settleQueuedEntry(entry, byId.get(entry.documentId)),
+    await Promise.all([
+      ...immediateEntries.map(({ entry, item }) =>
+        this.settleImmediateEntry(entry, item),
       ),
-    );
+      runBoundedFallbacks(deferredEntries),
+    ]);
   }
 
   private entryFailureFromBatch(
@@ -311,10 +386,14 @@ export class DocumentPullBatchCoalescer {
     if (!entry.stillCurrent() || batchResult.kind === "cancelled") {
       return retiredRequest("POST", entry.singlePath);
     }
+    const batchPrefix = `POST ${queryDocumentPullsOperation.path}: `;
+    const detail = batchResult.message.startsWith(batchPrefix)
+      ? batchResult.message.slice(batchPrefix.length)
+      : batchResult.message;
     return this.context.runtime.responseRequest.reportFailure({
       ...(batchResult.code === undefined ? {} : { code: batchResult.code }),
       kind: batchResult.kind,
-      message: `POST ${entry.singlePath}: ${batchResult.message}`,
+      message: `POST ${entry.singlePath}: ${detail}`,
       method: "POST",
       options: entry.options,
       path: entry.singlePath,
@@ -324,16 +403,12 @@ export class DocumentPullBatchCoalescer {
     });
   }
 
-  private async settleQueuedEntry(
+  private async settleImmediateEntry(
     entry: QueuedDocumentPull,
-    item: DocumentPullBatchResultItem | undefined,
+    item: Exclude<DocumentPullBatchResultItem, { readonly deferred: true }>,
   ): Promise<void> {
     if (!entry.stillCurrent()) {
       entry.resolve(retiredRequest("POST", entry.singlePath));
-      return;
-    }
-    if (!item) {
-      entry.resolve(await entry.fallbackSingle());
       return;
     }
     if ("sync" in item) {
@@ -346,9 +421,11 @@ export class DocumentPullBatchCoalescer {
       entry.resolve({ data: item.sync, ok: true });
       return;
     }
+    const statusText = HTTP_STATUS_TEXT[item.failure.status] ?? "";
     const syntheticResponse = new Response(JSON.stringify(item.failure.body), {
       headers: { "Content-Type": "application/json" },
       status: item.failure.status,
+      statusText,
     });
     const desc = await describeErrorResponse(
       syntheticResponse,
@@ -364,13 +441,13 @@ export class DocumentPullBatchCoalescer {
         ...(desc.code === null ? {} : { code: desc.code }),
         hints: desc,
         kind: "http",
-        message: `POST ${entry.singlePath}: ${item.failure.status} ${syntheticResponse.statusText}${desc.detail}`,
+        message: `POST ${entry.singlePath}: ${item.failure.status} ${statusText}${desc.detail}`,
         method: "POST",
         options: entry.options,
         path: entry.singlePath,
         paymentRequiredOrganizationId: desc.paymentRequiredOrganizationId,
         status: item.failure.status,
-        statusText: syntheticResponse.statusText,
+        statusText,
       }),
     );
   }

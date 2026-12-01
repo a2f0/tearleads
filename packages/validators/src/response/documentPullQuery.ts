@@ -52,6 +52,10 @@ export const DocumentPullBatchResultItemSchema = z.union([
     sync: DocumentSyncResponseSchema,
   }),
   z.strictObject({
+    deferred: z.literal(true),
+    documentId: z.string(),
+  }),
+  z.strictObject({
     documentId: z.string(),
     failure: DocumentPullBatchFailureSchema,
   }),

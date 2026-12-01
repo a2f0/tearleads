@@ -1,4 +1,3 @@
-import { Buffer } from "node:buffer";
 import {
   type DatabaseSession,
   gatherWithExecutor,
@@ -8,6 +7,7 @@ import {
   documentUpdateSpans,
   documentUpdates,
 } from "@tearleads/api-shared/schema";
+import { MAX_DOCUMENT_SYNC_RESPONSE_UPDATE_PAGE_BYTES } from "@tearleads/validators/util";
 import { and, inArray, isNotNull, sql } from "drizzle-orm";
 import { z } from "zod";
 import { uniqueSortedStrings } from "../utils/array";
@@ -17,10 +17,9 @@ import {
   prefixWithinResponseByteFloors,
 } from "./documentUpdateByteFloors";
 import {
-  type DocumentUpdatePageWriteHeader,
   DocumentUpdatePayloadMissingError,
   loadDocumentUpdatePageRows,
-  type StoredDocumentUpdate,
+  selectLoadedPageUpdatesWithinBytes,
 } from "./documentUpdatePageRows";
 import {
   assertValidClientFrontier,
@@ -53,6 +52,7 @@ export interface BatchMissingUpdatePageInput {
 }
 
 export type BatchMissingUpdatePageResult =
+  | { readonly status: "deferred" }
   | { readonly status: "fulfilled"; readonly value: MissingDocumentUpdatePage }
   | {
       readonly status: "rejected";
@@ -228,51 +228,15 @@ async function listNullFrontierCandidatesBatch(
   return byDocId;
 }
 
-function selectPageUpdatesWithinBytes(input: {
-  readonly afterSequence: number;
-  readonly candidates: readonly CandidateRef[];
-  readonly loadable: readonly CandidateRef[];
-  readonly maxSerializedBytes: number;
-  readonly rowsById: ReadonlyMap<
-    string,
-    Awaited<ReturnType<typeof loadDocumentUpdatePageRows>>[number]
-  >;
-}): MissingDocumentUpdatePage {
-  const writeHeaders = new Map<string, DocumentUpdatePageWriteHeader>();
-  const loaded: StoredDocumentUpdate[] = [];
-  for (const candidate of input.loadable) {
-    const row = input.rowsById.get(candidate.id);
-    if (!row || row.update.sequence !== candidate.sequence) {
-      throw new DocumentUpdateReadError(
-        "Document update changed while loading page; retry",
-        409,
-      );
-    }
-    if (row.writeHeader) writeHeaders.set(row.update.id, row.writeHeader);
-    loaded.push(row.update);
+function sumCandidateFloorBytes(
+  loadable: readonly CandidateRef[],
+  floors: ReadonlyMap<string, number>,
+): number {
+  let bytes = 2; // JSON array brackets.
+  for (const [index, cand] of loadable.entries()) {
+    bytes += (floors.get(cand.id) ?? 0) + (index === 0 ? 0 : 1);
   }
-  const selected: StoredDocumentUpdate[] = [];
-  let selectedBytes = 2; // JSON array brackets.
-  for (const update of loaded) {
-    const updateBytes = Buffer.byteLength(JSON.stringify(update), "utf8");
-    const addedBytes = updateBytes + (selected.length === 0 ? 0 : 1);
-    if (selectedBytes + addedBytes > input.maxSerializedBytes) break;
-    selected.push(update);
-    selectedBytes += addedBytes;
-  }
-  if (input.candidates.length > 0 && selected.length === 0) {
-    throw new DocumentUpdateReadError(
-      "Document update exceeds the pull page byte ceiling",
-      409,
-    );
-  }
-  return {
-    hasMore: selected.length < input.candidates.length,
-    lastUpdateId: selected.at(-1)?.id ?? null,
-    lastSequence: selected.at(-1)?.sequence ?? input.afterSequence,
-    updates: selected,
-    writeHeaders,
-  };
+  return bytes;
 }
 
 function partitionActiveUpdatePageItems(
@@ -381,20 +345,60 @@ async function loadPageRowsByUpdateId(
   return rowsById;
 }
 
+function selectItemLoadableWithinBudget(input: {
+  readonly admittedAnyCandidate: boolean;
+  readonly cands: readonly CandidateRef[];
+  readonly floors: ReadonlyMap<string, number>;
+  readonly itemMaxBytes: number;
+  readonly remainingBatchBytes: number;
+}):
+  | { readonly kind: "deferred" }
+  | { readonly kind: "loadable"; readonly loadable: CandidateRef[] }
+  | { readonly kind: "missing-floor" } {
+  const first = input.cands[0];
+  if (!first) return { kind: "loadable", loadable: [] };
+  const firstFloor = input.floors.get(first.id);
+  if (firstFloor === undefined) return { kind: "missing-floor" };
+  if (
+    input.admittedAnyCandidate &&
+    2 + firstFloor > input.remainingBatchBytes
+  ) {
+    return { kind: "deferred" };
+  }
+  const cap = input.admittedAnyCandidate
+    ? Math.min(input.itemMaxBytes, Math.max(0, input.remainingBatchBytes))
+    : input.itemMaxBytes;
+  const loadable = prefixWithinResponseByteFloors(
+    input.cands,
+    input.floors,
+    cap,
+  );
+  return loadable ? { kind: "loadable", loadable } : { kind: "missing-floor" };
+}
+
 function selectLoadableCandidatesByDocId(
   active: readonly BatchMissingUpdatePageInput[],
   pageCandidatesByDocId: ReadonlyMap<string, CandidateRef[]>,
   floors: ReadonlyMap<string, number>,
+  maxBatchUpdateBytes: number,
   results: Map<string, BatchMissingUpdatePageResult>,
 ): Map<string, CandidateRef[]> {
   const loadableByDocId = new Map<string, CandidateRef[]>();
+  let remainingBatchBytes = maxBatchUpdateBytes;
+  let admittedAnyCandidate = false;
   for (const item of active) {
-    const loadable = prefixWithinResponseByteFloors(
-      pageCandidatesByDocId.get(item.documentId) ?? [],
+    const decision = selectItemLoadableWithinBudget({
+      admittedAnyCandidate,
+      cands: pageCandidatesByDocId.get(item.documentId) ?? [],
       floors,
-      item.maxSerializedBytes,
-    );
-    if (!loadable) {
+      itemMaxBytes: item.maxSerializedBytes,
+      remainingBatchBytes,
+    });
+    if (decision.kind === "deferred") {
+      results.set(item.documentId, { status: "deferred" });
+      continue;
+    }
+    if (decision.kind === "missing-floor") {
       results.set(item.documentId, {
         reason: new DocumentUpdateReadError(
           "Document update changed while loading page; retry",
@@ -404,18 +408,24 @@ function selectLoadableCandidatesByDocId(
       });
       continue;
     }
-    loadableByDocId.set(item.documentId, loadable);
+    if (decision.loadable.length > 0) {
+      admittedAnyCandidate = true;
+      remainingBatchBytes -= sumCandidateFloorBytes(decision.loadable, floors);
+    }
+    loadableByDocId.set(item.documentId, decision.loadable);
   }
   return loadableByDocId;
 }
 
 /**
  * Loads missing update pages across a batch of documents, combining null-frontier
- * candidate discovery, response byte-floor sizing, and update/header row fetches.
+ * candidate discovery, response byte-floor sizing, and update/header row fetches
+ * under one shared batch byte budget (`maxBatchUpdateBytes`).
  */
 export async function listMissingDocumentUpdatePagesBatch(
   executor: DatabaseSession,
   items: readonly BatchMissingUpdatePageInput[],
+  maxBatchUpdateBytes = MAX_DOCUMENT_SYNC_RESPONSE_UPDATE_PAGE_BYTES,
 ): Promise<Map<string, BatchMissingUpdatePageResult>> {
   const results = new Map<string, BatchMissingUpdatePageResult>();
   const active = partitionActiveUpdatePageItems(items, results);
@@ -441,6 +451,7 @@ export async function listMissingDocumentUpdatePagesBatch(
     active,
     pageCandidatesByDocId,
     floors,
+    maxBatchUpdateBytes,
     results,
   );
   const rowsById = await loadPageRowsByUpdateId(
@@ -456,9 +467,11 @@ export async function listMissingDocumentUpdatePagesBatch(
     try {
       results.set(item.documentId, {
         status: "fulfilled",
-        value: selectPageUpdatesWithinBytes({
+        value: selectLoadedPageUpdatesWithinBytes({
           afterSequence: item.afterSequence,
           candidates: candidatesByDocId.get(item.documentId) ?? [],
+          createConflictError: (message) =>
+            new DocumentUpdateReadError(message, 409),
           loadable,
           maxSerializedBytes: item.maxSerializedBytes,
           rowsById,

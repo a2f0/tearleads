@@ -3252,10 +3252,14 @@ export type components = {
             /** @constant */
             status: 409;
         };
-        /** @description Per-document pull page or typed failure inside a batched document-pull response. */
+        /** @description Per-document pull page, deferral to a singular pull when the shared batch page budget is full or a per-item replica LSN lags, or typed failure. */
         DocumentPullBatchResultItem: {
             documentId: string;
             sync: components["schemas"]["DocumentSyncResponse"];
+        } | {
+            /** @constant */
+            deferred: true;
+            documentId: string;
         } | {
             documentId: string;
             failure: components["schemas"]["DocumentPullBatchFailure"];

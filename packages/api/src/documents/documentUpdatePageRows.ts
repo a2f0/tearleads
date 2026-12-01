@@ -1,3 +1,4 @@
+import { Buffer } from "node:buffer";
 import type { DatabaseSession } from "@tearleads/api-shared/postgres";
 import {
   documentBaselineSegments,
@@ -92,3 +93,55 @@ export async function loadDocumentUpdatePageRows(
 export type DocumentUpdatePageWriteHeader = NonNullable<
   Awaited<ReturnType<typeof loadDocumentUpdatePageRows>>[number]["writeHeader"]
 >;
+
+export function selectLoadedPageUpdatesWithinBytes(input: {
+  readonly afterSequence: number;
+  readonly candidates: ReadonlyArray<{
+    readonly id: string;
+    readonly sequence: number;
+  }>;
+  readonly createConflictError: (message: string) => Error;
+  readonly loadable: ReadonlyArray<{
+    readonly id: string;
+    readonly sequence: number;
+  }>;
+  readonly maxSerializedBytes: number;
+  readonly rowsById: ReadonlyMap<
+    string,
+    Awaited<ReturnType<typeof loadDocumentUpdatePageRows>>[number]
+  >;
+}) {
+  const writeHeaders = new Map<string, DocumentUpdatePageWriteHeader>();
+  const loaded: StoredDocumentUpdate[] = [];
+  for (const candidate of input.loadable) {
+    const row = input.rowsById.get(candidate.id);
+    if (!row || row.update.sequence !== candidate.sequence) {
+      throw input.createConflictError(
+        "Document update changed while loading page; retry",
+      );
+    }
+    if (row.writeHeader) writeHeaders.set(row.update.id, row.writeHeader);
+    loaded.push(row.update);
+  }
+  const selected: StoredDocumentUpdate[] = [];
+  let selectedBytes = 2; // JSON array brackets.
+  for (const update of loaded) {
+    const updateBytes = Buffer.byteLength(JSON.stringify(update), "utf8");
+    const addedBytes = updateBytes + (selected.length === 0 ? 0 : 1);
+    if (selectedBytes + addedBytes > input.maxSerializedBytes) break;
+    selected.push(update);
+    selectedBytes += addedBytes;
+  }
+  if (input.candidates.length > 0 && selected.length === 0) {
+    throw input.createConflictError(
+      "Document update exceeds the pull page byte ceiling",
+    );
+  }
+  return {
+    hasMore: selected.length < input.candidates.length,
+    lastUpdateId: selected.at(-1)?.id ?? null,
+    lastSequence: selected.at(-1)?.sequence ?? input.afterSequence,
+    updates: selected,
+    writeHeaders,
+  };
+}

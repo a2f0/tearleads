@@ -1,3 +1,4 @@
+import { Buffer } from "node:buffer";
 import type {
   ApiDatabase,
   DatabaseTransaction,
@@ -14,6 +15,7 @@ import type {
   QueryDocumentPullsResponse,
 } from "@tearleads/validators/response";
 import {
+  MAX_DOCUMENT_SYNC_RESPONSE_PAGE_BYTES,
   MAX_DOCUMENT_SYNC_RESPONSE_PAGE_UPDATES,
   MAX_DOCUMENT_SYNC_RESPONSE_UPDATE_PAGE_BYTES,
 } from "@tearleads/validators/util";
@@ -29,6 +31,7 @@ import {
   selectServedSyncUpdates,
 } from "../../../documents/documentSyncBaselineRedirect";
 import {
+  type BatchMissingUpdatePageResult,
   listDocumentsWithStoredBaselines,
   listMissingDocumentUpdatePagesBatch,
   readDocumentUpdateUpperBounds,
@@ -41,7 +44,11 @@ import {
   resolveDocumentUpdateCursorBounds,
 } from "../../../documents/documentUpdateStore";
 import { isCanonicalLowercaseUuid } from "../../../utils/postgresSql";
-import { documentSyncStateStale, toMutationError } from "./errors";
+import {
+  DocumentMutationError,
+  documentSyncStateStale,
+  toMutationError,
+} from "./errors";
 import {
   type AuthorizedPullItem,
   lockAndAuthorizeDocumentPullBatch,
@@ -55,7 +62,17 @@ import {
 import { buildPaginatedSyncPullResponse } from "./syncPullResponse";
 import { materializeMissingSyncUpdatePageEntries } from "./syncResponseUpdates";
 
+const BATCH_RESPONSE_WRAPPER_OVERHEAD_BYTES = 64;
+const PER_ITEM_RESULT_WRAPPER_BYTES = 96;
+const MAX_COMMIT_LSN = "FFFFFFFF/FFFFFFFF";
+
+export interface QueryDocumentPullsBudget {
+  readonly maxBatchResponseBytes?: number | undefined;
+  readonly maxBatchUpdateBytes?: number | undefined;
+}
+
 export interface QueryDocumentPullsInput {
+  readonly budget?: QueryDocumentPullsBudget | undefined;
   readonly fingerprint: string;
   readonly request: QueryDocumentPullsRequest;
   readonly userId: string;
@@ -78,7 +95,6 @@ interface PlannedPullItem {
     readonly targetHash: string;
   };
   readonly pullPagePlan: SyncPullPagePlan;
-  readonly syncRequest: DocumentSyncRequest;
 }
 
 function toReadOnlySyncRequest(
@@ -86,6 +102,15 @@ function toReadOnlySyncRequest(
 ): DocumentSyncRequest {
   const { documentId: _documentId, ...fields } = item;
   return { ...fields, outgoingUpdates: [] };
+}
+
+function isPageByteCeilingError(error: unknown): boolean {
+  return (
+    error instanceof DocumentMutationError &&
+    error.status === 409 &&
+    error.message.includes("exceed") &&
+    error.message.includes("pull page byte ceiling")
+  );
 }
 
 async function planAuthorizedPullItem(input: {
@@ -143,12 +168,12 @@ async function planAuthorizedPullItem(input: {
     item,
     pullIdentity,
     pullPagePlan,
-    syncRequest,
   };
 }
 
 async function buildItemPullResponseWithoutCommit(input: {
   readonly cursorHmacKey: string;
+  readonly maxBytes: number;
   readonly planned: PlannedPullItem;
   readonly rawPage: MissingDocumentUpdatePage;
   readonly tx: DatabaseTransaction;
@@ -186,6 +211,7 @@ async function buildItemPullResponseWithoutCommit(input: {
     identity: pullIdentity,
     loadContentKeyBundle: (epoch) =>
       getDocumentContentKeyBundle(documentId, epoch, input.tx),
+    maxBytes: input.maxBytes,
     page: materialized.page,
     plan: pullPagePlan,
   });
@@ -247,8 +273,105 @@ async function planAuthorizedPullBatch(input: {
   return plannedItems;
 }
 
-async function executeDocumentPullBatchTransaction(input: {
+async function materializeOnePlannedResponse(input: {
+  readonly allowDeferOnOverflow: boolean;
   readonly cursorHmacKey: string;
+  readonly pageResult: BatchMissingUpdatePageResult | undefined;
+  readonly planned: PlannedPullItem;
+  readonly remainingBytes: number;
+  readonly tx: DatabaseTransaction;
+}): Promise<
+  | { readonly kind: "deferred" }
+  | { readonly failure: DocumentPullBatchFailure; readonly kind: "failed" }
+  | {
+      readonly consumedBytes: number;
+      readonly kind: "ok";
+      readonly response: SyncResponseWithoutCommit;
+    }
+> {
+  if (input.pageResult?.status === "deferred") return { kind: "deferred" };
+  if (!input.pageResult || input.pageResult.status === "rejected") {
+    return {
+      failure: requireDocumentPullBatchFailure(
+        input.pageResult?.reason ??
+          documentSyncStateStale("Document pull page missing"),
+      ),
+      kind: "failed",
+    };
+  }
+  const itemMaxBytes = input.remainingBytes - PER_ITEM_RESULT_WRAPPER_BYTES;
+  if (input.allowDeferOnOverflow && itemMaxBytes <= 0) {
+    return { kind: "deferred" };
+  }
+  try {
+    const response = await buildItemPullResponseWithoutCommit({
+      cursorHmacKey: input.cursorHmacKey,
+      maxBytes: Math.min(
+        MAX_DOCUMENT_SYNC_RESPONSE_PAGE_BYTES,
+        Math.max(1, itemMaxBytes),
+      ),
+      planned: input.planned,
+      rawPage: input.pageResult.value,
+      tx: input.tx,
+    });
+    const consumedBytes =
+      Buffer.byteLength(
+        JSON.stringify({
+          ...response,
+          commitLsn: MAX_COMMIT_LSN,
+          commitLsnMode: "untracked",
+        }),
+        "utf8",
+      ) + PER_ITEM_RESULT_WRAPPER_BYTES;
+    return { consumedBytes, kind: "ok", response };
+  } catch (error) {
+    if (input.allowDeferOnOverflow && isPageByteCeilingError(error)) {
+      return { kind: "deferred" };
+    }
+    return {
+      failure: requireDocumentPullBatchFailure(error),
+      kind: "failed",
+    };
+  }
+}
+
+async function materializePlannedPullResponses(input: {
+  readonly cursorHmacKey: string;
+  readonly deferredDocIds: Set<string>;
+  readonly failures: Map<string, DocumentPullBatchFailure>;
+  readonly maxBatchResponseBytes: number;
+  readonly pagesByDocId: ReadonlyMap<string, BatchMissingUpdatePageResult>;
+  readonly plannedItems: readonly PlannedPullItem[];
+  readonly tx: DatabaseTransaction;
+}): Promise<Map<string, SyncResponseWithoutCommit>> {
+  const responses = new Map<string, SyncResponseWithoutCommit>();
+  let remainingBytes =
+    input.maxBatchResponseBytes - BATCH_RESPONSE_WRAPPER_OVERHEAD_BYTES;
+  for (const planned of input.plannedItems) {
+    const settled = await materializeOnePlannedResponse({
+      allowDeferOnOverflow: responses.size > 0,
+      cursorHmacKey: input.cursorHmacKey,
+      pageResult: input.pagesByDocId.get(planned.documentId),
+      planned,
+      remainingBytes,
+      tx: input.tx,
+    });
+    if (settled.kind === "deferred") {
+      input.deferredDocIds.add(planned.documentId);
+    } else if (settled.kind === "failed") {
+      input.failures.set(planned.documentId, settled.failure);
+    } else {
+      remainingBytes -= settled.consumedBytes;
+      responses.set(planned.documentId, settled.response);
+    }
+  }
+  return responses;
+}
+
+async function executeDocumentPullBatchTransaction(input: {
+  readonly budget?: QueryDocumentPullsBudget | undefined;
+  readonly cursorHmacKey: string;
+  readonly deferredDocIds: Set<string>;
   readonly failures: Map<string, DocumentPullBatchFailure>;
   readonly fingerprint: string;
   readonly items: readonly DocumentPullQueryItem[];
@@ -256,8 +379,7 @@ async function executeDocumentPullBatchTransaction(input: {
   readonly userId: string;
 }): Promise<Map<string, SyncResponseWithoutCommit>> {
   const authorized = await lockAndAuthorizeDocumentPullBatch(input);
-  const responses = new Map<string, SyncResponseWithoutCommit>();
-  if (authorized.length === 0) return responses;
+  if (authorized.length === 0) return new Map();
 
   const plannedItems = await planAuthorizedPullBatch({
     authorized,
@@ -265,7 +387,7 @@ async function executeDocumentPullBatchTransaction(input: {
     failures: input.failures,
     tx: input.tx,
   });
-  if (plannedItems.length === 0) return responses;
+  if (plannedItems.length === 0) return new Map();
 
   const pagesByDocId = await listMissingDocumentUpdatePagesBatch(
     input.tx,
@@ -280,37 +402,20 @@ async function executeDocumentPullBatchTransaction(input: {
       ),
       upperBoundSequence: planned.effectivePlan.upperBoundSequence,
     })),
+    input.budget?.maxBatchUpdateBytes ??
+      MAX_DOCUMENT_SYNC_RESPONSE_UPDATE_PAGE_BYTES,
   );
-  for (const planned of plannedItems) {
-    const pageResult = pagesByDocId.get(planned.documentId);
-    if (!pageResult || pageResult.status === "rejected") {
-      input.failures.set(
-        planned.documentId,
-        requireDocumentPullBatchFailure(
-          pageResult?.reason ??
-            documentSyncStateStale("Document pull page missing"),
-        ),
-      );
-      continue;
-    }
-    try {
-      responses.set(
-        planned.documentId,
-        await buildItemPullResponseWithoutCommit({
-          cursorHmacKey: input.cursorHmacKey,
-          planned,
-          rawPage: pageResult.value,
-          tx: input.tx,
-        }),
-      );
-    } catch (error) {
-      input.failures.set(
-        planned.documentId,
-        requireDocumentPullBatchFailure(error),
-      );
-    }
-  }
-  return responses;
+  return materializePlannedPullResponses({
+    cursorHmacKey: input.cursorHmacKey,
+    deferredDocIds: input.deferredDocIds,
+    failures: input.failures,
+    maxBatchResponseBytes:
+      input.budget?.maxBatchResponseBytes ??
+      MAX_DOCUMENT_SYNC_RESPONSE_PAGE_BYTES,
+    pagesByDocId,
+    plannedItems,
+    tx: input.tx,
+  });
 }
 
 export async function runQueryDocumentPullsWorkflow(
@@ -319,6 +424,7 @@ export async function runQueryDocumentPullsWorkflow(
   cursorHmacKey: string,
 ): Promise<QueryDocumentPullsResponse> {
   const failures = new Map<string, DocumentPullBatchFailure>();
+  const deferredDocIds = new Set<string>();
   const validItems: DocumentPullQueryItem[] = [];
   for (const item of input.request.items) {
     if (!isCanonicalLowercaseUuid(item.documentId)) {
@@ -332,20 +438,20 @@ export async function runQueryDocumentPullsWorkflow(
   }
   if (validItems.length === 0) {
     return {
-      results: input.request.items.map((item) => ({
-        documentId: item.documentId,
-        failure: failures.get(item.documentId) ?? {
-          body: { error: "Invalid documentId" },
-          status: 400,
-        },
-      })),
+      results: input.request.items.map((item) => {
+        const failure = failures.get(item.documentId);
+        if (!failure) throw new Error("Unsettled invalid documentId item");
+        return { documentId: item.documentId, failure };
+      }),
     };
   }
 
   try {
     const responsesWithoutCommit = await db.transaction((tx) =>
       executeDocumentPullBatchTransaction({
+        budget: input.budget,
         cursorHmacKey,
+        deferredDocIds,
         failures,
         fingerprint: input.fingerprint,
         items: validItems,
@@ -364,13 +470,16 @@ export async function runQueryDocumentPullsWorkflow(
             sync: { ...sync, ...checkpoint },
           };
         }
-        return {
-          documentId: item.documentId,
-          failure: failures.get(item.documentId) ?? {
-            body: { error: "Document pull failed" },
-            status: 400,
-          },
-        };
+        if (deferredDocIds.has(item.documentId)) {
+          return { deferred: true, documentId: item.documentId };
+        }
+        const failure = failures.get(item.documentId);
+        if (!failure) {
+          throw new Error(
+            `Document pull batch item ${item.documentId} settled without result`,
+          );
+        }
+        return { documentId: item.documentId, failure };
       },
     );
     return { results };

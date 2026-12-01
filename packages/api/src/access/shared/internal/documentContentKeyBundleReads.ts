@@ -3,7 +3,7 @@ import {
   documentContentKeyEpochs,
   documentContentKeyTargets,
 } from "@tearleads/api-shared/schema";
-import { and, desc, eq, inArray } from "drizzle-orm";
+import { and, desc, eq, inArray, or } from "drizzle-orm";
 import { transactionHoldsLock } from "../../../utils/transactionLocks";
 import { accessManifestHeadLockKey } from "./accessManifestHeadLocks";
 import {
@@ -172,15 +172,23 @@ export async function loadDocumentContentKeyBundles(
       Number.isSafeInteger(req.contentKeyEpoch) && req.contentKeyEpoch > 0,
   );
   if (validRequests.length === 0) return new Map();
-  const wantedKeys = new Set(
-    validRequests.map((req) =>
-      documentContentKeyBundleCacheKey(req.documentId, req.contentKeyEpoch),
+  const docIdsByEpoch = new Map<number, Set<string>>();
+  for (const req of validRequests) {
+    let docIds = docIdsByEpoch.get(req.contentKeyEpoch);
+    if (!docIds) {
+      docIds = new Set();
+      docIdsByEpoch.set(req.contentKeyEpoch, docIds);
+    }
+    docIds.add(req.documentId);
+  }
+  const epochClauses = [...docIdsByEpoch.entries()].map(([epoch, docIds]) =>
+    and(
+      eq(documentContentKeyEpochs.contentKeyEpoch, epoch),
+      inArray(documentContentKeyEpochs.documentId, [...docIds]),
     ),
   );
-  const uniqueDocIds = [...new Set(validRequests.map((req) => req.documentId))];
-  const uniqueEpochs = [
-    ...new Set(validRequests.map((req) => req.contentKeyEpoch)),
-  ];
+  const whereClause =
+    epochClauses.length === 1 ? epochClauses[0] : or(...epochClauses);
   const rows = await executor
     .select({
       epoch: documentContentKeyEpochs,
@@ -194,12 +202,7 @@ export async function loadDocumentContentKeyBundles(
         documentContentKeyEpochs.id,
       ),
     )
-    .where(
-      and(
-        inArray(documentContentKeyEpochs.documentId, uniqueDocIds),
-        inArray(documentContentKeyEpochs.contentKeyEpoch, uniqueEpochs),
-      ),
-    );
+    .where(whereClause);
   const grouped = new Map<
     string,
     {
@@ -212,7 +215,6 @@ export async function loadDocumentContentKeyBundles(
       row.epoch.documentId,
       row.epoch.contentKeyEpoch,
     );
-    if (!wantedKeys.has(key)) continue;
     let entry = grouped.get(key);
     if (!entry) {
       entry = { epoch: row.epoch, targets: [] };

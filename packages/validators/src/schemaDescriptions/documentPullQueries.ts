@@ -44,7 +44,7 @@ describeSchema(
 
 describeSchema(
   DocumentPullBatchResultItemSchema,
-  "Per-document pull page or typed failure inside a batched document-pull response.",
+  "Per-document pull page, deferral to a singular pull when the shared batch page budget is full or a per-item replica LSN lags, or typed failure.",
 );
 
 describeSchema(

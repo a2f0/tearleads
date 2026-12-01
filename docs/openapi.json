@@ -4091,6 +4091,23 @@
           {
             "type": "object",
             "properties": {
+              "deferred": {
+                "type": "boolean",
+                "const": true
+              },
+              "documentId": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "deferred",
+              "documentId"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
               "documentId": {
                 "type": "string"
               },
@@ -4105,7 +4122,7 @@
             "additionalProperties": false
           }
         ],
-        "description": "Per-document pull page or typed failure inside a batched document-pull response."
+        "description": "Per-document pull page, deferral to a singular pull when the shared batch page budget is full or a per-item replica LSN lags, or typed failure."
       },
       "DocumentPullQueryItem": {
         "type": "object",
