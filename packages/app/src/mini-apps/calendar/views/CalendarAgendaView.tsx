@@ -1,14 +1,20 @@
 import type { CalendarSourceRow } from "@tearleads/client-sdk";
 import { useLongPress } from "@tearleads/windowing";
+import { memo, useMemo } from "react";
 import {
   type CalendarDateContextMenuHandler,
   handleDelegatedCalendarDateContextMenu,
 } from "../context-menu/CalendarContextMenu";
+import {
+  type CalendarAgendaInfiniteBinding,
+  useCalendarAgendaScroll,
+} from "../hooks/useCalendarAgendaScroll";
 import { CALENDAR_CATEGORY_BADGES, CALENDAR_LABELS } from "../labels";
 import {
+  buildCalendarAgendaDays,
+  type CalendarAgendaDayGroup,
   type CalendarRenderedOccurrence,
   formatCalendarDayLabel,
-  listDatesInRange,
 } from "../model/calendarViewModel";
 
 function formatOccurrenceTime(entry: CalendarRenderedOccurrence): string {
@@ -21,66 +27,33 @@ function formatOccurrenceTime(entry: CalendarRenderedOccurrence): string {
     : occurrence.startTime;
 }
 
-export function CalendarAgendaView(params: {
-  readonly entriesByDay: ReadonlyMap<
-    string,
-    ReadonlyArray<CalendarRenderedOccurrence>
-  >;
-  readonly onDateContextMenu: CalendarDateContextMenuHandler;
-  readonly onOpenEntry: (entry: CalendarRenderedOccurrence) => void;
-  readonly rangeEnd: string;
-  readonly rangeStart: string;
-  readonly sourcesByLocalId: ReadonlyMap<string, CalendarSourceRow>;
-  readonly todayIso: string;
-}) {
-  const {
-    entriesByDay,
-    onDateContextMenu,
-    onOpenEntry,
-    rangeEnd,
-    rangeStart,
-    sourcesByLocalId,
-    todayIso,
-  } = params;
-  const longPress = useLongPress(true, { emulateRightClick: true });
-  const daysWithItems = listDatesInRange(rangeStart, rangeEnd)
-    .map((dateIso) => ({
-      dateIso,
-      entries: entriesByDay.get(dateIso) ?? [],
-    }))
-    .filter((group) => group.entries.length > 0);
+const CalendarAgendaDaySection = memo(
+  function CalendarAgendaDaySection(params: {
+    readonly group: CalendarAgendaDayGroup;
+    readonly onOpenEntry: (entry: CalendarRenderedOccurrence) => void;
+    readonly sourcesByLocalId: ReadonlyMap<string, CalendarSourceRow>;
+  }) {
+    const { group, onOpenEntry, sourcesByLocalId } = params;
 
-  if (daysWithItems.length === 0) {
     return (
-      <section aria-label="Agenda" className="calendar-agenda-empty">
-        <p>{CALENDAR_LABELS.agendaEmpty}</p>
-      </section>
-    );
-  }
-
-  return (
-    <section
-      {...longPress}
-      aria-label="Agenda"
-      className="calendar-agenda"
-      onContextMenu={(event) =>
-        handleDelegatedCalendarDateContextMenu(event, onDateContextMenu)
-      }
-    >
-      {daysWithItems.map((group) => (
-        <section key={group.dateIso} className="calendar-agenda-day">
-          <h3
-            className={
-              group.dateIso === todayIso
-                ? "calendar-agenda-day-heading calendar-agenda-day-heading--today"
-                : "calendar-agenda-day-heading"
-            }
-            data-context-menu="true"
-            data-date={group.dateIso}
-          >
-            {formatCalendarDayLabel(group.dateIso)}
-            {group.dateIso === todayIso ? " · Today" : ""}
-          </h3>
+      <section className="calendar-agenda-day" data-agenda-day={group.dateIso}>
+        <h3
+          className={
+            group.isToday
+              ? "calendar-agenda-day-heading calendar-agenda-day-heading--today"
+              : "calendar-agenda-day-heading"
+          }
+          data-context-menu="true"
+          data-date={group.dateIso}
+        >
+          {formatCalendarDayLabel(group.dateIso)}
+          {group.isToday ? " · Today" : ""}
+        </h3>
+        {group.entries.length === 0 ? (
+          <p className="calendar-agenda-day-empty">
+            {CALENDAR_LABELS.agendaTodayEmpty}
+          </p>
+        ) : (
           <ul className="calendar-agenda-list">
             {group.entries.map((entry) => {
               const { item } = entry.occurrence;
@@ -121,8 +94,92 @@ export function CalendarAgendaView(params: {
               );
             })}
           </ul>
-        </section>
-      ))}
+        )}
+      </section>
+    );
+  },
+);
+
+export function CalendarAgendaView(params: {
+  readonly entriesByDay: ReadonlyMap<
+    string,
+    ReadonlyArray<CalendarRenderedOccurrence>
+  >;
+  readonly infinite?: CalendarAgendaInfiniteBinding | undefined;
+  readonly onDateContextMenu: CalendarDateContextMenuHandler;
+  readonly onOpenEntry: (entry: CalendarRenderedOccurrence) => void;
+  readonly rangeEnd: string;
+  readonly rangeStart: string;
+  readonly sourcesByLocalId: ReadonlyMap<string, CalendarSourceRow>;
+  readonly todayIso: string;
+}) {
+  const {
+    entriesByDay,
+    infinite,
+    onDateContextMenu,
+    onOpenEntry,
+    rangeEnd,
+    rangeStart,
+    sourcesByLocalId,
+    todayIso,
+  } = params;
+  const longPress = useLongPress(true, { emulateRightClick: true });
+  const agendaDays = useMemo(
+    () =>
+      buildCalendarAgendaDays({
+        entriesByDay,
+        rangeEnd,
+        rangeStart,
+        todayIso,
+      }),
+    [entriesByDay, rangeEnd, rangeStart, todayIso],
+  );
+  const { bottomRunwayPx, daysRef, frameRef, onScroll, onWheel, topRunwayPx } =
+    useCalendarAgendaScroll({
+      agendaDays,
+      infinite,
+    });
+
+  return (
+    <section
+      {...longPress}
+      aria-label="Agenda"
+      className="calendar-agenda"
+      onContextMenu={(event) =>
+        handleDelegatedCalendarDateContextMenu(event, onDateContextMenu)
+      }
+      onScroll={onScroll}
+      onWheel={onWheel}
+      ref={frameRef}
+    >
+      {topRunwayPx > 0 ? (
+        <div
+          aria-hidden="true"
+          className="calendar-agenda-runway"
+          style={{ height: topRunwayPx }}
+        />
+      ) : null}
+      <div className="calendar-agenda-days" ref={daysRef}>
+        {agendaDays.length === 0 ? (
+          <p className="calendar-agenda-empty">{CALENDAR_LABELS.agendaEmpty}</p>
+        ) : (
+          agendaDays.map((group) => (
+            <CalendarAgendaDaySection
+              key={group.dateIso}
+              group={group}
+              onOpenEntry={onOpenEntry}
+              sourcesByLocalId={sourcesByLocalId}
+            />
+          ))
+        )}
+      </div>
+      {bottomRunwayPx > 0 ? (
+        <div
+          aria-hidden="true"
+          className="calendar-agenda-runway"
+          style={{ height: bottomRunwayPx }}
+        />
+      ) : null}
     </section>
   );
 }
