@@ -12,6 +12,9 @@ REPO_ROOT="$(CDPATH='' cd -P -- "$(dirname -- "${BASH_SOURCE[0]}")/../../.." && 
 # shellcheck disable=SC1091
 source "$REPO_ROOT/terraform/scripts/teardownGuard.sh"
 require_teardown_authorized "$TIER"
+# shellcheck source=../../../terraform/scripts/workerTeardown.sh
+# shellcheck disable=SC1091
+source "$REPO_ROOT/terraform/scripts/workerTeardown.sh"
 # shellcheck source=../../../terraform/scripts/common.sh
 # shellcheck disable=SC1091
 source "$REPO_ROOT/terraform/scripts/common.sh"
@@ -22,4 +25,4 @@ export CLOUDFLARE_ACCOUNT_ID="${TF_VAR_cloudflare_account_id:?}"
 export WRANGLER_SEND_METRICS=false
 "$REPO_ROOT/terraform/scripts/destroy-stack.sh" "$TIER" metrics
 cd "$REPO_ROOT/packages/metrics"
-bun run destroy:assets --env "$TIER" --force
+delete_worker bun run destroy:assets --env "$TIER" --force

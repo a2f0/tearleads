@@ -219,12 +219,20 @@ async function runGuardedStep(
   script: string,
   args: readonly string[],
   authorization: string,
+  // Printed by every `bun` and `bunx` call, which then fails.
+  commandError = "",
 ) {
   const root = await mkdtemp(resolve(tmpdir(), "tearleads-teardown-guard-"));
   const log = resolve(root, "calls.log");
   const record = '"$(basename "$0")|$*" >> "$GUARD_TEST_LOG"';
+  const fail =
+    '[ -z "$GUARD_TEST_COMMAND_ERROR" ] || { echo "$GUARD_TEST_COMMAND_ERROR" >&2; exit 1; }';
   try {
-    for (const path of [script, "terraform/scripts/teardownGuard.sh"]) {
+    for (const path of [
+      script,
+      "terraform/scripts/teardownGuard.sh",
+      "terraform/scripts/workerTeardown.sh",
+    ]) {
       await mkdir(dirname(resolve(root, path)), { recursive: true });
       await cp(resolve(repoRoot, path), resolve(root, path));
     }
@@ -235,7 +243,7 @@ async function runGuardedStep(
     for (const command of ["bun", "bunx", "terraform", "aws"])
       await writeExecutable(
         resolve(root, "bin", command),
-        `#!/bin/sh\nprintf '%s\\n' ${record}\n`,
+        `#!/bin/sh\nprintf '%s\\n' ${record}\n${command.startsWith("bun") ? `${fail}\n` : ""}`,
       );
     for (const stack of ["edge", "postgres", "storage", "website", "metrics"])
       await writeExecutable(
@@ -265,7 +273,7 @@ async function runGuardedStep(
     await writeExecutable(
       resolve(root, "terraform/scripts/common.sh"),
       [
-        'load_secrets_env() { echo "secrets|$1" >> "$GUARD_TEST_LOG"; }',
+        'load_secrets_env() { echo "secrets|$1" >> "$GUARD_TEST_LOG"; export TF_VAR_cloudflare_api_token=fixture TF_VAR_cloudflare_account_id=fixture; }',
         "export_wrangler_env() { :; }",
         "validate_tf_state_env() { :; }",
         "validate_cloudflare_env() { :; }",
@@ -277,16 +285,18 @@ async function runGuardedStep(
         PATH: `${root}/bin:/usr/bin:/bin`,
         GUARD_TEST_ROOT: root,
         GUARD_TEST_LOG: log,
+        GUARD_TEST_COMMAND_ERROR: commandError,
         ...(authorization ? { TEARLEADS_TEARDOWN_TIER: authorization } : {}),
       },
       stdout: "pipe",
       stderr: "pipe",
     });
-    const [exitCode, stderr] = await Promise.all([
+    const [exitCode, stdout, stderr] = await Promise.all([
       child.exited,
+      new Response(child.stdout).text(),
       new Response(child.stderr).text(),
     ]);
-    return { exitCode, stderr, calls: await readCalls(log) };
+    return { exitCode, stdout, stderr, calls: await readCalls(log) };
   } finally {
     await rm(root, { recursive: true, force: true });
   }
@@ -334,3 +344,40 @@ test("production Worker teardown deletes the production Workers", async () => {
     "bun|run destroy:demo --env prod --force",
   ]);
 });
+
+// Each Worker teardown step and the Workers it deletes.
+const workerSteps = [
+  ["packages/api/scripts/destroyApi.sh", 1],
+  ["packages/app-web/scripts/destroyAppWeb.sh", 2],
+  ["packages/website/scripts/destroyWebsite.sh", 1],
+  ["packages/metrics/scripts/destroyMetrics.sh", 1],
+] as const;
+
+// How Wrangler reports deleting a Worker the account no longer has.
+const missingWorker = [
+  "✘ [ERROR] A request to the Cloudflare API (/accounts/0/workers/services/fixture) failed.",
+  "  This Worker does not exist on this account. [code: 10090]",
+].join("\n");
+
+for (const [script, workers] of workerSteps) {
+  test(`${script} treats a Worker that is already gone as deleted`, async () => {
+    const result = await runGuardedStep(script, [], "prod", missingWorker);
+    expect(result.exitCode, result.stderr).toBe(0);
+    expect(result.stderr).toContain("[code: 10090]");
+    expect(result.stdout).toContain("The Worker is already deleted");
+    expect(result.calls.filter((call) => call.startsWith("bun"))).toHaveLength(
+      workers,
+    );
+  });
+
+  for (const error of [
+    "✘ [ERROR] Authentication error [code: 10000]",
+    "✘ [ERROR] Unknown failure [code: 100901]",
+  ])
+    test(`${script} still fails on ${error}`, async () => {
+      const result = await runGuardedStep(script, [], "prod", error);
+      expect(result.exitCode).toBe(1);
+      expect(result.stderr).toContain(error);
+      expect(result.stdout).not.toContain("already deleted");
+    });
+}
