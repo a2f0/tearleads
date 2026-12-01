@@ -1,5 +1,6 @@
 import { expect } from "bun:test";
 import {
+  encodeContainerWriterProjection,
   encodeContainerWriterProjectionBatch,
   encodeDocumentWriterProjection,
 } from "@tearleads/validators/response";
@@ -188,5 +189,75 @@ testApiClient(
     expect(r1).toEqual({ data: d1, ok: true });
     expect(r2).toEqual({ data: d2, ok: true });
     expect(getCalls).toBe(2);
+  },
+);
+
+testApiClient(
+  "queryContainerWriterProjections bounds multi-slice concurrency and per-slice fallback GET concurrency",
+  async () => {
+    const items = Array.from({ length: 70 }, (_, idx) =>
+      containerFixture(`multi-slice-c-${idx}`),
+    );
+    const byId = new Map(items.map((item) => [item.containerId, item]));
+    let inFlightSlices = 0;
+    let peakSlices = 0;
+    let sliceIndex = 0;
+    let inFlightFallbackGets = 0;
+    let peakFallbackGets = 0;
+
+    server.use(
+      http.post(
+        `${apiBaseUrl}/containers/writer-projections/query`,
+        async ({ request }) => {
+          sliceIndex += 1;
+          const currentSlice = sliceIndex;
+          inFlightSlices += 1;
+          peakSlices = Math.max(peakSlices, inFlightSlices);
+          await new Promise((resolve) => setTimeout(resolve, 5));
+          inFlightSlices -= 1;
+          if (currentSlice === 2) {
+            return HttpResponse.json({ error: "Not Found" }, { status: 404 });
+          }
+          const body = (await request.json()) as { containerIds: string[] };
+          const first = items[0];
+          if (!first) throw new Error("missing first fixture");
+          return HttpResponse.json(
+            encodeContainerWriterProjectionBatch({
+              policyEvidenceByOrganization: {
+                [first.organizationId]: first.policyEvidence,
+              },
+              results: body.containerIds.map((id) => {
+                const match = byId.get(id);
+                if (!match) throw new Error(`missing fixture ${id}`);
+                return { containerId: id, projection: match };
+              }),
+            }),
+          );
+        },
+      ),
+      http.get(
+        `${apiBaseUrl}/containers/:containerId/writer-projection`,
+        async ({ params }) => {
+          inFlightFallbackGets += 1;
+          peakFallbackGets = Math.max(peakFallbackGets, inFlightFallbackGets);
+          await new Promise((resolve) => setTimeout(resolve, 2));
+          inFlightFallbackGets -= 1;
+          const id = String(Reflect.get(params, "containerId"));
+          const match = byId.get(id);
+          if (!match) {
+            return HttpResponse.json({ error: "missing" }, { status: 404 });
+          }
+          return HttpResponse.json(encodeContainerWriterProjection(match));
+        },
+      ),
+    );
+
+    const client = new ApiClient(apiBaseUrl);
+    const resolved = await client.queryContainerWriterProjections(
+      items.map((item) => ({ id: item.containerId })),
+    );
+    expect(resolved.size).toBe(70);
+    expect(peakSlices).toBeLessThanOrEqual(2);
+    expect(peakFallbackGets).toBeLessThanOrEqual(4);
   },
 );

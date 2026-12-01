@@ -26,11 +26,7 @@ import {
   type RequestResultOptions,
 } from "../types";
 import type { ApiClientContext } from "./apiClientContext";
-import {
-  type DocumentPullBatchFlushEvent,
-  type DocumentPullBatchFlushState,
-  transitionDocumentPullBatchFlush,
-} from "./documentPullBatchFlushState";
+import { SlotGatedBatchFlusher } from "./slotGatedBatchFlusher";
 
 const BATCH_PLANNER_MAX_WAIT_MS = 10;
 const BATCH_BODY_OVERHEAD_BYTES = 64;
@@ -201,34 +197,22 @@ function partitionBatchResults(
 
 export class DocumentPullBatchCoalescer {
   private queue: QueuedDocumentPull[] = [];
-  private flushState: DocumentPullBatchFlushState<
-    ReturnType<typeof setTimeout>
-  > = { status: "idle" };
-  private readonly heldSlots = new Set<object>();
-  private inFlightBatchedEntries = 0;
-  private inFlightSingularSyncs = 0;
+  private readonly flusher = new SlotGatedBatchFlusher({
+    getQueueLength: () => this.queue.length,
+    maxBatchItems: MAX_DOCUMENT_PULL_BATCH_ITEMS,
+    maxWaitMs: BATCH_PLANNER_MAX_WAIT_MS,
+    onFlush: () => {
+      if (this.queue.length > 0) {
+        void this.flushDrained(this.queue.splice(0));
+      }
+    },
+  });
+  readonly holdSlot = this.flusher.holdSlot;
 
   constructor(private readonly context: ApiClientContext) {}
 
-  holdSlot = (): (() => void) => {
-    const token = {};
-    this.heldSlots.add(token);
-    return () => {
-      if (this.heldSlots.delete(token)) {
-        this.scheduleFlushIfReady();
-      }
-    };
-  };
-
   noteSingularSyncStart(): () => void {
-    this.inFlightSingularSyncs += 1;
-    let finished = false;
-    return () => {
-      if (finished) return;
-      finished = true;
-      this.inFlightSingularSyncs -= 1;
-      this.scheduleFlushIfReady();
-    };
+    return this.flusher.noteSingularStart();
   }
 
   enqueue(input: {
@@ -257,63 +241,7 @@ export class DocumentPullBatchCoalescer {
         singlePath,
         stillCurrent,
       });
-      this.scheduleFlushIfReady();
-    });
-  }
-
-  private applyFlushEvent(
-    event: DocumentPullBatchFlushEvent<ReturnType<typeof setTimeout>>,
-  ): void {
-    const { effect, nextState } = transitionDocumentPullBatchFlush(
-      this.flushState,
-      event,
-    );
-    this.flushState = nextState;
-    switch (effect.kind) {
-      case "none":
-        return;
-      case "cancel-timer":
-        clearTimeout(effect.timer);
-        return;
-      case "cancel-timer-and-queue-microtask":
-        clearTimeout(effect.timer);
-        this.enqueueFlushMicrotask();
-        return;
-      case "queue-microtask":
-        this.enqueueFlushMicrotask();
-        return;
-      case "arm-timer": {
-        const timer = setTimeout(() => {
-          this.applyFlushEvent({ type: "timer-fired" });
-          if (this.queue.length > 0) {
-            void this.flushDrained(this.queue.splice(0));
-          }
-        }, BATCH_PLANNER_MAX_WAIT_MS);
-        this.applyFlushEvent({ timer, type: "timer-armed" });
-      }
-    }
-  }
-
-  private enqueueFlushMicrotask(): void {
-    queueMicrotask(() => {
-      this.applyFlushEvent({ type: "microtask-fired" });
-      if (this.queue.length > 0) {
-        void this.flushDrained(this.queue.splice(0));
-      }
-    });
-  }
-
-  private scheduleFlushIfReady(): void {
-    const allSlotsAccountedFor =
-      this.queue.length >= MAX_DOCUMENT_PULL_BATCH_ITEMS ||
-      this.queue.length +
-        this.inFlightBatchedEntries +
-        this.inFlightSingularSyncs >=
-        this.heldSlots.size;
-    this.applyFlushEvent({
-      allSlotsAccountedFor,
-      queueLength: this.queue.length,
-      type: "reconcile",
+      this.flusher.scheduleIfReady();
     });
   }
 
@@ -346,13 +274,9 @@ export class DocumentPullBatchCoalescer {
       );
       return;
     }
-    this.inFlightBatchedEntries += chunk.length;
-    try {
-      await this.dispatchMultiEntryChunk(chunk, first, rest);
-    } finally {
-      this.inFlightBatchedEntries -= chunk.length;
-      this.scheduleFlushIfReady();
-    }
+    await this.flusher.runTrackedBatch(chunk.length, () =>
+      this.dispatchMultiEntryChunk(chunk, first, rest),
+    );
   }
 
   private async dispatchMultiEntryChunk(

@@ -18,7 +18,8 @@ export interface PublicProjectionPrincipal {
   readonly options: PublicPrincipalHistoryOptions;
   readonly references: readonly ReferencedPrincipalHead[];
   recovered: RecoveredPublicPrincipalHistory;
-  replayed: boolean;
+  replayPromise: Promise<RecoveredPublicPrincipalHistory> | null;
+  replaySettled: boolean;
 }
 
 /** The source head and every citation remain bound independently of a newer prefix. */
@@ -49,12 +50,18 @@ export async function selectPublicProjectionPrincipal(
   } catch (error) {
     if (!(error instanceof PrincipalHistoryEvidenceUnavailableError))
       throw error;
-    if (options.offline || principal.replayed) throw error.verificationError;
-    principal.replayed = true;
-    principal.recovered = await recoverPublicPrincipalHistory({
+    if (options.offline || principal.replaySettled) {
+      throw error.verificationError;
+    }
+    principal.replayPromise ??= recoverPublicPrincipalHistory({
       ...options,
       replay: true,
+    }).then((recovered) => {
+      principal.recovered = recovered;
+      principal.replaySettled = true;
+      return recovered;
     });
+    await principal.replayPromise;
     return selectPublicProjectionPrincipal(principal, references);
   }
   await assertSelectedPolicyCommitments(
@@ -85,11 +92,12 @@ export async function recoverSelectedPublicProjectionPrincipal(
   );
   if (selected.some((head) => head.version > options.source.head.version))
     rejectPublicProjection("citation exceeds its supplied source head");
-  const principal = {
+  const principal: PublicProjectionPrincipal = {
     options,
     references: structuredClone(selected),
     recovered: await recoverPublicPrincipalHistory(options),
-    replayed: false,
+    replayPromise: null,
+    replaySettled: false,
   };
   const policies = await selectPublicProjectionPrincipal(principal);
   return { principal, policies };

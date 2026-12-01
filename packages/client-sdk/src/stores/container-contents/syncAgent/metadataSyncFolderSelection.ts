@@ -39,14 +39,14 @@ export async function selectFoldersForMetadataSync(input: {
   const owedByDocumentId = new Map(
     owedRows.map((row) => [row.documentId, row]),
   );
-  const folders = candidates.filter((candidate) =>
-    needsContainerMetadataSyncPass(candidate, {
-      forceReadSync: isMetadataQueuedForRead(
-        state,
-        candidate.record.documentId,
-      ),
+  const folders = candidates.filter((candidate) => {
+    const docId = candidate.record.documentId;
+    return needsContainerMetadataSyncPass(candidate, {
+      forceReadSync:
+        isMetadataQueuedForRead(state, docId) ||
+        (typeof docId === "string" && owedByDocumentId.has(docId)),
       hasPendingUpdates: pendingSet.has(candidate.container.id),
-    }),
-  );
+    });
+  });
   return { folders, owedByDocumentId };
 }

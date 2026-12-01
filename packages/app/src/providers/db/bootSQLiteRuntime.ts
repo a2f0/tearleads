@@ -8,6 +8,7 @@ import {
   requestPersistentStorage,
   type SQLiteRuntime,
 } from "@tearleads/client-sdk/sqlite";
+import { dropRetiredAppClientProjectionTables } from "../../document-projectors/retiredClientProjections";
 import { unknownErrorMessage } from "../../utils/unknownErrorMessage";
 import {
   clearWorkerStorageWipePending,
@@ -340,7 +341,7 @@ export async function bootSQLiteRuntime(
       () =>
         ensureLocalSchemaMigrated(
           createExecSql(runtime.client),
-          async () => {},
+          dropRetiredAppClientProjectionTables,
           { lockWaitTimeoutMs: options?.lockWaitTimeoutMs },
         ),
       "the schema migration",

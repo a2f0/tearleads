@@ -276,6 +276,8 @@ export function accessibleContainersQuery(input: {
       ${textExpression(sql`accessible.organization_id`)} as "organizationId",
       ${textExpression(sql`accessible.parent_id`)} as "parentId",
       ${intExpression(sql`accessible.depth`)} as "depth",
+      -- Every child of an accessible parent is itself accessible via inherited
+      -- authorized_parent visibility above, so existence leaks no hidden row.
       exists (
         select 1
         from ${containers} child

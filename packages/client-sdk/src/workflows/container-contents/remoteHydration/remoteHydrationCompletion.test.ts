@@ -8,6 +8,7 @@ import type {
 import { createSignedContainerDirectory } from "../../../../test/helpers/data/signedContainerDirectory";
 import { withPrincipalPolicies } from "../../../../test/helpers/workflows/principalPolicyServiceFixture";
 import { createDomainScope } from "../../../data/shared/domainScope";
+import { getOrCreateOrganizationSyncPauses } from "../../../data/sync/organizationSyncPauses";
 import { containerContentsOrganizationHost } from "../../organizations/containerContentsHost";
 import {
   ContainerSyncWatermarkRepository,
@@ -229,6 +230,124 @@ test("hydrateRemoteContainers pipelines multi-item child batches, batches cross-
     for (const lane of leafLanes) {
       expect(await watermarks.loadWatermark(lane)).toBeNull();
     }
+  } finally {
+    await close();
+  }
+});
+
+test("empty-leaf skip still crawls newly discovered leaves under resetAllLaneWatermarks, reconnect, resumed org resets, or existing local children", async () => {
+  const { close, execSql } = await createTestExecSql("empty-leaf-negatives");
+  const root = containerItem("neg-root", null, 0, true);
+  const leaf = containerItem("neg-leaf", root.id, 1, false);
+  const localChild = containerItem("neg-local-child", leaf.id, 2, false);
+  const directory = await createSignedContainerDirectory(
+    [root, leaf, localChild].map(
+      ({ id, metadataDocumentId, organizationId, parentId }) => ({
+        id,
+        metadataDocumentId,
+        organizationId,
+        parentId,
+      }),
+    ),
+  );
+
+  try {
+    await defaultContainerContentsPersistence.ensureSchema(execSql);
+    const runScenario = async (options: {
+      hasLocalChild?: boolean;
+      reconnect?: boolean;
+      resetAllLaneWatermarks?: boolean;
+      resumedOrganization?: boolean;
+    }): Promise<Array<string | null>> => {
+      const seenParents: Array<string | null> = [];
+      const domainScope = createDomainScope();
+      if (options.resumedOrganization) {
+        const pauses = getOrCreateOrganizationSyncPauses(domainScope);
+        await pauses.replace(execSql, [root.organizationId]);
+        await pauses.replace(execSql, []);
+      }
+      const containersById = new Map<string, ContainerState>();
+      if (options.hasLocalChild) {
+        containersById.set(localChild.id, {
+          container: { ...localChild, name: "Local child" },
+          doc: {},
+          record: {
+            accessEpoch: 1,
+            accessStateHash: localChild.metadataAccessStateHash,
+            documentId: localChild.metadataDocumentId,
+            id: localChild.id,
+            metadataUpdates: "",
+            snapshotEndVersion: "",
+          },
+        } as unknown as ContainerState);
+      }
+      const state = {
+        containersById,
+        persistence: defaultContainerContentsPersistence,
+        runtime: withPrincipalPolicies({
+          organizations: containerContentsOrganizationHost,
+          resolveTrustedUserIdentity: directory.resolveTrustedUserIdentity,
+          apiClient: {
+            getContainerWriterProjection:
+              directory.getContainerWriterProjection,
+            getCurrentPrincipalPolicy: async () => null,
+            listContainerParentLanes: async (request: {
+              lanes: ReadonlyArray<{ laneId: string; parentId: string | null }>;
+            }): Promise<ListContainerParentLanesResponse> => {
+              for (const lane of request.lanes) {
+                seenParents.push(lane.parentId);
+              }
+              return {
+                results: request.lanes.map(({ laneId, parentId }) => ({
+                  laneId,
+                  page: {
+                    hasMore: false,
+                    items:
+                      parentId === null
+                        ? [root]
+                        : parentId === root.id
+                          ? [leaf]
+                          : [],
+                    nextWatermark: null,
+                    tombstones: [],
+                  },
+                })),
+              };
+            },
+          },
+          auth: { isAuthenticated: true, organizationId: root.organizationId },
+          infra: { dbStatus: "ready", execSql },
+          state: { domainScope, online: true },
+          util: { log: () => {} },
+        }),
+      } as unknown as RemoteContainerHydrationState;
+
+      await hydrateRemoteContainers({
+        followDiscoveredParentLanes: true,
+        host: {
+          persistContainerState: async () => ({ status: "missing" }),
+          updateSnapshot: () => {},
+        },
+        ...(options.reconnect
+          ? {
+              reconnect: {
+                isCurrent: () => true,
+                record: () => {},
+              },
+            }
+          : {}),
+        resetAllLaneWatermarks: options.resetAllLaneWatermarks,
+        state,
+      });
+      return seenParents;
+    };
+
+    expect(await runScenario({ resetAllLaneWatermarks: true })).toContain(
+      leaf.id,
+    );
+    expect(await runScenario({ reconnect: true })).toContain(leaf.id);
+    expect(await runScenario({ resumedOrganization: true })).toContain(leaf.id);
+    expect(await runScenario({ hasLocalChild: true })).toContain(leaf.id);
   } finally {
     await close();
   }

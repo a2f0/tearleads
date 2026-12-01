@@ -95,6 +95,7 @@ function createDiscoveredParentLaneQueuer(input: {
   readonly followAll: boolean;
   readonly followParent?: ((parentId: string | null) => boolean) | undefined;
   readonly forceFullChildParentId: string | null;
+  readonly isReconnect: boolean;
   readonly queueParentLane: QueueContainerParentLane;
   readonly resetAllLaneWatermarks: boolean | undefined;
 }): QueueContainerParentLane {
@@ -111,8 +112,15 @@ function createDiscoveredParentLaneQueuer(input: {
     ) {
       return;
     }
+    // A newly discovered empty leaf (`hasChildContainers === false`) skips an
+    // immediate empty child-lane round trip during non-reconnect crawls. A
+    // child created concurrently after the parent listing's snapshot is
+    // observed either via its realtime `container.create` hint once subscribed,
+    // or by the post-acknowledgement reconnect catch-up crawl (`isReconnect`),
+    // which queues every held container's parent lane regardless of `checked`.
     if (
       isNewlyDiscovered &&
+      !input.isReconnect &&
       listedItem?.hasChildContainers === false &&
       (input.childIdsByParentId.get(containerId)?.size ?? 0) === 0 &&
       containerId !== input.forceFullChildParentId &&
@@ -157,6 +165,7 @@ function buildHydrationLaneContext(input: {
   readonly forcedListings: NonNullable<
     Awaited<ReturnType<typeof resolveForcedVerificationListings>>
   >;
+  readonly isReconnect: boolean;
   readonly owedResets: Extract<
     NonNullable<Awaited<ReturnType<typeof snapshotOwedResumeResets>>>,
     { status: "owed" }
@@ -196,6 +205,7 @@ function buildHydrationLaneContext(input: {
       ? { followParent: input.owedResets.isResumedParent }
       : {}),
     forceFullChildParentId: input.forcedListings.forceFullChildParentId,
+    isReconnect: input.isReconnect,
     queueParentLane,
     resetAllLaneWatermarks: input.resetAllLaneWatermarks,
   });
@@ -242,6 +252,7 @@ export async function hydrateRemoteContainers(input: {
   const laneContext = buildHydrationLaneContext({
     followDiscoveredParentLanes: input.followDiscoveredParentLanes,
     forcedListings,
+    isReconnect: Boolean(input.reconnect),
     owedResets,
     parentIds: input.parentIds,
     resetAllLaneWatermarks: input.resetAllLaneWatermarks,

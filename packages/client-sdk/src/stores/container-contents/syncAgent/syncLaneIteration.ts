@@ -187,9 +187,10 @@ function recoverStoreStaleRootAfterHydration(
 ) {
   const activeHydration = state.remoteHydrationPromise;
   if (activeHydration) {
-    void activeHydration.finally(() => {
+    const rearm = () => {
       if (isCurrent()) requestContainerContentsStoreSync(state);
-    });
+    };
+    void activeHydration.then(rearm, rearm);
     return Promise.resolve("not-needed" as const);
   }
   return recoverStoreStaleRoot(state, isCurrent);

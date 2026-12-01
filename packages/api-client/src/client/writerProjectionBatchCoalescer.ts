@@ -17,13 +17,37 @@ import {
   citedDocumentProjectionBatchRead,
 } from "../writerProjectionBatchRequests";
 import type { ApiClientContext } from "./apiClientContext";
-import {
-  type DocumentPullBatchFlushEvent,
-  type DocumentPullBatchFlushState,
-  transitionDocumentPullBatchFlush,
-} from "./documentPullBatchFlushState";
+import { SlotGatedBatchFlusher } from "./slotGatedBatchFlusher";
 
 const DOCUMENT_PROJECTION_BATCH_MAX_WAIT_MS = 5;
+const MAX_CONCURRENT_CONTAINER_QUERY_SLICES = 2;
+const FALLBACK_SINGLE_CONCURRENCY = 4;
+
+async function runBoundedConcurrency<T>(
+  items: readonly T[],
+  limit: number,
+  run: (item: T) => Promise<void>,
+): Promise<void> {
+  const pending = [...items];
+  let failure: { readonly error: unknown } | undefined;
+  const worker = async (): Promise<void> => {
+    for (
+      let item = pending.shift();
+      item !== undefined && !failure;
+      item = pending.shift()
+    ) {
+      try {
+        await run(item);
+      } catch (error) {
+        failure ??= { error };
+      }
+    }
+  };
+  await Promise.all(
+    Array.from({ length: Math.min(limit, pending.length) }, worker),
+  );
+  if (failure) throw failure.error;
+}
 
 interface QueuedRead<T> {
   readonly fallbackSingle: () => Promise<RequestResult<T>>;
@@ -53,23 +77,15 @@ export class WriterProjectionBatchCoalescer {
   private containerQueue: QueuedRead<ContainerWriterProjectionResponse>[] = [];
   private containerFlushScheduled = false;
   private documentQueue: QueuedRead<DocumentWriterProjectionResponse>[] = [];
-  private documentFlushState: DocumentPullBatchFlushState<
-    ReturnType<typeof setTimeout>
-  > = { status: "idle" };
-  private readonly heldDocumentSlots = new Set<object>();
-  private inFlightDocumentBatchedEntries = 0;
+  private readonly documentFlusher = new SlotGatedBatchFlusher({
+    getQueueLength: () => this.documentQueue.length,
+    maxBatchItems: MAX_WRITER_PROJECTION_BATCH_ITEMS,
+    maxWaitMs: DOCUMENT_PROJECTION_BATCH_MAX_WAIT_MS,
+    onFlush: () => this.drainAndFlushDocuments(),
+  });
+  readonly holdDocumentSlot = this.documentFlusher.holdSlot;
 
   constructor(private readonly context: ApiClientContext) {}
-
-  holdDocumentSlot = (): (() => void) => {
-    const token = {};
-    this.heldDocumentSlots.add(token);
-    return () => {
-      if (this.heldDocumentSlots.delete(token)) {
-        this.scheduleDocumentFlushIfReady();
-      }
-    };
-  };
 
   /**
    * Coalesce status-bearing `getContainerWriterProjectionResult` reads (which
@@ -126,57 +142,7 @@ export class WriterProjectionBatchCoalescer {
         singlePath: documentWriterProjection.path(documentId),
         stillCurrent,
       });
-      this.scheduleDocumentFlushIfReady();
-    });
-  }
-
-  private scheduleDocumentFlushIfReady(): void {
-    const allSlotsAccountedFor =
-      this.documentQueue.length >= MAX_WRITER_PROJECTION_BATCH_ITEMS ||
-      this.documentQueue.length + this.inFlightDocumentBatchedEntries >=
-        this.heldDocumentSlots.size;
-    this.applyDocumentFlushEvent({
-      allSlotsAccountedFor,
-      queueLength: this.documentQueue.length,
-      type: "reconcile",
-    });
-  }
-
-  private applyDocumentFlushEvent(
-    event: DocumentPullBatchFlushEvent<ReturnType<typeof setTimeout>>,
-  ): void {
-    const { effect, nextState } = transitionDocumentPullBatchFlush(
-      this.documentFlushState,
-      event,
-    );
-    this.documentFlushState = nextState;
-    switch (effect.kind) {
-      case "none":
-        return;
-      case "cancel-timer":
-        clearTimeout(effect.timer);
-        return;
-      case "cancel-timer-and-queue-microtask":
-        clearTimeout(effect.timer);
-        this.enqueueDocumentFlushMicrotask();
-        return;
-      case "queue-microtask":
-        this.enqueueDocumentFlushMicrotask();
-        return;
-      case "arm-timer": {
-        const timer = setTimeout(() => {
-          this.applyDocumentFlushEvent({ type: "timer-fired" });
-          this.drainAndFlushDocuments();
-        }, DOCUMENT_PROJECTION_BATCH_MAX_WAIT_MS);
-        this.applyDocumentFlushEvent({ timer, type: "timer-armed" });
-      }
-    }
-  }
-
-  private enqueueDocumentFlushMicrotask(): void {
-    queueMicrotask(() => {
-      this.applyDocumentFlushEvent({ type: "microtask-fired" });
-      this.drainAndFlushDocuments();
+      this.documentFlusher.scheduleIfReady();
     });
   }
 
@@ -193,7 +159,8 @@ export class WriterProjectionBatchCoalescer {
           { reportErrors: false, stillCurrent: stillCurrentScope },
         ),
       (item) => item.documentId,
-      true,
+      (entryCount, run) =>
+        this.documentFlusher.runTrackedBatch(entryCount, run),
     );
   }
 
@@ -224,8 +191,10 @@ export class WriterProjectionBatchCoalescer {
         targets.slice(start, start + MAX_WRITER_PROJECTION_BATCH_ITEMS),
       );
     }
-    await Promise.all(
-      slices.map(async (slice) => {
+    await runBoundedConcurrency(
+      slices,
+      MAX_CONCURRENT_CONTAINER_QUERY_SLICES,
+      async (slice) => {
         if (isRetired()) return;
         const stamps = new Map(
           slice.map((t) => [t.id, cache.invalidationStamp(t.id)]),
@@ -255,7 +224,7 @@ export class WriterProjectionBatchCoalescer {
           return;
         }
         this.publishContainerSlice(result.data, stamps, docTickBefore, out);
-      }),
+      },
     );
     return out;
   }
@@ -317,14 +286,16 @@ export class WriterProjectionBatchCoalescer {
     ) {
       return;
     }
-    await Promise.all(
-      slice.map(async (target) => {
+    await runBoundedConcurrency(
+      slice,
+      FALLBACK_SINGLE_CONCURRENCY,
+      async (target) => {
         if (isRetired()) return;
         const projection = await fallbackSingle(target);
         if (projection && !isRetired()) {
           out.set(target.id, { containerId: target.id, projection });
         }
-      }),
+      },
     );
   }
 
@@ -335,7 +306,9 @@ export class WriterProjectionBatchCoalescer {
       stillCurrent: () => boolean,
     ) => Promise<RequestResult<readonly Item[]>>,
     getId: (item: Item) => string,
-    trackDocumentBatch = false,
+    wrapChunk?:
+      | ((entryCount: number, run: () => Promise<void>) => Promise<void>)
+      | undefined,
   ): Promise<void> {
     const active: QueuedRead<T>[] = [];
     for (const entry of drained) {
@@ -362,19 +335,13 @@ export class WriterProjectionBatchCoalescer {
       );
     }
     await Promise.all(
-      chunks.map(async (chunk) => {
-        if (trackDocumentBatch) {
-          this.inFlightDocumentBatchedEntries += chunk.length;
-        }
-        try {
-          await this.dispatchChunk(chunk, runBatch, getId);
-        } finally {
-          if (trackDocumentBatch) {
-            this.inFlightDocumentBatchedEntries -= chunk.length;
-            this.scheduleDocumentFlushIfReady();
-          }
-        }
-      }),
+      chunks.map((chunk) =>
+        wrapChunk
+          ? wrapChunk(chunk.length, () =>
+              this.dispatchChunk(chunk, runBatch, getId),
+            )
+          : this.dispatchChunk(chunk, runBatch, getId),
+      ),
     );
   }
 
