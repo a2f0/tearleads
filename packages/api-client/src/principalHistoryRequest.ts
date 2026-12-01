@@ -57,7 +57,7 @@ export async function principalHistoryRequest<T>(
     if (context.cancelled()) return context.failure();
     const decoded = await readResponse(runtime, context, input);
     if (!decoded.ok && context.restartReadAfterRenewal()) continue;
-    if (!decoded.ok) return preserveCommitUncertainty(method, context, decoded);
+    if (!decoded.ok) return preserveCommitUncertainty(context, decoded);
     if (decoded.data.status === 202) {
       context.afterPreparation();
       const failure = await continuePreparation(decoded.data.data, progress);
@@ -91,12 +91,12 @@ function invalidResponseFailure(
     kind: "shape",
     message: `Invalid principal policy response for ${path}`,
     method,
-    options: method === "GET" ? options : { ...options, reportErrors: false },
+    options: context.readOnly ? options : { ...options, reportErrors: false },
     path,
     status: response.status,
     statusText: response.statusText,
   });
-  return preserveCommitUncertainty(method, context, failure);
+  return preserveCommitUncertainty(context, failure);
 }
 
 function decodeSuccess(
@@ -120,11 +120,10 @@ function validatedSuccess<T>(
 }
 
 function preserveCommitUncertainty(
-  method: HttpMethod,
   context: PrincipalHistoryRequestContext,
   failure: RequestFailure,
 ): RequestFailure {
-  if (method === "GET") return failure;
+  if (context.readOnly) return failure;
   // A network/decode failure or intermediary 5xx says nothing about commit.
   // Inner write errors are silent until this final classification is known.
   const ambiguous =
@@ -176,12 +175,11 @@ async function readResponse(
     // Writes await acknowledgement unless the caller supplies a deadline.
     // Aborting a committed write cannot be repaired by the continuation loop.
     input.requestTimeoutMs ??
-      (input.method === "GET" ? PRINCIPAL_HISTORY_READ_TIMEOUT_MS : null),
+      (context.readOnly ? PRINCIPAL_HISTORY_READ_TIMEOUT_MS : null),
   );
-  const options =
-    input.method === "GET"
-      ? deadline.options
-      : { ...deadline.options, reportErrors: false };
+  const options = context.readOnly
+    ? deadline.options
+    : { ...deadline.options, reportErrors: false };
   try {
     const session = runtime.responseRequest.sessionSignal?.();
     const response = await context.withCredential(options.signal, () => {

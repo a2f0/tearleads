@@ -61,7 +61,7 @@ type HeldLevels = ReadonlyMap<string, ContainerKekWireLevel>;
  * hash the request declared known is cited but not served. A served bundle's
  * state leaves out what its own signed bytes name; decoding fills it back.
  */
-function bundleCitations(known: ReadonlySet<string>) {
+export function bundleCitations(known: ReadonlySet<string>) {
   const byHash = new Map<string, ServedBundle>();
   const omitted = new Set<string>();
   return {
@@ -97,7 +97,7 @@ export function containerKekWireLevel(
  */
 export type HeldKekLevelDigest = (kek: ContainerKekResponse) => string | null;
 
-function encodeKeyingPath(
+export function encodeKeyingPath(
   path: ContainerKeyingPathResponse,
   cite: (bundle: Bundle) => string,
   heldLevel: HeldKekLevelDigest,
@@ -121,7 +121,7 @@ function encodeKeyingPath(
   };
 }
 
-const noHeldLevels: HeldKekLevelDigest = () => null;
+export const noHeldLevels: HeldKekLevelDigest = () => null;
 
 /**
  * Call only after authorization and stored-evidence verification. `known`
@@ -186,7 +186,7 @@ export function encodeDocumentWriterProjection(
  * fields its own signed bytes name. Each cited position receives its own
  * copy, as when every slot carried its own JSON.
  */
-function bundleResolver(
+export function bundleResolver(
   bundles: Record<string, ServedBundle>,
   omittedBundles: readonly string[],
   held: ReadonlyMap<string, ServedBundle>,
@@ -240,7 +240,7 @@ function fillKekLevels(
   return levels;
 }
 
-function decodeKeyingPath(
+export function decodeKeyingPath(
   path: ContainerKeyingPathWireResponse,
   resolve: (hash: string) => Bundle,
   heldLevels: HeldLevels,

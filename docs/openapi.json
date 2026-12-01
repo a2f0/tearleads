@@ -1296,6 +1296,63 @@
         "maxItems": 64,
         "description": "A list of authorizing container paths, each a root-to-leaf chain of container manifest citations."
       },
+      "ContainerMetadataDocumentProjectionWire": {
+        "type": "object",
+        "properties": {
+          "contentKeyBundle": {
+            "$ref": "#/components/schemas/DocumentContentKeyBundleResponse"
+          },
+          "contentKeyBundleStale": {
+            "type": "boolean",
+            "const": true
+          },
+          "documentContainerManifestHistory": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          "documentId": {
+            "type": "string"
+          },
+          "documentKekTargets": {
+            "$ref": "#/components/schemas/DocumentKekTargetsResponse"
+          },
+          "documentManifest": {
+            "type": "string",
+            "minLength": 1
+          },
+          "documentManifestContainerPaths": {
+            "type": "array",
+            "items": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1
+              }
+            }
+          },
+          "documentManifestHistory": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        },
+        "required": [
+          "contentKeyBundle",
+          "documentContainerManifestHistory",
+          "documentId",
+          "documentKekTargets",
+          "documentManifest",
+          "documentManifestContainerPaths",
+          "documentManifestHistory"
+        ],
+        "additionalProperties": {},
+        "description": "Compact metadata document writer projection sharing its container's keying path, bundle dictionary, and organization policy evidence."
+      },
       "ContainerMutationErrorCode": {
         "anyOf": [
           {
@@ -2354,6 +2411,36 @@
         ],
         "additionalProperties": {},
         "description": "A container that left the caller's view since the last listing page."
+      },
+      "ContainerWriterProjectionBatchFailure": {
+        "type": "object",
+        "properties": {
+          "code": {
+            "type": "string",
+            "enum": [
+              "container_not_found",
+              "container_projection_state_invalid"
+            ]
+          },
+          "error": {
+            "type": "string",
+            "minLength": 1
+          },
+          "status": {
+            "type": "number",
+            "enum": [
+              403,
+              404,
+              409
+            ]
+          }
+        },
+        "required": [
+          "error",
+          "status"
+        ],
+        "additionalProperties": false,
+        "description": "Per-container access or consistency failure inside a batched writer-projection response."
       },
       "ContainerWriterProjectionErrorResponse": {
         "type": "object",
@@ -4691,6 +4778,244 @@
         "additionalProperties": {},
         "description": "One stored encrypted update returned by a sync."
       },
+      "DocumentWriterProjectionBatchFailure": {
+        "type": "object",
+        "properties": {
+          "code": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "document_projection_container_conflict",
+                  "document_projection_container_unavailable",
+                  "document_projection_content_key_bundle_missing",
+                  "document_projection_head_missing",
+                  "document_projection_kek_targets_unavailable",
+                  "document_projection_state_invalid"
+                ]
+              },
+              {
+                "type": "string",
+                "const": "document_not_found"
+              }
+            ]
+          },
+          "error": {
+            "type": "string",
+            "minLength": 1
+          },
+          "status": {
+            "type": "number",
+            "enum": [
+              403,
+              404,
+              409
+            ]
+          }
+        },
+        "required": [
+          "error",
+          "status"
+        ],
+        "additionalProperties": false,
+        "description": "Per-document access or consistency failure inside a batched writer-projection response."
+      },
+      "DocumentWriterProjectionBatchItemWire": {
+        "type": "object",
+        "properties": {
+          "authorizingContainerPaths": {
+            "minItems": 1,
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "containerId": {
+                  "type": "string"
+                },
+                "containerKeks": {
+                  "type": "array",
+                  "items": {
+                    "anyOf": [
+                      {
+                        "$ref": "#/components/schemas/CitedContainerKekLevel"
+                      },
+                      {
+                        "type": "object",
+                        "properties": {
+                          "accessManifestHash": {
+                            "type": "string",
+                            "minLength": 1
+                          },
+                          "containerId": {
+                            "type": "string"
+                          },
+                          "containerKeyEpoch": {
+                            "exclusiveMinimum": 0,
+                            "maximum": 1.7976931348623157e+308,
+                            "type": "integer"
+                          },
+                          "containerKeyEpochId": {
+                            "type": "string",
+                            "minLength": 1
+                          },
+                          "containerManifestHistory": {
+                            "type": "array",
+                            "items": {
+                              "type": "string",
+                              "minLength": 1
+                            }
+                          },
+                          "keyEpoch": {
+                            "type": "object",
+                            "properties": {},
+                            "additionalProperties": {}
+                          },
+                          "keyEpochHash": {
+                            "type": "string",
+                            "minLength": 1
+                          },
+                          "keyring": {
+                            "anyOf": [
+                              {
+                                "$ref": "#/components/schemas/ContainerKekKeyringWireRecord"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          },
+                          "keyTargetHash": {
+                            "type": "string",
+                            "minLength": 1
+                          },
+                          "parentContainerKeyEpochId": {
+                            "anyOf": [
+                              {
+                                "type": "string"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          },
+                          "recipientTargets": {
+                            "minItems": 1,
+                            "type": "array",
+                            "items": {
+                              "type": "object",
+                              "properties": {},
+                              "additionalProperties": {}
+                            }
+                          },
+                          "wraps": {
+                            "minItems": 1,
+                            "type": "array",
+                            "items": {
+                              "type": "object",
+                              "properties": {},
+                              "additionalProperties": {}
+                            }
+                          }
+                        },
+                        "required": [
+                          "accessManifestHash",
+                          "containerId",
+                          "containerKeyEpoch",
+                          "containerKeyEpochId",
+                          "containerManifestHistory",
+                          "keyEpoch",
+                          "keyEpochHash",
+                          "keyring",
+                          "keyTargetHash",
+                          "parentContainerKeyEpochId",
+                          "recipientTargets",
+                          "wraps"
+                        ],
+                        "additionalProperties": {}
+                      }
+                    ]
+                  }
+                },
+                "organizationId": {
+                  "type": "string"
+                },
+                "path": {
+                  "minItems": 1,
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "minLength": 1
+                  }
+                }
+              },
+              "required": [
+                "containerId",
+                "containerKeks",
+                "organizationId",
+                "path"
+              ],
+              "additionalProperties": {}
+            }
+          },
+          "contentKeyBundle": {
+            "$ref": "#/components/schemas/DocumentContentKeyBundleResponse"
+          },
+          "contentKeyBundleStale": {
+            "type": "boolean",
+            "const": true
+          },
+          "documentContainerManifestHistory": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          "documentId": {
+            "type": "string"
+          },
+          "documentKekTargets": {
+            "$ref": "#/components/schemas/DocumentKekTargetsResponse"
+          },
+          "documentManifest": {
+            "type": "string",
+            "minLength": 1
+          },
+          "documentManifestContainerPaths": {
+            "type": "array",
+            "items": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1
+              }
+            }
+          },
+          "documentManifestHistory": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          "organizationId": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "authorizingContainerPaths",
+          "contentKeyBundle",
+          "documentContainerManifestHistory",
+          "documentId",
+          "documentKekTargets",
+          "documentManifest",
+          "documentManifestContainerPaths",
+          "documentManifestHistory",
+          "organizationId"
+        ],
+        "additionalProperties": {},
+        "description": "One document writer projection inside a batch, sharing the batch's `bundles` dictionary and per-organization policy evidence."
+      },
       "DocumentWriterProjectionErrorResponse": {
         "type": "object",
         "properties": {
@@ -5068,6 +5393,46 @@
         ],
         "additionalProperties": {},
         "description": "A new blob stage and the upload sources for its first parts."
+      },
+      "KnownProjectionCitationsRequest": {
+        "type": "object",
+        "properties": {
+          "directories": {
+            "type": "array",
+            "items": {
+              "maxLength": 64,
+              "minLength": 64,
+              "pattern": "^[0-9a-f]+$",
+              "type": "string"
+            },
+            "maxItems": 64,
+            "description": "Signed organization state hashes whose directory payloads the device holds."
+          },
+          "kekLevels": {
+            "type": "array",
+            "items": {
+              "maxLength": 64,
+              "minLength": 64,
+              "pattern": "^[0-9a-f]+$",
+              "type": "string"
+            },
+            "maxItems": 512,
+            "description": "Domain-separated digests of container KEK wire levels the device holds."
+          },
+          "manifests": {
+            "type": "array",
+            "items": {
+              "maxLength": 64,
+              "minLength": 64,
+              "pattern": "^[0-9a-f]+$",
+              "type": "string"
+            },
+            "maxItems": 512,
+            "description": "SHA-256 hashes of access-manifest bundles the device holds."
+          }
+        },
+        "additionalProperties": false,
+        "description": "Verified digests the device already holds locally so the projection response can cite them without redelivering their bytes."
       },
       "ListContainerDocumentLanesRequest": {
         "type": "object",
@@ -10053,6 +10418,357 @@
         ],
         "additionalProperties": {},
         "description": "The next signed state of a principal policy with everything it commits to."
+      },
+      "QueryContainerWriterProjectionsRequest": {
+        "type": "object",
+        "properties": {
+          "containerIds": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1
+            },
+            "maxItems": 32,
+            "minItems": 1,
+            "description": "Unique container ids to resolve."
+          },
+          "includeMetadataDocument": {
+            "type": "boolean",
+            "description": "When true, resolves each readable container's verified metadata document projection in the same batch."
+          },
+          "knownCitations": {
+            "$ref": "#/components/schemas/KnownProjectionCitationsRequest",
+            "description": "Held digests omitted from the response."
+          }
+        },
+        "required": [
+          "containerIds"
+        ],
+        "additionalProperties": false,
+        "description": "Batch request for up to 32 container writer projections, optionally including each container's bound metadata document projection."
+      },
+      "QueryContainerWriterProjectionsWireResponse": {
+        "type": "object",
+        "properties": {
+          "bundles": {
+            "type": "object",
+            "propertyNames": {
+              "type": "string"
+            },
+            "additionalProperties": {
+              "$ref": "#/components/schemas/ServedAccessManifestBundleWireResponse"
+            },
+            "description": "Signed manifest bundles keyed by manifest hash."
+          },
+          "omittedBundles": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1
+            },
+            "description": "Cited hashes left out because `knownCitations` declared them held."
+          },
+          "policyEvidenceByOrganization": {
+            "type": "object",
+            "propertyNames": {
+              "type": "string"
+            },
+            "additionalProperties": {
+              "$ref": "#/components/schemas/ProjectionPolicyEvidenceWireResponse"
+            },
+            "description": "Public principal policy evidence keyed by organization id."
+          },
+          "results": {
+            "type": "array",
+            "items": {
+              "anyOf": [
+                {
+                  "type": "object",
+                  "properties": {
+                    "containerId": {
+                      "type": "string"
+                    },
+                    "metadataDocument": {
+                      "$ref": "#/components/schemas/ContainerMetadataDocumentProjectionWire"
+                    },
+                    "metadataDocumentFailure": {
+                      "$ref": "#/components/schemas/DocumentWriterProjectionBatchFailure"
+                    },
+                    "projection": {
+                      "type": "object",
+                      "properties": {
+                        "containerId": {
+                          "type": "string"
+                        },
+                        "containerKeks": {
+                          "type": "array",
+                          "items": {
+                            "anyOf": [
+                              {
+                                "$ref": "#/components/schemas/CitedContainerKekLevel"
+                              },
+                              {
+                                "type": "object",
+                                "properties": {
+                                  "accessManifestHash": {
+                                    "type": "string",
+                                    "minLength": 1
+                                  },
+                                  "containerId": {
+                                    "type": "string"
+                                  },
+                                  "containerKeyEpoch": {
+                                    "exclusiveMinimum": 0,
+                                    "maximum": 1.7976931348623157e+308,
+                                    "type": "integer"
+                                  },
+                                  "containerKeyEpochId": {
+                                    "type": "string",
+                                    "minLength": 1
+                                  },
+                                  "containerManifestHistory": {
+                                    "type": "array",
+                                    "items": {
+                                      "type": "string",
+                                      "minLength": 1
+                                    }
+                                  },
+                                  "keyEpoch": {
+                                    "type": "object",
+                                    "properties": {},
+                                    "additionalProperties": {}
+                                  },
+                                  "keyEpochHash": {
+                                    "type": "string",
+                                    "minLength": 1
+                                  },
+                                  "keyring": {
+                                    "anyOf": [
+                                      {
+                                        "$ref": "#/components/schemas/ContainerKekKeyringWireRecord"
+                                      },
+                                      {
+                                        "type": "null"
+                                      }
+                                    ]
+                                  },
+                                  "keyTargetHash": {
+                                    "type": "string",
+                                    "minLength": 1
+                                  },
+                                  "parentContainerKeyEpochId": {
+                                    "anyOf": [
+                                      {
+                                        "type": "string"
+                                      },
+                                      {
+                                        "type": "null"
+                                      }
+                                    ]
+                                  },
+                                  "recipientTargets": {
+                                    "minItems": 1,
+                                    "type": "array",
+                                    "items": {
+                                      "type": "object",
+                                      "properties": {},
+                                      "additionalProperties": {}
+                                    }
+                                  },
+                                  "wraps": {
+                                    "minItems": 1,
+                                    "type": "array",
+                                    "items": {
+                                      "type": "object",
+                                      "properties": {},
+                                      "additionalProperties": {}
+                                    }
+                                  }
+                                },
+                                "required": [
+                                  "accessManifestHash",
+                                  "containerId",
+                                  "containerKeyEpoch",
+                                  "containerKeyEpochId",
+                                  "containerManifestHistory",
+                                  "keyEpoch",
+                                  "keyEpochHash",
+                                  "keyring",
+                                  "keyTargetHash",
+                                  "parentContainerKeyEpochId",
+                                  "recipientTargets",
+                                  "wraps"
+                                ],
+                                "additionalProperties": {}
+                              }
+                            ]
+                          }
+                        },
+                        "organizationId": {
+                          "type": "string"
+                        },
+                        "path": {
+                          "minItems": 1,
+                          "type": "array",
+                          "items": {
+                            "type": "string",
+                            "minLength": 1
+                          }
+                        }
+                      },
+                      "required": [
+                        "containerId",
+                        "containerKeks",
+                        "organizationId",
+                        "path"
+                      ],
+                      "additionalProperties": {}
+                    }
+                  },
+                  "required": [
+                    "containerId",
+                    "projection"
+                  ],
+                  "additionalProperties": false
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "containerId": {
+                      "type": "string"
+                    },
+                    "failure": {
+                      "$ref": "#/components/schemas/ContainerWriterProjectionBatchFailure"
+                    }
+                  },
+                  "required": [
+                    "containerId",
+                    "failure"
+                  ],
+                  "additionalProperties": false
+                }
+              ]
+            },
+            "maxItems": 32,
+            "minItems": 1,
+            "description": "Per-container projection or failure in request order."
+          }
+        },
+        "required": [
+          "bundles",
+          "omittedBundles",
+          "policyEvidenceByOrganization",
+          "results"
+        ],
+        "additionalProperties": false,
+        "description": "Batched container writer projections sharing one `bundles` dictionary and per-organization `policyEvidenceByOrganization`."
+      },
+      "QueryDocumentWriterProjectionsRequest": {
+        "type": "object",
+        "properties": {
+          "documentIds": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1
+            },
+            "maxItems": 32,
+            "minItems": 1,
+            "description": "Unique document ids to resolve."
+          },
+          "knownCitations": {
+            "$ref": "#/components/schemas/KnownProjectionCitationsRequest",
+            "description": "Held digests omitted from the response."
+          }
+        },
+        "required": [
+          "documentIds"
+        ],
+        "additionalProperties": false,
+        "description": "Batch request for up to 32 document writer projections."
+      },
+      "QueryDocumentWriterProjectionsWireResponse": {
+        "type": "object",
+        "properties": {
+          "bundles": {
+            "type": "object",
+            "propertyNames": {
+              "type": "string"
+            },
+            "additionalProperties": {
+              "$ref": "#/components/schemas/ServedAccessManifestBundleWireResponse"
+            },
+            "description": "Signed manifest bundles keyed by manifest hash."
+          },
+          "omittedBundles": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1
+            },
+            "description": "Cited hashes left out because `knownCitations` declared them held."
+          },
+          "policyEvidenceByOrganization": {
+            "type": "object",
+            "propertyNames": {
+              "type": "string"
+            },
+            "additionalProperties": {
+              "$ref": "#/components/schemas/ProjectionPolicyEvidenceWireResponse"
+            },
+            "description": "Public principal policy evidence keyed by organization id."
+          },
+          "results": {
+            "type": "array",
+            "items": {
+              "anyOf": [
+                {
+                  "type": "object",
+                  "properties": {
+                    "documentId": {
+                      "type": "string"
+                    },
+                    "projection": {
+                      "$ref": "#/components/schemas/DocumentWriterProjectionBatchItemWire"
+                    }
+                  },
+                  "required": [
+                    "documentId",
+                    "projection"
+                  ],
+                  "additionalProperties": false
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "documentId": {
+                      "type": "string"
+                    },
+                    "failure": {
+                      "$ref": "#/components/schemas/DocumentWriterProjectionBatchFailure"
+                    }
+                  },
+                  "required": [
+                    "documentId",
+                    "failure"
+                  ],
+                  "additionalProperties": false
+                }
+              ]
+            },
+            "maxItems": 32,
+            "minItems": 1,
+            "description": "Per-document projection or failure in request order."
+          }
+        },
+        "required": [
+          "bundles",
+          "omittedBundles",
+          "policyEvidenceByOrganization",
+          "results"
+        ],
+        "additionalProperties": false,
+        "description": "Batched document writer projections sharing one `bundles` dictionary and per-organization `policyEvidenceByOrganization`."
       },
       "ReferencedPrincipalStateResponse": {
         "type": "object",
@@ -16493,6 +17209,116 @@
         ]
       }
     },
+    "/containers/writer-projections/query": {
+      "post": {
+        "operationId": "containers.writerProjections.query",
+        "summary": "Query container writer projections in batch",
+        "description": "Returns writer projections for up to 32 containers in one snapshot, sharing one manifest `bundles` dictionary and per-organization `policyEvidenceByOrganization`. When `includeMetadataDocument: true`, each readable container also includes the writer projection of the metadata document bound in its verified head manifest without re-walking the container path. Body `knownCitations` accepts up to 512 manifest and KEK-level digests and 64 organization directory digests. Per-container access or consistency errors report per item while sibling containers still resolve; a 202 asks the client to retry after policy history preparation.",
+        "tags": [
+          "Containers"
+        ],
+        "parameters": [],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/QueryContainerWriterProjectionsRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/QueryContainerWriterProjectionsWireResponse"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PrincipalHistoryPreparationResponse"
+                }
+              }
+            },
+            "description": "Accepted"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SessionFailureResponse"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "x-tearleads-runtime-refinements": [
+          {
+            "description": "containerIds must not repeat a container id",
+            "id": "request.container-writer-projection-query-unique-ids"
+          },
+          {
+            "description": "results must not repeat a containerId",
+            "id": "response.container-writer-projection-query-unique-ids"
+          },
+          {
+            "description": "containerKeks must contain exactly one entry for every manifest in path",
+            "id": "response.container-writer-projection-path-kek-count"
+          },
+          {
+            "description": "a container response keyring is null exactly for container key epoch 1",
+            "id": "response.organization-provisioning-container-keyring"
+          },
+          {
+            "description": "every cited manifest hash names one bundles entry, every bundles key equals its bundle's manifestHash, and every bundle is cited",
+            "id": "response.writer-projection-manifest-bundles"
+          }
+        ]
+      }
+    },
     "/containers/{containerId}/kek-log": {
       "get": {
         "operationId": "containers.kekLog.get",
@@ -17846,6 +18672,116 @@
           {
             "description": "a container response keyring is null exactly for container key epoch 1",
             "id": "response.organization-provisioning-container-keyring"
+          }
+        ]
+      }
+    },
+    "/documents/writer-projections/query": {
+      "post": {
+        "operationId": "documents.writerProjections.query",
+        "summary": "Query document writer projections in batch",
+        "description": "Returns writer projections for up to 32 documents in one snapshot, sharing one manifest `bundles` dictionary and per-organization `policyEvidenceByOrganization`. Body `knownCitations` accepts up to 512 manifest and KEK-level digests and 64 organization directory digests. Per-document access or consistency errors report per item while sibling documents still resolve; a vanished container is reported as 409, never 404, and a 202 asks the client to retry after policy history preparation.",
+        "tags": [
+          "Documents"
+        ],
+        "parameters": [],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/QueryDocumentWriterProjectionsRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/QueryDocumentWriterProjectionsWireResponse"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PrincipalHistoryPreparationResponse"
+                }
+              }
+            },
+            "description": "Accepted"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SessionFailureResponse"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "x-tearleads-runtime-refinements": [
+          {
+            "description": "documentIds must not repeat a document id",
+            "id": "request.document-writer-projection-query-unique-ids"
+          },
+          {
+            "description": "results must not repeat a documentId",
+            "id": "response.document-writer-projection-query-unique-ids"
+          },
+          {
+            "description": "containerKeks must contain exactly one entry for every manifest in path",
+            "id": "response.container-writer-projection-path-kek-count"
+          },
+          {
+            "description": "a container response keyring is null exactly for container key epoch 1",
+            "id": "response.organization-provisioning-container-keyring"
+          },
+          {
+            "description": "every cited manifest hash names one bundles entry, every bundles key equals its bundle's manifestHash, and every bundle is cited",
+            "id": "response.writer-projection-manifest-bundles"
           }
         ]
       }

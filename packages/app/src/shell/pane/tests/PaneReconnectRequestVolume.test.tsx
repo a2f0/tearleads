@@ -67,9 +67,9 @@ test("a settled pane reconnects with no pending local work", async () => {
   const requests = await measureWorkflowRequests({
     label: "reconnect without pending work",
     budget: {
-      // Measured 6 in every run, with and without CPU load: no ordering adds
+      // Measured 4 in every run, with and without CPU load: no ordering adds
       // a request, so there is no headroom.
-      total: 6,
+      total: 4,
       byRequest: {
         "POST /auth/ws-ticket": 1,
         "GET /organization-memberships": 1,
@@ -84,9 +84,9 @@ test("a settled pane reconnects with no pending local work", async () => {
         "GET /containers/:containerId/writer-projection": 0,
         // Each listed head is one this device's creates authored and cached.
         "GET /documents/:documentId/writer-projection": 0,
-        // The notes are not probed: the listing that follows the
-        // acknowledgement covers them. Both syncs read the self contact.
-        "POST /documents/:documentId/sync": 2,
+        // Unchanged documents (including self contact after #3515 retired
+        // pullSystemDocument) skip empty syncs on reconnect.
+        "POST /documents/:documentId/sync": 0,
       },
     },
     mutations: [],
@@ -167,8 +167,9 @@ test("reconnect discovers one folder created by a peer while disconnected", asyn
   const requests = await measureWorkflowRequests({
     label: "reconnect after peer folder create",
     budget: {
-      // Measured 11 in every run, with and without CPU load: no headroom.
-      total: 11,
+      // Measured 8 in every run, with no headroom: the new folder's container
+      // + metadata document projections resolve in one batched query.
+      total: 8,
       byRequest: {
         "POST /auth/ws-ticket": 1,
         "GET /organization-memberships": 1,
@@ -179,12 +180,12 @@ test("reconnect discovers one folder created by a peer while disconnected", asyn
         "GET /principals/organization/:organizationId/policy": 0,
         "GET /principals/group/:groupId/policy": 0,
         "GET /principals/history": 0,
-        // The folder the peer created.
-        "GET /containers/:containerId/writer-projection": 1,
-        // Only a head the peer authored is read.
-        "GET /documents/:documentId/writer-projection": 1,
-        // The self contact twice, and the new folder's metadata document.
-        "POST /documents/:documentId/sync": 3,
+        // The folder the peer created + its metadata document in one query.
+        "POST /containers/writer-projections/query": 1,
+        "GET /containers/:containerId/writer-projection": 0,
+        "GET /documents/:documentId/writer-projection": 0,
+        // Only the new folder's metadata document syncs.
+        "POST /documents/:documentId/sync": 1,
       },
     },
     mutations: [],

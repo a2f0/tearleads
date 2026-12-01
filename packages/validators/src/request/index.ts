@@ -210,3 +210,16 @@ export {
   type StripeWebhookRequest,
   StripeWebhookRequestSchema,
 } from "./stripeWebhook";
+export {
+  isQueryContainerWriterProjectionsRequest,
+  isQueryDocumentWriterProjectionsRequest,
+  type KnownProjectionCitationsRequest,
+  KnownProjectionCitationsRequestSchema,
+  MAX_WRITER_PROJECTION_BATCH_ITEMS,
+  MAX_WRITER_PROJECTION_KNOWN_DIRECTORY_HINTS,
+  MAX_WRITER_PROJECTION_KNOWN_MANIFEST_HINTS,
+  type QueryContainerWriterProjectionsRequest,
+  QueryContainerWriterProjectionsRequestSchema,
+  type QueryDocumentWriterProjectionsRequest,
+  QueryDocumentWriterProjectionsRequestSchema,
+} from "./writerProjectionQuery";

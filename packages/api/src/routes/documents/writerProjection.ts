@@ -1,8 +1,12 @@
 import {
   getDocumentWriterProjectionOperation,
   operationRoutePath,
+  queryDocumentWriterProjectionsOperation,
 } from "@tearleads/validators/operation";
-import type { DocumentWriterProjectionWireResponse } from "@tearleads/validators/response";
+import type {
+  DocumentWriterProjectionWireResponse,
+  QueryDocumentWriterProjectionsWireResponse,
+} from "@tearleads/validators/response";
 import { DOCUMENT_PROJECTION_ERROR_CODES } from "@tearleads/validators/response";
 import type { Context, MiddlewareHandler } from "hono";
 import { Hono } from "hono";
@@ -11,6 +15,7 @@ import { ContainerWriterProjectionError } from "../../services/containers/writer
 import {
   DocumentWriterProjectionError,
   getDocumentWriterProjection,
+  queryDocumentWriterProjections,
 } from "../../services/documents/writerProjection";
 import {
   PrincipalHistoryContinuation,
@@ -18,6 +23,7 @@ import {
 } from "../../services/principals/shared";
 import type { ApiServiceRuntime } from "../../services/runtime";
 import { headersValidator } from "../../validators/headers";
+import { jsonRequestValidator } from "../../validators/jsonRequest";
 import { pathParamsValidator } from "../../validators/pathParams";
 
 interface DocumentWriterProjectionRouteDeps {
@@ -90,6 +96,37 @@ export function createDocumentWriterProjectionRoute({
   runtime,
 }: DocumentWriterProjectionRouteDeps) {
   const route = new Hono<SessionEnv>();
+
+  route.on(
+    queryDocumentWriterProjectionsOperation.method,
+    operationRoutePath(queryDocumentWriterProjectionsOperation),
+    requireAuth,
+    jsonRequestValidator(queryDocumentWriterProjectionsOperation.body),
+    async (c) => {
+      const session = c.get("session");
+      c.header("Cache-Control", "no-store");
+      try {
+        return c.json<QueryDocumentWriterProjectionsWireResponse>(
+          await queryDocumentWriterProjections(runtime, {
+            ...c.req.valid("json"),
+            userId: session.userId,
+          }),
+        );
+      } catch (error) {
+        if (error instanceof PrincipalHistoryContinuation) {
+          return c.json(
+            {
+              code: error.code,
+              committed: false,
+              progressToken: error.progressToken,
+            },
+            202,
+          );
+        }
+        throw error;
+      }
+    },
+  );
 
   route.on(
     getDocumentWriterProjectionOperation.method,

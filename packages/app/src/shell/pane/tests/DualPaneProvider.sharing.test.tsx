@@ -62,16 +62,18 @@ const OWNER_GRANTED_ROOT_ATTACHMENT_REQUEST_BUDGET: ProxiedApiRequestBudget = {
   // Retain headroom for independently scheduled verification/recovery pulls.
   // See docs/sync/request-budgets.md; DUAL_PANE_REQUEST_PROFILE=1 prints phase,
   // byte and sync-intent data.
-  // Authored KEK citations and read-path policy warmers reduce total calls from
-  // 47 to 41-43 (104.4-105.1 KB sent, 321.9-324.4 KB received); keep headroom
-  // for when post-share settle finishes inside RECITE_SPACING_MS (250 ms) so
-  // the second descendant recitation lands after selectSharedRoot starts (+2
+  // Batched container/metadata projections, compact v2 grants, and read-path
+  // policy warmers reduce total calls from 47 to 34-36 (105.6-106.4 KB sent
+  // including body knownCitations, 299-303 KB received); keep headroom for
+  // when post-share settle finishes inside RECITE_SPACING_MS (250 ms) so the
+  // second descendant recitation lands after selectSharedRoot starts (+2
   // parent-lanes/query = +703 request bytes), plus an extra sync/projection.
-  total: 46,
-  bodyBytes: { request: 105_600, response: 345_000 },
+  total: 41,
+  bodyBytes: { request: 108_000, response: 325_000 },
   byRequest: {
     "GET /principals/history": 0,
-    "GET /documents/:documentId/writer-projection": 8,
+    "GET /documents/:documentId/writer-projection": 5,
+    "POST /documents/writer-projections/query": 3,
     "POST /documents/:documentId/sync": 12,
     // Batched discovery: one listing per reconciliation pass (measured 2).
     "POST /containers/documents/query": 3,
@@ -83,11 +85,10 @@ const OWNER_GRANTED_ROOT_ATTACHMENT_REQUEST_BUDGET: ProxiedApiRequestBudget = {
     "POST /containers/parent-lanes/query": 5,
     "GET /auth/user-identity/:userId": 0,
     "POST /auth/ws-ticket": 0,
-    // Includes classifying a newly visible root, fresh container info, and
-    // the lazy projection read after acknowledging a successful share.
-    // One more read authenticates the ordinary empty child's metadata binding
-    // on the receiving device (#2365 finding #15).
-    "GET /containers/:containerId/writer-projection": 7,
+    // Concurrent container + metadata projections batch onto POST .../query;
+    // singular GET handles isolated single-container reads.
+    "GET /containers/:containerId/writer-projection": 4,
+    "POST /containers/writer-projections/query": 3,
     "GET /documents/:documentId/attachments": 2,
     "GET /organizations/:organizationId/billing": 0,
     // None: the share's response carries the sharer's delta, which the

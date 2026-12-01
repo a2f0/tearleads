@@ -9,3 +9,4 @@ import "./schemaDescriptions/documents";
 import "./schemaDescriptions/organizations";
 import "./schemaDescriptions/root";
 import "./schemaDescriptions/twoFactor";
+import "./schemaDescriptions/writerProjectionQueries";

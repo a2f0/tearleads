@@ -192,6 +192,8 @@ export class ApiClient extends ApiClientAreas {
   getContainerWriterProjection = this.projections.getContainerWriterProjection;
   getContainerWriterProjectionResult =
     this.projections.getContainerWriterProjectionResult;
+  queryContainerWriterProjections =
+    this.projections.queryContainerWriterProjections;
   getDocumentWriterProjection = this.projections.getDocumentWriterProjection;
   getDocumentWriterProjectionResult =
     this.projections.getDocumentWriterProjectionResult;

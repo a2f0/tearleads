@@ -97,15 +97,21 @@ async function resolveAuthorizingContainerPaths(input: {
   return candidates.paths;
 }
 
-async function resolveDocumentWriterProjection(input: {
-  readonly documentManifest: AccessManifestBundleWireResponse;
+export async function resolveDocumentWriterProjectionWithoutPolicyEvidence(input: {
+  readonly authorizingContainerPathsOverride?:
+    | DocumentWriterProjectionResponse["authorizingContainerPaths"]
+    | undefined;
   readonly containerProjectionContext: ContainerWriterProjectionContext;
   readonly documentId: string;
+  readonly documentManifest: AccessManifestBundleWireResponse;
+  readonly expectedSingleLinkedContainerId?: string | undefined;
   readonly executor: DatabaseSession;
   readonly userId: string;
-}): Promise<DocumentWriterProjectionResponse> {
-  const { containerProjectionContext } = input;
-  const { documentManifest } = input;
+}): Promise<{
+  readonly organizationId: string;
+  readonly projection: Omit<DocumentWriterProjectionResponse, "policyEvidence">;
+}> {
+  const { containerProjectionContext, documentManifest } = input;
   let documentState: DocumentLinkSetManifestState;
   try {
     documentState = (
@@ -120,12 +126,21 @@ async function resolveDocumentWriterProjection(input: {
     }
     throw error;
   }
+  if (
+    input.expectedSingleLinkedContainerId !== undefined &&
+    (documentState.linkedContainerIds.length !== 1 ||
+      documentState.linkedContainerIds[0] !==
+        input.expectedSingleLinkedContainerId)
+  ) {
+    throw new DocumentWriterProjectionError(
+      "Container metadata document link set does not match its container",
+      409,
+    );
+  }
   let documentKekTargets: Awaited<
     ReturnType<typeof resolveCurrentDocumentKekTargets>
   >;
-  let authorizingContainerPaths: Awaited<
-    ReturnType<typeof resolveAuthorizingContainerPaths>
-  >;
+  let authorizingContainerPaths: DocumentWriterProjectionResponse["authorizingContainerPaths"];
   try {
     // Run sequentially: this projection always executes inside a transaction,
     // so both reads share one pinned connection. Issuing them concurrently
@@ -135,12 +150,14 @@ async function resolveDocumentWriterProjection(input: {
       input.executor,
       true,
     );
-    authorizingContainerPaths = await resolveAuthorizingContainerPaths({
-      containerIds: documentState.linkedContainerIds,
-      context: containerProjectionContext,
-      executor: input.executor,
-      userId: input.userId,
-    });
+    authorizingContainerPaths =
+      input.authorizingContainerPathsOverride ??
+      (await resolveAuthorizingContainerPaths({
+        containerIds: documentState.linkedContainerIds,
+        context: containerProjectionContext,
+        executor: input.executor,
+        userId: input.userId,
+      }));
   } catch (error) {
     if (error instanceof DocumentKekTargetError) {
       // The coded existence check above already ran, so a 404 here (e.g. a
@@ -166,27 +183,40 @@ async function resolveDocumentWriterProjection(input: {
     });
 
   return {
-    documentId: input.documentId,
-    documentManifest,
-    ...verificationMaterial,
-    documentKekTargets: toDocumentKekTargetsResponse(documentKekTargets),
-    contentKeyBundle: toContentKeyBundleResponse(
-      contentKeyBundle.bundle,
-      projectionError,
-    ),
-    // A bundle wrapped to superseded KEK targets is served, not suppressed:
-    // clients that span the rotation heal it by re-wrapping the content key
-    // (a 409 here would deny them the current targets they need to do so).
-    ...(contentKeyBundle.stale ? { contentKeyBundleStale: true as const } : {}),
-    authorizingContainerPaths,
-    policyEvidence: await loadDocumentProjectionPolicyEvidence({
-      executor: input.executor,
-      organizationId: documentState.organizationId,
+    organizationId: documentState.organizationId,
+    projection: {
       documentId: input.documentId,
-      userId: input.userId,
       documentManifest,
       ...verificationMaterial,
+      documentKekTargets: toDocumentKekTargetsResponse(documentKekTargets),
+      contentKeyBundle: toContentKeyBundleResponse(
+        contentKeyBundle.bundle,
+        projectionError,
+      ),
+      ...(contentKeyBundle.stale
+        ? { contentKeyBundleStale: true as const }
+        : {}),
       authorizingContainerPaths,
+    },
+  };
+}
+
+async function resolveDocumentWriterProjection(input: {
+  readonly documentManifest: AccessManifestBundleWireResponse;
+  readonly containerProjectionContext: ContainerWriterProjectionContext;
+  readonly documentId: string;
+  readonly executor: DatabaseSession;
+  readonly userId: string;
+}): Promise<DocumentWriterProjectionResponse> {
+  const { organizationId, projection } =
+    await resolveDocumentWriterProjectionWithoutPolicyEvidence(input);
+  return {
+    ...projection,
+    policyEvidence: await loadDocumentProjectionPolicyEvidence({
+      executor: input.executor,
+      organizationId,
+      userId: input.userId,
+      ...projection,
     }),
   };
 }

@@ -1,3 +1,4 @@
+import { KeyingVerificationError } from "@tearleads/crypto";
 import type { ContainerSystemSlot } from "@tearleads/validators/containerSystemSlot";
 import type { ContainerWriterProjectionResponse } from "@tearleads/validators/response";
 import type { ProjectionUserKeyResolver } from "../../../../data/keyingProjectionVerification";
@@ -86,14 +87,17 @@ async function buildPlans(input: ContainerWithMetadataPlanInput) {
   return { containerPlan, childProjection, metadataDocumentPlan };
 }
 
-/** Refresh stale history evidence once, strictly before submitting the write. */
+/** Refresh stale cached parent or history evidence once before submitting. */
 export async function buildContainerWithMetadataPlans(
   input: ContainerWithMetadataPlanInput,
 ) {
   try {
     return await buildPlans(input);
   } catch (error) {
-    if (!(error instanceof ProjectionDependencyUnavailableError)) throw error;
+    const isStaleCachedParent =
+      error instanceof ProjectionDependencyUnavailableError ||
+      (error instanceof KeyingVerificationError && error.code === "rollback");
+    if (!isStaleCachedParent) throw error;
   }
   if (input.stillCurrent?.() === false) return null;
   const { apiClient } = input.runtime;

@@ -6,6 +6,7 @@ import type { HttpMethod, RequestFailure, RequestResultOptions } from "./types";
 /** Keep continuations within their authentication context without hiding commit uncertainty. */
 export class PrincipalHistoryRequestContext {
   readonly options: RequestResultOptions;
+  readonly readOnly: boolean;
   private submitted = false;
   private renewedRead = false;
   private restartedRead = false;
@@ -26,13 +27,15 @@ export class PrincipalHistoryRequestContext {
     private readonly identity = PrincipalHistoryRequestContext.captureIdentity(
       runtime,
     ),
+    readOnly = method === "GET",
   ) {
+    this.readOnly = readOnly;
     this.options = {
       ...options,
       retryOnSessionExpired:
         options?.retryOnSessionExpired === false ? false : "renew-only",
       onSessionRenewed: () => {
-        if (method === "GET" && !options?.signal?.aborted) {
+        if (this.readOnly && !options?.signal?.aborted) {
           this.renewedRead = true;
         }
       },
@@ -51,6 +54,7 @@ export class PrincipalHistoryRequestContext {
       this.path,
       options,
       this.identity,
+      this.readOnly,
     );
   }
 
@@ -80,7 +84,7 @@ export class PrincipalHistoryRequestContext {
   }
 
   beforeRequest(): void {
-    this.submitted = this.method !== "GET";
+    this.submitted = !this.readOnly;
   }
 
   afterPreparation(): void {
@@ -123,9 +127,7 @@ export class PrincipalHistoryRequestContext {
       options: {
         ...this.options,
         reportErrors:
-          timedOut &&
-          this.method === "GET" &&
-          this.options.reportErrors !== false,
+          timedOut && this.readOnly && this.options.reportErrors !== false,
       },
       path: this.path,
       status: null,

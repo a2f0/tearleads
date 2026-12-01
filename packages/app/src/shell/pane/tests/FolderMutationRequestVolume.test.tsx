@@ -362,17 +362,18 @@ test("folder creation, document linking, unlinking and trash have separate reque
       });
     },
     budget: {
-      // Subtree interest, authored KEK citations, and read-path policy warmers
-      // keep restoring the folder to root to 6 calls (down from 11; 15.8 KB
-      // sent, 13.7 KB received).
-      total: 6,
-      bodyBytes: { request: 16_400, response: 15_500 },
+      // Subtree interest, batched container writer projections, and read-path
+      // policy warmers keep restoring the folder to root to 5 calls (down from
+      // 11; 17.8 KB sent including body knownCitations, 9.5 KB received).
+      total: 5,
+      bodyBytes: { request: 18_500, response: 11_000 },
       byRequest: {
         "GET /principals/organization/:organizationId/policy": 1,
         "GET /principals/group/:groupId/policy": 0,
         "GET /principals/history": 0,
         "POST /containers/documents/query": 0,
-        "GET /containers/:containerId/writer-projection": 2,
+        "GET /containers/:containerId/writer-projection": 0,
+        "POST /containers/writer-projections/query": 1,
         "GET /documents/:documentId/writer-projection": 1,
         "GET /organizations/:organizationId/read-model": 0,
         "POST /containers/:containerId/move": 1,

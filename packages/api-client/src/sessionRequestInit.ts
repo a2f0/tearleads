@@ -4,6 +4,8 @@ import {
   getDocumentWriterProjectionOperation,
   type HttpOperation,
   logoutOperation,
+  queryContainerWriterProjectionsOperation,
+  queryDocumentWriterProjectionsOperation,
   verifyOperation,
 } from "@tearleads/validators/operation";
 import type { ApiRequestInstrumentation } from "./apiRequestMetrics";
@@ -43,6 +45,8 @@ export function sessionRequestInit(
 
 const verificationLimits = new Map<HttpOperation, MetadataLimit>([
   [getDocumentWriterProjectionOperation, "writer-projection"],
+  [queryContainerWriterProjectionsOperation, "writer-projection"],
+  [queryDocumentWriterProjectionsOperation, "writer-projection"],
   [documentSyncOperation, "document-sync"],
   [getBlobBytesOperation, "errors"],
   [verifyOperation, "all"],

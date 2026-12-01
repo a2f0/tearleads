@@ -40,12 +40,38 @@ function activeHttpSink():
   };
 }
 
-function countKnownManifests(header: string | null): number {
-  if (!header) return 0;
-  return header
-    .split(",")
-    .map((item) => item.trim())
-    .filter((item) => item.length > 0).length;
+function countKnownCitationsInBody(requestBody: string): number {
+  try {
+    const parsed: unknown = JSON.parse(requestBody);
+    const known =
+      typeof parsed === "object" && parsed !== null
+        ? Reflect.get(parsed, "knownCitations")
+        : null;
+    if (typeof known !== "object" || known === null) return 0;
+    let count = 0;
+    for (const key of ["manifests", "kekLevels", "directories"]) {
+      const list = Reflect.get(known, key);
+      if (Array.isArray(list)) count += list.length;
+    }
+    return count;
+  } catch {
+    return 0;
+  }
+}
+
+function countKnownManifests(
+  header: string | null,
+  requestBody: string | null,
+): number {
+  const fromHeader = header
+    ? header
+        .split(",")
+        .map((item) => item.trim())
+        .filter((item) => item.length > 0).length
+    : 0;
+  return (
+    fromHeader + (requestBody ? countKnownCitationsInBody(requestBody) : 0)
+  );
 }
 
 function isUncompressedJson(headers: Headers): boolean {
@@ -84,6 +110,7 @@ async function serve(
       durationMs,
       knownManifestsCount: countKnownManifests(
         request.headers.get("x-known-manifests"),
+        requestBody,
       ),
       method: request.method,
       requestBody,

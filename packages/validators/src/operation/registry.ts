@@ -141,6 +141,8 @@ import {
 import {
   getContainerWriterProjectionOperation,
   getDocumentWriterProjectionOperation,
+  queryContainerWriterProjectionsOperation,
+  queryDocumentWriterProjectionsOperation,
 } from "./writerProjections";
 
 // Name each imported operation type instead of expanding every Zod schema in
@@ -198,6 +200,8 @@ export const protocolOperations: readonly [
   typeof shareContainerOperation,
   typeof getContainerWriterProjectionOperation,
   typeof getDocumentWriterProjectionOperation,
+  typeof queryContainerWriterProjectionsOperation,
+  typeof queryDocumentWriterProjectionsOperation,
   typeof createOrganizationOperation,
   typeof getOrganizationBillingOperation,
   typeof getOrganizationBillingHistoryOperation,
@@ -299,6 +303,8 @@ export const protocolOperations: readonly [
   shareContainerOperation,
   getContainerWriterProjectionOperation,
   getDocumentWriterProjectionOperation,
+  queryContainerWriterProjectionsOperation,
+  queryDocumentWriterProjectionsOperation,
   createOrganizationOperation,
   getOrganizationBillingOperation,
   getOrganizationBillingHistoryOperation,

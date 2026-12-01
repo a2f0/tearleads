@@ -741,6 +741,26 @@ export type paths = {
         patch?: never;
         trace?: never;
     };
+    "/containers/writer-projections/query": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Query container writer projections in batch
+         * @description Returns writer projections for up to 32 containers in one snapshot, sharing one manifest `bundles` dictionary and per-organization `policyEvidenceByOrganization`. When `includeMetadataDocument: true`, each readable container also includes the writer projection of the metadata document bound in its verified head manifest without re-walking the container path. Body `knownCitations` accepts up to 512 manifest and KEK-level digests and 64 organization directory digests. Per-container access or consistency errors report per item while sibling containers still resolve; a 202 asks the client to retry after policy history preparation.
+         */
+        post: operations["containers.writerProjections.query"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/documents": {
         parameters: {
             query?: never;
@@ -1023,6 +1043,26 @@ export type paths = {
         get: operations["documents.writerProjection.get"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/documents/writer-projections/query": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Query document writer projections in batch
+         * @description Returns writer projections for up to 32 documents in one snapshot, sharing one manifest `bundles` dictionary and per-organization `policyEvidenceByOrganization`. Body `knownCitations` accepts up to 512 manifest and KEK-level digests and 64 organization directory digests. Per-document access or consistency errors report per item while sibling documents still resolve; a vanished container is reported as 409, never 404, and a 202 asks the client to retry after policy history preparation.
+         */
+        post: operations["documents.writerProjections.query"];
         delete?: never;
         options?: never;
         head?: never;
@@ -2373,6 +2413,20 @@ export type components = {
         };
         /** @description A list of authorizing container paths, each a root-to-leaf chain of container manifest citations. */
         ContainerManifestRefArrayArray: components["schemas"]["ContainerManifestRef"][][];
+        /** @description Compact metadata document writer projection sharing its container's keying path, bundle dictionary, and organization policy evidence. */
+        ContainerMetadataDocumentProjectionWire: {
+            contentKeyBundle: components["schemas"]["DocumentContentKeyBundleResponse"];
+            /** @constant */
+            contentKeyBundleStale?: true;
+            documentContainerManifestHistory: string[];
+            documentId: string;
+            documentKekTargets: components["schemas"]["DocumentKekTargetsResponse"];
+            documentManifest: string;
+            documentManifestContainerPaths: string[][];
+            documentManifestHistory: string[];
+        } & {
+            [key: string]: unknown;
+        };
         /** @description A machine-readable reason a container mutation was refused, which tells the client whether to replan, adopt, or stop. */
         ContainerMutationErrorCode: ("container_ancestor_rekeys_required" | "container_descendant_rekeys_required" | "container_descendant_rekeys_inaccessible" | "container_manifest_already_exists" | "container_path_too_deep" | "container_mutation_state_stale") | components["schemas"]["DocumentMutationErrorCode"];
         /** @description A refused container mutation: a coded conflict, or a stale principal policy with the current heads. */
@@ -2655,6 +2709,14 @@ export type components = {
             updatedAt: string;
         } & {
             [key: string]: unknown;
+        };
+        /** @description Per-container access or consistency failure inside a batched writer-projection response. */
+        ContainerWriterProjectionBatchFailure: {
+            /** @enum {string} */
+            code?: "container_not_found" | "container_projection_state_invalid";
+            error: string;
+            /** @enum {number} */
+            status: 403 | 404 | 409;
         };
         /** @description The API's stored state for the projection failed its own consistency checks. */
         ContainerWriterProjectionErrorResponse: {
@@ -3395,6 +3457,57 @@ export type components = {
         } & {
             [key: string]: unknown;
         };
+        /** @description Per-document access or consistency failure inside a batched writer-projection response. */
+        DocumentWriterProjectionBatchFailure: {
+            code?: ("document_projection_container_conflict" | "document_projection_container_unavailable" | "document_projection_content_key_bundle_missing" | "document_projection_head_missing" | "document_projection_kek_targets_unavailable" | "document_projection_state_invalid") | "document_not_found";
+            error: string;
+            /** @enum {number} */
+            status: 403 | 404 | 409;
+        };
+        /** @description One document writer projection inside a batch, sharing the batch's `bundles` dictionary and per-organization policy evidence. */
+        DocumentWriterProjectionBatchItemWire: {
+            authorizingContainerPaths: ({
+                containerId: string;
+                containerKeks: (components["schemas"]["CitedContainerKekLevel"] | ({
+                    accessManifestHash: string;
+                    containerId: string;
+                    containerKeyEpoch: number;
+                    containerKeyEpochId: string;
+                    containerManifestHistory: string[];
+                    keyEpoch: {
+                        [key: string]: unknown;
+                    };
+                    keyEpochHash: string;
+                    keyring: components["schemas"]["ContainerKekKeyringWireRecord"] | null;
+                    keyTargetHash: string;
+                    parentContainerKeyEpochId: string | null;
+                    recipientTargets: {
+                        [key: string]: unknown;
+                    }[];
+                    wraps: {
+                        [key: string]: unknown;
+                    }[];
+                } & {
+                    [key: string]: unknown;
+                }))[];
+                organizationId: string;
+                path: string[];
+            } & {
+                [key: string]: unknown;
+            })[];
+            contentKeyBundle: components["schemas"]["DocumentContentKeyBundleResponse"];
+            /** @constant */
+            contentKeyBundleStale?: true;
+            documentContainerManifestHistory: string[];
+            documentId: string;
+            documentKekTargets: components["schemas"]["DocumentKekTargetsResponse"];
+            documentManifest: string;
+            documentManifestContainerPaths: string[][];
+            documentManifestHistory: string[];
+            organizationId: string;
+        } & {
+            [key: string]: unknown;
+        };
         /** @description A refused document writer projection; a missing container is reported as a conflict, never as the document's absence. */
         DocumentWriterProjectionErrorResponse: {
             code: ("document_projection_container_conflict" | "document_projection_container_unavailable" | "document_projection_content_key_bundle_missing" | "document_projection_head_missing" | "document_projection_kek_targets_unavailable" | "document_projection_state_invalid") | ("document_sync_conflict" | "document_sync_state_stale" | "document_sync_update_id_conflict");
@@ -3500,6 +3613,15 @@ export type components = {
             uploadId: string;
         } & {
             [key: string]: unknown;
+        };
+        /** @description Verified digests the device already holds locally so the projection response can cite them without redelivering their bytes. */
+        KnownProjectionCitationsRequest: {
+            /** @description Signed organization state hashes whose directory payloads the device holds. */
+            directories?: string[];
+            /** @description Domain-separated digests of container KEK wire levels the device holds. */
+            kekLevels?: string[];
+            /** @description SHA-256 hashes of access-manifest bundles the device holds. */
+            manifests?: string[];
         };
         /** @description Up to 32 container lanes to list documents for, each with its own watermark, page size (500 rows in total), and optional `headsOnly` mode. */
         ListContainerDocumentLanesRequest: {
@@ -4702,6 +4824,94 @@ export type components = {
             };
         } & {
             [key: string]: unknown;
+        };
+        /** @description Batch request for up to 32 container writer projections, optionally including each container's bound metadata document projection. */
+        QueryContainerWriterProjectionsRequest: {
+            /** @description Unique container ids to resolve. */
+            containerIds: string[];
+            /** @description When true, resolves each readable container's verified metadata document projection in the same batch. */
+            includeMetadataDocument?: boolean;
+            /** @description Held digests omitted from the response. */
+            knownCitations?: components["schemas"]["KnownProjectionCitationsRequest"];
+        };
+        /** @description Batched container writer projections sharing one `bundles` dictionary and per-organization `policyEvidenceByOrganization`. */
+        QueryContainerWriterProjectionsWireResponse: {
+            /** @description Signed manifest bundles keyed by manifest hash. */
+            bundles: {
+                [key: string]: components["schemas"]["ServedAccessManifestBundleWireResponse"];
+            };
+            /** @description Cited hashes left out because `knownCitations` declared them held. */
+            omittedBundles: string[];
+            /** @description Public principal policy evidence keyed by organization id. */
+            policyEvidenceByOrganization: {
+                [key: string]: components["schemas"]["ProjectionPolicyEvidenceWireResponse"];
+            };
+            /** @description Per-container projection or failure in request order. */
+            results: ({
+                containerId: string;
+                metadataDocument?: components["schemas"]["ContainerMetadataDocumentProjectionWire"];
+                metadataDocumentFailure?: components["schemas"]["DocumentWriterProjectionBatchFailure"];
+                projection: {
+                    containerId: string;
+                    containerKeks: (components["schemas"]["CitedContainerKekLevel"] | ({
+                        accessManifestHash: string;
+                        containerId: string;
+                        containerKeyEpoch: number;
+                        containerKeyEpochId: string;
+                        containerManifestHistory: string[];
+                        keyEpoch: {
+                            [key: string]: unknown;
+                        };
+                        keyEpochHash: string;
+                        keyring: components["schemas"]["ContainerKekKeyringWireRecord"] | null;
+                        keyTargetHash: string;
+                        parentContainerKeyEpochId: string | null;
+                        recipientTargets: {
+                            [key: string]: unknown;
+                        }[];
+                        wraps: {
+                            [key: string]: unknown;
+                        }[];
+                    } & {
+                        [key: string]: unknown;
+                    }))[];
+                    organizationId: string;
+                    path: string[];
+                } & {
+                    [key: string]: unknown;
+                };
+            } | {
+                containerId: string;
+                failure: components["schemas"]["ContainerWriterProjectionBatchFailure"];
+            })[];
+        };
+        /** @description Batch request for up to 32 document writer projections. */
+        QueryDocumentWriterProjectionsRequest: {
+            /** @description Unique document ids to resolve. */
+            documentIds: string[];
+            /** @description Held digests omitted from the response. */
+            knownCitations?: components["schemas"]["KnownProjectionCitationsRequest"];
+        };
+        /** @description Batched document writer projections sharing one `bundles` dictionary and per-organization `policyEvidenceByOrganization`. */
+        QueryDocumentWriterProjectionsWireResponse: {
+            /** @description Signed manifest bundles keyed by manifest hash. */
+            bundles: {
+                [key: string]: components["schemas"]["ServedAccessManifestBundleWireResponse"];
+            };
+            /** @description Cited hashes left out because `knownCitations` declared them held. */
+            omittedBundles: string[];
+            /** @description Public principal policy evidence keyed by organization id. */
+            policyEvidenceByOrganization: {
+                [key: string]: components["schemas"]["ProjectionPolicyEvidenceWireResponse"];
+            };
+            /** @description Per-document projection or failure in request order. */
+            results: ({
+                documentId: string;
+                projection: components["schemas"]["DocumentWriterProjectionBatchItemWire"];
+            } | {
+                documentId: string;
+                failure: components["schemas"]["DocumentWriterProjectionBatchFailure"];
+            })[];
         };
         /** @description Identifies one principal policy head by version, state hash, and key epoch. */
         ReferencedPrincipalStateResponse: {
@@ -8597,6 +8807,75 @@ export interface operations {
             };
         };
     };
+    "containers.writerProjections.query": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["QueryContainerWriterProjectionsRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["QueryContainerWriterProjectionsWireResponse"];
+                };
+            };
+            /** @description Accepted */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PrincipalHistoryPreparationResponse"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SessionFailureResponse"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
     "documents.create": {
         parameters: {
             query?: never;
@@ -10170,6 +10449,75 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["DocumentWriterProjectionErrorResponse"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    "documents.writerProjections.query": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["QueryDocumentWriterProjectionsRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["QueryDocumentWriterProjectionsWireResponse"];
+                };
+            };
+            /** @description Accepted */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PrincipalHistoryPreparationResponse"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SessionFailureResponse"];
                 };
             };
             /** @description Internal Server Error */

@@ -388,4 +388,10 @@ export {
   getDocumentWriterProjectionOperation,
   isGetContainerWriterProjectionOperationResponse,
   isGetDocumentWriterProjectionOperationResponse,
+  isQueryContainerWriterProjectionsOperationRequest,
+  isQueryContainerWriterProjectionsOperationResponse,
+  isQueryDocumentWriterProjectionsOperationRequest,
+  isQueryDocumentWriterProjectionsOperationResponse,
+  queryContainerWriterProjectionsOperation,
+  queryDocumentWriterProjectionsOperation,
 } from "./writerProjections";
