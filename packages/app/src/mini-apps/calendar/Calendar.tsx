@@ -5,6 +5,7 @@ import {
 import {
   type KeyboardEvent as ReactKeyboardEvent,
   useCallback,
+  useEffect,
   useMemo,
 } from "react";
 import {
@@ -14,6 +15,12 @@ import {
 } from "../../components/mini-app/MiniAppLayout";
 import { useTearleadsRuntime } from "../../providers/sdk/TearleadsProvider";
 import { SystemBootstrapGate } from "../shared/gates/SystemBootstrapGate";
+import {
+  CalendarContextMenuLayer,
+  type CalendarContextMenuState,
+  type CalendarDateContextMenuHandler,
+  useCalendarContextMenu,
+} from "./context-menu/CalendarContextMenu";
 import { useCalendarChromeActions } from "./hooks/useCalendarChromeActions";
 import {
   type CalendarController,
@@ -45,6 +52,7 @@ function isEditableKeyboardTarget(target: EventTarget | null): boolean {
 
 function useCalendarKeyDownHandler(params: {
   readonly anchorDate: string;
+  readonly contextMenuOpen: boolean;
   readonly dispatchModal: CalendarController["dispatchModal"];
   readonly goToday: CalendarController["goToday"];
   readonly hasWritableCalendar: boolean;
@@ -53,6 +61,7 @@ function useCalendarKeyDownHandler(params: {
 }) {
   const {
     anchorDate,
+    contextMenuOpen,
     dispatchModal,
     goToday,
     hasWritableCalendar,
@@ -63,6 +72,7 @@ function useCalendarKeyDownHandler(params: {
     (event: ReactKeyboardEvent<HTMLElement>) => {
       if (
         modalStatus !== "closed" ||
+        contextMenuOpen ||
         event.defaultPrevented ||
         event.metaKey ||
         event.ctrlKey ||
@@ -96,6 +106,7 @@ function useCalendarKeyDownHandler(params: {
     },
     [
       anchorDate,
+      contextMenuOpen,
       dispatchModal,
       goToday,
       hasWritableCalendar,
@@ -148,9 +159,11 @@ function CalendarStatusBanner({
 function CalendarActiveView(params: {
   readonly controller: CalendarController;
   readonly hasWritableCalendar: boolean;
+  readonly onDateContextMenu: CalendarDateContextMenuHandler;
   readonly onOpenEntry: (entry: CalendarRenderedOccurrence) => void;
 }) {
-  const { controller, hasWritableCalendar, onOpenEntry } = params;
+  const { controller, hasWritableCalendar, onDateContextMenu, onOpenEntry } =
+    params;
   const { anchorDate, entriesByDay, preferences, todayIso, visibleRange } =
     controller;
   const weekDays = useMemo(
@@ -168,6 +181,7 @@ function CalendarActiveView(params: {
           onCreateAtDate={(dateIso) =>
             controller.dispatchModal({ dateIso, type: "open-create-event" })
           }
+          onDateContextMenu={onDateContextMenu}
           onOpenDay={(dateIso) => {
             controller.selectDate(dateIso);
             controller.setView("day");
@@ -191,6 +205,7 @@ function CalendarActiveView(params: {
               type: "open-create-event",
             })
           }
+          onDateContextMenu={onDateContextMenu}
           onOpenDay={(dateIso) => {
             controller.selectDate(dateIso);
             controller.setView("day");
@@ -213,6 +228,7 @@ function CalendarActiveView(params: {
               type: "open-create-event",
             })
           }
+          onDateContextMenu={onDateContextMenu}
           onOpenEntry={onOpenEntry}
           todayIso={todayIso}
         />
@@ -221,6 +237,7 @@ function CalendarActiveView(params: {
       return (
         <CalendarAgendaView
           entriesByDay={entriesByDay}
+          onDateContextMenu={onDateContextMenu}
           onOpenEntry={onOpenEntry}
           rangeEnd={visibleRange.rangeEnd}
           rangeStart={visibleRange.rangeStart}
@@ -235,8 +252,10 @@ function useCalendarSidebarSync(params: {
   readonly canCreateCalendar: boolean;
   readonly controller: CalendarController;
   readonly onCreateCalendar: () => void;
+  readonly onDateContextMenu: CalendarDateContextMenuHandler;
 }) {
-  const { canCreateCalendar, controller, onCreateCalendar } = params;
+  const { canCreateCalendar, controller, onCreateCalendar, onDateContextMenu } =
+    params;
   const {
     anchorDate,
     dispatchModal,
@@ -265,6 +284,7 @@ function useCalendarSidebarSync(params: {
         hiddenCalendarSet={hiddenCalendarSet}
         myCalendars={myCalendars}
         onCreateCalendar={onCreateCalendar}
+        onDateContextMenu={onDateContextMenu}
         onEditCalendar={handleEditCalendar}
         onSelectDate={selectDate}
         onSetWeekStartsOn={setWeekStartsOn}
@@ -283,6 +303,7 @@ function useCalendarSidebarSync(params: {
       hiddenCalendarSet,
       myCalendars,
       onCreateCalendar,
+      onDateContextMenu,
       overlays,
       selectDate,
       setWeekStartsOn,
@@ -301,29 +322,86 @@ function useCalendarSidebarSync(params: {
   });
 }
 
+function CalendarOverlays(params: {
+  readonly canCreateCalendar: boolean;
+  readonly closeContextMenu: () => void;
+  readonly contextMenu: CalendarContextMenuState | null;
+  readonly controller: CalendarController;
+  readonly hasWritableCalendar: boolean;
+  readonly onCreateCalendar: () => void;
+  readonly onCreateEventAt: (dateIso: string, startTime: string | null) => void;
+}) {
+  const {
+    canCreateCalendar,
+    closeContextMenu,
+    contextMenu,
+    controller,
+    hasWritableCalendar,
+    onCreateCalendar,
+    onCreateEventAt,
+  } = params;
+  const { dispatchModal, modal, nextModalOpId, revealCalendar } = controller;
+
+  return (
+    <>
+      <CalendarContextMenuLayer
+        canCreateCalendar={canCreateCalendar}
+        closeContextMenu={closeContextMenu}
+        contextMenu={modal.status === "closed" ? contextMenu : null}
+        hasWritableCalendar={hasWritableCalendar}
+        onCreateCalendar={onCreateCalendar}
+        onCreateEvent={onCreateEventAt}
+      />
+      <CalendarEventModalHost
+        dispatchModal={dispatchModal}
+        hiddenCalendarSet={controller.hiddenCalendarSet}
+        modal={modal}
+        nextModalOpId={nextModalOpId}
+        onOpenInExplorer={controller.openDocumentInExplorer}
+        onRevealCalendar={revealCalendar}
+        writableCalendars={controller.writableCalendars}
+      />
+      <CalendarManageModalHost
+        defaultFolderId={controller.defaultFolderId}
+        dispatchModal={dispatchModal}
+        folderOptions={controller.writableFolderOptions}
+        modal={modal}
+        nextModalOpId={nextModalOpId}
+        onOpenInExplorer={controller.openDocumentInExplorer}
+      />
+    </>
+  );
+}
+
 function CalendarContent() {
   const controller = useCalendarController();
-  const {
-    anchorDate,
-    dispatchModal,
-    goToday,
-    modal,
-    nextModalOpId,
-    revealCalendar,
-    setView,
-    sourcesByLocalId,
-  } = controller;
+  const { anchorDate, dispatchModal, goToday, modal, setView } = controller;
+  const { sourcesByLocalId } = controller;
   const hasWritableCalendar = controller.writableCalendars.length > 0;
   const canCreateCalendar = controller.writableFolderOptions.length > 0;
+  const modalOpen = modal.status !== "closed";
+  const { closeContextMenu, contextMenu, handleDateContextMenu } =
+    useCalendarContextMenu();
 
+  useEffect(() => {
+    if (modalOpen) {
+      closeContextMenu();
+    }
+  }, [closeContextMenu, modalOpen]);
+
+  const openCreateEventAt = useCallback(
+    (dateIso: string, startTime: string | null = null) => {
+      if (!hasWritableCalendar) return;
+      dispatchModal({ dateIso, startTime, type: "open-create-event" });
+    },
+    [dispatchModal, hasWritableCalendar],
+  );
   const openCreateEvent = useCallback(() => {
-    dispatchModal({ dateIso: anchorDate, type: "open-create-event" });
-  }, [anchorDate, dispatchModal]);
-
+    openCreateEventAt(anchorDate);
+  }, [anchorDate, openCreateEventAt]);
   const openCreateCalendar = useCallback(() => {
     dispatchModal({ type: "open-create-calendar" });
   }, [dispatchModal]);
-
   const openEntry = useCallback(
     (entry: CalendarRenderedOccurrence) => {
       const { item, occurrenceDate } = entry.occurrence;
@@ -336,12 +414,13 @@ function CalendarContent() {
   useCalendarChromeActions({
     canCreateCalendar,
     hasWritableCalendar,
-    modalOpen: modal.status !== "closed",
+    modalOpen,
     onCreateCalendar: openCreateCalendar,
     onCreateEvent: openCreateEvent,
   });
   const handleKeyDown = useCalendarKeyDownHandler({
     anchorDate,
+    contextMenuOpen: !modalOpen && contextMenu !== null,
     dispatchModal,
     goToday,
     hasWritableCalendar,
@@ -352,6 +431,7 @@ function CalendarContent() {
     canCreateCalendar,
     controller,
     onCreateCalendar: openCreateCalendar,
+    onDateContextMenu: handleDateContextMenu,
   });
 
   return (
@@ -374,25 +454,18 @@ function CalendarContent() {
         <CalendarActiveView
           controller={controller}
           hasWritableCalendar={hasWritableCalendar}
+          onDateContextMenu={handleDateContextMenu}
           onOpenEntry={openEntry}
         />
       </MiniAppPanel>
-      <CalendarEventModalHost
-        dispatchModal={dispatchModal}
-        hiddenCalendarSet={controller.hiddenCalendarSet}
-        modal={controller.modal}
-        nextModalOpId={nextModalOpId}
-        onOpenInExplorer={controller.openDocumentInExplorer}
-        onRevealCalendar={revealCalendar}
-        writableCalendars={controller.writableCalendars}
-      />
-      <CalendarManageModalHost
-        defaultFolderId={controller.defaultFolderId}
-        dispatchModal={dispatchModal}
-        folderOptions={controller.writableFolderOptions}
-        modal={controller.modal}
-        nextModalOpId={nextModalOpId}
-        onOpenInExplorer={controller.openDocumentInExplorer}
+      <CalendarOverlays
+        canCreateCalendar={canCreateCalendar}
+        closeContextMenu={closeContextMenu}
+        contextMenu={contextMenu}
+        controller={controller}
+        hasWritableCalendar={hasWritableCalendar}
+        onCreateCalendar={openCreateCalendar}
+        onCreateEventAt={openCreateEventAt}
       />
     </MiniAppRoot>
   );

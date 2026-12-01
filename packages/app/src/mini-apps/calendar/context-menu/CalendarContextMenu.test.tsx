@@ -1,0 +1,448 @@
+import { afterEach, expect, test } from "bun:test";
+import type { CalendarItemRow, CalendarSourceRow } from "@tearleads/client-sdk";
+import { cleanup, fireEvent, render, within } from "@testing-library/react";
+import { useState } from "react";
+import { CALENDAR_LABELS } from "../labels";
+import type { CalendarRenderedOccurrence } from "../model/calendarViewModel";
+import { CalendarMiniMonth } from "../sidebar/CalendarMiniMonth";
+import { CalendarAgendaView } from "../views/CalendarAgendaView";
+import { CalendarMonthView } from "../views/CalendarMonthView";
+import { CalendarTimeGrid } from "../views/CalendarTimeGrid";
+import {
+  CalendarContextMenuLayer,
+  type CalendarContextMenuState,
+  useCalendarContextMenu,
+} from "./CalendarContextMenu";
+
+afterEach(() => cleanup());
+
+function CalendarContextMenuLayerHarness(params: {
+  readonly canCreateCalendar?: boolean;
+  readonly contextMenu: CalendarContextMenuState;
+  readonly hasWritableCalendar?: boolean;
+  readonly onCreateCalendar?: () => void;
+  readonly onCreateEvent?: (dateIso: string, startTime: string | null) => void;
+}) {
+  const [contextMenu, setContextMenu] =
+    useState<CalendarContextMenuState | null>(params.contextMenu);
+
+  return (
+    <CalendarContextMenuLayer
+      canCreateCalendar={params.canCreateCalendar ?? true}
+      closeContextMenu={() => setContextMenu(null)}
+      contextMenu={contextMenu}
+      hasWritableCalendar={params.hasWritableCalendar ?? true}
+      onCreateCalendar={params.onCreateCalendar ?? (() => undefined)}
+      onCreateEvent={params.onCreateEvent ?? (() => undefined)}
+    />
+  );
+}
+
+const SAMPLE_SOURCE: CalendarSourceRow = {
+  canWrite: true,
+  color: "blue",
+  containerId: "root-1",
+  containerName: "/",
+  description: null,
+  documentId: null,
+  linkedContainerCount: 1,
+  localId: "cal-1",
+  organizationId: "org-1",
+  timeZone: null,
+  title: "Personal",
+  updatedAt: "2026-12-01T00:00:00.000Z",
+};
+
+const SAMPLE_OCCURRENCE: CalendarRenderedOccurrence = {
+  colorCssVar: "var(--calendar-blue)",
+  occurrence: {
+    allDay: true,
+    endDate: "2026-12-10",
+    endTime: null,
+    item: {
+      allDay: true,
+      calendarColor: "blue",
+      canWrite: true,
+      category: "event",
+      containerId: "root-1",
+      documentId: null,
+      documentKind: "calendar",
+      documentTitle: "Personal",
+      endDate: "2026-12-10",
+      endTime: null,
+      exdates: [],
+      itemKey: "event:e1",
+      localId: "cal-1",
+      location: "",
+      notes: "",
+      repeat: "",
+      repeatInterval: 1,
+      repeatUntil: null,
+      rowId: "e1",
+      startDate: "2026-12-10",
+      startTime: null,
+      timeZone: null,
+      title: "Team Lunch",
+      updatedAt: "2026-12-01T00:00:00.000Z",
+    } satisfies CalendarItemRow,
+    occurrenceDate: "2026-12-10",
+    occurrenceKey: "cal-1:event:e1:2026-12-10",
+    startDate: "2026-12-10",
+    startTime: null,
+  },
+};
+
+function getOpenMenu(baseElement: HTMLElement): HTMLElement {
+  const menu = baseElement.querySelector<HTMLElement>(".menu");
+  if (!menu) throw new Error("Expected context menu to be open.");
+  return menu;
+}
+
+test("context menu creates an event at the targeted date and optional start time", () => {
+  const calls: Array<{ dateIso: string; startTime: string | null }> = [];
+  const view = render(
+    <CalendarContextMenuLayerHarness
+      contextMenu={{
+        id: { dateIso: "2026-12-15", startTime: "14:00" },
+        position: { x: 40, y: 60 },
+      }}
+      onCreateEvent={(dateIso, startTime) => {
+        calls.push({ dateIso, startTime });
+      }}
+    />,
+  );
+
+  const menu = within(getOpenMenu(view.baseElement));
+  expect(
+    menu.queryByRole("button", { name: CALENDAR_LABELS.createCalendarAction }),
+  ).toBeNull();
+  fireEvent.click(
+    menu.getByRole("button", { name: CALENDAR_LABELS.createEventAction }),
+  );
+
+  expect(calls).toEqual([{ dateIso: "2026-12-15", startTime: "14:00" }]);
+  expect(view.baseElement.querySelector(".menu")).toBeNull();
+});
+
+test("context menu disables New Event and offers New Calendar when no writable calendar exists", () => {
+  let createCalendarCalls = 0;
+  let createEventCalls = 0;
+  const view = render(
+    <CalendarContextMenuLayerHarness
+      canCreateCalendar
+      contextMenu={{
+        id: { dateIso: "2026-12-15", startTime: null },
+        position: { x: 20, y: 30 },
+      }}
+      hasWritableCalendar={false}
+      onCreateCalendar={() => {
+        createCalendarCalls += 1;
+      }}
+      onCreateEvent={() => {
+        createEventCalls += 1;
+      }}
+    />,
+  );
+
+  const menu = within(getOpenMenu(view.baseElement));
+  const newEventBtn = menu.getByRole<HTMLButtonElement>("button", {
+    name: CALENDAR_LABELS.createEventAction,
+  });
+  expect(newEventBtn.disabled).toBe(true);
+  fireEvent.click(newEventBtn);
+  expect(createEventCalls).toBe(0);
+
+  fireEvent.click(
+    menu.getByRole("button", { name: CALENDAR_LABELS.createCalendarAction }),
+  );
+  expect(createCalendarCalls).toBe(1);
+  expect(view.baseElement.querySelector(".menu")).toBeNull();
+});
+
+test("context menu omits New Calendar when no writable folder exists", () => {
+  const view = render(
+    <CalendarContextMenuLayerHarness
+      canCreateCalendar={false}
+      contextMenu={{
+        id: { dateIso: "2026-12-15", startTime: null },
+        position: { x: 20, y: 30 },
+      }}
+      hasWritableCalendar={false}
+    />,
+  );
+
+  const menu = within(getOpenMenu(view.baseElement));
+  expect(
+    menu.getByRole<HTMLButtonElement>("button", {
+      name: CALENDAR_LABELS.createEventAction,
+    }).disabled,
+  ).toBe(true);
+  expect(
+    menu.queryByRole("button", { name: CALENDAR_LABELS.createCalendarAction }),
+  ).toBeNull();
+});
+
+test("Month view right-click opens date menu for cells and ignores weekday headers", () => {
+  const created: Array<{ dateIso: string; startTime: string | null }> = [];
+  function MonthHarness() {
+    const menu = useCalendarContextMenu();
+    return (
+      <>
+        <CalendarMonthView
+          anchorDate="2026-12-01"
+          canCreateEvent
+          entriesByDay={new Map()}
+          onCreateAtDate={() => undefined}
+          onDateContextMenu={menu.handleDateContextMenu}
+          onOpenDay={() => undefined}
+          onOpenEntry={() => undefined}
+          todayIso="2026-12-01"
+          weekStartsOn={0}
+        />
+        <CalendarContextMenuLayer
+          canCreateCalendar
+          closeContextMenu={menu.closeContextMenu}
+          contextMenu={menu.contextMenu}
+          hasWritableCalendar
+          onCreateCalendar={() => undefined}
+          onCreateEvent={(dateIso, startTime) =>
+            created.push({ dateIso, startTime })
+          }
+        />
+      </>
+    );
+  }
+
+  const view = render(<MonthHarness />);
+
+  // Right-clicking a weekday header does not open a date context menu.
+  fireEvent.contextMenu(view.getByText("Mon"), { clientX: 50, clientY: 20 });
+  expect(view.baseElement.querySelector(".menu")).toBeNull();
+
+  // Right-clicking a date cell opens the menu for that exact date.
+  const cell = view.container.querySelector<HTMLElement>(
+    '.calendar-month-cell[data-date="2026-12-18"]',
+  );
+  if (!cell) throw new Error("Expected month cell for 2026-12-18.");
+  fireEvent.contextMenu(cell, { clientX: 120, clientY: 160 });
+  fireEvent.click(
+    within(getOpenMenu(view.baseElement)).getByRole("button", {
+      name: CALENDAR_LABELS.createEventAction,
+    }),
+  );
+
+  // Right-clicking a day number button also targets that date.
+  fireEvent.contextMenu(view.getByRole("button", { name: "View 2026-12-22" }), {
+    clientX: 140,
+    clientY: 180,
+  });
+  fireEvent.click(
+    within(getOpenMenu(view.baseElement)).getByRole("button", {
+      name: CALENDAR_LABELS.createEventAction,
+    }),
+  );
+
+  expect(created).toEqual([
+    { dateIso: "2026-12-18", startTime: null },
+    { dateIso: "2026-12-22", startTime: null },
+  ]);
+});
+
+test("TimeGrid right-click targets day headers, all-day cells, and timed slots in Week and Day views", () => {
+  const created: Array<{ dateIso: string; startTime: string | null }> = [];
+  function TimeGridHarness(params: {
+    readonly canCreateEvent: boolean;
+    readonly withOpenDay: boolean;
+  }) {
+    const menu = useCalendarContextMenu();
+    return (
+      <>
+        <CalendarTimeGrid
+          canCreateEvent={params.canCreateEvent}
+          days={["2026-12-01", "2026-12-02"]}
+          entriesByDay={new Map()}
+          label="Time grid"
+          onCreateAtSlot={() => undefined}
+          onDateContextMenu={menu.handleDateContextMenu}
+          onOpenDay={params.withOpenDay ? () => undefined : undefined}
+          onOpenEntry={() => undefined}
+          todayIso="2026-12-01"
+        />
+        <CalendarContextMenuLayer
+          canCreateCalendar
+          closeContextMenu={menu.closeContextMenu}
+          contextMenu={menu.contextMenu}
+          hasWritableCalendar={params.canCreateEvent}
+          onCreateCalendar={() => undefined}
+          onCreateEvent={(dateIso, startTime) =>
+            created.push({ dateIso, startTime })
+          }
+        />
+      </>
+    );
+  }
+
+  const weekView = render(<TimeGridHarness canCreateEvent withOpenDay />);
+
+  // Hour gutter label does not open the menu.
+  fireEvent.contextMenu(weekView.getByText("09:00"), {
+    clientX: 10,
+    clientY: 90,
+  });
+  expect(weekView.baseElement.querySelector(".menu")).toBeNull();
+
+  // Timed slot passes dateIso + startTime.
+  fireEvent.contextMenu(
+    weekView.getByRole("button", {
+      name: "Add event on 2026-12-02 at 11:00",
+    }),
+    { clientX: 200, clientY: 220 },
+  );
+  fireEvent.click(
+    within(getOpenMenu(weekView.baseElement)).getByRole("button", {
+      name: CALENDAR_LABELS.createEventAction,
+    }),
+  );
+
+  // All-day strip cell passes dateIso with startTime = null.
+  const allDayCell = weekView.container.querySelector<HTMLElement>(
+    '.calendar-timegrid-allday-cell[data-date="2026-12-01"]',
+  );
+  if (!allDayCell) throw new Error("Expected all-day cell.");
+  fireEvent.contextMenu(allDayCell, { clientX: 110, clientY: 60 });
+  fireEvent.click(
+    within(getOpenMenu(weekView.baseElement)).getByRole("button", {
+      name: CALENDAR_LABELS.createEventAction,
+    }),
+  );
+
+  // Week view day header button passes dateIso with startTime = null.
+  const weekHead = weekView.container.querySelector<HTMLElement>(
+    'button.calendar-timegrid-day-head[data-date="2026-12-02"]',
+  );
+  if (!weekHead) throw new Error("Expected week day header button.");
+  fireEvent.contextMenu(weekHead, { clientX: 180, clientY: 30 });
+  fireEvent.click(
+    within(getOpenMenu(weekView.baseElement)).getByRole("button", {
+      name: CALENDAR_LABELS.createEventAction,
+    }),
+  );
+
+  cleanup();
+
+  // Day view static header (no onOpenDay) is non-disabled and still opens menu.
+  const dayView = render(
+    <TimeGridHarness canCreateEvent withOpenDay={false} />,
+  );
+  const staticHead = dayView.container.querySelector<HTMLElement>(
+    'div.calendar-timegrid-day-head--static[data-date="2026-12-01"]',
+  );
+  if (!staticHead) throw new Error("Expected static day header.");
+  fireEvent.contextMenu(staticHead, { clientX: 100, clientY: 30 });
+  fireEvent.click(
+    within(getOpenMenu(dayView.baseElement)).getByRole("button", {
+      name: CALENDAR_LABELS.createEventAction,
+    }),
+  );
+
+  expect(created).toEqual([
+    { dateIso: "2026-12-02", startTime: "11:00" },
+    { dateIso: "2026-12-01", startTime: null },
+    { dateIso: "2026-12-02", startTime: null },
+    { dateIso: "2026-12-01", startTime: null },
+  ]);
+
+  cleanup();
+
+  // Without writable calendars, right-clicking a day column still opens menu
+  // with disabled New Event and enabled New Calendar.
+  const readOnlyView = render(
+    <TimeGridHarness canCreateEvent={false} withOpenDay={false} />,
+  );
+  const dayCol = readOnlyView.container.querySelector<HTMLElement>(
+    '.calendar-timegrid-day-col[data-date="2026-12-01"]',
+  );
+  if (!dayCol) throw new Error("Expected day column.");
+  fireEvent.contextMenu(dayCol, { clientX: 120, clientY: 160 });
+  const roMenu = within(getOpenMenu(readOnlyView.baseElement));
+  expect(
+    roMenu.getByRole<HTMLButtonElement>("button", {
+      name: CALENDAR_LABELS.createEventAction,
+    }).disabled,
+  ).toBe(true);
+  expect(
+    roMenu.getByRole<HTMLButtonElement>("button", {
+      name: CALENDAR_LABELS.createCalendarAction,
+    }).disabled,
+  ).toBe(false);
+});
+
+test("Agenda view and Mini-Month right-click open date menu without triggering selection", () => {
+  const created: Array<{ dateIso: string; startTime: string | null }> = [];
+  const selectedDates: string[] = [];
+
+  function AgendaAndMiniMonthHarness() {
+    const menu = useCalendarContextMenu();
+    return (
+      <>
+        <CalendarMiniMonth
+          anchorDate="2026-12-01"
+          onDateContextMenu={menu.handleDateContextMenu}
+          onSelectDate={(dateIso) => selectedDates.push(dateIso)}
+          todayIso="2026-12-01"
+          weekStartsOn={0}
+        />
+        <CalendarAgendaView
+          entriesByDay={new Map([["2026-12-10", [SAMPLE_OCCURRENCE]]])}
+          onDateContextMenu={menu.handleDateContextMenu}
+          onOpenEntry={() => undefined}
+          rangeEnd="2026-12-30"
+          rangeStart="2026-12-01"
+          sourcesByLocalId={new Map([[SAMPLE_SOURCE.localId, SAMPLE_SOURCE]])}
+          todayIso="2026-12-01"
+        />
+        <CalendarContextMenuLayer
+          canCreateCalendar
+          closeContextMenu={menu.closeContextMenu}
+          contextMenu={menu.contextMenu}
+          hasWritableCalendar
+          onCreateCalendar={() => undefined}
+          onCreateEvent={(dateIso, startTime) =>
+            created.push({ dateIso, startTime })
+          }
+        />
+      </>
+    );
+  }
+
+  const view = render(<AgendaAndMiniMonthHarness />);
+
+  // Mini-month date right-click opens menu without calling onSelectDate.
+  fireEvent.contextMenu(view.getByRole("button", { name: "2026-12-25" }), {
+    clientX: 40,
+    clientY: 80,
+  });
+  fireEvent.click(
+    within(getOpenMenu(view.baseElement)).getByRole("button", {
+      name: CALENDAR_LABELS.createEventAction,
+    }),
+  );
+
+  // Agenda day heading right-click targets that day.
+  const agendaDay = view.container.querySelector<HTMLElement>(
+    '.calendar-agenda-day[data-date="2026-12-10"] .calendar-agenda-day-heading',
+  );
+  if (!agendaDay) throw new Error("Expected agenda day heading.");
+  fireEvent.contextMenu(agendaDay, { clientX: 160, clientY: 120 });
+  fireEvent.click(
+    within(getOpenMenu(view.baseElement)).getByRole("button", {
+      name: CALENDAR_LABELS.createEventAction,
+    }),
+  );
+
+  expect(selectedDates).toEqual([]);
+  expect(created).toEqual([
+    { dateIso: "2026-12-25", startTime: null },
+    { dateIso: "2026-12-10", startTime: null },
+  ]);
+});

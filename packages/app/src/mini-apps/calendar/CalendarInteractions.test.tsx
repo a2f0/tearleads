@@ -12,7 +12,10 @@ import {
   openExplorerNewStructuredDocumentRoute,
   PANE_ASYNC_TEST_TIMEOUT_MS,
 } from "../../../test/helpers/paneTestUtils";
-import { localTodayIso } from "../../document-types/calendar/calendarRecurrence";
+import {
+  addDaysIso,
+  localTodayIso,
+} from "../../document-types/calendar/calendarRecurrence";
 
 afterEach(async () => {
   cleanup();
@@ -281,6 +284,166 @@ test(
     expect(lateDialog.getByLabelText<HTMLInputElement>("End Time").value).toBe(
       "23:59",
     );
+  },
+  PANE_ASYNC_TEST_TIMEOUT_MS,
+);
+
+test(
+  "Calendar date context menu creates calendars when empty and creates events for right-clicked dates and time slots",
+  async () => {
+    const today = localTodayIso();
+    const targetDate = addDaysIso(today, 1);
+    const miniMonthDate = addDaysIso(today, 2);
+    const { view } = renderLifecyclePane(
+      createTestHostConfig({
+        localIdentityNamespace: "calendar-date-context-menu",
+      }),
+    );
+    await generateIdentityAndWaitForDb(view);
+
+    fireEvent.contextMenu(view.getByRole("application"), {
+      clientX: 140,
+      clientY: 140,
+    });
+    clickPaneAppMenuItem(view, "Calendar");
+    const calendarWindow = await findCalendarWindow(view);
+    const cal = within(calendarWindow);
+
+    // Before creating a calendar, right-clicking a date disables New Event and
+    // offers New Calendar so the user can create one right from the menu.
+    const todayCell = calendarWindow.querySelector<HTMLElement>(
+      `.calendar-month-cell[data-date="${today}"]`,
+    );
+    if (!todayCell) throw new Error(`Expected month cell for ${today}.`);
+    fireEvent.contextMenu(todayCell, { clientX: 200, clientY: 200 });
+    const initialMenu = view.baseElement.querySelector<HTMLElement>(".menu");
+    if (!initialMenu) throw new Error("Expected date context menu.");
+    expect(
+      within(initialMenu).getByRole<HTMLButtonElement>("button", {
+        name: "New Event",
+      }).disabled,
+    ).toBe(true);
+    fireEvent.click(
+      within(initialMenu).getByRole("button", { name: "New Calendar" }),
+    );
+    const createCalDialog = within(
+      await within(view.baseElement).findByRole("dialog", {
+        name: "New Calendar",
+      }),
+    );
+    const calNameInput = await waitFor(() => {
+      const input = createCalDialog.getByLabelText("Calendar Name");
+      if (!(input instanceof HTMLInputElement)) {
+        throw new Error("Expected Calendar Name input.");
+      }
+      expect(input.disabled).toBe(false);
+      return input;
+    });
+    fireEvent.change(calNameInput, { target: { value: "Work" } });
+    fireEvent.click(
+      createCalDialog.getByRole("button", { name: "Create Calendar" }),
+    );
+    await waitFor(() => expect(cal.getByLabelText("Work")).toBeTruthy());
+
+    // Right-clicking another date in Month view opens New Event pre-filled to
+    // that date; calendar view shortcuts are ignored while the menu is open.
+    const targetCell = calendarWindow.querySelector<HTMLElement>(
+      `.calendar-month-cell[data-date="${targetDate}"]`,
+    );
+    if (!targetCell) throw new Error(`Expected month cell for ${targetDate}.`);
+    const calendarRoot =
+      calendarWindow.querySelector<HTMLElement>(".calendar-app");
+    if (!calendarRoot) throw new Error("Expected .calendar-app root.");
+
+    fireEvent.contextMenu(targetCell, { clientX: 240, clientY: 220 });
+    const monthMenu = view.baseElement.querySelector<HTMLElement>(".menu");
+    if (!monthMenu) throw new Error("Expected Month date context menu.");
+    fireEvent.keyDown(calendarRoot, { key: "2" });
+    expect(cal.getByRole("region", { name: "Month grid" })).toBeTruthy();
+
+    fireEvent.click(
+      within(monthMenu).getByRole("button", { name: "New Event" }),
+    );
+    const createDialog = within(
+      await within(view.baseElement).findByRole("dialog", {
+        name: "New Event",
+      }),
+    );
+    const titleInput = await waitFor(() => {
+      const input = createDialog.getByLabelText("Event Title");
+      if (!(input instanceof HTMLInputElement)) {
+        throw new Error("Expected Event Title input.");
+      }
+      expect(input.disabled).toBe(false);
+      return input;
+    });
+    expect(
+      createDialog.getByLabelText<HTMLInputElement>("Start Date").value,
+    ).toBe(targetDate);
+    expect(
+      createDialog.getByLabelText<HTMLInputElement>("End Date").value,
+    ).toBe(targetDate);
+    expect(
+      createDialog.getByLabelText<HTMLInputElement>("All-day event").checked,
+    ).toBe(true);
+
+    fireEvent.change(titleInput, { target: { value: "Planning Session" } });
+    fireEvent.click(createDialog.getByRole("button", { name: "Add Event" }));
+    await waitFor(() =>
+      expect(
+        cal.getByRole("button", { name: "Planning Session" }),
+      ).toBeTruthy(),
+    );
+
+    // Right-clicking a Week time slot pre-fills both the date and start/end time.
+    fireEvent.click(cal.getByRole("button", { name: "Week" }));
+    fireEvent.contextMenu(
+      cal.getByRole("button", { name: `Add event on ${today} at 14:00` }),
+      { clientX: 260, clientY: 280 },
+    );
+    const slotMenu = view.baseElement.querySelector<HTMLElement>(".menu");
+    if (!slotMenu) throw new Error("Expected slot context menu.");
+    fireEvent.click(
+      within(slotMenu).getByRole("button", { name: "New Event" }),
+    );
+    const timedDialog = within(
+      await within(view.baseElement).findByRole("dialog", {
+        name: "New Event",
+      }),
+    );
+    expect(
+      timedDialog.getByLabelText<HTMLInputElement>("Start Date").value,
+    ).toBe(today);
+    expect(
+      timedDialog.getByLabelText<HTMLInputElement>("All-day event").checked,
+    ).toBe(false);
+    expect(
+      timedDialog.getByLabelText<HTMLInputElement>("Start Time").value,
+    ).toBe("14:00");
+    expect(timedDialog.getByLabelText<HTMLInputElement>("End Time").value).toBe(
+      "15:00",
+    );
+    fireEvent.keyDown(document, { key: "Escape" });
+    await waitFor(() =>
+      expect(within(view.baseElement).queryByRole("dialog")).toBeNull(),
+    );
+
+    // Right-clicking a date in the sidebar mini-month targets that date too.
+    const miniMonthBtn = cal.getByRole("button", { name: miniMonthDate });
+    fireEvent.contextMenu(miniMonthBtn, { clientX: 80, clientY: 160 });
+    const miniMenu = view.baseElement.querySelector<HTMLElement>(".menu");
+    if (!miniMenu) throw new Error("Expected mini-month context menu.");
+    fireEvent.click(
+      within(miniMenu).getByRole("button", { name: "New Event" }),
+    );
+    const miniDialog = within(
+      await within(view.baseElement).findByRole("dialog", {
+        name: "New Event",
+      }),
+    );
+    expect(
+      miniDialog.getByLabelText<HTMLInputElement>("Start Date").value,
+    ).toBe(miniMonthDate);
   },
   PANE_ASYNC_TEST_TIMEOUT_MS,
 );

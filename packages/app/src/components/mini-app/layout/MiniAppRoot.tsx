@@ -1,5 +1,6 @@
 import type { HTMLAttributes } from "react";
 import { classNames } from "../../shared/classNames";
+import "../overlays/MiniAppContextMenuTarget.css";
 import "./MiniAppRoot.css";
 
 type MiniAppRootPadding = "normal" | "none";

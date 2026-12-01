@@ -1,4 +1,9 @@
 import type { CalendarSourceRow } from "@tearleads/client-sdk";
+import { useLongPress } from "@tearleads/windowing";
+import {
+  type CalendarDateContextMenuHandler,
+  handleDelegatedCalendarDateContextMenu,
+} from "../context-menu/CalendarContextMenu";
 import { CALENDAR_CATEGORY_BADGES, CALENDAR_LABELS } from "../labels";
 import {
   type CalendarRenderedOccurrence,
@@ -21,6 +26,7 @@ export function CalendarAgendaView(params: {
     string,
     ReadonlyArray<CalendarRenderedOccurrence>
   >;
+  readonly onDateContextMenu: CalendarDateContextMenuHandler;
   readonly onOpenEntry: (entry: CalendarRenderedOccurrence) => void;
   readonly rangeEnd: string;
   readonly rangeStart: string;
@@ -29,12 +35,14 @@ export function CalendarAgendaView(params: {
 }) {
   const {
     entriesByDay,
+    onDateContextMenu,
     onOpenEntry,
     rangeEnd,
     rangeStart,
     sourcesByLocalId,
     todayIso,
   } = params;
+  const longPress = useLongPress(true, { emulateRightClick: true });
   const daysWithItems = listDatesInRange(rangeStart, rangeEnd)
     .map((dateIso) => ({
       dateIso,
@@ -51,15 +59,27 @@ export function CalendarAgendaView(params: {
   }
 
   return (
-    <section aria-label="Agenda" className="calendar-agenda">
+    <section
+      {...longPress}
+      aria-label="Agenda"
+      className="calendar-agenda"
+      onContextMenu={(event) =>
+        handleDelegatedCalendarDateContextMenu(event, onDateContextMenu)
+      }
+    >
       {daysWithItems.map((group) => (
-        <section key={group.dateIso} className="calendar-agenda-day">
+        <section
+          key={group.dateIso}
+          className="calendar-agenda-day"
+          data-date={group.dateIso}
+        >
           <h3
             className={
               group.dateIso === todayIso
                 ? "calendar-agenda-day-heading calendar-agenda-day-heading--today"
                 : "calendar-agenda-day-heading"
             }
+            data-context-menu="true"
           >
             {formatCalendarDayLabel(group.dateIso)}
             {group.dateIso === todayIso ? " · Today" : ""}
