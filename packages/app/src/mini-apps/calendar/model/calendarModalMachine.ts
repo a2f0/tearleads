@@ -255,6 +255,33 @@ type CalendarModalOpenEvent = Extract<
   }
 >;
 
+export function isCalendarModalOpenEvent(
+  event: CalendarModalEvent,
+): event is CalendarModalOpenEvent {
+  switch (event.type) {
+    case "open-create-calendar":
+    case "open-create-event":
+    case "open-edit-calendar":
+    case "open-item":
+      return true;
+    case "begin-delete":
+    case "begin-save":
+    case "cancel-delete":
+    case "close":
+    case "confirm-delete":
+    case "delete-failed":
+    case "delete-succeeded":
+    case "save-failed":
+    case "save-succeeded":
+    case "sources-changed":
+      return false;
+    default: {
+      const unreachable: never = event;
+      throw new Error(`Unknown calendar modal event ${String(unreachable)}`);
+    }
+  }
+}
+
 function transitionOpenModal(
   state: CalendarModalState,
   event: CalendarModalOpenEvent,

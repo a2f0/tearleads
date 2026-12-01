@@ -1,3 +1,8 @@
+import { useLongPress } from "@tearleads/windowing";
+import {
+  type CalendarDateContextMenuHandler,
+  handleDelegatedCalendarDateContextMenu,
+} from "../context-menu/CalendarContextMenu";
 import { CALENDAR_LABELS } from "../labels";
 import {
   buildTimedBlocksForDay,
@@ -9,6 +14,45 @@ const HOURS = Array.from({ length: 24 }, (_, hour) => hour);
 
 function formatHourLabel(hour: number): string {
   return `${String(hour).padStart(2, "0")}:00`;
+}
+
+function CalendarTimeGridDayHeader(params: {
+  readonly dayIso: string;
+  readonly isToday: boolean;
+  readonly onDateContextMenu: CalendarDateContextMenuHandler;
+  readonly onOpenDay?: ((dateIso: string) => void) | undefined;
+}) {
+  const { dayIso, isToday, onDateContextMenu, onOpenDay } = params;
+  const className = isToday
+    ? "calendar-timegrid-day-head calendar-timegrid-day-head--today"
+    : "calendar-timegrid-day-head";
+
+  if (!onOpenDay) {
+    return (
+      <div
+        aria-current={isToday ? "date" : undefined}
+        className={`${className} calendar-timegrid-day-head--static`}
+        data-context-menu="true"
+        data-date={dayIso}
+      >
+        {formatCalendarDayLabel(dayIso)}
+      </div>
+    );
+  }
+
+  return (
+    <button
+      aria-current={isToday ? "date" : undefined}
+      className={className}
+      data-context-menu="true"
+      data-date={dayIso}
+      onClick={() => onOpenDay(dayIso)}
+      onContextMenu={(event) => onDateContextMenu(event, dayIso)}
+      type="button"
+    >
+      {formatCalendarDayLabel(dayIso)}
+    </button>
+  );
 }
 
 function CalendarAllDayStrip(params: {
@@ -36,11 +80,17 @@ function CalendarAllDayStrip(params: {
             (entry) => entry.occurrence.allDay || !entry.occurrence.startTime,
           );
           return (
-            <div key={dayIso} className="calendar-timegrid-allday-cell">
+            <div
+              key={dayIso}
+              className="calendar-timegrid-allday-cell"
+              data-context-menu="true"
+              data-date={dayIso}
+            >
               {allDay.map((entry) => (
                 <button
                   key={entry.occurrence.occurrenceKey}
                   className="calendar-event-chip"
+                  data-calendar-entry="true"
                   onClick={() => onOpenEntry(entry)}
                   style={{ borderInlineStartColor: entry.colorCssVar }}
                   title={entry.occurrence.item.title}
@@ -64,14 +114,25 @@ function CalendarDayTimeColumn(params: {
   readonly dayIso: string;
   readonly entries: ReadonlyArray<CalendarRenderedOccurrence>;
   readonly onCreateAtSlot: (dateIso: string, startTime: string) => void;
+  readonly onDateContextMenu: CalendarDateContextMenuHandler;
   readonly onOpenEntry: (entry: CalendarRenderedOccurrence) => void;
 }) {
-  const { canCreateEvent, dayIso, entries, onCreateAtSlot, onOpenEntry } =
-    params;
+  const {
+    canCreateEvent,
+    dayIso,
+    entries,
+    onCreateAtSlot,
+    onDateContextMenu,
+    onOpenEntry,
+  } = params;
   const blocks = buildTimedBlocksForDay(entries, dayIso);
 
   return (
-    <div className="calendar-timegrid-day-col" data-date={dayIso}>
+    <div
+      className="calendar-timegrid-day-col"
+      data-context-menu="true"
+      data-date={dayIso}
+    >
       {HOURS.map((hour) => {
         const startTime = formatHourLabel(hour);
         return (
@@ -79,8 +140,12 @@ function CalendarDayTimeColumn(params: {
             key={hour}
             aria-label={`Add event on ${dayIso} at ${startTime}`}
             className="calendar-timegrid-slot"
+            data-start-time={startTime}
             disabled={!canCreateEvent}
             onClick={() => onCreateAtSlot(dayIso, startTime)}
+            onContextMenu={(event) =>
+              onDateContextMenu(event, dayIso, startTime)
+            }
             type="button"
           />
         );
@@ -92,6 +157,7 @@ function CalendarDayTimeColumn(params: {
           <button
             key={block.entry.occurrence.occurrenceKey}
             className="calendar-timegrid-event"
+            data-calendar-entry="true"
             onClick={() => onOpenEntry(block.entry)}
             style={{
               borderInlineStartColor: block.entry.colorCssVar,
@@ -125,6 +191,7 @@ export function CalendarTimeGrid(params: {
   >;
   readonly label: string;
   readonly onCreateAtSlot: (dateIso: string, startTime: string) => void;
+  readonly onDateContextMenu: CalendarDateContextMenuHandler;
   readonly onOpenDay?: ((dateIso: string) => void) | undefined;
   readonly onOpenEntry: (entry: CalendarRenderedOccurrence) => void;
   readonly todayIso: string;
@@ -135,13 +202,22 @@ export function CalendarTimeGrid(params: {
     entriesByDay,
     label,
     onCreateAtSlot,
+    onDateContextMenu,
     onOpenDay,
     onOpenEntry,
     todayIso,
   } = params;
+  const longPress = useLongPress(true, { emulateRightClick: true });
 
   return (
-    <section aria-label={label} className="calendar-timegrid">
+    <section
+      {...longPress}
+      aria-label={label}
+      className="calendar-timegrid"
+      onContextMenu={(event) =>
+        handleDelegatedCalendarDateContextMenu(event, onDateContextMenu)
+      }
+    >
       <div className="calendar-timegrid-header">
         <div className="calendar-timegrid-gutter-label" />
         <div
@@ -150,25 +226,15 @@ export function CalendarTimeGrid(params: {
             gridTemplateColumns: `repeat(${days.length}, minmax(0, 1fr))`,
           }}
         >
-          {days.map((dayIso) => {
-            const isToday = dayIso === todayIso;
-            return (
-              <button
-                key={dayIso}
-                aria-current={isToday ? "date" : undefined}
-                className={
-                  isToday
-                    ? "calendar-timegrid-day-head calendar-timegrid-day-head--today"
-                    : "calendar-timegrid-day-head"
-                }
-                disabled={!onOpenDay}
-                onClick={() => onOpenDay?.(dayIso)}
-                type="button"
-              >
-                {formatCalendarDayLabel(dayIso)}
-              </button>
-            );
-          })}
+          {days.map((dayIso) => (
+            <CalendarTimeGridDayHeader
+              key={dayIso}
+              dayIso={dayIso}
+              isToday={dayIso === todayIso}
+              onDateContextMenu={onDateContextMenu}
+              onOpenDay={onOpenDay}
+            />
+          ))}
         </div>
       </div>
       <CalendarAllDayStrip
@@ -198,6 +264,7 @@ export function CalendarTimeGrid(params: {
                 dayIso={dayIso}
                 entries={entriesByDay.get(dayIso) ?? []}
                 onCreateAtSlot={onCreateAtSlot}
+                onDateContextMenu={onDateContextMenu}
                 onOpenEntry={onOpenEntry}
               />
             ))}

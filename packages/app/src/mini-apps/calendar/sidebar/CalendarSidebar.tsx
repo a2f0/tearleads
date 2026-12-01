@@ -13,6 +13,7 @@ import {
   resolveCalendarColorCssVar,
   resolveCalendarItemColorCssVar,
 } from "../../../document-types/calendar/calendarColors";
+import type { CalendarDateContextMenuHandler } from "../context-menu/CalendarContextMenu";
 import { CALENDAR_CATEGORY_LABELS, CALENDAR_LABELS } from "../labels";
 import type {
   CalendarDisplayPreferences,
@@ -165,6 +166,7 @@ export function CalendarSidebar(params: {
   readonly hiddenCalendarSet: ReadonlySet<string>;
   readonly myCalendars: ReadonlyArray<CalendarSourceRow>;
   readonly onCreateCalendar: () => void;
+  readonly onDateContextMenu: CalendarDateContextMenuHandler;
   readonly onEditCalendar: (source: CalendarSourceRow) => void;
   readonly onSelectDate: (dateIso: string) => void;
   readonly onSetWeekStartsOn: (weekStartsOn: CalendarWeekStart) => void;
@@ -181,6 +183,7 @@ export function CalendarSidebar(params: {
     hiddenCalendarSet,
     myCalendars,
     onCreateCalendar,
+    onDateContextMenu,
     onEditCalendar,
     onSelectDate,
     onSetWeekStartsOn,
@@ -196,6 +199,7 @@ export function CalendarSidebar(params: {
     <MiniAppSidebar className="calendar-sidebar">
       <CalendarMiniMonth
         anchorDate={anchorDate}
+        onDateContextMenu={onDateContextMenu}
         onSelectDate={onSelectDate}
         todayIso={todayIso}
         weekStartsOn={weekStartsOn}

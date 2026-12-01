@@ -41,7 +41,12 @@
   font: inherit;
   font-size: var(--font-size-xs);
   font-weight: 700;
+  text-align: center;
   cursor: pointer;
+}
+
+.calendar-timegrid-day-head--static {
+  cursor: default;
 }
 
 .calendar-timegrid-day-head--today {
@@ -97,6 +102,7 @@
 
 .calendar-timegrid-slot:disabled {
   cursor: default;
+  pointer-events: none;
 }
 
 .calendar-timegrid-event {

@@ -1,0 +1,9 @@
+/* Context-menu targets (main pane and sidebar): let touch-and-hold open the
+   app's menu without Safari selecting text or showing its native callout. */
+@media (any-pointer: coarse) {
+  [data-context-menu="true"] {
+    -webkit-touch-callout: none;
+    -webkit-user-select: none;
+    user-select: none;
+  }
+}

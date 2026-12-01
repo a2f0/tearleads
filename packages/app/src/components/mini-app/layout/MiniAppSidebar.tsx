@@ -1,5 +1,6 @@
 import { forwardRef, type HTMLAttributes } from "react";
 import { classNames } from "../../shared/classNames";
+import "./MiniAppContextMenuTarget.css";
 import "./MiniAppSidebar.css";
 
 export const MiniAppSidebar = forwardRef<
