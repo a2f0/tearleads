@@ -11,6 +11,7 @@ export {
 export {
   type CalendarItemRow,
   type CalendarQueryScope,
+  type CalendarSearchResultRow,
   type CalendarSourceRow,
   type ListCalendarSourcesInput,
   type ListCalendarSourcesResult,
@@ -18,6 +19,9 @@ export {
   type QueryCalendarItemsInput,
   type QueryCalendarItemsResult,
   queryLocalCalendarItems,
+  type SearchCalendarItemsInput,
+  type SearchCalendarItemsResult,
+  searchLocalCalendarItems,
 } from "./calendar";
 export { deriveSystemContainerId } from "./container-state/create/createChild";
 export type { ContainerContentsOrganizationHost } from "./container-state/organizationHost";

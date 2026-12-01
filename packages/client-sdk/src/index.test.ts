@@ -343,6 +343,7 @@ const EXPECTED_ROOT_VALUE_EXPORTS = [
   "revokeOrganizationContainerGrant",
   "rootContainerWriterProjectionFromCreatePlan",
   "sameDocumentAttachments",
+  "searchLocalCalendarItems",
   "searchLocalDocuments",
   "serializeLocalKeyringManifest",
   "shareRemoteContainerWithGroup",

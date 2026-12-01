@@ -76,6 +76,14 @@ test("Tearleads containerContents facade ensures, lists, and queries calendar it
       scope: { kind: "global" },
     });
     expect(items.items.map((item) => item.title)).toEqual(["Flight"]);
+
+    const searchResult = await sdk.containerContents.searchCalendarItems({
+      query: "Flight",
+      scope: { kind: "global" },
+    });
+    expect(searchResult.totalCount).toBe(1);
+    expect(searchResult.items.map((item) => item.title)).toEqual(["Flight"]);
+    expect(searchResult.items[0]?.matchSource).toBe("word");
   } finally {
     close();
   }

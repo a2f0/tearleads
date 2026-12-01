@@ -234,6 +234,26 @@ function buildWindowedSnippet(
 }
 
 /**
+ * Build windowed highlight segments for a single free-text field (such as
+ * event notes). Returns `null` when the text is empty or when `requireMatch`
+ * is true and no query term appears in `text`.
+ */
+export function buildWindowedSearchSegments(
+  text: string,
+  terms: ReadonlyArray<string>,
+  options?: { readonly requireMatch?: boolean | undefined },
+): ReadonlyArray<DocumentSearchSnippetSegment> | null {
+  if (text.length === 0) {
+    return null;
+  }
+  const spans = findMatchSpans(text, terms);
+  if (spans.length === 0 && options?.requireMatch === true) {
+    return null;
+  }
+  return buildWindowedSnippet("body", text, spans).segments;
+}
+
+/**
  * Pick the most informative secondary snippet (structured fields, attachment
  * names, or body text) with safe highlight spans. Returns `null` when only the
  * title has text to display and no other field has content.
