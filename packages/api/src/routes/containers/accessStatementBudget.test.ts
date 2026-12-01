@@ -61,8 +61,9 @@ test("the batch container access walk stays within its statement budget", async 
     const missing = batch.result.get(unknownId);
     expect(missing?.status === "rejected" && missing.reason.status).toBe(404);
 
-    // Recursive ancestor path CTE + lateral bundle joins walk the forest in 7
-    // statements (the unknown id still costs one re-read for its 404).
+    // Measured exactly on both PGlite and PostgreSQL (no transaction wrapper):
+    // 7 statements via the recursive ancestor path CTE + lateral bundle joins
+    // (the unknown id still costs one re-read for its 404).
     console.info("batch-access", batch.statements);
     expect(batch.statements).toBeLessThanOrEqual(7);
   } finally {
@@ -186,7 +187,7 @@ test("parent listing lanes share verified policies within one request", async ()
       singles: singleStatements,
       batch: batch.statements,
     });
-    // Measured PGlite / PostgreSQL counts: 21 / 27 separate, 12 / 14 batched.
+    // Measured exactly on PGlite / PostgreSQL: 21 / 27 separate, 12 / 14 batched.
     // Bound the whole request, not savings from now-cheaper singular paths.
     const txControls = getDefaultApiDatabaseKind() === "postgres" ? 2 : 0;
     expect(singleStatements).toBeLessThanOrEqual(21 + 3 * txControls);
@@ -236,8 +237,8 @@ test("readable document access over linked containers stays within its statement
     const access = await resolve();
     expect(access.result.linkedContainerIds).toEqual([a, d, e].sort());
 
-    // Recursive ancestor path CTE + lateral bundle joins resolve all linked
-    // containers in 8 statements.
+    // Measured exactly on both PGlite and PostgreSQL (no transaction wrapper):
+    // 8 statements via the recursive ancestor path CTE + lateral bundle joins.
     console.info("document-access", access.statements);
     expect(access.statements).toBeLessThanOrEqual(8);
   } finally {
