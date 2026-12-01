@@ -63,10 +63,12 @@ const OWNER_GRANTED_ROOT_ATTACHMENT_REQUEST_BUDGET: ProxiedApiRequestBudget = {
   // See docs/sync/request-budgets.md; DUAL_PANE_REQUEST_PROFILE=1 prints phase,
   // byte and sync-intent data.
   // Authored KEK citations and read-path policy warmers reduce total calls from
-  // 47 to 42 (104.4 KB sent, 322.2 KB received); keep four calls of dual-pane
-  // scheduling headroom and room for an extra projection or attachment read.
+  // 47 to 41-43 (104.4-105.1 KB sent, 321.9-324.4 KB received); keep headroom
+  // for when post-share settle finishes inside RECITE_SPACING_MS (250 ms) so
+  // the second descendant recitation lands after selectSharedRoot starts (+2
+  // parent-lanes/query = +703 request bytes), plus an extra sync/projection.
   total: 46,
-  bodyBytes: { request: 104_700, response: 345_000 },
+  bodyBytes: { request: 105_600, response: 345_000 },
   byRequest: {
     "GET /principals/history": 0,
     "GET /documents/:documentId/writer-projection": 8,
@@ -74,9 +76,11 @@ const OWNER_GRANTED_ROOT_ATTACHMENT_REQUEST_BUDGET: ProxiedApiRequestBudget = {
     // Batched discovery: one listing per reconciliation pass (measured 2).
     "POST /containers/documents/query": 3,
     "GET /containers": 0,
-    // Four held descendants re-cite the shared root and publish refresh hints.
-    // Measured 3: each crawl lists its parent lanes in one request.
-    "POST /containers/parent-lanes/query": 4,
+    // Four held descendants re-cite the shared root (spaced 250 ms apart) and
+    // publish refresh hints. Measured 3 when the second recitation lands before
+    // selectSharedRoot's crawl, or 5 when post-share settle finishes inside
+    // 250 ms and the recitation hint schedules one follow-up two-request crawl.
+    "POST /containers/parent-lanes/query": 5,
     "GET /auth/user-identity/:userId": 0,
     "POST /auth/ws-ticket": 0,
     // Includes classifying a newly visible root, fresh container info, and
