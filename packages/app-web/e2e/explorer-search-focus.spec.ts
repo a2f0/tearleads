@@ -53,7 +53,7 @@ test("an Explorer window opens with its folder search focused", async ({
     .locator(".menu")
     .getByRole("button", { name: "Explorer", exact: true })
     .click();
-  const window = page.locator(".window").first();
-  await expect(window).toBeVisible({ timeout: 30_000 });
-  await expect(folderSearch(window)).toBeFocused({ timeout: 30_000 });
+  const explorerWindow = page.locator(".window").first();
+  await expect(explorerWindow).toBeVisible({ timeout: 30_000 });
+  await expect(folderSearch(explorerWindow)).toBeFocused({ timeout: 30_000 });
 });

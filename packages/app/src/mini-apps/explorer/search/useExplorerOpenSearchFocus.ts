@@ -1,6 +1,6 @@
 import { type RefObject, useEffect, useEffectEvent } from "react";
 import { focusSearchQueryInput } from "../../shared/search/focusSearchQueryInput";
-import { isFocusInExplorerPopup } from "../detail/item-views/explorerItemList";
+import { isFocusInExplorerPopup } from "../shared/explorerPopupFocus";
 
 // A window, or the routed shell's pane: whatever holds one app's focus.
 const PANE_HOST_SELECTOR = '[data-keyboard-pane-host="true"]';
@@ -19,6 +19,12 @@ function isHidden(input: HTMLInputElement): boolean {
 
 type OpenSearchFocusMove = "now" | "on-window-focus" | "never";
 
+// On a touch-first device, focusing the box raises the on-screen keyboard
+// over the folder Explorer just opened on, so the box waits for a tap there.
+function isTouchFirst(doc: Document): boolean {
+  return doc.defaultView?.matchMedia?.("(pointer: coarse)").matches === true;
+}
+
 // The box takes focus at once only from the page, its own window, or the
 // element that held focus as Explorer opened (a nav link or a desktop icon):
 // focus anywhere else was moved there since. It then waits for its window to
@@ -30,7 +36,10 @@ function decideOpenSearchFocus(
   openingFocus: Element | null,
 ): OpenSearchFocusMove {
   const doc = input.ownerDocument;
-  if (isFocusInExplorerPopup(doc)) {
+  if (doc.activeElement === input) {
+    return "now";
+  }
+  if (isTouchFirst(doc) || isFocusInExplorerPopup(doc)) {
     return "never";
   }
   if (isHidden(input)) {

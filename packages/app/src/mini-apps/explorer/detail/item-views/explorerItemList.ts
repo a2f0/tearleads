@@ -8,6 +8,7 @@ import { type DragEvent, type MouseEvent, useEffect } from "react";
 import type { AvatarUrlById } from "../../../../document-types/shared/avatar/useAvatarUrls";
 import { explorerDocumentRouteContainerId } from "../../../../stores/explorer/orphanedDocuments";
 import type { ExplorerContextMenuTarget } from "../../context-menu/ExplorerContextMenu";
+import { isFocusInExplorerPopup } from "../../shared/explorerPopupFocus";
 
 // What the item list's views — the table's two row sizes and the grid — share:
 // the props the detail pane hands every view, and the frame behavior each view
@@ -174,20 +175,6 @@ export function getExplorerItemListFrameHandlers(
     onDragOver: dragDisabled ? undefined : params.handleDragOver,
     onDrop: dragDisabled ? undefined : params.handleDrop,
   };
-}
-
-/**
- * Whether focus sits in a dialog or popup menu, which Explorer's one-shot
- * auto-focus must never take it from.
- */
-export function isFocusInExplorerPopup(doc: Document): boolean {
-  const active = doc.activeElement;
-  return (
-    active instanceof HTMLElement &&
-    active.closest(
-      '[role="dialog"], [role="alertdialog"], [role="menu"], .menu',
-    ) !== null
-  );
 }
 
 function shouldAbortExplorerAutoFocus(

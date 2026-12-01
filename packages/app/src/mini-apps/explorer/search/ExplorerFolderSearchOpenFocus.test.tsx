@@ -125,13 +125,29 @@ test("an opening Explorer keeps its search focus while the first folder loads", 
     route(true, null),
   );
   expect(loading).toBe(OPENING_EXPLORER_AUTO_FOCUS_STATE);
-  // Folders still arriving from a first sync keep the request too.
+  // The first folder shown takes the request; it stays while that folder
+  // does, as when its window is still hidden.
   const folder = transitionExplorerAutoFocus(loading, route(true, "home"));
-  expect(folder).toBe(OPENING_EXPLORER_AUTO_FOCUS_STATE);
+  expect(folder).toEqual({ status: "opening", targetId: "home" });
+  expect(transitionExplorerAutoFocus(folder, route(true, "home"))).toBe(folder);
 
   expect(
     transitionExplorerAutoFocus(folder, { target: "search", type: "consume" }),
   ).toEqual({ status: "idle" });
+});
+
+test("leaving the first folder before its search box took focus settles the request", () => {
+  const folder = transitionExplorerAutoFocus(
+    OPENING_EXPLORER_AUTO_FOCUS_STATE,
+    route(true, "home"),
+  );
+  // Another folder, or none: the box that was waiting is gone for good.
+  expect(transitionExplorerAutoFocus(folder, route(true, "archive"))).toEqual({
+    status: "idle",
+  });
+  expect(transitionExplorerAutoFocus(folder, route(true, null))).toEqual({
+    status: "idle",
+  });
 });
 
 test("an Explorer that opens on anything but a folder never focuses a later folder's search", () => {
@@ -193,6 +209,26 @@ test("the folder Explorer opens on focuses its search box once", () => {
   rerender({});
   expect(document.activeElement).not.toBe(input);
   expect(consumed()).toBe(1);
+});
+
+test("a touch-first device opens without raising the on-screen keyboard", () => {
+  const matchMedia = spyOn(window, "matchMedia").mockImplementation(
+    (query: string) =>
+      ({
+        addEventListener: () => undefined,
+        matches: query === "(pointer: coarse)",
+        media: query,
+        removeEventListener: () => undefined,
+      }) as unknown as MediaQueryList,
+  );
+  try {
+    const { consumed, input } = renderOpeningFolder();
+
+    expect(document.activeElement).not.toBe(input);
+    expect(consumed()).toBe(1);
+  } finally {
+    matchMedia.mockRestore();
+  }
 });
 
 test("a folder reached after opening leaves focus where it is", () => {

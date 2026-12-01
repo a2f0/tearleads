@@ -66,6 +66,7 @@ export function useExplorerDetailAutoFocus(params: {
     openingFocus,
     shouldAutoFocusList:
       effective.status === "ready" && selectedId === effective.targetId,
-    shouldAutoFocusSearch: effective.status === "opening",
+    shouldAutoFocusSearch:
+      effective.status === "opening" && effective.targetId === selectedId,
   };
 }

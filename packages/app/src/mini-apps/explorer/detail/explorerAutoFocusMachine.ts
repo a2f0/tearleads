@@ -1,6 +1,10 @@
 export type ExplorerAutoFocusState =
   | { readonly status: "idle" }
-  | { readonly status: "opening" }
+  | {
+      readonly status: "opening";
+      /** The first folder shown; null while the tree loads. */
+      readonly targetId: string | null;
+    }
   | {
       readonly originId: string | null;
       readonly status: "awaiting-target";
@@ -35,17 +39,41 @@ export const INITIAL_EXPLORER_AUTO_FOCUS_STATE: ExplorerAutoFocusState = {
 
 /**
  * Where a newly opened Explorer starts: the first folder it shows focuses its
- * search box. Opening on anything else (a document, the hub, an info page, an
- * empty or unavailable workspace) settles to `idle`, so a folder reached later
- * never takes focus from the sidebar or the list.
+ * search box, and the request is pinned to that folder. Opening on anything
+ * else (a document, the hub, an info page, an empty or unavailable workspace),
+ * or leaving the first folder before its box took focus, settles to `idle`, so
+ * a folder reached later never takes focus from the sidebar or the list.
  */
 export const OPENING_EXPLORER_AUTO_FOCUS_STATE: ExplorerAutoFocusState = {
   status: "opening",
+  targetId: null,
 };
+
+type ExplorerAutoFocusRoute = Extract<
+  ExplorerAutoFocusEvent,
+  { type: "sync-route" }
+>;
+
+// Pins the request to the first folder shown, and drops it once that folder
+// is left or no folder is coming.
+function syncOpeningRoute(
+  state: Extract<ExplorerAutoFocusState, { status: "opening" }>,
+  { noFolderToShow, selectedId }: ExplorerAutoFocusRoute,
+): ExplorerAutoFocusState {
+  if (state.targetId !== null) {
+    return selectedId === state.targetId
+      ? state
+      : INITIAL_EXPLORER_AUTO_FOCUS_STATE;
+  }
+  if (selectedId !== null) {
+    return { status: "opening", targetId: selectedId };
+  }
+  return noFolderToShow ? INITIAL_EXPLORER_AUTO_FOCUS_STATE : state;
+}
 
 function syncExplorerAutoFocusRoute(
   state: ExplorerAutoFocusState,
-  event: Extract<ExplorerAutoFocusEvent, { type: "sync-route" }>,
+  event: ExplorerAutoFocusRoute,
 ): ExplorerAutoFocusState {
   const { inContainerView, selectedId } = event;
   if (state.status === "idle") {
@@ -55,9 +83,7 @@ function syncExplorerAutoFocusRoute(
     return INITIAL_EXPLORER_AUTO_FOCUS_STATE;
   }
   if (state.status === "opening") {
-    return selectedId === null && event.noFolderToShow
-      ? INITIAL_EXPLORER_AUTO_FOCUS_STATE
-      : state;
+    return syncOpeningRoute(state, event);
   }
   if (state.status === "awaiting-target") {
     if (selectedId === state.targetId) {
