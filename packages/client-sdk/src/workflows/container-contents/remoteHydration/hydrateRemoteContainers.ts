@@ -89,20 +89,46 @@ async function resolveForcedVerificationListings(
 let reconnectSequence = 0;
 
 function createDiscoveredParentLaneQueuer(input: {
+  readonly childIdsByParentId: ReadonlyMap<string, ReadonlySet<string>>;
   readonly containerIdsBeforeHydration: ReadonlySet<string>;
   readonly followAll: boolean;
   readonly followParent?: ((parentId: string | null) => boolean) | undefined;
+  readonly forceFullChildParentId: string | null;
+  readonly isReconnect: boolean;
   readonly queueParentLane: QueueContainerParentLane;
+  readonly resetAllLaneWatermarks: boolean | undefined;
 }): QueueContainerParentLane {
-  return (containerId) => {
+  return (containerId, listedItem) => {
+    const isNewlyDiscovered =
+      containerId !== null &&
+      !input.containerIdsBeforeHydration.has(containerId);
     if (
-      input.followAll ||
-      input.followParent?.(containerId) ||
-      (containerId !== null &&
-        !input.containerIdsBeforeHydration.has(containerId))
+      !(
+        input.followAll ||
+        input.followParent?.(containerId) ||
+        isNewlyDiscovered
+      )
     ) {
-      input.queueParentLane(containerId);
+      return;
     }
+    // A newly discovered empty leaf (`hasChildContainers === false`) skips an
+    // immediate empty child-lane round trip during non-reconnect crawls without
+    // marking its parent lane `checked` in `container_sync_watermarks`. Leaving
+    // `checked_at` unset keeps cache-first startup quiet while ensuring the
+    // post-acknowledgement reconnect crawl (`isReconnect`) or any explicit
+    // parent-lane check lists the leaf and records a real server check.
+    if (
+      isNewlyDiscovered &&
+      !input.isReconnect &&
+      listedItem?.hasChildContainers === false &&
+      (input.childIdsByParentId.get(containerId)?.size ?? 0) === 0 &&
+      containerId !== input.forceFullChildParentId &&
+      !input.followParent?.(containerId) &&
+      !input.resetAllLaneWatermarks
+    ) {
+      return;
+    }
+    input.queueParentLane(containerId);
   };
 }
 
@@ -123,10 +149,67 @@ function recordReconnectHydrationOutcome(input: {
   if (manualRejection) throw manualRejection;
 }
 
+function buildHydrationLaneContext(input: {
+  readonly followDiscoveredParentLanes: boolean | undefined;
+  readonly forcedListings: NonNullable<
+    Awaited<ReturnType<typeof resolveForcedVerificationListings>>
+  >;
+  readonly isReconnect: boolean;
+  readonly owedResets: Extract<
+    NonNullable<Awaited<ReturnType<typeof snapshotOwedResumeResets>>>,
+    { status: "owed" }
+  > | null;
+  readonly parentIds: ReadonlyArray<string | null> | undefined;
+  readonly resetAllLaneWatermarks: boolean | undefined;
+  readonly resetRootLaneWatermark: boolean | undefined;
+  readonly state: RemoteContainerHydrationState;
+}) {
+  const containerIdsBeforeHydration = new Set(
+    input.state.containersById.keys(),
+  );
+  const childIdsByParentId = createContainerChildIndex(
+    input.state.containersById,
+  );
+  const { lanes, queueParentLane, unmarkSkippedParentLane } =
+    createContainerParentHydrationQueue({
+      containerIds: input.state.containersById.keys(),
+      forceFullChildParentId: input.forcedListings.forceFullChildParentId,
+      forceFullRootListing: input.forcedListings.forceFullRootListing,
+      parentIds: input.owedResets
+        ? input.owedResets.mergeParentIds(input.parentIds)
+        : input.parentIds,
+      resetAllLaneWatermarks: input.resetAllLaneWatermarks,
+      resetRootLaneWatermark: input.resetRootLaneWatermark,
+      ...(input.owedResets
+        ? { shouldResetLaneWatermark: input.owedResets.isResumedParent }
+        : {}),
+    });
+  const queueDiscoveredParentLane = createDiscoveredParentLaneQueuer({
+    childIdsByParentId,
+    containerIdsBeforeHydration,
+    followAll: Boolean(input.followDiscoveredParentLanes),
+    ...(input.owedResets
+      ? { followParent: input.owedResets.isResumedParent }
+      : {}),
+    forceFullChildParentId: input.forcedListings.forceFullChildParentId,
+    isReconnect: input.isReconnect,
+    queueParentLane,
+    resetAllLaneWatermarks: input.resetAllLaneWatermarks,
+  });
+  return {
+    childIdsByParentId,
+    containerIdsBeforeHydration,
+    lanes,
+    queueDiscoveredParentLane,
+    unmarkSkippedParentLane,
+  };
+}
+
 export async function hydrateRemoteContainers(input: {
   followDiscoveredParentLanes?: boolean | undefined;
   host: RemoteContainerHydrationHost;
   isCurrent?: (() => boolean) | undefined;
+  onBatchApplied?: (() => void) | undefined;
   reconnect?: ReconnectCrawl | undefined;
   onFullyHydrated?: (() => Promise<void> | void) | undefined;
   parentIds?: ReadonlyArray<string | null> | undefined;
@@ -151,31 +234,16 @@ export async function hydrateRemoteContainers(input: {
   if (!forcedListings || !resumeResets) return 0;
 
   const seenContainerObservations = new Map<string, string>();
-  const containerIdsBeforeHydration = new Set(state.containersById.keys());
-  const childIdsByParentId = createContainerChildIndex(state.containersById);
   const owedResets = resumeResets.status === "owed" ? resumeResets : null;
-  const { lanes, queueParentLane, unmarkSkippedParentLane } =
-    createContainerParentHydrationQueue({
-      containerIds: state.containersById.keys(),
-      forceFullChildParentId: forcedListings.forceFullChildParentId,
-      forceFullRootListing: forcedListings.forceFullRootListing,
-      parentIds: owedResets
-        ? owedResets.mergeParentIds(input.parentIds)
-        : input.parentIds,
-      resetAllLaneWatermarks: input.resetAllLaneWatermarks,
-      resetRootLaneWatermark: input.resetRootLaneWatermark,
-      ...(owedResets
-        ? { shouldResetLaneWatermark: owedResets.isResumedParent }
-        : {}),
-    });
-  // Follow child lanes during an explicit recursive crawl or for containers first
-  // discovered in this pass. The latter lets a newly authorized root populate its
-  // descendants immediately, while routine ticks keep known subtrees cache-first.
-  const queueDiscoveredParentLane = createDiscoveredParentLaneQueuer({
-    containerIdsBeforeHydration,
-    followAll: Boolean(input.followDiscoveredParentLanes),
-    ...(owedResets ? { followParent: owedResets.isResumedParent } : {}),
-    queueParentLane,
+  const laneContext = buildHydrationLaneContext({
+    followDiscoveredParentLanes: input.followDiscoveredParentLanes,
+    forcedListings,
+    isReconnect: Boolean(input.reconnect),
+    owedResets,
+    parentIds: input.parentIds,
+    resetAllLaneWatermarks: input.resetAllLaneWatermarks,
+    resetRootLaneWatermark: input.resetRootLaneWatermark,
+    state,
   });
   let manualError: Error | undefined;
   const result = await hydrateContainerParentLanes({
@@ -185,7 +253,7 @@ export async function hydrateRemoteContainers(input: {
         manualError ??= error;
       },
     },
-    childIdsByParentId,
+    childIdsByParentId: laneContext.childIdsByParentId,
     ...(owedResets
       ? {
           continueRefusedParent: owedResets.isResumedParent,
@@ -194,11 +262,12 @@ export async function hydrateRemoteContainers(input: {
       : {}),
     host,
     isCurrent: input.isCurrent,
-    lanes,
-    queueParentLane: queueDiscoveredParentLane,
+    lanes: laneContext.lanes,
+    onBatchApplied: input.onBatchApplied,
+    queueParentLane: laneContext.queueDiscoveredParentLane,
     seenContainerObservations,
     state,
-    unmarkSkippedParentLane,
+    unmarkSkippedParentLane: laneContext.unmarkSkippedParentLane,
   });
   const { changedCount } = result;
   const isStillCurrent = () =>
@@ -206,7 +275,7 @@ export async function hydrateRemoteContainers(input: {
   await finishRemoteHydration({
     changedCount,
     complete: result.outcome === "complete" && isStillCurrent(),
-    containerIdsBeforeHydration,
+    containerIdsBeforeHydration: laneContext.containerIdsBeforeHydration,
     host,
     isCurrent: input.isCurrent,
     onFullyHydrated: input.onFullyHydrated,

@@ -1,4 +1,5 @@
 import {
+  index,
   integer,
   primaryKey,
   sqliteTable,
@@ -17,7 +18,13 @@ export const pendingDocumentDiscoveries = sqliteTable(
     retryAt: integer("retry_at").notNull().default(0),
     attempts: integer("attempts").notNull().default(0),
   },
-  (table) => [primaryKey({ columns: [table.containerId, table.documentId] })],
+  (table) => [
+    primaryKey({ columns: [table.containerId, table.documentId] }),
+    index("pending_document_discoveries_document_idx").on(
+      table.documentId,
+      table.containerId,
+    ),
+  ],
 );
 
 /** Only the verified signed head writes this cache, never listing fields. */

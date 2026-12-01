@@ -36,12 +36,9 @@ import {
 import {
   getContainerMetadataScope,
   saveContainerContentsContainerRows,
-  selectContainerMetadataRecord,
+  selectContainerWithMetadataRecord,
 } from "./containerMetadataRows";
-import {
-  type ContainerRecord,
-  loadContainerById,
-} from "./containerPersistence";
+import type { ContainerRecord } from "./containerPersistence";
 import { CONTAINER_METADATA_APP_KIND } from "./dormantContainerMetadata";
 import { assertPrimaryDocumentSelection } from "./linkedDocumentSummary";
 
@@ -126,18 +123,13 @@ function sameContainerRecord(
   );
 }
 
-async function loadStoredContainerState(
+function loadStoredContainerState(
   execSql: Parameters<
     ContainerContentsPersistence["loadContainerMetadataState"]
   >[0],
   containerId: string,
 ): Promise<StoredContainerState | null> {
-  const container = await loadContainerById(execSql, containerId);
-  if (!container) return null;
-  return {
-    container,
-    record: await selectContainerMetadataRecord(execSql, containerId),
-  };
+  return selectContainerWithMetadataRecord(execSql, containerId);
 }
 
 /** `currentRecord` is the record as this transaction read it. */

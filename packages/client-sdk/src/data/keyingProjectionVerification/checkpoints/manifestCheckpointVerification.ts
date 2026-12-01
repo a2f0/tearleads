@@ -4,8 +4,68 @@ import {
   type VerifiedAccessManifestCheckpointEvidence,
   verifyAccessManifestLocalCheckpoint,
 } from "@tearleads/crypto";
-import { KeyingCheckpointRepository } from "../../persistence/keyingCheckpoints/keyingCheckpointRepository";
+import type { AccessManifestBundleWireResponse } from "@tearleads/validators/response";
+import {
+  accessManifestObjectKey,
+  KeyingCheckpointRepository,
+} from "../../persistence/keyingCheckpoints/keyingCheckpointRepository";
 import type { ExecSql } from "../../sqlite/sqlSchema";
+
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function parseBundleCheckpointIdentity(
+  manifest: unknown,
+): Pick<
+  AccessManifestCheckpoint,
+  "objectKind" | "organizationId" | "objectId"
+> | null {
+  if (!isPlainObject(manifest)) return null;
+  const { objectId, objectKind, organizationId } = manifest;
+  if (
+    (objectKind !== "container" && objectKind !== "document") ||
+    typeof organizationId !== "string" ||
+    organizationId.length === 0 ||
+    typeof objectId !== "string" ||
+    objectId.length === 0
+  ) {
+    return null;
+  }
+  return { objectId, objectKind, organizationId };
+}
+
+/**
+ * Preloads local access-manifest checkpoints for all candidate bundles in one
+ * verification pass so path verification avoids per-hop SQLite round trips.
+ * Malformed bundle JSON is ignored here and rejected by manifest verification.
+ */
+export async function preloadLocalAccessManifestCheckpoints(input: {
+  readonly bundles: Iterable<AccessManifestBundleWireResponse>;
+  readonly execSql: ExecSql;
+  readonly localCheckpoints: Map<string, AccessManifestCheckpoint | null>;
+}): Promise<void> {
+  const identitiesByKey = new Map<
+    string,
+    Pick<AccessManifestCheckpoint, "objectKind" | "organizationId" | "objectId">
+  >();
+  for (const bundle of input.bundles) {
+    const identity = parseBundleCheckpointIdentity(bundle.manifest);
+    if (!identity) continue;
+    const key = accessManifestObjectKey(identity);
+    if (!input.localCheckpoints.has(key)) {
+      identitiesByKey.set(key, identity);
+    }
+  }
+  if (identitiesByKey.size <= 1) return;
+  const loaded = await new KeyingCheckpointRepository(
+    input.execSql,
+  ).loadAccessManifestCheckpoints([...identitiesByKey.values()]);
+  for (const [key, identity] of identitiesByKey) {
+    const pin = loaded.get(key) ?? null;
+    input.localCheckpoints.set(key, pin ? { ...identity, ...pin } : null);
+  }
+}
 
 /**
  * The local checkpoint for one object, read once per verification: every
@@ -19,11 +79,7 @@ async function loadLocalAccessManifestCheckpoint(input: {
   readonly objectKind: AccessManifest["objectKind"];
   readonly organizationId: string;
 }): Promise<AccessManifestCheckpoint | null> {
-  const key = JSON.stringify([
-    input.objectKind,
-    input.organizationId,
-    input.objectId,
-  ]);
+  const key = accessManifestObjectKey(input);
   const cached = input.localCheckpoints.get(key);
   if (cached !== undefined) return cached;
   const loaded = await new KeyingCheckpointRepository(

@@ -91,34 +91,44 @@ function listAuthoritativeRootCandidates(
   );
 }
 
-function readEligibleRecoveryContext(
-  state: StaleRootRecoveryState,
+export function hasEligibleStaleRootRecoveryContext(
+  state: Pick<StaleRootRecoveryState, "containersById" | "rootLaneHydrated"> & {
+    readonly runtime: Pick<StaleRootRecoveryState["runtime"], "auth" | "state">;
+  },
   isCurrent: () => boolean,
-): StaleRootRecoveryContext | null {
+): boolean {
   const { auth, state: runtimeState } = state.runtime;
   const staleContainerId = runtimeState.containerId;
   const defaultOrganizationId = auth.defaultOrganizationId;
   const organizationId = auth.organizationId;
   const userId = auth.userId;
-  if (
-    !isCurrent() ||
-    !auth.isAuthenticated ||
-    !staleContainerId ||
-    !defaultOrganizationId ||
-    !organizationId ||
-    !userId ||
-    organizationId !== defaultOrganizationId ||
-    !state.rootLaneHydrated ||
-    state.containersById.has(staleContainerId)
-  ) {
+  return Boolean(
+    isCurrent() &&
+      auth.isAuthenticated &&
+      staleContainerId &&
+      defaultOrganizationId &&
+      organizationId &&
+      userId &&
+      organizationId === defaultOrganizationId &&
+      state.rootLaneHydrated &&
+      !state.containersById.has(staleContainerId),
+  );
+}
+
+function readEligibleRecoveryContext(
+  state: StaleRootRecoveryState,
+  isCurrent: () => boolean,
+): StaleRootRecoveryContext | null {
+  if (!hasEligibleStaleRootRecoveryContext(state, isCurrent)) {
     return null;
   }
+  const { auth, state: runtimeState } = state.runtime;
   return {
     domainScope: runtimeState.domainScope,
-    defaultOrganizationId,
-    organizationId,
-    staleContainerId,
-    userId,
+    defaultOrganizationId: auth.defaultOrganizationId ?? "",
+    organizationId: auth.organizationId ?? "",
+    staleContainerId: runtimeState.containerId ?? "",
+    userId: auth.userId ?? "",
     rootContainerId: auth.rootContainerId,
   };
 }

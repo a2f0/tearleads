@@ -143,6 +143,8 @@ describeSchema(
       "Position in the container tree, counted from the organization's root container.",
     effectiveAccessLevel:
       "The caller's access, derived from signed grants along the container path.",
+    hasChildContainers:
+      "Whether any child container currently lists this container as its parent in this snapshot.",
     metadataAccessEpoch: "Access epoch of the container's metadata document.",
     metadataAccessStateHash: "Access state hash of the metadata document.",
     metadataDocumentId:

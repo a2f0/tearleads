@@ -1,6 +1,8 @@
 import { expect, test } from "bun:test";
 import { db } from "@tearleads/api-shared/postgres";
+import { containers } from "@tearleads/api-shared/schema";
 import type { SyncWatermark } from "@tearleads/validators/response";
+import { eq } from "drizzle-orm";
 import {
   type ListingFixtureContainer,
   type ListingGrantSubject,
@@ -254,4 +256,94 @@ test("a watermark past every row returns nothing for any listing", async () => {
     });
     expect(rows).toEqual([]);
   }
+});
+
+test("hasChildContainers matches caller-visible child listings across grants, moves, and unheaded rows", async () => {
+  const fixture = await seedFixture();
+  const emptyLeaf = fixture.groupChildren[0];
+  const destinationLeaf = fixture.groupChildren[1];
+  if (!emptyLeaf || !destinationLeaf) {
+    throw new Error("Expected seeded group children");
+  }
+
+  // An unheaded container row under an accessible leaf is not returned by a
+  // child listing and must not flip hasChildContainers to true.
+  await db.insert(containers).values({
+    depth: emptyLeaf.depth + 1,
+    id: crypto.randomUUID(),
+    organizationId: emptyLeaf.organizationId,
+    parentId: emptyLeaf.id,
+    updatedAt: at(500),
+  });
+
+  for (const parent of fixture.listings) {
+    const rows = await pageThrough({
+      limit: 50,
+      parentId: parent?.id ?? null,
+      userId: fixture.userId,
+    });
+    for (const row of rows) {
+      const childPage = await listAccessibleContainersForUser({
+        limit: 1,
+        parentId: row.id,
+        userId: fixture.userId,
+        watermark: null,
+      });
+      expect(row.hasChildContainers).toBe(childPage.length > 0);
+    }
+  }
+
+  // Explicitly verify the narrow-grant case: a container directly granted to
+  // the caller under ungranted ancestors (`hiddenRoot -> hiddenParent`) reports
+  // `hasChildContainers` purely from its own children, while a directly granted
+  // empty sibling under that same ungranted ancestor chain reports `false`.
+  const rootLaneRows = await pageThrough({
+    limit: 50,
+    parentId: null,
+    userId: fixture.userId,
+  });
+  const rootById = new Map(
+    rootLaneRows.map((row) => [row.id, row.hasChildContainers]),
+  );
+  const grantedParentUnderHidden = fixture.listings[6];
+  const grantedLeafUnderHidden = fixture.all.find(
+    (c) =>
+      c.parentId === fixture.listings[4]?.id &&
+      c.id !== grantedParentUnderHidden?.id &&
+      fixture.directlyGranted(c),
+  );
+  if (!grantedParentUnderHidden || !grantedLeafUnderHidden) {
+    throw new Error("Expected directly granted siblings under hidden parent");
+  }
+  expect(rootById.get(grantedParentUnderHidden.id)).toBe(true);
+  expect(rootById.get(grantedLeafUnderHidden.id)).toBe(false);
+
+  // Moving a visible child between two leaves flips both parents' flags.
+  const movedChild = await seedListingContainer({
+    grants: [],
+    organizationId: emptyLeaf.organizationId,
+    parent: emptyLeaf,
+    updatedAt: at(600),
+  });
+  const readFlags = async () => {
+    const siblings = await pageThrough({
+      limit: 50,
+      parentId: emptyLeaf.parentId,
+      userId: fixture.userId,
+    });
+    const byId = new Map(
+      siblings.map((row) => [row.id, row.hasChildContainers]),
+    );
+    return {
+      destination: byId.get(destinationLeaf.id),
+      source: byId.get(emptyLeaf.id),
+    };
+  };
+  expect(await readFlags()).toEqual({ destination: false, source: true });
+
+  await db
+    .update(containers)
+    .set({ parentId: destinationLeaf.id })
+    .where(eq(containers.id, movedChild.id));
+  expect(await readFlags()).toEqual({ destination: true, source: false });
 });

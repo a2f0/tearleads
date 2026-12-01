@@ -25,12 +25,8 @@ import type { AppDocumentProjectorDefinition } from "../document-types/types";
 import { vehicleDocumentProjectorDefinition } from "../document-types/vehicle/vehicleDocumentDefinition";
 import { videoDocumentProjectorDefinition } from "../document-types/video/videoDocumentDefinition";
 import { weightDocumentProjectorDefinition } from "../document-types/weight/weightDocumentDefinition";
-import { birthCertificateClientProjection } from "./birthCertificateClientProjection";
 import { contactClientProjection } from "./contactClientProjection";
-import { creditCardClientProjection } from "./creditCardClientProjection";
-import { driverLicenseClientProjection } from "./driverLicenseClientProjection";
 import { organizationProfileDocumentProjectorDefinition } from "./organizationProfileDocumentProjector";
-import { passportClientProjection } from "./passportClientProjection";
 
 // Projectors whose kinds also have registered React document apps.
 export const APP_DOCUMENT_TYPE_PROJECTOR_DEFINITIONS: ReadonlyArray<AppDocumentProjectorDefinition> =
@@ -40,22 +36,10 @@ export const APP_DOCUMENT_TYPE_PROJECTOR_DEFINITIONS: ReadonlyArray<AppDocumentP
       ...contactDocumentProjectorDefinition,
       clientProjection: contactClientProjection,
     },
-    {
-      ...driverLicenseDocumentProjectorDefinition,
-      clientProjection: driverLicenseClientProjection,
-    },
-    {
-      ...creditCardDocumentProjectorDefinition,
-      clientProjection: creditCardClientProjection,
-    },
-    {
-      ...passportDocumentProjectorDefinition,
-      clientProjection: passportClientProjection,
-    },
-    {
-      ...birthCertificateDocumentProjectorDefinition,
-      clientProjection: birthCertificateClientProjection,
-    },
+    driverLicenseDocumentProjectorDefinition,
+    creditCardDocumentProjectorDefinition,
+    passportDocumentProjectorDefinition,
+    birthCertificateDocumentProjectorDefinition,
     insurancePolicyDocumentProjectorDefinition,
     licenseDocumentProjectorDefinition,
     envFileDocumentProjectorDefinition,

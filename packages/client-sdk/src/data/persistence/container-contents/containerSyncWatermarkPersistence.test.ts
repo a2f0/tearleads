@@ -336,6 +336,22 @@ test("a document lane's fetch writes no row for a container not stored", async (
       expect.objectContaining({ laneId: "checked-only" }),
       expect.objectContaining({ laneId: "parent:deleted" }),
     ]);
+
+    // A duplicate lane in one batch (watermark-only followed by checked-only)
+    // merges both fields instead of losing the watermark.
+    const mergedLane = containerParentSyncLane("merged-parent");
+    await expect(
+      watermarks.recordLaneFetches([
+        { fetch: { checked: false, watermark }, lane: mergedLane },
+        { fetch: { checked: true, watermark: null }, lane: mergedLane },
+      ]),
+    ).resolves.toBe(true);
+    await expect(watermarks.loadWatermark(mergedLane)).resolves.toEqual(
+      watermark,
+    );
+    await expect(watermarks.loadCheckRecords([mergedLane])).resolves.toEqual([
+      expect.objectContaining({ laneId: "parent:merged-parent" }),
+    ]);
   } finally {
     close();
   }

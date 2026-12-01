@@ -1,4 +1,5 @@
 import {
+  index,
   integer,
   primaryKey,
   sqliteTable,
@@ -40,5 +41,11 @@ export const containerDocumentTombstoneHolds = sqliteTable(
     hidden: integer("hidden", { mode: "boolean" }).notNull().default(true),
     updatedAt: text("updated_at").notNull(),
   },
-  (table) => [primaryKey({ columns: [table.documentId, table.containerId] })],
+  (table) => [
+    primaryKey({ columns: [table.documentId, table.containerId] }),
+    index("container_document_tombstone_holds_container_idx").on(
+      table.containerId,
+      table.documentId,
+    ),
+  ],
 );

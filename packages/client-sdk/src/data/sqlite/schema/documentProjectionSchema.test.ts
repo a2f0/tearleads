@@ -13,7 +13,7 @@ test("document_projection gets container, orphan, and document indexes", async (
        WHERE type = 'index' AND tbl_name = 'document_projection'`,
     );
     const names = rows.map((row) => Reflect.get(row, "name"));
-    expect(names).toContain("document_projection_container_idx");
+    expect(names).toContain("document_projection_container_updated_idx");
     expect(names).toContain("document_projection_orphan_organization_idx");
     expect(names).toContain("document_projection_document_idx");
   } finally {

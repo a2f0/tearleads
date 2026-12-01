@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import { MAX_CONTAINER_PATH_LENGTH } from "@tearleads/validators/util";
 import {
   citationDatabase,
   entry,
@@ -100,9 +101,42 @@ test("placement union retains source ordinal before walking cycles and missing p
       ),
     ]);
     const placementReads = fixture.statements.filter(
-      ({ sql }) => !sql.startsWith('select "parent_id"'),
+      ({ sql }) => !sql.trimStart().startsWith("WITH RECURSIVE lineage("),
     );
     expect(placementReads).toHaveLength(1);
+    expect(fixture.statements).toHaveLength(4);
+  } finally {
+    fixture.close();
+  }
+});
+
+test("container lineage terminates on stored cycles and enforces MAX_CONTAINER_PATH_LENGTH", async () => {
+  const fixture = await citationDatabase();
+  try {
+    await fixture.container("cycle-a", "cycle-b");
+    await fixture.container("cycle-b", "cycle-a");
+    expect(
+      await citedObjects(fixture.db, { id: "cycle-a", kind: "container" }),
+    ).toEqual([
+      { id: "cycle-a", kind: "container" },
+      { id: "cycle-b", kind: "container" },
+    ]);
+
+    const chainLength = MAX_CONTAINER_PATH_LENGTH + 5;
+    for (let i = chainLength - 1; i >= 0; i -= 1) {
+      const parentId = i === chainLength - 1 ? null : `deep-${i + 1}`;
+      await fixture.container(`deep-${i}`, parentId);
+    }
+    const capped = await citedObjects(fixture.db, {
+      id: "deep-0",
+      kind: "container",
+    });
+    expect(capped).toHaveLength(MAX_CONTAINER_PATH_LENGTH);
+    expect(capped[0]).toEqual({ id: "deep-0", kind: "container" });
+    expect(capped.at(-1)).toEqual({
+      id: `deep-${MAX_CONTAINER_PATH_LENGTH - 1}`,
+      kind: "container",
+    });
   } finally {
     fixture.close();
   }

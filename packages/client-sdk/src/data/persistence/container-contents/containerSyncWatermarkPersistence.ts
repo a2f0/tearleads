@@ -1,18 +1,5 @@
 import type { SyncWatermark } from "@tearleads/validators/response";
-import {
-  and,
-  eq,
-  getTableColumns,
-  inArray,
-  isNotNull,
-  or,
-  type SQL,
-  sql,
-} from "drizzle-orm";
-import {
-  containers,
-  containerTableSchemas,
-} from "../../sqlite/schema/containerSchema";
+import { and, eq, inArray, isNotNull, or, type SQL } from "drizzle-orm";
 import {
   containerSyncWatermarks,
   containerSyncWatermarkTables,
@@ -24,6 +11,10 @@ import {
   getClientSQLitePersistenceRuntime,
 } from "../../sqlite/sqlitePersistenceRuntime";
 import { type ExecSql, ensureSqlTables } from "../../sqlite/sqlSchema";
+import {
+  type ContainerSyncLaneFetchShape,
+  recordWatermarkLaneFetches,
+} from "./containerSyncWatermarkBatchWrite";
 
 const CONTAINER_PARENT_LANE = "container_parent";
 const CONTAINER_RESTORATION_LANE = "container_restoration";
@@ -168,59 +159,6 @@ function mapSelectedWatermarkRecord(
     updatedAt: row.updatedAt,
     watermark: { id: row.watermarkId, updatedAt: row.watermarkUpdatedAt },
   };
-}
-
-const CONTAINER_SYNC_WATERMARK_COLUMNS = Object.keys(
-  getTableColumns(containerSyncWatermarks),
-);
-
-/**
- * `row`, selected from the stored container its lane id names, so that a
- * container this device does not store gets no row: a listing in flight
- * across the container's delete would otherwise write one after the cascade
- * removed it.
- *
- * Drizzle's `insert(...).select(...)` lists every table column in schema
- * order, so the select keys below are checked against the table's columns to
- * prevent silent swaps or missing optional columns on schema edits.
- */
-function storedContainerLaneRow(
-  db: ClientSQLiteDatabase | ClientSQLiteTransactionScope,
-  row: typeof containerSyncWatermarks.$inferInsert,
-) {
-  const value = <T>(column: { name: string }, bound: T) =>
-    sql<T>`${bound}`.as(column.name);
-  const columns = containerSyncWatermarks;
-  const selection = {
-    laneKind: value(columns.laneKind, row.laneKind),
-    laneId: containers.id,
-    watermarkUpdatedAt: value(
-      columns.watermarkUpdatedAt,
-      row.watermarkUpdatedAt ?? null,
-    ),
-    watermarkId: value(columns.watermarkId, row.watermarkId ?? null),
-    cursorFormat: value(
-      columns.cursorFormat,
-      row.cursorFormat ?? columns.cursorFormat.default,
-    ),
-    updatedAt: value(columns.updatedAt, row.updatedAt ?? null),
-    checkedAt: value(columns.checkedAt, row.checkedAt ?? null),
-  };
-  const selectedKeys = Object.keys(selection);
-  if (
-    selectedKeys.length !== CONTAINER_SYNC_WATERMARK_COLUMNS.length ||
-    selectedKeys.some(
-      (key, index) => key !== CONTAINER_SYNC_WATERMARK_COLUMNS[index],
-    )
-  ) {
-    throw new Error(
-      `storedContainerLaneRow columns (${selectedKeys.join(", ")}) do not match container_sync_watermarks (${CONTAINER_SYNC_WATERMARK_COLUMNS.join(", ")})`,
-    );
-  }
-  return db
-    .select(selection)
-    .from(containers)
-    .where(eq(containers.id, row.laneId));
 }
 
 function laneKeyString(input: { laneId: string; laneKind: string }): string {
@@ -457,42 +395,22 @@ export class ContainerSyncWatermarkRepository {
     },
     options?: ContainerSyncMarkerMutationOptions,
   ): Promise<boolean> {
-    if (!fetch.checked && !fetch.watermark) return true;
-    await ensureSqlTables(this.execSql, [
-      ...containerSyncWatermarkTables,
-      ...containerTableSchemas,
-    ]);
-    const now = this.now().toISOString();
-    const changed = {
-      ...(fetch.watermark
-        ? {
-            updatedAt: now,
-            cursorFormat: 2,
-            watermarkId: fetch.watermark.id,
-            watermarkUpdatedAt: fetch.watermark.updatedAt,
-          }
-        : {}),
-      ...(fetch.checked ? { checkedAt: now } : {}),
-    };
-    const row = { ...containerSyncWatermarkLaneKey(lane), ...changed };
-    return runGuardedWatermarkMutation(
-      this.execSql,
-      async (db) => {
-        const insert = db.insert(containerSyncWatermarks);
-        await (lane.kind === CONTAINER_DOCUMENTS_LANE
-          ? insert.select(storedContainerLaneRow(db, row))
-          : insert.values(row)
-        )
-          .onConflictDoUpdate({
-            target: [
-              containerSyncWatermarks.laneKind,
-              containerSyncWatermarks.laneId,
-            ],
-            set: changed,
-          })
-          .run();
-      },
-      options,
-    );
+    return this.recordLaneFetches([{ fetch, lane }], options);
+  }
+
+  async recordLaneFetches(
+    entries: ReadonlyArray<
+      ContainerSyncLaneFetchShape<ContainerSyncWatermarkLane>
+    >,
+    options?: ContainerSyncMarkerMutationOptions,
+  ): Promise<boolean> {
+    return recordWatermarkLaneFetches({
+      entries,
+      execSql: this.execSql,
+      isDocumentLane: (lane) => lane.kind === CONTAINER_DOCUMENTS_LANE,
+      nowIso: this.now().toISOString(),
+      stillCurrent: options?.stillCurrent,
+      toLaneKey: containerSyncWatermarkLaneKey,
+    });
   }
 }

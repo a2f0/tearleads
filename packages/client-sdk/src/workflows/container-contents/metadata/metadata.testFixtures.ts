@@ -67,6 +67,9 @@ const metadataTestPersistenceStubs = {
   async deletePendingUpdate() {},
   async deletePendingUpdates() {},
   async ensureSchema() {},
+  async findContainerMetadataRevalidation() {
+    return null;
+  },
   async listContainerIdsWithPendingUpdates() {
     return [];
   },

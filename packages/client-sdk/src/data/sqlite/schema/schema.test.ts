@@ -16,10 +16,7 @@ function readNumber(row: SqlRow, key: string): number {
 
 function readRecordValue<T>(record: Record<string, T>, key: string): T {
   const value = record[key];
-  if (value === undefined) {
-    throw new Error(`Missing record value for ${key}`);
-  }
-
+  if (value === undefined) throw new Error(`Missing record value for ${key}`);
   return value;
 }
 
@@ -28,7 +25,6 @@ async function readIndexList(
   tableName: string,
 ): Promise<Record<string, { partial: number; unique: number }>> {
   const rows = await execSql(`PRAGMA index_list(${tableName})`);
-
   return Object.fromEntries(
     rows.map((row) => [
       readString(row, "name"),
@@ -91,6 +87,8 @@ test("client sqlite schema creates tables and indexes", async () => {
       ].sort(),
     );
     expect(indexNames).toEqual([
+      "container_document_tombstone_holds_container_idx",
+      "containers_metadata_document_idx",
       "containers_parent_idx",
       "document_attachment_blob_projection_storage_key_idx",
       "document_calendar_index_source_idx",
@@ -102,16 +100,18 @@ test("client sqlite schema creates tables and indexes", async () => {
       "document_history_updates_scope_created_idx",
       "document_history_updates_update_id_idx",
       "document_pending_attachments_storage_key_idx",
-      "document_projection_container_idx",
+      "document_projection_container_updated_idx",
       "document_projection_document_idx",
       "document_projection_orphan_organization_idx",
       "document_projection_text_missing_names_idx",
       "document_search_content_version_idx",
       "documents_app_document_idx",
       "documents_deferred_tail_idx",
+      "documents_sync_failure_idx",
       "dormant_container_metadata_organization_idx",
       "local_intents_lane_status_created_idx",
       "organization_provisioning_creation_intent_idx",
+      "pending_document_discoveries_document_idx",
       "principal_history_entries_organization_idx",
       "principal_history_entries_state_hash_idx",
       "principal_history_nodes_organization_idx",

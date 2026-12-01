@@ -62,9 +62,13 @@ export abstract class ApiClientAreas implements ApiClientSelf {
     this.root = new RootAdminArea(context);
     this.containerWrites = new ContainerMutationArea(context, this);
     this.containerReads = new ContainerReadArea(context);
-    this.documents = new DocumentArea(context, this);
+    this.projections = new WriterProjectionArea(context);
+    this.documents = new DocumentArea(
+      context,
+      this,
+      this.projections.noteDocumentBatchSlotParked,
+    );
     this.baselineStages = new DocumentBaselineStageArea(context);
     this.blobs = new BlobArea(context);
-    this.projections = new WriterProjectionArea(context);
   }
 }

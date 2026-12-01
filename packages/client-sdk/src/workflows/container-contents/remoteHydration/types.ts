@@ -26,7 +26,10 @@ import type { ContainerContentsWorkflowRuntime } from "../runtime";
 export type ListedRemoteContainerPageItem =
   ListContainersResponse["items"][number];
 export type ContainerChildIndex = Map<string, Set<string>>;
-export type QueueContainerParentLane = (parentId: string | null) => void;
+export type QueueContainerParentLane = (
+  parentId: string | null,
+  listedItem?: ListedRemoteContainerPageItem | undefined,
+) => void;
 export type RemoteContainerIngestQueue = Map<string, RemoteContainer>;
 export type SaveContainerOptions = Parameters<
   ContainerContentsPersistence["saveContainer"]
@@ -232,6 +235,7 @@ export interface ContainerParentHydrationLane {
 export interface ExpectedContainerState {
   container: ContainerRecord;
   fingerprint: string;
+  structuralFingerprint?: string | undefined;
 }
 
 export interface FetchedContainerParentLanePage {
