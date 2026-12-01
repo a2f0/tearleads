@@ -29,6 +29,18 @@
       "issues": [3500],
       "snapshotFile": "snapshots/001-api-policy-and-projection-reads.json",
       "notes": "Idle sweep combining #3515 (SDK metadata listing debt settlement, warmer reuse, pullSystemDocument retirement) and E4-D1.1..D1.5 (2 MiB per-isolate ByteBudgetCaches with SQL SHA-256 elision for policy payloads/envelopes and principal_history_progress, live policy + transaction memo reuse, narrow 6-col principal_heads reads, recursive ancestor path CTE + lateral bundle joins, demand-driven parent-lane prefetch, native UUID watermarks, and read-only sync trims). Cold 54-folder hydration PG bytes drop 31.21 MB -> 19.00 MB (-39.1%, PG statements -611 / -15.5%); settled reload PG bytes drop 574 KB -> 340 KB (-40.7%); realtime hub auth PG bytes drop 115 KB -> 76 KB (-34.3%); rotation fresh-reader PG bytes drop 14.75 MB -> 10.43 MB (-29.3%); canary requests -21 (-8.4%), exact-head policy re-reads -11 (-61.1%), canary API statements -1,881 (-6.5%), scenario API statements -10,991 (-9.3%). Tradeoffs/intervening merges: +3 drifted canary ceilings (15 -> 18, ratcheted at end of Epoch 4); +2 client SQLite tables (66 -> 68) and +28 settled-reload client SQLite statements (161 -> 189) from Calendar merges (#3506, #3508, #3513) plus #3515 post-pull owed-read revalidation (trimmed in E4-D2); +1 empty-table Seq Scan (access_manifests) on the 0-row scratch plan probe (0 Seq Scans with enable_seqscan = off)."
+    },
+    {
+      "id": "002-batch-writer-projections",
+      "seq": 2,
+      "label": "Batch container/document writer projections & compact v2 grants",
+      "kind": "checkpoint",
+      "recordedAt": "2026-12-01T06:02:38.474Z",
+      "revision": "ae46e3c2c4c41d4e11cbf118455417fd6e58db0f",
+      "dirty": false,
+      "issues": [3499, 3500],
+      "snapshotFile": "snapshots/002-batch-writer-projections.json",
+      "notes": "Batched container and document writer projections (POST /containers/writer-projections/query with includeMetadataDocument: true, POST /documents/writer-projections/query, body knownCitations up to 512 manifest/KEK digests and 64 directory digests, ApiClient microtask coalescer), compact binary v2 policy-history grants (~505 -> ~203 chars), and .limit(1) lateral subqueries on containerPathReads. Resolves #3499: 54-folder cold hydration drops from 175 to 73 HTTP requests (-58.3%, 0 GET /documents/:id/writer-projection and 0 GET /containers/:id/writer-projection), 55 -> 31.5 serial requests (-42.7%), 23.4 s -> 15.6 s wall time at 300ms RTT (-33.3%), 2.45 MB -> 2.05 MB HTTP response (-16.3%), 3,330 -> 2,200 PG statements (-33.9%), and 19.00 MB -> 10.33 MB PG bytes returned (-45.6%, -66.9% vs 31.21 MB baseline). Rotation fresh-reader requests drop 57 -> 37 (-35.1%, PG bytes -34.1%), Bob-and-Alice requests drop -471 (-11.2%, API statements -6,450), canary requests drop 230 -> 211 (-8.3%, response bytes -119 KB / -9.4%), and generic plan Seq Scans drop 2 -> 1. Tradeoff: +2 static-inventory unreadResponseFields (policyEvidenceByOrganization is consumed by the wire decoder in packages/validators/src/response/writerProjectionBatchWire.ts outside inventory's client/app scan roots, and metadataDocumentFailure carries diagnostic batch failure details when prefetch falls back to per-document error reporting)."
     }
   ]
 }
