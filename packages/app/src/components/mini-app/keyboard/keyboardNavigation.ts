@@ -1,4 +1,5 @@
 import type { KeyboardEvent as ReactKeyboardEvent } from "react";
+import { swallowHeldKeyRepeat } from "./swallowHeldKeyRepeat";
 
 const DEFAULT_PAGE_STEP = 10;
 
@@ -352,11 +353,17 @@ export function findGridArrowUpIndex<TItem>(params: {
   return null;
 }
 
+/**
+ * ArrowUp in a roving composite: moves to the row above, or from the topmost
+ * focusable row hands focus to `onExitTop` (the host's search box), held or
+ * not, so holding ArrowUp runs all the way up. The rest of a held key's repeat
+ * is then swallowed so it does not move the search box's caret.
+ */
 export function applyCompositeArrowUp(params: {
   currentIndex: number;
   event: Pick<
-    KeyboardEvent | ReactKeyboardEvent,
-    "preventDefault" | "repeat" | "stopPropagation"
+    ReactKeyboardEvent<Element>,
+    "currentTarget" | "preventDefault" | "stopPropagation"
   >;
   focusIndex: (
     targetIndex: number,
@@ -372,7 +379,11 @@ export function applyCompositeArrowUp(params: {
     params.focusIndex(params.previousIndex, undefined, -1);
     return;
   }
-  if (!params.event.repeat && params.onExitTop?.()) {
+  if (params.onExitTop?.()) {
+    const focused = params.event.currentTarget.ownerDocument.activeElement;
+    if (focused instanceof HTMLElement) {
+      swallowHeldKeyRepeat(focused, "ArrowUp");
+    }
     return;
   }
   params.focusIndex(params.currentIndex, undefined, -1);
