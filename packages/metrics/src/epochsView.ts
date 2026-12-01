@@ -286,6 +286,7 @@ export function buildEpochClientPayload(ledger: EpochLedger): unknown {
         notes: cp.notes ?? "No notes recorded for this checkpoint.",
         agent: cp.agent ?? null,
         effort: cp.effort ?? null,
+        agentLabel: formatAgentEffort(cp.agent, cp.effort) ?? null,
         topApiRoutes: cp.topApiRoutes,
         topClientQueries: cp.topClientQueries,
       },

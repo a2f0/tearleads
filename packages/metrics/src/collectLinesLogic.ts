@@ -216,6 +216,19 @@ function updatePassAttribution(
   };
 }
 
+export function validateTargetPrs(
+  targets: readonly Pick<CleanupPassTarget, "pr">[],
+  targetPrs: readonly number[],
+): void {
+  if (targetPrs.length === 0) return;
+  const knownPrs = new Set(targets.map((target) => target.pr));
+  for (const pr of targetPrs) {
+    if (!knownPrs.has(pr)) {
+      throw new Error(`Unknown cleanup pass PR: #${pr}.`);
+    }
+  }
+}
+
 export function applyPassAttribution(input: {
   readonly passes: readonly CleanupPass[];
   readonly newlyMeasuredRevisions: ReadonlySet<string>;
@@ -223,25 +236,24 @@ export function applyPassAttribution(input: {
   readonly agent?: string;
   readonly effort?: string;
   readonly targetPrs: readonly number[];
-}): { readonly passes: CleanupPass[]; readonly updatedCount: number } {
+}): {
+  readonly passes: CleanupPass[];
+  readonly updatedCount: number;
+  readonly stampedCount: number;
+} {
   const hasAttribution =
     input.agent !== undefined || input.effort !== undefined;
+  validateTargetPrs(input.passes, input.targetPrs);
   const targetPrSet = new Set(input.targetPrs);
-  if (targetPrSet.size > 0) {
-    const knownPrs = new Set(input.passes.map((pass) => pass.pr));
-    for (const pr of input.targetPrs) {
-      if (!knownPrs.has(pr)) {
-        throw new Error(`Unknown cleanup pass PR: #${pr}.`);
-      }
-    }
-  }
 
   let updatedCount = 0;
+  let stampedCount = 0;
   const passes = input.passes.map((pass) => {
     const isNew = input.newlyMeasuredRevisions.has(pass.revision);
     const shouldStamp =
       hasAttribution &&
       (targetPrSet.size > 0 ? targetPrSet.has(pass.pr) : isNew);
+    if (shouldStamp) stampedCount += 1;
     const result = updatePassAttribution(
       pass,
       input.priorPassesByRevision?.get(pass.revision),
@@ -252,7 +264,46 @@ export function applyPassAttribution(input: {
     if (!isNew && result.changed) updatedCount += 1;
     return result.pass;
   });
-  return { passes, updatedCount };
+  return { passes, updatedCount, stampedCount };
+}
+
+export function finalizeCleanupPasses(input: {
+  readonly passTargets: readonly CleanupPassTarget[];
+  readonly existingPassesByRevision: ReadonlyMap<string, CleanupPass>;
+  readonly measuredPasses: readonly CleanupPass[];
+  readonly options: CollectLinesOptions;
+}): {
+  readonly passes: CleanupPass[];
+  readonly updatedCount: number;
+  readonly stampedCount: number;
+} {
+  validateTargetPrs(input.passTargets, input.options.prs);
+  const newlyMeasuredRevisions = new Set(
+    input.measuredPasses
+      .filter((pass) => !input.existingPassesByRevision.has(pass.revision))
+      .map((pass) => pass.revision),
+  );
+  const mergedByRevision = new Map<string, CleanupPass>(
+    input.options.full ? [] : input.existingPassesByRevision,
+  );
+  for (const pass of input.measuredPasses) {
+    mergedByRevision.set(pass.revision, pass);
+  }
+  const ordered = input.passTargets
+    .map((target) => mergedByRevision.get(target.revision))
+    .filter((entry): entry is CleanupPass => entry !== undefined);
+  return applyPassAttribution({
+    passes: ordered,
+    newlyMeasuredRevisions,
+    priorPassesByRevision: input.existingPassesByRevision,
+    ...(input.options.agent !== undefined
+      ? { agent: input.options.agent }
+      : {}),
+    ...(input.options.effort !== undefined
+      ? { effort: input.options.effort }
+      : {}),
+    targetPrs: input.options.prs,
+  });
 }
 
 export function toCompactSplitMap(

@@ -11,12 +11,14 @@ import {
 import {
   applyPassAttribution,
   classifyCleanupSubject,
+  finalizeCleanupPasses,
   findPendingPassTargets,
   findPendingTargets,
   parseCollectLinesArgs,
   selectCleanupPassTargets,
   selectLatestCommitsByDate,
   toCompactSplitMap,
+  validateTargetPrs,
 } from "./collectLinesLogic";
 
 describe("collectLinesLogic", () => {
@@ -294,6 +296,69 @@ describe("collectLinesLogic", () => {
         targetPrs: [999],
       }),
     ).toThrow(/Unknown cleanup pass PR: #999/u);
+  });
+
+  test("finalizeCleanupPasses stamps newly measured incremental passes without mutating existing history", () => {
+    const totals = {
+      source: { files: 1, blank: 0, comment: 0, code: 10 },
+      test: { files: 0, blank: 0, comment: 0, code: 0 },
+    };
+    const oldTarget = {
+      kind: "deslop" as const,
+      pr: 10,
+      date: "2026-11-30",
+      revision: "aaa111",
+      parent: "000000",
+      subject: "refactor(app): deslop old (#10)",
+    };
+    const newTarget = {
+      kind: "deslop" as const,
+      pr: 12,
+      date: "2026-12-01",
+      revision: "ccc333",
+      parent: "bbb222",
+      subject: "refactor(app): deslop new (#12)",
+    };
+    const oldPass: CleanupPass = {
+      ...oldTarget,
+      before: totals,
+      after: totals,
+    };
+    const measuredNew: CleanupPass = {
+      ...newTarget,
+      before: totals,
+      after: totals,
+    };
+    const existingOnDisk = new Map([[oldPass.revision, oldPass]]);
+
+    const incremental = finalizeCleanupPasses({
+      passTargets: [oldTarget, newTarget],
+      existingPassesByRevision: existingOnDisk,
+      measuredPasses: [measuredNew],
+      options: { full: false, agent: "Gemini 4 Neon", effort: "high", prs: [] },
+    });
+    expect(existingOnDisk.size).toBe(1);
+    expect(incremental.stampedCount).toBe(1);
+    expect(incremental.updatedCount).toBe(0);
+    expect(incremental.passes[0]).not.toHaveProperty("agent");
+    expect(incremental.passes[1]).toMatchObject({
+      pr: 12,
+      agent: "Gemini 4 Neon",
+      effort: "high",
+    });
+
+    const noNewMatches = finalizeCleanupPasses({
+      passTargets: [oldTarget],
+      existingPassesByRevision: existingOnDisk,
+      measuredPasses: [],
+      options: { full: false, agent: "Gemini 4 Neon", effort: "high", prs: [] },
+    });
+    expect(noNewMatches.stampedCount).toBe(0);
+    expect(noNewMatches.updatedCount).toBe(0);
+
+    expect(() => validateTargetPrs([oldTarget], [999])).toThrow(
+      /Unknown cleanup pass PR: #999/u,
+    );
   });
 });
 

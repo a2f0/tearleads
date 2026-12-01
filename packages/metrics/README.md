@@ -24,7 +24,7 @@ The static engineering and performance metrics site at
 bun run build:metrics                     # build dist/ and brand icons
 bun run --cwd packages/metrics dev        # build and preview on :4174
 bun run metrics:lines                     # append new commit days and cleanup passes
-bun run metrics:lines --agent "<agent>" --effort "<effort>"
+bun run metrics:lines --pr <n> --agent "<agent>" --effort "<effort>"
 bun run --filter=metrics test             # validate data, logic, and SEO output
 ```
 
@@ -43,11 +43,11 @@ and source, test, and file deltas.
 When a pass's pull requests have merged:
 
 1. On an updated `main`, run
-   `bun run metrics:lines --agent "<agent>" --effort "<effort>"` (passing the
-   agent/model and effort level used to complete the pass; add `--pr <number>`
-   to target specific already-recorded passes without re-measuring) and check
-   that its list includes every merged pass. Historical passes without
-   attribution stay as-is and do not need backfilling.
+   `bun run metrics:lines --pr <number> --agent "<agent>" --effort "<effort>"`
+   (repeating `--pr <number>` for each pass PR this agent completed so other
+   agents' unrecorded passes are not misattributed) and check that its list
+   includes every merged pass. Historical passes without attribution stay as-is
+   and do not need backfilling.
 2. Ship `packages/metrics/data/codebaseLines.json` through `ship-pr` as
    `chore(metrics): record cleanup passes`.
 3. Once that merges, publish from the updated `main` with

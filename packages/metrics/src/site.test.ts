@@ -129,15 +129,17 @@ describe("renderSite", () => {
     );
     const payload = buildEpochClientPayload(ledger) as Record<
       string,
-      { agent: string | null; effort: string | null }
+      { agent: string | null; effort: string | null; agentLabel: string | null }
     >;
     expect(payload["e5/000-baseline"]).toMatchObject({
       agent: null,
       effort: null,
+      agentLabel: null,
     });
     expect(payload["e5/001-step"]).toMatchObject({
       agent: "Gemini 4 Neon",
       effort: "high",
+      agentLabel: "Gemini 4 Neon (high)",
     });
   });
 

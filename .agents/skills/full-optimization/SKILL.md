@@ -212,13 +212,13 @@ For each planned PR:
 4. Measure the checkpoint and inspect tradeoffs:
    - Re-run the whole sweep (`bun run perf:sweep`): a snapshot holds all
      nine suites, and a slice often moves a suite it was not aimed at.
-   - Record the checkpoint (or update attribution via `annotate`), then inspect
+   - Record the checkpoint with the active agent and effort level (use
+     `perf:epoch annotate` later if attribution must be updated), then inspect
      `bun run perf:epoch analyze --from <prev> --to <curr>`:
 
      ```sh
      bun run perf:epoch record --id <seq-slug> --label '<text>' \
        --agent '<agent>' --effort '<effort>' --sweep <manifest>
-     bun run perf:epoch annotate --id <seq-slug> --agent '<agent>' --effort '<effort>'
      ```
 
    - Format `packages/performance/results/epoch-<N>/` with Biome and stage

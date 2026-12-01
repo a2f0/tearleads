@@ -98,8 +98,8 @@ reviewing this skill does not request a reset.
    `cleanup: drop greenfield backup bridges`) so the metrics site records it.
    Do not begin teardown while that PR remains unmerged or a required check is
    failing. Once it merges, ship the refreshed line counts using
-   `bun run metrics:lines --agent "<agent>" --effort "<effort>"` as
-   [cleanup passes](../../../packages/metrics/README.md#cleanup-passes)
+   `bun run metrics:lines --pr <number> --agent "<agent>" --effort "<effort>"`
+   as [cleanup passes](../../../packages/metrics/README.md#cleanup-passes)
    describes, before freezing. If the audit is clean, record that result
    without making an empty PR. Freeze the clean merged `origin/main` commit
    used for every deployment and release (`soft-reset` refuses unmerged
