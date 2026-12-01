@@ -2,18 +2,22 @@ import type { CalendarItemRow, CalendarSourceRow } from "@tearleads/client-sdk";
 import { resolveCalendarItemColorCssVar } from "../../../document-types/calendar/calendarColors";
 import {
   addDaysIso,
-  addMonthsAnchoredIso,
   type CalendarOccurrence,
   endOfWeekIso,
   expandCalendarOccurrences,
   startOfMonthIso,
   startOfWeekIso,
 } from "../../../document-types/calendar/calendarRecurrence";
-import { computeInitialAgendaRange } from "./calendarAgendaMachine";
+import {
+  computeInitialAgendaRange,
+  stepCalendarAnchorDate,
+} from "./calendarAgendaMachine";
 import type {
   CalendarViewMode,
   CalendarWeekStart,
 } from "./calendarPreferences";
+
+export { stepCalendarAnchorDate };
 
 export interface CalendarVisibleRange {
   readonly rangeEnd: string;
@@ -121,23 +125,6 @@ export function computeCalendarVisibleRange(
   }
 }
 
-export function stepCalendarAnchorDate(
-  view: CalendarViewMode,
-  anchorDate: string,
-  delta: -1 | 1,
-): string {
-  switch (view) {
-    case "month":
-      return addMonthsAnchoredIso(startOfMonthIso(anchorDate), delta);
-    case "week":
-      return addDaysIso(anchorDate, delta * 7);
-    case "day":
-      return addDaysIso(anchorDate, delta);
-    case "agenda":
-      return addMonthsAnchoredIso(anchorDate, delta);
-  }
-}
-
 export function formatCalendarHeading(
   view: CalendarViewMode,
   anchorDate: string,
@@ -186,11 +173,10 @@ export function buildCalendarMonthGrid(
 export function listDatesInRange(
   rangeStart: string,
   rangeEnd: string,
-  maxDays = 62,
 ): string[] {
   const dates: string[] = [];
   let current = rangeStart;
-  while (current <= rangeEnd && dates.length < maxDays) {
+  while (current <= rangeEnd && dates.length < 62) {
     dates.push(current);
     current = addDaysIso(current, 1);
   }

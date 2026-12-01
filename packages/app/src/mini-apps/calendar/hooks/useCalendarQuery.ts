@@ -97,7 +97,11 @@ function runCalendarRangeQuery(input: {
       });
     })
     .catch((error) => {
-      if (isCancelled() || isDatabaseUnavailableError(error)) return;
+      if (isCancelled()) return;
+      if (isDatabaseUnavailableError(error)) {
+        dispatchQuery({ requestId, type: "reset" });
+        return;
+      }
       logError("Calendar: failed to query calendar data.", error);
       dispatchQuery({
         message: unknownErrorMessage(error),

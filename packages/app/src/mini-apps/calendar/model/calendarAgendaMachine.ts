@@ -1,7 +1,10 @@
 import {
   addDaysIso,
+  addMonthsAnchoredIso,
   diffDaysIso,
+  startOfMonthIso,
 } from "../../../document-types/calendar/calendarRecurrence";
+import type { CalendarViewMode } from "./calendarPreferences";
 
 const AGENDA_PAST_BUFFER_DAYS = 90;
 const AGENDA_FUTURE_BUFFER_DAYS = 120;
@@ -26,8 +29,6 @@ export type CalendarAgendaState =
     }
   | {
       readonly anchorDate: string;
-      readonly emptyBackwardSteps: number;
-      readonly emptyForwardSteps: number;
       readonly jumpId: number;
       readonly rangeEnd: string;
       readonly rangeStart: string;
@@ -35,9 +36,8 @@ export type CalendarAgendaState =
     }
   | {
       readonly anchorDate: string;
+      readonly autoStepCount: number;
       readonly direction: CalendarAgendaDirection;
-      readonly emptyBackwardSteps: number;
-      readonly emptyForwardSteps: number;
       readonly jumpId: number;
       readonly previousFirstDay: string | null;
       readonly previousLastDay: string | null;
@@ -47,10 +47,6 @@ export type CalendarAgendaState =
     };
 
 export type CalendarAgendaEvent =
-  | {
-      readonly direction: CalendarAgendaDirection;
-      readonly type: "clear-empty-steps";
-    }
   | {
       readonly firstRenderedDay: string | null;
       readonly lastRenderedDay: string | null;
@@ -72,6 +68,11 @@ export type CalendarAgendaEvent =
       readonly lastRenderedDay: string | null;
       readonly type: "reach-edge";
     }
+  | {
+      readonly delta: -1 | 1;
+      readonly type: "step";
+      readonly view: CalendarViewMode;
+    }
   | { readonly dateIso: string; readonly type: "visible-day-changed" };
 
 function clampIsoDate(dateIso: string): string {
@@ -92,6 +93,25 @@ function addDaysClampedIso(dateIso: string, days: number): string {
   const maxDelta = diffDaysIso(dateIso, MAX_CALENDAR_ISO_DATE);
   if (days >= maxDelta) return MAX_CALENDAR_ISO_DATE;
   return clampIsoDate(addDaysIso(dateIso, days));
+}
+
+export function stepCalendarAnchorDate(
+  view: CalendarViewMode,
+  anchorDate: string,
+  delta: -1 | 1,
+): string {
+  switch (view) {
+    case "month":
+      return clampIsoDate(
+        addMonthsAnchoredIso(startOfMonthIso(anchorDate), delta),
+      );
+    case "week":
+      return addDaysClampedIso(anchorDate, delta * 7);
+    case "day":
+      return addDaysClampedIso(anchorDate, delta);
+    case "agenda":
+      return clampIsoDate(addMonthsAnchoredIso(anchorDate, delta));
+  }
 }
 
 export function computeInitialAgendaRange(anchorDate: string): {
@@ -189,39 +209,32 @@ function isWithinComfortWindow(
   return targetDate >= innerStart && targetDate <= innerEnd;
 }
 
-function canStartExtensionInDirection(params: {
-  readonly direction: CalendarAgendaDirection;
-  readonly emptyBackwardSteps: number;
-  readonly emptyForwardSteps: number;
-  readonly rangeEnd: string;
-  readonly rangeStart: string;
-}): boolean {
-  if (params.direction === "backward") {
-    return (
-      params.emptyBackwardSteps < AGENDA_MAX_EMPTY_AUTO_STEPS &&
-      params.rangeStart > MIN_CALENDAR_ISO_DATE
-    );
-  }
-  return (
-    params.emptyForwardSteps < AGENDA_MAX_EMPTY_AUTO_STEPS &&
-    params.rangeEnd < MAX_CALENDAR_ISO_DATE
-  );
-}
-
 function startAgendaExtension(params: {
   readonly anchorDate: string;
+  readonly autoStepCount: number;
   readonly direction: CalendarAgendaDirection;
-  readonly emptyBackwardSteps: number;
-  readonly emptyForwardSteps: number;
   readonly firstRenderedDay: string | null;
   readonly jumpId: number;
   readonly lastRenderedDay: string | null;
   readonly rangeEnd: string;
   readonly rangeStart: string;
 }): CalendarAgendaState | null {
-  if (!canStartExtensionInDirection(params)) {
+  if (params.autoStepCount >= AGENDA_MAX_EMPTY_AUTO_STEPS) {
     return null;
   }
+  if (
+    params.direction === "backward" &&
+    params.rangeStart <= MIN_CALENDAR_ISO_DATE
+  ) {
+    return null;
+  }
+  if (
+    params.direction === "forward" &&
+    params.rangeEnd >= MAX_CALENDAR_ISO_DATE
+  ) {
+    return null;
+  }
+
   const nextRange = extendAgendaRange({
     direction: params.direction,
     preserveDate: params.anchorDate,
@@ -237,9 +250,8 @@ function startAgendaExtension(params: {
 
   return {
     anchorDate: params.anchorDate,
+    autoStepCount: params.autoStepCount,
     direction: params.direction,
-    emptyBackwardSteps: params.emptyBackwardSteps,
-    emptyForwardSteps: params.emptyForwardSteps,
     jumpId: params.jumpId,
     previousFirstDay: params.firstRenderedDay,
     previousLastDay: params.lastRenderedDay,
@@ -283,25 +295,11 @@ function settleExtension(
     event.firstRenderedDay,
     event.lastRenderedDay,
   );
-  const emptyBackwardSteps =
-    state.direction === "backward"
-      ? foundInDirection
-        ? 0
-        : state.emptyBackwardSteps + 1
-      : state.emptyBackwardSteps;
-  const emptyForwardSteps =
-    state.direction === "forward"
-      ? foundInDirection
-        ? 0
-        : state.emptyForwardSteps + 1
-      : state.emptyForwardSteps;
-
   if (!foundInDirection && event.stillAtEdge) {
     const chained = startAgendaExtension({
       anchorDate: state.anchorDate,
+      autoStepCount: state.autoStepCount + 1,
       direction: state.direction,
-      emptyBackwardSteps,
-      emptyForwardSteps,
       firstRenderedDay: event.firstRenderedDay,
       jumpId: state.jumpId,
       lastRenderedDay: event.lastRenderedDay,
@@ -315,8 +313,6 @@ function settleExtension(
 
   return {
     anchorDate: state.anchorDate,
-    emptyBackwardSteps,
-    emptyForwardSteps,
     jumpId: state.jumpId,
     rangeEnd: state.rangeEnd,
     rangeStart: state.rangeStart,
@@ -355,30 +351,11 @@ function handleJumpSettledEvent(
   }
   return {
     anchorDate: state.anchorDate,
-    emptyBackwardSteps: 0,
-    emptyForwardSteps: 0,
     jumpId: state.jumpId,
     rangeEnd: state.rangeEnd,
     rangeStart: state.rangeStart,
     status: "browsing",
   };
-}
-
-function handleClearEmptyStepsEvent(
-  state: CalendarAgendaState,
-  direction: CalendarAgendaDirection,
-): CalendarAgendaState {
-  if (state.status !== "browsing") {
-    return state;
-  }
-  if (direction === "backward") {
-    return state.emptyBackwardSteps === 0
-      ? state
-      : { ...state, emptyBackwardSteps: 0 };
-  }
-  return state.emptyForwardSteps === 0
-    ? state
-    : { ...state, emptyForwardSteps: 0 };
 }
 
 function handleQueryFailedEvent(
@@ -395,10 +372,6 @@ function handleQueryFailedEvent(
   }
   return {
     anchorDate: state.anchorDate,
-    emptyBackwardSteps:
-      state.status === "extending" ? state.emptyBackwardSteps : 0,
-    emptyForwardSteps:
-      state.status === "extending" ? state.emptyForwardSteps : 0,
     jumpId: state.jumpId,
     rangeEnd: state.rangeEnd,
     rangeStart: state.rangeStart,
@@ -413,6 +386,11 @@ export function transitionCalendarAgendaState(
   switch (event.type) {
     case "navigate":
       return handleNavigateEvent(state, event.targetDate);
+    case "step":
+      return handleNavigateEvent(
+        state,
+        stepCalendarAnchorDate(event.view, state.anchorDate, event.delta),
+      );
     case "jump-settled":
       return handleJumpSettledEvent(state, event.jumpId);
     case "visible-day-changed":
@@ -420,8 +398,6 @@ export function transitionCalendarAgendaState(
         return state;
       }
       return { ...state, anchorDate: clampIsoDate(event.dateIso) };
-    case "clear-empty-steps":
-      return handleClearEmptyStepsEvent(state, event.direction);
     case "reach-edge":
       if (state.status !== "browsing") {
         return state;
@@ -429,9 +405,8 @@ export function transitionCalendarAgendaState(
       return (
         startAgendaExtension({
           anchorDate: state.anchorDate,
+          autoStepCount: 0,
           direction: event.direction,
-          emptyBackwardSteps: state.emptyBackwardSteps,
-          emptyForwardSteps: state.emptyForwardSteps,
           firstRenderedDay: event.firstRenderedDay,
           jumpId: state.jumpId,
           lastRenderedDay: event.lastRenderedDay,

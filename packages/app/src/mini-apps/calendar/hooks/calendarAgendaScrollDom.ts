@@ -54,54 +54,64 @@ export function consumeProgrammaticScroll(
   return false;
 }
 
-export function captureAgendaViewportAnchor(
-  frame: HTMLElement,
+function scanAgendaDaySections(
   daysEl: HTMLElement,
-): AgendaViewportAnchor | null {
-  if (!hasMeasuredAgendaLayout(frame, daysEl)) {
-    return null;
-  }
-  const scrollTop = frame.scrollTop;
-  const sections = daysEl.querySelectorAll<HTMLElement>("[data-agenda-day]");
+  scrollTop: number,
+  checkVisible: boolean,
+): {
+  readonly anchor: AgendaViewportAnchor | null;
+  readonly topVisibleDay: string | null;
+} {
+  let anchor: AgendaViewportAnchor | null = null;
+  let topVisibleDay: string | null = null;
   let lastSection: HTMLElement | null = null;
-  for (const section of sections) {
-    lastSection = section;
+  let lastIso: string | null = null;
+
+  for (const section of daysEl.querySelectorAll<HTMLElement>(
+    "[data-agenda-day]",
+  )) {
     const dateIso = section.getAttribute("data-agenda-day");
-    if (dateIso && section.offsetTop + section.offsetHeight > scrollTop) {
-      return { dateIso, viewportOffset: section.offsetTop - scrollTop };
+    if (!dateIso) continue;
+    lastSection = section;
+    lastIso = dateIso;
+    const bottom = section.offsetTop + section.offsetHeight;
+    if (anchor === null && bottom > scrollTop) {
+      anchor = { dateIso, viewportOffset: section.offsetTop - scrollTop };
+    }
+    if (
+      topVisibleDay === null &&
+      bottom > scrollTop + TOP_VISIBLE_DAY_SLOP_PX
+    ) {
+      topVisibleDay = dateIso;
     }
   }
-  const fallbackIso = lastSection?.getAttribute("data-agenda-day");
-  if (!lastSection || !fallbackIso) {
-    return null;
-  }
+
+  const resolvedAnchor =
+    anchor ??
+    (lastSection && lastIso
+      ? { dateIso: lastIso, viewportOffset: lastSection.offsetTop - scrollTop }
+      : null);
   return {
-    dateIso: fallbackIso,
-    viewportOffset: lastSection.offsetTop - scrollTop,
+    anchor: resolvedAnchor,
+    topVisibleDay: checkVisible ? (topVisibleDay ?? lastIso) : null,
   };
 }
 
-export function findTopVisibleAgendaDay(
+export function measureAgendaScrollPosition(
+  frame: HTMLElement,
   daysEl: HTMLElement,
-  scrollTop: number,
-): string | null {
-  if (daysEl.offsetHeight <= 0) {
-    return null;
+): {
+  readonly anchor: AgendaViewportAnchor | null;
+  readonly topVisibleDay: string | null;
+} {
+  if (!hasMeasuredAgendaLayout(frame, daysEl)) {
+    return { anchor: null, topVisibleDay: null };
   }
-  const sections = daysEl.querySelectorAll<HTMLElement>("[data-agenda-day]");
-  let lastIso: string | null = null;
-  for (const section of sections) {
-    const dateIso = section.getAttribute("data-agenda-day");
-    if (!dateIso) continue;
-    lastIso = dateIso;
-    if (
-      section.offsetTop + section.offsetHeight >
-      scrollTop + TOP_VISIBLE_DAY_SLOP_PX
-    ) {
-      return dateIso;
-    }
-  }
-  return lastIso;
+  return scanAgendaDaySections(
+    daysEl,
+    frame.scrollTop,
+    daysEl.offsetHeight > 0,
+  );
 }
 
 export function isNearScrollEdge(params: {

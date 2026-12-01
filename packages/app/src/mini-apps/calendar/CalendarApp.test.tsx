@@ -390,6 +390,11 @@ test(
     expect(
       calendarWindow.querySelector(".calendar-toolbar-heading")?.textContent,
     ).not.toBe(initialHeading);
+    fireEvent.click(cal.getByRole("button", { name: "Previous period" }));
+    expect(
+      calendarWindow.querySelector(".calendar-toolbar-heading")?.textContent,
+    ).toBe(initialHeading);
+    fireEvent.click(cal.getByRole("button", { name: "Next period" }));
     fireEvent.click(cal.getByRole("button", { name: "Today" }));
     expect(
       calendarWindow.querySelector(".calendar-toolbar-heading")?.textContent,

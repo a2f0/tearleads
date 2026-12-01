@@ -173,6 +173,8 @@ function installAgendaLayoutMock() {
     for (const [prop, descriptor] of saved) {
       if (descriptor) {
         Object.defineProperty(HTMLElement.prototype, prop, descriptor);
+      } else {
+        Reflect.deleteProperty(HTMLElement.prototype, prop);
       }
     }
   };
@@ -463,7 +465,23 @@ test("Agenda holds existing DOM steady while async extension loads and anchors s
     // from 350 -> 254 so June Milestone stayed at exact +10px viewportOffset!
     expect((juneSection?.offsetTop ?? 0) - frame.scrollTop).toBe(10);
     expect(frame.scrollTop).toBe(254);
+
+    // Filtering out an earlier day ("March Review") while browsing restores
+    // June Milestone's +10px viewportOffset (254 -> 158) despite overflow-anchor:none.
+    view.rerender(
+      <InfiniteAgendaHarness
+        allItems={items.filter((item) => item.rowId !== "mar")}
+        deferred
+        flushQueryRef={flushQueryRef}
+        todayIso="2026-12-01"
+      />,
+    );
+    expect((juneSection?.offsetTop ?? 0) - frame.scrollTop).toBe(10);
+    expect(frame.scrollTop).toBe(158);
   } finally {
     restoreLayout();
   }
+  const probe = document.createElement("section");
+  probe.className = "calendar-agenda";
+  expect(probe.clientHeight).toBe(0);
 });

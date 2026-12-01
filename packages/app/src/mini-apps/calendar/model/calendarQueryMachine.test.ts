@@ -109,6 +109,7 @@ describe("calendarQueryMachine", () => {
     expect(
       transitionCalendarQueryState(query, {
         items: [SAMPLE_ITEM],
+        range: { rangeEnd: "2026-06-30", rangeStart: "2026-06-01" },
         requestId: 1,
         sources: [SAMPLE_SOURCE],
         type: "succeed",
@@ -118,6 +119,7 @@ describe("calendarQueryMachine", () => {
     expect(
       transitionCalendarQueryState(query, {
         message: "stale error",
+        range: { rangeEnd: "2026-06-30", rangeStart: "2026-06-01" },
         requestId: 1,
         type: "fail",
       }),

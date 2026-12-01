@@ -38,7 +38,6 @@ import {
   type CalendarVisibleRange,
   computeCalendarVisibleRange,
   partitionCalendarSources,
-  stepCalendarAnchorDate,
 } from "../model/calendarViewModel";
 import type { CalendarAgendaInfiniteBinding } from "./useCalendarAgendaScroll";
 import { useCalendarIndexBackfill } from "./useCalendarIndexBackfill";
@@ -152,7 +151,7 @@ function useCalendarTodayIso(): string {
   return todayIso;
 }
 
-function resolveEffectiveRenderRange(params: {
+export function resolveEffectiveRenderRange(params: {
   readonly agendaState: CalendarAgendaState;
   readonly loadedRange: CalendarVisibleRange | null;
   readonly requestedRange: CalendarVisibleRange;
@@ -269,20 +268,12 @@ function useCalendarNavigationState(
   );
   const { anchorDate } = agendaState;
   const goNext = useCallback(
-    () =>
-      dispatchAgenda({
-        targetDate: stepCalendarAnchorDate(view, anchorDate, 1),
-        type: "navigate",
-      }),
-    [anchorDate, view],
+    () => dispatchAgenda({ delta: 1, type: "step", view }),
+    [view],
   );
   const goPrev = useCallback(
-    () =>
-      dispatchAgenda({
-        targetDate: stepCalendarAnchorDate(view, anchorDate, -1),
-        type: "navigate",
-      }),
-    [anchorDate, view],
+    () => dispatchAgenda({ delta: -1, type: "step", view }),
+    [view],
   );
   const goToday = useCallback(
     () => dispatchAgenda({ targetDate: localTodayIso(), type: "navigate" }),
