@@ -158,6 +158,45 @@ test("seed folders grant seeded groups and take additions only from writers", ()
   expect(() =>
     validateSeedSpec(withFolders([{ name: "Plain" }])),
   ).not.toThrow();
+  const validCalendar = {
+    name: "Family",
+    color: "teal",
+    timeZone: "America/Los_Angeles",
+    events: [
+      {
+        title: "Sunday dinner",
+        start: { kind: "firstWeekdayOfMonth", weekday: 0, monthOffset: -1 },
+        allDay: false,
+        startTime: "17:30",
+        endTime: "20:00",
+        repeat: "weekly",
+      },
+      {
+        title: "Cabin weekend",
+        start: { kind: "monthDay", day: 13 },
+        durationDays: 2,
+        allDay: true,
+      },
+    ],
+  };
+  expect(() =>
+    validateSeedSpec(
+      withFolders([
+        { ...folder, calendars: [validCalendar] },
+        {
+          name: "Family Photos",
+          grants: [{ group: "Family", access: "write" }],
+          files: [
+            {
+              kind: "image",
+              fields: { fileName: "Dinner.jpg" },
+              attachments: [{ file: "dinner.jpg", mimeType: "image/jpeg" }],
+            },
+          ],
+        },
+      ]),
+    ),
+  ).not.toThrow();
   for (const folders of [
     {},
     [{ ...folder, name: "" }],
@@ -246,6 +285,93 @@ test("seed folders grant seeded groups and take additions only from writers", ()
             color: "teal",
             timeZone: "America/Los_Angeles",
             events: [],
+          },
+        ],
+      },
+    ],
+    [{ ...folder, calendars: [validCalendar, validCalendar] }],
+    [
+      {
+        ...folder,
+        calendars: [
+          {
+            ...validCalendar,
+            events: [
+              {
+                title: "Bad repeat",
+                start: { kind: "offsetDays", days: 0 },
+                repeatInterval: 2,
+              },
+            ],
+          },
+        ],
+      },
+    ],
+    [
+      {
+        ...folder,
+        calendars: [
+          {
+            ...validCalendar,
+            events: [
+              {
+                title: "Backwards time",
+                start: { kind: "offsetDays", days: 0 },
+                allDay: false,
+                startTime: "18:00",
+                endTime: "17:00",
+              },
+            ],
+          },
+        ],
+      },
+    ],
+    [
+      {
+        ...folder,
+        calendars: [
+          {
+            ...validCalendar,
+            events: [
+              {
+                title: "All day with time",
+                start: { kind: "offsetDays", days: 0 },
+                allDay: true,
+                startTime: "09:00",
+              },
+            ],
+          },
+        ],
+      },
+    ],
+    [
+      {
+        ...folder,
+        calendars: [
+          {
+            ...validCalendar,
+            events: [
+              {
+                title: "Bad month day",
+                start: { kind: "monthDay", day: 29 },
+              },
+            ],
+          },
+        ],
+      },
+    ],
+    [
+      {
+        ...folder,
+        calendars: [
+          {
+            ...validCalendar,
+            events: [
+              {
+                title: "Bad weekday",
+                start: { kind: "firstWeekdayOfMonth", weekday: 7 },
+              },
+            ],
           },
         ],
       },

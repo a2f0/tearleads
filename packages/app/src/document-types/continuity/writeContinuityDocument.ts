@@ -83,7 +83,10 @@ export function continuitySeedTag(
   attachments: Awaited<ReturnType<typeof prepareContinuityAttachments>>,
 ) {
   return seedDigest(
-    JSON.stringify([document, attachments.map(({ intent }) => intent)]),
+    JSON.stringify([
+      document.seedTagBasis ?? document,
+      attachments.map(({ intent }) => intent),
+    ]),
   );
 }
 

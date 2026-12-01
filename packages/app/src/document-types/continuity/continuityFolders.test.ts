@@ -104,6 +104,7 @@ test("folder notes, files, and calendars are keyed by folder and position, with 
         {
           key: "folder/1/calendar/0",
           kind: "calendar",
+          dynamicDateRowKeys: ["startDate", "endDate"],
           fields: {
             calendarName: "Family",
             color: "teal",
@@ -128,6 +129,23 @@ test("folder notes, files, and calendars are keyed by folder and position, with 
             },
           ],
           attachments: [],
+          seedTagBasis: {
+            events: [
+              {
+                title: "Check-in",
+                start: { kind: "offsetDays", days: 0 },
+                allDay: true,
+              },
+            ],
+            fields: {
+              calendarName: "Family",
+              color: "teal",
+              description: "",
+              timeZone: "America/Los_Angeles",
+            },
+            key: "folder/1/calendar/0",
+            kind: "calendar",
+          },
         },
       ],
     },

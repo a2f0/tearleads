@@ -55,6 +55,14 @@ export interface SeedDocument {
   fields?: Readonly<Record<string, string>> | undefined;
   rows?: readonly Readonly<Record<string, string>>[] | undefined;
   attachments: readonly (SeedAttachment & { multiple?: boolean | undefined })[];
+  /**
+   * Stable value hashed into `seedTag` when the concrete rows depend on the
+   * seed date (such as relative-date calendars), so a later-day re-run keeps
+   * the same tag.
+   */
+  seedTagBasis?: unknown;
+  /** Row fields populated relative to the seed date; validated as ISO dates on re-run. */
+  dynamicDateRowKeys?: readonly string[] | undefined;
 }
 
 export function seedFileDocument(file: SeedFile, key: string): SeedDocument {

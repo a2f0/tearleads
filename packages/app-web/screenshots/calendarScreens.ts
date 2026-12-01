@@ -1,26 +1,24 @@
 import { expect, type Locator, type Page } from "@playwright/test";
-import { seedExpectations } from "./continuity";
+import { sharedCalendar } from "./continuity";
 
 type Scope = Page | Locator;
 
-const familyCalendar = seedExpectations.folders
-  .flatMap(({ calendars }) => calendars ?? [])
-  .find(({ eventTitles }) => eventTitles.length >= 5);
+// Events guaranteed to land in the browser's current month when `seed.setup.ts`
+// seeds the throwaway capture API in the same `America/Los_Angeles` time zone
+// immediately before capture (weekly recurring, today-relative, and monthDay).
+const REQUIRED_VISIBLE_EVENTS = [
+  "Sunday dinner at Mom & Dad's",
+  "Family check-in call",
+  "Lake Kestrel cabin weekend",
+] as const;
 
-if (!familyCalendar) {
-  throw new Error("Continuity has no seeded Family calendar.");
+for (const title of REQUIRED_VISIBLE_EVENTS) {
+  if (!sharedCalendar.eventTitles.includes(title)) {
+    throw new Error(
+      `Continuity calendar "${sharedCalendar.name}" is missing expected event "${title}".`,
+    );
+  }
 }
-const FAMILY_CALENDAR_NAME = familyCalendar.name;
-
-// Events guaranteed to land in every current month (weekly recurring,
-// today-relative, and monthDay-anchored).
-const REQUIRED_VISIBLE_EVENTS = familyCalendar.eventTitles.filter((title) =>
-  [
-    "Sunday dinner at Mom & Dad's",
-    "Family check-in call",
-    "Lake Kestrel cabin weekend",
-  ].includes(title),
-);
 
 /**
  * Waits until the Calendar mini-app finishes syncing/indexing and renders the
@@ -49,7 +47,7 @@ export async function assertCalendarCaptureReady(scope: Scope): Promise<void> {
   const sidebar = scope.locator(".calendar-sidebar");
   if (await sidebar.isVisible()) {
     await expect(
-      sidebar.getByText(FAMILY_CALENDAR_NAME, { exact: true }).first(),
+      sidebar.getByText(sharedCalendar.name, { exact: true }).first(),
     ).toBeVisible({ timeout: 30_000 });
   }
 }

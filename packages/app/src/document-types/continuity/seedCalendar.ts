@@ -115,18 +115,26 @@ export function resolveSeedCalendarDocument(
   options?: SeedCalendarDateOptions,
 ): SeedDocument {
   const referenceDate = resolveReferenceDate(calendar.timeZone, options);
+  const fields = {
+    calendarName: calendar.name,
+    color: calendar.color,
+    description: calendar.description ?? "",
+    timeZone: calendar.timeZone,
+  };
   return {
     attachments: [],
-    fields: {
-      calendarName: calendar.name,
-      color: calendar.color,
-      description: calendar.description ?? "",
-      timeZone: calendar.timeZone,
-    },
+    dynamicDateRowKeys: ["startDate", "endDate"],
+    fields,
     key,
     kind: "calendar",
     rows: calendar.events.map((event) =>
       resolveSeedCalendarEventRow(event, referenceDate, calendar.timeZone),
     ),
+    seedTagBasis: {
+      events: calendar.events,
+      fields,
+      key,
+      kind: "calendar",
+    },
   };
 }

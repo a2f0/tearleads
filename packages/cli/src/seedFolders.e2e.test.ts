@@ -61,7 +61,11 @@ function asOwner<T>(
 // The roster and folder steps of `seed --roster`, without the dataset's
 // documents and their uploads, which the seed tests cover. Without
 // `withRoster` the folder step runs as a plain `seed` does.
-function seedFamily(recoveryKey: string, withRoster = true) {
+function seedFamily(
+  recoveryKey: string,
+  withRoster = true,
+  referenceDate?: string,
+) {
   return asOwner(recoveryKey, async (session) => {
     const { spec, datasetSha256, readAttachment } =
       await loadContinuityAssets();
@@ -90,7 +94,7 @@ function seedFamily(recoveryKey: string, withRoster = true) {
       };
       const seeded = await seedFolders(
         run,
-        continuityFolders(spec),
+        continuityFolders(spec, referenceDate ? { referenceDate } : undefined),
         withRoster ? roster : null,
       );
       return { ...seeded, signIns };
@@ -173,17 +177,24 @@ async function groupAccess(sdk: Tearleads, name: string, folderId: string) {
     .map(({ accessLevel }) => accessLevel);
 }
 
-/** All documents in `folderId`, synced and opened. */
+/** All documents in `folderId`, deduplicated by local id, synced, and opened. */
 async function readFolderDocuments(sdk: Tearleads, folderId: string) {
-  const rows = [];
+  const rows = new Map<
+    string,
+    NonNullable<
+      Awaited<
+        ReturnType<typeof sdk.containerContents.discoverContainerDocuments>
+      >
+    >[number]
+  >();
   for (;;) {
     const batch =
       await sdk.containerContents.discoverContainerDocuments(folderId);
     if (!batch?.length) break;
-    rows.push(...batch);
+    for (const row of batch) rows.set(row.id, row);
   }
   const opened = [];
-  for (const row of rows) {
+  for (const row of rows.values()) {
     if (!row.documentId) continue;
     const store = sdk.containerContents.documentLinks().openDocument({
       containerId: folderId,
@@ -232,16 +243,16 @@ test("seedFolders shares each folder with its groups, seeds notes, calendars, an
     await familyFixture();
   const { seedPhrase } = await registerCliTestAccount(apiBaseUrl);
 
-  expect(await seedFamily(seedPhrase)).toEqual({
+  expect(await seedFamily(seedPhrase, true, "2026-12-01")).toEqual({
     ...totals,
     additions: note.additions.length,
     moved: 0,
     left: 0,
     signIns: note.additions.length,
   });
-  // A rerun, as from a fresh device, reuses the folders, keeps the grants, and
-  // sees every line already in the note, so no member signs in.
-  expect(await seedFamily(seedPhrase)).toEqual({
+  // A rerun on a later day reuses the folders and calendar despite newer
+  // relative dates, keeps the grants, and sees every line already in the note.
+  expect(await seedFamily(seedPhrase, true, "2027-01-15")).toEqual({
     ...totals,
     grants: 0,
     additions: 0,

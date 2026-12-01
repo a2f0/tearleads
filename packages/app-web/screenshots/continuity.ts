@@ -114,7 +114,7 @@ const galleryMatches = Object.entries(galleryTitles).every(([kind, titles]) => {
 const sharedNote = seedExpectations.folders
   .find(({ grants }) => grants.some(({ access }) => access === "write"))
   ?.notes.find(({ authors }) => authors.length >= 2);
-const sharedCalendar = seedExpectations.folders
+const foundCalendar = seedExpectations.folders
   .flatMap(({ calendars }) => calendars ?? [])
   .find(({ eventTitles }) => eventTitles.length >= 5);
 const photoAlbum = seedExpectations.folders.find(
@@ -127,7 +127,7 @@ if (
   !seedExpectations.groups.some((group) => group.members.length > 0) ||
   !galleryMatches ||
   !sharedNote ||
-  !sharedCalendar ||
+  !foundCalendar ||
   !photoAlbum ||
   !seedExpectations.passcodes.some(
     ({ attributeCount }) => attributeCount > 0,
@@ -142,3 +142,5 @@ if (
     "Continuity does not provide the required screenshot coverage.",
   );
 }
+
+export const sharedCalendar: FolderCalendarExpectation = foundCalendar;

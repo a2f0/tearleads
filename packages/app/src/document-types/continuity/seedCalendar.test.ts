@@ -6,6 +6,7 @@ import {
   resolveSeedCalendarDocument,
 } from "./seedCalendar";
 import type { SeedCalendar } from "./seedTypes";
+import { continuitySeedTag } from "./writeContinuityDocument";
 
 test("resolveSeedCalendarDate resolves offset, monthDay, and firstWeekdayOfMonth specs", () => {
   expect(
@@ -124,4 +125,14 @@ test("resolveSeedCalendarDocument produces a valid calendar document in the cale
   );
   expect(projected.title).toBe("Family");
   expect(projected.fieldValidationIssues).toEqual([]);
+
+  // Re-seeding on a later day changes resolved dates but keeps the same seedTag.
+  const laterDay = resolveSeedCalendarDocument(
+    calendar,
+    "folder/0/calendar/0",
+    { referenceDate: "2027-02-14" },
+  );
+  const { startDate: laterStart } = laterDay.rows?.[2] ?? {};
+  expect(laterStart).toBe("2027-02-14");
+  expect(continuitySeedTag(laterDay, [])).toBe(continuitySeedTag(document, []));
 });
