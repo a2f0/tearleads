@@ -305,6 +305,10 @@ async function pullStoreAndDocuments(
     };
   }
   const { containerStore, view } = sdk.deviceFirst.open();
+  // Mirror serverEventsBinding: publish connectionAttemptPending first so
+  // queued lanes wait on the attempt, then publish the acknowledged generation.
+  sdk.events.beginConnectAttempt();
+  view.updateRuntime(sdk.containerContents.workflowRuntime());
   sdk.events.setConnected(true);
   view.updateRuntime(sdk.containerContents.workflowRuntime());
   await waitUntil(

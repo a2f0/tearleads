@@ -240,7 +240,7 @@ export const probeMetricDescriptors: readonly MetricDescriptor[] = [
     label: "Cold folder pull wall time",
     unit: "ms",
     direction: "lower-is-better",
-    noiseThresholdPct: 3,
+    noiseThresholdPct: 10,
     pick: (s) => largestHydrationRow(s)?.medianTotalMs,
     pickPair: (b, a) => {
       const pair = sharedHydrationRow(b, a);

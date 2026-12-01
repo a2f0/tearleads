@@ -103,28 +103,31 @@ test("group creation and adding a peer have separate request budgets", async () 
       budget: {
         // The first add enrolls the peer in Members and the custom group in
         // one write, including metadata discovery, read-only sync, and billing.
-        // The second add reuses the roster membership. Measured 20/4 calls in
-        // every run (down from 28/5 before held-history and read-path policy
-        // warmers), both panes' requests the same each time. The first add
-        // keeps the one call named below; later adds have no headroom.
-        total: group === "first" ? 21 : 4,
+        // The second add reuses the roster membership. Measured 16/3 calls in
+        // every run (down from 28/5 before held-history, read-path warmers,
+        // batched container+metadata projections, and empty-leaf skip), both
+        // panes' requests the same each time. The first add keeps the one call
+        // named below; later adds have no headroom.
+        total: group === "first" ? 17 : 3,
         byRequest: {
           "GET /principals/history": 0,
-          "GET /containers/:containerId/writer-projection":
-            group === "first" ? 2 : 1,
+          "GET /containers/:containerId/writer-projection": 1,
+          "POST /containers/writer-projections/query":
+            group === "first" ? 1 : 0,
           // The commit's response carries the delta, on a first add too.
           "GET /organizations/:organizationId/read-model": 0,
+          "GET /organization-memberships": group === "first" ? 1 : 0,
           "GET /principals/group/:groupId/policy": group === "first" ? 2 : 0,
           "GET /auth/user-identity/:userId": group === "first" ? 2 : 0,
           "GET /principals/organization/:organizationId/policy":
-            group === "first" ? 4 : 2,
+            group === "first" ? 2 : 1,
           "PUT /organizations/:organizationId/groups/:groupId/policy-commit": 1,
-          // Measured 2. A concurrent policy advance can require a fresh
+          // Measured 1. A concurrent policy advance can require a fresh
           // post-create proof, which is the first add's one call of headroom.
           "GET /documents/:documentId/writer-projection":
-            group === "first" ? 3 : 0,
+            group === "first" ? 2 : 0,
           "POST /documents/:documentId/sync": group === "first" ? 2 : 0,
-          "POST /containers/parent-lanes/query": group === "first" ? 2 : 0,
+          "POST /containers/parent-lanes/query": group === "first" ? 1 : 0,
           "POST /containers/documents/query": group === "first" ? 1 : 0,
           "GET /organizations/:organizationId/billing":
             group === "first" ? 1 : 0,
@@ -151,7 +154,7 @@ test("group creation and adding a peer have separate request budgets", async () 
     if (group === "first") expect(body).toHaveProperty("memberPolicy");
     else expect(body).not.toHaveProperty("memberPolicy");
     // The first pair adds private metadata-root authority reads. Each pair's
-    // ceiling is the sum of its phases' (measured 24/7, plus the first add's
+    // ceiling is the sum of its phases' (measured 20/6, plus the first add's
     // one call of headroom), so it limits nothing the phase budgets do not:
     // it only catches a request sent outside the two measured windows, after
     // the create's closes and before the add's opens.
@@ -160,7 +163,7 @@ test("group creation and adding a peer have separate request budgets", async () 
       `create and add peer to ${group} group`,
       pairStart,
     );
-    expect(combined.length).toBeLessThanOrEqual(group === "first" ? 25 : 7);
+    expect(combined.length).toBeLessThanOrEqual(group === "first" ? 21 : 6);
     expect(
       combined.filter(
         (request) =>

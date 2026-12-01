@@ -280,13 +280,17 @@ export function sharedHydrationPair(
   key: string,
 ): readonly [number, number] | undefined {
   const pair = largestSharedRow(
-    asRecords(field(before, "hydration")),
-    asRecords(field(after, "hydration")),
+    asRecords(field(before, "hydration")).filter(
+      (r) => (fieldNum(r, "documents") ?? 0) === 0,
+    ),
+    asRecords(field(after, "hydration")).filter(
+      (r) => (fieldNum(r, "documents") ?? 0) === 0,
+    ),
     (r) =>
-      `${fieldNum(r, "folders") ?? 0}:${fieldNum(r, "documents") ?? 0}:${fieldNum(r, "fanout") ?? 0}:${fieldNum(r, "latencyMs") ?? 0}`,
+      `${fieldNum(r, "folders") ?? 0}:${fieldNum(r, "fanout") ?? 0}:${fieldNum(r, "latencyMs") ?? 0}`,
     (r) =>
-      (fieldNum(r, "folders") ?? 0) * 1_000_000 +
-      (fieldNum(r, "documents") ?? 0) * 1_000 +
+      (fieldNum(r, "folders") ?? 0) * 100_000_000 +
+      (fieldNum(r, "fanout") ?? 0) * 100_000 +
       (fieldNum(r, "latencyMs") ?? 0),
   );
   return pairNum(pair, key);

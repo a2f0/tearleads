@@ -39,18 +39,20 @@ import type { PaneSide } from "../dual-pane";
 // Keep that correctness read; see
 // docs/sync/request-budgets.md#authoritative-reconciliation.
 const ADMIN_GROUP_OPEN_REQUEST_BUDGET: ProxiedApiRequestBudget = {
-  // Cold bounded recovery discovers/verifies the directory and Admins head.
-  total: 3,
+  // Provisioning primed the founder's organization and Admins policies locally,
+  // so opening Org Manager and selecting Admins reads only 2FA and read-model.
+  total: 2,
   byRequest: {
+    "GET /auth/two-factor": 1,
     "GET /organizations/:organizationId/read-model": 1,
     "GET /organizations/:organizationId/groups/:groupId/containers": 0,
     "GET /organizations/:organizationId/groups/:groupId/members": 0,
-    "GET /principals/group/:groupId/policy": 1,
+    "GET /principals/group/:groupId/policy": 0,
     "GET /organizations/:organizationId/directory": 0,
     "GET /organizations/:organizationId/data-usage": 0,
     "GET /organizations/:organizationId/grants": 0,
     "GET /organizations/:organizationId/groups": 0,
-    "GET /principals/organization/:organizationId/policy": 1,
+    "GET /principals/organization/:organizationId/policy": 0,
     "POST /containers/:containerId/share": 0,
     "PUT /organizations/:organizationId/groups/:groupId/policy-commit": 0,
   },
@@ -64,38 +66,42 @@ const ADMIN_GROUP_OPEN_REQUEST_BUDGET: ProxiedApiRequestBudget = {
 // a separately committed repair would reintroduce the recovery gap this flow is
 // meant to close.
 const ADMIN_GROUP_MUTATION_REQUEST_BUDGET = {
-  // Held-history recovery, authored KEK citations, and read-path policy warmers
-  // cut completed calls from 46 to 38 (130.0 KB sent, 447.4 KB received); keep
-  // three calls of dual-pane scheduling headroom and ~27 KB response headroom
-  // for a real 409 stale-target refresh or extra container projection.
-  // Preparation continuations are counted below.
-  total: 41,
-  bodyBytes: { request: 132_000, response: 475_000 },
+  // Held-history recovery, batched container+metadata projections, batched
+  // read-only pulls, empty-leaf skip, and read-path policy warmers cut
+  // completed calls from 46 to 26 (130.8 KB sent, 435.3 KB received); keep
+  // six calls of dual-pane scheduling headroom and ~30 KB response headroom
+  // for a real 409 stale-target refresh, spaced recitation, or uncoalesced
+  // projection. Preparation continuations are counted below.
+  total: 32,
+  bodyBytes: { request: 132_000, response: 465_000 },
   byRequest: {
     "GET /principals/history": 0,
     "GET /containers": 0,
-    "POST /containers/parent-lanes/query": 5,
+    "POST /containers/parent-lanes/query": 4,
     "GET /principals/group/:groupId/policy": 3,
     "POST /containers/documents/query": 3,
-    "GET /documents/:documentId/writer-projection": 8,
-    // Measured 7, all read-only.
-    "POST /documents/:documentId/sync": 9,
+    "GET /documents/:documentId/writer-projection": 5,
+    "POST /documents/writer-projections/query": 2,
+    // Measured 5 singular + 1 batched pull, all read-only.
+    "POST /documents/:documentId/sync": 7,
+    "POST /documents/pulls/query": 2,
     "GET /auth/user-identity/:userId": 2,
     // None: the commit's response carries the actor's delta and the peer
     // keeps no read-model demand.
     "GET /organizations/:organizationId/read-model": 0,
+    "GET /organization-memberships": 1,
     "GET /organizations/:organizationId/groups/:groupId/containers": 0,
-    "GET /organizations/:organizationId/groups/:groupId/members": 1,
-    // Measured 6 across newly visible system slots, roots, and container info;
-    // keep one call of dual-pane headroom.
-    "GET /containers/:containerId/writer-projection": 7,
+    "GET /organizations/:organizationId/groups/:groupId/members": 0,
+    // Measured 2 batched queries + 1 singular projection; keep dual-pane headroom.
+    "POST /containers/writer-projections/query": 3,
+    "GET /containers/:containerId/writer-projection": 4,
     "GET /organizations/:organizationId/directory": 0,
     "GET /organizations/:organizationId/groups": 0,
     "GET /organizations/:organizationId/data-usage": 0,
     "GET /organizations/:organizationId/grants": 0,
     "GET /organizations/:organizationId/billing": 1,
-    // Measured 5 discovery reads, nearly all answered with a bare head.
-    "GET /principals/organization/:organizationId/policy": 7,
+    // Measured 2 discovery reads; keep two calls of dual-pane headroom.
+    "GET /principals/organization/:organizationId/policy": 4,
     "POST /containers/:containerId/share": 0,
     "PUT /organizations/:organizationId/groups/:groupId/policy-commit": 1,
     "POST /containers/:containerId/recite": 2,
@@ -262,7 +268,7 @@ test(
         // requires one fresh projection; do not grant that allowance when
         // no conflict occurred, or relax the total/byte budgets.
         "GET /documents/:documentId/writer-projection":
-          8 + staleTargetRefreshCount(mutationRequests),
+          5 + staleTargetRefreshCount(mutationRequests),
       },
     });
     // The extra settle rounds are read-only; a membership add still writes

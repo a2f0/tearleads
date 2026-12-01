@@ -3,6 +3,8 @@ import { readFile } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { METRIC_SPECS } from "./epochDescriptors";
+import { fieldNum, largestHydrationRow } from "./epochMetricHelpers";
+import { sharedHydrationPair } from "./epochPairPickers";
 import {
   computeCheckpointDelta,
   computeStepDelta,
@@ -188,5 +190,58 @@ describe("epochs", () => {
       nextEpochBase,
     );
     expect(crossEpoch.verdict).toBe("baseline");
+  });
+
+  test("ignores documents > 0 rows on folder hydration descriptors and matches fanout and latency", () => {
+    const before = {
+      hydration: [
+        {
+          folders: 54,
+          documents: 0,
+          fanout: 10,
+          latencyMs: 300,
+          medianRequests: 179,
+        },
+      ],
+    };
+    const after = {
+      hydration: [
+        {
+          folders: 54,
+          documents: 0,
+          fanout: 10,
+          latencyMs: 300,
+          medianRequests: 20.5,
+        },
+        {
+          folders: 54,
+          documents: 108,
+          fanout: 10,
+          latencyMs: 300,
+          medianRequests: 999,
+        },
+      ],
+    };
+    expect(fieldNum(largestHydrationRow(after), "medianRequests")).toBe(20.5);
+    expect(sharedHydrationPair(before, after, "medianRequests")).toEqual([
+      179, 20.5,
+    ]);
+    expect(
+      sharedHydrationPair(
+        before,
+        {
+          hydration: [
+            {
+              folders: 54,
+              documents: 0,
+              fanout: 10,
+              latencyMs: 0,
+              medianRequests: 20.5,
+            },
+          ],
+        },
+        "medianRequests",
+      ),
+    ).toBeUndefined();
   });
 });

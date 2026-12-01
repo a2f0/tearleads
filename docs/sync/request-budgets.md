@@ -64,25 +64,25 @@ unless noted.
 
 | Test | Operation | Request ceiling | Other pinned limits |
 | --- | --- | ---: | --- |
-| [`OrganizationBootstrapRequestVolume.test.tsx`](../../packages/app/src/shell/pane/tests/OrganizationBootstrapRequestVolume.test.tsx) | Personal organization bootstrap: registration through Explorer showing Contacts, Trash and You | 17 | 16 measured in every run, and one request kept for a second root-lane sync pass, which reads one document again and which no measured run took; 4 document syncs, 3 of them measured: the first read of the founder's roster profile and the self contact's read and write (registration returns its commit position, so the other seeded documents skip empty first syncs), 1 parent-lane query (a crawl lists every parent lane in one request), 3 batched document listings (a new device's folders become known after its connection was acknowledged and are listed at once while the catch-up waits on its tree crawl, and the catch-up then lists every lane that crawl was served), 1 container projection (the root's, for the Contacts create), 2 organization-policy reads and 0 history reads (founding policy history is held locally at registration); provisioning seeds the destination roles of the containers it created; the device-first Contacts slot commits through its own create intent, which carries its first metadata update; no document projection, group-policy read or WebSocket ticket request; 280,000 request and 27,500 response bytes |
+| [`OrganizationBootstrapRequestVolume.test.tsx`](../../packages/app/src/shell/pane/tests/OrganizationBootstrapRequestVolume.test.tsx) | Personal organization bootstrap: registration through Explorer showing Contacts, Trash and You | 15 | 14 measured in every run, and one request kept for a second root-lane sync pass, which reads one document again and which no measured run took; 3 document syncs, 2 of them measured: the first read of the founder's roster profile and the self contact's write (registration returns its commit position and post-auth seeding initializes birth fields, so seeded documents skip empty first syncs), 1 parent-lane query (a crawl lists every parent lane in one request), 3 batched document listings (a new device's folders become known after its connection was acknowledged and are listed at once while the catch-up waits on its tree crawl, and the catch-up then lists every lane that crawl was served), 1 container projection (the root's, for the Contacts create), 1 organization-policy read, 1 memberships read and 0 history reads (founding policy history is held locally at registration); provisioning seeds the destination roles of the containers it created; the device-first Contacts slot commits through its own create intent, which carries its first metadata update; no document projection, group-policy read or WebSocket ticket request; 280,000 request and 26,500 response bytes |
 | [`OrganizationBootstrapRequestVolume.test.tsx`](../../packages/app/src/shell/pane/tests/OrganizationBootstrapRequestVolume.test.tsx) | Create and activate an additional organization | 5 | One `POST /organizations`, one batched listing, one document sync, one billing read, one read-model read; `POST /organizations` primes the new organization's policy locally and reports no commit position; no organization-policy read, document projection or history read; 215,000 request and 15,000 response bytes |
 | [`GroupMutationRequestVolume.test.tsx`](../../packages/app/src/shell/pane/tests/GroupMutationRequestVolume.test.tsx) | Create the first / a later custom group | 4 / 3 | One group create, one organization-policy read, and two container projections for the first create or one for a later one, with no headroom; no read-model, group-policy, or history read: the create's response carries the read-model delta from the cursor the SDK held (the hint naming its cursor costs none), and locally held policy history eliminates `GET /principals/history`; no preparation response, because each stored Admins head publishes its strict authority progress; the first create reads the roster profile container's projection, which bootstrap no longer reads |
-| [`GroupMutationRequestVolume.test.tsx`](../../packages/app/src/shell/pane/tests/GroupMutationRequestVolume.test.tsx) | Add a new peer to the first / a later custom group | 21 / 4 | One policy commit, whose response carries the read-model delta the SDK applies as its post-commit read, so no add reads the read model or lists the group's members; the first add enrolls the peer in Members in the same commit, a later add reuses that roster membership; the first add measures 20, and its ceiling keeps one more document projection for a concurrent policy advance, which needs a fresh proof after the create; no `GET /principals/history` reads, no write-bearing syncs, and no create or sync of the organization profile, which provisioning (registration or organization creation) committed |
-| [`GroupMutationRequestVolume.test.tsx`](../../packages/app/src/shell/pane/tests/GroupMutationRequestVolume.test.tsx) | Create plus add, as one pair | 25 / 7 | The sum of the two phases; zero public history reads |
+| [`GroupMutationRequestVolume.test.tsx`](../../packages/app/src/shell/pane/tests/GroupMutationRequestVolume.test.tsx) | Add a new peer to the first / a later custom group | 17 / 3 | One policy commit, whose response carries the read-model delta the SDK applies as its post-commit read, so no add reads the read model or lists the group's members; the first add enrolls the peer in Members in the same commit, a later add reuses that roster membership; the first add measures 16, and its ceiling keeps one more document projection for a concurrent policy advance, which needs a fresh proof after the create; batched container+metadata projection and empty-leaf skip avoid separate child crawls and metadata projections; no `GET /principals/history` reads, no write-bearing syncs, and no create or sync of the organization profile, which provisioning committed |
+| [`GroupMutationRequestVolume.test.tsx`](../../packages/app/src/shell/pane/tests/GroupMutationRequestVolume.test.tsx) | Create plus add, as one pair | 21 / 6 | The sum of the two phases; zero public history reads |
 | [`FolderMutationRequestVolume.test.tsx`](../../packages/app/src/shell/pane/tests/FolderMutationRequestVolume.test.tsx) | Create a child folder under a warm root | 3 | One create; its metadata rides the create, so no metadata sync; 31,100 request and 2,200 response bytes |
 | [`FolderMutationRequestVolume.test.tsx`](../../packages/app/src/shell/pane/tests/FolderMutationRequestVolume.test.tsx) | Link a document into the folder, keeping its root link | 2 | One link; no attachment listing, because the device holds no attachment row for the document; 9,300 request and 760 response bytes |
-| [`FolderMutationRequestVolume.test.tsx`](../../packages/app/src/shell/pane/tests/FolderMutationRequestVolume.test.tsx) | Unlink the document from the folder | 5 | One unlink, one document projection, one rotation-preflight sync that the replay reuses; no attachment listing; 17,650 request and 18,500 response bytes |
-| [`FolderMutationRequestVolume.test.tsx`](../../packages/app/src/shell/pane/tests/FolderMutationRequestVolume.test.tsx) | Move the document to Trash | 4 | One link and one unlink; the link cites no rewraps without listing and the unlink re-cites what the link committed; the first write into Trash reads its projection, and the unlink reuses the unchanged document's rotation proof, so no sync or document projection; 26,700 request and 4,800 response bytes |
-| [`FolderMutationRequestVolume.test.tsx`](../../packages/app/src/shell/pane/tests/FolderMutationRequestVolume.test.tsx) | Move the emptied folder to Trash | 4 | One move, one document projection, one sync, one organization-policy read; no read-model read (an ungranted move stamps no grants) and no extra parent/document listings; 16,300 request and 8,500 response bytes |
-| [`FolderMutationRequestVolume.test.tsx`](../../packages/app/src/shell/pane/tests/FolderMutationRequestVolume.test.tsx) | Restore the folder to the root | 5 | One move, one batched container projection query (`knownCitations` in body), one document projection, one sync, one organization-policy read; no read-model read or extra listings; 18,500 request and 11,000 response bytes |
-| [`DualPaneProvider.groupsRequestVolume.test.tsx`](../../packages/app/src/shell/pane/tests/DualPaneProvider.groupsRequestVolume.test.tsx) | Open Org Manager and select Admins | 3 | One read-model, one organization-policy and one Admins-policy read |
-| [`DualPaneProvider.groupsRequestVolume.test.tsx`](../../packages/app/src/shell/pane/tests/DualPaneProvider.groupsRequestVolume.test.tsx) | Add a new peer to Admins, including peer convergence | 41, plus each validated preparation response (at most one) | 132,000 request and 475,000 response bytes; 7 organization-policy, 3 group-policy and 0 history reads; no read-model read (the commit's response carries the actor's delta); 8 document projections (9 after a real stale-target `409`); 9 syncs, all read-only, none of the organization profile; 2 recitations; 1 policy commit; no standalone share |
+| [`FolderMutationRequestVolume.test.tsx`](../../packages/app/src/shell/pane/tests/FolderMutationRequestVolume.test.tsx) | Unlink the document from the folder | 4 | One unlink, one document projection, one rotation-preflight sync and one organization-policy read reused by the replay; no attachment listing; 17,650 request and 17,000 response bytes |
+| [`FolderMutationRequestVolume.test.tsx`](../../packages/app/src/shell/pane/tests/FolderMutationRequestVolume.test.tsx) | Move the document to Trash | 4 | One link and one unlink; the link cites no rewraps without listing and the unlink re-cites what the link committed; the first write into Trash reads its projection, and the unlink reuses the unchanged document's rotation proof, so no sync or document projection; 26,700 request and 3,600 response bytes |
+| [`FolderMutationRequestVolume.test.tsx`](../../packages/app/src/shell/pane/tests/FolderMutationRequestVolume.test.tsx) | Move the emptied folder to Trash | 4 | One move, one document projection, one sync, one organization-policy read; no read-model read (an ungranted move stamps no grants) and no extra parent/document listings; 16,300 request and 7,400 response bytes |
+| [`FolderMutationRequestVolume.test.tsx`](../../packages/app/src/shell/pane/tests/FolderMutationRequestVolume.test.tsx) | Restore the folder to the root | 5 | One move, one batched container projection query (`knownCitations` in body), one document projection, one sync, one organization-policy read; no read-model read or extra listings; 18,500 request and 10,600 response bytes |
+| [`DualPaneProvider.groupsRequestVolume.test.tsx`](../../packages/app/src/shell/pane/tests/DualPaneProvider.groupsRequestVolume.test.tsx) | Open Org Manager and select Admins | 2 | One two-factor status check and one read-model read; provisioning primed the founder's organization and Admins policies locally |
+| [`DualPaneProvider.groupsRequestVolume.test.tsx`](../../packages/app/src/shell/pane/tests/DualPaneProvider.groupsRequestVolume.test.tsx) | Add a new peer to Admins, including peer convergence | 32, plus each validated preparation response (at most one) | 132,000 request and 465,000 response bytes; 4 organization-policy, 3 group-policy, 1 memberships and 0 history reads; no read-model read (the commit's response carries the actor's delta); batched container/metadata projections (`POST /containers/writer-projections/query` up to 3, `GET` up to 4; `POST /documents/writer-projections/query` up to 2, `GET /documents/:documentId/writer-projection` up to 5, `6` after a real stale-target `409`); read-only pulls batched via `POST /documents/pulls/query` (up to 2) plus up to 7 singular syncs, none write-bearing and none of the organization profile; 2 recitations; 1 policy commit; no standalone share |
 | [`DualPaneProvider.sharing.test.tsx`](../../packages/app/src/shell/pane/tests/DualPaneProvider.sharing.test.tsx) (root grant after attachment writes) | Create a folder and a note with an attachment, share the root with an active roster peer, and settle the peer's discovery; measured after provisioning and roster import | 41 | 108,000 request and 325,000 response bytes; 12 syncs (1-2 write-bearing, at most 10 read-only); batched container/metadata projections (`POST /containers/writer-projections/query` up to 3, `GET` up to 4; `GET /documents/:documentId/writer-projection` up to 5); 5 parent-lane queries (3 when both spaced descendant recitations land before `selectSharedRoot`, 5 when post-share settle finishes inside `RECITE_SPACING_MS`); 3 listings; no read-model read; 5 organization-policy reads; 3 recitations; 1 share |
 | [`packages/app/src/mini-apps/explorer/ExplorerUploadRequestVolume.test.tsx`](../../packages/app/src/mini-apps/explorer/ExplorerUploadRequestVolume.test.tsx) | Upload one small image from Explorer | 6 | One document create, one multipart stage, one part upload, one attachment binding that carries the first content update and acknowledges its KEK targets by hash, no sync; one organization-policy read shared by the create and the bind's sync drain; no per-part authorization or stage-completion request, and no document listing, because the server does not send a write's hint back to the session that made it; 5 measured, and the sixth is the root container projection, read only when the upload is the first write to need it; 34,800 request and 2,300 response bytes, plus the bytes of that one allowed root projection read when it happens |
 | [`DualPaneProvider.activePeerRequestVolume.test.tsx`](../../packages/app/src/shell/pane/tests/DualPaneProvider.activePeerRequestVolume.test.tsx) | An active peer reconciles an ungranted custom-group change | Exactly 4 | One read-model read, two organization-policy reads and one group-policy read; no container or document request and no Admins-policy read |
 | [`DeviceFirstOfflineRequestVolume.test.tsx`](../../packages/app/src/shell/pane/tests/DeviceFirstOfflineRequestVolume.test.tsx) | Offline folder create, cached note edit, and move to Trash | 0 each | After reconnect the queued create, link and unlink commit |
-| [`PaneRestartRequestVolume.test.tsx`](../../packages/app/src/shell/pane/tests/PaneRestartRequestVolume.test.tsx) | Restart on the existing local database, server unchanged: the first restart after local creates / a later one / the first after a local edit | 10 / 6 / 7 | Two user folders; fresh SDK and SQLite worker; no replayed writes; the interest acknowledgement arrives 300 ms after the declaration, and no document listing or sync is sent before it; each ceiling includes one listing that a restart sends only when Explorer opens ahead of the probe, and the restart costs one less (9 / 5 / 6) when Explorer opens after the probe settles; the later restart costs at most 6 with two notes, with eight notes, and with eight folders, and sends no sync; a root refresh requested before the tree crawl answers adds one tree request and leaves the probe as the one document listing (6); the probe lists heads only, and the later restart's bytes are pinned: measured 1,980 request and 4,830 response bytes with two notes (ceilings 2,363 and 5,845), 5,892 response bytes with eight (8,827), and 3,269 and 8,087 with eight folders (3,652 and 9,102), where each ceiling adds the one request the count allows beyond the measured five, a second one-lane listing in full rows, and full rows measure 7,335, 11,175 and 13,304 response bytes; read-path policy warmers and locally held history eliminate policy and history reads across all restart cases |
-| [`PaneReconnectRequestVolume.test.tsx`](../../packages/app/src/shell/pane/tests/PaneReconnectRequestVolume.test.tsx) | Reconnect without pending work / after one peer folder create | 4 / 8 | Measured exactly, with no headroom; disconnect costs zero; one WebSocket ticket, one memberships read and one tree crawl each; batched container+metadata projection query (`includeMetadataDocument: true`) saves a separate document projection read; zero policy or history reads; no write-bearing syncs |
+| [`PaneRestartRequestVolume.test.tsx`](../../packages/app/src/shell/pane/tests/PaneRestartRequestVolume.test.tsx) | Restart on the existing local database, server unchanged: the first restart after local creates / a later one / the first after a local edit | 8 / 6 / 7 | Two user folders; fresh SDK and SQLite worker; no replayed writes; the interest acknowledgement arrives 300 ms after the declaration, and no document listing or sync is sent before it; each ceiling includes one listing that a restart sends only when Explorer opens ahead of the probe, and the restart costs one less (7 / 5 / 6) when Explorer opens after the probe settles; no unchanged document (including the self contact) is synced; the later restart costs at most 6 with two notes, with eight notes, and with eight folders; a root refresh requested before the tree crawl answers adds one tree request and leaves the probe as the one document listing (6); the probe lists heads only, and the later restart's bytes are pinned: measured 1,980 request and 4,830 response bytes with two notes (ceilings 2,363 and 5,845), 5,892 response bytes with eight (8,827), and 3,269 and 8,087 with eight folders (3,652 and 9,102), where each ceiling adds the one request the count allows beyond the measured five, a second one-lane listing in full rows, and full rows measure 7,335, 11,175 and 13,304 response bytes; read-path policy warmers and locally held history eliminate policy and history reads across all restart cases |
+| [`PaneReconnectRequestVolume.test.tsx`](../../packages/app/src/shell/pane/tests/PaneReconnectRequestVolume.test.tsx) | Reconnect without pending work / after one peer folder create | 4 / 7 | Measured exactly, with no headroom; disconnect costs zero; one WebSocket ticket, one memberships read, one tree crawl (two when discovering a new folder's child lane) and one batched document listing each; batched container+metadata projection query (`includeMetadataDocument: true`) saves a separate document projection read; zero policy or history reads; no write-bearing syncs |
 
 [`DualPaneProvider.sidebarReloadBudget.test.tsx`](../../packages/app/src/shell/pane/tests/DualPaneProvider.sidebarReloadBudget.test.tsx)
 bounds document link projection changes during cold bootstrap.
@@ -142,8 +142,8 @@ twin and the real proxied test API.
 The restart and unchanged reconnect use one pane with the `app` host profile
 and shared runtime policy. The peer-create case uses two panes with the `demo`
 profile, isolated runtimes and peer-sharing features enabled, but no demo
-identity seeding. These are distinct fixtures: the difference between 6 and
-11 is not a measured incremental cost of creating one folder.
+identity seeding. These are distinct fixtures: the difference between 4 and
+7 is not a measured incremental cost of creating one folder.
 
 The restart closes the SQLite connection, terminates its worker and disposes
 the SDK before mounting another instance with the persisted identity/session
@@ -178,23 +178,24 @@ documented when an optimization changes the baseline.
 | `GET /organization-memberships` | 1 | 1 | 1 | 1 |
 | `GET /organizations/:organizationId/billing` | 1 | 1 | 0 | 0 |
 | `POST /containers/parent-lanes/query` | 1 | 1 | 1 | 2 |
-| `POST /containers/documents/query` | 3 | 2 | 1 | 2 |
+| `POST /containers/documents/query` | 3 | 2 | 1 | 1 |
 | `GET /principals/organization/:organizationId/policy` | 0 | 0 | 0 | 0 |
 | `GET /principals/group/:groupId/policy` | 0 | 0 | 0 | 0 |
 | `GET /principals/history` | 0 | 0 | 0 | 0 |
-| `GET /containers/:containerId/writer-projection` | 1 | 0 | 0 | 1 |
-| `GET /documents/:documentId/writer-projection` | 0 | 0 | 0 | 1 |
-| `POST /documents/:documentId/sync` (all read-only) | 2 | 0 | 2 | 3 |
-| **Total** | **10** | **6** | **6** | **11** |
+| `POST /containers/writer-projections/query` | 0 | 0 | 0 | 1 |
+| `GET /containers/:containerId/writer-projection` | 1 | 0 | 0 | 0 |
+| `GET /documents/:documentId/writer-projection` | 0 | 0 | 0 | 0 |
+| `POST /documents/:documentId/sync` (all read-only) | 0 | 0 | 0 | 1 |
+| **Total** | **8** | **6** | **4** | **7** |
 
-No note is synced in any column. A listing
-[covers each note](./document-listing-coverage.md): its row carries the
-document's update count, and a note whose count the device's cursor covers
-owes no read. The syncs that remain read the self contact, twice in the first
-restart and twice in each reconnect; the peer case also reads the metadata
-document of the folder the peer created. A settled restart sends no sync. The
-first restart's container projection is the Contacts container's, and the
-peer case's is the new folder's.
+No note or unchanged self contact is synced in any column. A listing
+[covers each document](./document-listing-coverage.md): its row carries the
+document's update count, and a document whose count the device's cursor covers
+owes no read. Only the peer case sends a sync: one read of the metadata
+document of the folder the peer created, after resolving that folder's
+container and metadata writer projections in one
+`POST /containers/writer-projections/query`. The first restart's container
+projection is the Contacts container's.
 
 The initial probe, the one listing every restart makes from no watermark,
 asks for [heads only](./document-listing-coverage.md): about 180 response
@@ -346,13 +347,16 @@ another relevant signal, reconnect, startup or explicit refresh. Server
 authorization and cryptographic checks stay authoritative meanwhile; a cached
 view is not proof of continuing remote write access.
 
-### Singular document sync, batched listing
+### Singular write sync, batched pulls and listings
 
-Document sync stays one bounded request per document, with independent
+Write-bearing document sync (`POST /documents/:documentId/sync` with
+`outgoingUpdates`) stays one bounded request per document, with independent
 authorization, structural ordering, and per-document `409` and retry behavior.
-Batching sync probes would cut HTTP calls without showing less database or
-cryptographic work. Listing is batched instead:
-`POST /containers/documents/query` lists up to 32
+Read-only pulls batch up to 32 unique documents onto `POST /documents/pulls/query`
+(`MAX_DOCUMENT_PULL_BATCH_ITEMS`), sharing one request-scoped `REPEATABLE READ`
+snapshot, verified policy cache, and batched head/KEK/bundle/page SQL reads
+while preserving per-document status codes and `hasMoreUpdates` cursors.
+Listing is batched as well: `POST /containers/documents/query` lists up to 32
 [container](../glossary/access.md#container) lanes
 (`MAX_CONTAINER_DOCUMENT_LANES`) per request, each through the singular listing
 with its own readable-container gate, access resolver, watermark and page bound.
@@ -364,13 +368,14 @@ A lane listed with `headsOnly` returns each document's id, access head and
 update count only: it passes the same gate and serves the same rows, and
 reads neither the rows' link sets nor their linked containers' access.
 `POST /containers/parent-lanes/query` accepts 32 parent lanes
-(`MAX_CONTAINER_PARENT_LANES`) on the same terms; the root lane counts twice
-when a crawl also lists it for membership. Both routes list four lanes
-at a time, the size of the request's
-[database pool](../limits-hard.md#database-connections), so a larger batch does
-not hold more database work at once than four singular listings did. A document
-listing pinned to a parent page (`afterParentPage`) lists one lane at a time,
-inside one read-only transaction.
+(`MAX_CONTAINER_PARENT_LANES`) on the same terms; each returned row includes
+`hasChildContainers` so initial hydration skips empty leaves without spending a
+child-lane round trip, while the root lane counts twice when a crawl also lists
+it for membership. Both routes list four lanes at a time, the size of the
+request's [database pool](../limits-hard.md#database-connections), so a larger
+batch does not hold more database work at once than four singular listings did.
+A document listing pinned to a parent page (`afterParentPage`) lists one lane
+at a time, inside one read-only transaction.
 
 ### Separate projection reads
 
@@ -378,9 +383,14 @@ Container and document writer projections stay separate, independently
 verified reads rather than being inlined into listings. Listing rows and access
 resolution do not share a transaction snapshot, and inlining would need new
 snapshot, response-size, verification and cache-race rules and would duplicate
-signed paths. Projection reads instead cite
-[manifest](../glossary/access.md#access-manifest) bundles the device already
-holds; see [the incremental evidence contract](../principals/projection-policy-evidence.md#cost-and-retained-history-tradeoff).
+signed paths. Concurrent projection reads instead coalesce onto
+`POST /containers/writer-projections/query` (with optional
+`includeMetadataDocument: true` so a folder's container and metadata projections
+share one ancestor-path walk) and `POST /documents/writer-projections/query`
+(up to 32 unique targets each), citing up to 512 held
+[manifest](../glossary/access.md#access-manifest)/KEK digests and 64 directory
+digests in the request body; see [the incremental evidence
+contract](../principals/projection-policy-evidence.md#cost-and-retained-history-tradeoff).
 
 ### Provisioned system container poll
 

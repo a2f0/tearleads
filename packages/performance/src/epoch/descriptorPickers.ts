@@ -259,12 +259,12 @@ export function sharedBaselinePhase(
 }
 
 export function largestHydrationRow(snapshot: EpochSnapshot) {
-  const rows = snapshot.hydration;
+  const rows = snapshot.hydration?.filter((row) => row.documents === 0);
   return rows && rows.length > 0
     ? [...rows].sort(
         (a, b) =>
           b.folders - a.folders ||
-          b.documents - a.documents ||
+          b.fanout - a.fanout ||
           b.latencyMs - a.latencyMs,
       )[0]
     : undefined;
@@ -275,9 +275,9 @@ export function sharedHydrationRow(
   after: EpochSnapshot,
 ) {
   return largestSharedRow(
-    before.hydration,
-    after.hydration,
-    (r) => `${r.folders}:${r.documents}:${r.fanout}:${r.latencyMs}`,
-    (r) => r.folders * 1_000_000 + r.documents * 1_000 + r.latencyMs,
+    before.hydration?.filter((row) => row.documents === 0),
+    after.hydration?.filter((row) => row.documents === 0),
+    (r) => `${r.folders}:${r.fanout}:${r.latencyMs}`,
+    (r) => r.folders * 100_000_000 + r.fanout * 100_000 + r.latencyMs,
   );
 }

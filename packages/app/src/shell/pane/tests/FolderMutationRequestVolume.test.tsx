@@ -252,14 +252,14 @@ test("folder creation, document linking, unlinking and trash have separate reque
     },
     budget: {
       // Validate history before accepting the local unlink; its durable
-      // intent's replay reuses that proof while the document is unchanged.
-      // No attachment listing: the device holds no attachment row for the
-      // document. Authored KEK citations and held-directory citations leave
-      // 17.4 KB sent and 16.7 KB received; keep ~10% response headroom.
-      total: 5,
-      bodyBytes: { request: 17_650, response: 18_500 },
+      // intent's replay reuses that proof and warm organization policy while
+      // the document is unchanged. No attachment listing: the device holds no
+      // attachment row for the document. Compact v2 grants and citations leave
+      // 17.4 KB sent and 15.5 KB received; keep ~10% response headroom.
+      total: 4,
+      bodyBytes: { request: 17_650, response: 17_000 },
       byRequest: {
-        "GET /principals/organization/:organizationId/policy": 2,
+        "GET /principals/organization/:organizationId/policy": 1,
         "GET /principals/group/:groupId/policy": 0,
         "GET /principals/history": 0,
         "GET /documents/:documentId/attachments": 0,
@@ -292,10 +292,10 @@ test("folder creation, document linking, unlinking and trash have separate reque
       // for the document) and the unlink re-cites what the link committed.
       // The first write into Trash reads its projection, and the unlink leg
       // reuses the unchanged document's rotation proof (no sync or document
-      // projection). Authored KEK citations and held-directory citations leave
-      // 26.2 KB sent and 4.1 KB received; keep ~17% response headroom.
+      // projection). Compact v2 grants, authored KEK citations, and
+      // held-directory citations leave 26.2 KB sent and 3.1 KB received.
       total: 4,
-      bodyBytes: { request: 26_700, response: 4_800 },
+      bodyBytes: { request: 26_700, response: 3_600 },
       byRequest: {
         "GET /principals/organization/:organizationId/policy": 1,
         "GET /principals/group/:groupId/policy": 0,
@@ -330,9 +330,9 @@ test("folder creation, document linking, unlinking and trash have separate reque
     budget: {
       // Subtree interest and read-path policy warmers keep an ungranted folder
       // move to Trash to one policy check, one document projection, the move,
-      // and one sync (measured 4, down from 10; 15.7 KB sent, 7.5 KB received).
+      // and one sync (measured 4, down from 10; 15.7 KB sent, 6.6 KB received).
       total: 4,
-      bodyBytes: { request: 16_300, response: 8_500 },
+      bodyBytes: { request: 16_300, response: 7_400 },
       byRequest: {
         "GET /principals/organization/:organizationId/policy": 1,
         "GET /principals/group/:groupId/policy": 0,
@@ -364,9 +364,9 @@ test("folder creation, document linking, unlinking and trash have separate reque
     budget: {
       // Subtree interest, batched container writer projections, and read-path
       // policy warmers keep restoring the folder to root to 5 calls (down from
-      // 11; 17.8 KB sent including body knownCitations, 9.5 KB received).
+      // 11; 17.8 KB sent including body knownCitations, 9.6 KB received).
       total: 5,
-      bodyBytes: { request: 18_500, response: 11_000 },
+      bodyBytes: { request: 18_500, response: 10_600 },
       byRequest: {
         "GET /principals/organization/:organizationId/policy": 1,
         "GET /principals/group/:groupId/policy": 0,

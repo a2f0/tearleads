@@ -172,6 +172,7 @@ function fakeDevice(
       },
     },
     events: {
+      beginConnectAttempt: () => undefined,
       setConnected: (connected: boolean) => {
         if (connected) counts.connected += 1;
       },

@@ -142,15 +142,16 @@ test(
         { method: "POST", path: /^\/documents$/u, count: 1 },
       ],
       budget: {
-        // Held-history recovery and read-path policy warmers dropped bootstrap
-        // from 20 calls, and it now measures 16 in every run (275.6 KB sent,
-        // 26.8 KB received); keep one call of scheduling headroom for a second
-        // root-lane sync pass, which no measured run took.
-        total: 17,
-        bodyBytes: { request: 280_000, response: 27_500 },
+        // Held-history recovery, read-path policy warmers, and retiring
+        // pullSystemDocument (#3515) dropped bootstrap from 20 calls to 14
+        // measured in every run (275.2 KB sent, 24.8 KB received); keep one
+        // call of scheduling headroom for a second root-lane sync pass, which
+        // no measured run took.
+        total: 15,
+        bodyBytes: { request: 280_000, response: 26_500 },
         byRequest: {
-          // Measured 2.
-          "GET /principals/organization/:organizationId/policy": 2,
+          // Measured 1: policy warmer shares the read across post-auth creates.
+          "GET /principals/organization/:organizationId/policy": 1,
           "GET /principals/group/:groupId/policy": 0,
           // Founding policy history is already held locally at registration.
           "GET /principals/history": 0,
@@ -160,10 +161,10 @@ test(
           // crawl was served, those included: a listing sent before the
           // crawl served a row cannot answer for it.
           "POST /containers/documents/query": 3,
-          // Measured 3 (6 before the provisioning commit position): the first
-          // read of the founder's roster profile, and the self contact's read
-          // and write. A second root-lane pass can sync a document again.
-          "POST /documents/:documentId/sync": 4,
+          // Measured 2: the first read of the founder's roster profile and the
+          // self contact's write (provisioning commitLsn and seeded birth
+          // fields skip empty read-only syncs). Keep one for a second root pass.
+          "POST /documents/:documentId/sync": 3,
           // Measured 1: a crawl lists every parent lane in one request.
           "POST /containers/parent-lanes/query": 1,
           "GET /containers/:containerId/writer-projection": 1,
@@ -171,6 +172,7 @@ test(
           // is replayed through a document projection. Discovery reuses the
           // signed heads of the seeded profile documents.
           "GET /documents/:documentId/writer-projection": 0,
+          "GET /organization-memberships": 1,
           "GET /organizations/:organizationId/billing": 1,
           "POST /auth/register": 1,
           "POST /auth/verify": 1,

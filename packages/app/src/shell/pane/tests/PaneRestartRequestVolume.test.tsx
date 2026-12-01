@@ -264,11 +264,12 @@ test("a pane restart reconciles its persisted tree without replaying writes", as
   // extra organization-policy or history HTTP reads. Allow up to 3 document
   // listings (Explorer open + initial probe + catch-up) when Explorer opens
   // before the probe settles, as it does more often on slower runners:
-  // measured 9 with two listings and 10 with three (down from 16). Both syncs
-  // read the self contact, and the projection is its container's.
+  // measured 7 with two listings and 8 with three (down from 16; #3515 retired
+  // pullSystemDocument so the unchanged self contact sends no sync). The
+  // projection is the Contacts container's.
   await measureRestart({
     budget: {
-      total: 10,
+      total: 8,
       byRequest: {
         "POST /auth/ws-ticket": 1,
         "GET /organization-memberships": 1,
@@ -280,7 +281,7 @@ test("a pane restart reconciles its persisted tree without replaying writes", as
         "GET /principals/history": 0,
         "GET /containers/:containerId/writer-projection": 1,
         "GET /documents/:documentId/writer-projection": 0,
-        "POST /documents/:documentId/sync": 2,
+        "POST /documents/:documentId/sync": 0,
       },
     },
     label: "persisted pane restart",
