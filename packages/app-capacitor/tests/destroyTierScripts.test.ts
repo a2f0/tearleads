@@ -381,3 +381,19 @@ for (const [script, workers] of workerSteps) {
       expect(result.stdout).not.toContain("already deleted");
     });
 }
+
+test("a rerun after the postgres stack is gone has no database objects to drop", async () => {
+  const result = await runGuardedStep(
+    "terraform/scripts/drop-postgres-owned.sh",
+    [],
+    "prod",
+  );
+  expect(result.exitCode, result.stderr).toBe(0);
+  expect(result.stdout).toContain(
+    "The prod postgres stack has no outputs; there is no database whose objects need dropping.",
+  );
+  expect(result.calls).toEqual([
+    "secrets|prod",
+    "run-postgres-stack.sh|prod output -json",
+  ]);
+});

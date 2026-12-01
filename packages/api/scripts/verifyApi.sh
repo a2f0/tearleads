@@ -24,9 +24,16 @@ ZONE="${TF_VAR_domain:?}"
 # beyond any retry here. The zone's own nameservers do not cache, so wait for
 # them to publish the record and pin curl to their answer; Cloudflare still
 # routes the request, and checks its certificate, by the hostname.
+command -v dig >/dev/null || { echo "Missing required tool: dig" >&2; exit 1; }
+NAMESERVERS="$(dig +short NS "$ZONE" || true)"
+if [[ -z "$NAMESERVERS" ]]; then
+  echo "ERROR: Could not look up the $ZONE nameservers." >&2
+  exit 1
+fi
+
 authoritative_address() {
   local nameserver address
-  for nameserver in $(dig +short NS "$ZONE"); do
+  for nameserver in $NAMESERVERS; do
     address="$(dig +short A "$API_HOSTNAME" "@$nameserver" | grep -m1 -E '^[0-9]+(\.[0-9]+){3}$' || true)"
     if [[ -n "$address" ]]; then
       printf '%s\n' "$address"
@@ -38,11 +45,13 @@ authoritative_address() {
 
 echo "Waiting for the $ZONE nameservers to publish $API_HOSTNAME ..."
 API_ADDRESS=""
-for _ in {1..24}; do
+for attempt in {1..24}; do
   if API_ADDRESS="$(authoritative_address)"; then
     break
   fi
-  sleep 5
+  if [[ "$attempt" -lt 24 ]]; then
+    sleep 5
+  fi
 done
 if [[ -z "$API_ADDRESS" ]]; then
   echo "ERROR: The $ZONE nameservers do not publish $API_HOSTNAME; apply the $TIER edge stack." >&2

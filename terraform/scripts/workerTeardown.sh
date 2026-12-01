@@ -10,17 +10,15 @@
 
 delete_worker() {
   local output status=0
-  output="$(mktemp)"
-  "$@" >"$output" 2>&1 || status=$?
+  output="$("$@" 2>&1)" || status=$?
   if [[ "$status" -eq 0 ]]; then
-    cat "$output"
-  else
-    cat "$output" >&2
-    if grep -q 'code: 10090\]' "$output"; then
-      echo "The Worker is already deleted; continuing."
-      status=0
-    fi
+    printf '%s\n' "$output"
+    return 0
   fi
-  rm -f "$output"
+  printf '%s\n' "$output" >&2
+  if grep -qF 'code: 10090]' <<<"$output"; then
+    echo "The Worker is already deleted; continuing."
+    return 0
+  fi
   return "$status"
 }
