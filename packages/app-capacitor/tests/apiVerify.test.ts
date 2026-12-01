@@ -16,7 +16,8 @@ async function writeExecutable(path: string, source: string) {
 
 // Runs verifyApi.sh against stub nameservers that publish the API record from
 // the given A lookup on (0: never), with curl and sleep recorded, not run.
-// Without nameservers, the zone's NS lookup fails as an unreachable resolver's.
+// Without nameservers, the zone's NS lookup fails as an unreachable resolver's
+// does: exit 9, with its diagnostic on stdout.
 async function verify(publishedFromLookup: number, nameservers = true) {
   const root = await mkdtemp(resolve(tmpdir(), "tearleads-api-verify-"));
   const log = resolve(root, "calls.log");
@@ -37,8 +38,8 @@ async function verify(publishedFromLookup: number, nameservers = true) {
         "#!/bin/sh",
         'echo "dig|$*" >> "$VERIFY_TEST_LOG"',
         'case "$*" in',
-        "  '+short NS fixture.test')",
-        '    [ -n "$VERIFY_TEST_NAMESERVERS" ] || exit 9',
+        "  '+short NS fixture.test +time=2 +tries=1')",
+        '    [ -n "$VERIFY_TEST_NAMESERVERS" ] || { echo ";; connection timed out; no servers could be reached"; exit 9; }',
         "    printf 'ns1.fixture.test.\\nns2.fixture.test.\\n' ;;",
         "  '+short A api-staging.fixture.test @ns'*)",
         '    lookups=$(grep -c "^dig|+short A " "$VERIFY_TEST_LOG")',
@@ -91,7 +92,8 @@ test("verification waits for the zone's nameservers and pins curl to their answe
     result.calls.filter((call) => call.startsWith("dig|+short A")),
   ).toEqual(
     [1, 2, 1, 2, 1].map(
-      (server) => `dig|+short A ${hostname} @ns${server}.fixture.test.`,
+      (server) =>
+        `dig|+short A ${hostname} @ns${server}.fixture.test. +time=2 +tries=1`,
     ),
   );
   const curl = result.calls.filter((call) => call.startsWith("curl"));
@@ -120,5 +122,5 @@ test("verification names an NS lookup failure instead of waiting for the record"
   expect(result.stderr).toContain(
     "Could not look up the fixture.test nameservers",
   );
-  expect(result.calls).toEqual(["dig|+short NS fixture.test"]);
+  expect(result.calls).toEqual(["dig|+short NS fixture.test +time=2 +tries=1"]);
 });

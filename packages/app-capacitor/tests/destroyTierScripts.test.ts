@@ -205,6 +205,8 @@ test("a failed step stops the teardown and still prints its timings", async () =
 
 // Every teardown step that can delete production data. Each must refuse prod
 // unless destroyProduction.sh authorized it, before loading any credential.
+// The stack stubs below report empty stacks, so past the guard the drop and
+// empty steps stop early; tracedSecrets.test.ts runs the drop itself.
 const guardedSteps = [
   ["terraform/scripts/destroy-stack.sh", ["edge"]],
   ["terraform/scripts/drop-postgres-owned.sh", []],

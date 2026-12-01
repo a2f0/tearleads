@@ -24,8 +24,11 @@ ZONE="${TF_VAR_domain:?}"
 # beyond any retry here. The zone's own nameservers do not cache, so wait for
 # them to publish the record and pin curl to their answer; Cloudflare still
 # routes the request, and checks its certificate, by the hostname.
+# Each query is bounded so an unreachable server cannot stretch the wait. A
+# failed `dig +short` prints its ";;" diagnostic on stdout, so only answer-
+# shaped lines count.
 command -v dig >/dev/null || { echo "Missing required tool: dig" >&2; exit 1; }
-NAMESERVERS="$(dig +short NS "$ZONE" || true)"
+NAMESERVERS="$(dig +short NS "$ZONE" +time=2 +tries=1 | grep -E '^[A-Za-z0-9.-]+\.$' || true)"
 if [[ -z "$NAMESERVERS" ]]; then
   echo "ERROR: Could not look up the $ZONE nameservers." >&2
   exit 1
@@ -34,7 +37,7 @@ fi
 authoritative_address() {
   local nameserver address
   for nameserver in $NAMESERVERS; do
-    address="$(dig +short A "$API_HOSTNAME" "@$nameserver" | grep -m1 -E '^[0-9]+(\.[0-9]+){3}$' || true)"
+    address="$(dig +short A "$API_HOSTNAME" "@$nameserver" +time=2 +tries=1 | grep -m1 -E '^[0-9]+(\.[0-9]+){3}$' || true)"
     if [[ -n "$address" ]]; then
       printf '%s\n' "$address"
       return 0
