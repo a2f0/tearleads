@@ -25,7 +25,10 @@ import {
   principalPoliciesForAccessPath,
   resolveSingleContainerAccessProjection,
 } from "./writerProjection/accessPaths";
-import { createContainerWriterProjectionContext } from "./writerProjection/context";
+import {
+  createContainerWriterProjectionContext,
+  settledContextPrincipalPolicies,
+} from "./writerProjection/context";
 import { loadContainerKekState } from "./writerProjection/kek";
 import { prefetchContainerKeyingPath } from "./writerProjection/keyingPrefetch";
 import { loadContainerKekKeyring } from "./writerProjection/keyringDelivery";
@@ -129,7 +132,10 @@ export async function resolveContainerReaderKeyingPath(input: {
 async function resolveContainerReaderProjection(
   input: Parameters<typeof resolveContainerReaderKeyingPath>[0],
 ): Promise<ContainerWriterProjectionResponse> {
-  const path = await resolveContainerReaderKeyingPath(input);
+  const context =
+    input.context ?? createContainerWriterProjectionContext(input.executor);
+  const path = await resolveContainerReaderKeyingPath({ ...input, context });
+  const verifiedPolicies = await settledContextPrincipalPolicies(context);
   try {
     return {
       ...path,
@@ -145,6 +151,7 @@ async function resolveContainerReaderProjection(
           ...path.path,
           ...path.containerKeks.flatMap((kek) => kek.containerManifestHistory),
         ],
+        verifiedPolicies,
       }),
     };
   } catch (error) {

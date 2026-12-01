@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import type { DatabaseSession } from "@tearleads/api-shared/postgres";
 import {
   type PrincipalHistoryVerificationKind,
@@ -8,6 +9,58 @@ import {
   type ReferencedPrincipalHead,
 } from "@tearleads/crypto";
 import { and, asc, desc, eq, lte, sql } from "drizzle-orm";
+import { ByteBudgetCache } from "../../../utils/byteBudgetCache";
+
+interface CachedProgressValue {
+  readonly progress: string;
+  readonly sha256: string;
+  readonly version: number;
+}
+
+const progressByScope = new ByteBudgetCache<CachedProgressValue>(
+  16 * 1024 * 1024,
+);
+
+function progressScopeCacheKey(input: PrincipalHistoryProgressScope): string {
+  return JSON.stringify([
+    input.principalType,
+    input.principalId,
+    input.verificationKind,
+    input.inputHash,
+    input.protectionId,
+  ]);
+}
+
+function sha256Hex(value: string): string {
+  return createHash("sha256").update(value, "utf8").digest("hex");
+}
+
+function rememberCachedProgress(
+  scope: PrincipalHistoryProgressScope,
+  version: number,
+  progress: string,
+  throughVersion?: number,
+): void {
+  const key = progressScopeCacheKey(scope);
+  const existing = progressByScope.get(key);
+  if (
+    existing &&
+    throughVersion !== undefined &&
+    throughVersion < existing.version
+  ) {
+    return;
+  }
+  progressByScope.set(
+    key,
+    { progress, sha256: sha256Hex(progress), version },
+    progress.length * 2 + 128,
+  );
+}
+
+/** Drop process-local cached progress ciphertexts (e.g. for cold-read probes). */
+export function clearPrincipalHistoryProgressCache(): void {
+  progressByScope.clear();
+}
 
 export interface PrincipalHistoryProgressScope {
   readonly principalType: ReferencedPrincipalHead["principalType"];
@@ -53,17 +106,65 @@ export async function selectPrincipalHistoryProgress(
   executor: DatabaseSession,
   input: PrincipalHistoryProgressScope & { readonly throughVersion: number },
 ) {
+  const cached = progressByScope.get(progressScopeCacheKey(input));
+  const where = and(
+    scopeFilter(input),
+    lte(principalHistoryProgress.version, input.throughVersion),
+  );
+  if (cached) {
+    const matchExpr = sql<boolean>`encode(sha256(convert_to(${principalHistoryProgress.progress}, 'UTF8')), 'hex') = ${cached.sha256}`;
+    const [row] = await executor
+      .select({
+        id: principalHistoryProgress.id,
+        principalType: principalHistoryProgress.principalType,
+        principalId: principalHistoryProgress.principalId,
+        verificationKind: principalHistoryProgress.verificationKind,
+        inputHash: principalHistoryProgress.inputHash,
+        protectionId: principalHistoryProgress.protectionId,
+        version: principalHistoryProgress.version,
+        keyEpoch: principalHistoryProgress.keyEpoch,
+        stateHash: principalHistoryProgress.stateHash,
+        keyFingerprint: principalHistoryProgress.keyFingerprint,
+        progress: sql<
+          string | null
+        >`case when ${matchExpr} then null else ${principalHistoryProgress.progress} end`,
+        progressMatched: matchExpr,
+        updatedAt: principalHistoryProgress.updatedAt,
+      })
+      .from(principalHistoryProgress)
+      .where(where)
+      .orderBy(desc(principalHistoryProgress.version))
+      .limit(1);
+    if (!row) {
+      if (input.throughVersion >= cached.version) {
+        progressByScope.delete(progressScopeCacheKey(input));
+      }
+      return null;
+    }
+    const { progressMatched, progress, ...rest } = row;
+    if (progressMatched && progress === null) {
+      return { ...rest, progress: cached.progress };
+    }
+    if (progress === null) {
+      throw new Error("Stored principal history progress is invalid");
+    }
+    rememberCachedProgress(input, rest.version, progress, input.throughVersion);
+    return { ...rest, progress };
+  }
   const [row] = await executor
     .select()
     .from(principalHistoryProgress)
-    .where(
-      and(
-        scopeFilter(input),
-        lte(principalHistoryProgress.version, input.throughVersion),
-      ),
-    )
+    .where(where)
     .orderBy(desc(principalHistoryProgress.version))
     .limit(1);
+  if (row) {
+    rememberCachedProgress(
+      input,
+      row.version,
+      row.progress,
+      input.throughVersion,
+    );
+  }
   return row ?? null;
 }
 
@@ -142,6 +243,9 @@ export async function upsertPrincipalHistoryProgress(
           updatedAt,
         },
       });
+  }
+  for (const row of sorted) {
+    rememberCachedProgress(row, row.version, row.progress);
   }
 }
 

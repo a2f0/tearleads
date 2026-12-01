@@ -10,7 +10,8 @@ import {
   principalPolicyMatchesReference,
 } from "@tearleads/crypto";
 import {
-  getCurrentPrincipalStates,
+  getCurrentPrincipalStatesFor,
+  principalCurrentStateKey,
   principalStateReferenceKey,
 } from "../../access/read/principalStateStore";
 import { loadPrincipalPolicyReferenceBatches } from "./principalPolicyReferenceBatches";
@@ -137,61 +138,48 @@ export async function loadPrincipalPoliciesForReferences(
     return [];
   }
 
-  const policies: PrincipalPolicyAuthorization[] = [];
-
-  for (const principalType of [
-    ...new Set(
-      referencedPrincipalHeads.map((reference) => reference.principalType),
-    ),
-  ]) {
-    const referencesForType = referencedPrincipalHeads.filter(
-      (reference) => reference.principalType === principalType,
-    );
-    const currentStates = await getCurrentPrincipalStates(
-      principalType,
-      referencesForType.map((reference) => reference.principalId),
-      executor,
-    );
-
-    for (const reference of referencesForType) {
-      if (!currentStates.has(reference.principalId)) {
-        throw new PrincipalPolicyProjectionError(
-          "Principal policy state is stale",
-        );
-      }
+  const currentStates = await getCurrentPrincipalStatesFor(
+    referencedPrincipalHeads,
+    executor,
+  );
+  for (const reference of referencedPrincipalHeads) {
+    if (!currentStates.has(principalCurrentStateKey(reference))) {
+      throw new PrincipalPolicyProjectionError(
+        "Principal policy state is stale",
+      );
     }
-
-    const resolvedPolicies = await gatherWithExecutor(
-      executor,
-      Array.from(currentStates.values()),
-      async (currentState) => {
-        const referencesForPrincipal = referencesForType.filter(
-          (reference) =>
-            principalIdentityKey(reference) ===
-            principalIdentityKey(currentState),
-        );
-        try {
-          const batches = await loadPrincipalPolicyReferenceBatches(
-            executor,
-            currentState,
-            referencesForPrincipal,
-          );
-          return batches.map(({ policy }) => policy);
-        } catch (error) {
-          if (error instanceof PrincipalPolicyReferenceError)
-            throw new PrincipalPolicyProjectionError(error.message);
-          if (error instanceof PrincipalPolicyError) {
-            throw new PrincipalPolicyProjectionError(
-              `Principal policy failed integrity verification: ${error.message}`,
-            );
-          }
-          throw error;
-        }
-      },
-    );
-
-    policies.push(...resolvedPolicies.flat());
   }
+
+  const resolvedPolicies = await gatherWithExecutor(
+    executor,
+    Array.from(currentStates.values()),
+    async (currentState) => {
+      const referencesForPrincipal = referencedPrincipalHeads.filter(
+        (reference) =>
+          principalIdentityKey(reference) ===
+          principalIdentityKey(currentState),
+      );
+      try {
+        const batches = await loadPrincipalPolicyReferenceBatches(
+          executor,
+          currentState,
+          referencesForPrincipal,
+        );
+        return batches.map(({ policy }) => policy);
+      } catch (error) {
+        if (error instanceof PrincipalPolicyReferenceError)
+          throw new PrincipalPolicyProjectionError(error.message);
+        if (error instanceof PrincipalPolicyError) {
+          throw new PrincipalPolicyProjectionError(
+            `Principal policy failed integrity verification: ${error.message}`,
+          );
+        }
+        throw error;
+      }
+    },
+  );
+
+  const policies: PrincipalPolicyAuthorization[] = resolvedPolicies.flat();
 
   return policies.sort((left, right) =>
     compareCanonicalStrings(

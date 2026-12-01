@@ -11,30 +11,28 @@ serial, `24,203.5 ms`, `2.45 MB` HTTP response, `3,940.5` PG statements,
 
 ## Architectural decisions for `#3497`–`#3500`
 
-### `E4-P1` — Separate counted listing debts from uncounted realtime hints (`planned`)
+### `E4-P1` — Separate counted listing debts from uncounted hints (`shipped`)
 
-- **Context**: Cross-epoch comparison (`Epoch 3 004-final -> Epoch 4 000-baseline`)
-  caught `+148` HTTP requests in `perf:scenarios` and `+3` requests (`+530 KB`
-  PG bytes) in `rotations` `fresh-reader-hydration` introduced by `#3502`
-  (4-way concurrent folder metadata sync).
+- **Context**: Cross-epoch comparison (`004-final -> 000-baseline`) caught
+  `+148` HTTP requests in `perf:scenarios` and `+3` requests (`+530 KB` PG
+  bytes) in `rotations` `fresh-reader-hydration` introduced by `#3502` (4-way
+  concurrent folder metadata sync).
 - **Root causes**:
-  1. `oweContainerMetadataRead` bumped `metadataSyncSeq` on counted listing
-     observations (`advertisedUpdateCount`), and
-     `containerMetadataRevalidations` regenerated `revision` even when
-     `advertisedUpdateCount` did not advance, causing all 4 in-flight folders
-     to re-sync after their first pull already satisfied `advertisedUpdateCount`.
+  1. `oweContainerMetadataRead` bumped `metadataSyncSignalSeqById` on counted
+     listing observations (`advertisedUpdateCount`), while
+     `syncSingleContainerMetadata` only read `owedRead` before its pull, so
+     all 4 in-flight folders re-synced a second time after their first pull
+     already satisfied `advertisedUpdateCount`.
   2. `verifiedDestination.ts` omitted `policyOperation` on its warmer.
-  3. Cold `openTree()` started background crawl `#1` while immediately marking
-     `snapshot.ready = true`, so `store.refresh()` queued crawl `#2`.
-- **Decision**:
-  - Bump `metadataSyncSeq` only for uncounted hint observations; compare
-    counted debts strictly via `settledFrontierCount < advertisedUpdateCount`,
-    re-reading current debt after each pull (`formal/document-sync/MetadataListingConvergence.tla`).
-  - Preserve existing `revision` in `containerMetadataRevalidations` when
-    `advertisedUpdateCount` does not increase.
-  - Coalesce explicit non-`forceFresh` `store.refresh()` onto an already
-    in-flight full crawl started at the same watermark state.
+- **Decision (`#3515`)**:
+  - Keep `bumpMetadataSyncSeq` for uncounted hints and startup restores only;
+    re-read `owedRead` after `syncContainerMetadataState` saves its cursor,
+    settle when `settledFrontierCount >= advertisedUpdateCount`
+    (`formal/document-sync/MetadataListingConvergence.tla`), and guard signal
+    settlement with `metadataListingDebtSeqById` across async SQLite persistence.
   - Thread `policyOperation` into `verifiedDestination` warmers.
+  - Declined piggybacking explicit `store.refresh()` onto an already-started
+    crawl so causal read-after-write linearizability stays intact.
 
 ### `E4-P2` — Batch writer projections & metadata (`#3498`, `#3499` — `planned`)
 
@@ -45,11 +43,12 @@ serial, `24,203.5 ms`, `2.45 MB` HTTP response, `3,940.5` PG statements,
   the 48-entry `x-known-manifests` header overflowed past 48 folders.
 - **Decision**:
   - Replace singular container and document writer-projection `GET` routes and
-    the `x-known-manifests` header with `POST /containers/writer-projections/query`
-    (`1..32` `containerIds`, optional `includeMetadataDocument: boolean`, body
-    `knownCitations` up to `512` manifest hashes) and
-    `POST /documents/writer-projections/query` (`1..32` `documentIds`, body
-    `knownCitations`), backed by microtask coalescers on `ApiClient`.
+    the `x-known-manifests` header with
+    `POST /containers/writer-projections/query` (`1..32` `containerIds`,
+    optional `includeMetadataDocument: boolean`, body `knownCitations` up to
+    `512` manifest hashes) and `POST /documents/writer-projections/query`
+    (`1..32` `documentIds`, body `knownCitations`), backed by microtask
+    coalescers on `ApiClient`.
   - When `includeMetadataDocument: true`, the server resolves each folder's
     metadata document id strictly from the verified head
     `ContainerAccessManifest.state.metadataDocumentId` (never from untrusted
@@ -63,9 +62,9 @@ serial, `24,203.5 ms`, `2.45 MB` HTTP response, `3,940.5` PG statements,
 
 ### `E4-P3` — Greenfield batched read-only document pull (`#3498` — `planned`)
 
-- **Context**: Even with batched writer projections, `54` folders + `3` org/contact
-  documents still required `57` individual `POST /documents/:id/sync` read-only
-  calls (`~24` PG statements each).
+- **Context**: Even with batched writer projections, `54` folders + `3`
+  org/contact documents still required `57` individual `POST /documents/:id/sync`
+  read-only calls (`~24` PG statements each).
 - **Decision**:
   - Add `POST /documents/pulls/query` (`1..32` read-only pull items) for pure
     pulls (`outgoingUpdates === []`, `containerRekeys === []`), keeping
@@ -96,86 +95,96 @@ serial, `24,203.5 ms`, `2.45 MB` HTTP response, `3,940.5` PG statements,
     leaf child-lane watermarks from the batch `REPEATABLE READ` snapshot
     watermark so leaf folders do not issue empty child-lane queries.
 
-### `E4-D1` — Cut PostgreSQL over-fetching on sync reads (`#3500` — `planned`)
+### `E4-D1` — Cut PostgreSQL over-fetching on sync reads (`#3500` — `in-progress`)
 
 - **Context**: Cold 54-folder pull returned `31.21 MB` from PostgreSQL to send
   `2.45 MB` over HTTP (`12.7x` amplification); settled reload returned `574 KB`
   for `24 KB` HTTP; conditional `unchanged` policy reads returned `45.3 KB` for
   `<300 B` HTTP.
 - **Decisions**:
-  1. **Authorization-only policy verification (`E4-D1.1`)**: Add
-     `verifyCurrentPrincipalPolicyAuthorization` omitting `artifactRead` so
-     `loadPrincipalPoliciesForReferences`, conditional `unchanged` policy reads,
-     and external `Admins` authority checks stop running the 31-column 4-way
-     `UNION ALL` over `principal_state_payloads.ciphertext` and `2.35 KB`
-     ML-KEM-1024 `principal_member_envelopes`. Reuse already-verified group
-     selections in `loadProjectionPolicyEvidence`, and pass the already-verified
-     policy into `buildPrincipalPolicyPageResponse` instead of verifying twice
-     on page 1.
+  1. **Content-addressed policy artifact elision (`E4-D1.1`)**: Keep live MVCC
+     payload and member-envelope integrity checks on every verification (`#3500`
+     without skipping `verifyPrincipalPolicyCurrent`'s `payloadCiphertextHash` /
+     `memberEnvelopesRoot` checks), using a 16 MiB `ByteBudgetCache` plus SQL
+     SHA-256 elision for `principal_state_payloads.ciphertext` and a
+     length-prefixed netstring SHA-256 digest over ordered
+     `principal_member_envelopes`. Reuse already-verified single-version
+     selections in `loadProjectionPolicyEvidence` and pass the verified live
+     bundle into `buildPrincipalPolicyPage` when `pinned === currentState`.
   2. **Content-addressed `principal_history_progress` elision (`E4-D1.2`)**:
-     Keep the live MVCC `SELECT` on `principal_history_progress` (`1,604` calls
-     in sweep) so concurrent deletes or tamper are always caught, but pass the
-     bounded process `ByteBudgetCache` SHA-256 digest into SQL (`CASE WHEN`
+     Keep the live MVCC `SELECT` on `principal_history_progress` while passing
+     the 16 MiB `ByteBudgetCache` SHA-256 digest into SQL (`CASE WHEN`
      `encode(sha256(convert_to(progress, 'UTF8')), 'hex') = $known THEN NULL`
-     `ELSE progress END`), saving `~17.7 KB` per hit.
-  3. **Narrow `principal_heads` projection (`E4-D1.3`)**: Add 7-column
-     `getCurrentPrincipalHeadsFor` (`~280 B/row` vs. 22-column `~9,850 B/row`
-     with ML-DSA-87 signatures and ML-KEM keys) in a single multi-type query.
+     `ELSE progress END`), saving `~17.7 KB` per hit and healing on discard.
+  3. **Narrow `principal_heads` projection (`E4-D1.3`)**: Add 6-column
+     `getCurrentPrincipalHeadsFor` (`~240 B/row` vs. 22-column `~9,850 B/row`)
+     in a single multi-type query, and batch multi-type reads in
+     `loadPrincipalPoliciesForReferences`.
   4. **Recursive path CTE, bundle tx-cache & sync trim (`E4-D1.4`)**:
      Replace depth-by-depth `prefetchContainerPathRows` loops with one bounded
-     `WITH RECURSIVE` CTE; seed `transactionAccessManifestBundles(tx)` in
-     `getContainerPathRowsWithBundles`; skip epoch-1 `access_manifests` +
-     `access_events` history fetches when `previousManifestHash === null`; drop
-     unused requester `signing_public_key` fetch, post-lock redundant head/org
-     re-reads, unpaged `count(*)`, and empty-range queries on read-only
-     `POST /documents/:id/sync`; sort small `containerManifestBindingHistory`
-     sets in JS (`compareCanonicalStrings`) and compare UUID watermarks natively
-     to eliminate generic-plan `Sort` warnings.
-  5. **Demand-driven parent prefetch & `LATERAL` lane queries (`E4-D1.5`)**:
-     Check parent watermarks before prefetching 8.5 KB manifest bundles in
-     `listContainerParentLanes` (saving `~110 KB` on settled reloads), raise
-     `listContainerDocumentLanes` access concurrency to batch size, and replace
-     `L`-way `Promise.all` discovery loops with single `CROSS JOIN LATERAL`
-     queries.
-  6. **Index & fresh-insert readback hygiene (`E4-D1.6`)**: Drop 4 zero-caller
-     pre-`discovery_order` `*_updated_idx` PostgreSQL indexes, narrow
-     `containers_org_depth_updated_idx` to `(organization_id, depth)` so
-     `touchContainers` becomes HOT-eligible, and return in-memory rows after
-     fresh inserts instead of re-reading them.
+     `WITH RECURSIVE` walk (`O(1)` path reads regardless of depth); seed
+     `transactionAccessManifestBundles(tx)` in `getContainerPathRowsWithBundles`;
+     skip epoch-1 `access_manifests` + `access_events` history fetches when
+     `previousManifestHash === null`; use 64-byte `assertSignerFingerprintCurrent`
+     on read-only `POST /documents/:id/sync`, include `documents.update_count`
+     in `readDocumentUpdateUpperBound`, and skip `document_updates` scans when
+     `afterSequence >= upperBoundSequence`; sort `containerManifestBindingHistory`
+     in JS (`compareCanonicalStrings`) and compare UUID watermarks natively to
+     eliminate generic-plan `Sort` warnings (`3 -> 1`).
+  5. **Demand-driven parent prefetch & lane concurrency (`E4-D1.5`)**:
+     Remove eager pre-watermark `prefetchContainerAccessPaths` in
+     `listContainerParentLanes` (`574 KB -> 341 KB` PG bytes on settled reloads)
+     and raise `CONTAINER_DOCUMENT_LANE_CONCURRENCY` to `16`.
+  6. **Index hygiene (`E4-D1.6`, `planned`)**: Drop 4 zero-caller
+     pre-`discovery_order` `*_updated_idx` PostgreSQL indexes (`190 -> 186`
+     indexes) and narrow `containers_org_depth_updated_idx` to
+     `containers_org_depth_idx` `(organization_id, depth)` in a dedicated
+     `api-shared` migration PR so `touchContainers` becomes HOT-eligible.
 
 ## Additional protocol & client SQLite decisions
 
-### `E4-P5` — Retire extra bootstrap syncs & compact grants (`planned`)
+### `E4-P5` — Retire extra bootstrap syncs & compact grants (`in-progress`)
 
-- **Decisions**:
-  - Retire obsolete `pullSystemDocument` in `reconciledDocumentContentPull.ts`
+- **Shipped (`#3515`)**:
+  - Retired obsolete `pullSystemDocument` in `reconciledDocumentContentPull.ts`
     (created before `discoveredDocumentPrimer` existed), eliminating `2` empty
     `POST /documents/:id/sync` calls on every reconnect and redundant bootstrap
     / restart syncs.
-  - Seed self-contact `POST /documents` with `initialSync` during system
-    bootstrap (`-2` bootstrap requests).
-  - Thread `PrincipalPolicyOperation` across `admitCurrentMembers`,
-    `preparePrincipalContainerMutations`, `rotationRawHistoryPull`, and
-    `createWithMetadataPlan` (`18 -> ~9` exact-head policy re-reads), and
-    update `knownCurrentState` after paging in `projectionPolicyHistoryPages`.
+  - Merged multi-row queued updates before `ensureSeededRemoteDocument`
+    (`syncDocumentState.ts`) and seeded post-auth self-contact birth fields
+    (`contactStoreSelfContact.ts`), while keeping pre-auth `deferRemoteSync`
+    self-contact coverage post-create (`E4-X6`) so `u1 + u2` stay merged into
+    one `document_updates` row.
+  - Reused one verified `CurrentOrganizationAuthority` and `policyOperation`
+    across `loadGroup`, `admitCurrentMembers`, and
+    `preparePrincipalContainerMutations`, threaded `policyOperation` into
+    container-create drains (`createWithMetadataPlan.ts`), and marked read-only
+    `rotationRawHistoryPull.ts` warmers `preferLocalCurrent: true`.
+  - Pinned `knownCurrentState` after page 1 in `projectionPolicyHistoryPages.ts`
+    and coalesced concurrent `twoFactor.status()` calls per session token and
+    mutation generation.
+- **Planned**:
   - Replace full payload base64url encoding in `policyEvidence.grant` with a
     43-char HMAC tag reconstructed from verified response fields (`-93 KB` in
     canaries, `-2.4 MB` in scenarios).
   - Include `rootContainerKek` in provisioning responses so first root
-    container creation skips `GET /containers/:root/writer-projection` (`-3.9 KB`),
-    coalesce concurrent `twoFactor.status()` calls, and remove unread
-    `stagedBytes` from `DocumentBaselineStageStatusResponseSchema`.
+    container creation skips `GET /containers/:root/writer-projection`
+    (`-3.9 KB`), and remove unread `stagedBytes` from
+    `DocumentBaselineStageStatusResponseSchema`.
 
-### `E4-D2` — Client SQLite persistence batching & partial/covering indexes (`planned`)
+### `E4-D2` — Client SQLite batching, dead tables & indexes (`planned`)
 
 - **Decisions**:
   - Combine per-folder reads and wrap writes in one `BEGIN IMMEDIATE`
     transaction inside `persistContainerMetadataState`; skip no-op
     `updateExistingRemoteContainerState` writes when structural state is
     unchanged; batch `recordLaneFetches` and `oweContainerMetadataRead`.
-  - Preload `access_manifest_checkpoints` per verification pass, use one
-    `WITH RECURSIVE` CTE in `citationScope.ts`, and remove 2 duplicate pre-loop
-    `selectPublicProjectionPrincipal` reads in `recoverProjectionPolicyHistory`.
+  - Preload `access_manifest_checkpoints` per verification pass and use one
+    `WITH RECURSIVE` CTE in `citationScope.ts`.
+  - Retire the 4 unexported zero-reader app SQLite `clientProjection` tables
+    (`birth_certificate_projection`, `credit_card_projection`,
+    `driver_license_projection`, `passport_projection`; editors read Loro,
+    Explorer reads `document_projection`, Search reads `document_search_content`).
   - Add partial/covering SQLite indexes (`containers_metadata_document_idx`,
     `pending_document_discoveries_document_idx`,
     `container_document_tombstone_holds_container_idx`, widened
@@ -184,15 +193,14 @@ serial, `24,203.5 ms`, `2.45 MB` HTTP response, `3,940.5` PG statements,
 
 ## Declined / refuted candidates
 
-### `E4-X1` — Drop app document projection tables (`declined`)
+### `E4-X1` — Drop final org selection in policy recovery (`declined`)
 
-- **Proposal**: `perf:inventory` flagged `birth_certificate_projection`,
-  `credit_card_projection`, `driver_license_projection`, and
-  `passport_projection` as unread in SDK-only queries.
-- **Why declined**: These tables back active app document-kind client
-  projections in `packages/app` (actively extended in `#3504`, commit
-  `18af944bf`, for normalized structured document date fields). They are
-  product read-models owned by `packages/app`, not dead SDK tables.
+- **Proposal**: Remove the final `selectPublicProjectionPrincipal(organization)`
+  read at `recoverProjectionPolicyHistory.ts:183-184` because `organization`
+  was already selected before recovering referenced groups.
+- **Why declined**: Re-selecting `organization` at the end verifies it against
+  the same fresh durable pin read as the groups recovered after it (Epoch 3
+  Lesson 8).
 
 ### `E4-X2` — Skip live `principal_history_progress` SQL read (`declined`)
 
@@ -216,3 +224,33 @@ serial, `24,203.5 ms`, `2.45 MB` HTTP response, `3,940.5` PG statements,
   `POST /containers/writer-projections/query` (`includeMetadataDocument: true`)
   achieves one round trip instead of two while never trusting unverified
   listing fields and preserving `document_manifest_observations` bookkeeping.
+
+### `E4-X4` — Settle `document_lane_revalidations` from earlier list (`declined`)
+
+- **Proposal**: Let an already in-flight `releaseLanesAlreadyOwed`
+  `POST /containers/documents/query` settle `document_lane_revalidations` rows
+  written concurrently by the initial `parent-lanes/query` crawl.
+- **Why declined**: Violates `SettleOnlyIfUnchanged` (`LaneEvidenceRetained`) in
+  `formal/document-sync/DocumentLanePolling.tla`: a document listing whose
+  snapshot predates a peer write served in `parent-lanes/query` would clear the
+  crawl's durable debt after the parent watermark already passed the row.
+
+### `E4-X5` — Strip commit-receipt hash echoes (`declined`)
+
+- **Proposal**: Omit compact `bundleDigest`, `eventHash`, `manifestHash`,
+  `targetHash`, and `manifestHead` fields from mutation responses.
+- **Why declined**: Dishonest-API and idempotent-replay acknowledgement
+  commitments (`#2266`, `#2485`, `PrincipalRecoveryReuse.tla` `PinCommitted`)
+  that prove the server committed the exact signed plan before advancing local
+  durable checkpoints.
+
+### `E4-X6` — Materialize deferred tails before `POST /documents` (`declined`)
+
+- **Proposal**: Run `prepareDocumentOutgoingCoverage` before
+  `ensureSeededRemoteDocument` so pre-auth `deferRemoteSync` self-contact rows
+  ship in `POST /documents` `initialSync`.
+- **Why declined**: Pre-auth `ensureSelfContact` writes `{ isSelf: "1" }` with
+  `deferRemoteSync: true` before post-auth `{ userId, encapsulationPublicKey }`
+  upgrade finishes; shipping `u1` in `POST /documents` splits the self-contact
+  into `2` permanent `~10 KB` ML-DSA-87 signed `document_updates` rows (`8 -> 9`
+  bootstrap updates and `+10 KB` on every peer or new-device pull).

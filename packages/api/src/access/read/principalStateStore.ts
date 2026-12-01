@@ -1,5 +1,6 @@
 export { listContainerGrantsForState } from "../shared/internal/principalContainerGrantStore";
 export {
+  getCurrentPrincipalHeadsFor,
   getCurrentPrincipalStates,
   getCurrentPrincipalStatesFor,
   principalCurrentStateKey,

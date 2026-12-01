@@ -83,7 +83,7 @@ test("the path prefetch reads ids in chunks of 500 and caches only rows it found
   expect(context.currentManifestBundleByContainerId.size).toBe(0);
 });
 
-test("the single access walk uses one joined read per path level", async () => {
+test("the single access walk uses one recursive path read regardless of depth", async () => {
   const tree = await createOwnedTree(0);
   try {
     let containerId = tree.rootId;
@@ -105,7 +105,7 @@ test("the single access walk uses one joined read per path level", async () => {
       counts.push(counter.statements);
       if (depth < 4) containerId = await tree.createChild(containerId);
     }
-    expect(counts).toEqual([6, 7, 8, 9]);
+    expect(counts).toEqual([6, 6, 6, 6]);
   } finally {
     tree.close();
   }

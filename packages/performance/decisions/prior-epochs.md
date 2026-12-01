@@ -18,7 +18,7 @@ system model changes.
 - **Why**: Compare-and-swap mutations against stale local policy heads fail
   with unhandled `409 principal_policy_stale` or stale pre-flight `403`s.
 
-### `PD-02` — Keep `watermark: null` on launch document probe (`declined`)
+### `PD-02` — Heads-only launch probe without durable watermark (`shipped`)
 
 - **Ruling**: Do not persist a durable watermark for the one-shot launch
   `initialDocumentProbe` (`POST /containers/documents/query`). Instead, keep

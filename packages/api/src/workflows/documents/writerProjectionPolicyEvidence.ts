@@ -1,4 +1,5 @@
 import type { DatabaseSession } from "@tearleads/api-shared/postgres";
+import type { PrincipalPolicyAuthorization } from "@tearleads/crypto";
 import type { DocumentWriterProjectionResponse } from "@tearleads/validators/response";
 import { loadProjectionPolicyEvidence } from "../principals/projectionPolicyEvidence";
 import { PrincipalPolicyError } from "../principals/shared";
@@ -17,6 +18,7 @@ export async function loadDocumentProjectionPolicyEvidence(
     organizationId: string;
     documentId: string;
     userId: string;
+    verifiedPolicies?: readonly PrincipalPolicyAuthorization[];
   },
 ) {
   try {
@@ -40,6 +42,7 @@ export async function loadDocumentProjectionPolicyEvidence(
           ),
         ]),
       ],
+      verifiedPolicies: input.verifiedPolicies,
     });
   } catch (error) {
     if (error instanceof PrincipalPolicyError)

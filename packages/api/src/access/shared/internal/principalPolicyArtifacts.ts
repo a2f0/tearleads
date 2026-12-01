@@ -1,3 +1,5 @@
+import { Buffer } from "node:buffer";
+import { createHash } from "node:crypto";
 import type { DatabaseSession } from "@tearleads/api-shared/postgres";
 import {
   principalMemberEnvelopes,
@@ -9,7 +11,151 @@ import type {
 } from "@tearleads/crypto";
 import { compareCanonicalStrings } from "@tearleads/crypto";
 import { and, eq, sql } from "drizzle-orm";
+import { ByteBudgetCache } from "../../../utils/byteBudgetCache";
 import type { StoredPrincipalStatePayload } from "./principalStateRecords";
+
+export interface CachedPrincipalPolicyArtifacts {
+  readonly envelopesSha256: string;
+  readonly memberEnvelopes: readonly PrincipalStateMemberEnvelope[];
+  readonly payloadCiphertext: string | null;
+  readonly payloadSha256: string | null;
+}
+
+const artifactsByState = new ByteBudgetCache<CachedPrincipalPolicyArtifacts>(
+  16 * 1024 * 1024,
+);
+
+function artifactsCacheKey(
+  principalType: ManagedRecipientPrincipalType,
+  principalId: string,
+  stateHash: string,
+): string {
+  return `${principalType}:${principalId}:${stateHash}`;
+}
+
+function sha256Hex(value: string): string {
+  return createHash("sha256").update(value, "utf8").digest("hex");
+}
+
+function netstringField(value: string, suffix: string): string {
+  return `${Buffer.byteLength(value, "utf8")}:${value}${suffix}`;
+}
+
+function computeMemberEnvelopesDigest(
+  envelopes: readonly PrincipalStateMemberEnvelope[],
+): string {
+  if (envelopes.length === 0) return "empty";
+  const sorted = [...envelopes].sort((left, right) =>
+    compareCanonicalStrings(
+      left.userId.toLowerCase(),
+      right.userId.toLowerCase(),
+    ),
+  );
+  return sha256Hex(
+    sorted
+      .map(
+        (e) =>
+          netstringField(e.userId.toLowerCase(), ",") +
+          netstringField(e.memberKeyFingerprint, ",") +
+          netstringField(e.kemCipherText, ",") +
+          netstringField(e.wrappedKey, ";"),
+      )
+      .join(""),
+  );
+}
+
+export function memberEnvelopesDigestSql(
+  principalType: ManagedRecipientPrincipalType,
+  principalId: string,
+  stateHash: string,
+) {
+  const e = principalMemberEnvelopes;
+  return sql<string>`coalesce(
+    encode(
+      sha256(
+        convert_to(
+          (
+            select string_agg(ordered_envelopes.entry, '')
+            from (
+              select concat(
+                octet_length(${e.userId}::text), ':', ${e.userId}::text, ',',
+                octet_length(${e.memberKeyFingerprint}), ':', ${e.memberKeyFingerprint}, ',',
+                octet_length(${e.kemCipherText}), ':', ${e.kemCipherText}, ',',
+                octet_length(${e.wrappedKey}), ':', ${e.wrappedKey}, ';'
+              ) as entry
+              from ${e}
+              where ${e.principalType} = ${principalType}
+                and ${e.principalId} = ${principalId}
+                and ${e.stateHash} = ${stateHash}
+              order by ${e.userId} asc
+            ) ordered_envelopes
+          ),
+          'UTF8'
+        )
+      ),
+      'hex'
+    ),
+    'empty'
+  )`;
+}
+
+export function getCachedPrincipalPolicyArtifacts(
+  principalType: ManagedRecipientPrincipalType,
+  principalId: string,
+  stateHash: string,
+): CachedPrincipalPolicyArtifacts | undefined {
+  return artifactsByState.get(
+    artifactsCacheKey(principalType, principalId, stateHash),
+  );
+}
+
+export function rememberPrincipalPolicyArtifacts(
+  principalType: ManagedRecipientPrincipalType,
+  principalId: string,
+  stateHash: string,
+  artifacts: {
+    readonly payload: StoredPrincipalStatePayload | null;
+    readonly memberEnvelopes: readonly PrincipalStateMemberEnvelope[];
+  },
+): void {
+  const payloadCiphertext = artifacts.payload?.ciphertext ?? null;
+  const payloadBytes = (payloadCiphertext?.length ?? 0) * 2;
+  const envelopeBytes = artifacts.memberEnvelopes.reduce(
+    (sum, e) =>
+      sum +
+      (e.userId.length +
+        e.memberKeyFingerprint.length +
+        e.kemCipherText.length +
+        e.wrappedKey.length) *
+        2 +
+      128,
+    0,
+  );
+  artifactsByState.set(
+    artifactsCacheKey(principalType, principalId, stateHash),
+    {
+      envelopesSha256: computeMemberEnvelopesDigest(artifacts.memberEnvelopes),
+      memberEnvelopes: artifacts.memberEnvelopes.map((e) => ({ ...e })),
+      payloadCiphertext,
+      payloadSha256: payloadCiphertext ? sha256Hex(payloadCiphertext) : null,
+    },
+    payloadBytes + envelopeBytes + 128,
+  );
+}
+
+export function clearPrincipalPolicyArtifactsCache(): void {
+  artifactsByState.clear();
+}
+
+export function evictPrincipalPolicyArtifacts(
+  principalType: ManagedRecipientPrincipalType,
+  principalId: string,
+  stateHash: string,
+): void {
+  artifactsByState.delete(
+    artifactsCacheKey(principalType, principalId, stateHash),
+  );
+}
 
 async function readPrincipalPolicyArtifactRows(
   principalType: ManagedRecipientPrincipalType,
@@ -64,6 +210,97 @@ async function readPrincipalPolicyArtifactRows(
     );
 }
 
+async function readCachedArtifactCheckRows(
+  principalType: ManagedRecipientPrincipalType,
+  principalId: string,
+  stateHash: string,
+  cached: CachedPrincipalPolicyArtifacts,
+  executor: DatabaseSession,
+) {
+  const payloadMatch =
+    cached.payloadSha256 !== null
+      ? sql<boolean>`encode(sha256(convert_to(${principalStatePayloads.ciphertext}, 'UTF8')), 'hex') = ${cached.payloadSha256}`
+      : sql<boolean>`false`;
+  return executor
+    .select({
+      kind: sql<"payload" | "envelopes_digest">`'payload'`,
+      ciphertext: sql<
+        string | null
+      >`case when ${payloadMatch} then null else ${principalStatePayloads.ciphertext} end`,
+      payloadMatched: payloadMatch,
+      createdAt: principalStatePayloads.createdAt,
+      envelopesDigest: sql<string | null>`null`,
+    })
+    .from(principalStatePayloads)
+    .where(
+      and(
+        eq(principalStatePayloads.principalType, principalType),
+        eq(principalStatePayloads.principalId, principalId),
+        eq(principalStatePayloads.stateHash, stateHash),
+      ),
+    )
+    .unionAll(
+      executor
+        .select({
+          kind: sql<"payload" | "envelopes_digest">`'envelopes_digest'`,
+          ciphertext: sql<string | null>`null`,
+          payloadMatched: sql<boolean>`false`,
+          createdAt: sql<Date>`null`,
+          envelopesDigest: memberEnvelopesDigestSql(
+            principalType,
+            principalId,
+            stateHash,
+          ),
+        })
+        .from(sql`(select 1) as single_row`),
+    );
+}
+
+function resolveCachedArtifactCheckResult(
+  principalType: ManagedRecipientPrincipalType,
+  principalId: string,
+  stateHash: string,
+  cached: CachedPrincipalPolicyArtifacts,
+  checkRows: Awaited<ReturnType<typeof readCachedArtifactCheckRows>>,
+): {
+  payload: StoredPrincipalStatePayload | null;
+  memberEnvelopes: PrincipalStateMemberEnvelope[];
+} | null {
+  const digestRow = checkRows.find((row) => row.kind === "envelopes_digest");
+  if (digestRow?.envelopesDigest !== cached.envelopesSha256) return null;
+  const payloadRow = checkRows.find((row) => row.kind === "payload");
+  if (!payloadRow) {
+    return {
+      payload: null,
+      memberEnvelopes: cached.memberEnvelopes.map((e) => ({ ...e })),
+    };
+  }
+  const ciphertext =
+    payloadRow.payloadMatched && payloadRow.ciphertext === null
+      ? cached.payloadCiphertext
+      : payloadRow.ciphertext;
+  if (ciphertext === null || !payloadRow.createdAt) return null;
+  const result = {
+    payload: {
+      principalType,
+      principalId,
+      stateHash,
+      ciphertext,
+      createdAt: payloadRow.createdAt,
+    },
+    memberEnvelopes: cached.memberEnvelopes.map((e) => ({ ...e })),
+  };
+  if (ciphertext !== cached.payloadCiphertext) {
+    rememberPrincipalPolicyArtifacts(
+      principalType,
+      principalId,
+      stateHash,
+      result,
+    );
+  }
+  return result;
+}
+
 /** Read both current artifacts without repeating the payload for every member. */
 export async function getPrincipalPolicyArtifactsForState(
   principalType: ManagedRecipientPrincipalType,
@@ -74,18 +311,48 @@ export async function getPrincipalPolicyArtifactsForState(
   payload: StoredPrincipalStatePayload | null;
   memberEnvelopes: PrincipalStateMemberEnvelope[];
 }> {
+  const cached = getCachedPrincipalPolicyArtifacts(
+    principalType,
+    principalId,
+    stateHash,
+  );
+  if (cached) {
+    const checkRows = await readCachedArtifactCheckRows(
+      principalType,
+      principalId,
+      stateHash,
+      cached,
+      executor,
+    );
+    const hit = resolveCachedArtifactCheckResult(
+      principalType,
+      principalId,
+      stateHash,
+      cached,
+      checkRows,
+    );
+    if (hit) return hit;
+    evictPrincipalPolicyArtifacts(principalType, principalId, stateHash);
+  }
   const rows = await readPrincipalPolicyArtifactRows(
     principalType,
     principalId,
     stateHash,
     executor,
   );
-  return principalPolicyArtifactsFromRows(
+  const resolved = principalPolicyArtifactsFromRows(
     principalType,
     principalId,
     stateHash,
     rows,
   );
+  rememberPrincipalPolicyArtifacts(
+    principalType,
+    principalId,
+    stateHash,
+    resolved,
+  );
+  return resolved;
 }
 
 /** Operation-local handoff, never retained across verification calls. */

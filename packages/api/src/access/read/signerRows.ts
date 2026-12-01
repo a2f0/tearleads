@@ -1,1 +1,4 @@
-export { loadSignerRow } from "../shared/internal/signerRows";
+export {
+  loadSignerFingerprint,
+  loadSignerRow,
+} from "../shared/internal/signerRows";

@@ -17,7 +17,10 @@ import {
   resolveDocumentUpdateCursorBounds,
 } from "../../../documents/documentUpdateStore";
 import type { AppliedContainerRekey } from "../../containers/mutations";
-import { loadSignerPublicKey } from "../../signerPublicKey";
+import {
+  assertSignerFingerprintCurrent,
+  loadSignerPublicKey,
+} from "../../signerPublicKey";
 import type { appendDocumentUpdates } from "./appendOutgoingUpdates";
 import { DocumentMutationError, toMutationError } from "./errors";
 import type { CreatedDocumentSeed } from "./shared/createdDocumentSeed";
@@ -329,6 +332,22 @@ export function appendAttachmentBindDocumentSync(
   });
 }
 
+async function loadSyncSigningKey(
+  tx: DatabaseTransaction,
+  input: SyncDocumentInput,
+): Promise<Uint8Array> {
+  const signerCheck = {
+    ...input,
+    error: (message: string, status: 403) =>
+      new DocumentMutationError(message, status),
+  };
+  if (input.request.outgoingUpdates.length > 0) {
+    return loadSignerPublicKey(tx, signerCheck);
+  }
+  await assertSignerFingerprintCurrent(tx, signerCheck);
+  return new Uint8Array(0);
+}
+
 export async function runDocumentSyncWorkflow(
   db: ApiDatabase,
   input: SyncDocumentInput,
@@ -345,11 +364,7 @@ export async function runDocumentSyncWorkflow(
         enforceSyncEligibility: true,
         fingerprint: input.fingerprint,
         request: input.request,
-        signingPublicKey: await loadSignerPublicKey(tx, {
-          ...input,
-          error: (message, status) =>
-            new DocumentMutationError(message, status),
-        }),
+        signingPublicKey: await loadSyncSigningKey(tx, input),
         tx,
         userId: input.userId,
       }),

@@ -61,6 +61,7 @@ export function createContainerWriterProjectionContext(
     currentManifestBundleByContainerId: new Map(),
     manifestBundleByHash: new Map(),
     principalPolicyAuthorizationEvidence,
+    principalPolicyByReference: new Map(),
     verifiedManifestByHash: new Map(),
     verificationMarkers: databaseVerificationMarkerStore(executor, {
       recordsMarkers: principalPolicyAuthorizationEvidence.length === 0,
@@ -70,6 +71,23 @@ export function createContainerWriterProjectionContext(
     manifestLineageByHash: new Map(),
     documentFloorsByHash: new Map(),
   };
+}
+
+export async function settledContextPrincipalPolicies(
+  context: ContainerWriterProjectionContext,
+): Promise<PrincipalPolicyAuthorization[]> {
+  const settled = await Promise.allSettled(
+    context.principalPolicyByReference?.values() ?? [],
+  );
+  const policies = new Set<PrincipalPolicyAuthorization>(
+    context.principalPolicyAuthorizationEvidence,
+  );
+  for (const result of settled) {
+    if (result.status === "fulfilled" && result.value) {
+      policies.add(result.value);
+    }
+  }
+  return [...policies];
 }
 
 export async function cachedProjectionValue<K, V>(

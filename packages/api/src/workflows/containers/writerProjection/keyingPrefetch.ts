@@ -30,8 +30,16 @@ export async function prefetchContainerKeyingPath(
     context.executor,
   );
   for (const [id, rows] of wraps) context.keyWrapsByEpochId.set(id, rows);
-  await prefetchContainerManifestHistory(
-    context,
-    path.map((manifest) => manifest.state.containerId),
-  );
+  const containersNeedingHistory: string[] = [];
+  for (const manifest of path) {
+    if (
+      manifest.state.previousManifestHash === null &&
+      context.manifestBundleByHash.has(manifest.manifestHash)
+    ) {
+      context.prefetchedHistoryContainerIds.add(manifest.state.containerId);
+      continue;
+    }
+    containersNeedingHistory.push(manifest.state.containerId);
+  }
+  await prefetchContainerManifestHistory(context, containersNeedingHistory);
 }

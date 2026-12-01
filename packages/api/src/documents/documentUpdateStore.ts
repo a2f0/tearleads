@@ -1,13 +1,13 @@
 import { Buffer } from "node:buffer";
 import type { DatabaseSession } from "@tearleads/api-shared/postgres";
 import {
+  documents,
   documentUpdateSpans,
   documentUpdates,
 } from "@tearleads/api-shared/schema";
 import { compareCanonicalStrings } from "@tearleads/crypto";
 import { decodeVersionVector } from "@tearleads/loro";
 import type { DocumentPeerSpan } from "@tearleads/validators/documentPeerSpans";
-
 import { and, desc, eq, inArray, sql } from "drizzle-orm";
 import { z } from "zod";
 import { textExpression, uuidValue } from "../utils/postgresSql";
@@ -16,7 +16,6 @@ import {
   listDocumentUpdateResponseByteFloors,
   prefixWithinResponseByteFloors,
 } from "./documentUpdateByteFloors";
-
 import {
   type DocumentUpdatePageWriteHeader,
   loadDocumentUpdatePageRows,
@@ -49,6 +48,7 @@ interface MissingDocumentUpdatePage {
 export interface DocumentUpdateCursorPosition {
   readonly id: string;
   readonly sequence: number;
+  readonly updateCount?: number | undefined;
 }
 
 interface ClientFrontierRow {
@@ -74,7 +74,6 @@ function buildClientFrontierRows(
   localVersionVector: string | null,
 ): ClientFrontierRow[] {
   const rows: ClientFrontierRow[] = [];
-
   try {
     for (const [peerId, counter] of decodeVersionVector(localVersionVector)
       .toJSON()
@@ -84,7 +83,6 @@ function buildClientFrontierRows(
   } catch {
     throw new DocumentUpdateReadError("Invalid local version vector", 400);
   }
-
   return rows.sort((left, right) =>
     compareCanonicalStrings(left.peerId, right.peerId),
   );
@@ -216,7 +214,15 @@ export async function readDocumentUpdateUpperBound(
   documentId: string,
 ): Promise<DocumentUpdateCursorPosition | null> {
   const [row] = await executor
-    .select({ id: documentUpdates.id, sequence: documentUpdates.sequence })
+    .select({
+      id: documentUpdates.id,
+      sequence: documentUpdates.sequence,
+      updateCount: sql<number | null>`(
+        select ${documents.updateCount}
+        from ${documents}
+        where ${documents.id} = ${documentUpdates.documentId}
+      )`,
+    })
     .from(documentUpdates)
     .where(eq(documentUpdates.documentId, documentId))
     .orderBy(desc(documentUpdates.sequence))
@@ -225,7 +231,13 @@ export async function readDocumentUpdateUpperBound(
   if (!Number.isSafeInteger(row.sequence) || row.sequence < 1) {
     throw new Error("Invalid document update sequence upper bound");
   }
-  return row;
+  return {
+    id: row.id,
+    sequence: row.sequence,
+    ...(typeof row.updateCount === "number"
+      ? { updateCount: row.updateCount }
+      : {}),
+  };
 }
 
 export async function readDocumentUpdateSequenceUpperBound(
@@ -405,6 +417,16 @@ export async function listMissingDocumentUpdatePage(
   },
 ): Promise<MissingDocumentUpdatePage> {
   await assertMinLsnSatisfied(executor, input.minLsn);
+  if (input.afterSequence >= input.upperBoundSequence) {
+    buildClientFrontierRows(input.localVersionVector);
+    return {
+      hasMore: false,
+      lastUpdateId: null,
+      lastSequence: input.afterSequence,
+      updates: [],
+      writeHeaders: new Map(),
+    };
+  }
   const candidates = await listMissingDocumentUpdateCandidates(executor, {
     afterSequence: input.afterSequence,
     documentId: input.documentId,

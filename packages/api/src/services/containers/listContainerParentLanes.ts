@@ -3,7 +3,6 @@ import {
   CONTAINER_NOT_FOUND_ERROR_CODE,
   type ListContainerParentLanesResponse,
 } from "@tearleads/validators/response";
-import { prefetchContainerAccessPaths } from "../../workflows/containers/writerProjection/accessPaths";
 import {
   type ContainerWriterProjectionContext,
   ContainerWriterProjectionError,
@@ -135,12 +134,6 @@ export async function listContainerParentLanes(
         ...createContainerWriterProjectionContext(tx),
         principalPolicyByReference: new Map(),
       };
-      const nonNullParentIds = request.lanes.flatMap((lane) =>
-        lane.idsOnly || lane.parentId === null ? [] : [lane.parentId],
-      );
-      if (nonNullParentIds.length > 0) {
-        await prefetchContainerAccessPaths(context, nonNullParentIds);
-      }
       const results = await mapLanesBounded(
         request.lanes,
         CONTAINER_PARENT_LANE_CONCURRENCY,

@@ -1,5 +1,6 @@
 import type { DatabaseSession } from "@tearleads/api-shared/postgres";
 import {
+  type PrincipalPolicyAuthorization,
   principalPolicyMatchesReference,
   type ReferencedPrincipalHead,
 } from "@tearleads/crypto";
@@ -71,11 +72,49 @@ async function loadBindingPayloads(
   });
 }
 
+function filterUnverifiedPrincipalReferences(
+  required: readonly ReferencedPrincipalHead[],
+  verifiedPolicies: readonly PrincipalPolicyAuthorization[],
+): ReferencedPrincipalHead[] {
+  if (verifiedPolicies.length === 0) return [...required];
+  const byPrincipal = new Map<string, ReferencedPrincipalHead[]>();
+  for (const reference of required) {
+    const key = identity(reference);
+    const list = byPrincipal.get(key) ?? [];
+    list.push(reference);
+    byPrincipal.set(key, list);
+  }
+  const remaining: ReferencedPrincipalHead[] = [];
+  for (const list of byPrincipal.values()) {
+    const distinctVersions = new Set(
+      list.map(
+        (ref) =>
+          `${ref.version}:${ref.stateHash}:${ref.keyEpoch}:${ref.keyFingerprint}`,
+      ),
+    );
+    const first = list[0];
+    if (
+      distinctVersions.size === 1 &&
+      first &&
+      verifiedPolicies.some((policy) =>
+        principalPolicyMatchesReference({ policy, reference: first }),
+      )
+    ) {
+      continue;
+    }
+    remaining.push(...list);
+  }
+  return remaining;
+}
+
 /** Call after object access verification; grants never confer verification trust. */
 export async function loadProjectionPolicyEvidence(input: {
   readonly executor: DatabaseSession;
   readonly scope: ProjectionPolicyHistoryScope;
   readonly bundles: readonly AccessManifestBundleWireResponse[];
+  readonly verifiedPolicies?:
+    | readonly PrincipalPolicyAuthorization[]
+    | undefined;
 }): Promise<ProjectionPolicyEvidenceResponse> {
   const { organizationId } = input.scope;
   const references = projectionPolicyReferences(input.bundles, organizationId);
@@ -111,10 +150,17 @@ export async function loadProjectionPolicyEvidence(input: {
     ...heads,
     ...organizationPayloads.map(({ reference }) => reference),
   ];
-  const selections = await loadPrincipalPolicySelections(
-    input.executor,
+  const verifiedPolicies = input.verifiedPolicies ?? [];
+  const remaining = filterUnverifiedPrincipalReferences(
     required,
+    verifiedPolicies,
   );
+  const selections: PrincipalPolicyAuthorization[] = [
+    ...verifiedPolicies,
+    ...(remaining.length > 0
+      ? await loadPrincipalPolicySelections(input.executor, remaining)
+      : []),
+  ];
   for (const reference of required)
     if (
       !selections.some((policy) =>

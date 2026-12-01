@@ -18,6 +18,7 @@ import {
   type ContainerWriterProjectionContext,
   createContainerWriterProjectionContext,
 } from "../containers/writerProjection";
+import { settledContextPrincipalPolicies } from "../containers/writerProjection/context";
 import { flushVerificationMarkersAfterRead } from "../containers/writerProjection/verificationMarkers";
 import { runPrincipalHistoryTransaction } from "../principals/principalHistoryTransaction";
 import { loadObservedDocumentManifestBundle } from "./documentManifestBundle";
@@ -187,6 +188,9 @@ async function resolveDocumentWriterProjection(input: {
       documentManifest,
       ...verificationMaterial,
       authorizingContainerPaths,
+      verifiedPolicies: await settledContextPrincipalPolicies(
+        containerProjectionContext,
+      ),
     }),
   };
 }

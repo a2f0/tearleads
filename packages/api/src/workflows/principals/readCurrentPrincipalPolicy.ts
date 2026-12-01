@@ -13,6 +13,31 @@ import { buildPrincipalPolicyPage } from "./principalPolicyPage";
 import { assertPrincipalPolicyReadable } from "./principalPolicyReadAuthorization";
 import { PrincipalPolicyError } from "./shared";
 
+function unchangedHeadReply(
+  input: Pick<PrincipalPolicyPageQuery, "ifStateHash" | "ifVersion">,
+  currentState: Awaited<ReturnType<typeof getCurrentPrincipalState>>,
+) {
+  if (
+    !currentState ||
+    input.ifStateHash === undefined ||
+    input.ifVersion !== currentState.version ||
+    input.ifStateHash !== currentState.stateHash
+  ) {
+    return null;
+  }
+  return {
+    unchanged: true as const,
+    head: {
+      principalType: currentState.principalType,
+      principalId: currentState.principalId,
+      version: currentState.version,
+      stateHash: currentState.stateHash,
+      keyEpoch: currentState.keyEpoch,
+      keyFingerprint: currentState.keyFingerprint,
+    },
+  };
+}
+
 /**
  * The authenticated HTTP read of one pinned principal policy page. Kept apart from
  * `getCurrentPrincipalPolicy.ts`, which the container writer projection
@@ -59,26 +84,15 @@ export async function runReadCurrentPrincipalPolicyWorkflow(
     // Authorization always uses the live policy, even when delivery is pinned
     // to an earlier immutable head. A forged current projection cannot grant
     // historical access by borrowing the validity of an older policy.
-    await getVerifiedPrincipalPolicyForStateWithExecutor(tx, currentState);
+    const verifiedLive = await getVerifiedPrincipalPolicyForStateWithExecutor(
+      tx,
+      currentState,
+    );
     // A conditional discovery read whose named head is still live gets that
     // head alone, after the same authorization and verification. The client
     // holds and authenticates the artifacts; this reply only proves freshness.
-    if (
-      input.ifStateHash !== undefined &&
-      input.ifVersion === currentState.version &&
-      input.ifStateHash === currentState.stateHash
-    )
-      return {
-        unchanged: true as const,
-        head: {
-          principalType: currentState.principalType,
-          principalId: currentState.principalId,
-          version: currentState.version,
-          stateHash: currentState.stateHash,
-          keyEpoch: currentState.keyEpoch,
-          keyFingerprint: currentState.keyFingerprint,
-        },
-      };
+    const unchanged = unchangedHeadReply(input, currentState);
+    if (unchanged) return unchanged;
     const afterVersion = input.afterVersion ?? 0;
     if (afterVersion > 0 && !input.stateHash)
       throw new PrincipalPolicyError(
@@ -100,6 +114,11 @@ export async function runReadCurrentPrincipalPolicyWorkflow(
         "Principal history head is unavailable",
         409,
       );
-    return buildPrincipalPolicyPage(tx, pinned, afterVersion);
+    return buildPrincipalPolicyPage(
+      tx,
+      pinned,
+      afterVersion,
+      pinned === currentState ? verifiedLive.bundle : undefined,
+    );
   });
 }

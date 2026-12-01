@@ -16,7 +16,7 @@ import {
   textExpression,
 } from "../../utils/postgresSql";
 import { discoveryGrantSubjects } from "./containerDiscoveryAccess";
-import { watermarkPredicate } from "./syncPaging";
+import { uuidWatermarkPredicate } from "./syncPaging";
 import { readSyncTimestamp, syncTimestampExpression } from "./syncTimestamp";
 
 export interface AccessibleContainerRow {
@@ -94,9 +94,9 @@ export function accessibleContainersQuery(input: {
 }): SQL {
   // Applied inside each candidate set, so neither lane reads rows the page
   // has already passed.
-  const watermark = watermarkPredicate(
+  const watermark = uuidWatermarkPredicate(
     sql`c.discovery_order`,
-    textExpression(sql`c.id`),
+    sql`c.id`,
     input.watermark,
   );
   return sql`
@@ -361,9 +361,9 @@ export function accessibleContainerIdsQuery(input: {
   readonly userId: string;
   readonly watermark: SyncWatermark | null;
 }): SQL {
-  const watermark = watermarkPredicate(
+  const watermark = uuidWatermarkPredicate(
     sql`c.discovery_order`,
-    textExpression(sql`c.id`),
+    sql`c.id`,
     input.watermark,
   );
   return sql`

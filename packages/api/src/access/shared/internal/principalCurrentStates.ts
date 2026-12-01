@@ -1,6 +1,9 @@
 import type { DatabaseSession } from "@tearleads/api-shared/postgres";
 import { principalStates } from "@tearleads/api-shared/schema";
-import type { ManagedRecipientPrincipalType } from "@tearleads/crypto";
+import type {
+  ManagedRecipientPrincipalType,
+  ReferencedPrincipalHead,
+} from "@tearleads/crypto";
 import { and, eq, or, type SQL, sql } from "drizzle-orm";
 import { uniqueSortedStrings } from "../../../utils/array";
 import {
@@ -113,6 +116,73 @@ export async function getCurrentPrincipalStatesFor(
     keys.flatMap((key) => {
       const state = states.get(key);
       return state ? [[key, state] as const] : [];
+    }),
+  );
+}
+
+const principalCurrentHeadSelect = {
+  principalType: principalStates.principalType,
+  principalId: principalStates.principalId,
+  version: principalStates.version,
+  keyEpoch: principalStates.keyEpoch,
+  stateHash: principalStates.stateHash,
+  keyFingerprint: principalStates.keyFingerprint,
+} as const;
+
+export async function getCurrentPrincipalHeadsFor(
+  principals: readonly Pick<
+    StoredPrincipalState,
+    "principalType" | "principalId"
+  >[],
+  executor: DatabaseSession,
+): Promise<Map<string, ReferencedPrincipalHead>> {
+  const byKey = new Map(
+    principals.map((principal) => [
+      principalCurrentStateKey(principal),
+      principal,
+    ]),
+  );
+  const keys = uniqueSortedStrings([...byKey.keys()]);
+  const heads = new Map<string, ReferencedPrincipalHead>();
+  const misses = keys.flatMap((key) => {
+    const principal = byKey.get(key);
+    if (!principal) return [];
+    const memoized = memoizedCurrentPrincipalState(
+      executor,
+      principal.principalType,
+      principal.principalId,
+    );
+    if (memoized === undefined) return [principal];
+    if (memoized) {
+      heads.set(key, {
+        principalType: memoized.principalType,
+        principalId: memoized.principalId,
+        version: memoized.version,
+        keyEpoch: memoized.keyEpoch,
+        stateHash: memoized.stateHash,
+        keyFingerprint: memoized.keyFingerprint,
+      });
+    }
+    return [];
+  });
+  for (
+    let start = 0;
+    start < misses.length;
+    start += CURRENT_PRINCIPAL_HEAD_CHUNK
+  ) {
+    const chunk = misses.slice(start, start + CURRENT_PRINCIPAL_HEAD_CHUNK);
+    const rows = await executor
+      .select(principalCurrentHeadSelect)
+      .from(principalStates)
+      .where(or(...chunk.map(currentPrincipalHeadCondition)));
+    for (const row of rows) {
+      heads.set(principalCurrentStateKey(row), row);
+    }
+  }
+  return new Map(
+    keys.flatMap((key) => {
+      const head = heads.get(key);
+      return head ? [[key, head] as const] : [];
     }),
   );
 }

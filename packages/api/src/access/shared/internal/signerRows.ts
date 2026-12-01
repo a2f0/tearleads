@@ -222,3 +222,30 @@ export async function loadSignerRow(
   if (!user) forget();
   return user;
 }
+
+/**
+ * Read only the user's current `fingerprint` (`64 B`) when the caller does not
+ * verify a signature against `signingPublicKey`, reusing any held identity or
+ * signer row in the same transaction first.
+ */
+export async function loadSignerFingerprint(
+  executor: DatabaseSession,
+  userId: string,
+): Promise<string | undefined> {
+  const identity = transactionIdentities.get(executor)?.get(userId);
+  if (identity) {
+    const held = await identity.catch(() => undefined);
+    if (held) return held.fingerprint;
+  }
+  const cachedSigner = transactionSigners.get(executor)?.get(userId);
+  if (cachedSigner) {
+    const held = await cachedSigner.catch(() => undefined);
+    if (held) return held.fingerprint;
+  }
+  const [user] = await executor
+    .select({ fingerprint: users.fingerprint })
+    .from(users)
+    .where(eq(users.id, userId))
+    .limit(1);
+  return user?.fingerprint;
+}

@@ -184,6 +184,7 @@ test("document update pages retain their upper bound across concurrent writes", 
   expect(await readDocumentUpdateUpperBound(db, documentId)).toEqual({
     id: secondId,
     sequence: upperBoundSequence,
+    updateCount: 2,
   });
   const firstPage = await listMissingDocumentUpdatePage(db, {
     afterSequence: 0,

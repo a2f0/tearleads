@@ -10,7 +10,6 @@ import type {
 import { isUuidV4String } from "@tearleads/validators/util";
 import { type SQL, sql } from "drizzle-orm";
 import { z } from "zod";
-import { textExpression } from "../../utils/postgresSql";
 import type {
   ContainerWriterProjectionContext,
   PrincipalPolicyReferenceCache,
@@ -44,7 +43,7 @@ import {
   discoveryWatermark,
   normalizeSyncPageLimit,
   normalizeSyncWatermark,
-  watermarkPredicate,
+  uuidWatermarkPredicate,
 } from "./syncPaging";
 import {
   readSyncTimestamp,
@@ -142,7 +141,7 @@ function containerTombstonesQuery(input: {
     where user_id = ${input.userId}
       and ${tombstoneParentIdPredicate(input.parentId)}
       and (reason <> 'access_revoked' or not ${containerHasDiscoveryAccess(sql`${containerSyncTombstones.containerId}`)})
-      ${watermarkPredicate(sql`discovery_order`, textExpression(sql`container_id`), input.watermark)}
+      ${uuidWatermarkPredicate(sql`discovery_order`, sql`container_id`, input.watermark)}
     order by discovery_order, container_id
     limit ${input.limit + 1}
   `;

@@ -8,9 +8,8 @@ import {
 } from "@tearleads/api-shared/schema";
 import type { SyncWatermark } from "@tearleads/validators/response";
 import { and, asc, eq, sql } from "drizzle-orm";
-import { textExpression } from "../../utils/postgresSql";
 import type { ApiServiceRuntime } from "../runtime";
-import { watermarkPredicate } from "./syncPaging";
+import { uuidWatermarkPredicate } from "./syncPaging";
 import { syncTimestampExpression } from "./syncTimestamp";
 
 export interface ContainerDocumentDiscoveryQueryInput {
@@ -62,9 +61,9 @@ export function currentContainerDocumentsQuery(
       containerMetadataDocuments,
       eq(containerMetadataDocuments.documentId, documents.id),
     );
-  const watermarkSql = watermarkPredicate(
+  const watermarkSql = uuidWatermarkPredicate(
     sql`${documents.discoveryOrder}`,
-    textExpression(sql`${accessManifestHeads.objectId}`),
+    sql`${documents.id}`,
     input.watermark,
   );
   // Container metadata documents sync through the container tree itself and
@@ -111,9 +110,9 @@ export function documentTombstonesQuery(
       ).as("updatedAt"),
     })
     .from(containerDocumentSyncTombstones);
-  const watermarkSql = watermarkPredicate(
+  const watermarkSql = uuidWatermarkPredicate(
     sql`${containerDocumentSyncTombstones.discoveryOrder}`,
-    textExpression(sql`${containerDocumentSyncTombstones.documentId}`),
+    sql`${containerDocumentSyncTombstones.documentId}`,
     input.watermark,
   );
   const activeDocumentExclusionSql = sql`

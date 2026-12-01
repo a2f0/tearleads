@@ -22,8 +22,8 @@ import {
 } from "./listContainerDocuments";
 import { createContainerWriterProjectionContext } from "./writerProjection";
 
-/** Lanes listed at once; the same bound the client applied to singular reads. */
-const CONTAINER_DOCUMENT_LANE_CONCURRENCY = 4;
+/** Lanes listed at once within one batch request. */
+const CONTAINER_DOCUMENT_LANE_CONCURRENCY = 16;
 
 type ContainerDocumentLane = ListContainerDocumentLanesRequest["lanes"][number];
 type ContainerDocumentLaneResult =
