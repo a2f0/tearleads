@@ -11,6 +11,7 @@ import {
   buildOrderBySql,
   buildScopeCandidatesSql,
   countUnhydratedDocumentsInScope,
+  DOCUMENT_SEARCH_FTS_INDEX,
 } from "./searchDocumentsSql";
 import { parseHybridSearchQuery } from "./searchQueryParser";
 import {
@@ -311,7 +312,7 @@ export async function searchLocalDocuments(
     documentKinds,
     visibility,
   );
-  const matches = buildHybridMatchesCte(parsed);
+  const matches = buildHybridMatchesCte(parsed, DOCUMENT_SEARCH_FTS_INDEX);
   const sharedCtes = `
     WITH RECURSIVE
       ${candidates.ctesSql},

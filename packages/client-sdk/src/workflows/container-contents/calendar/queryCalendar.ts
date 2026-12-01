@@ -117,20 +117,18 @@ export function mapCalendarItemRow(row: SqlRow): CalendarItemRow | null {
 }
 
 /**
- * List hydrated local calendar documents (indexed rows where
- * `is_calendar_source = 1`) visible within the requested folder or global
- * scope, honoring Trash, ancestor-visibility, and tombstone-hold rules.
+ * Prepares a calendar read over `input.scope`: ensures the local tables exist,
+ * counts scoped documents that are not hydrated yet, and builds the
+ * `scoped_documents` CTEs with Trash, ancestor-visibility, hidden-kind, and
+ * tombstone-hold rules applied.
  */
-export async function listLocalCalendarSources(
-  input: ListCalendarSourcesInput & {
-    readonly execSql?: ExecSql | null | undefined;
-  },
-): Promise<ListCalendarSourcesResult> {
-  const { execSql } = input;
-  if (!execSql) {
-    return { sources: [], unhydratedDocumentCount: 0 };
-  }
-
+export async function prepareCalendarScope(
+  execSql: ExecSql,
+  input: ListCalendarSourcesInput,
+): Promise<{
+  readonly candidates: ReturnType<typeof buildScopeCandidatesSql>;
+  readonly unhydratedDocumentCount: number;
+}> {
   await ensureContainerTables(execSql);
   await sqlDocumentsPersistence.ensureSchema(execSql);
   await ensureDocumentCalendarSchema(execSql);
@@ -148,10 +146,30 @@ export async function listLocalCalendarSources(
     documentKinds,
     visibility,
   );
-  const candidates = buildScopeCandidatesSql(
-    input.scope,
-    documentKinds,
-    visibility,
+  return {
+    candidates: buildScopeCandidatesSql(input.scope, documentKinds, visibility),
+    unhydratedDocumentCount,
+  };
+}
+
+/**
+ * List hydrated local calendar documents (indexed rows where
+ * `is_calendar_source = 1`) visible within the requested folder or global
+ * scope, honoring Trash, ancestor-visibility, and tombstone-hold rules.
+ */
+export async function listLocalCalendarSources(
+  input: ListCalendarSourcesInput & {
+    readonly execSql?: ExecSql | null | undefined;
+  },
+): Promise<ListCalendarSourcesResult> {
+  const { execSql } = input;
+  if (!execSql) {
+    return { sources: [], unhydratedDocumentCount: 0 };
+  }
+
+  const { candidates, unhydratedDocumentCount } = await prepareCalendarScope(
+    execSql,
+    input,
   );
   const rows = await execSql(
     `WITH RECURSIVE
@@ -191,9 +209,15 @@ export async function listLocalCalendarSources(
   };
 }
 
-function buildOptionalItemFilters(input: {
-  readonly categories: ReadonlyArray<DocumentCalendarCategory> | undefined;
-  readonly sourceLocalIds: ReadonlyArray<string> | undefined;
+/**
+ * Filters calendar items to `categories` and `sourceLocalIds` when given (an
+ * empty list matches nothing), and drops events of `excludedSourceLocalIds`
+ * (hidden calendars) while keeping their other items.
+ */
+export function buildCalendarItemFilters(input: {
+  readonly categories?: ReadonlyArray<DocumentCalendarCategory> | undefined;
+  readonly excludedSourceLocalIds?: ReadonlyArray<string> | undefined;
+  readonly sourceLocalIds?: ReadonlyArray<string> | undefined;
 }): {
   readonly bind: string[];
   readonly empty: boolean;
@@ -226,6 +250,18 @@ function buildOptionalItemFilters(input: {
     bind.push(JSON.stringify(localIds));
   }
 
+  if (input.excludedSourceLocalIds !== undefined) {
+    const excludedIds = Array.from(
+      new Set(input.excludedSourceLocalIds),
+    ).filter((id) => id.length > 0);
+    if (excludedIds.length > 0) {
+      clauses.push(
+        "NOT (item.category = 'event' AND item.local_id IN (SELECT value FROM json_each(?)))",
+      );
+      bind.push(JSON.stringify(excludedIds));
+    }
+  }
+
   return {
     bind,
     empty: false,
@@ -253,13 +289,8 @@ const CALENDAR_ITEMS_RANGE_PREDICATE = `
   )
 `;
 
-function buildCalendarItemsQuerySql(
-  ctesSql: string,
-  filtersSql: string,
-): string {
-  return `WITH RECURSIVE
-       ${ctesSql}
-     SELECT
+/** Columns `mapCalendarItemRow` reads, over `item`, `sd`, `d`, `doc`, and `ci`. */
+export const CALENDAR_ITEM_COLUMNS_SQL = `
        item.local_id AS local_id,
        d.document_id AS document_id,
        sd.container_id AS container_id,
@@ -283,7 +314,15 @@ function buildCalendarItemsQuerySql(
        item.repeat_interval AS repeat_interval,
        item.repeat_until AS repeat_until,
        item.exdates AS exdates,
-       item.row_id AS row_id
+       item.row_id AS row_id`;
+
+function buildCalendarItemsQuerySql(
+  ctesSql: string,
+  filtersSql: string,
+): string {
+  return `WITH RECURSIVE
+       ${ctesSql}
+     SELECT ${CALENDAR_ITEM_COLUMNS_SQL}
      FROM scoped_documents sd
      INNER JOIN "${DOCUMENT_CALENDAR_ITEMS_TABLE}" item
        ON item.local_id = sd.local_id
@@ -323,24 +362,10 @@ export async function queryLocalCalendarItems(
     return { items: [], unhydratedDocumentCount: 0 };
   }
 
-  await ensureContainerTables(execSql);
-  await sqlDocumentsPersistence.ensureSchema(execSql);
-  await ensureDocumentCalendarSchema(execSql);
-
-  const documentKinds = Array.from(new Set(input.documentKinds ?? []));
-  const visibility = {
-    currentOrganizationId: input.currentOrganizationId,
-    visibleForeignSystemContainerNames:
-      input.visibleForeignSystemContainerNames,
-    visibleSystemSlots: input.visibleSystemSlots,
-  };
-  const unhydratedDocumentCount = await countUnhydratedDocumentsInScope(
+  const { candidates, unhydratedDocumentCount } = await prepareCalendarScope(
     execSql,
-    input.scope,
-    documentKinds,
-    visibility,
+    input,
   );
-
   const rangeStart = input.rangeStart.trim();
   const rangeEnd = input.rangeEnd.trim();
   if (
@@ -351,19 +376,11 @@ export async function queryLocalCalendarItems(
     return { items: [], unhydratedDocumentCount };
   }
 
-  const filters = buildOptionalItemFilters({
-    categories: input.categories,
-    sourceLocalIds: input.sourceLocalIds,
-  });
+  const filters = buildCalendarItemFilters(input);
   if (filters.empty) {
     return { items: [], unhydratedDocumentCount };
   }
 
-  const candidates = buildScopeCandidatesSql(
-    input.scope,
-    documentKinds,
-    visibility,
-  );
   const rows = await execSql(
     buildCalendarItemsQuerySql(candidates.ctesSql, filters.sql),
     [
