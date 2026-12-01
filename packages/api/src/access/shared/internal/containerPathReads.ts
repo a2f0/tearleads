@@ -121,16 +121,19 @@ function buildLateralBundleSubqueries(executor: DatabaseSession) {
         eq(accessManifestHeads.objectId, sql`ancestor_walk.id`),
       ),
     )
+    .limit(1)
     .as("head_lateral");
   const manifestLateral = executor
     .select()
     .from(accessManifests)
     .where(eq(accessManifests.manifestHash, headLateral.manifestHash))
+    .limit(1)
     .as("manifest_lateral");
   const eventLateral = executor
     .select()
     .from(accessEvents)
     .where(eq(accessEvents.eventHash, manifestLateral.eventHash))
+    .limit(1)
     .as("event_lateral");
   return { eventLateral, headLateral, manifestLateral };
 }

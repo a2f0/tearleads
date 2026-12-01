@@ -122,6 +122,20 @@ function assertDestinationProjectionIdentity(
   }
 }
 
+function primeAuthenticatedMetadataProjection(
+  runtime: RemoteContainerHydrationState["runtime"],
+  prefetched: PrefetchedDestinationProjection | undefined,
+  role: DestinationRole,
+): void {
+  const prefetchedMetadata = prefetched?.metadataDocument;
+  if (prefetchedMetadata?.documentId === role.metadataDocumentId) {
+    runtime.apiClient.primeDocumentWriterProjection?.(
+      role.metadataDocumentId,
+      prefetchedMetadata,
+    );
+  }
+}
+
 async function verifyDestinationRole(input: {
   heldBinding: HeldContainerBinding | null;
   policyOperation?: PrincipalPolicyOperation | undefined;
@@ -196,6 +210,7 @@ async function verifyDestinationRole(input: {
     input.onVerifiedCheckpoint?.(currentHead.checkpoint);
   }
   if (isCurrent?.() === false) return null;
+  primeAuthenticatedMetadataProjection(runtime, input.prefetched, role);
   return destination;
 }
 

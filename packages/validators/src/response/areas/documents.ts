@@ -115,3 +115,19 @@ export {
   type SyncWatermark,
   SyncWatermarkSchema,
 } from "../syncWatermark";
+export {
+  type DecodedDocumentWriterProjectionBatchItem,
+  type DocumentWriterProjectionBatchItemInput,
+  decodeDocumentWriterProjectionBatch,
+  encodeDocumentWriterProjectionBatch,
+} from "../writerProjectionBatchWire";
+export {
+  type DocumentWriterProjectionBatchFailure,
+  DocumentWriterProjectionBatchFailureSchema,
+  type DocumentWriterProjectionBatchItemWire,
+  DocumentWriterProjectionBatchItemWireSchema,
+  type DocumentWriterProjectionBatchResultWire,
+  isQueryDocumentWriterProjectionsWireResponse,
+  type QueryDocumentWriterProjectionsWireResponse,
+  QueryDocumentWriterProjectionsWireResponseSchema,
+} from "../writerProjectionQuery";

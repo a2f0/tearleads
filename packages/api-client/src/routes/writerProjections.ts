@@ -2,10 +2,14 @@ import {
   getContainerWriterProjectionOperation,
   getDocumentWriterProjectionOperation,
   operationRequestPath,
+  queryContainerWriterProjectionsOperation,
+  queryDocumentWriterProjectionsOperation,
 } from "@tearleads/validators/operation";
 import {
   type ContainerKeyingPathResponse,
   type ContainerWriterProjectionResponse,
+  type DecodedContainerWriterProjectionBatchItem,
+  type DecodedDocumentWriterProjectionBatchItem,
   type DocumentWriterProjectionResponse,
   isContainerWriterProjectionResponse,
   isDocumentWriterProjectionResponse,
@@ -84,4 +88,78 @@ export const documentWriterProjection = {
       documentId,
     });
   },
+};
+
+function isValidMetadataDocumentProjection(meta: unknown): boolean {
+  if (meta === undefined) return true;
+  if (typeof meta !== "object" || meta === null) return false;
+  const metaId = Reflect.get(meta, "documentId");
+  return (
+    typeof metaId === "string" &&
+    documentWriterProjection.isResponseFor(metaId)(meta)
+  );
+}
+
+function isContainerBatchItemFor(
+  item: unknown,
+  expectedId: string | undefined,
+): item is DecodedContainerWriterProjectionBatchItem {
+  if (
+    typeof item !== "object" ||
+    item === null ||
+    expectedId === undefined ||
+    Reflect.get(item, "containerId") !== expectedId
+  ) {
+    return false;
+  }
+  if ("failure" in item) return true;
+  return (
+    containerWriterProjection.isResponseFor(expectedId)(
+      Reflect.get(item, "projection"),
+    ) &&
+    isValidMetadataDocumentProjection(Reflect.get(item, "metadataDocument"))
+  );
+}
+
+export const containerWriterProjectionsBatch = {
+  isResponseFor(containerIds: readonly string[]) {
+    return (
+      value: unknown,
+    ): value is readonly DecodedContainerWriterProjectionBatchItem[] =>
+      Array.isArray(value) &&
+      value.length === containerIds.length &&
+      value.every((item, index) =>
+        isContainerBatchItemFor(item, containerIds[index]),
+      );
+  },
+  method: queryContainerWriterProjectionsOperation.method,
+  path: operationRequestPath(queryContainerWriterProjectionsOperation, {}),
+};
+
+export const documentWriterProjectionsBatch = {
+  isResponseFor(documentIds: readonly string[]) {
+    return (
+      value: unknown,
+    ): value is readonly DecodedDocumentWriterProjectionBatchItem[] => {
+      if (!Array.isArray(value) || value.length !== documentIds.length) {
+        return false;
+      }
+      return value.every((item, index) => {
+        const expectedId = documentIds[index];
+        if (
+          typeof item !== "object" ||
+          item === null ||
+          expectedId === undefined ||
+          Reflect.get(item, "documentId") !== expectedId
+        ) {
+          return false;
+        }
+        if ("failure" in item) return true;
+        const projection = Reflect.get(item, "projection");
+        return documentWriterProjection.isResponseFor(expectedId)(projection);
+      });
+    };
+  },
+  method: queryDocumentWriterProjectionsOperation.method,
+  path: operationRequestPath(queryDocumentWriterProjectionsOperation, {}),
 };

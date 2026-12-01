@@ -34,7 +34,7 @@ serial, `24,203.5 ms`, `2.45 MB` HTTP response, `3,940.5` PG statements,
   - Declined piggybacking explicit `store.refresh()` onto an already-started
     crawl so causal read-after-write linearizability stays intact.
 
-### `E4-P2` — Batch writer projections & metadata (`#3498`, `#3499` — `planned`)
+### `E4-P2` — Batch writer projections & metadata (`#3499` — `shipped`)
 
 - **Context**: Cold 54-folder pull issued `54`
   `GET /containers/:id/writer-projection` + `54`
@@ -42,23 +42,24 @@ serial, `24,203.5 ms`, `2.45 MB` HTTP response, `3,940.5` PG statements,
   verifying each folder's lineage, KEKs, and org `policyEvidence` twice, while
   the 48-entry `x-known-manifests` header overflowed past 48 folders.
 - **Decision**:
-  - Replace singular container and document writer-projection `GET` routes and
-    the `x-known-manifests` header with
-    `POST /containers/writer-projections/query` (`1..32` `containerIds`,
+  - Add `POST /containers/writer-projections/query` (`1..32` `containerIds`,
     optional `includeMetadataDocument: boolean`, body `knownCitations` up to
-    `512` manifest hashes) and `POST /documents/writer-projections/query`
-    (`1..32` `documentIds`, body `knownCitations`), backed by microtask
-    coalescers on `ApiClient`.
+    `512` manifest/KEK digests and `64` directory digests) and
+    `POST /documents/writer-projections/query` (`1..32` `documentIds`, body
+    `knownCitations`), backed by microtask coalescers on `ApiClient` while
+    retaining singular `GET` endpoints for zero-body single-item reads.
   - When `includeMetadataDocument: true`, the server resolves each folder's
     metadata document id strictly from the verified head
     `ContainerAccessManifest.state.metadataDocumentId` (never from untrusted
-    listing rows), verifies `linkedContainerIds === [containerId]`, records
-    `document_manifest_observations`, and returns compact metadata document
-    fields referencing the shared batch `bundles`, `kekLevels`,
-    `authorizingContainerPaths`, and `policyEvidenceByOrganization`.
-  - Cache verified metadata projections in the client SDK by
-    `(containerId, metadataDocumentId)` for immediate consumption by metadata
-    sync without a second projection request.
+    listing rows), verifies `linkedContainerIds === [containerId]` and matching
+    `organizationId`, records `document_manifest_observations`, and returns
+    compact metadata document fields referencing shared batch `bundles` and
+    `policyEvidenceByOrganization` (loaded once per organization).
+  - Prime each metadata document's writer projection on `ApiClient` only after
+    `verifyDestinationRole` authenticates `role.metadataDocumentId` for that
+    container, reducing 54-folder cold-pull projections from `54 + 54` `GET`s
+    to `6` `POST /containers/writer-projections/query` requests (`0` document
+    projection `GET`s).
 
 ### `E4-P3` — Greenfield batched read-only document pull (`#3498` — `planned`)
 
@@ -144,7 +145,7 @@ serial, `24,203.5 ms`, `2.45 MB` HTTP response, `3,940.5` PG statements,
 
 ## Additional protocol & client SQLite decisions
 
-### `E4-P5` — Retire extra bootstrap syncs & compact grants (`in-progress`)
+### `E4-P5` — Retire extra bootstrap syncs & compact grants (`shipped`)
 
 - **Shipped (`#3515`)**:
   - Retired obsolete `pullSystemDocument` in `reconciledDocumentContentPull.ts`
@@ -164,14 +165,12 @@ serial, `24,203.5 ms`, `2.45 MB` HTTP response, `3,940.5` PG statements,
   - Pinned `knownCurrentState` after page 1 in `projectionPolicyHistoryPages.ts`
     and coalesced concurrent `twoFactor.status()` calls per session token and
     mutation generation.
-- **Planned**:
-  - Replace full payload base64url encoding in `policyEvidence.grant` with a
-    43-char HMAC tag reconstructed from verified response fields (`-93 KB` in
-    canaries, `-2.4 MB` in scenarios).
-  - Include `rootContainerKek` in provisioning responses so first root
-    container creation skips `GET /containers/:root/writer-projection`
-    (`-3.9 KB`), and remove unread `stagedBytes` from
-    `DocumentBaselineStageStatusResponseSchema`.
+- **Shipped (compact `v2` grants)**:
+  - Replaced JSON-serialized base64url payloads in `policyEvidence.groups.grant`
+    with binary-packed `v2` tokens (`~505 -> ~203` chars, `-60%`, binding
+    `userId` into the HMAC input without transmitting it on the wire) so
+    `GET /principals/history?grant=...` stays self-contained without OpenAPI
+    query breaks.
 
 ### `E4-D2` — Client SQLite batching, dead tables & indexes (`planned`)
 
@@ -255,3 +254,12 @@ serial, `24,203.5 ms`, `2.45 MB` HTTP response, `3,940.5` PG statements,
   upgrade finishes; shipping `u1` in `POST /documents` splits the self-contact
   into `2` permanent `~10 KB` ML-DSA-87 signed `document_updates` rows (`8 -> 9`
   bootstrap updates and `+10 KB` on every peer or new-device pull).
+
+### `E4-X7` — Strip `stagedBytes` from baseline-stage status (`declined`)
+
+- **Proposal**: Remove `stagedBytes` from
+  `DocumentBaselineStageStatusResponseSchema` because the current SDK status
+  reader only checks stage state.
+- **Why declined**: Audited in Epoch 2 (`manifest.json` `005-final`) as an
+  intentional non-hot-path upload observability contract covered by
+  `baselineStageHeaderBounds.test.ts`.

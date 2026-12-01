@@ -198,7 +198,8 @@ export function expectLifecycleReads(
         request.method !== "GET" &&
         ![
           /^\/auth\/ws-ticket$/u,
-          /^\/containers\/(parent-lanes|documents)\/query$/u,
+          /^\/containers\/(parent-lanes|documents|writer-projections)\/query$/u,
+          /^\/documents\/writer-projections\/query$/u,
           /^\/documents\/[^/]+\/sync$/u,
         ].some(
           (pattern) =>

@@ -55,6 +55,32 @@ export const syncHandlers = [
       return HttpResponse.json({ error: "Not Found" }, { status: 404 });
     },
   ),
+  http.post(
+    "http://localhost:3001/containers/writer-projections/query",
+    async ({ request }) => {
+      const body = (await request.json()) as { containerIds?: unknown };
+      const ids = Array.isArray(body.containerIds) ? body.containerIds : [];
+      return HttpResponse.json({
+        bundles: {},
+        omittedBundles: [],
+        policyEvidenceByOrganization: {},
+        results: ids.flatMap((id) =>
+          typeof id === "string"
+            ? [
+                {
+                  containerId: id,
+                  failure: {
+                    code: "container_not_found",
+                    error: "Not Found",
+                    status: 404,
+                  },
+                },
+              ]
+            : [],
+        ),
+      });
+    },
+  ),
   http.post("http://localhost:3001/documents", () => {
     return HttpResponse.json({ error: "Unauthorized" }, { status: 401 });
   }),
@@ -74,6 +100,9 @@ export const syncHandlers = [
       return HttpResponse.json({ error: "Not Found" }, { status: 404 });
     },
   ),
+  http.post("http://localhost:3001/documents/writer-projections/query", () => {
+    return HttpResponse.json({ error: "Unauthorized" }, { status: 401 });
+  }),
   // A group policy read from background sync can outlive the test that proxied
   // it to the API, landing after resetHandlers; it then failed the whole run as
   // unhandled. 404 is a plain request failure to the client, with no session

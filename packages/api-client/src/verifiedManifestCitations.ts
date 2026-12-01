@@ -1,4 +1,8 @@
 import { prepareHeldProjectionCitations } from "@tearleads/crypto";
+import {
+  MAX_WRITER_PROJECTION_KNOWN_DIRECTORY_HINTS,
+  MAX_WRITER_PROJECTION_KNOWN_MANIFEST_HINTS,
+} from "@tearleads/validators/request";
 import type {
   HeldProjectionCitation,
   HeldProjectionCitations,
@@ -72,4 +76,21 @@ export async function heldManifestCitations(
     async () => prepareHeldProjectionCitations(await source.cite(target)),
     signal,
   );
+}
+
+export async function heldManifestCitationsBatch(
+  source: VerifiedManifestCitations | null,
+  targets: readonly WriterProjectionTarget[],
+  signal?: AbortSignal | undefined,
+): Promise<HeldProjectionCitations> {
+  if (!source || targets.length === 0) return noCitations();
+  return boundedCitation(async () => {
+    const perTarget = await Promise.all(
+      targets.map((target) => source.cite(target)),
+    );
+    return prepareHeldProjectionCitations(perTarget.flat(), {
+      maxDirectoryHints: MAX_WRITER_PROJECTION_KNOWN_DIRECTORY_HINTS,
+      maxManifestHints: MAX_WRITER_PROJECTION_KNOWN_MANIFEST_HINTS,
+    });
+  }, signal);
 }

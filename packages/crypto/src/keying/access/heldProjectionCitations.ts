@@ -51,32 +51,67 @@ async function signedDirectoryPayload(
   }
 }
 
+export interface HeldProjectionCitationLimits {
+  readonly maxDirectoryHints?: number | undefined;
+  readonly maxManifestHints?: number | undefined;
+}
+
+function recordHeldEntry(
+  entry: unknown,
+  state: {
+    readonly bundles: Map<string, ServedAccessManifestBundleWireResponse>;
+    readonly directories: HeldDirectoryCitation[];
+    readonly levels: ContainerKekWireLevel[];
+    readonly maxDirectories: number;
+    readonly maxManifests: number;
+  },
+): void {
+  if (isHeldDirectoryCitation(entry)) {
+    if (state.directories.length < state.maxDirectories) {
+      state.directories.push(structuredClone(entry));
+    }
+    return;
+  }
+  if (state.bundles.size + state.levels.length >= state.maxManifests) return;
+  if (isContainerKekWireLevel(entry)) {
+    state.levels.push(structuredClone(entry));
+    return;
+  }
+  if (
+    isServedAccessManifestBundleWireResponse(entry) &&
+    isSha256HexString(entry.manifestHash) &&
+    !state.bundles.has(entry.manifestHash)
+  ) {
+    state.bundles.set(entry.manifestHash, structuredClone(entry));
+  }
+}
+
 /** Copies of the source's entries, each kind within its own hint quota. */
-function copyHeldEntries(entries: readonly unknown[]) {
-  const bundles = new Map<string, ServedAccessManifestBundleWireResponse>();
-  const levels: ContainerKekWireLevel[] = [];
+function copyHeldEntries(
+  entries: readonly unknown[],
+  limits?: HeldProjectionCitationLimits,
+) {
   const directories: HeldDirectoryCitation[] = [];
-  const manifestQuotaLeft = () =>
-    bundles.size + levels.length < KNOWN_MANIFEST_HINT_LIMIT;
+  const levels: ContainerKekWireLevel[] = [];
+  const state = {
+    bundles: new Map<string, ServedAccessManifestBundleWireResponse>(),
+    directories,
+    levels,
+    maxDirectories: limits?.maxDirectoryHints ?? KNOWN_DIRECTORY_HINT_LIMIT,
+    maxManifests: limits?.maxManifestHints ?? KNOWN_MANIFEST_HINT_LIMIT,
+  };
   for (const entry of entries) {
     try {
-      if (isHeldDirectoryCitation(entry)) {
-        if (directories.length < KNOWN_DIRECTORY_HINT_LIMIT)
-          directories.push(structuredClone(entry));
-      } else if (!manifestQuotaLeft()) continue;
-      else if (isContainerKekWireLevel(entry))
-        levels.push(structuredClone(entry));
-      else if (
-        isServedAccessManifestBundleWireResponse(entry) &&
-        isSha256HexString(entry.manifestHash) &&
-        !bundles.has(entry.manifestHash)
-      )
-        bundles.set(entry.manifestHash, structuredClone(entry));
+      recordHeldEntry(entry, state);
     } catch {
       // An uncloneable entry is skipped; its bytes simply travel.
     }
   }
-  return { bundles, levels, directories };
+  return {
+    bundles: state.bundles,
+    directories: state.directories,
+    levels: state.levels,
+  };
 }
 
 /**
@@ -91,8 +126,9 @@ function copyHeldEntries(entries: readonly unknown[]) {
  */
 export async function prepareHeldProjectionCitations(
   entries: readonly unknown[],
+  limits?: HeldProjectionCitationLimits,
 ): Promise<HeldProjectionCitations> {
-  const { bundles, levels, directories } = copyHeldEntries(entries);
+  const { bundles, levels, directories } = copyHeldEntries(entries, limits);
   const kekLevels = new Map<string, ContainerKekWireLevel>();
   const digests = await Promise.all(levels.map(computeContainerKekLevelDigest));
   levels.forEach((level, index) => {

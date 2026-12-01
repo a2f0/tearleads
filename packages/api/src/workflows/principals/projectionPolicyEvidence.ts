@@ -134,6 +134,7 @@ export async function loadProjectionPolicyEvidence(input: {
   readonly executor: DatabaseSession;
   readonly scope: ProjectionPolicyHistoryScope;
   readonly bundles: readonly AccessManifestBundleWireResponse[];
+  readonly objectIdByGroupId?: ReadonlyMap<string, string> | undefined;
 }): Promise<ProjectionPolicyEvidenceResponse> {
   const { organizationId } = input.scope;
   const references = projectionPolicyReferences(input.bundles, organizationId);
@@ -188,7 +189,14 @@ export async function loadProjectionPolicyEvidence(input: {
       reject("Projection policy citation lacks verified inclusion");
   const source = (head: ReferencedPrincipalHead) => ({
     head: principalHistoryHead(head),
-    grant: issueProjectionPolicyHistoryGrant({ ...input.scope, head }),
+    grant: issueProjectionPolicyHistoryGrant({
+      ...input.scope,
+      objectId:
+        (head.principalType === "group"
+          ? input.objectIdByGroupId?.get(head.principalId)
+          : undefined) ?? input.scope.objectId,
+      head,
+    }),
   });
   return {
     organization: source(organization),

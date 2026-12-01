@@ -167,8 +167,9 @@ test("reconnect discovers one folder created by a peer while disconnected", asyn
   const requests = await measureWorkflowRequests({
     label: "reconnect after peer folder create",
     budget: {
-      // Measured 11 in every run, with and without CPU load: no headroom.
-      total: 11,
+      // Measured 8 in every run: the new folder's container + metadata document
+      // projections resolve in one POST /containers/writer-projections/query.
+      total: 10,
       byRequest: {
         "POST /auth/ws-ticket": 1,
         "GET /organization-memberships": 1,
@@ -179,11 +180,11 @@ test("reconnect discovers one folder created by a peer while disconnected", asyn
         "GET /principals/organization/:organizationId/policy": 0,
         "GET /principals/group/:groupId/policy": 0,
         "GET /principals/history": 0,
-        // The folder the peer created.
-        "GET /containers/:containerId/writer-projection": 1,
-        // Only a head the peer authored is read.
-        "GET /documents/:documentId/writer-projection": 1,
-        // The self contact twice, and the new folder's metadata document.
+        // The folder the peer created + its metadata document in one query.
+        "POST /containers/writer-projections/query": 1,
+        "GET /containers/:containerId/writer-projection": 0,
+        "GET /documents/:documentId/writer-projection": 0,
+        // The new folder's metadata document (plus self contact when owed).
         "POST /documents/:documentId/sync": 3,
       },
     },

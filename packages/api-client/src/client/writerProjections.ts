@@ -5,6 +5,7 @@ import {
 } from "@tearleads/validators/operation";
 import type {
   ContainerWriterProjectionResponse,
+  DecodedContainerWriterProjectionBatchItem,
   DocumentWriterProjectionResponse,
   WriterProjectionListing,
 } from "@tearleads/validators/response";
@@ -22,11 +23,13 @@ import {
   type RequestResult,
   type RequestResultOptions,
 } from "../types";
+import type { ContainerBatchTarget } from "../writerProjectionBatchRequests";
 import { primeWriterProjectionSlot } from "../writerProjectionPrime";
 import type {
   ApiClientContext,
   InFlightWriterProjectionResult,
 } from "./apiClientContext";
+import { WriterProjectionBatchCoalescer } from "./writerProjectionBatchCoalescer";
 
 interface ProjectionSlots<T> {
   readonly cache: BoundedCache<Promise<T | null>>;
@@ -46,6 +49,10 @@ type ContainerWriterProjectionReadOptions =
 
 interface ProjectionRead<T> {
   readonly cacheKey: string;
+  readonly coalesce: (
+    stillCurrent: () => boolean,
+    fallbackSingle: () => Promise<RequestResult<T>>,
+  ) => Promise<RequestResult<T>>;
   readonly path: string;
   readonly validator: (value: unknown) => value is T;
   readonly failureOperation: HttpOperation;
@@ -56,11 +63,13 @@ interface ProjectionRead<T> {
  * status-bearing reads, and primes from just-authored mutation material.
  */
 export class WriterProjectionArea {
+  private readonly batchCoalescer: WriterProjectionBatchCoalescer;
   private readonly containers: ProjectionSlots<ContainerWriterProjectionResponse>;
   private readonly documents: ProjectionSlots<DocumentWriterProjectionResponse>;
 
   constructor(private readonly context: ApiClientContext) {
     bindPrototypeMethods(this, WriterProjectionArea.prototype);
+    this.batchCoalescer = new WriterProjectionBatchCoalescer(context);
     this.containers = {
       cache: context.containerWriterProjectionRequestsByContainerId,
       inFlightResults:
@@ -170,7 +179,13 @@ export class WriterProjectionArea {
   // re-cached.
   private async fetchWriterProjectionResult<T>(
     cache: BoundedCache<Promise<T | null>>,
-    { cacheKey, path, validator, failureOperation }: ProjectionRead<T>,
+    {
+      cacheKey,
+      coalesce,
+      path,
+      validator,
+      failureOperation,
+    }: ProjectionRead<T>,
     stillCurrent: () => boolean,
   ): Promise<RequestResult<T>> {
     const session = this.context.runtime.responseRequest.sessionSignal?.();
@@ -199,13 +214,15 @@ export class WriterProjectionArea {
     // and taking only the joined scope is what guarantees nothing
     // request-affecting can be smuggled into the shared fetch.
     const invalidationStamp = cache.invalidationStamp(cacheKey);
-    const result = await this.context.requestResult(
-      path,
-      validator,
-      "GET",
-      undefined,
-      { reportErrors: false, stillCurrent },
-      failureOperation,
+    const result = await coalesce(stillCurrent, () =>
+      this.context.requestResult(
+        path,
+        validator,
+        "GET",
+        undefined,
+        { reportErrors: false, stillCurrent },
+        failureOperation,
+      ),
     );
 
     // A retired fetch confirmed nothing, so it leaves the cache as it was.
@@ -266,12 +283,29 @@ export class WriterProjectionArea {
       this.containers,
       {
         cacheKey: containerId,
+        coalesce: (stillCurrent, fallbackSingle) =>
+          this.batchCoalescer.readContainer(
+            containerId,
+            stillCurrent,
+            fallbackSingle,
+          ),
         path: containerWriterProjection.path(containerId),
         validator: containerWriterProjection.isResponseFor(containerId),
         failureOperation: getContainerWriterProjectionOperation,
       },
       options,
     );
+  }
+
+  queryContainerWriterProjections(
+    targets: readonly ContainerBatchTarget[],
+    options?: {
+      readonly includeMetadataDocument?: boolean | undefined;
+      readonly reportErrors?: boolean | undefined;
+      readonly stillCurrent?: (() => boolean) | undefined;
+    },
+  ): Promise<ReadonlyMap<string, DecodedContainerWriterProjectionBatchItem>> {
+    return this.batchCoalescer.queryContainers(targets, options);
   }
 
   /**
@@ -314,6 +348,12 @@ export class WriterProjectionArea {
       this.documents,
       {
         cacheKey: documentId,
+        coalesce: (stillCurrent, fallbackSingle) =>
+          this.batchCoalescer.readDocument(
+            documentId,
+            stillCurrent,
+            fallbackSingle,
+          ),
         path: documentWriterProjection.path(documentId),
         validator: documentWriterProjection.isResponseFor(documentId),
         failureOperation: getDocumentWriterProjectionOperation,

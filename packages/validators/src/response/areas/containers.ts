@@ -88,6 +88,22 @@ export {
   type WriterProjectionTarget,
 } from "../heldProjectionCitations";
 export {
+  type ContainerWriterProjectionBatchItemInput,
+  type DecodedContainerWriterProjectionBatchItem,
+  decodeContainerWriterProjectionBatch,
+  encodeContainerWriterProjectionBatch,
+} from "../writerProjectionBatchWire";
+export {
+  type ContainerMetadataDocumentProjectionWire,
+  ContainerMetadataDocumentProjectionWireSchema,
+  type ContainerWriterProjectionBatchFailure,
+  ContainerWriterProjectionBatchFailureSchema,
+  type ContainerWriterProjectionBatchResultWire,
+  isQueryContainerWriterProjectionsWireResponse,
+  type QueryContainerWriterProjectionsWireResponse,
+  QueryContainerWriterProjectionsWireResponseSchema,
+} from "../writerProjectionQuery";
+export {
   acceptDecodedProjection,
   containerKekWireLevel,
   decodeContainerWriterProjection,

@@ -91,6 +91,12 @@ interface RemoteContainerHydrationApi
     containerId: string,
     options?: Parameters<ApiClient["getContainerWriterProjection"]>[1],
   ): Promise<ContainerWriterProjectionResponse | null>;
+  primeDocumentWriterProjection?:
+    | ApiClient["primeDocumentWriterProjection"]
+    | undefined;
+  queryContainerWriterProjections?:
+    | ApiClient["queryContainerWriterProjections"]
+    | undefined;
   listContainerParentLanes(
     input: ListContainerParentLanesRequest,
   ): Promise<ListContainerParentLanesResponse | null>;

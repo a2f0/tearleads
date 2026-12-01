@@ -54,20 +54,12 @@ export {
   createContainerWriterProjectionContext,
 };
 
-async function resolveContainerProjectionWithAccess(input: {
-  readonly context?: ContainerWriterProjectionContext;
+export async function buildContainerKeyingPathFromAccess(input: {
+  readonly access: ContainerAccessProjection;
   readonly containerId: string;
-  readonly executor: DatabaseSession;
-  readonly minimumAccessLevel: ContainerAccessLevel;
-  readonly userId: string;
+  readonly context: ContainerWriterProjectionContext;
 }): Promise<ContainerKeyingPathResponse> {
-  const context =
-    input.context ?? createContainerWriterProjectionContext(input.executor);
-  const access = await resolveContainerAccessProjection({
-    ...input,
-    context,
-  });
-
+  const { access, context } = input;
   await prefetchContainerKeyingPath(context, access.verifiedPath);
   const containerKekStates: ContainerKekProjection[] = [];
   for (const manifest of access.verifiedPath) {
@@ -112,6 +104,26 @@ async function resolveContainerProjectionWithAccess(input: {
     path: access.path,
     containerKeks,
   };
+}
+
+async function resolveContainerProjectionWithAccess(input: {
+  readonly context?: ContainerWriterProjectionContext;
+  readonly containerId: string;
+  readonly executor: DatabaseSession;
+  readonly minimumAccessLevel: ContainerAccessLevel;
+  readonly userId: string;
+}): Promise<ContainerKeyingPathResponse> {
+  const context =
+    input.context ?? createContainerWriterProjectionContext(input.executor);
+  const access = await resolveContainerAccessProjection({
+    ...input,
+    context,
+  });
+  return buildContainerKeyingPathFromAccess({
+    access,
+    containerId: input.containerId,
+    context,
+  });
 }
 
 export async function resolveContainerReaderKeyingPath(input: {

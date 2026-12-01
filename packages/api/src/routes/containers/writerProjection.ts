@@ -1,14 +1,19 @@
 import {
   getContainerWriterProjectionOperation,
   operationRoutePath,
+  queryContainerWriterProjectionsOperation,
 } from "@tearleads/validators/operation";
-import type { ContainerWriterProjectionWireResponse } from "@tearleads/validators/response";
+import type {
+  ContainerWriterProjectionWireResponse,
+  QueryContainerWriterProjectionsWireResponse,
+} from "@tearleads/validators/response";
 import type { MiddlewareHandler } from "hono";
 import { Hono } from "hono";
 import type { SessionEnv } from "../../middleware/session";
 import {
   ContainerWriterProjectionError,
   getContainerWriterProjection,
+  queryContainerWriterProjections,
 } from "../../services/containers/writerProjection";
 import {
   PrincipalHistoryContinuation,
@@ -16,6 +21,7 @@ import {
 } from "../../services/principals/shared";
 import type { ApiServiceRuntime } from "../../services/runtime";
 import { headersValidator } from "../../validators/headers";
+import { jsonRequestValidator } from "../../validators/jsonRequest";
 import { pathParamsValidator } from "../../validators/pathParams";
 import { respondToStatusError } from "../errorResponse";
 
@@ -40,6 +46,37 @@ export function createContainerWriterProjectionRoute({
   runtime,
 }: ContainerWriterProjectionRouteDeps) {
   const route = new Hono<SessionEnv>();
+
+  route.on(
+    queryContainerWriterProjectionsOperation.method,
+    operationRoutePath(queryContainerWriterProjectionsOperation),
+    requireAuth,
+    jsonRequestValidator(queryContainerWriterProjectionsOperation.body),
+    async (c) => {
+      const session = c.get("session");
+      c.header("Cache-Control", "no-store");
+      try {
+        return c.json<QueryContainerWriterProjectionsWireResponse>(
+          await queryContainerWriterProjections(runtime, {
+            ...c.req.valid("json"),
+            userId: session.userId,
+          }),
+        );
+      } catch (error) {
+        if (error instanceof PrincipalHistoryContinuation) {
+          return c.json(
+            {
+              code: error.code,
+              committed: false,
+              progressToken: error.progressToken,
+            },
+            202,
+          );
+        }
+        throw error;
+      }
+    },
+  );
 
   route.on(
     getContainerWriterProjectionOperation.method,
