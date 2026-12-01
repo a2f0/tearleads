@@ -100,9 +100,10 @@ test("placement union retains source ordinal before walking cycles and missing p
       ),
     ]);
     const placementReads = fixture.statements.filter(
-      ({ sql }) => !sql.startsWith('select "parent_id"'),
+      ({ sql }) => !sql.trimStart().startsWith("WITH RECURSIVE lineage("),
     );
     expect(placementReads).toHaveLength(1);
+    expect(fixture.statements).toHaveLength(4);
   } finally {
     fixture.close();
   }

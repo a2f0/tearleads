@@ -205,6 +205,7 @@ export class DocumentPullBatchCoalescer {
     ReturnType<typeof setTimeout>
   > = { status: "idle" };
   private readonly heldSlots = new Set<object>();
+  private inFlightBatchedEntries = 0;
   private inFlightSingularSyncs = 0;
 
   constructor(private readonly context: ApiClientContext) {}
@@ -305,7 +306,10 @@ export class DocumentPullBatchCoalescer {
   private scheduleFlushIfReady(): void {
     const allSlotsAccountedFor =
       this.queue.length >= MAX_DOCUMENT_PULL_BATCH_ITEMS ||
-      this.queue.length + this.inFlightSingularSyncs >= this.heldSlots.size;
+      this.queue.length +
+        this.inFlightBatchedEntries +
+        this.inFlightSingularSyncs >=
+        this.heldSlots.size;
     this.applyFlushEvent({
       allSlotsAccountedFor,
       queueLength: this.queue.length,
@@ -342,6 +346,20 @@ export class DocumentPullBatchCoalescer {
       );
       return;
     }
+    this.inFlightBatchedEntries += chunk.length;
+    try {
+      await this.dispatchMultiEntryChunk(chunk, first, rest);
+    } finally {
+      this.inFlightBatchedEntries -= chunk.length;
+      this.scheduleFlushIfReady();
+    }
+  }
+
+  private async dispatchMultiEntryChunk(
+    chunk: readonly QueuedDocumentPull[],
+    first: QueuedDocumentPull,
+    rest: readonly QueuedDocumentPull[],
+  ): Promise<void> {
     const scope = new SharedRequestScope(first.stillCurrent);
     for (const entry of rest) scope.join(entry.stillCurrent);
     const batchResult = await this.context.transport.requestResult(

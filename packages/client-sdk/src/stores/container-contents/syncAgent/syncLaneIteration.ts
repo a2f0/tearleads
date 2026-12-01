@@ -1,5 +1,6 @@
 import { syncPendingContainerCreateIntents } from "../../../workflows/container-contents/container-state/create/createIntentSync";
 import { syncPendingContainerMoveIntents } from "../../../workflows/container-contents/container-state/move/moveIntentSync";
+import type { ContainerMetadataRevalidation } from "../../../workflows/container-contents/containerPersistence";
 import {
   type DocumentMoveIntentSyncHost,
   syncPendingDocumentMoveIntents,
@@ -31,6 +32,7 @@ import {
   shouldScheduleMetadataFollowUp,
   snapshotConsumedMetadataDebtSeq,
 } from "./metadataRevalidation";
+import { selectFoldersForMetadataSync } from "./metadataSyncFolderSelection";
 import { syncFoldersTogether } from "./metadataSyncPool";
 import { bumpMetadataSyncSeq, readMetadataSyncSeq } from "./metadataSyncSignal";
 import type {
@@ -163,9 +165,40 @@ function rearmDurableContainerMetadataReload(
   requestContainerContentsStoreSync(state);
 }
 
+function resolveInitialOwedMetadataRead(
+  state: ContainerContentsStoreSyncState,
+  metadataDocumentId: string | null | undefined,
+  owedReadBefore: ContainerMetadataRevalidation | null | undefined,
+):
+  | Promise<ContainerMetadataRevalidation | null>
+  | ContainerMetadataRevalidation
+  | null {
+  return owedReadBefore !== undefined
+    ? owedReadBefore
+    : findOwedContainerMetadataRead(state, {
+        documentId: metadataDocumentId,
+        execSql: state.runtime.infra.execSql,
+      });
+}
+
+function recoverStoreStaleRootAfterHydration(
+  state: ContainerContentsStoreSyncState,
+  isCurrent: () => boolean,
+) {
+  const activeHydration = state.remoteHydrationPromise;
+  if (activeHydration) {
+    void activeHydration.finally(() => {
+      if (isCurrent()) requestContainerContentsStoreSync(state);
+    });
+    return Promise.resolve("not-needed" as const);
+  }
+  return recoverStoreStaleRoot(state, isCurrent);
+}
+
 async function syncSingleContainerMetadata(input: {
   host: RemoteContainerHydrationHost;
   isCurrent: () => boolean;
+  owedReadBefore?: ContainerMetadataRevalidation | null | undefined;
   state: ContainerContentsStoreSyncState;
   containerState: ContainerState;
   encapsulationKeyPair: NonNullable<
@@ -178,10 +211,11 @@ async function syncSingleContainerMetadata(input: {
     input;
   const metadataDocumentId = containerState.record.documentId;
   const readExecSql = state.runtime.infra.execSql;
-  const owedReadBefore = await findOwedContainerMetadataRead(state, {
-    documentId: metadataDocumentId,
-    execSql: readExecSql,
-  });
+  const owedReadBefore = await resolveInitialOwedMetadataRead(
+    state,
+    metadataDocumentId,
+    input.owedReadBefore,
+  );
   if (!isCurrent()) return;
   const consumedSeqById = new Map<string, number>();
   if (typeof metadataDocumentId === "string") {
@@ -267,7 +301,7 @@ async function syncSingleContainerMetadata(input: {
 async function syncEveryContainerMetadata(
   input: Omit<
     Parameters<typeof syncSingleContainerMetadata>[0],
-    "containerState"
+    "containerState" | "owedReadBefore"
   > & {
     isCreatePending: (containerId: string) => boolean;
   },
@@ -278,11 +312,18 @@ async function syncEveryContainerMetadata(
     if (!isCurrent()) return false;
     state.owedMetadataReadsRestored = true;
   }
-  const pending = Array.from(state.containersById.values()).filter(
+  const candidates = Array.from(state.containersById.values()).filter(
     (containerState) => !input.isCreatePending(containerState.container.id),
   );
+  const selected = await selectFoldersForMetadataSync({
+    candidates,
+    isCurrent,
+    state,
+    syncContainerMetadata: input.syncContainerMetadata,
+  });
+  if (!selected) return false;
   await syncFoldersTogether({
-    folders: pending,
+    folders: selected.folders,
     holdBatchSlot: state.runtime.apiClient.holdDocumentPullBatchSlot,
     isCurrent,
     onLaterFailure: (error) => {
@@ -291,8 +332,21 @@ async function syncEveryContainerMetadata(
       if (logError) logError(message, error);
       else log(message);
     },
-    sync: (containerState) =>
-      syncSingleContainerMetadata({ ...input, containerState }),
+    sync: (containerState) => {
+      const docId = containerState.record.documentId;
+      return syncSingleContainerMetadata({
+        ...input,
+        containerState,
+        ...(selected.owedByDocumentId
+          ? {
+              owedReadBefore:
+                typeof docId === "string"
+                  ? (selected.owedByDocumentId.get(docId) ?? null)
+                  : null,
+            }
+          : {}),
+      });
+    },
   });
   return isCurrent();
 }
@@ -415,7 +469,8 @@ export async function runContainerContentsStoreSyncIteration(
       }
     },
     primeDocuments: () => primeStoreDocuments(state, isCurrent),
-    recoverStaleRoot: () => recoverStoreStaleRoot(state, isCurrent),
+    recoverStaleRoot: () =>
+      recoverStoreStaleRootAfterHydration(state, isCurrent),
     shouldPrimeDocuments: () => state.documentStoresNeedPriming,
     // Document move intents live in the structural phase because they may
     // target containers created locally in the same session, such as Trash.

@@ -32,7 +32,6 @@ import {
 } from "../documents/records/documentPendingUpdatePersistence";
 import { getLatestTimestamp } from "../latestTimestamp";
 import { containerMetadataRevalidationPersistence } from "./containerMetadataRevalidations";
-import { loadContainerById } from "./containerPersistence";
 import {
   claimDormantMetadataSweepAttempt,
   completeDormantMetadataSweepRequest,
@@ -72,6 +71,7 @@ import {
   saveContainerContentsContainerRows,
   selectContainerMetadataRecord,
   selectContainersWithMetadataRecords,
+  selectContainerWithMetadataRecord,
 } from "./containerMetadataRows";
 import { abandonStoredMoveIntentRevision } from "./containerMoveAbandonPersistence";
 import { containerPendingUpdatePersistence } from "./containerPendingUpdatePersistence";
@@ -269,14 +269,7 @@ export const sqlContainerContentsPersistence: ContainerContentsPersistence = {
   },
   async loadContainerMetadataState(execSql, containerId) {
     await sqlContainerContentsPersistence.ensureSchema(execSql);
-    const container = await loadContainerById(execSql, containerId);
-    if (!container) {
-      return null;
-    }
-    return {
-      container,
-      record: await selectContainerMetadataRecord(execSql, containerId),
-    };
+    return selectContainerWithMetadataRecord(execSql, containerId);
   },
   async saveContainer(execSql, container, record, options) {
     return saveStoredContainer(execSql, container, record, options);

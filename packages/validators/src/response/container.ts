@@ -394,6 +394,7 @@ export const ContainerSummaryResponseSchema = loosePlainObject({
   createdAt: z.string(),
   depth: nonNegativeIntegerSchema,
   effectiveAccessLevel: EffectiveAccessLevelSchema,
+  hasChildContainers: z.boolean().optional(),
   id: z.string(),
   metadataAccessEpoch: z.number(),
   metadataAccessStateHash: nonEmptyStringSchema,

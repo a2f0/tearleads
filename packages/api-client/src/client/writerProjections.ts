@@ -68,10 +68,12 @@ export class WriterProjectionArea {
   private readonly batchCoalescer: WriterProjectionBatchCoalescer;
   private readonly containers: ProjectionSlots<ContainerWriterProjectionResponse>;
   private readonly documents: ProjectionSlots<DocumentWriterProjectionResponse>;
+  readonly holdDocumentBatchSlot: () => () => void;
 
   constructor(private readonly context: ApiClientContext) {
     bindPrototypeMethods(this, WriterProjectionArea.prototype);
     this.batchCoalescer = new WriterProjectionBatchCoalescer(context);
+    this.holdDocumentBatchSlot = this.batchCoalescer.holdDocumentSlot;
     this.containers = {
       cache: context.containerWriterProjectionRequestsByContainerId,
       inFlightResults:

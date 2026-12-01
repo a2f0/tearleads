@@ -19,6 +19,7 @@ import {
   type ProjectionCheckpointContext,
 } from "../checkpoints/checkpointContext";
 import { verifyWithHeldBundleRecovery } from "../checkpoints/heldBundleRecovery";
+import { preloadLocalAccessManifestCheckpoints } from "../checkpoints/manifestCheckpointVerification";
 import { verifyContainerManifestPath } from "../container/containerPathVerification";
 import {
   addContainerWriterProjectionBundles,
@@ -210,11 +211,19 @@ async function verifyDocumentWriterProjectionWithContext(
 ): Promise<VerifiedDocumentWriterProjectionResult> {
   const principalPolicyCache =
     input.principalPolicyCache ?? new Map<string, VerifiedPrincipalPolicy>();
+  const containerBundles = collectDocumentProjectionContainerBundles(
+    input.projection,
+  );
+  await preloadLocalAccessManifestCheckpoints({
+    bundles: [input.projection.documentManifest, ...containerBundles.values()],
+    execSql: checkpointContext.execSql,
+    localCheckpoints: checkpointContext.localCheckpoints,
+  });
   const authorizationEvidence = await verifyProjectionAuthorizationEvidence({
     bundles: [
       input.projection.documentManifest,
       ...input.projection.documentManifestHistory,
-      ...collectDocumentProjectionContainerBundles(input.projection).values(),
+      ...containerBundles.values(),
     ],
     checkpointContext,
     policyEvidence: input.projection.policyEvidence,

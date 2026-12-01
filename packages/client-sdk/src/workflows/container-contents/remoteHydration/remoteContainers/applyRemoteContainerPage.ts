@@ -5,6 +5,7 @@ import {
 import type { PrincipalPolicyOperation } from "../../../principals/principalPolicyService";
 import {
   type DestinationPrefetchTarget,
+  type PrefetchedDestinationProjection,
   prefetchDestinationProjections,
 } from "../destination/destinationPrefetch";
 import { cachedDestinationRole } from "../destination/destinationRoleCache";
@@ -20,7 +21,7 @@ import type {
   RemoteContainerHydrationHost,
   RemoteContainerHydrationState,
 } from "../types";
-import { containerStateMatchesFingerprint } from "./containerStateFingerprint";
+import { containerStructuralStateMatchesFingerprint } from "./containerStateFingerprint";
 import {
   listRemoteContainerIdsWithPendingMetadataUpdates,
   listRemoteContainerIdsWithPendingStructuralIntents,
@@ -64,19 +65,24 @@ function canReuseSeenObservation(
   );
 }
 
-/** The local state still matches the fingerprint the listing was read at. */
+/** The local structural state still matches the fingerprint the listing was read at. */
 function matchesListedState(
   state: RemoteContainerHydrationState,
   expectedContainerStates: ReadonlyMap<string, ExpectedContainerState>,
   containerId: string,
 ): boolean {
-  return containerStateMatchesFingerprint({
+  const expected = expectedContainerStates.get(containerId);
+  return containerStructuralStateMatchesFingerprint({
     currentState: state.containersById.get(containerId),
-    expectedFingerprint: expectedContainerStates.get(containerId)?.fingerprint,
+    expectedFingerprint: expected?.fingerprint,
+    expectedStructuralFingerprint: expected?.structuralFingerprint,
   });
 }
 
 type ApplyRemoteContainerPageInput = {
+  batchPrefetchedProjections?:
+    | ReadonlyMap<string, PrefetchedDestinationProjection>
+    | undefined;
   reconnect?: ReconnectPages | undefined;
   childIdsByParentId: ContainerChildIndex;
   expectedContainerStates: ReadonlyMap<string, ExpectedContainerState>;
@@ -109,8 +115,14 @@ function canPrefetchHeldContainer(
   );
 }
 
-function selectDestinationPrefetchTargets(
-  input: ApplyRemoteContainerPageInput,
+export function selectDestinationPrefetchTargets(
+  input: Pick<
+    ApplyRemoteContainerPageInput,
+    "expectedContainerStates" | "expectedHydrationTombstones" | "isRootLane"
+  > & {
+    readonly seenContainerObservations: ReadonlyMap<string, string>;
+    readonly state: RemoteContainerHydrationState;
+  },
   items: ReadonlyArray<ListedRemoteContainerPageItem>,
 ): {
   readonly containers: DestinationPrefetchTarget[];
@@ -183,12 +195,23 @@ async function prepareRemoteContainerPage(
   ]);
   if (input.isCurrent?.() === false) return null;
   const prefetch = selectDestinationPrefetchTargets(input, items);
-  const prefetchedProjections = await prefetchDestinationProjections({
-    containers: prefetch.containers,
+  const unprefetched = input.batchPrefetchedProjections
+    ? prefetch.containers.filter(
+        (target) => !input.batchPrefetchedProjections?.has(target.id),
+      )
+    : prefetch.containers;
+  const pagePrefetched = await prefetchDestinationProjections({
+    containers: unprefetched,
     includeMetadataDocument: prefetch.includeMetadataDocument,
     isCurrent: input.isCurrent,
     runtime: state.runtime,
   });
+  const prefetchedProjections =
+    input.batchPrefetchedProjections && pagePrefetched.size === 0
+      ? input.batchPrefetchedProjections
+      : input.batchPrefetchedProjections
+        ? new Map([...input.batchPrefetchedProjections, ...pagePrefetched])
+        : pagePrefetched;
   return {
     containerIdsWithPendingMetadataUpdates,
     containerIdsWithPendingStructuralIntents,
@@ -222,7 +245,7 @@ export async function applyRemoteContainerPage(
         input.isRootLane,
       )
     ) {
-      input.queueParentLane(container.id);
+      input.queueParentLane(container.id, container);
       continue;
     }
     if (
@@ -263,7 +286,7 @@ export async function applyRemoteContainerPage(
     if (input.isCurrent?.() === false) {
       return { changedCount: hydratedCount, outcome: "retry" };
     }
-    input.queueParentLane(container.id);
+    input.queueParentLane(container.id, container);
   }
 
   return { changedCount: hydratedCount, outcome };

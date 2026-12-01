@@ -66,7 +66,7 @@ serial, `24,203.5 ms`, `2.45 MB` HTTP response, `3,940.5` PG statements,
 - **Context**: Even with batched writer projections, `54` folders + `3`
   org/contact documents still required `57` individual `POST /documents/:id/sync`
   read-only calls (`~24` PG statements each).
-- **Decision**:
+- **Decision (`#3523`)**:
   - Add `POST /documents/pulls/query` (`1..32` unique read-only paginated pull
     items) for pure pulls (`outgoingUpdates === []`, `containerRekeys === []`),
     keeping `POST /documents/:id/sync` for single-item pulls, mutations, rekeys,
@@ -85,25 +85,42 @@ serial, `24,203.5 ms`, `2.45 MB` HTTP response, `3,940.5` PG statements,
     candidate / byte-floor / page-row reads, and one post-tx
     `readCommitCheckpoint`.
 
-### `E4-P4` — Pipeline crawl metadata & leaf watermarks (`#3497` — `planned`)
+### `E4-P4` — Pipeline crawl metadata & leaf watermarks (`#3497` — `shipped`)
 
 - **Context**: `hydrateRemoteContainers` called `scheduleSync()` only once at
   the end of the entire BFS crawl, keeping metadata lanes idle for `11.6 s`
-  during listing, and crawled an extra trailing round of empty leaf
-  `parent-lanes/query` requests.
+  during listing, ran `3` cold principal policy reads serially (`1.0 s`), and
+  crawled trailing rounds of empty leaf `parent-lanes/query` requests.
 - **Decision**:
-  - Invoke `onBatchApplied` (`scheduleSync()`) after each applied crawl batch.
-  - Split `containerStructuralStateFingerprint` (structural `container` fields
-    only, used by `matchesListedState` in `applyRemoteContainerPage`) from
-    `containerFullStateFingerprint` (`[container, record]`, kept for tombstone
-    application) so mid-crawl metadata decryption updating `record.name` never
+  - Invoke `onBatchApplied` (`scheduleSync()`) after each crawl batch once
+    multiple containers or child lanes apply (skipping a 1-item root-only batch
+    so root joins Batch 2's batched pull), while deferring
+    `recoverStoreStaleRoot` until `remoteHydrationPromise` settles so root
+    adoption never bumps `structuralGeneration` mid-crawl or exposes placeholder
+    system-container names.
+  - Prefetch destination writer projections once across all sibling parent lanes
+    in a crawl batch (`prefetchBatchDestinationProjections`) with concurrent
+    32-item slices (`6 -> 4` projection queries, `3.0 s -> 1.5 s` wait), and
+    share `holdDocumentPullBatchSlot` with `WriterProjectionBatchCoalescer` so
+    staggered `sqlite-worker` reads coalesce onto
+    `POST /documents/writer-projections/query`.
+  - Split `containerStructuralStateFingerprint` (structural `container` and
+    access-binding fields only, used by `matchesListedState` in
+    `applyRemoteContainerPage`) from `createContainerStateFingerprint`
+    (`[container, record]`, kept for tombstone application) so mid-crawl
+    metadata decryption updating `name` / `icon` / `metadataUpdates` never
     triggers false listing retries.
-  - Parallelize `Admins` and `Members` group policy reads after organization
-    directory recovery (`3 -> 2` serial policy RTTs).
-  - Add `hasChildContainers: boolean` (`EXISTS` against
-    `containers_parent_discovery_idx`) to `ContainerSummary` and seed empty
-    leaf child-lane watermarks from the batch `REPEATABLE READ` snapshot
-    watermark so leaf folders do not issue empty child-lane queries.
+  - Pre-start cold `Admins` and `Members` group policy page-1 reads in parallel
+    once the verified organization directory confirms their signed `groupHeads`
+    (`3 -> 2` serial policy RTTs), and parallelize public projection group
+    recoveries by authority tier.
+  - Add `hasChildContainers` (`EXISTS` against `containers_parent_discovery_idx`)
+    to `ContainerSummary` and mark newly discovered empty leaf folders
+    (`{ checked: true, watermark: null }`) in the batch's `recordLaneFetches`
+    transaction so leaf folders skip empty `parent-lanes/query` round trips.
+  - Count `inFlightBatchedEntries` in `DocumentPullBatchCoalescer` so
+    overlapping pipelined metadata pull waves flush immediately without waiting
+    for the `10 ms` fallback timer.
 
 ### `E4-D1` — Cut PostgreSQL over-fetching on sync reads (`#3500` — `shipped`)
 
@@ -181,15 +198,17 @@ serial, `24,203.5 ms`, `2.45 MB` HTTP response, `3,940.5` PG statements,
     `GET /principals/history?grant=...` stays self-contained without OpenAPI
     query breaks.
 
-### `E4-D2` — Client SQLite batching, dead tables & indexes (`planned`)
+### `E4-D2` — Client SQLite batching, dead tables & indexes (`shipped`)
 
 - **Decisions**:
-  - Combine per-folder reads and wrap writes in one `BEGIN IMMEDIATE`
-    transaction inside `persistContainerMetadataState`; skip no-op
-    `updateExistingRemoteContainerState` writes when structural state is
-    unchanged; batch `recordLaneFetches` and `oweContainerMetadataRead`.
+  - Pre-load `listContainerIdsWithPendingUpdates` +
+    `listContainerMetadataRevalidations` once per `syncEveryContainerMetadata`
+    pass to skip already-synced idle folders without per-folder SQLite reads,
+    use PK `findContainerMetadataRevalidation` on post-sync settlement, join
+    single-container state reads via `selectContainerWithMetadataRecord`, and
+    batch crawl watermark/leaf check upserts via `recordLaneFetches`.
   - Preload `access_manifest_checkpoints` per verification pass and use one
-    `WITH RECURSIVE` CTE in `citationScope.ts`.
+    bounded `WITH RECURSIVE` CTE in `citationScope.ts`.
   - Retire the 4 unexported zero-reader app SQLite `clientProjection` tables
     (`birth_certificate_projection`, `credit_card_projection`,
     `driver_license_projection`, `passport_projection`; editors read Loro,
@@ -197,8 +216,8 @@ serial, `24,203.5 ms`, `2.45 MB` HTTP response, `3,940.5` PG statements,
   - Add partial/covering SQLite indexes (`containers_metadata_document_idx`,
     `pending_document_discoveries_document_idx`,
     `container_document_tombstone_holds_container_idx`, widened
-    `document_projection_container_idx`, and partial unsettled write-queue
-    indexes for `PENDING_WRITE_SOURCE_SQL`).
+    `document_projection_container_idx`, and `documents_sync_failure_idx` for
+    `PENDING_WRITE_SOURCE_SQL`).
 
 ## Declined / refuted candidates
 

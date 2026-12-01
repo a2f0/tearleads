@@ -21,24 +21,57 @@ export interface CitedObject {
   readonly id: string;
 }
 
+/**
+ * Reads `containerId`'s stored ancestor walk in one bounded recursive query.
+ * Returns `stored: false` when `containerId` itself has no local row.
+ */
+async function readStoredContainerLineage(
+  db: ClientSQLiteDatabase,
+  containerId: string,
+  prefix: readonly string[] = [],
+): Promise<{ readonly lineage: string[]; readonly stored: boolean }> {
+  const rows = await db.values(sql`
+    WITH RECURSIVE lineage(id, parent_id, depth) AS (
+      SELECT id, parent_id, ${prefix.length + 1}
+      FROM containers
+      WHERE id = ${containerId}
+      UNION ALL
+      SELECT parent.id, parent.parent_id, lineage.depth + 1
+      FROM lineage
+      INNER JOIN containers parent ON parent.id = lineage.parent_id
+      WHERE lineage.parent_id IS NOT NULL
+        AND lineage.depth < ${MAX_CONTAINER_PATH_LENGTH}
+    )
+    SELECT id, parent_id
+    FROM lineage
+    ORDER BY depth ASC
+  `);
+  if (rows.length === 0) {
+    return { lineage: [...prefix, containerId], stored: false };
+  }
+  const lineage = [...prefix, containerId];
+  for (const row of rows) {
+    const parentId = typeof row[1] === "string" ? row[1] : null;
+    if (
+      !parentId ||
+      lineage.includes(parentId) ||
+      lineage.length >= MAX_CONTAINER_PATH_LENGTH
+    ) {
+      break;
+    }
+    lineage.push(parentId);
+  }
+  return { lineage, stored: true };
+}
+
 /** The requested object first, then each container whose lineage it cites. */
 async function containerLineage(
   db: ClientSQLiteDatabase,
   containerId: string,
   prefix: readonly string[] = [],
 ): Promise<string[]> {
-  const lineage = [...prefix, containerId];
-  while (lineage.length < MAX_CONTAINER_PATH_LENGTH) {
-    const [row] = await db
-      .select({ parentId: containers.parentId })
-      .from(containers)
-      .where(eq(containers.id, lineage.at(-1) ?? ""))
-      .limit(1);
-    const parentId = row?.parentId;
-    if (!parentId || lineage.includes(parentId)) break;
-    lineage.push(parentId);
-  }
-  return lineage;
+  if (prefix.length >= MAX_CONTAINER_PATH_LENGTH) return [...prefix];
+  return (await readStoredContainerLineage(db, containerId, prefix)).lineage;
 }
 
 /**
@@ -53,13 +86,9 @@ async function containerTargetLineage(
   const parentId = target.listing?.parentId;
   if (!parentId || parentId === target.id)
     return containerLineage(db, target.id);
-  const [stored] = await db
-    .select({ id: containers.id })
-    .from(containers)
-    .where(eq(containers.id, target.id))
-    .limit(1);
-  return stored
-    ? containerLineage(db, target.id)
+  const direct = await readStoredContainerLineage(db, target.id);
+  return direct.stored
+    ? direct.lineage
     : containerLineage(db, parentId, [target.id]);
 }
 

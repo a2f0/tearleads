@@ -17,6 +17,13 @@ import {
   citedDocumentProjectionBatchRead,
 } from "../writerProjectionBatchRequests";
 import type { ApiClientContext } from "./apiClientContext";
+import {
+  type DocumentPullBatchFlushEvent,
+  type DocumentPullBatchFlushState,
+  transitionDocumentPullBatchFlush,
+} from "./documentPullBatchFlushState";
+
+const DOCUMENT_PROJECTION_BATCH_MAX_WAIT_MS = 5;
 
 interface QueuedRead<T> {
   readonly fallbackSingle: () => Promise<RequestResult<T>>;
@@ -46,9 +53,23 @@ export class WriterProjectionBatchCoalescer {
   private containerQueue: QueuedRead<ContainerWriterProjectionResponse>[] = [];
   private containerFlushScheduled = false;
   private documentQueue: QueuedRead<DocumentWriterProjectionResponse>[] = [];
-  private documentFlushScheduled = false;
+  private documentFlushState: DocumentPullBatchFlushState<
+    ReturnType<typeof setTimeout>
+  > = { status: "idle" };
+  private readonly heldDocumentSlots = new Set<object>();
+  private inFlightDocumentBatchedEntries = 0;
 
   constructor(private readonly context: ApiClientContext) {}
+
+  holdDocumentSlot = (): (() => void) => {
+    const token = {};
+    this.heldDocumentSlots.add(token);
+    return () => {
+      if (this.heldDocumentSlots.delete(token)) {
+        this.scheduleDocumentFlushIfReady();
+      }
+    };
+  };
 
   /**
    * Coalesce status-bearing `getContainerWriterProjectionResult` reads (which
@@ -105,24 +126,75 @@ export class WriterProjectionBatchCoalescer {
         singlePath: documentWriterProjection.path(documentId),
         stillCurrent,
       });
-      if (!this.documentFlushScheduled) {
-        this.documentFlushScheduled = true;
-        queueMicrotask(() => {
-          this.documentFlushScheduled = false;
-          void this.flushQueue(
-            this.documentQueue.splice(0),
-            (ids, stillCurrentScope) =>
-              citedDocumentProjectionBatchRead(
-                this.context.runtime,
-                this.context.verifiedManifestCitations,
-                ids,
-                { reportErrors: false, stillCurrent: stillCurrentScope },
-              ),
-            (item) => item.documentId,
-          );
-        });
-      }
+      this.scheduleDocumentFlushIfReady();
     });
+  }
+
+  private scheduleDocumentFlushIfReady(): void {
+    const allSlotsAccountedFor =
+      this.documentQueue.length >= MAX_WRITER_PROJECTION_BATCH_ITEMS ||
+      this.documentQueue.length + this.inFlightDocumentBatchedEntries >=
+        this.heldDocumentSlots.size;
+    this.applyDocumentFlushEvent({
+      allSlotsAccountedFor,
+      queueLength: this.documentQueue.length,
+      type: "reconcile",
+    });
+  }
+
+  private applyDocumentFlushEvent(
+    event: DocumentPullBatchFlushEvent<ReturnType<typeof setTimeout>>,
+  ): void {
+    const { effect, nextState } = transitionDocumentPullBatchFlush(
+      this.documentFlushState,
+      event,
+    );
+    this.documentFlushState = nextState;
+    switch (effect.kind) {
+      case "none":
+        return;
+      case "cancel-timer":
+        clearTimeout(effect.timer);
+        return;
+      case "cancel-timer-and-queue-microtask":
+        clearTimeout(effect.timer);
+        this.enqueueDocumentFlushMicrotask();
+        return;
+      case "queue-microtask":
+        this.enqueueDocumentFlushMicrotask();
+        return;
+      case "arm-timer": {
+        const timer = setTimeout(() => {
+          this.applyDocumentFlushEvent({ type: "timer-fired" });
+          this.drainAndFlushDocuments();
+        }, DOCUMENT_PROJECTION_BATCH_MAX_WAIT_MS);
+        this.applyDocumentFlushEvent({ timer, type: "timer-armed" });
+      }
+    }
+  }
+
+  private enqueueDocumentFlushMicrotask(): void {
+    queueMicrotask(() => {
+      this.applyDocumentFlushEvent({ type: "microtask-fired" });
+      this.drainAndFlushDocuments();
+    });
+  }
+
+  private drainAndFlushDocuments(): void {
+    if (this.documentQueue.length === 0) return;
+    const drained = this.documentQueue.splice(0);
+    void this.flushQueue(
+      drained,
+      (ids, stillCurrentScope) =>
+        citedDocumentProjectionBatchRead(
+          this.context.runtime,
+          this.context.verifiedManifestCitations,
+          ids,
+          { reportErrors: false, stillCurrent: stillCurrentScope },
+        ),
+      (item) => item.documentId,
+      true,
+    );
   }
 
   async queryContainers(
@@ -142,45 +214,49 @@ export class WriterProjectionBatchCoalescer {
     const session = this.context.runtime.responseRequest.sessionSignal?.();
     const isRetired = () =>
       session?.aborted === true || options.stillCurrent?.() === false;
+    const slices: Array<readonly ContainerBatchTarget[]> = [];
     for (
       let start = 0;
       start < targets.length;
       start += MAX_WRITER_PROJECTION_BATCH_ITEMS
     ) {
-      if (isRetired()) break;
-      const slice = targets.slice(
-        start,
-        start + MAX_WRITER_PROJECTION_BATCH_ITEMS,
+      slices.push(
+        targets.slice(start, start + MAX_WRITER_PROJECTION_BATCH_ITEMS),
       );
-      const stamps = new Map(
-        slice.map((t) => [t.id, cache.invalidationStamp(t.id)]),
-      );
-      const docTickBefore = docCache.currentInvalidationTick;
-      const result = await citedContainerProjectionBatchRead(
-        this.context.runtime,
-        this.context.verifiedManifestCitations,
-        {
-          includeMetadataDocument: options.includeMetadataDocument,
-          targets: slice,
-        },
-        {
-          reportErrors: options.reportErrors ?? false,
-          stillCurrent: options.stillCurrent,
-        },
-      );
-      if (isRetired()) continue;
-      if (!result.ok) {
-        await this.fallbackContainerSlice(
-          slice,
-          result,
-          fallbackSingle,
-          isRetired,
-          out,
-        );
-        continue;
-      }
-      this.publishContainerSlice(result.data, stamps, docTickBefore, out);
     }
+    await Promise.all(
+      slices.map(async (slice) => {
+        if (isRetired()) return;
+        const stamps = new Map(
+          slice.map((t) => [t.id, cache.invalidationStamp(t.id)]),
+        );
+        const docTickBefore = docCache.currentInvalidationTick;
+        const result = await citedContainerProjectionBatchRead(
+          this.context.runtime,
+          this.context.verifiedManifestCitations,
+          {
+            includeMetadataDocument: options.includeMetadataDocument,
+            targets: slice,
+          },
+          {
+            reportErrors: options.reportErrors ?? false,
+            stillCurrent: options.stillCurrent,
+          },
+        );
+        if (isRetired()) return;
+        if (!result.ok) {
+          await this.fallbackContainerSlice(
+            slice,
+            result,
+            fallbackSingle,
+            isRetired,
+            out,
+          );
+          return;
+        }
+        this.publishContainerSlice(result.data, stamps, docTickBefore, out);
+      }),
+    );
     return out;
   }
 
@@ -259,6 +335,7 @@ export class WriterProjectionBatchCoalescer {
       stillCurrent: () => boolean,
     ) => Promise<RequestResult<readonly Item[]>>,
     getId: (item: Item) => string,
+    trackDocumentBatch = false,
   ): Promise<void> {
     const active: QueuedRead<T>[] = [];
     for (const entry of drained) {
@@ -285,7 +362,19 @@ export class WriterProjectionBatchCoalescer {
       );
     }
     await Promise.all(
-      chunks.map((chunk) => this.dispatchChunk(chunk, runBatch, getId)),
+      chunks.map(async (chunk) => {
+        if (trackDocumentBatch) {
+          this.inFlightDocumentBatchedEntries += chunk.length;
+        }
+        try {
+          await this.dispatchChunk(chunk, runBatch, getId);
+        } finally {
+          if (trackDocumentBatch) {
+            this.inFlightDocumentBatchedEntries -= chunk.length;
+            this.scheduleDocumentFlushIfReady();
+          }
+        }
+      }),
     );
   }
 

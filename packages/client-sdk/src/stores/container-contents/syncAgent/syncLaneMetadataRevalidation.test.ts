@@ -340,24 +340,25 @@ test("a listing debt queued after the post-read debt check stays queued and requ
     `sync-lane-metadata-post-check-${crypto.randomUUID()}`,
   );
   try {
-    let listCalls = 0;
+    let findCalls = 0;
     const persistence: ContainerContentsPersistence = {
       ...defaultContainerContentsPersistence,
-      listContainerMetadataRevalidations: async (execSql) => {
-        listCalls += 1;
-        const rows =
-          await defaultContainerContentsPersistence.listContainerMetadataRevalidations(
+      findContainerMetadataRevalidation: async (execSql, documentId) => {
+        findCalls += 1;
+        const row =
+          (await defaultContainerContentsPersistence.findContainerMetadataRevalidation?.(
             execSql,
-          );
+            documentId,
+          )) ?? null;
         // Simulate a new listing debt arriving right after the post-pull debt
-        // lookup returns (call 1 = restore, call 2 = owedReadBefore, call 3 = post-pull).
-        if (listCalls === 3) {
+        // lookup returns (call 1 = owedReadBefore, call 2 = post-pull).
+        if (findCalls === 2) {
           await oweContainerMetadataRead(state, {
             advertisedUpdateCount: 4,
             documentId: "metadata-folder",
           });
         }
-        return rows;
+        return row;
       },
       listPendingCreateIntents: async () => [],
       listUnsyncedMoveIntents: async () => [],

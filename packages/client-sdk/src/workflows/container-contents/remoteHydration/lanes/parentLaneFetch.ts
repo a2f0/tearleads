@@ -4,7 +4,10 @@ import {
 } from "@tearleads/validators/request";
 import { ContainerSyncWatermarkRepository } from "../../../../data/persistence/container-contents/containerSyncWatermarkPersistence";
 import { createContainerParentSyncLane } from "../../containerPersistence";
-import { createContainerStateFingerprint } from "../remoteContainers/containerStateFingerprint";
+import {
+  createContainerStateFingerprint,
+  createContainerStructuralStateFingerprint,
+} from "../remoteContainers/containerStateFingerprint";
 import type {
   ContainerParentHydrationLane,
   FetchedContainerParentLaneResult,
@@ -58,6 +61,7 @@ function mapParentLaneBatchResults(input: {
     {
       container: ReturnType<typeof createContainerStateSnapshot>;
       fingerprint: string;
+      structuralFingerprint: string;
     }
   >;
   readonly expectedHydrationTombstones: ReadonlyMap<
@@ -157,6 +161,8 @@ export async function fetchContainerParentLaneBatch(input: {
       {
         container: createContainerStateSnapshot(containerState),
         fingerprint: createContainerStateFingerprint(containerState),
+        structuralFingerprint:
+          createContainerStructuralStateFingerprint(containerState),
       },
     ]),
   );

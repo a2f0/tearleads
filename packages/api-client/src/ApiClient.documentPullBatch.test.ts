@@ -1,10 +1,12 @@
 import { expect } from "bun:test";
 import { documentSyncOperation } from "@tearleads/validators/operation";
 import { MAX_DOCUMENT_PULL_BATCH_ITEMS } from "@tearleads/validators/request";
+import { encodeDocumentWriterProjectionBatch } from "@tearleads/validators/response";
 import { HttpResponse, http } from "msw";
 import {
   createDocumentSyncRequest,
   createDocumentSyncResponse,
+  createDocumentWriterProjectionResponse,
 } from "../test/helpers/apiClientTestFactories";
 import {
   apiBaseUrl,
@@ -416,6 +418,78 @@ testApiClient(
       "opt-renew",
       "opt-retry",
       "opt-signal",
+    ]);
+  },
+);
+
+testApiClient(
+  "holdDocumentPullBatchSlot coalesces staggered document writer-projection reads onto POST /documents/writer-projections/query",
+  async () => {
+    const base = createDocumentWriterProjectionResponse();
+    const orgId =
+      base.authorizingContainerPaths[0]?.organizationId ?? "org-batch";
+    const docFixture = (id: string) => ({
+      ...base,
+      contentKeyBundle: { ...base.contentKeyBundle, documentId: id },
+      documentId: id,
+      documentKekTargets: { ...base.documentKekTargets, documentId: id },
+      documentManifest: {
+        ...base.documentManifest,
+        manifest: { objectId: id, objectKind: "document" },
+        manifestHash: `manifest-${id}`,
+        state: { documentId: id },
+      },
+    });
+    const batchDocIds: string[][] = [];
+    server.use(
+      http.get(`${apiBaseUrl}/documents/:documentId/writer-projection`, () =>
+        HttpResponse.json(
+          { error: "unexpected singular GET" },
+          { status: 500 },
+        ),
+      ),
+      http.post(
+        `${apiBaseUrl}/documents/writer-projections/query`,
+        async ({ request }) => {
+          const body = (await request.json()) as { documentIds: string[] };
+          batchDocIds.push(body.documentIds);
+          return HttpResponse.json(
+            encodeDocumentWriterProjectionBatch({
+              policyEvidenceByOrganization: { [orgId]: base.policyEvidence },
+              results: body.documentIds.map((id) => {
+                const { policyEvidence: _unused, ...projection } =
+                  docFixture(id);
+                return { documentId: id, organizationId: orgId, projection };
+              }),
+            }),
+          );
+        },
+      ),
+    );
+
+    const client = new ApiClient(apiBaseUrl);
+    const releases = Array.from({ length: 3 }, () =>
+      client.holdDocumentPullBatchSlot(),
+    );
+    const results = await Promise.all(
+      ["stagger-doc-1", "stagger-doc-2", "stagger-doc-3"].map(
+        async (id, idx) => {
+          for (let tick = 0; tick <= idx * 2; tick += 1) {
+            await Promise.resolve();
+          }
+          try {
+            return await client.getDocumentWriterProjectionResult(id, {
+              reportErrors: false,
+            });
+          } finally {
+            releases[idx]?.();
+          }
+        },
+      ),
+    );
+    expect(results.every((r) => r.ok)).toBe(true);
+    expect(batchDocIds).toEqual([
+      ["stagger-doc-1", "stagger-doc-2", "stagger-doc-3"],
     ]);
   },
 );

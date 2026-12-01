@@ -31,7 +31,9 @@ import {
   validateKeyingCheckpointsInTransaction,
 } from "./keyingCheckpointAdvancePersistence";
 import {
+  accessManifestObjectKey,
   loadAccessManifestCheckpointRow,
+  loadAccessManifestCheckpointRows,
   loadPrincipalPolicyCheckpointRow,
   loadPrincipalPolicyCheckpointRows,
   principalPolicyKey,
@@ -77,6 +79,29 @@ export class KeyingCheckpointRepository {
       objectId,
     });
     return row ? { objectKind, objectId, organizationId, ...row } : null;
+  }
+
+  async loadAccessManifestCheckpoints(
+    identities: readonly Pick<
+      AccessManifestCheckpoint,
+      "objectKind" | "organizationId" | "objectId"
+    >[],
+  ): Promise<
+    Map<string, Pick<AccessManifestCheckpoint, "epoch" | "manifestHash"> | null>
+  > {
+    if (identities.length === 0) return new Map();
+    await ensureSqlTables(this.execSql, keyingCheckpointTables);
+    const { db } = getClientSQLitePersistenceRuntime(this.execSql);
+    const stored = await loadAccessManifestCheckpointRows(db, identities);
+    const result = new Map<
+      string,
+      Pick<AccessManifestCheckpoint, "epoch" | "manifestHash"> | null
+    >();
+    for (const identity of identities) {
+      const key = accessManifestObjectKey(identity);
+      result.set(key, stored.get(key) ?? null);
+    }
+    return result;
   }
 
   async loadPrincipalPolicyCheckpoint(

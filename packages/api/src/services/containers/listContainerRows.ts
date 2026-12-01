@@ -26,6 +26,7 @@ export interface AccessibleContainerRow {
   discoveryOrder: bigint;
   restorationId: string | null;
   depth: number;
+  hasChildContainers: boolean;
   id: string;
   metadataAccessEpoch?: number;
   metadataAccessStateHash?: string;
@@ -43,6 +44,7 @@ const accessibleContainerRowSchema = z.looseObject({
     .string()
     .regex(/^-?\d+$/u)
     .transform(BigInt),
+  hasChildContainers: z.boolean(),
   id: z.string(),
   restorationId: z
     .string()
@@ -274,6 +276,11 @@ export function accessibleContainersQuery(input: {
       ${textExpression(sql`accessible.organization_id`)} as "organizationId",
       ${textExpression(sql`accessible.parent_id`)} as "parentId",
       ${intExpression(sql`accessible.depth`)} as "depth",
+      exists (
+        select 1
+        from ${containers} child
+        where child.parent_id = accessible.id
+      ) as "hasChildContainers",
       accessible.discovery_order::text as "discoveryOrder",
       (select encode(sha256(convert_to(loss.id::text || '/' || loss.discovery_order::text, 'UTF8')), 'hex')
         from ${containerSyncTombstones} loss

@@ -69,9 +69,9 @@ test("a settling metadata mutation reads the structural intents once", async () 
       results.push(result);
     });
     expect(results).toMatchObject([{ committed: true }]);
-    // The settled queue and the structural intent read share one read (was
-    // one more).
-    expect(statements).toBe(13);
+    // The container + metadata + checkpoint read is one joined statement, and
+    // the settled queue and structural intent read share one read.
+    expect(statements).toBe(12);
   } finally {
     close();
   }
