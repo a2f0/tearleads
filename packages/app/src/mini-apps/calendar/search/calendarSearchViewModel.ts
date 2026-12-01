@@ -109,7 +109,13 @@ export function groupCalendarSearchMatchesByDate(
 ): CalendarSearchDateGroup[] {
   const byDate = new Map<string, ResolvedCalendarSearchMatch[]>();
   for (const match of matches) {
-    const dateIso = match.occurrence.occurrenceDate;
+    const { endDate, occurrenceDate } = match.occurrence;
+    // An in-progress multi-day event (started before today, ending today or
+    // later) belongs under today in the upcoming section rather than past.
+    const dateIso =
+      occurrenceDate < todayIso && endDate >= todayIso
+        ? todayIso
+        : occurrenceDate;
     const list = byDate.get(dateIso) ?? [];
     list.push(match);
     byDate.set(dateIso, list);

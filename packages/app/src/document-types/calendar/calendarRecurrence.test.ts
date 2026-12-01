@@ -270,6 +270,21 @@ describe("resolveRepresentativeOccurrence", () => {
     ).toBe("2024-06-13");
   });
 
+  test("returns the active in-progress occurrence for a multi-day recurring series", () => {
+    const weeklySprint = makeItem({
+      endDate: "2026-06-16",
+      repeat: "weekly",
+      startDate: "2026-06-14",
+    });
+    const resolved = resolveRepresentativeOccurrence(
+      weeklySprint,
+      "2026-06-15",
+      "sprint",
+    );
+    expect(resolved.occurrenceDate).toBe("2026-06-14");
+    expect(resolved.endDate).toBe("2026-06-16");
+  });
+
   test("falls back cleanly to item.startDate when every candidate occurrence is excluded by exdates", () => {
     const fullyExcluded = makeItem({
       endDate: "2026-06-01",

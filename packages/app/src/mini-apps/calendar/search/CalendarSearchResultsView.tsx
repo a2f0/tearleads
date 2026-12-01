@@ -13,7 +13,6 @@ import {
   formatCalendarSearchDate,
   type ResolvedCalendarSearchMatch,
 } from "./calendarSearchViewModel";
-import "./CalendarSearch.css";
 
 const RESULT_BUTTON_SELECTOR = "[data-keyboard-item-key]:not(:disabled)";
 
@@ -39,11 +38,17 @@ function formatSummaryLabel(params: {
   ) {
     return CALENDAR_LABELS.searchSearching;
   }
+  if (
+    searchState.status === "error" &&
+    displayed.displayedTotalCount === null
+  ) {
+    return "";
+  }
   if (displayed.totalCount === 0) {
     return CALENDAR_LABELS.searchNoMatches;
   }
   if (displayed.totalCount > displayed.items.length) {
-    return `Showing ${displayed.items.length} of ${displayed.totalCount} matches`;
+    return `Showing top ${displayed.items.length} of ${displayed.totalCount} matches`;
   }
   return displayed.totalCount === 1
     ? "1 match"
@@ -218,6 +223,7 @@ function CalendarSearchDateGroupsList(params: {
 
 function CalendarSearchResultsBody(params: {
   readonly dateGroups: ReadonlyArray<CalendarSearchDateGroup>;
+  readonly isErrorWithoutResults: boolean;
   readonly isInitialLoad: boolean;
   readonly onRowKeyDown: (event: KeyboardEvent<HTMLButtonElement>) => void;
   readonly onSelectMatch: (match: ResolvedCalendarSearchMatch) => void;
@@ -228,6 +234,7 @@ function CalendarSearchResultsBody(params: {
 }) {
   const {
     dateGroups,
+    isErrorWithoutResults,
     isInitialLoad,
     onRowKeyDown,
     onSelectMatch,
@@ -241,6 +248,9 @@ function CalendarSearchResultsBody(params: {
     return (
       <p className="calendar-agenda-empty">{CALENDAR_LABELS.searchSearching}</p>
     );
+  }
+  if (isErrorWithoutResults) {
+    return null;
   }
   if (resolvedMatches.length === 0) {
     return (
@@ -308,9 +318,9 @@ export function CalendarSearchResultsView(params: {
   const isPendingDebounce = query.trim() !== effectiveQuery.trim();
   const isInitialLoad =
     resolvedMatches.length === 0 &&
-    (searchState.status === "searching" ||
-      searchState.status === "idle" ||
-      isPendingDebounce);
+    (searchState.status === "searching" || isPendingDebounce);
+  const isErrorWithoutResults =
+    resolvedMatches.length === 0 && searchState.status === "error";
   const handleRowKeyDown = useSearchResultRowKeyDown(
     resultsContainerRef,
     onFocusSearch,
@@ -371,6 +381,7 @@ export function CalendarSearchResultsView(params: {
       <div className="calendar-search-body">
         <CalendarSearchResultsBody
           dateGroups={dateGroups}
+          isErrorWithoutResults={isErrorWithoutResults}
           isInitialLoad={isInitialLoad}
           onRowKeyDown={handleRowKeyDown}
           onSelectMatch={onSelectMatch}

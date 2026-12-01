@@ -263,6 +263,37 @@ describe("searchLocalCalendarItems filters and lifecycle", () => {
         "cal-work",
       ]);
 
+      // Restricting by sourceLocalIds narrows matches to those exact sources.
+      const bySource = await searchLocalCalendarItems({
+        documentKinds: ["calendar", "passport", "contact"],
+        execSql,
+        query: "Canada",
+        scope: { kind: "global", trashContainerIds: ["trash-personal"] },
+        sourceLocalIds: ["doc-passport"],
+      });
+      expect(bySource.items.map((item) => item.localId)).toEqual([
+        "doc-passport",
+      ]);
+
+      // Empty categories or empty sourceLocalIds returns empty immediately.
+      const emptyCategories = await searchLocalCalendarItems({
+        categories: [],
+        execSql,
+        query: "Canada",
+        scope: { kind: "global", trashContainerIds: ["trash-personal"] },
+      });
+      expect(emptyCategories.items).toEqual([]);
+      expect(emptyCategories.totalCount).toBe(0);
+
+      const emptySources = await searchLocalCalendarItems({
+        execSql,
+        query: "Canada",
+        scope: { kind: "global", trashContainerIds: ["trash-personal"] },
+        sourceLocalIds: [],
+      });
+      expect(emptySources.items).toEqual([]);
+      expect(emptySources.totalCount).toBe(0);
+
       // Updating a calendar document updates FTS entries cleanly (old terms gone, new terms found).
       const existingWork = await sqlDocumentsPersistence.loadDocument(
         execSql,

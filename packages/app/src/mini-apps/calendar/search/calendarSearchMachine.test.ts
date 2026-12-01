@@ -202,5 +202,26 @@ describe("groupCalendarSearchMatchesByDate", () => {
       "Morning Sync",
       "Afternoon Sync",
     ]);
+
+    // An in-progress multi-day event (started before today, ends tomorrow)
+    // is grouped under today (not muted as past).
+    const ongoing = resolveCalendarSearchMatches({
+      calendarColorByLocalId: new Map([["cal-1", "blue"]]),
+      items: [
+        makeSearchRow({
+          allDay: true,
+          endDate: "2026-06-16",
+          itemKey: "event:ongoing",
+          startDate: "2026-06-14",
+          title: "Ongoing Conference",
+        }),
+      ],
+      todayIso,
+    });
+    const ongoingGroups = groupCalendarSearchMatchesByDate(ongoing, todayIso);
+    expect(ongoingGroups).toHaveLength(1);
+    expect(ongoingGroups[0]?.dateIso).toBe(todayIso);
+    expect(ongoingGroups[0]?.isToday).toBe(true);
+    expect(ongoingGroups[0]?.isPast).toBe(false);
   });
 });

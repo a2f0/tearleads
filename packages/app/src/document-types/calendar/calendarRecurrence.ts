@@ -342,6 +342,7 @@ function clampedInitialStep(
 }
 
 function findNextOccurrenceOnOrAfter(params: {
+  readonly durationDays: number;
   readonly exdateSet: ReadonlySet<string>;
   readonly interval: number;
   readonly repeat: Exclude<DocumentCalendarRecurrence, "">;
@@ -349,12 +350,21 @@ function findNextOccurrenceOnOrAfter(params: {
   readonly startDate: string;
   readonly todayIso: string;
 }): string | null {
-  const { exdateSet, interval, repeat, repeatUntil, startDate, todayIso } =
-    params;
-  if (repeatUntil !== null && repeatUntil < todayIso) {
+  const {
+    durationDays,
+    exdateSet,
+    interval,
+    repeat,
+    repeatUntil,
+    startDate,
+    todayIso,
+  } = params;
+  const earliestStart =
+    durationDays > 0 ? addDaysIso(todayIso, -durationDays) : todayIso;
+  if (repeatUntil !== null && repeatUntil < earliestStart) {
     return null;
   }
-  let step = clampedInitialStep(startDate, todayIso, repeat, interval);
+  let step = clampedInitialStep(startDate, earliestStart, repeat, interval);
   const maxSteps = exdateSet.size + 32;
   for (let guard = 0; guard < maxSteps; guard += 1) {
     const occStart = nextCandidateStart(startDate, repeat, interval, step);
@@ -362,7 +372,9 @@ function findNextOccurrenceOnOrAfter(params: {
     if (repeatUntil !== null && occStart > repeatUntil) {
       return null;
     }
-    if (occStart < todayIso) {
+    const occEnd =
+      durationDays > 0 ? addDaysIso(occStart, durationDays) : occStart;
+    if (occEnd < todayIso) {
       continue;
     }
     if (!exdateSet.has(occStart)) {
@@ -440,6 +452,7 @@ export function resolveRepresentativeOccurrence<
       : null;
 
   const upcoming = findNextOccurrenceOnOrAfter({
+    durationDays,
     exdateSet,
     interval,
     repeat: item.repeat,

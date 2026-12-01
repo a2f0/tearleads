@@ -443,7 +443,7 @@ function CalendarContent() {
     focusSearch: search.focusSearch,
     goToday,
     hasWritableCalendar,
-    isSearchActive: search.query.length > 0,
+    isSearchActive: search.isSearchActive,
     modalStatus: modal.status,
     setView,
   });
