@@ -30,6 +30,7 @@ async function runMetricsScript(
       "scripts/deploy/deployProductionMetrics.sh",
       "terraform/scripts/destroy-stack.sh",
       "terraform/scripts/teardownGuard.sh",
+      "terraform/scripts/workerTeardown.sh",
       "terraform/scripts/run-metrics-stack.sh",
       "terraform/stacks/staging/metrics",
       "terraform/stacks/prod/metrics",

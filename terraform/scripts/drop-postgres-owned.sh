@@ -25,6 +25,13 @@ validate_tf_state_env
 umask 077
 CONNECTION_FILE="$(mktemp "${TMPDIR:-/tmp}/tearleads-$TIER-postgres-XXXXXX")"
 trap 'rm -f "$CONNECTION_FILE"' EXIT
+# A teardown rerun after the stack was destroyed finds no database, and no
+# api_connection output to read; there is nothing left to drop.
+"$REPO_ROOT/terraform/scripts/run-postgres-stack.sh" "$TIER" output -json >"$CONNECTION_FILE"
+if jq -e '. == {}' "$CONNECTION_FILE" >/dev/null; then
+  echo "The $TIER postgres stack has no outputs; there is no database whose objects need dropping."
+  exit 0
+fi
 "$REPO_ROOT/terraform/scripts/run-postgres-stack.sh" "$TIER" output -json api_connection >"$CONNECTION_FILE"
 
 read_connection() {

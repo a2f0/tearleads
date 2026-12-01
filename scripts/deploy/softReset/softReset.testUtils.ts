@@ -51,6 +51,7 @@ export function fixture(tier: "prod" | "staging" = "prod") {
     "aws",
     "psql",
     "curl",
+    "dig",
     "jq",
     "python3",
   ]) {

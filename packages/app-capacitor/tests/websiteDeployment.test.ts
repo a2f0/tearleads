@@ -26,6 +26,7 @@ async function runWebsite(
       "packages/website/scripts/destroyWebsite.sh",
       "terraform/scripts/destroy-stack.sh",
       "terraform/scripts/teardownGuard.sh",
+      "terraform/scripts/workerTeardown.sh",
       "terraform/scripts/run-website-stack.sh",
       "terraform/scripts/run-continuity-stack.sh",
       "terraform/stacks/staging/website",
