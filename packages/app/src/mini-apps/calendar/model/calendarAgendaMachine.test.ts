@@ -1,12 +1,12 @@
 import { describe, expect, test } from "bun:test";
 import { diffDaysIso } from "../../../document-types/calendar/calendarRecurrence";
-import { resolveEffectiveRenderRange } from "../hooks/useCalendarController";
 import {
   AGENDA_MAX_EMPTY_AUTO_STEPS,
   AGENDA_MAX_WINDOW_DAYS,
   createInitialCalendarAgendaState,
   extendAgendaRange,
   resolveAgendaJumpDayIso,
+  resolveEffectiveRenderRange,
   transitionCalendarAgendaState,
 } from "./calendarAgendaMachine";
 
@@ -22,7 +22,6 @@ describe("calendarAgendaMachine", () => {
       targetDate: "2026-12-01",
     });
 
-    // Scroll events and stale jumpIds are ignored while jumping.
     expect(
       transitionCalendarAgendaState(initial, {
         dateIso: "2026-12-10",
@@ -57,7 +56,7 @@ describe("calendarAgendaMachine", () => {
     });
   });
 
-  test("tracks visible day, steps from live state.anchorDate, and reuses loaded range on nearby navigate", () => {
+  test("tracks visible day, steps, enters agenda from current anchor, and reuses comfort window", () => {
     let state = transitionCalendarAgendaState(
       createInitialCalendarAgendaState("2026-12-01"),
       { jumpId: 1, type: "jump-settled" },
@@ -76,6 +75,18 @@ describe("calendarAgendaMachine", () => {
     });
     expect(state.anchorDate).toBe("2027-01-05");
 
+    const reentered = transitionCalendarAgendaState(state, {
+      type: "enter-agenda",
+    });
+    expect(reentered).toEqual({
+      anchorDate: "2027-01-05",
+      jumpId: 2,
+      rangeEnd: "2027-03-31",
+      rangeStart: "2026-09-02",
+      status: "jumping",
+      targetDate: "2027-01-05",
+    });
+
     const stepped = transitionCalendarAgendaState(state, {
       delta: 1,
       type: "step",
@@ -84,21 +95,6 @@ describe("calendarAgendaMachine", () => {
     expect(stepped.anchorDate).toBe("2027-02-05");
     expect(stepped.status).toBe("jumping");
 
-    // Navigating back to Today within the comfort window preserves [rangeStart, rangeEnd].
-    const nearbyJump = transitionCalendarAgendaState(state, {
-      targetDate: "2026-12-01",
-      type: "navigate",
-    });
-    expect(nearbyJump).toEqual({
-      anchorDate: "2026-12-01",
-      jumpId: 2,
-      rangeEnd: "2027-03-31",
-      rangeStart: "2026-09-02",
-      status: "jumping",
-      targetDate: "2026-12-01",
-    });
-
-    // Navigating outside the loaded window re-centers [rangeStart, rangeEnd].
     const distantJump = transitionCalendarAgendaState(state, {
       targetDate: "2028-06-15",
       type: "navigate",
@@ -113,7 +109,7 @@ describe("calendarAgendaMachine", () => {
     });
   });
 
-  test("extends backward and forward, ignores duplicate reach-edge while extending, and slides window past max span", () => {
+  test("extends backward and forward and enforces AGENDA_MAX_WINDOW_DAYS strictly even across sparse years", () => {
     let state = transitionCalendarAgendaState(
       createInitialCalendarAgendaState("2026-12-01"),
       { jumpId: 1, type: "jump-settled" },
@@ -137,16 +133,6 @@ describe("calendarAgendaMachine", () => {
         type: "reach-edge",
       }),
     ).toBe(state);
-    expect(
-      transitionCalendarAgendaState(state, {
-        firstRenderedDay: "2026-08-01",
-        lastRenderedDay: "2026-12-10",
-        rangeEnd: "2027-01-01",
-        rangeStart: "2026-01-01",
-        stillAtEdge: false,
-        type: "extension-settled",
-      }),
-    ).toBe(state);
 
     state = transitionCalendarAgendaState(state, {
       firstRenderedDay: "2026-08-10",
@@ -158,20 +144,32 @@ describe("calendarAgendaMachine", () => {
     });
     expect(state.status).toBe("browsing");
 
-    state = transitionCalendarAgendaState(state, {
-      direction: "backward",
-      firstRenderedDay: "2026-08-10",
-      lastRenderedDay: "2026-12-10",
-      type: "reach-edge",
-    });
-    expect(state.status).toBe("extending");
-    expect(diffDaysIso(state.rangeStart, state.rangeEnd)).toBeLessThanOrEqual(
-      AGENDA_MAX_WINDOW_DAYS,
-    );
-    expect(state.rangeEnd >= state.anchorDate).toBe(true);
+    // Repeated forward extensions across sparse years never exceed 366 days,
+    // clamping anchorDate inside the active window when old months slide off.
+    for (let gesture = 0; gesture < 4; gesture += 1) {
+      state = transitionCalendarAgendaState(state, {
+        direction: "forward",
+        firstRenderedDay: "2026-08-10",
+        lastRenderedDay: "2026-12-10",
+        type: "reach-edge",
+      });
+      expect(diffDaysIso(state.rangeStart, state.rangeEnd)).toBeLessThanOrEqual(
+        AGENDA_MAX_WINDOW_DAYS,
+      );
+      expect(state.anchorDate >= state.rangeStart).toBe(true);
+      expect(state.anchorDate <= state.rangeEnd).toBe(true);
+      state = transitionCalendarAgendaState(state, {
+        firstRenderedDay: "2026-08-10",
+        lastRenderedDay: "2026-12-10",
+        rangeEnd: state.rangeEnd,
+        rangeStart: state.rangeStart,
+        stillAtEdge: false,
+        type: "extension-settled",
+      });
+    }
   });
 
-  test("auto-steps across empty chunks up to AGENDA_MAX_EMPTY_AUTO_STEPS per gesture, then allows another user scroll", () => {
+  test("auto-steps across empty chunks up to AGENDA_MAX_EMPTY_AUTO_STEPS per gesture", () => {
     let state = transitionCalendarAgendaState(
       createInitialCalendarAgendaState("2026-12-01"),
       { jumpId: 1, type: "jump-settled" },
@@ -195,9 +193,11 @@ describe("calendarAgendaMachine", () => {
         type: "extension-settled",
       });
       expect(state.status).toBe("extending");
+      expect(diffDaysIso(state.rangeStart, state.rangeEnd)).toBeLessThanOrEqual(
+        AGENDA_MAX_WINDOW_DAYS,
+      );
     }
 
-    // Final empty auto-step settles cleanly into browsing without infinite looping.
     state = transitionCalendarAgendaState(state, {
       firstRenderedDay: "2026-12-01",
       lastRenderedDay: "2026-12-01",
@@ -207,51 +207,66 @@ describe("calendarAgendaMachine", () => {
       type: "extension-settled",
     });
     expect(state.status).toBe("browsing");
+  });
 
-    // Subsequent user scroll toward the same edge can still extend further.
-    const nextGesture = transitionCalendarAgendaState(state, {
+  test("rolls range back to fallbackRange on query-failed and resolves effective render ranges", () => {
+    const initial = createInitialCalendarAgendaState("2026-12-01");
+    const browsing = transitionCalendarAgendaState(initial, {
+      jumpId: 1,
+      type: "jump-settled",
+    });
+    const loaded = {
+      rangeEnd: browsing.rangeEnd,
+      rangeStart: browsing.rangeStart,
+    };
+    const extending = transitionCalendarAgendaState(browsing, {
       direction: "forward",
       firstRenderedDay: "2026-12-01",
       lastRenderedDay: "2026-12-01",
       type: "reach-edge",
     });
-    expect(nextGesture.status).toBe("extending");
-    expect(nextGesture.rangeEnd > state.rangeEnd).toBe(true);
-  });
 
-  test("recovers on query-failed, preserves anchorDate when sliding, and resolves effective render ranges", () => {
-    const jumping = createInitialCalendarAgendaState("2026-12-01");
+    // Stale query-failed for another range is ignored.
     expect(
-      transitionCalendarAgendaState(jumping, {
+      transitionCalendarAgendaState(extending, {
+        fallbackRange: loaded,
         rangeEnd: "2026-12-31",
         rangeStart: "2026-12-01",
         type: "query-failed",
       }),
-    ).toBe(jumping);
+    ).toBe(extending);
 
-    const recovered = transitionCalendarAgendaState(jumping, {
-      rangeEnd: jumping.rangeEnd,
-      rangeStart: jumping.rangeStart,
+    // Failed extension rolls rangeStart/rangeEnd back to loaded fallbackRange.
+    const rolledBack = transitionCalendarAgendaState(extending, {
+      fallbackRange: loaded,
+      rangeEnd: extending.rangeEnd,
+      rangeStart: extending.rangeStart,
       type: "query-failed",
     });
-    expect(recovered.status).toBe("browsing");
+    expect(rolledBack).toEqual({
+      anchorDate: "2026-12-01",
+      jumpId: 1,
+      rangeEnd: loaded.rangeEnd,
+      rangeStart: loaded.rangeStart,
+      status: "browsing",
+    });
 
     const slid = extendAgendaRange({
       direction: "forward",
-      preserveDate: "2026-01-05",
       rangeEnd: "2027-01-01",
       rangeStart: "2026-01-01",
     });
-    expect(slid.rangeStart).toBe("2026-01-05");
+    expect(diffDaysIso(slid.rangeStart, slid.rangeEnd)).toBe(
+      AGENDA_MAX_WINDOW_DAYS,
+    );
 
-    // resolveEffectiveRenderRange covers non-agenda, extending, jumping, and browsing.
     const requested = { rangeEnd: "2027-03-31", rangeStart: "2026-09-02" };
     const prevLoaded = { rangeEnd: "2026-12-31", rangeStart: "2026-12-01" };
     const disjointLoaded = { rangeEnd: "2025-02-01", rangeStart: "2025-01-01" };
 
     expect(
       resolveEffectiveRenderRange({
-        agendaState: jumping,
+        agendaState: initial,
         loadedRange: prevLoaded,
         requestedRange: requested,
         view: "month",
@@ -259,7 +274,7 @@ describe("calendarAgendaMachine", () => {
     ).toBe(requested);
     expect(
       resolveEffectiveRenderRange({
-        agendaState: jumping,
+        agendaState: initial,
         loadedRange: prevLoaded,
         requestedRange: requested,
         view: "agenda",
@@ -267,19 +282,12 @@ describe("calendarAgendaMachine", () => {
     ).toBe(prevLoaded);
     expect(
       resolveEffectiveRenderRange({
-        agendaState: jumping,
+        agendaState: initial,
         loadedRange: disjointLoaded,
         requestedRange: requested,
         view: "agenda",
       }),
     ).toBe(requested);
-
-    const extending = transitionCalendarAgendaState(recovered, {
-      direction: "backward",
-      firstRenderedDay: "2026-12-01",
-      lastRenderedDay: "2026-12-01",
-      type: "reach-edge",
-    });
     expect(
       resolveEffectiveRenderRange({
         agendaState: extending,
@@ -290,7 +298,7 @@ describe("calendarAgendaMachine", () => {
     ).toBe(prevLoaded);
     expect(
       resolveEffectiveRenderRange({
-        agendaState: recovered,
+        agendaState: rolledBack,
         loadedRange: requested,
         requestedRange: requested,
         view: "agenda",

@@ -1,4 +1,5 @@
 import {
+  type WheelEvent as ReactWheelEvent,
   type RefCallback,
   type RefObject,
   useCallback,
@@ -50,6 +51,37 @@ function rangeMatchesState(
   );
 }
 
+function pinAgendaTargetDay(params: {
+  readonly agendaDays: ReadonlyArray<CalendarAgendaDayGroup>;
+  readonly daysEl: HTMLElement;
+  readonly frame: HTMLElement;
+  readonly hasLayout: boolean;
+  readonly refs: AgendaScrollRefs;
+  readonly targetDate: string;
+  readonly topRunwayPx: number;
+}): void {
+  const {
+    agendaDays,
+    daysEl,
+    frame,
+    hasLayout,
+    refs,
+    targetDate,
+    topRunwayPx,
+  } = params;
+  const jumpDayIso = resolveAgendaJumpDayIso(agendaDays, targetDate);
+  const section = jumpDayIso
+    ? daysEl.querySelector<HTMLElement>(`[data-agenda-day="${jumpDayIso}"]`)
+    : null;
+  const targetScrollTop =
+    section && hasLayout ? section.offsetTop : topRunwayPx;
+  applyProgrammaticScrollTop(frame, targetScrollTop, refs);
+  refs.anchorSnapshotRef.current = measureAgendaScrollPosition(
+    frame,
+    daysEl,
+  ).anchor;
+}
+
 function restoreMeasuredAnchor(
   frame: HTMLElement,
   daysEl: HTMLElement,
@@ -99,17 +131,16 @@ function settleAgendaJump(params: {
   if (frame.clientHeight > 0 && viewportHeight === 0) {
     return;
   }
-  const jumpDayIso = resolveAgendaJumpDayIso(agendaDays, state.targetDate);
-  const section = jumpDayIso
-    ? daysEl.querySelector<HTMLElement>(`[data-agenda-day="${jumpDayIso}"]`)
-    : null;
-  const targetScrollTop =
-    section && hasLayout ? section.offsetTop : topRunwayPx;
-  applyProgrammaticScrollTop(frame, targetScrollTop, refs);
-  refs.anchorSnapshotRef.current = measureAgendaScrollPosition(
-    frame,
+  pinAgendaTargetDay({
+    agendaDays,
     daysEl,
-  ).anchor;
+    frame,
+    hasLayout,
+    refs,
+    targetDate: state.targetDate,
+    topRunwayPx,
+  });
+  refs.pendingLayoutJumpTargetRef.current = hasLayout ? null : state.targetDate;
   dispatchAgenda({ jumpId: state.jumpId, type: "jump-settled" });
 }
 
@@ -170,6 +201,35 @@ function settleAgendaExtension(params: {
   });
 }
 
+function reconcileBrowsingLayout(params: {
+  readonly agendaDays: ReadonlyArray<CalendarAgendaDayGroup>;
+  readonly daysEl: HTMLElement;
+  readonly frame: HTMLElement;
+  readonly hasLayout: boolean;
+  readonly refs: AgendaScrollRefs;
+  readonly topRunwayPx: number;
+}): void {
+  const { agendaDays, daysEl, frame, hasLayout, refs, topRunwayPx } = params;
+  if (!hasLayout) {
+    return;
+  }
+  const deferredTarget = refs.pendingLayoutJumpTargetRef.current;
+  if (deferredTarget !== null) {
+    refs.pendingLayoutJumpTargetRef.current = null;
+    pinAgendaTargetDay({
+      agendaDays,
+      daysEl,
+      frame,
+      hasLayout: true,
+      refs,
+      targetDate: deferredTarget,
+      topRunwayPx,
+    });
+    return;
+  }
+  restoreMeasuredAnchor(frame, daysEl, refs);
+}
+
 function reconcileAgendaLayoutEffect(params: {
   readonly agendaDays: ReadonlyArray<CalendarAgendaDayGroup>;
   readonly daysEl: HTMLElement | null;
@@ -193,34 +253,17 @@ function reconcileAgendaLayoutEffect(params: {
   }
   const { dispatchAgenda, loadedRange, queryFailedRange, queryStatus, state } =
     infinite;
-  if (
-    queryStatus === "error" &&
-    state.status !== "browsing" &&
-    rangeMatchesState(queryFailedRange, state)
-  ) {
-    dispatchAgenda({
-      rangeEnd: state.rangeEnd,
-      rangeStart: state.rangeStart,
-      type: "query-failed",
-    });
-    return;
-  }
-  if (
-    queryStatus !== "ready" ||
-    !rangeMatchesState(loadedRange, state) ||
-    !frame ||
-    !daysEl
-  ) {
-    return;
-  }
-  const hasLayout = hasMeasuredAgendaLayout(frame, daysEl);
-  if (state.status === "jumping") {
+  const loadedMatches = rangeMatchesState(loadedRange, state);
+
+  // Settle an in-range jump against already-loaded data even if an earlier
+  // out-of-range extension failed.
+  if (state.status === "jumping" && loadedMatches && frame && daysEl) {
     settleAgendaJump({
       agendaDays,
       daysEl,
       dispatchAgenda,
       frame,
-      hasLayout,
+      hasLayout: hasMeasuredAgendaLayout(frame, daysEl),
       refs,
       state,
       topRunwayPx,
@@ -228,6 +271,24 @@ function reconcileAgendaLayoutEffect(params: {
     });
     return;
   }
+
+  if (
+    queryStatus === "error" &&
+    state.status !== "browsing" &&
+    rangeMatchesState(queryFailedRange, state)
+  ) {
+    dispatchAgenda({
+      fallbackRange: loadedRange,
+      rangeEnd: state.rangeEnd,
+      rangeStart: state.rangeStart,
+      type: "query-failed",
+    });
+    return;
+  }
+  if (queryStatus !== "ready" || !loadedMatches || !frame || !daysEl) {
+    return;
+  }
+  const hasLayout = hasMeasuredAgendaLayout(frame, daysEl);
   if (state.status === "extending") {
     settleAgendaExtension({
       agendaDays,
@@ -241,8 +302,15 @@ function reconcileAgendaLayoutEffect(params: {
     });
     return;
   }
-  if (hasLayout) {
-    restoreMeasuredAnchor(frame, daysEl, refs);
+  if (state.status === "browsing") {
+    reconcileBrowsingLayout({
+      agendaDays,
+      daysEl,
+      frame,
+      hasLayout,
+      refs,
+      topRunwayPx,
+    });
   }
 }
 
@@ -264,6 +332,7 @@ function processAgendaUserScroll(params: {
   }
   const delta = currentScrollTop - refs.lastScrollTopRef.current;
   refs.lastScrollTopRef.current = currentScrollTop;
+  refs.pendingLayoutJumpTargetRef.current = null;
   const measured = daysEl
     ? measureAgendaScrollPosition(frame, daysEl)
     : { anchor: null, topVisibleDay: null };
@@ -305,6 +374,35 @@ function processAgendaUserScroll(params: {
   }
 }
 
+function processBoundaryWheel(params: {
+  readonly agendaDays: ReadonlyArray<CalendarAgendaDayGroup>;
+  readonly deltaY: number;
+  readonly frame: HTMLElement | null;
+  readonly infinite: CalendarAgendaInfiniteBinding | undefined;
+}): void {
+  const { agendaDays, deltaY, frame, infinite } = params;
+  if (
+    !infinite ||
+    !frame ||
+    deltaY === 0 ||
+    infinite.state.status !== "browsing"
+  ) {
+    return;
+  }
+  const atTop = deltaY < 0 && frame.scrollTop <= 0;
+  const maxScrollTop = Math.max(0, frame.scrollHeight - frame.clientHeight);
+  const atBottom = deltaY > 0 && frame.scrollTop >= maxScrollTop - 1;
+  if (!atTop && !atBottom) {
+    return;
+  }
+  infinite.dispatchAgenda({
+    direction: atTop ? "backward" : "forward",
+    firstRenderedDay: agendaDays[0]?.dateIso ?? null,
+    lastRenderedDay: agendaDays.at(-1)?.dateIso ?? null,
+    type: "reach-edge",
+  });
+}
+
 export function useCalendarAgendaScroll(params: {
   readonly agendaDays: ReadonlyArray<CalendarAgendaDayGroup>;
   readonly infinite: CalendarAgendaInfiniteBinding | undefined;
@@ -313,16 +411,23 @@ export function useCalendarAgendaScroll(params: {
   readonly daysRef: RefObject<HTMLDivElement | null>;
   readonly frameRef: RefCallback<HTMLElement>;
   readonly onScroll: (() => void) | undefined;
+  readonly onWheel: ((event: ReactWheelEvent<HTMLElement>) => void) | undefined;
   readonly topRunwayPx: number;
 } {
   const { agendaDays, infinite } = params;
   const { frame, frameRef, viewportHeight } = useMiniAppFrameBox<HTMLElement>();
   const daysRef = useRef<HTMLDivElement | null>(null);
   const lastScrollTopRef = useRef(0);
+  const pendingLayoutJumpTargetRef = useRef<string | null>(null);
   const programmaticScrollTopRef = useRef<number | null>(null);
   const anchorSnapshotRef = useRef<AgendaViewportAnchor | null>(null);
   const refs = useMemo<AgendaScrollRefs>(
-    () => ({ anchorSnapshotRef, lastScrollTopRef, programmaticScrollTopRef }),
+    () => ({
+      anchorSnapshotRef,
+      lastScrollTopRef,
+      pendingLayoutJumpTargetRef,
+      programmaticScrollTopRef,
+    }),
     [],
   );
 
@@ -357,11 +462,24 @@ export function useCalendarAgendaScroll(params: {
     });
   }, [agendaDays, frame, infinite, refs, topRunwayPx]);
 
+  const handleWheel = useCallback(
+    (event: ReactWheelEvent<HTMLElement>) => {
+      processBoundaryWheel({
+        agendaDays,
+        deltaY: event.deltaY,
+        frame,
+        infinite,
+      });
+    },
+    [agendaDays, frame, infinite],
+  );
+
   return {
     bottomRunwayPx,
     daysRef,
     frameRef,
     onScroll: infinite ? handleScroll : undefined,
+    onWheel: infinite ? handleWheel : undefined,
     topRunwayPx,
   };
 }

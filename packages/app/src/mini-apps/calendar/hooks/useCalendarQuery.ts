@@ -97,11 +97,7 @@ function runCalendarRangeQuery(input: {
       });
     })
     .catch((error) => {
-      if (isCancelled()) return;
-      if (isDatabaseUnavailableError(error)) {
-        dispatchQuery({ requestId, type: "reset" });
-        return;
-      }
+      if (isCancelled() || isDatabaseUnavailableError(error)) return;
       logError("Calendar: failed to query calendar data.", error);
       dispatchQuery({
         message: unknownErrorMessage(error),
@@ -140,6 +136,7 @@ export function useCalendarDataQuery(params: CalendarDataQueryParams) {
   const lastScopeRef = useRef(domainScope);
 
   useEffect(() => {
+    // Re-run whenever persisted document projections or error retries bump the revision.
     void refreshRevision;
     let cancelled = false;
     const scopeChanged = lastScopeRef.current !== domainScope;

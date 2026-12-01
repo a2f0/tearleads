@@ -134,7 +134,7 @@ export function CalendarAgendaView(params: {
       }),
     [entriesByDay, rangeEnd, rangeStart, todayIso],
   );
-  const { bottomRunwayPx, daysRef, frameRef, onScroll, topRunwayPx } =
+  const { bottomRunwayPx, daysRef, frameRef, onScroll, onWheel, topRunwayPx } =
     useCalendarAgendaScroll({
       agendaDays,
       infinite,
@@ -149,6 +149,7 @@ export function CalendarAgendaView(params: {
         handleDelegatedCalendarDateContextMenu(event, onDateContextMenu)
       }
       onScroll={onScroll}
+      onWheel={onWheel}
       ref={frameRef}
     >
       {topRunwayPx > 0 ? (

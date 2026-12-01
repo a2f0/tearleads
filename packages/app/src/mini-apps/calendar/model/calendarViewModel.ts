@@ -8,16 +8,11 @@ import {
   startOfMonthIso,
   startOfWeekIso,
 } from "../../../document-types/calendar/calendarRecurrence";
-import {
-  computeInitialAgendaRange,
-  stepCalendarAnchorDate,
-} from "./calendarAgendaMachine";
+import { computeInitialAgendaRange } from "./calendarAgendaMachine";
 import type {
   CalendarViewMode,
   CalendarWeekStart,
 } from "./calendarPreferences";
-
-export { stepCalendarAnchorDate };
 
 export interface CalendarVisibleRange {
   readonly rangeEnd: string;

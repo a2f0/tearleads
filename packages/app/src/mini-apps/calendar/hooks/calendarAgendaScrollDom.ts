@@ -14,6 +14,7 @@ export interface AgendaViewportAnchor {
 export interface AgendaScrollRefs {
   readonly anchorSnapshotRef: MutableRefObject<AgendaViewportAnchor | null>;
   readonly lastScrollTopRef: MutableRefObject<number>;
+  readonly pendingLayoutJumpTargetRef: MutableRefObject<string | null>;
   readonly programmaticScrollTopRef: MutableRefObject<number | null>;
 }
 
@@ -54,6 +55,35 @@ export function consumeProgrammaticScroll(
   return false;
 }
 
+function finalizeScannedSections(params: {
+  readonly anchor: AgendaViewportAnchor | null;
+  readonly checkVisible: boolean;
+  readonly lastIso: string | null;
+  readonly lastSection: HTMLElement | null;
+  readonly scrollTop: number;
+  readonly topVisibleDay: string | null;
+}): {
+  readonly anchor: AgendaViewportAnchor | null;
+  readonly topVisibleDay: string | null;
+} {
+  const {
+    anchor,
+    checkVisible,
+    lastIso,
+    lastSection,
+    scrollTop,
+    topVisibleDay,
+  } = params;
+  const fallbackAnchor =
+    lastSection && lastIso
+      ? { dateIso: lastIso, viewportOffset: lastSection.offsetTop - scrollTop }
+      : null;
+  return {
+    anchor: anchor ?? fallbackAnchor,
+    topVisibleDay: checkVisible ? (topVisibleDay ?? lastIso) : null,
+  };
+}
+
 function scanAgendaDaySections(
   daysEl: HTMLElement,
   scrollTop: number,
@@ -84,17 +114,19 @@ function scanAgendaDaySections(
     ) {
       topVisibleDay = dateIso;
     }
+    if (anchor !== null && topVisibleDay !== null) {
+      break;
+    }
   }
 
-  const resolvedAnchor =
-    anchor ??
-    (lastSection && lastIso
-      ? { dateIso: lastIso, viewportOffset: lastSection.offsetTop - scrollTop }
-      : null);
-  return {
-    anchor: resolvedAnchor,
-    topVisibleDay: checkVisible ? (topVisibleDay ?? lastIso) : null,
-  };
+  return finalizeScannedSections({
+    anchor,
+    checkVisible,
+    lastIso,
+    lastSection,
+    scrollTop,
+    topVisibleDay,
+  });
 }
 
 export function measureAgendaScrollPosition(

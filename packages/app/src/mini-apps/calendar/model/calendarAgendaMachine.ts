@@ -16,6 +16,11 @@ export const AGENDA_MAX_EMPTY_AUTO_STEPS = 3;
 const MIN_CALENDAR_ISO_DATE = "0001-01-01";
 const MAX_CALENDAR_ISO_DATE = "9999-12-31";
 
+export interface CalendarDateRange {
+  readonly rangeEnd: string;
+  readonly rangeStart: string;
+}
+
 export type CalendarAgendaDirection = "backward" | "forward";
 
 export type CalendarAgendaState =
@@ -47,6 +52,7 @@ export type CalendarAgendaState =
     };
 
 export type CalendarAgendaEvent =
+  | { readonly type: "enter-agenda" }
   | {
       readonly firstRenderedDay: string | null;
       readonly lastRenderedDay: string | null;
@@ -58,6 +64,7 @@ export type CalendarAgendaEvent =
   | { readonly jumpId: number; readonly type: "jump-settled" }
   | { readonly targetDate: string; readonly type: "navigate" }
   | {
+      readonly fallbackRange: CalendarDateRange | null;
       readonly rangeEnd: string;
       readonly rangeStart: string;
       readonly type: "query-failed";
@@ -78,6 +85,16 @@ export type CalendarAgendaEvent =
 function clampIsoDate(dateIso: string): string {
   if (dateIso < MIN_CALENDAR_ISO_DATE) return MIN_CALENDAR_ISO_DATE;
   if (dateIso > MAX_CALENDAR_ISO_DATE) return MAX_CALENDAR_ISO_DATE;
+  return dateIso;
+}
+
+function clampDateToRange(
+  dateIso: string,
+  rangeStart: string,
+  rangeEnd: string,
+): string {
+  if (dateIso < rangeStart) return rangeStart;
+  if (dateIso > rangeEnd) return rangeEnd;
   return dateIso;
 }
 
@@ -114,10 +131,9 @@ export function stepCalendarAnchorDate(
   }
 }
 
-export function computeInitialAgendaRange(anchorDate: string): {
-  readonly rangeEnd: string;
-  readonly rangeStart: string;
-} {
+export function computeInitialAgendaRange(
+  anchorDate: string,
+): CalendarDateRange {
   const clamped = clampIsoDate(anchorDate);
   return {
     rangeEnd: addDaysClampedIso(clamped, AGENDA_FUTURE_BUFFER_DAYS),
@@ -127,35 +143,47 @@ export function computeInitialAgendaRange(anchorDate: string): {
 
 export function extendAgendaRange(params: {
   readonly direction: CalendarAgendaDirection;
-  readonly preserveDate: string;
   readonly rangeEnd: string;
   readonly rangeStart: string;
-}): {
-  readonly rangeEnd: string;
-  readonly rangeStart: string;
-} {
-  const { direction, preserveDate, rangeEnd, rangeStart } = params;
+}): CalendarDateRange {
+  const { direction, rangeEnd, rangeStart } = params;
   if (direction === "backward") {
     const nextStart = addDaysClampedIso(rangeStart, -AGENDA_CHUNK_DAYS);
-    if (diffDaysIso(nextStart, rangeEnd) <= AGENDA_MAX_WINDOW_DAYS) {
-      return { rangeEnd, rangeStart: nextStart };
-    }
-    const trimmedEnd = addDaysClampedIso(nextStart, AGENDA_MAX_WINDOW_DAYS);
-    return {
-      rangeEnd: trimmedEnd < preserveDate ? preserveDate : trimmedEnd,
-      rangeStart: nextStart,
-    };
+    const nextEnd =
+      diffDaysIso(nextStart, rangeEnd) > AGENDA_MAX_WINDOW_DAYS
+        ? addDaysClampedIso(nextStart, AGENDA_MAX_WINDOW_DAYS)
+        : rangeEnd;
+    return { rangeEnd: nextEnd, rangeStart: nextStart };
   }
 
   const nextEnd = addDaysClampedIso(rangeEnd, AGENDA_CHUNK_DAYS);
-  if (diffDaysIso(rangeStart, nextEnd) <= AGENDA_MAX_WINDOW_DAYS) {
-    return { rangeEnd: nextEnd, rangeStart };
+  const nextStart =
+    diffDaysIso(rangeStart, nextEnd) > AGENDA_MAX_WINDOW_DAYS
+      ? addDaysClampedIso(nextEnd, -AGENDA_MAX_WINDOW_DAYS)
+      : rangeStart;
+  return { rangeEnd: nextEnd, rangeStart: nextStart };
+}
+
+export function resolveEffectiveRenderRange(params: {
+  readonly agendaState: CalendarAgendaState;
+  readonly loadedRange: CalendarDateRange | null;
+  readonly requestedRange: CalendarDateRange;
+  readonly view: CalendarViewMode;
+}): CalendarDateRange {
+  const { agendaState, loadedRange, requestedRange, view } = params;
+  if (view !== "agenda" || loadedRange === null) {
+    return requestedRange;
   }
-  const trimmedStart = addDaysClampedIso(nextEnd, -AGENDA_MAX_WINDOW_DAYS);
-  return {
-    rangeEnd: nextEnd,
-    rangeStart: trimmedStart > preserveDate ? preserveDate : trimmedStart,
-  };
+  if (agendaState.status === "extending") {
+    return loadedRange;
+  }
+  if (agendaState.status === "jumping") {
+    const coversTarget =
+      agendaState.targetDate >= loadedRange.rangeStart &&
+      agendaState.targetDate <= loadedRange.rangeEnd;
+    return coversTarget ? loadedRange : requestedRange;
+  }
+  return loadedRange;
 }
 
 export function canExtendAgendaBackward(state: CalendarAgendaState): boolean {
@@ -237,7 +265,6 @@ function startAgendaExtension(params: {
 
   const nextRange = extendAgendaRange({
     direction: params.direction,
-    preserveDate: params.anchorDate,
     rangeEnd: params.rangeEnd,
     rangeStart: params.rangeStart,
   });
@@ -249,7 +276,11 @@ function startAgendaExtension(params: {
   }
 
   return {
-    anchorDate: params.anchorDate,
+    anchorDate: clampDateToRange(
+      params.anchorDate,
+      nextRange.rangeStart,
+      nextRange.rangeEnd,
+    ),
     autoStepCount: params.autoStepCount,
     direction: params.direction,
     jumpId: params.jumpId,
@@ -360,21 +391,28 @@ function handleJumpSettledEvent(
 
 function handleQueryFailedEvent(
   state: CalendarAgendaState,
-  rangeStart: string,
-  rangeEnd: string,
+  event: Extract<CalendarAgendaEvent, { readonly type: "query-failed" }>,
 ): CalendarAgendaState {
   if (
     state.status === "browsing" ||
-    state.rangeStart !== rangeStart ||
-    state.rangeEnd !== rangeEnd
+    state.rangeStart !== event.rangeStart ||
+    state.rangeEnd !== event.rangeEnd
   ) {
     return state;
   }
-  return {
-    anchorDate: state.anchorDate,
-    jumpId: state.jumpId,
+  const restoredRange = event.fallbackRange ?? {
     rangeEnd: state.rangeEnd,
     rangeStart: state.rangeStart,
+  };
+  return {
+    anchorDate: clampDateToRange(
+      state.anchorDate,
+      restoredRange.rangeStart,
+      restoredRange.rangeEnd,
+    ),
+    jumpId: state.jumpId,
+    rangeEnd: restoredRange.rangeEnd,
+    rangeStart: restoredRange.rangeStart,
     status: "browsing",
   };
 }
@@ -384,6 +422,8 @@ export function transitionCalendarAgendaState(
   event: CalendarAgendaEvent,
 ): CalendarAgendaState {
   switch (event.type) {
+    case "enter-agenda":
+      return handleNavigateEvent(state, state.anchorDate);
     case "navigate":
       return handleNavigateEvent(state, event.targetDate);
     case "step":
@@ -419,7 +459,7 @@ export function transitionCalendarAgendaState(
         ? settleExtension(state, event)
         : state;
     case "query-failed":
-      return handleQueryFailedEvent(state, event.rangeStart, event.rangeEnd);
+      return handleQueryFailedEvent(state, event);
     default: {
       const unreachable: never = event;
       throw new Error(`Unknown calendar agenda event ${String(unreachable)}`);

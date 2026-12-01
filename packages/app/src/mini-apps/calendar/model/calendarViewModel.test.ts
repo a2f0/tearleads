@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import type { CalendarItemRow, CalendarSourceRow } from "@tearleads/client-sdk";
+import { stepCalendarAnchorDate } from "./calendarAgendaMachine";
 import {
   buildCalendarAgendaDays,
   buildCalendarDayEntries,
@@ -8,7 +9,6 @@ import {
   computeCalendarVisibleRange,
   formatCalendarHeading,
   partitionCalendarSources,
-  stepCalendarAnchorDate,
 } from "./calendarViewModel";
 
 function makeItem(overrides: Partial<CalendarItemRow> = {}): CalendarItemRow {

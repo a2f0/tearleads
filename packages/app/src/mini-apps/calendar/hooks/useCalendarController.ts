@@ -22,6 +22,7 @@ import { useVisibleSearchFolders } from "../../shared/search/useVisibleSearchFol
 import {
   type CalendarAgendaState,
   createInitialCalendarAgendaState,
+  resolveEffectiveRenderRange,
   transitionCalendarAgendaState,
 } from "../model/calendarAgendaMachine";
 import {
@@ -35,7 +36,6 @@ import type {
 import type { CalendarQueryState } from "../model/calendarQueryMachine";
 import {
   buildCalendarDayEntries,
-  type CalendarVisibleRange,
   computeCalendarVisibleRange,
   partitionCalendarSources,
 } from "../model/calendarViewModel";
@@ -149,28 +149,6 @@ function useCalendarTodayIso(): string {
   }, []);
 
   return todayIso;
-}
-
-export function resolveEffectiveRenderRange(params: {
-  readonly agendaState: CalendarAgendaState;
-  readonly loadedRange: CalendarVisibleRange | null;
-  readonly requestedRange: CalendarVisibleRange;
-  readonly view: CalendarViewMode;
-}): CalendarVisibleRange {
-  const { agendaState, loadedRange, requestedRange, view } = params;
-  if (view !== "agenda" || loadedRange === null) {
-    return requestedRange;
-  }
-  if (agendaState.status === "extending") {
-    return loadedRange;
-  }
-  if (agendaState.status === "jumping") {
-    const coversTarget =
-      agendaState.targetDate >= loadedRange.rangeStart &&
-      agendaState.targetDate <= loadedRange.rangeEnd;
-    return coversTarget ? loadedRange : requestedRange;
-  }
-  return loadedRange;
 }
 
 function useCalendarDerivedState(params: {
@@ -287,11 +265,11 @@ function useCalendarNavigationState(
   const setView = useCallback(
     (nextView: CalendarViewMode) => {
       if (nextView === "agenda" && view !== "agenda") {
-        dispatchAgenda({ targetDate: anchorDate, type: "navigate" });
+        dispatchAgenda({ type: "enter-agenda" });
       }
       setViewPreference(nextView);
     },
-    [anchorDate, setViewPreference, view],
+    [setViewPreference, view],
   );
   return {
     agendaState,
@@ -365,6 +343,8 @@ function useCalendarRangeData(params: {
     () => buildActiveCategories(preferences.overlays),
     [preferences.overlays],
   );
+  const lastJumpIdRef = useRef(navigation.agendaState.jumpId);
+  const [errorRetryCount, setErrorRetryCount] = useState(0);
   const queryState = useCalendarDataQuery({
     categories: activeCategories,
     containersReady: folders.containersReady,
@@ -372,12 +352,22 @@ function useCalendarRangeData(params: {
     domainScope: folders.domainScope,
     rangeEnd: requestedRange.rangeEnd,
     rangeStart: requestedRange.rangeStart,
-    refreshRevision,
+    refreshRevision: refreshRevision + errorRetryCount,
     trashContainerIds: folders.trashContainerIds,
     visibleForeignSystemContainerNames:
       folders.visibleForeignSystemContainerNames,
     visibleSystemSlotList: folders.visibleSystemSlotList,
   });
+  useEffect(() => {
+    const currentJumpId = navigation.agendaState.jumpId;
+    if (lastJumpIdRef.current === currentJumpId) {
+      return;
+    }
+    lastJumpIdRef.current = currentJumpId;
+    if (queryState.status === "error") {
+      setErrorRetryCount((count) => count + 1);
+    }
+  }, [navigation.agendaState.jumpId, queryState.status]);
   const visibleRange = useMemo(
     () =>
       resolveEffectiveRenderRange({
