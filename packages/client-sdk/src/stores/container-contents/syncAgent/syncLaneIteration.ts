@@ -6,6 +6,7 @@ import {
   syncPendingDocumentMoveIntents,
 } from "../../../workflows/container-contents/documentMove/documentMoveIntentSync";
 import { syncContainerMetadataState } from "../../../workflows/container-contents/metadata";
+import { hasEligibleStaleRootRecoveryContext } from "../../../workflows/container-contents/recovery/staleRootRecovery";
 import type {
   ContainerState,
   RemoteContainerHydrationHost,
@@ -181,22 +182,16 @@ function resolveInitialOwedMetadataRead(
       });
 }
 
-const rearmedHydrations = new WeakSet<Promise<void>>();
-
 function recoverStoreStaleRootAfterHydration(
   state: ContainerContentsStoreSyncState,
   isCurrent: () => boolean,
 ) {
-  const activeHydration = state.remoteHydrationPromise;
-  if (activeHydration) {
-    if (!rearmedHydrations.has(activeHydration)) {
-      rearmedHydrations.add(activeHydration);
-      const rearm = () => {
-        if (isCurrent()) requestContainerContentsStoreSync(state);
-      };
-      void activeHydration.then(rearm, rearm);
+  if (state.remoteHydrationPromise !== null) {
+    if (hasEligibleStaleRootRecoveryContext(state, isCurrent)) {
+      state.deferredStaleRootRecovery = true;
+      return Promise.resolve("deferred" as const);
     }
-    return Promise.resolve("deferred" as const);
+    return Promise.resolve("not-needed" as const);
   }
   return recoverStoreStaleRoot(state, isCurrent);
 }

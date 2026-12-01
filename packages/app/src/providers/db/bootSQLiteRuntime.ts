@@ -6,10 +6,8 @@ import {
   isDatabaseTransactionBusyError,
   isLocalSchemaMigrationLockTimeoutError,
   requestPersistentStorage,
-  runSerializedSqlMutation,
   type SQLiteRuntime,
 } from "@tearleads/client-sdk/sqlite";
-import { dropRetiredAppClientProjectionTables } from "../../document-projectors/retiredClientProjections";
 import { unknownErrorMessage } from "../../utils/unknownErrorMessage";
 import {
   clearWorkerStorageWipePending,
@@ -344,10 +342,6 @@ export async function bootSQLiteRuntime(
         await ensureLocalSchemaMigrated(execSql, undefined, {
           lockWaitTimeoutMs: options?.lockWaitTimeoutMs,
         });
-        await runSerializedSqlMutation(
-          execSql,
-          dropRetiredAppClientProjectionTables,
-        );
       },
       "the schema migration",
       log,

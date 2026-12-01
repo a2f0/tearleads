@@ -100,6 +100,11 @@ export class SlotGatedBatchFlusher {
     }
   }
 
+  /**
+   * Flushes once `queueLength >= maxBatchItems` or every held slot is accounted
+   * for (`queueLength + inFlightBatchedEntries + inFlightSingularEntries >= heldSlots.size`);
+   * each pooled caller contributes at most 1 to those three counters at any time.
+   */
   scheduleIfReady(): void {
     const queueLength = this.options.getQueueLength();
     const allSlotsAccountedFor =

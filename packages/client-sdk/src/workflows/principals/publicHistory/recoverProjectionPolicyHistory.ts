@@ -109,20 +109,6 @@ async function externalAuthority(
   };
 }
 
-async function allSettledOrThrow<T>(
-  tasks: ReadonlyArray<Promise<T>>,
-): Promise<T[]> {
-  const settled = await Promise.allSettled(tasks);
-  const values: T[] = [];
-  for (const item of settled) {
-    if (item.status === "rejected") {
-      throw item.reason;
-    }
-    values.push(item.value);
-  }
-  return values;
-}
-
 /** Public authorization only; no current-policy cache or checkpoint is written. */
 export async function recoverProjectionPolicyHistory(
   input: ProjectionPolicyHistoryRecoveryOptions,
@@ -161,54 +147,37 @@ export async function recoverProjectionPolicyHistory(
   );
   const principals = new Map<string, PublicProjectionPrincipal>();
   const adminHeads = [...bindings.values()].map(({ adminHead }) => adminHead);
-  const adminIds = [...new Set(adminHeads.map((head) => head.principalId))];
-  // Admin and non-admin group recoveries overlap their HTTP page reads per tier
-  // while `createExecSql` serializes every SQLite transaction (`runSerializedSqlMutation`),
-  // and `PublicProjectionPrincipal` coalesces concurrent external-authority
-  // replays onto one in-flight promise.
-  const recoveredAdmins = await allSettledOrThrow(
-    adminIds.map(async (adminId) => {
-      const source = evidence.groups.find(
-        (group) => group.head.principalId === adminId,
-      );
-      if (!source) rejectPublicProjection("signed Admins source is missing");
-      return [
-        adminId,
-        await recoverPublicProjectionPrincipal(
-          { ...input, source, strictAdmins: true },
-          [...input.references, ...adminHeads],
-        ),
-      ] as const;
-    }),
-  );
-  for (const [adminId, principal] of recoveredAdmins) {
-    principals.set(adminId, principal);
+  for (const adminId of new Set(adminHeads.map((head) => head.principalId))) {
+    const source = evidence.groups.find(
+      (group) => group.head.principalId === adminId,
+    );
+    if (!source) rejectPublicProjection("signed Admins source is missing");
+    principals.set(
+      adminId,
+      await recoverPublicProjectionPrincipal(
+        { ...input, source, strictAdmins: true },
+        [...input.references, ...adminHeads],
+      ),
+    );
   }
-  const nonAdminSources = evidence.groups.filter(
-    (source) => !principals.has(source.head.principalId),
-  );
-  const recoveredNonAdmins = await allSettledOrThrow(
-    nonAdminSources.map(async (source) => {
-      const binding = bindings.get(source.head.principalId);
-      const admins = binding && principals.get(binding.adminHead.principalId);
-      if (!admins) rejectPublicProjection("verified Admins history is missing");
-      return [
-        source.head.principalId,
-        await recoverPublicProjectionPrincipal(
-          {
-            ...input,
-            source,
-            authorityGroupId: admins.options.source.head.principalId,
-            loadExternalAuthority: (references, cachedPrefix) =>
-              externalAuthority(admins, references, cachedPrefix),
-          },
-          input.references,
-        ),
-      ] as const;
-    }),
-  );
-  for (const [groupId, principal] of recoveredNonAdmins) {
-    principals.set(groupId, principal);
+  for (const source of evidence.groups) {
+    if (principals.has(source.head.principalId)) continue;
+    const binding = bindings.get(source.head.principalId);
+    const admins = binding && principals.get(binding.adminHead.principalId);
+    if (!admins) rejectPublicProjection("verified Admins history is missing");
+    principals.set(
+      source.head.principalId,
+      await recoverPublicProjectionPrincipal(
+        {
+          ...input,
+          source,
+          authorityGroupId: admins.options.source.head.principalId,
+          loadExternalAuthority: (references, cachedPrefix) =>
+            externalAuthority(admins, references, cachedPrefix),
+        },
+        input.references,
+      ),
+    );
   }
   const policies: VerifiedPrincipalPolicySelection[] = [];
   for (const principal of [organization, ...principals.values()])

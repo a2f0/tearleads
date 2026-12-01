@@ -14,7 +14,7 @@ export interface ContainerMetadataRevalidation {
 
 export interface ContainerMetadataRevalidationPersistence {
   /** One document's owed request by primary key, or `null` when none is owed. */
-  findContainerMetadataRevalidation?: (
+  findContainerMetadataRevalidation: (
     execSql: ExecSql,
     documentId: string,
   ) => Promise<ContainerMetadataRevalidation | null>;

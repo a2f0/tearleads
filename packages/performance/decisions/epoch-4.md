@@ -112,8 +112,7 @@ serial, `24,203.5 ms`, `2.45 MB` HTTP response, `3,940.5` PG statements,
     triggers false listing retries.
   - Pre-start cold `Admins` and `Members` group policy page-1 reads in parallel
     once the verified organization directory confirms their signed `groupHeads`
-    (`3 -> 2` serial policy RTTs), and parallelize public projection group
-    recoveries by authority tier.
+    (`3 -> 2` serial policy RTTs).
   - Add `hasChildContainers` (`EXISTS` against `containers_parent_discovery_idx`
     joined to `access_manifest_heads` and `access_manifests`) to
     `ContainerSummary` so newly discovered empty leaf folders skip empty
@@ -214,11 +213,12 @@ serial, `24,203.5 ms`, `2.45 MB` HTTP response, `3,940.5` PG statements,
     (`birth_certificate_projection`, `credit_card_projection`,
     `driver_license_projection`, `passport_projection`; editors read Loro,
     Explorer reads `document_projection`, Search reads `document_search_content`),
-    and drop pre-existing tables on upgrade boot and backup restore
-    (`dropRetiredAppClientProjectionTables`) so sensitive fields do not
-    outlive deleted/purged documents. Note: `recordLaneFetches` bounds batches
-    at `<= 16` statements (`< 8 ms` hold); single-run canary `maxMutationHoldMs`
-    spikes reflect the cold 106-statement `ensureSchema` DDL under JS/WASM GC.
+    and drop pre-existing tables once in local migration step 21 on upgrade boot
+    plus `dropRetiredAppClientProjectionTables` on backup restore so sensitive
+    fields do not outlive deleted/purged documents. Note: `recordLaneFetches`
+    bounds batches at `<= 16` statements (`< 8 ms` hold); single-run canary
+    `maxMutationHoldMs` spikes reflect the cold 106-statement `ensureSchema`
+    DDL under JS/WASM GC.
   - Add partial/covering SQLite indexes (`containers_metadata_document_idx`,
     `pending_document_discoveries_document_idx`,
     `container_document_tombstone_holds_container_idx`, widened

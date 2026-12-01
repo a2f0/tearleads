@@ -15,6 +15,8 @@ export function needsContainerMetadataSyncPass(
     readonly hasPendingUpdates: boolean;
   },
 ): boolean {
+  // Mirrors `syncContainerMetadataState`'s `!documentId -> null` guard so
+  // `selectFoldersForMetadataSync` skips folders with no remote metadata id.
   if (!metadataState.record.documentId) return false;
   const hasActivePendingUpdates =
     options.hasPendingUpdates &&

@@ -241,6 +241,9 @@ export class DocumentPullBatchCoalescer {
     const itemBytes = new TextEncoder().encode(
       JSON.stringify(input.item),
     ).byteLength;
+    // `DocumentArea.syncDocumentResult` skips `noteSingularSyncStart()` when
+    // calling `enqueue`, and `fallbackSingle` invokes `transport.requestResult`
+    // directly, so `releaseSibling` parks the sibling flusher once per holder.
     const releaseSibling =
       (this.flusher.hasHeldSlots()
         ? this.onSiblingSlotParked?.()

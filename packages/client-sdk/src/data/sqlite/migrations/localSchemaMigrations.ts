@@ -446,14 +446,21 @@ export const localSchemaMigrations: ReadonlyArray<LocalSchemaMigration> = [
     version: 20,
   },
   {
-    // Drop the 1-column legacy index replaced by the 3-column
-    // `document_projection_container_updated_idx` created on table ensure.
+    // Drop legacy `document_projection_container_idx` and retired app projections.
     name: "drop_legacy_document_projection_container_index",
     up: async (execSql, context) => {
       if (await context.hasTable("document_projection")) {
         await execSql(
           'DROP INDEX IF EXISTS "document_projection_container_idx"',
         );
+      }
+      for (const k of [
+        "birth_certificate",
+        "credit_card",
+        "driver_license",
+        "passport",
+      ]) {
+        await execSql(`DROP TABLE IF EXISTS "${k}_projection"`);
       }
     },
     version: 21,

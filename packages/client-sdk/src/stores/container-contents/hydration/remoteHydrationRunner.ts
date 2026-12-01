@@ -21,16 +21,21 @@ function finalizeGuardedRemoteHydration(input: {
   const { request } = input;
   const { scheduleSync, state } = request;
   const shouldRetryAfterReset = !input.isCurrent();
+  const deferredRootRecovery =
+    state.remoteHydrationPromise === input.hydrationPromise &&
+    state.deferredStaleRootRecovery === true;
   if (state.remoteHydrationPromise === input.hydrationPromise) {
+    state.deferredStaleRootRecovery = false;
     state.remoteHydrationPromise = null;
     state.remoteHydrationGeneration = null;
     state.remoteHydrationStructuralGeneration = null;
   }
   if (
     input.canScheduleSync() &&
-    (((request.scheduleSyncOnHydrationChange ?? true) &&
-      (input.appliedRemoteContainerChange ||
-        (!input.rootLaneHydratedBeforeRequest && state.rootLaneHydrated))) ||
+    (deferredRootRecovery ||
+      ((request.scheduleSyncOnHydrationChange ?? true) &&
+        (input.appliedRemoteContainerChange ||
+          (!input.rootLaneHydratedBeforeRequest && state.rootLaneHydrated))) ||
       request.scheduleSyncAfterHydration)
   ) {
     scheduleSync();

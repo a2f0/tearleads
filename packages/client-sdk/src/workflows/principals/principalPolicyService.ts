@@ -204,7 +204,11 @@ async function prefetchReferences(
         resolved &&
         reference.principalType === "organization"
       ) {
-        groupPrefetch.prefetchVerifiedColdGroups(resolved.current, groupRefs);
+        groupPrefetch.prefetchVerifiedColdGroups(
+          resolved.current,
+          groupRefs,
+          input.stillCurrent,
+        );
       }
     }
   } finally {

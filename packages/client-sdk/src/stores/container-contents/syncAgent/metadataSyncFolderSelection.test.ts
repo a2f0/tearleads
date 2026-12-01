@@ -4,10 +4,8 @@ import { createTestExecSql } from "@tearleads/test-utils";
 import { createContainerContentsTestRuntime } from "../../../../test/helpers/workflows/containerContentsTestRuntime";
 import { createDomainScope } from "../../../data/shared/domainScope";
 import { createTestContainerState } from "../../../workflows/container-contents/container-state/containerState.testFixtures";
-import {
-  type ContainerContentsPersistence,
-  defaultContainerContentsPersistence,
-} from "../../../workflows/container-contents/containerPersistence";
+import { defaultContainerContentsPersistence } from "../../../workflows/container-contents/containerPersistence";
+import { needsContainerMetadataSyncPass } from "../../../workflows/container-contents/metadata/metadataSyncEligibility";
 import { createContainerContentsStoreState } from "../state";
 import {
   findOwedContainerMetadataRead,
@@ -82,23 +80,19 @@ test("selectFoldersForMetadataSync skips synced idle folders while selecting dur
       documentId: "meta-owed",
     });
 
-    // Fallback path when optional `findContainerMetadataRevalidation` is omitted.
-    const {
-      findContainerMetadataRevalidation: _omitted,
-      ...persistenceWithoutPkLookup
-    } = defaultContainerContentsPersistence;
-    const fallbackState = createContainerContentsStoreState(
-      runtime,
-      persistenceWithoutPkLookup satisfies ContainerContentsPersistence,
-    );
-    const fallbackRow = await findOwedContainerMetadataRead(fallbackState, {
-      documentId: "meta-owed",
-      execSql,
+    // Containers with no remote metadata document ID are never eligible for sync.
+    const noDocId = createTestContainerState({
+      id: "folder-no-doc",
+      organizationId: "org-1",
+      parentId: null,
     });
-    expect(fallbackRow).toMatchObject({
-      advertisedUpdateCount: 3,
-      documentId: "meta-owed",
-    });
+    noDocId.record.documentId = null;
+    expect(
+      needsContainerMetadataSyncPass(noDocId, {
+        forceReadSync: true,
+        hasPendingUpdates: true,
+      }),
+    ).toBe(false);
 
     // If a listing renews `advertisedUpdateCount` (3 -> 5) between selection's
     // snapshot (`owedByDocumentId`) and the folder's post-pull check, comparing

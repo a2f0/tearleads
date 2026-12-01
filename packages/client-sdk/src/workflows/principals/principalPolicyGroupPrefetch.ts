@@ -27,6 +27,7 @@ interface PrefetchedGroupFirstPage {
   readonly controller: AbortController;
   readonly firstStep: Promise<FirstPageStep>;
   readonly iterator: PolicyPageIterator;
+  setConsumerStillCurrent: (fn: (() => boolean) | undefined) => void;
 }
 
 function linkConsumerSignal(
@@ -41,6 +42,12 @@ function linkConsumerSignal(
   const onAbort = () => controller.abort(consumerSignal.reason);
   consumerSignal.addEventListener("abort", onAbort, { once: true });
   return () => consumerSignal.removeEventListener("abort", onAbort);
+}
+
+function discardPrefetchedEntry(entry: PrefetchedGroupFirstPage): void {
+  entry.controller.abort();
+  void entry.firstStep.catch(() => undefined);
+  void entry.iterator.return?.(undefined);
 }
 
 function groupPrefetchKey(principalId: string, stateHash: string): string {
@@ -79,6 +86,102 @@ export async function isOrganizationPolicyColdInSqlite(
   return existing.length === 0;
 }
 
+type GetPagesOptions = Parameters<ApiClient["getPrincipalPolicyPages"]>[2];
+
+function canAdoptGroupPrefetch(
+  principalType: "group" | "organization",
+  options: GetPagesOptions,
+): options is GetPagesOptions & { readonly stateHash: string } {
+  return (
+    principalType === "group" &&
+    (options?.afterVersion === undefined || options.afterVersion === 0) &&
+    options?.resume === undefined &&
+    options?.reportErrors === undefined &&
+    typeof options?.stateHash === "string"
+  );
+}
+
+async function* consumePrefetchedEntry(
+  entry: PrefetchedGroupFirstPage,
+  principalId: string,
+  options: GetPagesOptions & { readonly stateHash: string },
+  rawGetPages: ApiClient["getPrincipalPolicyPages"],
+): PolicyPageIterator {
+  if (options.stillCurrent?.() === false) {
+    discardPrefetchedEntry(entry);
+    yield* rawGetPages("group", principalId, options);
+    return;
+  }
+  entry.setConsumerStillCurrent(options.stillCurrent);
+  const unlinkSignal = linkConsumerSignal(options.signal, entry.controller);
+  try {
+    const step = await entry.firstStep;
+    if (options.stillCurrent?.() === false && step.value?.ok) {
+      yield* rawGetPages("group", principalId, options);
+      return;
+    }
+    if (step.done) return;
+    yield step.value;
+    for await (const page of entry.iterator) {
+      if (options.stillCurrent?.() === false && page.ok) {
+        yield* rawGetPages("group", principalId, options);
+        return;
+      }
+      yield page;
+    }
+  } finally {
+    unlinkSignal();
+    entry.setConsumerStillCurrent(undefined);
+    void entry.iterator.return?.(undefined);
+  }
+}
+
+function startColdGroupPrefetches(
+  prefetched: Map<string, PrefetchedGroupFirstPage>,
+  rawGetPages: ApiClient["getPrincipalPolicyPages"],
+  organizationCurrent: PrincipalPolicyPageCurrent,
+  references: readonly ReferencedPrincipalHead[],
+  warmerStillCurrent: (() => boolean) | undefined,
+): void {
+  let signedGroupStateById: Map<string, string>;
+  try {
+    const descriptor = parseOrganizationAuthorityDescriptor(
+      organizationCurrent.currentPayload.ciphertext,
+    );
+    signedGroupStateById = new Map(
+      descriptor.groupHeads.map((head) => [head.principalId, head.stateHash]),
+    );
+  } catch {
+    return;
+  }
+  for (const ref of references) {
+    if (ref.principalType !== "group") continue;
+    const signedStateHash = signedGroupStateById.get(ref.principalId);
+    if (!signedStateHash || signedStateHash !== ref.stateHash) continue;
+    const key = groupPrefetchKey(ref.principalId, ref.stateHash);
+    if (prefetched.has(key)) continue;
+    const controller = new AbortController();
+    let consumerStillCurrent: (() => boolean) | undefined;
+    const iterator = rawGetPages("group", ref.principalId, {
+      afterVersion: 0,
+      signal: controller.signal,
+      stateHash: ref.stateHash,
+      stillCurrent: () =>
+        warmerStillCurrent?.() !== false && consumerStillCurrent?.() !== false,
+    });
+    const firstStep = iterator.next();
+    void firstStep.catch(() => undefined);
+    prefetched.set(key, {
+      controller,
+      firstStep,
+      iterator,
+      setConsumerStillCurrent: (fn) => {
+        consumerStillCurrent = fn;
+      },
+    });
+  }
+}
+
 export function createGroupPagePrefetchController(
   apiClient: Partial<PrincipalPolicyHistoryReader>,
 ): {
@@ -87,6 +190,7 @@ export function createGroupPagePrefetchController(
   readonly prefetchVerifiedColdGroups: (
     organizationCurrent: PrincipalPolicyPageCurrent,
     references: readonly ReferencedPrincipalHead[],
+    warmerStillCurrent?: () => boolean,
   ) => void;
 } {
   const rawGetPages = apiClient.getPrincipalPolicyPages?.bind(apiClient);
@@ -102,30 +206,17 @@ export function createGroupPagePrefetchController(
 
   const wrappedGetPages: ApiClient["getPrincipalPolicyPages"] =
     async function* (principalType, principalId, options) {
-      if (
-        principalType === "group" &&
-        (options?.afterVersion === undefined || options.afterVersion === 0) &&
-        options?.resume === undefined &&
-        typeof options?.stateHash === "string"
-      ) {
+      if (canAdoptGroupPrefetch(principalType, options)) {
         const key = groupPrefetchKey(principalId, options.stateHash);
         const entry = prefetched.get(key);
         if (entry) {
           prefetched.delete(key);
-          const unlinkSignal = linkConsumerSignal(
-            options.signal,
-            entry.controller,
+          yield* consumePrefetchedEntry(
+            entry,
+            principalId,
+            options,
+            rawGetPages,
           );
-          try {
-            const step = await entry.firstStep;
-            if (!step.done) {
-              yield step.value;
-              yield* entry.iterator;
-            }
-          } finally {
-            unlinkSignal();
-            void entry.iterator.return?.(undefined);
-          }
           return;
         }
       }
@@ -139,43 +230,21 @@ export function createGroupPagePrefetchController(
     },
     cleanup: () => {
       for (const entry of prefetched.values()) {
-        entry.controller.abort();
-        void entry.firstStep.catch(() => undefined);
-        void entry.iterator.return?.(undefined);
+        discardPrefetchedEntry(entry);
       }
       prefetched.clear();
     },
-    prefetchVerifiedColdGroups: (organizationCurrent, references) => {
-      let signedGroupStateById: Map<string, string>;
-      try {
-        const descriptor = parseOrganizationAuthorityDescriptor(
-          organizationCurrent.currentPayload.ciphertext,
-        );
-        signedGroupStateById = new Map(
-          descriptor.groupHeads.map((head) => [
-            head.principalId,
-            head.stateHash,
-          ]),
-        );
-      } catch {
-        return;
-      }
-      for (const ref of references) {
-        if (ref.principalType !== "group") continue;
-        const signedStateHash = signedGroupStateById.get(ref.principalId);
-        if (!signedStateHash || signedStateHash !== ref.stateHash) continue;
-        const key = groupPrefetchKey(ref.principalId, ref.stateHash);
-        if (prefetched.has(key)) continue;
-        const controller = new AbortController();
-        const iterator = rawGetPages("group", ref.principalId, {
-          afterVersion: 0,
-          signal: controller.signal,
-          stateHash: ref.stateHash,
-        });
-        const firstStep = iterator.next();
-        void firstStep.catch(() => undefined);
-        prefetched.set(key, { controller, firstStep, iterator });
-      }
-    },
+    prefetchVerifiedColdGroups: (
+      organizationCurrent,
+      references,
+      warmerStillCurrent,
+    ) =>
+      startColdGroupPrefetches(
+        prefetched,
+        rawGetPages,
+        organizationCurrent,
+        references,
+        warmerStillCurrent,
+      ),
   };
 }

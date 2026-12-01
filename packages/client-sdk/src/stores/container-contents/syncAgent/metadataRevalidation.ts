@@ -127,16 +127,10 @@ export async function findOwedContainerMetadataRead(
   },
 ): Promise<ContainerMetadataRevalidation | null> {
   if (typeof input.documentId !== "string") return null;
-  if (state.persistence.findContainerMetadataRevalidation) {
-    return state.persistence.findContainerMetadataRevalidation(
-      input.execSql,
-      input.documentId,
-    );
-  }
-  const owed = await state.persistence.listContainerMetadataRevalidations(
+  return state.persistence.findContainerMetadataRevalidation(
     input.execSql,
+    input.documentId,
   );
-  return owed.find(({ documentId }) => documentId === input.documentId) ?? null;
 }
 
 /**

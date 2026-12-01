@@ -326,6 +326,13 @@ async function applyContainerParentLaneBatch(input: {
     outcome = combineOutcomes(outcome, result.outcome);
 
     if (result.shouldStop) {
+      if (pendingLaneFetches.length > 0) {
+        await markContainerParentLanesFetched({
+          entries: pendingLaneFetches,
+          isCurrent: input.isCurrent,
+          state: input.state,
+        });
+      }
       return { changedCount, outcome: "retry", shouldStop: true };
     }
   }

@@ -69,12 +69,13 @@ test("dropRetiredAppClientProjectionTables removes retired tables while preservi
   }
 });
 
-test("bootSQLiteRuntime drops retired client projection tables on upgrade boot", async () => {
+test("bootSQLiteRuntime drops retired client projection tables once via step 21 migration on upgrade boot", async () => {
   const { close, execSql } = await createTestExecSql(
     "retired-client-projections-boot",
   );
   try {
     await ensureLocalSchemaMigrated(execSql);
+    await execSql("DELETE FROM local_schema_migrations WHERE version = 21");
     await seedRetiredProjectionTables(execSql);
 
     const client: SQLiteRuntime["client"] = {

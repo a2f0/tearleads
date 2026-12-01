@@ -277,8 +277,10 @@ export function accessibleContainersQuery(input: {
       ${textExpression(sql`accessible.parent_id`)} as "parentId",
       ${intExpression(sql`accessible.depth`)} as "depth",
       -- Every child with a manifest head under an accessible parent is itself
-      -- visible via inherited authorized_parent visibility above, so matching
-      -- parent_lane_candidate_containers leaks no hidden or unheaded row.
+      -- visible via inherited authorized_parent visibility in
+      -- visible_candidate_containers above (pinned against every grant shape in
+      -- listContainerRows.grantProperties.test.ts); any future child-level
+      -- visibility filter must update both CTEs in lockstep.
       exists (
         select 1
         from ${containers} child

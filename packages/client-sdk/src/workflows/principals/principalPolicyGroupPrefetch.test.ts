@@ -216,6 +216,47 @@ test("createGroupPagePrefetchController matches signed stateHash, falls back on 
   consumerAbort.abort();
   await expect(pendingNext).rejects.toThrow("aborted");
   expect(adoptedSignal?.aborted).toBe(true);
+
+  // Retired consumer (`stillCurrent: () => false`) discards prefetched entry and delegates to rawGetPages.
+  let rawRetiredSeen = false;
+  const retiredController = createGroupPagePrefetchController({
+    getPrincipalPolicyPages: async function* (_type, _id, options) {
+      if (options?.stillCurrent?.() === false) {
+        rawRetiredSeen = true;
+        yield {
+          code: "request_aborted",
+          kind: "cancelled",
+          message: "retired",
+          method: "GET",
+          ok: false,
+          path: "/principals/group/group-admin/policy",
+          report: () => undefined,
+          status: null,
+          statusText: "",
+        } as unknown as RequestResult<PrincipalPolicyPageResponse>;
+        return;
+      }
+      yield {
+        data: { entries: [{ version: 1 }], hasMore: false },
+        ok: true,
+        status: 200,
+      } as unknown as RequestResult<PrincipalPolicyPageResponse>;
+    },
+  });
+  retiredController.prefetchVerifiedColdGroups(orgCurrent, [adminHead]);
+  const retiredGetPages = retiredController.apiClient.getPrincipalPolicyPages;
+  if (!retiredGetPages)
+    throw new Error("Expected wrapped getPrincipalPolicyPages");
+  const retiredResults: Array<RequestResult<PrincipalPolicyPageResponse>> = [];
+  for await (const page of retiredGetPages("group", "group-admin", {
+    stateHash: "hash-admin-1",
+    stillCurrent: () => false,
+  })) {
+    retiredResults.push(page);
+  }
+  expect(rawRetiredSeen).toBe(true);
+  expect(retiredResults).toHaveLength(1);
+  expect(retiredResults[0]?.ok).toBe(false);
 });
 
 test(

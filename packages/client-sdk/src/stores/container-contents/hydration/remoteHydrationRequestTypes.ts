@@ -11,6 +11,7 @@ export type RemoteHydrationRequestState = RemoteContainerHydrationState &
     /** Holds the crawl that yields to the reconnect crawl; absent in bare states. */
     connectAttemptGate?: ConnectAttemptGate | undefined;
     containerParentIdsNeedingHydration: Set<string | null>;
+    deferredStaleRootRecovery?: boolean | undefined;
     initializePromise: Promise<void> | null;
     lifecycleGeneration: number;
     remoteHydrationGeneration: number | null;
