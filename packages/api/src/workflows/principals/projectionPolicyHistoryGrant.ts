@@ -6,6 +6,7 @@ import {
   timingSafeEqual,
 } from "node:crypto";
 import type { ReferencedPrincipalHead } from "@tearleads/crypto";
+import { MAX_WRITER_PROJECTION_BATCH_ITEMS } from "@tearleads/validators/request";
 import { ReferencedPrincipalStateResponseSchema } from "@tearleads/validators/response";
 import { z } from "zod";
 import { readConfiguredDocumentSyncCursorHmacKey } from "../../utils/serverSecrets";
@@ -165,7 +166,7 @@ function decodeCompactId(
   return { nextOffset: end, value };
 }
 
-const MAX_ADDITIONAL_OBJECTS = 31;
+const MAX_ADDITIONAL_OBJECTS = MAX_WRITER_PROJECTION_BATCH_ITEMS - 1;
 
 function encodeAdditionalObjectIds(
   primaryObjectId: string,

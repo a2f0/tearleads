@@ -7,7 +7,6 @@ import type {
   ProjectionPolicyEvidenceResponse,
 } from "@tearleads/validators/response";
 import { recordDocumentManifestObservationInTransaction } from "../../access/write/documentManifestObservationStore";
-import { toDocumentBatchFailure } from "../containers/queryWriterProjections";
 import { createContainerWriterProjectionContext } from "../containers/writerProjection";
 import { flushVerificationMarkersAfterRead } from "../containers/writerProjection/verificationMarkers";
 import {
@@ -16,6 +15,7 @@ import {
   recordBatchOrgBundles,
 } from "../principals/batchOrgPolicyEvidence";
 import { runPrincipalHistoryTransaction } from "../principals/principalHistoryTransaction";
+import { toDocumentBatchFailure } from "./documentBatchFailure";
 import { loadObservedDocumentManifestBundle } from "./documentManifestBundle";
 import { resolveDocumentWriterProjectionWithoutPolicyEvidence } from "./writerProjection";
 

@@ -4,6 +4,7 @@ import {
   type ContainerWriterProjectionContext,
   ContainerWriterProjectionError,
   createContainerWriterProjectionContext,
+  resolveContainerAccessProjection,
   resolveContainerAccessProjectionBatch,
 } from "../containers/writerProjection";
 import { loadCurrentDocumentManifestBundle } from "../documents/documentManifestBundle";
@@ -37,12 +38,37 @@ async function assertPurgeAccess(
   }
 }
 
+async function assertSingleContainerAccess(
+  executor: DatabaseSession,
+  context: ContainerWriterProjectionContext,
+  scope: ProjectionPolicyHistoryScope,
+): Promise<void> {
+  const access = await resolveContainerAccessProjection({
+    containerId: scope.objectId,
+    context,
+    executor,
+    minimumAccessLevel: "read",
+    userId: scope.userId,
+  });
+  if (
+    access.verifiedPath.at(-1)?.state.organizationId !== scope.organizationId
+  ) {
+    throw new PrincipalPolicyError(
+      "Projection policy history access denied",
+      403,
+    );
+  }
+}
+
 async function assertContainerScopeAccess(
   executor: DatabaseSession,
   context: ContainerWriterProjectionContext,
   scope: ProjectionPolicyHistoryScope,
 ): Promise<void> {
-  const containerIds = [scope.objectId, ...(scope.additionalObjectIds ?? [])];
+  if (!scope.additionalObjectIds || scope.additionalObjectIds.length === 0) {
+    return assertSingleContainerAccess(executor, context, scope);
+  }
+  const containerIds = [scope.objectId, ...scope.additionalObjectIds];
   const candidates = await resolveContainerAccessProjectionBatch({
     containerIds,
     context,
@@ -76,13 +102,13 @@ async function assertContainerScopeAccess(
   );
 }
 
-async function isDocumentReadableInOrganization(
+async function assertSingleDocumentAccess(
   executor: DatabaseSession,
   context: ContainerWriterProjectionContext,
   documentId: string,
   organizationId: string,
   userId: string,
-): Promise<boolean> {
+): Promise<void> {
   const bundle = await loadCurrentDocumentManifestBundle(
     executor,
     documentId,
@@ -92,7 +118,12 @@ async function isDocumentReadableInOrganization(
     bundle,
     containerContext: context,
   });
-  if (manifest.state.organizationId !== organizationId) return false;
+  if (manifest.state.organizationId !== organizationId) {
+    throw new PrincipalPolicyError(
+      "Projection policy history access denied",
+      403,
+    );
+  }
   const candidates = await resolveContainerAccessProjectionBatch({
     containerIds: manifest.state.linkedContainerIds,
     context,
@@ -111,18 +142,28 @@ async function isDocumentReadableInOrganization(
       throw candidate.reason;
     }
   }
-  return [...candidates.values()].some(
-    (candidate) =>
-      candidate.status === "fulfilled" &&
-      candidate.value.verifiedPath.at(-1)?.state.organizationId ===
-        organizationId,
-  );
+  if (
+    ![...candidates.values()].some(
+      (candidate) =>
+        candidate.status === "fulfilled" &&
+        candidate.value.verifiedPath.at(-1)?.state.organizationId ===
+          organizationId,
+    )
+  ) {
+    throw new PrincipalPolicyError(
+      "Projection policy history access denied",
+      403,
+    );
+  }
 }
 
-function isSkippableDocumentScopeError(error: unknown): boolean {
+function isSkippableMultiDocumentError(error: unknown): boolean {
   return (
     error instanceof StoredDocumentManifestError ||
+    (error instanceof PrincipalPolicyError && error.status === 403) ||
     (error instanceof DocumentWriterProjectionError &&
+      (error.status === 403 || error.status === 404)) ||
+    (error instanceof ContainerWriterProjectionError &&
       (error.status === 403 || error.status === 404))
   );
 }
@@ -132,27 +173,31 @@ async function assertDocumentScopeAccess(
   context: ContainerWriterProjectionContext,
   scope: ProjectionPolicyHistoryScope,
 ): Promise<void> {
-  const documentIds = [scope.objectId, ...(scope.additionalObjectIds ?? [])];
-  let lastError: unknown;
+  if (!scope.additionalObjectIds || scope.additionalObjectIds.length === 0) {
+    return assertSingleDocumentAccess(
+      executor,
+      context,
+      scope.objectId,
+      scope.organizationId,
+      scope.userId,
+    );
+  }
+  const documentIds = [scope.objectId, ...scope.additionalObjectIds];
   for (const documentId of documentIds) {
     try {
-      const ok = await isDocumentReadableInOrganization(
+      await assertSingleDocumentAccess(
         executor,
         context,
         documentId,
         scope.organizationId,
         scope.userId,
       );
-      if (ok) return;
+      return;
     } catch (error) {
-      if (isSkippableDocumentScopeError(error)) {
-        lastError ??= error;
-        continue;
-      }
+      if (isSkippableMultiDocumentError(error)) continue;
       throw error;
     }
   }
-  if (documentIds.length === 1 && lastError) throw lastError;
   throw new PrincipalPolicyError(
     "Projection policy history access denied",
     403,

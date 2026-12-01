@@ -124,12 +124,15 @@ export class WriterProjectionBatchCoalescer {
   ): Promise<ReadonlyMap<string, DecodedContainerWriterProjectionBatchItem>> {
     const out = new Map<string, DecodedContainerWriterProjectionBatchItem>();
     const cache = this.context.containerWriterProjectionRequestsByContainerId;
+    const session = this.context.runtime.responseRequest.sessionSignal?.();
+    const isRetired = () =>
+      session?.aborted === true || options.stillCurrent?.() === false;
     for (
       let start = 0;
       start < targets.length;
       start += MAX_WRITER_PROJECTION_BATCH_ITEMS
     ) {
-      if (options.stillCurrent?.() === false) break;
+      if (isRetired()) break;
       const slice = targets.slice(
         start,
         start + MAX_WRITER_PROJECTION_BATCH_ITEMS,
@@ -149,7 +152,7 @@ export class WriterProjectionBatchCoalescer {
           stillCurrent: options.stillCurrent,
         },
       );
-      if (!result.ok || options.stillCurrent?.() === false) continue;
+      if (!result.ok || isRetired()) continue;
       for (const item of result.data) {
         out.set(item.containerId, item);
         if (
@@ -247,9 +250,9 @@ export class WriterProjectionBatchCoalescer {
       return;
     }
     const byId = new Map(batchResult.data.map((item) => [getId(item), item]));
-    for (const entry of chunk) {
-      await this.settleQueuedEntry(entry, byId.get(entry.id));
-    }
+    await Promise.all(
+      chunk.map((entry) => this.settleQueuedEntry(entry, byId.get(entry.id))),
+    );
   }
 
   private async settleQueuedEntry<T>(
