@@ -42,6 +42,7 @@ export interface EpochCheckpoint {
   readonly issues: readonly number[];
   readonly notes?: string;
   readonly values: Readonly<Record<string, number>>;
+  readonly rawSnapshot: Readonly<Record<string, unknown>>;
   readonly topApiRoutes: readonly TopApiRoute[];
   readonly topClientQueries: readonly TopClientQuery[];
 }
@@ -209,6 +210,7 @@ async function loadCheckpointEntry(
     issues: readNumberArray(entry, "issues"),
     ...(notes ? { notes } : {}),
     values: extractMetricValues(rawSnapshot),
+    rawSnapshot,
     topApiRoutes: parseTopRoutes(rawSnapshot),
     topClientQueries: parseTopQueries(rawSnapshot),
   };
@@ -328,6 +330,53 @@ export function computeStepDelta(
   };
 }
 
+export function computeCheckpointDelta(
+  spec: MetricSpec,
+  beforeCp: EpochCheckpoint | undefined,
+  afterCp: EpochCheckpoint,
+): StepDelta {
+  const afterVal = afterCp.values[spec.key];
+  if (afterVal === undefined) {
+    return computeStepDelta(
+      undefined,
+      undefined,
+      spec.direction,
+      spec.noiseThresholdPct,
+    );
+  }
+  if (!beforeCp || beforeCp.epoch !== afterCp.epoch) {
+    return computeStepDelta(
+      undefined,
+      afterVal,
+      spec.direction,
+      spec.noiseThresholdPct,
+    );
+  }
+  if (spec.pickPair) {
+    const pair = spec.pickPair(beforeCp.rawSnapshot, afterCp.rawSnapshot);
+    if (!pair) {
+      return computeStepDelta(
+        undefined,
+        afterVal,
+        spec.direction,
+        spec.noiseThresholdPct,
+      );
+    }
+    return computeStepDelta(
+      pair[0],
+      pair[1],
+      spec.direction,
+      spec.noiseThresholdPct,
+    );
+  }
+  return computeStepDelta(
+    beforeCp.values[spec.key],
+    afterVal,
+    spec.direction,
+    spec.noiseThresholdPct,
+  );
+}
+
 export function summarizeMetricSpan(
   spec: MetricSpec,
   checkpoints: readonly EpochCheckpoint[],
@@ -356,12 +405,18 @@ export function summarizeMetricSpan(
     if (!first) first = { checkpoint: cp, value };
     last = { checkpoint: cp, value };
   }
-  const delta = computeStepDelta(
-    first?.value,
-    last?.value,
-    spec.direction,
-    spec.noiseThresholdPct,
-  );
+  const pair =
+    first && last && spec.pickPair
+      ? spec.pickPair(first.checkpoint.rawSnapshot, last.checkpoint.rawSnapshot)
+      : undefined;
+  const delta = pair
+    ? computeStepDelta(pair[0], pair[1], spec.direction, spec.noiseThresholdPct)
+    : computeStepDelta(
+        first?.value,
+        last?.value,
+        spec.direction,
+        spec.noiseThresholdPct,
+      );
   return {
     ...(first ? { first } : {}),
     ...(last ? { last } : {}),

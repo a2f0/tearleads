@@ -18,6 +18,7 @@ export interface CodebaseDaySnapshot {
 export interface CodebaseLinesHistory {
   readonly schemaVersion: typeof CODEBASE_LINES_SCHEMA_VERSION;
   readonly generatedAt: string;
+  readonly tokeiVersion?: string;
   readonly days: readonly CodebaseDaySnapshot[];
 }
 
@@ -113,13 +114,21 @@ function parseCodebaseLinesHistory(text: string): CodebaseLinesHistory {
   if (!isRecord(parsed)) {
     throw new Error("Expected codebase lines history to be a JSON object.");
   }
-  const { schemaVersion, days: rawDays } = parsed;
+  const {
+    schemaVersion,
+    days: rawDays,
+    tokeiVersion: rawTokeiVersion,
+  } = parsed;
   if (schemaVersion !== CODEBASE_LINES_SCHEMA_VERSION) {
     throw new Error(
       `Unsupported codebase lines schemaVersion: ${String(schemaVersion)}`,
     );
   }
   const generatedAt = requireString(parsed, "generatedAt", "root");
+  const tokeiVersion =
+    typeof rawTokeiVersion === "string" && rawTokeiVersion.length > 0
+      ? rawTokeiVersion
+      : undefined;
   if (!Array.isArray(rawDays)) {
     throw new Error("Expected array at root.days");
   }
@@ -127,6 +136,7 @@ function parseCodebaseLinesHistory(text: string): CodebaseLinesHistory {
   return {
     schemaVersion: CODEBASE_LINES_SCHEMA_VERSION,
     generatedAt,
+    ...(tokeiVersion ? { tokeiVersion } : {}),
     days,
   };
 }

@@ -4,7 +4,9 @@ import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { METRIC_SPECS } from "./epochDescriptors";
 import {
+  computeCheckpointDelta,
   computeStepDelta,
+  type EpochCheckpoint,
   loadEpochLedger,
   summarizeMetricSpan,
 } from "./epochs";
@@ -102,5 +104,89 @@ describe("epochs", () => {
       noiseThresholdPct: spec.noiseThresholdPct,
     })).sort((a, b) => (a.key < b.key ? -1 : a.key > b.key ? 1 : 0));
     expect(metricsEntries).toEqual(perfEntries);
+  });
+
+  test("uses like-for-like pickPair when canary sets change and resets across epoch boundaries", () => {
+    const requestsSpec = METRIC_SPECS.find(
+      (spec) => spec.key === "canaries.requests",
+    );
+    expect(requestsSpec).toBeDefined();
+    if (!requestsSpec) return;
+
+    const makeCp = (
+      epoch: number,
+      id: string,
+      canaries: Record<string, unknown>,
+      totalRequests: number,
+    ): EpochCheckpoint => ({
+      key: `e${epoch}/${id}`,
+      epoch,
+      id,
+      seq: 0,
+      shortName: `E${epoch}·${id}`,
+      label: id,
+      kind: "checkpoint",
+      recordedAt: "2026-12-01T00:00:00.000Z",
+      revision: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      issues: [],
+      values: { "canaries.requests": totalRequests },
+      rawSnapshot: { canaries },
+      topApiRoutes: [],
+      topClientQueries: [],
+    });
+
+    const before = makeCp(
+      4,
+      "001",
+      {
+        canaryCount: 2,
+        requests: 100,
+        byCanary: [
+          { canary: "a", requests: 60 },
+          { canary: "b", requests: 40 },
+        ],
+      },
+      100,
+    );
+    // Adds a third canary "c" (total rises 100 -> 130), while shared canaries a+b improve 100 -> 80!
+    const afterAdded = makeCp(
+      4,
+      "002",
+      {
+        canaryCount: 3,
+        requests: 130,
+        byCanary: [
+          { canary: "a", requests: 50 },
+          { canary: "b", requests: 30 },
+          { canary: "c", requests: 50 },
+        ],
+      },
+      130,
+    );
+    const step = computeCheckpointDelta(requestsSpec, before, afterAdded);
+    expect(step.before).toBe(100);
+    expect(step.after).toBe(80);
+    expect(step.verdict).toBe("improved");
+
+    // Epoch boundary must reset to baseline rather than comparing across epochs.
+    const nextEpochBase = makeCp(
+      5,
+      "000-baseline",
+      {
+        canaryCount: 2,
+        requests: 200,
+        byCanary: [
+          { canary: "a", requests: 120 },
+          { canary: "b", requests: 80 },
+        ],
+      },
+      200,
+    );
+    const crossEpoch = computeCheckpointDelta(
+      requestsSpec,
+      before,
+      nextEpochBase,
+    );
+    expect(crossEpoch.verdict).toBe("baseline");
   });
 });

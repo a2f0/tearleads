@@ -12,6 +12,12 @@ import {
   type MetricSpec,
   nestedNum,
 } from "./epochMetricHelpers";
+import {
+  matchingCanaryAggregatePair,
+  sharedCanaryMaxPair,
+  sharedCanarySumPair,
+  sharedScenarioSumPair,
+} from "./epochPairPickers";
 import { PROBE_METRIC_SPECS } from "./probeMetricSpecs";
 
 export { DIMENSION_ORDER, type MetricDirection, type MetricSpec };
@@ -28,6 +34,7 @@ export const METRIC_SPECS: readonly MetricSpec[] = [
     noiseThresholdPct: 0,
     headline: true,
     pick: (s) => nestedNum(s, ["canaries", "requests"]),
+    pickPair: (b, a) => sharedCanarySumPair(b, a, "requests"),
   },
   {
     key: "canaries.requestBytes",
@@ -38,6 +45,7 @@ export const METRIC_SPECS: readonly MetricSpec[] = [
     direction: "lower-is-better",
     noiseThresholdPct: 0.5,
     pick: (s) => nestedNum(s, ["canaries", "requestBytes"]),
+    pickPair: (b, a) => sharedCanarySumPair(b, a, "requestBytes"),
   },
   {
     key: "canaries.responseBytes",
@@ -48,6 +56,7 @@ export const METRIC_SPECS: readonly MetricSpec[] = [
     direction: "lower-is-better",
     noiseThresholdPct: 0.5,
     pick: (s) => nestedNum(s, ["canaries", "responseBytes"]),
+    pickPair: (b, a) => sharedCanarySumPair(b, a, "responseBytes"),
   },
   {
     key: "canaries.redundantBytes",
@@ -58,6 +67,7 @@ export const METRIC_SPECS: readonly MetricSpec[] = [
     direction: "lower-is-better",
     noiseThresholdPct: 0.5,
     pick: (s) => nestedNum(s, ["canaries", "redundantBytes"]),
+    pickPair: (b, a) => sharedCanarySumPair(b, a, "redundantBytes"),
   },
   {
     key: "canaries.exactHeadRereads",
@@ -68,6 +78,7 @@ export const METRIC_SPECS: readonly MetricSpec[] = [
     direction: "lower-is-better",
     noiseThresholdPct: 0,
     pick: (s) => nestedNum(s, ["canaries", "exactHeadRereads"]),
+    pickPair: (b, a) => sharedCanarySumPair(b, a, "exactHeadRereads"),
   },
   // API DB
   {
@@ -80,6 +91,7 @@ export const METRIC_SPECS: readonly MetricSpec[] = [
     noiseThresholdPct: 0.5,
     headline: true,
     pick: (s) => nestedNum(s, ["canaries", "apiStatements"]),
+    pickPair: (b, a) => sharedCanarySumPair(b, a, "apiStatements"),
   },
   {
     key: "canaries.apiTxStatements",
@@ -90,6 +102,7 @@ export const METRIC_SPECS: readonly MetricSpec[] = [
     direction: "lower-is-better",
     noiseThresholdPct: 0.5,
     pick: (s) => nestedNum(s, ["canaries", "apiTxStatements"]),
+    pickPair: (b, a) => sharedCanarySumPair(b, a, "apiTxStatements"),
   },
   {
     key: "canaries.apiLockHoldStatements",
@@ -100,6 +113,8 @@ export const METRIC_SPECS: readonly MetricSpec[] = [
     direction: "lower-is-better",
     noiseThresholdPct: 0.5,
     pick: (s) => nestedNum(s, ["canaries", "apiLockHoldStatements"]),
+    pickPair: (b, a) =>
+      matchingCanaryAggregatePair(b, a, "apiLockHoldStatements"),
   },
   {
     key: "canaries.apiPureReadRepeats",
@@ -110,6 +125,7 @@ export const METRIC_SPECS: readonly MetricSpec[] = [
     direction: "lower-is-better",
     noiseThresholdPct: 1,
     pick: (s) => nestedNum(s, ["canaries", "apiPureReadRepeats"]),
+    pickPair: (b, a) => sharedCanarySumPair(b, a, "apiPureReadRepeats"),
   },
   // Client SQLite
   {
@@ -122,6 +138,7 @@ export const METRIC_SPECS: readonly MetricSpec[] = [
     noiseThresholdPct: 1,
     headline: true,
     pick: (s) => nestedNum(s, ["canaries", "clientSqlStatements"]),
+    pickPair: (b, a) => sharedCanarySumPair(b, a, "clientSqlStatements"),
   },
   {
     key: "canaries.clientSqlTxControls",
@@ -132,6 +149,8 @@ export const METRIC_SPECS: readonly MetricSpec[] = [
     direction: "lower-is-better",
     noiseThresholdPct: 1,
     pick: (s) => nestedNum(s, ["canaries", "clientSqlTxControls"]),
+    pickPair: (b, a) =>
+      matchingCanaryAggregatePair(b, a, "clientSqlTxControls"),
   },
   {
     key: "canaries.clientSqlDurationMs",
@@ -142,6 +161,8 @@ export const METRIC_SPECS: readonly MetricSpec[] = [
     direction: "lower-is-better",
     noiseThresholdPct: 5,
     pick: (s) => nestedNum(s, ["canaries", "clientSqlDurationMs"]),
+    pickPair: (b, a) =>
+      matchingCanaryAggregatePair(b, a, "clientSqlDurationMs"),
   },
   {
     key: "canaries.clientSqlMaxHoldMs",
@@ -152,6 +173,7 @@ export const METRIC_SPECS: readonly MetricSpec[] = [
     direction: "lower-is-better",
     noiseThresholdPct: 10,
     pick: (s) => nestedNum(s, ["canaries", "clientSqlMaxHoldMs"]),
+    pickPair: (b, a) => sharedCanaryMaxPair(b, a, "clientSqlMaxHoldMs"),
   },
   // Scenarios
   {
@@ -163,6 +185,7 @@ export const METRIC_SPECS: readonly MetricSpec[] = [
     direction: "lower-is-better",
     noiseThresholdPct: 0.5,
     pick: (s) => nestedNum(s, ["scenarios", "requests"]),
+    pickPair: (b, a) => sharedScenarioSumPair(b, a, "requests"),
   },
   {
     key: "scenarios.apiStatements",
@@ -174,6 +197,7 @@ export const METRIC_SPECS: readonly MetricSpec[] = [
     noiseThresholdPct: 0.5,
     headline: true,
     pick: (s) => nestedNum(s, ["scenarios", "apiStatements"]),
+    pickPair: (b, a) => sharedScenarioSumPair(b, a, "apiStatements"),
   },
   {
     key: "scenarios.pureReadRepeats",
@@ -184,6 +208,7 @@ export const METRIC_SPECS: readonly MetricSpec[] = [
     direction: "lower-is-better",
     noiseThresholdPct: 1,
     pick: (s) => nestedNum(s, ["scenarios", "pureReadRepeats"]),
+    pickPair: (b, a) => sharedScenarioSumPair(b, a, "pureReadRepeats"),
   },
   {
     key: "scenarios.clientSqlStatements",
@@ -194,6 +219,7 @@ export const METRIC_SPECS: readonly MetricSpec[] = [
     direction: "lower-is-better",
     noiseThresholdPct: 0.5,
     pick: (s) => nestedNum(s, ["scenarios", "clientSqlStatements"]),
+    pickPair: (b, a) => sharedScenarioSumPair(b, a, "clientSqlStatements"),
   },
   ...PROBE_METRIC_SPECS,
   // Plans

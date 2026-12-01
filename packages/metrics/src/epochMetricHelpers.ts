@@ -42,9 +42,13 @@ export interface MetricSpec {
   readonly noiseThresholdPct: number;
   readonly headline?: boolean;
   readonly pick: (snapshot: Record<string, unknown>) => number | undefined;
+  readonly pickPair?: (
+    before: Record<string, unknown>,
+    after: Record<string, unknown>,
+  ) => readonly [number, number] | undefined;
 }
 
-function isRecord(value: unknown): value is Record<string, unknown> {
+export function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
@@ -92,7 +96,10 @@ function pickBestRecord(
   return matched.sort(compare)[0];
 }
 
-function field(row: Record<string, unknown> | undefined, key: string): unknown {
+export function field(
+  row: Record<string, unknown> | undefined,
+  key: string,
+): unknown {
   return row ? row[key] : undefined;
 }
 

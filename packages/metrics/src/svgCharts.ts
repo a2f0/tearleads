@@ -5,7 +5,7 @@
  */
 
 import type { MetricSpec } from "./epochDescriptors";
-import { computeStepDelta, type EpochCheckpoint } from "./epochs";
+import { computeCheckpointDelta, type EpochCheckpoint } from "./epochs";
 import { buildSvgAreaPath, buildSvgLinePath } from "./pageLogic";
 import {
   escapeHtml,
@@ -141,13 +141,7 @@ function renderPointMarkers(
   return points
     .map((pt, pos) => {
       const prevCp = pt.index > 0 ? checkpoints[pt.index - 1] : undefined;
-      const prevVal = prevCp?.values[spec.key];
-      const step = computeStepDelta(
-        prevVal,
-        pt.value,
-        spec.direction,
-        spec.noiseThresholdPct,
-      );
+      const step = computeCheckpointDelta(spec, prevCp, pt.checkpoint);
       const stepText =
         step.pct !== undefined
           ? ` (${formatSignedPercent(step.pct)} step)`

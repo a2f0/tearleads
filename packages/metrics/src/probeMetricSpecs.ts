@@ -12,6 +12,13 @@ import {
   type MetricSpec,
   settledReloadRow,
 } from "./epochMetricHelpers";
+import {
+  sharedBaselinePair,
+  sharedHydrationPair,
+  sharedRealtimePair,
+  sharedRotationPair,
+  sharedSettledReloadPair,
+} from "./epochPairPickers";
 
 export const PROBE_METRIC_SPECS: readonly MetricSpec[] = [
   // Hydration
@@ -25,6 +32,7 @@ export const PROBE_METRIC_SPECS: readonly MetricSpec[] = [
     noiseThresholdPct: 1,
     headline: true,
     pick: (s) => fieldNum(largestHydrationRow(s), "medianRequests"),
+    pickPair: (b, a) => sharedHydrationPair(b, a, "medianRequests"),
   },
   {
     key: "hydration.coldPull.serialRequests",
@@ -35,6 +43,7 @@ export const PROBE_METRIC_SPECS: readonly MetricSpec[] = [
     direction: "lower-is-better",
     noiseThresholdPct: 2,
     pick: (s) => fieldNum(largestHydrationRow(s), "medianSerialRequests"),
+    pickPair: (b, a) => sharedHydrationPair(b, a, "medianSerialRequests"),
   },
   {
     key: "hydration.coldPull.totalMs",
@@ -46,6 +55,7 @@ export const PROBE_METRIC_SPECS: readonly MetricSpec[] = [
     noiseThresholdPct: 3,
     headline: true,
     pick: (s) => fieldNum(largestHydrationRow(s), "medianTotalMs"),
+    pickPair: (b, a) => sharedHydrationPair(b, a, "medianTotalMs"),
   },
   {
     key: "hydration.coldPull.responseBytes",
@@ -56,6 +66,7 @@ export const PROBE_METRIC_SPECS: readonly MetricSpec[] = [
     direction: "lower-is-better",
     noiseThresholdPct: 0.5,
     pick: (s) => fieldNum(largestHydrationRow(s), "medianResponseBytes"),
+    pickPair: (b, a) => sharedHydrationPair(b, a, "medianResponseBytes"),
   },
   {
     key: "hydration.coldPull.pgStatements",
@@ -66,6 +77,7 @@ export const PROBE_METRIC_SPECS: readonly MetricSpec[] = [
     direction: "lower-is-better",
     noiseThresholdPct: 0.5,
     pick: (s) => fieldNum(largestHydrationRow(s), "medianPgStatements"),
+    pickPair: (b, a) => sharedHydrationPair(b, a, "medianPgStatements"),
   },
   {
     key: "hydration.coldPull.pgBytesReturned",
@@ -76,6 +88,7 @@ export const PROBE_METRIC_SPECS: readonly MetricSpec[] = [
     direction: "lower-is-better",
     noiseThresholdPct: 0.5,
     pick: (s) => fieldNum(largestHydrationRow(s), "medianPgBytesReturned"),
+    pickPair: (b, a) => sharedHydrationPair(b, a, "medianPgBytesReturned"),
   },
   {
     key: "hydration.coldPull.localStatements",
@@ -86,6 +99,7 @@ export const PROBE_METRIC_SPECS: readonly MetricSpec[] = [
     direction: "lower-is-better",
     noiseThresholdPct: 0.5,
     pick: (s) => fieldNum(largestHydrationRow(s), "medianLocalStatements"),
+    pickPair: (b, a) => sharedHydrationPair(b, a, "medianLocalStatements"),
   },
   // Reload
   {
@@ -97,6 +111,7 @@ export const PROBE_METRIC_SPECS: readonly MetricSpec[] = [
     direction: "lower-is-better",
     noiseThresholdPct: 0,
     pick: (s) => fieldNum(settledReloadRow(s), "medianRequests"),
+    pickPair: (b, a) => sharedSettledReloadPair(b, a, "medianRequests"),
   },
   {
     key: "reload.settled.responseBytes",
@@ -107,6 +122,7 @@ export const PROBE_METRIC_SPECS: readonly MetricSpec[] = [
     direction: "lower-is-better",
     noiseThresholdPct: 0.5,
     pick: (s) => fieldNum(settledReloadRow(s), "medianResponseBytes"),
+    pickPair: (b, a) => sharedSettledReloadPair(b, a, "medianResponseBytes"),
   },
   {
     key: "reload.settled.pgBytesReturned",
@@ -117,6 +133,7 @@ export const PROBE_METRIC_SPECS: readonly MetricSpec[] = [
     direction: "lower-is-better",
     noiseThresholdPct: 0.1,
     pick: (s) => fieldNum(settledReloadRow(s), "medianPgBytesReturned"),
+    pickPair: (b, a) => sharedSettledReloadPair(b, a, "medianPgBytesReturned"),
   },
   {
     key: "reload.settled.apiStatements",
@@ -127,6 +144,7 @@ export const PROBE_METRIC_SPECS: readonly MetricSpec[] = [
     direction: "lower-is-better",
     noiseThresholdPct: 0,
     pick: (s) => fieldNum(settledReloadRow(s), "medianApiStatements"),
+    pickPair: (b, a) => sharedSettledReloadPair(b, a, "medianApiStatements"),
   },
   {
     key: "reload.settled.clientStatements",
@@ -137,6 +155,7 @@ export const PROBE_METRIC_SPECS: readonly MetricSpec[] = [
     direction: "lower-is-better",
     noiseThresholdPct: 0,
     pick: (s) => fieldNum(settledReloadRow(s), "medianClientStatements"),
+    pickPair: (b, a) => sharedSettledReloadPair(b, a, "medianClientStatements"),
   },
   // Rotations
   {
@@ -149,6 +168,8 @@ export const PROBE_METRIC_SPECS: readonly MetricSpec[] = [
     noiseThresholdPct: 0.5,
     pick: (s) =>
       fieldNum(largestRotationRow(s, "group-shrink"), "medianPgStatements"),
+    pickPair: (b, a) =>
+      sharedRotationPair(b, a, "group-shrink", "medianPgStatements"),
   },
   {
     key: "rotations.freshReader.requests",
@@ -163,6 +184,8 @@ export const PROBE_METRIC_SPECS: readonly MetricSpec[] = [
         largestRotationRow(s, "fresh-reader-hydration"),
         "medianRequests",
       ),
+    pickPair: (b, a) =>
+      sharedRotationPair(b, a, "fresh-reader-hydration", "medianRequests"),
   },
   {
     key: "rotations.freshReader.pgBytesReturned",
@@ -177,6 +200,14 @@ export const PROBE_METRIC_SPECS: readonly MetricSpec[] = [
         largestRotationRow(s, "fresh-reader-hydration"),
         "medianPgBytesReturned",
       ),
+    pickPair: (b, a) =>
+      sharedRotationPair(
+        b,
+        a,
+        "fresh-reader-hydration",
+        "medianPgBytesReturned",
+        true,
+      ),
   },
   // Realtime
   {
@@ -188,6 +219,7 @@ export const PROBE_METRIC_SPECS: readonly MetricSpec[] = [
     direction: "lower-is-better",
     noiseThresholdPct: 0,
     pick: (s) => fieldNum(largestRealtimeRow(s), "statements"),
+    pickPair: (b, a) => sharedRealtimePair(b, a, "statements"),
   },
   {
     key: "realtime.declaration.bytesReturned",
@@ -198,6 +230,7 @@ export const PROBE_METRIC_SPECS: readonly MetricSpec[] = [
     direction: "lower-is-better",
     noiseThresholdPct: 0.5,
     pick: (s) => fieldNum(largestRealtimeRow(s), "bytesReturned"),
+    pickPair: (b, a) => sharedRealtimePair(b, a, "bytesReturned"),
   },
   // Baselines
   {
@@ -213,5 +246,7 @@ export const PROBE_METRIC_SPECS: readonly MetricSpec[] = [
         largestBaselineRow(s, "first-unlink-rotate"),
         "medianPgStatements",
       ),
+    pickPair: (b, a) =>
+      sharedBaselinePair(b, a, "first-unlink-rotate", "medianPgStatements"),
   },
 ];

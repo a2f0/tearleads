@@ -162,9 +162,11 @@ async function main(): Promise<void> {
     return;
   }
 
+  const tokeiVersion = runCommand("tokei", ["--version"], repoRoot).trim();
   const history: CodebaseLinesHistory = {
     schemaVersion: CODEBASE_LINES_SCHEMA_VERSION,
     generatedAt: new Date().toISOString(),
+    tokeiVersion,
     days: orderedDays,
   };
 
@@ -174,6 +176,7 @@ async function main(): Promise<void> {
     "{",
     `  "schemaVersion": ${history.schemaVersion},`,
     `  "generatedAt": ${JSON.stringify(history.generatedAt)},`,
+    `  "tokeiVersion": ${JSON.stringify(tokeiVersion)},`,
     '  "days": [',
     dayLines.join(",\n"),
     "  ]",

@@ -26,7 +26,8 @@ function tooltipWiring(): string {
     for (const el of document.querySelectorAll(".is-sync")) el.classList.remove("is-sync");
     syncedCp = cpKey;
     if (!cpKey) return;
-    for (const el of document.querySelectorAll('[data-cp="' + cpKey + '"]')) el.classList.add("is-sync");
+    const escaped = typeof CSS !== "undefined" && typeof CSS.escape === "function" ? CSS.escape(cpKey) : cpKey;
+    for (const el of document.querySelectorAll('[data-cp="' + escaped + '"]')) el.classList.add("is-sync");
   };
 
   const renderTip = () => {

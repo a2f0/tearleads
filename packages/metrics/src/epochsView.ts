@@ -13,7 +13,7 @@ import {
   type MetricSpec,
 } from "./epochDescriptors";
 import {
-  computeStepDelta,
+  computeCheckpointDelta,
   type EpochCheckpoint,
   type EpochLedger,
   summarizeMetricSpan,
@@ -99,13 +99,7 @@ function renderHeatmapRow(
   const cells = checkpoints.map((cp, colIndex) => {
     const prev = colIndex > 0 ? checkpoints[colIndex - 1] : undefined;
     const after = cp.values[spec.key];
-    const before = prev?.values[spec.key];
-    const step = computeStepDelta(
-      before,
-      after,
-      spec.direction,
-      spec.noiseThresholdPct,
-    );
+    const step = computeCheckpointDelta(spec, prev, cp);
     const valText =
       after === undefined ? "n/a" : formatMetricValue(after, spec.unit);
     const deltaPart =

@@ -24,7 +24,11 @@ function rankModules(history: CodebaseLinesHistory): ModuleRanking[] {
   for (const day of history.days) {
     for (const [key, tuple] of Object.entries(day.modules)) {
       const total = tuple[1] + tuple[3];
-      if (total > (peaks.get(key) ?? 0)) peaks.set(key, total);
+      const files = tuple[0] + tuple[2];
+      const existing = peaks.get(key) ?? -1;
+      if (total > existing || (files > 0 && existing < 0)) {
+        peaks.set(key, Math.max(total, 0));
+      }
     }
   }
   return [...peaks.entries()]
@@ -44,7 +48,6 @@ function rankModules(history: CodebaseLinesHistory): ModuleRanking[] {
         peakCode,
       };
     })
-    .filter((item) => item.peakCode > 0)
     .sort(
       (left, right) =>
         right.totalCode - left.totalCode ||
@@ -161,7 +164,7 @@ export function buildCodebaseClientPayload(history: CodebaseLinesHistory): {
       date: day.date,
       modules: Object.fromEntries(
         Object.entries(day.modules).filter(
-          ([, tuple]) => tuple[1] + tuple[3] > 0,
+          ([, tuple]) => tuple[0] + tuple[1] + tuple[2] + tuple[3] > 0,
         ),
       ),
     })),
