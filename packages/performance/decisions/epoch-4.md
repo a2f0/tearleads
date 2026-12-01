@@ -129,11 +129,11 @@ serial, `24,203.5 ms`, `2.45 MB` HTTP response, `3,940.5` PG statements,
      on read-only `POST /documents/:id/sync`, include `documents.update_count`
      in `readDocumentUpdateUpperBound`, and skip `document_updates` scans when
      `afterSequence >= upperBoundSequence`; sort `containerManifestBindingHistory`
-     in JS (`compareCanonicalStrings`) and compare UUID watermarks natively to
-     eliminate generic-plan `Sort` warnings (`3 -> 1`).
+     in JS (`compareCanonicalStrings`) and compare UUID watermarks natively so
+     discovery scans match composite `(discovery_order, uuid)` indexes.
   5. **Demand-driven parent prefetch (`E4-D1.5`)**:
      Remove eager pre-watermark `prefetchContainerAccessPaths` in
-     `listContainerParentLanes` (`574 KB -> 341 KB` PG bytes on settled reloads)
+     `listContainerParentLanes` (`574 KB -> 340 KB` PG bytes on settled reloads)
      while keeping `CONTAINER_DOCUMENT_LANE_CONCURRENCY = 4` aligned with the
      Cloudflare Workers `POSTGRES_POOL_MAX = 4` connection ceiling.
   6. **Index hygiene (`E4-D1.6`, `planned`)**: Drop 4 zero-caller
