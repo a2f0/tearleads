@@ -4,7 +4,6 @@ import {
   createPrincipalPolicyOperation,
   type PrincipalPolicyOperation,
 } from "../../../principals/principalPolicyService";
-import { createContainerParentSyncLane } from "../../containerPersistence";
 import { changesDiscoveryOrder } from "../../documentDiscovery/publicationWatermark";
 import type { PrefetchedDestinationProjection } from "../destination/destinationPrefetch";
 import {
@@ -277,7 +276,6 @@ async function applyContainerParentLaneBatch(input: {
   reconnect?: ReconnectPages | undefined;
   childIdsByParentId: ContainerChildIndex;
   continueRefusedParent?: ((parentId: string | null) => boolean) | undefined;
-  drainEmptyLeafParentIds?: (() => ReadonlyArray<string>) | undefined;
   fetchedPages: ReadonlyArray<FetchedContainerParentLaneResult>;
   fullRootFallbackQueued: { queued: boolean };
   host: RemoteContainerHydrationHost;
@@ -331,12 +329,6 @@ async function applyContainerParentLaneBatch(input: {
       return { changedCount, outcome: "retry", shouldStop: true };
     }
   }
-  for (const leafId of input.drainEmptyLeafParentIds?.() ?? []) {
-    pendingLaneFetches.push({
-      response: { hasMore: false, nextWatermark: null },
-      syncLane: createContainerParentSyncLane(leafId),
-    });
-  }
   if (
     !(await markContainerParentLanesFetched({
       entries: pendingLaneFetches,
@@ -366,7 +358,6 @@ export async function hydrateContainerParentLanes(input: {
   reconnect?: ReconnectPages | undefined;
   childIdsByParentId: ContainerChildIndex;
   continueRefusedParent?: ((parentId: string | null) => boolean) | undefined;
-  drainEmptyLeafParentIds?: (() => ReadonlyArray<string>) | undefined;
   host: RemoteContainerHydrationHost;
   isCurrent?: (() => boolean) | undefined;
   lanes: ContainerParentHydrationLane[];
@@ -426,7 +417,6 @@ export async function hydrateContainerParentLanes(input: {
       reconnect: input.reconnect,
       childIdsByParentId,
       continueRefusedParent: input.continueRefusedParent,
-      drainEmptyLeafParentIds: input.drainEmptyLeafParentIds,
       fetchedPages,
       fullRootFallbackQueued,
       host,

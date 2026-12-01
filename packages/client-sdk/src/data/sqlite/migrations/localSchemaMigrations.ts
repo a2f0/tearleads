@@ -43,6 +43,8 @@ const DIRECTORY_USERS_TABLE = "organization_read_model_directory_users";
  */
 export const localSchemaMigrations: ReadonlyArray<LocalSchemaMigration> = [
   {
+    // Directory rows carry key fingerprints only; public keys come from the
+    // trusted identity store. Neither column is indexed or constrained.
     name: "drop_directory_user_public_keys",
     up: async (execSql, context) => {
       if (!(await context.hasTable(DIRECTORY_USERS_TABLE))) return;
@@ -55,6 +57,10 @@ export const localSchemaMigrations: ReadonlyArray<LocalSchemaMigration> = [
     version: 2,
   },
   {
+    // No reader ever used a recorded failure's HTTP status; the message and
+    // attempt time explain a blocked document. The column is unindexed. A
+    // documents table without it (never created, or not this SDK's table in a
+    // restored backup) has nothing to drop.
     name: "drop_document_sync_failure_status",
     up: async (execSql) => {
       const column = await execSql(
@@ -71,6 +77,8 @@ export const localSchemaMigrations: ReadonlyArray<LocalSchemaMigration> = [
     name: "replay_commit_ordered_discovery",
     up: async (execSql, context) => {
       if (!(await context.hasTable("container_sync_watermarks"))) return;
+      // Older SDKs could checkpoint a publication before reconciling an
+      // unlink or a restored subtree. Legacy UUID cursors already replay.
       await execSql(
         "ALTER TABLE container_sync_watermarks ADD COLUMN cursor_format INTEGER NOT NULL DEFAULT 1",
       );
@@ -100,6 +108,14 @@ export const localSchemaMigrations: ReadonlyArray<LocalSchemaMigration> = [
     version: 6,
   },
   {
+    // Every verdict is reached under the content key its update's signed
+    // envelope commits to, so neither a void row nor a Loro read window
+    // names the key it was read with. None of these columns is indexed or
+    // part of a key. No step creates either table: each one's ensure does,
+    // after migrating. A database at version 6 from before a table (step 6
+    // shipped a day before the void table, two before the window table), a
+    // pre-ledger database, or a backup any of them took lacks it, and
+    // failing here would leave that database unopenable.
     name: "drop_document_sync_key_columns",
     up: async (execSql) => {
       for (const table of ["document_void_updates", "document_loro_windows"]) {
@@ -117,6 +133,8 @@ export const localSchemaMigrations: ReadonlyArray<LocalSchemaMigration> = [
     version: 7,
   },
   {
+    // A record moved to a fresh writer peer keeps the salt that derives it,
+    // so a reload writes on that peer and not the refused one.
     name: "add_document_peer_salt",
     up: async (execSql, context) => {
       if (await context.hasTable("documents")) {
@@ -126,6 +144,14 @@ export const localSchemaMigrations: ReadonlyArray<LocalSchemaMigration> = [
     version: 8,
   },
   {
+    // A container listing advertises its metadata document's update count,
+    // which a processed cursor covers, instead of a version vector. A cursor
+    // recorded before its pull's count is known covers no count. An owed
+    // read keeps its debt at a count of 1, which only a completed pull of a
+    // document with an update settles. That count is below what the listing
+    // saw, so a read from a replica behind that listing could settle it
+    // early: while any debt is owed, every container lane lists again from
+    // the start, owing each read again at the count the server now reports.
     name: "count_metadata_listing_updates",
     up: async (execSql, context) => {
       if (await context.hasTable("document_sync_progress")) {
@@ -145,7 +171,7 @@ export const localSchemaMigrations: ReadonlyArray<LocalSchemaMigration> = [
       if (await context.hasTable("container_sync_watermarks")) {
         await execSql(
           `UPDATE container_sync_watermarks
-             SET watermark_updated_at = NULL, watermark_id = NULL
+           SET watermark_updated_at = NULL, watermark_id = NULL
            WHERE lane_kind = 'container_parent'
              AND EXISTS (SELECT 1 FROM container_metadata_revalidations)`,
         );
@@ -154,6 +180,10 @@ export const localSchemaMigrations: ReadonlyArray<LocalSchemaMigration> = [
     version: 9,
   },
   {
+    // A read window names what its death is charged to: an update, or a key
+    // rotation's rebuild of accepted history (#3194). A window open across
+    // the upgrade was a read window. No step creates the table: its ensure
+    // does, after migrating.
     name: "add_loro_window_kind",
     up: async (execSql, context) => {
       if (await context.hasTable("document_loro_windows")) {
@@ -408,13 +438,15 @@ export const localSchemaMigrations: ReadonlyArray<LocalSchemaMigration> = [
     version: 19,
   },
   {
-    // `document_projection_container_updated_idx` `(container_id, updated_at,
-    // local_id)` replaces single-column `document_projection_container_idx` so
-    // upgraded databases create the widened index on next ensure instead of
-    // keeping the narrow one behind `CREATE INDEX IF NOT EXISTS`.
+    // Drop the 1-column legacy index replaced by the 3-column
+    // `document_projection_container_updated_idx` created on table ensure.
     name: "drop_legacy_document_projection_container_index",
-    up: async (execSql) => {
-      await execSql('DROP INDEX IF EXISTS "document_projection_container_idx"');
+    up: async (execSql, context) => {
+      if (await context.hasTable("document_projection")) {
+        await execSql(
+          'DROP INDEX IF EXISTS "document_projection_container_idx"',
+        );
+      }
     },
     version: 20,
   },

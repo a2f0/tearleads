@@ -222,14 +222,17 @@ test("hydrateRemoteContainers pipelines multi-item child batches, batches cross-
     ]);
 
     const watermarks = new ContainerSyncWatermarkRepository(execSql);
-    const leafLanes = [emptyLeafD1, leafA, leafB].map((leaf) =>
+    const listedBranchChecks = await watermarks.loadCheckRecords([
+      createContainerParentSyncLane(branchA.id),
+      createContainerParentSyncLane(branchB.id),
+    ]);
+    expect(listedBranchChecks.every((check) => check !== null)).toBe(true);
+
+    const skippedLeafLanes = [emptyLeafD1, leafA, leafB].map((leaf) =>
       createContainerParentSyncLane(leaf.id),
     );
-    const checks = await watermarks.loadCheckRecords(leafLanes);
-    expect(checks.every((check) => check !== null)).toBe(true);
-    for (const lane of leafLanes) {
-      expect(await watermarks.loadWatermark(lane)).toBeNull();
-    }
+    const skippedChecks = await watermarks.loadCheckRecords(skippedLeafLanes);
+    expect(skippedChecks).toEqual([null, null, null]);
   } finally {
     await close();
   }
@@ -425,7 +428,8 @@ test("a child created after an empty-leaf snapshot is discovered by the post-ack
       updateSnapshot: () => {},
     };
 
-    // Cold pull before WS acknowledgement: leaf hasChildContainers=false -> skipped.
+    // Cold pull before WS acknowledgement: leaf hasChildContainers=false -> skipped
+    // without marking leaf's parent lane checked.
     await hydrateRemoteContainers({
       followDiscoveredParentLanes: true,
       host,
@@ -433,9 +437,13 @@ test("a child created after an empty-leaf snapshot is discovered by the post-ack
     });
     expect(seenParents).toEqual([null, root.id]);
     expect(state.containersById.has(lateChild.id)).toBe(false);
+    const watermarks = new ContainerSyncWatermarkRepository(execSql);
+    const leafLane = createContainerParentSyncLane(leaf.id);
+    expect(await watermarks.loadCheckRecords([leafLane])).toEqual([null]);
 
     // Peer creates lateChild after the parent listing's snapshot; acknowledged
-    // reconnect catch-up crawls all held parent lanes, including leaf.
+    // reconnect catch-up crawls all held parent lanes, including leaf, and
+    // records leaf's real server check.
     childCreatedOnServer = true;
     seenParents.length = 0;
     await hydrateRemoteContainers({
@@ -446,6 +454,8 @@ test("a child created after an empty-leaf snapshot is discovered by the post-ack
     });
     expect(seenParents).toContain(leaf.id);
     expect(state.containersById.has(lateChild.id)).toBe(true);
+    const [afterReconnectCheck] = await watermarks.loadCheckRecords([leafLane]);
+    expect(afterReconnectCheck).not.toBeNull();
   } finally {
     await close();
   }

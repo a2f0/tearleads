@@ -169,14 +169,23 @@ async function prefetchReferences(
   const groupRefs = input.references.filter(
     (ref) => ref.principalType === "group",
   );
-  const shouldPrefetchColdGroups =
+  let shouldPrefetchColdGroups = false;
+  if (
     policies.state?.online !== false &&
     orgRefs.length > 0 &&
-    groupRefs.length >= 2 &&
-    (await isOrganizationPolicyColdInSqlite(
-      policies.infra.execSql,
-      input.organizationId,
-    ).catch(() => false));
+    groupRefs.length >= 2
+  ) {
+    try {
+      shouldPrefetchColdGroups = await isOrganizationPolicyColdInSqlite(
+        policies.infra.execSql,
+        input.organizationId,
+      );
+    } catch (error) {
+      policies.util.log?.(
+        `Principal policy cold check: ${input.organizationId}: ${errorMessage(error)}`,
+      );
+    }
+  }
   const ordered =
     orgRefs.length > 0 && groupRefs.length > 0
       ? [...orgRefs, ...groupRefs]

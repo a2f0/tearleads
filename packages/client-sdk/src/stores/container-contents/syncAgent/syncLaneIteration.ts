@@ -191,7 +191,7 @@ function recoverStoreStaleRootAfterHydration(
       if (isCurrent()) requestContainerContentsStoreSync(state);
     };
     void activeHydration.then(rearm, rearm);
-    return Promise.resolve("not-needed" as const);
+    return Promise.resolve("deferred" as const);
   }
   return recoverStoreStaleRoot(state, isCurrent);
 }

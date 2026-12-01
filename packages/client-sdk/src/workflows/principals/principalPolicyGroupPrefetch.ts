@@ -4,8 +4,14 @@ import type { PrincipalPolicyPageCurrent } from "@tearleads/validators/response"
 import { and, eq } from "drizzle-orm";
 import { unionAll } from "drizzle-orm/sqlite-core";
 import { parseOrganizationAuthorityDescriptor } from "../../data/principalContracts/organizationAuthorityDescriptor";
-import { principalHistoryPrefixes } from "../../data/sqlite/schema/principalHistoryEvidenceSchema";
-import { principalHistoryStages } from "../../data/sqlite/schema/principalHistoryStageSchema";
+import {
+  principalHistoryEvidenceTables,
+  principalHistoryPrefixes,
+} from "../../data/sqlite/schema/principalHistoryEvidenceSchema";
+import {
+  principalHistoryStages,
+  principalHistoryStageTables,
+} from "../../data/sqlite/schema/principalHistoryStageSchema";
 import {
   principalPolicyBundles,
   principalPolicyTables,
@@ -30,19 +36,21 @@ export async function isOrganizationPolicyColdInSqlite(
   execSql: ExecSql,
   organizationId: string,
 ): Promise<boolean> {
-  await ensureSqlTables(execSql, principalPolicyTables);
+  await ensureSqlTables(execSql, [
+    ...principalPolicyTables,
+    ...principalHistoryEvidenceTables,
+    ...principalHistoryStageTables,
+  ]);
   const { db } = getClientSQLitePersistenceRuntime(execSql);
   const existing = await unionAll(
     db
       .select({ present: principalHistoryPrefixes.organizationId })
       .from(principalHistoryPrefixes)
-      .where(eq(principalHistoryPrefixes.organizationId, organizationId))
-      .limit(1),
+      .where(eq(principalHistoryPrefixes.organizationId, organizationId)),
     db
       .select({ present: principalHistoryStages.organizationId })
       .from(principalHistoryStages)
-      .where(eq(principalHistoryStages.organizationId, organizationId))
-      .limit(1),
+      .where(eq(principalHistoryStages.organizationId, organizationId)),
     db
       .select({ present: principalPolicyBundles.principalId })
       .from(principalPolicyBundles)
@@ -51,8 +59,7 @@ export async function isOrganizationPolicyColdInSqlite(
           eq(principalPolicyBundles.principalType, "organization"),
           eq(principalPolicyBundles.principalId, organizationId),
         ),
-      )
-      .limit(1),
+      ),
   ).limit(1);
   return existing.length === 0;
 }
@@ -82,7 +89,7 @@ export function createGroupPagePrefetchController(
     async function* (principalType, principalId, options) {
       if (
         principalType === "group" &&
-        options?.afterVersion === undefined &&
+        (options?.afterVersion === undefined || options.afterVersion === 0) &&
         options?.resume === undefined &&
         typeof options?.stateHash === "string"
       ) {
@@ -139,6 +146,7 @@ export function createGroupPagePrefetchController(
         const key = groupPrefetchKey(ref.principalId, ref.stateHash);
         if (prefetched.has(key)) continue;
         const iterator = rawGetPages("group", ref.principalId, {
+          afterVersion: 0,
           stateHash: ref.stateHash,
         });
         const firstStep = iterator.next();

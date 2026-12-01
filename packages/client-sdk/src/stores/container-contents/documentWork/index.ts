@@ -5,7 +5,9 @@ interface ContainerDocumentWorkInput {
   readonly onContextChanged: () => void;
   readonly onDocumentsMoved: () => void;
   readonly primeDocuments: () => Promise<void>;
-  readonly recoverStaleRoot: () => Promise<StaleRootRecoveryStatus>;
+  readonly recoverStaleRoot: () => Promise<
+    StaleRootRecoveryStatus | "deferred"
+  >;
   readonly shouldPrimeDocuments: () => boolean;
   readonly syncPendingDocumentMoves: () => Promise<number>;
 }

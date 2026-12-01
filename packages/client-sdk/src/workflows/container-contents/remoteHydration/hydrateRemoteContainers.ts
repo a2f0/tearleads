@@ -91,7 +91,6 @@ let reconnectSequence = 0;
 function createDiscoveredParentLaneQueuer(input: {
   readonly childIdsByParentId: ReadonlyMap<string, ReadonlySet<string>>;
   readonly containerIdsBeforeHydration: ReadonlySet<string>;
-  readonly discoveredEmptyLeafIds: Set<string>;
   readonly followAll: boolean;
   readonly followParent?: ((parentId: string | null) => boolean) | undefined;
   readonly forceFullChildParentId: string | null;
@@ -113,11 +112,11 @@ function createDiscoveredParentLaneQueuer(input: {
       return;
     }
     // A newly discovered empty leaf (`hasChildContainers === false`) skips an
-    // immediate empty child-lane round trip during non-reconnect crawls. A
-    // child created concurrently after the parent listing's snapshot is
-    // observed either via its realtime `container.create` hint once subscribed,
-    // or by the post-acknowledgement reconnect catch-up crawl (`isReconnect`),
-    // which queues every held container's parent lane regardless of `checked`.
+    // immediate empty child-lane round trip during non-reconnect crawls without
+    // marking its parent lane `checked` in `container_sync_watermarks`. Leaving
+    // `checked_at` unset keeps cache-first startup quiet while ensuring the
+    // post-acknowledgement reconnect crawl (`isReconnect`) or any explicit
+    // parent-lane check lists the leaf and records a real server check.
     if (
       isNewlyDiscovered &&
       !input.isReconnect &&
@@ -127,7 +126,6 @@ function createDiscoveredParentLaneQueuer(input: {
       !input.followParent?.(containerId) &&
       !input.resetAllLaneWatermarks
     ) {
-      input.discoveredEmptyLeafIds.add(containerId);
       return;
     }
     input.queueParentLane(containerId);
@@ -149,15 +147,6 @@ function recordReconnectHydrationOutcome(input: {
   input.reconnect.record(input.outcome, manualRejection);
   // A manual refresh sharing this crawl observes the error it would receive on its own.
   if (manualRejection) throw manualRejection;
-}
-
-function createEmptyLeafDrainer(discoveredEmptyLeafIds: Set<string>) {
-  return () => {
-    if (discoveredEmptyLeafIds.size === 0) return [];
-    const drained = [...discoveredEmptyLeafIds];
-    discoveredEmptyLeafIds.clear();
-    return drained;
-  };
 }
 
 function buildHydrationLaneContext(input: {
@@ -195,11 +184,9 @@ function buildHydrationLaneContext(input: {
         ? { shouldResetLaneWatermark: input.owedResets.isResumedParent }
         : {}),
     });
-  const discoveredEmptyLeafIds = new Set<string>();
   const queueDiscoveredParentLane = createDiscoveredParentLaneQueuer({
     childIdsByParentId,
     containerIdsBeforeHydration,
-    discoveredEmptyLeafIds,
     followAll: Boolean(input.followDiscoveredParentLanes),
     ...(input.owedResets
       ? { followParent: input.owedResets.isResumedParent }
@@ -212,7 +199,6 @@ function buildHydrationLaneContext(input: {
   return {
     childIdsByParentId,
     containerIdsBeforeHydration,
-    drainEmptyLeafParentIds: createEmptyLeafDrainer(discoveredEmptyLeafIds),
     lanes,
     queueDiscoveredParentLane,
     unmarkSkippedParentLane,
@@ -268,7 +254,6 @@ export async function hydrateRemoteContainers(input: {
       },
     },
     childIdsByParentId: laneContext.childIdsByParentId,
-    drainEmptyLeafParentIds: laneContext.drainEmptyLeafParentIds,
     ...(owedResets
       ? {
           continueRefusedParent: owedResets.isResumedParent,

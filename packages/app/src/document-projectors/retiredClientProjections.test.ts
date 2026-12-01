@@ -46,21 +46,23 @@ async function listRemainingRetiredTables(
   );
 }
 
-test("projector ensure drops retired client projection tables while preserving active tables", async () => {
+test("dropRetiredAppClientProjectionTables removes retired tables while preserving active tables", async () => {
   const { close, execSql } = await createTestExecSql(
     "retired-client-projections-ensure",
   );
   try {
     await ensureLocalSchemaMigrated(execSql);
+    await ensureSqlTables(execSql, contactClientProjection.tables);
     await seedRetiredProjectionTables(execSql);
 
-    await ensureSqlTables(execSql, contactClientProjection.tables);
+    await dropRetiredAppClientProjectionTables(execSql);
 
     expect(await listRemainingRetiredTables(execSql)).toEqual([]);
     const contactsPresent = await execSql(
       `SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'contact_projection'`,
     );
     expect(contactsPresent).toEqual([{ name: "contact_projection" }]);
+    // Idempotent when no retired tables remain.
     await dropRetiredAppClientProjectionTables(execSql);
   } finally {
     close();

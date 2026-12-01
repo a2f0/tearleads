@@ -45,6 +45,8 @@ import {
 } from "./locallyAcknowledgedCheckpointPersistence";
 import { seedOrganizationReplacementCheckpointsInTransaction } from "./organizationReplacementCheckpointPersistence";
 
+export { accessManifestObjectKey };
+
 type PrincipalPolicyIdentity = Pick<
   PrincipalPolicyCheckpoint,
   "principalType" | "principalId"

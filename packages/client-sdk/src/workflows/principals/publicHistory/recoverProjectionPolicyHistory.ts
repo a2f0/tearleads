@@ -148,6 +148,10 @@ export async function recoverProjectionPolicyHistory(
   const principals = new Map<string, PublicProjectionPrincipal>();
   const adminHeads = [...bindings.values()].map(({ adminHead }) => adminHead);
   const adminIds = [...new Set(adminHeads.map((head) => head.principalId))];
+  // Admin and non-admin group recoveries overlap their HTTP page reads per tier
+  // while `createExecSql` serializes every SQLite transaction (`runSerializedSqlMutation`),
+  // and `PublicProjectionPrincipal` coalesces concurrent external-authority
+  // replays onto one in-flight promise.
   const recoveredAdmins = await Promise.all(
     adminIds.map(async (adminId) => {
       const source = evidence.groups.find(

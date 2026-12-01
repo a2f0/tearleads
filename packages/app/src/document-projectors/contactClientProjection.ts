@@ -10,7 +10,6 @@ import {
   createDocumentSqlProjection,
   readProjectionTableColumns,
 } from "./createDocumentSqlProjection";
-import { dropRetiredAppClientProjectionTables } from "./retiredClientProjections";
 
 export const contactProjection = sqliteTable(
   "contact_projection",
@@ -31,7 +30,6 @@ export const contactProjection = sqliteTable(
 );
 
 async function migrateContactProjection(execSql: ExecSql): Promise<void> {
-  await dropRetiredAppClientProjectionTables(execSql);
   const columns = await readProjectionTableColumns(
     execSql,
     "contact_projection",

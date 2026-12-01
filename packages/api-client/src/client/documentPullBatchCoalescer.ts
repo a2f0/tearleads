@@ -46,6 +46,7 @@ interface QueuedDocumentPull {
   readonly item: DocumentPullQueryItem;
   readonly itemBytes: number;
   readonly options: RequestResultOptions;
+  readonly releaseSibling: () => void;
   readonly resolve: (result: RequestResult<DocumentSyncResponse>) => void;
   readonly singlePath: string;
   readonly stillCurrent: () => boolean;
@@ -216,7 +217,9 @@ export class DocumentPullBatchCoalescer {
 
   noteSingularSyncStart(): () => void {
     const releaseLocal = this.flusher.noteSingularStart();
-    const releaseSibling = this.onSiblingSlotParked?.();
+    const releaseSibling = this.flusher.hasHeldSlots()
+      ? this.onSiblingSlotParked?.()
+      : undefined;
     return () => {
       releaseSibling?.();
       releaseLocal();
@@ -238,7 +241,10 @@ export class DocumentPullBatchCoalescer {
     const itemBytes = new TextEncoder().encode(
       JSON.stringify(input.item),
     ).byteLength;
-    const releaseSibling = this.onSiblingSlotParked?.();
+    const releaseSibling =
+      (this.flusher.hasHeldSlots()
+        ? this.onSiblingSlotParked?.()
+        : undefined) ?? (() => undefined);
     return new Promise((resolve) => {
       this.queue.push({
         documentId: input.documentId,
@@ -246,8 +252,9 @@ export class DocumentPullBatchCoalescer {
         item: input.item,
         itemBytes,
         options: input.options,
+        releaseSibling,
         resolve: (result) => {
-          releaseSibling?.();
+          releaseSibling();
           resolve(result);
         },
         singlePath,
@@ -260,17 +267,23 @@ export class DocumentPullBatchCoalescer {
   private async flushDrained(
     drained: readonly QueuedDocumentPull[],
   ): Promise<void> {
-    const active: QueuedDocumentPull[] = [];
-    for (const entry of drained) {
-      if (!entry.stillCurrent()) {
-        entry.resolve(retiredRequest("POST", entry.singlePath));
-      } else {
-        active.push(entry);
+    try {
+      const active: QueuedDocumentPull[] = [];
+      for (const entry of drained) {
+        if (!entry.stillCurrent()) {
+          entry.resolve(retiredRequest("POST", entry.singlePath));
+        } else {
+          active.push(entry);
+        }
+      }
+      if (active.length === 0) return;
+      const chunks = packUniquePullChunks(active);
+      await Promise.all(chunks.map((chunk) => this.dispatchChunk(chunk)));
+    } finally {
+      for (const entry of drained) {
+        entry.releaseSibling();
       }
     }
-    if (active.length === 0) return;
-    const chunks = packUniquePullChunks(active);
-    await Promise.all(chunks.map((chunk) => this.dispatchChunk(chunk)));
   }
 
   private async dispatchChunk(

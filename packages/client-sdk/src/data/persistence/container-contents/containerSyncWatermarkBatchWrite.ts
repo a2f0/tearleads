@@ -171,7 +171,20 @@ export async function recordWatermarkLaneFetches<TLane>(input: {
   const deduped = new Map<string, ContainerSyncLaneFetchShape<TLane>>();
   for (const entry of active) {
     const key = input.toLaneKey(entry.lane);
-    deduped.set(`${key.laneKind}\0${key.laneId}`, entry);
+    const mapKey = `${key.laneKind}\0${key.laneId}`;
+    const prev = deduped.get(mapKey);
+    deduped.set(
+      mapKey,
+      prev
+        ? {
+            fetch: {
+              checked: prev.fetch.checked || entry.fetch.checked,
+              watermark: entry.fetch.watermark ?? prev.fetch.watermark,
+            },
+            lane: entry.lane,
+          }
+        : entry,
+    );
   }
   const groups = partitionLaneFetches(
     deduped.values(),

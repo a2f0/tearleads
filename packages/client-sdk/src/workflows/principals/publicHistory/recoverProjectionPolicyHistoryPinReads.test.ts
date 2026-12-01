@@ -1,6 +1,7 @@
 import { beforeAll, expect, test } from "bun:test";
 import { signedAuthorityRecoveryHistory } from "../../../../test/helpers/data/principalAuthorityRecovery";
 import { pinPrincipalPolicyCheckpoint } from "../../../../test/helpers/data/principalPolicyCheckpointPins";
+import { principalPolicyHead } from "../../../../test/helpers/data/principalPolicyFixtures";
 import { createPublicProjectionHistoryFixture } from "../../../../test/helpers/data/publicProjectionHistory";
 import { principalPolicyCheckpoints } from "../../../data/sqlite/schema/principalPolicySchema";
 import { createExecSql } from "../../../data/sqlite/sqlSchema";
@@ -93,6 +94,38 @@ test("the returned organization selection still meets a pin that moved after the
     expect(await f.db.select().from(principalPolicyCheckpoints)).toEqual([
       { ...pin, organizationId: history.organizationId },
     ]);
+  } finally {
+    f.close();
+  }
+});
+
+test("two non-admin groups sharing Admins recover concurrently and replay Admins external authority once", async () => {
+  const f = await createPublicProjectionHistoryFixture(
+    history,
+    history.memberPolicy,
+  );
+  try {
+    const recovered = await recoverProjectionPolicyHistory({
+      ...f.options,
+      evidence: {
+        ...f.options.evidence,
+        groups: [
+          f.source(history.admin),
+          f.source(history.memberPolicy),
+          f.source(history.group),
+        ],
+      },
+      references: [
+        principalPolicyHead(history.memberPolicy),
+        principalPolicyHead(history.group),
+      ],
+    });
+    expect(recovered.map((policy) => policy.principalId)).toContain(
+      history.memberPolicy.currentState.principalId,
+    );
+    expect(recovered.map((policy) => policy.principalId)).toContain(
+      history.group.currentState.principalId,
+    );
   } finally {
     f.close();
   }

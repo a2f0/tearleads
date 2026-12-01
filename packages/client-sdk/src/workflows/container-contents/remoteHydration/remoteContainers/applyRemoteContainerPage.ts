@@ -166,6 +166,32 @@ export function selectDestinationPrefetchTargets(
   return { containers, includeMetadataDocument };
 }
 
+function filterCurrentBatchPrefetch(
+  batchPrefetched:
+    | ReadonlyMap<string, PrefetchedDestinationProjection>
+    | undefined,
+  eligibleTargets: ReadonlyArray<DestinationPrefetchTarget>,
+): Map<string, PrefetchedDestinationProjection> {
+  const valid = new Map<string, PrefetchedDestinationProjection>();
+  if (!batchPrefetched) return valid;
+  const eligibleIds = new Set(eligibleTargets.map((target) => target.id));
+  for (const [id, entry] of batchPrefetched) {
+    if (!eligibleIds.has(id) || entry.isContainerCurrent?.() === false) {
+      continue;
+    }
+    valid.set(
+      id,
+      entry.isMetadataCurrent?.() === false
+        ? {
+            isContainerCurrent: entry.isContainerCurrent,
+            projection: entry.projection,
+          }
+        : entry,
+    );
+  }
+  return valid;
+}
+
 async function prepareRemoteContainerPage(
   input: ApplyRemoteContainerPageInput,
 ) {
@@ -195,11 +221,15 @@ async function prepareRemoteContainerPage(
   ]);
   if (input.isCurrent?.() === false) return null;
   const prefetch = selectDestinationPrefetchTargets(input, items);
-  const unprefetched = input.batchPrefetchedProjections
-    ? prefetch.containers.filter(
-        (target) => !input.batchPrefetchedProjections?.has(target.id),
-      )
-    : prefetch.containers;
+  // Re-check batch-prefetched entries against post-earlier-page state and
+  // projection invalidation stamps before reusing them.
+  const validBatchPrefetched = filterCurrentBatchPrefetch(
+    input.batchPrefetchedProjections,
+    prefetch.containers,
+  );
+  const unprefetched = prefetch.containers.filter(
+    (target) => !validBatchPrefetched.has(target.id),
+  );
   const pagePrefetched = await prefetchDestinationProjections({
     containers: unprefetched,
     includeMetadataDocument: prefetch.includeMetadataDocument,
@@ -207,11 +237,9 @@ async function prepareRemoteContainerPage(
     runtime: state.runtime,
   });
   const prefetchedProjections =
-    input.batchPrefetchedProjections && pagePrefetched.size === 0
-      ? input.batchPrefetchedProjections
-      : input.batchPrefetchedProjections
-        ? new Map([...input.batchPrefetchedProjections, ...pagePrefetched])
-        : pagePrefetched;
+    pagePrefetched.size === 0
+      ? validBatchPrefetched
+      : new Map([...validBatchPrefetched, ...pagePrefetched]);
   return {
     containerIdsWithPendingMetadataUpdates,
     containerIdsWithPendingStructuralIntents,

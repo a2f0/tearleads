@@ -276,11 +276,17 @@ export function accessibleContainersQuery(input: {
       ${textExpression(sql`accessible.organization_id`)} as "organizationId",
       ${textExpression(sql`accessible.parent_id`)} as "parentId",
       ${intExpression(sql`accessible.depth`)} as "depth",
-      -- Every child of an accessible parent is itself accessible via inherited
-      -- authorized_parent visibility above, so existence leaks no hidden row.
+      -- Every child with a manifest head under an accessible parent is itself
+      -- visible via inherited authorized_parent visibility above, so matching
+      -- parent_lane_candidate_containers leaks no hidden or unheaded row.
       exists (
         select 1
         from ${containers} child
+        inner join ${accessManifestHeads} child_head
+          on child_head.object_kind = ${"container"}
+          and child_head.object_id = child.id
+        inner join ${accessManifests} child_manifest
+          on child_manifest.manifest_hash = child_head.manifest_hash
         where child.parent_id = accessible.id
       ) as "hasChildContainers",
       accessible.discovery_order::text as "discoveryOrder",

@@ -5,7 +5,10 @@ import {
   verifyAccessManifestLocalCheckpoint,
 } from "@tearleads/crypto";
 import type { AccessManifestBundleWireResponse } from "@tearleads/validators/response";
-import { KeyingCheckpointRepository } from "../../persistence/keyingCheckpoints/keyingCheckpointRepository";
+import {
+  accessManifestObjectKey,
+  KeyingCheckpointRepository,
+} from "../../persistence/keyingCheckpoints/keyingCheckpointRepository";
 import type { ExecSql } from "../../sqlite/sqlSchema";
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
@@ -49,11 +52,7 @@ export async function preloadLocalAccessManifestCheckpoints(input: {
   for (const bundle of input.bundles) {
     const identity = parseBundleCheckpointIdentity(bundle.manifest);
     if (!identity) continue;
-    const key = JSON.stringify([
-      identity.objectKind,
-      identity.organizationId,
-      identity.objectId,
-    ]);
+    const key = accessManifestObjectKey(identity);
     if (!input.localCheckpoints.has(key)) {
       identitiesByKey.set(key, identity);
     }
@@ -80,11 +79,7 @@ async function loadLocalAccessManifestCheckpoint(input: {
   readonly objectKind: AccessManifest["objectKind"];
   readonly organizationId: string;
 }): Promise<AccessManifestCheckpoint | null> {
-  const key = JSON.stringify([
-    input.objectKind,
-    input.organizationId,
-    input.objectId,
-  ]);
+  const key = accessManifestObjectKey(input);
   const cached = input.localCheckpoints.get(key);
   if (cached !== undefined) return cached;
   const loaded = await new KeyingCheckpointRepository(

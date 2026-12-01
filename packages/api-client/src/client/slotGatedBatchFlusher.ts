@@ -2,7 +2,38 @@ import {
   type SlotGatedBatchFlushEvent,
   type SlotGatedBatchFlushState,
   transitionSlotGatedBatchFlush,
-} from "./documentPullBatchFlushState";
+} from "./slotGatedBatchFlushState";
+
+/**
+ * Runs `items` with at most `limit` workers in flight. On the first thrown
+ * error, workers stop pulling new items while already-in-flight items finish
+ * settling before rethrowing that first error.
+ */
+export async function runBoundedConcurrency<T>(
+  items: readonly T[],
+  limit: number,
+  run: (item: T) => Promise<void>,
+): Promise<void> {
+  const pending = [...items];
+  let failure: { readonly error: unknown } | undefined;
+  const worker = async (): Promise<void> => {
+    for (
+      let item = pending.shift();
+      item !== undefined && !failure;
+      item = pending.shift()
+    ) {
+      try {
+        await run(item);
+      } catch (error) {
+        failure ??= { error };
+      }
+    }
+  };
+  await Promise.all(
+    Array.from({ length: Math.min(limit, pending.length) }, worker),
+  );
+  if (failure) throw failure.error;
+}
 
 /**
  * Shared slot-gated batch scheduler for `DocumentPullBatchCoalescer` and
@@ -36,6 +67,14 @@ export class SlotGatedBatchFlusher {
       }
     };
   };
+
+  hasHeldSlots(): boolean {
+    return this.heldSlots.size > 0;
+  }
+
+  get inFlightSingularCount(): number {
+    return this.inFlightSingularEntries;
+  }
 
   noteSingularStart(): () => void {
     this.inFlightSingularEntries += 1;

@@ -17,37 +17,14 @@ import {
   citedDocumentProjectionBatchRead,
 } from "../writerProjectionBatchRequests";
 import type { ApiClientContext } from "./apiClientContext";
-import { SlotGatedBatchFlusher } from "./slotGatedBatchFlusher";
+import {
+  runBoundedConcurrency,
+  SlotGatedBatchFlusher,
+} from "./slotGatedBatchFlusher";
 
 const DOCUMENT_PROJECTION_BATCH_MAX_WAIT_MS = 5;
 const MAX_CONCURRENT_CONTAINER_QUERY_SLICES = 2;
 const FALLBACK_SINGLE_CONCURRENCY = 4;
-
-async function runBoundedConcurrency<T>(
-  items: readonly T[],
-  limit: number,
-  run: (item: T) => Promise<void>,
-): Promise<void> {
-  const pending = [...items];
-  let failure: { readonly error: unknown } | undefined;
-  const worker = async (): Promise<void> => {
-    for (
-      let item = pending.shift();
-      item !== undefined && !failure;
-      item = pending.shift()
-    ) {
-      try {
-        await run(item);
-      } catch (error) {
-        failure ??= { error };
-      }
-    }
-  };
-  await Promise.all(
-    Array.from({ length: Math.min(limit, pending.length) }, worker),
-  );
-  if (failure) throw failure.error;
-}
 
 interface QueuedRead<T> {
   readonly fallbackSingle: () => Promise<RequestResult<T>>;
@@ -85,7 +62,9 @@ export class WriterProjectionBatchCoalescer {
   });
   readonly holdDocumentSlot = this.documentFlusher.holdSlot;
   readonly noteSiblingDocumentSlotParked = (): (() => void) =>
-    this.documentFlusher.noteSingularStart();
+    this.documentFlusher.hasHeldSlots()
+      ? this.documentFlusher.noteSingularStart()
+      : () => undefined;
 
   constructor(private readonly context: ApiClientContext) {}
 
