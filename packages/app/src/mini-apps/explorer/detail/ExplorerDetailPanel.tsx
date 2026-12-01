@@ -12,7 +12,7 @@ import type {
   OrganizationDirectoryAndGroups,
 } from "@tearleads/client-sdk";
 import type { ContainerSystemSlot } from "@tearleads/validators/containerSystemSlot";
-import { type MouseEvent, useCallback, useEffect, useReducer } from "react";
+import type { MouseEvent } from "react";
 import { ContainerDocumentView } from "../../../document-types/container-views/ContainerDocumentView";
 import { ContainerPrimaryDocumentField } from "../../../document-types/container-views/ContainerPrimaryDocumentField";
 import type { DocumentAvatarSource } from "../../../document-types/shared/avatar/documentAvatarSource";
@@ -45,11 +45,8 @@ import {
   isExplorerDocumentViewRoute,
 } from "./ExplorerDocumentRouteDetail";
 import { ExplorerSectionsPanel } from "./ExplorerSectionsPanel";
-import {
-  INITIAL_EXPLORER_AUTO_FOCUS_STATE,
-  transitionExplorerAutoFocus,
-} from "./explorerAutoFocusMachine";
 import type { ExplorerDocumentVersionCopy } from "./history/useExplorerDocumentVersionCopy";
+import { useExplorerDetailAutoFocus } from "./useExplorerDetailAutoFocus";
 
 type ExplorerNewStructuredDocumentRouteState = Extract<
   ExplorerRoute,
@@ -225,52 +222,21 @@ function isContainerReadOnly(
 }
 
 export function ExplorerDetailPanel(params: ExplorerDetailPanelProps) {
-  const [autoFocusState, dispatchAutoFocus] = useReducer(
-    transitionExplorerAutoFocus,
-    INITIAL_EXPLORER_AUTO_FOCUS_STATE,
-  );
-  const selectedId = params.selectedNode?.id ?? null;
-  const inContainerView =
-    params.route.view === "selection" && params.selectedDocument === undefined;
-  const effectiveAutoFocus = transitionExplorerAutoFocus(autoFocusState, {
-    inContainerView,
-    selectedId,
-    type: "sync-route",
+  const autoFocus = useExplorerDetailAutoFocus({
+    folderState: params.folderState,
+    inContainerView:
+      params.route.view === "selection" &&
+      params.selectedDocument === undefined,
+    selectedId: params.selectedNode?.id ?? null,
   });
 
-  useEffect(() => {
-    if (effectiveAutoFocus !== autoFocusState) {
-      dispatchAutoFocus({ inContainerView, selectedId, type: "sync-route" });
-    }
-  }, [autoFocusState, effectiveAutoFocus, inContainerView, selectedId]);
-
-  const handleKeyboardOpenContainer = useCallback(
-    (targetId: string) => {
-      dispatchAutoFocus({ originId: selectedId, targetId, type: "request" });
-    },
-    [selectedId],
-  );
-  const handleAutoFocusListConsumed = useCallback(() => {
-    dispatchAutoFocus({ type: "consume" });
-  }, []);
-
-  return renderExplorerRouteDetail({
-    ...params,
-    onAutoFocusListConsumed: handleAutoFocusListConsumed,
-    onKeyboardOpenContainer: handleKeyboardOpenContainer,
-    shouldAutoFocusList:
-      effectiveAutoFocus.status === "ready" &&
-      selectedId === effectiveAutoFocus.targetId,
-  });
+  return renderExplorerRouteDetail({ ...params, ...autoFocus });
 }
 
 // biome-ignore lint/complexity/noExcessiveLinesPerFunction: Route rendering stays explicit so each Explorer state is easy to follow.
 function renderExplorerRouteDetail(
-  params: ExplorerDetailPanelProps & {
-    onAutoFocusListConsumed: () => void;
-    onKeyboardOpenContainer: (containerId: string) => void;
-    shouldAutoFocusList: boolean;
-  },
+  params: ExplorerDetailPanelProps &
+    ReturnType<typeof useExplorerDetailAutoFocus>,
 ) {
   const { route, selectedDocument, selectedNode } = params;
 
@@ -464,6 +430,8 @@ function renderExplorerRouteDetail(
           uploadManager={params.uploadManager}
           online={params.online}
           onAutoFocusListConsumed={params.onAutoFocusListConsumed}
+          onAutoFocusSearchConsumed={params.onAutoFocusSearchConsumed}
+          openingFocus={params.openingFocus}
           onContainerContextMenu={params.onContainerContextMenu}
           onItemContextMenu={params.onItemContextMenu}
           onKeyboardOpenContainer={params.onKeyboardOpenContainer}
@@ -472,6 +440,7 @@ function renderExplorerRouteDetail(
           selectDocumentProjection={params.selectDocumentProjection}
           setSelectedId={params.setSelectedId}
           shouldAutoFocusList={params.shouldAutoFocusList}
+          shouldAutoFocusSearch={params.shouldAutoFocusSearch}
           showHeaderSyncIndicator={params.showHeaderSyncIndicator}
           visibleSystemSlots={params.visibleSystemSlots}
         />

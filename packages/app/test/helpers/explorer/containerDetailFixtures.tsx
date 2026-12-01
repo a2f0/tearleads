@@ -90,6 +90,8 @@ export function renderContainerDetail(params: {
 export function containerDetailElement(props: {
   documentQueries: ContainerDocumentQueries;
   documentListRevision: number;
+  onAutoFocusSearchConsumed?: (() => void) | undefined;
+  openingFocus?: Element | null | undefined;
   onContainerContextMenu?:
     | ((event: MouseEvent<HTMLElement>, containerId: string) => void)
     | undefined;
@@ -98,6 +100,7 @@ export function containerDetailElement(props: {
     | undefined;
   selectedNode: ContainerNode;
   setSelectedId?: ((id: string | null) => void) | undefined;
+  shouldAutoFocusSearch?: boolean | undefined;
   showHeaderSyncIndicator?: boolean | undefined;
   uploadManager?: ExplorerUploadManager;
   visibleSystemSlots?: ReadonlySet<ContainerSystemSlot> | undefined;
@@ -116,6 +119,8 @@ export function containerDetailElement(props: {
       documentQueries={props.documentQueries}
       uploadManager={props.uploadManager ?? idleUploadManager}
       online
+      onAutoFocusSearchConsumed={props.onAutoFocusSearchConsumed}
+      openingFocus={props.openingFocus}
       onContainerContextMenu={props.onContainerContextMenu ?? (() => undefined)}
       onItemContextMenu={() => undefined}
       refreshError={null}
@@ -124,6 +129,7 @@ export function containerDetailElement(props: {
       }
       selectedNode={props.selectedNode}
       setSelectedId={props.setSelectedId ?? (() => undefined)}
+      shouldAutoFocusSearch={props.shouldAutoFocusSearch}
       showHeaderSyncIndicator={props.showHeaderSyncIndicator ?? false}
       visibleSystemSlots={props.visibleSystemSlots ?? new Set()}
     />

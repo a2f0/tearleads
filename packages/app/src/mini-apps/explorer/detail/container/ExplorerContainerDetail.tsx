@@ -36,6 +36,7 @@ import {
   type ExplorerFolderHeaderSearch,
   useExplorerFolderHeaderSearch,
 } from "../../search/useExplorerFolderHeaderSearch";
+import { useExplorerOpenSearchFocus } from "../../search/useExplorerOpenSearchFocus";
 import { ExplorerContainerIcon } from "../../shared/ExplorerContainerIcon";
 import { ExplorerSyncStateBadge } from "../../shared/ExplorerSyncStateBadge";
 import { useExplorerItemAvatarUrls } from "../../shared/explorerDocumentAvatar";
@@ -154,6 +155,7 @@ interface ExplorerContainerDetailProps {
   uploadManager: ExplorerUploadManager;
   online: boolean;
   onAutoFocusListConsumed?: (() => void) | undefined;
+  onAutoFocusSearchConsumed?: (() => void) | undefined;
   onContainerContextMenu: (
     event: MouseEvent<HTMLElement>,
     containerId: string,
@@ -163,11 +165,16 @@ interface ExplorerContainerDetailProps {
     row: ContainerItemRow,
   ) => void;
   onKeyboardOpenContainer?: ((containerId: string) => void) | undefined;
+  // The element that held focus when Explorer opened.
+  openingFocus?: Element | null | undefined;
   refreshError: string | null;
   selectDocumentProjection: (documentId: string, containerId: string) => void;
   selectedNode: ContainerNode;
   setSelectedId: (id: string | null) => void;
   shouldAutoFocusList?: boolean | undefined;
+  // Explorer just opened on this folder: focus its search box once, then
+  // report the request spent through `onAutoFocusSearchConsumed`.
+  shouldAutoFocusSearch?: boolean | undefined;
   showHeaderSyncIndicator: boolean;
   visibleSystemSlots: ReadonlySet<NonNullable<ContainerNode["systemSlot"]>>;
 }
@@ -384,6 +391,11 @@ export function ExplorerContainerDetail(params: ExplorerContainerDetailProps) {
     uploadManager,
   });
   const search = useExplorerFolderHeaderSearch(selectedNode.id);
+  useExplorerOpenSearchFocus(search.header.inputRef, {
+    onConsumed: params.onAutoFocusSearchConsumed,
+    openingFocus: params.openingFocus,
+    requested: params.shouldAutoFocusSearch,
+  });
   const searching = !recoveryCollection && search.effectiveQuery.length > 0;
   const { setSelectedId } = params;
   const openMatchFolder = (containerId: string) => {
