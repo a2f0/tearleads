@@ -35,6 +35,7 @@ export function CalendarOverlays(params: {
         closeContextMenu={closeContextMenu}
         contextMenu={contextMenu}
         hasWritableCalendar={hasWritableCalendar}
+        modalOpen={modal.status !== "closed"}
         onCreateCalendar={onCreateCalendar}
         onCreateEvent={onCreateEventAt}
       />

@@ -24,6 +24,7 @@ import {
   type CalendarController,
   useCalendarController,
 } from "./hooks/useCalendarController";
+import { isCalendarModalOpenEvent } from "./model/calendarModalMachine";
 import {
   type CalendarRenderedOccurrence,
   listDatesInRange,
@@ -337,7 +338,7 @@ function useCalendarModalActions(params: {
     CalendarController["dispatchModal"]
   >(
     (event) => {
-      if (event.type.startsWith("open-")) {
+      if (isCalendarModalOpenEvent(event)) {
         closeContextMenu();
       }
       dispatchModal(event);

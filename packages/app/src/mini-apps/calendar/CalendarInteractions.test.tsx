@@ -388,6 +388,24 @@ test(
     ).toBe(true);
 
     fireEvent.change(titleInput, { target: { value: "Planning Session" } });
+
+    // While the modal is open, right-clicking a sidebar mini-month date keeps
+    // New Event disabled so unsaved form input cannot be replaced.
+    const miniMonthBtn = cal.getByRole("button", { name: miniMonthDate });
+    fireEvent.contextMenu(miniMonthBtn, { clientX: 80, clientY: 160 });
+    const modalBlockedMenu =
+      view.baseElement.querySelector<HTMLElement>(".menu");
+    if (!modalBlockedMenu) {
+      throw new Error("Expected sidebar mini-month context menu.");
+    }
+    expect(
+      within(modalBlockedMenu).getByRole<HTMLButtonElement>("button", {
+        name: "New Event",
+      }).disabled,
+    ).toBe(true);
+    fireEvent.mouseDown(createDialog.getByLabelText("Event Title"));
+    expect(titleInput.value).toBe("Planning Session");
+
     fireEvent.click(createDialog.getByRole("button", { name: "Add Event" }));
     await waitFor(() =>
       expect(
@@ -429,7 +447,6 @@ test(
     );
 
     // Right-clicking a date in the sidebar mini-month targets that date too.
-    const miniMonthBtn = cal.getByRole("button", { name: miniMonthDate });
     fireEvent.contextMenu(miniMonthBtn, { clientX: 80, clientY: 160 });
     const miniMenu = view.baseElement.querySelector<HTMLElement>(".menu");
     if (!miniMenu) throw new Error("Expected mini-month context menu.");

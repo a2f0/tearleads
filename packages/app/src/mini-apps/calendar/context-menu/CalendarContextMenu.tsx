@@ -87,6 +87,7 @@ export function CalendarContextMenuLayer(params: {
   readonly closeContextMenu: () => void;
   readonly contextMenu: CalendarContextMenuState | null;
   readonly hasWritableCalendar: boolean;
+  readonly modalOpen?: boolean;
   readonly onCreateCalendar: () => void;
   readonly onCreateEvent: (dateIso: string, startTime: string | null) => void;
 }) {
@@ -95,6 +96,7 @@ export function CalendarContextMenuLayer(params: {
     closeContextMenu,
     contextMenu,
     hasWritableCalendar,
+    modalOpen = false,
     onCreateCalendar,
     onCreateEvent,
   } = params;
@@ -104,6 +106,7 @@ export function CalendarContextMenuLayer(params: {
   }
 
   const target = contextMenu.id;
+  const createEventDisabled = modalOpen || !hasWritableCalendar;
   return (
     <Menu
       direction="down"
@@ -111,20 +114,22 @@ export function CalendarContextMenuLayer(params: {
       position={contextMenu.position}
     >
       <MenuItem
-        disabled={!hasWritableCalendar}
+        disabled={createEventDisabled}
         icon={PlusIcon}
         label={CALENDAR_LABELS.createEventAction}
         onClick={() => {
-          if (!hasWritableCalendar) return;
+          if (createEventDisabled) return;
           closeContextMenu();
           onCreateEvent(target.dateIso, target.startTime);
         }}
       />
       {!hasWritableCalendar && canCreateCalendar ? (
         <MenuItem
+          disabled={modalOpen}
           icon={CalendarIcon}
           label={CALENDAR_LABELS.createCalendarAction}
           onClick={() => {
+            if (modalOpen) return;
             closeContextMenu();
             onCreateCalendar();
           }}
