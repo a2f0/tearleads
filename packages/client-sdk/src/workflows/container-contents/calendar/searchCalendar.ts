@@ -1,26 +1,16 @@
 import {
-  type DocumentCalendarCategory,
-  isDocumentCalendarCategory,
-} from "../../../data/documents";
-import { ensureContainerTables } from "../../../data/persistence/container-contents/containerPersistence";
-import { sqlDocumentsPersistence } from "../../../data/persistence/documents/documentsPersistence";
-import {
   DOCUMENT_CALENDAR_INDEX_TABLE,
   DOCUMENT_CALENDAR_ITEMS_FTS_TRIGRAM_TABLE,
   DOCUMENT_CALENDAR_ITEMS_FTS_WORD_TABLE,
   DOCUMENT_CALENDAR_ITEMS_TABLE,
 } from "../../../data/sqlite/schema/documentCalendarSchema";
 import type { ExecSql, SqlRow } from "../../../data/sqlite/sqlSchema";
-import { ensureDocumentCalendarSchema } from "../../documents";
 import { hydratedProjectionSql } from "../documentQueries/hydrationSql";
 import {
-  buildScopeCandidatesSql,
-  countUnhydratedDocumentsInScope,
+  buildHybridMatchesCte,
+  type HybridFtsIndex,
 } from "../search/searchDocumentsSql";
-import {
-  type ParsedHybridSearchQuery,
-  parseHybridSearchQuery,
-} from "../search/searchQueryParser";
+import { parseHybridSearchQuery } from "../search/searchQueryParser";
 import {
   buildWindowedSearchSegments,
   foldSearchText,
@@ -31,10 +21,22 @@ import type {
   SearchCalendarItemsInput,
   SearchCalendarItemsResult,
 } from "./calendarTypes";
-import { mapCalendarItemRow } from "./queryCalendar";
+import {
+  buildCalendarItemFilters,
+  CALENDAR_ITEM_COLUMNS_SQL,
+  mapCalendarItemRow,
+  prepareCalendarScope,
+} from "./queryCalendar";
 
 const DEFAULT_CALENDAR_SEARCH_LIMIT = 100;
 const MAX_CALENDAR_SEARCH_LIMIT = 500;
+
+const CALENDAR_ITEMS_FTS_INDEX: HybridFtsIndex = {
+  bm25Weights: "10.0, 5.0, 2.0",
+  rowidColumn: "calendar_item_rowid",
+  trigramTable: DOCUMENT_CALENDAR_ITEMS_FTS_TRIGRAM_TABLE,
+  wordTable: DOCUMENT_CALENDAR_ITEMS_FTS_WORD_TABLE,
+};
 
 const RELEVANCE_ORDER_BY_SQL =
   "match_tier ASC, rank_score ASC, start_date ASC, title COLLATE NOCASE ASC, local_id ASC, item_key ASC";
@@ -61,134 +63,6 @@ function normalizeOffset(value: number | undefined): number {
     return 0;
   }
   return Math.max(0, Math.floor(value));
-}
-
-function buildCalendarHybridMatchesCte(parsed: ParsedHybridSearchQuery): {
-  readonly bind: (string | number)[];
-  readonly cteSql: string;
-} {
-  const cteParts: string[] = [];
-  const unionParts: string[] = [];
-  const bind: (string | number)[] = [];
-
-  if (parsed.wordMatchExpr !== null) {
-    cteParts.push(`
-      word_matches AS MATERIALIZED (
-        SELECT
-          rowid AS calendar_item_rowid,
-          0 AS match_tier,
-          bm25("${DOCUMENT_CALENDAR_ITEMS_FTS_WORD_TABLE}", 10.0, 5.0, 2.0) AS rank_score
-        FROM "${DOCUMENT_CALENDAR_ITEMS_FTS_WORD_TABLE}"
-        WHERE "${DOCUMENT_CALENDAR_ITEMS_FTS_WORD_TABLE}" MATCH ?
-      )
-    `);
-    unionParts.push(
-      "SELECT calendar_item_rowid, match_tier, rank_score FROM word_matches",
-    );
-    bind.push(parsed.wordMatchExpr);
-  }
-
-  if (parsed.trigramMatchExpr !== null) {
-    cteParts.push(`
-      trigram_matches AS MATERIALIZED (
-        SELECT
-          rowid AS calendar_item_rowid,
-          1 AS match_tier,
-          bm25("${DOCUMENT_CALENDAR_ITEMS_FTS_TRIGRAM_TABLE}", 10.0, 5.0, 2.0) AS rank_score
-        FROM "${DOCUMENT_CALENDAR_ITEMS_FTS_TRIGRAM_TABLE}"
-        WHERE "${DOCUMENT_CALENDAR_ITEMS_FTS_TRIGRAM_TABLE}" MATCH ?
-      )
-    `);
-    unionParts.push(
-      "SELECT calendar_item_rowid, match_tier, rank_score FROM trigram_matches",
-    );
-    bind.push(parsed.trigramMatchExpr);
-  }
-
-  if (unionParts.length === 1) {
-    return {
-      bind,
-      cteSql: `
-        ${cteParts[0]},
-        hybrid_matches AS (
-          ${unionParts[0]}
-        )
-      `,
-    };
-  }
-
-  return {
-    bind,
-    cteSql: `
-      ${cteParts.join(",\n      ")},
-      hybrid_matches AS (
-        SELECT
-          calendar_item_rowid,
-          MIN(match_tier) AS match_tier,
-          COALESCE(
-            MIN(CASE WHEN match_tier = 0 THEN rank_score END),
-            MIN(rank_score)
-          ) AS rank_score
-        FROM (
-          ${unionParts.join("\n          UNION ALL\n")}
-        )
-        GROUP BY calendar_item_rowid
-      )
-    `,
-  };
-}
-
-function buildCalendarSearchFilters(input: {
-  readonly categories: ReadonlyArray<DocumentCalendarCategory> | undefined;
-  readonly excludedSourceLocalIds: ReadonlyArray<string> | undefined;
-  readonly sourceLocalIds: ReadonlyArray<string> | undefined;
-}): {
-  readonly bind: string[];
-  readonly empty: boolean;
-  readonly sql: string;
-} {
-  const clauses: string[] = [];
-  const bind: string[] = [];
-
-  if (input.categories !== undefined) {
-    const categories = Array.from(new Set(input.categories)).filter(
-      isDocumentCalendarCategory,
-    );
-    if (categories.length === 0) {
-      return { bind: [], empty: true, sql: "" };
-    }
-    clauses.push(`item.category IN (${categories.map(() => "?").join(", ")})`);
-    bind.push(...categories);
-  }
-
-  if (input.sourceLocalIds !== undefined) {
-    const localIds = Array.from(new Set(input.sourceLocalIds)).filter(
-      (id) => id.length > 0,
-    );
-    if (localIds.length === 0) {
-      return { bind: [], empty: true, sql: "" };
-    }
-    clauses.push("item.local_id IN (SELECT value FROM json_each(?))");
-    bind.push(JSON.stringify(localIds));
-  }
-
-  if (input.excludedSourceLocalIds !== undefined) {
-    const excludedIds = Array.from(
-      new Set(input.excludedSourceLocalIds),
-    ).filter((id) => id.length > 0);
-    if (excludedIds.length > 0) {
-      clauses.push(
-        "NOT (item.category = 'event' AND item.local_id IN (SELECT value FROM json_each(?)))",
-      );
-      bind.push(JSON.stringify(excludedIds));
-    }
-  }
-
-  return {
-    bind,
-    empty: false,
-    sql: clauses.length > 0 ? `AND ${clauses.join(" AND ")}` : "",
-  };
 }
 
 function matchesAllFoldedShortTerms(
@@ -329,29 +203,16 @@ export async function searchLocalCalendarItems(
     return { items: [], totalCount: 0, unhydratedDocumentCount: 0 };
   }
 
-  await ensureContainerTables(execSql);
-  await sqlDocumentsPersistence.ensureSchema(execSql);
-  await ensureDocumentCalendarSchema(execSql);
-
-  const documentKinds = Array.from(new Set(input.documentKinds ?? []));
-  const visibility = {
-    currentOrganizationId: input.currentOrganizationId,
-    visibleForeignSystemContainerNames:
-      input.visibleForeignSystemContainerNames,
-    visibleSystemSlots: input.visibleSystemSlots,
-  };
-  const parsed = parseHybridSearchQuery(input.query);
-  const unhydratedDocumentCount = await countUnhydratedDocumentsInScope(
+  const { candidates, unhydratedDocumentCount } = await prepareCalendarScope(
     execSql,
-    input.scope,
-    documentKinds,
-    visibility,
+    input,
   );
+  const parsed = parseHybridSearchQuery(input.query);
   if (parsed.isEmpty) {
     return { items: [], totalCount: 0, unhydratedDocumentCount };
   }
 
-  const filters = buildCalendarSearchFilters({
+  const filters = buildCalendarItemFilters({
     categories: input.categories,
     excludedSourceLocalIds: input.excludedSourceLocalIds,
     sourceLocalIds: input.sourceLocalIds,
@@ -360,12 +221,7 @@ export async function searchLocalCalendarItems(
     return { items: [], totalCount: 0, unhydratedDocumentCount };
   }
 
-  const candidates = buildScopeCandidatesSql(
-    input.scope,
-    documentKinds,
-    visibility,
-  );
-  const matches = buildCalendarHybridMatchesCte(parsed);
+  const matches = buildHybridMatchesCte(parsed, CALENDAR_ITEMS_FTS_INDEX);
   const sharedCtes = `
     WITH RECURSIVE
       ${candidates.ctesSql},
@@ -373,30 +229,7 @@ export async function searchLocalCalendarItems(
       matched_calendar_items AS NOT MATERIALIZED (
         SELECT
           item.calendar_item_rowid AS calendar_item_rowid,
-          item.local_id AS local_id,
-          d.document_id AS document_id,
-          sd.container_id AS container_id,
-          d.document_kind AS document_kind,
-          d.title AS document_title,
-          d.updated_at AS updated_at,
-          doc.effective_access_level AS effective_access_level,
-          ci.calendar_color AS calendar_color,
-          item.item_key AS item_key,
-          item.category AS category,
-          item.title AS title,
-          item.all_day AS all_day,
-          item.start_date AS start_date,
-          item.start_time AS start_time,
-          item.end_date AS end_date,
-          item.end_time AS end_time,
-          item.time_zone AS time_zone,
-          item.location AS location,
-          item.notes AS notes,
-          item.repeat AS repeat,
-          item.repeat_interval AS repeat_interval,
-          item.repeat_until AS repeat_until,
-          item.exdates AS exdates,
-          item.row_id AS row_id,
+          ${CALENDAR_ITEM_COLUMNS_SQL},
           hm.match_tier AS match_tier,
           hm.rank_score AS rank_score
         FROM hybrid_matches hm

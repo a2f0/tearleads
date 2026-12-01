@@ -244,46 +244,64 @@ function buildScopedContainersCte(
   };
 }
 
-export function buildHybridMatchesCte(parsed: ParsedHybridSearchQuery): {
+/**
+ * The word (`unicode61`) and `trigram` FTS5 tables behind one hybrid search,
+ * the rowid alias their matches carry, and the `bm25` column weights.
+ */
+export interface HybridFtsIndex {
+  readonly bm25Weights: string;
+  readonly rowidColumn: string;
+  readonly trigramTable: string;
+  readonly wordTable: string;
+}
+
+export const DOCUMENT_SEARCH_FTS_INDEX: HybridFtsIndex = {
+  bm25Weights: "10.0, 4.0, 3.0, 2.0",
+  rowidColumn: "search_rowid",
+  trigramTable: DOCUMENT_SEARCH_FTS_TRIGRAM_TABLE,
+  wordTable: DOCUMENT_SEARCH_FTS_WORD_TABLE,
+};
+
+/**
+ * Builds `hybrid_matches`: word matches (tier 0) ranked ahead of trigram
+ * substring matches (tier 1), one row per matched rowid.
+ */
+export function buildHybridMatchesCte(
+  parsed: ParsedHybridSearchQuery,
+  index: HybridFtsIndex,
+): {
   readonly bind: (string | number)[];
   readonly cteSql: string;
 } {
+  const { rowidColumn } = index;
   const cteParts: string[] = [];
   const unionParts: string[] = [];
   const bind: (string | number)[] = [];
+  const tiers = [
+    { cte: "word_matches", expr: parsed.wordMatchExpr, table: index.wordTable },
+    {
+      cte: "trigram_matches",
+      expr: parsed.trigramMatchExpr,
+      table: index.trigramTable,
+    },
+  ];
 
-  if (parsed.wordMatchExpr !== null) {
+  for (const [matchTier, { cte, expr, table }] of tiers.entries()) {
+    if (expr === null) continue;
     cteParts.push(`
-      word_matches AS MATERIALIZED (
+      ${cte} AS MATERIALIZED (
         SELECT
-          rowid AS search_rowid,
-          0 AS match_tier,
-          bm25("${DOCUMENT_SEARCH_FTS_WORD_TABLE}", 10.0, 4.0, 3.0, 2.0) AS rank_score
-        FROM "${DOCUMENT_SEARCH_FTS_WORD_TABLE}"
-        WHERE "${DOCUMENT_SEARCH_FTS_WORD_TABLE}" MATCH ?
+          rowid AS ${rowidColumn},
+          ${matchTier} AS match_tier,
+          bm25("${table}", ${index.bm25Weights}) AS rank_score
+        FROM "${table}"
+        WHERE "${table}" MATCH ?
       )
     `);
     unionParts.push(
-      "SELECT search_rowid, match_tier, rank_score FROM word_matches",
+      `SELECT ${rowidColumn}, match_tier, rank_score FROM ${cte}`,
     );
-    bind.push(parsed.wordMatchExpr);
-  }
-
-  if (parsed.trigramMatchExpr !== null) {
-    cteParts.push(`
-      trigram_matches AS MATERIALIZED (
-        SELECT
-          rowid AS search_rowid,
-          1 AS match_tier,
-          bm25("${DOCUMENT_SEARCH_FTS_TRIGRAM_TABLE}", 10.0, 4.0, 3.0, 2.0) AS rank_score
-        FROM "${DOCUMENT_SEARCH_FTS_TRIGRAM_TABLE}"
-        WHERE "${DOCUMENT_SEARCH_FTS_TRIGRAM_TABLE}" MATCH ?
-      )
-    `);
-    unionParts.push(
-      "SELECT search_rowid, match_tier, rank_score FROM trigram_matches",
-    );
-    bind.push(parsed.trigramMatchExpr);
+    bind.push(expr);
   }
 
   if (unionParts.length === 1) {
@@ -304,7 +322,7 @@ export function buildHybridMatchesCte(parsed: ParsedHybridSearchQuery): {
       ${cteParts.join(",\n      ")},
       hybrid_matches AS (
         SELECT
-          search_rowid,
+          ${rowidColumn},
           MIN(match_tier) AS match_tier,
           COALESCE(
             MIN(CASE WHEN match_tier = 0 THEN rank_score END),
@@ -313,7 +331,7 @@ export function buildHybridMatchesCte(parsed: ParsedHybridSearchQuery): {
         FROM (
           ${unionParts.join("\n          UNION ALL\n")}
         )
-        GROUP BY search_rowid
+        GROUP BY ${rowidColumn}
       )
     `,
   };
