@@ -283,6 +283,7 @@ async function syncEveryContainerMetadata(
   );
   await syncFoldersTogether({
     folders: pending,
+    holdBatchSlot: state.runtime.apiClient.holdDocumentPullBatchSlot,
     isCurrent,
     onLaterFailure: (error) => {
       const { log, logError } = state.runtime.util;

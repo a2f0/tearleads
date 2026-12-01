@@ -1,10 +1,15 @@
 import { expect, test } from "bun:test";
 import { z } from "zod";
-import { DocumentSyncRequestSchema } from "../request";
+import {
+  DocumentSyncRequestSchema,
+  MAX_DOCUMENT_PULL_BATCH_ITEMS,
+  QueryDocumentPullsRequestSchema,
+} from "../request";
 import {
   DocumentSyncErrorResponseSchema,
   DocumentSyncResponseSchema,
   ErrorResponseSchema,
+  QueryDocumentPullsResponseSchema,
 } from "../response";
 import {
   defineJsonOperation,
@@ -14,6 +19,7 @@ import {
 import {
   DocumentSyncPathParamsSchema,
   documentSyncOperation,
+  queryDocumentPullsOperation,
 } from "./documentSync";
 import { createOpenApiDocument } from "./openApi";
 
@@ -43,6 +49,46 @@ test("document sync operation owns its HTTP contract metadata", () => {
   }
   expect(documentSyncOperation.responses[200]).toBe(DocumentSyncResponseSchema);
   expect(Object.keys(documentSyncOperation.responses)).toEqual(["200"]);
+});
+
+test("document pull batch operation owns its HTTP contract metadata", () => {
+  expect(queryDocumentPullsOperation.id).toBe("documents.pulls.query");
+  expect(queryDocumentPullsOperation.method).toBe("POST");
+  expect(queryDocumentPullsOperation.path).toBe("/documents/pulls/query");
+  expect(queryDocumentPullsOperation.auth).toBe("session");
+  expect(queryDocumentPullsOperation.failureStatuses).toEqual([
+    400, 401, 413, 500, 503,
+  ]);
+  expect(queryDocumentPullsOperation.body).toBe(
+    QueryDocumentPullsRequestSchema,
+  );
+  expect(queryDocumentPullsOperation.responses[200]).toBe(
+    QueryDocumentPullsResponseSchema,
+  );
+  const sampleItem = {
+    contentKeyEpoch: 1,
+    documentId: "00000000-0000-4000-8000-000000000001",
+    expectedLinkSetManifestHash: "link-hash",
+    expectedTargetHash: "target-hash",
+    localVersionVector: null,
+    supportsPullPagination: true as const,
+  };
+  expect(
+    QueryDocumentPullsRequestSchema.safeParse({
+      items: [sampleItem, sampleItem],
+    }).success,
+  ).toBe(false);
+  expect(
+    QueryDocumentPullsRequestSchema.safeParse({
+      items: Array.from(
+        { length: MAX_DOCUMENT_PULL_BATCH_ITEMS + 1 },
+        (_, index) => ({
+          ...sampleItem,
+          documentId: `00000000-0000-4000-8000-${String(index).padStart(12, "0")}`,
+        }),
+      ),
+    }).success,
+  ).toBe(false);
 });
 
 test("operation paths derive server syntax and encoded client URLs", () => {

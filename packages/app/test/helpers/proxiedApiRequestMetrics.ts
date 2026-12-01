@@ -6,11 +6,13 @@ export function documentSyncIntentCounts(
   let readOnly = 0;
   let writeBearing = 0;
   for (const request of requests) {
-    if (
-      request.method !== "POST" ||
-      !/^\/documents\/[^/]+\/sync$/u.test(new URL(request.url).pathname)
-    )
+    if (request.method !== "POST") continue;
+    const pathname = new URL(request.url).pathname;
+    if (pathname === "/documents/pulls/query") {
+      readOnly += 1;
       continue;
+    }
+    if (!/^\/documents\/[^/]+\/sync$/u.test(pathname)) continue;
     const body: unknown = JSON.parse(request.requestBody ?? "null");
     if (
       body === null ||

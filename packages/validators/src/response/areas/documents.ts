@@ -85,6 +85,15 @@ export {
   DocumentMutationFailureResponseSchema,
 } from "../documentMutationError";
 export {
+  type DocumentPullBatchFailure,
+  DocumentPullBatchFailureSchema,
+  type DocumentPullBatchResultItem,
+  DocumentPullBatchResultItemSchema,
+  isQueryDocumentPullsResponse,
+  type QueryDocumentPullsResponse,
+  QueryDocumentPullsResponseSchema,
+} from "../documentPullQuery";
+export {
   DOCUMENT_NOT_FOUND_ERROR_CODE,
   DOCUMENT_PROJECTION_ERROR_CODES,
   DOCUMENT_SYNC_ERROR_CODES,

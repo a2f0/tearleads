@@ -7,6 +7,7 @@
   "recordedAt": "2026-12-01T06:02:38.474Z",
   "revision": "ae46e3c2c4c41d4e11cbf118455417fd6e58db0f",
   "dirty": false,
+  "pr": 3520,
   "issues": [3499, 3500],
   "runtime": {
     "bun": "1.4.3",

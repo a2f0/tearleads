@@ -1049,6 +1049,26 @@ export type paths = {
         patch?: never;
         trace?: never;
     };
+    "/documents/pulls/query": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Query read-only document pulls in batch
+         * @description Returns bounded read-only paginated Loro update pull pages for up to 32 unique documents in one database snapshot, sharing container path access checks, current-epoch KEK resolution, and commit LSN evaluation. Per-document existence, access, billing, or sync-state conflicts report per item while sibling documents still resolve; replica lag returns 503 for the batch, and 413 means the serialized request exceeds the document sync byte limit.
+         */
+        post: operations["documents.pulls.query"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/documents/writer-projections/query": {
         parameters: {
             query?: never;
@@ -3210,6 +3230,71 @@ export type components = {
         } & {
             [key: string]: unknown;
         };
+        /** @description Per-document validation, billing, authorization, existence, or sync-state failure inside a batched document-pull response. */
+        DocumentPullBatchFailure: {
+            body: components["schemas"]["ErrorResponse"];
+            /** @constant */
+            status: 400;
+        } | {
+            body: components["schemas"]["PaymentRequiredErrorResponse"];
+            /** @constant */
+            status: 402;
+        } | {
+            body: components["schemas"]["OrganizationTwoFactorRequiredResponse"] | components["schemas"]["ErrorResponse"];
+            /** @constant */
+            status: 403;
+        } | {
+            body: components["schemas"]["DocumentNotFoundErrorResponse"];
+            /** @constant */
+            status: 404;
+        } | {
+            body: components["schemas"]["DocumentSyncErrorResponse"];
+            /** @constant */
+            status: 409;
+        };
+        /** @description Per-document pull page, deferral to a singular pull when the shared batch page budget is full or a per-item replica LSN lags, or typed failure. */
+        DocumentPullBatchResultItem: {
+            documentId: string;
+            sync: components["schemas"]["DocumentSyncResponse"];
+        } | {
+            /** @constant */
+            deferred: true;
+            documentId: string;
+        } | {
+            documentId: string;
+            failure: components["schemas"]["DocumentPullBatchFailure"];
+        };
+        /** @description One read-only paginated document pull inside a batched document-pull query. */
+        DocumentPullQueryItem: {
+            /** @description Expected document content-key epoch. */
+            contentKeyEpoch: number;
+            /** @description Document id to pull. */
+            documentId: string;
+            /** @description Expected document link-set manifest hash. */
+            expectedLinkSetManifestHash: string;
+            /** @description Expected document KEK target hash. */
+            expectedTargetHash: string;
+            /**
+             * @description Optional raw-history recovery mode.
+             * @constant
+             */
+            historyMode?: "raw";
+            /** @description Encoded client Loro version vector, or null for a full pull. */
+            localVersionVector: string | null;
+            /** @description Maximum updates to return in this pull page. */
+            maxPageUpdates?: number;
+            /** @description Minimum PostgreSQL commit LSN the replica must have reached. */
+            minLsn?: string;
+            /** @description Optional processed update cursor recorded under localVersionVector. */
+            processedThroughUpdateId?: string;
+            /** @description Optional continuation cursor from the preceding pull page. */
+            pullCursor?: string;
+            /**
+             * @description Confirms the caller supports paginated pulls.
+             * @constant
+             */
+            supportsPullPagination: true;
+        };
         /** @description The signed proof that a document was purged, with the manifests and policy history a client needs to verify it. */
         DocumentPurgeProofResponse: {
             /** @description Container path that authorized the purge. */
@@ -4439,6 +4524,20 @@ export type components = {
             signature: string;
             userId: string;
         };
+        /** @description Refusal when an organization requires two-factor sign-in for a session that did not pass a second factor. */
+        OrganizationTwoFactorRequiredResponse: {
+            /**
+             * @description Always `organization_two_factor_required`.
+             * @constant
+             */
+            code: "organization_two_factor_required";
+            /** @description Human-readable refusal summary. */
+            error: string;
+            /** @description Organization whose two-factor policy refused the session. */
+            organizationId: string;
+        } & {
+            [key: string]: unknown;
+        };
         /** @description The 402 a sync write gets when its organization cannot sync. */
         PaymentRequiredErrorResponse: {
             error: string;
@@ -4884,6 +4983,16 @@ export type components = {
                 containerId: string;
                 failure: components["schemas"]["ContainerWriterProjectionBatchFailure"];
             })[];
+        };
+        /** @description Batch request for up to 32 pure read-only paginated document pulls. */
+        QueryDocumentPullsRequest: {
+            /** @description Unique document pull requests evaluated in one shared snapshot. */
+            items: components["schemas"]["DocumentPullQueryItem"][];
+        };
+        /** @description Batched read-only document pull responses in request order. */
+        QueryDocumentPullsResponse: {
+            /** @description Per-document pull response or failure in request order. */
+            results: components["schemas"]["DocumentPullBatchResultItem"][];
         };
         /** @description Batch request for up to 32 document writer projections. */
         QueryDocumentWriterProjectionsRequest: {
@@ -10449,6 +10558,75 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["DocumentWriterProjectionErrorResponse"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    "documents.pulls.query": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["QueryDocumentPullsRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["QueryDocumentPullsResponse"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SessionFailureResponse"];
+                };
+            };
+            /** @description Serialized document pull batch requests are limited to 16777216 bytes */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
             /** @description Internal Server Error */

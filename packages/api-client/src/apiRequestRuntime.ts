@@ -89,6 +89,7 @@ export class ApiRequestRuntime {
       this.reportResponseRequestFailure,
       () => this.sessionRenewals.signal,
       instrumentation,
+      (input) => this.requestFailuresByKey.delete(requestFailureKey(input)),
     );
   }
 
@@ -254,8 +255,7 @@ export class ApiRequestRuntime {
     );
     if (requestRetired(session, options)) return retiredRequest(method, path);
     if (!decoded.ok) return decoded;
-    const data = decoded.data;
-    if (!validator(data)) {
+    if (!validator(decoded.data)) {
       return this.requestFailure({
         isolated: options?.[privateRead],
         kind: "shape",
@@ -267,8 +267,7 @@ export class ApiRequestRuntime {
         statusText: response.statusText,
       });
     }
-
-    return { data, ok: true };
+    return { data: decoded.data, ok: true };
   }
 
   private async makeResponseRequest(
@@ -482,9 +481,15 @@ export class ApiRequestRuntime {
   ): RequestFailure {
     if (input.options?.stillCurrent?.() === false)
       return retiredRequest(input.method, input.path);
-    if (input.kind === "network" && !input.suppressNetworkNotification) {
+    if (input.kind === "network" && !input.suppressNetworkNotification)
       this.onNetworkError?.();
-    }
+    if (
+      input.status === 402 &&
+      input.paymentRequiredOrganizationId !== undefined &&
+      input.paymentRequiredOrganizationId ===
+        input.options?.expectedPaymentRequiredOrganizationId
+    )
+      this.onPaymentRequired?.(input.paymentRequiredOrganizationId);
     return this.requestFailure({
       ...input,
       isolated: input.options?.[privateRead],

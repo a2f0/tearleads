@@ -11,22 +11,13 @@ import {
   isDocumentSyncStateStaleErrorResponse,
   isPrincipalPolicyStaleErrorResponse,
 } from "@tearleads/validators/response";
-import type { RequestFailure } from "./types";
+import type { RequestFailureHints } from "./types";
+
+export type { RequestFailureHints };
 
 type FailureResponseSchema = NonNullable<
   HttpOperation["failureResponses"]
 >[number];
-
-export type RequestFailureHints = Pick<
-  RequestFailure,
-  | "baselineStageCode"
-  | "nextSegmentIndex"
-  | "openStages"
-  | "peerFrontiers"
-  | "requiredContainerIds"
-  | "stalePrincipalHeads"
-  | "systemSlotTaken"
->;
 
 // Container mutations and document sync with inline container rekeys can
 // carry advisory heads whose signed evidence can be recovered in pages.

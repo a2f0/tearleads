@@ -41,7 +41,7 @@ serial, `24,203.5 ms`, `2.45 MB` HTTP response, `3,940.5` PG statements,
   `GET /documents/:id/writer-projection` requests (`108` requests), reading and
   verifying each folder's lineage, KEKs, and org `policyEvidence` twice, while
   the 48-entry `x-known-manifests` header overflowed past 48 folders.
-- **Decision**:
+- **Decision (`#3520`)**:
   - Add `POST /containers/writer-projections/query` (`1..32` `containerIds`,
     optional `includeMetadataDocument: boolean`, body `knownCitations` up to
     `512` manifest/KEK digests and `64` directory digests) and
@@ -61,20 +61,29 @@ serial, `24,203.5 ms`, `2.45 MB` HTTP response, `3,940.5` PG statements,
     to `6` `POST /containers/writer-projections/query` requests (`0` document
     projection `GET`s).
 
-### `E4-P3` — Greenfield batched read-only document pull (`#3498` — `planned`)
+### `E4-P3` — Greenfield batched read-only document pull (`#3498` — `shipped`)
 
 - **Context**: Even with batched writer projections, `54` folders + `3`
   org/contact documents still required `57` individual `POST /documents/:id/sync`
   read-only calls (`~24` PG statements each).
 - **Decision**:
-  - Add `POST /documents/pulls/query` (`1..32` read-only pull items) for pure
-    pulls (`outgoingUpdates === []`, `containerRekeys === []`), keeping
-    `POST /documents/:id/sync` for mutations, rekeys, and paged baseline tails.
-  - Preserve every security and concurrency invariant: pre-lock auth via one
-    shared `ContainerWriterProjectionContext` (including signed `purgeProof` on
-    purged documents), canonical-order single-statement `FOR SHARE` head lock,
-    post-lock closure re-check, per-org active-billing check, batched update /
-    rekey / snapshot reads, and one post-tx `readCommitCheckpoint`.
+  - Add `POST /documents/pulls/query` (`1..32` unique read-only paginated pull
+    items) for pure pulls (`outgoingUpdates === []`, `containerRekeys === []`),
+    keeping `POST /documents/:id/sync` for single-item pulls, mutations, rekeys,
+    and custom-option calls.
+  - Pair `DocumentPullBatchCoalescer` (`holdDocumentPullBatchSlot` zero-timer
+    worker-slot accounting + per-item `describeErrorResponse` error parity and
+    rolling-deploy fallback) with `METADATA_SYNC_CONCURRENCY = 32` in
+    `metadataSyncPool.ts` so `54` folder metadata pulls collapse into `2` batch
+    requests (`32 + 20`) plus `2` early root/system pulls.
+  - Preserve every security and concurrency invariant inside one side-effect-free
+    transaction: pre-lock existence and path auth via one shared
+    `ContainerWriterProjectionContext` (unauthorized and missing items fail
+    before any lock), canonical-order single-statement `FOR SHARE` head lock,
+    batched post-lock closure and KEK target resolution, per-org billing/2FA
+    checks, batched content-key bundle / upper-bound / baseline / null-frontier
+    candidate / byte-floor / page-row reads, and one post-tx
+    `readCommitCheckpoint`.
 
 ### `E4-P4` — Pipeline crawl metadata & leaf watermarks (`#3497` — `planned`)
 

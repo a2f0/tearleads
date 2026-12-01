@@ -9,6 +9,7 @@ import {
 } from "@tearleads/validators/response";
 import {
   type DocumentHeadWithLinks,
+  getCurrentDocumentHeadsWithLinks,
   getCurrentDocumentHeadWithLinks,
 } from "./accessManifestHeadReads";
 import { storedDocumentHeadWithLinks } from "./accessManifestStore";
@@ -127,6 +128,154 @@ export async function resolveCurrentDocumentKekTargets(
     executor,
     allowHistoricalParentEpochs,
   );
+}
+
+export type ResolvedDocumentKekTargetsResult =
+  | { readonly status: "fulfilled"; readonly value: ResolvedDocumentKekTargets }
+  | { readonly status: "rejected"; readonly reason: DocumentKekTargetError };
+
+async function buildResolvedDocumentKekTargets(input: {
+  readonly containerPaths: Readonly<Record<string, readonly string[]>>;
+  readonly containerTargetById: ReadonlyMap<string, DocumentContentKeyTarget>;
+  readonly documentId: string;
+  readonly head: DocumentHeadWithLinks["head"];
+  readonly linkedContainerIds: readonly string[];
+}): Promise<ResolvedDocumentKekTargets> {
+  const targets: DocumentContentKeyTarget[] = [];
+  const docPaths: Record<string, readonly string[]> = {};
+  for (const containerId of input.linkedContainerIds) {
+    const target = input.containerTargetById.get(containerId);
+    const path = input.containerPaths[containerId];
+    if (!target || !path) {
+      throw new DocumentKekTargetError(
+        "Document KEK target is missing a linked container target",
+        409,
+      );
+    }
+    targets.push(target);
+    docPaths[containerId] = path;
+  }
+  return {
+    containerPaths: docPaths,
+    documentId: input.documentId,
+    organizationId: input.head.organizationId,
+    linkSetEpoch: input.head.epoch,
+    linkSetManifestHash: input.head.manifestHash,
+    linkedContainerManifestHashes: targets.map(
+      (target) => target.containerManifestHash,
+    ),
+    linkedContainerKeyEpochIds: targets.map(
+      (target) => target.containerKeyEpochId,
+    ),
+    targets,
+    documentKeyTargetHash: await computeDocumentContentKeyTargetHash(targets),
+  };
+}
+
+async function resolveDocumentKekTargetsFallbackByDoc(
+  validDocs: ReadonlyArray<{
+    readonly documentId: string;
+    readonly head: DocumentHeadWithLinks["head"];
+    readonly linkedContainerIds: readonly string[];
+  }>,
+  headsByDocId: ReadonlyMap<string, DocumentHeadWithLinks>,
+  executor: DatabaseSession,
+  allowHistoricalParentEpochs: boolean,
+  results: Map<string, ResolvedDocumentKekTargetsResult>,
+): Promise<void> {
+  for (const doc of validDocs) {
+    try {
+      results.set(doc.documentId, {
+        status: "fulfilled",
+        value: await resolveDocumentKekTargets(
+          doc.documentId,
+          executor,
+          allowHistoricalParentEpochs,
+          { current: headsByDocId.get(doc.documentId) ?? null },
+        ),
+      });
+    } catch (docError) {
+      if (docError instanceof DocumentKekTargetError) {
+        results.set(doc.documentId, { reason: docError, status: "rejected" });
+        continue;
+      }
+      throw docError;
+    }
+  }
+}
+
+/**
+ * Resolves current KEK targets across multiple documents in one head read and
+ * one container KEK target read, falling back per document when one linked
+ * container is damaged so sibling documents stay unaffected.
+ */
+export async function resolveCurrentDocumentKekTargetsBatch(
+  documentIds: readonly string[],
+  executor: DatabaseSession,
+  allowHistoricalParentEpochs = false,
+): Promise<Map<string, ResolvedDocumentKekTargetsResult>> {
+  const results = new Map<string, ResolvedDocumentKekTargetsResult>();
+  if (documentIds.length === 0) return results;
+  const headsByDocId = await getCurrentDocumentHeadsWithLinks(
+    documentIds,
+    executor,
+  );
+  const validDocs: Array<{
+    readonly documentId: string;
+    readonly head: DocumentHeadWithLinks["head"];
+    readonly linkedContainerIds: readonly string[];
+  }> = [];
+  for (const documentId of documentIds) {
+    try {
+      const { head, linkedContainerIds } = await readDocumentLinkSetHead(
+        documentId,
+        executor,
+        { current: headsByDocId.get(documentId) ?? null },
+      );
+      validDocs.push({ documentId, head, linkedContainerIds });
+    } catch (error) {
+      if (!(error instanceof DocumentKekTargetError)) throw error;
+      results.set(documentId, { reason: error, status: "rejected" });
+    }
+  }
+  if (validDocs.length === 0) return results;
+  const unionContainerIds = [
+    ...new Set(validDocs.flatMap((doc) => doc.linkedContainerIds)),
+  ];
+  try {
+    const { containerPaths, targetsById } =
+      await resolveCurrentContainerKekTargetsWithPathsMapped(
+        unionContainerIds,
+        executor,
+        (message, status, stale) =>
+          new DocumentKekTargetError(
+            message,
+            status,
+            stale ? DOCUMENT_SYNC_ERROR_CODES.stateStale : undefined,
+          ),
+        allowHistoricalParentEpochs,
+      );
+    for (const doc of validDocs) {
+      results.set(doc.documentId, {
+        status: "fulfilled",
+        value: await buildResolvedDocumentKekTargets({
+          ...doc,
+          containerPaths,
+          containerTargetById: targetsById,
+        }),
+      });
+    }
+  } catch (error) {
+    if (!(error instanceof DocumentKekTargetError)) throw error;
+    await resolveDocumentKekTargetsFallbackByDoc(
+      validDocs,
+      headsByDocId,
+      executor,
+      allowHistoricalParentEpochs,
+      results,
+    );
+  }
+  return results;
 }
 
 /**

@@ -8,18 +8,23 @@ import {
   type MutateDocumentLinkSetInput,
   type PurgeDocumentInput,
   type PurgeDocumentWorkflowResult,
+  type QueryDocumentPullsInput,
   runAllowDocumentPeerRestoreWorkflow,
   runCreateDocumentWorkflow,
   runDocumentLinkSetMutationWorkflow,
   runDocumentPurgeProofWorkflow,
   runDocumentSyncWorkflow,
   runPurgeDocumentWorkflow,
+  runQueryDocumentPullsWorkflow,
   type SyncDocumentInput,
 } from "../../workflows/documents/mutations";
 import { createDatabaseWorkflowService } from "../databaseWorkflowService";
 import type { ApiServiceRuntime } from "../runtime";
 
-export { DocumentMutationError } from "../../workflows/documents/mutations";
+export {
+  buildDocumentSyncErrorBody,
+  DocumentMutationError,
+} from "../../workflows/documents/mutations";
 
 export const allowDocumentPeerRestore = createDatabaseWorkflowService<
   AllowDocumentPeerRestoreInput,
@@ -41,6 +46,17 @@ export function syncDocument(
   input: SyncDocumentInput,
 ): Promise<DocumentSyncWorkflowResult> {
   return runDocumentSyncWorkflow(
+    runtime.db,
+    input,
+    runtime.documentSyncCursorHmacKey,
+  );
+}
+
+export function queryDocumentPulls(
+  runtime: ApiServiceRuntime,
+  input: QueryDocumentPullsInput,
+): Promise<Awaited<ReturnType<typeof runQueryDocumentPullsWorkflow>>> {
+  return runQueryDocumentPullsWorkflow(
     runtime.db,
     input,
     runtime.documentSyncCursorHmacKey,

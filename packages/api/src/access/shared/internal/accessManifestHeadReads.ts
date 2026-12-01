@@ -161,3 +161,120 @@ export async function getDocumentWithCurrentHeadAndLinks(
       : null,
   };
 }
+
+function groupDocumentHeadRows(
+  rows: ReadonlyArray<{
+    readonly head: typeof accessManifestHeads.$inferSelect;
+    readonly link: StoredAccessManifestDocumentLinkProjection | null;
+  }>,
+): Map<string, DocumentHeadWithLinks> {
+  const byDocId = new Map<
+    string,
+    {
+      head: StoredAccessManifestHead;
+      links: StoredAccessManifestDocumentLinkProjection[];
+    }
+  >();
+  for (const row of rows) {
+    let entry = byDocId.get(row.head.objectId);
+    if (!entry) {
+      entry = { head: toStoredAccessManifestHead(row.head), links: [] };
+      byDocId.set(row.head.objectId, entry);
+    }
+    if (row.link) entry.links.push(row.link);
+  }
+  for (const entry of byDocId.values()) {
+    entry.links.sort((left, right) =>
+      compareCanonicalStrings(left.containerId, right.containerId),
+    );
+  }
+  return byDocId;
+}
+
+/** Current heads and link projections for multiple documents in one read. */
+export async function getCurrentDocumentHeadsWithLinks(
+  documentIds: readonly string[],
+  executor: DatabaseSession,
+): Promise<Map<string, DocumentHeadWithLinks>> {
+  const uniqueIds = unique(documentIds);
+  if (uniqueIds.length === 0) return new Map();
+  const rows = await executor
+    .select({
+      head: accessManifestHeads,
+      link: {
+        manifestHash: accessManifestDocumentLinkProjection.manifestHash,
+        documentId: accessManifestDocumentLinkProjection.documentId,
+        containerId: accessManifestDocumentLinkProjection.containerId,
+      },
+    })
+    .from(accessManifestHeads)
+    .leftJoin(
+      accessManifestDocumentLinkProjection,
+      eq(
+        accessManifestDocumentLinkProjection.manifestHash,
+        accessManifestHeads.manifestHash,
+      ),
+    )
+    .where(
+      and(
+        eq(accessManifestHeads.objectKind, "document"),
+        inArray(accessManifestHeads.objectId, uniqueIds),
+      ),
+    );
+  return groupDocumentHeadRows(rows);
+}
+
+/** Authoritative existence + current head and links for multiple documents in one read. */
+export async function getDocumentsWithCurrentHeadsAndLinks(
+  documentIds: readonly string[],
+  executor: DatabaseSession,
+): Promise<
+  Map<
+    string,
+    { readonly exists: boolean; readonly current: DocumentHeadWithLinks | null }
+  >
+> {
+  const uniqueIds = unique(documentIds);
+  if (uniqueIds.length === 0) return new Map();
+  const rows = await executor
+    .select({
+      documentId: documents.id,
+      head: accessManifestHeads,
+      link: {
+        manifestHash: accessManifestDocumentLinkProjection.manifestHash,
+        documentId: accessManifestDocumentLinkProjection.documentId,
+        containerId: accessManifestDocumentLinkProjection.containerId,
+      },
+    })
+    .from(documents)
+    .leftJoin(
+      accessManifestHeads,
+      and(
+        eq(accessManifestHeads.objectKind, "document"),
+        eq(accessManifestHeads.objectId, documents.id),
+      ),
+    )
+    .leftJoin(
+      accessManifestDocumentLinkProjection,
+      eq(
+        accessManifestDocumentLinkProjection.manifestHash,
+        accessManifestHeads.manifestHash,
+      ),
+    )
+    .where(inArray(documents.id, uniqueIds));
+  const existingIds = new Set(rows.map((row) => row.documentId));
+  const headsByDocId = groupDocumentHeadRows(
+    rows.flatMap((row) =>
+      row.head ? [{ head: row.head, link: row.link }] : [],
+    ),
+  );
+  return new Map(
+    uniqueIds.map((documentId) => [
+      documentId,
+      {
+        exists: existingIds.has(documentId),
+        current: headsByDocId.get(documentId) ?? null,
+      },
+    ]),
+  );
+}

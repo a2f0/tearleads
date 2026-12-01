@@ -46,6 +46,7 @@ export async function resolveSyncContentKeyBundle(input: {
   readonly documentId: string;
   readonly executor: DatabaseTransaction;
   readonly lockedTargets: DocumentKekTargetsRead;
+  readonly persistMetadataRefresh?: boolean | undefined;
   readonly request: DocumentSyncRequest;
 }): Promise<ResolvedSyncContentKeyBundle> {
   if (input.request.contentKeyBundle) {
@@ -78,6 +79,7 @@ export async function resolveSyncContentKeyBundle(input: {
         allowHistoricalParentEpochs: input.request.outgoingUpdates.length === 0,
         resolvedTargets: input.lockedTargets,
         createdBundle: input.createdBundle,
+        persistMetadataRefresh: input.persistMetadataRefresh,
       }),
       servedStaleBundle: false,
     };

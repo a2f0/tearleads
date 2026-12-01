@@ -31,6 +31,19 @@ export const documentSyncRequestEnvelopeRefinements = [
   },
 ] as const;
 
+export const documentSyncRequestPullFrontierRefinements = [
+  {
+    description:
+      'historyMode "raw" requires localVersionVector to be null so the complete retained history is requested',
+    id: "request.raw-history-null-frontier",
+  },
+  {
+    description:
+      "processedThroughUpdateId requires a non-null localVersionVector, so a raw-history pull carries none",
+    id: "request.processed-cursor-frontier",
+  },
+] as const;
+
 export const documentSyncRequestPullRefinements = [
   {
     description:
@@ -42,16 +55,7 @@ export const documentSyncRequestPullRefinements = [
       'historyMode "raw" must not be combined with outgoing updates, container rekeys, a content-key bundle, or authorizing paths',
     id: "request.raw-history-read-only",
   },
-  {
-    description:
-      'historyMode "raw" requires localVersionVector to be null so the complete retained history is requested',
-    id: "request.raw-history-null-frontier",
-  },
-  {
-    description:
-      "processedThroughUpdateId requires a non-null localVersionVector, so a raw-history pull carries none",
-    id: "request.processed-cursor-frontier",
-  },
+  ...documentSyncRequestPullFrontierRefinements,
 ] as const;
 
 export const documentSyncRequestRuntimeRefinements = [
@@ -112,4 +116,21 @@ export const documentSyncResponseRuntimeRefinements = [
   documentSyncResponsePullPageRefinement,
   documentSyncResponsePullPageCountRefinement,
   documentSyncResponseHistoricalBundlesRefinement,
+] as const;
+
+export const documentPullQueryRequestUniqueIdsRefinement = {
+  description: "items must not repeat a documentId",
+  id: "request.document-pull-query-unique-ids",
+} as const;
+
+export const documentPullQueryResponseUniqueIdsRefinement = {
+  description: "results must not repeat a documentId",
+  id: "response.document-pull-query-unique-ids",
+} as const;
+
+export const documentPullQueryRuntimeRefinements = [
+  documentPullQueryRequestUniqueIdsRefinement,
+  ...documentSyncRequestPullFrontierRefinements,
+  documentPullQueryResponseUniqueIdsRefinement,
+  ...documentSyncResponseRuntimeRefinements,
 ] as const;
