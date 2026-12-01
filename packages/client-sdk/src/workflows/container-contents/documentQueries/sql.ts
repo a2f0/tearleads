@@ -109,26 +109,69 @@ export function getContainerOrganizationAttributionSql(aliases: {
   return `COALESCE(NULLIF(${aliases.containerAlias}.organization_id, ''), NULLIF(${aliases.projectionAlias}.organization_id, ''))`;
 }
 
+function createSqlBindMarkers(count: number): string {
+  return Array.from({ length: count }, () => "?").join(", ");
+}
+
+export const DOCUMENT_PENDING_STATE_JOINS_SQL = `
+  LEFT JOIN document_pending_update_counts document_updates
+    ON document_updates.local_id = d.local_id
+  LEFT JOIN document_pending_attachment_counts document_attachments
+    ON document_attachments.local_id = d.local_id
+`;
+
+const DOCUMENT_ITEM_SELECT_SQL = `
+  SELECT
+    'document' AS item_kind,
+    1 AS item_kind_sort,
+    d.local_id AS item_id,
+    d.document_id AS document_id,
+    d.document_kind AS document_kind,
+    NULL AS metadata_document_id,
+    NULL AS local_updated_at,
+    NULL AS server_created_at,
+    NULL AS server_updated_at,
+    d.icon AS icon,
+    COALESCE(document_updates.pending_update_count, 0) AS pending_update_count,
+    COALESCE(document_attachments.pending_attachment_count, 0) AS pending_attachment_count,
+    COALESCE(document_attachments.pending_attachment_bytes, 0) AS pending_attachment_bytes,
+    NULL AS sync_last_error,
+    d.title AS name,
+    d.document_kind AS type_sort,
+    d.updated_at AS created_at,
+    d.updated_at AS updated_at
+`;
+
+function getDocumentRowSelectSql(containerIdSql: string): string {
+  return `
+    SELECT
+      d.local_id AS local_id,
+      d.document_id AS document_id,
+      ${containerIdSql} AS container_id,
+      d.document_kind AS document_kind,
+      d.icon AS icon,
+      COALESCE(document_updates.pending_update_count, 0) AS pending_update_count,
+      COALESCE(document_attachments.pending_attachment_count, 0) AS pending_attachment_count,
+      COALESCE(document_attachments.pending_attachment_bytes, 0) AS pending_attachment_bytes,
+      d.title AS title,
+      d.updated_at AS updated_at
+  `;
+}
+
 function getContainerContentsContainerSystemSlotFilter(
   counts: ContainerSystemFilterCounts,
 ): string {
   const clauses = ["c.system_slot IS NULL"];
 
   if (counts.visibleSystemSlotCount > 0) {
-    const visibleSystemSlotBindMarkers = Array.from(
-      { length: counts.visibleSystemSlotCount },
-      () => "?",
-    ).join(", ");
-    clauses.push(`c.system_slot IN (${visibleSystemSlotBindMarkers})`);
+    clauses.push(
+      `c.system_slot IN (${createSqlBindMarkers(counts.visibleSystemSlotCount)})`,
+    );
   }
 
   if (counts.visibleForeignSystemContainerNameCount > 0) {
-    const visibleSystemNameBindMarkers = Array.from(
-      { length: counts.visibleForeignSystemContainerNameCount },
-      () => "?",
-    ).join(", ");
     clauses.push(
-      `(c.organization_id != '' AND c.organization_id != ? AND ${getContainerDisplayNameSql("c")} IN (${visibleSystemNameBindMarkers}))`,
+      `(c.organization_id != '' AND c.organization_id != ? AND ${getContainerDisplayNameSql("c")} IN (${createSqlBindMarkers(counts.visibleForeignSystemContainerNameCount)}))`,
     );
   }
 
@@ -153,6 +196,44 @@ function getHeldPlacementExclusionSql(
             AND hold.container_id = ${containerIdSql}
             AND hold.hidden = 1
         )`;
+}
+
+function getContainerPlacedDocumentsUnionSql(
+  selectForContainerId: (containerIdSql: string) => string,
+): string {
+  return `
+      ${selectForContainerId("d.container_id")}
+      FROM document_projection d
+      ${DOCUMENT_PENDING_STATE_JOINS_SQL}
+      WHERE ${hydratedProjectionSql("d.local_id", "documents")}
+        AND d.container_id = ?${getHeldPlacementExclusionSql("d.document_id", "d.container_id")}
+
+      UNION ALL
+
+      ${selectForContainerId("linked.container_id")}
+      FROM document_container_projection linked
+      INNER JOIN document_projection d ON d.document_id = linked.document_id
+      ${DOCUMENT_PENDING_STATE_JOINS_SQL}
+      WHERE ${hydratedProjectionSql("d.local_id", "documents")}
+        AND linked.container_id = ?
+        AND (
+          d.container_id IS NULL
+          OR d.container_id != linked.container_id
+        )${getHeldPlacementExclusionSql("linked.document_id", "linked.container_id")}
+  `;
+}
+
+function getOrphanedDocumentSelectSql(selectSql: string): string {
+  return `
+      ${selectSql}
+      FROM document_projection d
+      ${DOCUMENT_PENDING_STATE_JOINS_SQL}
+      WHERE ${hydratedProjectionSql("d.local_id", "documents")}
+        AND ${getOrphanedDocumentWhereSql({
+          documentIdSql: "d.document_id",
+          projectionAlias: "d",
+        })}
+  `;
 }
 
 export function getContainerContentsContainerItemsBaseSql(
@@ -213,66 +294,7 @@ export function getContainerContentsContainerItemsBaseSql(
 
       UNION ALL
 
-      SELECT
-        'document' AS item_kind,
-        1 AS item_kind_sort,
-        d.local_id AS item_id,
-        d.document_id AS document_id,
-        d.document_kind AS document_kind,
-        NULL AS metadata_document_id,
-        NULL AS local_updated_at,
-        NULL AS server_created_at,
-        NULL AS server_updated_at,
-        d.icon AS icon,
-        COALESCE(document_updates.pending_update_count, 0) AS pending_update_count,
-        COALESCE(document_attachments.pending_attachment_count, 0) AS pending_attachment_count,
-        COALESCE(document_attachments.pending_attachment_bytes, 0) AS pending_attachment_bytes,
-        NULL AS sync_last_error,
-        d.title AS name,
-        d.document_kind AS type_sort,
-        d.updated_at AS created_at,
-        d.updated_at AS updated_at
-      FROM document_projection d
-      LEFT JOIN document_pending_update_counts document_updates
-        ON document_updates.local_id = d.local_id
-      LEFT JOIN document_pending_attachment_counts document_attachments
-        ON document_attachments.local_id = d.local_id
-      WHERE ${hydratedProjectionSql("d.local_id", "documents")}
-        AND d.container_id = ?${getHeldPlacementExclusionSql("d.document_id", "d.container_id")}
-
-      UNION ALL
-
-      SELECT
-        'document' AS item_kind,
-        1 AS item_kind_sort,
-        d.local_id AS item_id,
-        d.document_id AS document_id,
-        d.document_kind AS document_kind,
-        NULL AS metadata_document_id,
-        NULL AS local_updated_at,
-        NULL AS server_created_at,
-        NULL AS server_updated_at,
-        d.icon AS icon,
-        COALESCE(document_updates.pending_update_count, 0) AS pending_update_count,
-        COALESCE(document_attachments.pending_attachment_count, 0) AS pending_attachment_count,
-        COALESCE(document_attachments.pending_attachment_bytes, 0) AS pending_attachment_bytes,
-        NULL AS sync_last_error,
-        d.title AS name,
-        d.document_kind AS type_sort,
-        d.updated_at AS created_at,
-        d.updated_at AS updated_at
-      FROM document_container_projection linked
-      INNER JOIN document_projection d ON d.document_id = linked.document_id
-      LEFT JOIN document_pending_update_counts document_updates
-        ON document_updates.local_id = d.local_id
-      LEFT JOIN document_pending_attachment_counts document_attachments
-        ON document_attachments.local_id = d.local_id
-      WHERE ${hydratedProjectionSql("d.local_id", "documents")}
-        AND linked.container_id = ?
-        AND (
-          d.container_id IS NULL
-          OR d.container_id != linked.container_id
-        )${getHeldPlacementExclusionSql("linked.document_id", "linked.container_id")}
+      ${getContainerPlacedDocumentsUnionSql(() => DOCUMENT_ITEM_SELECT_SQL)}
     )
     SELECT *
     FROM container_items
@@ -283,50 +305,7 @@ export function getContainerContentsDocumentRowsBaseSql(): string {
   return `
     WITH ${getContainerContentsDocumentPendingStateCtes()},
     container_documents AS (
-      SELECT
-        d.local_id AS local_id,
-        d.document_id AS document_id,
-        d.container_id AS container_id,
-        d.document_kind AS document_kind,
-        d.icon AS icon,
-        COALESCE(document_updates.pending_update_count, 0) AS pending_update_count,
-        COALESCE(document_attachments.pending_attachment_count, 0) AS pending_attachment_count,
-        COALESCE(document_attachments.pending_attachment_bytes, 0) AS pending_attachment_bytes,
-        d.title AS title,
-        d.updated_at AS updated_at
-      FROM document_projection d
-      LEFT JOIN document_pending_update_counts document_updates
-        ON document_updates.local_id = d.local_id
-      LEFT JOIN document_pending_attachment_counts document_attachments
-        ON document_attachments.local_id = d.local_id
-      WHERE ${hydratedProjectionSql("d.local_id", "documents")}
-        AND d.container_id = ?${getHeldPlacementExclusionSql("d.document_id", "d.container_id")}
-
-      UNION ALL
-
-      SELECT
-        d.local_id AS local_id,
-        d.document_id AS document_id,
-        linked.container_id AS container_id,
-        d.document_kind AS document_kind,
-        d.icon AS icon,
-        COALESCE(document_updates.pending_update_count, 0) AS pending_update_count,
-        COALESCE(document_attachments.pending_attachment_count, 0) AS pending_attachment_count,
-        COALESCE(document_attachments.pending_attachment_bytes, 0) AS pending_attachment_bytes,
-        d.title AS title,
-        d.updated_at AS updated_at
-      FROM document_container_projection linked
-      INNER JOIN document_projection d ON d.document_id = linked.document_id
-      LEFT JOIN document_pending_update_counts document_updates
-        ON document_updates.local_id = d.local_id
-      LEFT JOIN document_pending_attachment_counts document_attachments
-        ON document_attachments.local_id = d.local_id
-      WHERE ${hydratedProjectionSql("d.local_id", "documents")}
-        AND linked.container_id = ?
-        AND (
-          d.container_id IS NULL
-          OR d.container_id != linked.container_id
-        )${getHeldPlacementExclusionSql("linked.document_id", "linked.container_id")}
+      ${getContainerPlacedDocumentsUnionSql(getDocumentRowSelectSql)}
     )
     SELECT *
     FROM container_documents
@@ -337,35 +316,7 @@ export function getOrphanedDocumentItemsBaseSql(): string {
   return `
     WITH ${getContainerContentsDocumentPendingStateCtes()},
     orphaned_document_items AS (
-      SELECT
-        'document' AS item_kind,
-        1 AS item_kind_sort,
-        d.local_id AS item_id,
-        d.document_id AS document_id,
-        d.document_kind AS document_kind,
-        NULL AS metadata_document_id,
-        NULL AS local_updated_at,
-        NULL AS server_created_at,
-        NULL AS server_updated_at,
-        d.icon AS icon,
-        COALESCE(document_updates.pending_update_count, 0) AS pending_update_count,
-        COALESCE(document_attachments.pending_attachment_count, 0) AS pending_attachment_count,
-        COALESCE(document_attachments.pending_attachment_bytes, 0) AS pending_attachment_bytes,
-        NULL AS sync_last_error,
-        d.title AS name,
-        d.document_kind AS type_sort,
-        d.updated_at AS created_at,
-        d.updated_at AS updated_at
-      FROM document_projection d
-      LEFT JOIN document_pending_update_counts document_updates
-        ON document_updates.local_id = d.local_id
-      LEFT JOIN document_pending_attachment_counts document_attachments
-        ON document_attachments.local_id = d.local_id
-      WHERE ${hydratedProjectionSql("d.local_id", "documents")}
-      AND ${getOrphanedDocumentWhereSql({
-        documentIdSql: "d.document_id",
-        projectionAlias: "d",
-      })}
+      ${getOrphanedDocumentSelectSql(DOCUMENT_ITEM_SELECT_SQL)}
     )
     SELECT *
     FROM orphaned_document_items
@@ -375,27 +326,7 @@ export function getOrphanedDocumentItemsBaseSql(): string {
 export function getOrphanedDocumentRowsBaseSql(): string {
   return `
     WITH ${getContainerContentsDocumentPendingStateCtes()}
-    SELECT
-      d.local_id AS local_id,
-      d.document_id AS document_id,
-      d.container_id AS container_id,
-      d.document_kind AS document_kind,
-      d.icon AS icon,
-      COALESCE(document_updates.pending_update_count, 0) AS pending_update_count,
-      COALESCE(document_attachments.pending_attachment_count, 0) AS pending_attachment_count,
-      COALESCE(document_attachments.pending_attachment_bytes, 0) AS pending_attachment_bytes,
-      d.title AS title,
-      d.updated_at AS updated_at
-    FROM document_projection d
-    LEFT JOIN document_pending_update_counts document_updates
-      ON document_updates.local_id = d.local_id
-    LEFT JOIN document_pending_attachment_counts document_attachments
-      ON document_attachments.local_id = d.local_id
-    WHERE ${hydratedProjectionSql("d.local_id", "documents")}
-      AND ${getOrphanedDocumentWhereSql({
-        documentIdSql: "d.document_id",
-        projectionAlias: "d",
-      })}
+    ${getOrphanedDocumentSelectSql(getDocumentRowSelectSql("d.container_id"))}
   `;
 }
 
