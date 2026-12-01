@@ -56,13 +56,16 @@ export interface SeedDocument {
   rows?: readonly Readonly<Record<string, string>>[] | undefined;
   attachments: readonly (SeedAttachment & { multiple?: boolean | undefined })[];
   /**
-   * Stable value hashed into `seedTag` when the concrete rows depend on the
-   * seed date (such as relative-date calendars), so a later-day re-run keeps
-   * the same tag.
+   * Present when concrete row dates are resolved relative to the seed date:
+   * `seedTagBasis` hashes the date-independent schedule, and `rowKeys` names
+   * the ISO-date row fields that vary across seed days.
    */
-  seedTagBasis?: unknown;
-  /** Row fields populated relative to the seed date; validated as ISO dates on re-run. */
-  dynamicDateRowKeys?: readonly string[] | undefined;
+  relativeDates?:
+    | {
+        readonly seedTagBasis: unknown;
+        readonly rowKeys: readonly string[];
+      }
+    | undefined;
 }
 
 export function seedFileDocument(file: SeedFile, key: string): SeedDocument {

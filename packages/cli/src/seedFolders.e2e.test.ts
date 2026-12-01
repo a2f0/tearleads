@@ -144,8 +144,8 @@ function syncIdle(sdk: Tearleads) {
   ).waitForIdle({ timeoutMs: 30_000 });
 }
 
-/** Moves a folder's note into another folder, as its owner would. */
-async function moveFolderNote(
+/** Moves a folder's document into another folder, as its owner would. */
+async function moveFolderDocument(
   sdk: Tearleads,
   row: Awaited<ReturnType<typeof readFolderNote>>["row"],
   toId: string,
@@ -314,7 +314,7 @@ test("a note the owner moved out of its folder stays unshared, without lines", a
       sdk,
       rootFolder(session, nodes, family.name),
     );
-    await moveFolderNote(sdk, row, elsewhere.id);
+    await moveFolderDocument(sdk, row, elsewhere.id);
     return elsewhere.id;
   });
 
@@ -394,7 +394,7 @@ test("a folder of the user's own by the dataset's name is left alone", async () 
     const { row, text } = await readFolderNote(sdk, seededId);
     expect(text).toBe(expectedText);
     // The owner moves the seeded note into their own folder of that name.
-    await moveFolderNote(sdk, row, mineId);
+    await moveFolderDocument(sdk, row, mineId);
   });
   // The seed knows its folder by id, not by name or by where its note is, so
   // the user's folder stays unshared.
@@ -467,7 +467,7 @@ test("a seed folder emptied from Trash stops the folder step", async () => {
     if (!rootId) throw new Error("Missing the personal root.");
     const familyId = rootFolder(session, nodes, family.name);
     for (const { row } of await readFolderDocuments(sdk, familyId)) {
-      await moveFolderNote(sdk, row, rootId);
+      await moveFolderDocument(sdk, row, rootId);
     }
     // Emptying a folder from Trash deletes it on the server, which keeps its id.
     expect(

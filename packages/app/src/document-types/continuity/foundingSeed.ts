@@ -14,7 +14,7 @@ function foundedWithFixture(
   intents: readonly DocumentAttachment[],
 ) {
   const rows = document.rows ?? [];
-  const dynamicDateKeys = new Set(document.dynamicDateRowKeys ?? []);
+  const dynamicDateKeys = new Set(document.relativeDates?.rowKeys ?? []);
   return (
     content.documentKind === document.kind &&
     content.text === (document.text ?? "") &&

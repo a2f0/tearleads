@@ -17,6 +17,8 @@ export async function openExplorerDocument(
   await row.click();
 }
 
+// Each detail screen starts from a fresh root Explorer view (routed runs
+// reload `/app/explorer`; windowed runs open a new Explorer window).
 async function openExplorerFolder(
   scope: Page | Locator,
   folderName: string,

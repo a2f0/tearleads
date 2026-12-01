@@ -84,7 +84,7 @@ export function continuitySeedTag(
 ) {
   return seedDigest(
     JSON.stringify([
-      document.seedTagBasis ?? document,
+      document.relativeDates?.seedTagBasis ?? document,
       attachments.map(({ intent }) => intent),
     ]),
   );

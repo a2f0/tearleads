@@ -16,8 +16,9 @@ Options:
                       prompting for a one-time key with --key-stdin.
 
 The seed passes --roster, so it also seeds the dataset's groups and shared
-folders (including the Family folder's collaborative note and current-date
-Family calendar, plus the Family Photos album container): each group member
+folders (including the Family folder's collaborative note and a Family
+calendar whose dates are resolved relative to the first seed date and kept on
+reruns, plus the Family Photos album container): each group member
 gets an account derived from yours, joins your roster, and takes a seat in
 your organization. It also passes --accept-terms, which agrees to the
 Tearleads Privacy Policy and Terms of Service for each member account it

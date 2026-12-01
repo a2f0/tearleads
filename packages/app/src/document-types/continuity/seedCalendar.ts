@@ -123,18 +123,20 @@ export function resolveSeedCalendarDocument(
   };
   return {
     attachments: [],
-    dynamicDateRowKeys: ["startDate", "endDate"],
     fields,
     key,
     kind: "calendar",
+    relativeDates: {
+      rowKeys: ["startDate", "endDate"],
+      seedTagBasis: {
+        events: calendar.events,
+        fields,
+        key,
+        kind: "calendar",
+      },
+    },
     rows: calendar.events.map((event) =>
       resolveSeedCalendarEventRow(event, referenceDate, calendar.timeZone),
     ),
-    seedTagBasis: {
-      events: calendar.events,
-      fields,
-      key,
-      kind: "calendar",
-    },
   };
 }

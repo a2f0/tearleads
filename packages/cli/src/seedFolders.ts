@@ -237,7 +237,11 @@ async function addMemberLines(
   return added;
 }
 
-/** Writes a folder's non-note documents (files or calendars) into `folderId`. */
+/**
+ * Writes a folder's non-note documents (files or calendars) into `folderId`,
+ * preserving any existing placement on reruns and counting all non-purged
+ * items just as `notes` does.
+ */
 async function seedFolderDocuments(
   run: SeedRun,
   folderId: string,
