@@ -2,11 +2,7 @@ import {
   useRegisteredWindowSidebar,
   useWindowSidebar,
 } from "@tearleads/windowing";
-import {
-  type KeyboardEvent as ReactKeyboardEvent,
-  useCallback,
-  useMemo,
-} from "react";
+import { useCallback, useMemo } from "react";
 import {
   MiniAppPanel,
   MiniAppRoot,
@@ -24,11 +20,14 @@ import {
   type CalendarController,
   useCalendarController,
 } from "./hooks/useCalendarController";
+import { useCalendarKeyDownHandler } from "./hooks/useCalendarKeyDownHandler";
 import { isCalendarModalOpenEvent } from "./model/calendarModalMachine";
 import {
   type CalendarRenderedOccurrence,
   listDatesInRange,
 } from "./model/calendarViewModel";
+import { CalendarSearchResultsView } from "./search/CalendarSearchResultsView";
+import type { ResolvedCalendarSearchMatch } from "./search/calendarSearchViewModel";
 import { CalendarSidebar } from "./sidebar/CalendarSidebar";
 import { CalendarToolbar } from "./toolbar/CalendarToolbar";
 import { CalendarAgendaView } from "./views/CalendarAgendaView";
@@ -36,89 +35,12 @@ import { CalendarMonthView } from "./views/CalendarMonthView";
 import { CalendarTimeGrid } from "./views/CalendarTimeGrid";
 import "./Calendar.css";
 
-function isEditableKeyboardTarget(target: EventTarget | null): boolean {
-  if (!(target instanceof HTMLElement)) return false;
-  const tag = target.tagName;
-  return (
-    tag === "INPUT" ||
-    tag === "TEXTAREA" ||
-    tag === "SELECT" ||
-    target.isContentEditable
-  );
-}
-
-function useCalendarKeyDownHandler(params: {
-  readonly anchorDate: string;
-  readonly contextMenuOpen: boolean;
-  readonly dispatchModal: CalendarController["dispatchModal"];
-  readonly goToday: CalendarController["goToday"];
-  readonly hasWritableCalendar: boolean;
-  readonly modalStatus: CalendarController["modal"]["status"];
-  readonly setView: CalendarController["setView"];
-}) {
-  const {
-    anchorDate,
-    contextMenuOpen,
-    dispatchModal,
-    goToday,
-    hasWritableCalendar,
-    modalStatus,
-    setView,
-  } = params;
-  return useCallback(
-    (event: ReactKeyboardEvent<HTMLElement>) => {
-      if (
-        modalStatus !== "closed" ||
-        contextMenuOpen ||
-        event.defaultPrevented ||
-        event.metaKey ||
-        event.ctrlKey ||
-        event.altKey ||
-        isEditableKeyboardTarget(event.target)
-      ) {
-        return;
-      }
-      switch (event.key.toLowerCase()) {
-        case "t":
-          goToday();
-          break;
-        case "1":
-          setView("month");
-          break;
-        case "2":
-          setView("week");
-          break;
-        case "3":
-          setView("day");
-          break;
-        case "4":
-          setView("agenda");
-          break;
-        case "n":
-          if (hasWritableCalendar) {
-            dispatchModal({ dateIso: anchorDate, type: "open-create-event" });
-          }
-          break;
-      }
-    },
-    [
-      anchorDate,
-      contextMenuOpen,
-      dispatchModal,
-      goToday,
-      hasWritableCalendar,
-      modalStatus,
-      setView,
-    ],
-  );
-}
-
 function CalendarStatusBanner({
   controller,
 }: {
   readonly controller: CalendarController;
 }) {
-  const { backfillState, queryState } = controller;
+  const { backfillState, queryState, search } = controller;
   if (queryState.status === "error") {
     return (
       <MiniAppStatus as="span" tone="error">
@@ -141,11 +63,15 @@ function CalendarStatusBanner({
       </MiniAppStatus>
     );
   }
-  if (queryState.unhydratedDocumentCount > 0) {
-    const count = queryState.unhydratedDocumentCount;
+  const unhydratedCount = Math.max(
+    queryState.unhydratedDocumentCount,
+    search.searchState.unhydratedDocumentCount,
+  );
+  if (unhydratedCount > 0) {
     return (
       <MiniAppStatus as="span">
-        {count} {count === 1 ? "document is" : "documents are"} still
+        {unhydratedCount}{" "}
+        {unhydratedCount === 1 ? "document is" : "documents are"} still
         downloading; some dates may appear once synced.
       </MiniAppStatus>
     );
@@ -323,16 +249,20 @@ function useCalendarSidebarSync(params: {
 
 function useCalendarModalActions(params: {
   readonly anchorDate: string;
+  readonly clearSearch: () => void;
   readonly closeContextMenu: () => void;
   readonly dispatchModal: CalendarController["dispatchModal"];
   readonly hasWritableCalendar: boolean;
+  readonly selectDate: CalendarController["selectDate"];
   readonly sourcesByLocalId: CalendarController["sourcesByLocalId"];
 }) {
   const {
     anchorDate,
+    clearSearch,
     closeContextMenu,
     dispatchModal,
     hasWritableCalendar,
+    selectDate,
     sourcesByLocalId,
   } = params;
   const dispatchCalendarModal = useCallback<
@@ -372,6 +302,20 @@ function useCalendarModalActions(params: {
     },
     [dispatchCalendarModal, sourcesByLocalId],
   );
+  const openSearchMatch = useCallback(
+    (match: ResolvedCalendarSearchMatch) => {
+      const { occurrence, row } = match;
+      clearSearch();
+      selectDate(occurrence.occurrenceDate);
+      dispatchCalendarModal({
+        item: row,
+        occurrenceDate: occurrence.occurrenceDate,
+        source: sourcesByLocalId.get(row.localId) ?? null,
+        type: "open-item",
+      });
+    },
+    [clearSearch, dispatchCalendarModal, selectDate, sourcesByLocalId],
+  );
 
   return {
     dispatchCalendarModal,
@@ -379,27 +323,108 @@ function useCalendarModalActions(params: {
     openCreateEvent,
     openCreateEventAt,
     openEntry,
+    openSearchMatch,
   };
+}
+
+function CalendarMainPanel(params: {
+  readonly canCreateCalendar: boolean;
+  readonly controller: CalendarController;
+  readonly hasWritableCalendar: boolean;
+  readonly onCreateCalendar: () => void;
+  readonly onCreateEvent: () => void;
+  readonly onCreateEventAt: (
+    dateIso: string,
+    startTime?: string | null,
+  ) => void;
+  readonly onDateContextMenu: CalendarDateContextMenuHandler;
+  readonly onOpenEntry: (entry: CalendarRenderedOccurrence) => void;
+  readonly onOpenSearchMatch: (match: ResolvedCalendarSearchMatch) => void;
+}) {
+  const {
+    canCreateCalendar,
+    controller,
+    hasWritableCalendar,
+    onCreateCalendar,
+    onCreateEvent,
+    onCreateEventAt,
+    onDateContextMenu,
+    onOpenEntry,
+    onOpenSearchMatch,
+  } = params;
+  const { search } = controller;
+
+  return (
+    <MiniAppPanel className="calendar-main">
+      <CalendarToolbar
+        anchorDate={controller.anchorDate}
+        canCreateCalendar={canCreateCalendar}
+        hasWritableCalendar={hasWritableCalendar}
+        onChangeSearchQuery={search.setQuery}
+        onCreateCalendar={onCreateCalendar}
+        onCreateEvent={onCreateEvent}
+        onFocusSearchResults={search.focusFirstResult}
+        onNext={controller.goNext}
+        onPrev={controller.goPrev}
+        onSelectView={controller.setView}
+        onToday={controller.goToday}
+        searchInputRef={search.searchInputRef}
+        searchQuery={search.query}
+        view={controller.preferences.view}
+        weekStartsOn={controller.preferences.weekStartsOn}
+      />
+      <CalendarStatusBanner controller={controller} />
+      {search.isSearchActive ? (
+        <CalendarSearchResultsView
+          dateGroups={search.dateGroups}
+          displayed={search.displayed}
+          effectiveQuery={search.effectiveQuery}
+          onFocusSearch={search.focusSearch}
+          onSelectMatch={onOpenSearchMatch}
+          onSetSortMode={search.setSortMode}
+          query={search.query}
+          resolvedMatches={search.resolvedMatches}
+          resultsContainerRef={search.resultsContainerRef}
+          searchState={search.searchState}
+          sortMode={search.sortMode}
+          sourcesByLocalId={controller.sourcesByLocalId}
+          todayIso={controller.todayIso}
+        />
+      ) : (
+        <CalendarActiveView
+          controller={controller}
+          hasWritableCalendar={hasWritableCalendar}
+          onCreateEventAt={onCreateEventAt}
+          onDateContextMenu={onDateContextMenu}
+          onOpenEntry={onOpenEntry}
+        />
+      )}
+    </MiniAppPanel>
+  );
 }
 
 function CalendarContent() {
   const controller = useCalendarController();
-  const { anchorDate, dispatchModal, goToday, modal, setView } = controller;
+  const {
+    anchorDate,
+    dispatchModal,
+    goToday,
+    modal,
+    search,
+    selectDate,
+    setView,
+  } = controller;
   const hasWritableCalendar = controller.writableCalendars.length > 0;
   const canCreateCalendar = controller.writableFolderOptions.length > 0;
   const { closeContextMenu, contextMenu, handleDateContextMenu } =
     useCalendarContextMenu();
-  const {
-    dispatchCalendarModal,
-    openCreateCalendar,
-    openCreateEvent,
-    openCreateEventAt,
-    openEntry,
-  } = useCalendarModalActions({
+  const modalActions = useCalendarModalActions({
     anchorDate,
+    clearSearch: search.clearSearch,
     closeContextMenu,
     dispatchModal,
     hasWritableCalendar,
+    selectDate,
     sourcesByLocalId: controller.sourcesByLocalId,
   });
 
@@ -407,60 +432,51 @@ function CalendarContent() {
     canCreateCalendar,
     hasWritableCalendar,
     modalOpen: modal.status !== "closed",
-    onCreateCalendar: openCreateCalendar,
-    onCreateEvent: openCreateEvent,
+    onCreateCalendar: modalActions.openCreateCalendar,
+    onCreateEvent: modalActions.openCreateEvent,
   });
   const handleKeyDown = useCalendarKeyDownHandler({
     anchorDate,
+    clearSearch: search.clearSearch,
     contextMenuOpen: contextMenu !== null,
-    dispatchModal: dispatchCalendarModal,
+    dispatchModal: modalActions.dispatchCalendarModal,
+    focusSearch: search.focusSearch,
     goToday,
     hasWritableCalendar,
+    isSearchActive: search.query.length > 0,
     modalStatus: modal.status,
     setView,
   });
   useCalendarSidebarSync({
     canCreateCalendar,
     controller,
-    dispatchModal: dispatchCalendarModal,
-    onCreateCalendar: openCreateCalendar,
+    dispatchModal: modalActions.dispatchCalendarModal,
+    onCreateCalendar: modalActions.openCreateCalendar,
     onDateContextMenu: handleDateContextMenu,
   });
 
   return (
     <MiniAppRoot className="calendar-app" onKeyDown={handleKeyDown}>
-      <MiniAppPanel className="calendar-main">
-        <CalendarToolbar
-          anchorDate={controller.anchorDate}
-          canCreateCalendar={canCreateCalendar}
-          hasWritableCalendar={hasWritableCalendar}
-          onCreateCalendar={openCreateCalendar}
-          onCreateEvent={openCreateEvent}
-          onNext={controller.goNext}
-          onPrev={controller.goPrev}
-          onSelectView={controller.setView}
-          onToday={controller.goToday}
-          view={controller.preferences.view}
-          weekStartsOn={controller.preferences.weekStartsOn}
-        />
-        <CalendarStatusBanner controller={controller} />
-        <CalendarActiveView
-          controller={controller}
-          hasWritableCalendar={hasWritableCalendar}
-          onCreateEventAt={openCreateEventAt}
-          onDateContextMenu={handleDateContextMenu}
-          onOpenEntry={openEntry}
-        />
-      </MiniAppPanel>
+      <CalendarMainPanel
+        canCreateCalendar={canCreateCalendar}
+        controller={controller}
+        hasWritableCalendar={hasWritableCalendar}
+        onCreateCalendar={modalActions.openCreateCalendar}
+        onCreateEvent={modalActions.openCreateEvent}
+        onCreateEventAt={modalActions.openCreateEventAt}
+        onDateContextMenu={handleDateContextMenu}
+        onOpenEntry={modalActions.openEntry}
+        onOpenSearchMatch={modalActions.openSearchMatch}
+      />
       <CalendarOverlays
         canCreateCalendar={canCreateCalendar}
         closeContextMenu={closeContextMenu}
         contextMenu={contextMenu}
         controller={controller}
-        dispatchModal={dispatchCalendarModal}
+        dispatchModal={modalActions.dispatchCalendarModal}
         hasWritableCalendar={hasWritableCalendar}
-        onCreateCalendar={openCreateCalendar}
-        onCreateEventAt={openCreateEventAt}
+        onCreateCalendar={modalActions.openCreateCalendar}
+        onCreateEventAt={modalActions.openCreateEventAt}
       />
     </MiniAppRoot>
   );

@@ -1,3 +1,4 @@
+import type { RefObject } from "react";
 import {
   CaretLeftIcon,
   CaretRightIcon,
@@ -7,6 +8,7 @@ import {
   MiniAppButton,
   MiniAppToolbar,
 } from "../../../components/mini-app/MiniAppLayout";
+import { SearchQueryInput } from "../../shared/search/SearchQueryInput";
 import { CALENDAR_LABELS } from "../labels";
 import type {
   CalendarViewMode,
@@ -28,12 +30,16 @@ export function CalendarToolbar(params: {
   readonly anchorDate: string;
   readonly canCreateCalendar: boolean;
   readonly hasWritableCalendar: boolean;
+  readonly onChangeSearchQuery: (value: string) => void;
   readonly onCreateCalendar: () => void;
   readonly onCreateEvent: () => void;
+  readonly onFocusSearchResults: () => boolean;
   readonly onNext: () => void;
   readonly onPrev: () => void;
   readonly onSelectView: (view: CalendarViewMode) => void;
   readonly onToday: () => void;
+  readonly searchInputRef: RefObject<HTMLInputElement | null>;
+  readonly searchQuery: string;
   readonly view: CalendarViewMode;
   readonly weekStartsOn: CalendarWeekStart;
 }) {
@@ -41,12 +47,16 @@ export function CalendarToolbar(params: {
     anchorDate,
     canCreateCalendar,
     hasWritableCalendar,
+    onChangeSearchQuery,
     onCreateCalendar,
     onCreateEvent,
+    onFocusSearchResults,
     onNext,
     onPrev,
     onSelectView,
     onToday,
+    searchInputRef,
+    searchQuery,
     view,
     weekStartsOn,
   } = params;
@@ -77,6 +87,15 @@ export function CalendarToolbar(params: {
         <h2 className="calendar-toolbar-heading">{heading}</h2>
       </div>
       <div className="calendar-toolbar-right">
+        <SearchQueryInput
+          ariaLabel={CALENDAR_LABELS.searchAriaLabel}
+          className="calendar-toolbar-search"
+          inputRef={searchInputRef}
+          onChangeQuery={onChangeSearchQuery}
+          onFocusResults={onFocusSearchResults}
+          placeholder={CALENDAR_LABELS.searchPlaceholder}
+          query={searchQuery}
+        />
         <fieldset aria-label="Calendar view" className="calendar-segmented">
           {VIEW_OPTIONS.map((option) => (
             <button

@@ -19,6 +19,8 @@ import type {
   ListCalendarSourcesResult,
   QueryCalendarItemsInput,
   QueryCalendarItemsResult,
+  SearchCalendarItemsInput,
+  SearchCalendarItemsResult,
 } from "../../workflows/container-contents/calendar";
 import type { ContainerDocumentQueries } from "../../workflows/container-contents/documentQueries";
 import type { SetLinkedContainerIdsForDocument } from "../../workflows/container-contents/documentQueries/documentStructure";
@@ -346,6 +348,14 @@ export interface ContainerContents {
   queryCalendarItems(
     input: QueryCalendarItemsInput,
   ): Promise<QueryCalendarItemsResult>;
+
+  /**
+   * Search indexed calendar items across all dates using the local hybrid
+   * FTS5 index over `title`, `location`, and `notes`.
+   */
+  searchCalendarItems(
+    input: SearchCalendarItemsInput,
+  ): Promise<SearchCalendarItemsResult>;
 
   /**
    * Ensure the encrypted local hybrid FTS5 document search index exists and

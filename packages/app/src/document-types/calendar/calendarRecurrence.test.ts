@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import {
   type CalendarExpandableItem,
   expandCalendarOccurrences,
+  resolveRepresentativeOccurrence,
 } from "./calendarRecurrence";
 
 function makeItem(
@@ -155,5 +156,131 @@ describe("expandCalendarOccurrences", () => {
     expect(
       expandCalendarOccurrences(makeItem(), "2026-06-15", "2026-06-01", "inv"),
     ).toEqual([]);
+  });
+});
+
+describe("resolveRepresentativeOccurrence", () => {
+  test("returns the item's own dates for non-recurring items", () => {
+    const pastOneOff = makeItem({
+      endDate: "2024-03-12",
+      startDate: "2024-03-10",
+    });
+    const resolved = resolveRepresentativeOccurrence(
+      pastOneOff,
+      "2026-06-15",
+      "cal:e1",
+    );
+    expect(resolved.occurrenceDate).toBe("2024-03-10");
+    expect(resolved.endDate).toBe("2024-03-12");
+    expect(resolved.occurrenceKey).toBe("cal:e1:2024-03-10");
+  });
+
+  test("returns the next upcoming occurrence on or after todayIso for active recurring series", () => {
+    // Weekly series starting 2025-01-01 (Wednesday); next Wednesday on/after 2026-06-15 (Monday) is 2026-06-17.
+    const weekly = makeItem({
+      endDate: "2025-01-01",
+      repeat: "weekly",
+      startDate: "2025-01-01",
+    });
+    expect(
+      resolveRepresentativeOccurrence(weekly, "2026-06-15", "w").occurrenceDate,
+    ).toBe("2026-06-17");
+
+    // When today itself is an occurrence, returns today.
+    expect(
+      resolveRepresentativeOccurrence(weekly, "2026-06-17", "w").occurrenceDate,
+    ).toBe("2026-06-17");
+
+    // Future series returns its first occurrence.
+    const future = makeItem({
+      endDate: "2027-01-10",
+      repeat: "monthly",
+      startDate: "2027-01-10",
+    });
+    expect(
+      resolveRepresentativeOccurrence(future, "2026-06-15", "f").occurrenceDate,
+    ).toBe("2027-01-10");
+  });
+
+  test("skips excluded todayIso via exdates and falls back to last past occurrence when repeatUntil is reached", () => {
+    const dailySkippedToday = makeItem({
+      endDate: "2026-06-10",
+      exdates: ["2026-06-15"],
+      repeat: "daily",
+      startDate: "2026-06-10",
+    });
+    expect(
+      resolveRepresentativeOccurrence(dailySkippedToday, "2026-06-15", "d")
+        .occurrenceDate,
+    ).toBe("2026-06-16");
+
+    // If today is both repeatUntil and excluded, resolve to the last non-excluded past occurrence.
+    const endedOnExcludedToday = makeItem({
+      endDate: "2026-06-10",
+      exdates: ["2026-06-15"],
+      repeat: "daily",
+      repeatUntil: "2026-06-15",
+      startDate: "2026-06-10",
+    });
+    expect(
+      resolveRepresentativeOccurrence(endedOnExcludedToday, "2026-06-15", "e")
+        .occurrenceDate,
+    ).toBe("2026-06-14");
+  });
+
+  test("resolves the true final occurrence for ended daily and weekday series with >500 historical occurrences", () => {
+    // 2020-01-01 to 2024-06-15 is 1,628 daily occurrences (> MAX_OCCURRENCES_PER_ITEM = 500).
+    const longDaily = makeItem({
+      endDate: "2020-01-01",
+      repeat: "daily",
+      repeatUntil: "2024-06-15",
+      startDate: "2020-01-01",
+    });
+    expect(
+      resolveRepresentativeOccurrence(longDaily, "2026-12-01", "ld")
+        .occurrenceDate,
+    ).toBe("2024-06-15");
+
+    // 2020-01-01 to 2024-06-15 (Saturday) has ~1,163 weekday occurrences; final weekday is Friday 2024-06-14.
+    const longWeekdays = makeItem({
+      endDate: "2020-01-01",
+      repeat: "weekdays",
+      repeatUntil: "2024-06-15",
+      startDate: "2020-01-01",
+    });
+    expect(
+      resolveRepresentativeOccurrence(longWeekdays, "2026-12-01", "lw")
+        .occurrenceDate,
+    ).toBe("2024-06-14");
+
+    // Exdate on the final occurrence steps back to Thursday 2024-06-13.
+    const longWeekdaysFinalExcluded = makeItem({
+      endDate: "2020-01-01",
+      exdates: ["2024-06-14"],
+      repeat: "weekdays",
+      repeatUntil: "2024-06-15",
+      startDate: "2020-01-01",
+    });
+    expect(
+      resolveRepresentativeOccurrence(
+        longWeekdaysFinalExcluded,
+        "2026-12-01",
+        "lwe",
+      ).occurrenceDate,
+    ).toBe("2024-06-13");
+  });
+
+  test("falls back cleanly to item.startDate when every candidate occurrence is excluded by exdates", () => {
+    const fullyExcluded = makeItem({
+      endDate: "2026-06-01",
+      exdates: ["2026-06-01", "2026-06-02", "2026-06-03"],
+      repeat: "daily",
+      repeatUntil: "2026-06-03",
+      startDate: "2026-06-01",
+    });
+    expect(
+      resolveRepresentativeOccurrence(fullyExcluded, "2026-06-15", "all-ex")
+        .occurrenceDate,
+    ).toBe("2026-06-01");
   });
 });

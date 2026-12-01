@@ -18,6 +18,9 @@ import {
   type QueryCalendarItemsInput,
   type QueryCalendarItemsResult,
   queryLocalCalendarItems,
+  type SearchCalendarItemsInput,
+  type SearchCalendarItemsResult,
+  searchLocalCalendarItems,
 } from "../../workflows/container-contents/calendar";
 import {
   type ContainerDocumentQueries,
@@ -88,11 +91,14 @@ export type {
 export type {
   CalendarItemRow,
   CalendarQueryScope,
+  CalendarSearchResultRow,
   CalendarSourceRow,
   ListCalendarSourcesInput,
   ListCalendarSourcesResult,
   QueryCalendarItemsInput,
   QueryCalendarItemsResult,
+  SearchCalendarItemsInput,
+  SearchCalendarItemsResult,
 } from "../../workflows/container-contents/calendar";
 export type {
   ContainerDocumentQueries,
@@ -379,6 +385,16 @@ class ContainerContentsService implements ContainerContents {
   ): Promise<QueryCalendarItemsResult> {
     const runtime = this.runtimeService.workflowInput();
     return queryLocalCalendarItems({
+      ...input,
+      execSql: readyExecSql(runtime),
+    });
+  }
+
+  searchCalendarItems(
+    input: SearchCalendarItemsInput,
+  ): Promise<SearchCalendarItemsResult> {
+    const runtime = this.runtimeService.workflowInput();
+    return searchLocalCalendarItems({
       ...input,
       execSql: readyExecSql(runtime),
     });

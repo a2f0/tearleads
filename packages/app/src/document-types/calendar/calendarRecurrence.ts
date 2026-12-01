@@ -304,3 +304,163 @@ export function expandCalendarOccurrences<TItem extends CalendarExpandableItem>(
     limit,
   );
 }
+
+function buildOccurrence<TItem extends CalendarExpandableItem>(
+  item: TItem,
+  occStart: string,
+  durationDays: number,
+  keyPrefix: string,
+): CalendarOccurrence<TItem> {
+  const occEnd =
+    durationDays > 0 ? addDaysIso(occStart, durationDays) : occStart;
+  return {
+    allDay: item.allDay,
+    endDate: occEnd,
+    endTime: item.endTime,
+    item,
+    occurrenceDate: occStart,
+    occurrenceKey: `${keyPrefix}:${occStart}`,
+    startDate: occStart,
+    startTime: item.startTime,
+  };
+}
+
+function clampedInitialStep(
+  anchorDate: string,
+  targetDate: string,
+  repeat: Exclude<DocumentCalendarRecurrence, "">,
+  interval: number,
+): number {
+  let step = initialStepIndex(anchorDate, targetDate, repeat, interval);
+  while (
+    step > 0 &&
+    nextCandidateStart(anchorDate, repeat, interval, step) > targetDate
+  ) {
+    step -= 1;
+  }
+  return step;
+}
+
+function findNextOccurrenceOnOrAfter(params: {
+  readonly exdateSet: ReadonlySet<string>;
+  readonly interval: number;
+  readonly repeat: Exclude<DocumentCalendarRecurrence, "">;
+  readonly repeatUntil: string | null;
+  readonly startDate: string;
+  readonly todayIso: string;
+}): string | null {
+  const { exdateSet, interval, repeat, repeatUntil, startDate, todayIso } =
+    params;
+  if (repeatUntil !== null && repeatUntil < todayIso) {
+    return null;
+  }
+  let step = clampedInitialStep(startDate, todayIso, repeat, interval);
+  const maxSteps = exdateSet.size + 32;
+  for (let guard = 0; guard < maxSteps; guard += 1) {
+    const occStart = nextCandidateStart(startDate, repeat, interval, step);
+    step += 1;
+    if (repeatUntil !== null && occStart > repeatUntil) {
+      return null;
+    }
+    if (occStart < todayIso) {
+      continue;
+    }
+    if (!exdateSet.has(occStart)) {
+      return occStart;
+    }
+  }
+  return null;
+}
+
+function findLastOccurrenceOnOrBefore(params: {
+  readonly exdateSet: ReadonlySet<string>;
+  readonly interval: number;
+  readonly repeat: Exclude<DocumentCalendarRecurrence, "">;
+  readonly startDate: string;
+  readonly upperBound: string;
+}): string | null {
+  const { exdateSet, interval, repeat, startDate, upperBound } = params;
+  if (upperBound < startDate) {
+    return null;
+  }
+  let step = clampedInitialStep(startDate, upperBound, repeat, interval);
+  // Advance from the O(1) jump estimate to the exact highest step <= upperBound.
+  for (let guard = 0; guard < 32; guard += 1) {
+    if (
+      nextCandidateStart(startDate, repeat, interval, step + 1) <= upperBound
+    ) {
+      step += 1;
+    } else {
+      break;
+    }
+  }
+  for (let cursor = step; cursor >= 0; cursor -= 1) {
+    const occStart = nextCandidateStart(startDate, repeat, interval, cursor);
+    if (occStart <= upperBound && !exdateSet.has(occStart)) {
+      return occStart;
+    }
+  }
+  return null;
+}
+
+/**
+ * Resolve one representative occurrence for a calendar item relative to
+ * `todayIso`: the next non-excluded occurrence on or after `todayIso`
+ * (respecting `repeatUntil` and `exdates`), or if none exists, the last
+ * non-excluded past occurrence before `todayIso`. Falls back to `item.startDate`
+ * when every candidate occurrence is excluded.
+ *
+ * Jumps directly near `todayIso` / `min(repeatUntil, todayIso)` instead of
+ * scanning forward from `item.startDate`, so long-running daily or weekday
+ * series with >500 historical occurrences still resolve accurately.
+ */
+export function resolveRepresentativeOccurrence<
+  TItem extends CalendarExpandableItem,
+>(item: TItem, todayIso: string, keyPrefix = ""): CalendarOccurrence<TItem> {
+  const validStart = isValidIsoCalendarDate(item.startDate);
+  const endDate =
+    validStart &&
+    isValidIsoCalendarDate(item.endDate) &&
+    item.endDate >= item.startDate
+      ? item.endDate
+      : item.startDate;
+  const durationDays = validStart
+    ? Math.max(0, diffDaysIso(item.startDate, endDate))
+    : 0;
+
+  if (item.repeat === "" || !validStart || !isValidIsoCalendarDate(todayIso)) {
+    return buildOccurrence(item, item.startDate, durationDays, keyPrefix);
+  }
+
+  const interval = Math.max(1, Math.floor(item.repeatInterval));
+  const exdateSet = new Set(item.exdates);
+  const repeatUntil =
+    item.repeatUntil && isValidIsoCalendarDate(item.repeatUntil)
+      ? item.repeatUntil
+      : null;
+
+  const upcoming = findNextOccurrenceOnOrAfter({
+    exdateSet,
+    interval,
+    repeat: item.repeat,
+    repeatUntil,
+    startDate: item.startDate,
+    todayIso,
+  });
+  if (upcoming !== null) {
+    return buildOccurrence(item, upcoming, durationDays, keyPrefix);
+  }
+
+  const pastUpperBound =
+    repeatUntil !== null && repeatUntil < todayIso
+      ? repeatUntil
+      : addDaysIso(todayIso, -1);
+  const past = findLastOccurrenceOnOrBefore({
+    exdateSet,
+    interval,
+    repeat: item.repeat,
+    startDate: item.startDate,
+    upperBound: pastUpperBound,
+  });
+  return buildOccurrence(item, past ?? item.startDate, durationDays, keyPrefix);
+}

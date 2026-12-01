@@ -15,7 +15,7 @@ import {
   transitionCalendarQueryState,
 } from "../model/calendarQueryMachine";
 
-const APP_CALENDAR_DOCUMENT_KINDS: ReadonlyArray<string> =
+export const APP_CALENDAR_DOCUMENT_KINDS: ReadonlyArray<string> =
   APP_DOCUMENT_PROJECTOR_DEFINITIONS.filter(
     (definition) => definition.extractCalendarItems !== undefined,
   ).map((definition) => definition.kind);

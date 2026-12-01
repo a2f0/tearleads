@@ -1,4 +1,5 @@
 import type { ExecSql } from "../sqlExec";
+import { migrateCalendarItemsRowId } from "./migrateCalendarItemRowId";
 
 export interface LocalSchemaMigrationContext {
   /**
@@ -436,6 +437,13 @@ export const localSchemaMigrations: ReadonlyArray<LocalSchemaMigration> = [
       }
     },
     version: 19,
+  },
+  {
+    // Anchor `document_calendar_items` with an explicit INTEGER PRIMARY KEY
+    // (`calendar_item_rowid`) so external-content FTS5 tables survive VACUUM.
+    name: "add_calendar_item_rowid",
+    up: migrateCalendarItemsRowId,
+    version: 20,
   },
 ];
 
