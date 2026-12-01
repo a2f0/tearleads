@@ -9,15 +9,14 @@ import { PrincipalPolicyError } from "./shared";
 
 /**
  * Accumulates an organization's cited bundles across authorized items in a
- * batch projection read. `primaryObjectId` and `groupObjectIds` record the
- * first authorized object that cited each head so historical
- * `GET /principals/history` pages recheck live access on that object; if that
- * object's access is later revoked independently of a sibling item, re-reading
- * the sibling's singular projection mints a fresh grant scoped to the sibling.
+ * batch projection read. Every authorized object id in the batch is recorded in
+ * the issued history grant so revoking one sibling never invalidates a grant
+ * while another authorized sibling remains readable.
  */
 export interface BatchOrgEvidenceAcc {
+  readonly authorizedObjectIds: Set<string>;
   readonly bundles: AccessManifestBundleWireResponse[];
-  readonly groupObjectIds: Map<string, string>;
+  readonly groupObjectIds: Map<string, Set<string>>;
   readonly primaryObjectId: string;
 }
 
@@ -35,19 +34,24 @@ export function recordBatchOrgBundles(
   let acc = byOrg.get(organizationId);
   if (!acc) {
     acc = {
+      authorizedObjectIds: new Set([objectId]),
       bundles: [],
       groupObjectIds: new Map(),
       primaryObjectId: objectId,
     };
     byOrg.set(organizationId, acc);
+  } else {
+    acc.authorizedObjectIds.add(objectId);
   }
   acc.bundles.push(...bundles);
   for (const ref of projectionPolicyReferences(bundles, organizationId)) {
-    if (
-      ref.principalType === "group" &&
-      !acc.groupObjectIds.has(ref.principalId)
-    ) {
-      acc.groupObjectIds.set(ref.principalId, objectId);
+    if (ref.principalType === "group") {
+      let ids = acc.groupObjectIds.get(ref.principalId);
+      if (!ids) {
+        ids = new Set();
+        acc.groupObjectIds.set(ref.principalId, ids);
+      }
+      ids.add(objectId);
     }
   }
 }
@@ -70,13 +74,20 @@ export async function loadBatchOrgPolicyEvidence(input: {
   > = {};
   const failedOrgs = new Map<string, BatchOrgPolicyFailure>();
   for (const [organizationId, acc] of input.byOrg) {
+    const [, ...additionalObjectIds] = [...acc.authorizedObjectIds];
     try {
       policyEvidenceByOrganization[organizationId] =
         await loadProjectionPolicyEvidence({
           bundles: acc.bundles,
           executor: input.tx,
-          objectIdByGroupId: acc.groupObjectIds,
+          objectIdsByGroupId: new Map(
+            [...acc.groupObjectIds].map(([groupId, ids]) => [
+              groupId,
+              [...ids],
+            ]),
+          ),
           scope: {
+            ...(additionalObjectIds.length > 0 ? { additionalObjectIds } : {}),
             objectId: acc.primaryObjectId,
             objectKind: input.objectKind,
             organizationId,

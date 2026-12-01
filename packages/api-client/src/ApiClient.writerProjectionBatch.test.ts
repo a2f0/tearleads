@@ -373,3 +373,68 @@ testApiClient(
     });
   },
 );
+
+testApiClient(
+  "coalescer falls back per entry to singular GET on rolling-deploy 404 or single-item shape failure",
+  async () => {
+    const c1 = containerFixture("fallback-c-1");
+    const c2 = containerFixture("fallback-c-2");
+    const byId = new Map([
+      [c1.containerId, c1],
+      [c2.containerId, c2],
+    ]);
+    let getCount = 0;
+
+    server.use(
+      http.post(`${apiBaseUrl}/containers/writer-projections/query`, () =>
+        HttpResponse.json({ error: "Not found" }, { status: 404 }),
+      ),
+      http.get(
+        `${apiBaseUrl}/containers/:containerId/writer-projection`,
+        ({ params }) => {
+          getCount += 1;
+          const id = String(Reflect.get(params, "containerId"));
+          const match = byId.get(id);
+          if (!match)
+            return HttpResponse.json({ error: "missing" }, { status: 404 });
+          return HttpResponse.json(encodeContainerWriterProjection(match));
+        },
+      ),
+    );
+
+    const client = new ApiClient(apiBaseUrl);
+    const [r1, r2] = await Promise.all([
+      client.getContainerWriterProjectionResult(c1.containerId, {
+        reportErrors: false,
+      }),
+      client.getContainerWriterProjectionResult(c2.containerId, {
+        reportErrors: false,
+      }),
+    ]);
+    expect(r1).toEqual({ data: c1, ok: true });
+    expect(r2).toEqual({ data: c2, ok: true });
+    expect(getCount).toBe(2);
+
+    // Shape failure on batch isolates via singular GET fallback too.
+    const c3 = containerFixture("fallback-c-3");
+    const c4 = containerFixture("fallback-c-4");
+    byId.set(c3.containerId, c3);
+    byId.set(c4.containerId, c4);
+    server.use(
+      http.post(`${apiBaseUrl}/containers/writer-projections/query`, () =>
+        HttpResponse.json({ malformed: true }, { status: 200 }),
+      ),
+    );
+    const [r3, r4] = await Promise.all([
+      client.getContainerWriterProjectionResult(c3.containerId, {
+        reportErrors: false,
+      }),
+      client.getContainerWriterProjectionResult(c4.containerId, {
+        reportErrors: false,
+      }),
+    ]);
+    expect(r3).toEqual({ data: c3, ok: true });
+    expect(r4).toEqual({ data: c4, ok: true });
+    expect(getCount).toBe(4);
+  },
+);

@@ -187,17 +187,19 @@ export class WriterProjectionBatchCoalescer {
       if (only) only.resolve(await only.fallbackSingle());
       return;
     }
+    const chunks: QueuedRead<T>[][] = [];
     for (
       let start = 0;
       start < active.length;
       start += MAX_WRITER_PROJECTION_BATCH_ITEMS
     ) {
-      const chunk = active.slice(
-        start,
-        start + MAX_WRITER_PROJECTION_BATCH_ITEMS,
+      chunks.push(
+        active.slice(start, start + MAX_WRITER_PROJECTION_BATCH_ITEMS),
       );
-      await this.dispatchChunk(chunk, runBatch, getId);
     }
+    await Promise.all(
+      chunks.map((chunk) => this.dispatchChunk(chunk, runBatch, getId)),
+    );
   }
 
   private async dispatchChunk<T, Item extends BatchItem<T>>(
@@ -217,6 +219,24 @@ export class WriterProjectionBatchCoalescer {
       scope.current,
     );
     if (!batchResult.ok) {
+      // Rolling deploys (404/405 on the batch endpoint) and single-item shape
+      // faults fall back per entry so valid siblings isolate cleanly.
+      if (
+        batchResult.kind === "shape" ||
+        batchResult.status === 404 ||
+        batchResult.status === 405
+      ) {
+        await Promise.all(
+          chunk.map(async (entry) =>
+            entry.resolve(
+              entry.stillCurrent()
+                ? await entry.fallbackSingle()
+                : retiredRequest("GET", entry.singlePath),
+            ),
+          ),
+        );
+        return;
+      }
       for (const entry of chunk) {
         entry.resolve(
           entry.stillCurrent()

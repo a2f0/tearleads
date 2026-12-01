@@ -142,6 +142,9 @@ export async function resolveDocumentWriterProjectionWithoutPolicyEvidence(input
   >;
   let authorizingContainerPaths: DocumentWriterProjectionResponse["authorizingContainerPaths"];
   try {
+    // Run sequentially: this projection always executes inside a transaction,
+    // so both reads share one pinned connection. Issuing them concurrently
+    // only trips pg's already-executing-query deprecation without parallelism.
     documentKekTargets = await resolveCurrentDocumentKekTargets(
       input.documentId,
       input.executor,
@@ -157,6 +160,9 @@ export async function resolveDocumentWriterProjectionWithoutPolicyEvidence(input
       }));
   } catch (error) {
     if (error instanceof DocumentKekTargetError) {
+      // The coded existence check above already ran, so a 404 here (e.g. a
+      // link-set head that vanished mid-projection) is not proof of deletion;
+      // keep it away from the client's 404-triggered wipe.
       throw new DocumentWriterProjectionError(
         error.message,
         error.status === 404 ? 409 : error.status,

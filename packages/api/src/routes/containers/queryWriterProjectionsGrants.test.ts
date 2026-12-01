@@ -1,0 +1,126 @@
+import { expect, test } from "bun:test";
+import { db } from "@tearleads/api-shared/postgres";
+import { containers } from "@tearleads/api-shared/schema";
+import { createTestUser } from "@tearleads/test-utils";
+import { isQueryContainerWriterProjectionsWireResponse } from "@tearleads/validators/response";
+import { eq } from "drizzle-orm";
+import invariant from "invariant";
+import { authenticate } from "../../../test/helpers/authenticate";
+import { buildContainerGrantRequest } from "../../../test/helpers/containerGrantMutation";
+import { createChildContainer } from "../../../test/helpers/keyingWriterProjectionChild";
+import {
+  accessManifestFromContainerResponse,
+  asVerifiedContainerManifest,
+  bootstrapRoot,
+  kekStateFromContainerResponse,
+} from "../../../test/helpers/keyingWriterProjectionKit";
+import { registerUser } from "../../../test/helpers/registerUser";
+import { routeApp } from "../../routeApp";
+
+async function shareChildWithMember(input: {
+  readonly child: Awaited<ReturnType<typeof createChildContainer>>;
+  readonly member: ReturnType<typeof createTestUser>;
+  readonly owner: ReturnType<typeof createTestUser>;
+  readonly root: Awaited<ReturnType<typeof bootstrapRoot>>;
+}) {
+  const childBundle = await accessManifestFromContainerResponse(input.child);
+  const childKek = await kekStateFromContainerResponse(input.child);
+  const grantReq = await buildContainerGrantRequest({
+    parentKekState: input.root.kekState,
+    previous: childBundle,
+    previousContainerPath: [input.root.bundle, childBundle],
+    previousKekState: childKek,
+    recipient: input.member,
+    signer: input.owner,
+  });
+  const res = await routeApp.request(
+    `/containers/${input.child.containerId}/share`,
+    {
+      body: JSON.stringify(grantReq),
+      headers: {
+        Authorization: `Bearer ${input.owner.token}`,
+        "Content-Type": "application/json",
+      },
+      method: "POST",
+    },
+  );
+  expect(res.status).toBe(200);
+}
+
+test("batch policy-history grants exclude unauthorized items and survive sibling loss until all authorized siblings are gone", async () => {
+  const owner = createTestUser();
+  await registerUser(owner);
+  await authenticate(owner);
+  const root = await bootstrapRoot(owner);
+
+  const member = createTestUser();
+  await registerUser(member);
+  await authenticate(member);
+
+  const privateChild = await createChildContainer({
+    parent: root,
+    signer: owner,
+  });
+  const sharedChildA = await createChildContainer({
+    parent: root,
+    signer: owner,
+  });
+  const sharedChildB = await createChildContainer({
+    parent: root,
+    signer: owner,
+  });
+  await shareChildWithMember({ child: sharedChildA, member, owner, root });
+  await shareChildWithMember({ child: sharedChildB, member, owner, root });
+
+  const batchRes = await routeApp.request(
+    "/containers/writer-projections/query",
+    {
+      body: JSON.stringify({
+        containerIds: [
+          privateChild.containerId,
+          sharedChildA.containerId,
+          sharedChildB.containerId,
+        ],
+      }),
+      headers: {
+        Authorization: `Bearer ${member.token}`,
+        "Content-Type": "application/json",
+      },
+      method: "POST",
+    },
+  );
+  expect(batchRes.status).toBe(200);
+  const wire = await batchRes.json();
+  invariant(
+    isQueryContainerWriterProjectionsWireResponse(wire),
+    "expected valid batch response",
+  );
+  expect(wire.results[0]).toMatchObject({
+    containerId: privateChild.containerId,
+    failure: { status: 403 },
+  });
+
+  const orgId = asVerifiedContainerManifest(root.bundle).state.organizationId;
+  const grant = wire.policyEvidenceByOrganization[orgId]?.organization?.grant;
+  invariant(typeof grant === "string", "expected organization history grant");
+
+  const readHistory = () =>
+    routeApp.request(`/principals/history?grant=${encodeURIComponent(grant)}`, {
+      headers: { Authorization: `Bearer ${member.token}` },
+    });
+
+  expect((await readHistory()).status).toBe(200);
+
+  // Losing access to sharedChildA must NOT break sharedChildB's history grant.
+  await db
+    .delete(containers)
+    .where(eq(containers.id, sharedChildA.containerId));
+  expect((await readHistory()).status).toBe(200);
+
+  // Once sharedChildB is also gone, privateChild (unauthorized in the batch)
+  // must NOT keep the grant alive.
+  await db
+    .delete(containers)
+    .where(eq(containers.id, sharedChildB.containerId));
+  expect((await readHistory()).status).toBe(403);
+});

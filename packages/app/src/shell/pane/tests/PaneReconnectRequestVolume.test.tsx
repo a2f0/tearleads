@@ -84,7 +84,8 @@ test("a settled pane reconnects with no pending local work", async () => {
         "GET /containers/:containerId/writer-projection": 0,
         // Each listed head is one this device's creates authored and cached.
         "GET /documents/:documentId/writer-projection": 0,
-        // Unchanged documents (including self contact) skip empty syncs.
+        // Unchanged documents (including self contact after #3515 retired
+        // pullSystemDocument) skip empty syncs on reconnect.
         "POST /documents/:documentId/sync": 0,
       },
     },

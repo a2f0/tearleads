@@ -45,6 +45,7 @@ const OBJECT_KINDS = [
 ] as const;
 
 export interface ProjectionPolicyHistoryScope {
+  readonly additionalObjectIds?: readonly string[] | undefined;
   readonly organizationId: string;
   readonly objectKind: (typeof OBJECT_KINDS)[number];
   readonly objectId: string;
@@ -164,6 +165,57 @@ function decodeCompactId(
   return { nextOffset: end, value };
 }
 
+const MAX_ADDITIONAL_OBJECTS = 31;
+
+function encodeAdditionalObjectIds(
+  primaryObjectId: string,
+  additionalObjectIds: readonly string[] | undefined,
+): Buffer {
+  if (!additionalObjectIds || additionalObjectIds.length === 0) {
+    return Buffer.alloc(0);
+  }
+  const unique = [...new Set(additionalObjectIds)].filter(
+    (id) => id !== primaryObjectId,
+  );
+  if (unique.length === 0) return Buffer.alloc(0);
+  if (unique.length > MAX_ADDITIONAL_OBJECTS) throw reject();
+  return Buffer.concat([
+    Buffer.from([unique.length]),
+    ...unique.map((id) => {
+      const encoded = encodeCompactId(id);
+      return Buffer.concat([
+        Buffer.from([encoded.isUuid ? 1 : 0]),
+        encoded.bytes,
+      ]);
+    }),
+  ]);
+}
+
+function decodeAdditionalObjectIds(
+  buf: Buffer,
+  startOffset: number,
+  primaryObjectId: string,
+): readonly string[] | undefined {
+  if (startOffset === buf.length) return undefined;
+  const count = buf[startOffset] ?? 0;
+  if (count < 1 || count > MAX_ADDITIONAL_OBJECTS) throw reject();
+  let offset = startOffset + 1;
+  const seen = new Set<string>([primaryObjectId]);
+  const ids: string[] = [];
+  for (let i = 0; i < count; i += 1) {
+    if (offset >= buf.length) throw reject();
+    const flag = buf[offset];
+    if (flag !== 0 && flag !== 1) throw reject();
+    const decoded = decodeCompactId(buf, offset + 1, flag === 1);
+    if (seen.has(decoded.value)) throw reject();
+    seen.add(decoded.value);
+    ids.push(decoded.value);
+    offset = decoded.nextOffset;
+  }
+  if (offset !== buf.length) throw reject();
+  return ids;
+}
+
 function encodeGrantPayload(input: ProjectionPolicyHistoryGrant): Buffer {
   const head = principalHistoryHead(input.head);
   const kindIndex = OBJECT_KINDS.indexOf(input.objectKind);
@@ -189,6 +241,10 @@ function encodeGrantPayload(input: ProjectionPolicyHistoryGrant): Buffer {
     (orgEncoded.isUuid ? 1 << 5 : 0) |
     (objEncoded?.isUuid ? 1 << 6 : 0) |
     (principalEncoded?.isUuid ? 1 << 7 : 0);
+  const tail = encodeAdditionalObjectIds(
+    input.objectId,
+    input.additionalObjectIds,
+  );
   return Buffer.concat([
     Buffer.from([GRANT_FORMAT_VERSION, flags]),
     orgEncoded.bytes,
@@ -198,6 +254,7 @@ function encodeGrantPayload(input: ProjectionPolicyHistoryGrant): Buffer {
     encodePositiveVarint(head.keyEpoch),
     Buffer.from(head.stateHash, "hex"),
     Buffer.from(head.keyFingerprint, "hex"),
+    ...(tail.length > 0 ? [tail] : []),
   ]);
 }
 
@@ -246,9 +303,15 @@ function decodeGrantPayload(
   offset = version.nextOffset;
   const keyEpoch = decodePositiveVarint(buf, offset);
   offset = keyEpoch.nextOffset;
-  if (offset + 64 !== buf.length) throw reject();
+  if (offset + 64 > buf.length) throw reject();
+  const additionalObjectIds = decodeAdditionalObjectIds(
+    buf,
+    offset + 64,
+    obj.value,
+  );
 
   return {
+    ...(additionalObjectIds ? { additionalObjectIds } : {}),
     organizationId: org.value,
     objectKind: parsed.objectKind,
     objectId: obj.value,

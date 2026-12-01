@@ -308,6 +308,8 @@ export async function runQueryContainerWriterProjectionsWorkflow(
       const rawItems: ContainerWriterProjectionBatchItemInput[] = [];
       const byOrg = new Map<string, BatchOrgEvidenceAcc>();
 
+      // Resolve sequentially: the batch shares one transaction connection, so
+      // concurrent queries would only contend on that single pg client.
       for (const containerId of input.containerIds) {
         rawItems.push(
           await resolveSingleContainerBatchItem({

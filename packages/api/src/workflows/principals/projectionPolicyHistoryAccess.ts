@@ -1,15 +1,19 @@
 import type { DatabaseSession } from "@tearleads/api-shared/postgres";
 import { assertOrganizationTwoFactorStanding } from "../../utils/requestTwoFactorStanding";
 import {
+  type ContainerWriterProjectionContext,
   ContainerWriterProjectionError,
   createContainerWriterProjectionContext,
-  resolveContainerAccessProjection,
   resolveContainerAccessProjectionBatch,
 } from "../containers/writerProjection";
 import { loadCurrentDocumentManifestBundle } from "../documents/documentManifestBundle";
 import { loadAuthorizedDocumentPurgeEvent } from "../documents/mutations/documentPurgeEventAccess";
 import { DocumentMutationError } from "../documents/mutations/errors";
-import { verifyStoredDocumentManifest } from "../documents/storedDocumentManifestVerification";
+import {
+  StoredDocumentManifestError,
+  verifyStoredDocumentManifest,
+} from "../documents/storedDocumentManifestVerification";
+import { DocumentWriterProjectionError } from "../documents/writerProjectionError";
 import { requireDirectOrganizationAccess } from "../organizations/access";
 import type { ProjectionPolicyHistoryScope } from "./projectionPolicyHistoryGrant";
 import { PrincipalPolicyError } from "./shared";
@@ -33,6 +37,128 @@ async function assertPurgeAccess(
   }
 }
 
+async function assertContainerScopeAccess(
+  executor: DatabaseSession,
+  context: ContainerWriterProjectionContext,
+  scope: ProjectionPolicyHistoryScope,
+): Promise<void> {
+  const containerIds = [scope.objectId, ...(scope.additionalObjectIds ?? [])];
+  const candidates = await resolveContainerAccessProjectionBatch({
+    containerIds,
+    context,
+    executor,
+    minimumAccessLevel: "read",
+    userId: scope.userId,
+  });
+  let nonAccessFailure: unknown;
+  for (const candidate of candidates.values()) {
+    if (
+      candidate.status === "fulfilled" &&
+      candidate.value.verifiedPath.at(-1)?.state.organizationId ===
+        scope.organizationId
+    ) {
+      return;
+    }
+    if (
+      candidate.status === "rejected" &&
+      !(
+        candidate.reason instanceof ContainerWriterProjectionError &&
+        (candidate.reason.status === 403 || candidate.reason.status === 404)
+      )
+    ) {
+      nonAccessFailure ??= candidate.reason;
+    }
+  }
+  if (nonAccessFailure) throw nonAccessFailure;
+  throw new PrincipalPolicyError(
+    "Projection policy history access denied",
+    403,
+  );
+}
+
+async function isDocumentReadableInOrganization(
+  executor: DatabaseSession,
+  context: ContainerWriterProjectionContext,
+  documentId: string,
+  organizationId: string,
+  userId: string,
+): Promise<boolean> {
+  const bundle = await loadCurrentDocumentManifestBundle(
+    executor,
+    documentId,
+    context.verificationMarkers,
+  );
+  const manifest = await verifyStoredDocumentManifest({
+    bundle,
+    containerContext: context,
+  });
+  if (manifest.state.organizationId !== organizationId) return false;
+  const candidates = await resolveContainerAccessProjectionBatch({
+    containerIds: manifest.state.linkedContainerIds,
+    context,
+    executor,
+    minimumAccessLevel: "read",
+    userId,
+  });
+  for (const candidate of candidates.values()) {
+    if (
+      candidate.status === "rejected" &&
+      !(
+        candidate.reason instanceof ContainerWriterProjectionError &&
+        candidate.reason.status === 403
+      )
+    ) {
+      throw candidate.reason;
+    }
+  }
+  return [...candidates.values()].some(
+    (candidate) =>
+      candidate.status === "fulfilled" &&
+      candidate.value.verifiedPath.at(-1)?.state.organizationId ===
+        organizationId,
+  );
+}
+
+function isSkippableDocumentScopeError(error: unknown): boolean {
+  return (
+    error instanceof StoredDocumentManifestError ||
+    (error instanceof DocumentWriterProjectionError &&
+      (error.status === 403 || error.status === 404))
+  );
+}
+
+async function assertDocumentScopeAccess(
+  executor: DatabaseSession,
+  context: ContainerWriterProjectionContext,
+  scope: ProjectionPolicyHistoryScope,
+): Promise<void> {
+  const documentIds = [scope.objectId, ...(scope.additionalObjectIds ?? [])];
+  let lastError: unknown;
+  for (const documentId of documentIds) {
+    try {
+      const ok = await isDocumentReadableInOrganization(
+        executor,
+        context,
+        documentId,
+        scope.organizationId,
+        scope.userId,
+      );
+      if (ok) return;
+    } catch (error) {
+      if (isSkippableDocumentScopeError(error)) {
+        lastError ??= error;
+        continue;
+      }
+      throw error;
+    }
+  }
+  if (documentIds.length === 1 && lastError) throw lastError;
+  throw new PrincipalPolicyError(
+    "Projection policy history access denied",
+    403,
+  );
+}
+
 /** Read capabilities pin historical evidence, but do not freeze the reader's access. */
 export async function assertProjectionPolicyHistoryAccess(
   executor: DatabaseSession,
@@ -53,63 +179,7 @@ export async function assertProjectionPolicyHistoryAccess(
     return assertPurgeAccess(executor, scope);
   const context = createContainerWriterProjectionContext(executor);
   if (scope.objectKind === "container") {
-    const access = await resolveContainerAccessProjection({
-      executor,
-      context,
-      containerId: scope.objectId,
-      userId: scope.userId,
-      minimumAccessLevel: "read",
-    });
-    if (
-      access.verifiedPath.at(-1)?.state.organizationId !== scope.organizationId
-    )
-      throw new PrincipalPolicyError(
-        "Projection policy history access denied",
-        403,
-      );
-    return;
+    return assertContainerScopeAccess(executor, context, scope);
   }
-  const bundle = await loadCurrentDocumentManifestBundle(
-    executor,
-    scope.objectId,
-    context.verificationMarkers,
-  );
-  const manifest = await verifyStoredDocumentManifest({
-    bundle,
-    containerContext: context,
-  });
-  if (manifest.state.organizationId !== scope.organizationId)
-    throw new PrincipalPolicyError(
-      "Projection policy history access denied",
-      403,
-    );
-  const candidates = await resolveContainerAccessProjectionBatch({
-    executor,
-    context,
-    userId: scope.userId,
-    containerIds: manifest.state.linkedContainerIds,
-    minimumAccessLevel: "read",
-  });
-  for (const candidate of candidates.values()) {
-    if (
-      candidate.status === "rejected" &&
-      !(
-        candidate.reason instanceof ContainerWriterProjectionError &&
-        candidate.reason.status === 403
-      )
-    )
-      throw candidate.reason;
-  }
-  if (
-    ![...candidates.values()].some(
-      (candidate) =>
-        candidate.status === "fulfilled" &&
-        candidate.value.verifiedPath.at(-1)?.state.organizationId ===
-          scope.organizationId,
-    )
-  )
-    throw new PrincipalPolicyError(
-      "Projection policy history access denied",
-      403,
-    );
+  return assertDocumentScopeAccess(executor, context, scope);
 }

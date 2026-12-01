@@ -134,7 +134,9 @@ export async function loadProjectionPolicyEvidence(input: {
   readonly executor: DatabaseSession;
   readonly scope: ProjectionPolicyHistoryScope;
   readonly bundles: readonly AccessManifestBundleWireResponse[];
-  readonly objectIdByGroupId?: ReadonlyMap<string, string> | undefined;
+  readonly objectIdsByGroupId?:
+    | ReadonlyMap<string, readonly string[]>
+    | undefined;
 }): Promise<ProjectionPolicyEvidenceResponse> {
   const { organizationId } = input.scope;
   const references = projectionPolicyReferences(input.bundles, organizationId);
@@ -187,17 +189,29 @@ export async function loadProjectionPolicyEvidence(input: {
       )
     )
       reject("Projection policy citation lacks verified inclusion");
-  const source = (head: ReferencedPrincipalHead) => ({
-    head: principalHistoryHead(head),
-    grant: issueProjectionPolicyHistoryGrant({
-      ...input.scope,
-      objectId:
-        (head.principalType === "group"
-          ? input.objectIdByGroupId?.get(head.principalId)
-          : undefined) ?? input.scope.objectId,
-      head,
-    }),
-  });
+  const source = (head: ReferencedPrincipalHead) => {
+    const groupIds =
+      head.principalType === "group"
+        ? input.objectIdsByGroupId?.get(head.principalId)
+        : undefined;
+    const [primaryGroupObjectId, ...additionalGroupObjectIds] = groupIds ?? [];
+    return {
+      head: principalHistoryHead(head),
+      grant: issueProjectionPolicyHistoryGrant({
+        ...input.scope,
+        ...(primaryGroupObjectId
+          ? {
+              additionalObjectIds:
+                additionalGroupObjectIds.length > 0
+                  ? additionalGroupObjectIds
+                  : undefined,
+              objectId: primaryGroupObjectId,
+            }
+          : {}),
+        head,
+      }),
+    };
+  };
   return {
     organization: source(organization),
     organizationPayloads,
