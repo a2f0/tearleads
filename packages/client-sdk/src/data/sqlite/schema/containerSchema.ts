@@ -47,6 +47,9 @@ export const containers = sqliteTable(
     index("containers_parent_idx")
       .on(table.parentId)
       .where(sql`${table.parentId} IS NOT NULL`),
+    index("containers_metadata_document_idx")
+      .on(table.metadataDocumentId)
+      .where(sql`${table.metadataDocumentId} IS NOT NULL`),
   ],
 );
 

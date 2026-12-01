@@ -1,9 +1,9 @@
-export type DocumentPullBatchFlushState<Timer> =
+export type SlotGatedBatchFlushState<Timer> =
   | { readonly status: "idle" }
   | { readonly status: "queued" }
   | { readonly status: "waiting"; readonly timer: Timer };
 
-export type DocumentPullBatchFlushEvent<Timer> =
+export type SlotGatedBatchFlushEvent<Timer> =
   | {
       readonly allSlotsAccountedFor: boolean;
       readonly queueLength: number;
@@ -13,7 +13,7 @@ export type DocumentPullBatchFlushEvent<Timer> =
   | { readonly type: "microtask-fired" }
   | { readonly type: "timer-fired" };
 
-export type DocumentPullBatchFlushEffect<Timer> =
+export type SlotGatedBatchFlushEffect<Timer> =
   | { readonly kind: "arm-timer" }
   | { readonly kind: "cancel-timer"; readonly timer: Timer }
   | {
@@ -24,12 +24,12 @@ export type DocumentPullBatchFlushEffect<Timer> =
   | { readonly kind: "queue-microtask" };
 
 function reconcileFlushState<Timer>(
-  state: DocumentPullBatchFlushState<Timer>,
+  state: SlotGatedBatchFlushState<Timer>,
   allSlotsAccountedFor: boolean,
   queueLength: number,
 ): {
-  readonly effect: DocumentPullBatchFlushEffect<Timer>;
-  readonly nextState: DocumentPullBatchFlushState<Timer>;
+  readonly effect: SlotGatedBatchFlushEffect<Timer>;
+  readonly nextState: SlotGatedBatchFlushState<Timer>;
 } {
   if (queueLength === 0) {
     return state.status === "waiting"
@@ -62,12 +62,12 @@ function reconcileFlushState<Timer>(
   };
 }
 
-export function transitionDocumentPullBatchFlush<Timer>(
-  state: DocumentPullBatchFlushState<Timer>,
-  event: DocumentPullBatchFlushEvent<Timer>,
+export function transitionSlotGatedBatchFlush<Timer>(
+  state: SlotGatedBatchFlushState<Timer>,
+  event: SlotGatedBatchFlushEvent<Timer>,
 ): {
-  readonly effect: DocumentPullBatchFlushEffect<Timer>;
-  readonly nextState: DocumentPullBatchFlushState<Timer>;
+  readonly effect: SlotGatedBatchFlushEffect<Timer>;
+  readonly nextState: SlotGatedBatchFlushState<Timer>;
 } {
   if (event.type === "microtask-fired" || event.type === "timer-fired") {
     return { effect: { kind: "none" }, nextState: { status: "idle" } };

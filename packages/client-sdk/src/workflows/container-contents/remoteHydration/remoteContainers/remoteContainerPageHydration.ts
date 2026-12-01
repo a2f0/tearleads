@@ -5,12 +5,12 @@ import {
   type PrincipalPolicyOperation,
 } from "../../../principals/principalPolicyService";
 import { changesDiscoveryOrder } from "../../documentDiscovery/publicationWatermark";
-import { markContainerParentLaneFetched } from "../lanes/laneFetchMarkers";
-import { fetchContainerParentLaneBatch } from "../lanes/parentLaneFetch";
+import type { PrefetchedDestinationProjection } from "../destination/destinationPrefetch";
 import {
-  hasUnusableContinuation,
-  queueNextPage,
-} from "../lanes/parentLanePaging";
+  markContainerParentLanesFetched,
+  type QueuedParentLaneFetch,
+} from "../lanes/laneFetchMarkers";
+import { fetchContainerParentLaneBatch } from "../lanes/parentLaneFetch";
 import {
   applyContainerTombstones,
   getApplicableRemoteContainerItems,
@@ -32,23 +32,21 @@ import {
   applyRemoteContainerPage,
   combineHydrationOutcomes as combineOutcomes,
 } from "./applyRemoteContainerPage";
+import { prefetchBatchDestinationProjections } from "./batchDestinationPrefetch";
 import { loadPausedContainerFilter } from "./organizationSyncPauseFilter";
+import {
+  finalizeContainerParentLanePage,
+  type HydrationProgress,
+} from "./remoteContainerPageFinalization";
 import {
   createRootLaneMembershipSweep,
   markRootMembershipSweepFailed,
   type RootLaneMembershipSweep,
   reconcileRootLaneMembers,
-  recordRootMembershipPage,
 } from "./rootLaneMembershipSweep";
 
 /** Parent lanes one crawl request lists: as many as the server accepts. */
 const CONTAINER_PARENT_LANES_PER_REQUEST = MAX_CONTAINER_PARENT_LANES;
-
-interface HydrationProgress {
-  changedCount: number;
-  outcome: HydrationOutcome;
-  shouldStop: boolean;
-}
 
 export function canHydrateRemoteContainers(
   state: RemoteContainerHydrationState,
@@ -58,27 +56,6 @@ export function canHydrateRemoteContainers(
     state.runtime.state.online &&
     state.runtime.infra.dbStatus === "ready"
   );
-}
-
-async function checkpointPage(input: {
-  reconnect?: ReconnectPages | undefined;
-  fetchedPage: FetchedContainerParentLanePage;
-  isCurrent?: (() => boolean) | undefined;
-  state: RemoteContainerHydrationState;
-}): Promise<boolean> {
-  const { lane, response, syncLane } = input.fetchedPage;
-  // Only a drained chain can advance a reconnect checkpoint. Otherwise a
-  // cycle can alternate the durable cursor between successive attempts.
-  if (input.reconnect && response.hasMore) return true;
-  const nextWatermark =
-    response.nextWatermark ??
-    (lane.continuationCursors ? (lane.watermark ?? null) : null);
-  return markContainerParentLaneFetched({
-    isCurrent: input.isCurrent,
-    response: { ...response, nextWatermark },
-    state: input.state,
-    syncLane,
-  });
 }
 
 /**
@@ -111,65 +88,17 @@ async function oweServedDocumentLanes(
   return input.isCurrent?.() !== false;
 }
 
-async function finalizeContainerParentLanePage(input: {
-  readonly changedCount: number;
-  readonly continueRefusedParent?:
-    | ((parentId: string | null) => boolean)
-    | undefined;
-  readonly fetchedPage: FetchedContainerParentLanePage;
-  readonly isCurrent?: (() => boolean) | undefined;
-  readonly outcome: HydrationOutcome;
-  readonly queueContinuationLane: (lane: ContainerParentHydrationLane) => void;
-  readonly reconnect?: ReconnectPages | undefined;
-  readonly rootMembership: RootLaneMembershipSweep;
-  readonly state: RemoteContainerHydrationState;
-}): Promise<HydrationProgress> {
-  const { changedCount, fetchedPage, outcome } = input;
-  const { lane, response } = fetchedPage;
-  // A bad continuation invalidates the cursor, independently verified rows still apply.
-  if (hasUnusableContinuation(fetchedPage)) {
-    markRootMembershipSweepFailed(input.rootMembership, lane);
-    return { changedCount, outcome: "retry", shouldStop: false };
-  }
-  // A refused item leaves a gap in this lane. Later pages can still discover
-  // independent children, but none may move its durable cursor past the gap.
-  const continueAfterRefusal =
-    outcome === "refused" &&
-    (input.continueRefusedParent?.(lane.parentId) ?? false);
-  if (outcome !== "complete" && !input.reconnect && !continueAfterRefusal) {
-    markRootMembershipSweepFailed(input.rootMembership, lane);
-    return { changedCount, outcome, shouldStop: false };
-  }
-  if (outcome !== "complete") {
-    markRootMembershipSweepFailed(input.rootMembership, lane);
-  }
-  const skipWatermarkWrite = lane.skipWatermarkWrite || outcome !== "complete";
-  if (!skipWatermarkWrite && !(await checkpointPage(input))) {
-    return { changedCount, outcome: "retry", shouldStop: true };
-  }
-  const sweepId = recordRootMembershipPage({
-    hasMore: response.hasMore,
-    itemIds: response.items.map((item) => item.id),
-    lane,
-    outcome,
-    sweep: input.rootMembership,
-  });
-  const nextPage =
-    sweepId !== null && lane.rootMembershipSweepId === undefined
-      ? { ...fetchedPage, lane: { ...lane, rootMembershipSweepId: sweepId } }
-      : fetchedPage;
-
-  queueNextPage(nextPage, skipWatermarkWrite, input.queueContinuationLane);
-  return { changedCount, outcome, shouldStop: false };
-}
-
 async function applyContainerParentLanePage(input: {
+  batchPrefetchedProjections?:
+    | ReadonlyMap<string, PrefetchedDestinationProjection>
+    | undefined;
   reconnect?: ReconnectPages | undefined;
   childIdsByParentId: ContainerChildIndex;
   continueRefusedParent?: ((parentId: string | null) => boolean) | undefined;
   fetchedPage: FetchedContainerParentLanePage;
   host: RemoteContainerHydrationHost;
   isCurrent?: (() => boolean) | undefined;
+  pendingLaneFetches: QueuedParentLaneFetch[];
   policyOperation: PrincipalPolicyOperation;
   queueContinuationLane: (lane: ContainerParentHydrationLane) => void;
   queueParentLane: QueueContainerParentLane;
@@ -229,6 +158,7 @@ async function applyContainerParentLanePage(input: {
 
   // Paused folders keep their local state while the lane advances.
   const appliedPage = await applyRemoteContainerPage({
+    batchPrefetchedProjections: input.batchPrefetchedProjections,
     reconnect: input.reconnect,
     childIdsByParentId,
     expectedContainerStates,
@@ -254,6 +184,7 @@ async function applyContainerParentLanePage(input: {
     fetchedPage,
     isCurrent: input.isCurrent,
     outcome,
+    pendingLaneFetches: input.pendingLaneFetches,
     queueContinuationLane: input.queueContinuationLane,
     reconnect: input.reconnect,
     rootMembership: input.rootMembership,
@@ -288,6 +219,9 @@ function takeContainerParentLaneBatch(input: {
 }
 
 async function applyFetchedParentLaneResult(input: {
+  batchPrefetchedProjections?:
+    | ReadonlyMap<string, PrefetchedDestinationProjection>
+    | undefined;
   reconnect?: ReconnectPages | undefined;
   childIdsByParentId: ContainerChildIndex;
   continueRefusedParent?: ((parentId: string | null) => boolean) | undefined;
@@ -296,6 +230,7 @@ async function applyFetchedParentLaneResult(input: {
   host: RemoteContainerHydrationHost;
   isCurrent?: (() => boolean) | undefined;
   lanes: ContainerParentHydrationLane[];
+  pendingLaneFetches: QueuedParentLaneFetch[];
   policyOperation: PrincipalPolicyOperation;
   queueParentLane: QueueContainerParentLane;
   rootMembership: RootLaneMembershipSweep;
@@ -320,12 +255,14 @@ async function applyFetchedParentLaneResult(input: {
     return { changedCount: 0, ...idsResult };
   }
   return applyContainerParentLanePage({
+    batchPrefetchedProjections: input.batchPrefetchedProjections,
     reconnect: input.reconnect,
     childIdsByParentId: input.childIdsByParentId,
     continueRefusedParent: input.continueRefusedParent,
     fetchedPage,
     host: input.host,
     isCurrent: input.isCurrent,
+    pendingLaneFetches: input.pendingLaneFetches,
     policyOperation: input.policyOperation,
     queueContinuationLane: (lane) => lanes.push(lane),
     queueParentLane: input.queueParentLane,
@@ -355,6 +292,14 @@ async function applyContainerParentLaneBatch(input: {
 }): Promise<HydrationProgress> {
   let changedCount = 0;
   let outcome: HydrationOutcome = "complete";
+  const pendingLaneFetches: QueuedParentLaneFetch[] = [];
+  const batchPrefetchedProjections = await prefetchBatchDestinationProjections({
+    fetchedPages: input.fetchedPages,
+    isCurrent: input.isCurrent,
+    policyOperation: input.policyOperation,
+    seenContainerObservations: input.seenContainerObservations,
+    state: input.state,
+  });
 
   for (const fetchedPage of input.fetchedPages) {
     if (
@@ -372,18 +317,48 @@ async function applyContainerParentLaneBatch(input: {
 
     const result = await applyFetchedParentLaneResult({
       ...input,
+      batchPrefetchedProjections,
       fetchedPage,
+      pendingLaneFetches,
     });
     input.onLaneOutcome?.(fetchedPage.lane.parentId, result.outcome);
     changedCount += result.changedCount;
     outcome = combineOutcomes(outcome, result.outcome);
 
     if (result.shouldStop) {
+      if (pendingLaneFetches.length > 0) {
+        await markContainerParentLanesFetched({
+          entries: pendingLaneFetches,
+          isCurrent: input.isCurrent,
+          state: input.state,
+        });
+      }
       return { changedCount, outcome: "retry", shouldStop: true };
     }
   }
+  if (
+    !(await markContainerParentLanesFetched({
+      entries: pendingLaneFetches,
+      isCurrent: input.isCurrent,
+      state: input.state,
+    }))
+  ) {
+    return { changedCount, outcome: "retry", shouldStop: true };
+  }
 
   return { changedCount, outcome, shouldStop: false };
+}
+
+function shouldNotifyMidCrawlBatch(
+  batch: ReadonlyArray<ContainerParentHydrationLane>,
+  changedCount: number,
+  remainingLanesCount: number,
+): boolean {
+  return (
+    changedCount > 0 &&
+    remainingLanesCount > 0 &&
+    (changedCount > 1 || batch.some((lane) => lane.parentId !== null))
+  );
 }
 
 export async function hydrateContainerParentLanes(input: {
@@ -393,6 +368,7 @@ export async function hydrateContainerParentLanes(input: {
   host: RemoteContainerHydrationHost;
   isCurrent?: (() => boolean) | undefined;
   lanes: ContainerParentHydrationLane[];
+  onBatchApplied?: (() => void) | undefined;
   onLaneOutcome?:
     | ((parentId: string | null, outcome: HydrationOutcome) => void)
     | undefined;
@@ -465,6 +441,10 @@ export async function hydrateContainerParentLanes(input: {
 
     if (result.shouldStop) {
       return { changedCount, outcome: "retry", shouldStop: true };
+    }
+    if (shouldNotifyMidCrawlBatch(batch, result.changedCount, lanes.length)) {
+      host.updateSnapshot();
+      input.onBatchApplied?.();
     }
   }
 

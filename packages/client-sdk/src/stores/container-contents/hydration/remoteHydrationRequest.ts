@@ -1,11 +1,4 @@
-import {
-  createGenerationGuardedHydrationHost,
-  hydrateRemoteContainers,
-  StaleRemoteHydrationError,
-} from "../../../workflows/container-contents/remoteHydration";
-import { isDatabaseUnavailableError } from "../../../workflows/container-contents/syncLane";
 import { ownsContainerStore } from "../containerState/storeScope";
-import { refreshLocalContainerStates } from "../localRefresh";
 import {
   IDLE_RECOVERY_HYDRATION,
   type RecoveryHydrationEvent,
@@ -18,6 +11,7 @@ import type {
   RemoteHydrationRequestInput,
   RemoteHydrationRequestState,
 } from "./remoteHydrationRequestTypes";
+import { runGuardedRemoteHydration } from "./remoteHydrationRunner";
 import {
   captureTreeResetOwner,
   claimTreeReset,
@@ -410,90 +404,15 @@ function requestUnheldHydration(
 }
 
 function startHydration(input: RemoteHydrationRequestInput): Promise<void> {
-  const { host, scheduleSync, state } = input;
   const { followDiscoveredParentLanes, parentIds } =
-    consumeQueuedHydrationScope(state, input.followDiscoveredParentLanes);
-
-  let appliedRemoteContainerChange = false;
-  let retainInterruptedHydration = false;
-  const { lifecycleGeneration, structuralGeneration } = state;
-  const isCurrent = captureHydrationScope(input);
-  const onFullyHydrated = input.recreateOnFullyHydratedAtStart
-    ? input.recreateOnFullyHydratedAfterReset?.()
-    : input.onFullyHydrated;
-  const hydrationHost = createGenerationGuardedHydrationHost({
-    host,
-    isCurrent,
+    consumeQueuedHydrationScope(input.state, input.followDiscoveredParentLanes);
+  return runGuardedRemoteHydration({
+    followDiscoveredParentLanes,
+    hasPrerequisites: () => hasRemoteHydrationPrerequisites(input.state),
+    isCurrent: captureHydrationScope(input),
+    onResetRetry: () => retryRemoteHydrationAfterReset(input),
+    onRetainInterrupted: () => retainResetRecoveryHydration(input),
+    parentIds,
+    request: input,
   });
-  const rootLaneHydratedBeforeRequest = state.rootLaneHydrated;
-  state.remoteHydrationGeneration = lifecycleGeneration;
-  state.remoteHydrationStructuralGeneration = structuralGeneration;
-  const hydrationPromise = refreshLocalContainerStates({
-    host: hydrationHost,
-    stillCurrent: input.reconnect?.isCurrent,
-    state,
-  })
-    .then(() => {
-      if (!isCurrent()) {
-        return 0;
-      }
-      return hydrateRemoteContainers({
-        followDiscoveredParentLanes,
-        host: hydrationHost,
-        isCurrent,
-        onFullyHydrated,
-        reconnect: input.reconnect,
-        parentIds,
-        resetAllLaneWatermarks: input.resetAllLaneWatermarks,
-        resetRootLaneWatermark: input.resetRootLaneWatermark,
-        state,
-      });
-    })
-    .then((changedCount) => {
-      appliedRemoteContainerChange = changedCount > 0;
-      if (isCurrent() && !hasRemoteHydrationPrerequisites(state)) {
-        retainInterruptedHydration = true;
-      }
-    })
-    .catch((error: unknown) => {
-      if (isCurrent() && isDatabaseUnavailableError(error)) {
-        retainInterruptedHydration = true;
-        return;
-      }
-      if (!isCurrent() || error instanceof StaleRemoteHydrationError) {
-        return;
-      }
-
-      throw error;
-    })
-    .finally(() => {
-      const shouldRetryAfterReset = !isCurrent();
-      if (state.remoteHydrationPromise === hydrationPromise) {
-        state.remoteHydrationPromise = null;
-        state.remoteHydrationGeneration = null;
-        state.remoteHydrationStructuralGeneration = null;
-      }
-
-      if (
-        isCurrent() &&
-        (((input.scheduleSyncOnHydrationChange ?? true) &&
-          (appliedRemoteContainerChange ||
-            (!rootLaneHydratedBeforeRequest && state.rootLaneHydrated))) ||
-          input.scheduleSyncAfterHydration) &&
-        state.snapshot.ready &&
-        state.runtime.auth.isAuthenticated &&
-        state.runtime.state.online
-      ) {
-        scheduleSync();
-      }
-      if (shouldRetryAfterReset) {
-        return retryRemoteHydrationAfterReset(input);
-      }
-      if (retainInterruptedHydration) {
-        retainResetRecoveryHydration(input);
-      }
-      return undefined;
-    });
-  state.remoteHydrationPromise = hydrationPromise;
-  return hydrationPromise;
 }

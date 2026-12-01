@@ -13,6 +13,11 @@ export interface ContainerMetadataRevalidation {
 }
 
 export interface ContainerMetadataRevalidationPersistence {
+  /** One document's owed request by primary key, or `null` when none is owed. */
+  findContainerMetadataRevalidation: (
+    execSql: ExecSql,
+    documentId: string,
+  ) => Promise<ContainerMetadataRevalidation | null>;
   /** Record, or renew, a request that a metadata document be read. */
   requestContainerMetadataRevalidation: (
     execSql: ExecSql,
@@ -65,6 +70,24 @@ async function requestContainerMetadataRevalidation(
   });
 }
 
+async function findContainerMetadataRevalidation(
+  execSql: ExecSql,
+  documentId: string,
+): Promise<ContainerMetadataRevalidation | null> {
+  await ensureContainerTables(execSql);
+  const [row] = await getClientSQLitePersistenceRuntime(execSql)
+    .db.select({
+      advertisedUpdateCount:
+        containerMetadataRevalidations.advertisedUpdateCount,
+      documentId: containerMetadataRevalidations.documentId,
+      revision: containerMetadataRevalidations.revision,
+    })
+    .from(containerMetadataRevalidations)
+    .where(eq(containerMetadataRevalidations.documentId, documentId))
+    .limit(1);
+  return row ?? null;
+}
+
 async function listContainerMetadataRevalidations(
   execSql: ExecSql,
 ): Promise<readonly ContainerMetadataRevalidation[]> {
@@ -103,6 +126,7 @@ async function settleContainerMetadataRevalidation(
 
 export const containerMetadataRevalidationPersistence: ContainerMetadataRevalidationPersistence =
   {
+    findContainerMetadataRevalidation,
     listContainerMetadataRevalidations,
     requestContainerMetadataRevalidation,
     settleContainerMetadataRevalidation,

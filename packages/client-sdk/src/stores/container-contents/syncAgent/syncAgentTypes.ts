@@ -120,6 +120,7 @@ export interface ContainerContentsStoreSyncState {
    */
   plannedMetadataDocumentIds: Set<string>;
   containerParentIdsNeedingHydration: Set<string | null>;
+  deferredStaleRootRecovery?: boolean;
   persistence: ContainerContentsPersistence;
   remoteHydrationPromise: Promise<void> | null;
   remoteHydrationGeneration: number | null;

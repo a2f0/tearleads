@@ -60,13 +60,17 @@ export class DocumentArea {
   constructor(
     private readonly context: ApiClientContext,
     private readonly self: Pick<ApiClientSelf, "evictDocumentWriterProjection">,
+    onSiblingSlotParked?: (() => () => void) | undefined,
   ) {
     bindPrototypeMethods(this, DocumentArea.prototype);
     this.attachmentLists = context.documentAttachmentListRequestsByDocumentId;
     this.projections = context.documentWriterProjectionRequestsByDocumentId;
     this.projectionResults =
       context.documentWriterProjectionResultsInFlightByDocumentId;
-    this.pullCoalescer = new DocumentPullBatchCoalescer(context);
+    this.pullCoalescer = new DocumentPullBatchCoalescer(
+      context,
+      onSiblingSlotParked,
+    );
     this.holdDocumentPullBatchSlot = this.pullCoalescer.holdSlot;
   }
 

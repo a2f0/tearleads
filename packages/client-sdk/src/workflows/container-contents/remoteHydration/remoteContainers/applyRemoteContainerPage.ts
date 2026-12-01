@@ -5,6 +5,7 @@ import {
 import type { PrincipalPolicyOperation } from "../../../principals/principalPolicyService";
 import {
   type DestinationPrefetchTarget,
+  type PrefetchedDestinationProjection,
   prefetchDestinationProjections,
 } from "../destination/destinationPrefetch";
 import { cachedDestinationRole } from "../destination/destinationRoleCache";
@@ -20,7 +21,7 @@ import type {
   RemoteContainerHydrationHost,
   RemoteContainerHydrationState,
 } from "../types";
-import { containerStateMatchesFingerprint } from "./containerStateFingerprint";
+import { containerStructuralStateMatchesFingerprint } from "./containerStateFingerprint";
 import {
   listRemoteContainerIdsWithPendingMetadataUpdates,
   listRemoteContainerIdsWithPendingStructuralIntents,
@@ -64,19 +65,24 @@ function canReuseSeenObservation(
   );
 }
 
-/** The local state still matches the fingerprint the listing was read at. */
+/** The local structural state still matches the fingerprint the listing was read at. */
 function matchesListedState(
   state: RemoteContainerHydrationState,
   expectedContainerStates: ReadonlyMap<string, ExpectedContainerState>,
   containerId: string,
 ): boolean {
-  return containerStateMatchesFingerprint({
+  const expected = expectedContainerStates.get(containerId);
+  return containerStructuralStateMatchesFingerprint({
     currentState: state.containersById.get(containerId),
-    expectedFingerprint: expectedContainerStates.get(containerId)?.fingerprint,
+    expectedFingerprint: expected?.fingerprint,
+    expectedStructuralFingerprint: expected?.structuralFingerprint,
   });
 }
 
 type ApplyRemoteContainerPageInput = {
+  batchPrefetchedProjections?:
+    | ReadonlyMap<string, PrefetchedDestinationProjection>
+    | undefined;
   reconnect?: ReconnectPages | undefined;
   childIdsByParentId: ContainerChildIndex;
   expectedContainerStates: ReadonlyMap<string, ExpectedContainerState>;
@@ -109,8 +115,14 @@ function canPrefetchHeldContainer(
   );
 }
 
-function selectDestinationPrefetchTargets(
-  input: ApplyRemoteContainerPageInput,
+export function selectDestinationPrefetchTargets(
+  input: Pick<
+    ApplyRemoteContainerPageInput,
+    "expectedContainerStates" | "expectedHydrationTombstones" | "isRootLane"
+  > & {
+    readonly seenContainerObservations: ReadonlyMap<string, string>;
+    readonly state: RemoteContainerHydrationState;
+  },
   items: ReadonlyArray<ListedRemoteContainerPageItem>,
 ): {
   readonly containers: DestinationPrefetchTarget[];
@@ -154,6 +166,32 @@ function selectDestinationPrefetchTargets(
   return { containers, includeMetadataDocument };
 }
 
+function filterCurrentBatchPrefetch(
+  batchPrefetched:
+    | ReadonlyMap<string, PrefetchedDestinationProjection>
+    | undefined,
+  eligibleTargets: ReadonlyArray<DestinationPrefetchTarget>,
+): Map<string, PrefetchedDestinationProjection> {
+  const valid = new Map<string, PrefetchedDestinationProjection>();
+  if (!batchPrefetched) return valid;
+  const eligibleIds = new Set(eligibleTargets.map((target) => target.id));
+  for (const [id, entry] of batchPrefetched) {
+    if (!eligibleIds.has(id) || entry.isContainerCurrent?.() === false) {
+      continue;
+    }
+    valid.set(
+      id,
+      entry.isMetadataCurrent?.() === false
+        ? {
+            isContainerCurrent: entry.isContainerCurrent,
+            projection: entry.projection,
+          }
+        : entry,
+    );
+  }
+  return valid;
+}
+
 async function prepareRemoteContainerPage(
   input: ApplyRemoteContainerPageInput,
 ) {
@@ -183,12 +221,25 @@ async function prepareRemoteContainerPage(
   ]);
   if (input.isCurrent?.() === false) return null;
   const prefetch = selectDestinationPrefetchTargets(input, items);
-  const prefetchedProjections = await prefetchDestinationProjections({
-    containers: prefetch.containers,
+  // Re-check batch-prefetched entries against post-earlier-page state and
+  // projection invalidation stamps before reusing them.
+  const validBatchPrefetched = filterCurrentBatchPrefetch(
+    input.batchPrefetchedProjections,
+    prefetch.containers,
+  );
+  const unprefetched = prefetch.containers.filter(
+    (target) => !validBatchPrefetched.has(target.id),
+  );
+  const pagePrefetched = await prefetchDestinationProjections({
+    containers: unprefetched,
     includeMetadataDocument: prefetch.includeMetadataDocument,
     isCurrent: input.isCurrent,
     runtime: state.runtime,
   });
+  const prefetchedProjections =
+    pagePrefetched.size === 0
+      ? validBatchPrefetched
+      : new Map([...validBatchPrefetched, ...pagePrefetched]);
   return {
     containerIdsWithPendingMetadataUpdates,
     containerIdsWithPendingStructuralIntents,
@@ -222,7 +273,7 @@ export async function applyRemoteContainerPage(
         input.isRootLane,
       )
     ) {
-      input.queueParentLane(container.id);
+      input.queueParentLane(container.id, container);
       continue;
     }
     if (
@@ -263,7 +314,7 @@ export async function applyRemoteContainerPage(
     if (input.isCurrent?.() === false) {
       return { changedCount: hydratedCount, outcome: "retry" };
     }
-    input.queueParentLane(container.id);
+    input.queueParentLane(container.id, container);
   }
 
   return { changedCount: hydratedCount, outcome };

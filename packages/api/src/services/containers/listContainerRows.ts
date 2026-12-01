@@ -26,6 +26,7 @@ export interface AccessibleContainerRow {
   discoveryOrder: bigint;
   restorationId: string | null;
   depth: number;
+  hasChildContainers: boolean;
   id: string;
   metadataAccessEpoch?: number;
   metadataAccessStateHash?: string;
@@ -43,6 +44,7 @@ const accessibleContainerRowSchema = z.looseObject({
     .string()
     .regex(/^-?\d+$/u)
     .transform(BigInt),
+  hasChildContainers: z.boolean(),
   id: z.string(),
   restorationId: z
     .string()
@@ -274,6 +276,21 @@ export function accessibleContainersQuery(input: {
       ${textExpression(sql`accessible.organization_id`)} as "organizationId",
       ${textExpression(sql`accessible.parent_id`)} as "parentId",
       ${intExpression(sql`accessible.depth`)} as "depth",
+      -- Every child with a manifest head under an accessible parent is itself
+      -- visible via inherited authorized_parent visibility in
+      -- visible_candidate_containers above (pinned against every grant shape in
+      -- listContainerRows.grantProperties.test.ts); any future child-level
+      -- visibility filter must update both CTEs in lockstep.
+      exists (
+        select 1
+        from ${containers} child
+        inner join ${accessManifestHeads} child_head
+          on child_head.object_kind = ${"container"}
+          and child_head.object_id = child.id
+        inner join ${accessManifests} child_manifest
+          on child_manifest.manifest_hash = child_head.manifest_hash
+        where child.parent_id = accessible.id
+      ) as "hasChildContainers",
       accessible.discovery_order::text as "discoveryOrder",
       (select encode(sha256(convert_to(loss.id::text || '/' || loss.discovery_order::text, 'UTF8')), 'hex')
         from ${containerSyncTombstones} loss

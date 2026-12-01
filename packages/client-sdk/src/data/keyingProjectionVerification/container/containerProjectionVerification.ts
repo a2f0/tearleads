@@ -25,6 +25,7 @@ import {
   type ProjectionCheckpointContext,
 } from "../checkpoints/checkpointContext";
 import { verifyWithHeldBundleRecovery } from "../checkpoints/heldBundleRecovery";
+import { preloadLocalAccessManifestCheckpoints } from "../checkpoints/manifestCheckpointVerification";
 import { throwKeyingVerificationShapeFailure } from "../error";
 import { collectReferencedPrincipalPolicies } from "../principalPolicy/principalPolicyVerification";
 import { verifyProjectionAuthorizationEvidence } from "../principalPolicy/projectionAuthorizationEvidence";
@@ -224,6 +225,24 @@ function collectContainerProjectionBundles(
   return bundlesByHash;
 }
 
+async function collectAndPreloadContainerProjectionBundles(
+  projection: ContainerWriterProjectionResponse,
+  checkpointContext: ProjectionCheckpointContext,
+): Promise<Map<string, AccessManifestBundleWireResponse>> {
+  if (projection.path.length !== projection.containerKeks.length) {
+    throw new Error(
+      "Container writer projection path and KEKs are inconsistent",
+    );
+  }
+  const bundlesByHash = collectContainerProjectionBundles(projection);
+  await preloadLocalAccessManifestCheckpoints({
+    bundles: projection.path,
+    execSql: checkpointContext.execSql,
+    localCheckpoints: checkpointContext.localCheckpoints,
+  });
+  return bundlesByHash;
+}
+
 export async function verifyContainerWriterProjectionWithContext(
   input: Omit<
     ContainerWriterProjectionVerificationInput,
@@ -233,13 +252,10 @@ export async function verifyContainerWriterProjectionWithContext(
   },
   checkpointContext: ProjectionCheckpointContext,
 ): Promise<VerifiedContainerAccessManifest[]> {
-  if (input.projection.path.length !== input.projection.containerKeks.length) {
-    throw new Error(
-      "Container writer projection path and KEKs are inconsistent",
-    );
-  }
-
-  const bundlesByHash = collectContainerProjectionBundles(input.projection);
+  const bundlesByHash = await collectAndPreloadContainerProjectionBundles(
+    input.projection,
+    checkpointContext,
+  );
 
   const verifiedByHash =
     input.verifiedByHash ?? new Map<string, VerifiedContainerAccessManifest>();

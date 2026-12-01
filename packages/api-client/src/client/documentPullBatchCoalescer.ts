@@ -26,11 +26,7 @@ import {
   type RequestResultOptions,
 } from "../types";
 import type { ApiClientContext } from "./apiClientContext";
-import {
-  type DocumentPullBatchFlushEvent,
-  type DocumentPullBatchFlushState,
-  transitionDocumentPullBatchFlush,
-} from "./documentPullBatchFlushState";
+import { SlotGatedBatchFlusher } from "./slotGatedBatchFlusher";
 
 const BATCH_PLANNER_MAX_WAIT_MS = 10;
 const BATCH_BODY_OVERHEAD_BYTES = 64;
@@ -50,6 +46,7 @@ interface QueuedDocumentPull {
   readonly item: DocumentPullQueryItem;
   readonly itemBytes: number;
   readonly options: RequestResultOptions;
+  readonly releaseSibling: () => void;
   readonly resolve: (result: RequestResult<DocumentSyncResponse>) => void;
   readonly singlePath: string;
   readonly stillCurrent: () => boolean;
@@ -201,32 +198,31 @@ function partitionBatchResults(
 
 export class DocumentPullBatchCoalescer {
   private queue: QueuedDocumentPull[] = [];
-  private flushState: DocumentPullBatchFlushState<
-    ReturnType<typeof setTimeout>
-  > = { status: "idle" };
-  private readonly heldSlots = new Set<object>();
-  private inFlightSingularSyncs = 0;
-
-  constructor(private readonly context: ApiClientContext) {}
-
-  holdSlot = (): (() => void) => {
-    const token = {};
-    this.heldSlots.add(token);
-    return () => {
-      if (this.heldSlots.delete(token)) {
-        this.scheduleFlushIfReady();
+  private readonly flusher = new SlotGatedBatchFlusher({
+    getQueueLength: () => this.queue.length,
+    maxBatchItems: MAX_DOCUMENT_PULL_BATCH_ITEMS,
+    maxWaitMs: BATCH_PLANNER_MAX_WAIT_MS,
+    onFlush: () => {
+      if (this.queue.length > 0) {
+        void this.flushDrained(this.queue.splice(0));
       }
-    };
-  };
+    },
+  });
+  readonly holdSlot = this.flusher.holdSlot;
+
+  constructor(
+    private readonly context: ApiClientContext,
+    private readonly onSiblingSlotParked?: (() => () => void) | undefined,
+  ) {}
 
   noteSingularSyncStart(): () => void {
-    this.inFlightSingularSyncs += 1;
-    let finished = false;
+    const releaseLocal = this.flusher.noteSingularStart();
+    const releaseSibling = this.flusher.hasHeldSlots()
+      ? this.onSiblingSlotParked?.()
+      : undefined;
     return () => {
-      if (finished) return;
-      finished = true;
-      this.inFlightSingularSyncs -= 1;
-      this.scheduleFlushIfReady();
+      releaseSibling?.();
+      releaseLocal();
     };
   }
 
@@ -245,6 +241,13 @@ export class DocumentPullBatchCoalescer {
     const itemBytes = new TextEncoder().encode(
       JSON.stringify(input.item),
     ).byteLength;
+    // `DocumentArea.syncDocumentResult` skips `noteSingularSyncStart()` when
+    // calling `enqueue`, and `fallbackSingle` invokes `transport.requestResult`
+    // directly, so `releaseSibling` parks the sibling flusher once per holder.
+    const releaseSibling =
+      (this.flusher.hasHeldSlots()
+        ? this.onSiblingSlotParked?.()
+        : undefined) ?? (() => undefined);
     return new Promise((resolve) => {
       this.queue.push({
         documentId: input.documentId,
@@ -252,81 +255,38 @@ export class DocumentPullBatchCoalescer {
         item: input.item,
         itemBytes,
         options: input.options,
-        resolve,
+        releaseSibling,
+        resolve: (result) => {
+          releaseSibling();
+          resolve(result);
+        },
         singlePath,
         stillCurrent,
       });
-      this.scheduleFlushIfReady();
-    });
-  }
-
-  private applyFlushEvent(
-    event: DocumentPullBatchFlushEvent<ReturnType<typeof setTimeout>>,
-  ): void {
-    const { effect, nextState } = transitionDocumentPullBatchFlush(
-      this.flushState,
-      event,
-    );
-    this.flushState = nextState;
-    switch (effect.kind) {
-      case "none":
-        return;
-      case "cancel-timer":
-        clearTimeout(effect.timer);
-        return;
-      case "cancel-timer-and-queue-microtask":
-        clearTimeout(effect.timer);
-        this.enqueueFlushMicrotask();
-        return;
-      case "queue-microtask":
-        this.enqueueFlushMicrotask();
-        return;
-      case "arm-timer": {
-        const timer = setTimeout(() => {
-          this.applyFlushEvent({ type: "timer-fired" });
-          if (this.queue.length > 0) {
-            void this.flushDrained(this.queue.splice(0));
-          }
-        }, BATCH_PLANNER_MAX_WAIT_MS);
-        this.applyFlushEvent({ timer, type: "timer-armed" });
-      }
-    }
-  }
-
-  private enqueueFlushMicrotask(): void {
-    queueMicrotask(() => {
-      this.applyFlushEvent({ type: "microtask-fired" });
-      if (this.queue.length > 0) {
-        void this.flushDrained(this.queue.splice(0));
-      }
-    });
-  }
-
-  private scheduleFlushIfReady(): void {
-    const allSlotsAccountedFor =
-      this.queue.length >= MAX_DOCUMENT_PULL_BATCH_ITEMS ||
-      this.queue.length + this.inFlightSingularSyncs >= this.heldSlots.size;
-    this.applyFlushEvent({
-      allSlotsAccountedFor,
-      queueLength: this.queue.length,
-      type: "reconcile",
+      this.flusher.scheduleIfReady();
     });
   }
 
   private async flushDrained(
     drained: readonly QueuedDocumentPull[],
   ): Promise<void> {
-    const active: QueuedDocumentPull[] = [];
-    for (const entry of drained) {
-      if (!entry.stillCurrent()) {
-        entry.resolve(retiredRequest("POST", entry.singlePath));
-      } else {
-        active.push(entry);
+    try {
+      const active: QueuedDocumentPull[] = [];
+      for (const entry of drained) {
+        if (!entry.stillCurrent()) {
+          entry.resolve(retiredRequest("POST", entry.singlePath));
+        } else {
+          active.push(entry);
+        }
+      }
+      if (active.length === 0) return;
+      const chunks = packUniquePullChunks(active);
+      await Promise.all(chunks.map((chunk) => this.dispatchChunk(chunk)));
+    } finally {
+      for (const entry of drained) {
+        entry.releaseSibling();
       }
     }
-    if (active.length === 0) return;
-    const chunks = packUniquePullChunks(active);
-    await Promise.all(chunks.map((chunk) => this.dispatchChunk(chunk)));
   }
 
   private async dispatchChunk(
@@ -342,6 +302,16 @@ export class DocumentPullBatchCoalescer {
       );
       return;
     }
+    await this.flusher.runTrackedBatch(chunk.length, () =>
+      this.dispatchMultiEntryChunk(chunk, first, rest),
+    );
+  }
+
+  private async dispatchMultiEntryChunk(
+    chunk: readonly QueuedDocumentPull[],
+    first: QueuedDocumentPull,
+    rest: readonly QueuedDocumentPull[],
+  ): Promise<void> {
     const scope = new SharedRequestScope(first.stillCurrent);
     for (const entry of rest) scope.join(entry.stillCurrent);
     const batchResult = await this.context.transport.requestResult(

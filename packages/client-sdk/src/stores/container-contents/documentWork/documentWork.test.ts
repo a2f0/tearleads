@@ -51,6 +51,31 @@ test("a changed recovery context stops later document work", async () => {
   expect(order).toEqual(["recover", "context-change"]);
 });
 
+test("deferred root recovery during active hydration defers moves and priming until re-armed", async () => {
+  const order: string[] = [];
+
+  await expect(
+    runContainerDocumentWork({
+      isCurrent: () => true,
+      onContextChanged: () => order.push("context-change"),
+      onDocumentsMoved: () => order.push("move-effects"),
+      primeDocuments: async () => {
+        order.push("prime");
+      },
+      recoverStaleRoot: async () => {
+        order.push("recover");
+        return "deferred";
+      },
+      shouldPrimeDocuments: () => true,
+      syncPendingDocumentMoves: async () => {
+        order.push("moves");
+        return 1;
+      },
+    }),
+  ).resolves.toBe("deferred");
+  expect(order).toEqual(["recover"]);
+});
+
 test("document work skips empty move effects and disabled priming", async () => {
   const order: string[] = [];
 

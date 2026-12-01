@@ -13,6 +13,10 @@ import { errorMessage } from "../../data/shared/errorMessage";
 import type { ExecSql } from "../../data/sqlite/sqlSchema";
 import type { AcknowledgedPrincipalCurrentInput } from "./acknowledgements/acknowledgedPrincipalCurrents";
 import {
+  createGroupPagePrefetchController,
+  isOrganizationPolicyColdInSqlite,
+} from "./principalPolicyGroupPrefetch";
+import {
   apiPrincipalPolicyPageReader,
   type PrincipalPolicyPageReader,
 } from "./principalPolicyHistoryReader";
@@ -20,6 +24,7 @@ import {
   createPrincipalPolicyCurrentResolver,
   type PrincipalPolicyCollaborators,
   type PrincipalPolicyCurrentResolver,
+  type ResolvedPrincipalPolicyCurrent,
 } from "./runtimePolicyRecovery";
 import { createProjectionPolicyHistoryResolver } from "./runtimeProjectionPolicyRecovery";
 
@@ -92,9 +97,18 @@ export class PrincipalPolicyService {
   createWarmer(
     options: PrincipalPolicyWarmerOptions = {},
   ): ReferencedPrincipalPolicyWarmer {
-    const resolve = this.createCurrentPolicyResolver();
+    const groupPrefetch = createGroupPagePrefetchController(
+      this.#policies.apiClient,
+    );
+    const policies: PrincipalPolicyCollaborators = {
+      ...this.#policies,
+      apiClient: groupPrefetch.apiClient,
+    };
+    const resolve = createPrincipalPolicyCurrentResolver(policies);
     const operation = options.operation ?? createPrincipalPolicyOperation();
-    const resolveReference: PolicyResolver = async (input) => {
+    const resolveCurrent = async (
+      input: Parameters<PolicyResolver>[0],
+    ): Promise<ResolvedPrincipalPolicyCurrent> => {
       if (!resolve)
         throw new ProjectionDependencyUnavailableError(
           "Principal policies require private paged recovery",
@@ -105,10 +119,10 @@ export class PrincipalPolicyService {
         preferLocalCurrent: options.preferLocalCurrent,
       });
     };
-    const policies = this.#policies;
+    const resolveReference: PolicyResolver = resolveCurrent;
     return Object.assign(
       (input: Parameters<ReferencedPrincipalPolicyWarmer>[0]) =>
-        prefetchReferences(policies, resolveReference, input),
+        prefetchReferences(policies, resolveCurrent, groupPrefetch, input),
       {
         resolveReference,
         resolveProjectionHistory: this.createProjectionHistoryResolver(),
@@ -117,24 +131,88 @@ export class PrincipalPolicyService {
   }
 }
 
+type PrefetchCurrentResolver = (
+  input: Parameters<PolicyResolver>[0],
+) => Promise<ResolvedPrincipalPolicyCurrent>;
+
+async function resolveSinglePrefetchReference(
+  policies: PrincipalPolicyCollaborators,
+  resolve: PrefetchCurrentResolver,
+  input: Parameters<ReferencedPrincipalPolicyWarmer>[0],
+  reference: Parameters<ReferencedPrincipalPolicyWarmer>[0]["references"][number],
+) {
+  try {
+    assertProjectionVerificationCurrent(input.stillCurrent);
+    const resolved = await resolve({ ...input, reference });
+    assertProjectionVerificationCurrent(resolved.stillCurrent);
+    return resolved;
+  } catch (error) {
+    if (isProjectionVerificationCancelledError(error)) return "cancelled";
+    // Recovery already reports signature/authority failures. Keep them fatal.
+    rethrowKeyingVerificationError(error);
+    policies.util.log?.(
+      `Principal policy prefetch: ${reference.principalId}: ${errorMessage(error)}`,
+    );
+    return null;
+  }
+}
+
 async function prefetchReferences(
   policies: PrincipalPolicyCollaborators,
-  resolve: PolicyResolver,
+  resolve: PrefetchCurrentResolver,
+  groupPrefetch: ReturnType<typeof createGroupPagePrefetchController>,
   input: Parameters<ReferencedPrincipalPolicyWarmer>[0],
 ): Promise<void> {
-  for (const reference of input.references) {
+  const orgRefs = input.references.filter(
+    (ref) => ref.principalType === "organization",
+  );
+  const groupRefs = input.references.filter(
+    (ref) => ref.principalType === "group",
+  );
+  let shouldPrefetchColdGroups = false;
+  if (
+    policies.state?.online !== false &&
+    orgRefs.length > 0 &&
+    groupRefs.length >= 2
+  ) {
     try {
-      assertProjectionVerificationCurrent(input.stillCurrent);
-      const resolved = await resolve({ ...input, reference });
-      assertProjectionVerificationCurrent(resolved.stillCurrent);
+      shouldPrefetchColdGroups = await isOrganizationPolicyColdInSqlite(
+        policies.infra.execSql,
+        input.organizationId,
+      );
     } catch (error) {
-      if (isProjectionVerificationCancelledError(error)) return;
-      // Recovery already reports signature/authority failures. Keep them fatal.
-      rethrowKeyingVerificationError(error);
       policies.util.log?.(
-        `Principal policy prefetch: ${reference.principalId}: ${errorMessage(error)}`,
+        `Principal policy cold check: ${input.organizationId}: ${errorMessage(error)}`,
       );
     }
+  }
+  const ordered =
+    orgRefs.length > 0 && groupRefs.length > 0
+      ? [...orgRefs, ...groupRefs]
+      : input.references;
+  try {
+    for (const reference of ordered) {
+      const resolved = await resolveSinglePrefetchReference(
+        policies,
+        resolve,
+        input,
+        reference,
+      );
+      if (resolved === "cancelled") return;
+      if (
+        shouldPrefetchColdGroups &&
+        resolved &&
+        reference.principalType === "organization"
+      ) {
+        groupPrefetch.prefetchVerifiedColdGroups(
+          resolved.current,
+          groupRefs,
+          input.stillCurrent,
+        );
+      }
+    }
+  } finally {
+    groupPrefetch.cleanup();
   }
 }
 

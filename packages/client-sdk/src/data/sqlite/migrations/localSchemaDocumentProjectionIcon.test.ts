@@ -57,3 +57,46 @@ test("step 19 skips a database that never created document_projection", async ()
     close();
   }
 });
+
+test("step 21 drops legacy single-column document_projection_container_idx and ensure creates widened index", async () => {
+  const { close, execSql } = await createTestExecSql(
+    "local-schema-document-projection-container-idx",
+  );
+  try {
+    await migrateLocalSchema(execSql, {
+      migrations: localSchemaMigrations.slice(0, 19),
+    });
+    const projection = documentProjectionTables.find(
+      ({ name }) => name === "document_projection",
+    );
+    if (!projection) {
+      throw new Error("Document projection table schema is missing");
+    }
+    await execSql(projection.createSql);
+    await execSql(
+      'CREATE INDEX "document_projection_container_idx" ON "document_projection" ("container_id") WHERE "container_id" IS NOT NULL',
+    );
+
+    expect((await migrateLocalSchema(execSql)).status).toBe("behind");
+    await ensureSqlTables(execSql, documentProjectionTables);
+
+    const indexes = await execSql(
+      `SELECT name FROM sqlite_master
+        WHERE type = 'index' AND tbl_name = 'document_projection'`,
+    );
+    const names = indexes.map(({ name }) => String(name));
+    expect(names).not.toContain("document_projection_container_idx");
+    expect(names).toContain("document_projection_container_updated_idx");
+
+    const cols = await execSql(
+      `PRAGMA index_info('document_projection_container_updated_idx')`,
+    );
+    expect(cols.map(({ name }) => String(name))).toEqual([
+      "container_id",
+      "updated_at",
+      "local_id",
+    ]);
+  } finally {
+    close();
+  }
+});

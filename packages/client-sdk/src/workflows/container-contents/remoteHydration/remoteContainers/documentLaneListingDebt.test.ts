@@ -227,6 +227,9 @@ async function crawl(
     crawling = false;
 
     return {
+      folderWatermark: await watermarks.loadWatermark(
+        containerParentSyncLane(FOLDER.id),
+      ),
       requests,
       rootWatermark: await watermarks.loadWatermark(
         containerParentSyncLane(null),
@@ -239,19 +242,20 @@ async function crawl(
 }
 
 test("a served row owes its container's document lane before it is applied or passed", async () => {
-  const { rootWatermark, steps } = await crawl({}, (lane) =>
+  const { folderWatermark, rootWatermark, steps } = await crawl({}, (lane) =>
     lane.parentId === null ? [FOLDER] : [],
   );
 
   // The root lane served the folder's row; the folder's own child lane, also
-  // listed, served nothing and owes nothing.
+  // listed, served nothing and owes nothing, and both lane cursors commit in
+  // one batched watermark upsert after the row is owed and applied.
   expect(steps.filter((step) => step !== "owe nothing")).toEqual([
     "owe container-1",
     "apply container-1",
     "save watermark",
-    "save watermark",
   ]);
   expect(rootWatermark?.id).toBe("next-root-saved");
+  expect(folderWatermark?.id).toBe("next-from-start");
 });
 
 test("a lane that serves nothing owes nothing", async () => {

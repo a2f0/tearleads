@@ -116,6 +116,9 @@ export const documents = sqliteTable(
       .where(
         sql`${table.snapshotEndVersion} <> '' AND ${table.pendingBaseVersion} IS NOT ${table.snapshotEndVersion}`,
       ),
+    index("documents_sync_failure_idx")
+      .on(table.appKind, table.localId)
+      .where(sql`${table.syncFailureMessage} IS NOT NULL`),
   ],
 );
 

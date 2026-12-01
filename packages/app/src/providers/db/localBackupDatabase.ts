@@ -7,6 +7,7 @@ import {
   type SqlRowValue,
   withLocalSchemaMigrationLock,
 } from "@tearleads/client-sdk/sqlite";
+import { dropRetiredAppClientProjectionTables } from "../../document-projectors/retiredClientProjections";
 import { validateBackupSchema } from "./backupSchemaValidation";
 import type {
   BackupIndex,
@@ -326,6 +327,7 @@ async function replaceDatabaseFromBackup(
     // (which can coerce or constrain the payload's rows), so a backup
     // this build cannot migrate never replaces the live data.
     await migrateLocalSchema(execSql, { crossTabLockHeld: true });
+    await dropRetiredAppClientProjectionTables(execSql);
     await execSql("COMMIT");
   } catch (error) {
     await execSql("ROLLBACK").catch(() => undefined);

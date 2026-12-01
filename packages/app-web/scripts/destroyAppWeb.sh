@@ -13,6 +13,9 @@ REPO_ROOT="$(CDPATH='' cd -P -- "$(dirname -- "${BASH_SOURCE[0]}")/../../.." && 
 # shellcheck disable=SC1091
 . "$REPO_ROOT/terraform/scripts/teardownGuard.sh"
 require_teardown_authorized "$TIER"
+# shellcheck source=../../../terraform/scripts/workerTeardown.sh
+# shellcheck disable=SC1091
+. "$REPO_ROOT/terraform/scripts/workerTeardown.sh"
 # shellcheck source=../../../terraform/scripts/common.sh
 # shellcheck disable=SC1091
 . "$REPO_ROOT/terraform/scripts/common.sh"
@@ -20,5 +23,5 @@ load_secrets_env "$TIER"
 export_wrangler_env
 cd "$REPO_ROOT/packages/app-web"
 for variant in app demo; do
-  bun run "destroy:$variant" --env "$TIER" --force
+  delete_worker bun run "destroy:$variant" --env "$TIER" --force
 done

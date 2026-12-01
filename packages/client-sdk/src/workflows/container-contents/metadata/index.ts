@@ -23,13 +23,11 @@ import { noteContainerMetadataDownloadDrained } from "./metadataDownloadCompleti
 import { applyIncomingContainerMetadataUpdates } from "./metadataIncomingUpdateIsolation";
 import {
   containerMetadataPeerRebaser,
-  isMetadataPeerRestorePullNeeded,
   settleMetadataPeerRestoreAfterSync,
   shouldDeferMetadataQueuedWrites,
 } from "./metadataPeerRebase";
 import {
   currentMetadataPullContinuation,
-  hasCurrentContainerMetadataReadState,
   installContainerMetadataRecord,
   persistContainerMetadataStateFromRuntime,
 } from "./metadataPersistence";
@@ -42,6 +40,7 @@ import {
   createDetachedContainerMetadataState,
   installDetachedContainerMetadataState,
 } from "./metadataStateIsolation";
+import { needsContainerMetadataSyncPass } from "./metadataSyncEligibility";
 import { logDeferredWriterPeerPage } from "./metadataSyncErrors";
 import {
   resumedEarlierMetadataPull,
@@ -72,6 +71,7 @@ import type {
   SyncedContainerMetadataState,
 } from "./metadataTypes";
 
+export { needsContainerMetadataSyncPass } from "./metadataSyncEligibility";
 export {
   cleanupContainerMetadataRegistrationsOnFailure,
   preRegisterMaterializedContainerMetadataUpdateIds,
@@ -242,16 +242,11 @@ export async function syncContainerMetadataState(
   if (!isCurrent()) {
     return null;
   }
-  const hasActivePendingUpdates =
-    pendingUpdates.length > 0 &&
-    !shouldDeferMetadataQueuedWrites(liveMetadataState);
   if (
-    !hasActivePendingUpdates &&
-    !isMetadataPeerRestorePullNeeded(liveMetadataState) &&
-    currentMetadataPullContinuation(liveMetadataState) === null &&
-    !liveMetadataState.record.pullContinuationRecoveryRequired &&
-    !input.forceReadSync &&
-    hasCurrentContainerMetadataReadState(liveMetadataState.record)
+    !needsContainerMetadataSyncPass(liveMetadataState, {
+      forceReadSync: input.forceReadSync,
+      hasPendingUpdates: pendingUpdates.length > 0,
+    })
   ) {
     return null;
   }

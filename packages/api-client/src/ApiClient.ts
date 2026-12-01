@@ -165,7 +165,14 @@ export class ApiClient extends ApiClientAreas {
   getDocumentPurgeProof = this.documents.getDocumentPurgeProof;
   syncDocument = this.documents.syncDocument;
   syncDocumentResult = this.documents.syncDocumentResult;
-  holdDocumentPullBatchSlot = this.documents.holdDocumentPullBatchSlot;
+  holdDocumentPullBatchSlot = (): (() => void) => {
+    const releasePullSlot = this.documents.holdDocumentPullBatchSlot();
+    const releaseProjectionSlot = this.projections.holdDocumentBatchSlot();
+    return () => {
+      releaseProjectionSlot();
+      releasePullSlot();
+    };
+  };
 
   // Rotation baseline stages: open, read, abandon, stage, re-sign.
   openDocumentBaselineStageResult =

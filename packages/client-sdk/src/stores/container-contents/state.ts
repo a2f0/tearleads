@@ -113,6 +113,7 @@ export function createContainerContentsStoreState(
     containerListingFailures: 0,
     containersById: new ContainerStateMap(),
     containerParentIdsNeedingHydration: new Set(),
+    deferredStaleRootRecovery: false,
     documentStoresNeedPriming: true,
     initializeGeneration: null,
     initializePromise: null,
@@ -214,6 +215,7 @@ function resetContainerContentsStore(
   getOrCreateCreateIntentHoldListings(state.runtime.state.domainScope).reset();
   state.containersById = new ContainerStateMap();
   state.containerParentIdsNeedingHydration = new Set();
+  state.deferredStaleRootRecovery = false;
   state.documentStoresNeedPriming = true;
   state.initialized = false;
   state.localContainersNeedRefresh = false;

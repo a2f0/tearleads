@@ -43,7 +43,7 @@ export API_PUBLIC_ORIGIN
 export API_BILLING_RETURN_ORIGINS="${API_BILLING_RETURN_ORIGINS:-https://$(tier_app_hostname "$TIER"),https://$(tier_demo_hostname "$TIER"),https://localhost,http://127.0.0.1:3002}"
 case "$MODE" in
   credentials)
-    for tool in git bash bun bunx terraform jq aws psql curl python3; do
+    for tool in git bash bun bunx terraform jq aws psql curl dig python3; do
       command -v "$tool" >/dev/null || { echo "Missing required tool: $tool" >&2; exit 1; }
     done
     (cd "$REPO_ROOT/packages/api" && bun -e '

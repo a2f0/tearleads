@@ -239,6 +239,7 @@ function toVisibleContainerSummary(
     createdAt: containerRow.createdAt,
     depth: containerRow.depth,
     effectiveAccessLevel: accessResult.value.accessLevel,
+    hasChildContainers: containerRow.hasChildContainers,
     id: containerRow.id,
     metadataAccessEpoch: containerRow.metadataAccessEpoch,
     metadataAccessStateHash: containerRow.metadataAccessStateHash,

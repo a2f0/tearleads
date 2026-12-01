@@ -2696,6 +2696,8 @@ export type components = {
              * @enum {string}
              */
             effectiveAccessLevel: "admin" | "read" | "write";
+            /** @description Whether any child container currently lists this container as its parent in this snapshot. */
+            hasChildContainers?: boolean;
             id: string;
             /** @description Access epoch of the container's metadata document. */
             metadataAccessEpoch: number;
