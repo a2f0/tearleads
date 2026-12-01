@@ -39,10 +39,11 @@ import type { ContainerSyncTombstoneReason } from "./shared";
  *   organization has one personal root container.
  * - `organizationId, systemSlot where systemSlot is not null` keeps each
  *   system slot unique per organization.
- * - `(parentId, updatedAt, id)` supports parent-container sync lanes, direct
- *   child lookups, and move validation.
- * - `(organizationId, depth, updatedAt, id)` keeps depth indexed for tree
- *   traversal and depth-bounded maintenance.
+ * - `(parentId, discoveryOrder, id)` supports parent-container sync lanes,
+ *   direct child lookups, and move validation.
+ * - `(organizationId, depth)` keeps depth indexed for tree traversal and
+ *   depth-bounded maintenance without indexing `updatedAt`, keeping
+ *   `touchContainers` HOT-eligible.
  */
 export const containers = pgTable(
   "containers",
@@ -70,17 +71,7 @@ export const containers = pgTable(
       table.discoveryOrder,
       table.id,
     ),
-    index("containers_parent_updated_idx").on(
-      table.parentId,
-      table.updatedAt,
-      table.id,
-    ),
-    index("containers_org_depth_updated_idx").on(
-      table.organizationId,
-      table.depth,
-      table.updatedAt,
-      table.id,
-    ),
+    index("containers_org_depth_idx").on(table.organizationId, table.depth),
   ],
 );
 
@@ -124,22 +115,10 @@ export const containerSyncTombstones = pgTable(
       table.discoveryOrder,
       table.containerId,
     ),
-    index("container_sync_tombstones_user_parent_updated_idx").on(
-      table.userId,
-      table.parentId,
-      table.updatedAt,
-      table.containerId,
-    ),
     index("container_tombstones_user_root_discovery_idx").on(
       table.userId,
       table.rootDiscoveryVisible,
       table.discoveryOrder,
-      table.containerId,
-    ),
-    index("container_sync_tombstones_user_root_updated_idx").on(
-      table.userId,
-      table.rootDiscoveryVisible,
-      table.updatedAt,
       table.containerId,
     ),
     index("container_sync_tombstones_organization_idx").on(

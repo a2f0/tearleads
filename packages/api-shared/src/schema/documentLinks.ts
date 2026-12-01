@@ -36,11 +36,6 @@ export const containerDocumentSyncTombstones = pgTable(
       table.discoveryOrder,
       table.documentId,
     ),
-    index("container_document_sync_tombstones_container_updated_idx").on(
-      table.containerId,
-      table.updatedAt,
-      table.documentId,
-    ),
   ],
 );
 
