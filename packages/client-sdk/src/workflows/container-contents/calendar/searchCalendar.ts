@@ -1,4 +1,8 @@
 import {
+  readRowNumber,
+  readRowString,
+} from "../../../data/sqlite/rows/sqlRowReaders";
+import {
   DOCUMENT_CALENDAR_INDEX_TABLE,
   DOCUMENT_CALENDAR_ITEMS_FTS_TRIGRAM_TABLE,
   DOCUMENT_CALENDAR_ITEMS_FTS_WORD_TABLE,
@@ -41,16 +45,6 @@ const CALENDAR_ITEMS_FTS_INDEX: HybridFtsIndex = {
 const RELEVANCE_ORDER_BY_SQL =
   "match_tier ASC, rank_score ASC, start_date ASC, title COLLATE NOCASE ASC, local_id ASC, item_key ASC";
 
-function readString(row: SqlRow, key: string): string {
-  const value = row[key];
-  return typeof value === "string" ? value : "";
-}
-
-function readNumber(row: SqlRow | undefined, key: string): number {
-  const value = row?.[key];
-  return typeof value === "number" && Number.isFinite(value) ? value : 0;
-}
-
 function normalizeLimit(value: number | undefined): number {
   if (value === undefined || !Number.isFinite(value)) {
     return DEFAULT_CALENDAR_SEARCH_LIMIT;
@@ -69,11 +63,11 @@ function matchesAllFoldedShortTerms(
   row: SqlRow,
   foldedShortTerms: ReadonlyArray<string>,
 ): boolean {
-  if (readNumber(row, "match_tier") === 0) {
+  if (readRowNumber(row, "match_tier") === 0) {
     return true;
   }
   const haystack = foldSearchText(
-    `${readString(row, "title")} ${readString(row, "location")} ${readString(row, "notes")}`,
+    `${readRowString(row, "title")} ${readRowString(row, "location")} ${readRowString(row, "notes")}`,
   );
   return foldedShortTerms.every((term) => haystack.includes(term));
 }
@@ -90,7 +84,7 @@ function mapCalendarSearchResultRow(
   return {
     ...item,
     locationSegments: highlightSearchText(item.location, highlightTerms),
-    matchSource: readNumber(row, "match_tier") === 0 ? "word" : "trigram",
+    matchSource: readRowNumber(row, "match_tier") === 0 ? "word" : "trigram",
     notesSnippet: buildWindowedSearchSegments(inlineNotes, highlightTerms, {
       requireMatch: true,
     }),
@@ -124,7 +118,7 @@ async function queryPagedCalendarSearchRows(params: {
     );
     const matchingRowIds = candidateRows
       .filter((row) => matchesAllFoldedShortTerms(row, foldedShortTerms))
-      .map((row) => readNumber(row, "calendar_item_rowid"));
+      .map((row) => readRowNumber(row, "calendar_item_rowid"));
     const totalCount = matchingRowIds.length;
     if (limit === 0 || offset >= totalCount) {
       return { pageRows: [], totalCount };
@@ -149,7 +143,7 @@ async function queryPagedCalendarSearchRows(params: {
     );
     return {
       pageRows: [],
-      totalCount: readNumber(countRows[0], "total_count"),
+      totalCount: readRowNumber(countRows[0], "total_count"),
     };
   }
 
@@ -166,7 +160,7 @@ async function queryPagedCalendarSearchRows(params: {
   if (pageRows.length > 0) {
     return {
       pageRows,
-      totalCount: readNumber(pageRows[0], "total_count"),
+      totalCount: readRowNumber(pageRows[0], "total_count"),
     };
   }
   if (offset === 0) {
@@ -180,7 +174,7 @@ async function queryPagedCalendarSearchRows(params: {
   );
   return {
     pageRows: [],
-    totalCount: readNumber(countRows[0], "total_count"),
+    totalCount: readRowNumber(countRows[0], "total_count"),
   };
 }
 

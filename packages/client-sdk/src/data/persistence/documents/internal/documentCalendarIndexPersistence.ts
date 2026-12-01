@@ -4,6 +4,7 @@ import {
   type NormalizedDocumentCalendarProjection,
   serializeCalendarExdates,
 } from "../../../documents/documentCalendarProjection";
+import { readRowString } from "../../../sqlite/rows/sqlRowReaders";
 import {
   DOCUMENT_CALENDAR_INDEX_TABLE,
   DOCUMENT_CALENDAR_ITEMS_FTS_TABLES,
@@ -21,7 +22,6 @@ import {
   ensureSqlTables,
   runOncePerConnection,
   runSerializedSqlMutation,
-  type SqlRow,
 } from "../../../sqlite/sqlSchema";
 
 const CALENDAR_ITEM_COLUMN_COUNT = 17;
@@ -49,11 +49,6 @@ const CALENDAR_FTS_TABLE_SPECS: ReadonlyArray<{
   },
 ];
 
-function readString(row: SqlRow, key: string): string {
-  const value = row[key];
-  return typeof value === "string" ? value : "";
-}
-
 async function hasCalendarIndexTables(execSql: ExecSql): Promise<boolean> {
   const rows = await execSql(
     `SELECT COUNT(*) AS table_count
@@ -78,7 +73,7 @@ async function listExistingCalendarFtsTables(
       DOCUMENT_CALENDAR_ITEMS_FTS_TRIGRAM_TABLE,
     ],
   );
-  const found = new Set(rows.map((row) => readString(row, "name")));
+  const found = new Set(rows.map((row) => readRowString(row, "name")));
   return DOCUMENT_CALENDAR_ITEMS_FTS_TABLES.filter((table) => found.has(table));
 }
 
