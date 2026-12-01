@@ -26,10 +26,11 @@ function isTouchFirst(doc: Document): boolean {
 }
 
 // The box takes focus at once only from the page, its own window, or the
-// element that held focus as Explorer opened (a nav link or a desktop icon):
-// focus anywhere else was moved there since. It then waits for its window to
-// take focus, which the window system gives only the front window once shown.
-// A dialog or popup menu keeps focus.
+// element that held focus as Explorer opened (a nav link or a desktop icon),
+// unless that element sits in another window: focus anywhere else was moved
+// there since. It then waits for its window to take focus, which the window
+// system gives only the front window once shown. A dialog or popup menu keeps
+// focus.
 function decideOpenSearchFocus(
   input: HTMLInputElement,
   host: Element | null,
@@ -46,10 +47,11 @@ function decideOpenSearchFocus(
     return "on-window-focus";
   }
   const active = doc.activeElement;
-  return active === null ||
-    active === doc.body ||
-    active === host ||
-    active === openingFocus
+  if (active === null || active === doc.body || active === host) {
+    return "now";
+  }
+  const activeHost = active.closest(PANE_HOST_SELECTOR);
+  return active === openingFocus && (activeHost === null || activeHost === host)
     ? "now"
     : "on-window-focus";
 }
@@ -85,7 +87,9 @@ export function useExplorerOpenSearchFocus(
     if (move === "now") {
       focusSearchQueryInput(input);
     }
-    if (move !== "on-window-focus" || !host) {
+    // Only a window can be focused; the routed shell's pane never is, so a
+    // box there gives up at once rather than wait for nothing.
+    if (move !== "on-window-focus" || !host?.hasAttribute("tabindex")) {
       consume();
       return;
     }

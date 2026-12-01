@@ -34,6 +34,8 @@ const { documentQueries } = createDeferredDocumentQueries();
 // detail panel's machine does: once consumed, the folder is no longer asked.
 interface OpeningFolderProps {
   hidden?: boolean;
+  // A window can take focus; the routed shell's pane cannot.
+  routedPane?: boolean;
   openingFocus?: Element | null;
   requested?: boolean;
 }
@@ -45,7 +47,7 @@ function OpeningFolder(props: OpeningFolderProps & { onConsumed: () => void }) {
       aria-label="Explorer window"
       data-keyboard-pane-host="true"
       style={props.hidden ? { visibility: "hidden" } : undefined}
-      tabIndex={-1}
+      tabIndex={props.routedPane ? undefined : -1}
     >
       {containerDetailElement({
         ...renderContainerDetail({ documentQueries }),
@@ -290,6 +292,39 @@ test("focus moved elsewhere since opening stays there unless the window takes fo
       remove();
       opener.remove();
     }
+  }
+});
+
+test("an opener in another window keeps its focus while Explorer starts up", () => {
+  // Focus recorded as Explorer's opener sits in another window's editor,
+  // clicked while the workspace was still being set up.
+  const { button, remove } = focusInNewElement({
+    "data-keyboard-pane-host": "true",
+  });
+  const wait = captureOpenFocusWait();
+  try {
+    const { consumed, input } = renderOpeningFolder({ openingFocus: button });
+    expect(document.activeElement).toBe(button);
+    expect(document.activeElement).not.toBe(input);
+    expect(consumed()).toBe(0);
+  } finally {
+    wait.restore();
+    remove();
+  }
+});
+
+test("the routed shell's pane, which never takes focus, gives the request up at once", () => {
+  const { button, remove } = focusInNewElement();
+  const wait = captureOpenFocusWait();
+  try {
+    const { consumed, input } = renderOpeningFolder({ routedPane: true });
+    expect(document.activeElement).toBe(button);
+    expect(document.activeElement).not.toBe(input);
+    expect(wait.waits).toHaveLength(0);
+    expect(consumed()).toBe(1);
+  } finally {
+    wait.restore();
+    remove();
   }
 });
 
