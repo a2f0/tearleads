@@ -5,24 +5,17 @@
  * query. Releasing the key, pressing any key afresh, or leaving the element
  * ends it.
  */
-export function swallowHeldKeyRepeat(
-  target: Element | null,
-  key: string,
-): void {
-  if (!target) {
-    return;
-  }
-  const onKeyDown = (event: Event): void => {
-    const keyEvent = event as KeyboardEvent;
-    if (keyEvent.key === key && keyEvent.repeat) {
+export function swallowHeldKeyRepeat(target: HTMLElement, key: string): void {
+  const onKeyDown = (event: KeyboardEvent): void => {
+    if (event.key === key && event.repeat) {
       event.preventDefault();
       event.stopPropagation();
       return;
     }
     release();
   };
-  const onKeyUp = (event: Event): void => {
-    if ((event as KeyboardEvent).key === key) {
+  const onKeyUp = (event: KeyboardEvent): void => {
+    if (event.key === key) {
       release();
     }
   };

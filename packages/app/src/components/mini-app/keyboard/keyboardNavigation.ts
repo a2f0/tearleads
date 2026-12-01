@@ -380,10 +380,10 @@ export function applyCompositeArrowUp(params: {
     return;
   }
   if (params.onExitTop?.()) {
-    swallowHeldKeyRepeat(
-      params.event.currentTarget.ownerDocument.activeElement,
-      "ArrowUp",
-    );
+    const focused = params.event.currentTarget.ownerDocument.activeElement;
+    if (focused instanceof HTMLElement) {
+      swallowHeldKeyRepeat(focused, "ArrowUp");
+    }
     return;
   }
   params.focusIndex(params.currentIndex, undefined, -1);

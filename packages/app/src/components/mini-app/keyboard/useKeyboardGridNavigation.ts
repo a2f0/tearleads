@@ -28,6 +28,11 @@ export interface KeyboardGridNavigationOptions<TItem> {
   getItemKey: (item: TItem) => string;
   items: ReadonlyArray<TItem>;
   offset?: number | undefined;
+  /**
+   * Called on plain ArrowUp, tapped or held, from the topmost focusable row.
+   * Focus the target synchronously and return whether it took focus; the rest
+   * of a held key's repeat is then swallowed on the newly focused element.
+   */
   onExitTop?: (() => boolean) | undefined;
   primary?: boolean | undefined;
   resetKey?: unknown;

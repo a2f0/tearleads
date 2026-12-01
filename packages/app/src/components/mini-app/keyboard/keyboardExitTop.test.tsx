@@ -177,8 +177,13 @@ test("useKeyboardGridNavigation prefers the nearest focusable column on the row 
     false,
   );
 
-  // A fresh ArrowUp from Tile 1 exits as well.
+  // Leaving the box ends the swallow, so a later hold there acts normally.
   tile1.focus();
+  expect(fireEvent.keyDown(searchInput, { key: "ArrowUp", repeat: true })).toBe(
+    true,
+  );
+
+  // A fresh ArrowUp from Tile 1 exits as well.
   expect(fireEvent.keyDown(tile1, { key: "ArrowUp" })).toBe(false);
   expect(document.activeElement).toBe(searchInput);
 
