@@ -305,7 +305,12 @@ export class WriterProjectionArea {
       readonly stillCurrent?: (() => boolean) | undefined;
     },
   ): Promise<ReadonlyMap<string, DecodedContainerWriterProjectionBatchItem>> {
-    return this.batchCoalescer.queryContainers(targets, options);
+    return this.batchCoalescer.queryContainers(targets, options, (target) =>
+      this.getContainerWriterProjection(
+        target.id,
+        target.listing ? { listing: target.listing } : undefined,
+      ),
+    );
   }
 
   /**

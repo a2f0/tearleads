@@ -190,6 +190,46 @@ testApiClient(
 );
 
 testApiClient(
+  "queryContainerWriterProjections falls back per target to GET when the batch route returns 404",
+  async () => {
+    const c1 = containerFixture("container-fallback-1");
+    const c2 = containerFixture("container-fallback-2");
+    const getIds: string[] = [];
+
+    server.use(
+      http.post(`${apiBaseUrl}/containers/writer-projections/query`, () =>
+        HttpResponse.json({ error: "Not Found" }, { status: 404 }),
+      ),
+      http.get(
+        `${apiBaseUrl}/containers/:containerId/writer-projection`,
+        ({ params }) => {
+          const id = String(Reflect.get(params, "containerId"));
+          getIds.push(id);
+          return HttpResponse.json(
+            encodeContainerWriterProjection(id === c1.containerId ? c1 : c2),
+          );
+        },
+      ),
+    );
+
+    const client = new ApiClient(apiBaseUrl);
+    const results = await client.queryContainerWriterProjections([
+      { id: c1.containerId },
+      { id: c2.containerId },
+    ]);
+    expect(getIds.sort()).toEqual([c1.containerId, c2.containerId].sort());
+    expect(results.get(c1.containerId)).toEqual({
+      containerId: c1.containerId,
+      projection: c1,
+    });
+    expect(results.get(c2.containerId)).toEqual({
+      containerId: c2.containerId,
+      projection: c2,
+    });
+  },
+);
+
+testApiClient(
   "concurrent document projection result reads coalesce onto POST /documents/writer-projections/query",
   async () => {
     const c1 = containerFixture("container-doc-1");

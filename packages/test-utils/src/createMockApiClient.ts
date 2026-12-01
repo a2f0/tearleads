@@ -1,8 +1,17 @@
 import { ApiClient } from "@tearleads/api-client";
-import type { ListContainersResponse } from "@tearleads/validators/response";
+import type {
+  DecodedContainerWriterProjectionBatchItem,
+  ListContainersResponse,
+} from "@tearleads/validators/response";
 import { createMockRequestFailure as mockRequestFailure } from "./createMockRequestFailure";
 
 type PublicApiClient = Pick<ApiClient, keyof ApiClient>;
+
+const derivedDefaults = new WeakSet<object>();
+
+function isExplicitOverride(value: unknown): boolean {
+  return typeof value === "function" && !derivedDefaults.has(value);
+}
 
 const EMPTY_LIST_CONTAINERS_RESPONSE: ListContainersResponse = {
   hasMore: false,
@@ -183,30 +192,97 @@ export function createMockApiClient(
     };
   }
 
-  if (!overrides.getDocumentWriterProjectionResult) {
-    apiClient.getDocumentWriterProjectionResult = async (documentId) => {
-      const data = await apiClient.getDocumentWriterProjection(documentId);
-      return data
-        ? { data, ok: true }
-        : mockRequestFailure({
-            message: "Mock document writer projection unavailable",
-            method: "GET",
-            path: `/documents/${documentId}/writer-projection`,
-          });
-    };
+  if (!isExplicitOverride(overrides.getDocumentWriterProjectionResult)) {
+    const getDocumentWriterProjectionResult: ApiClient["getDocumentWriterProjectionResult"] =
+      async (documentId) => {
+        const data = await apiClient.getDocumentWriterProjection(documentId);
+        return data
+          ? { data, ok: true }
+          : mockRequestFailure({
+              message: "Mock document writer projection unavailable",
+              method: "GET",
+              path: `/documents/${documentId}/writer-projection`,
+            });
+      };
+    derivedDefaults.add(getDocumentWriterProjectionResult);
+    apiClient.getDocumentWriterProjectionResult =
+      getDocumentWriterProjectionResult;
   }
 
-  if (!overrides.getContainerWriterProjectionResult) {
-    apiClient.getContainerWriterProjectionResult = async (containerId) => {
-      const data = await apiClient.getContainerWriterProjection(containerId);
-      return data
-        ? { data, ok: true }
-        : mockRequestFailure({
-            message: "Mock container writer projection unavailable",
-            method: "GET",
-            path: `/containers/${containerId}/writer-projection`,
-          });
-    };
+  if (!isExplicitOverride(overrides.getContainerWriterProjectionResult)) {
+    const getContainerWriterProjectionResult: ApiClient["getContainerWriterProjectionResult"] =
+      async (containerId) => {
+        const data = await apiClient.getContainerWriterProjection(containerId);
+        return data
+          ? { data, ok: true }
+          : mockRequestFailure({
+              message: "Mock container writer projection unavailable",
+              method: "GET",
+              path: `/containers/${containerId}/writer-projection`,
+            });
+      };
+    derivedDefaults.add(getContainerWriterProjectionResult);
+    apiClient.getContainerWriterProjectionResult =
+      getContainerWriterProjectionResult;
+  }
+
+  if (!isExplicitOverride(overrides.queryContainerWriterProjections)) {
+    const queryContainerWriterProjections: ApiClient["queryContainerWriterProjections"] =
+      async (targets, options) => {
+        const entries = await Promise.all(
+          targets.map(
+            async (
+              target,
+            ): Promise<
+              readonly [string, DecodedContainerWriterProjectionBatchItem]
+            > => {
+              const projection = await apiClient.getContainerWriterProjection(
+                target.id,
+                target.listing ? { listing: target.listing } : undefined,
+              );
+              if (!projection) {
+                return [
+                  target.id,
+                  {
+                    containerId: target.id,
+                    failure: {
+                      code: "container_not_found",
+                      error: "Mock container writer projection unavailable",
+                      status: 404,
+                    },
+                  },
+                ];
+              }
+              const leafState = projection.path.at(-1)?.state;
+              const rawMetadataDocumentId =
+                options?.includeMetadataDocument === true && leafState
+                  ? Reflect.get(leafState, "metadataDocumentId")
+                  : undefined;
+              const metadataDocumentId =
+                typeof rawMetadataDocumentId === "string"
+                  ? rawMetadataDocumentId
+                  : null;
+              const metadataDocument =
+                metadataDocumentId === null
+                  ? undefined
+                  : await apiClient.getDocumentWriterProjection(
+                      metadataDocumentId,
+                    );
+              return [
+                target.id,
+                {
+                  containerId: target.id,
+                  ...(metadataDocument ? { metadataDocument } : {}),
+                  projection,
+                },
+              ];
+            },
+          ),
+        );
+        return new Map(entries);
+      };
+    derivedDefaults.add(queryContainerWriterProjections);
+    apiClient.queryContainerWriterProjections = queryContainerWriterProjections;
   }
 
   // A share prefers the status-bearing variant too, to tell a stale path from

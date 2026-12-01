@@ -121,6 +121,9 @@ export class WriterProjectionBatchCoalescer {
       readonly reportErrors?: boolean | undefined;
       readonly stillCurrent?: (() => boolean) | undefined;
     } = {},
+    fallbackSingle?: (
+      target: ContainerBatchTarget,
+    ) => Promise<ContainerWriterProjectionResponse | null>,
   ): Promise<ReadonlyMap<string, DecodedContainerWriterProjectionBatchItem>> {
     const out = new Map<string, DecodedContainerWriterProjectionBatchItem>();
     const cache = this.context.containerWriterProjectionRequestsByContainerId;
@@ -152,7 +155,17 @@ export class WriterProjectionBatchCoalescer {
           stillCurrent: options.stillCurrent,
         },
       );
-      if (!result.ok || isRetired()) continue;
+      if (isRetired()) continue;
+      if (!result.ok) {
+        await this.fallbackContainerSlice(
+          slice,
+          result,
+          fallbackSingle,
+          isRetired,
+          out,
+        );
+        continue;
+      }
       for (const item of result.data) {
         out.set(item.containerId, item);
         if (
@@ -166,6 +179,39 @@ export class WriterProjectionBatchCoalescer {
       }
     }
     return out;
+  }
+
+  private async fallbackContainerSlice(
+    slice: readonly ContainerBatchTarget[],
+    result: {
+      readonly kind: string;
+      readonly status?: number | null | undefined;
+    },
+    fallbackSingle:
+      | ((
+          target: ContainerBatchTarget,
+        ) => Promise<ContainerWriterProjectionResponse | null>)
+      | undefined,
+    isRetired: () => boolean,
+    out: Map<string, DecodedContainerWriterProjectionBatchItem>,
+  ): Promise<void> {
+    if (
+      !fallbackSingle ||
+      (result.kind !== "shape" &&
+        result.status !== 404 &&
+        result.status !== 405)
+    ) {
+      return;
+    }
+    await Promise.all(
+      slice.map(async (target) => {
+        if (isRetired()) return;
+        const projection = await fallbackSingle(target);
+        if (projection && !isRetired()) {
+          out.set(target.id, { containerId: target.id, projection });
+        }
+      }),
+    );
   }
 
   private async flushQueue<T, Item extends BatchItem<T>>(

@@ -1,5 +1,12 @@
+import {
+  heldContainerBinding,
+  listingRepeatsHeldOrdinaryBinding,
+} from "../../../../data/persistence/container-contents/containerBinding";
 import type { PrincipalPolicyOperation } from "../../../principals/principalPolicyService";
-import { prefetchDestinationProjections } from "../destination/destinationPrefetch";
+import {
+  type DestinationPrefetchTarget,
+  prefetchDestinationProjections,
+} from "../destination/destinationPrefetch";
 import { cachedDestinationRole } from "../destination/destinationRoleCache";
 import { warmListedContainerPolicies } from "../principalPolicyCache";
 import type {
@@ -86,10 +93,71 @@ type ApplyRemoteContainerPageInput = {
   state: RemoteContainerHydrationState;
 };
 
+function canPrefetchHeldContainer(
+  held: NonNullable<
+    ReturnType<RemoteContainerHydrationState["containersById"]["get"]>
+  >,
+  item: ListedRemoteContainerPageItem,
+): boolean {
+  return !(
+    (held.container.serverUpdatedAt != null &&
+      held.container.serverUpdatedAt > item.updatedAt) ||
+    held.record.accessStateHash !== item.metadataAccessStateHash ||
+    (held.container.effectiveAccessLevel ?? "read") !==
+      item.effectiveAccessLevel ||
+    listingRepeatsHeldOrdinaryBinding(heldContainerBinding(held), item)
+  );
+}
+
+function selectDestinationPrefetchTargets(
+  input: ApplyRemoteContainerPageInput,
+  items: ReadonlyArray<ListedRemoteContainerPageItem>,
+): {
+  readonly containers: DestinationPrefetchTarget[];
+  readonly includeMetadataDocument: boolean;
+} {
+  const { seenContainerObservations, state } = input;
+  const containers: DestinationPrefetchTarget[] = [];
+  let includeMetadataDocument = false;
+  for (const item of items) {
+    if (
+      canReuseSeenObservation(
+        seenContainerObservations,
+        state,
+        item.id,
+        JSON.stringify(item),
+        input.isRootLane,
+      ) ||
+      !matchesListedState(state, input.expectedContainerStates, item.id) ||
+      input.expectedHydrationTombstones.get(item.id)
+    ) {
+      continue;
+    }
+    const cached = cachedDestinationRole(state.runtime.infra.execSql, item);
+    if (cached && !(cached.parentId === undefined && item.parentId === null)) {
+      continue;
+    }
+    const held = state.containersById.get(item.id);
+    if (!held) {
+      containers.push(item);
+      includeMetadataDocument = true;
+      continue;
+    }
+    if (!canPrefetchHeldContainer(held, item)) {
+      continue;
+    }
+    containers.push({ id: item.id, stored: true });
+    if (held.record.metadataUpdates === "" && item.metadataUpdateCount > 0) {
+      includeMetadataDocument = true;
+    }
+  }
+  return { containers, includeMetadataDocument };
+}
+
 async function prepareRemoteContainerPage(
   input: ApplyRemoteContainerPageInput,
 ) {
-  const { seenContainerObservations, state } = input;
+  const { state } = input;
   const { items, outcome } = await warmListedContainerPolicies(
     input.items,
     state.runtime.principalPolicies.createWarmer({
@@ -114,14 +182,10 @@ async function prepareRemoteContainerPage(
     }),
   ]);
   if (input.isCurrent?.() === false) return null;
+  const prefetch = selectDestinationPrefetchTargets(input, items);
   const prefetchedProjections = await prefetchDestinationProjections({
-    containers: items.filter(
-      (item) =>
-        !seenContainerObservations.has(item.id) &&
-        !state.containersById.has(item.id) &&
-        !input.expectedHydrationTombstones.get(item.id) &&
-        !cachedDestinationRole(state.runtime.infra.execSql, item),
-    ),
+    containers: prefetch.containers,
+    includeMetadataDocument: prefetch.includeMetadataDocument,
     isCurrent: input.isCurrent,
     runtime: state.runtime,
   });
