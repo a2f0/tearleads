@@ -376,7 +376,10 @@ export async function queryLocalCalendarItems(
     return { items: [], unhydratedDocumentCount };
   }
 
-  const filters = buildCalendarItemFilters(input);
+  const filters = buildCalendarItemFilters({
+    categories: input.categories,
+    sourceLocalIds: input.sourceLocalIds,
+  });
   if (filters.empty) {
     return { items: [], unhydratedDocumentCount };
   }

@@ -212,7 +212,11 @@ export async function searchLocalCalendarItems(
     return { items: [], totalCount: 0, unhydratedDocumentCount };
   }
 
-  const filters = buildCalendarItemFilters(input);
+  const filters = buildCalendarItemFilters({
+    categories: input.categories,
+    excludedSourceLocalIds: input.excludedSourceLocalIds,
+    sourceLocalIds: input.sourceLocalIds,
+  });
   if (filters.empty) {
     return { items: [], totalCount: 0, unhydratedDocumentCount };
   }
