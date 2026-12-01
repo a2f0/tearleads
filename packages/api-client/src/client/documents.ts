@@ -41,6 +41,10 @@ import type {
 } from "../types";
 import type { ApiClientContext } from "./apiClientContext";
 import type { ApiClientSelf } from "./apiClientSelf";
+import {
+  DocumentPullBatchCoalescer,
+  toCoalesceableDocumentPullItem,
+} from "./documentPullBatchCoalescer";
 
 /**
  * Document creates, link-set changes, purges, syncs, and edit attribution.
@@ -50,6 +54,8 @@ export class DocumentArea {
   private readonly attachmentLists: ApiClientContext["documentAttachmentListRequestsByDocumentId"];
   private readonly projections: ApiClientContext["documentWriterProjectionRequestsByDocumentId"];
   private readonly projectionResults: ApiClientContext["documentWriterProjectionResultsInFlightByDocumentId"];
+  private readonly pullCoalescer: DocumentPullBatchCoalescer;
+  readonly holdDocumentPullBatchSlot: () => () => void;
 
   constructor(
     private readonly context: ApiClientContext,
@@ -60,6 +66,8 @@ export class DocumentArea {
     this.projections = context.documentWriterProjectionRequestsByDocumentId;
     this.projectionResults =
       context.documentWriterProjectionResultsInFlightByDocumentId;
+    this.pullCoalescer = new DocumentPullBatchCoalescer(context);
+    this.holdDocumentPullBatchSlot = this.pullCoalescer.holdSlot;
   }
 
   // A link-set write or purge changes the document's placement: its
@@ -267,6 +275,7 @@ export class DocumentArea {
   ) {
     this.context.invalidateDocumentAttribution(documentId);
     const cachedBefore = this.projections.get(documentId);
+    const finishSingular = this.pullCoalescer.noteSingularSyncStart();
     return withResourceRequestActivity(documentId, options, (requestOptions) =>
       this.context.transport.request(
         documentSyncOperation,
@@ -290,6 +299,7 @@ export class DocumentArea {
         throw error;
       })
       .finally(() => {
+        finishSingular();
         this.context.invalidateDocumentAttribution(documentId);
       });
   }
@@ -301,16 +311,34 @@ export class DocumentArea {
   ): Promise<RequestResult<DocumentSyncResponse>> {
     this.context.invalidateDocumentAttribution(documentId);
     const cachedBefore = this.projections.get(documentId);
+    const batchItem = toCoalesceableDocumentPullItem(
+      documentId,
+      input,
+      options,
+    );
+    const finishSingular = batchItem
+      ? null
+      : this.pullCoalescer.noteSingularSyncStart();
     try {
       const result = await withResourceRequestActivity(
         documentId,
         options,
-        (requestOptions) =>
-          this.context.transport.requestResult(
-            documentSyncOperation,
-            { body: input, params: { documentId } },
-            requestOptions,
-          ),
+        (requestOptions) => {
+          const fallbackSingle = () =>
+            this.context.transport.requestResult(
+              documentSyncOperation,
+              { body: input, params: { documentId } },
+              requestOptions,
+            );
+          return batchItem
+            ? this.pullCoalescer.enqueue({
+                documentId,
+                fallbackSingle,
+                item: batchItem,
+                options: requestOptions,
+              })
+            : fallbackSingle();
+        },
       );
       if (result.ok) {
         await this.settleSyncedDocument(documentId, input, result.data);
@@ -319,6 +347,7 @@ export class DocumentArea {
       }
       return result;
     } finally {
+      finishSingular?.();
       this.context.invalidateDocumentAttribution(documentId);
     }
   }

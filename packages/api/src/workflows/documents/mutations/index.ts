@@ -9,12 +9,16 @@ export {
   runCreateDocumentWorkflow,
 } from "./createDocument";
 export { runDocumentPurgeProofWorkflow } from "./documentPurgeProof";
-export { DocumentMutationError } from "./errors";
+export { buildDocumentSyncErrorBody, DocumentMutationError } from "./errors";
 export {
   type DocumentLinkSetMutationWorkflowResult,
   runDocumentLinkSetMutationWorkflow,
 } from "./mutateDocumentLinkSet";
 export { runPurgeDocumentWorkflow } from "./purgeDocument";
+export {
+  type QueryDocumentPullsInput,
+  runQueryDocumentPullsWorkflow,
+} from "./queryDocumentPulls";
 export {
   assertCurrentContainerPathRefGroups,
   loadCurrentDocumentManifest,

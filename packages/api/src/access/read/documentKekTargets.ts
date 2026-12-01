@@ -1,4 +1,7 @@
-export { getDocumentWithCurrentHeadAndLinks } from "../shared/internal/accessManifestHeadReads";
+export {
+  getDocumentsWithCurrentHeadsAndLinks,
+  getDocumentWithCurrentHeadAndLinks,
+} from "../shared/internal/accessManifestHeadReads";
 export type {
   DocumentKekTargetsRead,
   DocumentLinkSetFrontier,
@@ -8,4 +11,5 @@ export {
   DocumentKekTargetError,
   readDocumentLinkSetFrontier,
   resolveCurrentDocumentKekTargets,
+  resolveCurrentDocumentKekTargetsBatch,
 } from "../shared/internal/documentKekTargets";

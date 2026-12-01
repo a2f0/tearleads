@@ -37,7 +37,7 @@ type MissingDocumentUpdateCandidate = z.output<
   typeof missingDocumentUpdateCandidateSchema
 >;
 
-interface MissingDocumentUpdatePage {
+export interface MissingDocumentUpdatePage {
   readonly hasMore: boolean;
   readonly lastUpdateId: string | null;
   readonly lastSequence: number;
@@ -89,7 +89,9 @@ function buildClientFrontierRows(
 }
 
 /** Validates `localVersionVector` syntax, throwing `DocumentUpdateReadError` (400) if malformed. */
-function assertValidClientFrontier(localVersionVector: string | null): void {
+export function assertValidClientFrontier(
+  localVersionVector: string | null,
+): void {
   buildClientFrontierRows(localVersionVector);
 }
 
@@ -136,7 +138,7 @@ export async function assertMinLsnSatisfied(
  * every pull that starts before it and keep a later baseline whose cursor
  * precedes it from redirecting a new reader.
  */
-async function listMissingDocumentUpdateCandidates(
+export async function listMissingDocumentUpdateCandidates(
   executor: DatabaseSession,
   input: {
     readonly afterSequence?: number | undefined;

@@ -144,13 +144,26 @@ export interface RequestSuccess<T> {
 
 export type RequestResult<T> = RequestFailure | RequestSuccess<T>;
 
+export type RequestFailureHints = Pick<
+  RequestFailure,
+  | "baselineStageCode"
+  | "nextSegmentIndex"
+  | "openStages"
+  | "peerFrontiers"
+  | "requiredContainerIds"
+  | "stalePrincipalHeads"
+  | "systemSlotTaken"
+>;
+
 export interface ResponseRequestValidationFailureInput {
   readonly code?: string | undefined;
+  readonly hints?: RequestFailureHints | undefined;
   readonly kind: RequestFailureKind;
   readonly message: string;
   readonly method: HttpMethod;
   readonly options?: RequestResultOptions | undefined;
   readonly path: string;
+  readonly paymentRequiredOrganizationId?: string | undefined;
   readonly status: number | null;
   readonly statusText: string;
   readonly suppressNetworkNotification?: boolean | undefined;
@@ -165,6 +178,7 @@ export interface OperationResponseRequestFn {
     additionalSuccessStatuses: readonly number[],
     failureOperation: HttpOperation,
   ): Promise<RequestResult<Response>>;
+  readonly clearFailure?: (input: { method: HttpMethod; path: string }) => void;
   readonly optionsFor?: (
     options: RequestResultOptions,
     operation: HttpOperation,

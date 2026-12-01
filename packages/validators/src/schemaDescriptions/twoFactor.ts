@@ -6,6 +6,7 @@ import {
   UpdateOrganizationRosterTwoFactorRequestSchema,
 } from "../request";
 import {
+  OrganizationTwoFactorRequiredResponseSchema,
   TwoFactorEnableResponseSchema,
   TwoFactorErrorResponseSchema,
   TwoFactorRecoveryCodesResponseSchema,
@@ -79,5 +80,15 @@ describeSchema(
   {
     required:
       "True to refuse the member's sessions that did not pass a second factor.",
+  },
+);
+
+describeSchema(
+  OrganizationTwoFactorRequiredResponseSchema,
+  "Refusal when an organization requires two-factor sign-in for a session that did not pass a second factor.",
+  {
+    code: "Always `organization_two_factor_required`.",
+    error: "Human-readable refusal summary.",
+    organizationId: "Organization whose two-factor policy refused the session.",
   },
 );

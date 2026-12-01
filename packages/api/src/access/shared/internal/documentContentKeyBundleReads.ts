@@ -3,7 +3,7 @@ import {
   documentContentKeyEpochs,
   documentContentKeyTargets,
 } from "@tearleads/api-shared/schema";
-import { and, desc, eq } from "drizzle-orm";
+import { and, desc, eq, inArray } from "drizzle-orm";
 import { transactionHoldsLock } from "../../../utils/transactionLocks";
 import { accessManifestHeadLockKey } from "./accessManifestHeadLocks";
 import {
@@ -151,6 +151,87 @@ export async function loadDocumentContentKeyBundle(
       rows.flatMap(({ target }) => (target ? [target] : [])),
     ),
   };
+}
+
+export function documentContentKeyBundleCacheKey(
+  documentId: string,
+  contentKeyEpoch: number,
+): string {
+  return `${documentId}:${contentKeyEpoch}`;
+}
+
+export async function loadDocumentContentKeyBundles(
+  requests: ReadonlyArray<{
+    readonly contentKeyEpoch: number;
+    readonly documentId: string;
+  }>,
+  executor: DatabaseSession,
+): Promise<Map<string, StoredDocumentContentKeyBundle>> {
+  const validRequests = requests.filter(
+    (req) =>
+      Number.isSafeInteger(req.contentKeyEpoch) && req.contentKeyEpoch > 0,
+  );
+  if (validRequests.length === 0) return new Map();
+  const wantedKeys = new Set(
+    validRequests.map((req) =>
+      documentContentKeyBundleCacheKey(req.documentId, req.contentKeyEpoch),
+    ),
+  );
+  const uniqueDocIds = [...new Set(validRequests.map((req) => req.documentId))];
+  const uniqueEpochs = [
+    ...new Set(validRequests.map((req) => req.contentKeyEpoch)),
+  ];
+  const rows = await executor
+    .select({
+      epoch: documentContentKeyEpochs,
+      target: documentContentKeyTargetColumns,
+    })
+    .from(documentContentKeyEpochs)
+    .leftJoin(
+      documentContentKeyTargets,
+      eq(
+        documentContentKeyTargets.documentContentKeyEpochId,
+        documentContentKeyEpochs.id,
+      ),
+    )
+    .where(
+      and(
+        inArray(documentContentKeyEpochs.documentId, uniqueDocIds),
+        inArray(documentContentKeyEpochs.contentKeyEpoch, uniqueEpochs),
+      ),
+    );
+  const grouped = new Map<
+    string,
+    {
+      readonly epoch: typeof documentContentKeyEpochs.$inferSelect;
+      readonly targets: DocumentContentKeyTargetEnvelope[];
+    }
+  >();
+  for (const row of rows) {
+    const key = documentContentKeyBundleCacheKey(
+      row.epoch.documentId,
+      row.epoch.contentKeyEpoch,
+    );
+    if (!wantedKeys.has(key)) continue;
+    let entry = grouped.get(key);
+    if (!entry) {
+      entry = { epoch: row.epoch, targets: [] };
+      grouped.set(key, entry);
+    }
+    if (row.target) entry.targets.push(row.target);
+  }
+  const bundles = new Map<string, StoredDocumentContentKeyBundle>();
+  for (const [key, { epoch, targets }] of grouped) {
+    bundles.set(key, {
+      documentId: epoch.documentId,
+      contentKeyCommitment: epoch.contentKeyCommitment,
+      contentKeyEpoch: epoch.contentKeyEpoch,
+      linkSetManifestHash: epoch.linkSetManifestHash,
+      targetHash: epoch.targetHash,
+      targets: sortTargetEnvelopes(targets),
+    });
+  }
+  return bundles;
 }
 
 async function listDocumentContentKeyTargetRows(

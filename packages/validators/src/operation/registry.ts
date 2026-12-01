@@ -57,7 +57,10 @@ import {
   purgeDocumentOperation,
   unlinkDocumentOperation,
 } from "./documentMutations";
-import { documentSyncOperation } from "./documentSync";
+import {
+  documentSyncOperation,
+  queryDocumentPullsOperation,
+} from "./documentSync";
 import { getHealthOperation } from "./health";
 import {
   getMultipartBlobStageOperation,
@@ -250,6 +253,7 @@ export const protocolOperations: readonly [
   typeof suspendRootIdentityOperation,
   typeof liftRootIdentitySuspensionOperation,
   typeof documentSyncOperation,
+  typeof queryDocumentPullsOperation,
 ] = [
   getContainerReplacementAuthorizationsOperation,
   getHealthOperation,
@@ -353,4 +357,5 @@ export const protocolOperations: readonly [
   suspendRootIdentityOperation,
   liftRootIdentitySuspensionOperation,
   documentSyncOperation,
+  queryDocumentPullsOperation,
 ];

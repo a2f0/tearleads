@@ -5,6 +5,7 @@ import {
   type HttpOperation,
   logoutOperation,
   queryContainerWriterProjectionsOperation,
+  queryDocumentPullsOperation,
   queryDocumentWriterProjectionsOperation,
   verifyOperation,
 } from "@tearleads/validators/operation";
@@ -48,6 +49,7 @@ const verificationLimits = new Map<HttpOperation, MetadataLimit>([
   [queryContainerWriterProjectionsOperation, "writer-projection"],
   [queryDocumentWriterProjectionsOperation, "writer-projection"],
   [documentSyncOperation, "document-sync"],
+  [queryDocumentPullsOperation, "document-sync"],
   [getBlobBytesOperation, "errors"],
   [verifyOperation, "all"],
 ]);
@@ -127,6 +129,7 @@ export function sessionResponseRequest(
   reportFailure: OperationResponseRequestFn["reportFailure"],
   sessionSignal: () => AbortSignal,
   policy?: ApiRequestInstrumentation,
+  clearFailure?: OperationResponseRequestFn["clearFailure"],
 ): OperationResponseRequestFn {
   const optionsFor = (
     options: RequestResultOptions,
@@ -140,5 +143,10 @@ export function sessionResponseRequest(
           return request(...args);
         }
       : request;
-  return Object.assign(send, { optionsFor, reportFailure, sessionSignal });
+  return Object.assign(send, {
+    ...(clearFailure ? { clearFailure } : {}),
+    optionsFor,
+    reportFailure,
+    sessionSignal,
+  });
 }

@@ -1,7 +1,13 @@
 import { expect, test } from "bun:test";
-import { syncFoldersTogether } from "./metadataSyncPool";
+import {
+  METADATA_SYNC_CONCURRENCY,
+  syncFoldersTogether,
+} from "./metadataSyncPool";
 
-const FOLDERS = ["a", "b", "c", "d", "e", "f"];
+const FOLDERS = Array.from(
+  { length: METADATA_SYNC_CONCURRENCY + 2 },
+  (_, index) => `f-${index}`,
+);
 
 /** Syncs that stay in flight until the test settles them. */
 function gate() {
@@ -36,38 +42,50 @@ test("a pass that is no longer current starts no more syncs and waits for those 
     settled = true;
   });
   await turn();
-  expect(started).toEqual(["a", "b", "c", "d"]);
+  expect(started).toEqual(FOLDERS.slice(0, METADATA_SYNC_CONCURRENCY));
 
   current = false;
-  release("a");
+  release("f-0");
   await turn();
-  // Its place is not handed on, and the pass still waits for the other three.
-  expect(started).toHaveLength(4);
+  // Its place is not handed on, and the pass still waits for the remaining workers.
+  expect(started).toHaveLength(METADATA_SYNC_CONCURRENCY);
   expect(settled).toBe(false);
 
-  for (const folder of ["b", "c", "d"]) release(folder);
+  for (const folder of FOLDERS.slice(1, METADATA_SYNC_CONCURRENCY)) {
+    release(folder);
+  }
   await done;
-  expect(started).toHaveLength(4);
+  expect(started).toHaveLength(METADATA_SYNC_CONCURRENCY);
 });
 
 test("the first failure is thrown and a later one is reported, not dropped", async () => {
   const { started, release, sync } = gate();
   const later: unknown[] = [];
+  let heldSlots = 0;
   const done = syncFoldersTogether({
     folders: FOLDERS,
+    holdBatchSlot: () => {
+      heldSlots += 1;
+      return () => {
+        heldSlots -= 1;
+      };
+    },
     isCurrent: () => true,
     onLaterFailure: (error) => later.push(error),
     sync,
   });
   await turn();
-  release("b", new Error("first"));
+  expect(heldSlots).toBe(METADATA_SYNC_CONCURRENCY);
+  release("f-1", new Error("first"));
   await turn();
-  release("d", new Error("second"));
-  release("a");
-  release("c");
+  release("f-3", new Error("second"));
+  for (const folder of FOLDERS.slice(0, METADATA_SYNC_CONCURRENCY)) {
+    if (folder !== "f-1" && folder !== "f-3") release(folder);
+  }
   await expect(done).rejects.toThrow("first");
   expect(later).toEqual([new Error("second")]);
-  expect(started).toHaveLength(4);
+  expect(started).toHaveLength(METADATA_SYNC_CONCURRENCY);
+  expect(heldSlots).toBe(0);
 });
 
 test("fewer folders than workers all sync, and none is an empty pass", async () => {

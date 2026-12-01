@@ -1,10 +1,11 @@
-import {
-  DOCUMENT_SYNC_ERROR_CODES,
-  type DocumentMutationFailureResponse,
-  type DocumentSyncErrorResponse,
-  isDocumentSyncErrorCode,
+import type {
+  DocumentMutationFailureResponse,
+  DocumentSyncErrorResponse,
 } from "@tearleads/validators/response";
-import { DocumentMutationError } from "../../services/documents/documentMutations";
+import {
+  buildDocumentSyncErrorBody,
+  DocumentMutationError,
+} from "../../services/documents/documentMutations";
 
 export function handleDocumentMutationError(error: unknown) {
   if (error instanceof DocumentMutationError) {
@@ -40,29 +41,5 @@ export function documentMutationErrorBody(
 export function documentSyncErrorBody(
   error: ReturnType<typeof handleDocumentMutationError>,
 ): DocumentSyncErrorResponse {
-  const code = isDocumentSyncErrorCode(error.code)
-    ? error.code
-    : DOCUMENT_SYNC_ERROR_CODES.conflict;
-  if (code === DOCUMENT_SYNC_ERROR_CODES.stateStale) {
-    return {
-      code,
-      error: error.error,
-      ...(error.details?.principalHeads
-        ? { principalHeads: [...error.details.principalHeads] }
-        : {}),
-    };
-  }
-  if (
-    code === DOCUMENT_SYNC_ERROR_CODES.peerOwned ||
-    code === DOCUMENT_SYNC_ERROR_CODES.dependencyUncommitted
-  ) {
-    return {
-      code,
-      error: error.error,
-      ...(error.details?.peerFrontiers
-        ? { peerFrontiers: [...error.details.peerFrontiers] }
-        : {}),
-    };
-  }
-  return { ...baselineStageCodeField(error), code, error: error.error };
+  return buildDocumentSyncErrorBody(error);
 }

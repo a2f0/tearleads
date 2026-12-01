@@ -110,6 +110,14 @@ export {
   documentCreateSeedSyncRequest,
 } from "./documentCreateSeed";
 export {
+  type DocumentPullQueryItem,
+  DocumentPullQueryItemSchema,
+  isQueryDocumentPullsRequest,
+  MAX_DOCUMENT_PULL_BATCH_ITEMS,
+  type QueryDocumentPullsRequest,
+  QueryDocumentPullsRequestSchema,
+} from "./documentPullQuery";
+export {
   type CreateOrganizationGroupRequest,
   CreateOrganizationGroupRequestSchema,
   type CreateOrganizationGroupWithPolicyRequest,

@@ -5,6 +5,7 @@ import {
   linkDocumentOperation,
   operationRoutePath,
   purgeDocumentOperation,
+  queryDocumentPullsOperation,
   unlinkDocumentOperation,
 } from "@tearleads/validators/operation";
 import type {
@@ -12,6 +13,7 @@ import type {
   DocumentLinkSetMutationRequest,
   DocumentPurgeRequest,
   DocumentSyncRequest,
+  QueryDocumentPullsRequest,
 } from "@tearleads/validators/request";
 import {
   DOCUMENT_NOT_FOUND_ERROR_CODE,
@@ -23,6 +25,7 @@ import {
   type DocumentPurgeResponse,
   type DocumentSyncErrorResponse,
   type DocumentSyncResponse,
+  type QueryDocumentPullsResponse,
 } from "@tearleads/validators/response";
 import { MAX_DOCUMENT_SYNC_REQUEST_BYTES } from "@tearleads/validators/util";
 import type { Context, MiddlewareHandler } from "hono";
@@ -34,6 +37,7 @@ import {
   getDocumentPurgeProof,
   mutateDocumentLinkSet,
   purgeDocument,
+  queryDocumentPulls,
   syncDocument,
 } from "../../services/documents/documentMutations";
 import type { ApiServiceRuntime } from "../../services/runtime";
@@ -333,6 +337,28 @@ async function respondWithDocumentPurgeProof(
   }
 }
 
+async function respondWithQueryDocumentPulls(
+  c: DocumentRouteContext,
+  input: {
+    readonly request: QueryDocumentPullsRequest;
+    readonly runtime: ApiServiceRuntime;
+  },
+) {
+  const session = c.get("session");
+  try {
+    return c.json<QueryDocumentPullsResponse>(
+      await queryDocumentPulls(input.runtime, {
+        fingerprint: session.fingerprint,
+        request: input.request,
+        userId: session.userId,
+      }),
+    );
+  } catch (error) {
+    const result = handleDocumentMutationError(error);
+    return c.json({ error: result.error }, result.status === 503 ? 503 : 400);
+  }
+}
+
 function registerDocumentPurgeRoutes(
   route: Hono<SessionEnv>,
   input: DocumentMutationsRouteDeps,
@@ -414,6 +440,22 @@ export function createDocumentMutationsRoute({
         documentId: c.req.valid("param").documentId,
         eventType: "document.unlink",
         publish,
+        request: c.req.valid("json"),
+        runtime,
+      }),
+  );
+
+  route.on(
+    queryDocumentPullsOperation.method,
+    operationRoutePath(queryDocumentPullsOperation),
+    requireAuth,
+    requestBodyLimit({
+      maxBytes: MAX_DOCUMENT_SYNC_REQUEST_BYTES,
+      onTooLarge: (c) => c.json({ error: "Request body too large" }, 413),
+    }),
+    jsonRequestValidator(queryDocumentPullsOperation.body),
+    (c) =>
+      respondWithQueryDocumentPulls(c, {
         request: c.req.valid("json"),
         runtime,
       }),

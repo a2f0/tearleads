@@ -183,6 +183,9 @@ export {
   documentSyncOperation,
   isDocumentSyncOperationRequest,
   isDocumentSyncOperationResponse,
+  isQueryDocumentPullsOperationRequest,
+  isQueryDocumentPullsOperationResponse,
+  queryDocumentPullsOperation,
 } from "./documentSync";
 export {
   operationRequestHeaderNames,

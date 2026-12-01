@@ -70,21 +70,42 @@ function expectSeededFirstSyncs(
   expect(typeof commitLsn).toBe(
     position === "position" ? "string" : "undefined",
   );
-  const firstSyncs = seededDocumentIds(response).flatMap((documentId) => {
-    const sync = requests.find((request) =>
-      requestPath(request.url).endsWith(`/documents/${documentId}/sync`),
-    );
-    return sync ? [sync] : [];
+  const firstSyncMinLsns = seededDocumentIds(response).flatMap((documentId) => {
+    for (const request of requests) {
+      const path = requestPath(request.url);
+      if (path.endsWith(`/documents/${documentId}/sync`)) {
+        return [
+          Reflect.get(
+            Object(JSON.parse(request.requestBody ?? "{}")),
+            "minLsn",
+          ),
+        ];
+      }
+      if (path.endsWith("/documents/pulls/query")) {
+        const items = Reflect.get(
+          Object(JSON.parse(request.requestBody ?? "{}")),
+          "items",
+        );
+        const match = Array.isArray(items)
+          ? items.find(
+              (entry) =>
+                Reflect.get(Object(entry), "documentId") === documentId,
+            )
+          : undefined;
+        if (match !== undefined) {
+          return [Reflect.get(Object(match), "minLsn")];
+        }
+      }
+    }
+    return [];
   });
   if (position === "position") {
-    expect(firstSyncs).toHaveLength(0);
+    expect(firstSyncMinLsns).toHaveLength(0);
     return;
   }
-  expect(firstSyncs.length).toBeGreaterThan(0);
-  for (const sync of firstSyncs) {
-    expect(
-      Reflect.get(Object(JSON.parse(sync.requestBody ?? "{}")), "minLsn"),
-    ).toBe(commitLsn);
+  expect(firstSyncMinLsns.length).toBeGreaterThan(0);
+  for (const minLsn of firstSyncMinLsns) {
+    expect(minLsn).toBe(commitLsn);
   }
 }
 
