@@ -1,9 +1,10 @@
+import { KEYBOARD_PANE_HOST_ATTR } from "@tearleads/windowing";
 import { type RefObject, useEffect, useEffectEvent } from "react";
 import { focusSearchQueryInput } from "../../shared/search/focusSearchQueryInput";
 import { isFocusInExplorerPopup } from "../shared/explorerPopupFocus";
 
 // A window, or the routed shell's pane: whatever holds one app's focus.
-const PANE_HOST_SELECTOR = '[data-keyboard-pane-host="true"]';
+const PANE_HOST_SELECTOR = `[${KEYBOARD_PANE_HOST_ATTR}="true"]`;
 
 // A new window stays hidden until it is laid out, a frame or two after it
 // mounts. Past this, a window that never took focus is not the front one.

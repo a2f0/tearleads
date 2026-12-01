@@ -153,12 +153,14 @@ test("leaving the first folder before its search box took focus settles the requ
 });
 
 test("an Explorer that opens on anything but a folder never focuses a later folder's search", () => {
-  const document = transitionExplorerAutoFocus(
+  const openedOnDocument = transitionExplorerAutoFocus(
     OPENING_EXPLORER_AUTO_FOCUS_STATE,
     route(false, "home"),
   );
-  expect(document).toEqual({ status: "idle" });
-  expect(transitionExplorerAutoFocus(document, route(true, "home"))).toEqual({
+  expect(openedOnDocument).toEqual({ status: "idle" });
+  expect(
+    transitionExplorerAutoFocus(openedOnDocument, route(true, "home")),
+  ).toEqual({
     status: "idle",
   });
 
