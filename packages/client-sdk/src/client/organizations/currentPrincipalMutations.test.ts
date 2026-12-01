@@ -153,15 +153,15 @@ test("built-in current mutation adds then removes an Admin with only paged reads
       history.memberPolicy.currentState.stateHash,
       history.memberPolicy.currentState.stateHash,
     ]);
-    // The selected group and Members each discover the directory once. The
-    // admission and enrollment steps share that same verified Members context.
+    // The selected group, Members admission, and enrollment share one directory
+    // discovery per mutation lease.
     expect(
       f.requests.filter(
         (request) =>
           request.principalId === history.organizationId &&
           request.afterVersion === 0,
       ),
-    ).toHaveLength(2);
+    ).toHaveLength(1);
     expect(
       f.policies.get(history.memberPolicy.currentState.principalId)
         ?.currentProjection,

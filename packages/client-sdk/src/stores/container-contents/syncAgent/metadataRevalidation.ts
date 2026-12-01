@@ -4,12 +4,12 @@
  * A clean metadata document skips its read until a hint names it, and hints
  * are lost while this client is offline or not yet subscribed. Hydration owes a
  * read when a listing shows the container changed since this client recorded
- * it. The owed read joins the in-memory needs-sync queue first, so a pass
- * already reading the document sees the sequence move and keeps it, and is
- * then written down, before hydration advances the timestamps and the lane
- * watermark that revealed it. A store's first sync pass reloads what is still
- * owed. Each request carries a revision; a read settles only the revision it
- * saw before its request, so a newer request from another tab survives.
+ * it. Uncounted hints and startup restores bump the in-memory signal sequence;
+ * counted listing debts queue the document and write `advertisedUpdateCount`
+ * before hydration advances the timestamps and the lane watermark that
+ * revealed it. A completed read re-reads the durable debt after saving its
+ * cursor and settles only when no newer uncounted signal arrived and its
+ * cursor covers `advertisedUpdateCount`.
  */
 
 import type {
@@ -19,16 +19,23 @@ import type {
 import { coversMetadataUpdateCount } from "../../../workflows/container-contents/metadata/metadataSyncVerdicts";
 import type { SyncedContainerMetadataState } from "../../../workflows/container-contents/metadata/metadataTypes";
 import type { ContainerState } from "../../../workflows/container-contents/remoteHydration";
-import { bumpMetadataSyncSeq } from "./metadataSyncSignal";
+import {
+  bumpMetadataSyncSeq,
+  clearMetadataSyncQueueIfUnchanged,
+  readMetadataSyncSeq,
+} from "./metadataSyncSignal";
 import type { ContainerContentsStoreSyncState } from "./syncAgentTypes";
 
 type MetadataRevalidationState = Pick<
   ContainerContentsStoreSyncState,
   | "containersById"
+  | "lifecycleGeneration"
   | "metadataDocumentIdsNeedingSync"
+  | "metadataListingDebtSeqById"
   | "metadataSyncSignalSeqById"
   | "persistence"
   | "runtime"
+  | "syncLane"
 >;
 
 function queueMetadataRead(
@@ -47,11 +54,22 @@ export async function oweContainerMetadataRead(
     readonly documentId: string;
   },
 ): Promise<void> {
-  queueMetadataRead(state, request.documentId);
+  const lifecycleGeneration = state.lifecycleGeneration;
+  state.metadataDocumentIdsNeedingSync.add(request.documentId);
+  bumpMetadataSyncSeq(state.metadataListingDebtSeqById, request.documentId);
   await state.persistence.requestContainerMetadataRevalidation(
     state.runtime.infra.execSql,
     request,
   );
+  if (state.lifecycleGeneration !== lifecycleGeneration) return;
+  const clearedWhilePersisting = !state.metadataDocumentIdsNeedingSync.has(
+    request.documentId,
+  );
+  state.metadataDocumentIdsNeedingSync.add(request.documentId);
+  bumpMetadataSyncSeq(state.metadataListingDebtSeqById, request.documentId);
+  if (clearedWhilePersisting) {
+    state.syncLane?.requestSync();
+  }
 }
 
 /**
@@ -100,11 +118,15 @@ export async function restoreOwedContainerMetadataReads(
   return restored;
 }
 
-/** The durable request a read is about to answer, read before its request. */
+/** The durable debt for `documentId`, or `null` when none is owed. */
 export async function findOwedContainerMetadataRead(
   state: MetadataRevalidationState,
-  input: { readonly documentId: string; readonly execSql: ExecSql },
+  input: {
+    readonly documentId: string | null | undefined;
+    readonly execSql: ExecSql;
+  },
 ): Promise<ContainerMetadataRevalidation | null> {
+  if (typeof input.documentId !== "string") return null;
   const owed = await state.persistence.listContainerMetadataRevalidations(
     input.execSql,
   );
@@ -143,11 +165,9 @@ export async function keptContainerMetadataSignals(input: {
   containerState: ContainerState;
   execSql: ExecSql;
   owedRead: ContainerMetadataRevalidation | null;
+  owedReadBefore?: ContainerMetadataRevalidation | null | undefined;
   synced: SyncedContainerMetadataState;
 }): Promise<{ followUp: boolean; keep: boolean }> {
-  const followUp =
-    input.synced.resumedEarlierPull === true ||
-    isSupersededMetadataSync(input.synced);
   const behindListing =
     input.owedRead !== null &&
     !(await coversAdvertisedMetadataUpdates(
@@ -155,6 +175,16 @@ export async function keptContainerMetadataSignals(input: {
       input.containerState,
       input.owedRead,
     ));
+  const owedDuringRead =
+    behindListing &&
+    (input.owedReadBefore == null ||
+      (input.owedRead !== null &&
+        input.owedRead.advertisedUpdateCount >
+          input.owedReadBefore.advertisedUpdateCount));
+  const followUp =
+    input.synced.resumedEarlierPull === true ||
+    isSupersededMetadataSync(input.synced) ||
+    owedDuringRead;
   return { followUp, keep: followUp || behindListing };
 }
 
@@ -171,4 +201,99 @@ function isSupersededMetadataSync(
     synced.pullContinuationSuperseded === true ||
     synced.syncIdentitySuperseded === true
   );
+}
+
+export function isMetadataQueuedForRead(
+  state: Pick<
+    ContainerContentsStoreSyncState,
+    "metadataDocumentIdsNeedingSync"
+  >,
+  documentId: string | null | undefined,
+): boolean {
+  return (
+    typeof documentId === "string" &&
+    state.metadataDocumentIdsNeedingSync.has(documentId)
+  );
+}
+
+export function snapshotConsumedMetadataDebtSeq(
+  state: Pick<ContainerContentsStoreSyncState, "metadataListingDebtSeqById">,
+  documentIds: ReadonlyArray<string | null | undefined>,
+): Map<string, number> {
+  const consumedDebtSeqById = new Map<string, number>();
+  for (const id of new Set(documentIds)) {
+    if (typeof id === "string") {
+      consumedDebtSeqById.set(
+        id,
+        readMetadataSyncSeq(state.metadataListingDebtSeqById, id),
+      );
+    }
+  }
+  return consumedDebtSeqById;
+}
+
+export function shouldScheduleMetadataFollowUp(input: {
+  debtQueuedAfterCheck: boolean;
+  documentId: string | null | undefined;
+  followUp: boolean;
+  shouldRequestFollowupSync: boolean | undefined;
+  state: Pick<
+    ContainerContentsStoreSyncState,
+    "metadataDocumentIdsNeedingSync"
+  >;
+}): boolean {
+  if (input.shouldRequestFollowupSync) return true;
+  return (
+    (input.followUp || input.debtQueuedAfterCheck) &&
+    isMetadataQueuedForRead(input.state, input.documentId)
+  );
+}
+
+/**
+ * Clears the signals a completed metadata sync consumed and settles the read a
+ * listing owed: the sync pulled every update this client lacked, unless a
+ * newer signal queued the document again. A pass that keeps its signals
+ * settles nothing. Returns `stillCurrent: false` once the pass is no longer
+ * current, before touching a replacement store's queue.
+ */
+export async function settleConsumedMetadataSignals(input: {
+  consumedDebtSeqById: ReadonlyMap<string, number>;
+  consumedSeqById: ReadonlyMap<string, number>;
+  documentIds: ReadonlyArray<string | null | undefined>;
+  isCurrent: () => boolean;
+  keepsSignals: boolean;
+  owedRead: ContainerMetadataRevalidation | null;
+  readExecSql: ExecSql;
+  state: MetadataRevalidationState;
+}): Promise<{ debtQueuedAfterCheck: boolean; stillCurrent: boolean }> {
+  if (input.keepsSignals) {
+    return { debtQueuedAfterCheck: false, stillCurrent: true };
+  }
+  let debtQueuedAfterCheck = false;
+  for (const id of new Set(input.documentIds)) {
+    if (typeof id !== "string") continue;
+    if (!input.isCurrent()) {
+      return { debtQueuedAfterCheck, stillCurrent: false };
+    }
+    const debtUnchanged =
+      readMetadataSyncSeq(input.state.metadataListingDebtSeqById, id) ===
+      (input.consumedDebtSeqById.get(id) ?? 0);
+    if (!debtUnchanged) {
+      debtQueuedAfterCheck = true;
+      continue;
+    }
+    clearMetadataSyncQueueIfUnchanged({
+      consumedSeqById: input.consumedSeqById,
+      id,
+      needingSync: input.state.metadataDocumentIdsNeedingSync,
+      seqById: input.state.metadataSyncSignalSeqById,
+    });
+  }
+  if (input.owedRead && !debtQueuedAfterCheck) {
+    await settleOwedContainerMetadataRead(input.state, {
+      execSql: input.readExecSql,
+      revalidation: input.owedRead,
+    });
+  }
+  return { debtQueuedAfterCheck, stillCurrent: input.isCurrent() };
 }

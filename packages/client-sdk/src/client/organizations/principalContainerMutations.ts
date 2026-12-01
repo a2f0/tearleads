@@ -7,6 +7,7 @@ import {
   preparePrincipalContainerRematerializationBatch,
 } from "../../workflows/containers/rematerialization";
 import { resolveDocumentCreateAuthor } from "../../workflows/documents";
+import type { PrincipalPolicyOperation } from "../../workflows/principals/principalPolicyService";
 
 import type { InternalWorkflowRuntimeInput } from "../runtime/workflowRuntime";
 
@@ -15,6 +16,7 @@ export async function preparePrincipalContainerMutations(input: {
   readonly currentPolicy: Pick<PrincipalPolicyBundleResponse, "currentGrants">;
   readonly groupId: string;
   readonly nextPolicy: PrincipalPolicyCurrentEvidence;
+  readonly policyOperation?: PrincipalPolicyOperation | undefined;
   readonly resolveAuthoredPolicyReferences?:
     | CurrentPolicyReferenceResolver
     | undefined;
@@ -53,6 +55,8 @@ export async function preparePrincipalContainerMutations(input: {
     resolveTrustedUserIdentity: input.runtime.resolveTrustedUserIdentity,
     targetSecretKey,
     warmReferencedPrincipalPolicies:
-      input.runtime.principalPolicies.createWarmer(),
+      input.runtime.principalPolicies.createWarmer({
+        operation: input.policyOperation,
+      }),
   });
 }

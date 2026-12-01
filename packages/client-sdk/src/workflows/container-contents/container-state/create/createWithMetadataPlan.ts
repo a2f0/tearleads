@@ -11,6 +11,7 @@ import {
   buildMaterializedDocumentCreatePlan,
   type resolveDocumentCreateAuthor,
 } from "../../../documents";
+import type { PrincipalPolicyOperation } from "../../../principals/principalPolicyService";
 import { readContainerWriterProjection } from "../projectionCache";
 import type { ContainerWorkflowRuntime } from "../types";
 
@@ -27,6 +28,7 @@ export interface ContainerWithMetadataPlanInput {
   readonly metadataSignedAt: string;
   readonly parentProjection: ContainerWriterProjectionResponse;
   readonly parentSecretKey: Uint8Array;
+  readonly policyOperation?: PrincipalPolicyOperation | undefined;
   readonly resolveProjectionUserKey: ProjectionUserKeyResolver;
   readonly runtime: ContainerWorkflowRuntime;
   readonly systemSlot?: ContainerSystemSlot | null | undefined;
@@ -58,7 +60,9 @@ async function buildPlans(input: ContainerWithMetadataPlanInput) {
     signedAt: input.containerSignedAt,
     stillCurrent: input.stillCurrent,
     warmReferencedPrincipalPolicies:
-      input.runtime.principalPolicies.createWarmer(),
+      input.runtime.principalPolicies.createWarmer({
+        operation: input.policyOperation,
+      }),
   });
   const childProjection = childContainerWriterProjectionFromCreatePlan({
     materializedPlan: containerPlan,

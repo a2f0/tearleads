@@ -69,6 +69,7 @@ test("database loss reset clears accepted-echo suppression state", () => {
   state.initialized = true;
   state.locallyAcceptedMetadataUpdateIds.add("update-1");
   state.metadataDocumentIdsNeedingSync.add("metadata-doc-1");
+  state.metadataListingDebtSeqById.set("metadata-doc-1", 2);
   state.metadataSyncSignalSeqById.set("metadata-doc-1", 3);
 
   updateContainerContentsStoreRuntime(
@@ -82,6 +83,7 @@ test("database loss reset clears accepted-echo suppression state", () => {
   expect(state.initialized).toBe(false);
   expect(state.locallyAcceptedMetadataUpdateIds.size).toBe(0);
   expect(state.metadataDocumentIdsNeedingSync.size).toBe(0);
+  expect(state.metadataListingDebtSeqById.size).toBe(0);
   expect(state.metadataSyncSignalSeqById.size).toBe(0);
 });
 

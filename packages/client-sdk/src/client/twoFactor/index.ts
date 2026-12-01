@@ -46,6 +46,7 @@ function dataOrThrow<T>(result: RequestResult<T>): T {
 function createTwoFactorStatusStore(session: TwoFactorSession) {
   let current: TwoFactorStatus | null = null;
   let token = session.snapshot.authToken;
+  let generation = 0;
   const listeners = new Set<() => void>();
   const publish = (next: TwoFactorStatus | null) => {
     current = next;
@@ -54,9 +55,13 @@ function createTwoFactorStatusStore(session: TwoFactorSession) {
   session.subscribe(() => {
     if (session.snapshot.authToken === token) return;
     token = session.snapshot.authToken;
+    generation += 1;
     if (current !== null) publish(null);
   });
   return {
+    get generation() {
+      return generation;
+    },
     get snapshot() {
       return current;
     },
@@ -66,14 +71,31 @@ function createTwoFactorStatusStore(session: TwoFactorSession) {
         listeners.delete(listener);
       };
     },
-    /** Runs `work` and publishes its status if the token did not change. */
-    async track<T>(
+    /** Runs a status read and publishes only if no token change or mutation intervened. */
+    async trackRead(
+      work: () => Promise<TwoFactorStatus>,
+    ): Promise<TwoFactorStatus> {
+      const startedGeneration = generation;
+      const startedWith = session.snapshot.authToken;
+      const value = await work();
+      if (
+        generation === startedGeneration &&
+        session.snapshot.authToken === startedWith
+      ) {
+        publish(value);
+      }
+      return value;
+    },
+    /** Runs a mutation, invalidating in-flight status reads before and after commit. */
+    async trackMutation<T>(
       work: () => Promise<T>,
       next: (value: T, previous: TwoFactorStatus | null) => TwoFactorStatus,
     ): Promise<T> {
       const startedWith = session.snapshot.authToken;
+      generation += 1;
       const value = await work();
       if (session.snapshot.authToken === startedWith) {
+        generation += 1;
         publish(next(value, current));
       }
       return value;
@@ -92,16 +114,41 @@ export function createTwoFactor(
   hooks: { readonly onSessionVerified: () => void },
 ): TwoFactor {
   const store = createTwoFactorStatusStore(session);
+  let inFlightStatus: {
+    readonly generation: number;
+    readonly promise: Promise<TwoFactorStatus>;
+    readonly token: string | null;
+  } | null = null;
   return {
     get snapshot() {
       return store.snapshot;
     },
     subscribe: store.subscribe,
-    async status(): Promise<TwoFactorStatus> {
-      return store.track(
-        async () => dataOrThrow(await api.getTwoFactorStatusResult()),
-        (status) => status,
-      );
+    status(): Promise<TwoFactorStatus> {
+      const currentToken = session.snapshot.authToken;
+      const currentGeneration = store.generation;
+      if (
+        inFlightStatus &&
+        inFlightStatus.token === currentToken &&
+        inFlightStatus.generation === currentGeneration
+      ) {
+        return inFlightStatus.promise;
+      }
+      const promise = store
+        .trackRead(async () =>
+          dataOrThrow(await api.getTwoFactorStatusResult()),
+        )
+        .finally(() => {
+          if (inFlightStatus?.promise === promise) {
+            inFlightStatus = null;
+          }
+        });
+      inFlightStatus = {
+        generation: currentGeneration,
+        promise,
+        token: currentToken,
+      };
+      return promise;
     },
     async beginSetup(): Promise<TwoFactorSetup> {
       return dataOrThrow(await api.beginTwoFactorSetupResult());
@@ -109,7 +156,7 @@ export function createTwoFactor(
     async enable(code, options = {}) {
       const stillSignedIn = session.captureSignIn();
       const startedWith = session.snapshot.authToken;
-      const enabled = await store.track(
+      const enabled = await store.trackMutation(
         async () =>
           dataOrThrow(
             await api.enableTwoFactorResult({
@@ -135,7 +182,7 @@ export function createTwoFactor(
     async disable(answer: TwoFactorAnswer) {
       const stillSignedIn = session.captureSignIn();
       // The server signs this session out too; its renewal starts afresh.
-      await store.track(
+      await store.trackMutation(
         async () =>
           dataOrThrow(await api.disableTwoFactorResult({ ...answer })),
         (status) => status,
@@ -145,7 +192,7 @@ export function createTwoFactor(
       }
     },
     async regenerateRecoveryCodes(answer: TwoFactorAnswer) {
-      const replaced = await store.track(
+      const replaced = await store.trackMutation(
         async () =>
           dataOrThrow(
             await api.regenerateTwoFactorRecoveryCodesResult({ ...answer }),

@@ -198,17 +198,18 @@ BeginListing ==
   /\ UNCHANGED <<remoteVer, voids, watermark, boundVars, up, connected,
                  owedMem, owedDurable, seq, clientVars, readVars>>
 
-\* oweContainerMetadataRead: memory first, then container_metadata_revalidations,
-\* whose upsert keeps the larger advertised count.
+(* OweListedRead: memory first, then container_metadata_revalidations,
+ * whose upsert keeps the larger advertised count without bumping seq:
+ * FinishRead checks the current owedVer directly against its saved cursor. *)
 OweListedRead ==
   /\ up /\ listing /\ listBehind /\ ~listOwed
   /\ OweBeforeWatermark \/ listPassed
-  /\ owedMem' = TRUE /\ seq' = seq + 1 /\ owedDurable' = TRUE
+  /\ owedMem' = TRUE /\ owedDurable' = TRUE
   /\ owedVer' = IF listedVer > owedVer THEN listedVer ELSE owedVer
   /\ listOwed' = TRUE
   /\ UNCHANGED <<remoteVer, voids, watermark, boundVars, up, connected,
                  relistDue, listing, listedOrder, listedVer, listBehind,
-                 listPassed, localVer, cursorVer, readVars>>
+                 listPassed, seq, localVer, cursorVer, readVars>>
 
 \* The page's watermark is saved after its rows are applied.
 AdvanceWatermark ==

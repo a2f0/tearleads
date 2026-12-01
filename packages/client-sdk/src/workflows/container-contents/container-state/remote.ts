@@ -75,6 +75,9 @@ export async function createRemoteContainer(input: {
   >[0]["metadataSeedUpdate"];
   parentContainerId: string;
   parentProjection?: ContainerWriterProjectionResponse | undefined;
+  policyOperation?: Parameters<
+    typeof createRemoteContainerWithMetadataDocument
+  >[0]["policyOperation"];
   resolveProjectionUserKey: ProjectionUserKeyResolver;
   runtime: ContainerWorkflowRuntime;
   stillCurrent?: (() => boolean) | undefined;

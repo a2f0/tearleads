@@ -49,8 +49,9 @@ function seededDocumentIds(response: unknown): string[] {
 }
 
 /**
- * A seeded document's first read sends registration's commit position. An
- * additional organization reports none, so its seeded first reads send none.
+ * Provisioned documents need no sync read during personal bootstrap; an
+ * additional organization opened in Org Manager reads the roster profile with
+ * no registration commit position.
  */
 function expectSeededFirstSyncs(
   requests: readonly ProxiedApiRequest[],
@@ -75,6 +76,10 @@ function expectSeededFirstSyncs(
     );
     return sync ? [sync] : [];
   });
+  if (position === "position") {
+    expect(firstSyncs).toHaveLength(0);
+    return;
+  }
   expect(firstSyncs.length).toBeGreaterThan(0);
   for (const sync of firstSyncs) {
     expect(

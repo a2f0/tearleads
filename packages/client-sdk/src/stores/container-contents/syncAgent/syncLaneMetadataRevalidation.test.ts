@@ -72,6 +72,10 @@ async function owedFolder(input: {
   processedUpdateCount?: number;
   /** An older pull cursor appears only once the read is under way. */
   continuationInstalledDuringRead?: boolean;
+  /** A listing owes this update count while the metadata read is in flight. */
+  owedDuringReadUpdateCount?: number;
+  /** Whether the folder starts with an owed read before the pass begins. */
+  initiallyOwed?: boolean;
   resetDuringSettle?: boolean;
   resumesEarlierPull: boolean;
   superseded?: boolean;
@@ -115,10 +119,14 @@ async function owedFolder(input: {
   updateContainerContentsSnapshot(state);
   const followups = mock(() => {});
   state.syncLane = { requestSync: followups } as never;
-  await oweContainerMetadataRead(state, {
-    advertisedUpdateCount: input.advertisedUpdateCount ?? 0,
-    documentId: documentId,
-  });
+  if (input.initiallyOwed !== false) {
+    await oweContainerMetadataRead(state, {
+      advertisedUpdateCount: input.advertisedUpdateCount ?? 0,
+      documentId: documentId,
+    });
+  } else {
+    state.metadataDocumentIdsNeedingSync.add(documentId);
+  }
 
   const reads: { forced: boolean; resumed: boolean }[] = [];
   const syncContainerMetadata = mock(
@@ -127,6 +135,12 @@ async function owedFolder(input: {
         folder.record.pullContinuation != null ||
         (input.continuationInstalledDuringRead === true && reads.length === 0);
       reads.push({ forced: sync.forceReadSync === true, resumed });
+      if (input.owedDuringReadUpdateCount !== undefined && reads.length === 1) {
+        await oweContainerMetadataRead(state, {
+          advertisedUpdateCount: input.owedDuringReadUpdateCount,
+          documentId,
+        });
+      }
       // This pass reads the earlier pull's last page.
       delete folder.record.pullContinuation;
       if (input.processedUpdateCount !== undefined) {
@@ -282,5 +296,127 @@ test("a read that does not reach the advertised count keeps the debt without a l
     expect(folder.followups).not.toHaveBeenCalled();
   } finally {
     folder.close();
+  }
+});
+
+test("an in-flight read that already covers a concurrent listing debt settles in one pass", async () => {
+  const folder = await owedFolder({
+    initiallyOwed: false,
+    owedDuringReadUpdateCount: 2,
+    processedUpdateCount: 2,
+    resumesEarlierPull: false,
+  });
+  try {
+    await folder.runPass();
+    expect(folder.reads).toEqual([{ forced: true, resumed: false }]);
+    expect(await folder.owed()).toEqual({ durable: [], queued: false });
+    expect(folder.followups).not.toHaveBeenCalled();
+  } finally {
+    folder.close();
+  }
+});
+
+test("an older in-flight read behind a concurrent listing debt keeps the debt and requests one follow-up", async () => {
+  const folder = await owedFolder({
+    initiallyOwed: false,
+    owedDuringReadUpdateCount: 3,
+    processedUpdateCount: 2,
+    resumesEarlierPull: false,
+  });
+  try {
+    await folder.runPass();
+    expect(await folder.owed()).toEqual({
+      durable: ["metadata-folder"],
+      queued: true,
+    });
+    expect(folder.followups).toHaveBeenCalledTimes(1);
+  } finally {
+    folder.close();
+  }
+});
+
+test("a listing debt queued after the post-read debt check stays queued and requests a follow-up", async () => {
+  const database = await createTestExecSql(
+    `sync-lane-metadata-post-check-${crypto.randomUUID()}`,
+  );
+  try {
+    let listCalls = 0;
+    const persistence: ContainerContentsPersistence = {
+      ...defaultContainerContentsPersistence,
+      listContainerMetadataRevalidations: async (execSql) => {
+        listCalls += 1;
+        const rows =
+          await defaultContainerContentsPersistence.listContainerMetadataRevalidations(
+            execSql,
+          );
+        // Simulate a new listing debt arriving right after the post-pull debt
+        // lookup returns (call 1 = restore, call 2 = owedReadBefore, call 3 = post-pull).
+        if (listCalls === 3) {
+          await oweContainerMetadataRead(state, {
+            advertisedUpdateCount: 4,
+            documentId: "metadata-folder",
+          });
+        }
+        return rows;
+      },
+      listPendingCreateIntents: async () => [],
+      listUnsyncedMoveIntents: async () => [],
+    };
+    const runtime = createContainerContentsTestRuntime({
+      domainScope: createDomainScope(),
+      encapsulationKeyPair: generateKemSeedAndKeyPair(),
+      execSql: database.execSql,
+      organizationId: "org-1",
+    });
+    const state = createContainerContentsStoreState(runtime, persistence);
+    const folder = createTestContainerState({
+      id: "folder",
+      organizationId: "org-1",
+      parentId: null,
+    });
+    state.containersById.set("folder", folder);
+    state.documentStoresNeedPriming = false;
+    updateContainerContentsSnapshot(state);
+    const followups = mock(() => {});
+    state.syncLane = { requestSync: followups } as never;
+    await oweContainerMetadataRead(state, {
+      advertisedUpdateCount: 2,
+      documentId: "metadata-folder",
+    });
+
+    await runContainerContentsStoreSyncIteration({
+      host: {
+        persistContainerState: async () => ({ status: "missing" }),
+        updateSnapshot: () => updateContainerContentsSnapshot(state),
+      },
+      policyOperation: createPrincipalPolicyOperation(),
+      reconcileRestoredAccess: async () => {},
+      requestRemoteReconciliation: () => {},
+      state,
+      syncContainerMetadata: (async () => {
+        await recordMetadataCursor(database.execSql, folder, {
+          documentId: "metadata-folder",
+          updateCount: 2,
+        });
+        return synced(folder);
+      }) as never,
+    });
+
+    expect(
+      (
+        await defaultContainerContentsPersistence.listContainerMetadataRevalidations(
+          database.execSql,
+        )
+      ).map(({ advertisedUpdateCount, documentId }) => ({
+        advertisedUpdateCount,
+        documentId,
+      })),
+    ).toEqual([{ advertisedUpdateCount: 4, documentId: "metadata-folder" }]);
+    expect(state.metadataDocumentIdsNeedingSync.has("metadata-folder")).toBe(
+      true,
+    );
+    expect(followups).toHaveBeenCalledTimes(1);
+  } finally {
+    database.close();
   }
 });

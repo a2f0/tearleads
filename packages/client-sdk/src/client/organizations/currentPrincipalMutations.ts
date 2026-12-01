@@ -79,6 +79,7 @@ export function createCurrentPrincipalMutation(
               nextPolicy,
               groupId: selected.currentPolicy.currentState.principalId,
               organizationId: input.organizationId,
+              policyOperation: selected.policyOperation,
               runtime: input.runtime,
               stillCurrent: selected.stillCurrent,
               recitationStillCurrent: input.stillCurrent,

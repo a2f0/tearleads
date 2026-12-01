@@ -166,18 +166,20 @@ test("a tampered held history prefix never verifies and falls back online", asyn
     expect(recovered.history.currentEntry.state).toEqual(
       history.bundle.currentState,
     );
+    const hash = history.bundle.currentState.stateHash;
     expect(f.requests).toEqual([0, 32, 64]);
-    expect(f.knownHashes).toEqual([null, null, null]);
+    expect(f.knownHashes).toEqual([null, hash, hash]);
   } finally {
     f.close();
   }
 });
 
-test("a device without the head names none", async () => {
+test("a device without the head names none on the first page and reuses the served head on continuations", async () => {
   const f = await createPublicHistoryFixture(history);
   try {
     await recoverPublicPrincipalHistory(f.options);
-    expect(f.knownHashes).toEqual([null, null, null]);
+    const hash = history.bundle.currentState.stateHash;
+    expect(f.knownHashes).toEqual([null, hash, hash]);
   } finally {
     f.close();
   }

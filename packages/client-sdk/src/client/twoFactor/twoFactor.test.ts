@@ -105,6 +105,90 @@ test("a new session token forgets the standing", async () => {
   expect(twoFactor.snapshot).toBeNull();
 });
 
+test("coalesces concurrent status reads per session token", async () => {
+  const session = fakeSession("token-1");
+  let calls = 0;
+  let answer: (result: RequestResult<TwoFactorStatus>) => void = () => {};
+  const twoFactor = createTwoFactor(
+    fakeApi(
+      () =>
+        new Promise((resolve) => {
+          calls += 1;
+          answer = resolve;
+        }),
+    ),
+    session,
+    { onSessionVerified: () => {} },
+  );
+
+  const first = twoFactor.status();
+  const second = twoFactor.status();
+  expect(calls).toBe(1);
+  answer(ok(UNVERIFIED));
+  expect(await Promise.all([first, second])).toEqual([UNVERIFIED, UNVERIFIED]);
+
+  // A subsequent call after settlement issues a fresh read.
+  const third = twoFactor.status();
+  expect(calls).toBe(2);
+  session.signIn("token-2");
+  // A call under a new token never joins the old token's in-flight request.
+  const fourth = twoFactor.status();
+  expect(calls).toBe(3);
+  answer(ok(UNVERIFIED));
+  await fourth;
+  void third.catch(() => undefined);
+});
+
+test("a mutation during an in-flight status read detaches coalescing and preserves post-mutation snapshot", async () => {
+  const session = fakeSession("token-1");
+  let calls = 0;
+  const answers: Array<(result: RequestResult<TwoFactorStatus>) => void> = [];
+  const hookStatuses: Promise<TwoFactorStatus>[] = [];
+  const twoFactor = createTwoFactor(
+    fakeApi(
+      () =>
+        new Promise((resolve) => {
+          calls += 1;
+          answers.push(resolve);
+        }),
+    ),
+    session,
+    {
+      onSessionVerified: () => {
+        hookStatuses.push(twoFactor.status());
+      },
+    },
+  );
+
+  // Start a pre-mutation status read that remains in flight.
+  const preMutationStatus = twoFactor.status();
+  expect(calls).toBe(1);
+
+  // Enable 2FA under the same session token while preMutationStatus is in flight.
+  await twoFactor.enable("123456");
+  expect(twoFactor.snapshot?.enabled).toBe(true);
+  // Listener inside onSessionVerified must NOT coalesce onto preMutationStatus.
+  expect(calls).toBe(2);
+
+  // Resolve the stale pre-mutation status read with UNVERIFIED; it must NOT
+  // overwrite the post-mutation snapshot!
+  answers[0]?.(ok(UNVERIFIED));
+  expect(await preMutationStatus).toEqual(UNVERIFIED);
+  expect(twoFactor.snapshot?.enabled).toBe(true);
+
+  const verifiedStatus: TwoFactorStatus = {
+    enabled: true,
+    recoveryCodesRemaining: 2,
+    requiredByOrganizationIds: [],
+    sessionVerified: true,
+  };
+  answers[1]?.(ok(verifiedStatus));
+  const [statusFromVerifiedHook] = hookStatuses;
+  if (!statusFromVerifiedHook) throw new Error("Expected hook status promise");
+  expect(await statusFromVerifiedHook).toEqual(verifiedStatus);
+  expect(twoFactor.snapshot).toEqual(verifiedStatus);
+});
+
 test("an answer for an earlier session token is not published", async () => {
   const session = fakeSession("token-1");
   let answer: (result: RequestResult<TwoFactorStatus>) => void = () => {};

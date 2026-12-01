@@ -1,9 +1,5 @@
 import { syncPendingContainerCreateIntents } from "../../../workflows/container-contents/container-state/create/createIntentSync";
 import { syncPendingContainerMoveIntents } from "../../../workflows/container-contents/container-state/move/moveIntentSync";
-import type {
-  ContainerMetadataRevalidation,
-  ExecSql,
-} from "../../../workflows/container-contents/containerPersistence";
 import {
   type DocumentMoveIntentSyncHost,
   syncPendingDocumentMoveIntents,
@@ -28,16 +24,15 @@ import {
 import { createAcceptedMoveRetry } from "./acceptedMoveRetry";
 import {
   findOwedContainerMetadataRead,
+  isMetadataQueuedForRead,
   keptContainerMetadataSignals,
   restoreOwedContainerMetadataReads,
-  settleOwedContainerMetadataRead,
+  settleConsumedMetadataSignals,
+  shouldScheduleMetadataFollowUp,
+  snapshotConsumedMetadataDebtSeq,
 } from "./metadataRevalidation";
 import { syncFoldersTogether } from "./metadataSyncPool";
-import {
-  bumpMetadataSyncSeq,
-  clearMetadataSyncQueueIfUnchanged,
-  readMetadataSyncSeq,
-} from "./metadataSyncSignal";
+import { bumpMetadataSyncSeq, readMetadataSyncSeq } from "./metadataSyncSignal";
 import type {
   ContainerContentsStoreRuntime,
   ContainerContentsStoreSyncState,
@@ -155,6 +150,19 @@ function syncPendingStoreContainerMoves(
   });
 }
 
+function rearmDurableContainerMetadataReload(
+  state: ContainerContentsStoreSyncState,
+  containerId: string,
+): void {
+  const currentDocumentId =
+    state.containersById.get(containerId)?.record.documentId;
+  if (typeof currentDocumentId === "string") {
+    state.metadataDocumentIdsNeedingSync.add(currentDocumentId);
+    bumpMetadataSyncSeq(state.metadataSyncSignalSeqById, currentDocumentId);
+  }
+  requestContainerContentsStoreSync(state);
+}
+
 async function syncSingleContainerMetadata(input: {
   host: RemoteContainerHydrationHost;
   isCurrent: () => boolean;
@@ -170,17 +178,11 @@ async function syncSingleContainerMetadata(input: {
     input;
   const metadataDocumentId = containerState.record.documentId;
   const readExecSql = state.runtime.infra.execSql;
-  // The durable request this read answers, read before the read begins.
-  const owedRead =
-    typeof metadataDocumentId === "string" &&
-    state.metadataDocumentIdsNeedingSync.has(metadataDocumentId)
-      ? await findOwedContainerMetadataRead(state, {
-          documentId: metadataDocumentId,
-          execSql: readExecSql,
-        })
-      : null;
+  const owedReadBefore = await findOwedContainerMetadataRead(state, {
+    documentId: metadataDocumentId,
+    execSql: readExecSql,
+  });
   if (!isCurrent()) return;
-  // Snapshot this signal before the GET so a mid-pass event survives clearing.
   const consumedSeqById = new Map<string, number>();
   if (typeof metadataDocumentId === "string") {
     consumedSeqById.set(
@@ -191,31 +193,19 @@ async function syncSingleContainerMetadata(input: {
   const synced = await (
     input.syncContainerMetadata ?? syncContainerMetadataState
   )({
-    forceReadSync:
-      typeof metadataDocumentId === "string" &&
-      state.metadataDocumentIdsNeedingSync.has(metadataDocumentId),
+    forceReadSync: isMetadataQueuedForRead(state, metadataDocumentId),
     locallyAcceptedUpdateIds: state.locallyAcceptedMetadataUpdateIds,
     isCurrent,
     metadataState: containerState,
-    onDurableStateNeedsReload: () => {
-      const currentDocumentId = state.containersById.get(
-        containerState.container.id,
-      )?.record.documentId;
-      if (typeof currentDocumentId === "string") {
-        state.metadataDocumentIdsNeedingSync.add(currentDocumentId);
-        bumpMetadataSyncSeq(state.metadataSyncSignalSeqById, currentDocumentId);
-      }
-      requestContainerContentsStoreSync(state);
-    },
+    onDurableStateNeedsReload: () =>
+      rearmDurableContainerMetadataReload(state, containerState.container.id),
     persistence: state.persistence,
     policyOperation: input.policyOperation,
     resolveProjectionUserKey: state.resolveProjectionUserKey,
     runtime: state.runtime,
     targetSecretKey: encapsulationKeyPair.secretKey,
   });
-  if (!isCurrent() || !synced) {
-    return;
-  }
+  if (!isCurrent() || !synced) return;
   if ("missing" in synced) {
     removeMissingSyncedContainerState(
       state,
@@ -225,83 +215,49 @@ async function syncSingleContainerMetadata(input: {
     return;
   }
 
+  const resolvedDocumentId = metadataDocumentId ?? synced.record.documentId;
+  const documentIds = [metadataDocumentId, synced.record.documentId];
+  const consumedDebtSeqById = snapshotConsumedMetadataDebtSeq(
+    state,
+    documentIds,
+  );
+  const owedRead = await findOwedContainerMetadataRead(state, {
+    documentId: resolvedDocumentId,
+    execSql: readExecSql,
+  });
+  if (!isCurrent()) return;
   const kept = await keptContainerMetadataSignals({
     containerState,
     execSql: readExecSql,
     owedRead,
+    owedReadBefore,
     synced,
   });
   if (!isCurrent()) return;
-  const stillCurrent = await settleConsumedMetadataSignals({
+  const settled = await settleConsumedMetadataSignals({
+    consumedDebtSeqById,
     consumedSeqById,
-    documentIds: [metadataDocumentId, synced.record.documentId],
+    documentIds,
     isCurrent,
     keepsSignals: kept.keep,
     owedRead,
     readExecSql,
     state,
   });
-  // A reset can land after the settlement's last check and before this resumes.
-  if (!stillCurrent || !isCurrent()) return;
-  // syncContainerMetadataState settles its detached candidate into this live
-  // object while preserving any metadata edit that completed or queued during
-  // the remote pass. Do not install its returned detached record again here:
-  // doing so would overwrite that preserved live edit.
+  if (!settled.stillCurrent || !isCurrent()) return;
+  // Detached candidates settle into containerState while preserving concurrent edits.
   host.updateSnapshot();
-
-  // A pass that kept an owed read hands it to a fresh read next pass.
   if (
-    synced.shouldRequestFollowupSync ||
-    (kept.followUp && isQueuedForRead(state, metadataDocumentId))
+    shouldScheduleMetadataFollowUp({
+      debtQueuedAfterCheck: settled.debtQueuedAfterCheck,
+      documentId: resolvedDocumentId,
+      followUp: kept.followUp,
+      shouldRequestFollowupSync: synced.shouldRequestFollowupSync,
+      state,
+    })
   ) {
     requestContainerContentsStoreSync(state);
   }
-}
-
-function isQueuedForRead(
-  state: ContainerContentsStoreSyncState,
-  documentId: string | null | undefined,
-): boolean {
-  return (
-    typeof documentId === "string" &&
-    state.metadataDocumentIdsNeedingSync.has(documentId)
-  );
-}
-
-/**
- * Clears the signals a completed metadata sync consumed and settles the read a
- * listing owed: the sync pulled every update this client lacked, unless a
- * newer signal queued the document again. A pass that keeps its signals
- * settles nothing. Returns false once the pass is no longer current, before
- * touching a replacement store's queue.
- */
-async function settleConsumedMetadataSignals(input: {
-  consumedSeqById: ReadonlyMap<string, number>;
-  documentIds: ReadonlyArray<string | null | undefined>;
-  isCurrent: () => boolean;
-  keepsSignals: boolean;
-  owedRead: ContainerMetadataRevalidation | null;
-  readExecSql: ExecSql;
-  state: ContainerContentsStoreSyncState;
-}): Promise<boolean> {
-  if (input.keepsSignals) return true;
-  for (const id of new Set(input.documentIds)) {
-    if (typeof id !== "string") continue;
-    if (!input.isCurrent()) return false;
-    clearMetadataSyncQueueIfUnchanged({
-      consumedSeqById: input.consumedSeqById,
-      id,
-      needingSync: input.state.metadataDocumentIdsNeedingSync,
-      seqById: input.state.metadataSyncSignalSeqById,
-    });
-  }
-  if (input.owedRead) {
-    await settleOwedContainerMetadataRead(input.state, {
-      execSql: input.readExecSql,
-      revalidation: input.owedRead,
-    });
-  }
-  return input.isCurrent();
 }
 
 /**
@@ -396,6 +352,7 @@ export async function runContainerContentsStoreSyncIteration(
     host,
     isCurrent,
     isRemoteSyncBlocked: isOrganizationBlocked,
+    policyOperation: input.policyOperation,
     requestRemoteReconciliation,
     requestSyncAfter: (delayMs) => state.syncLane?.requestSyncAfter(delayMs),
     state,

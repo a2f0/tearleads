@@ -10,10 +10,13 @@ import { captureAcknowledgedPrincipalPredecessor } from "../../principals/acknow
 import type { PrincipalPolicyPageReader } from "../../principals/principalPolicyHistoryReader";
 import {
   createCurrentPrincipalMutationLease,
+  createPrincipalPolicyOperation,
+  type PrincipalPolicyOperation,
   type PrincipalPolicyRuntime,
 } from "../../principals/principalPolicyService";
 import { loadCurrentGroupPolicyMutationContext } from "../groupPolicy/currentGroupPolicyMutationContext";
 import { resolveCurrentGroupMutationReferences } from "./currentGroupMutationReferences";
+import { loadCurrentOrganizationMutationAuthority } from "./currentOrganizationMutationAuthority";
 import type { PrincipalMutationRecoveryApi } from "./principalMutationJournalManagement";
 import {
   type AcknowledgedPrincipalCurrentInput,
@@ -33,6 +36,7 @@ type CurrentMutationContext = Awaited<
 >;
 
 export type RuntimeCurrentGroupMutationContext = CurrentMutationContext & {
+  readonly policyOperation: PrincipalPolicyOperation;
   readonly resolveAuthoredPolicyReferences: CurrentPolicyReferenceResolver;
   readonly loadGroup: (
     groupId: string,
@@ -65,6 +69,24 @@ interface MutationInput {
   readonly stillCurrent: () => boolean;
 }
 
+function createMemoizedMutationAuthority(
+  load: () => ReturnType<typeof loadCurrentOrganizationMutationAuthority>,
+) {
+  let cached:
+    | ReturnType<typeof loadCurrentOrganizationMutationAuthority>
+    | undefined;
+  return () => {
+    if (!cached) {
+      const loading = load().catch((error: unknown) => {
+        if (cached === loading) cached = undefined;
+        throw error;
+      });
+      cached = loading;
+    }
+    return cached;
+  };
+}
+
 /** Keep private prefix custody inside the entire mutation and its acknowledgement. */
 export function createRuntimeCurrentGroupMutation(runtime: MutationRuntime) {
   const lease = createCurrentPrincipalMutationLease(runtime.principalPolicies);
@@ -83,11 +105,26 @@ export function createRuntimeCurrentGroupMutation(runtime: MutationRuntime) {
         historyReader,
         directoryRecovery,
       }) => {
+        const policyOperation = createPrincipalPolicyOperation();
+        const getAuthority = createMemoizedMutationAuthority(() =>
+          loadCurrentOrganizationMutationAuthority({
+            execSql: runtime.infra.execSql,
+            organizationId: input.organizationId,
+            recoverPendingPrincipalMutation: (organizationId) =>
+              runtime.apiClient.recoverPendingPrincipalMutation(organizationId),
+            recoveryBatch: policyOperation,
+            resolveCurrentPolicy,
+            signerUserId: input.signerUserId,
+            stillCurrent,
+          }),
+        );
         const loadGroup = async (
           groupId: string,
         ): Promise<RuntimeCurrentGroupMutationContext> => {
+          const authority = await getAuthority();
           const context = await loadCurrentGroupPolicyMutationContext({
             ...input,
+            authority,
             groupId,
             execSql: runtime.infra.execSql,
             resolveCurrentPolicy,
@@ -107,6 +144,7 @@ export function createRuntimeCurrentGroupMutation(runtime: MutationRuntime) {
             ...context,
             ...retention,
             loadGroup,
+            policyOperation,
             resolveAuthoredPolicyReferences: (current, references) =>
               resolveCurrentGroupMutationReferences({
                 current,

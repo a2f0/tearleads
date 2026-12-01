@@ -38,10 +38,6 @@ test("a hint burst during discovery coalesces one trailing listing and never pro
       documentSummaries: documents,
     }),
     requestDocumentContentPull: createReconciledDocumentContentPuller({
-      getContainer: () => null,
-      pullDocumentContent: () => {
-        throw new Error("ordinary documents stay lazy");
-      },
       requestRegisteredDocumentRemoteSync: (_localId, documentId) => {
         probes.push(documentId);
       },
@@ -90,8 +86,6 @@ test("a failed targeted listing retries only its named document", async () => {
       documentSummaries: documents,
     }),
     requestDocumentContentPull: createReconciledDocumentContentPuller({
-      getContainer: () => null,
-      pullDocumentContent: () => {},
       requestRegisteredDocumentRemoteSync: (_localId, documentId) => {
         probes.push(documentId);
       },
@@ -119,8 +113,6 @@ for (const targetedFirst of [true, false]) {
         documentSummaries: documents,
       }),
       requestDocumentContentPull: createReconciledDocumentContentPuller({
-        getContainer: () => null,
-        pullDocumentContent: () => {},
         requestRegisteredDocumentRemoteSync: (_localId, documentId) => {
           probes.push(documentId);
         },
