@@ -2,6 +2,7 @@ import { expect, test } from "bun:test";
 import { ApiClient } from "@tearleads/api-client";
 import {
   db,
+  getDefaultApiDatabaseKind,
   withDatabaseStatementCounter,
 } from "@tearleads/api-shared/postgres";
 import { toFingerprint } from "@tearleads/crypto";
@@ -60,11 +61,10 @@ test("the batch container access walk stays within its statement budget", async 
     const missing = batch.result.get(unknownId);
     expect(missing?.status === "rejected" && missing.reason.status).toBe(404);
 
-    // Measured with PGlite / SQLite: 26 / 26 while each path container read
-    // its row, head, and bundle serially; 11 / 11 once the walk set-loads them
-    // per path level (the unknown id still costs one re-read for its 404).
+    // Recursive ancestor path CTE + lateral bundle joins walk the forest in 7
+    // statements (the unknown id still costs one re-read for its 404).
     console.info("batch-access", batch.statements);
-    expect(batch.statements).toBeLessThanOrEqual(9);
+    expect(batch.statements).toBeLessThanOrEqual(7);
   } finally {
     tree.close();
   }
@@ -122,8 +122,8 @@ test("POST /containers/documents/query stays within its statement budget", async
       one: oneLane.statements,
       four: fourLanes.statements,
     });
-    expect(oneLane.statements).toBeLessThanOrEqual(10);
-    expect(fourLanes.statements).toBeLessThanOrEqual(18);
+    expect(oneLane.statements).toBeLessThanOrEqual(9);
+    expect(fourLanes.statements).toBeLessThanOrEqual(14);
 
     // A heads-only lane reads no link set and resolves no linked container.
     const oneLaneHeads = await query([a], true);
@@ -137,11 +137,11 @@ test("POST /containers/documents/query stays within its statement budget", async
       one: oneLaneHeads.statements,
       four: fourLanesHeads.statements,
     });
-    // Measured with PGlite: 8 and 11, against 10 and 15 for full rows. Each
+    // Measured with PGlite: 7 and 10, against 9 and 14 for full rows. Each
     // lane with a row saves its link-set read, and each lane whose documents
     // link another container saves that container's access walk.
-    expect(oneLaneHeads.statements).toBeLessThanOrEqual(8);
-    expect(fourLanesHeads.statements).toBeLessThanOrEqual(11);
+    expect(oneLaneHeads.statements).toBeLessThanOrEqual(7);
+    expect(fourLanesHeads.statements).toBeLessThanOrEqual(10);
   } finally {
     tree.close();
   }
@@ -186,10 +186,11 @@ test("parent listing lanes share verified policies within one request", async ()
       singles: singleStatements,
       batch: batch.statements,
     });
-    // Measured PostgreSQL counts: 27 separate / 17 batched statements.
+    // Measured PGlite / PostgreSQL counts: 21 / 27 separate, 12 / 14 batched.
     // Bound the whole request, not savings from now-cheaper singular paths.
-    expect(singleStatements).toBeLessThanOrEqual(27);
-    expect(batch.statements).toBeLessThanOrEqual(19);
+    const txControls = getDefaultApiDatabaseKind() === "postgres" ? 2 : 0;
+    expect(singleStatements).toBeLessThanOrEqual(21 + 3 * txControls);
+    expect(batch.statements).toBeLessThanOrEqual(12 + txControls);
   } finally {
     tree.close();
   }
@@ -235,10 +236,10 @@ test("readable document access over linked containers stays within its statement
     const access = await resolve();
     expect(access.result.linkedContainerIds).toEqual([a, d, e].sort());
 
-    // Measured with PGlite / SQLite: 33 / 33 while each linked container was
-    // resolved alone with its own policy load; 13 / 13 as one batch.
+    // Recursive ancestor path CTE + lateral bundle joins resolve all linked
+    // containers in 8 statements.
     console.info("document-access", access.statements);
-    expect(access.statements).toBeLessThanOrEqual(11);
+    expect(access.statements).toBeLessThanOrEqual(8);
   } finally {
     await server.stop(true);
     context.close();

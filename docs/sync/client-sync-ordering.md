@@ -297,7 +297,7 @@ failure, or database loss mid-request. A fulfilled discovery that reports an
 incompletely listed remote lane also retains the force for the next
 reconciliation signal.
 
-[Discovery lists containers in batches](./request-budgets.md#singular-document-sync-batched-listing)
+[Discovery lists containers in batches](./request-budgets.md#singular-write-sync-batched-pulls-and-listings)
 through `POST /containers/documents/query`: a reconciliation lane run lists up
 to four queued containers and a sweep up to 32 per request. Each container keeps
 its own watermark and page bound, then verifies and applies on its own, in

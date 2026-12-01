@@ -75,9 +75,10 @@ export function captureInProcessApiStatements(
       if (result !== undefined) return result;
       stopStatements();
       stopScopes();
+      const topLimit = options?.topLimit ?? 15;
       const summary = summarizeCapture(
         parseCapture(lines.join("")),
-        options?.topLimit ?? 15,
+        Number.MAX_SAFE_INTEGER,
       );
       const group = summary.labels[0];
       result = {
@@ -88,7 +89,7 @@ export function captureInProcessApiStatements(
         sameKeyRepeats: group ? sumCounts(group.sameKeyRepeats) : 0,
         pureReadRepeats: group ? sumCounts(group.pureReadRepeats) : 0,
         truncated: summary.truncated,
-        top: summary.top,
+        top: summary.top.slice(0, topLimit),
         routes: summary.routes,
       };
       return result;

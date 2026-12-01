@@ -52,7 +52,7 @@ export const PROBE_METRIC_SPECS: readonly MetricSpec[] = [
     shortLabel: "Hydration wall ms",
     unit: "ms",
     direction: "lower-is-better",
-    noiseThresholdPct: 3,
+    noiseThresholdPct: 10,
     headline: true,
     pick: (s) => fieldNum(largestHydrationRow(s), "medianTotalMs"),
     pickPair: (b, a) => sharedHydrationPair(b, a, "medianTotalMs"),

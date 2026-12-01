@@ -169,9 +169,9 @@ export function largestHydrationRow(
     field(snapshot, "hydration"),
     (left, right) =>
       (fieldNum(right, "folders") ?? -1) - (fieldNum(left, "folders") ?? -1) ||
-      (fieldNum(right, "documents") ?? -1) -
-        (fieldNum(left, "documents") ?? -1) ||
+      (fieldNum(right, "fanout") ?? -1) - (fieldNum(left, "fanout") ?? -1) ||
       (fieldNum(right, "latencyMs") ?? -1) -
         (fieldNum(left, "latencyMs") ?? -1),
+    (row) => (fieldNum(row, "documents") ?? 0) === 0,
   );
 }

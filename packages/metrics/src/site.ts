@@ -92,7 +92,9 @@ function renderIndexPage(input: RenderSiteInput): string {
   const latestDay = input.codebase.days.at(-1);
   const subtitle = [
     `Tracking ${input.epochs.checkpoints.length} performance checkpoints across ${input.epochs.epochs.length} epochs`,
-    latestEpoch ? `(active: Epoch ${latestEpoch.epoch})` : "",
+    latestEpoch
+      ? `(${latestEpoch.status === "final" ? "latest" : "active"}: Epoch ${latestEpoch.epoch})`
+      : "",
     latestDay
       ? `and ${input.codebase.days.length} commit days of codebase lines through ${formatIsoDate(latestDay.date)}.`
       : ".",

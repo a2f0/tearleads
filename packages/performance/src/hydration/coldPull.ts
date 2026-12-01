@@ -305,6 +305,8 @@ async function pullStoreAndDocuments(
     };
   }
   const { containerStore, view } = sdk.deviceFirst.open();
+  sdk.events.beginConnectAttempt();
+  view.updateRuntime(sdk.containerContents.workflowRuntime());
   sdk.events.setConnected(true);
   view.updateRuntime(sdk.containerContents.workflowRuntime());
   await waitUntil(

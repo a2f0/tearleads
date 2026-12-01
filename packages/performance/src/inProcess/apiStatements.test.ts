@@ -97,3 +97,39 @@ test("default observer source subscribes and unsubscribes cleanly", () => {
     routes: [],
   });
 });
+
+test("sums all repeated queries beyond topLimit while slicing top", () => {
+  const statementObservers = new Set<DatabaseStatementObserver>();
+  const capture = captureInProcessApiStatements(
+    { topLimit: 2 },
+    {
+      observeStatements: (observer) => {
+        statementObservers.add(observer);
+        return () => statementObservers.delete(observer);
+      },
+      observeRequestScopes: () => () => undefined,
+    },
+  );
+  const txScope = {};
+  for (let i = 0; i < 20; i += 1) {
+    const sql = `SELECT col_${i} FROM table_${i} WHERE id = $1`;
+    for (const observer of statementObservers) {
+      observer({
+        sql,
+        parameters: [i],
+        scope: undefined,
+        transaction: txScope,
+      });
+      observer({
+        sql,
+        parameters: [i],
+        scope: undefined,
+        transaction: txScope,
+      });
+    }
+  }
+  const summary = capture.finish();
+  expect(summary.top).toHaveLength(2);
+  expect(summary.sameKeyRepeats).toBe(20);
+  expect(summary.pureReadRepeats).toBe(20);
+});

@@ -71,18 +71,20 @@ test("container create and writer projections stay within their statement budget
     // The create now measures 31 on PGlite and two more on Postgres: 33 while
     // it read its stored manifest back for the verification marker, and 32
     // while it loaded the parent row its path check had read under the lock.
-    expect(create.statements).toBeLessThanOrEqual(
-      31 + (getDefaultApiDatabaseKind() === "postgres" ? 2 : 0),
-    );
+    const txControls = getDefaultApiDatabaseKind() === "postgres" ? 2 : 0;
+    expect(create.statements).toBeLessThanOrEqual(31 + txControls);
     console.info("writer-projections", {
       create: create.statements,
       root: root.statements,
       nested: nested.statements,
       document: documentProjection.statements,
     });
-    expect(root.statements).toBeLessThanOrEqual(18);
-    expect(nested.statements).toBeLessThanOrEqual(20);
-    expect(documentProjection.statements).toBeLessThanOrEqual(29);
+    // Recursive ancestor path CTE, lateral bundle joins, and cached policy
+    // envelopes collapse both root and nested projections to 10 on PGlite and
+    // document writer projections to 19 (plus 2 Postgres transaction controls).
+    expect(root.statements).toBeLessThanOrEqual(10 + txControls);
+    expect(nested.statements).toBeLessThanOrEqual(10 + txControls);
+    expect(documentProjection.statements).toBeLessThanOrEqual(19 + txControls);
   } finally {
     tree.close();
   }

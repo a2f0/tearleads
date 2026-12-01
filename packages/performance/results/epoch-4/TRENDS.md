@@ -9,10 +9,10 @@ across greenfield optimization PRs. Started 2026-11-30T21:28:04.112Z.
 | Checkpoint | Kind | Revision | PR | Issues | Label | Step Summary |
 | --- | --- | --- | --- | --- | --- | --- |
 | `000-baseline` | baseline | `e32782213` | — | #3497, #3498, #3499, #3500 | Clean main baseline | Epoch baseline |
-| `001-api-policy-and-projection-reads` | checkpoint | `e0f282cc2` | #3518 | #3500 | SDK metadata debts (#3515) + API policy and projection reads | 25 improved, 3 regressed, 3 tradeoffs |
+| `001-api-policy-and-projection-reads` | checkpoint | `e0f282cc2` | #3518 | #3500 | SDK metadata debts (#3515) + API policy and projection reads | 24 improved, 3 regressed, 3 tradeoffs |
 | `002-batch-writer-projections` | checkpoint | `ae46e3c2c` | #3520 | #3499, #3500 | Batch container/document writer projections & compact v2 grants | 21 improved, 1 regressed, 1 tradeoffs |
 | `003-batch-document-pulls` | checkpoint | `04e5db5d9` | #3523 | #3498, #3500 | Batch read-only document pulls & 32-way metadata pool | 15 improved, 1 regressed, 1 tradeoffs |
-| `004-pipeline-crawl-and-sqlite` | checkpoint | `d472b1842` | — | #3497 | Pipeline crawl metadata, batch cross-lane projections, skip empty leaves, and trim SQLite | 12 improved, 5 regressed, 3 tradeoffs |
+| `004-pipeline-crawl-and-sqlite` | checkpoint | `d472b1842` | #3530 | #3497 | Pipeline crawl metadata, batch cross-lane projections, skip empty leaves, and trim SQLite | 12 improved, 5 regressed, 3 tradeoffs |
 
 ## Cumulative Scorecard (`000-baseline` -> `004-pipeline-crawl-and-sqlite`)
 
@@ -68,7 +68,7 @@ across greenfield optimization PRs. Started 2026-11-30T21:28:04.112Z.
 ### `000-baseline` -> `001-api-policy-and-projection-reads`
 
 SDK metadata debts (#3515) + API policy and projection reads. Revisions:
-`e32782213` -> `e0f282cc2`. Improved: **25**, Regressed: **3**, Tradeoffs:
+`e32782213` -> `e0f282cc2`. Improved: **24**, Regressed: **3**, Tradeoffs:
 **3**.
 
 Notes: Idle sweep combining #3515 (SDK metadata listing debt settlement,
@@ -118,7 +118,6 @@ probe (0 Seq Scans with enable_seqscan = off).
 | Baselines | Baseline first-unlink PG statements | 99 stmts | 88 stmts | -11 (-11.1%) | improved |
 | Hydration | Cold folder pull requests | 179 reqs | 175 reqs | -4 (-2.2%) | improved |
 | Hydration | Cold folder pull serial requests | 57 reqs | 55 reqs | -2 (-3.5%) | improved |
-| Hydration | Cold folder pull wall time | 24,203.5 ms | 23,438 ms | -765.5 (-3.2%) | improved |
 | Hydration | Cold folder pull PG statements | 3,940.5 stmts | 3,329.5 stmts | -611 (-15.5%) | improved |
 | Hydration | Cold folder pull PG bytes returned | 31,209,287 B | 18,996,497 B | -12,212,790 (-39.1%) | improved |
 

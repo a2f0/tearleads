@@ -167,16 +167,17 @@ test("reconnect discovers one folder created by a peer while disconnected", asyn
   const requests = await measureWorkflowRequests({
     label: "reconnect after peer folder create",
     budget: {
-      // Measured 8 in every run, with no headroom: the new folder's container
-      // + metadata document projections resolve in one batched query.
-      total: 8,
+      // Measured 7 in every run, with no headroom: the new folder's container
+      // + metadata document projections resolve in one batched query and one
+      // catch-up batch lists the moved document lanes.
+      total: 7,
       byRequest: {
         "POST /auth/ws-ticket": 1,
         "GET /organization-memberships": 1,
         "GET /organizations/:organizationId/billing": 0,
         // The crawl, then the child lane of the folder it discovered.
         "POST /containers/parent-lanes/query": 2,
-        "POST /containers/documents/query": 2,
+        "POST /containers/documents/query": 1,
         "GET /principals/organization/:organizationId/policy": 0,
         "GET /principals/group/:groupId/policy": 0,
         "GET /principals/history": 0,
