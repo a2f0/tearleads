@@ -200,11 +200,14 @@ export class WriterProjectionBatchCoalescer {
         metaId === undefined
           ? undefined
           : () => docCache.invalidationStamp(metaId) <= docTickBefore;
-      out.set(item.containerId, {
-        ...item,
-        isContainerCurrent,
-        ...(isMetadataCurrent ? { isMetadataCurrent } : {}),
+      const entry: ContainerWriterProjectionBatchEntry = { ...item };
+      Object.defineProperties(entry, {
+        isContainerCurrent: { value: isContainerCurrent },
+        ...(isMetadataCurrent
+          ? { isMetadataCurrent: { value: isMetadataCurrent } }
+          : {}),
       });
+      out.set(item.containerId, entry);
       if (cache.get(item.containerId) === undefined && isContainerCurrent()) {
         cache.set(item.containerId, Promise.resolve(item.projection));
       }

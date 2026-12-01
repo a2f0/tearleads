@@ -177,7 +177,7 @@ testApiClient(
       { includeMetadataDocument: true },
     );
     const entry = results.get(c1.containerId);
-    expect(entry).toMatchObject({
+    expect(entry).toEqual({
       containerId: c1.containerId,
       metadataDocument: doc1,
       projection: c1,
