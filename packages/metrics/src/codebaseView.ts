@@ -3,6 +3,7 @@
  * historical daily snapshots (`packages/metrics/data/codebaseLines.json`).
  */
 
+import { renderCleanupPasses } from "./cleanupPassesView";
 import type { CodebaseLinesHistory } from "./codebaseLines";
 import { renderCodebaseDualSvg } from "./svgCharts";
 import { escapeHtml, formatIsoDate, formatNumber } from "./web";
@@ -215,6 +216,7 @@ export function renderCodebaseView(history: CodebaseLinesHistory): string {
     renderCodebaseKpis(history),
     renderModuleFilters(modules),
     `<section class="panel"><div class="panel-head"><div><h3>Source vs. test code over time</h3><p class="muted">Solid green = source code lines · Dashed slate = test code lines. Toggle modules above to filter.</p></div></div>${locChart}</section>`,
+    renderCleanupPasses(history.cleanupPasses),
     `<div class="two-col-charts">`,
     `<section class="panel"><div class="panel-head"><div><h3>Test / source ratio (%)</h3></div></div>${ratioChart}</section>`,
     `<section class="panel"><div class="panel-head"><div><h3>Tracked files over time</h3><p class="muted">Solid green = source files · Dashed slate = test files.</p></div></div>${filesChart}</section>`,

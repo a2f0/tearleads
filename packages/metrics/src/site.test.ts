@@ -35,6 +35,8 @@ describe("renderSite", () => {
     expect(html).toContain("Codebase Lines");
     expect(html).toContain('id="epochs-data"');
     expect(html).toContain('id="codebase-data"');
+    expect(html).toContain('id="cb-cleanup-passes"');
+    expect(html).toContain("https://github.com/a2f0/tearleads/pull/2080");
 
     const sitemap = files.get("sitemap.xml") ?? "";
     expect(sitemap).toContain(`<loc>${PRODUCTION_ORIGIN}/</loc>`);

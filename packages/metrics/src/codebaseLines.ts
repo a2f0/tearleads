@@ -15,11 +15,36 @@ export interface CodebaseDaySnapshot {
   readonly languages: Readonly<Record<string, SplitCounts>>;
 }
 
+export interface CodeTotals {
+  readonly source: LineStats;
+  readonly test: LineStats;
+}
+
+const CLEANUP_PASS_KINDS = ["deslop", "greenfield"] as const;
+export type CleanupPassKind = (typeof CLEANUP_PASS_KINDS)[number];
+
+/**
+ * One merged cleanup pull request (a `deslopify-refactor` pass or a
+ * `greenfield-reset` scrub), measured at its first parent (`before`) and at
+ * its squash commit on main (`after`).
+ */
+export interface CleanupPass {
+  readonly kind: CleanupPassKind;
+  readonly pr: number;
+  readonly date: string;
+  readonly revision: string;
+  readonly parent: string;
+  readonly subject: string;
+  readonly before: CodeTotals;
+  readonly after: CodeTotals;
+}
+
 export interface CodebaseLinesHistory {
   readonly schemaVersion: typeof CODEBASE_LINES_SCHEMA_VERSION;
   readonly generatedAt: string;
   readonly tokeiVersion?: string;
   readonly days: readonly CodebaseDaySnapshot[];
+  readonly cleanupPasses: readonly CleanupPass[];
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -36,6 +61,14 @@ function requireString(
     throw new Error(`Expected non-empty string at ${path}.${key}`);
   }
   return value;
+}
+
+function requireIsoDate(record: Record<string, unknown>, path: string): string {
+  const date = requireString(record, "date", path);
+  if (!/^\d{4}-\d{2}-\d{2}$/u.test(date)) {
+    throw new Error(`Invalid ISO date at ${path}.date: ${date}`);
+  }
+  return date;
 }
 
 function requireNonNegativeInt(value: unknown, path: string): number {
@@ -94,18 +127,55 @@ function parseDaySnapshot(value: unknown, index: number): CodebaseDaySnapshot {
   if (!isRecord(value)) {
     throw new Error(`Expected object at ${path}`);
   }
-  const date = requireString(value, "date", path);
-  if (!/^\d{4}-\d{2}-\d{2}$/u.test(date)) {
-    throw new Error(`Invalid ISO date at ${path}.date: ${date}`);
-  }
   const { source, test, modules, languages } = value;
   return {
-    date,
+    date: requireIsoDate(value, path),
     revision: requireString(value, "revision", path),
     source: parseLineStats(source, `${path}.source`),
     test: parseLineStats(test, `${path}.test`),
     modules: parseSplitMap(modules, `${path}.modules`),
     languages: parseSplitMap(languages, `${path}.languages`),
+  };
+}
+
+function parseCodeTotals(value: unknown, path: string): CodeTotals {
+  if (!isRecord(value)) {
+    throw new Error(`Expected object at ${path}`);
+  }
+  const { source, test } = value;
+  return {
+    source: parseLineStats(source, `${path}.source`),
+    test: parseLineStats(test, `${path}.test`),
+  };
+}
+
+function parseCleanupPassKind(value: unknown, path: string): CleanupPassKind {
+  const kind = CLEANUP_PASS_KINDS.find((candidate) => candidate === value);
+  if (!kind) {
+    throw new Error(`Unknown cleanup pass kind at ${path}: ${String(value)}`);
+  }
+  return kind;
+}
+
+function parseCleanupPass(value: unknown, index: number): CleanupPass {
+  const path = `cleanupPasses[${index}]`;
+  if (!isRecord(value)) {
+    throw new Error(`Expected object at ${path}`);
+  }
+  const { kind, pr: rawPr, before, after } = value;
+  const pr = requireNonNegativeInt(rawPr, `${path}.pr`);
+  if (pr === 0) {
+    throw new Error(`Expected a pull request number at ${path}.pr`);
+  }
+  return {
+    kind: parseCleanupPassKind(kind, `${path}.kind`),
+    pr,
+    date: requireIsoDate(value, path),
+    revision: requireString(value, "revision", path),
+    parent: requireString(value, "parent", path),
+    subject: requireString(value, "subject", path),
+    before: parseCodeTotals(before, `${path}.before`),
+    after: parseCodeTotals(after, `${path}.after`),
   };
 }
 
@@ -117,6 +187,7 @@ function parseCodebaseLinesHistory(text: string): CodebaseLinesHistory {
   const {
     schemaVersion,
     days: rawDays,
+    cleanupPasses: rawPasses,
     tokeiVersion: rawTokeiVersion,
   } = parsed;
   if (schemaVersion !== CODEBASE_LINES_SCHEMA_VERSION) {
@@ -132,12 +203,19 @@ function parseCodebaseLinesHistory(text: string): CodebaseLinesHistory {
   if (!Array.isArray(rawDays)) {
     throw new Error("Expected array at root.days");
   }
+  if (!Array.isArray(rawPasses)) {
+    throw new Error("Expected array at root.cleanupPasses");
+  }
   const days = rawDays.map((entry, index) => parseDaySnapshot(entry, index));
+  const cleanupPasses = rawPasses.map((entry, index) =>
+    parseCleanupPass(entry, index),
+  );
   return {
     schemaVersion: CODEBASE_LINES_SCHEMA_VERSION,
     generatedAt,
     ...(tokeiVersion ? { tokeiVersion } : {}),
     days,
+    cleanupPasses,
   };
 }
 

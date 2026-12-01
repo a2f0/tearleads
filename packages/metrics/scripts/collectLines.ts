@@ -1,11 +1,13 @@
 #!/usr/bin/env bun
 /**
  * Incrementally collects historic daily codebase line counts using `tokei`
- * with the exact classification rules of `scripts/checks/countLines.ts`.
+ * with the exact classification rules of `scripts/checks/countLines.ts`, plus
+ * the size before and after every cleanup pass (a `deslopify-refactor` or
+ * `greenfield-reset` pull request; see `classifyCleanupSubject`).
  *
  * Uses one temporary detached git worktree under os.tmpdir() and checks out
- * only days missing from `packages/metrics/data/codebaseLines.json` (or days
- * whose latest commit on HEAD has advanced).
+ * only revisions missing from `packages/metrics/data/codebaseLines.json`
+ * (or days whose latest commit on HEAD has advanced).
  */
 
 import { execFileSync } from "node:child_process";
@@ -15,18 +17,25 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
+  type CleanupPass,
   CODEBASE_LINES_SCHEMA_VERSION,
   type CodebaseDaySnapshot,
   type CodebaseLinesHistory,
   loadCodebaseLinesHistory,
 } from "../src/codebaseLines";
 import {
+  type CleanupPassTarget,
   type DayCommitTarget,
+  findPendingPassTargets,
   findPendingTargets,
+  selectCleanupPassTargets,
   selectLatestCommitsByDate,
   toCompactSplitMap,
 } from "../src/collectLinesLogic";
-import { summarizeTokeiOutput } from "../src/tokeiParser";
+import {
+  type ParsedTokeiSummary,
+  summarizeTokeiOutput,
+} from "../src/tokeiParser";
 
 const scriptDir = dirname(fileURLToPath(import.meta.url));
 const packageDir = resolve(scriptDir, "..");
@@ -54,71 +63,75 @@ function listDailyCommitTargets(root: string): DayCommitTarget[] {
   return selectLatestCommitsByDate(raw);
 }
 
-async function readExistingHistory(filePath: string): Promise<{
+function listCleanupPassTargets(root: string): CleanupPassTarget[] {
+  const raw = runCommand(
+    "git",
+    ["log", "--first-parent", "--format=%H%x09%P%x09%cs%x09%s", "HEAD"],
+    root,
+  );
+  return selectCleanupPassTargets(raw);
+}
+
+interface PriorHistory {
   readonly generatedAt: string | null;
   readonly byDate: Map<string, CodebaseDaySnapshot>;
-}> {
-  if (!existsSync(filePath)) return { generatedAt: null, byDate: new Map() };
+  readonly passesByRevision: Map<string, CleanupPass>;
+}
+
+function emptyHistory(): PriorHistory {
+  return { generatedAt: null, byDate: new Map(), passesByRevision: new Map() };
+}
+
+async function readExistingHistory(filePath: string): Promise<PriorHistory> {
+  if (!existsSync(filePath)) return emptyHistory();
   const history = await loadCodebaseLinesHistory(filePath);
   return {
     generatedAt: history.generatedAt,
     byDate: new Map(history.days.map((day) => [day.date, day])),
+    passesByRevision: new Map(
+      history.cleanupPasses.map((pass) => [pass.revision, pass]),
+    ),
   };
 }
 
-function measureWorktree(
-  worktreeDir: string,
-  target: DayCommitTarget,
-): CodebaseDaySnapshot {
-  runCommand(
-    "git",
-    ["checkout", "--detach", "--force", "--quiet", target.revision],
-    worktreeDir,
-  );
-  runCommand("git", ["clean", "-fdq"], worktreeDir);
-  const tokeiJson = runCommand(
-    "tokei",
-    ["--output", "json", "--sort", "code", "--files"],
-    worktreeDir,
-  );
-  const summary = summarizeTokeiOutput(tokeiJson, worktreeDir);
-  return {
-    date: target.date,
-    revision: target.revision,
-    source: summary.source,
-    test: summary.test,
-    modules: toCompactSplitMap(summary.modules),
-    languages: toCompactSplitMap(summary.languages),
-  };
-}
+/** Measures revisions in one scratch worktree, once per revision. */
+type RevisionMeter = (revision: string) => ParsedTokeiSummary;
 
-async function collectMissingDays(
-  root: string,
-  pending: readonly DayCommitTarget[],
-): Promise<CodebaseDaySnapshot[]> {
-  if (pending.length === 0) return [];
-  const tempParent = await mkdtemp(join(tmpdir(), "tearleads-metrics-lines-"));
-  const worktreeDir = join(tempParent, "checkout");
-  const measured: CodebaseDaySnapshot[] = [];
-
-  try {
-    const first = pending[0];
-    if (!first) return [];
+function createRevisionMeter(worktreeDir: string): RevisionMeter {
+  const cache = new Map<string, ParsedTokeiSummary>();
+  return (revision) => {
+    const cached = cache.get(revision);
+    if (cached) return cached;
     runCommand(
       "git",
-      ["worktree", "add", "--detach", "--quiet", worktreeDir, first.revision],
+      ["checkout", "--detach", "--force", "--quiet", revision],
+      worktreeDir,
+    );
+    runCommand("git", ["clean", "-fdq"], worktreeDir);
+    const tokeiJson = runCommand(
+      "tokei",
+      ["--output", "json", "--sort", "code", "--files"],
+      worktreeDir,
+    );
+    const summary = summarizeTokeiOutput(tokeiJson, worktreeDir);
+    cache.set(revision, summary);
+    return summary;
+  };
+}
+
+async function withScratchWorktree<T>(
+  root: string,
+  run: (measure: RevisionMeter) => T,
+): Promise<T> {
+  const tempParent = await mkdtemp(join(tmpdir(), "tearleads-metrics-lines-"));
+  const worktreeDir = join(tempParent, "checkout");
+  try {
+    runCommand(
+      "git",
+      ["worktree", "add", "--detach", "--quiet", worktreeDir, "HEAD"],
       root,
     );
-    for (let index = 0; index < pending.length; index++) {
-      const target = pending[index];
-      if (!target) continue;
-      measured.push(measureWorktree(worktreeDir, target));
-      if ((index + 1) % 25 === 0 || index + 1 === pending.length) {
-        console.log(
-          `Measured ${index + 1}/${pending.length} days (${target.date} @ ${target.revision.slice(0, 9)})`,
-        );
-      }
-    }
+    return run(createRevisionMeter(worktreeDir));
   } finally {
     try {
       runCommand("git", ["worktree", "remove", "--force", worktreeDir], root);
@@ -127,33 +140,126 @@ async function collectMissingDays(
     }
     await rm(tempParent, { recursive: true, force: true });
   }
-  return measured;
+}
+
+function measureDays(
+  measure: RevisionMeter,
+  pending: readonly DayCommitTarget[],
+): CodebaseDaySnapshot[] {
+  return pending.map((target, index) => {
+    const summary = measure(target.revision);
+    if ((index + 1) % 25 === 0 || index + 1 === pending.length) {
+      console.log(
+        `Measured ${index + 1}/${pending.length} days (${target.date} @ ${target.revision.slice(0, 9)})`,
+      );
+    }
+    return {
+      date: target.date,
+      revision: target.revision,
+      source: summary.source,
+      test: summary.test,
+      modules: toCompactSplitMap(summary.modules),
+      languages: toCompactSplitMap(summary.languages),
+    };
+  });
+}
+
+function measurePasses(
+  measure: RevisionMeter,
+  pending: readonly CleanupPassTarget[],
+): CleanupPass[] {
+  return pending.map((target) => {
+    const before = measure(target.parent);
+    const after = measure(target.revision);
+    console.log(
+      `Measured ${target.kind} pass #${target.pr} (${target.date} @ ${target.revision.slice(0, 9)})`,
+    );
+    return {
+      kind: target.kind,
+      pr: target.pr,
+      date: target.date,
+      revision: target.revision,
+      parent: target.parent,
+      subject: target.subject,
+      before: { source: before.source, test: before.test },
+      after: { source: after.source, test: after.test },
+    };
+  });
+}
+
+function formatHistory(history: CodebaseLinesHistory): string {
+  const entries = (items: readonly unknown[]) =>
+    items.map((item) => `    ${JSON.stringify(item)}`).join(",\n");
+  return [
+    "{",
+    `  "schemaVersion": ${history.schemaVersion},`,
+    `  "generatedAt": ${JSON.stringify(history.generatedAt)},`,
+    `  "tokeiVersion": ${JSON.stringify(history.tokeiVersion)},`,
+    '  "days": [',
+    entries(history.days),
+    "  ],",
+    '  "cleanupPasses": [',
+    entries(history.cleanupPasses),
+    "  ]",
+    "}",
+    "",
+  ].join("\n");
+}
+
+function printPasses(passes: readonly CleanupPass[]): void {
+  for (const pass of passes) {
+    const before = pass.before.source.code + pass.before.test.code;
+    const after = pass.after.source.code + pass.after.test.code;
+    const delta = after - before;
+    console.log(
+      `  ${pass.date} ${pass.kind} #${pass.pr}: ${before} -> ${after} code lines (${delta > 0 ? "+" : ""}${delta})`,
+    );
+  }
 }
 
 async function main(): Promise<void> {
   const fullRebuild = process.argv.includes("--full");
-  const targets = listDailyCommitTargets(repoRoot);
+  const dayTargets = listDailyCommitTargets(repoRoot);
+  const passTargets = listCleanupPassTargets(repoRoot);
   const prior = fullRebuild
-    ? { generatedAt: null, byDate: new Map<string, CodebaseDaySnapshot>() }
+    ? emptyHistory()
     : await readExistingHistory(defaultOutputPath);
 
-  const pending = findPendingTargets(targets, prior.byDate);
+  const pendingDays = findPendingTargets(dayTargets, prior.byDate);
+  const pendingPasses = findPendingPassTargets(
+    passTargets,
+    prior.passesByRevision,
+  );
   console.log(
-    `Codebase line history: ${targets.length} commit days on HEAD (${pending.length} to measure, ${targets.length - pending.length} cached).`,
+    `Codebase line history: ${dayTargets.length} commit days on HEAD (${pendingDays.length} to measure), ${passTargets.length} cleanup passes (${pendingPasses.length} to measure).`,
   );
 
-  const newlyMeasured = await collectMissingDays(repoRoot, pending);
-  for (const snapshot of newlyMeasured) {
+  const measured =
+    pendingDays.length + pendingPasses.length === 0
+      ? { days: [], passes: [] }
+      : await withScratchWorktree(repoRoot, (measure) => ({
+          days: measureDays(measure, pendingDays),
+          passes: measurePasses(measure, pendingPasses),
+        }));
+  for (const snapshot of measured.days) {
     prior.byDate.set(snapshot.date, snapshot);
   }
+  for (const pass of measured.passes) {
+    prior.passesByRevision.set(pass.revision, pass);
+  }
 
-  const orderedDays = targets
+  const orderedDays = dayTargets
     .map((target) => prior.byDate.get(target.date))
     .filter((entry): entry is CodebaseDaySnapshot => entry !== undefined);
+  const orderedPasses = passTargets
+    .map((target) => prior.passesByRevision.get(target.revision))
+    .filter((entry): entry is CleanupPass => entry !== undefined);
+  printPasses(orderedPasses);
 
   const changed =
-    newlyMeasured.length > 0 ||
+    measured.days.length + measured.passes.length > 0 ||
     orderedDays.length !== prior.byDate.size ||
+    orderedPasses.length !== prior.passesByRevision.size ||
     prior.generatedAt === null;
   if (!changed) {
     console.log(
@@ -162,29 +268,19 @@ async function main(): Promise<void> {
     return;
   }
 
-  const tokeiVersion = runCommand("tokei", ["--version"], repoRoot).trim();
   const history: CodebaseLinesHistory = {
     schemaVersion: CODEBASE_LINES_SCHEMA_VERSION,
     generatedAt: new Date().toISOString(),
-    tokeiVersion,
+    tokeiVersion: runCommand("tokei", ["--version"], repoRoot).trim(),
     days: orderedDays,
+    cleanupPasses: orderedPasses,
   };
 
   await mkdir(dirname(defaultOutputPath), { recursive: true });
-  const dayLines = orderedDays.map((day) => `    ${JSON.stringify(day)}`);
-  const formatted = [
-    "{",
-    `  "schemaVersion": ${history.schemaVersion},`,
-    `  "generatedAt": ${JSON.stringify(history.generatedAt)},`,
-    `  "tokeiVersion": ${JSON.stringify(tokeiVersion)},`,
-    '  "days": [',
-    dayLines.join(",\n"),
-    "  ]",
-    "}",
-    "",
-  ].join("\n");
-  await writeFile(defaultOutputPath, formatted, "utf8");
-  console.log(`Wrote ${orderedDays.length} days to ${defaultOutputPath}`);
+  await writeFile(defaultOutputPath, formatHistory(history), "utf8");
+  console.log(
+    `Wrote ${orderedDays.length} days and ${orderedPasses.length} cleanup passes to ${defaultOutputPath}`,
+  );
 }
 
 await main();
