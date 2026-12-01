@@ -221,10 +221,12 @@ For each planned PR:
      `packages/performance/results/README.md` alongside the snapshot files.
    - Verify the metrics site renders the new checkpoint cleanly
      (`bun run agent:run --label metrics-build -- bun run build:metrics` and
-     `bun run agent-tool bun test --log -- packages/metrics/src packages/metrics/scripts`;
+     `bun run agent-tool bun test --log -- --cwd packages/metrics src scripts`;
      `packages/metrics` reads `packages/performance/results/` directly at build
-     time, so update `packages/metrics/src/epochDescriptors.ts` if a new
-     scorecard metric or snapshot shape was introduced).
+     time and `packages/metrics/src/epochs.test.ts` enforces descriptor parity,
+     so update `packages/metrics/src/epochDescriptors.ts`,
+     `probeMetricSpecs.ts`, `epochMetricHelpers.ts`, and `epochPairPickers.ts`
+     whenever a scorecard metric, threshold, or snapshot shape changes).
    - Review every row under **Regressions** and **Tradeoffs Detected**. Either
      eliminate an unintended regression or document the explicit tradeoff in
      the checkpoint's note and the PR body. Write the note once the analysis
@@ -269,15 +271,21 @@ After the last optimization PR merges:
    issues; otherwise list them in the final snapshot's `--notes` and in the
    final report. Append the pass's lessons learned to both byte-identical
    copies of this skill, and run `bun run agent-tool teardown`.
-5. Refresh the metrics site inputs and verify its build:
-   - Run `bun run agent:run --label metrics-lines -- bun run metrics:lines` to
-     append any newly merged commit days to
+5. Refresh the metrics site inputs, verify its build, and deploy when
+   authorized:
+   - While `HEAD` points to a merged `main` commit (before creating closeout
+     branch commits, or after temporarily switching to `main` so
+     `git log --first-parent HEAD` never records an unmerged branch SHA), run
+     `bun run agent:run --label metrics-lines -- bun run metrics:lines` to
+     append newly merged commit days to
      `packages/metrics/data/codebaseLines.json`, then run
      `bun run agent:run --label metrics-build -- bun run build:metrics` and
-     `bun run agent-tool bun test --log -- packages/metrics/src packages/metrics/scripts`.
-   - When deployment is authorized, publish the updated metrics dashboard with
-     `scripts/deploy/deployStagingMetrics.sh` and/or
-     `scripts/deploy/deployProductionMetrics.sh`.
+     `bun run agent-tool bun test --log -- --cwd packages/metrics src scripts`.
+   - After the closeout PR merges onto `main` and the checkout is reset to
+     clean `main`, publish the updated metrics dashboard when deployment is
+     authorized with `scripts/deploy/deployStagingMetrics.sh` and/or
+     `scripts/deploy/deployProductionMetrics.sh` (`metrics.tearleads.com`), and
+     verify the live site serves the new epoch snapshot.
 6. Show the user the result in the final report, not only the PR list: the
    path to `packages/performance/results/epoch-<N>/TRENDS.md`, the rows of
    its cumulative scorecard that moved from the baseline to the final
@@ -442,3 +450,43 @@ After the last optimization PR merges:
     `main`; cherry-picks that follow land there. `repo context --fetch` does
     not move `origin/main`, so `git fetch origin main` before comparing or
     resetting against it.
+
+## Lessons Learned (Epoch 4 Pass 1)
+
+1. **Coalesce async SQLite-gated requests by holding a batch slot before the
+   local read.** Microtask coalescers miss parallel workers whose requests
+   stagger behind serialized `sqlite-worker` reads (`prepareDocumentSyncPlan`,
+   destination verification). Calling `holdDocumentPullBatchSlot()` before the
+   local SQLite read and counting `inFlightBatchedEntries` inside a state
+   machine (`SlotGatedBatchFlusher`) lets waves of 32 concurrent workers flush
+   immediately once the last held slot drains without arbitrary timer delays.
+2. **Elide large PostgreSQL columns by SHA-256 digest instead of skipping live
+   MVCC reads.** Caching decrypted `PrincipalHistoryProgress` or policy
+   artifacts across transactions risks missing cross-isolate updates or failing
+   tamper-detection negative controls. Passing a bounded `ByteBudgetCache`
+   SHA-256 digest into SQL (`CASE WHEN encode(sha256(...), 'hex') = known THEN
+   NULL ELSE col END`) cut cold-pull PostgreSQL bytes by `76.7%` (`31.21 MB ->
+   7.27 MB`) while keeping live row-existence and hash verification on every
+   read.
+3. **Skip empty leaf crawls on initial hydration, not on reconnect, and leave
+   skipped leaves unmarked.** Computing `hasChildContainers` (`EXISTS` joined
+   to `access_manifest_heads` and `access_manifests` so unheaded rows never
+   mask empty leaves) lets cold and cache-first crawls skip empty leaf
+   `parent-lanes/query` round trips. Leaving `container_sync_watermarks`
+   unmarked (`checkRecord === null`) for skipped leaves ensures post-ack
+   `reconnect` and explicit parent-lane crawls still list them and record real
+   server checks.
+4. **Pipeline metadata pulls across crawl batches while deferring stale-root
+   adoption to crawl completion.** Firing `scheduleSync()` after multi-folder
+   crawl batches overlaps metadata decryption with deeper parent-lane rounds,
+   provided `matchesListedState` fingerprints only structural container fields
+   (ignoring decrypted `name`/`icon`/`metadataUpdates`) and
+   `deferredStaleRootRecovery` stays scoped to the active crawl's state so
+   normal crawls never block document moves or priming.
+5. **Keep `packages/metrics` descriptors in lockstep and collect line counts on
+   a merged `main` commit.** `packages/metrics` reads
+   `packages/performance/results/` directly and tests descriptor parity against
+   `packages/performance/src/epoch/`. Run `bun run metrics:lines` while `HEAD`
+   points to a merged `main` commit (before creating closeout branch commits)
+   so `codebaseLines.json` never records a pre-squash branch SHA, then deploy
+   `metrics.tearleads.com` after the closeout PR merges onto `main`.
