@@ -1,13 +1,20 @@
 # Epoch 4 optimization decisions
 
-Active decision log for Performance Epoch 4 (closing cold-hydration efficiency
-issues `#3497`, `#3498`, `#3499`, `#3500` alongside full combined database and
-protocol audit proposals).
+Completed decision log for Performance Epoch 4 (closing cold-hydration
+efficiency issues `#3497`, `#3498`, `#3499`, `#3500` alongside full combined
+database and protocol audit proposals across `#3507`, `#3515`, `#3518`, `#3519`,
+`#3520`, `#3523`, `#3530`, and `#3534`).
 
-Baseline snapshot: [`000-baseline`](../results/epoch-4/snapshots/000-baseline.json)
-at `e32782213` (`54`-folder cold pull at `300 ms` RTT: `179` requests, `57`
-serial, `24,203.5 ms`, `2.45 MB` HTTP response, `3,940.5` PG statements,
-`31.21 MB` PG bytes returned, `8,163` local SQLite statements).
+- Baseline snapshot: [`000-baseline`](../results/epoch-4/snapshots/000-baseline.json)
+  at `e32782213` (`54`-folder cold pull at `300 ms` RTT: `179` requests, `57`
+  serial, `24,203.5 ms`, `2.45 MB` HTTP response, `3,940.5` PG statements,
+  `31.21 MB` PG bytes returned, `8,163` local SQLite statements).
+- Final snapshot: [`005-final`](../results/epoch-4/snapshots/005-final.json) at
+  `cc08b6a3d` (`31` cumulative improvements, `0` regressions, `0` tradeoffs;
+  `54`-folder cold pull at `300 ms` RTT: `20.5` requests / `-88.5%`, `15`
+  serial / `-73.7%`, `7,867 ms` / `-67.5%` / `3.08x` faster, `2.05 MB` HTTP
+  response / `-16.3%`, `958.5` PG statements / `-75.7%`, `7.27 MB` PG bytes /
+  `-76.7%`, `6,671` local SQLite statements / `-18.3%`).
 
 ## Architectural decisions for `#3497`–`#3500`
 
@@ -91,7 +98,7 @@ serial, `24,203.5 ms`, `2.45 MB` HTTP response, `3,940.5` PG statements,
   the end of the entire BFS crawl, keeping metadata lanes idle for `11.6 s`
   during listing, ran `3` cold principal policy reads serially (`1.0 s`), and
   crawled trailing rounds of empty leaf `parent-lanes/query` requests.
-- **Decision**:
+- **Decision (`#3530`)**:
   - Invoke `onBatchApplied` (`scheduleSync()`) after each crawl batch once
     multiple containers or child lanes apply (skipping a 1-item root-only batch
     so root joins Batch 2's batched pull), while deferring
@@ -128,7 +135,7 @@ serial, `24,203.5 ms`, `2.45 MB` HTTP response, `3,940.5` PG statements,
   `2.45 MB` over HTTP (`12.7x` amplification); settled reload returned `574 KB`
   for `24 KB` HTTP; conditional `unchanged` policy reads returned `45.3 KB` for
   `<300 B` HTTP.
-- **Decisions**:
+- **Decisions (`#3518`, `#3519`)**:
   1. **Content-addressed policy artifact elision (`E4-D1.1`)**: Keep live MVCC
      payload and member-envelope integrity checks on every verification (`#3500`
      without skipping `verifyPrincipalPolicyCurrent`'s `payloadCiphertextHash` /
@@ -191,7 +198,7 @@ serial, `24,203.5 ms`, `2.45 MB` HTTP response, `3,940.5` PG statements,
   - Pinned `knownCurrentState` after page 1 in `projectionPolicyHistoryPages.ts`
     and coalesced concurrent `twoFactor.status()` calls per session token and
     mutation generation.
-- **Shipped (compact `v2` grants)**:
+- **Shipped (compact `v2` grants, `#3520`)**:
   - Replaced JSON-serialized base64url payloads in `policyEvidence.groups.grant`
     with binary-packed `v2` tokens (`~505 -> ~203` chars, `-60%`, binding
     `userId` into the HMAC input without transmitting it on the wire) so
@@ -200,7 +207,7 @@ serial, `24,203.5 ms`, `2.45 MB` HTTP response, `3,940.5` PG statements,
 
 ### `E4-D2` — Client SQLite batching, dead tables & indexes (`shipped`)
 
-- **Decisions**:
+- **Decisions (`#3530`)**:
   - Pre-load `listContainerIdsWithPendingUpdates` +
     `listContainerMetadataRevalidations` once per `syncEveryContainerMetadata`
     pass to skip already-synced idle folders without per-folder SQLite reads,
@@ -225,6 +232,22 @@ serial, `24,203.5 ms`, `2.45 MB` HTTP response, `3,940.5` PG statements,
     `document_projection_container_updated_idx` (with local migration step 21
     dropping legacy `document_projection_container_idx`), and
     `documents_sync_failure_idx` for `PENDING_WRITE_SOURCE_SQL`).
+
+### `E4-P6` — Ratchet ceilings & wire metrics dashboard (`shipped`)
+
+- **Decisions (`#3534`)**:
+  - Tightened request-volume canary ceilings (`OrganizationBootstrap`,
+    `GroupMutation`, `FolderMutation`, `PaneRestart`, `PaneReconnect`, and
+    `DualPaneProvider.groupsRequestVolume`), API statement-budget ceilings
+    (`createAndProjectionStatementBudget` and `accessStatementBudget` across
+    PGlite and PostgreSQL), and `docs/sync/request-budgets.md` while preserving
+    documented CI startup-race headroom.
+  - Added `writerProjectionBatchWire.ts` and `writerProjectionQuery.ts` to
+    `openapiInventory.ts` consumer scan roots (`unreadResponseFieldLeads: 5 ->
+    3`), kept `packages/metrics` hydration descriptors (`documents === 0`
+    filter, `fanout:latencyMs` pairing, `10%` wall-time noise threshold) in
+    lockstep with `packages/performance`, and updated `site.ts` to display
+    `(latest: Epoch N)` when an epoch has `status === "final"`.
 
 ## Declined / refuted candidates
 

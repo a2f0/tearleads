@@ -68,6 +68,18 @@
       "issues": [3497],
       "snapshotFile": "snapshots/004-pipeline-crawl-and-sqlite.json",
       "notes": "PR 5 (Fixes #3497): mid-crawl metadata sync, cross-lane batch destination projections, hasChildContainers empty-leaf crawl skip, parallel cold group policy page-1 prefetch, SQLite batching/indexes (with step 21 legacy index drop), and retired app clientProjection scrubbing. Per-step +2 canary requests (+50 KB response) vs 003 is DualPaneProvider.sharing's concurrent sender-recite ordering (5-sample run on d472b1842: 3x 28 req / 270.8 KB, 2x 31 req / 301.8 KB vs 1-sample sweep at 34 req / 321.6 KB)."
+    },
+    {
+      "id": "005-final",
+      "seq": 5,
+      "label": "Epoch 4 final: pipelined hydration, batched projections/pulls, and ratcheted budgets",
+      "kind": "final",
+      "recordedAt": "2026-12-01T18:39:52.079Z",
+      "revision": "cc08b6a3df20e6d4405ae39084fe99c40828fce3",
+      "dirty": false,
+      "issues": [3497, 3498, 3499, 3500],
+      "snapshotFile": "snapshots/005-final.json",
+      "notes": "Final idle sweep on clean main (`cc08b6a3d`, after `#3534` ratcheted canary/API budgets and synced OpenAPI scan roots and `packages/metrics` descriptors). Closes `#3497`, `#3498`, `#3499`, and `#3500` across PRs `#3507`, `#3515`, `#3518`, `#3519`, `#3520`, `#3523`, `#3530`, and `#3534` with 31 cumulative scorecard improvements, 0 scorecard regressions, and 0 tradeoffs: 54-folder cold hydration at 300ms RTT drops 179 -> 20.5 HTTP requests (-88.5%), 57 -> 15 serial requests (-73.7%), 24,203.5 -> 7,867 ms (-67.5%, 3.08x faster), 3,940.5 -> 958.5 PG statements (-75.7%), 31.21 -> 7.27 MB PG bytes (-76.7%), and 8,163 -> 6,671 client SQLite statements (-18.3%); settled reload drops -40.7% PG bytes and -40.4% client SQLite (161 -> 96); fresh-reader rotations drop -51.7% requests and -55.7% PG bytes; Bob-and-Alice scenarios drop -888 HTTP requests (-19.9%) and -19,819 API statements (-16.8%); canaries drop -50 requests (-19.9%), -61.1% policy re-reads, -9.2% API statements, and -7.6% client SQLite statements. Note on 004 -> 005 step variance: DualPaneProvider.sharing returned from 34 to its 28-request sender-recite ordering (-27.2% redundant bytes) while PaneRestartRequestVolume took 1 Explorer-ahead-of-probe listing (34 -> 35), and non-scorecard detail rows (1 MiB fresh-reader-sync 14 -> 15 reqs, 1-rot roster-vouched-share 8 -> 9 reqs, first-unlink-rotate RSS) reflect 1-request race/GC spread."
     }
   ]
 }
