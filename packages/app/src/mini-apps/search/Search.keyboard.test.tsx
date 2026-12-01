@@ -78,6 +78,20 @@ test("ArrowDown and ArrowUp move between the Search box and result rows", async 
     expect(fireEvent.keyDown(firstRow, { key: "ArrowUp" })).toBe(false);
     expect(document.activeElement).toBe(input);
     expect(input.selectionStart).toBe(1);
+
+    // Holding ArrowUp from the second row runs up into the box in one hold,
+    // and the rest of the hold is default-prevented so the browser cannot
+    // move the caret to the start of the query.
+    fireEvent.keyDown(input, { key: "ArrowDown" });
+    fireEvent.keyDown(firstRow, { key: "ArrowDown" });
+    expect(document.activeElement).toBe(secondRow);
+    fireEvent.keyDown(secondRow, { key: "ArrowUp" });
+    expect(document.activeElement).toBe(firstRow);
+    fireEvent.keyDown(firstRow, { key: "ArrowUp", repeat: true });
+    expect(document.activeElement).toBe(input);
+    expect(fireEvent.keyDown(input, { key: "ArrowUp", repeat: true })).toBe(
+      false,
+    );
   } finally {
     view?.unmount();
     sdk.dispose();
