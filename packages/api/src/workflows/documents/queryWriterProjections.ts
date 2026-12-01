@@ -3,7 +3,6 @@ import type {
   DatabaseTransaction,
 } from "@tearleads/api-shared/postgres";
 import type {
-  AccessManifestBundleWireResponse,
   DocumentWriterProjectionBatchItemInput,
   ProjectionPolicyEvidenceResponse,
 } from "@tearleads/validators/response";
@@ -11,47 +10,17 @@ import { recordDocumentManifestObservationInTransaction } from "../../access/wri
 import { toDocumentBatchFailure } from "../containers/queryWriterProjections";
 import { createContainerWriterProjectionContext } from "../containers/writerProjection";
 import { flushVerificationMarkersAfterRead } from "../containers/writerProjection/verificationMarkers";
+import {
+  type BatchOrgEvidenceAcc,
+  loadBatchOrgPolicyEvidence,
+  recordBatchOrgBundles,
+} from "../principals/batchOrgPolicyEvidence";
 import { runPrincipalHistoryTransaction } from "../principals/principalHistoryTransaction";
-import { loadProjectionPolicyEvidence } from "../principals/projectionPolicyEvidence";
-import { projectionPolicyReferences } from "../principals/projectionPolicyReferences";
-import { PrincipalPolicyError } from "../principals/shared";
 import { loadObservedDocumentManifestBundle } from "./documentManifestBundle";
 import { resolveDocumentWriterProjectionWithoutPolicyEvidence } from "./writerProjection";
 
-interface DocOrgEvidenceAcc {
-  readonly bundles: AccessManifestBundleWireResponse[];
-  readonly groupObjectIds: Map<string, string>;
-  readonly primaryObjectId: string;
-}
-
-function recordDocOrgBundles(
-  byOrg: Map<string, DocOrgEvidenceAcc>,
-  organizationId: string,
-  documentId: string,
-  bundles: readonly AccessManifestBundleWireResponse[],
-): void {
-  let acc = byOrg.get(organizationId);
-  if (!acc) {
-    acc = {
-      bundles: [],
-      groupObjectIds: new Map(),
-      primaryObjectId: documentId,
-    };
-    byOrg.set(organizationId, acc);
-  }
-  acc.bundles.push(...bundles);
-  for (const ref of projectionPolicyReferences(bundles, organizationId)) {
-    if (
-      ref.principalType === "group" &&
-      !acc.groupObjectIds.has(ref.principalId)
-    ) {
-      acc.groupObjectIds.set(ref.principalId, documentId);
-    }
-  }
-}
-
 async function resolveDocumentOrgPolicyEvidence(input: {
-  readonly byOrg: ReadonlyMap<string, DocOrgEvidenceAcc>;
+  readonly byOrg: ReadonlyMap<string, BatchOrgEvidenceAcc>;
   readonly items: DocumentWriterProjectionBatchItemInput[];
   readonly tx: DatabaseTransaction;
   readonly userId: string;
@@ -62,42 +31,19 @@ async function resolveDocumentOrgPolicyEvidence(input: {
   >;
   readonly results: DocumentWriterProjectionBatchItemInput[];
 }> {
-  const policyEvidenceByOrganization: Record<
-    string,
-    ProjectionPolicyEvidenceResponse
-  > = {};
-  const failedOrgErrors = new Map<string, string>();
-  for (const [organizationId, acc] of input.byOrg) {
-    try {
-      policyEvidenceByOrganization[organizationId] =
-        await loadProjectionPolicyEvidence({
-          bundles: acc.bundles,
-          executor: input.tx,
-          objectIdByGroupId: acc.groupObjectIds,
-          scope: {
-            objectId: acc.primaryObjectId,
-            objectKind: "document",
-            organizationId,
-            userId: input.userId,
-          },
-        });
-    } catch (error) {
-      if (error instanceof PrincipalPolicyError && error.status !== 500) {
-        failedOrgErrors.set(organizationId, error.message);
-        continue;
-      }
-      throw error;
-    }
-  }
+  const { failedOrgs, policyEvidenceByOrganization } =
+    await loadBatchOrgPolicyEvidence({
+      byOrg: input.byOrg,
+      objectKind: "document",
+      tx: input.tx,
+      userId: input.userId,
+    });
   const results = input.items.map((item) => {
     if ("failure" in item) return item;
-    const orgError = failedOrgErrors.get(item.organizationId);
-    return orgError === undefined
+    const orgFailure = failedOrgs.get(item.organizationId);
+    return orgFailure === undefined
       ? item
-      : {
-          documentId: item.documentId,
-          failure: { error: orgError, status: 409 as const },
-        };
+      : { documentId: item.documentId, failure: orgFailure };
   });
   return { policyEvidenceByOrganization, results };
 }
@@ -120,7 +66,7 @@ export async function runQueryDocumentWriterProjectionsWorkflow(
       const containerProjectionContext =
         createContainerWriterProjectionContext(tx);
       const rawItems: DocumentWriterProjectionBatchItemInput[] = [];
-      const byOrg = new Map<string, DocOrgEvidenceAcc>();
+      const byOrg = new Map<string, BatchOrgEvidenceAcc>();
 
       for (const documentId of input.documentIds) {
         try {
@@ -146,7 +92,7 @@ export async function runQueryDocumentWriterProjectionsWorkflow(
               userId: input.userId,
             });
           }
-          recordDocOrgBundles(byOrg, organizationId, documentId, [
+          recordBatchOrgBundles(byOrg, organizationId, documentId, [
             projection.documentManifest,
             ...projection.documentManifestHistory,
             ...projection.documentManifestContainerPaths.flat(),

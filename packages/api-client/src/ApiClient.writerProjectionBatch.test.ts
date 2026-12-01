@@ -4,6 +4,7 @@ import {
   encodeContainerWriterProjectionBatch,
   encodeDocumentWriterProjectionBatch,
 } from "@tearleads/validators/response";
+import { toServedAccessManifestBundle } from "@tearleads/validators/util";
 import { HttpResponse, http } from "msw";
 import {
   createContainerWriterProjectionResponse,
@@ -232,5 +233,143 @@ testApiClient(
     ]);
     expect(r1).toEqual({ data: d1, ok: true });
     expect(r2).toEqual({ data: d2, ok: true });
+  },
+);
+
+testApiClient(
+  "coalescer chunks batches above 32 items, propagates whole-batch failures, and retires cancelled callers",
+  async () => {
+    const items = Array.from({ length: 35 }, (_, idx) =>
+      containerFixture(`chunk-c-${idx}`),
+    );
+    const batchSizes: number[] = [];
+
+    server.use(
+      http.post(
+        `${apiBaseUrl}/containers/writer-projections/query`,
+        async ({ request }) => {
+          const body = (await request.json()) as { containerIds: string[] };
+          batchSizes.push(body.containerIds.length);
+          const firstItem = items[0];
+          if (!firstItem) throw new Error("missing item");
+          return HttpResponse.json(
+            encodeContainerWriterProjectionBatch({
+              policyEvidenceByOrganization: {
+                [firstItem.organizationId]: firstItem.policyEvidence,
+              },
+              results: body.containerIds.map((id) => {
+                const match = items.find((c) => c.containerId === id);
+                if (!match) throw new Error(`missing fixture ${id}`);
+                return { containerId: id, projection: match };
+              }),
+            }),
+          );
+        },
+      ),
+    );
+
+    const client = new ApiClient(apiBaseUrl);
+    const results = await Promise.all(
+      items.map((c) =>
+        client.getContainerWriterProjectionResult(c.containerId, {
+          reportErrors: false,
+        }),
+      ),
+    );
+    expect(batchSizes).toEqual([32, 3]);
+    expect(results.every((r) => r.ok)).toBe(true);
+
+    // Whole-batch 500 + mid-flight caller retirement
+    let secondStillCurrent = true;
+    server.use(
+      http.post(`${apiBaseUrl}/containers/writer-projections/query`, () => {
+        secondStillCurrent = false;
+        return HttpResponse.json({ error: "boom" }, { status: 500 });
+      }),
+    );
+
+    const [activeRes, retiredRes] = await Promise.all([
+      client.getContainerWriterProjectionResult("fail-1", {
+        reportErrors: false,
+      }),
+      client.getContainerWriterProjectionResult("fail-2", {
+        reportErrors: false,
+        stillCurrent: () => secondStillCurrent,
+      }),
+    ]);
+    expect(activeRes.ok).toBe(false);
+    expect(retiredRes).toMatchObject({ kind: "cancelled", ok: false });
+  },
+);
+
+testApiClient(
+  "citation-hinted batch read falls back to plain request on shape mismatch",
+  async () => {
+    const validHash = "a".repeat(64);
+    const c1 = {
+      ...containerFixture("cited-c-1"),
+      path: [
+        {
+          event: {
+            body: { eventType: "container.create" },
+            event: { eventType: "container.create" },
+            eventHash: "e".repeat(64),
+          },
+          manifest: { objectId: "cited-c-1", objectKind: "container" },
+          manifestHash: validHash,
+          state: { containerId: "cited-c-1" },
+        },
+      ],
+    };
+    const seenKnownCounts: number[] = [];
+
+    server.use(
+      http.post(
+        `${apiBaseUrl}/containers/writer-projections/query`,
+        async ({ request }) => {
+          const body = (await request.json()) as {
+            knownCitations?: { manifests?: string[] };
+          };
+          const count = body.knownCitations?.manifests?.length ?? 0;
+          seenKnownCounts.push(count);
+          if (count > 0) {
+            // Dishonestly omit an unheld manifest hash to trigger shape fallback.
+            const full = encodeContainerWriterProjectionBatch({
+              policyEvidenceByOrganization: {
+                [c1.organizationId]: c1.policyEvidence,
+              },
+              results: [{ containerId: c1.containerId, projection: c1 }],
+            });
+            return HttpResponse.json({
+              ...full,
+              bundles: {},
+              omittedBundles: ["f".repeat(64)],
+            });
+          }
+          return HttpResponse.json(
+            encodeContainerWriterProjectionBatch({
+              policyEvidenceByOrganization: {
+                [c1.organizationId]: c1.policyEvidence,
+              },
+              results: [{ containerId: c1.containerId, projection: c1 }],
+            }),
+          );
+        },
+      ),
+    );
+
+    const leaf = c1.path[0];
+    if (!leaf) throw new Error("missing leaf");
+    const client = new ApiClient(apiBaseUrl);
+    client.setVerifiedManifestCitations({
+      cite: async () => [toServedAccessManifestBundle(leaf)],
+    });
+    const res = await client.queryContainerWriterProjections([
+      { id: c1.containerId },
+    ]);
+    expect(seenKnownCounts).toEqual([1, 0]);
+    expect(res.get(c1.containerId)).toMatchObject({
+      containerId: c1.containerId,
+    });
   },
 );

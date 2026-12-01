@@ -181,3 +181,33 @@ test("validly signed but malformed binary grant payloads are rejected", () => {
     );
   });
 });
+
+test("legacy v1 JSON grants remain accepted across rolling deploys", () => {
+  withConfiguredKey(() => {
+    const input = grant();
+    const v1Domain = "tearleads.projection-policy-history.read-grant.v1";
+    const payload = Buffer.from(
+      JSON.stringify({
+        version: 1,
+        organizationId: input.organizationId,
+        objectKind: input.objectKind,
+        objectId: input.objectId,
+        userId: input.userId,
+        head: input.head,
+      }),
+    ).toString("base64url");
+    const key = Buffer.from(
+      hkdfSync("sha256", CONFIGURED_KEY, Buffer.alloc(0), v1Domain, 32),
+    );
+    const sig = createHmac("sha256", key)
+      .update(v1Domain)
+      .update("\0")
+      .update(payload)
+      .digest("base64url");
+    const v1Token = `${payload}.${sig}`;
+    expect(readProjectionPolicyHistoryGrant(v1Token, input.userId)).toEqual(
+      input,
+    );
+    expectRejected(v1Token, crypto.randomUUID());
+  });
+});

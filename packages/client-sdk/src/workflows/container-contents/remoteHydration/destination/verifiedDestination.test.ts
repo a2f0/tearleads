@@ -4,7 +4,10 @@ import {
   KeyingVerificationError,
   toFingerprint,
 } from "@tearleads/crypto";
-import type { ContainerWriterProjectionResponse } from "@tearleads/validators/response";
+import type {
+  ContainerWriterProjectionResponse,
+  DocumentWriterProjectionResponse,
+} from "@tearleads/validators/response";
 import {
   createContainerRevokeManifestFixture,
   createParentProjection,
@@ -352,4 +355,82 @@ test("a root head at a later epoch binds the epoch-1 creator through its served 
       }),
     ).rejects.toMatchObject({ code: "signer_mismatch" });
   });
+});
+
+test("prefetched metadata projections prime only when documentId matches the authenticated role", async () => {
+  const parent = await createParentProjection();
+  const materializedPlan = await buildMaterializedContainerCreatePlan({
+    author: parent.author,
+    parentProjection: parent.projection,
+    parentSecretKey: parent.secretKey,
+    systemSlot: null,
+    trustedLocalProjection: true,
+  });
+  const projection = childContainerWriterProjectionFromCreatePlan({
+    materializedPlan,
+    parentProjection: parent.projection,
+  });
+  const primedIds: string[] = [];
+  for (const candidateDocId of [
+    "forged-listed-doc-id",
+    materializedPlan.plan.metadataDocumentId,
+  ]) {
+    await withTestExecSql("verified-metadata-prime-guard", async (execSql) => {
+      await sqlContainerContentsPersistence.ensureSchema(execSql);
+      const state = {
+        containersById: new Map(),
+        persistence: sqlContainerContentsPersistence,
+        runtime: withPrincipalPolicies({
+          organizations: containerContentsOrganizationHost,
+          apiClient: {
+            getContainerWriterProjection: async () => projection,
+            getCurrentPrincipalPolicy: async () => null,
+            primeDocumentWriterProjection: (documentId: string) => {
+              primedIds.push(documentId);
+            },
+          },
+          auth: {
+            organizationId: projection.organizationId,
+            rootContainerId: parent.projection.containerId,
+          },
+          state: { domainScope: createDomainScope() },
+          infra: { execSql },
+          resolveTrustedUserIdentity: createTestTrustedUserIdentityResolver({
+            userId: parent.userId,
+            signingKeyFingerprint: parent.author.signerKeyFingerprint,
+            signingPublicKey: parent.signingPublicKey,
+            encapsulationPublicKey: parent.encapsulationPublicKey,
+          }),
+          util: { log: () => {}, reportSecurityIncident: async () => {} },
+        }),
+      } as unknown as RemoteContainerHydrationState;
+      const listed: RemoteContainer = {
+        id: projection.containerId,
+        organizationId: projection.organizationId,
+        parentId: parent.projection.containerId,
+        systemSlot: null,
+        metadataDocumentId: "forged-listed-doc-id",
+        metadataAccessEpoch: 1,
+        metadataAccessStateHash: "metadata-hash",
+        metadataUpdateCount: 0,
+        metadataReferencedPrincipals: [],
+        effectiveAccessLevel: "admin",
+        createdAt: "2026-09-12T00:00:00.000Z",
+        updatedAt: "2026-09-12T00:00:00.000Z",
+      };
+
+      await verifyRemoteContainerDestination({
+        heldBinding: null,
+        prefetchedProjection: {
+          metadataDocument: {
+            documentId: candidateDocId,
+          } as unknown as DocumentWriterProjectionResponse,
+          projection,
+        },
+        remoteContainer: listed,
+        state,
+      });
+    });
+  }
+  expect(primedIds).toEqual([materializedPlan.plan.metadataDocumentId]);
 });

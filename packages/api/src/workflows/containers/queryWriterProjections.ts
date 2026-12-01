@@ -3,7 +3,6 @@ import type {
   DatabaseTransaction,
 } from "@tearleads/api-shared/postgres";
 import {
-  type AccessManifestBundleWireResponse,
   CONTAINER_NOT_FOUND_ERROR_CODE,
   CONTAINER_PROJECTION_STATE_INVALID_ERROR_CODE,
   type ContainerKeyingPathResponse,
@@ -21,9 +20,12 @@ import {
   DocumentWriterProjectionError,
   resolveDocumentWriterProjectionWithoutPolicyEvidence,
 } from "../documents/writerProjection";
+import {
+  type BatchOrgEvidenceAcc,
+  loadBatchOrgPolicyEvidence,
+  recordBatchOrgBundles,
+} from "../principals/batchOrgPolicyEvidence";
 import { runPrincipalHistoryTransaction } from "../principals/principalHistoryTransaction";
-import { loadProjectionPolicyEvidence } from "../principals/projectionPolicyEvidence";
-import { projectionPolicyReferences } from "../principals/projectionPolicyReferences";
 import { PrincipalPolicyError } from "../principals/shared";
 import {
   buildContainerKeyingPathFromAccess,
@@ -175,40 +177,8 @@ async function resolveBoundMetadataDocument(input: {
   }
 }
 
-interface OrgEvidenceAcc {
-  readonly bundles: AccessManifestBundleWireResponse[];
-  readonly groupObjectIds: Map<string, string>;
-  readonly primaryObjectId: string;
-}
-
-function recordOrgBundles(
-  byOrg: Map<string, OrgEvidenceAcc>,
-  organizationId: string,
-  objectId: string,
-  bundles: readonly AccessManifestBundleWireResponse[],
-): void {
-  let acc = byOrg.get(organizationId);
-  if (!acc) {
-    acc = {
-      bundles: [],
-      groupObjectIds: new Map(),
-      primaryObjectId: objectId,
-    };
-    byOrg.set(organizationId, acc);
-  }
-  acc.bundles.push(...bundles);
-  for (const ref of projectionPolicyReferences(bundles, organizationId)) {
-    if (
-      ref.principalType === "group" &&
-      !acc.groupObjectIds.has(ref.principalId)
-    ) {
-      acc.groupObjectIds.set(ref.principalId, objectId);
-    }
-  }
-}
-
 async function resolveContainerOrgPolicyEvidence(input: {
-  readonly byOrg: ReadonlyMap<string, OrgEvidenceAcc>;
+  readonly byOrg: ReadonlyMap<string, BatchOrgEvidenceAcc>;
   readonly items: ContainerWriterProjectionBatchItemInput[];
   readonly tx: DatabaseTransaction;
   readonly userId: string;
@@ -219,47 +189,20 @@ async function resolveContainerOrgPolicyEvidence(input: {
   >;
   readonly results: ContainerWriterProjectionBatchItemInput[];
 }> {
-  const policyEvidenceByOrganization: Record<
-    string,
-    ProjectionPolicyEvidenceResponse
-  > = {};
-  const failedOrgErrors = new Map<string, string>();
-  for (const [organizationId, acc] of input.byOrg) {
-    try {
-      policyEvidenceByOrganization[organizationId] =
-        await loadProjectionPolicyEvidence({
-          bundles: acc.bundles,
-          executor: input.tx,
-          objectIdByGroupId: acc.groupObjectIds,
-          scope: {
-            objectId: acc.primaryObjectId,
-            objectKind: "container",
-            organizationId,
-            userId: input.userId,
-          },
-        });
-    } catch (error) {
-      if (error instanceof PrincipalPolicyError && error.status !== 500) {
-        failedOrgErrors.set(organizationId, error.message);
-        continue;
-      }
-      throw error;
-    }
-  }
+  const { failedOrgs, policyEvidenceByOrganization } =
+    await loadBatchOrgPolicyEvidence({
+      byOrg: input.byOrg,
+      objectKind: "container",
+      tx: input.tx,
+      userId: input.userId,
+    });
   const results: ContainerWriterProjectionBatchItemInput[] = input.items.map(
     (item) => {
       if ("failure" in item) return item;
-      const orgError = failedOrgErrors.get(item.projection.organizationId);
-      return orgError === undefined
+      const orgFailure = failedOrgs.get(item.projection.organizationId);
+      return orgFailure === undefined
         ? item
-        : {
-            containerId: item.containerId,
-            failure: {
-              code: "container_projection_state_invalid",
-              error: orgError,
-              status: 409,
-            },
-          };
+        : { containerId: item.containerId, failure: orgFailure };
     },
   );
   return { policyEvidenceByOrganization, results };
@@ -269,7 +212,7 @@ async function resolveSingleContainerBatchItem(input: {
   readonly accessResult:
     | PromiseSettledResult<ContainerAccessProjection>
     | undefined;
-  readonly byOrg: Map<string, OrgEvidenceAcc>;
+  readonly byOrg: Map<string, BatchOrgEvidenceAcc>;
   readonly containerId: string;
   readonly context: ContainerWriterProjectionContext;
   readonly includeMetadataDocument?: boolean | undefined;
@@ -309,20 +252,25 @@ async function resolveSingleContainerBatchItem(input: {
         })
       : {};
     const metaDoc = metaOutcome.metadataDocument;
-    recordOrgBundles(input.byOrg, containerPath.organizationId, containerId, [
-      ...containerPath.path,
-      ...containerPath.containerKeks.flatMap(
-        (kek) => kek.containerManifestHistory,
-      ),
-      ...(metaDoc
-        ? [
-            metaDoc.documentManifest,
-            ...metaDoc.documentManifestHistory,
-            ...metaDoc.documentContainerManifestHistory,
-            ...metaDoc.documentManifestContainerPaths.flat(),
-          ]
-        : []),
-    ]);
+    recordBatchOrgBundles(
+      input.byOrg,
+      containerPath.organizationId,
+      containerId,
+      [
+        ...containerPath.path,
+        ...containerPath.containerKeks.flatMap(
+          (kek) => kek.containerManifestHistory,
+        ),
+        ...(metaDoc
+          ? [
+              metaDoc.documentManifest,
+              ...metaDoc.documentManifestHistory,
+              ...metaDoc.documentContainerManifestHistory,
+              ...metaDoc.documentManifestContainerPaths.flat(),
+            ]
+          : []),
+      ],
+    );
     return { containerId, projection: containerPath, ...metaOutcome };
   } catch (error) {
     if (error instanceof ContainerWriterProjectionError) {
@@ -358,7 +306,7 @@ export async function runQueryContainerWriterProjectionsWorkflow(
         userId: input.userId,
       });
       const rawItems: ContainerWriterProjectionBatchItemInput[] = [];
-      const byOrg = new Map<string, OrgEvidenceAcc>();
+      const byOrg = new Map<string, BatchOrgEvidenceAcc>();
 
       for (const containerId of input.containerIds) {
         rawItems.push(

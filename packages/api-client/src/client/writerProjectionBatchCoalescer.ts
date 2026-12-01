@@ -26,6 +26,16 @@ interface QueuedRead<T> {
   readonly stillCurrent: () => boolean;
 }
 
+type BatchItem<T> =
+  | { readonly projection: T }
+  | {
+      readonly failure: {
+        readonly code?: string | undefined;
+        readonly error: string;
+        readonly status: number;
+      };
+    };
+
 export class WriterProjectionBatchCoalescer {
   private containerQueue: QueuedRead<ContainerWriterProjectionResponse>[] = [];
   private containerFlushScheduled = false;
@@ -53,7 +63,17 @@ export class WriterProjectionBatchCoalescer {
         this.containerFlushScheduled = true;
         queueMicrotask(() => {
           this.containerFlushScheduled = false;
-          void this.flushContainers();
+          void this.flushQueue(
+            this.containerQueue.splice(0),
+            (ids, stillCurrentScope) =>
+              citedContainerProjectionBatchRead(
+                this.context.runtime,
+                this.context.verifiedManifestCitations,
+                { targets: ids.map((id) => ({ id })) },
+                { reportErrors: false, stillCurrent: stillCurrentScope },
+              ),
+            (item) => item.containerId,
+          );
         });
       }
     });
@@ -78,7 +98,17 @@ export class WriterProjectionBatchCoalescer {
         this.documentFlushScheduled = true;
         queueMicrotask(() => {
           this.documentFlushScheduled = false;
-          void this.flushDocuments();
+          void this.flushQueue(
+            this.documentQueue.splice(0),
+            (ids, stillCurrentScope) =>
+              citedDocumentProjectionBatchRead(
+                this.context.runtime,
+                this.context.verifiedManifestCitations,
+                ids,
+                { reportErrors: false, stillCurrent: stillCurrentScope },
+              ),
+            (item) => item.documentId,
+          );
         });
       }
     });
@@ -135,9 +165,15 @@ export class WriterProjectionBatchCoalescer {
     return out;
   }
 
-  private async flushContainers(): Promise<void> {
-    const drained = this.containerQueue.splice(0);
-    const active: QueuedRead<ContainerWriterProjectionResponse>[] = [];
+  private async flushQueue<T, Item extends BatchItem<T>>(
+    drained: readonly QueuedRead<T>[],
+    runBatch: (
+      ids: readonly string[],
+      stillCurrent: () => boolean,
+    ) => Promise<RequestResult<readonly Item[]>>,
+    getId: (item: Item) => string,
+  ): Promise<void> {
+    const active: QueuedRead<T>[] = [];
     for (const entry of drained) {
       if (!entry.stillCurrent()) {
         entry.resolve(retiredRequest("GET", entry.singlePath));
@@ -160,42 +196,45 @@ export class WriterProjectionBatchCoalescer {
         start,
         start + MAX_WRITER_PROJECTION_BATCH_ITEMS,
       );
-      await this.dispatchContainerChunk(chunk);
+      await this.dispatchChunk(chunk, runBatch, getId);
     }
   }
 
-  private reportBatchItemFailure(
-    singlePath: string,
-    failure: {
-      readonly code?: string | undefined;
-      readonly error: string;
-      readonly status: number;
-    },
-  ) {
-    return this.context.runtime.responseRequest.reportFailure({
-      ...(failure.code === undefined ? {} : { code: failure.code }),
-      kind: "http",
-      message: `GET ${singlePath}: ${failure.status} (${failure.error})`,
-      method: "GET",
-      options: { reportErrors: false },
-      path: singlePath,
-      status: failure.status,
-      statusText: "",
-    });
+  private async dispatchChunk<T, Item extends BatchItem<T>>(
+    chunk: readonly QueuedRead<T>[],
+    runBatch: (
+      ids: readonly string[],
+      stillCurrent: () => boolean,
+    ) => Promise<RequestResult<readonly Item[]>>,
+    getId: (item: Item) => string,
+  ): Promise<void> {
+    const [first, ...rest] = chunk;
+    if (!first) return;
+    const scope = new SharedRequestScope(first.stillCurrent);
+    for (const item of rest) scope.join(item.stillCurrent);
+    const batchResult = await runBatch(
+      chunk.map((entry) => entry.id),
+      scope.current,
+    );
+    if (!batchResult.ok) {
+      for (const entry of chunk) {
+        entry.resolve(
+          entry.stillCurrent()
+            ? batchResult
+            : retiredRequest("GET", entry.singlePath),
+        );
+      }
+      return;
+    }
+    const byId = new Map(batchResult.data.map((item) => [getId(item), item]));
+    for (const entry of chunk) {
+      await this.settleQueuedEntry(entry, byId.get(entry.id));
+    }
   }
 
   private async settleQueuedEntry<T>(
     entry: QueuedRead<T>,
-    item:
-      | { readonly projection: T }
-      | {
-          readonly failure: {
-            readonly code?: string | undefined;
-            readonly error: string;
-            readonly status: number;
-          };
-        }
-      | undefined,
+    item: BatchItem<T> | undefined,
   ): Promise<void> {
     if (!entry.stillCurrent()) {
       entry.resolve(retiredRequest("GET", entry.singlePath));
@@ -208,98 +247,18 @@ export class WriterProjectionBatchCoalescer {
     entry.resolve(
       "projection" in item
         ? { data: item.projection, ok: true }
-        : this.reportBatchItemFailure(entry.singlePath, item.failure),
+        : this.context.runtime.responseRequest.reportFailure({
+            ...(item.failure.code === undefined
+              ? {}
+              : { code: item.failure.code }),
+            kind: "http",
+            message: `GET ${entry.singlePath}: ${item.failure.status} (${item.failure.error})`,
+            method: "GET",
+            options: { reportErrors: false },
+            path: entry.singlePath,
+            status: item.failure.status,
+            statusText: "",
+          }),
     );
-  }
-
-  private async dispatchContainerChunk(
-    chunk: readonly QueuedRead<ContainerWriterProjectionResponse>[],
-  ): Promise<void> {
-    const [first, ...rest] = chunk;
-    if (!first) return;
-    const scope = new SharedRequestScope(first.stillCurrent);
-    for (const item of rest) scope.join(item.stillCurrent);
-    const batchResult = await citedContainerProjectionBatchRead(
-      this.context.runtime,
-      this.context.verifiedManifestCitations,
-      { targets: chunk.map((entry) => ({ id: entry.id })) },
-      { reportErrors: false, stillCurrent: scope.current },
-    );
-    if (!batchResult.ok) {
-      for (const entry of chunk) {
-        entry.resolve(
-          entry.stillCurrent()
-            ? batchResult
-            : retiredRequest("GET", entry.singlePath),
-        );
-      }
-      return;
-    }
-    const byId = new Map(
-      batchResult.data.map((item) => [item.containerId, item]),
-    );
-    for (const entry of chunk) {
-      await this.settleQueuedEntry(entry, byId.get(entry.id));
-    }
-  }
-
-  private async flushDocuments(): Promise<void> {
-    const drained = this.documentQueue.splice(0);
-    const active: QueuedRead<DocumentWriterProjectionResponse>[] = [];
-    for (const entry of drained) {
-      if (!entry.stillCurrent()) {
-        entry.resolve(retiredRequest("GET", entry.singlePath));
-      } else {
-        active.push(entry);
-      }
-    }
-    if (active.length === 0) return;
-    if (active.length === 1) {
-      const [only] = active;
-      if (only) only.resolve(await only.fallbackSingle());
-      return;
-    }
-    for (
-      let start = 0;
-      start < active.length;
-      start += MAX_WRITER_PROJECTION_BATCH_ITEMS
-    ) {
-      const chunk = active.slice(
-        start,
-        start + MAX_WRITER_PROJECTION_BATCH_ITEMS,
-      );
-      await this.dispatchDocumentChunk(chunk);
-    }
-  }
-
-  private async dispatchDocumentChunk(
-    chunk: readonly QueuedRead<DocumentWriterProjectionResponse>[],
-  ): Promise<void> {
-    const [first, ...rest] = chunk;
-    if (!first) return;
-    const scope = new SharedRequestScope(first.stillCurrent);
-    for (const item of rest) scope.join(item.stillCurrent);
-    const batchResult = await citedDocumentProjectionBatchRead(
-      this.context.runtime,
-      this.context.verifiedManifestCitations,
-      chunk.map((entry) => entry.id),
-      { reportErrors: false, stillCurrent: scope.current },
-    );
-    if (!batchResult.ok) {
-      for (const entry of chunk) {
-        entry.resolve(
-          entry.stillCurrent()
-            ? batchResult
-            : retiredRequest("GET", entry.singlePath),
-        );
-      }
-      return;
-    }
-    const byId = new Map(
-      batchResult.data.map((item) => [item.documentId, item]),
-    );
-    for (const entry of chunk) {
-      await this.settleQueuedEntry(entry, byId.get(entry.id));
-    }
   }
 }

@@ -1,4 +1,5 @@
 import {
+  type JsonOperation,
   queryContainerWriterProjectionsOperation,
   queryDocumentWriterProjectionsOperation,
 } from "@tearleads/validators/operation";
@@ -10,6 +11,7 @@ import {
   decodeDocumentWriterProjectionBatch,
   type HeldProjectionCitations,
   type WriterProjectionListing,
+  type WriterProjectionTarget,
 } from "@tearleads/validators/response";
 import type { ApiRequestRuntime } from "./apiRequestRuntime";
 import { principalHistoryRequest } from "./principalHistoryRequest";
@@ -47,12 +49,73 @@ function toKnownCitationsBody(
   };
 }
 
+async function runCitedBatchRead<T>(
+  runtime: ApiRequestRuntime,
+  citations: VerifiedManifestCitations | null,
+  spec: {
+    readonly buildBody: (
+      knownCitations: KnownProjectionCitationsRequest | undefined,
+    ) => string;
+    readonly decode: (value: unknown, held: HeldProjectionCitations) => unknown;
+    readonly operation: JsonOperation;
+    readonly path: string;
+    readonly targets: readonly WriterProjectionTarget[];
+    readonly validator: (value: unknown) => value is T;
+  },
+  options: RequestResultOptions,
+): Promise<RequestResult<T>> {
+  const context = new PrincipalHistoryRequestContext(
+    runtime,
+    "POST",
+    spec.path,
+    options,
+    undefined,
+    true,
+  );
+  const held =
+    options.headers !== undefined
+      ? NO_CITATIONS
+      : await heldManifestCitationsBatch(
+          citations,
+          spec.targets,
+          options.signal,
+        );
+
+  const send = (
+    activeHeld: HeldProjectionCitations,
+    activeContext: PrincipalHistoryRequestContext,
+  ) =>
+    principalHistoryRequest(runtime, {
+      body: spec.buildBody(toKnownCitationsBody(activeHeld)),
+      context: activeContext,
+      decode: (value) => spec.decode(value, activeHeld),
+      method: "POST",
+      operation: spec.operation,
+      path: spec.path,
+      validator: spec.validator,
+    });
+
+  if (held.bundles.size + held.kekLevels.size + held.directories.size === 0) {
+    return send(held, context);
+  }
+  const hinted = await send(
+    held,
+    context.derive({ ...options, reportErrors: false }),
+  );
+  if (hinted.ok) return hinted;
+  if (hinted.kind !== "shape") {
+    if (options.reportErrors !== false) hinted.report();
+    return hinted;
+  }
+  return send(NO_CITATIONS, context.derive(options));
+}
+
 export interface ContainerBatchTarget {
   readonly id: string;
   readonly listing?: WriterProjectionListing | undefined;
 }
 
-export async function citedContainerProjectionBatchRead(
+export function citedContainerProjectionBatchRead(
   runtime: ApiRequestRuntime,
   citations: VerifiedManifestCitations | null,
   input: {
@@ -64,133 +127,65 @@ export async function citedContainerProjectionBatchRead(
   RequestResult<readonly DecodedContainerWriterProjectionBatchItem[]>
 > {
   const containerIds = input.targets.map((target) => target.id);
-  const path = containerWriterProjectionsBatch.path;
-  const validator = containerWriterProjectionsBatch.isResponseFor(containerIds);
-  const context = new PrincipalHistoryRequestContext(
+  return runCitedBatchRead(
     runtime,
-    "POST",
-    path,
-    options,
-    undefined,
-    true,
-  );
-  const held =
-    options.headers !== undefined
-      ? NO_CITATIONS
-      : await heldManifestCitationsBatch(
-          citations,
-          input.targets.map((t) => ({
-            id: t.id,
-            kind: "container" as const,
-            listing: t.listing,
-          })),
-          options.signal,
-        );
-
-  const send = (
-    activeHeld: HeldProjectionCitations,
-    activeContext: PrincipalHistoryRequestContext,
-  ) => {
-    const knownCitations = toKnownCitationsBody(activeHeld);
-    return principalHistoryRequest(runtime, {
-      body: JSON.stringify({
-        containerIds,
-        ...(input.includeMetadataDocument
-          ? { includeMetadataDocument: true }
-          : {}),
-        ...(knownCitations ? { knownCitations } : {}),
-      }),
-      context: activeContext,
-      decode: (value) =>
+    citations,
+    {
+      buildBody: (knownCitations) =>
+        JSON.stringify({
+          containerIds,
+          ...(input.includeMetadataDocument
+            ? { includeMetadataDocument: true }
+            : {}),
+          ...(knownCitations ? { knownCitations } : {}),
+        }),
+      decode: (value, held) =>
         decodeContainerWriterProjectionBatch(
           value,
-          activeHeld.bundles,
-          activeHeld.kekLevels,
-          activeHeld.directories,
+          held.bundles,
+          held.kekLevels,
+          held.directories,
         ),
-      method: "POST",
       operation: queryContainerWriterProjectionsOperation,
-      path,
-      validator,
-    });
-  };
-
-  if (held.bundles.size + held.kekLevels.size + held.directories.size === 0) {
-    return send(held, context);
-  }
-  const hinted = await send(
-    held,
-    context.derive({ ...options, reportErrors: false }),
+      path: containerWriterProjectionsBatch.path,
+      targets: input.targets.map((t) => ({
+        id: t.id,
+        kind: "container" as const,
+        listing: t.listing,
+      })),
+      validator: containerWriterProjectionsBatch.isResponseFor(containerIds),
+    },
+    options,
   );
-  if (hinted.ok) return hinted;
-  if (hinted.kind !== "shape") {
-    if (options.reportErrors !== false) hinted.report();
-    return hinted;
-  }
-  return send(NO_CITATIONS, context.derive(options));
 }
 
-export async function citedDocumentProjectionBatchRead(
+export function citedDocumentProjectionBatchRead(
   runtime: ApiRequestRuntime,
   citations: VerifiedManifestCitations | null,
   documentIds: readonly string[],
   options: RequestResultOptions = {},
 ): Promise<RequestResult<readonly DecodedDocumentWriterProjectionBatchItem[]>> {
-  const path = documentWriterProjectionsBatch.path;
-  const validator = documentWriterProjectionsBatch.isResponseFor(documentIds);
-  const context = new PrincipalHistoryRequestContext(
+  return runCitedBatchRead(
     runtime,
-    "POST",
-    path,
-    options,
-    undefined,
-    true,
-  );
-  const held =
-    options.headers !== undefined
-      ? NO_CITATIONS
-      : await heldManifestCitationsBatch(
-          citations,
-          documentIds.map((id) => ({ id, kind: "document" as const })),
-          options.signal,
-        );
-
-  const send = (
-    activeHeld: HeldProjectionCitations,
-    activeContext: PrincipalHistoryRequestContext,
-  ) => {
-    const knownCitations = toKnownCitationsBody(activeHeld);
-    return principalHistoryRequest(runtime, {
-      body: JSON.stringify({
-        documentIds,
-        ...(knownCitations ? { knownCitations } : {}),
-      }),
-      context: activeContext,
-      decode: (value) =>
+    citations,
+    {
+      buildBody: (knownCitations) =>
+        JSON.stringify({
+          documentIds,
+          ...(knownCitations ? { knownCitations } : {}),
+        }),
+      decode: (value, held) =>
         decodeDocumentWriterProjectionBatch(
           value,
-          activeHeld.bundles,
-          activeHeld.kekLevels,
-          activeHeld.directories,
+          held.bundles,
+          held.kekLevels,
+          held.directories,
         ),
-      method: "POST",
       operation: queryDocumentWriterProjectionsOperation,
-      path,
-      validator,
-    });
-  };
-
-  if (held.bundles.size + held.kekLevels.size + held.directories.size === 0) {
-    return send(held, context);
-  }
-  const hinted = await send(
-    held,
-    context.derive({ ...options, reportErrors: false }),
+      path: documentWriterProjectionsBatch.path,
+      targets: documentIds.map((id) => ({ id, kind: "document" as const })),
+      validator: documentWriterProjectionsBatch.isResponseFor(documentIds),
+    },
+    options,
   );
-  if (hinted.ok) return hinted;
-  if (hinted.kind !== "shape") {
-    if (options.reportErrors !== false) hinted.report();
-    return hinted;
-  }
-  return send(NO_CITATIONS, context.derive(options));
 }
