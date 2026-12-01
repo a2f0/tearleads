@@ -10,6 +10,10 @@ export function isCanonicalLowercaseUuid(value: string): boolean {
   return CANONICAL_LOWERCASE_UUID_PATTERN.test(value);
 }
 
+export function isUuidString(value: string): boolean {
+  return CANONICAL_LOWERCASE_UUID_PATTERN.test(value.toLowerCase());
+}
+
 export function textExpression(expression: SQL): SQL {
   return sql`${expression}::text`;
 }

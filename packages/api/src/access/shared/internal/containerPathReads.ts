@@ -6,15 +6,12 @@ import {
   containers,
 } from "@tearleads/api-shared/schema";
 import { and, eq, getTableColumns, inArray, sql } from "drizzle-orm";
-import { uuidValue } from "../../../utils/postgresSql";
+import { isUuidString, uuidValue } from "../../../utils/postgresSql";
 import {
   type StoredAccessManifestBundle,
   transactionAccessManifestBundles,
 } from "./accessManifestBundleCache";
 import { toStoredAccessManifestBundle } from "./accessManifestBundleReads";
-
-const UUID_STRING_PATTERN =
-  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/iu;
 
 function toPathRowsWithBundles(
   executor: DatabaseSession,
@@ -37,7 +34,8 @@ function toPathRowsWithBundles(
         memo?.set(bundle.manifestHash, bundle);
       }
     } catch {
-      // Preserve the walk's error ordering and per-container failure mapping.
+      // Unreadable bundles are never memoized; preserve the walk's error
+      // ordering and per-container failure mapping.
     }
     return { container, bundle };
   });
@@ -48,7 +46,7 @@ export async function getContainerPathRowsWithBundles(
   executor: DatabaseSession,
   containerIds: readonly string[],
 ) {
-  const validIds = containerIds.filter((id) => UUID_STRING_PATTERN.test(id));
+  const validIds = containerIds.filter(isUuidString);
   if (validIds.length === 0) return [];
   const rows = await executor
     .select({
@@ -89,9 +87,7 @@ export async function getContainerAncestorPathRowsWithBundles(
   containerIds: readonly string[],
   maxDepth: number,
 ) {
-  const validIds = [...new Set(containerIds)].filter((id) =>
-    UUID_STRING_PATTERN.test(id),
-  );
+  const validIds = [...new Set(containerIds)].filter(isUuidString);
   if (validIds.length === 0 || maxDepth < 1) return [];
   const seedIds = sql.join(
     validIds.map((id) => uuidValue(id)),

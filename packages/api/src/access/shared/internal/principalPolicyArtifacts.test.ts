@@ -56,8 +56,14 @@ test("cached policy artifacts elide SQL bytes and detect deletions or delimiter-
   clearPrincipalPolicyArtifactsCache();
   const principalId = crypto.randomUUID();
   const stateHash = `artifacts-probe-${crypto.randomUUID()}`;
-  const [userA, userB] = [crypto.randomUUID(), crypto.randomUUID()].sort();
-  if (!userA || !userB) throw new Error("Expected sorted UUIDs");
+  const [userA, userB, userC, userD] = [
+    "00000000-0000-4000-8000-000000000001",
+    "09ffffff-ffff-4fff-8fff-ffffffffffff",
+    "0a000000-0000-4000-8000-000000000000",
+    "ffffffff-ffff-4fff-8fff-ffffffffffff",
+  ];
+  if (!userA || !userB || !userC || !userD)
+    throw new Error("Expected hex-boundary UUIDs");
 
   await insertPrincipalState(principalId, stateHash);
   await db.insert(principalStatePayloads).values({
@@ -72,10 +78,30 @@ test("cached policy artifacts elide SQL bytes and detect deletions or delimiter-
       principalId,
       stateHash,
       epoch: 1,
+      userId: userC,
+      memberKeyFingerprint: "fp-c",
+      kemCipherText: "kem-c",
+      wrappedKey: "wrap-c",
+    },
+    {
+      principalType: "group",
+      principalId,
+      stateHash,
+      epoch: 1,
       userId: userA,
       memberKeyFingerprint: "fp-a",
       kemCipherText: "kem-a",
       wrappedKey: "wrap-a",
+    },
+    {
+      principalType: "group",
+      principalId,
+      stateHash,
+      epoch: 1,
+      userId: userD,
+      memberKeyFingerprint: "fp-d",
+      kemCipherText: "kem-d",
+      wrappedKey: "wrap-d",
     },
     {
       principalType: "group",
@@ -97,7 +123,12 @@ test("cached policy artifacts elide SQL bytes and detect deletions or delimiter-
       db,
     );
     expect(cold.payload?.ciphertext).toBe("payload-ciphertext-v1");
-    expect(cold.memberEnvelopes).toHaveLength(2);
+    expect(cold.memberEnvelopes.map((e) => e.userId)).toEqual([
+      userA,
+      userB,
+      userC,
+      userD,
+    ]);
 
     const warmCounter = { statements: 0 };
     const warm = await withDatabaseStatementCounter(warmCounter, () =>
@@ -118,7 +149,7 @@ test("cached policy artifacts elide SQL bytes and detect deletions or delimiter-
     expect(warmEntryCounter.statements).toBe(1);
     expect(warmEntryRead.artifacts).toEqual(cold);
 
-    // Delimiter-injection tamper: collapse 2 rows into 1 row embedding ASCII RS/US
+    // Delimiter-injection tamper: collapse 4 rows into 1 row embedding ASCII RS/US
     // delimiters inside wrapped_key. Length-prefixed framing must reject the cache.
     await db
       .delete(principalMemberEnvelopes)
@@ -126,6 +157,22 @@ test("cached policy artifacts elide SQL bytes and detect deletions or delimiter-
         and(
           eq(principalMemberEnvelopes.principalId, principalId),
           eq(principalMemberEnvelopes.userId, userB),
+        ),
+      );
+    await db
+      .delete(principalMemberEnvelopes)
+      .where(
+        and(
+          eq(principalMemberEnvelopes.principalId, principalId),
+          eq(principalMemberEnvelopes.userId, userC),
+        ),
+      );
+    await db
+      .delete(principalMemberEnvelopes)
+      .where(
+        and(
+          eq(principalMemberEnvelopes.principalId, principalId),
+          eq(principalMemberEnvelopes.userId, userD),
         ),
       );
     const forgedWrappedKey = `wrap-a\x1e${userB}\x1ffp-b\x1fkem-b\x1fwrap-b`;

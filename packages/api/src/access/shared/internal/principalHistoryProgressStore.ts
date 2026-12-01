@@ -18,13 +18,14 @@ interface CachedProgressValue {
 }
 
 /**
- * Process-local ciphertext cache bounded to 8 MiB per Workers isolate (<7% of
- * the 128 MiB isolate ceiling; 16 MiB combined with `principalPolicyArtifacts`).
- * Every read still executes a live MVCC SQL query and verifies SHA-256 +
- * authenticated MAC against the database row before returning cached bytes.
+ * Process-local ciphertext cache bounded to 2 MiB per Workers isolate (4 MiB
+ * combined with `principalPolicyArtifacts`, leaving >28 MiB of the 32 MiB
+ * non-body isolate heap margin; see `docs/limits-soft.md`). Every read still
+ * executes a live MVCC SQL query and verifies SHA-256 + authenticated MAC
+ * against the database row before returning cached bytes.
  */
 const progressByScope = new ByteBudgetCache<CachedProgressValue>(
-  8 * 1024 * 1024,
+  2 * 1024 * 1024,
 );
 
 class PrincipalHistoryProgressStoreError extends Error {
@@ -155,6 +156,8 @@ export async function selectPrincipalHistoryProgress(
       return null;
     }
     const { progressMatched, progress, ...rest } = row;
+    // Safe even when a bounded `throughVersion` matches an older row whose
+    // ciphertext is byte-for-byte identical: equal SHA-256 implies equal bytes.
     if (progressMatched && progress === null) {
       return { ...rest, progress: cached.progress };
     }

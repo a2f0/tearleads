@@ -45,13 +45,16 @@ export async function resolveAuthorizingContainerPathCandidates(input: {
   );
 
   const paths: ContainerKeyingPathResponse[] = [];
-  const principalPolicies = new Set<PrincipalPolicyAuthorization>();
+  const policiesByReference = new Map<string, PrincipalPolicyAuthorization>();
   for (const projection of results) {
     if (!projection) continue;
     paths.push(projection.keyingPath);
     for (const policy of projection.principalPolicies) {
-      principalPolicies.add(policy);
+      policiesByReference.set(
+        `${policy.principalType}:${policy.principalId}:${policy.version}:${policy.stateHash}`,
+        policy,
+      );
     }
   }
-  return { paths, principalPolicies: [...principalPolicies] };
+  return { paths, principalPolicies: [...policiesByReference.values()] };
 }

@@ -61,6 +61,8 @@ export function currentContainerDocumentsQuery(
       containerMetadataDocuments,
       eq(containerMetadataDocuments.documentId, documents.id),
     );
+  // `documents.id` equals `accessManifestHeads.objectId` via the inner join
+  // above and matches the `ORDER BY` tie-breaker column below.
   const watermarkSql = uuidWatermarkPredicate(
     sql`${documents.discoveryOrder}`,
     sql`${documents.id}`,
@@ -110,6 +112,7 @@ export function documentTombstonesQuery(
       ).as("updatedAt"),
     })
     .from(containerDocumentSyncTombstones);
+  // `documentId` matches the `ORDER BY` tie-breaker column below.
   const watermarkSql = uuidWatermarkPredicate(
     sql`${containerDocumentSyncTombstones.discoveryOrder}`,
     sql`${containerDocumentSyncTombstones.documentId}`,

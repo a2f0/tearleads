@@ -1,11 +1,8 @@
 import { compareCanonicalStrings } from "@tearleads/crypto";
 import type { SyncWatermark } from "@tearleads/validators/response";
 import { type SQL, sql } from "drizzle-orm";
-import { uuidValue } from "../../utils/postgresSql";
+import { isUuidString, uuidValue } from "../../utils/postgresSql";
 import { normalizeSyncTimestamp } from "./syncTimestamp";
-
-const UUID_STRING_PATTERN =
-  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/iu;
 
 const DEFAULT_LIMIT = 100;
 const MAX_LIMIT = 500;
@@ -87,7 +84,7 @@ export function uuidWatermarkPredicate(
   if (
     order < -9223372036854775808n ||
     order > 9223372036854775807n ||
-    !UUID_STRING_PATTERN.test(rawId)
+    !isUuidString(rawId)
   ) {
     return sql``;
   }

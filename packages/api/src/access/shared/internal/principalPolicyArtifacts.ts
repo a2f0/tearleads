@@ -22,14 +22,14 @@ export interface CachedPrincipalPolicyArtifacts {
 }
 
 /**
- * Process-local immutable policy-artifact cache bounded to 8 MiB per Workers
- * isolate (<7% of the 128 MiB isolate ceiling; 16 MiB combined with
- * `principalHistoryProgressStore`). Every read still executes a live MVCC SQL
- * query checking payload SHA-256 and netstring-framed envelope digest before
- * reusing cached bytes.
+ * Process-local immutable policy-artifact cache bounded to 2 MiB per Workers
+ * isolate (4 MiB combined with `principalHistoryProgressStore`; see
+ * `docs/limits-soft.md`). Every read still executes a live MVCC SQL query
+ * checking payload SHA-256 and netstring-framed envelope digest before reusing
+ * cached bytes.
  */
 const artifactsByState = new ByteBudgetCache<CachedPrincipalPolicyArtifacts>(
-  8 * 1024 * 1024,
+  2 * 1024 * 1024,
 );
 
 function artifactsCacheKey(
@@ -48,6 +48,10 @@ function netstringField(value: string, suffix: string): string {
   return `${Buffer.byteLength(value, "utf8")}:${value}${suffix}`;
 }
 
+/**
+ * Canonical lowercase UUID ASCII order (`0-9` < `a-f` with fixed hyphens)
+ * matches PostgreSQL's 16-byte `uuid` B-tree `ORDER BY user_id ASC`.
+ */
 function computeMemberEnvelopesDigest(
   envelopes: readonly PrincipalStateMemberEnvelope[],
 ): string {

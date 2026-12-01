@@ -86,11 +86,16 @@ function policyExactHeadMatches(
   );
 }
 
-function filterUnverifiedPrincipalReferences(
+function partitionVerifiedPrincipalReferences(
   required: readonly ReferencedPrincipalHead[],
   verifiedPolicies: readonly PrincipalPolicyAuthorization[],
-): ReferencedPrincipalHead[] {
-  if (verifiedPolicies.length === 0) return [...required];
+): {
+  readonly accepted: PrincipalPolicyAuthorization[];
+  readonly remaining: ReferencedPrincipalHead[];
+} {
+  if (verifiedPolicies.length === 0) {
+    return { accepted: [], remaining: [...required] };
+  }
   const byPrincipal = new Map<string, ReferencedPrincipalHead[]>();
   for (const reference of required) {
     const key = identity(reference);
@@ -98,6 +103,7 @@ function filterUnverifiedPrincipalReferences(
     list.push(reference);
     byPrincipal.set(key, list);
   }
+  const accepted: PrincipalPolicyAuthorization[] = [];
   const remaining: ReferencedPrincipalHead[] = [];
   for (const list of byPrincipal.values()) {
     const distinctVersions = new Set(
@@ -107,16 +113,19 @@ function filterUnverifiedPrincipalReferences(
       ),
     );
     const first = list[0];
-    if (
-      distinctVersions.size === 1 &&
-      first &&
-      verifiedPolicies.some((policy) => policyExactHeadMatches(policy, first))
-    ) {
+    const match =
+      distinctVersions.size === 1 && first
+        ? verifiedPolicies.find((policy) =>
+            policyExactHeadMatches(policy, first),
+          )
+        : undefined;
+    if (match) {
+      accepted.push(match);
       continue;
     }
     remaining.push(...list);
   }
-  return remaining;
+  return { accepted, remaining };
 }
 
 /** Call after object access verification; grants never confer verification trust. */
@@ -162,13 +171,12 @@ export async function loadProjectionPolicyEvidence(input: {
     ...heads,
     ...organizationPayloads.map(({ reference }) => reference),
   ];
-  const verifiedPolicies = input.verifiedPolicies ?? [];
-  const remaining = filterUnverifiedPrincipalReferences(
+  const { accepted, remaining } = partitionVerifiedPrincipalReferences(
     required,
-    verifiedPolicies,
+    input.verifiedPolicies ?? [],
   );
   const selections: PrincipalPolicyAuthorization[] = [
-    ...verifiedPolicies,
+    ...accepted,
     ...(remaining.length > 0
       ? await loadPrincipalPolicySelections(input.executor, remaining)
       : []),

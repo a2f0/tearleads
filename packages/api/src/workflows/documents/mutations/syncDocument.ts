@@ -180,6 +180,7 @@ interface DocumentCreateSeedInput {
   readonly executor: DatabaseTransaction;
   readonly fingerprint: string;
   readonly request: DocumentSyncRequest;
+  /** Non-null because create and attachment-bind seeds always append an update. */
   readonly signingPublicKey: Uint8Array;
   readonly lockedContainerHeads?: CreateSeedContext["lockedContainerHeads"];
   readonly userId: string;
@@ -332,6 +333,8 @@ export function appendAttachmentBindDocumentSync(
   });
 }
 
+// Only `outgoingUpdates` verify against `signingPublicKey`; `containerRekeys`
+// resolves its own signer key inside `applyContainerRekeys`.
 async function loadSyncSigningKey(
   tx: DatabaseTransaction,
   input: SyncDocumentInput,

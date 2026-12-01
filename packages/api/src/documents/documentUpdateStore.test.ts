@@ -392,4 +392,17 @@ test("listMissingDocumentUpdatePage rejects malformed local version vectors", as
   );
   expect(error.status).toBe(400);
   expect(error.message).toBe("Invalid local version vector");
+
+  const pastBoundError = await expectDocumentUpdateReadError(
+    listMissingDocumentUpdatePage(db, {
+      afterSequence: 5,
+      documentId,
+      localVersionVector: "not-base64",
+      maxSerializedBytes: 100_000,
+      maxUpdates: 64,
+      upperBoundSequence: 3,
+    }),
+  );
+  expect(pastBoundError.status).toBe(400);
+  expect(pastBoundError.message).toBe("Invalid local version vector");
 });
