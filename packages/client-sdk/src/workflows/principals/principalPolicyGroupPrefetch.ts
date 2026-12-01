@@ -24,8 +24,23 @@ type PolicyPageIterator = ReturnType<ApiClient["getPrincipalPolicyPages"]>;
 type FirstPageStep = Awaited<ReturnType<PolicyPageIterator["next"]>>;
 
 interface PrefetchedGroupFirstPage {
+  readonly controller: AbortController;
   readonly firstStep: Promise<FirstPageStep>;
   readonly iterator: PolicyPageIterator;
+}
+
+function linkConsumerSignal(
+  consumerSignal: AbortSignal | undefined,
+  controller: AbortController,
+): () => void {
+  if (!consumerSignal) return () => undefined;
+  if (consumerSignal.aborted) {
+    controller.abort(consumerSignal.reason);
+    return () => undefined;
+  }
+  const onAbort = () => controller.abort(consumerSignal.reason);
+  consumerSignal.addEventListener("abort", onAbort, { once: true });
+  return () => consumerSignal.removeEventListener("abort", onAbort);
 }
 
 function groupPrefetchKey(principalId: string, stateHash: string): string {
@@ -97,6 +112,10 @@ export function createGroupPagePrefetchController(
         const entry = prefetched.get(key);
         if (entry) {
           prefetched.delete(key);
+          const unlinkSignal = linkConsumerSignal(
+            options.signal,
+            entry.controller,
+          );
           try {
             const step = await entry.firstStep;
             if (!step.done) {
@@ -104,6 +123,7 @@ export function createGroupPagePrefetchController(
               yield* entry.iterator;
             }
           } finally {
+            unlinkSignal();
             void entry.iterator.return?.(undefined);
           }
           return;
@@ -119,6 +139,7 @@ export function createGroupPagePrefetchController(
     },
     cleanup: () => {
       for (const entry of prefetched.values()) {
+        entry.controller.abort();
         void entry.firstStep.catch(() => undefined);
         void entry.iterator.return?.(undefined);
       }
@@ -145,13 +166,15 @@ export function createGroupPagePrefetchController(
         if (!signedStateHash || signedStateHash !== ref.stateHash) continue;
         const key = groupPrefetchKey(ref.principalId, ref.stateHash);
         if (prefetched.has(key)) continue;
+        const controller = new AbortController();
         const iterator = rawGetPages("group", ref.principalId, {
           afterVersion: 0,
+          signal: controller.signal,
           stateHash: ref.stateHash,
         });
         const firstStep = iterator.next();
         void firstStep.catch(() => undefined);
-        prefetched.set(key, { firstStep, iterator });
+        prefetched.set(key, { controller, firstStep, iterator });
       }
     },
   };

@@ -293,6 +293,31 @@ test("hasChildContainers matches caller-visible child listings across grants, mo
     }
   }
 
+  // Explicitly verify the narrow-grant case: a container directly granted to
+  // the caller under ungranted ancestors (`hiddenRoot -> hiddenParent`) reports
+  // `hasChildContainers` purely from its own children, while a directly granted
+  // empty sibling under that same ungranted ancestor chain reports `false`.
+  const rootLaneRows = await pageThrough({
+    limit: 50,
+    parentId: null,
+    userId: fixture.userId,
+  });
+  const rootById = new Map(
+    rootLaneRows.map((row) => [row.id, row.hasChildContainers]),
+  );
+  const grantedParentUnderHidden = fixture.listings[6];
+  const grantedLeafUnderHidden = fixture.all.find(
+    (c) =>
+      c.parentId === fixture.listings[4]?.id &&
+      c.id !== grantedParentUnderHidden?.id &&
+      fixture.directlyGranted(c),
+  );
+  if (!grantedParentUnderHidden || !grantedLeafUnderHidden) {
+    throw new Error("Expected directly granted siblings under hidden parent");
+  }
+  expect(rootById.get(grantedParentUnderHidden.id)).toBe(true);
+  expect(rootById.get(grantedLeafUnderHidden.id)).toBe(false);
+
   // Moving a visible child between two leaves flips both parents' flags.
   const movedChild = await seedListingContainer({
     grants: [],

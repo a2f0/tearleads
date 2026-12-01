@@ -15,13 +15,16 @@ interface ContainerDocumentWorkInput {
 /** Runs root repair before any work that consumes its rewritten projections. */
 export async function runContainerDocumentWork(
   input: ContainerDocumentWorkInput,
-): Promise<"abandoned" | "completed" | "context-changed"> {
+): Promise<"abandoned" | "completed" | "context-changed" | "deferred"> {
   if (!input.isCurrent()) {
     return "abandoned";
   }
   const recoveryStatus = await input.recoverStaleRoot();
   if (!input.isCurrent()) {
     return "abandoned";
+  }
+  if (recoveryStatus === "deferred") {
+    return "deferred";
   }
   if (recoveryStatus === "context-changed") {
     input.onContextChanged();

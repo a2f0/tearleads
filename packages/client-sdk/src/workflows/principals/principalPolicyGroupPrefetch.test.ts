@@ -189,6 +189,33 @@ test("createGroupPagePrefetchController matches signed stateHash, falls back on 
   controller.cleanup();
   await Promise.resolve();
   expect(returnedCalls).toContain("group:group-member:hash-member-1");
+
+  // Consumer signal aborts the adopted prefetched request's signal.
+  let adoptedSignal: AbortSignal | undefined;
+  const abortableController = createGroupPagePrefetchController({
+    getPrincipalPolicyPages: async function* (_type, _id, options) {
+      adoptedSignal = options?.signal;
+      await new Promise<void>((_, reject) => {
+        options?.signal?.addEventListener(
+          "abort",
+          () => reject(new Error("aborted")),
+          { once: true },
+        );
+      });
+    },
+  });
+  abortableController.prefetchVerifiedColdGroups(orgCurrent, [adminHead]);
+  const consumerAbort = new AbortController();
+  const adoptPages = abortableController.apiClient.getPrincipalPolicyPages;
+  if (!adoptPages) throw new Error("Expected wrapped getPrincipalPolicyPages");
+  const iterator = adoptPages("group", "group-admin", {
+    signal: consumerAbort.signal,
+    stateHash: "hash-admin-1",
+  });
+  const pendingNext = iterator.next();
+  consumerAbort.abort();
+  await expect(pendingNext).rejects.toThrow("aborted");
+  expect(adoptedSignal?.aborted).toBe(true);
 });
 
 test(

@@ -14,16 +14,16 @@ export async function runBoundedConcurrency<T>(
   limit: number,
   run: (item: T) => Promise<void>,
 ): Promise<void> {
-  const pending = [...items];
+  const pending = items.map((item) => ({ item }));
   let failure: { readonly error: unknown } | undefined;
   const worker = async (): Promise<void> => {
     for (
-      let item = pending.shift();
-      item !== undefined && !failure;
-      item = pending.shift()
+      let entry = pending.shift();
+      entry !== undefined && !failure;
+      entry = pending.shift()
     ) {
       try {
-        await run(item);
+        await run(entry.item);
       } catch (error) {
         failure ??= { error };
       }

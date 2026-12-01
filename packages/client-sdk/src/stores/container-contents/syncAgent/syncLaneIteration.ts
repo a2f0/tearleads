@@ -181,16 +181,21 @@ function resolveInitialOwedMetadataRead(
       });
 }
 
+const rearmedHydrations = new WeakSet<Promise<void>>();
+
 function recoverStoreStaleRootAfterHydration(
   state: ContainerContentsStoreSyncState,
   isCurrent: () => boolean,
 ) {
   const activeHydration = state.remoteHydrationPromise;
   if (activeHydration) {
-    const rearm = () => {
-      if (isCurrent()) requestContainerContentsStoreSync(state);
-    };
-    void activeHydration.then(rearm, rearm);
+    if (!rearmedHydrations.has(activeHydration)) {
+      rearmedHydrations.add(activeHydration);
+      const rearm = () => {
+        if (isCurrent()) requestContainerContentsStoreSync(state);
+      };
+      void activeHydration.then(rearm, rearm);
+    }
     return Promise.resolve("deferred" as const);
   }
   return recoverStoreStaleRoot(state, isCurrent);

@@ -109,6 +109,20 @@ async function externalAuthority(
   };
 }
 
+async function allSettledOrThrow<T>(
+  tasks: ReadonlyArray<Promise<T>>,
+): Promise<T[]> {
+  const settled = await Promise.allSettled(tasks);
+  const values: T[] = [];
+  for (const item of settled) {
+    if (item.status === "rejected") {
+      throw item.reason;
+    }
+    values.push(item.value);
+  }
+  return values;
+}
+
 /** Public authorization only; no current-policy cache or checkpoint is written. */
 export async function recoverProjectionPolicyHistory(
   input: ProjectionPolicyHistoryRecoveryOptions,
@@ -152,7 +166,7 @@ export async function recoverProjectionPolicyHistory(
   // while `createExecSql` serializes every SQLite transaction (`runSerializedSqlMutation`),
   // and `PublicProjectionPrincipal` coalesces concurrent external-authority
   // replays onto one in-flight promise.
-  const recoveredAdmins = await Promise.all(
+  const recoveredAdmins = await allSettledOrThrow(
     adminIds.map(async (adminId) => {
       const source = evidence.groups.find(
         (group) => group.head.principalId === adminId,
@@ -173,7 +187,7 @@ export async function recoverProjectionPolicyHistory(
   const nonAdminSources = evidence.groups.filter(
     (source) => !principals.has(source.head.principalId),
   );
-  const recoveredNonAdmins = await Promise.all(
+  const recoveredNonAdmins = await allSettledOrThrow(
     nonAdminSources.map(async (source) => {
       const binding = bindings.get(source.head.principalId);
       const admins = binding && principals.get(binding.adminHead.principalId);

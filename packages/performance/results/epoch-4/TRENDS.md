@@ -263,7 +263,7 @@ Regressed: **5**, Tradeoffs: **3**.
 
 Notes: PR 5 (Fixes #3497): mid-crawl metadata sync, cross-lane batch
 destination projections, hasChildContainers empty-leaf crawl skip, parallel
-cold group policy page-1 prefetch, SQLite batching/indexes (with step 20
+cold group policy page-1 prefetch, SQLite batching/indexes (with step 21
 legacy index drop), and retired app clientProjection scrubbing. Per-step +2
 canary requests (+50 KB response) vs 003 is DualPaneProvider.sharing's
 concurrent sender-recite ordering (5-sample run on d472b1842: 3x 28 req /

@@ -3,10 +3,9 @@ import type { ExecSql } from "@tearleads/client-sdk/sqlite";
 /**
  * Derived SQLite projection tables retired in Epoch 4 (`#3497` / `E4-D2`):
  * editors read Loro state, Explorer reads `document_projection`, and Search
- * reads `document_search_content`. Dropping them on upgrade boot, backup
- * restore, and projector ensure removes any lingering plaintext fields (such
- * as `card_last4`) that document deletion/purge would otherwise no longer
- * clear.
+ * reads `document_search_content`. Dropping them on upgrade boot and backup
+ * restore removes any lingering plaintext fields (such as `card_last4`) that
+ * document deletion/purge would otherwise no longer clear.
  */
 export const RETIRED_APP_CLIENT_PROJECTION_TABLES = [
   "birth_certificate_projection",
