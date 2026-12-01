@@ -7,7 +7,10 @@ import {
   type DocumentLinkSetFrontier,
   resolveCurrentDocumentKekTargets,
 } from "../../../access/read/documentKekTargets";
-import { getCurrentPrincipalStates } from "../../../access/read/principalStateStore";
+import {
+  getCurrentPrincipalHeadsFor,
+  principalCurrentStateKey,
+} from "../../../access/read/principalStateStore";
 import { assertDocumentSyncBillingAllowed } from "../../billing/organizationSyncEligibility";
 import { loadLiveContainerOrganizations } from "../../containers/liveContainerRows";
 import { applyContainerRekeys } from "../../containers/mutations";
@@ -33,7 +36,10 @@ import {
   lockSyncDocumentPullWatermark,
   lockSyncDocumentWriteFrontier,
 } from "./syncWriteFrontier";
-import type { DocumentWriteAuthorizationProof } from "./types";
+import type {
+  DocumentWriteAuthorizationProof,
+  SyncSigningAuthority,
+} from "./types";
 
 // Updates are stamped with the epoch of the manifest that authorized the write;
 // a read-only pull never inserts, so it falls back to the current link set.
@@ -151,7 +157,7 @@ export interface SyncDocumentWriteInput {
   readonly fingerprint: string;
   readonly request: DocumentSyncRequest;
   readonly seed?: CreateSeedContext;
-  readonly signingPublicKey: Uint8Array;
+  readonly signingAuthority: SyncSigningAuthority;
   readonly tx: DatabaseTransaction;
   readonly userId: string;
 }
@@ -222,26 +228,15 @@ async function principalPoliciesStillCurrent(
   policies: readonly PrincipalPolicyAuthorization[],
 ): Promise<boolean> {
   if (policies.length === 0) return true;
-  for (const principalType of [
-    ...new Set(policies.map((policy) => policy.principalType)),
-  ]) {
-    const forType = policies.filter(
-      (policy) => policy.principalType === principalType,
-    );
-    const current = await getCurrentPrincipalStates(
-      principalType,
-      forType.map((policy) => policy.principalId),
-      executor,
-    );
-    for (const policy of forType) {
-      const state = current.get(policy.principalId);
-      if (
-        !state ||
-        state.version !== policy.version ||
-        state.stateHash !== policy.stateHash
-      ) {
-        return false;
-      }
+  const currentHeads = await getCurrentPrincipalHeadsFor(policies, executor);
+  for (const policy of policies) {
+    const head = currentHeads.get(principalCurrentStateKey(policy));
+    if (
+      !head ||
+      head.version !== policy.version ||
+      head.stateHash !== policy.stateHash
+    ) {
+      return false;
     }
   }
   return true;
@@ -469,7 +464,7 @@ export async function commitSyncDocumentWrites(
     hasRestoredPeerOwners: createdDocument?.hasRestoredPeerOwners ?? true,
     organizationId: currentTargets.organizationId,
     request: input.request,
-    signingPublicKey: input.signingPublicKey,
+    signingAuthority: input.signingAuthority,
     stagedBaseline,
     userId: input.userId,
     writeAuthorization,

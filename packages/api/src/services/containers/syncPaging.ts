@@ -1,6 +1,7 @@
 import { compareCanonicalStrings } from "@tearleads/crypto";
 import type { SyncWatermark } from "@tearleads/validators/response";
 import { type SQL, sql } from "drizzle-orm";
+import { isCanonicalLowercaseUuid, uuidValue } from "../../utils/postgresSql";
 import { normalizeSyncTimestamp } from "./syncTimestamp";
 
 const DEFAULT_LIMIT = 100;
@@ -64,17 +65,28 @@ export function compareDiscoveryOrder(
   return compareCanonicalStrings(left.id, right.id);
 }
 
-export function watermarkPredicate(
+/**
+ * Native UUID tie-breaker comparison matching `(discovery_order, uuid_col)`
+ * composite B-tree indexes without `::text` casts (eliminating generic `Sort`
+ * plans). Canonical lowercase UUID byte order equals ASCII string order.
+ * Only the service's authenticated, decoded position reaches a scan; legacy
+ * and unreadable wire cursors replay from the beginning.
+ */
+export function uuidWatermarkPredicate(
   orderExpression: SQL,
-  idExpression: SQL,
+  uuidExpression: SQL,
   watermark: SyncWatermark | null | undefined,
 ): SQL {
-  // Only the service's authenticated, decoded position reaches a scan.
-  // Legacy and unreadable wire cursors replay from the beginning.
   const match = watermark?.id.match(/^(-?\d{1,19})\/(.+)$/u);
   if (!match) return sql``;
   const order = BigInt(match[1] ?? "");
-  if (order < -9223372036854775808n || order > 9223372036854775807n)
+  const canonicalId = (match[2] ?? "").toLowerCase();
+  if (
+    order < -9223372036854775808n ||
+    order > 9223372036854775807n ||
+    !isCanonicalLowercaseUuid(canonicalId)
+  ) {
     return sql``;
-  return sql`and (${orderExpression}, ${idExpression}) > (${order.toString()}::bigint, ${match[2]})`;
+  }
+  return sql`and (${orderExpression}, ${uuidExpression}) > (${order.toString()}::bigint, ${uuidValue(canonicalId)})`;
 }

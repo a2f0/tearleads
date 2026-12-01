@@ -26,6 +26,12 @@ type IdentityMemo = Map<string, Promise<StoredUserIdentity | undefined>>;
 
 const transactionIdentities = new WeakMap<DatabaseSession, IdentityMemo>();
 const transactionSigners = new WeakMap<DatabaseSession, SignerCache>();
+// Kept separate from `IdentityMemo` and `SignerCache` so a 64-byte fingerprint
+// check never masquerades as a full identity or signer-public-key row.
+const transactionFingerprints = new WeakMap<
+  DatabaseSession,
+  Map<string, Promise<string | undefined>>
+>();
 
 // A user's fingerprints and public keys are never updated and users are never
 // deleted, so one transaction needs each row once. It keeps two memos: the
@@ -221,4 +227,50 @@ export async function loadSignerRow(
   }
   if (!user) forget();
   return user;
+}
+
+/**
+ * Read only the user's current `fingerprint` (`64 B`) when the caller does not
+ * verify a signature against `signingPublicKey`, reusing any held identity or
+ * signer row in the same transaction first.
+ */
+export async function loadSignerFingerprint(
+  executor: DatabaseSession,
+  userId: string,
+): Promise<string | undefined> {
+  const identity = transactionIdentities.get(executor)?.get(userId);
+  if (identity) {
+    const held = await identity.catch(() => undefined);
+    if (held) return held.fingerprint;
+  }
+  const cachedSigner = signerCacheFor(executor, undefined)?.get(userId);
+  if (cachedSigner) {
+    const held = await cachedSigner.catch(() => undefined);
+    if (held) return held.fingerprint;
+  }
+  let fpMemo = isDatabaseTransaction(executor)
+    ? transactionFingerprints.get(executor)
+    : undefined;
+  if (isDatabaseTransaction(executor) && !fpMemo) {
+    fpMemo = new Map();
+    transactionFingerprints.set(executor, fpMemo);
+  }
+  let pending = fpMemo?.get(userId);
+  if (!pending) {
+    pending = executor
+      .select({ fingerprint: users.fingerprint })
+      .from(users)
+      .where(eq(users.id, userId))
+      .limit(1)
+      .then(([user]) => user?.fingerprint);
+    fpMemo?.set(userId, pending);
+  }
+  try {
+    const fingerprint = await pending;
+    if (!fingerprint && fpMemo?.get(userId) === pending) fpMemo.delete(userId);
+    return fingerprint;
+  } catch (error) {
+    if (fpMemo?.get(userId) === pending) fpMemo.delete(userId);
+    throw error;
+  }
 }

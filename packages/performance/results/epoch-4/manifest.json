@@ -16,6 +16,18 @@
       "issues": [3497, 3498, 3499, 3500],
       "snapshotFile": "snapshots/000-baseline.json",
       "notes": "Idle baseline measured cleanly on main at e32782213 (using perf:sweep and perf:hydration already on main at e32782213, recorded into Epoch 4 by the PR adding hydration ledger extraction). Cross-epoch check from Epoch 3 004-final (8e1d8e757) caught +148 scenario requests (+3,659 API stmts, +4,861 SQLite stmts) and +3 rotation fresh-reader requests (+530 KB PG bytes) from #3502 concurrent 4-lane folder metadata sync re-pulling owed listing debts; 54-folder cold hydration at 300ms RTT takes 24,203.5 ms, 179 requests (57 serial), 2.45 MB HTTP response, 3,940.5 PG statements, 31.21 MB PG bytes returned, and 8,163 local SQLite statements."
+    },
+    {
+      "id": "001-api-policy-and-projection-reads",
+      "seq": 1,
+      "label": "SDK metadata debts (#3515) + API policy and projection reads",
+      "kind": "checkpoint",
+      "recordedAt": "2026-12-01T03:45:28.174Z",
+      "revision": "e0f282cc20399f818f196958405984326c21dbe4",
+      "dirty": false,
+      "issues": [3500],
+      "snapshotFile": "snapshots/001-api-policy-and-projection-reads.json",
+      "notes": "Idle sweep combining #3515 (SDK metadata listing debt settlement, warmer reuse, pullSystemDocument retirement) and E4-D1.1..D1.5 (2 MiB per-isolate ByteBudgetCaches with SQL SHA-256 elision for policy payloads/envelopes and principal_history_progress, live policy + transaction memo reuse, narrow 6-col principal_heads reads, recursive ancestor path CTE + lateral bundle joins, demand-driven parent-lane prefetch, native UUID watermarks, and read-only sync trims). Cold 54-folder hydration PG bytes drop 31.21 MB -> 19.00 MB (-39.1%, PG statements -611 / -15.5%); settled reload PG bytes drop 574 KB -> 340 KB (-40.7%); realtime hub auth PG bytes drop 115 KB -> 76 KB (-34.3%); rotation fresh-reader PG bytes drop 14.75 MB -> 10.43 MB (-29.3%); canary requests -21 (-8.4%), exact-head policy re-reads -11 (-61.1%), canary API statements -1,881 (-6.5%), scenario API statements -10,991 (-9.3%). Tradeoffs/intervening merges: +3 drifted canary ceilings (15 -> 18, ratcheted at end of Epoch 4); +2 client SQLite tables (66 -> 68) and +28 settled-reload client SQLite statements (161 -> 189) from Calendar merges (#3506, #3508, #3513) plus #3515 post-pull owed-read revalidation (trimmed in E4-D2); +1 empty-table Seq Scan (access_manifests) on the 0-row scratch plan probe (0 Seq Scans with enable_seqscan = off)."
     }
   ]
 }

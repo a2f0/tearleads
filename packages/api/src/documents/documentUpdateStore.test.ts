@@ -10,6 +10,7 @@ import {
   importUpdates,
 } from "@tearleads/loro";
 import { asc, eq } from "drizzle-orm";
+import { countDocumentUpdatesThrough } from "./documentUpdateCount";
 import { insertDocumentUpdateSpans } from "./documentUpdateSpans";
 import {
   DocumentUpdateReadError,
@@ -184,6 +185,10 @@ test("document update pages retain their upper bound across concurrent writes", 
   expect(await readDocumentUpdateUpperBound(db, documentId)).toEqual({
     id: secondId,
     sequence: upperBoundSequence,
+    updateCount: await countDocumentUpdatesThrough(db, {
+      documentId,
+      sequence: upperBoundSequence,
+    }),
   });
   const firstPage = await listMissingDocumentUpdatePage(db, {
     afterSequence: 0,
@@ -207,6 +212,14 @@ test("document update pages retain their upper bound across concurrent writes", 
     partialEndVersionVector: third.partialEndVersionVector,
     partialStartVersionVector: third.partialStartVersionVector,
   });
+
+  const afterThird = await readDocumentUpdateUpperBound(db, documentId);
+  expect(afterThird?.updateCount).toBe(
+    await countDocumentUpdatesThrough(db, {
+      documentId,
+      sequence: afterThird?.sequence ?? 0,
+    }),
+  );
 
   const secondPage = await listMissingDocumentUpdatePage(db, {
     afterSequence: firstPage.lastSequence,
@@ -391,4 +404,17 @@ test("listMissingDocumentUpdatePage rejects malformed local version vectors", as
   );
   expect(error.status).toBe(400);
   expect(error.message).toBe("Invalid local version vector");
+
+  const pastBoundError = await expectDocumentUpdateReadError(
+    listMissingDocumentUpdatePage(db, {
+      afterSequence: 5,
+      documentId,
+      localVersionVector: "not-base64",
+      maxSerializedBytes: 100_000,
+      maxUpdates: 64,
+      upperBoundSequence: 3,
+    }),
+  );
+  expect(pastBoundError.status).toBe(400);
+  expect(pastBoundError.message).toBe("Invalid local version vector");
 });

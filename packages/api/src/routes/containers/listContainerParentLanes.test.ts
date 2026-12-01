@@ -1,5 +1,8 @@
 import { expect, test } from "bun:test";
-import { db } from "@tearleads/api-shared/postgres";
+import {
+  db,
+  withDatabaseStatementCounter,
+} from "@tearleads/api-shared/postgres";
 import {
   accessManifestContainerGrantProjection,
   containers,
@@ -288,3 +291,50 @@ test("parent-lanes/query idsOnly verifies group-granted access from signed manif
     parentId: root.kekState.containerId,
   });
 });
+
+test("cold multi-lane parent-lanes/query shares path context and skips parent walks on settled watermarks", async () => {
+  const tree = await createOwnedTree(0);
+  try {
+    const parentA = await tree.createChild(tree.rootId);
+    const parentB = await tree.createChild(tree.rootId);
+    const childA = await tree.createChild(parentA);
+    const childB = await tree.createChild(parentB);
+
+    // Warm process-local discovery-key and artifact caches before counting.
+    await requestContainerParentLanes(tree.owner.token, [
+      { laneId: "a", parentId: parentA, watermark: null },
+      { laneId: "b", parentId: parentB, watermark: null },
+    ]);
+
+    const coldCounter = { statements: 0 };
+    const coldRes = await withDatabaseStatementCounter(coldCounter, () =>
+      requestContainerParentLanes(tree.owner.token, [
+        { laneId: "a", parentId: parentA, watermark: null },
+        { laneId: "b", parentId: parentB, watermark: null },
+      ]),
+    );
+    expect(coldRes.status).toBe(200);
+    const coldResults = await readContainerParentLaneResults(coldRes);
+    const pageA = coldResults[0];
+    const pageB = coldResults[1];
+    if (!pageA || !("page" in pageA) || !pageB || !("page" in pageB)) {
+      throw new Error("Expected cold parent lane pages");
+    }
+    expect(pageA.page.items.map((item) => item.id)).toEqual([childA]);
+    expect(pageB.page.items.map((item) => item.id)).toEqual([childB]);
+
+    const settledCounter = { statements: 0 };
+    const settledRes = await withDatabaseStatementCounter(settledCounter, () =>
+      requestContainerParentLanes(tree.owner.token, [
+        { laneId: "a", parentId: parentA, watermark: pageA.page.nextWatermark },
+        { laneId: "b", parentId: parentB, watermark: pageB.page.nextWatermark },
+      ]),
+    );
+    expect(settledRes.status).toBe(200);
+    expect(coldCounter.statements).toBeLessThanOrEqual(12);
+    expect(settledCounter.statements).toBeLessThanOrEqual(5);
+    expect(settledCounter.statements).toBeLessThan(coldCounter.statements);
+  } finally {
+    tree.close();
+  }
+}, 180_000);

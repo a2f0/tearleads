@@ -1,13 +1,13 @@
 import { Buffer } from "node:buffer";
 import type { DatabaseSession } from "@tearleads/api-shared/postgres";
 import {
+  documents,
   documentUpdateSpans,
   documentUpdates,
 } from "@tearleads/api-shared/schema";
 import { compareCanonicalStrings } from "@tearleads/crypto";
 import { decodeVersionVector } from "@tearleads/loro";
 import type { DocumentPeerSpan } from "@tearleads/validators/documentPeerSpans";
-
 import { and, desc, eq, inArray, sql } from "drizzle-orm";
 import { z } from "zod";
 import { textExpression, uuidValue } from "../utils/postgresSql";
@@ -16,7 +16,6 @@ import {
   listDocumentUpdateResponseByteFloors,
   prefixWithinResponseByteFloors,
 } from "./documentUpdateByteFloors";
-
 import {
   type DocumentUpdatePageWriteHeader,
   loadDocumentUpdatePageRows,
@@ -49,6 +48,7 @@ interface MissingDocumentUpdatePage {
 export interface DocumentUpdateCursorPosition {
   readonly id: string;
   readonly sequence: number;
+  readonly updateCount?: number | undefined;
 }
 
 interface ClientFrontierRow {
@@ -74,7 +74,6 @@ function buildClientFrontierRows(
   localVersionVector: string | null,
 ): ClientFrontierRow[] {
   const rows: ClientFrontierRow[] = [];
-
   try {
     for (const [peerId, counter] of decodeVersionVector(localVersionVector)
       .toJSON()
@@ -84,20 +83,21 @@ function buildClientFrontierRows(
   } catch {
     throw new DocumentUpdateReadError("Invalid local version vector", 400);
   }
-
   return rows.sort((left, right) =>
     compareCanonicalStrings(left.peerId, right.peerId),
   );
+}
+
+/** Validates `localVersionVector` syntax, throwing `DocumentUpdateReadError` (400) if malformed. */
+function assertValidClientFrontier(localVersionVector: string | null): void {
+  buildClientFrontierRows(localVersionVector);
 }
 
 function serializeClientFrontierRows(
   rows: readonly ClientFrontierRow[],
 ): string {
   return JSON.stringify(
-    rows.map((row) => ({
-      counter: row.counter,
-      peer_id: row.peerId,
-    })),
+    rows.map((r) => ({ counter: r.counter, peer_id: r.peerId })),
   );
 }
 
@@ -198,7 +198,6 @@ async function listMissingDocumentUpdateCandidates(
     ${limit}
   `);
   const candidates: MissingDocumentUpdateCandidate[] = [];
-
   for (const row of result.rows) {
     const candidate = missingDocumentUpdateCandidateSchema.safeParse(row);
     if (!candidate.success) {
@@ -211,21 +210,33 @@ async function listMissingDocumentUpdateCandidates(
   return candidates;
 }
 
+/** Freeze upper-bound id, sequence, and `documents.update_count` (`0011` trigger, audited by `opsHealth`) in one snapshot. */
 export async function readDocumentUpdateUpperBound(
   executor: DatabaseSession,
   documentId: string,
 ): Promise<DocumentUpdateCursorPosition | null> {
   const [row] = await executor
-    .select({ id: documentUpdates.id, sequence: documentUpdates.sequence })
+    .select({
+      id: documentUpdates.id,
+      sequence: documentUpdates.sequence,
+      updateCount: sql<
+        number | null
+      >`(select ${documents.updateCount} from ${documents} where ${documents.id} = ${documentUpdates.documentId})`,
+    })
     .from(documentUpdates)
     .where(eq(documentUpdates.documentId, documentId))
     .orderBy(desc(documentUpdates.sequence))
     .limit(1);
   if (!row) return null;
-  if (!Number.isSafeInteger(row.sequence) || row.sequence < 1) {
+  if (!Number.isSafeInteger(row.sequence) || row.sequence < 1)
     throw new Error("Invalid document update sequence upper bound");
-  }
-  return row;
+  return {
+    id: row.id,
+    sequence: row.sequence,
+    ...(typeof row.updateCount === "number"
+      ? { updateCount: row.updateCount }
+      : {}),
+  };
 }
 
 export async function readDocumentUpdateSequenceUpperBound(
@@ -405,6 +416,17 @@ export async function listMissingDocumentUpdatePage(
   },
 ): Promise<MissingDocumentUpdatePage> {
   await assertMinLsnSatisfied(executor, input.minLsn);
+  if (input.afterSequence >= input.upperBoundSequence) {
+    assertValidClientFrontier(input.localVersionVector);
+    // `hasMore: false` needs no `lastUpdateId`; inverted cursors fail earlier.
+    return {
+      hasMore: false,
+      lastUpdateId: null,
+      lastSequence: input.afterSequence,
+      updates: [],
+      writeHeaders: new Map(),
+    };
+  }
   const candidates = await listMissingDocumentUpdateCandidates(executor, {
     afterSequence: input.afterSequence,
     documentId: input.documentId,

@@ -3,6 +3,7 @@ export {
   readPrincipalHistoryPage,
 } from "../shared/internal/principalHistoryPage";
 export {
+  clearPrincipalHistoryProgressCache,
   selectOldestPrincipalHistoryProgressId,
   selectPrincipalHistoryProgress,
   selectPrincipalHistoryProgressForDiscard,

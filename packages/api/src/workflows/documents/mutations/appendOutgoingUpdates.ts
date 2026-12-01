@@ -263,6 +263,12 @@ async function verifyAndCollectNewOutgoingUpdates(input: {
       continue;
     }
 
+    if (appendInput.signingAuthority.kind !== "write") {
+      throw new DocumentMutationError(
+        "Document signing key is required for outgoing updates",
+        403,
+      );
+    }
     const verifiedHeader = await verifyOutgoingWriteHeader({
       contentKeyCommitment: appendInput.contentKeyCommitment,
       documentId: appendInput.documentId,
@@ -271,7 +277,7 @@ async function verifyAndCollectNewOutgoingUpdates(input: {
       expectedTargetHash: appendInput.request.expectedTargetHash,
       organizationId: appendInput.organizationId,
       requestContentKeyEpoch: appendInput.request.contentKeyEpoch,
-      signingPublicKey: appendInput.signingPublicKey,
+      signingPublicKey: appendInput.signingAuthority.signingPublicKey,
       update,
       userId: appendInput.userId,
       writeAuthorization: appendInput.writeAuthorization,
@@ -351,6 +357,12 @@ export async function appendDocumentUpdates(
       acceptedOutgoingUpdateIds: [],
       insertedUpdateIds: new Set(),
     };
+  }
+  if (input.signingAuthority.kind !== "write") {
+    throw new DocumentMutationError(
+      "Document signing key is required for outgoing updates",
+      403,
+    );
   }
 
   const outgoingUpdates = uniqueOutgoingUpdates(input.request.outgoingUpdates);

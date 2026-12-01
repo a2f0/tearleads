@@ -12,7 +12,7 @@ import { MAX_CONTAINER_PATH_LENGTH } from "@tearleads/validators/util";
 import { eq } from "drizzle-orm";
 import {
   getAccessManifestBundle,
-  getContainerPathRowsWithBundles,
+  getContainerAncestorPathRowsWithBundles,
   getCurrentAccessManifestHead,
   getObjectAccessManifestBundles,
 } from "../../../access/read/accessManifestStore";
@@ -213,15 +213,13 @@ function seedCurrentBundle(
 
 function seedContainerPathRows(
   context: ContainerWriterProjectionContext,
-  rows: Awaited<ReturnType<typeof getContainerPathRowsWithBundles>>,
-  parentIds: Set<string>,
+  rows: Awaited<ReturnType<typeof getContainerAncestorPathRowsWithBundles>>,
 ): void {
   for (const { container: row, bundle } of rows) {
     if (bundle) seedCurrentBundle(context, row.id, bundle);
     context.liveContainerOrganizationById.set(row.id, row.organizationId);
     if (context.containerPathRowById.has(row.id)) continue;
     context.containerPathRowById.set(row.id, Promise.resolve(row));
-    if (row.parentId !== null) parentIds.add(row.parentId);
   }
 }
 
@@ -229,26 +227,16 @@ async function prefetchContainerPathRows(
   context: ContainerWriterProjectionContext,
   containerIds: readonly string[],
 ): Promise<void> {
-  let frontier = [...new Set(containerIds)].filter(
+  const frontier = [...new Set(containerIds)].filter(
     (containerId) => !context.containerPathRowById.has(containerId),
   );
-  // One read per level, never more levels than a valid path can have.
-  for (
-    let level = 0;
-    frontier.length > 0 && level < MAX_CONTAINER_PATH_LENGTH;
-    level += 1
-  ) {
-    const parentIds = new Set<string>();
-    for (const batch of prefetchBatches(frontier)) {
-      const rows = await getContainerPathRowsWithBundles(
-        context.executor,
-        batch,
-      );
-      seedContainerPathRows(context, rows, parentIds);
-    }
-    frontier = [...parentIds].filter(
-      (containerId) => !context.containerPathRowById.has(containerId),
+  for (const batch of prefetchBatches(frontier)) {
+    const rows = await getContainerAncestorPathRowsWithBundles(
+      context.executor,
+      batch,
+      MAX_CONTAINER_PATH_LENGTH,
     );
+    seedContainerPathRows(context, rows);
   }
 }
 

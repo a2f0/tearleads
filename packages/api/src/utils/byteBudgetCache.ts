@@ -42,6 +42,10 @@ export class ByteBudgetCache<T> {
     this.retainedBytes = 0;
   }
 
+  delete(key: string): void {
+    this.remove(key);
+  }
+
   private remove(key: string): void {
     const entry = this.entries.get(key);
     if (!entry) return;

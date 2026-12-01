@@ -9,6 +9,15 @@ import type {
 } from "@tearleads/crypto";
 import { compareCanonicalStrings } from "@tearleads/crypto";
 import { and, eq, sql } from "drizzle-orm";
+import {
+  type CachedPrincipalPolicyArtifacts,
+  evictPrincipalPolicyArtifacts,
+  getCachedPrincipalPolicyArtifacts,
+  memberEnvelopesDigestSql,
+  payloadCiphertextMatchSql,
+  rememberPrincipalPolicyArtifacts,
+  resolveCachedArtifactCheckResult,
+} from "./principalPolicyArtifactsCache";
 import type { StoredPrincipalStatePayload } from "./principalStateRecords";
 
 async function readPrincipalPolicyArtifactRows(
@@ -64,6 +73,49 @@ async function readPrincipalPolicyArtifactRows(
     );
 }
 
+async function readCachedArtifactCheckRows(
+  principalType: ManagedRecipientPrincipalType,
+  principalId: string,
+  stateHash: string,
+  cached: CachedPrincipalPolicyArtifacts,
+  executor: DatabaseSession,
+) {
+  const payloadMatch = payloadCiphertextMatchSql(cached);
+  return executor
+    .select({
+      kind: sql<"payload" | "envelopes_digest">`'payload'`,
+      ciphertext: sql<
+        string | null
+      >`case when ${payloadMatch} then null else ${principalStatePayloads.ciphertext} end`,
+      payloadMatched: payloadMatch,
+      createdAt: principalStatePayloads.createdAt,
+      envelopesDigest: sql<string | null>`null`,
+    })
+    .from(principalStatePayloads)
+    .where(
+      and(
+        eq(principalStatePayloads.principalType, principalType),
+        eq(principalStatePayloads.principalId, principalId),
+        eq(principalStatePayloads.stateHash, stateHash),
+      ),
+    )
+    .unionAll(
+      executor
+        .select({
+          kind: sql<"payload" | "envelopes_digest">`'envelopes_digest'`,
+          ciphertext: sql<string | null>`null`,
+          payloadMatched: sql<boolean>`false`,
+          createdAt: sql<Date>`null`,
+          envelopesDigest: memberEnvelopesDigestSql(
+            principalType,
+            principalId,
+            stateHash,
+          ),
+        })
+        .from(sql`(select 1) as single_row`),
+    );
+}
+
 /** Read both current artifacts without repeating the payload for every member. */
 export async function getPrincipalPolicyArtifactsForState(
   principalType: ManagedRecipientPrincipalType,
@@ -74,18 +126,52 @@ export async function getPrincipalPolicyArtifactsForState(
   payload: StoredPrincipalStatePayload | null;
   memberEnvelopes: PrincipalStateMemberEnvelope[];
 }> {
+  const cached = getCachedPrincipalPolicyArtifacts(
+    principalType,
+    principalId,
+    stateHash,
+  );
+  if (cached) {
+    const checkRows = await readCachedArtifactCheckRows(
+      principalType,
+      principalId,
+      stateHash,
+      cached,
+      executor,
+    );
+    const hit = resolveCachedArtifactCheckResult(
+      principalType,
+      principalId,
+      stateHash,
+      cached,
+      {
+        envelopesDigest: checkRows.find((r) => r.kind === "envelopes_digest")
+          ?.envelopesDigest,
+        payloadRow: checkRows.find((r) => r.kind === "payload"),
+      },
+    );
+    if (hit) return hit;
+    evictPrincipalPolicyArtifacts(principalType, principalId, stateHash);
+  }
   const rows = await readPrincipalPolicyArtifactRows(
     principalType,
     principalId,
     stateHash,
     executor,
   );
-  return principalPolicyArtifactsFromRows(
+  const resolved = principalPolicyArtifactsFromRows(
     principalType,
     principalId,
     stateHash,
     rows,
   );
+  rememberPrincipalPolicyArtifacts(
+    principalType,
+    principalId,
+    stateHash,
+    resolved,
+  );
+  return resolved;
 }
 
 /** Operation-local handoff, never retained across verification calls. */

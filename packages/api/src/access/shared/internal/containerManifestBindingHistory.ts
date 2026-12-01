@@ -176,7 +176,6 @@ export async function loadSameEpochContainerManifestBindingHistories(input: {
       previous_manifest_hash as "previousManifestHash",
       state as "state"
     from manifest_path
-    order by container_id asc, depth asc
   `);
   return buildBindingHistoriesFromRows({
     isSiblingContainer: input.isSiblingContainer,
@@ -189,19 +188,10 @@ export async function loadSameEpochContainerManifestBindingHistories(input: {
 function recordBindingHistoryRow(input: {
   readonly historyByContainerId: Map<string, ContainerManifestBindingHistory>;
   readonly isSiblingContainer?: ((containerId: string) => boolean) | undefined;
+  readonly row: ContainerManifestBindingHistoryRow;
   readonly targetByContainerId: ReadonlyMap<string, ContainerManifestTarget>;
-  readonly value: unknown;
 }): void {
-  const parsed = containerManifestBindingHistoryRowSchema.safeParse(
-    input.value,
-  );
-  if (!parsed.success) {
-    throw new ContainerKekTargetError(
-      "Unexpected row shape from container manifest binding history",
-      409,
-    );
-  }
-  const row = parsed.data;
+  const { row } = input;
   assertBindingHistoryRowCurrent({
     isSiblingContainer: input.isSiblingContainer,
     row,
@@ -233,16 +223,33 @@ function buildBindingHistoriesFromRows(input: {
   readonly targetByContainerId: ReadonlyMap<string, ContainerManifestTarget>;
   readonly targets: readonly ContainerManifestTarget[];
 }): Map<string, ContainerManifestBindingHistory> {
+  const parsedRows = input.rows.map((value) => {
+    const parsed = containerManifestBindingHistoryRowSchema.safeParse(value);
+    if (!parsed.success) {
+      throw new ContainerKekTargetError(
+        "Unexpected row shape from container manifest binding history",
+        409,
+      );
+    }
+    return parsed.data;
+  });
+  parsedRows.sort(
+    (left, right) =>
+      compareCanonicalStrings(
+        left.containerId.toLowerCase(),
+        right.containerId.toLowerCase(),
+      ) || left.depth - right.depth,
+  );
   const historyByContainerId = new Map<
     string,
     ContainerManifestBindingHistory
   >();
-  for (const value of input.rows) {
+  for (const row of parsedRows) {
     recordBindingHistoryRow({
       historyByContainerId,
       isSiblingContainer: input.isSiblingContainer,
+      row,
       targetByContainerId: input.targetByContainerId,
-      value,
     });
   }
   for (const target of input.targets) {

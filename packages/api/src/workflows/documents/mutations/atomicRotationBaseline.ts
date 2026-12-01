@@ -154,10 +154,13 @@ export async function appendAtomicRotationBaseline(input: {
       outgoingUpdates: [...input.baseline],
       supportsPullPagination: true,
     },
-    signingPublicKey: await loadSignerPublicKey(input.executor, {
-      ...input,
-      error: (message, status) => new DocumentMutationError(message, status),
-    }),
+    signingAuthority: {
+      kind: "write",
+      signingPublicKey: await loadSignerPublicKey(input.executor, {
+        ...input,
+        error: (message, status) => new DocumentMutationError(message, status),
+      }),
+    },
     stagedBaseline: input.stagedBaseline,
     userId: input.userId,
     writeAuthorization: input.writeAuthorization,

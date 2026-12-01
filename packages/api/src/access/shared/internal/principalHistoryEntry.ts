@@ -12,9 +12,19 @@ import {
 } from "@tearleads/crypto";
 import { and, eq, type GetColumnData, type SQL, sql } from "drizzle-orm";
 import {
+  getPrincipalPolicyArtifactsForState,
   type PrincipalPolicyArtifactRead,
   principalPolicyArtifactsFromRows,
 } from "./principalPolicyArtifacts";
+import {
+  type CachedPrincipalPolicyArtifacts,
+  evictPrincipalPolicyArtifacts,
+  getCachedPrincipalPolicyArtifacts,
+  memberEnvelopesDigestSql,
+  payloadCiphertextMatchSql,
+  rememberPrincipalPolicyArtifacts,
+  resolveCachedArtifactCheckResult,
+} from "./principalPolicyArtifactsCache";
 import {
   principalStateSelect,
   readStoredPrincipalContainerGrants,
@@ -56,11 +66,12 @@ const emptyState: {
 
 const emptyArtifacts = {
   ciphertext: sql<string | null>`null`,
+  payloadMatched: sql<boolean>`false`,
   memberKeyFingerprint: sql<string | null>`null`,
   kemCipherText: sql<string | null>`null`,
   wrappedKey: sql<string | null>`null`,
 };
-type RowKind = "state" | "member" | "payload" | "envelope";
+type RowKind = "state" | "member" | "payload" | "envelope" | "envelopes_digest";
 
 interface EntryScope {
   readonly principalType: ManagedRecipientPrincipalType;
@@ -187,26 +198,155 @@ function appendArtifactReads(
     );
 }
 
+function appendCachedArtifactCheckReads(
+  query: ReturnType<typeof buildEntryRead>,
+  executor: DatabaseSession,
+  input: EntryScope,
+  stateHash: string,
+  cached: CachedPrincipalPolicyArtifacts,
+) {
+  const payload = principalStatePayloads;
+  const payloadMatch = payloadCiphertextMatchSql(cached);
+  query
+    .unionAll(
+      executor
+        .select({
+          kind: sql<RowKind>`'payload'`,
+          ...emptyState,
+          ...emptyArtifacts,
+          ciphertext: sql<
+            string | null
+          >`case when ${payloadMatch} then null else ${payload.ciphertext} end`,
+          payloadMatched: payloadMatch,
+          createdAt: payload.createdAt,
+          containerGrants: sql<
+            typeof principalStates.$inferSelect.containerGrants
+          >`null`,
+          userId: sql<string>`null`,
+          role: sql<PrincipalProjectionRole>`null`,
+          identityBundleFingerprint: sql<string>`null`,
+        })
+        .from(payload)
+        .where(
+          and(
+            eq(payload.principalType, input.principalType),
+            eq(payload.principalId, input.principalId),
+            eq(payload.stateHash, stateHash),
+          ),
+        ),
+    )
+    .unionAll(
+      executor
+        .select({
+          kind: sql<RowKind>`'envelopes_digest'`,
+          ...emptyState,
+          ...emptyArtifacts,
+          wrappedKey: memberEnvelopesDigestSql(
+            input.principalType,
+            input.principalId,
+            stateHash,
+          ),
+          containerGrants: sql<
+            typeof principalStates.$inferSelect.containerGrants
+          >`null`,
+          userId: sql<string>`null`,
+          role: sql<PrincipalProjectionRole>`null`,
+          identityBundleFingerprint: sql<string>`null`,
+        })
+        .from(sql`(select 1) as single_row`),
+    );
+}
+
+function resolveCachedEntryArtifacts(
+  input: EntryScope,
+  stateHash: string,
+  cached: CachedPrincipalPolicyArtifacts,
+  rows: Awaited<ReturnType<typeof buildEntryRead>>,
+) {
+  return resolveCachedArtifactCheckResult(
+    input.principalType,
+    input.principalId,
+    stateHash,
+    cached,
+    {
+      envelopesDigest: rows.find((row) => row.kind === "envelopes_digest")
+        ?.wrappedKey,
+      payloadRow: rows.find((row) => row.kind === "payload"),
+    },
+  );
+}
+
 /** Single-version only: large pages keep the cheaper two-query join plan. */
 export async function readPrincipalHistoryEntryRows(
   executor: DatabaseSession,
   input: EntryScope,
   artifactRead?: PrincipalPolicyArtifactRead,
 ): Promise<StoredPrincipalStateChainEntry[]> {
+  const cached = artifactRead
+    ? getCachedPrincipalPolicyArtifacts(
+        input.principalType,
+        input.principalId,
+        artifactRead.stateHash,
+      )
+    : undefined;
   const query = buildEntryRead(executor, input);
-  if (artifactRead) appendArtifactReads(query, executor, input, artifactRead);
+  if (artifactRead) {
+    if (cached) {
+      appendCachedArtifactCheckReads(
+        query,
+        executor,
+        input,
+        artifactRead.stateHash,
+        cached,
+      );
+    } else {
+      appendArtifactReads(query, executor, input, artifactRead);
+    }
+  }
   const rows = await query;
-  if (artifactRead)
-    artifactRead.artifacts = principalPolicyArtifactsFromRows(
-      input.principalType,
-      input.principalId,
-      artifactRead.stateHash,
-      rows.flatMap((row) =>
-        row.kind === "payload" || row.kind === "envelope"
-          ? [{ ...row, kind: row.kind }]
-          : [],
-      ),
-    );
+  if (artifactRead) {
+    if (cached) {
+      const hit = resolveCachedEntryArtifacts(
+        input,
+        artifactRead.stateHash,
+        cached,
+        rows,
+      );
+      if (!hit) {
+        evictPrincipalPolicyArtifacts(
+          input.principalType,
+          input.principalId,
+          artifactRead.stateHash,
+        );
+      }
+      artifactRead.artifacts =
+        hit ??
+        (await getPrincipalPolicyArtifactsForState(
+          input.principalType,
+          input.principalId,
+          artifactRead.stateHash,
+          executor,
+        ));
+    } else {
+      const resolved = principalPolicyArtifactsFromRows(
+        input.principalType,
+        input.principalId,
+        artifactRead.stateHash,
+        rows.flatMap((row) =>
+          row.kind === "payload" || row.kind === "envelope"
+            ? [{ ...row, kind: row.kind }]
+            : [],
+        ),
+      );
+      rememberPrincipalPolicyArtifacts(
+        input.principalType,
+        input.principalId,
+        artifactRead.stateHash,
+        resolved,
+      );
+      artifactRead.artifacts = resolved;
+    }
+  }
   const state = rows.find((row) => row.kind === "state");
   if (!state) return [];
   return [

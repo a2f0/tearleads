@@ -272,6 +272,15 @@ function afterProcessedCursor(
     : plan;
 }
 
+async function resolveInitialUpperBoundUpdateCount(
+  upperBound: DocumentUpdateCursorPosition | null,
+  countUpdatesThrough: (upperBoundSequence: number) => Promise<number>,
+): Promise<number> {
+  if (upperBound === null) return 0;
+  if (typeof upperBound.updateCount === "number") return upperBound.updateCount;
+  return countUpdatesThrough(upperBound.sequence);
+}
+
 export async function resolveSyncPullPagePlan(input: {
   readonly countUpdatesThrough: (upperBoundSequence: number) => Promise<number>;
   readonly cursorHmacKey: string | null;
@@ -300,10 +309,10 @@ export async function resolveSyncPullPagePlan(input: {
       {
         afterSequence: 0,
         upperBoundSequence,
-        upperBoundUpdateCount:
-          input.upperBound === null
-            ? 0
-            : await input.countUpdatesThrough(upperBoundSequence),
+        upperBoundUpdateCount: await resolveInitialUpperBoundUpdateCount(
+          input.upperBound,
+          input.countUpdatesThrough,
+        ),
         upperBoundUpdateId: input.upperBound?.id ?? null,
       },
       input.processedThroughSequence ?? 0,

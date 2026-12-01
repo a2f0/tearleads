@@ -22,7 +22,10 @@ import {
 } from "./listContainerDocuments";
 import { createContainerWriterProjectionContext } from "./writerProjection";
 
-/** Lanes listed at once; the same bound the client applied to singular reads. */
+/**
+ * Lanes listed at once within one batch request on the root executor, matching
+ * the Cloudflare Workers per-request pool ceiling (`POSTGRES_POOL_MAX = 4`).
+ */
 const CONTAINER_DOCUMENT_LANE_CONCURRENCY = 4;
 
 type ContainerDocumentLane = ListContainerDocumentLanesRequest["lanes"][number];

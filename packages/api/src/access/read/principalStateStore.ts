@@ -1,5 +1,6 @@
 export { listContainerGrantsForState } from "../shared/internal/principalContainerGrantStore";
 export {
+  getCurrentPrincipalHeadsFor,
   getCurrentPrincipalStates,
   getCurrentPrincipalStatesFor,
   principalCurrentStateKey,
@@ -21,6 +22,8 @@ export { principalStateReferenceKey } from "../shared/internal/principalStateRec
 export {
   memoizedGroupOrganizationDescriptor,
   memoizedOrganizationDescriptor,
+  memoizedTransactionPrincipalPolicies,
   type OrganizationDescriptor,
   rememberOrganizationDescriptor,
+  rememberTransactionPrincipalPolicies,
 } from "../shared/internal/principalTransactionMemo";

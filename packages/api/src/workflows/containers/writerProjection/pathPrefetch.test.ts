@@ -12,8 +12,13 @@ import { CONTAINER_NOT_FOUND_ERROR_CODE } from "@tearleads/validators/response";
 import { and, eq, inArray } from "drizzle-orm";
 import { createOwnedTree } from "../../../../test/helpers/ownedContainerTree";
 import {
+  getAccessManifestBundle,
+  getContainerAncestorPathRowsWithBundles,
+} from "../../../access/read/accessManifestStore";
+import {
   resolveContainerAccessProjection,
   resolveContainerAccessProjectionBatch,
+  runContainerWriterProjectionWorkflow,
 } from "../writerProjection";
 import { prefetchContainerAccessPaths } from "./accessPaths";
 import { createContainerWriterProjectionContext } from "./context";
@@ -83,7 +88,7 @@ test("the path prefetch reads ids in chunks of 500 and caches only rows it found
   expect(context.currentManifestBundleByContainerId.size).toBe(0);
 });
 
-test("the single access walk uses one joined read per path level", async () => {
+test("the single access walk uses one recursive path read regardless of depth", async () => {
   const tree = await createOwnedTree(0);
   try {
     let containerId = tree.rootId;
@@ -105,11 +110,95 @@ test("the single access walk uses one joined read per path level", async () => {
       counts.push(counter.statements);
       if (depth < 4) containerId = await tree.createChild(containerId);
     }
-    expect(counts).toEqual([6, 7, 8, 9]);
+    expect(new Set(counts).size).toBe(1);
+    expect(counts[0]).toBeLessThanOrEqual(8);
   } finally {
     tree.close();
   }
 }, 180_000);
+
+test("ancestor path reads stop at maxDepth, break cycles, ignore invalid UUIDs, and return null bundles for missing heads or manifests", async () => {
+  const organizationId = crypto.randomUUID();
+  const cycleA = crypto.randomUUID();
+  const cycleB = crypto.randomUUID();
+  const headlessId = crypto.randomUUID();
+  const danglingManifestId = crypto.randomUUID();
+  const level1 = crypto.randomUUID();
+  const level2 = crypto.randomUUID();
+  const level3 = crypto.randomUUID();
+
+  await db.insert(containers).values([
+    { id: cycleA, organizationId, parentId: cycleB },
+    { id: cycleB, organizationId, parentId: cycleA },
+    { id: headlessId, organizationId: crypto.randomUUID(), parentId: null },
+    {
+      id: danglingManifestId,
+      organizationId: crypto.randomUUID(),
+      parentId: null,
+    },
+    { id: level1, organizationId, parentId: null },
+    { id: level2, organizationId, parentId: level1 },
+    { id: level3, organizationId, parentId: level2 },
+  ]);
+  await db.insert(accessManifestHeads).values({
+    epoch: 1,
+    manifestHash: `missing-manifest-${crypto.randomUUID()}`,
+    objectId: danglingManifestId,
+    objectKind: "container",
+    organizationId,
+  });
+
+  try {
+    // Cycle guard + invalid UUID dropping
+    const cycleRows = await getContainerAncestorPathRowsWithBundles(
+      db,
+      ["not-a-uuid", cycleA],
+      10,
+    );
+    expect(cycleRows.map((row) => row.container.id).sort()).toEqual(
+      [cycleA, cycleB].sort(),
+    );
+    expect(cycleRows.every((row) => row.bundle === null)).toBe(true);
+
+    // maxDepth bound stops at 2 levels (level3 -> level2, omitting level1)
+    const boundedRows = await getContainerAncestorPathRowsWithBundles(
+      db,
+      [level3],
+      2,
+    );
+    expect(boundedRows.map((row) => row.container.id).sort()).toEqual(
+      [level2, level3].sort(),
+    );
+
+    // Missing head and dangling head both preserve container row with bundle: null
+    const partialRows = await getContainerAncestorPathRowsWithBundles(
+      db,
+      [headlessId, danglingManifestId],
+      4,
+    );
+    expect(partialRows).toHaveLength(2);
+    for (const row of partialRows) {
+      expect(row.bundle).toBeNull();
+    }
+  } finally {
+    await db
+      .delete(accessManifestHeads)
+      .where(eq(accessManifestHeads.objectId, danglingManifestId));
+    await db
+      .delete(containers)
+      .where(
+        inArray(containers.id, [
+          cycleA,
+          cycleB,
+          headlessId,
+          danglingManifestId,
+          level1,
+          level2,
+          level3,
+        ]),
+      );
+  }
+});
 
 async function headManifestHash(containerId: string): Promise<string> {
   const [head] = await db
@@ -184,6 +273,46 @@ test("an unreadable or incomplete bundle refuses only its own containers in a pr
         userId,
       }),
     ).rejects.toEqual(single);
+
+    // A manifest whose content was tampered so it no longer matches manifestHash
+    // is memoized only as unverified storage representation inside a transaction:
+    // both the prefetched walk and a follow-up walk in the same transaction
+    // verify the hash and reject with 409.
+    const tampered = await tree.createChild(tree.rootId);
+    const tamperedHash = await headManifestHash(tampered);
+    await db
+      .update(accessManifests)
+      .set({ structuralHash: "tampered-structural-hash" })
+      .where(eq(accessManifests.manifestHash, tamperedHash));
+    await db.transaction(async (tx) => {
+      const batch = await resolveContainerAccessProjectionBatch({
+        containerIds: [healthy, tampered],
+        executor: tx,
+        minimumAccessLevel: "read",
+        userId,
+      });
+      expect(batch.get(healthy)?.status).toBe("fulfilled");
+      expect(batch.get(tampered)).toMatchObject({
+        status: "rejected",
+        reason: { status: 409 },
+      });
+      // Memo holds raw row by hash, yet verification still rejects it on reuse.
+      expect(await getAccessManifestBundle(tamperedHash, tx)).not.toBeNull();
+      await expect(
+        resolveContainerAccessProjection({
+          containerId: tampered,
+          executor: tx,
+          minimumAccessLevel: "read",
+          userId,
+        }),
+      ).rejects.toMatchObject({ status: 409 });
+    });
+    await expect(
+      runContainerWriterProjectionWorkflow(db, {
+        containerId: tampered,
+        userId,
+      }),
+    ).rejects.toMatchObject({ status: 409 });
   } finally {
     tree.close();
   }

@@ -48,6 +48,10 @@ export interface PurgeDocumentInput {
   readonly userId: string;
 }
 
+export type SyncSigningAuthority =
+  | { readonly kind: "write"; readonly signingPublicKey: Uint8Array }
+  | { readonly kind: "readOnly" };
+
 export interface AppendDocumentUpdatesInput {
   readonly accessEpoch: number;
   /**
@@ -64,7 +68,7 @@ export interface AppendDocumentUpdatesInput {
   readonly fingerprint: string;
   readonly organizationId: string;
   readonly request: DocumentSyncRequest;
-  readonly signingPublicKey: Uint8Array;
+  readonly signingAuthority: SyncSigningAuthority;
   /**
    * The staged baseline the request commits, locked and held to the
    * request's final segment: its segments are committed ahead of the

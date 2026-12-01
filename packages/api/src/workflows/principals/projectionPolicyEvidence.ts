@@ -1,5 +1,6 @@
 import type { DatabaseSession } from "@tearleads/api-shared/postgres";
 import {
+  type PrincipalPolicyAuthorization,
   principalPolicyMatchesReference,
   type ReferencedPrincipalHead,
 } from "@tearleads/crypto";
@@ -10,6 +11,7 @@ import type {
 import {
   getCurrentPrincipalState,
   getPrincipalStatesForReferences,
+  memoizedTransactionPrincipalPolicies,
   principalStateReferenceKey,
   type StoredPrincipalState,
 } from "../../access/read/principalStateStore";
@@ -71,6 +73,62 @@ async function loadBindingPayloads(
   });
 }
 
+function policyExactHeadMatches(
+  policy: PrincipalPolicyAuthorization,
+  reference: ReferencedPrincipalHead,
+): boolean {
+  return (
+    policy.principalType === reference.principalType &&
+    policy.principalId === reference.principalId &&
+    policy.version === reference.version &&
+    policy.stateHash === reference.stateHash &&
+    policy.keyEpoch === reference.keyEpoch &&
+    policy.state.keyFingerprint === reference.keyFingerprint
+  );
+}
+
+function partitionVerifiedPrincipalReferences(
+  required: readonly ReferencedPrincipalHead[],
+  verifiedPolicies: readonly PrincipalPolicyAuthorization[],
+): {
+  readonly accepted: PrincipalPolicyAuthorization[];
+  readonly remaining: ReferencedPrincipalHead[];
+} {
+  if (verifiedPolicies.length === 0) {
+    return { accepted: [], remaining: [...required] };
+  }
+  const byPrincipal = new Map<string, ReferencedPrincipalHead[]>();
+  for (const reference of required) {
+    const key = identity(reference);
+    const list = byPrincipal.get(key) ?? [];
+    list.push(reference);
+    byPrincipal.set(key, list);
+  }
+  const accepted: PrincipalPolicyAuthorization[] = [];
+  const remaining: ReferencedPrincipalHead[] = [];
+  for (const list of byPrincipal.values()) {
+    const distinctVersions = new Set(
+      list.map(
+        (ref) =>
+          `${ref.version}:${ref.stateHash}:${ref.keyEpoch}:${ref.keyFingerprint}`,
+      ),
+    );
+    const first = list[0];
+    const match =
+      distinctVersions.size === 1 && first
+        ? verifiedPolicies.find((policy) =>
+            policyExactHeadMatches(policy, first),
+          )
+        : undefined;
+    if (match) {
+      accepted.push(match);
+      continue;
+    }
+    remaining.push(...list);
+  }
+  return { accepted, remaining };
+}
+
 /** Call after object access verification; grants never confer verification trust. */
 export async function loadProjectionPolicyEvidence(input: {
   readonly executor: DatabaseSession;
@@ -111,10 +169,16 @@ export async function loadProjectionPolicyEvidence(input: {
     ...heads,
     ...organizationPayloads.map(({ reference }) => reference),
   ];
-  const selections = await loadPrincipalPolicySelections(
-    input.executor,
+  const { accepted, remaining } = partitionVerifiedPrincipalReferences(
     required,
+    memoizedTransactionPrincipalPolicies(input.executor),
   );
+  const selections: PrincipalPolicyAuthorization[] = [
+    ...accepted,
+    ...(remaining.length > 0
+      ? await loadPrincipalPolicySelections(input.executor, remaining)
+      : []),
+  ];
   for (const reference of required)
     if (
       !selections.some((policy) =>
