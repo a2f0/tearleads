@@ -274,24 +274,12 @@ async function main(): Promise<void> {
   const orderedDays = dayTargets
     .map((target) => priorDays.get(target.date))
     .filter((entry): entry is CodebaseDaySnapshot => entry !== undefined);
-  const {
-    passes: orderedPasses,
-    updatedCount,
-    stampedCount,
-  } = finalizeCleanupPasses({
+  const { passes: orderedPasses, updatedCount } = finalizeCleanupPasses({
     passTargets,
     existingPassesByRevision: existingOnDisk.passesByRevision,
     measuredPasses: measured.passes,
     options,
   });
-  if (
-    (options.agent !== undefined || options.effort !== undefined) &&
-    stampedCount === 0
-  ) {
-    console.warn(
-      "Warning: --agent/--effort did not match any new cleanup pass; pass --pr <number> to annotate an existing pass.",
-    );
-  }
   printPasses(orderedPasses);
 
   const changed =

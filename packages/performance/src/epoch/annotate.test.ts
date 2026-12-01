@@ -178,6 +178,47 @@ test("annotate leaves a snapshot holding fields it does not read", async () => {
 
 test("record and annotate persist agent and effort in snapshots, manifests, and trends", async () => {
   const { host, read } = await recordedLedger();
+  const recordedPlansPath = join(host.repoRoot, "p2.json");
+  await writeFile(
+    recordedPlansPath,
+    JSON.stringify({
+      scenario: "postgres-query-plans",
+      revision: "b".repeat(40),
+      dirty: false,
+      summary: {
+        inspected: 25,
+        planned: 25,
+        skipped: 0,
+        seqScanQueries: 0,
+        sortQueries: 0,
+        plans: [],
+      },
+    }),
+  );
+  expect(
+    await runEpochCommand(
+      [
+        "record",
+        "--id",
+        "002-recorded",
+        "--label",
+        "002-recorded",
+        "--plans",
+        recordedPlansPath,
+        "--agent",
+        "Claude Opus 4.7",
+        "--effort",
+        "High",
+      ],
+      host,
+    ),
+  ).toBe(0);
+  expect(JSON.parse(await read("snapshots/002-recorded.json"))).toMatchObject({
+    id: "002-recorded",
+    agent: "Claude Opus 4.7",
+    effort: "high",
+  });
+
   expect(
     await runEpochCommand(
       [
@@ -187,7 +228,7 @@ test("record and annotate persist agent and effort in snapshots, manifests, and 
         "--agent",
         "Gemini 4 Neon",
         "--effort",
-        "high",
+        "High",
       ],
       host,
     ),
@@ -214,11 +255,19 @@ test("record and annotate persist agent and effort in snapshots, manifests, and 
     agent: "Gemini 4 Neon",
     effort: "high",
   });
+  expect(manifest.entries[2]).toMatchObject({
+    id: "002-recorded",
+    agent: "Claude Opus 4.7",
+    effort: "high",
+  });
   expect(manifest.entries[0]).not.toHaveProperty("agent");
   const trends = await read("TRENDS.md");
+  const normalizedTrends = trends.replace(/\s+/gu, " ");
   expect(trends).toContain("| Agent |");
   expect(trends).toContain("| Gemini 4 Neon (high) |");
-  expect(trends).toContain("Agent: Gemini 4 Neon (high).");
+  expect(trends).toContain("| Claude Opus 4.7 (high) |");
+  expect(normalizedTrends).toContain("Agent: Gemini 4 Neon (high).");
+  expect(normalizedTrends).toContain("Agent: Claude Opus 4.7 (high).");
 
   // Storage rejects empty agent/effort strings on disk so manifest and snapshot stay strict.
   const snapPath = join(host.resultsDir, "epoch-2/snapshots/001-step.json");

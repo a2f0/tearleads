@@ -194,8 +194,9 @@ function applyAnnotateFlag(
   if (arg === "--id") flags.id = value;
   else if (arg === "--notes") flags.notes = value;
   else if (arg === "--agent") flags.agent = requireTrimmedFlag(value, arg);
-  else if (arg === "--effort") flags.effort = requireTrimmedFlag(value, arg);
-  else if (arg === "--results-dir") flags.resultsDir = value;
+  else if (arg === "--effort") {
+    flags.effort = requireTrimmedFlag(value, arg).toLowerCase();
+  } else if (arg === "--results-dir") flags.resultsDir = value;
   else if (arg === "--epoch") flags.epoch = parseEpochNumber(value, arg);
   else if (arg === "--pr") flags.pr = parsePositiveInt(value, arg);
   else if (arg === "--issues") {
@@ -314,7 +315,7 @@ function pickRecordAttribution(strings: ReadonlyMap<string, string>) {
       : undefined;
   const effort =
     rawEffort !== undefined
-      ? requireTrimmedFlag(rawEffort, "--effort")
+      ? requireTrimmedFlag(rawEffort, "--effort").toLowerCase()
       : undefined;
   return {
     ...(agent !== undefined ? { agent } : {}),

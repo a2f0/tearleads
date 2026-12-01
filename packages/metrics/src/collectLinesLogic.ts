@@ -162,8 +162,9 @@ function applyCollectLinesFlag(
   }
   const value = nextFlagValue(args, index, arg);
   if (arg === "--agent") flags.agent = requireTrimmedOption(value, arg);
-  else if (arg === "--effort") flags.effort = requireTrimmedOption(value, arg);
-  else flags.prs.push(parsePrOption(value));
+  else if (arg === "--effort") {
+    flags.effort = requireTrimmedOption(value, arg).toLowerCase();
+  } else flags.prs.push(parsePrOption(value));
   return index + 1;
 }
 
@@ -180,10 +181,8 @@ export function parseCollectLinesArgs(
   if (uniquePrs.length > 0 && !hasAttribution) {
     throw new Error("--pr requires --agent or --effort.");
   }
-  if (flags.full && hasAttribution && uniquePrs.length === 0) {
-    throw new Error(
-      "--full with --agent or --effort requires --pr to avoid overwriting historical passes.",
-    );
+  if (hasAttribution && uniquePrs.length === 0) {
+    throw new Error("--agent and --effort require at least one --pr <number>.");
   }
   return {
     full: flags.full,
@@ -229,44 +228,6 @@ export function validateTargetPrs(
   }
 }
 
-export function applyPassAttribution(input: {
-  readonly passes: readonly CleanupPass[];
-  readonly newlyMeasuredRevisions: ReadonlySet<string>;
-  readonly priorPassesByRevision?: ReadonlyMap<string, CleanupPass>;
-  readonly agent?: string;
-  readonly effort?: string;
-  readonly targetPrs: readonly number[];
-}): {
-  readonly passes: CleanupPass[];
-  readonly updatedCount: number;
-  readonly stampedCount: number;
-} {
-  const hasAttribution =
-    input.agent !== undefined || input.effort !== undefined;
-  validateTargetPrs(input.passes, input.targetPrs);
-  const targetPrSet = new Set(input.targetPrs);
-
-  let updatedCount = 0;
-  let stampedCount = 0;
-  const passes = input.passes.map((pass) => {
-    const isNew = input.newlyMeasuredRevisions.has(pass.revision);
-    const shouldStamp =
-      hasAttribution &&
-      (targetPrSet.size > 0 ? targetPrSet.has(pass.pr) : isNew);
-    if (shouldStamp) stampedCount += 1;
-    const result = updatePassAttribution(
-      pass,
-      input.priorPassesByRevision?.get(pass.revision),
-      shouldStamp,
-      input.agent,
-      input.effort,
-    );
-    if (!isNew && result.changed) updatedCount += 1;
-    return result.pass;
-  });
-  return { passes, updatedCount, stampedCount };
-}
-
 export function finalizeCleanupPasses(input: {
   readonly passTargets: readonly CleanupPassTarget[];
   readonly existingPassesByRevision: ReadonlyMap<string, CleanupPass>;
@@ -275,13 +236,10 @@ export function finalizeCleanupPasses(input: {
 }): {
   readonly passes: CleanupPass[];
   readonly updatedCount: number;
-  readonly stampedCount: number;
 } {
   validateTargetPrs(input.passTargets, input.options.prs);
-  const newlyMeasuredRevisions = new Set(
-    input.measuredPasses
-      .filter((pass) => !input.existingPassesByRevision.has(pass.revision))
-      .map((pass) => pass.revision),
+  const measuredRevisions = new Set(
+    input.measuredPasses.map((pass) => pass.revision),
   );
   const mergedByRevision = new Map<string, CleanupPass>(
     input.options.full ? [] : input.existingPassesByRevision,
@@ -292,18 +250,26 @@ export function finalizeCleanupPasses(input: {
   const ordered = input.passTargets
     .map((target) => mergedByRevision.get(target.revision))
     .filter((entry): entry is CleanupPass => entry !== undefined);
-  return applyPassAttribution({
-    passes: ordered,
-    newlyMeasuredRevisions,
-    priorPassesByRevision: input.existingPassesByRevision,
-    ...(input.options.agent !== undefined
-      ? { agent: input.options.agent }
-      : {}),
-    ...(input.options.effort !== undefined
-      ? { effort: input.options.effort }
-      : {}),
-    targetPrs: input.options.prs,
+
+  const hasAttribution =
+    input.options.agent !== undefined || input.options.effort !== undefined;
+  const targetPrSet = new Set(input.options.prs);
+  let updatedCount = 0;
+  const passes = ordered.map((pass) => {
+    const shouldStamp = hasAttribution && targetPrSet.has(pass.pr);
+    const result = updatePassAttribution(
+      pass,
+      input.existingPassesByRevision.get(pass.revision),
+      shouldStamp,
+      input.options.agent,
+      input.options.effort,
+    );
+    if (!measuredRevisions.has(pass.revision) && result.changed) {
+      updatedCount += 1;
+    }
+    return result.pass;
   });
+  return { passes, updatedCount };
 }
 
 export function toCompactSplitMap(

@@ -9,7 +9,6 @@ import {
   loadCodebaseLinesHistory,
 } from "./codebaseLines";
 import {
-  applyPassAttribution,
   classifyCleanupSubject,
   finalizeCleanupPasses,
   findPendingPassTargets,
@@ -179,7 +178,7 @@ describe("collectLinesLogic", () => {
         "--agent",
         " Gemini 4 Neon ",
         "--effort",
-        " high ",
+        " High ",
         "--pr",
         "#3539",
         "--pr",
@@ -202,11 +201,11 @@ describe("collectLinesLogic", () => {
     expect(() => parseCollectLinesArgs(["--pr", "3539"])).toThrow(
       /--pr requires --agent or --effort/u,
     );
-    expect(() =>
-      parseCollectLinesArgs(["--full", "--agent", "Gemini 4 Neon"]),
-    ).toThrow(/--full with --agent or --effort requires --pr/u);
-    expect(() => parseCollectLinesArgs(["--full", "--effort", "high"])).toThrow(
-      /--full with --agent or --effort requires --pr/u,
+    expect(() => parseCollectLinesArgs(["--agent", "Gemini 4 Neon"])).toThrow(
+      /require at least one --pr/u,
+    );
+    expect(() => parseCollectLinesArgs(["--effort", "high"])).toThrow(
+      /require at least one --pr/u,
     );
     expect(() =>
       parseCollectLinesArgs(["--pr", "0", "--agent", "Claude"]),
@@ -216,89 +215,7 @@ describe("collectLinesLogic", () => {
     );
   });
 
-  test("applies agent and effort to newly measured passes without backfilling existing ones", () => {
-    const totals = {
-      source: { files: 1, blank: 0, comment: 0, code: 10 },
-      test: { files: 0, blank: 0, comment: 0, code: 0 },
-    };
-    const oldPass: CleanupPass = {
-      kind: "deslop",
-      pr: 10,
-      date: "2026-11-30",
-      revision: "aaa111",
-      parent: "000000",
-      subject: "refactor(app): deslop old (#10)",
-      before: totals,
-      after: totals,
-    };
-    const newPass: CleanupPass = {
-      kind: "deslop",
-      pr: 12,
-      date: "2026-12-01",
-      revision: "ccc333",
-      parent: "bbb222",
-      subject: "refactor(app): deslop new (#12)",
-      before: totals,
-      after: totals,
-    };
-
-    const stamped = applyPassAttribution({
-      passes: [oldPass, newPass],
-      newlyMeasuredRevisions: new Set(["ccc333"]),
-      agent: "Gemini 4 Neon",
-      effort: "high",
-      targetPrs: [],
-    });
-    expect(stamped.updatedCount).toBe(0);
-    expect(stamped.passes[0]).not.toHaveProperty("agent");
-    expect(stamped.passes[0]).not.toHaveProperty("effort");
-    expect(stamped.passes[1]).toMatchObject({
-      pr: 12,
-      agent: "Gemini 4 Neon",
-      effort: "high",
-    });
-
-    // Full rebuild carries forward prior attribution when re-measured without flags.
-    const rebuilt = applyPassAttribution({
-      passes: [oldPass, newPass],
-      newlyMeasuredRevisions: new Set(["aaa111", "ccc333"]),
-      priorPassesByRevision: new Map([
-        ["ccc333", { ...newPass, agent: "Gemini 4 Neon", effort: "high" }],
-      ]),
-      targetPrs: [],
-    });
-    expect(rebuilt.passes[0]).not.toHaveProperty("agent");
-    expect(rebuilt.passes[1]).toMatchObject({
-      agent: "Gemini 4 Neon",
-      effort: "high",
-    });
-
-    // Explicit --pr annotates a recorded pass without re-measuring.
-    const annotated = applyPassAttribution({
-      passes: [oldPass, newPass],
-      newlyMeasuredRevisions: new Set(),
-      agent: "Claude Opus 4.7",
-      effort: "max",
-      targetPrs: [12],
-    });
-    expect(annotated.updatedCount).toBe(1);
-    expect(annotated.passes[0]).not.toHaveProperty("agent");
-    expect(annotated.passes[1]).toMatchObject({
-      agent: "Claude Opus 4.7",
-      effort: "max",
-    });
-
-    expect(() =>
-      applyPassAttribution({
-        passes: [oldPass],
-        newlyMeasuredRevisions: new Set(),
-        agent: "Claude",
-        targetPrs: [999],
-      }),
-    ).toThrow(/Unknown cleanup pass PR: #999/u);
-  });
-
-  test("finalizeCleanupPasses stamps newly measured incremental passes without mutating existing history", () => {
+  test("finalizeCleanupPasses stamps targeted PRs without backfilling or mutating history", () => {
     const totals = {
       source: { files: 1, blank: 0, comment: 0, code: 10 },
       test: { files: 0, blank: 0, comment: 0, code: 0 },
@@ -331,14 +248,19 @@ describe("collectLinesLogic", () => {
     };
     const existingOnDisk = new Map([[oldPass.revision, oldPass]]);
 
+    // Incremental run stamps only the targeted PR and preserves unattributed history.
     const incremental = finalizeCleanupPasses({
       passTargets: [oldTarget, newTarget],
       existingPassesByRevision: existingOnDisk,
       measuredPasses: [measuredNew],
-      options: { full: false, agent: "Gemini 4 Neon", effort: "high", prs: [] },
+      options: {
+        full: false,
+        agent: "Gemini 4 Neon",
+        effort: "high",
+        prs: [12],
+      },
     });
     expect(existingOnDisk.size).toBe(1);
-    expect(incremental.stampedCount).toBe(1);
     expect(incremental.updatedCount).toBe(0);
     expect(incremental.passes[0]).not.toHaveProperty("agent");
     expect(incremental.passes[1]).toMatchObject({
@@ -347,14 +269,46 @@ describe("collectLinesLogic", () => {
       effort: "high",
     });
 
-    const noNewMatches = finalizeCleanupPasses({
-      passTargets: [oldTarget],
-      existingPassesByRevision: existingOnDisk,
-      measuredPasses: [],
-      options: { full: false, agent: "Gemini 4 Neon", effort: "high", prs: [] },
+    // Full rebuild carries forward prior attribution when re-measured without flags.
+    const attributedHistory = new Map([
+      [oldPass.revision, oldPass],
+      [
+        measuredNew.revision,
+        { ...measuredNew, agent: "Gemini 4 Neon", effort: "high" },
+      ],
+    ]);
+    const rebuilt = finalizeCleanupPasses({
+      passTargets: [oldTarget, newTarget],
+      existingPassesByRevision: attributedHistory,
+      measuredPasses: [oldPass, measuredNew],
+      options: { full: true, prs: [] },
     });
-    expect(noNewMatches.stampedCount).toBe(0);
-    expect(noNewMatches.updatedCount).toBe(0);
+    expect(rebuilt.passes[0]).not.toHaveProperty("agent");
+    expect(rebuilt.passes[1]).toMatchObject({
+      pr: 12,
+      agent: "Gemini 4 Neon",
+      effort: "high",
+    });
+
+    // Explicit --pr annotates an already-recorded pass without re-measuring.
+    const annotated = finalizeCleanupPasses({
+      passTargets: [oldTarget, newTarget],
+      existingPassesByRevision: attributedHistory,
+      measuredPasses: [],
+      options: {
+        full: false,
+        agent: "Claude Opus 4.7",
+        effort: "max",
+        prs: [12],
+      },
+    });
+    expect(annotated.updatedCount).toBe(1);
+    expect(annotated.passes[0]).not.toHaveProperty("agent");
+    expect(annotated.passes[1]).toMatchObject({
+      pr: 12,
+      agent: "Claude Opus 4.7",
+      effort: "max",
+    });
 
     expect(() => validateTargetPrs([oldTarget], [999])).toThrow(
       /Unknown cleanup pass PR: #999/u,
