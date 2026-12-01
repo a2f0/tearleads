@@ -273,9 +273,9 @@ After the last optimization PR merges:
    copies of this skill, and run `bun run agent-tool teardown`.
 5. Refresh the metrics site inputs, verify its build, and deploy when
    authorized:
-   - While `HEAD` still points to a merged `main` commit (before creating any
-     commit on the closeout branch, so `git log --first-parent HEAD` never
-     records an unmerged branch SHA), run
+   - While `HEAD` points to a merged `main` commit (before creating closeout
+     branch commits, or after temporarily switching to `main` so
+     `git log --first-parent HEAD` never records an unmerged branch SHA), run
      `bun run agent:run --label metrics-lines -- bun run metrics:lines` to
      append newly merged commit days to
      `packages/metrics/data/codebaseLines.json`, then run

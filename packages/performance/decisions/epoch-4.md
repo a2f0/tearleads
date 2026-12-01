@@ -233,7 +233,7 @@ database and protocol audit proposals across `#3507`, `#3515`, `#3518`, `#3519`,
     dropping legacy `document_projection_container_idx`), and
     `documents_sync_failure_idx` for `PENDING_WRITE_SOURCE_SQL`).
 
-### `E4-P6` — Ratchet ceilings & wire metrics dashboard (`#3534` — `shipped`)
+### `E4-P6` — Ratchet ceilings & wire metrics dashboard (`shipped`)
 
 - **Decisions (`#3534`)**:
   - Tightened request-volume canary ceilings (`OrganizationBootstrap`,
