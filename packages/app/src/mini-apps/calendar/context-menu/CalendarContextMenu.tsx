@@ -33,6 +33,10 @@ function findCalendarDateContextTarget(
   container?: HTMLElement | null,
 ): CalendarDateContextMenuTarget | null {
   if (!(target instanceof Element)) return null;
+  const ignored = target.closest<HTMLElement>("[data-calendar-entry]");
+  if (ignored && (!container || container.contains(ignored))) {
+    return null;
+  }
   const dateElement = target.closest<HTMLElement>("[data-date]");
   if (!dateElement || (container && !container.contains(dateElement))) {
     return null;

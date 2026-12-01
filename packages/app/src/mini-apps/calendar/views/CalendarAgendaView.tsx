@@ -68,11 +68,7 @@ export function CalendarAgendaView(params: {
       }
     >
       {daysWithItems.map((group) => (
-        <section
-          key={group.dateIso}
-          className="calendar-agenda-day"
-          data-date={group.dateIso}
-        >
+        <section key={group.dateIso} className="calendar-agenda-day">
           <h3
             className={
               group.dateIso === todayIso
@@ -80,6 +76,7 @@ export function CalendarAgendaView(params: {
                 : "calendar-agenda-day-heading"
             }
             data-context-menu="true"
+            data-date={group.dateIso}
           >
             {formatCalendarDayLabel(group.dateIso)}
             {group.dateIso === todayIso ? " · Today" : ""}

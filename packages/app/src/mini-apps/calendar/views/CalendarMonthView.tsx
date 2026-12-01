@@ -67,6 +67,7 @@ function CalendarMonthDayCell(params: {
             aria-label={`Add event on ${cell.dateIso}`}
             className="calendar-month-add-btn"
             onClick={() => onCreateAtDate(cell.dateIso)}
+            onContextMenu={(event) => onDateContextMenu(event, cell.dateIso)}
             type="button"
           >
             +
@@ -78,6 +79,7 @@ function CalendarMonthDayCell(params: {
           <button
             key={entry.occurrence.occurrenceKey}
             className="calendar-event-chip"
+            data-calendar-entry="true"
             onClick={() => onOpenEntry(entry)}
             style={{ borderInlineStartColor: entry.colorCssVar }}
             title={entry.occurrence.item.title}
@@ -96,6 +98,7 @@ function CalendarMonthDayCell(params: {
         {overflow > 0 ? (
           <button
             className="calendar-month-more-btn"
+            data-calendar-entry="true"
             onClick={() => onOpenDay(cell.dateIso)}
             type="button"
           >

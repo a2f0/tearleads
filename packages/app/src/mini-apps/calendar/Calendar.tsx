@@ -5,7 +5,6 @@ import {
 import {
   type KeyboardEvent as ReactKeyboardEvent,
   useCallback,
-  useEffect,
   useMemo,
 } from "react";
 import {
@@ -15,9 +14,8 @@ import {
 } from "../../components/mini-app/MiniAppLayout";
 import { useTearleadsRuntime } from "../../providers/sdk/TearleadsProvider";
 import { SystemBootstrapGate } from "../shared/gates/SystemBootstrapGate";
+import { CalendarOverlays } from "./CalendarOverlays";
 import {
-  CalendarContextMenuLayer,
-  type CalendarContextMenuState,
   type CalendarDateContextMenuHandler,
   useCalendarContextMenu,
 } from "./context-menu/CalendarContextMenu";
@@ -26,8 +24,6 @@ import {
   type CalendarController,
   useCalendarController,
 } from "./hooks/useCalendarController";
-import { CalendarEventModalHost } from "./modal/CalendarEventModal";
-import { CalendarManageModalHost } from "./modal/CalendarManageModal";
 import {
   type CalendarRenderedOccurrence,
   listDatesInRange,
@@ -159,16 +155,32 @@ function CalendarStatusBanner({
 function CalendarActiveView(params: {
   readonly controller: CalendarController;
   readonly hasWritableCalendar: boolean;
+  readonly onCreateEventAt: (
+    dateIso: string,
+    startTime?: string | null,
+  ) => void;
   readonly onDateContextMenu: CalendarDateContextMenuHandler;
   readonly onOpenEntry: (entry: CalendarRenderedOccurrence) => void;
 }) {
-  const { controller, hasWritableCalendar, onDateContextMenu, onOpenEntry } =
-    params;
+  const {
+    controller,
+    hasWritableCalendar,
+    onCreateEventAt,
+    onDateContextMenu,
+    onOpenEntry,
+  } = params;
   const { anchorDate, entriesByDay, preferences, todayIso, visibleRange } =
     controller;
   const weekDays = useMemo(
     () => listDatesInRange(visibleRange.rangeStart, visibleRange.rangeEnd),
     [visibleRange.rangeEnd, visibleRange.rangeStart],
+  );
+  const openDay = useCallback(
+    (dateIso: string) => {
+      controller.selectDate(dateIso);
+      controller.setView("day");
+    },
+    [controller],
   );
 
   switch (preferences.view) {
@@ -178,14 +190,9 @@ function CalendarActiveView(params: {
           anchorDate={anchorDate}
           canCreateEvent={hasWritableCalendar}
           entriesByDay={entriesByDay}
-          onCreateAtDate={(dateIso) =>
-            controller.dispatchModal({ dateIso, type: "open-create-event" })
-          }
+          onCreateAtDate={onCreateEventAt}
           onDateContextMenu={onDateContextMenu}
-          onOpenDay={(dateIso) => {
-            controller.selectDate(dateIso);
-            controller.setView("day");
-          }}
+          onOpenDay={openDay}
           onOpenEntry={onOpenEntry}
           todayIso={todayIso}
           weekStartsOn={preferences.weekStartsOn}
@@ -198,18 +205,9 @@ function CalendarActiveView(params: {
           days={weekDays}
           entriesByDay={entriesByDay}
           label="Week grid"
-          onCreateAtSlot={(dateIso, startTime) =>
-            controller.dispatchModal({
-              dateIso,
-              startTime,
-              type: "open-create-event",
-            })
-          }
+          onCreateAtSlot={onCreateEventAt}
           onDateContextMenu={onDateContextMenu}
-          onOpenDay={(dateIso) => {
-            controller.selectDate(dateIso);
-            controller.setView("day");
-          }}
+          onOpenDay={openDay}
           onOpenEntry={onOpenEntry}
           todayIso={todayIso}
         />
@@ -221,13 +219,7 @@ function CalendarActiveView(params: {
           days={[anchorDate]}
           entriesByDay={entriesByDay}
           label="Day grid"
-          onCreateAtSlot={(dateIso, startTime) =>
-            controller.dispatchModal({
-              dateIso,
-              startTime,
-              type: "open-create-event",
-            })
-          }
+          onCreateAtSlot={onCreateEventAt}
           onDateContextMenu={onDateContextMenu}
           onOpenEntry={onOpenEntry}
           todayIso={todayIso}
@@ -251,14 +243,19 @@ function CalendarActiveView(params: {
 function useCalendarSidebarSync(params: {
   readonly canCreateCalendar: boolean;
   readonly controller: CalendarController;
+  readonly dispatchModal: CalendarController["dispatchModal"];
   readonly onCreateCalendar: () => void;
   readonly onDateContextMenu: CalendarDateContextMenuHandler;
 }) {
-  const { canCreateCalendar, controller, onCreateCalendar, onDateContextMenu } =
-    params;
+  const {
+    canCreateCalendar,
+    controller,
+    dispatchModal,
+    onCreateCalendar,
+    onDateContextMenu,
+  } = params;
   const {
     anchorDate,
-    dispatchModal,
     hiddenCalendarSet,
     myCalendars,
     preferences,
@@ -322,106 +319,99 @@ function useCalendarSidebarSync(params: {
   });
 }
 
-function CalendarOverlays(params: {
-  readonly canCreateCalendar: boolean;
+function useCalendarModalActions(params: {
+  readonly anchorDate: string;
   readonly closeContextMenu: () => void;
-  readonly contextMenu: CalendarContextMenuState | null;
-  readonly controller: CalendarController;
+  readonly dispatchModal: CalendarController["dispatchModal"];
   readonly hasWritableCalendar: boolean;
-  readonly onCreateCalendar: () => void;
-  readonly onCreateEventAt: (dateIso: string, startTime: string | null) => void;
+  readonly sourcesByLocalId: CalendarController["sourcesByLocalId"];
 }) {
   const {
-    canCreateCalendar,
+    anchorDate,
     closeContextMenu,
-    contextMenu,
-    controller,
+    dispatchModal,
     hasWritableCalendar,
-    onCreateCalendar,
-    onCreateEventAt,
+    sourcesByLocalId,
   } = params;
-  const { dispatchModal, modal, nextModalOpId, revealCalendar } = controller;
-
-  return (
-    <>
-      <CalendarContextMenuLayer
-        canCreateCalendar={canCreateCalendar}
-        closeContextMenu={closeContextMenu}
-        contextMenu={modal.status === "closed" ? contextMenu : null}
-        hasWritableCalendar={hasWritableCalendar}
-        onCreateCalendar={onCreateCalendar}
-        onCreateEvent={onCreateEventAt}
-      />
-      <CalendarEventModalHost
-        dispatchModal={dispatchModal}
-        hiddenCalendarSet={controller.hiddenCalendarSet}
-        modal={modal}
-        nextModalOpId={nextModalOpId}
-        onOpenInExplorer={controller.openDocumentInExplorer}
-        onRevealCalendar={revealCalendar}
-        writableCalendars={controller.writableCalendars}
-      />
-      <CalendarManageModalHost
-        defaultFolderId={controller.defaultFolderId}
-        dispatchModal={dispatchModal}
-        folderOptions={controller.writableFolderOptions}
-        modal={modal}
-        nextModalOpId={nextModalOpId}
-        onOpenInExplorer={controller.openDocumentInExplorer}
-      />
-    </>
+  const dispatchCalendarModal = useCallback<
+    CalendarController["dispatchModal"]
+  >(
+    (event) => {
+      if (event.type.startsWith("open-")) {
+        closeContextMenu();
+      }
+      dispatchModal(event);
+    },
+    [closeContextMenu, dispatchModal],
   );
-}
-
-function CalendarContent() {
-  const controller = useCalendarController();
-  const { anchorDate, dispatchModal, goToday, modal, setView } = controller;
-  const { sourcesByLocalId } = controller;
-  const hasWritableCalendar = controller.writableCalendars.length > 0;
-  const canCreateCalendar = controller.writableFolderOptions.length > 0;
-  const modalOpen = modal.status !== "closed";
-  const { closeContextMenu, contextMenu, handleDateContextMenu } =
-    useCalendarContextMenu();
-
-  useEffect(() => {
-    if (modalOpen) {
-      closeContextMenu();
-    }
-  }, [closeContextMenu, modalOpen]);
-
   const openCreateEventAt = useCallback(
     (dateIso: string, startTime: string | null = null) => {
       if (!hasWritableCalendar) return;
-      dispatchModal({ dateIso, startTime, type: "open-create-event" });
+      dispatchCalendarModal({ dateIso, startTime, type: "open-create-event" });
     },
-    [dispatchModal, hasWritableCalendar],
+    [dispatchCalendarModal, hasWritableCalendar],
   );
   const openCreateEvent = useCallback(() => {
     openCreateEventAt(anchorDate);
   }, [anchorDate, openCreateEventAt]);
   const openCreateCalendar = useCallback(() => {
-    dispatchModal({ type: "open-create-calendar" });
-  }, [dispatchModal]);
+    dispatchCalendarModal({ type: "open-create-calendar" });
+  }, [dispatchCalendarModal]);
   const openEntry = useCallback(
     (entry: CalendarRenderedOccurrence) => {
       const { item, occurrenceDate } = entry.occurrence;
       const source = sourcesByLocalId.get(item.localId) ?? null;
-      dispatchModal({ item, occurrenceDate, source, type: "open-item" });
+      dispatchCalendarModal({
+        item,
+        occurrenceDate,
+        source,
+        type: "open-item",
+      });
     },
-    [dispatchModal, sourcesByLocalId],
+    [dispatchCalendarModal, sourcesByLocalId],
   );
+
+  return {
+    dispatchCalendarModal,
+    openCreateCalendar,
+    openCreateEvent,
+    openCreateEventAt,
+    openEntry,
+  };
+}
+
+function CalendarContent() {
+  const controller = useCalendarController();
+  const { anchorDate, dispatchModal, goToday, modal, setView } = controller;
+  const hasWritableCalendar = controller.writableCalendars.length > 0;
+  const canCreateCalendar = controller.writableFolderOptions.length > 0;
+  const { closeContextMenu, contextMenu, handleDateContextMenu } =
+    useCalendarContextMenu();
+  const {
+    dispatchCalendarModal,
+    openCreateCalendar,
+    openCreateEvent,
+    openCreateEventAt,
+    openEntry,
+  } = useCalendarModalActions({
+    anchorDate,
+    closeContextMenu,
+    dispatchModal,
+    hasWritableCalendar,
+    sourcesByLocalId: controller.sourcesByLocalId,
+  });
 
   useCalendarChromeActions({
     canCreateCalendar,
     hasWritableCalendar,
-    modalOpen,
+    modalOpen: modal.status !== "closed",
     onCreateCalendar: openCreateCalendar,
     onCreateEvent: openCreateEvent,
   });
   const handleKeyDown = useCalendarKeyDownHandler({
     anchorDate,
-    contextMenuOpen: !modalOpen && contextMenu !== null,
-    dispatchModal,
+    contextMenuOpen: contextMenu !== null,
+    dispatchModal: dispatchCalendarModal,
     goToday,
     hasWritableCalendar,
     modalStatus: modal.status,
@@ -430,6 +420,7 @@ function CalendarContent() {
   useCalendarSidebarSync({
     canCreateCalendar,
     controller,
+    dispatchModal: dispatchCalendarModal,
     onCreateCalendar: openCreateCalendar,
     onDateContextMenu: handleDateContextMenu,
   });
@@ -454,6 +445,7 @@ function CalendarContent() {
         <CalendarActiveView
           controller={controller}
           hasWritableCalendar={hasWritableCalendar}
+          onCreateEventAt={openCreateEventAt}
           onDateContextMenu={handleDateContextMenu}
           onOpenEntry={openEntry}
         />
@@ -463,6 +455,7 @@ function CalendarContent() {
         closeContextMenu={closeContextMenu}
         contextMenu={contextMenu}
         controller={controller}
+        dispatchModal={dispatchCalendarModal}
         hasWritableCalendar={hasWritableCalendar}
         onCreateCalendar={openCreateCalendar}
         onCreateEventAt={openCreateEventAt}

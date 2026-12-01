@@ -90,6 +90,7 @@ function CalendarAllDayStrip(params: {
                 <button
                   key={entry.occurrence.occurrenceKey}
                   className="calendar-event-chip"
+                  data-calendar-entry="true"
                   onClick={() => onOpenEntry(entry)}
                   style={{ borderInlineStartColor: entry.colorCssVar }}
                   title={entry.occurrence.item.title}
@@ -156,6 +157,7 @@ function CalendarDayTimeColumn(params: {
           <button
             key={block.entry.occurrence.occurrenceKey}
             className="calendar-timegrid-event"
+            data-calendar-entry="true"
             onClick={() => onOpenEntry(block.entry)}
             style={{
               borderInlineStartColor: block.entry.colorCssVar,
