@@ -30,6 +30,8 @@ export function upsertManifestEntry(
     issues: snapshot.issues,
     snapshotFile,
     ...(snapshot.notes ? { notes: snapshot.notes } : {}),
+    ...(snapshot.agent ? { agent: snapshot.agent } : {}),
+    ...(snapshot.effort ? { effort: snapshot.effort } : {}),
   };
   const entries = [...manifest.entries];
   if (existingIndex >= 0) entries[existingIndex] = entry;

@@ -132,6 +132,8 @@ function parseManifestEntry(
   const entry = requireObject(raw, `${path} entries[${idx}]`);
   const pr = requireOptionalPositiveInt(entry, "pr", path);
   const notes = requireOptionalString(entry, "notes", path);
+  const agent = requireOptionalString(entry, "agent", path);
+  const effort = requireOptionalString(entry, "effort", path);
   return {
     id: requireString(entry, "id", path),
     seq: requireFiniteNumber(entry, "seq", path),
@@ -144,6 +146,8 @@ function parseManifestEntry(
     issues: requireNumberArray(entry, "issues", path),
     snapshotFile: requireString(entry, "snapshotFile", path),
     ...(notes !== undefined ? { notes } : {}),
+    ...(agent !== undefined ? { agent } : {}),
+    ...(effort !== undefined ? { effort } : {}),
   };
 }
 
@@ -275,6 +279,8 @@ function parseEpochSnapshot(
   }
   const pr = requireOptionalPositiveInt(obj, "pr", path);
   const notes = requireOptionalString(obj, "notes", path);
+  const agent = requireOptionalString(obj, "agent", path);
+  const effort = requireOptionalString(obj, "effort", path);
   return {
     schemaVersion: EPOCH_SCHEMA_VERSION,
     epoch: expectedEpoch,
@@ -288,6 +294,8 @@ function parseEpochSnapshot(
     issues: requireNumberArray(obj, "issues", path),
     runtime: parseRuntime(Reflect.get(obj, "runtime"), path),
     ...(notes !== undefined ? { notes } : {}),
+    ...(agent !== undefined ? { agent } : {}),
+    ...(effort !== undefined ? { effort } : {}),
     ...parseOptionalSections(obj, path),
   };
 }

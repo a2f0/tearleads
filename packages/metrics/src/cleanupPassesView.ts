@@ -36,6 +36,13 @@ function deltaCell(value: number): string {
   return `<td class="num"><span class="badge ${tone}">${escapeHtml(formatSignedCount(value))}</span></td>`;
 }
 
+function formatPassAgent(pass: CleanupPass): string {
+  if (pass.agent && pass.effort) return `${pass.agent} (${pass.effort})`;
+  if (pass.agent) return pass.agent;
+  if (pass.effort) return `effort: ${pass.effort}`;
+  return "—";
+}
+
 function renderPassRow(pass: CleanupPass): string {
   const title = pass.subject.replace(/ \(#\d+\)$/u, "");
   return [
@@ -43,6 +50,7 @@ function renderPassRow(pass: CleanupPass): string {
     `<td>${escapeHtml(formatIsoDate(pass.date))}</td>`,
     `<td>${escapeHtml(KIND_LABELS[pass.kind])}</td>`,
     `<td><a href="${GITHUB_REPO_URL}/pull/${pass.pr}">#${pass.pr}</a> ${escapeHtml(title)}</td>`,
+    `<td>${escapeHtml(formatPassAgent(pass))}</td>`,
     deltaCell(pass.after.source.code - pass.before.source.code),
     deltaCell(pass.after.test.code - pass.before.test.code),
     deltaCell(totalFiles(pass.after) - totalFiles(pass.before)),
@@ -76,7 +84,7 @@ export function renderCleanupPasses(passes: readonly CleanupPass[]): string {
   return [
     `<section class="panel" id="cb-cleanup-passes">${head}`,
     `<p class="muted">${escapeHtml(summary)}</p>`,
-    `<div class="scroll-box"><table class="data-table"><thead><tr><th>Merged</th><th>Kind</th><th>Pull request</th><th class="num">Source Δ</th><th class="num">Test Δ</th><th class="num">Files Δ</th><th class="num">Code after</th></tr></thead><tbody>${rows}</tbody></table></div>`,
+    `<div class="scroll-box"><table class="data-table"><thead><tr><th>Merged</th><th>Kind</th><th>Pull request</th><th>Agent</th><th class="num">Source Δ</th><th class="num">Test Δ</th><th class="num">Files Δ</th><th class="num">Code after</th></tr></thead><tbody>${rows}</tbody></table></div>`,
     "</section>",
   ].join("\n");
 }

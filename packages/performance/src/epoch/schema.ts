@@ -32,6 +32,8 @@ export interface EpochManifestEntry {
   readonly issues: readonly number[];
   readonly snapshotFile: string;
   readonly notes?: string;
+  readonly agent?: string;
+  readonly effort?: string;
 }
 
 export interface EpochManifest {
@@ -263,6 +265,8 @@ export interface EpochSnapshot {
   readonly issues: readonly number[];
   readonly runtime: EpochRuntimeInfo;
   readonly notes?: string;
+  readonly agent?: string;
+  readonly effort?: string;
   readonly inventory?: EpochInventoryMetrics;
   readonly canaries?: EpochCanariesMetrics;
   readonly scenarios?: EpochScenariosMetrics;

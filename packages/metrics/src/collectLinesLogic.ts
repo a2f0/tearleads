@@ -103,6 +103,155 @@ export function findPendingTargets(
   );
 }
 
+export interface CollectLinesOptions {
+  readonly full: boolean;
+  readonly agent?: string;
+  readonly effort?: string;
+  readonly prs: readonly number[];
+}
+
+const POSITIVE_INT_PATTERN = /^[1-9]\d*$/u;
+
+function nextFlagValue(
+  args: readonly string[],
+  index: number,
+  flag: string,
+): string {
+  const value = args[index + 1];
+  if (value === undefined || value.startsWith("--")) {
+    throw new Error(`${flag} requires a value.`);
+  }
+  return value;
+}
+
+function requireTrimmedOption(value: string, flag: string): string {
+  const trimmed = value.trim();
+  if (trimmed.length === 0) {
+    throw new Error(`${flag} must not be empty.`);
+  }
+  return trimmed;
+}
+
+function parsePrOption(raw: string): number {
+  const cleaned = raw.replace(/^#/u, "");
+  if (!POSITIVE_INT_PATTERN.test(cleaned)) {
+    throw new Error(`--pr must be a positive integer (got '${cleaned}').`);
+  }
+  return Number.parseInt(cleaned, 10);
+}
+
+interface MutableCollectLinesFlags {
+  full: boolean;
+  agent?: string;
+  effort?: string;
+  readonly prs: number[];
+}
+
+function applyCollectLinesFlag(
+  args: readonly string[],
+  index: number,
+  flags: MutableCollectLinesFlags,
+): number {
+  const arg = args[index] ?? "";
+  if (arg === "--full") {
+    flags.full = true;
+    return index;
+  }
+  if (arg !== "--agent" && arg !== "--effort" && arg !== "--pr") {
+    throw new Error(`Unknown option: ${arg}`);
+  }
+  const value = nextFlagValue(args, index, arg);
+  if (arg === "--agent") flags.agent = requireTrimmedOption(value, arg);
+  else if (arg === "--effort") flags.effort = requireTrimmedOption(value, arg);
+  else flags.prs.push(parsePrOption(value));
+  return index + 1;
+}
+
+export function parseCollectLinesArgs(
+  args: readonly string[],
+): CollectLinesOptions {
+  const flags: MutableCollectLinesFlags = { full: false, prs: [] };
+  for (let index = 0; index < args.length; index += 1) {
+    index = applyCollectLinesFlag(args, index, flags);
+  }
+  const uniquePrs = [...new Set(flags.prs)].sort((left, right) => left - right);
+  if (
+    uniquePrs.length > 0 &&
+    flags.agent === undefined &&
+    flags.effort === undefined
+  ) {
+    throw new Error("--pr requires --agent or --effort.");
+  }
+  return {
+    full: flags.full,
+    ...(flags.agent !== undefined ? { agent: flags.agent } : {}),
+    ...(flags.effort !== undefined ? { effort: flags.effort } : {}),
+    prs: uniquePrs,
+  };
+}
+
+function updatePassAttribution(
+  pass: CleanupPass,
+  prior: CleanupPass | undefined,
+  shouldStamp: boolean,
+  agent: string | undefined,
+  effort: string | undefined,
+): { readonly pass: CleanupPass; readonly changed: boolean } {
+  const carriedAgent = pass.agent ?? prior?.agent;
+  const carriedEffort = pass.effort ?? prior?.effort;
+  const nextAgent = shouldStamp ? (agent ?? carriedAgent) : carriedAgent;
+  const nextEffort = shouldStamp ? (effort ?? carriedEffort) : carriedEffort;
+  const changed = nextAgent !== pass.agent || nextEffort !== pass.effort;
+  const { agent: _a, effort: _e, ...base } = pass;
+  return {
+    changed,
+    pass: {
+      ...base,
+      ...(nextAgent !== undefined ? { agent: nextAgent } : {}),
+      ...(nextEffort !== undefined ? { effort: nextEffort } : {}),
+    },
+  };
+}
+
+export function applyPassAttribution(input: {
+  readonly passes: readonly CleanupPass[];
+  readonly newlyMeasuredRevisions: ReadonlySet<string>;
+  readonly priorPassesByRevision?: ReadonlyMap<string, CleanupPass>;
+  readonly agent?: string;
+  readonly effort?: string;
+  readonly targetPrs: readonly number[];
+}): { readonly passes: CleanupPass[]; readonly updatedCount: number } {
+  const hasAttribution =
+    input.agent !== undefined || input.effort !== undefined;
+  const targetPrSet = new Set(input.targetPrs);
+  if (targetPrSet.size > 0) {
+    const knownPrs = new Set(input.passes.map((pass) => pass.pr));
+    for (const pr of input.targetPrs) {
+      if (!knownPrs.has(pr)) {
+        throw new Error(`Unknown cleanup pass PR: #${pr}.`);
+      }
+    }
+  }
+
+  let updatedCount = 0;
+  const passes = input.passes.map((pass) => {
+    const isNew = input.newlyMeasuredRevisions.has(pass.revision);
+    const shouldStamp =
+      hasAttribution &&
+      (targetPrSet.size > 0 ? targetPrSet.has(pass.pr) : isNew);
+    const result = updatePassAttribution(
+      pass,
+      input.priorPassesByRevision?.get(pass.revision),
+      shouldStamp,
+      input.agent,
+      input.effort,
+    );
+    if (!isNew && result.changed) updatedCount += 1;
+    return result.pass;
+  });
+  return { passes, updatedCount };
+}
+
 export function toCompactSplitMap(
   entries: Readonly<Record<string, SplitLineStats>>,
 ): Record<string, SplitCounts> {

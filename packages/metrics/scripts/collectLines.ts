@@ -24,10 +24,12 @@ import {
   loadCodebaseLinesHistory,
 } from "../src/codebaseLines";
 import {
+  applyPassAttribution,
   type CleanupPassTarget,
   type DayCommitTarget,
   findPendingPassTargets,
   findPendingTargets,
+  parseCollectLinesArgs,
   selectCleanupPassTargets,
   selectLatestCommitsByDate,
   toCompactSplitMap,
@@ -206,24 +208,30 @@ function formatHistory(history: CodebaseLinesHistory): string {
   ].join("\n");
 }
 
+function formatPassAttribution(pass: CleanupPass): string {
+  if (pass.agent && pass.effort) return ` [${pass.agent}, ${pass.effort}]`;
+  if (pass.agent) return ` [${pass.agent}]`;
+  if (pass.effort) return ` [effort: ${pass.effort}]`;
+  return "";
+}
+
 function printPasses(passes: readonly CleanupPass[]): void {
   for (const pass of passes) {
     const before = pass.before.source.code + pass.before.test.code;
     const after = pass.after.source.code + pass.after.test.code;
     const delta = after - before;
     console.log(
-      `  ${pass.date} ${pass.kind} #${pass.pr}: ${before} -> ${after} code lines (${delta > 0 ? "+" : ""}${delta})`,
+      `  ${pass.date} ${pass.kind} #${pass.pr}: ${before} -> ${after} code lines (${delta > 0 ? "+" : ""}${delta})${formatPassAttribution(pass)}`,
     );
   }
 }
 
 async function main(): Promise<void> {
-  const fullRebuild = process.argv.includes("--full");
+  const options = parseCollectLinesArgs(process.argv.slice(2));
   const dayTargets = listDailyCommitTargets(repoRoot);
   const passTargets = listCleanupPassTargets(repoRoot);
-  const prior = fullRebuild
-    ? emptyHistory()
-    : await readExistingHistory(defaultOutputPath);
+  const existingOnDisk = await readExistingHistory(defaultOutputPath);
+  const prior = options.full ? emptyHistory() : existingOnDisk;
 
   const pendingDays = findPendingTargets(dayTargets, prior.byDate);
   const pendingPasses = findPendingPassTargets(
@@ -251,13 +259,24 @@ async function main(): Promise<void> {
   const orderedDays = dayTargets
     .map((target) => prior.byDate.get(target.date))
     .filter((entry): entry is CodebaseDaySnapshot => entry !== undefined);
-  const orderedPasses = passTargets
+  const rawOrderedPasses = passTargets
     .map((target) => prior.passesByRevision.get(target.revision))
     .filter((entry): entry is CleanupPass => entry !== undefined);
+  const { passes: orderedPasses, updatedCount } = applyPassAttribution({
+    passes: rawOrderedPasses,
+    newlyMeasuredRevisions: new Set(
+      measured.passes.map((pass) => pass.revision),
+    ),
+    priorPassesByRevision: existingOnDisk.passesByRevision,
+    ...(options.agent !== undefined ? { agent: options.agent } : {}),
+    ...(options.effort !== undefined ? { effort: options.effort } : {}),
+    targetPrs: options.prs,
+  });
   printPasses(orderedPasses);
 
   const changed =
     measured.days.length + measured.passes.length > 0 ||
+    updatedCount > 0 ||
     orderedDays.length !== prior.byDate.size ||
     orderedPasses.length !== prior.passesByRevision.size ||
     prior.generatedAt === null;

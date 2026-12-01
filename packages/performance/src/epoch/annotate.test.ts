@@ -121,11 +121,17 @@ test("annotate refuses a snapshot that was never recorded, and a call that chang
   expect(await read("manifest.json")).toBe(manifest);
 
   expect(() => parseEpochOptions(["annotate", "--id", "001-step"])).toThrow(
-    "annotate needs --pr, --issues, or --notes.",
+    "annotate needs --pr, --issues, --notes, --agent, or --effort.",
   );
   expect(() =>
     parseEpochOptions(["annotate", "--id", "001-step", "--notes", "  "]),
   ).toThrow("--notes must not be empty.");
+  expect(() =>
+    parseEpochOptions(["annotate", "--id", "001-step", "--agent", "  "]),
+  ).toThrow("--agent must not be empty.");
+  expect(() =>
+    parseEpochOptions(["annotate", "--id", "001-step", "--effort", "  "]),
+  ).toThrow("--effort must not be empty.");
   // Repeated, --issues adds to the list, as it does for record.
   expect(
     parseEpochOptions([
@@ -168,4 +174,49 @@ test("annotate leaves a snapshot holding fields it does not read", async () => {
   ).rejects.toThrow("holds fields this version does not read");
   expect(await read("snapshots/001-step.json")).toBe(withExtra);
   expect(await read("manifest.json")).toBe(manifest);
+});
+
+test("record and annotate persist agent and effort in snapshots, manifests, and trends", async () => {
+  const { host, read } = await recordedLedger();
+  expect(
+    await runEpochCommand(
+      [
+        "annotate",
+        "--id",
+        "001-step",
+        "--agent",
+        "Gemini 4 Neon",
+        "--effort",
+        "high",
+      ],
+      host,
+    ),
+  ).toBe(0);
+  const afterAgent = JSON.parse(await read("snapshots/001-step.json"));
+  expect(afterAgent.agent).toBe("Gemini 4 Neon");
+  expect(afterAgent.effort).toBe("high");
+
+  // A subsequent annotate for --pr keeps agent and effort intact.
+  expect(
+    await runEpochCommand(["annotate", "--id", "001-step", "--pr", "55"], host),
+  ).toBe(0);
+  const afterPr = JSON.parse(await read("snapshots/001-step.json"));
+  expect(afterPr).toMatchObject({
+    pr: 55,
+    agent: "Gemini 4 Neon",
+    effort: "high",
+  });
+
+  const manifest = JSON.parse(await read("manifest.json"));
+  expect(manifest.entries[1]).toMatchObject({
+    id: "001-step",
+    pr: 55,
+    agent: "Gemini 4 Neon",
+    effort: "high",
+  });
+  expect(manifest.entries[0]).not.toHaveProperty("agent");
+  const trends = await read("TRENDS.md");
+  expect(trends).toContain("| Agent |");
+  expect(trends).toContain("| Gemini 4 Neon (high) |");
+  expect(trends).toContain("Agent: Gemini 4 Neon (high).");
 });

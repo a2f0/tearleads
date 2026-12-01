@@ -346,6 +346,7 @@ Shipping rules on top of the shared skills:
 - **Report** the push gate cost from its run in `bun run agent-tool runs list`.
 - **Cleanup passes**: title each `deslopify-refactor` PR
   `refactor(<scope>): deslop <topic>` so the metrics site records its size
-  change. When a pass's PRs have merged, record and publish them as
+  change. When a pass's PRs have merged, record and publish them with
+  `bun run metrics:lines --agent "<agent>" --effort "<effort>"` as
   [cleanup passes](packages/metrics/README.md#cleanup-passes) describes;
   `greenfield-reset` does the same for its scrub.

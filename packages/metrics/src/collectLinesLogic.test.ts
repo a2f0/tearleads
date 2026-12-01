@@ -1,9 +1,11 @@
 import { describe, expect, test } from "bun:test";
 import type { CleanupPass, CodebaseDaySnapshot } from "./codebaseLines";
 import {
+  applyPassAttribution,
   classifyCleanupSubject,
   findPendingPassTargets,
   findPendingTargets,
+  parseCollectLinesArgs,
   selectCleanupPassTargets,
   selectLatestCommitsByDate,
   toCompactSplitMap,
@@ -157,5 +159,126 @@ describe("collectLinesLogic", () => {
         (target) => target.revision,
       ),
     ).toEqual(["ddd444", "eee555", "fff666"]);
+  });
+
+  test("parses collectLines CLI flags and rejects empty or invalid values", () => {
+    expect(parseCollectLinesArgs([])).toEqual({ full: false, prs: [] });
+    expect(
+      parseCollectLinesArgs([
+        "--full",
+        "--agent",
+        " Gemini 4 Neon ",
+        "--effort",
+        " high ",
+        "--pr",
+        "#3539",
+        "--pr",
+        "3536",
+        "--pr",
+        "3539",
+      ]),
+    ).toEqual({
+      full: true,
+      agent: "Gemini 4 Neon",
+      effort: "high",
+      prs: [3536, 3539],
+    });
+    expect(() => parseCollectLinesArgs(["--agent", "  "])).toThrow(
+      /--agent must not be empty/u,
+    );
+    expect(() => parseCollectLinesArgs(["--effort", "  "])).toThrow(
+      /--effort must not be empty/u,
+    );
+    expect(() => parseCollectLinesArgs(["--pr", "3539"])).toThrow(
+      /--pr requires --agent or --effort/u,
+    );
+    expect(() =>
+      parseCollectLinesArgs(["--pr", "0", "--agent", "Claude"]),
+    ).toThrow(/positive integer/u);
+    expect(() => parseCollectLinesArgs(["--bogus"])).toThrow(
+      /Unknown option: --bogus/u,
+    );
+  });
+
+  test("applies agent and effort to newly measured passes without backfilling existing ones", () => {
+    const totals = {
+      source: { files: 1, blank: 0, comment: 0, code: 10 },
+      test: { files: 0, blank: 0, comment: 0, code: 0 },
+    };
+    const oldPass: CleanupPass = {
+      kind: "deslop",
+      pr: 10,
+      date: "2026-11-30",
+      revision: "aaa111",
+      parent: "000000",
+      subject: "refactor(app): deslop old (#10)",
+      before: totals,
+      after: totals,
+    };
+    const newPass: CleanupPass = {
+      kind: "deslop",
+      pr: 12,
+      date: "2026-12-01",
+      revision: "ccc333",
+      parent: "bbb222",
+      subject: "refactor(app): deslop new (#12)",
+      before: totals,
+      after: totals,
+    };
+
+    const stamped = applyPassAttribution({
+      passes: [oldPass, newPass],
+      newlyMeasuredRevisions: new Set(["ccc333"]),
+      agent: "Gemini 4 Neon",
+      effort: "high",
+      targetPrs: [],
+    });
+    expect(stamped.updatedCount).toBe(0);
+    expect(stamped.passes[0]).not.toHaveProperty("agent");
+    expect(stamped.passes[0]).not.toHaveProperty("effort");
+    expect(stamped.passes[1]).toMatchObject({
+      pr: 12,
+      agent: "Gemini 4 Neon",
+      effort: "high",
+    });
+
+    // Full rebuild carries forward prior attribution when re-measured without flags.
+    const rebuilt = applyPassAttribution({
+      passes: [oldPass, newPass],
+      newlyMeasuredRevisions: new Set(["aaa111", "ccc333"]),
+      priorPassesByRevision: new Map([
+        ["ccc333", { ...newPass, agent: "Gemini 4 Neon", effort: "high" }],
+      ]),
+      targetPrs: [],
+    });
+    expect(rebuilt.passes[0]).not.toHaveProperty("agent");
+    expect(rebuilt.passes[1]).toMatchObject({
+      agent: "Gemini 4 Neon",
+      effort: "high",
+    });
+
+    // Explicit --pr annotates a recorded pass without re-measuring.
+    const annotated = applyPassAttribution({
+      passes: [oldPass, newPass],
+      newlyMeasuredRevisions: new Set(),
+      agent: "Claude Opus 4.7",
+      effort: "max",
+      targetPrs: [12],
+    });
+    expect(annotated.updatedCount).toBe(1);
+    expect(annotated.passes[0]).not.toHaveProperty("agent");
+    expect(annotated.passes[1]).toMatchObject({
+      agent: "Claude Opus 4.7",
+      effort: "max",
+    });
+
+    expect(() =>
+      applyPassAttribution({
+        passes: [oldPass],
+        newlyMeasuredRevisions: new Set(),
+        agent: "Claude",
+        targetPrs: [999],
+      }),
+    ).toThrow(/Unknown cleanup pass PR: #999/u);
   });
 });

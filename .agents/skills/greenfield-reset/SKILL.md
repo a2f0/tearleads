@@ -97,7 +97,8 @@ reviewing this skill does not request a reset.
    `refactor` or `cleanup` with `greenfield` in its description (for example
    `cleanup: drop greenfield backup bridges`) so the metrics site records it.
    Do not begin teardown while that PR remains unmerged or a required check is
-   failing. Once it merges, ship the refreshed line counts as
+   failing. Once it merges, ship the refreshed line counts using
+   `bun run metrics:lines --agent "<agent>" --effort "<effort>"` as
    [cleanup passes](../../../packages/metrics/README.md#cleanup-passes)
    describes, before freezing. If the audit is clean, record that result
    without making an empty PR. Freeze the clean merged `origin/main` commit

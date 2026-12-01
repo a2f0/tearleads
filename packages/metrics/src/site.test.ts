@@ -5,6 +5,7 @@ import { buildClientScript } from "./clientScript";
 import { loadCodebaseLinesHistory } from "./codebaseLines";
 import { buildCodebaseClientPayload } from "./codebaseView";
 import { loadEpochLedger } from "./epochs";
+import { buildEpochClientPayload, renderEpochsView } from "./epochsView";
 import { sumSelectedSeries } from "./pageLogic";
 import { renderSite } from "./site";
 import {
@@ -78,6 +79,66 @@ describe("renderSite", () => {
     expect(parseDeployEnvironment("production")).toBe("production");
     expect(() => parseDeployEnvironment("preview")).toThrow();
     expect(() => new Function(buildClientScript())).not.toThrow();
+  });
+
+  test("renders checkpoint agent and effort attribution when present and omits it when absent", () => {
+    const baseCheckpoint = {
+      key: "e5/000-baseline",
+      epoch: 5,
+      id: "000-baseline",
+      seq: 0,
+      shortName: "E5·000",
+      label: "Baseline",
+      kind: "baseline" as const,
+      recordedAt: "2026-12-01T00:00:00.000Z",
+      revision: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      issues: [],
+      values: {},
+      rawSnapshot: {},
+      topApiRoutes: [],
+      topClientQueries: [],
+    };
+    const attributed = {
+      ...baseCheckpoint,
+      key: "e5/001-step",
+      id: "001-step",
+      seq: 1,
+      shortName: "E5·001",
+      label: "Attributed step",
+      kind: "checkpoint" as const,
+      agent: "Gemini 4 Neon",
+      effort: "high",
+    };
+    const ledger = {
+      epochs: [
+        {
+          epoch: 5,
+          title: "Epoch 5",
+          startedAt: "2026-12-01T00:00:00.000Z",
+          status: "active" as const,
+          checkpoints: [baseCheckpoint, attributed],
+        },
+      ],
+      checkpoints: [baseCheckpoint, attributed],
+      latestRecordedAt: attributed.recordedAt,
+    };
+
+    const { html } = renderEpochsView(ledger);
+    expect(html).toContain(
+      '<span class="badge badge-neutral">Gemini 4 Neon (high)</span>',
+    );
+    const payload = buildEpochClientPayload(ledger) as Record<
+      string,
+      { agent: string | null; effort: string | null }
+    >;
+    expect(payload["e5/000-baseline"]).toMatchObject({
+      agent: null,
+      effort: null,
+    });
+    expect(payload["e5/001-step"]).toMatchObject({
+      agent: "Gemini 4 Neon",
+      effort: "high",
+    });
   });
 
   test("selecting all modules in the client payload matches every day's total code", async () => {
