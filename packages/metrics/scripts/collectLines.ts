@@ -19,14 +19,14 @@ import {
   type CodebaseDaySnapshot,
   type CodebaseLinesHistory,
   loadCodebaseLinesHistory,
-  type SplitCounts,
 } from "../src/codebaseLines";
-import { type SplitLineStats, summarizeTokeiOutput } from "../src/tokeiParser";
-
-interface DayCommitTarget {
-  readonly date: string;
-  readonly revision: string;
-}
+import {
+  type DayCommitTarget,
+  findPendingTargets,
+  selectLatestCommitsByDate,
+  toCompactSplitMap,
+} from "../src/collectLinesLogic";
+import { summarizeTokeiOutput } from "../src/tokeiParser";
 
 const scriptDir = dirname(fileURLToPath(import.meta.url));
 const packageDir = resolve(scriptDir, "..");
@@ -51,43 +51,19 @@ function listDailyCommitTargets(root: string): DayCommitTarget[] {
     ["log", "--first-parent", "--format=%H %cs", "HEAD"],
     root,
   );
-  // git log emits newest-first, so the first commit seen for each date is the
-  // last commit merged on that calendar day.
-  const latestByDate = new Map<string, string>();
-  for (const line of raw.split("\n")) {
-    const trimmed = line.trim();
-    if (!trimmed) continue;
-    const [revision, date] = trimmed.split(" ");
-    if (!revision || !date || latestByDate.has(date)) continue;
-    latestByDate.set(date, revision);
-  }
-  return [...latestByDate.entries()]
-    .sort(([left], [right]) => (left < right ? -1 : left > right ? 1 : 0))
-    .map(([date, revision]) => ({ date, revision }));
+  return selectLatestCommitsByDate(raw);
 }
 
-async function readExistingDays(
-  filePath: string,
-): Promise<Map<string, CodebaseDaySnapshot>> {
-  if (!existsSync(filePath)) return new Map();
+async function readExistingHistory(filePath: string): Promise<{
+  readonly generatedAt: string | null;
+  readonly byDate: Map<string, CodebaseDaySnapshot>;
+}> {
+  if (!existsSync(filePath)) return { generatedAt: null, byDate: new Map() };
   const history = await loadCodebaseLinesHistory(filePath);
-  return new Map(history.days.map((day) => [day.date, day]));
-}
-
-function toCompactSplitMap(
-  entries: Readonly<Record<string, SplitLineStats>>,
-): Record<string, SplitCounts> {
-  const out: Record<string, SplitCounts> = {};
-  for (const [key, split] of Object.entries(entries)) {
-    if (split.source.code + split.test.code === 0) continue;
-    out[key] = [
-      split.source.files,
-      split.source.code,
-      split.test.files,
-      split.test.code,
-    ];
-  }
-  return out;
+  return {
+    generatedAt: history.generatedAt,
+    byDate: new Map(history.days.map((day) => [day.date, day])),
+  };
 }
 
 function measureWorktree(
@@ -157,25 +133,34 @@ async function collectMissingDays(
 async function main(): Promise<void> {
   const fullRebuild = process.argv.includes("--full");
   const targets = listDailyCommitTargets(repoRoot);
-  const existing = fullRebuild
-    ? new Map<string, CodebaseDaySnapshot>()
-    : await readExistingDays(defaultOutputPath);
+  const prior = fullRebuild
+    ? { generatedAt: null, byDate: new Map<string, CodebaseDaySnapshot>() }
+    : await readExistingHistory(defaultOutputPath);
 
-  const pending = targets.filter(
-    (target) => existing.get(target.date)?.revision !== target.revision,
-  );
+  const pending = findPendingTargets(targets, prior.byDate);
   console.log(
     `Codebase line history: ${targets.length} commit days on HEAD (${pending.length} to measure, ${targets.length - pending.length} cached).`,
   );
 
   const newlyMeasured = await collectMissingDays(repoRoot, pending);
   for (const snapshot of newlyMeasured) {
-    existing.set(snapshot.date, snapshot);
+    prior.byDate.set(snapshot.date, snapshot);
   }
 
   const orderedDays = targets
-    .map((target) => existing.get(target.date))
+    .map((target) => prior.byDate.get(target.date))
     .filter((entry): entry is CodebaseDaySnapshot => entry !== undefined);
+
+  const changed =
+    newlyMeasured.length > 0 ||
+    orderedDays.length !== prior.byDate.size ||
+    prior.generatedAt === null;
+  if (!changed) {
+    console.log(
+      `Codebase line history is already up to date (${defaultOutputPath}).`,
+    );
+    return;
+  }
 
   const history: CodebaseLinesHistory = {
     schemaVersion: CODEBASE_LINES_SCHEMA_VERSION,

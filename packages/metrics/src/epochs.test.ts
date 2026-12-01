@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { readFile } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { METRIC_SPECS } from "./epochDescriptors";
@@ -10,6 +11,14 @@ import {
 
 const srcDir = dirname(fileURLToPath(import.meta.url));
 const resultsDir = resolve(srcDir, "..", "..", "performance", "results");
+const perfEpochSrcDir = resolve(
+  srcDir,
+  "..",
+  "..",
+  "performance",
+  "src",
+  "epoch",
+);
 
 describe("epochs", () => {
   test("classifies lower-is-better and neutral step deltas", () => {
@@ -61,5 +70,20 @@ describe("epochs", () => {
     expect(span.first).toBeDefined();
     expect(span.last).toBeDefined();
     expect(span.points.length).toBe(ledger.checkpoints.length);
+  });
+
+  test("stays in sync with every canonical metric key in packages/performance", async () => {
+    const [coreSource, probeSource] = await Promise.all([
+      readFile(resolve(perfEpochSrcDir, "descriptors.ts"), "utf8"),
+      readFile(resolve(perfEpochSrcDir, "probeDescriptors.ts"), "utf8"),
+    ]);
+    const perfKeys = [
+      ...`${coreSource}\n${probeSource}`.matchAll(/key:\s*"([^"]+)"/gu),
+    ]
+      .map((match) => match[1])
+      .filter((key): key is string => key !== undefined)
+      .sort();
+    const metricsKeys = METRIC_SPECS.map((spec) => spec.key).sort();
+    expect(metricsKeys).toEqual(perfKeys);
   });
 });

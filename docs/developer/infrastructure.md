@@ -259,7 +259,7 @@ provisioning its replacement. Preserve any needed data offline, and never
 discard state for live resources or point a populated stack at an empty
 backend.
 
-Each tier is four Cloudflare Workers plus independent Terraform stacks:
+Each tier is five Cloudflare Workers plus independent Terraform stacks:
 
 - [`packages/api`](../../packages/api/) deploys `tearleads-platform-api-<tier>`:
   the Hono API, two SQLite Durable Objects (`KeyValueStore`, which holds

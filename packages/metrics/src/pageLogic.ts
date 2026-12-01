@@ -115,11 +115,24 @@ export function chosenSummary(
   return count === 1 ? `1 ${singular}` : `All ${count} ${plural}`;
 }
 
-export function formatCompactNumber(value: number): string {
-  const abs = Math.abs(value);
-  if (abs >= 1_000_000) return `${(value / 1_000_000).toFixed(1)}M`;
-  if (abs >= 1_000) return `${(value / 1_000).toFixed(1)}k`;
-  return String(Math.round(value));
+export function formatShortIsoDate(iso: string): string {
+  const months = [
+    "Jan",
+    "Feb",
+    "Mar",
+    "Apr",
+    "May",
+    "Jun",
+    "Jul",
+    "Aug",
+    "Sep",
+    "Oct",
+    "Nov",
+    "Dec",
+  ];
+  const dayPart = iso.slice(0, 10);
+  const month = months[Number(dayPart.slice(5, 7)) - 1] ?? dayPart.slice(5, 7);
+  return `${month} ${Number(dayPart.slice(8, 10))}, ${dayPart.slice(0, 4)}`;
 }
 
 export function sumSelectedSeries(
@@ -170,13 +183,14 @@ export function buildSvgLinePath(
   width: number,
   height: number,
   padX: number,
-  padY: number,
+  padTop: number,
+  padBottom: number,
   minValue: number,
   maxValue: number,
 ): string {
   if (values.length === 0) return "";
   const innerW = Math.max(1, width - padX * 2);
-  const innerH = Math.max(1, height - padY * 2);
+  const innerH = Math.max(1, height - padTop - padBottom);
   const span = maxValue - minValue || 1;
   return values
     .map((value, index) => {
@@ -184,7 +198,7 @@ export function buildSvgLinePath(
         values.length === 1
           ? padX + innerW / 2
           : padX + (index / (values.length - 1)) * innerW;
-      const y = padY + innerH - ((value - minValue) / span) * innerH;
+      const y = padTop + innerH - ((value - minValue) / span) * innerH;
       return `${index === 0 ? "M" : "L"}${x.toFixed(1)},${y.toFixed(1)}`;
     })
     .join(" ");
@@ -195,7 +209,8 @@ export function buildSvgAreaPath(
   width: number,
   height: number,
   padX: number,
-  padY: number,
+  padTop: number,
+  padBottom: number,
   minValue: number,
   maxValue: number,
 ): string {
@@ -205,12 +220,13 @@ export function buildSvgAreaPath(
     width,
     height,
     padX,
-    padY,
+    padTop,
+    padBottom,
     minValue,
     maxValue,
   );
   const innerW = Math.max(1, width - padX * 2);
-  const baseY = (height - padY).toFixed(1);
+  const baseY = (height - padBottom).toFixed(1);
   const firstX = (values.length === 1 ? padX + innerW / 2 : padX).toFixed(1);
   const lastX = (
     values.length === 1 ? padX + innerW / 2 : padX + innerW
@@ -223,18 +239,12 @@ export function resolveHashRoute(
   checkpointKeys: readonly string[],
 ):
   | { readonly section: "epochs"; readonly checkpointKey: string | null }
-  | { readonly section: "codebase"; readonly date: string | null }
+  | { readonly section: "codebase" }
   | null {
   const clean = hash.replace(/^#/u, "");
   if (!clean) return null;
   if (clean === "epochs") return { section: "epochs", checkpointKey: null };
-  if (clean === "codebase") return { section: "codebase", date: null };
-  if (clean.startsWith("codebase/")) {
-    const date = clean.slice("codebase/".length);
-    return /^\d{4}-\d{2}-\d{2}$/u.test(date)
-      ? { section: "codebase", date }
-      : { section: "codebase", date: null };
-  }
+  if (clean === "codebase") return { section: "codebase" };
   if (checkpointKeys.includes(clean)) {
     return { section: "epochs", checkpointKey: clean };
   }

@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { buildClientScript } from "./clientScript";
 import { loadCodebaseLinesHistory } from "./codebaseLines";
 import { loadEpochLedger } from "./epochs";
 import { renderSite } from "./site";
@@ -66,11 +67,12 @@ describe("renderSite", () => {
     );
   });
 
-  test("validates PUBLIC_ENVIRONMENT values", () => {
+  test("validates PUBLIC_ENVIRONMENT values and client script syntax", () => {
     expect(parseDeployEnvironment(undefined)).toBeUndefined();
     expect(parseDeployEnvironment("")).toBeUndefined();
     expect(parseDeployEnvironment("staging")).toBe("staging");
     expect(parseDeployEnvironment("production")).toBe("production");
     expect(() => parseDeployEnvironment("preview")).toThrow();
+    expect(() => new Function(buildClientScript())).not.toThrow();
   });
 });

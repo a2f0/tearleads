@@ -325,6 +325,7 @@
       "name": "metrics",
       "version": "0.1.84",
       "devDependencies": {
+        "@a2f0/agent-tool": "0.1.84",
         "@types/bun": "catalog:",
         "wrangler": "4.123.0",
       },

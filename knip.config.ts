@@ -184,7 +184,7 @@ const baseConfig = {
       project: ["src/**/*.ts"],
     },
     "packages/metrics": {
-      entry: ["src/**/*.test.ts"],
+      entry: ["src/**/*.test.ts", "scripts/**/*.test.ts"],
       project: ["src/**/*.ts", "scripts/**/*.ts"],
     },
     "packages/performance": {

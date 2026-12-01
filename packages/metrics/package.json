@@ -5,6 +5,7 @@
   "license": "UNLICENSED",
   "type": "module",
   "scripts": {
+    "images": "agent-tool --repo ../.. images build metrics",
     "build": "bun scripts/buildSite.ts",
     "dev": "bun scripts/buildSite.ts --serve",
     "lines": "bun scripts/collectLines.ts",
@@ -13,6 +14,7 @@
     "destroy:assets": "wrangler delete"
   },
   "devDependencies": {
+    "@a2f0/agent-tool": "0.1.84",
     "@types/bun": "catalog:",
     "wrangler": "4.123.0"
   }

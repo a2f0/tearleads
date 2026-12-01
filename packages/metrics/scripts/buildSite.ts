@@ -69,6 +69,7 @@ export async function buildSite(): Promise<{
 
 function serveDist(port: number): void {
   const server = Bun.serve({
+    hostname: "127.0.0.1",
     port,
     async fetch(request) {
       const pathname = new URL(request.url).pathname;

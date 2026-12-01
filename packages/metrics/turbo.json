@@ -6,9 +6,15 @@
       "description": "Tests validate the real performance epoch ledger, codebase line-count dataset, embedded page logic, and rendered HTML/SEO output.",
       "inputs": [
         "$TURBO_EXTENDS$",
-        "$TURBO_ROOT$/assets/brand/**",
-        "$TURBO_ROOT$/agent-tool.json",
         "$TURBO_ROOT$/packages/performance/results/**",
+        "$TURBO_ROOT$/packages/performance/src/epoch/descriptors.ts",
+        "$TURBO_ROOT$/packages/performance/src/epoch/probeDescriptors.ts",
+        "$TURBO_ROOT$/scripts/deploy/deployStagingMetrics.sh",
+        "$TURBO_ROOT$/scripts/deploy/deployProductionMetrics.sh",
+        "$TURBO_ROOT$/terraform/scripts/run-metrics-stack.sh",
+        "$TURBO_ROOT$/terraform/scripts/destroy-stack.sh",
+        "$TURBO_ROOT$/terraform/scripts/teardownGuard.sh",
+        "$TURBO_ROOT$/terraform/stacks/*/metrics/**",
         "data/**"
       ]
     },

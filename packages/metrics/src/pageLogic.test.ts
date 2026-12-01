@@ -85,16 +85,15 @@ describe("pageLogic state machine & pure helpers", () => {
     expect(summed.testCode).toEqual([50, 60]);
     expect(summed.testRatioPct).toEqual([50, 50]);
 
-    const line = buildSvgLinePath([0, 50, 100], 220, 120, 10, 10, 0, 100);
-    expect(line).toBe("M10.0,110.0 L110.0,60.0 L210.0,10.0");
-    const area = buildSvgAreaPath([0, 100], 220, 120, 10, 10, 0, 100);
+    const line = buildSvgLinePath([0, 50, 100], 220, 136, 10, 18, 26, 0, 100);
+    expect(line).toBe("M10.0,110.0 L110.0,64.0 L210.0,18.0");
+    const area = buildSvgAreaPath([0, 100], 220, 136, 10, 18, 26, 0, 100);
     expect(area).toContain("L210.0,110.0 L10.0,110.0 Z");
   });
 
   test("resolves section and checkpoint hash routes and filter summaries", () => {
     expect(resolveHashRoute("#codebase", ["e4/000-baseline"])).toEqual({
       section: "codebase",
-      date: null,
     });
     expect(resolveHashRoute("#e4/000-baseline", ["e4/000-baseline"])).toEqual({
       section: "epochs",
@@ -118,18 +117,18 @@ describe("pageLogic state machine & pure helpers", () => {
       .map((fn) => fn.toString())
       .join("\n");
     const factory = new Function(
-      `${source}\nreturn { nextTooltip, buildSvgAreaPath, resolveHashRoute };`,
+      `${source}\nreturn { nextTooltip, buildSvgAreaPath, formatShortIsoDate, resolveHashRoute };`,
     );
     const runtime = factory();
     expect(
       runtime.nextTooltip({ status: "hidden" }, { type: "focus", target: "x" }),
     ).toEqual({ status: "focus", target: "x" });
-    expect(runtime.buildSvgAreaPath([10, 20], 100, 50, 5, 5, 0, 20)).toContain(
-      "Z",
-    );
-    expect(runtime.resolveHashRoute("#codebase/2026-12-01", [])).toEqual({
+    expect(
+      runtime.buildSvgAreaPath([10, 20], 100, 60, 5, 10, 20, 0, 20),
+    ).toContain("L95.0,40.0 L5.0,40.0 Z");
+    expect(runtime.formatShortIsoDate("2026-12-01")).toBe("Dec 1, 2026");
+    expect(runtime.resolveHashRoute("#codebase", [])).toEqual({
       section: "codebase",
-      date: "2026-12-01",
     });
   });
 });

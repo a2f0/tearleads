@@ -6,6 +6,7 @@
 
 import type { MetricSpec } from "./epochDescriptors";
 import { computeStepDelta, type EpochCheckpoint } from "./epochs";
+import { buildSvgAreaPath, buildSvgLinePath } from "./pageLogic";
 import {
   escapeHtml,
   formatIsoDate,
@@ -250,6 +251,44 @@ export function renderSparklineSvg(
   return `<svg class="sparkline" viewBox="0 0 ${width} ${height}" aria-hidden="true"><path d="${path}" fill="none" stroke="${color}" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" /></svg>`;
 }
 
+function renderCodebaseHitPoints(input: {
+  readonly dates: readonly string[];
+  readonly primary: readonly number[];
+  readonly secondary?: readonly number[];
+  readonly primaryLabel: string;
+  readonly secondaryLabel?: string;
+  readonly unit: string;
+  readonly padLeft: number;
+  readonly padTop: number;
+  readonly innerW: number;
+  readonly innerH: number;
+  readonly maxValue: number;
+}): string {
+  const denom = Math.max(1, input.dates.length - 1);
+  const sampleStep = Math.max(1, Math.floor(input.dates.length / 28));
+  const hitIndices: number[] = [];
+  for (let i = 0; i < input.dates.length; i += sampleStep) hitIndices.push(i);
+  if (hitIndices.at(-1) !== input.dates.length - 1) {
+    hitIndices.push(input.dates.length - 1);
+  }
+  return hitIndices
+    .map((idx, pos) => {
+      const date = input.dates[idx] ?? "";
+      const pVal = input.primary[idx] ?? 0;
+      const sVal = input.secondary?.[idx];
+      const x = input.padLeft + (idx / denom) * input.innerW;
+      const y =
+        input.padTop + input.innerH - (pVal / input.maxValue) * input.innerH;
+      const sText =
+        sVal !== undefined && input.secondaryLabel
+          ? `, ${input.secondaryLabel}: ${formatNumber(sVal)} ${input.unit}`
+          : "";
+      const tip = `${formatIsoDate(date)} — ${input.primaryLabel}: ${formatNumber(pVal)} ${input.unit}${sText}`;
+      return `<circle class="pt cb-pt" cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="3.4" fill="var(--accent)" stroke="var(--surface)" stroke-width="1.5" tabindex="${pos === hitIndices.length - 1 ? "0" : "-1"}" role="button" data-day-index="${idx}" data-date="${escapeHtml(date)}" aria-label="${escapeHtml(tip)}" />`;
+    })
+    .join("");
+}
+
 export function renderCodebaseDualSvg(input: {
   readonly id: string;
   readonly dates: readonly string[];
@@ -267,49 +306,40 @@ export function renderCodebaseDualSvg(input: {
   const padBottom = 26;
   const innerW = width - padLeft - padRight;
   const innerH = height - padTop - padBottom;
-  const allValues = [...input.primary, ...(input.secondary ?? [])];
-  const maxValue = Math.max(1, ...allValues) * 1.06;
-  const denom = Math.max(1, input.dates.length - 1);
+  const maxValue =
+    Math.max(1, ...input.primary, ...(input.secondary ?? [])) * 1.06;
 
   const toLine = (series: readonly number[]): string =>
-    series
-      .map((val, idx) => {
-        const x = padLeft + (idx / denom) * innerW;
-        const y = padTop + innerH - (val / maxValue) * innerH;
-        return `${idx === 0 ? "M" : "L"}${x.toFixed(1)},${y.toFixed(1)}`;
-      })
-      .join(" ");
+    buildSvgLinePath(
+      series,
+      width,
+      height,
+      padLeft,
+      padTop,
+      padBottom,
+      0,
+      maxValue,
+    );
+  const toArea = (series: readonly number[]): string =>
+    buildSvgAreaPath(
+      series,
+      width,
+      height,
+      padLeft,
+      padTop,
+      padBottom,
+      0,
+      maxValue,
+    );
 
-  const toArea = (series: readonly number[]): string => {
-    const line = toLine(series);
-    const baseY = (padTop + innerH).toFixed(1);
-    return `${line} L${(padLeft + innerW).toFixed(1)},${baseY} L${padLeft.toFixed(1)},${baseY} Z`;
-  };
-
-  // Place ~24 evenly spaced interactive hit targets across the timeline so the
-  // DOM stays compact while every week/milestone is hoverable and keyboard-reachable.
-  const sampleStep = Math.max(1, Math.floor(input.dates.length / 28));
-  const hitIndices: number[] = [];
-  for (let i = 0; i < input.dates.length; i += sampleStep) hitIndices.push(i);
-  if (hitIndices.at(-1) !== input.dates.length - 1) {
-    hitIndices.push(input.dates.length - 1);
-  }
-
-  const hits = hitIndices
-    .map((idx, pos) => {
-      const date = input.dates[idx] ?? "";
-      const pVal = input.primary[idx] ?? 0;
-      const sVal = input.secondary?.[idx];
-      const x = padLeft + (idx / denom) * innerW;
-      const y = padTop + innerH - (pVal / maxValue) * innerH;
-      const sText =
-        sVal !== undefined && input.secondaryLabel
-          ? `, ${input.secondaryLabel}: ${formatNumber(sVal)} ${input.unit}`
-          : "";
-      const tip = `${formatIsoDate(date)} — ${input.primaryLabel}: ${formatNumber(pVal)} ${input.unit}${sText}`;
-      return `<circle class="pt cb-pt" cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="3.4" fill="var(--accent)" stroke="var(--surface)" stroke-width="1.5" tabindex="${pos === hitIndices.length - 1 ? "0" : "-1"}" role="button" data-day-index="${idx}" data-date="${escapeHtml(date)}" aria-label="${escapeHtml(tip)}" />`;
-    })
-    .join("");
+  const hits = renderCodebaseHitPoints({
+    ...input,
+    padLeft,
+    padTop,
+    innerW,
+    innerH,
+    maxValue,
+  });
 
   const firstRaw = input.dates[0];
   const midRaw = input.dates[Math.floor(input.dates.length / 2)];
@@ -319,9 +349,12 @@ export function renderCodebaseDualSvg(input: {
   const lastDate = lastRaw ? formatIsoDate(lastRaw) : "";
   const botY = (padTop + innerH).toFixed(1);
   const midY = (padTop + innerH / 2).toFixed(1);
+  const secondaryAttr = input.secondaryLabel
+    ? ` data-secondary-label="${escapeHtml(input.secondaryLabel)}"`
+    : "";
 
   return [
-    `<svg class="cb-svg" id="${escapeHtml(input.id)}" viewBox="0 0 ${width} ${height}" role="img" aria-label="${escapeHtml(input.primaryLabel)} over time">`,
+    `<svg class="cb-svg" id="${escapeHtml(input.id)}" viewBox="0 0 ${width} ${height}" role="img" aria-label="${escapeHtml(input.primaryLabel)} over time" data-primary-label="${escapeHtml(input.primaryLabel)}"${secondaryAttr}>`,
     `<line x1="${padLeft}" y1="${padTop}" x2="${padLeft + innerW}" y2="${padTop}" stroke="var(--line)" stroke-opacity="0.6" />`,
     `<line x1="${padLeft}" y1="${midY}" x2="${padLeft + innerW}" y2="${midY}" stroke="var(--line)" stroke-opacity="0.45" stroke-dasharray="2 3" />`,
     `<line x1="${padLeft}" y1="${botY}" x2="${padLeft + innerW}" y2="${botY}" stroke="var(--line)" />`,
