@@ -5,7 +5,7 @@ import {
   accessManifests,
   containers,
 } from "@tearleads/api-shared/schema";
-import { and, eq, getTableColumns, inArray, sql } from "drizzle-orm";
+import { and, eq, inArray, sql } from "drizzle-orm";
 import {
   isCanonicalLowercaseUuid,
   uuidValue,
@@ -87,24 +87,12 @@ export async function getContainerPathRowsWithBundles(
   return toPathRowsWithBundles(executor, rows);
 }
 
-/**
- * Prefetch requested containers and their ancestors up to `maxDepth` in one
- * recursive statement, seeding the transaction's manifest-bundle memo.
- */
-export async function getContainerAncestorPathRowsWithBundles(
-  executor: DatabaseSession,
-  containerIds: readonly string[],
-  maxDepth: number,
-) {
-  const validIds = [
-    ...new Set(containerIds.map((id) => id.toLowerCase())),
-  ].filter(isCanonicalLowercaseUuid);
-  if (validIds.length === 0 || maxDepth < 1) return [];
+function buildAncestorWalkSql(validIds: readonly string[], maxDepth: number) {
   const seedIds = sql.join(
     validIds.map((id) => uuidValue(id)),
     sql`, `,
   );
-  const ancestorWalk = sql`(
+  return sql`(
     with recursive walk(id, organization_id, parent_id, depth, visited) as (
       select c.id, c.organization_id, c.parent_id, 1 as depth, array[c.id]
       from ${containers} c
@@ -119,6 +107,9 @@ export async function getContainerAncestorPathRowsWithBundles(
     )
     select distinct id, organization_id, parent_id from walk
   ) as ancestor_walk`;
+}
+
+function buildLateralBundleSubqueries(executor: DatabaseSession) {
   // `access_manifest_heads_object_idx`, `access_manifests_manifest_hash_idx`,
   // and `access_events_event_hash_idx` are all unique indexes (at most 1 row).
   const headLateral = executor
@@ -131,31 +122,35 @@ export async function getContainerAncestorPathRowsWithBundles(
       ),
     )
     .as("head_lateral");
-  const manifestColumns = getTableColumns(accessManifests);
   const manifestLateral = executor
-    .select(manifestColumns)
+    .select()
     .from(accessManifests)
     .where(eq(accessManifests.manifestHash, headLateral.manifestHash))
     .as("manifest_lateral");
-  const eventColumns = getTableColumns(accessEvents);
   const eventLateral = executor
-    .select(eventColumns)
+    .select()
     .from(accessEvents)
     .where(eq(accessEvents.eventHash, manifestLateral.eventHash))
     .as("event_lateral");
-  const selectLateralFields = <
-    Keys extends string,
-    Sub extends { readonly [K in Keys]: unknown },
-  >(
-    lateral: Sub,
-    columns: Record<Keys, unknown>,
-  ): Pick<Sub, Keys> => {
-    const selected: Partial<Pick<Sub, Keys>> = {};
-    for (const key of Object.keys(columns) as Keys[]) {
-      selected[key] = lateral[key];
-    }
-    return selected as Pick<Sub, Keys>;
-  };
+  return { eventLateral, headLateral, manifestLateral };
+}
+
+/**
+ * Prefetch requested containers and their ancestors up to `maxDepth` in one
+ * recursive statement, seeding the transaction's manifest-bundle memo.
+ */
+export async function getContainerAncestorPathRowsWithBundles(
+  executor: DatabaseSession,
+  containerIds: readonly string[],
+  maxDepth: number,
+) {
+  const validIds = [
+    ...new Set(containerIds.map((id) => id.toLowerCase())),
+  ].filter(isCanonicalLowercaseUuid);
+  if (validIds.length === 0 || maxDepth < 1) return [];
+  const ancestorWalk = buildAncestorWalkSql(validIds, maxDepth);
+  const { eventLateral, headLateral, manifestLateral } =
+    buildLateralBundleSubqueries(executor);
   const rows = await executor
     .select({
       container: {
@@ -163,8 +158,44 @@ export async function getContainerAncestorPathRowsWithBundles(
         organizationId: sql<string>`ancestor_walk.organization_id`,
         parentId: sql<string | null>`ancestor_walk.parent_id`,
       },
-      manifest: selectLateralFields(manifestLateral, manifestColumns),
-      event: selectLateralFields(eventLateral, eventColumns),
+      manifest: {
+        id: manifestLateral.id,
+        version: manifestLateral.version,
+        objectKind: manifestLateral.objectKind,
+        objectId: manifestLateral.objectId,
+        organizationId: manifestLateral.organizationId,
+        epoch: manifestLateral.epoch,
+        previousManifestHash: manifestLateral.previousManifestHash,
+        eventHash: manifestLateral.eventHash,
+        structuralHash: manifestLateral.structuralHash,
+        grantRoot: manifestLateral.grantRoot,
+        referencedPrincipalHeads: manifestLateral.referencedPrincipalHeads,
+        keyTargetHash: manifestLateral.keyTargetHash,
+        manifestHash: manifestLateral.manifestHash,
+        state: manifestLateral.state,
+        verificationMac: manifestLateral.verificationMac,
+        createdAt: manifestLateral.createdAt,
+      },
+      event: {
+        id: eventLateral.id,
+        version: eventLateral.version,
+        eventId: eventLateral.eventId,
+        eventType: eventLateral.eventType,
+        objectKind: eventLateral.objectKind,
+        objectId: eventLateral.objectId,
+        organizationId: eventLateral.organizationId,
+        previousManifestHash: eventLateral.previousManifestHash,
+        dependencyManifestHashes: eventLateral.dependencyManifestHashes,
+        bodyHash: eventLateral.bodyHash,
+        body: eventLateral.body,
+        eventHash: eventLateral.eventHash,
+        signerUserId: eventLateral.signerUserId,
+        signerDeviceId: eventLateral.signerDeviceId,
+        signerKeyFingerprint: eventLateral.signerKeyFingerprint,
+        signature: eventLateral.signature,
+        signedAt: eventLateral.signedAt,
+        createdAt: eventLateral.createdAt,
+      },
     })
     .from(ancestorWalk)
     .leftJoinLateral(headLateral, sql`true`)

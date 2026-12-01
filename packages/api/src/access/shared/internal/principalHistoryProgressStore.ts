@@ -141,7 +141,9 @@ export async function selectPrincipalHistoryProgress(
       .orderBy(desc(principalHistoryProgress.version))
       .limit(1);
     if (!row) {
-      progressByScope.delete(progressScopeCacheKey(input));
+      if (input.throughVersion >= cached.version) {
+        progressByScope.delete(progressScopeCacheKey(input));
+      }
       return null;
     }
     const { progressMatched, progress, ...rest } = row;
