@@ -60,6 +60,10 @@ async function resolveBoundMetadataDocument(input: {
   readonly containerId: string;
   readonly containerPath: ContainerKeyingPathResponse;
   readonly context: ContainerWriterProjectionContext;
+  readonly pendingObservations: Map<
+    string,
+    { readonly documentId: string; readonly manifestHash: string }
+  >;
   readonly tx: DatabaseTransaction;
   readonly userId: string;
 }): Promise<{
@@ -104,10 +108,9 @@ async function resolveBoundMetadataDocument(input: {
       );
     }
     if (!observed) {
-      await recordDocumentManifestObservationInTransaction(input.tx, {
+      input.pendingObservations.set(input.containerId, {
         documentId: metadataDocumentId,
         manifestHash: projection.documentManifest.manifestHash,
-        userId: input.userId,
       });
     }
     const { authorizingContainerPaths: _unused, ...compact } = projection;
@@ -162,6 +165,10 @@ async function resolveSingleContainerBatchItem(input: {
   readonly containerId: string;
   readonly context: ContainerWriterProjectionContext;
   readonly includeMetadataDocument?: boolean | undefined;
+  readonly pendingObservations: Map<
+    string,
+    { readonly documentId: string; readonly manifestHash: string }
+  >;
   readonly tx: DatabaseTransaction;
   readonly userId: string;
 }): Promise<ContainerWriterProjectionBatchItemInput> {
@@ -193,6 +200,7 @@ async function resolveSingleContainerBatchItem(input: {
           containerId,
           containerPath,
           context,
+          pendingObservations: input.pendingObservations,
           tx: input.tx,
           userId: input.userId,
         })
@@ -253,6 +261,10 @@ export async function runQueryContainerWriterProjectionsWorkflow(
       });
       const rawItems: ContainerWriterProjectionBatchItemInput[] = [];
       const byOrg = new Map<string, BatchOrgEvidenceAcc>();
+      const pendingObservations = new Map<
+        string,
+        { readonly documentId: string; readonly manifestHash: string }
+      >();
 
       // Resolve sequentially: the batch shares one transaction connection, so
       // concurrent queries would only contend on that single pg client.
@@ -264,6 +276,7 @@ export async function runQueryContainerWriterProjectionsWorkflow(
             containerId,
             context,
             includeMetadataDocument: input.includeMetadataDocument,
+            pendingObservations,
             tx,
             userId: input.userId,
           }),
@@ -276,6 +289,17 @@ export async function runQueryContainerWriterProjectionsWorkflow(
         tx,
         userId: input.userId,
       });
+      for (const item of resolved.results) {
+        if ("failure" in item || !item.metadataDocument) continue;
+        const obs = pendingObservations.get(item.containerId);
+        if (obs) {
+          await recordDocumentManifestObservationInTransaction(tx, {
+            documentId: obs.documentId,
+            manifestHash: obs.manifestHash,
+            userId: input.userId,
+          });
+        }
+      }
       return { markers: context.verificationMarkers, ...resolved };
     });
   await flushVerificationMarkersAfterRead(markers, db);

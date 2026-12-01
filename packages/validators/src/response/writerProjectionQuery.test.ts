@@ -1,5 +1,9 @@
 import { expect, test } from "bun:test";
 import {
+  QueryContainerWriterProjectionsRequestSchema,
+  QueryDocumentWriterProjectionsRequestSchema,
+} from "../request";
+import {
   encodeContainerWriterProjectionBatch,
   QueryContainerWriterProjectionsWireResponseSchema,
 } from "./index";
@@ -149,5 +153,38 @@ test("QueryContainerWriterProjectionsWireResponseSchema rejects mismatched conta
     QueryContainerWriterProjectionsWireResponseSchema.safeParse(
       bothMetaAndFailure,
     ).success,
+  ).toBe(false);
+
+  // Request schemas enforce <= 32 unique IDs and <= 512 / <= 64 citation bounds.
+  expect(
+    QueryContainerWriterProjectionsRequestSchema.safeParse({
+      containerIds: ["c-1", "c-1"],
+    }).success,
+  ).toBe(false);
+  expect(
+    QueryContainerWriterProjectionsRequestSchema.safeParse({
+      containerIds: Array.from({ length: 33 }, (_, i) => `c-${i}`),
+    }).success,
+  ).toBe(false);
+  expect(
+    QueryDocumentWriterProjectionsRequestSchema.safeParse({
+      documentIds: ["d-1", "d-1"],
+    }).success,
+  ).toBe(false);
+  expect(
+    QueryContainerWriterProjectionsRequestSchema.safeParse({
+      containerIds: ["c-1"],
+      knownCitations: {
+        manifests: Array.from({ length: 513 }, () => HASH_A),
+      },
+    }).success,
+  ).toBe(false);
+  expect(
+    QueryContainerWriterProjectionsRequestSchema.safeParse({
+      containerIds: ["c-1"],
+      knownCitations: {
+        directories: Array.from({ length: 65 }, () => HASH_A),
+      },
+    }).success,
   ).toBe(false);
 });

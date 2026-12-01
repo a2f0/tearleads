@@ -7,7 +7,10 @@ import type {
   ProjectionPolicyEvidenceResponse,
 } from "@tearleads/validators/response";
 import { recordDocumentManifestObservationInTransaction } from "../../access/write/documentManifestObservationStore";
-import { createContainerWriterProjectionContext } from "../containers/writerProjection";
+import {
+  type ContainerWriterProjectionContext,
+  createContainerWriterProjectionContext,
+} from "../containers/writerProjection";
 import { flushVerificationMarkersAfterRead } from "../containers/writerProjection/verificationMarkers";
 import {
   type BatchOrgEvidenceAcc,
@@ -48,6 +51,55 @@ async function resolveDocumentOrgPolicyEvidence(input: {
   return { policyEvidenceByOrganization, results };
 }
 
+async function resolveSingleDocumentBatchItem(input: {
+  readonly byOrg: Map<string, BatchOrgEvidenceAcc>;
+  readonly containerProjectionContext: ContainerWriterProjectionContext;
+  readonly documentId: string;
+  readonly pendingObservations: Map<string, string>;
+  readonly tx: DatabaseTransaction;
+  readonly userId: string;
+}): Promise<DocumentWriterProjectionBatchItemInput> {
+  const { containerProjectionContext, documentId, tx, userId } = input;
+  try {
+    const { bundle: documentManifest, observed } =
+      await loadObservedDocumentManifestBundle(
+        tx,
+        documentId,
+        userId,
+        containerProjectionContext.verificationMarkers,
+      );
+    const { organizationId, projection } =
+      await resolveDocumentWriterProjectionWithoutPolicyEvidence({
+        containerProjectionContext,
+        documentId,
+        documentManifest,
+        executor: tx,
+        userId,
+      });
+    if (!observed) {
+      input.pendingObservations.set(
+        documentId,
+        projection.documentManifest.manifestHash,
+      );
+    }
+    recordBatchOrgBundles(input.byOrg, organizationId, documentId, [
+      projection.documentManifest,
+      ...projection.documentManifestHistory,
+      ...projection.documentManifestContainerPaths.flat(),
+      ...projection.documentContainerManifestHistory,
+      ...projection.authorizingContainerPaths.flatMap((path) => [
+        ...path.path,
+        ...path.containerKeks.flatMap((kek) => kek.containerManifestHistory),
+      ]),
+    ]);
+    return { documentId, organizationId, projection };
+  } catch (error) {
+    const failure = toDocumentBatchFailure(error);
+    if (!failure) throw error;
+    return { documentId, failure };
+  }
+}
+
 export async function runQueryDocumentWriterProjectionsWorkflow(
   db: ApiDatabase,
   input: {
@@ -67,49 +119,19 @@ export async function runQueryDocumentWriterProjectionsWorkflow(
         createContainerWriterProjectionContext(tx);
       const rawItems: DocumentWriterProjectionBatchItemInput[] = [];
       const byOrg = new Map<string, BatchOrgEvidenceAcc>();
+      const pendingObservations = new Map<string, string>();
 
       for (const documentId of input.documentIds) {
-        try {
-          const { bundle: documentManifest, observed } =
-            await loadObservedDocumentManifestBundle(
-              tx,
-              documentId,
-              input.userId,
-              containerProjectionContext.verificationMarkers,
-            );
-          const { organizationId, projection } =
-            await resolveDocumentWriterProjectionWithoutPolicyEvidence({
-              containerProjectionContext,
-              documentId,
-              documentManifest,
-              executor: tx,
-              userId: input.userId,
-            });
-          if (!observed) {
-            await recordDocumentManifestObservationInTransaction(tx, {
-              documentId,
-              manifestHash: projection.documentManifest.manifestHash,
-              userId: input.userId,
-            });
-          }
-          recordBatchOrgBundles(byOrg, organizationId, documentId, [
-            projection.documentManifest,
-            ...projection.documentManifestHistory,
-            ...projection.documentManifestContainerPaths.flat(),
-            ...projection.documentContainerManifestHistory,
-            ...projection.authorizingContainerPaths.flatMap((path) => [
-              ...path.path,
-              ...path.containerKeks.flatMap(
-                (kek) => kek.containerManifestHistory,
-              ),
-            ]),
-          ]);
-          rawItems.push({ documentId, organizationId, projection });
-        } catch (error) {
-          const failure = toDocumentBatchFailure(error);
-          if (!failure) throw error;
-          rawItems.push({ documentId, failure });
-        }
+        rawItems.push(
+          await resolveSingleDocumentBatchItem({
+            byOrg,
+            containerProjectionContext,
+            documentId,
+            pendingObservations,
+            tx,
+            userId: input.userId,
+          }),
+        );
       }
 
       const resolved = await resolveDocumentOrgPolicyEvidence({
@@ -118,6 +140,17 @@ export async function runQueryDocumentWriterProjectionsWorkflow(
         tx,
         userId: input.userId,
       });
+      for (const item of resolved.results) {
+        if ("failure" in item) continue;
+        const manifestHash = pendingObservations.get(item.documentId);
+        if (manifestHash !== undefined) {
+          await recordDocumentManifestObservationInTransaction(tx, {
+            documentId: item.documentId,
+            manifestHash,
+            userId: input.userId,
+          });
+        }
+      }
       return {
         markers: containerProjectionContext.verificationMarkers,
         ...resolved,

@@ -99,15 +99,15 @@ testApiClient(
 
     // Sign-out mid-flight must not populate the container projection cache.
     const cSignedOut = containerFixture("signed-out-c-1");
+    const postStarted = createDeferred<void>();
     const gate = createDeferred<void>();
-    let postSeen = false;
     let fallbackGetCalls = 0;
 
     server.use(
       http.post(
         `${apiBaseUrl}/containers/writer-projections/query`,
         async () => {
-          postSeen = true;
+          postStarted.resolve();
           await gate.promise;
           return HttpResponse.json(
             encodeContainerWriterProjectionBatch({
@@ -134,7 +134,7 @@ testApiClient(
     const inFlight = client.queryContainerWriterProjections([
       { id: cSignedOut.containerId },
     ]);
-    while (!postSeen) await Promise.resolve();
+    await postStarted.promise;
     client.setAuthToken(null);
     gate.resolve();
     const afterSignOut = await inFlight;

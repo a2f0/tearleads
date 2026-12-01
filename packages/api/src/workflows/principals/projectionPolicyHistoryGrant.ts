@@ -412,7 +412,10 @@ export function readProjectionPolicyHistoryGrant(
   const payloadBytes = Buffer.from(payload, "base64url");
   if (payloadBytes.toString("base64url") !== payload) throw reject();
   const supplied = Buffer.from(encodedSignature, "base64url");
-  // Accept v1 JSON tokens held by clients across rolling deploys (0x7b === '{').
+  // Rolling-deploy bridge (#3499): accept v1 JSON tokens (0x7b === '{') held by
+  // clients paging history across the v2 deploy; remove after one release past
+  // v2 rollout once all active API instances issue v2 grants and in-flight v1
+  // projections have aged out.
   if (payloadBytes[0] === 0x7b) {
     return readLegacyV1Grant(payload, payloadBytes, supplied, userId);
   }

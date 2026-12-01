@@ -199,6 +199,8 @@ export async function loadProjectionPolicyEvidence(input: {
       head: principalHistoryHead(head),
       grant: issueProjectionPolicyHistoryGrant({
         ...input.scope,
+        // Narrow group grants to only the objects citing this group, overriding
+        // the organization-wide `input.scope.additionalObjectIds`.
         ...(primaryGroupObjectId
           ? {
               additionalObjectIds:
