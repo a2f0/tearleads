@@ -11,6 +11,8 @@ import { bootstrapRoot } from "../../../test/helpers/keyingWriterProjectionKit";
 import { getDefaultOrganizationId } from "../../../test/helpers/organizationMembership";
 import { registerAndAuthenticateUsers } from "../../../test/helpers/principalPolicyReadFixtures";
 import { recoverRegisteredRootKek } from "../../../test/helpers/registeredRootKek";
+import { memoizedTransactionPrincipalPolicies } from "../../access/read/principalStateStore";
+import { forgetPrincipalTransactionMemo } from "../../access/write/principalStateStore";
 import { resolveContainerReaderKeyingPath } from "../containers/writerProjection";
 import * as directories from "./projectionDirectoryBindings";
 import { loadProjectionPolicyEvidence } from "./projectionPolicyEvidence";
@@ -119,6 +121,33 @@ test("projection evidence reuses matching policies only within the same transact
   });
   expect(reusedCounter.statements).toBeLessThan(uncachedCounter.statements);
   expect(reused).toEqual(uncached);
+
+  // Clearing/invalidating the transaction memo inside the same transaction
+  // forces `loadProjectionPolicyEvidence` back through full DB verification.
+  await db.transaction(async (tx) => {
+    await resolveContainerReaderKeyingPath({
+      containerId: root.kekState.containerId,
+      executor: tx,
+      userId: owner.userId,
+    });
+    expect(memoizedTransactionPrincipalPolicies(tx).length).toBeGreaterThan(0);
+    forgetPrincipalTransactionMemo(tx);
+    expect(memoizedTransactionPrincipalPolicies(tx)).toEqual([]);
+    const afterForgetCounter = { statements: 0 };
+    const afterForget = await withDatabaseStatementCounter(
+      afterForgetCounter,
+      () =>
+        loadProjectionPolicyEvidence({
+          executor: tx,
+          scope,
+          bundles: [rootBundle],
+        }),
+    );
+    expect(afterForgetCounter.statements).toBeGreaterThan(
+      reusedCounter.statements,
+    );
+    expect(afterForget).toEqual(uncached);
+  });
 
   // Root-executor calls never share or retain the per-transaction policy memo:
   // tampering a group signature after a root access walk still fails closed.

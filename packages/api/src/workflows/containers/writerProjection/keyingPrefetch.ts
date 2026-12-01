@@ -32,8 +32,11 @@ export async function prefetchContainerKeyingPath(
   for (const [id, rows] of wraps) context.keyWrapsByEpochId.set(id, rows);
   const containersNeedingHistory: string[] = [];
   for (const manifest of path) {
+    // Only skip when this context already verified the epoch-1 head manifest;
+    // `loadContainerKekManifestHistory` still verifies every bundle it loads.
     if (
-      manifest.state.previousManifestHash === null &&
+      manifest.manifest.previousManifestHash === null &&
+      context.verifiedManifestByHash.has(manifest.manifestHash) &&
       context.manifestBundleByHash.has(manifest.manifestHash)
     ) {
       context.prefetchedHistoryContainerIds.add(manifest.state.containerId);

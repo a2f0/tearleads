@@ -22,6 +22,8 @@ export { principalStateReferenceKey } from "../shared/internal/principalStateRec
 export {
   memoizedGroupOrganizationDescriptor,
   memoizedOrganizationDescriptor,
+  memoizedTransactionPrincipalPolicies,
   type OrganizationDescriptor,
   rememberOrganizationDescriptor,
+  rememberTransactionPrincipalPolicies,
 } from "../shared/internal/principalTransactionMemo";

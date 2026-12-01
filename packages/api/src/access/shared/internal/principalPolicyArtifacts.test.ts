@@ -18,10 +18,10 @@ import {
   upsertPrincipalHistoryProgress,
 } from "./principalHistoryProgressStore";
 import {
-  clearPrincipalPolicyArtifactsCache,
   getPrincipalPolicyArtifactsForState,
   type PrincipalPolicyArtifactRead,
 } from "./principalPolicyArtifacts";
+import { clearPrincipalPolicyArtifactsCache } from "./principalPolicyArtifactsCache";
 
 const signedAt = new Date("2026-11-30T12:00:00.000Z");
 

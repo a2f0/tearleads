@@ -6,7 +6,10 @@ import {
   containers,
 } from "@tearleads/api-shared/schema";
 import { and, eq, getTableColumns, inArray, sql } from "drizzle-orm";
-import { isUuidString, uuidValue } from "../../../utils/postgresSql";
+import {
+  isCanonicalLowercaseUuid,
+  uuidValue,
+} from "../../../utils/postgresSql";
 import {
   type StoredAccessManifestBundle,
   transactionAccessManifestBundles,
@@ -50,7 +53,9 @@ export async function getContainerPathRowsWithBundles(
   executor: DatabaseSession,
   containerIds: readonly string[],
 ) {
-  const validIds = containerIds.filter(isUuidString);
+  const validIds = containerIds
+    .map((id) => id.toLowerCase())
+    .filter(isCanonicalLowercaseUuid);
   if (validIds.length === 0) return [];
   const rows = await executor
     .select({
@@ -91,7 +96,9 @@ export async function getContainerAncestorPathRowsWithBundles(
   containerIds: readonly string[],
   maxDepth: number,
 ) {
-  const validIds = [...new Set(containerIds)].filter(isUuidString);
+  const validIds = [
+    ...new Set(containerIds.map((id) => id.toLowerCase())),
+  ].filter(isCanonicalLowercaseUuid);
   if (validIds.length === 0 || maxDepth < 1) return [];
   const seedIds = sql.join(
     validIds.map((id) => uuidValue(id)),
@@ -112,6 +119,8 @@ export async function getContainerAncestorPathRowsWithBundles(
     )
     select distinct id, organization_id, parent_id from walk
   ) as ancestor_walk`;
+  // `access_manifest_heads_object_idx`, `access_manifests_manifest_hash_idx`,
+  // and `access_events_event_hash_idx` are all unique indexes (at most 1 row).
   const headLateral = executor
     .select({ manifestHash: accessManifestHeads.manifestHash })
     .from(accessManifestHeads)
@@ -121,21 +130,18 @@ export async function getContainerAncestorPathRowsWithBundles(
         eq(accessManifestHeads.objectId, sql`ancestor_walk.id`),
       ),
     )
-    .limit(1)
     .as("head_lateral");
   const manifestColumns = getTableColumns(accessManifests);
   const manifestLateral = executor
     .select(manifestColumns)
     .from(accessManifests)
     .where(eq(accessManifests.manifestHash, headLateral.manifestHash))
-    .limit(1)
     .as("manifest_lateral");
   const eventColumns = getTableColumns(accessEvents);
   const eventLateral = executor
     .select(eventColumns)
     .from(accessEvents)
     .where(eq(accessEvents.eventHash, manifestLateral.eventHash))
-    .limit(1)
     .as("event_lateral");
   const selectLateralFields = <
     Keys extends string,

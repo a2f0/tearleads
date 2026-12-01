@@ -11,11 +11,11 @@ import type {
 import {
   getCurrentPrincipalState,
   getPrincipalStatesForReferences,
+  memoizedTransactionPrincipalPolicies,
   principalStateReferenceKey,
   type StoredPrincipalState,
 } from "../../access/read/principalStateStore";
 import { principalHistoryHead } from "./principalHistoryRecords";
-import { memoizedTransactionPrincipalPolicies } from "./principalPolicyProjection";
 import { loadPrincipalPolicySelections } from "./principalPolicySelections";
 import { loadProjectionDirectoryBindings } from "./projectionDirectoryBindings";
 import {

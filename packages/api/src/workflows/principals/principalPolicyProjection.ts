@@ -1,8 +1,5 @@
-import {
-  type DatabaseSession,
-  gatherWithExecutor,
-  isDatabaseTransaction,
-} from "@tearleads/api-shared/postgres";
+import type { DatabaseSession } from "@tearleads/api-shared/postgres";
+import { gatherWithExecutor } from "@tearleads/api-shared/postgres";
 import type {
   PrincipalPolicyAuthorization,
   ReferencedPrincipalHead,
@@ -16,6 +13,7 @@ import {
   getCurrentPrincipalStatesFor,
   principalCurrentStateKey,
   principalStateReferenceKey,
+  rememberTransactionPrincipalPolicies,
 } from "../../access/read/principalStateStore";
 import { loadPrincipalPolicyReferenceBatches } from "./principalPolicyReferenceBatches";
 import { loadPrincipalPolicySelections } from "./principalPolicySelections";
@@ -28,24 +26,6 @@ export class PrincipalPolicyProjectionError extends Error {
     super(message);
     this.name = "PrincipalPolicyProjectionError";
   }
-}
-
-/**
- * Module-private per-transaction memo of policies cryptographically verified
- * against live `principal_heads` inside this transaction (`isDatabaseTransaction`
- * only; root executors never record or read entries).
- */
-const transactionVerifiedPolicies = new WeakMap<
-  DatabaseSession,
-  Map<string, PrincipalPolicyAuthorization>
->();
-
-export function memoizedTransactionPrincipalPolicies(
-  executor: DatabaseSession,
-): readonly PrincipalPolicyAuthorization[] {
-  if (!isDatabaseTransaction(executor)) return [];
-  const memo = transactionVerifiedPolicies.get(executor);
-  return memo ? [...memo.values()] : [];
 }
 
 function principalIdentityKey(input: {
@@ -201,16 +181,7 @@ export async function loadPrincipalPoliciesForReferences(
   );
 
   const policies: PrincipalPolicyAuthorization[] = resolvedPolicies.flat();
-  if (isDatabaseTransaction(executor)) {
-    let memo = transactionVerifiedPolicies.get(executor);
-    if (!memo) {
-      memo = new Map();
-      transactionVerifiedPolicies.set(executor, memo);
-    }
-    for (const policy of policies) {
-      memo.set(principalStateReferenceKey(policy), policy);
-    }
-  }
+  rememberTransactionPrincipalPolicies(executor, policies);
 
   return policies.sort((left, right) =>
     compareCanonicalStrings(

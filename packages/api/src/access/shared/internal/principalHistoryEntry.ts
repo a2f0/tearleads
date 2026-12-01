@@ -12,17 +12,19 @@ import {
 } from "@tearleads/crypto";
 import { and, eq, type GetColumnData, type SQL, sql } from "drizzle-orm";
 import {
+  getPrincipalPolicyArtifactsForState,
+  type PrincipalPolicyArtifactRead,
+  principalPolicyArtifactsFromRows,
+} from "./principalPolicyArtifacts";
+import {
   type CachedPrincipalPolicyArtifacts,
   evictPrincipalPolicyArtifacts,
   getCachedPrincipalPolicyArtifacts,
-  getPrincipalPolicyArtifactsForState,
   memberEnvelopesDigestSql,
-  type PrincipalPolicyArtifactRead,
   payloadCiphertextMatchSql,
-  principalPolicyArtifactsFromRows,
   rememberPrincipalPolicyArtifacts,
   resolveCachedArtifactCheckResult,
-} from "./principalPolicyArtifacts";
+} from "./principalPolicyArtifactsCache";
 import {
   principalStateSelect,
   readStoredPrincipalContainerGrants,

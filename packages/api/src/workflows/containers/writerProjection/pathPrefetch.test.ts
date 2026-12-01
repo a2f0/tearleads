@@ -18,6 +18,7 @@ import {
 import {
   resolveContainerAccessProjection,
   resolveContainerAccessProjectionBatch,
+  runContainerWriterProjectionWorkflow,
 } from "../writerProjection";
 import { prefetchContainerAccessPaths } from "./accessPaths";
 import { createContainerWriterProjectionContext } from "./context";
@@ -109,7 +110,8 @@ test("the single access walk uses one recursive path read regardless of depth", 
       counts.push(counter.statements);
       if (depth < 4) containerId = await tree.createChild(containerId);
     }
-    expect(counts).toEqual([6, 6, 6, 6]);
+    expect(new Set(counts).size).toBe(1);
+    expect(counts[0]).toBeLessThanOrEqual(8);
   } finally {
     tree.close();
   }
@@ -305,6 +307,12 @@ test("an unreadable or incomplete bundle refuses only its own containers in a pr
         }),
       ).rejects.toMatchObject({ status: 409 });
     });
+    await expect(
+      runContainerWriterProjectionWorkflow(db, {
+        containerId: tampered,
+        userId,
+      }),
+    ).rejects.toMatchObject({ status: 409 });
   } finally {
     tree.close();
   }

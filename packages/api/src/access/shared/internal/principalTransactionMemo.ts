@@ -2,8 +2,14 @@ import {
   type DatabaseSession,
   isDatabaseTransaction,
 } from "@tearleads/api-shared/postgres";
-import type { ManagedRecipientPrincipalType } from "@tearleads/crypto";
-import type { StoredPrincipalState } from "./principalStateRecords";
+import type {
+  ManagedRecipientPrincipalType,
+  PrincipalPolicyAuthorization,
+} from "@tearleads/crypto";
+import {
+  principalStateReferenceKey,
+  type StoredPrincipalState,
+} from "./principalStateRecords";
 
 /** An organization's immutable group references. */
 export interface OrganizationDescriptor {
@@ -19,9 +25,29 @@ interface PrincipalTransactionMemo {
   readonly organizations: Map<string, OrganizationDescriptor>;
   /** Group id to the organization id read with it. */
   readonly groupOrganizations: Map<string, string>;
+  /** Policies verified against live `principal_heads` in this transaction. */
+  readonly verifiedPolicies: Map<string, PrincipalPolicyAuthorization>;
 }
 
 const memos = new WeakMap<DatabaseSession, PrincipalTransactionMemo>();
+
+function getOrCreateTransactionMemo(
+  executor: DatabaseSession,
+): PrincipalTransactionMemo | undefined {
+  if (!isDatabaseTransaction(executor)) return undefined;
+  let memo = memos.get(executor);
+  if (!memo) {
+    memo = {
+      locked: new Set(),
+      currentStates: new Map(),
+      organizations: new Map(),
+      groupOrganizations: new Map(),
+      verifiedPolicies: new Map(),
+    };
+    memos.set(executor, memo);
+  }
+  return memo;
+}
 
 function principalKey(
   principalType: ManagedRecipientPrincipalType,
@@ -54,17 +80,8 @@ export function notePrincipalMutationLocked(
   principalType: ManagedRecipientPrincipalType,
   principalId: string,
 ): void {
-  if (!isDatabaseTransaction(executor)) return;
-  let memo = memos.get(executor);
-  if (!memo) {
-    memo = {
-      locked: new Set(),
-      currentStates: new Map(),
-      organizations: new Map(),
-      groupOrganizations: new Map(),
-    };
-    memos.set(executor, memo);
-  }
+  const memo = getOrCreateTransactionMemo(executor);
+  if (!memo) return;
   memo.locked.add(principalKey(principalType, principalId));
 }
 
@@ -113,6 +130,17 @@ export function noteInsertedPrincipalState(
   principalId: string,
   inserted: StoredPrincipalState | null,
 ): void {
+  const verifiedPolicies = memos.get(executor)?.verifiedPolicies;
+  if (verifiedPolicies) {
+    for (const [refKey, policy] of verifiedPolicies) {
+      if (
+        policy.principalType === principalType &&
+        policy.principalId === principalId
+      ) {
+        verifiedPolicies.delete(refKey);
+      }
+    }
+  }
   const states = lockedMemo(
     executor,
     principalType,
@@ -170,6 +198,25 @@ export function rememberOrganizationDescriptor(
   }
 }
 
+export function rememberTransactionPrincipalPolicies(
+  executor: DatabaseSession,
+  policies: readonly PrincipalPolicyAuthorization[],
+): void {
+  const memo = getOrCreateTransactionMemo(executor);
+  if (!memo) return;
+  for (const policy of policies) {
+    memo.verifiedPolicies.set(principalStateReferenceKey(policy), policy);
+  }
+}
+
+export function memoizedTransactionPrincipalPolicies(
+  executor: DatabaseSession,
+): readonly PrincipalPolicyAuthorization[] {
+  if (!isDatabaseTransaction(executor)) return [];
+  const memo = memos.get(executor);
+  return memo ? [...memo.verifiedPolicies.values()] : [];
+}
+
 /** Call before a transaction deletes organization groups or principal rows. */
 export function forgetPrincipalTransactionMemo(
   executor: DatabaseSession,
@@ -179,4 +226,5 @@ export function forgetPrincipalTransactionMemo(
   memo.currentStates.clear();
   memo.organizations.clear();
   memo.groupOrganizations.clear();
+  memo.verifiedPolicies.clear();
 }

@@ -15,6 +15,7 @@ import { bytesToBase64 } from "@tearleads/encoding";
 import { and, eq } from "drizzle-orm";
 import invariant from "invariant";
 import { registerOrganization } from "../../../test/helpers/organizationPurge";
+import { createPrincipalMemberEnvelopes } from "../../../test/helpers/principalMemberEnvelopes";
 import {
   createPrincipalStateSigner,
   signPrincipalState,
@@ -22,8 +23,10 @@ import {
 import {
   getCurrentPrincipalState,
   getCurrentPrincipalStatesFor,
+  memoizedTransactionPrincipalPolicies,
   principalCurrentStateKey,
 } from "../../access/read/principalStateStore";
+import { replaceCurrentPrincipalMemberEnvelopesInTransaction } from "../../access/write/principalMemberEnvelopes";
 import {
   forgetPrincipalTransactionMemo,
   storeVerifiedPrincipalStateInTransaction,
@@ -33,6 +36,7 @@ import {
   loadOrganizationDescriptor,
 } from "../organizations/organizationDescriptors";
 import { lockPrincipalMutationInTransaction } from "./principalMutationLock";
+import { loadPrincipalPoliciesForReferences } from "./principalPolicyProjection";
 
 async function organizationFixture() {
   const organizationId = await registerOrganization();
@@ -208,10 +212,15 @@ test("a kept state is a copy and a delete in the transaction forgets it", async 
 
 test("a state inserted under the lock is kept as current and other principals stay kept", async () => {
   const { organizationId } = await organizationFixture();
-  const { publicKey } = generateKemSeedAndKeyPair();
+  const { publicKey, secretKey } = generateKemSeedAndKeyPair();
   const { signingPrivateKey, signingPublicKey } =
     generateSigningSeedAndKeyPair();
   const signer = await createPrincipalStateSigner(signingPublicKey);
+  const projection = [{ userId: signer.signerUserId, role: "admin" as const }];
+  const envelopes = await createPrincipalMemberEnvelopes({
+    principalSecretKey: secretKey,
+    projection,
+  });
   const groupId = crypto.randomUUID();
   const signGroupState = async (
     version: number,
@@ -226,8 +235,9 @@ test("a state inserted under the lock is kept as current and other principals st
         keyEpoch: 1,
         encapsulationPublicKey: bytesToBase64(publicKey),
         keyFingerprint: await toFingerprint(publicKey),
-        members: [{ userId: signer.signerUserId }],
-        projection: [{ userId: signer.signerUserId, role: "admin" }],
+        members: envelopes.stateMembers,
+        memberEnvelopes: envelopes.memberEnvelopes,
+        projection,
         signedAt: new Date(Date.UTC(2026, 3, 7, 12, version)).toISOString(),
         ...signer,
       },
@@ -250,8 +260,20 @@ test("a state inserted under the lock is kept as current and other principals st
     );
     await lockPrincipalMutationInTransaction(tx, "group", groupId);
     const organization = await readOrganizationState(tx, organizationId);
+    invariant(organization, "expected organization state");
     expect(await readGroupState(tx)).toBeNull();
     const first = await storeVerifiedPrincipalStateInTransaction(initial, tx);
+    await replaceCurrentPrincipalMemberEnvelopesInTransaction(
+      {
+        principalType: "group",
+        principalId: groupId,
+        stateHash: first.state.stateHash,
+        envelopes: envelopes.memberEnvelopes,
+      },
+      tx,
+    );
+    await loadPrincipalPoliciesForReferences(tx, [first.state, organization]);
+    expect(memoizedTransactionPrincipalPolicies(tx)).toHaveLength(2);
     // The first version is the group's current state, and the insert left
     // the organization's kept state alone.
     expect(
@@ -267,6 +289,10 @@ test("a state inserted under the lock is kept as current and other principals st
       successor,
       tx,
     );
+    // Inserting v2 evicts the group's v1 policy while keeping the organization's.
+    expect(
+      memoizedTransactionPrincipalPolicies(tx).map((p) => p.principalType),
+    ).toEqual(["organization"]);
     expect(second.state.version).toBe(2);
     expect(
       await statementsOf(async () =>

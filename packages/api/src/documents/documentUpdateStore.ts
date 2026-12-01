@@ -210,7 +210,7 @@ async function listMissingDocumentUpdateCandidates(
   return candidates;
 }
 
-/** Freeze upper-bound id, sequence, and trigger-maintained `documents.update_count` in one MVCC snapshot. */
+/** Freeze upper-bound id, sequence, and `documents.update_count` (`0011` trigger, audited by `opsHealth`) in one snapshot. */
 export async function readDocumentUpdateUpperBound(
   executor: DatabaseSession,
   documentId: string,

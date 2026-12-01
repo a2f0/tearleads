@@ -1,7 +1,7 @@
 import { compareCanonicalStrings } from "@tearleads/crypto";
 import type { SyncWatermark } from "@tearleads/validators/response";
 import { type SQL, sql } from "drizzle-orm";
-import { isUuidString, uuidValue } from "../../utils/postgresSql";
+import { isCanonicalLowercaseUuid, uuidValue } from "../../utils/postgresSql";
 import { normalizeSyncTimestamp } from "./syncTimestamp";
 
 const DEFAULT_LIMIT = 100;
@@ -80,13 +80,13 @@ export function uuidWatermarkPredicate(
   const match = watermark?.id.match(/^(-?\d{1,19})\/(.+)$/u);
   if (!match) return sql``;
   const order = BigInt(match[1] ?? "");
-  const rawId = match[2] ?? "";
+  const canonicalId = (match[2] ?? "").toLowerCase();
   if (
     order < -9223372036854775808n ||
     order > 9223372036854775807n ||
-    !isUuidString(rawId)
+    !isCanonicalLowercaseUuid(canonicalId)
   ) {
     return sql``;
   }
-  return sql`and (${orderExpression}, ${uuidExpression}) > (${order.toString()}::bigint, ${uuidValue(rawId.toLowerCase())})`;
+  return sql`and (${orderExpression}, ${uuidExpression}) > (${order.toString()}::bigint, ${uuidValue(canonicalId)})`;
 }
