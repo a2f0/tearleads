@@ -10,6 +10,7 @@ import {
   visiblePane,
   waitForBooted,
 } from "./appShell";
+import { assertCalendarCaptureReady } from "./calendarScreens";
 import { seedExpectations, seedIdentity } from "./continuity";
 import { DETAIL_SCREENS, openContactDetail } from "./detailScreens";
 import { screenshotDeviceScreen } from "./deviceScreen";
@@ -67,6 +68,7 @@ interface RoutedScreen {
 const ROUTED_SCREENS: readonly RoutedScreen[] = [
   { route: "/", name: "home" },
   { route: "/app/explorer", name: "explorer" },
+  { route: "/app/calendar", name: "calendar" },
   { route: "/app/contacts", name: "contacts" },
   { route: "/app/org-manager", name: "org-manager" },
   { route: "/app/notes", name: "notes" },
@@ -85,6 +87,7 @@ interface WindowedApp {
 // Windowed apps are opened from the footer Start menu.
 const WINDOWED_MENU_APPS: readonly WindowedApp[] = [
   { name: "explorer", menuLabel: "Explorer" },
+  { name: "calendar", menuLabel: "Calendar" },
   { name: "contacts", menuLabel: "Contacts" },
   { name: "org-manager", menuLabel: "Org Manager" },
   { name: "notes", menuLabel: "Notes" },
@@ -164,6 +167,9 @@ async function captureRouted(page: Page, outputDir: string): Promise<void> {
       await waitForBooted(page, "assets");
     }
     await disableAnimations(page);
+    if (screen.name === "calendar") {
+      await assertCalendarCaptureReady(page);
+    }
     if (screen.name === "org-manager") {
       await assertRoutedOrgManagerBaseCaptureReady(page);
     }
@@ -217,7 +223,9 @@ async function captureWindowed(page: Page, outputDir: string): Promise<void> {
   for (const app of WINDOWED_MENU_APPS) {
     await openWindowedApp(page, app.menuLabel);
     await captureOpenWindow(page, outputDir, app.name, async (window) => {
-      if (app.name === "org-manager") {
+      if (app.name === "calendar") {
+        await assertCalendarCaptureReady(window);
+      } else if (app.name === "org-manager") {
         await assertOrgManagerCaptureReady(window, "directory");
       } else if (app.name === "contacts") {
         await openContactDetail(window);

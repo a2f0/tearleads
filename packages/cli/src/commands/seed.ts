@@ -52,10 +52,26 @@ function reportSeed(
       `Seeded ${count.roster.members} roster members in ${plural(count.roster.groups, "group")}.`,
     );
   }
-  const { folders, notes, grants, additions, moved, left } = count.folders;
+  const { folders, notes, files, calendars, grants, additions, moved, left } =
+    count.folders;
   if (folders) {
+    const contents = [
+      plural(notes, "note"),
+      ...(files ? [plural(files, "file")] : []),
+      ...(calendars ? [plural(calendars, "calendar")] : []),
+    ];
+    if (count.roster) {
+      contents.push(
+        plural(grants, "new group grant"),
+        plural(additions, "new member line"),
+      );
+    }
+    const summary =
+      contents.length > 1
+        ? `${contents.slice(0, -1).join(", ")}, and ${contents.at(-1)}`
+        : (contents[0] ?? "");
     input.context.stdout(
-      `Seeded ${plural(folders, "folder")} with ${plural(notes, "note")}${count.roster ? `, ${plural(grants, "new group grant")}, and ${plural(additions, "new member line")}` : ""}.`,
+      `Seeded ${plural(folders, "folder")} with ${summary}.`,
     );
   }
   if (moved) {

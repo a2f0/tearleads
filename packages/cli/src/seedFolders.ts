@@ -37,6 +37,8 @@ type SeededNote = ContinuityFolder["notes"][number] & {
 export interface SeededFolders {
   readonly folders: number;
   readonly notes: number;
+  readonly files: number;
+  readonly calendars: number;
   readonly grants: number;
   readonly additions: number;
   /** Notes moved out of their folder, whose missing lines were skipped. */
@@ -235,7 +237,25 @@ async function addMemberLines(
   return added;
 }
 
-/** Seeds one dataset folder into the counts: its folder, notes, and lines. */
+/**
+ * Writes a folder's non-note documents (files or calendars) into `folderId`,
+ * preserving any existing placement on reruns and counting all non-purged
+ * items just as `notes` does.
+ */
+async function seedFolderDocuments(
+  run: SeedRun,
+  folderId: string,
+  documents: readonly ContinuityFolder["files"][number][],
+): Promise<number> {
+  let written = 0;
+  for (const document of documents) {
+    const seeded = await seedContinuityDocument(run, document, folderId);
+    if (seeded !== "purged") written += 1;
+  }
+  return written;
+}
+
+/** Seeds one dataset folder into the counts: its folder, notes, files, calendars, and lines. */
 async function seedFolder(
   run: SeedRun,
   folder: ContinuityFolder,
@@ -247,16 +267,18 @@ async function seedFolder(
     resolveSeedFolder(run, folder),
   );
   // The user moved the seed's folder out of the root or to Trash: leave it,
-  // its notes, and its grants as they are.
+  // its notes, its files, its calendars, and its grants as they are.
   if (!folderId) {
     count.left += 1;
     return;
   }
   run.folders.add(folderId);
   count.folders += 1;
-  // A note that exists stays where it is; a new one goes into the folder.
+  // A document that exists stays where it is; a new one goes into the folder.
   const notes = await seedFolderNotes(run, folderId, folder.notes);
   count.notes += notes.length;
+  count.files += await seedFolderDocuments(run, folderId, folder.files);
+  count.calendars += await seedFolderDocuments(run, folderId, folder.calendars);
   if (!roster) return;
   count.grants += await tracer.span(`share ${folder.name}`, () =>
     grantFolder(run.session, folderId, folder.grants),
@@ -269,11 +291,11 @@ async function seedFolder(
 }
 
 /**
- * Makes each dataset folder under the root and writes its notes. With the
- * roster, it also grants the folder's groups their access and has each
- * member append their lines. Idempotent: a rerun finds the folder by the
- * seed's id for it, keeps held grants, and skips lines the note already has.
- * Only the seed's own folder is shared: a note the user moved elsewhere
+ * Makes each dataset folder under the root and writes its notes, files, and
+ * calendars. With the roster, it also grants the folder's groups their access
+ * and has each member append their lines. Idempotent: a rerun finds the folder
+ * by the seed's id for it, keeps held grants, and skips lines the note already
+ * has. Only the seed's own folder is shared: a note the user moved elsewhere
  * stays private to them, so its missing lines are skipped and counted. A
  * seed folder the user moved out of the root is left whole, and counted.
  */
@@ -285,6 +307,8 @@ export async function seedFolders(
   const count = {
     folders: 0,
     notes: 0,
+    files: 0,
+    calendars: 0,
     grants: 0,
     additions: 0,
     moved: 0,

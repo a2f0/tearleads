@@ -12,8 +12,8 @@ import {
 import type { SeedSpec } from "./seedTypes";
 import { validSeedFolders } from "./validateSeedFolders";
 
-// Rows are tracker readings or a passcode's extra attributes.
-const ROW_KINDS = new Set(["weight", "blood_pressure", "passcode"]);
+// Rows are tracker readings, calendar events, or a passcode's extra attributes.
+const ROW_KINDS = new Set(["weight", "blood_pressure", "passcode", "calendar"]);
 
 function attachment(value: unknown): boolean {
   if (!record(value)) return false;
@@ -49,7 +49,7 @@ function validAvatar(kind: unknown, attachments: readonly unknown[]): boolean {
   );
 }
 
-function document(value: unknown): boolean {
+function validSeedFile(value: unknown): boolean {
   if (!record(value)) return false;
   const { kind, fields, attachments, rows } = value;
   return (
@@ -102,9 +102,9 @@ export function validateSeedSpec(value: unknown): asserts value is SeedSpec {
     groups,
     folders,
   } = value;
-  if (schemaVersion !== 5 || !nonEmptyString(identitySeedPhrase))
+  if (schemaVersion !== 6 || !nonEmptyString(identitySeedPhrase))
     throw new Error(
-      "Unsupported or invalid Continuity seed: expected schemaVersion 5 and an identity seed phrase",
+      "Unsupported or invalid Continuity seed: expected schemaVersion 6 and an identity seed phrase",
     );
   if (
     !optionalArray(contacts, (item) => {
@@ -123,7 +123,7 @@ export function validateSeedSpec(value: unknown): asserts value is SeedSpec {
     })
   )
     throw new Error("Invalid seed contacts or notes");
-  if (!optionalArray(files, document))
+  if (!optionalArray(files, validSeedFile))
     throw new Error("Invalid seed document, attachment, or tracker rows");
   const contactList: ReadonlyArray<{
     readonly fields: {
@@ -143,6 +143,12 @@ export function validateSeedSpec(value: unknown): asserts value is SeedSpec {
   );
   if (!distinct(contactIds) || !validGroups(groups, namedContactIds))
     throw new Error("Invalid seed contact ids or groups");
-  if (!validSeedFolders(folders, Array.isArray(groups) ? groups : []))
-    throw new Error("Invalid seed folders, grants, or note additions");
+  if (
+    !validSeedFolders(
+      folders,
+      Array.isArray(groups) ? groups : [],
+      validSeedFile,
+    )
+  )
+    throw new Error("Invalid seed folders, grants, files, calendars, or notes");
 }

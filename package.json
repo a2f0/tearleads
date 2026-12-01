@@ -5,7 +5,7 @@
   "license": "UNLICENSED",
   "packageManager": "bun@1.4.3",
   "catalog": {
-    "@a2f0/continuity": "github:a2f0/continuity#6c064025f3be7b82914cc36cccd1dcef2494a3b0",
+    "@a2f0/continuity": "github:a2f0/continuity#67948986997fe77145f9a263293ef648bb4676da",
     "@types/bun": "1.4.3",
     "@types/invariant": "2.2.37",
     "ajv": "8.20.0",
