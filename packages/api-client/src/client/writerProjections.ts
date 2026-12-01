@@ -5,7 +5,6 @@ import {
 } from "@tearleads/validators/operation";
 import type {
   ContainerWriterProjectionResponse,
-  DecodedContainerWriterProjectionBatchItem,
   DocumentWriterProjectionResponse,
   WriterProjectionListing,
 } from "@tearleads/validators/response";
@@ -29,7 +28,10 @@ import type {
   ApiClientContext,
   InFlightWriterProjectionResult,
 } from "./apiClientContext";
-import { WriterProjectionBatchCoalescer } from "./writerProjectionBatchCoalescer";
+import {
+  type ContainerWriterProjectionBatchEntry,
+  WriterProjectionBatchCoalescer,
+} from "./writerProjectionBatchCoalescer";
 
 interface ProjectionSlots<T> {
   readonly cache: BoundedCache<Promise<T | null>>;
@@ -304,7 +306,7 @@ export class WriterProjectionArea {
       readonly reportErrors?: boolean | undefined;
       readonly stillCurrent?: (() => boolean) | undefined;
     },
-  ): Promise<ReadonlyMap<string, DecodedContainerWriterProjectionBatchItem>> {
+  ): Promise<ReadonlyMap<string, ContainerWriterProjectionBatchEntry>> {
     return this.batchCoalescer.queryContainers(targets, options, (target) =>
       this.getContainerWriterProjection(
         target.id,

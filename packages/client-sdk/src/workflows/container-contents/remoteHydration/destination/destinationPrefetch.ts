@@ -7,6 +7,8 @@ import type { RemoteContainerHydrationState } from "../types";
 
 /** A projection fetched ahead of sequential verification. */
 export interface PrefetchedDestinationProjection {
+  readonly isContainerCurrent?: (() => boolean) | undefined;
+  readonly isMetadataCurrent?: (() => boolean) | undefined;
   readonly metadataDocument?: DocumentWriterProjectionResponse | undefined;
   readonly projection: ContainerWriterProjectionResponse | null;
 }
@@ -69,6 +71,8 @@ export async function prefetchDestinationProjections(input: {
       for (const [id, item] of results) {
         if ("projection" in item) {
           prefetched.set(id, {
+            isContainerCurrent: item.isContainerCurrent,
+            isMetadataCurrent: item.isMetadataCurrent,
             metadataDocument: item.metadataDocument,
             projection: item.projection,
           });

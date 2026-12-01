@@ -20,6 +20,8 @@ import {
 test.each([
   "available-after-refresh",
   "still-unavailable",
+  "rollback-after-refresh",
+  "still-rollback",
   "forged-refresh",
   "integrity",
   "expired-refresh",
@@ -36,6 +38,10 @@ test.each([
     let injected = false;
     const unavailable = new ProjectionDependencyUnavailableError(
       "Public authorization cannot connect to the latest durable checkpoint",
+    );
+    const staleRollback = new KeyingVerificationError(
+      "rollback",
+      "principal policy state is older than the local checkpoint",
     );
     const apiClient = createMockApiClient({
       evictContainerWriterProjection: (id) => {
@@ -108,7 +114,9 @@ test.each([
         resolveProjectionUserKey: async (id) => {
           if (
             kind !== "submit-error" &&
-            (!injected || kind === "still-unavailable")
+            (!injected ||
+              kind === "still-unavailable" ||
+              kind === "still-rollback")
           ) {
             injected = true;
             if (kind === "integrity")
@@ -116,6 +124,8 @@ test.each([
                 "equivocation",
                 "Conflicting head",
               );
+            if (kind === "rollback-after-refresh" || kind === "still-rollback")
+              throw staleRollback;
             throw unavailable;
           }
           return resolveIdentity(id);
@@ -123,7 +133,10 @@ test.each([
         runtime,
         stillCurrent: () => current,
       });
-      if (kind === "available-after-refresh") {
+      if (
+        kind === "available-after-refresh" ||
+        kind === "rollback-after-refresh"
+      ) {
         const created = await result;
         expect(created).not.toBe(CONTAINER_ALREADY_COMMITTED);
         if (typeof created === "symbol") throw new Error("Expected new create");
@@ -134,6 +147,8 @@ test.each([
         await expect(result).rejects.toBeInstanceOf(KeyingVerificationError);
       } else if (kind === "integrity") {
         await expect(result).rejects.toMatchObject({ code: "equivocation" });
+      } else if (kind === "still-rollback") {
+        await expect(result).rejects.toBe(staleRollback);
       } else {
         await expect(result).rejects.toBe(unavailable);
       }
@@ -141,7 +156,11 @@ test.each([
       expect(reads).toBe(refreshes);
       expect(evictions).toBe(refreshes);
       expect(submissions).toBe(
-        kind === "available-after-refresh" || kind === "submit-error" ? 1 : 0,
+        kind === "available-after-refresh" ||
+          kind === "rollback-after-refresh" ||
+          kind === "submit-error"
+          ? 1
+          : 0,
       );
       expect(injected).toBe(kind !== "submit-error");
     } finally {

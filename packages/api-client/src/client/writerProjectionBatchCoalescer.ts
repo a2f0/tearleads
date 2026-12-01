@@ -26,6 +26,12 @@ interface QueuedRead<T> {
   readonly stillCurrent: () => boolean;
 }
 
+export type ContainerWriterProjectionBatchEntry =
+  DecodedContainerWriterProjectionBatchItem & {
+    readonly isContainerCurrent?: (() => boolean) | undefined;
+    readonly isMetadataCurrent?: (() => boolean) | undefined;
+  };
+
 type BatchItem<T> =
   | { readonly projection: T }
   | {
@@ -124,9 +130,10 @@ export class WriterProjectionBatchCoalescer {
     fallbackSingle?: (
       target: ContainerBatchTarget,
     ) => Promise<ContainerWriterProjectionResponse | null>,
-  ): Promise<ReadonlyMap<string, DecodedContainerWriterProjectionBatchItem>> {
-    const out = new Map<string, DecodedContainerWriterProjectionBatchItem>();
+  ): Promise<ReadonlyMap<string, ContainerWriterProjectionBatchEntry>> {
+    const out = new Map<string, ContainerWriterProjectionBatchEntry>();
     const cache = this.context.containerWriterProjectionRequestsByContainerId;
+    const docCache = this.context.documentWriterProjectionRequestsByDocumentId;
     const session = this.context.runtime.responseRequest.sessionSignal?.();
     const isRetired = () =>
       session?.aborted === true || options.stillCurrent?.() === false;
@@ -143,6 +150,7 @@ export class WriterProjectionBatchCoalescer {
       const stamps = new Map(
         slice.map((t) => [t.id, cache.invalidationStamp(t.id)]),
       );
+      const docTickBefore = docCache.currentInvalidationTick;
       const result = await citedContainerProjectionBatchRead(
         this.context.runtime,
         this.context.verifiedManifestCitations,
@@ -166,19 +174,41 @@ export class WriterProjectionBatchCoalescer {
         );
         continue;
       }
-      for (const item of result.data) {
-        out.set(item.containerId, item);
-        if (
-          "projection" in item &&
-          cache.get(item.containerId) === undefined &&
-          cache.invalidationStamp(item.containerId) ===
-            stamps.get(item.containerId)
-        ) {
-          cache.set(item.containerId, Promise.resolve(item.projection));
-        }
-      }
+      this.publishContainerSlice(result.data, stamps, docTickBefore, out);
     }
     return out;
+  }
+
+  private publishContainerSlice(
+    items: readonly DecodedContainerWriterProjectionBatchItem[],
+    stamps: ReadonlyMap<string, number>,
+    docTickBefore: number,
+    out: Map<string, ContainerWriterProjectionBatchEntry>,
+  ): void {
+    const cache = this.context.containerWriterProjectionRequestsByContainerId;
+    const docCache = this.context.documentWriterProjectionRequestsByDocumentId;
+    for (const item of items) {
+      if (!("projection" in item)) {
+        out.set(item.containerId, item);
+        continue;
+      }
+      const isContainerCurrent = () =>
+        cache.invalidationStamp(item.containerId) ===
+        stamps.get(item.containerId);
+      const metaId = item.metadataDocument?.documentId;
+      const isMetadataCurrent =
+        metaId === undefined
+          ? undefined
+          : () => docCache.invalidationStamp(metaId) <= docTickBefore;
+      out.set(item.containerId, {
+        ...item,
+        isContainerCurrent,
+        ...(isMetadataCurrent ? { isMetadataCurrent } : {}),
+      });
+      if (cache.get(item.containerId) === undefined && isContainerCurrent()) {
+        cache.set(item.containerId, Promise.resolve(item.projection));
+      }
+    }
   }
 
   private async fallbackContainerSlice(

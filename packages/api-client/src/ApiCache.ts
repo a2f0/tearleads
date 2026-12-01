@@ -35,6 +35,11 @@ export class BoundedCache<V> {
     return this.entries.size;
   }
 
+  /** Monotonic counter of all explicit invalidations on this cache. */
+  get currentInvalidationTick(): number {
+    return this.invalidationTick;
+  }
+
   /**
    * Monotonic stamp of the key's most recent explicit invalidation (`delete`,
    * including of an absent key, or `clear`). A fetch that snapshots it before

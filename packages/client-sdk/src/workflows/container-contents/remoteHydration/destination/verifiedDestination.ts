@@ -128,12 +128,29 @@ function primeAuthenticatedMetadataProjection(
   role: DestinationRole,
 ): void {
   const prefetchedMetadata = prefetched?.metadataDocument;
-  if (prefetchedMetadata?.documentId === role.metadataDocumentId) {
+  if (
+    prefetchedMetadata?.documentId === role.metadataDocumentId &&
+    prefetched?.isMetadataCurrent?.() !== false
+  ) {
     runtime.apiClient.primeDocumentWriterProjection?.(
       role.metadataDocumentId,
       prefetchedMetadata,
     );
   }
+}
+
+function resolveDestinationProjection(input: {
+  readonly isCurrent: (() => boolean) | undefined;
+  readonly listedId: string;
+  readonly prefetched: PrefetchedDestinationProjection | undefined;
+  readonly runtime: RemoteContainerHydrationState["runtime"];
+}) {
+  if (input.prefetched && input.prefetched.isContainerCurrent?.() !== false) {
+    return Promise.resolve(input.prefetched.projection);
+  }
+  return input.runtime.apiClient.getContainerWriterProjection(input.listedId, {
+    stillCurrent: input.isCurrent,
+  });
 }
 
 async function verifyDestinationRole(input: {
@@ -149,11 +166,12 @@ async function verifyDestinationRole(input: {
   runtime: RemoteContainerHydrationState["runtime"];
 }): Promise<{ role: DestinationRole; parentId: string | null } | null> {
   const { isCurrent, listed, runtime } = input;
-  const projection = input.prefetched
-    ? input.prefetched.projection
-    : await runtime.apiClient.getContainerWriterProjection(listed.id, {
-        stillCurrent: isCurrent,
-      });
+  const projection = await resolveDestinationProjection({
+    isCurrent,
+    listedId: listed.id,
+    prefetched: input.prefetched,
+    runtime,
+  });
   if (!projection || isCurrent?.() === false) return null;
   assertDestinationProjectionIdentity(projection, listed);
   const verificationInput = {
