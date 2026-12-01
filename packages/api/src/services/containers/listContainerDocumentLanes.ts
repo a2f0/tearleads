@@ -22,8 +22,11 @@ import {
 } from "./listContainerDocuments";
 import { createContainerWriterProjectionContext } from "./writerProjection";
 
-/** Lanes listed at once within one batch request. */
-const CONTAINER_DOCUMENT_LANE_CONCURRENCY = 16;
+/**
+ * Lanes listed at once within one batch request on the root executor, matching
+ * the Cloudflare Workers per-request pool ceiling (`POSTGRES_POOL_MAX = 4`).
+ */
+const CONTAINER_DOCUMENT_LANE_CONCURRENCY = 4;
 
 type ContainerDocumentLane = ListContainerDocumentLanesRequest["lanes"][number];
 type ContainerDocumentLaneResult =

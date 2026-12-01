@@ -56,8 +56,8 @@ export type ContainerAccessProjectionResult =
     };
 
 /**
- * Verified principal policies by principal reference, shared by the contexts
- * of one root-executor request. A transaction never carries one.
+ * Verified principal policies by principal reference, shared across read-only
+ * listing or projection reads. Write transactions never carry one.
  */
 export type PrincipalPolicyReferenceCache = Map<
   string,
@@ -95,7 +95,7 @@ export interface ContainerWriterProjectionContext {
     Promise<AccessManifestBundleWireResponse>
   >;
   readonly principalPolicyAuthorizationEvidence: readonly PrincipalPolicyAuthorization[];
-  /** Set only by root-executor listings; see `PrincipalPolicyReferenceCache`. */
+  /** Set only on read-only listing or projection contexts; see `PrincipalPolicyReferenceCache`. */
   readonly principalPolicyByReference?: PrincipalPolicyReferenceCache;
   readonly verifiedManifestByHash: Map<string, VerifiedContainerAccessManifest>;
   readonly verificationMarkers: AccessManifestVerificationMarkerStore;

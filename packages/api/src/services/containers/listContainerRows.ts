@@ -289,7 +289,7 @@ export function accessibleContainersQuery(input: {
     from visible_candidate_containers accessible
     order by
       accessible.discovery_order asc,
-      ${textExpression(sql`accessible.id`)} asc
+      accessible.id asc
     limit ${input.limit + 1}
   `;
 }
@@ -389,7 +389,7 @@ export function accessibleContainerIdsQuery(input: {
       c.updated_at
     order by
       c.discovery_order asc,
-      ${textExpression(sql`c.id`)} asc
+      c.id asc
     limit ${input.limit + 1}
   `;
 }

@@ -61,7 +61,6 @@ export function createContainerWriterProjectionContext(
     currentManifestBundleByContainerId: new Map(),
     manifestBundleByHash: new Map(),
     principalPolicyAuthorizationEvidence,
-    principalPolicyByReference: new Map(),
     verifiedManifestByHash: new Map(),
     verificationMarkers: databaseVerificationMarkerStore(executor, {
       recordsMarkers: principalPolicyAuthorizationEvidence.length === 0,

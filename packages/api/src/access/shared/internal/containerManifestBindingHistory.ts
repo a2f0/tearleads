@@ -188,19 +188,10 @@ export async function loadSameEpochContainerManifestBindingHistories(input: {
 function recordBindingHistoryRow(input: {
   readonly historyByContainerId: Map<string, ContainerManifestBindingHistory>;
   readonly isSiblingContainer?: ((containerId: string) => boolean) | undefined;
+  readonly row: ContainerManifestBindingHistoryRow;
   readonly targetByContainerId: ReadonlyMap<string, ContainerManifestTarget>;
-  readonly value: unknown;
 }): void {
-  const parsed = containerManifestBindingHistoryRowSchema.safeParse(
-    input.value,
-  );
-  if (!parsed.success) {
-    throw new ContainerKekTargetError(
-      "Unexpected row shape from container manifest binding history",
-      409,
-    );
-  }
-  const row = parsed.data;
+  const { row } = input;
   assertBindingHistoryRowCurrent({
     isSiblingContainer: input.isSiblingContainer,
     row,
@@ -255,8 +246,8 @@ function buildBindingHistoriesFromRows(input: {
     recordBindingHistoryRow({
       historyByContainerId,
       isSiblingContainer: input.isSiblingContainer,
+      row,
       targetByContainerId: input.targetByContainerId,
-      value: row,
     });
   }
   for (const target of input.targets) {

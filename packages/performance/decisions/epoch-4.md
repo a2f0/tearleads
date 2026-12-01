@@ -131,10 +131,11 @@ serial, `24,203.5 ms`, `2.45 MB` HTTP response, `3,940.5` PG statements,
      `afterSequence >= upperBoundSequence`; sort `containerManifestBindingHistory`
      in JS (`compareCanonicalStrings`) and compare UUID watermarks natively to
      eliminate generic-plan `Sort` warnings (`3 -> 1`).
-  5. **Demand-driven parent prefetch & lane concurrency (`E4-D1.5`)**:
+  5. **Demand-driven parent prefetch (`E4-D1.5`)**:
      Remove eager pre-watermark `prefetchContainerAccessPaths` in
      `listContainerParentLanes` (`574 KB -> 341 KB` PG bytes on settled reloads)
-     and raise `CONTAINER_DOCUMENT_LANE_CONCURRENCY` to `16`.
+     while keeping `CONTAINER_DOCUMENT_LANE_CONCURRENCY = 4` aligned with the
+     Cloudflare Workers `POSTGRES_POOL_MAX = 4` connection ceiling.
   6. **Index hygiene (`E4-D1.6`, `planned`)**: Drop 4 zero-caller
      pre-`discovery_order` `*_updated_idx` PostgreSQL indexes (`190 -> 186`
      indexes) and narrow `containers_org_depth_updated_idx` to

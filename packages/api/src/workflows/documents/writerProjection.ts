@@ -205,8 +205,10 @@ export async function runDocumentWriterProjectionWorkflow(
   const { markers, projection } = await runPrincipalHistoryTransaction(
     db,
     async (tx) => {
-      const containerProjectionContext =
-        createContainerWriterProjectionContext(tx);
+      const containerProjectionContext: ContainerWriterProjectionContext = {
+        ...createContainerWriterProjectionContext(tx),
+        principalPolicyByReference: new Map(),
+      };
       const { bundle: documentManifest, observed } =
         await loadObservedDocumentManifestBundle(
           tx,

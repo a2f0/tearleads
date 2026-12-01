@@ -26,6 +26,10 @@ type IdentityMemo = Map<string, Promise<StoredUserIdentity | undefined>>;
 
 const transactionIdentities = new WeakMap<DatabaseSession, IdentityMemo>();
 const transactionSigners = new WeakMap<DatabaseSession, SignerCache>();
+const transactionFingerprints = new WeakMap<
+  DatabaseSession,
+  Map<string, Promise<string | undefined>>
+>();
 
 // A user's fingerprints and public keys are never updated and users are never
 // deleted, so one transaction needs each row once. It keeps two memos: the
@@ -237,15 +241,34 @@ export async function loadSignerFingerprint(
     const held = await identity.catch(() => undefined);
     if (held) return held.fingerprint;
   }
-  const cachedSigner = transactionSigners.get(executor)?.get(userId);
+  const cachedSigner = signerCacheFor(executor, undefined)?.get(userId);
   if (cachedSigner) {
     const held = await cachedSigner.catch(() => undefined);
     if (held) return held.fingerprint;
   }
-  const [user] = await executor
-    .select({ fingerprint: users.fingerprint })
-    .from(users)
-    .where(eq(users.id, userId))
-    .limit(1);
-  return user?.fingerprint;
+  let fpMemo = isDatabaseTransaction(executor)
+    ? transactionFingerprints.get(executor)
+    : undefined;
+  if (isDatabaseTransaction(executor) && !fpMemo) {
+    fpMemo = new Map();
+    transactionFingerprints.set(executor, fpMemo);
+  }
+  let pending = fpMemo?.get(userId);
+  if (!pending) {
+    pending = executor
+      .select({ fingerprint: users.fingerprint })
+      .from(users)
+      .where(eq(users.id, userId))
+      .limit(1)
+      .then(([user]) => user?.fingerprint);
+    fpMemo?.set(userId, pending);
+  }
+  try {
+    const fingerprint = await pending;
+    if (!fingerprint && fpMemo?.get(userId) === pending) fpMemo.delete(userId);
+    return fingerprint;
+  } catch (error) {
+    if (fpMemo?.get(userId) === pending) fpMemo.delete(userId);
+    throw error;
+  }
 }

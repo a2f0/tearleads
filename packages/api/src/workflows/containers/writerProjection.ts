@@ -338,7 +338,10 @@ export async function runContainerWriterProjectionWorkflow(
   const { markers, projection } = await runPrincipalHistoryTransaction(
     db,
     async (tx) => {
-      const context = createContainerWriterProjectionContext(tx);
+      const context: ContainerWriterProjectionContext = {
+        ...createContainerWriterProjectionContext(tx),
+        principalPolicyByReference: new Map(),
+      };
       return {
         markers: context.verificationMarkers,
         projection: await resolveContainerReaderProjection({

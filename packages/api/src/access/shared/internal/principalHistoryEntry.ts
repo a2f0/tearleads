@@ -62,6 +62,7 @@ const emptyState: {
 
 const emptyArtifacts = {
   ciphertext: sql<string | null>`null`,
+  payloadMatched: sql<boolean>`false`,
   memberKeyFingerprint: sql<string | null>`null`,
   kemCipherText: sql<string | null>`null`,
   wrappedKey: sql<string | null>`null`,
@@ -215,9 +216,7 @@ function appendCachedArtifactCheckReads(
           ciphertext: sql<
             string | null
           >`case when ${payloadMatch} then null else ${payload.ciphertext} end`,
-          memberKeyFingerprint: sql<
-            string | null
-          >`case when ${payloadMatch} then 'matched' else null end`,
+          payloadMatched: payloadMatch,
           createdAt: payload.createdAt,
           containerGrants: sql<
             typeof principalStates.$inferSelect.containerGrants
@@ -267,8 +266,7 @@ function resolveCachedEntryArtifacts(
   if (digestRow?.wrappedKey !== cached.envelopesSha256) return null;
   const payloadRow = rows.find((row) => row.kind === "payload");
   const matched =
-    payloadRow?.memberKeyFingerprint === "matched" &&
-    payloadRow.ciphertext === null;
+    payloadRow?.payloadMatched === true && payloadRow.ciphertext === null;
   const ciphertext = payloadRow
     ? matched
       ? cached.payloadCiphertext
