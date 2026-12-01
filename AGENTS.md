@@ -344,3 +344,8 @@ Shipping rules on top of the shared skills:
   `--adopt` migration described in the
   [static-analysis guide](docs/developer/static-analysis.md#ci-and-the-push-gate).
 - **Report** the push gate cost from its run in `bun run agent-tool runs list`.
+- **Cleanup passes**: title each `deslopify-refactor` PR
+  `refactor(<scope>): deslop <topic>` so the metrics site records its size
+  change. When a pass's PRs have merged, record and publish them as
+  [cleanup passes](packages/metrics/README.md#cleanup-passes) describes;
+  `greenfield-reset` does the same for its scrub.

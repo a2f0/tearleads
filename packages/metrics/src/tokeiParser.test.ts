@@ -93,4 +93,19 @@ describe("committed codebaseLines.json", () => {
     expect(latest?.test.code).toBeGreaterThan(100_000);
     expect(join(srcDir, "..", "data", "codebaseLines.json")).toBe(dataPath);
   });
+
+  test("records cleanup passes oldest-first, each measured across its own merge", async () => {
+    const { cleanupPasses } = await loadCodebaseLinesHistory(dataPath);
+    expect(cleanupPasses.find((pass) => pass.pr === 2080)?.kind).toBe("deslop");
+    expect(cleanupPasses.find((pass) => pass.pr === 2309)?.kind).toBe(
+      "greenfield",
+    );
+    for (let index = 0; index < cleanupPasses.length; index++) {
+      const pass = cleanupPasses[index];
+      const prev = cleanupPasses[index - 1];
+      expect(pass?.revision).not.toBe(pass?.parent);
+      expect(pass?.subject.endsWith(`(#${pass?.pr})`)).toBe(true);
+      if (prev && pass) expect(prev.date <= pass.date).toBe(true);
+    }
+  });
 });

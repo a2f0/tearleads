@@ -93,11 +93,16 @@ reviewing this skill does not request a reset.
    `LOCAL_SCHEMA_BASELINE`, and negative security tests proving refusal),
    ordinary sync and purge recovery, and signed-history verification. Make only
    justified changes. If there are changes, run the matching checks and invoke
-   the sibling [ship-pr](../ship-pr/SKILL.md) end to end. Do not begin teardown
-   while that PR remains unmerged or a required check is failing. If the audit
-   is clean, record that result without making an empty PR. Freeze the clean
-   merged `origin/main` commit used for every deployment and release
-   (`soft-reset` refuses unmerged commits when `origin` is configured).
+   the sibling [ship-pr](../ship-pr/SKILL.md) end to end, titling the PR
+   `refactor` or `cleanup` with `greenfield` in its description (for example
+   `cleanup: drop greenfield backup bridges`) so the metrics site records it.
+   Do not begin teardown while that PR remains unmerged or a required check is
+   failing. Once it merges, ship the refreshed line counts as
+   [cleanup passes](../../../packages/metrics/README.md#cleanup-passes)
+   describes, before freezing. If the audit is clean, record that result
+   without making an empty PR. Freeze the clean merged `origin/main` commit
+   used for every deployment and release (`soft-reset` refuses unmerged
+   commits when `origin` is configured).
 3. **Destroy and rebuild via `soft-reset`.** Process one environment through
    restored service before taking the next down. Run the hardened soft-reset
    command from the clean merged checkout:
@@ -129,7 +134,11 @@ reviewing this skill does not request a reset.
    built-in download links resolve to the new installers. Verify public
    installer bytes against this run's builds, current website links, store
    acceptance, API/web/demo health, and the scoped functional smoke checks.
-   Review leftover resources and restored production protections.
+   Publish the metrics site from the frozen revision for each reset tier
+   (`scripts/deploy/deployProductionMetrics.sh --skip-terraform`, and the
+   staging script for staging), since `soft-reset` does not deploy it, and
+   check that its Codebase Lines tab lists the scrub. Review leftover resources
+   and restored production protections.
 
 ## Resume and reporting
 
