@@ -609,16 +609,18 @@ it; hosts can still call either for one pass on demand.
 `exportLocalBackupToSink`, `exportLocalBackupBytes`,
 `restoreLocalBackupFromSource`, `restoreLocalBackupBytes`,
 `backupFileRequiresPassword`, `readBackupFileHeader`,
-`inspectBackupManifest`, and `createBackupFileName` implement the streamed
-`.tbu` local backup format (format version `BACKUP_FORMAT_VERSION`, currently
-`19`). Pre-v19 backups are strictly refused without legacy conversion.
-Password-protected exports derive a 256-bit AES-GCM key with
+`inspectBackupManifest`, and `createBackupFileName` (along with constants
+`BACKUP_FORMAT_VERSION`, `BACKUP_FILE_EXTENSION`, `BACKUP_HEADER_SIZE`,
+`BACKUP_MIME_TYPE`, and the `Backup*`, `ExportLocalBackup*`, and
+`RestoreLocalBackup*` types) implement the streamed `.tbu` local backup format
+(currently version `19`). Pre-v19 backups are strictly refused without legacy
+conversion. Password-protected exports derive a 256-bit AES-GCM key with
 PBKDF2-HMAC-SHA-256 (`600,000` rounds) and authenticate the 56-byte file header
 and each 12-byte chunk header as AES-256-GCM AAD with per-chunk derived IVs.
 Restore authenticates the full stream through its `END` chunk, validates DDL and
-principal identity tables, and merges terminal security anchors before writing
-attachment bytes or replacing SQLite tables; a purge checkpoint conflict records
-an incident and throws `BackupRestoreConflictError` (wrapping
+principal identity tables, and runs a dry-run security-anchor preflight before
+writing attachment bytes or replacing SQLite tables; a purge checkpoint conflict
+records an incident and throws `BackupRestoreConflictError` (wrapping
 `DocumentPurgeCheckpointConflictError`). See
 [backup-and-restore.md](../../backup-and-restore.md).
 

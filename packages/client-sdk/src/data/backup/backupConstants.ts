@@ -51,7 +51,7 @@ export type BackupChunkTypeValue =
 
 export const BACKUP_KDF_ITERATIONS = 600_000;
 export const BACKUP_KDF_MIN_ITERATIONS = 1_000;
-export const BACKUP_KDF_MAX_ITERATIONS = 5_000_000;
+export const BACKUP_KDF_MAX_ITERATIONS = 2_000_000;
 export const BACKUP_KEY_BITS = 256;
 
 /** 5 MiB attachment part ceiling, aligned with Tearleads' blob chunk size. */
