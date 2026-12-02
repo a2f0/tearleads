@@ -61,6 +61,9 @@ Commands:
   seed       Sync the Continuity screenshot dataset to your personal organization.
              With --roster, also seed its groups and their members.
   ls         List the folders of your organization, or of --org <id>.
+  backup     Sync your account and export a streamed .tbu v19 backup archive.
+  restore    Restore a .tbu v19 backup archive into the saved identity's local
+             encrypted store, or inspect it with --inspect.
   restore-keepass  Restore a KeePass (.kdbx) database into a new folder under
              your root: one folder per group, one passcode per entry.
   restore-matrix-secrets  Restore a matrix-secrets folder into a new folder
@@ -341,14 +344,24 @@ documents by position ("file 3 of 70"), never by name or contents, but SDK log
 lines in it can include folder names, which are the directory names; see
 [Tracing](#tracing).
 
+## Local backup and restore
+
+`tearleads backup [output-file]` syncs non-paused organizations, folders,
+documents, and attachments, then streams an encrypted `.tbu` v19 archive to
+disk via a `0600` temp file (`--offline`, `--no-blobs`, `--no-password`,
+`--force`, `--org`, `--ephemeral`). `tearleads restore <file.tbu>` replaces the
+saved identity's local store (`--force`) or inspects metadata (`--inspect`).
+Wrappers: `scripts/dev/backup.sh` and `scripts/dev/restore.sh`. See
+[backup and restore](../../docs/backup-and-restore.md).
+
 ## Local data
 
-`whoami`, `orgs`, `ls`, `seed`, `restore-keepass`, and
-`restore-matrix-secrets` keep the account's data in an encrypted store on
-this machine: the SQLite database the client syncs into, and attachment
-bytes. A later run starts from it and pulls only what changed since: in the
-CLI's own tests, a second `ls` and a second `seed` each make fewer than half
-the API requests the first one did.
+`whoami`, `orgs`, `ls`, `seed`, `backup`, `restore-keepass`, and
+`restore-matrix-secrets` keep the account's data in an encrypted store on this
+machine (which `restore` replaces from a `.tbu` archive): the SQLite database
+the client syncs into, and attachment bytes. A later run starts from it and
+pulls only what changed since: in the CLI's own tests, a second `ls` and a
+second `seed` each make fewer than half the API requests the first one did.
 
 The store also carries what makes a device continuous from one run to the
 next: the checkpoints that stop the API from rolling an organization's access

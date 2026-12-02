@@ -39,6 +39,7 @@ test("--ephemeral applies only to commands that keep local data", async () => {
     ["login"],
     ["logout"],
     ["register"],
+    ["restore", "archive.tbu"],
     ["identities"],
     ["switch", "aaaa"],
     ["verify-seed"],
@@ -47,7 +48,7 @@ test("--ephemeral applies only to commands that keep local data", async () => {
     const { context, output } = testContext();
     expect(await runCli([...argv, "--ephemeral"], context)).toBe(2);
     expect(output.stderr).toEqual([
-      "--ephemeral applies to commands that keep local data: whoami, orgs, ls, seed, and the restore commands.",
+      "--ephemeral applies to commands that keep local data: whoami, orgs, ls, seed, backup, and the import restore commands.",
     ]);
   }
 });
@@ -134,12 +135,16 @@ test("--api-url is a one-time-key origin in place of --env", async () => {
         "--accept-terms applies to register and seed --roster.",
       ],
     ),
-    ...[["login"], ["logout"], ["identities"], ["switch", "aaaa"]].map(
-      (argv): [string[], string] => [
-        [...argv, "--key-stdin"],
-        "--key-stdin applies to commands that sign in, not login, logout, identities, switch, or storage.",
-      ],
-    ),
+    ...[
+      ["login"],
+      ["logout"],
+      ["identities"],
+      ["restore", "archive.tbu"],
+      ["switch", "aaaa"],
+    ].map((argv): [string[], string] => [
+      [...argv, "--key-stdin"],
+      "--key-stdin applies to commands that sign in, not login, logout, identities, switch, restore, or storage.",
+    ]),
     [
       ["seed", "--api-url", "http://127.0.0.1:1"],
       "--api-url needs --key-stdin.",

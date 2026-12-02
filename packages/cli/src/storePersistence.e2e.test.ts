@@ -169,7 +169,7 @@ test("--ephemeral and a one-time key leave no local data", async () => {
   expect(stores()).toEqual([]);
 
   expect((await run("login", "--ephemeral")).stderr).toEqual([
-    "--ephemeral applies to commands that keep local data: whoami, orgs, ls, seed, and the restore commands.",
+    "--ephemeral applies to commands that keep local data: whoami, orgs, ls, seed, backup, and the import restore commands.",
   ]);
 }, 60_000);
 

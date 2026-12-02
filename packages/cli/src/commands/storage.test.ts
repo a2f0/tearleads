@@ -225,6 +225,6 @@ test("storage takes exactly one action and no one-time key", async () => {
   const { context, output } = testContext({ dataDir: temporaryDirectory() });
   expect(await runCli(["storage", "path", "--key-stdin"], context)).toBe(2);
   expect(output.stderr).toEqual([
-    "--key-stdin applies to commands that sign in, not login, logout, identities, switch, or storage.",
+    "--key-stdin applies to commands that sign in, not login, logout, identities, switch, restore, or storage.",
   ]);
 });
