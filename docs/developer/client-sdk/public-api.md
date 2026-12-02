@@ -530,7 +530,10 @@ the encrypted SQLite search backing table (`document_search_content`) and its
 external-content hybrid FTS5 virtual tables (`document_search_fts_word` with
 `unicode61` and `document_search_fts_trigram` with `trigram`), incrementally
 syncing hydrated local documents whose `snapshot_end_version` or index version
-changed in bounded batches and single-flighting per database.
+changed in bounded batches and single-flighting per database: a caller joins a
+run in progress unless it passes `fresh: true`, which waits out a run begun
+before the call and shares only a later one (as does
+`ensureDocumentCalendarIndex`).
 `tearleads.containerContents.searchDocuments(input)` (and the lower-level
 `searchLocalDocuments` workflow) searches hydrated local documents globally or
 within a folder subtree, ranking word/prefix matches ahead of mid-token trigram
@@ -576,6 +579,30 @@ unknown categories, or empty/`>256`-char `itemKey`s, clamps
 `endDate`/`repeatUntil` earlier than `startDate` up to `startDate`, caps each
 document at 5,000 deduplicated items (last `itemKey` wins even past the cap),
 and canonically sorts `exdates`.
+
+### Local document indexes
+
+`tearleads.deviceFirst.open().documentIndexes` (`DocumentIndexes`) keeps both
+indexes above current in the background for its domain scope. `retain()` starts
+it and returns a release; retains nest, and the last release stops indexing and
+cancels a running pass. While retained, it runs one pass per index once the
+scope's database is ready, and another after each document of the scope is saved
+or deleted locally, whether by a local edit or a synced update; changes during a
+pass fold into one follow-up pass. A pass rebuilds each changed document from
+its durable history, so the indexes match the saved documents whichever write
+path saved them; a write that bypasses the document stores, and so sends no
+notification, reaches them at the next pass. `getSnapshot()` returns a
+`DocumentIndexesSnapshot` holding a `search` and a `calendar`
+`DocumentIndexSnapshot`: a `DocumentIndexState` (`idle`, `indexing`, `ready`, or
+`error`) and a `revision` that advances when a finished pass may have changed
+query results, so hosts re-run their queries when it moves. An index becomes
+`ready` only when a pass completes, in the same snapshot as that pass's
+revision. `subscribe(listener)` reports snapshot changes, and `requestRefresh()`
+re-runs both passes and advances both revisions for writes this process cannot
+hear about, such as another tab's. Retiring the scope stops it. Its passes call
+`ensureDocumentSearchIndex` and `ensureDocumentCalendarIndex` with `fresh:
+true`, so a pass never shares a run that began before the save that requested
+it; hosts can still call either for one pass on demand.
 
 ### Two-factor sign-in
 

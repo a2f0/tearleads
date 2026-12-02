@@ -114,6 +114,11 @@ export { createContainerDocumentObjectSyncState } from "./containerContents";
 export type {
   DeviceFirst,
   DeviceFirstContainerContents,
+  DocumentIndexes,
+  DocumentIndexesSnapshot,
+  DocumentIndexName,
+  DocumentIndexSnapshot,
+  DocumentIndexState,
   LocalProjectionView,
 } from "./deviceFirst";
 export type {

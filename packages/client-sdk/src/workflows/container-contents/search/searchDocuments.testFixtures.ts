@@ -11,7 +11,11 @@ import {
   DOCUMENT_SEARCH_FTS_TRIGRAM_TABLE,
   DOCUMENT_SEARCH_FTS_WORD_TABLE,
 } from "../../../data/sqlite/schema/documentSearchSchema";
-import type { ExecSql } from "../../../data/sqlite/sqlSchema";
+import type {
+  ExecSql,
+  SqlBind,
+  SqlRowMode,
+} from "../../../data/sqlite/sqlSchema";
 import { backfillDocumentSearchIndex } from "../../documents/search/documentSearchBackfill";
 import { defaultContainerContentsPersistence } from "../containerPersistence";
 
@@ -96,4 +100,34 @@ export async function assertFtsIntegrity(execSql: ExecSql): Promise<void> {
   await execSql(
     `INSERT INTO "${DOCUMENT_SEARCH_FTS_TRIGRAM_TABLE}"("${DOCUMENT_SEARCH_FTS_TRIGRAM_TABLE}") VALUES('integrity-check')`,
   );
+}
+
+/**
+ * Holds the first backfill run just after it lists its candidates, so a
+ * document saved meanwhile is one that run will not index.
+ */
+export function holdAfterCandidateListing(execSql: ExecSql) {
+  let release = (): void => undefined;
+  const opened = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  let reached = (): void => undefined;
+  const listed = new Promise<void>((resolve) => {
+    reached = resolve;
+  });
+  let held = false;
+  const gated = (async (
+    sql: string,
+    bind?: SqlBind,
+    options?: { rowMode?: SqlRowMode },
+  ) => {
+    const rows = await execSql(sql, bind, options);
+    if (!held && sql.includes("ORDER BY d.local_id ASC")) {
+      held = true;
+      reached();
+      await opened;
+    }
+    return rows;
+  }) as ExecSql;
+  return { gated, listed, release };
 }

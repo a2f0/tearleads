@@ -42,10 +42,13 @@ import {
 } from "../containerContents";
 import { discoverContainerDocumentLanesForRuntime } from "../containerContents/documentDiscovery";
 import type { InternalRuntime } from "../runtime/workflowRuntime";
+import { createConnectionStatusNotifier } from "./connectionStatusNotifier";
 import {
   type DiscoveredDocumentPrimerHost,
   startDiscoveredDocumentPrimer,
 } from "./discoveredDocumentPrimer";
+import { createDocumentIndexes, type DocumentIndexes } from "./documentIndexes";
+import { createDocumentIndexesHost } from "./documentIndexesHost";
 import {
   createListingCoverageHost,
   createProbeLaneListing,
@@ -55,6 +58,13 @@ import {
 import { createReconciledDocumentContentPuller } from "./reconciledDocumentContentPull";
 
 export type { LocalProjectionView } from "../../stores/local-projection";
+export type {
+  DocumentIndexes,
+  DocumentIndexesSnapshot,
+  DocumentIndexName,
+  DocumentIndexSnapshot,
+  DocumentIndexState,
+} from "./documentIndexes";
 
 /** One domain scope's local read, local-write, and reconciliation handles. */
 export interface DeviceFirstContainerContents {
@@ -65,6 +75,8 @@ export interface DeviceFirstContainerContents {
    * online requirements.
    */
   readonly containerStore: ContainerContentsStore;
+  /** Local search and calendar indexes, kept current while a host retains them. */
+  readonly documentIndexes: DocumentIndexes;
   /** Background remote reconciliation; never awaited for first paint. */
   readonly reconciler: ReconciliationService;
   /** Synchronously readable container/document projection. */
@@ -96,6 +108,7 @@ interface DeviceFirstScopeEntry {
   coordinator: DomainSyncCoordinator;
   contents: DeviceFirstContainerContents;
   disconnectReconciliationTriggers: () => void;
+  disposeDocumentIndexes: () => void;
   removeListingAuthority: () => void;
   stopDocumentPrimer: () => void;
   unsubscribeCoordinatorDisposal: () => void;
@@ -105,6 +118,7 @@ interface DeviceFirstScopeEntry {
 }
 
 function stopScopeEntry(entry: DeviceFirstScopeEntry): void {
+  entry.disposeDocumentIndexes();
   entry.unsubscribeCoordinatorDisposal();
   entry.unsubscribePublicRuntime();
   entry.coordinator.dispose();
@@ -211,29 +225,6 @@ function createDiscoveredDocumentPrimerHost(input: {
         }
       }
     },
-  };
-}
-
-function createConnectionStatusNotifier(runtimeService: InternalRuntime) {
-  const listeners = new Set<() => void>();
-  const notify = () => {
-    for (const listener of listeners) {
-      try {
-        listener();
-      } catch {
-        // Isolate subscriber failures.
-      }
-    }
-  };
-  return {
-    notify,
-    subscribe: (listener: () => void) => {
-      listeners.add(listener);
-      return () => {
-        listeners.delete(listener);
-      };
-    },
-    unsubscribeRuntime: runtimeService.publicRuntime.subscribe(notify),
   };
 }
 
@@ -352,10 +343,19 @@ class DeviceFirstService implements DeviceFirst {
         connectionStatus.notify();
       },
     };
+    const documentIndexes = createDocumentIndexes(
+      createDocumentIndexesHost({
+        containerContents: this.containerContents,
+        domainScope,
+        runtimeService: this.runtimeService,
+        subscribeToRuntime: connectionStatus.subscribe,
+      }),
+    );
     return {
       coordinator,
       contents: {
         containerStore: store.getContainerStore(),
+        documentIndexes: documentIndexes.indexes,
         reconciler: service,
         view,
       },
@@ -363,6 +363,7 @@ class DeviceFirstService implements DeviceFirst {
         service,
         store,
       }),
+      disposeDocumentIndexes: documentIndexes.dispose,
       removeListingAuthority: installDocumentListingAuthority({
         domainScope,
         runtimeService: this.runtimeService,
