@@ -24,7 +24,7 @@ test.each(SCOPE_RETIREMENTS)(
     const fixture = await createUploadedAttachmentFixture();
     const server = createExpiringApiServer({
       method: "GET",
-      path: new RegExp(`^/blobs/${fixture.blobId}/bytes$`),
+      path: new RegExp(`^/blobs/${fixture.blobId}/download$`),
     });
     let current = true;
     try {
@@ -62,7 +62,9 @@ test.each(SCOPE_RETIREMENTS)(
       server.retire(change);
       server.release();
       expect(isProjectionVerificationCancelledError(await rewraps)).toBe(true);
-      expect(server.requests).toEqual([`GET /blobs/${fixture.blobId}/bytes`]);
+      expect(server.requests).toEqual([
+        `GET /blobs/${fixture.blobId}/download`,
+      ]);
       expect(server.renewals.count).toBe(0);
     } finally {
       server.stop();

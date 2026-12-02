@@ -4,8 +4,8 @@
 # Runs in order:
 #   1. iOS release upload to TestFlight (scripts/release/uploadIosRelease.sh)
 #   2. Android release upload to Google Play (scripts/release/uploadAndroidRelease.sh)
-#   3. Staging deploy, application artifacts only (--skip-infra)
-#   4. Production deploy, application artifacts only (--skip-infra)
+#   3. Staging deploy, application artifacts only (--skip-terraform)
+#   4. Production deploy, application artifacts only (--skip-terraform)
 #
 # The iOS steps isolate Match signing assets in random-password keychains that
 # are deleted after each archive, so they do not need the login keychain password.
@@ -24,8 +24,8 @@ Usage: $(basename "$0")
 Runs, in order:
   1. scripts/release/uploadIosRelease.sh
   2. scripts/release/uploadAndroidRelease.sh
-  3. scripts/deploy/deployStaging.sh --skip-infra
-  4. scripts/deploy/deployProduction.sh --skip-infra
+  3. scripts/deploy/deployStaging.sh --skip-terraform
+  4. scripts/deploy/deployProduction.sh --skip-terraform
 
 Reports the iOS build number and Android version code from steps 1-2, plus a
 per-step timing summary, once every step succeeds.
@@ -99,8 +99,8 @@ echo ""
 # uploadIosStagingRelease.sh and uploadAndroidStagingRelease.sh.
 run_upload_step "ios" "$SCRIPT_DIR/uploadIosRelease.sh"
 run_upload_step "android" "$SCRIPT_DIR/uploadAndroidRelease.sh"
-step_timings_run "staging" "$SCRIPT_DIR/../deploy/deployStaging.sh" --skip-infra
-step_timings_run "production" "$SCRIPT_DIR/../deploy/deployProduction.sh" --skip-infra
+step_timings_run "staging" "$SCRIPT_DIR/../deploy/deployStaging.sh" --skip-terraform
+step_timings_run "production" "$SCRIPT_DIR/../deploy/deployProduction.sh" --skip-terraform
 
 echo "=== Release finished ==="
 echo "All steps succeeded."

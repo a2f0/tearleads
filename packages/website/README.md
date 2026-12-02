@@ -58,7 +58,7 @@ The full
 [`scripts/deploy/deployStaging.sh`](../../scripts/deploy/deployStaging.sh) and
 [`scripts/deploy/deployProduction.sh`][file-1] include this website deployment.
 Their
-`--skip-terraform` (alias `--skip-infra`) skips every Terraform apply,
+`--skip-terraform` skips every Terraform apply,
 including the website domain; the Worker and its assets still deploy.
 
 [`scripts/deploy/destroyStaging.sh`](../../scripts/deploy/destroyStaging.sh) and

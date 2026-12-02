@@ -221,7 +221,9 @@ database and protocol audit proposals across `#3507`, `#3515`, `#3518`, `#3519`,
     `driver_license_projection`, `passport_projection`; editors read Loro,
     Explorer reads `document_projection`, Search reads `document_search_content`),
     and drop pre-existing tables once in local migration step 21 on upgrade boot
-    plus `dropRetiredAppClientProjectionTables` on backup restore so sensitive
+    plus `dropRetiredAppClientProjectionTables` on backup restore (later removed
+    once `BACKUP_FORMAT_VERSION` bumped to 18 and step 21 runs inside restore's
+    `migrateLocalSchema`) so sensitive
     fields do not outlive deleted/purged documents. Note: `recordLaneFetches`
     bounds batches at `<= 16` statements (`< 8 ms` hold); single-run canary
     `maxMutationHoldMs` spikes reflect the cold 106-statement `ensureSchema`

@@ -182,7 +182,7 @@ test("validly signed but malformed binary grant payloads are rejected", () => {
   });
 });
 
-test("legacy v1 JSON grants remain accepted across rolling deploys", () => {
+test("rejects retired v1 JSON grants", () => {
   withConfiguredKey(() => {
     const input = grant();
     const v1Domain = "tearleads.projection-policy-history.read-grant.v1";
@@ -205,10 +205,7 @@ test("legacy v1 JSON grants remain accepted across rolling deploys", () => {
       .update(payload)
       .digest("base64url");
     const v1Token = `${payload}.${sig}`;
-    expect(readProjectionPolicyHistoryGrant(v1Token, input.userId)).toEqual(
-      input,
-    );
-    expectRejected(v1Token, crypto.randomUUID());
+    expectRejected(v1Token, input.userId);
   });
 });
 

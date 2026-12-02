@@ -100,3 +100,52 @@ test("step 21 drops legacy single-column document_projection_container_idx and e
     close();
   }
 });
+
+test("step 21 drops the four retired plaintext projection tables while keeping active tables", async () => {
+  const { close, execSql } = await createTestExecSql(
+    "local-schema-retired-projection-tables",
+  );
+  const retiredTables = [
+    "birth_certificate_projection",
+    "credit_card_projection",
+    "driver_license_projection",
+    "passport_projection",
+  ] as const;
+  try {
+    await migrateLocalSchema(execSql, {
+      migrations: localSchemaMigrations.slice(0, 19),
+    });
+    const projection = documentProjectionTables.find(
+      ({ name }) => name === "document_projection",
+    );
+    if (!projection) {
+      throw new Error("Document projection table schema is missing");
+    }
+    await execSql(projection.createSql);
+    for (const table of retiredTables) {
+      await execSql(
+        `CREATE TABLE "${table}" (local_id TEXT PRIMARY KEY NOT NULL, card_last4 TEXT)`,
+      );
+      await execSql(
+        `INSERT INTO "${table}" (local_id, card_last4) VALUES ('row-1', '4242')`,
+      );
+    }
+
+    expect((await migrateLocalSchema(execSql)).status).toBe("behind");
+
+    const remaining = await execSql(
+      `SELECT name FROM sqlite_master
+        WHERE type = 'table'
+          AND name IN (${retiredTables.map(() => "?").join(", ")})`,
+      [...retiredTables],
+    );
+    expect(remaining).toEqual([]);
+
+    const active = await execSql(
+      "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'document_projection'",
+    );
+    expect(active).toEqual([{ name: "document_projection" }]);
+  } finally {
+    close();
+  }
+});

@@ -62,7 +62,7 @@ async function writeExecutable(path: string, source: string) {
 }
 
 for (const fixture of fixtures) {
-  for (const flag of ["", "--skip-terraform", "--skip-infra"]) {
+  for (const flag of ["", "--skip-terraform"]) {
     test(`${fixture.name} deploy preserves ordering with ${flag || "all infrastructure"}`, async () => {
       const matrix = await mkdtemp(resolve(tmpdir(), "tearleads-deploy-tier-"));
       const root = resolve(matrix, "checkouts/tearleads");

@@ -1,15 +1,11 @@
 import type { DocumentClientProjectionDefinition } from "@tearleads/client-sdk";
-import type { ExecSql } from "@tearleads/client-sdk/sqlite";
 import { index, integer, sqliteTable, text } from "drizzle-orm/sqlite-core";
 import { readContactFieldsFromRecord } from "../document-types/contact/contactDocumentDefinition";
 import {
   isTruthyStructuredField,
   nullableField,
 } from "../document-types/shared/documentFieldUtils";
-import {
-  createDocumentSqlProjection,
-  readProjectionTableColumns,
-} from "./createDocumentSqlProjection";
+import { createDocumentSqlProjection } from "./createDocumentSqlProjection";
 
 export const contactProjection = sqliteTable(
   "contact_projection",
@@ -28,18 +24,6 @@ export const contactProjection = sqliteTable(
   },
   (table) => [index("contact_projection_container_idx").on(table.containerId)],
 );
-
-async function migrateContactProjection(execSql: ExecSql): Promise<void> {
-  const columns = await readProjectionTableColumns(
-    execSql,
-    "contact_projection",
-  );
-  if (columns.size > 0 && !columns.has("birthday")) {
-    await execSql(
-      'ALTER TABLE "contact_projection" ADD COLUMN "birthday" text DEFAULT \'\' NOT NULL',
-    );
-  }
-}
 
 export const contactClientProjection: DocumentClientProjectionDefinition =
   createDocumentSqlProjection(
@@ -61,7 +45,6 @@ export const contactClientProjection: DocumentClientProjectionDefinition =
       };
     },
     {
-      migrate: migrateContactProjection,
       requiredColumns: [contactProjection.birthday.name],
     },
   );

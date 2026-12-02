@@ -126,7 +126,7 @@ function checkBackupFormatGuard(root: string): number {
     /export\s+const\s+BACKUP_FORMAT_VERSION\s*=\s*(\d+)\s*;/,
   );
   const version = match ? Number(match[1]) : Number.NaN;
-  if (!Number.isSafeInteger(version) || version < 17) {
+  if (!Number.isSafeInteger(version) || version < 18) {
     throw new Error("Invalid or downgraded BACKUP_FORMAT_VERSION.");
   }
   const strictPayloadRefusal =
