@@ -29,11 +29,14 @@ export function rowDisplayName(row: SharedWithMeRow): string {
     : row.folder.name;
 }
 
-/** The user's effective permission on a folder; an organization row has none. */
+/**
+ * The user's effective permission on a folder. An organization row, where
+ * nothing is shared and the user is only on the roster, reads as a member.
+ */
 export function rowPermissionLabel(row: SharedWithMeRow): string {
   return row.kind === "folder"
     ? PERMISSION_LABELS[row.folder.accessLevel]
-    : SHARED_WITH_ME_LABELS.permissionNone;
+    : SHARED_WITH_ME_LABELS.permissionMember;
 }
 
 function rowStatuses(

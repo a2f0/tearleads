@@ -129,7 +129,7 @@ test("gives an organization with no listed folder a row of its own", () => {
   expect(cellTexts(SHARED_WITH_ME_LABELS.unnamedOrganization)).toEqual([
     SHARED_WITH_ME_LABELS.unnamedOrganization,
     SHARED_WITH_ME_LABELS.unnamedOrganization,
-    SHARED_WITH_ME_LABELS.permissionNone,
+    SHARED_WITH_ME_LABELS.permissionMember,
     `${SHARED_WITH_ME_LABELS.syncEnabledStatus}, ${SHARED_WITH_ME_LABELS.leaveRequestedStatus}, ${SHARED_WITH_ME_LABELS.nothingSharedStatus}`,
     "",
   ]);

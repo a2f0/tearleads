@@ -22,7 +22,7 @@ export const SHARED_WITH_ME_LABELS = {
   pauseSync: (organizationName: string) => `Pause sync for ${organizationName}`,
   permissionAdmin: "Admin",
   permissionColumn: "Permission",
-  permissionNone: "-",
+  permissionMember: "Member",
   permissionRead: "Read",
   permissionWrite: "Write",
   resumeSync: (organizationName: string) =>
