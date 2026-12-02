@@ -29,11 +29,15 @@ export function rowDisplayName(row: SharedWithMeRow): string {
     : row.folder.name;
 }
 
-/** The user's effective permission on a folder; an organization row has none. */
+/**
+ * The user's effective permission on a folder. An organization row has no
+ * folder listed on this device, so it names what the user does hold there:
+ * membership, which carries the organization's metadata root.
+ */
 export function rowPermissionLabel(row: SharedWithMeRow): string {
   return row.kind === "folder"
     ? PERMISSION_LABELS[row.folder.accessLevel]
-    : SHARED_WITH_ME_LABELS.permissionNone;
+    : SHARED_WITH_ME_LABELS.permissionMember;
 }
 
 function rowStatuses(

@@ -27,12 +27,12 @@ holds a container of, with `rootContainerId` null when the user cannot reach the
 organization's workspace root. The Shared with Me mini-app lists the folders
 the user can reach in each, the containers whose parent is not on the device,
 each with its organization and the user's effective permission there (read,
-write, or admin); an organization with none listed gets a row of its own. A
-Contacts or Trash folder shared on its own is one of them; the metadata root
-and roster profiles never are. Each row's context menu offers to pause or
-resume sync for its organization and to ask to leave it. The Org Manager
-switcher lists only workspaces, because activating an organization makes its
-root the session container.
+write, or admin); an organization with none listed gets a row of its own,
+whose permission reads Member. A Contacts or Trash folder shared on its own is
+one of them; the metadata root and roster profiles never are. Each row's
+context menu offers to pause or resume sync for its organization and to ask to
+leave it. The Org Manager switcher lists only workspaces, because activating an
+organization makes its root the session container.
 
 ## Membership list
 
