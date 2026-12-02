@@ -36,6 +36,12 @@ export class ApiClient extends ApiClientAreas {
   regenerateTwoFactorRecoveryCodesResult =
     this.twoFactor.regenerateTwoFactorRecoveryCodesResult;
 
+  // A user's signed device chain.
+  commitUserDeviceStateResult =
+    this.userDeviceStates.commitUserDeviceStateResult;
+  getUserDeviceChainResult = this.userDeviceStates.getUserDeviceChainResult;
+  getUserDeviceKeysResult = this.userDeviceStates.getUserDeviceKeysResult;
+
   // Published user identities.
   getUserIdentity = this.identities.getUserIdentity;
   getUserIdentityRequestFailure = this.identities.getUserIdentityRequestFailure;

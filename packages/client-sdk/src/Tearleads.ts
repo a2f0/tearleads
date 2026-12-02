@@ -38,7 +38,8 @@ import {
   type SecurityIncidents,
 } from "./client/securityIncidents";
 import { createSession, sessionLifetime } from "./client/session";
-import type { Session } from "./client/session/sessionTypes";
+import { enrollUserDevice } from "./client/session/deviceEnrollment";
+import type { DeviceEnroller, Session } from "./client/session/sessionTypes";
 import { createTwoFactor, type TwoFactor } from "./client/twoFactor";
 import {
   type DocumentProjectorRegistry,
@@ -211,6 +212,34 @@ export class Tearleads {
     });
   }
 
+  /**
+   * Device enrollment never decides a sign-in: it is skipped without a local
+   * database or a stable trust domain, an unreachable server is only logged,
+   * and a chain that fails verification is logged as an error.
+   */
+  private async enrollDevice(
+    input: Parameters<DeviceEnroller>[0],
+    identityTrustDomain: string | null,
+  ): Promise<void> {
+    const { execSql } = this.database;
+    if (!execSql || identityTrustDomain === null) return;
+    try {
+      const outcome = await enrollUserDevice({
+        ...input,
+        api: this.apiClient,
+        execSql,
+        identityTrustDomain,
+      });
+      if (outcome.status === "unavailable") {
+        this.log(`Device enrollment deferred: ${outcome.reason}`);
+      } else if (outcome.status === "removed") {
+        this.log("This device was removed from the account's device chain");
+      }
+    } catch (error) {
+      this.logError("Device enrollment failed", error);
+    }
+  }
+
   /** Trust callbacks reach the workflow runtime, which is created later. */
   private createClientSession(
     options: TearleadsOptions,
@@ -227,6 +256,7 @@ export class Tearleads {
       logError: this.logError,
       boundUserIdForSigningKey: (signingKeyFingerprint) =>
         this.boundUserId(signingKeyFingerprint),
+      enrollDevice: (input) => this.enrollDevice(input, identityTrustDomain),
       onUserIdentityAvailable: (...args) => this.pinLocalUserIdentity(...args),
       primeProvisionedState: (input) => this.primeProvisionedState(input),
       provisionedSystemContainers: options.provisionedSystemContainers,

@@ -73,6 +73,9 @@ async function delayedFeedFixture(
       const path = new URL(request.url).pathname;
       if (path === "/auth/challenge")
         return Response.json({ challenge: "a".repeat(64) });
+      // This server keeps no device chains: enrollment defers and retries.
+      if (path.startsWith("/auth/device-state"))
+        return Response.json({ error: "Unavailable" }, { status: 503 });
       if (path !== "/auth/verify") throw new Error("Unexpected auth route");
       return Response.json({
         authenticated: true,

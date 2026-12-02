@@ -116,6 +116,34 @@ function requestSignIn(
   );
 }
 
+/**
+ * Enrolls this install in the user's device chain. A renewal keeps the
+ * enrollment of the sign-in it renews. The sign-in check login held ended when
+ * the context committed, so enrollment gets one for the session it belongs to.
+ */
+async function enrollAfterSignIn(
+  dependencies: SessionDependencies,
+  session: Parameters<typeof authenticateSession>[1],
+  userId: string,
+  signIn: {
+    readonly identitySnapshot: SessionDependencies["identity"]["snapshot"];
+    readonly renewal: boolean;
+  },
+): Promise<void> {
+  const { identitySnapshot, renewal } = signIn;
+  const { encapsulationKeyPair, signingKeyPair } = identitySnapshot;
+  if (renewal || !dependencies.enrollDevice) return;
+  if (!encapsulationKeyPair || !signingKeyPair) return;
+  const signedIn = session.captureSignIn();
+  await dependencies.enrollDevice({
+    userId,
+    rootRecoveryKeyPair: encapsulationKeyPair,
+    rootSigningKeyPair: signingKeyPair,
+    isCurrent: () =>
+      signedIn() && dependencies.identity.snapshot === identitySnapshot,
+  });
+}
+
 async function runAuthentication(
   dependencies: SessionDependencies,
   session: Parameters<typeof authenticateSession>[1],
@@ -219,6 +247,10 @@ async function runAuthentication(
         ),
     },
     signingFingerprint: fingerprint,
+  });
+  await enrollAfterSignIn(dependencies, session, authentication.userId, {
+    identitySnapshot,
+    renewal,
   });
   dependencies.log("Authentication successful");
   return true;

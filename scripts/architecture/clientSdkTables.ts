@@ -69,7 +69,10 @@ export const principalPolicyTables = [
 
 export const principalPolicyContractsTables = ["principalGrantRetirements"];
 
-export const identityTables = ["trustedUserIdentityPins"];
+export const identityTables = [
+  "trustedUserIdentityPins",
+  "userDeviceEnrollments",
+];
 
 export const syncCoordinationTables = [
   "organizationSyncPauses",

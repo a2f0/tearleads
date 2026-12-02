@@ -1,4 +1,5 @@
 import type { ApiClient } from "@tearleads/api-client";
+import type { EncapsulationKeyPair, SigningKeyPair } from "@tearleads/crypto";
 import type { DocumentProjectorRegistryInput } from "../../data/documents/documentKinds";
 import type { SecurityIncidentReporter } from "../../data/shared/securityIncidents";
 import type { ProvisionedSystemContainerSpec } from "../../workflows/registration";
@@ -14,6 +15,13 @@ import type {
 
 export type { SessionRegistrationRefusal } from "./sessionIdentityTrust";
 
+export type DeviceEnroller = (input: {
+  readonly userId: string;
+  readonly rootSigningKeyPair: SigningKeyPair;
+  readonly rootRecoveryKeyPair: EncapsulationKeyPair;
+  readonly isCurrent: () => boolean;
+}) => Promise<void>;
+
 export interface SessionDependencies {
   identityTrustDomain: string | null;
   api: ApiClient;
@@ -25,6 +33,11 @@ export interface SessionDependencies {
   /** The user this device's trust store already binds a signing key to. */
   boundUserIdForSigningKey?: BoundUserIdLookup | undefined;
   onUserIdentityAvailable?: UserIdentityAvailable | undefined;
+  /**
+   * Enrolls this install in the user's device chain after a sign-in. It never
+   * fails the sign-in; absent in bare test harnesses.
+   */
+  enrollDevice?: DeviceEnroller | undefined;
   /** Seeds what a new organization's committed bootstrap already proves. */
   primeProvisionedState?: ProvisionedStatePrimer | undefined;
   /** App-owned system containers provisioned with each new organization. */

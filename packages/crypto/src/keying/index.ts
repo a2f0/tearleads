@@ -215,6 +215,7 @@ export {
   normalizeUserDeviceStateBundle,
   recoverUserKeyEpochSecrets,
   type VerifiedUserDeviceStateBundle,
+  verifyUserDeviceHeadArtifacts,
   verifyUserDeviceStateBundle,
 } from "./userDeviceState/userDeviceStateBundle";
 export {

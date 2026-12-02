@@ -1,0 +1,52 @@
+import {
+  integer,
+  primaryKey,
+  sqliteTable,
+  text,
+} from "drizzle-orm/sqlite-core";
+import { defineSqlTableSchema, type SqlTableSchema } from "../sqlTableSchema";
+
+/**
+ * This install's enrollment in a user's signed device chain (#3503).
+ *
+ * It holds the device's own private keys and the key epoch secrets it has
+ * unwrapped, so it is device-local in the strict sense: the keys are random,
+ * exist nowhere else, and must never leave this database. A backup neither
+ * exports this table nor replaces it on restore.
+ *
+ * `chainVersion` and `chainStateHash` are the device's checkpoint of its own
+ * user's chain: a served chain that is older, or that differs at that version,
+ * is refused.
+ */
+export const userDeviceEnrollments = sqliteTable(
+  "user_device_enrollments",
+  {
+    identityTrustDomain: text("identity_trust_domain").notNull(),
+    userId: text("user_id").notNull(),
+    deviceId: text("device_id").notNull(),
+    signingPublicKey: text("signing_public_key").notNull(),
+    signingPrivateKey: text("signing_private_key").notNull(),
+    encapsulationPublicKey: text("encapsulation_public_key").notNull(),
+    encapsulationSecretKey: text("encapsulation_secret_key").notNull(),
+    /** JSON array of base64 key epoch secrets, oldest first. */
+    keyEpochSecrets: text("key_epoch_secrets").notNull(),
+    chainVersion: integer("chain_version").notNull(),
+    chainStateHash: text("chain_state_hash").notNull(),
+    updatedAt: text("updated_at").notNull(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.identityTrustDomain, table.userId] }),
+  ],
+);
+
+/**
+ * Tables a backup must neither export nor replace: see the backup database
+ * reader. A table that holds this install's own secrets is listed here.
+ */
+export const DEVICE_LOCAL_TABLE_NAMES: ReadonlySet<string> = new Set([
+  "user_device_enrollments",
+]);
+
+export const userDeviceEnrollmentTables: ReadonlyArray<SqlTableSchema> = [
+  defineSqlTableSchema(userDeviceEnrollments),
+];

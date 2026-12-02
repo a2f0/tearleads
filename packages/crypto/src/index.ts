@@ -399,6 +399,7 @@ export {
   verifyTransparencyInclusionProof,
   verifyTransparencyProof,
   verifyUserDeviceChain,
+  verifyUserDeviceHeadArtifacts,
   verifyUserDeviceStateBundle,
   verifyWriteHeader,
 } from "./keying/index";
