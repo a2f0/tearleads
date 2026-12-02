@@ -198,6 +198,9 @@ export const APP_HOST_PROFILES = {
     // The demo shows its two peers side by side in windows, so its tray
     // leaves out the switch to the routed layout until the visitor turns it on.
     trayDefaults: { "navigation-mode": false },
+    // Each peer's pane is half the screen, so an app opens filling its pane;
+    // restoring a window lays it out at its usual size.
+    windows: { maximized: true },
   },
   // The screenshot run imports a fixed identity that the CLI already registered
   // and seeded. Suppress only the automatic registration step, so the throwaway
