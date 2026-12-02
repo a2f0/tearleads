@@ -55,7 +55,7 @@ describe("renderSite", () => {
     const latestApiDay = apiSurface.days.at(-1);
     expect(html).toContain('id="tab-api"');
     expect(html).toContain(
-      `<label for="tab-api" class="primary-tab">API Surface (${latestApiDay?.endpoints} endpoints)</label>`,
+      `<label for="tab-api" class="primary-tab">API Surface (${formatNumber(latestApiDay?.endpoints ?? 0)} endpoints)</label>`,
     );
     expect(html).toContain('id="api-chart-endpoints"');
     expect(html).toContain('id="api-changes"');

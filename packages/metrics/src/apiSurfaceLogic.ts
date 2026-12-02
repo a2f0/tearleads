@@ -60,7 +60,7 @@ export interface HonoRoute {
 /** Prefix of the one line `scripts/probeApiRoutes.ts` prints its table on. */
 export const API_ROUTES_MARKER = "API_ROUTES_JSON:";
 
-function isHonoRoute(value: unknown): value is HonoRoute {
+export function isHonoRoute(value: unknown): value is HonoRoute {
   return (
     typeof value === "object" &&
     value !== null &&

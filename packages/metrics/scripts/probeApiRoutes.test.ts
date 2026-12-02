@@ -67,19 +67,25 @@ describe("probeApiRoutes", () => {
     ]);
   });
 
-  test("fails loudly when no Hono app is exported", async () => {
-    const apiDir = await apiFixture("no-app", {
-      "routeApp.ts": "export const routeApp = { routes: [] };",
-    });
-    let stderr = "";
+  function probeError(apiDir: string): string {
     try {
       probe(apiDir);
     } catch (error) {
-      stderr =
-        typeof error === "object" && error !== null && "stderr" in error
-          ? String(error.stderr)
-          : "";
+      return typeof error === "object" && error !== null && "stderr" in error
+        ? String(error.stderr)
+        : "";
     }
-    expect(stderr).toContain("No Hono app found");
+    return "";
+  }
+
+  test("fails loudly when no Hono app is exported", async () => {
+    const noFetch = await apiFixture("no-app", {
+      "routeApp.ts": "export const routeApp = { routes: [] };",
+    });
+    expect(probeError(noFetch)).toContain("No Hono app found");
+    const malformed = await apiFixture("malformed-routes", {
+      "routeApp.ts": `export const routeApp = { routes: [{ method: "GET" }], fetch() {} };`,
+    });
+    expect(probeError(malformed)).toContain("No Hono app found");
   });
 });

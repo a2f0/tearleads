@@ -9,13 +9,15 @@
 
 import { existsSync } from "node:fs";
 import { join, resolve } from "node:path";
-import { API_ROUTES_MARKER } from "../src/apiSurfaceLogic";
+import { pathToFileURL } from "node:url";
+import {
+  API_ROUTES_MARKER,
+  type HonoRoute,
+  isHonoRoute,
+} from "../src/apiSurfaceLogic";
 
 interface HonoLike {
-  readonly routes: readonly {
-    readonly method: string;
-    readonly path: string;
-  }[];
+  readonly routes: readonly HonoRoute[];
   readonly fetch: unknown;
 }
 
@@ -25,6 +27,7 @@ function isHono(value: unknown): value is HonoLike {
     value !== null &&
     "routes" in value &&
     Array.isArray(value.routes) &&
+    value.routes.every(isHonoRoute) &&
     "fetch" in value &&
     typeof value.fetch === "function"
   );
@@ -39,7 +42,9 @@ async function findRouteApp(apiDir: string): Promise<HonoLike> {
   for (const entry of ENTRY_POINTS) {
     const file = join(apiDir, "src", entry.file);
     if (!existsSync(file)) continue;
-    const module: Record<string, unknown> = await import(file);
+    const module: Record<string, unknown> = await import(
+      pathToFileURL(file).href
+    );
     const app = module[entry.exportName];
     if (isHono(app)) return app;
   }
