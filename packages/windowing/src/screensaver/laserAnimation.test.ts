@@ -92,7 +92,9 @@ test("bounces within the viewport and caps the trails", () => {
 });
 
 test("resizes the canvas but stops listening after cleanup", () => {
-  const original = window.innerWidth;
+  // Put back the window's own accessor, not its value: a fixed innerWidth
+  // would ignore every later viewport change in this test process.
+  const original = Object.getOwnPropertyDescriptor(window, "innerWidth");
   stop = startLaserAnimation(canvas);
   try {
     Object.defineProperty(window, "innerWidth", {
@@ -114,10 +116,11 @@ test("resizes the canvas but stops listening after cleanup", () => {
     );
     expect(frames.size).toBe(0);
   } finally {
-    Object.defineProperty(window, "innerWidth", {
-      configurable: true,
-      value: original,
-    });
+    if (original) {
+      Object.defineProperty(window, "innerWidth", original);
+    } else {
+      Reflect.deleteProperty(window, "innerWidth");
+    }
   }
 });
 
