@@ -185,6 +185,43 @@ describe("createDocumentIndexes", () => {
     expect(fake.passes).toHaveLength(0);
   });
 
+  test("stops both indexes before a listener can retain them again", async () => {
+    const fake = createFakeHost();
+    const { indexes } = createDocumentIndexes(fake.host);
+    const release = indexes.retain();
+    await settle();
+    for (const pass of fake.passes.splice(0)) pass.resolve(result(1, 1));
+    await settle();
+
+    const seen: string[] = [];
+    let retained = false;
+    indexes.subscribe(() => {
+      const { calendar, search } = indexes.getSnapshot();
+      seen.push(`${search.state.status}/${calendar.state.status}`);
+      if (!retained && search.state.status === "idle") {
+        retained = true;
+        indexes.retain();
+      }
+    });
+    release();
+    await settle();
+
+    expect(seen[0]).toBe("idle/idle");
+    expect(fake.passes.map((pass) => pass.name)).toEqual([
+      "search",
+      "calendar",
+    ]);
+    expect(fake.passes.every((pass) => !pass.signal.aborted)).toBe(true);
+  });
+
+  test("starts no pass when released before it begins", async () => {
+    const fake = createFakeHost();
+    const { indexes } = createDocumentIndexes(fake.host);
+    indexes.retain()();
+    await settle();
+    expect(fake.passes).toHaveLength(0);
+  });
+
   test("logs a failed pass as an error, but not a cancelled one or a closed database", async () => {
     const fake = createFakeHost();
     const { indexes } = createDocumentIndexes(fake.host);

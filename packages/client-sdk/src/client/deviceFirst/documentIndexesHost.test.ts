@@ -2,7 +2,10 @@ import { expect, test } from "bun:test";
 import { createTestExecSql } from "@tearleads/test-utils";
 import { waitFor } from "../../../test/helpers/data/waitFor";
 import { createDocumentProjectorRegistry } from "../../data/documents/documentKinds";
-import { emitPersistedDocument } from "../../stores/documents/registry";
+import {
+  emitPersistedDocument,
+  emitPersistedDocumentDeletion,
+} from "../../stores/documents/registry";
 import { Tearleads } from "../../Tearleads";
 import {
   CALENDAR_TEST_PROJECTORS,
@@ -115,6 +118,17 @@ test("a retained device-first scope indexes saved documents for search and calen
       scope: { kind: "global" },
     });
     expect(found.rows.map((row) => row.localId)).toEqual(["note-1"]);
+
+    // A deletion refreshes too, so hosts re-run queries over the index.
+    const calendarRevision = documentIndexes.getSnapshot().calendar.revision;
+    emitPersistedDocumentDeletion(
+      sdk.runtime.input().state.domainScope,
+      "note-1",
+    );
+    await waitFor(
+      () => documentIndexes.getSnapshot().calendar.revision > calendarRevision,
+      "the deletion did not start a pass",
+    );
     expect(loggedErrors).toEqual([]);
     release();
   } finally {

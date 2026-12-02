@@ -188,4 +188,21 @@ describe("transitionDocumentIndex", () => {
     expect(state.phase).toEqual({ status: "stopped" });
     expect(state.snapshot).toEqual({ revision: 1, state: { status: "idle" } });
   });
+  test("keeps the snapshot object when a transition changes nothing hosts read", () => {
+    const stoppedIdle = run([{ type: "start" }, { type: "stop" }]);
+    expect(stoppedIdle.state.snapshot).toBe(
+      INITIAL_DOCUMENT_INDEX_MACHINE_STATE.snapshot,
+    );
+
+    const reported = run([
+      { type: "start" },
+      { ...INITIAL, type: "request" },
+      { indexedCount: 2, passId: 1, totalCount: 2, type: "progress" },
+    ]);
+    const settled = run(
+      [completed(1, { indexedCount: 2, indexedThisRun: 0, totalCount: 2 })],
+      reported.state,
+    );
+    expect(settled.state.snapshot).toBe(reported.state.snapshot);
+  });
 });

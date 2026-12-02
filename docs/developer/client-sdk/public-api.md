@@ -580,22 +580,22 @@ and canonically sorts `exdates`.
 ### Local document indexes
 
 `tearleads.deviceFirst.open().documentIndexes` (`DocumentIndexes`) keeps both
-indexes above current in the background for its domain scope. `retain()`
-starts it and returns a release; retains nest, and the last release stops
-indexing and cancels a running pass. While retained, it runs one pass per
-index once the scope's database is ready, and another after each locally saved
-document of the scope, whether a local edit or a synced update saved it;
-saves during a pass fold into one follow-up pass. A pass rebuilds each changed
-document from its durable history, so the indexes match what every write path
-saved. `getSnapshot()` returns a `DocumentIndexesSnapshot` holding a `search`
-and a `calendar` `DocumentIndexSnapshot`: a `DocumentIndexState` (`idle`,
-`indexing`, `ready`, or `error`) and a `revision` that advances when a
-finished pass may have changed query results, so hosts re-run their queries
-when it moves. `subscribe(listener)` reports snapshot changes, and
-`requestRefresh()` re-runs both passes and advances both revisions for writes
-this process cannot hear about, such as another tab's. Retiring the scope
-stops it. `ensureDocumentSearchIndex` and `ensureDocumentCalendarIndex` still
-run one pass on demand.
+indexes above current in the background for its domain scope. `retain()` starts
+it and returns a release; retains nest, and the last release stops indexing and
+cancels a running pass. While retained, it runs one pass per index once the
+scope's database is ready, and another after each document of the scope is saved
+or deleted locally, whether by a local edit or a synced update; changes during a
+pass fold into one follow-up pass. A pass rebuilds each changed document from
+its durable history, so the indexes match what every write path saved.
+`getSnapshot()` returns a `DocumentIndexesSnapshot` holding a `search` and a
+`calendar` `DocumentIndexSnapshot`: a `DocumentIndexState` (`idle`, `indexing`,
+`ready`, or `error`) and a `revision` that advances when a finished pass may
+have changed query results, so hosts re-run their queries when it moves.
+`subscribe(listener)` reports snapshot changes, and `requestRefresh()` re-runs
+both passes and advances both revisions for writes this process cannot hear
+about, such as another tab's. Retiring the scope stops it.
+`ensureDocumentSearchIndex` and `ensureDocumentCalendarIndex` still run one pass
+on demand.
 
 ### Two-factor sign-in
 

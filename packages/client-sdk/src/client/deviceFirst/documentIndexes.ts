@@ -66,7 +66,7 @@ export interface DocumentIndexesHost {
       readonly signal: AbortSignal;
     },
   ) => Promise<DocumentIndexPassResult>;
-  /** Notifies after any of the scope's documents is saved locally. */
+  /** Notifies after any of the scope's documents is saved or deleted locally. */
   readonly subscribeToDocumentChanges: (listener: () => void) => () => void;
   /** Notifies when the runtime may have changed, such as its database opening. */
   readonly subscribeToRuntime: (listener: () => void) => () => void;
@@ -166,16 +166,39 @@ class ScopeDocumentIndexes implements DocumentIndexes {
   }
 
   private dispatch(name: DocumentIndexName, event: DocumentIndexEvent): void {
-    const { effect, state } = transitionDocumentIndex(
-      this.machines[name],
-      event,
-    );
-    this.machines[name] = state;
-    if (effect.type === "begin") {
-      this.beginPass(name, effect.pass);
+    this.apply([name], event);
+  }
+
+  /**
+   * Applies `event` to every named index before publishing one snapshot, so a
+   * listener never sees one index stopped and the other still running, and
+   * anything it does re-entrantly starts from a settled state.
+   */
+  private apply(
+    names: ReadonlyArray<DocumentIndexName>,
+    event: DocumentIndexEvent,
+  ): void {
+    const passes: Array<{ name: DocumentIndexName; pass: DocumentIndexPass }> =
+      [];
+    let next = this.snapshot;
+    for (const name of names) {
+      const { effect, state } = transitionDocumentIndex(
+        this.machines[name],
+        event,
+      );
+      this.machines[name] = state;
+      if (effect.type === "begin") {
+        passes.push({ name, pass: effect.pass });
+      }
+      if (state.snapshot !== next[name]) {
+        next = { ...next, [name]: state.snapshot };
+      }
     }
-    if (state.snapshot !== this.snapshot[name]) {
-      this.snapshot = { ...this.snapshot, [name]: state.snapshot };
+    for (const { name, pass } of passes) {
+      this.beginPass(name, pass);
+    }
+    if (next !== this.snapshot) {
+      this.snapshot = next;
       this.notify();
     }
   }
@@ -204,7 +227,7 @@ class ScopeDocumentIndexes implements DocumentIndexes {
     }) => this.dispatch(name, { ...progress, passId, type: "progress" });
     void Promise.resolve()
       .then(() =>
-        this.host.canIndex()
+        !signal.aborted && this.host.canIndex()
           ? this.host.runPass(name, {
               ...(pass.reportProgress ? { onProgress } : {}),
               signal,
@@ -243,9 +266,7 @@ class ScopeDocumentIndexes implements DocumentIndexes {
     if (this.lifecycle.status !== "retained" || !this.host.canIndex()) {
       return;
     }
-    for (const name of INDEX_NAMES) {
-      this.dispatch(name, { ...request, type: "request" });
-    }
+    this.apply(INDEX_NAMES, { ...request, type: "request" });
   }
 
   private startSession(): void {
@@ -256,9 +277,7 @@ class ScopeDocumentIndexes implements DocumentIndexes {
       stopListening: () => undefined,
     };
     this.lifecycle = { session, status: "retained" };
-    for (const name of INDEX_NAMES) {
-      this.dispatch(name, { type: "start" });
-    }
+    this.apply(INDEX_NAMES, { type: "start" });
     const stopDocuments = this.host.subscribeToDocumentChanges(() =>
       this.requestAll(REFRESH_PASS),
     );
@@ -282,9 +301,7 @@ class ScopeDocumentIndexes implements DocumentIndexes {
   private stopSession(session: RetainedSession): void {
     session.stopListening();
     session.controller.abort();
-    for (const name of INDEX_NAMES) {
-      this.dispatch(name, { type: "stop" });
-    }
+    this.apply(INDEX_NAMES, { type: "stop" });
   }
 
   private release(): void {

@@ -127,7 +127,7 @@ mutation store to [`src/stores/local-projection`](../stores/local-projection/)
 than owning those modules or reopening the tree store independently. See
 [device-first reads and writes](../../../../docs/developer/client-sdk/device-first.md).
 Its `documentIndexes` runs the search and calendar backfills above whenever a
-scope document is saved; see
+scope document is saved or deleted; see
 [local document indexes](../../../../docs/developer/client-sdk/public-api.md#local-document-indexes).
 
 ### Retained folder recovery

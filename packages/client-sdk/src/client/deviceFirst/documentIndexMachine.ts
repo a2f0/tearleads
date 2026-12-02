@@ -102,6 +102,36 @@ function unchanged(state: DocumentIndexMachineState): DocumentIndexTransition {
   return { effect: NO_EFFECT, state };
 }
 
+function sameIndexState(
+  left: DocumentIndexState,
+  right: DocumentIndexState,
+): boolean {
+  switch (left.status) {
+    case "idle":
+      return right.status === "idle";
+    case "error":
+      return right.status === "error" && right.message === left.message;
+    case "indexing":
+    case "ready":
+      return (
+        right.status === left.status &&
+        right.indexedCount === left.indexedCount &&
+        right.totalCount === left.totalCount
+      );
+  }
+}
+
+/** The snapshot with `next` applied, or the same object when nothing changed. */
+function nextSnapshot(
+  snapshot: DocumentIndexSnapshot,
+  next: DocumentIndexState,
+  revision = snapshot.revision,
+): DocumentIndexSnapshot {
+  return revision === snapshot.revision && sameIndexState(snapshot.state, next)
+    ? snapshot
+    : { revision, state: next };
+}
+
 function runningPass(
   state: DocumentIndexMachineState,
   passId: number,
@@ -210,32 +240,41 @@ function transitionPassEvent(
             effect: NO_EFFECT,
             state: {
               ...state,
-              snapshot: { ...state.snapshot, state: progressState(event) },
+              snapshot: nextSnapshot(state.snapshot, progressState(event)),
             },
           }
         : unchanged(state);
     case "completed": {
       const advances = running.pass.forceRefresh || event.indexedThisRun > 0;
-      return settle(state, running, {
-        revision: state.snapshot.revision + (advances ? 1 : 0),
-        state: {
-          indexedCount: event.indexedCount,
-          status: "ready",
-          totalCount: event.totalCount,
-        },
-      });
+      return settle(
+        state,
+        running,
+        nextSnapshot(
+          state.snapshot,
+          {
+            indexedCount: event.indexedCount,
+            status: "ready",
+            totalCount: event.totalCount,
+          },
+          state.snapshot.revision + (advances ? 1 : 0),
+        ),
+      );
     }
     case "failed":
-      return settle(state, running, {
-        ...state.snapshot,
-        state: { message: event.message, status: "error" },
-      });
+      return settle(
+        state,
+        running,
+        nextSnapshot(state.snapshot, {
+          message: event.message,
+          status: "error",
+        }),
+      );
     case "abandoned":
       return settle(
         state,
         running,
         running.pass.reportProgress
-          ? { ...state.snapshot, state: IDLE_INDEX_STATE }
+          ? nextSnapshot(state.snapshot, IDLE_INDEX_STATE)
           : state.snapshot,
       );
   }
@@ -264,7 +303,7 @@ export function transitionDocumentIndex(
             state: {
               ...state,
               phase: { status: "stopped" },
-              snapshot: { ...state.snapshot, state: IDLE_INDEX_STATE },
+              snapshot: nextSnapshot(state.snapshot, IDLE_INDEX_STATE),
             },
           };
     case "request":
