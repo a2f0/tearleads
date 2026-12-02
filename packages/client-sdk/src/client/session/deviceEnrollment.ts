@@ -22,6 +22,7 @@ import {
   loadUserDeviceEnrollment,
   saveUserDeviceEnrollment,
   type UserDeviceEnrollment,
+  UserDeviceEnrollmentConflictError,
 } from "../../data/trustedUserIdentity";
 
 /**
@@ -72,6 +73,11 @@ const MAX_ATTEMPTS = 3;
 /** A chain is at most 8192 states, served 64 to a page. */
 const MAX_CHAIN_PAGES = 256;
 const SUPERSEDED = { status: "superseded" } as const;
+/**
+ * A conflict, a missing chain, and an unreachable server are all expected
+ * here, so none of them is reported through the client's error hook.
+ */
+const QUIET = { reportErrors: false } as const;
 
 class Unavailable extends Error {}
 
@@ -119,12 +125,13 @@ async function readChain(
 ): Promise<UserDeviceChainProgress | null> {
   const links: UserDeviceStateLink[] = [];
   for (let pages = 0; ; pages += 1) {
-    if (pages > MAX_CHAIN_PAGES) {
+    if (pages >= MAX_CHAIN_PAGES) {
       throw new Unavailable("the served device chain does not reach its head");
     }
     const page = await input.api.getUserDeviceChainResult(
       input.userId,
       links.length,
+      QUIET,
     );
     if (!page.ok) throw new Unavailable(page.message);
     if (!input.isCurrent()) throw new Unavailable("the sign-in ended");
@@ -144,7 +151,7 @@ async function readVerifiedHead(
   input: DeviceEnrollmentInput,
   progress: UserDeviceChainProgress,
 ) {
-  const keys = await input.api.getUserDeviceKeysResult();
+  const keys = await input.api.getUserDeviceKeysResult(QUIET);
   if (!keys.ok) throw new Unavailable(keys.message);
   if (keys.data.head.stateHash !== progress.stateHashes.at(-1)) return null;
   const verified = await verifyUserDeviceHeadArtifacts({
@@ -250,10 +257,20 @@ async function add(
     signedAt: new Date().toISOString(),
   });
   if (!input.isCurrent()) return { kind: "done", outcome: SUPERSEDED };
-  const result = await input.api.commitUserDeviceStateResult(authored.bundle);
+  const result = await input.api.commitUserDeviceStateResult(
+    authored.bundle,
+    QUIET,
+  );
   if (!result.ok) {
     if (result.status === 409) return { kind: "retry", stored: pending };
     throw new Unavailable(result.message);
+  }
+  const committed = userDeviceStateCheckpoint(authored.progress);
+  if (
+    result.data.head.version !== committed.version ||
+    result.data.head.stateHash !== committed.stateHash
+  ) {
+    throw new Unavailable("the server reported a head it was not sent");
   }
   await save(context, {
     ...pending,
@@ -306,7 +323,7 @@ async function attempt(
   if (stored && (known || stored.status === "enrolled")) {
     await eraseRemovedUserDeviceEnrollment(
       context.input.execSql,
-      context.scope,
+      { ...context.scope, deviceId: stored.deviceId },
       () => assertCurrent(context),
     );
     return {
@@ -345,9 +362,19 @@ export async function enrollUserDevice(
     }
     for (let tries = 0; tries < MAX_ATTEMPTS; tries += 1) {
       if (!input.isCurrent()) return SUPERSEDED;
-      const step = await attempt(context, stored);
-      if (step.kind === "done") return step.outcome;
-      stored = step.stored;
+      const step = await attempt(context, stored).catch((error: unknown) => {
+        // Another tab or sign-in wrote the enrollment first: start again
+        // from what is stored now.
+        if (error instanceof UserDeviceEnrollmentConflictError) return null;
+        throw error;
+      });
+      if (step?.kind === "done") return step.outcome;
+      stored = step
+        ? step.stored
+        : await loadUserDeviceEnrollment(input.execSql, scope);
+      if (stored?.status === "removed") {
+        return { status: "removed", deviceId: stored.deviceId };
+      }
     }
     return { status: "unavailable", reason: "the chain kept changing" };
   } catch (error) {

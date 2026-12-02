@@ -3,10 +3,12 @@ import {
   authorUserDeviceState,
   createUserKeyEpochSecret,
 } from "@tearleads/crypto";
+import {
+  createUser,
+  failure,
+} from "../../../test/helpers/client/deviceEnrollmentFixtures";
 import { createExecSql } from "../../data/sqlite/sqlExec";
 import { enrollUserDevice } from "./deviceEnrollment";
-
-import { createUser, failure } from "./deviceEnrollment.testFixtures";
 
 test("the first install writes genesis and keeps its keys locally", async () => {
   const user = await createUser();

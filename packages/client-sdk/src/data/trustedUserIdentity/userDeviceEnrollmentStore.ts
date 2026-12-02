@@ -39,6 +39,13 @@ interface EnrollmentScope {
   readonly userId: string;
 }
 
+function scopeFilter(scope: EnrollmentScope) {
+  return and(
+    eq(userDeviceEnrollments.identityTrustDomain, scope.identityTrustDomain),
+    eq(userDeviceEnrollments.userId, scope.userId),
+  );
+}
+
 function readSecrets(value: string): Uint8Array[] {
   const parsed: unknown = JSON.parse(value);
   if (
@@ -99,6 +106,39 @@ export async function loadUserDeviceEnrollment(
   };
 }
 
+/** Another writer changed the stored enrollment; the caller reloads it. */
+export class UserDeviceEnrollmentConflictError extends Error {
+  constructor() {
+    super("The stored device enrollment changed underneath this sign-in");
+    this.name = "UserDeviceEnrollmentConflictError";
+  }
+}
+
+/**
+ * Whether `next` may replace `stored`. An install has one device identity:
+ * once a row exists its device id is fixed, a removal is final, and the chain
+ * checkpoint never moves back. Two tabs signing in at once therefore cannot
+ * overwrite each other's keys or bring a removed install back.
+ */
+export function mayReplaceUserDeviceEnrollment(
+  stored: {
+    readonly status: string;
+    readonly deviceId: string;
+    readonly chainVersion: number;
+  } | null,
+  next: {
+    readonly deviceId: string;
+    readonly chainVersion: number;
+  },
+): boolean {
+  if (!stored) return true;
+  return (
+    stored.status !== "removed" &&
+    stored.deviceId === next.deviceId &&
+    stored.chainVersion <= next.chainVersion
+  );
+}
+
 /**
  * Stores the enrollment for a user on this install, replacing an earlier one.
  * `assertCurrent` runs inside the write transaction, so an enrollment computed
@@ -136,6 +176,18 @@ export async function saveUserDeviceEnrollment(
     await ensureSqlTables(locked, userDeviceEnrollmentTables);
     await getClientSQLitePersistenceRuntime(locked).transaction(async (tx) => {
       assertCurrent();
+      const [existing] = await tx
+        .select({
+          chainVersion: userDeviceEnrollments.chainVersion,
+          deviceId: userDeviceEnrollments.deviceId,
+          status: userDeviceEnrollments.status,
+        })
+        .from(userDeviceEnrollments)
+        .where(scopeFilter(scope))
+        .limit(1);
+      if (!mayReplaceUserDeviceEnrollment(existing ?? null, values)) {
+        throw new UserDeviceEnrollmentConflictError();
+      }
       await tx
         .insert(userDeviceEnrollments)
         .values(values)
@@ -179,7 +231,7 @@ export async function saveUserDeviceEnrollment(
  */
 export async function eraseRemovedUserDeviceEnrollment(
   execSql: ExecSql,
-  scope: EnrollmentScope,
+  scope: EnrollmentScope & { readonly deviceId: string },
   assertCurrent: () => void,
 ): Promise<void> {
   await runSerializedSqlMutation(execSql, async (locked) => {
@@ -197,11 +249,8 @@ export async function eraseRemovedUserDeviceEnrollment(
         })
         .where(
           and(
-            eq(
-              userDeviceEnrollments.identityTrustDomain,
-              scope.identityTrustDomain,
-            ),
-            eq(userDeviceEnrollments.userId, scope.userId),
+            scopeFilter(scope),
+            eq(userDeviceEnrollments.deviceId, scope.deviceId),
           ),
         )
         .run();

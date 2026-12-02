@@ -3,15 +3,19 @@ import {
   generateSigningSeedAndKeyPair,
   KeyingVerificationError,
 } from "@tearleads/crypto";
-import { saveUserDeviceEnrollment } from "../../data/trustedUserIdentity";
-import { enrollUserDevice } from "./deviceEnrollment";
-
 import {
   ChainServer,
   createUser,
   failure,
   identityTrustDomain,
-} from "./deviceEnrollment.testFixtures";
+} from "../../../test/helpers/client/deviceEnrollmentFixtures";
+import {
+  eraseRemovedUserDeviceEnrollment,
+  mayReplaceUserDeviceEnrollment,
+  saveUserDeviceEnrollment,
+  UserDeviceEnrollmentConflictError,
+} from "../../data/trustedUserIdentity";
+import { enrollUserDevice } from "./deviceEnrollment";
 
 test("a chain served under another root identity is refused", async () => {
   const user = await createUser();
@@ -144,6 +148,108 @@ test("a device id the chain names under other keys is refused", async () => {
     );
     const refused = await laptop.enroll().catch((error: unknown) => error);
     expect(refused).toHaveProperty("code", "signer_mismatch");
+  } finally {
+    user.close();
+  }
+});
+
+test("two sign-ins sharing one database enroll one device", async () => {
+  const user = await createUser();
+  try {
+    const tab = await user.install("two-tabs");
+    // Both read an empty table and generate their own keys; the second to
+    // store finds the first's row and carries on with those keys.
+    const outcomes = await Promise.all([tab.enroll(), tab.enroll()]);
+
+    expect(outcomes.map((outcome) => outcome.status)).toEqual([
+      "enrolled",
+      "enrolled",
+    ]);
+    const stored = await tab.stored();
+    expect(user.server.progress?.devices.map((d) => d.deviceId)).toEqual([
+      stored?.deviceId ?? "",
+    ]);
+    expect(stored?.status).toBe("enrolled");
+  } finally {
+    user.close();
+  }
+});
+
+test("a stored enrollment only moves forward", () => {
+  const stored = { status: "enrolled", deviceId: "a", chainVersion: 3 };
+  const next = { deviceId: "a", chainVersion: 3 };
+
+  expect(mayReplaceUserDeviceEnrollment(null, next)).toBe(true);
+  expect(mayReplaceUserDeviceEnrollment(stored, next)).toBe(true);
+  expect(
+    mayReplaceUserDeviceEnrollment(stored, { ...next, chainVersion: 4 }),
+  ).toBe(true);
+  // Never another device's keys, an older checkpoint, or a removal undone.
+  expect(
+    mayReplaceUserDeviceEnrollment(stored, { ...next, deviceId: "b" }),
+  ).toBe(false);
+  expect(
+    mayReplaceUserDeviceEnrollment(stored, { ...next, chainVersion: 2 }),
+  ).toBe(false);
+  expect(
+    mayReplaceUserDeviceEnrollment({ ...stored, status: "removed" }, next),
+  ).toBe(false);
+});
+
+test("a removed enrollment cannot be written over", async () => {
+  const user = await createUser();
+  try {
+    const laptop = await user.install("resurrect");
+    await laptop.enroll();
+    const stored = await laptop.stored();
+    if (!stored) throw new Error("missing enrollment");
+    const scope = { identityTrustDomain, userId: user.identity.userId };
+    await eraseRemovedUserDeviceEnrollment(
+      laptop.input.execSql,
+      { ...scope, deviceId: stored.deviceId },
+      () => {},
+    );
+    const refused = await saveUserDeviceEnrollment(
+      laptop.input.execSql,
+      scope,
+      stored,
+      () => {},
+    ).catch((error: unknown) => error);
+    expect(refused).toBeInstanceOf(UserDeviceEnrollmentConflictError);
+    expect((await laptop.stored())?.status).toBe("removed");
+    expect(await laptop.enroll()).toMatchObject({ status: "removed" });
+  } finally {
+    user.close();
+  }
+});
+
+test("a refused commit and an inconsistent page end as unavailable", async () => {
+  const user = await createUser();
+  try {
+    const laptop = await user.install("refused");
+    const refusedCommit = await enrollUserDevice({
+      ...laptop.input,
+      api: {
+        ...user.server.api,
+        commitUserDeviceStateResult: async () => failure(403),
+      },
+    });
+    expect(refusedCommit).toMatchObject({ status: "unavailable" });
+    expect((await laptop.enroll()).status).toBe("enrolled");
+
+    const [link] = user.server.bundles.map((bundle) => bundle.link);
+    if (!link) throw new Error("missing link");
+    const headless = await enrollUserDevice({
+      ...laptop.input,
+      api: {
+        ...user.server.api,
+        getUserDeviceChainResult: async () => ({
+          ok: true,
+          data: { head: null, links: [link] },
+        }),
+      },
+    });
+    expect(headless).toMatchObject({ status: "unavailable" });
   } finally {
     user.close();
   }

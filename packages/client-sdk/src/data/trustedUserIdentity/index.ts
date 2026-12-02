@@ -16,7 +16,9 @@ export type {
 export {
   eraseRemovedUserDeviceEnrollment,
   loadUserDeviceEnrollment,
+  mayReplaceUserDeviceEnrollment,
   saveUserDeviceEnrollment,
   type UserDeviceEnrollment,
+  UserDeviceEnrollmentConflictError,
 } from "./userDeviceEnrollmentStore";
 export { validateUserIdentityKeys } from "./validation";

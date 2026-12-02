@@ -10,11 +10,11 @@ import {
   createMockRequestFailure,
   createTestExecSql,
 } from "@tearleads/test-utils";
-import { loadUserDeviceEnrollment } from "../../data/trustedUserIdentity";
 import {
   type DeviceEnrollmentInput,
   enrollUserDevice,
-} from "./deviceEnrollment";
+} from "../../../src/client/session/deviceEnrollment";
+import { loadUserDeviceEnrollment } from "../../../src/data/trustedUserIdentity";
 
 export const identityTrustDomain = "https://api.example.test";
 
