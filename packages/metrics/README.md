@@ -1,6 +1,6 @@
 # metrics
 
-The static engineering and performance metrics site at
+The static engineering, performance, and API surface metrics site at
 [metrics.tearleads.com](https://metrics.tearleads.com)
 (`metrics-staging.tearleads.com` on staging).
 
@@ -23,14 +23,34 @@ The static engineering and performance metrics site at
   cleanup-pass deltas.
 - **Cleanup passes**: the same file records the size before and after each
   [cleanup pass](#cleanup-passes).
+- **API surface**: read from `packages/metrics/data/apiSurface.json`, which
+  `bun run metrics:lines` (or `bun run metrics:api` alone) updates
+  incrementally from the same first-parent commit days. Each pending day is
+  checked out in a temporary worktree, installed from its own lockfile with
+  `bun install --frozen-lockfile --ignore-scripts` (skipped while the lockfile
+  is unchanged), and probed by
+  [`scripts/probeApiRoutes.ts`](scripts/probeApiRoutes.ts), which imports that
+  day's Hono app (`routeApp` from `packages/api/src/routeApp.ts`, or `app` from
+  `packages/api/src/index.ts` before April 2026) and prints its route table.
+  An endpoint is one `METHOD /path` pair, with `:param` written as `{param}`
+  and `ALL` middleware dropped. Reading the live route table counts every era
+  the same way: `docs/openapi.json` covers every route only from August 2026,
+  and matches the probe on every day since except when an endpoint shipped
+  before its spec entry. The file stores each day's endpoint count with the
+  endpoints added and removed since the day before; loading it replays those
+  changes and rejects any day whose count disagrees. When a recorded day no
+  longer matches HEAD's last commit for that date, it and every later day are
+  measured again, since each day's changes depend on the day before.
 
 ## Commands
 
 ```sh
 bun run build:metrics                     # build dist/ and brand icons
 bun run --cwd packages/metrics dev        # build and preview on :4174
-bun run metrics:lines                     # append new commit days and cleanup passes
-bun run metrics:lines --full              # recompute all commit days and cleanup passes
+bun run metrics:lines                     # append new commit days, cleanup passes, and API surface
+bun run metrics:lines --full              # recompute all commit days, cleanup passes, and API surface
+bun run metrics:api                       # append new API surface days only
+bun run metrics:api --full                # re-probe every commit day's API routes
 bun run metrics:lines --pr <n> --agent "<agent>" --effort "<effort>"
 bun run --filter=metrics test             # validate data, logic, and SEO output
 ```
@@ -56,12 +76,14 @@ When a pass's pull requests have merged:
    agents' unrecorded passes are not misattributed) and check that its list
    includes every merged pass. Historical passes without attribution stay as-is
    and do not need backfilling.
-2. Ship `packages/metrics/data/codebaseLines.json` through `ship-pr` as
-   `chore(metrics): record cleanup passes`.
+2. Ship `packages/metrics/data/codebaseLines.json`, and
+   `packages/metrics/data/apiSurface.json` when the same run changed it,
+   through `ship-pr` as `chore(metrics): record cleanup passes`.
 3. Once that merges, publish from the updated `main` with
    `scripts/deploy/deployProductionMetrics.sh --skip-terraform`, plus
    `scripts/deploy/deployStagingMetrics.sh --skip-terraform` while staging
-   runs, and check the live Codebase Lines tab shows the passes.
+   runs, and check the live Codebase Lines tab shows the passes and the API
+   Surface tab shows the latest commit day.
 
 ## Deployment
 

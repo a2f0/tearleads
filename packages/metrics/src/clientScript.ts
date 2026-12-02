@@ -243,8 +243,8 @@ function codebaseFilterAndHashWiring(): string {
   const openHash = () => {
     const route = resolveHashRoute(location.hash, checkpointKeys);
     if (!route) return;
-    if (route.section === "codebase") {
-      document.getElementById("tab-codebase").checked = true;
+    if (route.section === "codebase" || route.section === "api") {
+      document.getElementById("tab-" + route.section).checked = true;
       return;
     }
     document.getElementById("tab-epochs").checked = true;

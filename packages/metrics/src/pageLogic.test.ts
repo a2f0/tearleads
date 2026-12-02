@@ -97,6 +97,9 @@ describe("pageLogic state machine & pure helpers", () => {
     expect(resolveHashRoute("#codebase", ["e4/000-baseline"])).toEqual({
       section: "codebase",
     });
+    expect(resolveHashRoute("#api", ["e4/000-baseline"])).toEqual({
+      section: "api",
+    });
     expect(resolveHashRoute("#e4/000-baseline", ["e4/000-baseline"])).toEqual({
       section: "epochs",
       checkpointKey: "e4/000-baseline",

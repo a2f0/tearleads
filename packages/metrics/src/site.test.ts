@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { loadApiSurfaceHistory } from "./apiSurface";
 import { buildClientScript } from "./clientScript";
 import {
   CODEBASE_LINES_SCHEMA_VERSION,
@@ -19,14 +20,21 @@ import {
 const srcDir = dirname(fileURLToPath(import.meta.url));
 const resultsDir = resolve(srcDir, "..", "..", "performance", "results");
 const codebaseLinesPath = resolve(srcDir, "..", "data", "codebaseLines.json");
+const apiSurfacePath = resolve(srcDir, "..", "data", "apiSurface.json");
 
 describe("renderSite", () => {
   test("renders production metadata, sitemap, and cache headers without noindex", async () => {
-    const [epochs, codebase] = await Promise.all([
+    const [epochs, codebase, apiSurface] = await Promise.all([
       loadEpochLedger(resultsDir),
       loadCodebaseLinesHistory(codebaseLinesPath),
+      loadApiSurfaceHistory(apiSurfacePath),
     ]);
-    const files = renderSite({ epochs, codebase, environment: "production" });
+    const files = renderSite({
+      epochs,
+      codebase,
+      apiSurface,
+      environment: "production",
+    });
 
     const html = files.get("index.html") ?? "";
     expect(html).toContain(
@@ -43,6 +51,14 @@ describe("renderSite", () => {
     expect(html).toContain('id="codebase-data"');
     expect(html).toContain('id="cb-cleanup-passes"');
     expect(html).toContain("https://github.com/a2f0/tearleads/pull/2080");
+    const latestApiDay = apiSurface.days.at(-1);
+    expect(html).toContain('id="tab-api"');
+    expect(html).toContain(
+      `<label for="tab-api" class="primary-tab">API Surface (${latestApiDay?.endpoints} endpoints)</label>`,
+    );
+    expect(html).toContain('id="api-chart-endpoints"');
+    expect(html).toContain('id="api-changes"');
+    expect(html).toContain(`${latestApiDay?.endpoints} API endpoints as of`);
 
     const sitemap = files.get("sitemap.xml") ?? "";
     expect(sitemap).toContain(`<loc>${PRODUCTION_ORIGIN}/</loc>`);
@@ -58,11 +74,17 @@ describe("renderSite", () => {
   });
 
   test("renders staging with noindex meta, X-Robots-Tag header, and no canonical or sitemap", async () => {
-    const [epochs, codebase] = await Promise.all([
+    const [epochs, codebase, apiSurface] = await Promise.all([
       loadEpochLedger(resultsDir),
       loadCodebaseLinesHistory(codebaseLinesPath),
+      loadApiSurfaceHistory(apiSurfacePath),
     ]);
-    const files = renderSite({ epochs, codebase, environment: "staging" });
+    const files = renderSite({
+      epochs,
+      codebase,
+      apiSurface,
+      environment: "staging",
+    });
 
     const html = files.get("index.html") ?? "";
     expect(html).toContain('<meta name="robots" content="noindex, nofollow">');

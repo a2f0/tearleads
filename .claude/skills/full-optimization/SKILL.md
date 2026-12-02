@@ -280,7 +280,8 @@ After the last optimization PR merges:
    authorized:
    - While `HEAD` points to a merged `main` commit (never an unmerged branch
      SHA), run `bun run agent:run --label metrics-lines -- bun run metrics:lines`
-     to update `packages/metrics/data/codebaseLines.json` (pass `--pr <number>`
+     to update `packages/metrics/data/codebaseLines.json` and the API surface
+     history in `packages/metrics/data/apiSurface.json` (pass `--pr <number>`
      with `--agent '<agent>' --effort '<effort>'` only for cleanup passes this
      pass completed), then run
      `bun run agent:run --label metrics-build -- bun run build:metrics` and
@@ -492,5 +493,6 @@ After the last optimization PR merges:
    `packages/performance/results/` directly and tests descriptor parity against
    `packages/performance/src/epoch/`. Run `bun run metrics:lines` while `HEAD`
    points to a merged `main` commit (before creating closeout branch commits)
-   so `codebaseLines.json` never records a pre-squash branch SHA, then deploy
-   `metrics.tearleads.com` after the closeout PR merges onto `main`.
+   so `codebaseLines.json` and `apiSurface.json` never record a pre-squash
+   branch SHA, then deploy `metrics.tearleads.com` after the closeout PR merges
+   onto `main`.

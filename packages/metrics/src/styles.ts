@@ -44,9 +44,10 @@ main{max-width:1180px;margin:0 auto;padding:28px 20px 56px}
 .primary-tab:hover{color:var(--ink);background:var(--hover)}
 #tab-epochs:checked~.shell .section-epochs{display:block}
 #tab-codebase:checked~.shell .section-codebase{display:block}
-#tab-epochs:checked~.shell label[for="tab-epochs"],#tab-codebase:checked~.shell label[for="tab-codebase"]{background:var(--accent);color:#fff;border-color:var(--accent)}
-#tab-epochs:focus-visible~.shell label[for="tab-epochs"],#tab-codebase:focus-visible~.shell label[for="tab-codebase"]{outline:2px solid var(--ink);outline-offset:2px}
-.section-epochs,.section-codebase,.scope-pane{display:none}
+#tab-api:checked~.shell .section-api{display:block}
+#tab-epochs:checked~.shell label[for="tab-epochs"],#tab-codebase:checked~.shell label[for="tab-codebase"],#tab-api:checked~.shell label[for="tab-api"]{background:var(--accent);color:#fff;border-color:var(--accent)}
+#tab-epochs:focus-visible~.shell label[for="tab-epochs"],#tab-codebase:focus-visible~.shell label[for="tab-codebase"],#tab-api:focus-visible~.shell label[for="tab-api"]{outline:2px solid var(--ink);outline-offset:2px}
+.section-epochs,.section-codebase,.section-api,.scope-pane{display:none}
 ${scopeRules(scopes)}
 .scope-bar{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:16px}
 .scope-tab{display:flex;flex-direction:column;gap:1px;padding:7px 12px;border:1px solid var(--line);border-radius:8px;background:var(--surface);color:var(--ink);cursor:pointer;font-size:13px;font-weight:600}
@@ -70,6 +71,11 @@ ${scopeRules(scopes)}
 .panel-head h3{margin:0;font-size:15px;font-weight:650}
 .muted{margin:2px 0 0;color:var(--ink-2);font-size:12.5px}
 .scroll-box{overflow-x:auto}
+.scroll-box-tall{max-height:560px;overflow-y:auto}
+.scroll-box-tall thead th{position:sticky;top:0;background:var(--surface);z-index:1}
+.data-table td.api-change-list{white-space:normal}
+.api-change{display:flex;gap:6px;font-size:12px;line-height:1.5}
+.api-change-sign{font-family:${FONT_MONO};color:var(--ink-3);width:1ch;flex:none}
 .heatmap{border-collapse:separate;border-spacing:3px;width:max-content;font-size:12px}
 .hm-corner{text-align:left;padding:0 10px 6px 0;color:var(--ink-3);font-weight:600;position:sticky;left:0;background:var(--surface);z-index:2}
 .hm-col-head{padding:0 1px 6px;vertical-align:bottom}
