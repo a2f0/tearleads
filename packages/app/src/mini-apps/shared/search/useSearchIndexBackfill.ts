@@ -1,13 +1,10 @@
-import {
-  type DocumentSearchBackfillProgress,
-  subscribeToPersistedDocuments,
+import type {
+  DocumentIndexState,
+  DocumentSearchBackfillProgress,
 } from "@tearleads/client-sdk";
-import { useEffect, useReducer, useState } from "react";
-import {
-  useTearleads,
-  useTearleadsRuntime,
-} from "../../../providers/sdk/TearleadsProvider";
-import { createIncrementalIndexSyncRunner } from "./createIncrementalIndexSyncRunner";
+import { useEffect, useState } from "react";
+import { useTearleadsExternalValue } from "../../../providers/sdk/useTearleadsSubscription";
+import { useDocumentIndexes } from "../../../stores/device-first/useDocumentIndex";
 import {
   INITIAL_SEARCH_BACKFILL_PROGRESS_THROTTLE_STATE,
   type SearchBackfillProgressThrottleEffect,
@@ -15,11 +12,6 @@ import {
   type SearchBackfillProgressThrottleState,
   transitionSearchBackfillProgressThrottle,
 } from "./searchBackfillThrottleMachine";
-import {
-  INITIAL_SEARCH_BACKFILL_STATE,
-  type SearchBackfillState,
-  transitionSearchBackfillState,
-} from "./searchQueryMachine";
 
 const BACKFILL_PROGRESS_REFRESH_INTERVAL_MS = 500;
 
@@ -87,75 +79,56 @@ function createBackfillProgressRefresher(params: {
 }
 
 /**
- * Lazily ensure and incrementally sync the encrypted FTS5 search index for the
- * active database scope, and bump `refreshRevision` whenever initial backfill,
- * live document writes, or cross-tab focus updates commit searchable changes.
- * Also bumps `progressRefreshRevision` (throttled) as initial backfill indexes
- * batches so active queries show newly indexed matches before backfill ends.
+ * The local search index for the active scope, which the SDK keeps current in
+ * the background: its indexing state, `refreshRevision`, which advances when
+ * queries should run again, and `progressRefreshRevision`, bumped (throttled)
+ * while an initial pass indexes batches so active queries show newly indexed
+ * matches before it finishes.
  */
 export function useSearchIndexBackfill(): {
-  readonly backfillState: SearchBackfillState;
+  readonly backfillState: DocumentIndexState;
   readonly progressRefreshRevision: number;
   readonly refreshRevision: number;
 } {
-  const appData = useTearleadsRuntime();
-  const tearleads = useTearleads();
-  const scopeKey = appData.state.domainScope;
-  const [refreshRevision, setRefreshRevision] = useState(0);
+  const documentIndexes = useDocumentIndexes();
+  const { revision: refreshRevision, state: backfillState } =
+    useTearleadsExternalValue(
+      documentIndexes.subscribe,
+      () => documentIndexes.getSnapshot().search,
+    );
   const [progressRefreshRevision, setProgressRefreshRevision] = useState(0);
-  const [backfillState, dispatchBackfill] = useReducer(
-    transitionSearchBackfillState,
-    INITIAL_SEARCH_BACKFILL_STATE,
-  );
 
+  // Throttle from the index's own notifications, not from rendered state, so
+  // every progress report reaches the throttle when it happens.
   useEffect(() => {
-    dispatchBackfill({ type: "reset" });
-    if (appData.infra.dbStatus !== "ready") {
-      return;
-    }
-
     let active = true;
-    const controller = new AbortController();
     const progressRefresher = createBackfillProgressRefresher({
       bumpProgressRefresh: () =>
         setProgressRefreshRevision((value) => value + 1),
       intervalMs: BACKFILL_PROGRESS_REFRESH_INTERVAL_MS,
       isActive: () => active,
     });
-    const runner =
-      createIncrementalIndexSyncRunner<DocumentSearchBackfillProgress>({
-        bumpRefresh: () => setRefreshRevision((value) => value + 1),
-        dispatchBackfill,
-        ensureIndex: (options) =>
-          tearleads.containerContents.ensureDocumentSearchIndex(options),
-        errorLogMessage: "Search: failed to backfill document index.",
-        logError: (message, error) => appData.util.logError(message, error),
-        onBeforeRun: () => progressRefresher.reset(),
-        onDispose: () => progressRefresher.reset(),
-        onProgress: (progress) => progressRefresher.notifyProgress(progress),
-        onRunSettled: () => progressRefresher.reset(),
-        signal: controller.signal,
-      });
-
-    runner.schedule({ forceRefresh: false, reportProgress: true });
-
-    const unsubscribe = subscribeToPersistedDocuments(scopeKey, () => {
-      runner.schedule({ forceRefresh: true, reportProgress: false });
-    });
-
-    const handleWindowFocus = () => {
-      runner.schedule({ forceRefresh: true, reportProgress: false });
+    let observed: DocumentIndexState | null = null;
+    const observe = () => {
+      const { state } = documentIndexes.getSnapshot().search;
+      if (state === observed) {
+        return;
+      }
+      observed = state;
+      if (state.status === "indexing") {
+        progressRefresher.notifyProgress(state);
+      } else {
+        progressRefresher.reset();
+      }
     };
-    window.addEventListener("focus", handleWindowFocus);
-
+    const unsubscribe = documentIndexes.subscribe(observe);
+    observe();
     return () => {
       active = false;
-      runner.dispose();
       unsubscribe();
-      window.removeEventListener("focus", handleWindowFocus);
-      controller.abort();
+      progressRefresher.reset();
     };
-  }, [appData.infra.dbStatus, appData.util.logError, scopeKey, tearleads]);
+  }, [documentIndexes]);
 
   return { backfillState, progressRefreshRevision, refreshRevision };
 }

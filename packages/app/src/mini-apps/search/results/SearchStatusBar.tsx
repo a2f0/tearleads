@@ -1,11 +1,9 @@
+import type { DocumentIndexState } from "@tearleads/client-sdk";
 import { useWindowStatusBar } from "@tearleads/windowing";
 import { useMemo } from "react";
 import { MiniAppProgressBar } from "../../../components/mini-app/controls/MiniAppProgressBar";
 import { MiniAppStatus } from "../../../components/mini-app/MiniAppLayout";
-import type {
-  SearchBackfillState,
-  SearchQueryState,
-} from "../../shared/search/searchQueryMachine";
+import type { SearchQueryState } from "../../shared/search/searchQueryMachine";
 import {
   getSearchBackfillProgressLabel,
   getSearchUnhydratedNotice,
@@ -35,7 +33,7 @@ function SearchIndexingStatus(props: {
 }
 
 function SearchStatusBarContent(props: {
-  readonly backfillState: SearchBackfillState;
+  readonly backfillState: DocumentIndexState;
   readonly unhydratedDocumentCount: number;
 }) {
   const { backfillState, unhydratedDocumentCount } = props;
@@ -72,7 +70,7 @@ function SearchStatusBarContent(props: {
  * results pane or moves its centered empty state.
  */
 export function useSearchStatusBar(
-  backfillState: SearchBackfillState,
+  backfillState: DocumentIndexState,
   queryState: SearchQueryState,
 ): void {
   // Keyed on the count, not the query state, so typing does not re-render the

@@ -4,8 +4,8 @@ import type {
   DocumentSearchSortKey,
 } from "@tearleads/client-sdk";
 
-// The query and index-backfill state every document search host runs: which
-// window of matches is on screen, and how far local indexing has got. Scope
+// The query state every document search host runs: which window of matches is
+// on screen. Indexing state comes from the SDK's document indexes, and scope
 // (which folders a host searches) belongs to the host.
 
 export const DEFAULT_SEARCH_SORT: DocumentSearchSort = {
@@ -187,77 +187,6 @@ export function transitionSearchQueryState(
         unhydratedDocumentCount: state.unhydratedDocumentCount,
       };
     }
-  }
-}
-
-export type SearchBackfillState =
-  | { readonly status: "idle" }
-  | {
-      readonly indexedCount: number;
-      readonly status: "indexing";
-      readonly totalCount: number;
-    }
-  | {
-      readonly indexedCount: number;
-      readonly status: "ready";
-      readonly totalCount: number;
-    }
-  | {
-      readonly message: string;
-      readonly status: "error";
-    };
-
-export type SearchBackfillEvent =
-  | { readonly type: "reset" }
-  | {
-      readonly indexedCount: number;
-      readonly totalCount: number;
-      readonly type: "progress";
-    }
-  | {
-      readonly indexedCount: number;
-      readonly totalCount: number;
-      readonly type: "complete";
-    }
-  | {
-      readonly message: string;
-      readonly type: "fail";
-    };
-
-export const INITIAL_SEARCH_BACKFILL_STATE: SearchBackfillState = {
-  status: "idle",
-};
-
-export function transitionSearchBackfillState(
-  _state: SearchBackfillState,
-  event: SearchBackfillEvent,
-): SearchBackfillState {
-  switch (event.type) {
-    case "reset":
-      return INITIAL_SEARCH_BACKFILL_STATE;
-    case "progress":
-      return event.indexedCount >= event.totalCount
-        ? {
-            indexedCount: event.indexedCount,
-            status: "ready",
-            totalCount: event.totalCount,
-          }
-        : {
-            indexedCount: event.indexedCount,
-            status: "indexing",
-            totalCount: event.totalCount,
-          };
-    case "complete":
-      return {
-        indexedCount: event.indexedCount,
-        status: "ready",
-        totalCount: event.totalCount,
-      };
-    case "fail":
-      return {
-        message: event.message,
-        status: "error",
-      };
   }
 }
 

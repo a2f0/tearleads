@@ -1,5 +1,6 @@
 import type {
   ContainerNode,
+  DocumentIndexState,
   DocumentSearchResultRow,
   DocumentSearchSort,
   DocumentSearchSortKey,
@@ -13,10 +14,7 @@ import { useTearleadsRuntime } from "../../../providers/sdk/TearleadsProvider";
 import { useDomainDocumentQueries } from "../../../providers/sdk/useDomainDocumentQueries";
 import { useMiniAppBusActions } from "../../shared/bus/bus";
 import type { ContainerSelectOption } from "../../shared/containers/containerTreeModel";
-import type {
-  SearchBackfillState,
-  SearchQueryState,
-} from "../../shared/search/searchQueryMachine";
+import type { SearchQueryState } from "../../shared/search/searchQueryMachine";
 import { useDocumentSearchQuery } from "../../shared/search/useDocumentSearchQuery";
 import { useSearchIndexBackfill } from "../../shared/search/useSearchIndexBackfill";
 import { createRestoredSearchQueryState } from "../model/searchHistoryState";
@@ -24,7 +22,7 @@ import { useSearchHistoryPersistence } from "./useSearchHistorySync";
 import type { SearchScopeModel } from "./useSearchScopeState";
 
 export interface SearchModel {
-  readonly backfillState: SearchBackfillState;
+  readonly backfillState: DocumentIndexState;
   readonly currentFolderName: string | null;
   readonly documentAvatarSource: DocumentAvatarSource;
   readonly documentKindFilter: string;

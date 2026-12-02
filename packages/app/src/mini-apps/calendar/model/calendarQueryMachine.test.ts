@@ -1,10 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import type { CalendarItemRow, CalendarSourceRow } from "@tearleads/client-sdk";
 import {
-  INITIAL_CALENDAR_BACKFILL_STATE,
-  transitionCalendarBackfillState,
-} from "./calendarBackfillMachine";
-import {
   INITIAL_CALENDAR_QUERY_STATE,
   transitionCalendarQueryState,
 } from "./calendarQueryMachine";
@@ -50,51 +46,6 @@ const SAMPLE_ITEM: CalendarItemRow = {
   title: "Standup",
   updatedAt: "2026-06-01T00:00:00.000Z",
 };
-
-describe("calendarBackfillMachine", () => {
-  test("handles progress, ready shortcut when total <= indexed, fail, and reset", () => {
-    expect(
-      transitionCalendarBackfillState(INITIAL_CALENDAR_BACKFILL_STATE, {
-        type: "reset",
-      }),
-    ).toBe(INITIAL_CALENDAR_BACKFILL_STATE);
-
-    let backfill = transitionCalendarBackfillState(
-      INITIAL_CALENDAR_BACKFILL_STATE,
-      { indexedCount: 2, totalCount: 5, type: "progress" },
-    );
-    expect(backfill).toEqual({
-      indexedCount: 2,
-      status: "indexing",
-      totalCount: 5,
-    });
-
-    // When progress reaches or exceeds totalCount, transitions straight to ready.
-    expect(
-      transitionCalendarBackfillState(backfill, {
-        indexedCount: 5,
-        totalCount: 5,
-        type: "progress",
-      }),
-    ).toEqual({ indexedCount: 5, status: "ready" });
-
-    backfill = transitionCalendarBackfillState(backfill, {
-      message: "disk full",
-      type: "fail",
-    });
-    expect(backfill).toEqual({ message: "disk full", status: "error" });
-
-    backfill = transitionCalendarBackfillState(backfill, { type: "reset" });
-    expect(backfill).toEqual({ status: "idle" });
-
-    backfill = transitionCalendarBackfillState(backfill, {
-      indexedCount: 5,
-      totalCount: 5,
-      type: "complete",
-    });
-    expect(backfill).toEqual({ indexedCount: 5, status: "ready" });
-  });
-});
 
 describe("calendarQueryMachine", () => {
   test("rejects stale query completions by requestId and clears data on reset", () => {

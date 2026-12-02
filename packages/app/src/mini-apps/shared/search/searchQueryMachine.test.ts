@@ -2,11 +2,9 @@ import { describe, expect, test } from "bun:test";
 import type { DocumentSearchResultRow } from "@tearleads/client-sdk";
 import {
   getNextSearchSort,
-  INITIAL_SEARCH_BACKFILL_STATE,
   INITIAL_SEARCH_QUERY_STATE,
   isSearchQueryWindowCovered,
   readDisplayedSearchResults,
-  transitionSearchBackfillState,
   transitionSearchQueryState,
 } from "./searchQueryMachine";
 
@@ -113,38 +111,6 @@ describe("searchQueryMachine", () => {
     expect(cleared).toEqual({
       status: "idle",
       unhydratedDocumentCount: 2,
-    });
-  });
-
-  test("tracks backfill indexing progress and completion", () => {
-    const indexing = transitionSearchBackfillState(
-      INITIAL_SEARCH_BACKFILL_STATE,
-      { indexedCount: 5, totalCount: 20, type: "progress" },
-    );
-    expect(indexing).toEqual({
-      indexedCount: 5,
-      status: "indexing",
-      totalCount: 20,
-    });
-
-    const autoReady = transitionSearchBackfillState(indexing, {
-      indexedCount: 20,
-      totalCount: 20,
-      type: "progress",
-    });
-    expect(autoReady).toEqual({
-      indexedCount: 20,
-      status: "ready",
-      totalCount: 20,
-    });
-
-    const failed = transitionSearchBackfillState(indexing, {
-      message: "SQLite busy",
-      type: "fail",
-    });
-    expect(failed).toEqual({
-      message: "SQLite busy",
-      status: "error",
     });
   });
 

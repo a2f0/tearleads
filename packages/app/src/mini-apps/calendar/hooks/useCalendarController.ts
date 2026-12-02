@@ -13,6 +13,7 @@ import {
   useState,
 } from "react";
 import { useTearleadsRuntime } from "../../../providers/sdk/TearleadsProvider";
+import { useDocumentIndex } from "../../../stores/device-first/useDocumentIndex";
 import { useMiniAppBusActions } from "../../shared/bus/bus";
 import {
   buildSortedContainerSelectOptions,
@@ -44,7 +45,6 @@ import {
 } from "../model/calendarViewModel";
 import { useCalendarSearch } from "../search/useCalendarSearch";
 import type { CalendarAgendaInfiniteBinding } from "./useCalendarAgendaScroll";
-import { useCalendarIndexBackfill } from "./useCalendarIndexBackfill";
 import {
   useCalendarAgendaReducer,
   useCalendarNavigationActions,
@@ -368,7 +368,8 @@ export function useCalendarController() {
   const appData = useTearleadsRuntime();
   const openDocumentInExplorer = useCalendarOpenInExplorer();
   const folders = useVisibleSearchFolders();
-  const { backfillState, refreshRevision } = useCalendarIndexBackfill();
+  const { revision: refreshRevision, state: backfillState } =
+    useDocumentIndex("calendar");
   const [retryNonce, setRetryNonce] = useState(0);
   const bumpRetryNonce = useCallback(() => setRetryNonce((n) => n + 1), []);
   const identityScope =

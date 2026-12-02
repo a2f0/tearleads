@@ -18,6 +18,10 @@ import {
   render,
   waitFor,
 } from "@testing-library/react";
+import {
+  createFakeDocumentIndexes,
+  type FakeDocumentIndexes,
+} from "../../../test/helpers/fakeDocumentIndexes";
 import { createMiniApps } from "../../../test/helpers/miniAppBusFixtures";
 import { AppNavigationProvider } from "../../navigation/AppNavigationProvider";
 import * as DatabaseProvider from "../../providers/db/DatabaseProvider";
@@ -89,18 +93,7 @@ afterEach(() => {
 });
 
 function setupSearchMocks(options: {
-  readonly ensureDocumentSearchIndex: (args: {
-    readonly onProgress?: (progress: {
-      indexedCount: number;
-      totalCount: number;
-    }) => void;
-    readonly signal?: AbortSignal;
-  }) => Promise<{
-    aborted: boolean;
-    indexedCount: number;
-    indexedThisRun: number;
-    totalCount: number;
-  }>;
+  readonly documentIndexes: FakeDocumentIndexes;
   readonly searchDocuments: (
     input: DocumentSearchInput,
   ) => Promise<DocumentSearchResult>;
@@ -136,10 +129,14 @@ function setupSearchMocks(options: {
     spyOn(TearleadsProvider, "useTearleads").mockReturnValue({
       containerContents: {
         documentQueries: () => ({}),
-        ensureDocumentSearchIndex: options.ensureDocumentSearchIndex,
         searchDocuments: options.searchDocuments,
       },
-      deviceFirst: { open: () => ({ containerStore }) },
+      deviceFirst: {
+        open: () => ({
+          containerStore,
+          documentIndexes: options.documentIndexes,
+        }),
+      },
       documents: { getDocumentAttachmentBytes: async () => null },
     } as unknown as ReturnType<typeof TearleadsProvider.useTearleads>),
   );
@@ -183,25 +180,20 @@ function renderSearch() {
   );
 }
 
+function indexing(indexedCount: number) {
+  return { indexedCount, status: "indexing", totalCount: 100 } as const;
+}
+
 describe("Search indexing status placement and live querying", () => {
   test("shows indexing and sync indicators in the status bar and streams matches while indexing", async () => {
-    const backfillDeferred = createDeferred<{
-      aborted: boolean;
-      indexedCount: number;
-      indexedThisRun: number;
-      totalCount: number;
-    }>();
-    let emitProgress:
-      | ((progress: { indexedCount: number; totalCount: number }) => void)
-      | undefined;
+    const documentIndexes = createFakeDocumentIndexes({
+      search: { status: "idle" },
+    });
     let indexedBatchReady = false;
     let unhydratedCount = 2;
 
     setupSearchMocks({
-      ensureDocumentSearchIndex: ({ onProgress }) => {
-        emitProgress = onProgress;
-        return backfillDeferred.promise;
-      },
+      documentIndexes,
       searchDocuments: async (input) => {
         if (input.query.trim().length === 0) {
           return {
@@ -226,7 +218,7 @@ describe("Search indexing status placement and live querying", () => {
 
     const view = renderSearch();
     await waitFor(() => {
-      expect(emitProgress).toBeDefined();
+      expect(documentIndexes.retainCount()).toBeGreaterThan(0);
     });
     // The bar is claimed before any indexing status exists, so the status
     // arriving later never adds a row below the results pane.
@@ -238,7 +230,7 @@ describe("Search indexing status placement and live querying", () => {
     expect(panel?.lastElementChild).toBe(statePanel);
 
     act(() => {
-      emitProgress?.({ indexedCount: 0, totalCount: 100 });
+      documentIndexes.publish("search", indexing(0));
     });
 
     expect(getStatusBar(view.container)).toBe(statusBar);
@@ -274,7 +266,7 @@ describe("Search indexing status placement and live querying", () => {
     // As the next batch lands mid-indexing, results appear while the status stays in the bar.
     indexedBatchReady = true;
     act(() => {
-      emitProgress?.({ indexedCount: 16, totalCount: 100 });
+      documentIndexes.publish("search", indexing(16));
     });
     await waitFor(() => {
       expect(
@@ -292,13 +284,12 @@ describe("Search indexing status placement and live querying", () => {
     // but stays claimed, so the results pane keeps its height.
     unhydratedCount = 0;
     await act(async () => {
-      emitProgress?.({ indexedCount: 100, totalCount: 100 });
-      backfillDeferred.resolve({
-        aborted: false,
-        indexedCount: 100,
-        indexedThisRun: 100,
-        totalCount: 100,
-      });
+      documentIndexes.publish("search", indexing(100));
+      documentIndexes.publish(
+        "search",
+        { indexedCount: 100, status: "ready", totalCount: 100 },
+        { advance: true },
+      );
       await Promise.resolve();
     });
     await waitFor(() => {
@@ -311,15 +302,12 @@ describe("Search indexing status placement and live querying", () => {
   });
 
   test("keeps error alerts at the top directly under the search toolbar", async () => {
-    const backfillDeferred = createDeferred<{
-      aborted: boolean;
-      indexedCount: number;
-      indexedThisRun: number;
-      totalCount: number;
-    }>();
+    const documentIndexes = createFakeDocumentIndexes({
+      search: { status: "idle" },
+    });
 
     setupSearchMocks({
-      ensureDocumentSearchIndex: () => backfillDeferred.promise,
+      documentIndexes,
       searchDocuments: async () => ({
         rows: [],
         totalCount: 0,
@@ -329,7 +317,10 @@ describe("Search indexing status placement and live querying", () => {
 
     const view = renderSearch();
     await act(async () => {
-      backfillDeferred.reject(new Error("index corrupted"));
+      documentIndexes.publish("search", {
+        message: "index corrupted",
+        status: "error",
+      });
       await Promise.resolve();
     });
 
@@ -345,15 +336,9 @@ describe("Search indexing status placement and live querying", () => {
   });
 
   test("defers intermediate progress refreshes while an active search is still in flight", async () => {
-    const backfillDeferred = createDeferred<{
-      aborted: boolean;
-      indexedCount: number;
-      indexedThisRun: number;
-      totalCount: number;
-    }>();
-    let emitProgress:
-      | ((progress: { indexedCount: number; totalCount: number }) => void)
-      | undefined;
+    const documentIndexes = createFakeDocumentIndexes({
+      search: { status: "idle" },
+    });
     const pendingSearches: Array<
       ReturnType<typeof createDeferred<DocumentSearchResult>>
     > = [];
@@ -361,10 +346,7 @@ describe("Search indexing status placement and live querying", () => {
     activeSpies.push(spyOn(Date, "now").mockImplementation(() => nowMs));
 
     setupSearchMocks({
-      ensureDocumentSearchIndex: ({ onProgress }) => {
-        emitProgress = onProgress;
-        return backfillDeferred.promise;
-      },
+      documentIndexes,
       searchDocuments: (input) => {
         if (input.query.trim().length === 0) {
           return Promise.resolve({
@@ -381,10 +363,10 @@ describe("Search indexing status placement and live querying", () => {
 
     const view = renderSearch();
     await waitFor(() => {
-      expect(emitProgress).toBeDefined();
+      expect(documentIndexes.retainCount()).toBeGreaterThan(0);
     });
     act(() => {
-      emitProgress?.({ indexedCount: 0, totalCount: 100 });
+      documentIndexes.publish("search", indexing(0));
     });
 
     fireEvent.change(view.getByRole("searchbox"), {
@@ -398,9 +380,9 @@ describe("Search indexing status placement and live querying", () => {
     // still in flight must not pile up extra SQL queries.
     act(() => {
       nowMs = 31_000;
-      emitProgress?.({ indexedCount: 16, totalCount: 100 });
+      documentIndexes.publish("search", indexing(16));
       nowMs = 32_000;
-      emitProgress?.({ indexedCount: 32, totalCount: 100 });
+      documentIndexes.publish("search", indexing(32));
     });
     expect(pendingSearches.length).toBe(1);
 

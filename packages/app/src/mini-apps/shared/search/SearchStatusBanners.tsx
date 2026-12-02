@@ -1,11 +1,9 @@
+import type { DocumentIndexState } from "@tearleads/client-sdk";
 import { MiniAppStatus } from "../../../components/mini-app/MiniAppLayout";
-import type {
-  SearchBackfillState,
-  SearchQueryState,
-} from "./searchQueryMachine";
+import type { SearchQueryState } from "./searchQueryMachine";
 
 export function SearchErrorBanners(props: {
-  readonly backfillState: SearchBackfillState;
+  readonly backfillState: DocumentIndexState;
   readonly queryState: SearchQueryState;
 }) {
   const { backfillState, queryState } = props;
