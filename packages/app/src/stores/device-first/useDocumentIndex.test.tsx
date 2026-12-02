@@ -1,5 +1,9 @@
 import { afterEach, expect, spyOn, test } from "bun:test";
-import { getOrCreateDomainSyncCoordinator } from "@tearleads/client-sdk";
+import {
+  createDomainScope,
+  type DomainScope,
+  getOrCreateDomainSyncCoordinator,
+} from "@tearleads/client-sdk";
 import { act, cleanup, renderHook } from "@testing-library/react";
 import {
   createFakeDocumentIndexes,
@@ -16,7 +20,7 @@ afterEach(() => {
 });
 
 /** Each `deviceFirst.open()` hands out the next fake, as a reopened scope would. */
-function mockSdk(runtime: { domainScope: object }) {
+function mockSdk(runtime: { domainScope: DomainScope }) {
   const opened: FakeDocumentIndexes[] = [];
   spies.push(
     spyOn(TearleadsProvider, "useTearleadsRuntime").mockImplementation(
@@ -41,7 +45,7 @@ function mockSdk(runtime: { domainScope: object }) {
 }
 
 test("follows one index, retained while mounted", () => {
-  const opened = mockSdk({ domainScope: {} });
+  const opened = mockSdk({ domainScope: createDomainScope() });
   const view = renderHook(() => useDocumentIndex("calendar"));
   const [indexes] = opened;
   expect(indexes?.retainCount()).toBe(1);
@@ -73,23 +77,19 @@ test("follows one index, retained while mounted", () => {
 });
 
 test("moves to a new scope's indexes, and reopens when the scope's sync coordinator is disposed", () => {
-  const runtime = { domainScope: {} };
+  const runtime = { domainScope: createDomainScope() };
   const opened = mockSdk(runtime);
   const view = renderHook(() => useDocumentIndex("search"));
   expect(opened).toHaveLength(1);
 
-  runtime.domainScope = {};
+  runtime.domainScope = createDomainScope();
   view.rerender();
   expect(opened).toHaveLength(2);
   expect(opened[0]?.retainCount()).toBe(0);
   expect(opened[1]?.retainCount()).toBe(1);
 
   act(() => {
-    getOrCreateDomainSyncCoordinator(
-      runtime.domainScope as Parameters<
-        typeof getOrCreateDomainSyncCoordinator
-      >[0],
-    ).dispose();
+    getOrCreateDomainSyncCoordinator(runtime.domainScope).dispose();
   });
   expect(opened).toHaveLength(3);
   expect(opened[1]?.retainCount()).toBe(0);

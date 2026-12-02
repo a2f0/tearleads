@@ -230,9 +230,11 @@ describe("useSearchIndexBackfill", () => {
     });
 
     // A pass that changed nothing hosts read leaves the query alone.
-    act(() => {
+    await act(async () => {
       documentIndexes.publish("search", READY(0));
+      await Promise.resolve();
     });
+    expect(searchCalls).toBe(1);
     act(() => {
       documentIndexes.publish("search", READY(1), { advance: true });
     });
