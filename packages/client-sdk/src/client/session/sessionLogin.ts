@@ -124,7 +124,7 @@ function requestSignIn(
 async function enrollAfterSignIn(
   dependencies: SessionDependencies,
   session: Parameters<typeof authenticateSession>[1],
-  userId: string,
+  authentication: { readonly token: string; readonly userId: string },
   signIn: {
     readonly identitySnapshot: SessionDependencies["identity"]["snapshot"];
     readonly renewal: boolean;
@@ -134,9 +134,18 @@ async function enrollAfterSignIn(
   const { encapsulationKeyPair, signingKeyPair } = identitySnapshot;
   if (renewal || !dependencies.enrollDevice) return;
   if (!encapsulationKeyPair || !signingKeyPair) return;
+  // Committing the context notified listeners; one of them may already have
+  // signed out or replaced this sign-in, which enrollment must not outlive.
+  if (
+    !session.isAuthenticated ||
+    session.authToken !== authentication.token ||
+    dependencies.identity.snapshot !== identitySnapshot
+  ) {
+    return;
+  }
   const signedIn = session.captureSignIn();
   await dependencies.enrollDevice({
-    userId,
+    userId: authentication.userId,
     rootRecoveryKeyPair: encapsulationKeyPair,
     rootSigningKeyPair: signingKeyPair,
     isCurrent: () =>
@@ -248,7 +257,7 @@ async function runAuthentication(
     },
     signingFingerprint: fingerprint,
   });
-  await enrollAfterSignIn(dependencies, session, authentication.userId, {
+  await enrollAfterSignIn(dependencies, session, authentication, {
     identitySnapshot,
     renewal,
   });

@@ -14,7 +14,7 @@ export type {
   TrustedUserIdentityService,
 } from "./types";
 export {
-  eraseRemovedUserDeviceEnrollment,
+  type HeldUserDeviceEnrollment,
   loadUserDeviceEnrollment,
   mayReplaceUserDeviceEnrollment,
   saveUserDeviceEnrollment,

@@ -64,3 +64,16 @@ test("a renewal does not enroll again", async () => {
   await expect(session.renewExpired()).resolves.toBe(true);
   expect(calls).toHaveLength(1);
 });
+
+test("a sign-in a listener already ended does not enroll", async () => {
+  const { calls, session } = await harness();
+  // A listener signs out as soon as the sign-in is published.
+  const unsubscribe = session.subscribe(() => {
+    if (session.isAuthenticated) void session.logout();
+  });
+  await session.login();
+  unsubscribe();
+
+  expect(session.isAuthenticated).toBe(false);
+  expect(calls).toHaveLength(0);
+});

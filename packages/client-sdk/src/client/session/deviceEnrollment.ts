@@ -18,7 +18,7 @@ import {
 import { bytesToBase64 } from "@tearleads/encoding";
 import type { ExecSql } from "../../data/sqlite/sqlSchema";
 import {
-  eraseRemovedUserDeviceEnrollment,
+  type HeldUserDeviceEnrollment,
   loadUserDeviceEnrollment,
   saveUserDeviceEnrollment,
   type UserDeviceEnrollment,
@@ -83,7 +83,10 @@ class Unavailable extends Error {}
 
 type Step =
   | { readonly kind: "done"; readonly outcome: DeviceEnrollmentOutcome }
-  | { readonly kind: "retry"; readonly stored: UserDeviceEnrollment | null };
+  | {
+      readonly kind: "retry";
+      readonly stored: HeldUserDeviceEnrollment | null;
+    };
 
 /**
  * Appends one served page and reports whether the chain has reached its
@@ -188,7 +191,7 @@ function save(context: Enrolling, enrollment: UserDeviceEnrollment) {
 /** The chain names this install: unwrap every key epoch with its own key. */
 async function confirm(
   context: Enrolling,
-  stored: UserDeviceEnrollment,
+  stored: HeldUserDeviceEnrollment,
   progress: UserDeviceChainProgress,
 ): Promise<Step> {
   const head = await readVerifiedHead(context.input, progress);
@@ -217,7 +220,7 @@ async function confirm(
  */
 async function add(
   context: Enrolling,
-  stored: UserDeviceEnrollment | null,
+  stored: HeldUserDeviceEnrollment | null,
   progress: UserDeviceChainProgress | null,
 ): Promise<Step> {
   const { identity, input } = context;
@@ -230,8 +233,11 @@ async function add(
         secretKey: input.rootRecoveryKeyPair.secretKey,
       })
     : (stored?.keyEpochSecrets ?? [createUserKeyEpochSecret()]);
-  const pending: UserDeviceEnrollment = {
-    ...(stored ?? generateUserDeviceKeys()),
+  const device = stored ?? generateUserDeviceKeys();
+  const pending: HeldUserDeviceEnrollment = {
+    deviceId: device.deviceId,
+    signingKeyPair: device.signingKeyPair,
+    encapsulationKeyPair: device.encapsulationKeyPair,
     status: "pending",
     keyEpochSecrets,
     checkpoint: progress ? userDeviceStateCheckpoint(progress) : null,
@@ -267,6 +273,7 @@ async function add(
   }
   const committed = userDeviceStateCheckpoint(authored.progress);
   if (
+    result.data.head.userId !== committed.userId ||
     result.data.head.version !== committed.version ||
     result.data.head.stateHash !== committed.stateHash
   ) {
@@ -285,7 +292,7 @@ async function add(
 
 async function attempt(
   context: Enrolling,
-  stored: UserDeviceEnrollment | null,
+  stored: HeldUserDeviceEnrollment | null,
 ): Promise<Step> {
   const progress = await readChain(context.input, context.identity);
   if (progress) {
@@ -321,17 +328,50 @@ async function attempt(
   // Named once and no longer: removed. Erasing what the install held is the
   // point of a removal, and the marker keeps it from enrolling again.
   if (stored && (known || stored.status === "enrolled")) {
-    await eraseRemovedUserDeviceEnrollment(
-      context.input.execSql,
-      { ...context.scope, deviceId: stored.deviceId },
-      () => assertCurrent(context),
-    );
+    await save(context, { status: "removed", deviceId: stored.deviceId });
     return {
       kind: "done",
       outcome: { status: "removed", deviceId: stored.deviceId },
     };
   }
   return add(context, stored, progress);
+}
+
+/** The stored enrollment, or the outcome a removed install already has. */
+async function loadHeld(
+  context: Enrolling,
+): Promise<
+  | HeldUserDeviceEnrollment
+  | { readonly outcome: DeviceEnrollmentOutcome }
+  | null
+> {
+  const stored = await loadUserDeviceEnrollment(
+    context.input.execSql,
+    context.scope,
+  );
+  return stored?.status === "removed"
+    ? { outcome: { status: "removed", deviceId: stored.deviceId } }
+    : stored;
+}
+
+/**
+ * One attempt, reduced to what the next one starts from. A store conflict
+ * means another tab or sign-in wrote the enrollment first, so the next attempt
+ * starts from what is stored now.
+ */
+async function attemptOrReload(
+  context: Enrolling,
+  stored: HeldUserDeviceEnrollment | null,
+): Promise<Awaited<ReturnType<typeof loadHeld>>> {
+  try {
+    const step = await attempt(context, stored);
+    return step.kind === "done" ? { outcome: step.outcome } : step.stored;
+  } catch (error) {
+    if (error instanceof UserDeviceEnrollmentConflictError) {
+      return loadHeld(context);
+    }
+    throw error;
+  }
 }
 
 /**
@@ -356,25 +396,13 @@ export async function enrollUserDevice(
     },
   };
   try {
-    let stored = await loadUserDeviceEnrollment(input.execSql, scope);
-    if (stored?.status === "removed") {
-      return { status: "removed", deviceId: stored.deviceId };
-    }
+    let stored = await loadHeld(context);
+    if (stored && "outcome" in stored) return stored.outcome;
     for (let tries = 0; tries < MAX_ATTEMPTS; tries += 1) {
       if (!input.isCurrent()) return SUPERSEDED;
-      const step = await attempt(context, stored).catch((error: unknown) => {
-        // Another tab or sign-in wrote the enrollment first: start again
-        // from what is stored now.
-        if (error instanceof UserDeviceEnrollmentConflictError) return null;
-        throw error;
-      });
-      if (step?.kind === "done") return step.outcome;
-      stored = step
-        ? step.stored
-        : await loadUserDeviceEnrollment(input.execSql, scope);
-      if (stored?.status === "removed") {
-        return { status: "removed", deviceId: stored.deviceId };
-      }
+      const next = await attemptOrReload(context, stored);
+      if (next && "outcome" in next) return next.outcome;
+      stored = next;
     }
     return { status: "unavailable", reason: "the chain kept changing" };
   } catch (error) {

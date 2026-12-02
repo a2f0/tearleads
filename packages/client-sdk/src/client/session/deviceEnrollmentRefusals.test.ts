@@ -10,7 +10,6 @@ import {
   identityTrustDomain,
 } from "../../../test/helpers/client/deviceEnrollmentFixtures";
 import {
-  eraseRemovedUserDeviceEnrollment,
   mayReplaceUserDeviceEnrollment,
   saveUserDeviceEnrollment,
   UserDeviceEnrollmentConflictError,
@@ -28,7 +27,7 @@ test("a chain served under another root identity is refused", async () => {
       api: other.server.api,
     }).catch((error: unknown) => error);
     expect(refused).toBeInstanceOf(KeyingVerificationError);
-    expect(await laptop.stored()).toBeNull();
+    expect(await laptop.held()).toBeNull();
   } finally {
     user.close();
     other.close();
@@ -83,7 +82,7 @@ test("a commit landing between the chain and key reads is read again", async () 
       },
     });
     expect(outcome.status).toBe("enrolled");
-    expect((await laptop.stored())?.checkpoint).toMatchObject({ version: 2 });
+    expect((await laptop.held())?.checkpoint).toMatchObject({ version: 2 });
   } finally {
     user.close();
   }
@@ -138,8 +137,8 @@ test("a device id the chain names under other keys is refused", async () => {
   try {
     const laptop = await user.install("other-keys");
     await laptop.enroll();
-    const stored = await laptop.stored();
-    if (!stored) throw new Error("missing enrollment");
+    const stored = await laptop.held();
+    if (stored?.status !== "enrolled") throw new Error("missing enrollment");
     await saveUserDeviceEnrollment(
       laptop.input.execSql,
       { identityTrustDomain, userId: user.identity.userId },
@@ -165,7 +164,7 @@ test("two sign-ins sharing one database enroll one device", async () => {
       "enrolled",
       "enrolled",
     ]);
-    const stored = await tab.stored();
+    const stored = await tab.held();
     expect(user.server.progress?.devices.map((d) => d.deviceId)).toEqual([
       stored?.deviceId ?? "",
     ]);
@@ -176,24 +175,43 @@ test("two sign-ins sharing one database enroll one device", async () => {
 });
 
 test("a stored enrollment only moves forward", () => {
-  const stored = { status: "enrolled", deviceId: "a", chainVersion: 3 };
-  const next = { deviceId: "a", chainVersion: 3 };
+  const hash = "a".repeat(64);
+  const pending = {
+    status: "pending",
+    deviceId: "a",
+    chainVersion: 0,
+    chainStateHash: "",
+  };
+  const enrolled = {
+    ...pending,
+    status: "enrolled",
+    chainVersion: 3,
+    chainStateHash: hash,
+  };
+  const allowed = mayReplaceUserDeviceEnrollment;
 
-  expect(mayReplaceUserDeviceEnrollment(null, next)).toBe(true);
-  expect(mayReplaceUserDeviceEnrollment(stored, next)).toBe(true);
+  expect(allowed(null, pending)).toBe(true);
+  expect(allowed(pending, pending)).toBe(true);
+  expect(allowed(pending, enrolled)).toBe(true);
+  expect(allowed(enrolled, enrolled)).toBe(true);
   expect(
-    mayReplaceUserDeviceEnrollment(stored, { ...next, chainVersion: 4 }),
+    allowed(enrolled, {
+      ...enrolled,
+      chainVersion: 4,
+      chainStateHash: "b".repeat(64),
+    }),
   ).toBe(true);
-  // Never another device's keys, an older checkpoint, or a removal undone.
+  expect(allowed(enrolled, { ...enrolled, status: "removed" })).toBe(true);
+  // Never another device's keys, an enrollment undone, an older checkpoint,
+  // another state at a version already held, or anything out of removed.
+  expect(allowed(enrolled, { ...enrolled, deviceId: "b" })).toBe(false);
+  expect(allowed(enrolled, { ...enrolled, status: "pending" })).toBe(false);
+  expect(allowed(enrolled, { ...enrolled, chainVersion: 2 })).toBe(false);
   expect(
-    mayReplaceUserDeviceEnrollment(stored, { ...next, deviceId: "b" }),
+    allowed(enrolled, { ...enrolled, chainStateHash: "b".repeat(64) }),
   ).toBe(false);
-  expect(
-    mayReplaceUserDeviceEnrollment(stored, { ...next, chainVersion: 2 }),
-  ).toBe(false);
-  expect(
-    mayReplaceUserDeviceEnrollment({ ...stored, status: "removed" }, next),
-  ).toBe(false);
+  expect(allowed({ ...enrolled, status: "removed" }, enrolled)).toBe(false);
+  expect(allowed(null, { ...enrolled, status: "removed" })).toBe(false);
 });
 
 test("a removed enrollment cannot be written over", async () => {
@@ -201,12 +219,13 @@ test("a removed enrollment cannot be written over", async () => {
   try {
     const laptop = await user.install("resurrect");
     await laptop.enroll();
-    const stored = await laptop.stored();
+    const stored = await laptop.held();
     if (!stored) throw new Error("missing enrollment");
     const scope = { identityTrustDomain, userId: user.identity.userId };
-    await eraseRemovedUserDeviceEnrollment(
+    await saveUserDeviceEnrollment(
       laptop.input.execSql,
-      { ...scope, deviceId: stored.deviceId },
+      scope,
+      { status: "removed", deviceId: stored.deviceId },
       () => {},
     );
     const refused = await saveUserDeviceEnrollment(
@@ -216,8 +235,36 @@ test("a removed enrollment cannot be written over", async () => {
       () => {},
     ).catch((error: unknown) => error);
     expect(refused).toBeInstanceOf(UserDeviceEnrollmentConflictError);
-    expect((await laptop.stored())?.status).toBe("removed");
+    expect(await laptop.stored()).toEqual({
+      status: "removed",
+      deviceId: stored.deviceId,
+    });
     expect(await laptop.enroll()).toMatchObject({ status: "removed" });
+  } finally {
+    user.close();
+  }
+});
+
+test("a write is not committed for a sign-in that ended during it", async () => {
+  const user = await createUser();
+  try {
+    const laptop = await user.install("guarded");
+    await laptop.enroll();
+    const stored = await laptop.held();
+    if (stored?.status !== "enrolled") throw new Error("missing");
+    // Current when the write starts, ended by the time it would commit.
+    let checks = 0;
+    const refused = await saveUserDeviceEnrollment(
+      laptop.input.execSql,
+      { identityTrustDomain, userId: user.identity.userId },
+      { status: "removed", deviceId: stored.deviceId },
+      () => {
+        checks += 1;
+        if (checks > 2) throw new Error("the sign-in ended");
+      },
+    ).catch((error: unknown) => error);
+    expect(refused).toBeInstanceOf(Error);
+    expect((await laptop.held())?.status).toBe("enrolled");
   } finally {
     user.close();
   }

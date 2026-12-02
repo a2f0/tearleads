@@ -15,7 +15,7 @@ test("the first install writes genesis and keeps its keys locally", async () => 
   try {
     const laptop = await user.install("genesis");
     const outcome = await laptop.enroll();
-    const stored = await laptop.stored();
+    const stored = await laptop.held();
 
     expect(outcome).toEqual({
       status: "enrolled",
@@ -40,7 +40,7 @@ test("signing in again verifies the chain and commits nothing", async () => {
   try {
     const laptop = await user.install("again");
     await laptop.enroll();
-    const first = await laptop.stored();
+    const first = await laptop.held();
     const outcome = await laptop.enroll();
 
     expect(outcome).toEqual({
@@ -48,7 +48,7 @@ test("signing in again verifies the chain and commits nothing", async () => {
       deviceId: first?.deviceId ?? "",
     });
     expect(user.server.commits).toBe(1);
-    expect(await laptop.stored()).toEqual(first);
+    expect(await laptop.held()).toEqual(first);
   } finally {
     user.close();
   }
@@ -61,7 +61,7 @@ test("a second install is added by the root and reads the key epoch", async () =
     const phone = await user.install("second");
     await laptop.enroll();
     await phone.enroll();
-    const [first, second] = [await laptop.stored(), await phone.stored()];
+    const [first, second] = [await laptop.held(), await phone.held()];
 
     expect(user.server.progress?.head).toMatchObject({
       version: 2,
@@ -71,7 +71,7 @@ test("a second install is added by the root and reads the key epoch", async () =
     expect(second?.keyEpochSecrets).toEqual(first?.keyEpochSecrets ?? []);
     // The laptop's next sign-in advances its checkpoint past the pairing.
     await laptop.enroll();
-    expect((await laptop.stored())?.checkpoint).toMatchObject({ version: 2 });
+    expect((await laptop.held())?.checkpoint).toMatchObject({ version: 2 });
   } finally {
     user.close();
   }
@@ -99,7 +99,7 @@ test("an unreachable server defers enrollment without an error", async () => {
     const laptop = await user.install("offline");
     user.server.offline = true;
     expect(await laptop.enroll()).toMatchObject({ status: "unavailable" });
-    expect(await laptop.stored()).toBeNull();
+    expect(await laptop.held()).toBeNull();
     user.server.offline = false;
     expect((await laptop.enroll()).status).toBe("enrolled");
   } finally {
@@ -114,6 +114,7 @@ test("a sign-in that ends before the commit keeps its keys for the next", async 
     // The sign-in ends once the pending device keys are in the database,
     // which is before the state naming them is sent.
     let current = true;
+    let inserted = false;
     const outcome = await enrollUserDevice({
       ...laptop.input,
       execSql: createExecSql({
@@ -124,6 +125,8 @@ test("a sign-in that ends before the commit keeps its keys for the next", async 
             rowMode ? { rowMode } : {},
           );
           if (/insert into "user_device_enrollments"/i.test(sql)) {
+            inserted = true;
+          } else if (inserted && /^\s*commit/i.test(sql)) {
             current = false;
           }
           return { rows };
@@ -131,7 +134,7 @@ test("a sign-in that ends before the commit keeps its keys for the next", async 
       }),
       isCurrent: () => current,
     });
-    const pending = await laptop.stored();
+    const pending = await laptop.held();
     expect(outcome).toEqual({ status: "superseded" });
     expect(pending).toMatchObject({ status: "pending", checkpoint: null });
     expect(user.server.commits).toBe(0);
@@ -144,7 +147,7 @@ test("a sign-in that ends before the commit keeps its keys for the next", async 
     expect(user.server.progress?.devices.map((d) => d.deviceId)).toEqual([
       pending?.deviceId ?? "",
     ]);
-    expect((await laptop.stored())?.status).toBe("enrolled");
+    expect((await laptop.held())?.status).toBe("enrolled");
   } finally {
     user.close();
   }
@@ -165,7 +168,7 @@ test("a commit whose response is lost is confirmed, not repeated", async () => {
       },
     });
     expect(first).toMatchObject({ status: "unavailable" });
-    expect((await laptop.stored())?.status).toBe("pending");
+    expect((await laptop.held())?.status).toBe("pending");
 
     expect((await laptop.enroll()).status).toBe("enrolled");
     expect(user.server.commits).toBe(1);
@@ -182,11 +185,11 @@ test("an install the chain removed erases its secrets and stays removed", async 
     const phone = await user.install("removed-b");
     await laptop.enroll();
     await phone.enroll();
-    const removed = await phone.stored();
+    const removed = await phone.held();
     const progress = user.server.progress;
     if (!removed || !progress) throw new Error("missing enrollment");
     // The root removes the phone, which opens a new key epoch.
-    const secrets = (await laptop.stored())?.keyEpochSecrets ?? [];
+    const secrets = (await laptop.held())?.keyEpochSecrets ?? [];
     const revocation = await authorUserDeviceState({
       identity: user.identity,
       progress,
@@ -203,17 +206,14 @@ test("an install the chain removed erases its secrets and stays removed", async 
 
     const outcome = { status: "removed", deviceId: removed.deviceId } as const;
     expect(await phone.enroll()).toEqual(outcome);
-    const erased = await phone.stored();
-    expect(erased).toMatchObject({ status: "removed", keyEpochSecrets: [] });
-    expect(erased?.signingKeyPair.signingPrivateKey).toHaveLength(0);
-    expect(erased?.encapsulationKeyPair.secretKey).toHaveLength(0);
+    expect(await phone.stored()).toEqual(outcome);
     // Signing in again does not enroll the removed install afresh.
     const commits = user.server.commits;
     expect(await phone.enroll()).toEqual(outcome);
     expect(user.server.commits).toBe(commits);
     // The laptop follows the rotation.
     await laptop.enroll();
-    expect((await laptop.stored())?.keyEpochSecrets).toHaveLength(2);
+    expect((await laptop.held())?.keyEpochSecrets).toHaveLength(2);
   } finally {
     user.close();
   }

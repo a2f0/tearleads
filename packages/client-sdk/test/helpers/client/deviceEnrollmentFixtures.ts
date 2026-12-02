@@ -14,7 +14,10 @@ import {
   type DeviceEnrollmentInput,
   enrollUserDevice,
 } from "../../../src/client/session/deviceEnrollment";
-import { loadUserDeviceEnrollment } from "../../../src/data/trustedUserIdentity";
+import {
+  type HeldUserDeviceEnrollment,
+  loadUserDeviceEnrollment,
+} from "../../../src/data/trustedUserIdentity";
 
 export const identityTrustDomain = "https://api.example.test";
 
@@ -23,6 +26,7 @@ export class ChainServer {
   readonly bundles: UserDeviceStateBundle[] = [];
   progress: UserDeviceChainProgress | null = null;
   commits = 0;
+  private committing: Promise<void> = Promise.resolve();
   offline = false;
   /** Runs once, just before the next commit is verified. */
   beforeNextCommit: (() => Promise<unknown>) | null = null;
@@ -46,19 +50,30 @@ export class ChainServer {
       this.beforeNextCommit = null;
       await hook?.();
       this.commits += 1;
-      const verified = await verifyUserDeviceStateBundle({
-        identity: this.identity,
-        progress: this.progress,
-        bundle,
-      });
-      if (!verified.ok) {
-        return failure(verified.error.code === "stale_predecessor" ? 409 : 400);
+      // One commit at a time, as the API's per-user lock does.
+      const previous = this.committing;
+      const turn = Promise.withResolvers<void>();
+      this.committing = turn.promise;
+      await previous;
+      try {
+        const verified = await verifyUserDeviceStateBundle({
+          identity: this.identity,
+          progress: this.progress,
+          bundle,
+        });
+        if (!verified.ok) {
+          return failure(
+            verified.error.code === "stale_predecessor" ? 409 : 400,
+          );
+        }
+        this.progress = verified.value.progress;
+        this.bundles.push(bundle);
+        const head = this.head();
+        if (!head) throw new Error("a committed chain has a head");
+        return { ok: true, data: { head } };
+      } finally {
+        turn.resolve();
       }
-      this.progress = verified.value.progress;
-      this.bundles.push(bundle);
-      const head = this.head();
-      if (!head) throw new Error("a committed chain has a head");
-      return { ok: true, data: { head } };
     },
     getUserDeviceChainResult: async (_userId, afterVersion = 0) => {
       if (this.offline) return failure(503);
@@ -122,6 +137,15 @@ export async function createUser() {
       enroll: () => enrollUserDevice(input),
       stored: () =>
         loadUserDeviceEnrollment(execSql, { identityTrustDomain, userId }),
+      /** The stored enrollment of an install that still holds its keys. */
+      held: async (): Promise<HeldUserDeviceEnrollment | null> => {
+        const stored = await loadUserDeviceEnrollment(execSql, {
+          identityTrustDomain,
+          userId,
+        });
+        if (stored?.status === "removed") throw new Error("install removed");
+        return stored;
+      },
     };
   };
   return {
