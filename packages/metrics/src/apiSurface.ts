@@ -84,10 +84,36 @@ function parseDay(value: unknown, index: number): ApiSurfaceDay {
   };
 }
 
+/** Applies one day's removals, then additions, to the running endpoint set. */
+function applyDayChanges(
+  current: Set<string>,
+  day: ApiSurfaceDay,
+  index: number,
+): void {
+  const removed = new Set(day.removed);
+  const both = day.added.find((endpoint) => removed.has(endpoint));
+  if (both !== undefined) {
+    throw new Error(`days[${index}] both adds and removes ${both}`);
+  }
+  for (const endpoint of day.removed) {
+    if (!current.delete(endpoint)) {
+      throw new Error(
+        `days[${index}] removes ${endpoint}, which is not present`,
+      );
+    }
+  }
+  for (const endpoint of day.added) {
+    if (current.has(endpoint)) {
+      throw new Error(`days[${index}] adds ${endpoint}, already present`);
+    }
+    current.add(endpoint);
+  }
+}
+
 /**
  * Replays every day's changes in order, failing when a change does not apply
- * (adding a present endpoint, removing an absent one) or a day's recorded
- * `endpoints` count disagrees with the replayed list.
+ * (adding a present endpoint, removing an absent one, or both at once) or a
+ * day's recorded `endpoints` count disagrees with the replayed list.
  */
 export function resolveApiSurfaceDays(
   days: readonly ApiSurfaceDay[],
@@ -99,19 +125,7 @@ export function resolveApiSurfaceDays(
       throw new Error(`Expected ascending unique dates at days[${index}]`);
     }
     previousDate = day.date;
-    for (const endpoint of day.removed) {
-      if (!current.delete(endpoint)) {
-        throw new Error(
-          `days[${index}] removes ${endpoint}, which is not present`,
-        );
-      }
-    }
-    for (const endpoint of day.added) {
-      if (current.has(endpoint)) {
-        throw new Error(`days[${index}] adds ${endpoint}, already present`);
-      }
-      current.add(endpoint);
-    }
+    applyDayChanges(current, day, index);
     if (current.size !== day.endpoints) {
       throw new Error(
         `days[${index}] records ${day.endpoints} endpoints but its changes replay to ${current.size}`,

@@ -53,7 +53,11 @@ if (import.meta.main) {
   if (!apiDir) throw new Error("Usage: probeApiRoutes.ts <api package dir>");
   const app = await findRouteApp(resolve(apiDir));
   const routes = app.routes.map(({ method, path }) => ({ method, path }));
-  console.log(`${API_ROUTES_MARKER}${JSON.stringify(routes)}`);
-  // Imported modules may hold timers or sockets open; the table is printed.
-  process.exit(0);
+  // The leading newline ends any unterminated line the app wrote, and exiting
+  // only once the write flushes keeps a piped table whole. Exit explicitly
+  // because imported modules may hold timers or sockets open.
+  process.stdout.write(
+    `\n${API_ROUTES_MARKER}${JSON.stringify(routes)}\n`,
+    () => process.exit(0),
+  );
 }

@@ -42,9 +42,9 @@ function probe(apiDir: string): string {
 }
 
 describe("probeApiRoutes", () => {
-  test("prefers routeApp from src/routeApp.ts and survives app logging", async () => {
+  test("prefers routeApp from src/routeApp.ts and survives app logging, even unterminated", async () => {
     const apiDir = await apiFixture("route-app-era", {
-      "routeApp.ts": `console.log("booting");\nexport const routeApp = ${honoLike(
+      "routeApp.ts": `console.log("booting");\nprocess.stdout.write("no trailing newline");\nexport const routeApp = ${honoLike(
         [
           { method: "ALL", path: "*" },
           { method: "GET", path: "/" },

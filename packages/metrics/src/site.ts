@@ -17,6 +17,7 @@ import {
   type DeployEnvironment,
   escapeHtml,
   formatIsoDate,
+  formatNumber,
   GITHUB_REPO_URL,
   PRODUCTION_ORIGIN,
   robotsTxt,
@@ -115,7 +116,7 @@ function renderIndexPage(input: RenderSiteInput): string {
       ? `${input.codebase.days.length} commit days of codebase lines through ${formatIsoDate(latestDay.date)}`
       : "",
     latestApiDay
-      ? `${latestApiDay.endpoints} API endpoints as of ${formatIsoDate(latestApiDay.date)}`
+      ? `${formatNumber(latestApiDay.endpoints)} API endpoints as of ${formatIsoDate(latestApiDay.date)}`
       : "",
   ].filter(Boolean);
   const subtitle = `Tracking ${joinClauses(clauses)}.`;

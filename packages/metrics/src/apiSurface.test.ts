@@ -85,6 +85,13 @@ describe("apiSurface", () => {
         "removes GET /, which is not present",
       ],
       [
+        [
+          day("2026-03-21", 1, ["GET /"]),
+          day("2026-03-22", 1, ["GET /"], ["GET /"]),
+        ],
+        "both adds and removes GET /",
+      ],
+      [
         [day("2026-03-21", 2, ["GET /"])],
         "records 2 endpoints but its changes replay to 1",
       ],

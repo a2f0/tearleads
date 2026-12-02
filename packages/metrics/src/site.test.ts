@@ -12,6 +12,7 @@ import { loadEpochLedger } from "./epochs";
 import { largestDaysChart, sumSelectedSeries } from "./pageLogic";
 import { renderSite } from "./site";
 import {
+  formatNumber,
   PRODUCTION_ORIGIN,
   parseDeployEnvironment,
   STAGING_ROBOTS_HEADER,
@@ -58,7 +59,9 @@ describe("renderSite", () => {
     );
     expect(html).toContain('id="api-chart-endpoints"');
     expect(html).toContain('id="api-changes"');
-    expect(html).toContain(`${latestApiDay?.endpoints} API endpoints as of`);
+    expect(html).toContain(
+      `${formatNumber(latestApiDay?.endpoints ?? 0)} API endpoints as of`,
+    );
 
     const sitemap = files.get("sitemap.xml") ?? "";
     expect(sitemap).toContain(`<loc>${PRODUCTION_ORIGIN}/</loc>`);
