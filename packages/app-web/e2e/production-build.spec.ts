@@ -38,6 +38,14 @@ async function assertDemoLayout(page: Page): Promise<void> {
   ]) {
     await expect(page.getByRole("button", { name })).toHaveCount(0);
   }
+  // Each peer's pane opens its app maximized, filling the pane.
+  const panes = page.locator(".pane:not(.pane-hidden)");
+  await expect(panes).toHaveCount(2);
+  for (const pane of await panes.all()) {
+    await expect(pane.locator("section.window")).toHaveClass(
+      /window--maximized/,
+    );
+  }
   await page.setViewportSize({ width: 900, height: 900 });
   await expect(page.locator(".layout--routed")).toBeVisible();
   await page.setViewportSize({ width: 1440, height: 900 });
