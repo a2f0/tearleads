@@ -7,7 +7,7 @@ import { expect, type Page } from "@playwright/test";
 // Two behaviours of the panel are load-bearing here:
 //   - the restore password field + submit button only mount on the "Restore"
 //     tab (default is "Backup"), so the tab must be selected first;
-//   - the chosen file's body is read via an async file.text(), and the submit
+//   - the chosen file's header is inspected via an async read, and the submit
 //     no-ops with a "Choose a backup file." error until that read resolves — so
 //     the submit is retried until the success status confirms it.
 export async function restoreBackupArtifact(

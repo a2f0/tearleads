@@ -9,9 +9,7 @@ import { clearStaleLocalState, restoreBackupArtifact } from "./backupRestore";
 let artifactPath: string;
 let folderId: string;
 test.beforeAll(async ({ browserName }, testInfo) => {
-  artifactPath = testInfo.outputPath(
-    `container-view-${browserName}.tlbackup.json`,
-  );
+  artifactPath = testInfo.outputPath(`container-view-${browserName}.tbu`);
   const builder = fileURLToPath(
     new URL(
       "../../app/test/container-view-seed/buildContainerViewSeed.ts",

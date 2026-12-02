@@ -1,6 +1,8 @@
 import { expect, test } from "bun:test";
-import { BackupRestoreConflictError } from "../../providers/db/backupRestoreConflict";
-import { DocumentPurgeCheckpointConflictError } from "../../providers/db/terminalSecurityAnchorBackupMerge";
+import {
+  BackupRestoreConflictError,
+  DocumentPurgeCheckpointConflictError,
+} from "@tearleads/client-sdk";
 import { restoreFailureMessage } from "./restoreFailureMessage";
 
 const row = {

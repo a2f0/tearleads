@@ -2,14 +2,13 @@ import {
   createMemoryBlobStore,
   type DocumentStore,
   defaultDocumentsPersistence,
+  exportLocalBackupBytes,
   Tearleads,
 } from "@tearleads/client-sdk";
 import { emptyVersionVector } from "@tearleads/loro";
 import { createTestExecSql } from "@tearleads/test-utils";
 import { CONTACT_PHOTOS } from "../../src/document-types/contact/contactDocumentDefinition";
 import { APP_DOCUMENT_PROJECTOR_DEFINITIONS } from "../../src/document-types/projectors";
-import { createBackupPayload } from "../../src/providers/db/localBackupData";
-import { encodeBackupFile } from "../../src/providers/db/localBackupFormat";
 
 function waitForTree(
   tree: ReturnType<Tearleads["containerContents"]["openTree"]>,
@@ -110,18 +109,15 @@ async function buildContainerViewSeed(output: string) {
     });
     await draft.ensureInitialized();
     await draft.setText("Offline draft\nNot yet synced.");
-    const payload = await createBackupPayload({
+    const exported = await exportLocalBackupBytes({
       blobStore,
       execSql: db.execSql,
       databaseId: "container-view-browser",
+      password: "container-view-test-only",
       signingFingerprint: sdk.identity.signingFingerprint,
     });
-    const text = await encodeBackupFile({
-      payload,
-      password: "container-view-test-only",
-    });
-    await Bun.write(output, text);
-    return { folderId: folder.id, rowCount: payload.summary.rowCount };
+    await Bun.write(output, exported.bytes);
+    return { folderId: folder.id, rowCount: exported.summary.rowCount };
   } finally {
     sdk.dispose();
     db.close();

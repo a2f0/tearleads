@@ -1,10 +1,10 @@
 import { expect, test } from "bun:test";
-import type { ExecSql } from "@tearleads/client-sdk/sqlite";
-import { createNativeTestExecSql } from "@tearleads/test-utils";
 import {
   readBackupDatabase,
   restoreBackupDatabase,
-} from "./localBackupDatabase";
+} from "@tearleads/client-sdk";
+import type { ExecSql } from "@tearleads/client-sdk/sqlite";
+import { createNativeTestExecSql } from "@tearleads/test-utils";
 
 const UPDATED_AT = "2026-09-12T12:00:00.000Z";
 const HASH_A = "a".repeat(64);

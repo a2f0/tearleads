@@ -3,6 +3,7 @@ import {
   type AuthoredPrincipalMutation,
   createMemoryBlobStore,
   PrincipalMutationOutcomeUnknownError,
+  readBackupDatabase,
   readJournaledPrincipalMutation,
   submitJournaledPrincipalMutation,
   Tearleads,
@@ -16,10 +17,13 @@ import {
 } from "@tearleads/crypto";
 import { createNativeTestExecSql } from "@tearleads/test-utils";
 import type { CreateOrganizationRequest } from "@tearleads/validators/request";
+import {
+  createBackupPayload,
+  decodeBackupPayload,
+  encodeBackupPayload,
+  restoreBackupPayload,
+} from "../../../test/helpers/localBackupTestHelper";
 import { unexpectedSecurityIncidents } from "../../../test/helpers/unexpectedSecurityIncidents";
-import { createBackupPayload, restoreBackupPayload } from "./localBackupData";
-import { readBackupDatabase } from "./localBackupDatabase";
-import { decodeBackupFile, encodeBackupFile } from "./localBackupFormat";
 
 async function attemptProvisioning(
   input: { identity: TearleadsOptions["identity"]; userId: string },
@@ -96,14 +100,17 @@ async function encryptedRoundTrip(source: ExecSql, target: ExecSql) {
     databaseId: null,
     signingFingerprint: null,
   });
-  const text = await encodeBackupFile({
+  const bytes = await encodeBackupPayload({
     payload,
     password: "artifact-round-trip",
   });
   await restoreBackupPayload({
     blobStore,
     execSql: target,
-    payload: await decodeBackupFile({ text, password: "artifact-round-trip" }),
+    payload: await decodeBackupPayload({
+      bytes,
+      password: "artifact-round-trip",
+    }),
     securityIncidents: unexpectedSecurityIncidents,
   });
 }

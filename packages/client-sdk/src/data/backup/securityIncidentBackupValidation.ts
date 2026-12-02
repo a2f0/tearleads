@@ -1,7 +1,7 @@
 import { serializeKeyingCanonicalJson, toFingerprint } from "@tearleads/crypto";
+import { readProperty } from "./backupReaders";
 import { requireBackupString } from "./backupTableValidation";
-import type { BackupSqlRow } from "./localBackupFormat";
-import { readProperty } from "./localBackupPayload";
+import type { BackupSqlRow } from "./backupTypes";
 
 export const incidentIdentityColumns = [
   "trust_domain",

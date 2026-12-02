@@ -1,8 +1,8 @@
 import {
   assertRestorableLocalSchemaLedger,
   LOCAL_SCHEMA_MIGRATIONS_TABLE,
-} from "@tearleads/client-sdk/sqlite";
-import type { BackupIndex, BackupTable } from "./localBackupFormat";
+} from "../sqlite/sqlSchema";
+import type { BackupIndex, BackupTable } from "./backupTypes";
 import { validatePrincipalIdentityBackupTable } from "./principalBackupValidation";
 
 interface SqlToken {

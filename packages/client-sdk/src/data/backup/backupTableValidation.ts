@@ -1,8 +1,4 @@
-import type {
-  BackupSqlRow,
-  BackupSqlValue,
-  BackupTable,
-} from "./localBackupFormat";
+import type { BackupSqlRow, BackupSqlValue, BackupTable } from "./backupTypes";
 
 export function requireBackupString(
   row: BackupSqlRow,

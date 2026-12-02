@@ -260,7 +260,7 @@ export function BackupRestore() {
         ref={model.restoreFileInputRef}
         aria-label="Backup Restore File"
         type="file"
-        accept="application/json,.json,.tlbackup"
+        accept=".tbu,application/octet-stream"
         hidden
         onChange={model.handleRestoreFileChange}
       />

@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 import {
   createMemoryBlobStore,
+  readBackupDatabase,
   recoverPrincipalPolicyHistory,
 } from "@tearleads/client-sdk";
 import {
@@ -12,10 +13,13 @@ import { toFingerprint } from "@tearleads/crypto";
 import { bytesToBase64 } from "@tearleads/encoding";
 import { createNativeTestExecSql } from "@tearleads/test-utils";
 import { createBackupPolicyProducer } from "../../../test/helpers/backupPolicyProducer";
+import {
+  createBackupPayload,
+  decodeBackupPayload,
+  encodeBackupPayload,
+  restoreBackupPayload,
+} from "../../../test/helpers/localBackupTestHelper";
 import { unexpectedSecurityIncidents } from "../../../test/helpers/unexpectedSecurityIncidents";
-import { createBackupPayload, restoreBackupPayload } from "./localBackupData";
-import { readBackupDatabase } from "./localBackupDatabase";
-import { decodeBackupFile, encodeBackupFile } from "./localBackupFormat";
 
 test("SDK-produced private history survives encrypted round-trip with live identity pins and absent lazy tables", async () => {
   const producer = await createBackupPolicyProducer();
@@ -76,11 +80,14 @@ test("SDK-produced private history survives encrypted round-trip with live ident
       databaseId: null,
       signingFingerprint: null,
     });
-    const text = await encodeBackupFile({ payload, password: "round-trip" });
+    const bytes = await encodeBackupPayload({
+      payload,
+      password: "round-trip",
+    });
     await restoreBackupPayload({
       blobStore,
       execSql: target.execSql,
-      payload: await decodeBackupFile({ text, password: "round-trip" }),
+      payload: await decodeBackupPayload({ bytes, password: "round-trip" }),
       securityIncidents: unexpectedSecurityIncidents,
     });
     const after = await readBackupDatabase({ execSql: target.execSql });

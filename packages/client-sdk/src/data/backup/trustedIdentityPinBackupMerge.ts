@@ -7,7 +7,7 @@ import {
   requireBackupTimestamp,
   validateBackupTableColumns,
 } from "./backupTableValidation";
-import type { BackupSqlRow, BackupTable } from "./localBackupFormat";
+import type { BackupSqlRow, BackupTable } from "./backupTypes";
 
 export const TRUSTED_IDENTITY_PIN_TABLE_NAME = "trusted_user_identity_pins";
 

@@ -1,21 +1,18 @@
+import {
+  type BackupByteSource,
+  type BackupProgress,
+  type BackupSummary,
+  type BlobBytes,
+  backupFileRequiresPassword,
+  exportLocalBackupBytes,
+  restoreLocalBackupFromSource,
+} from "@tearleads/client-sdk";
 import { useCallback } from "react";
 import { useTearleads } from "../sdk/TearleadsProvider";
 import { useDatabase } from "./DatabaseProvider";
-import {
-  type BackupProgress,
-  createBackupPayload,
-  restoreBackupPayload,
-} from "./localBackupData";
-import {
-  type BackupSummary,
-  createBackupFileName,
-  decodeBackupFile,
-  encodeBackupFile,
-} from "./localBackupFormat";
 
-export type { BackupProgress } from "./localBackupData";
-export type { BackupSummary } from "./localBackupFormat";
-export { backupFileRequiresPassword } from "./localBackupFormat";
+export type { BackupByteSource, BackupProgress, BackupSummary };
+export { backupFileRequiresPassword };
 
 interface LocalBackupOperationInput {
   readonly onProgress?: ((progress: BackupProgress) => void) | undefined;
@@ -25,13 +22,78 @@ interface LocalBackupOperationInput {
 interface ExportLocalBackupInput extends LocalBackupOperationInput {}
 
 interface RestoreLocalBackupInput extends LocalBackupOperationInput {
-  readonly text: string;
+  readonly source: BackupByteSource;
 }
 
 interface ExportLocalBackupResult {
+  readonly bytes: BlobBytes;
   readonly fileName: string;
   readonly summary: BackupSummary;
-  readonly text: string;
+}
+
+export interface BackupReadableFileLike {
+  readonly name: string;
+  readonly size?: number | undefined;
+  arrayBuffer(): Promise<ArrayBuffer>;
+  slice?: ((start?: number, end?: number) => Blob) | undefined;
+}
+
+/**
+ * Wraps a browser `File` (or test double) as a random-access `BackupByteSource`
+ * so inspecting the 56-byte header or streaming multi-part blobs never buffers
+ * the whole archive in memory.
+ */
+export function createBackupFileByteSource(
+  file: BackupReadableFileLike,
+): BackupByteSource {
+  if (typeof file.size === "number" && typeof file.slice === "function") {
+    const fileSize = file.size;
+    const sliceFile = file.slice.bind(file);
+    return {
+      byteLength: fileSize,
+      async read(offset: number, byteLength: number): Promise<BlobBytes> {
+        if (
+          !Number.isSafeInteger(offset) ||
+          !Number.isSafeInteger(byteLength) ||
+          offset < 0 ||
+          byteLength < 0 ||
+          offset + byteLength > fileSize
+        ) {
+          throw new Error("Backup file read range is out of bounds.");
+        }
+        if (byteLength === 0) {
+          return new Uint8Array(0);
+        }
+        return new Uint8Array(
+          await sliceFile(offset, offset + byteLength).arrayBuffer(),
+        );
+      },
+    };
+  }
+
+  let cachedPromise: Promise<BlobBytes> | null = null;
+  const loadAll = () => {
+    cachedPromise ??= file
+      .arrayBuffer()
+      .then((buffer) => new Uint8Array(buffer));
+    return cachedPromise;
+  };
+  return {
+    byteLength: file.size ?? Number.MAX_SAFE_INTEGER,
+    async read(offset: number, byteLength: number): Promise<BlobBytes> {
+      const bytes = await loadAll();
+      if (
+        offset < 0 ||
+        byteLength < 0 ||
+        offset + byteLength > bytes.byteLength
+      ) {
+        throw new Error("Backup file read range is out of bounds.");
+      }
+      const out: BlobBytes = new Uint8Array(byteLength);
+      out.set(bytes.subarray(offset, offset + byteLength));
+      return out;
+    },
+  };
 }
 
 export function useLocalBackupOperations() {
@@ -65,21 +127,19 @@ export function useLocalBackupOperations() {
       password,
     }: ExportLocalBackupInput): Promise<ExportLocalBackupResult> => {
       const runtime = await resolveRuntime();
-      const payload = await createBackupPayload({
+      const result = await exportLocalBackupBytes({
         blobStore: runtime.blobStore,
         databaseId: runtime.databaseId,
         execSql: runtime.executor,
         onProgress,
+        password,
         signingFingerprint: runtime.signingFingerprint,
       });
-      if (password !== undefined) {
-        onProgress?.({ current: 0, phase: "encrypting", total: 1 });
-      }
 
       return {
-        fileName: createBackupFileName(payload),
-        summary: payload.summary,
-        text: await encodeBackupFile({ password, payload }),
+        bytes: result.bytes,
+        fileName: result.fileName,
+        summary: result.summary,
       };
     },
     [resolveRuntime],
@@ -89,24 +149,18 @@ export function useLocalBackupOperations() {
     async ({
       onProgress,
       password,
-      text,
+      source,
     }: RestoreLocalBackupInput): Promise<BackupSummary> => {
-      onProgress?.({ current: 0, phase: "preparing", total: 1 });
-      const payload = await decodeBackupFile({
-        onDecrypt: () =>
-          onProgress?.({ current: 0, phase: "decrypting", total: 1 }),
-        password,
-        text,
-      });
       const runtime = await resolveRuntime();
-
-      return restoreBackupPayload({
+      const result = await restoreLocalBackupFromSource({
         blobStore: runtime.blobStore,
         execSql: runtime.executor,
         onProgress,
-        payload,
+        password,
         securityIncidents: tearleads.securityIncidents,
+        source,
       });
+      return result.summary;
     },
     [resolveRuntime, tearleads],
   );

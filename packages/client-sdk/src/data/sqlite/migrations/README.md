@@ -102,6 +102,6 @@ backup whose ledger is newer than this build or describes another history.
 An older backup, or one taken before the ledger existed, restores as is; the
 next table ensure migrates it. A step that changes a security-anchor table
 must also teach the restore merge in
-`packages/app/src/providers/db/securityAnchorBackupMerge.ts` to read the
+`packages/client-sdk/src/data/backup/securityAnchorBackupMerge.ts` to read the
 older shape, because restore merges current anchors into the backup's rows
 before migrating.

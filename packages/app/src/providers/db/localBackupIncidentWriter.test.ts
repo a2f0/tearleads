@@ -1,12 +1,12 @@
 import { expect, test } from "bun:test";
-import { Tearleads } from "@tearleads/client-sdk";
-import { KeyingVerificationError } from "@tearleads/crypto";
-import { createNativeTestExecSql } from "@tearleads/test-utils";
 import {
   preflightSecurityAnchorRestore,
   readBackupDatabase,
   restoreBackupDatabase,
-} from "./localBackupDatabase";
+  Tearleads,
+} from "@tearleads/client-sdk";
+import { KeyingVerificationError } from "@tearleads/crypto";
+import { createNativeTestExecSql } from "@tearleads/test-utils";
 
 const PEER_USER_ID = "11111111-1111-4111-8111-111111111111";
 

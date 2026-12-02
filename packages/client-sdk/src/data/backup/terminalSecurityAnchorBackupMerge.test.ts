@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { serializeKeyingCanonicalJson, toFingerprint } from "@tearleads/crypto";
-import type { BackupSqlRow, BackupTable } from "./localBackupFormat";
-import { readProperty } from "./localBackupPayload";
+import { readProperty } from "./backupReaders";
+import type { BackupSqlRow, BackupTable } from "./backupTypes";
 import {
   DocumentPurgeCheckpointConflictError,
   mergeDocumentPurgeCheckpointBackupTables,

@@ -12,7 +12,7 @@ import {
   isPrincipalPolicyStateChainEntryResponse,
   isReferencedPrincipalStateResponse,
 } from "@tearleads/validators/response";
-import type { BackupSqlRow } from "./localBackupPayload";
+import type { BackupSqlRow } from "./backupTypes";
 
 const HEAD_FIELDS = new Set([
   "principalType",

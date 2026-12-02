@@ -1,9 +1,9 @@
 import { expect, test } from "bun:test";
+import type { BackupSqlRow, BackupTable } from "./backupTypes";
 import {
   ACCESS_MANIFEST_CHECKPOINT_TABLE_NAME,
   mergeAccessManifestCheckpointBackupTables,
 } from "./keyingCheckpointBackupMerge";
-import type { BackupSqlRow, BackupTable } from "./localBackupFormat";
 
 const CURRENT_TIME = "2026-07-15T12:00:00.000Z";
 const RESTORED_TIME = "2026-07-01T12:00:00.000Z";

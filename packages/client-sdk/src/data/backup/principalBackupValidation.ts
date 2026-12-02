@@ -1,4 +1,4 @@
-import type { BackupTable } from "./localBackupPayload";
+import type { BackupTable } from "./backupTypes";
 import { validatePrincipalBackupJson } from "./principalBackupJson";
 
 const PRINCIPAL_IDENTITY_TABLES = new Set([

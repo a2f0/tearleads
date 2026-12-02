@@ -65,6 +65,7 @@ const clientSdkSupportedAssetExports = {
   "./sqlite/sqlite3-licenses.md": "./dist/sqlite/sqlite3-licenses.md",
 } as const;
 export const clientSdkRootWorkflowFacadeReExports = [
+  "./workflows/backup",
   "./workflows/blobs",
   "./workflows/container-contents",
   "./workflows/containers",

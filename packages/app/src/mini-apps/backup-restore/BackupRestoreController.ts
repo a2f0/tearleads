@@ -1,17 +1,22 @@
-import type { FileSaver } from "@tearleads/client-sdk";
+import {
+  BACKUP_MIME_TYPE,
+  BackupRestoreConflictError,
+  type FileSaver,
+} from "@tearleads/client-sdk";
 import { type ChangeEvent, useCallback, useRef, useState } from "react";
 import { useCryptoSession } from "../../providers/crypto/CryptoSessionProvider";
-import { BackupRestoreConflictError } from "../../providers/db/backupRestoreConflict";
 import { clearRestoredLocalCaches } from "../../providers/db/clearRestoredLocalCaches";
 import {
+  type BackupByteSource,
   type BackupProgress,
   type BackupSummary,
   backupFileRequiresPassword,
+  createBackupFileByteSource,
   useLocalBackupOperations,
 } from "../../providers/db/useLocalBackupOperations";
 import { useFileSaver } from "../../providers/file-saver/FileSaverProvider";
 import { useLog } from "../../providers/logging/LogProvider";
-import { downloadTextAsFile } from "../../utils/downloadFile";
+import { downloadBytesAsFile } from "../../utils/downloadFile";
 import { unknownErrorMessage } from "../../utils/unknownErrorMessage";
 import { restoreFailureMessage } from "./restoreFailureMessage";
 import { reloadAfterRestore } from "./restoreReload";
@@ -81,10 +86,10 @@ function useExportBackupAction({
         onProgress: setProgress,
         password: backupWithoutPassword ? undefined : backupPassword,
       });
-      await downloadTextAsFile(fileSaver, {
+      await downloadBytesAsFile(fileSaver, {
+        bytes: result.bytes,
         fileName: result.fileName,
-        mimeType: "application/json",
-        text: result.text,
+        mimeType: BACKUP_MIME_TYPE,
       });
       setBackupPassword("");
       setConfirmBackupPassword("");
@@ -148,7 +153,7 @@ function useRestoreBackupAction({
     resetOperationState,
     restoreFileInputRef,
     restoreRequiresPassword,
-    selectedRestoreFileText,
+    selectedRestoreSource,
     setBusy,
     setError,
     setLastSummary,
@@ -157,13 +162,13 @@ function useRestoreBackupAction({
     setRestorePassword,
     setRestoreRequiresPassword,
     setSelectedRestoreFileName,
-    setSelectedRestoreFileText,
+    setSelectedRestoreSource,
     setStatus,
   } = state;
 
   return useCallback(async () => {
     resetOperationState();
-    if (!selectedRestoreFileText) {
+    if (!selectedRestoreSource) {
       setError("Choose a backup file.");
       return;
     }
@@ -177,13 +182,13 @@ function useRestoreBackupAction({
       const summary = await restoreLocalBackup({
         onProgress: setProgress,
         password: restoreRequiresPassword ? restorePassword : undefined,
-        text: selectedRestoreFileText,
+        source: selectedRestoreSource,
       });
       setLastSummary(summary);
       setRestorePassword("");
       setRestoreRequiresPassword(true);
       setSelectedRestoreFileName(null);
-      setSelectedRestoreFileText(null);
+      setSelectedRestoreSource(null);
       setRestoreComplete(true);
       setStatus(`Backup restored: ${formatSummary(summary)}.`);
       log("Local backup restored");
@@ -205,7 +210,7 @@ function useRestoreBackupAction({
     restoreLocalBackup,
     restorePassword,
     restoreRequiresPassword,
-    selectedRestoreFileText,
+    selectedRestoreSource,
     setBusy,
     setError,
     setLastSummary,
@@ -214,7 +219,7 @@ function useRestoreBackupAction({
     setRestorePassword,
     setRestoreRequiresPassword,
     setSelectedRestoreFileName,
-    setSelectedRestoreFileText,
+    setSelectedRestoreSource,
     setStatus,
   ]);
 }
@@ -231,10 +236,10 @@ function useRestoreFileSelection({
     setError,
     setRestoreRequiresPassword,
     setSelectedRestoreFileName,
-    setSelectedRestoreFileText,
+    setSelectedRestoreSource,
   } = state;
-  // Token of the most recent selection, so a slow file.text() from a
-  // superseded selection can't clobber the text of the file currently shown.
+  // Token of the most recent selection, so a slow header read from a
+  // superseded selection can't clobber the source of the file currently shown.
   const selectionTokenRef = useRef(0);
 
   return useCallback(
@@ -244,7 +249,7 @@ function useRestoreFileSelection({
       const selectionToken = selectionTokenRef.current;
       const fileInput = event.currentTarget;
       const file = fileInput.files?.[0];
-      setSelectedRestoreFileText(null);
+      setSelectedRestoreSource(null);
       setRestoreRequiresPassword(true);
       if (!file) {
         setSelectedRestoreFileName(null);
@@ -252,12 +257,12 @@ function useRestoreFileSelection({
       }
 
       setSelectedRestoreFileName(file.name);
-      void file
-        .text()
-        .then((text) => {
+      const source = createBackupFileByteSource(file);
+      void backupFileRequiresPassword(source)
+        .then((requiresPassword) => {
           if (selectionTokenRef.current === selectionToken) {
-            setRestoreRequiresPassword(backupFileRequiresPassword(text));
-            setSelectedRestoreFileText(text);
+            setRestoreRequiresPassword(requiresPassword);
+            setSelectedRestoreSource(source);
           }
         })
         .catch((fileError: unknown) => {
@@ -267,7 +272,7 @@ function useRestoreFileSelection({
           logError("Failed to load local backup file", fileError);
           fileInput.value = "";
           setSelectedRestoreFileName(null);
-          setSelectedRestoreFileText(null);
+          setSelectedRestoreSource(null);
           setError(unknownErrorMessage(fileError));
         });
     },
@@ -277,7 +282,7 @@ function useRestoreFileSelection({
       setError,
       setRestoreRequiresPassword,
       setSelectedRestoreFileName,
-      setSelectedRestoreFileText,
+      setSelectedRestoreSource,
     ],
   );
 }
@@ -292,9 +297,8 @@ function useBackupRestoreState() {
   const [selectedRestoreFileName, setSelectedRestoreFileName] = useState<
     string | null
   >(null);
-  const [selectedRestoreFileText, setSelectedRestoreFileText] = useState<
-    string | null
-  >(null);
+  const [selectedRestoreSource, setSelectedRestoreSource] =
+    useState<BackupByteSource | null>(null);
   const [busy, setBusy] = useState<BackupRestoreBusyState>(null);
   const [error, setError] = useState<string | null>(null);
   const [status, setStatus] = useState<string | null>(null);
@@ -323,7 +327,7 @@ function useBackupRestoreState() {
     restorePassword,
     restoreRequiresPassword,
     selectedRestoreFileName,
-    selectedRestoreFileText,
+    selectedRestoreSource,
     setBackupPassword,
     setBackupWithoutPassword,
     setBusy,
@@ -335,7 +339,7 @@ function useBackupRestoreState() {
     setRestorePassword,
     setRestoreRequiresPassword,
     setSelectedRestoreFileName,
-    setSelectedRestoreFileText,
+    setSelectedRestoreSource,
     setStatus,
     status,
   };

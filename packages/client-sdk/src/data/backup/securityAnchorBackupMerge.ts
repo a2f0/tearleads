@@ -1,10 +1,10 @@
 import { uniqueBackupTableByName } from "./backupTableValidation";
+import type { BackupIndex, BackupTable } from "./backupTypes";
 import {
   ACCESS_MANIFEST_CHECKPOINT_COLUMNS,
   ACCESS_MANIFEST_CHECKPOINT_TABLE_NAME,
   mergeAccessManifestCheckpointBackupTables,
 } from "./keyingCheckpointBackupMerge";
-import type { BackupIndex, BackupTable } from "./localBackupFormat";
 import {
   mergeOrganizationFounderBackupTables,
   ORGANIZATION_FOUNDER_COLUMNS,

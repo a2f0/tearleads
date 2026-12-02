@@ -1,21 +1,25 @@
 import { expect, spyOn, test } from "bun:test";
-import { createMemoryBlobStore } from "@tearleads/client-sdk";
+import {
+  type BackupTable,
+  createMemoryBlobStore,
+  readBackupDatabase,
+  restoreBackupDatabase,
+} from "@tearleads/client-sdk";
 import {
   clientSQLiteSchema,
   defineSqlTableSchema,
 } from "@tearleads/client-sdk/sqlite";
 import { createNativeTestExecSql } from "@tearleads/test-utils";
 import {
+  type TestBackupPayload as BackupPayload,
+  createBackupPayload,
+  restoreBackupPayload,
+} from "../../../test/helpers/localBackupTestHelper";
+import {
   backupProjection,
   identityBackupTable,
 } from "../../../test/helpers/principalBackupFixture";
 import { unexpectedSecurityIncidents } from "../../../test/helpers/unexpectedSecurityIncidents";
-import { createBackupPayload, restoreBackupPayload } from "./localBackupData";
-import {
-  readBackupDatabase,
-  restoreBackupDatabase,
-} from "./localBackupDatabase";
-import type { BackupPayload, BackupTable } from "./localBackupFormat";
 
 async function obsoleteTable(): Promise<BackupTable> {
   const source = createNativeTestExecSql();
@@ -81,7 +85,7 @@ test("direct payload restore checks its version before SQL or blob writes", asyn
         securityIncidents: unexpectedSecurityIncidents,
         payload: { ...payload, version: 16 } as unknown as BackupPayload,
       }),
-    ).rejects.toThrow("Backup payload version is not supported");
+    ).rejects.toThrow("Backup manifest version is not supported");
     expect(sql).not.toHaveBeenCalled();
     expect(write).not.toHaveBeenCalled();
   } finally {

@@ -1,10 +1,10 @@
 import { expect, test } from "bun:test";
-import { LOCAL_SCHEMA_MIGRATIONS_TABLE } from "@tearleads/client-sdk/sqlite";
-import { createNativeTestExecSql } from "@tearleads/test-utils";
 import {
   readBackupDatabase,
   restoreBackupDatabase,
-} from "./localBackupDatabase";
+} from "@tearleads/client-sdk";
+import { LOCAL_SCHEMA_MIGRATIONS_TABLE } from "@tearleads/client-sdk/sqlite";
+import { createNativeTestExecSql } from "@tearleads/test-utils";
 
 // A restore records the local schema ledger once it commits; these tests
 // compare only the tables they restored.

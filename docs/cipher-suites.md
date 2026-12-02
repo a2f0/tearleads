@@ -72,7 +72,7 @@ commit their public keys.
 | Local keyring root-key wrapping (`account-root` envelope) | [`packages/client-sdk/src/client/localKeyring/aesGcmWrapping.ts`](../packages/client-sdk/src/client/localKeyring/aesGcmWrapping.ts) |
 | Local identity package at rest | [`packages/app/src/providers/identity/localIdentityPackageCrypto.ts`](../packages/app/src/providers/identity/localIdentityPackageCrypto.ts) |
 | Local OPFS blob store at rest (authenticated 5 MiB chunks) | [`packages/client-sdk/src/data/blobs/encryptedBlobStore.ts`](../packages/client-sdk/src/data/blobs/encryptedBlobStore.ts), [`encryptedBlobByteSource.ts`](../packages/client-sdk/src/data/blobs/encryptedBlobByteSource.ts) |
-| Password-protected local DB backup | [`packages/app/src/providers/db/localBackupFormat.ts`](../packages/app/src/providers/db/localBackupFormat.ts) |
+| Password-protected local `.tbu` backup (authenticated chunks; header + chunk header AAD) | [`packages/client-sdk/src/data/backup/backupCrypto.ts`](../packages/client-sdk/src/data/backup/backupCrypto.ts), [`backupStreamEncoder.ts`](../packages/client-sdk/src/data/backup/backupStreamEncoder.ts) |
 | Server-stored TOTP secret sealing (`userId` AAD) | [`packages/api/src/workflows/auth/twoFactor/secretSeal.ts`](../packages/api/src/workflows/auth/twoFactor/secretSeal.ts) |
 
 Core helpers:
@@ -99,7 +99,7 @@ derived from the organization metadata container KEK
 | HKDF-SHA-256 | Server-secret domain keys (TOTP secret sealing, 2FA recovery-code hashing, stored principal history protection) | [`packages/api/src/workflows/auth/twoFactor/secretSeal.ts`](../packages/api/src/workflows/auth/twoFactor/secretSeal.ts), [`recoveryCodes.ts`](../packages/api/src/workflows/auth/twoFactor/recoveryCodes.ts), [`principalHistoryProtection.ts`](../packages/api/src/workflows/principals/principalHistoryProtection.ts) |
 | PBKDF2-SHA-256 | PIN-code wrapping key (310k iters) | [`packages/client-sdk/src/client/localKeyring/localKeyringPinCodeSupport.ts`](../packages/client-sdk/src/client/localKeyring/localKeyringPinCodeSupport.ts) |
 | PBKDF2-SHA-256 | Local blob-store key from passphrase (310k iters) | [`packages/client-sdk/src/data/blobs/encryptedBlobStore.ts`](../packages/client-sdk/src/data/blobs/encryptedBlobStore.ts) |
-| PBKDF2-SHA-256 | Password-protected local DB backup key (250k iters) | [`packages/app/src/providers/db/localBackupFormat.ts`](../packages/app/src/providers/db/localBackupFormat.ts) |
+| PBKDF2-SHA-256 | Password-protected local `.tbu` backup key (600k iters) | [`packages/client-sdk/src/data/backup/backupCrypto.ts`](../packages/client-sdk/src/data/backup/backupCrypto.ts) |
 
 PIN-code wrap suite: `pin-code-pbkdf2-sha256-aes-256-gcm`.
 

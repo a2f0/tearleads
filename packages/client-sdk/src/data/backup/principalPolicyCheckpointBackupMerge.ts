@@ -7,7 +7,7 @@ import {
   requireBackupTimestamp,
   validateBackupTableColumns,
 } from "./backupTableValidation";
-import type { BackupSqlRow, BackupTable } from "./localBackupFormat";
+import type { BackupSqlRow, BackupTable } from "./backupTypes";
 
 export const PRINCIPAL_POLICY_CHECKPOINT_TABLE_NAME =
   "principal_policy_checkpoints";

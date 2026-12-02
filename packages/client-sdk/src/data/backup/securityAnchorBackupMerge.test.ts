@@ -1,9 +1,7 @@
 import { expect, test } from "bun:test";
-import {
-  clientSQLiteSchema,
-  defineSqlTableSchema,
-} from "@tearleads/client-sdk/sqlite";
 import { createNativeTestExecSql } from "@tearleads/test-utils";
+import { clientSQLiteSchema } from "../sqlite/schema";
+import { defineSqlTableSchema } from "../sqlite/sqlSchema";
 import { securityAnchorBackupColumns } from "./securityAnchorBackupMerge";
 
 // The anchor lists are the required subset a restore demands on both sides.

@@ -1,5 +1,6 @@
-import type { SecurityIncidents } from "@tearleads/client-sdk";
 import { KeyingVerificationError } from "@tearleads/crypto";
+import type { SecurityIncidentContext } from "../shared/securityIncidents";
+import { readProperty } from "./backupReaders";
 import {
   mapBackupRowsByScope,
   projectBackupRow,
@@ -9,8 +10,7 @@ import {
   requireBackupTimestamp,
   validateBackupTableColumns,
 } from "./backupTableValidation";
-import type { BackupSqlRow, BackupTable } from "./localBackupFormat";
-import { readProperty } from "./localBackupPayload";
+import type { BackupSqlRow, BackupTable } from "./backupTypes";
 import {
   incidentIdentityColumns,
   readIncidentText,
@@ -38,8 +38,6 @@ export const SECURITY_INCIDENT_COLUMNS: ReadonlyArray<string> = [
 ];
 
 const PURGE_CONFLICT_LABEL = "Document purge checkpoint";
-
-type SecurityIncidentContext = Parameters<SecurityIncidents["record"]>[1];
 
 /**
  * An honest API issues one signed purge proof per document, so a backup whose

@@ -109,40 +109,48 @@ function checkLocalSchemaMigrations(root: string): number {
 }
 
 function checkBackupFormatGuard(root: string): number {
-  const payloadFile = join(
+  const constantsFile = join(
     root,
-    "packages/app/src/providers/db/localBackupPayload.ts",
+    "packages/client-sdk/src/data/backup/backupConstants.ts",
   );
-  const formatFile = join(
+  const headerFile = join(
     root,
-    "packages/app/src/providers/db/localBackupFormat.ts",
+    "packages/client-sdk/src/data/backup/backupFileHeader.ts",
   );
-  if (!existsSync(payloadFile) || !existsSync(formatFile)) {
+  const manifestFile = join(
+    root,
+    "packages/client-sdk/src/data/backup/backupChunkValidation.ts",
+  );
+  if (
+    !existsSync(constantsFile) ||
+    !existsSync(headerFile) ||
+    !existsSync(manifestFile)
+  ) {
     throw new Error("Missing local backup format modules.");
   }
-  const payloadSource = stripComments(readFileSync(payloadFile, "utf8"));
-  const formatSource = stripComments(readFileSync(formatFile, "utf8"));
-  const match = payloadSource.match(
+  const constantsSource = stripComments(readFileSync(constantsFile, "utf8"));
+  const headerSource = stripComments(readFileSync(headerFile, "utf8"));
+  const manifestSource = stripComments(readFileSync(manifestFile, "utf8"));
+  const match = constantsSource.match(
     /export\s+const\s+BACKUP_FORMAT_VERSION\s*=\s*(\d+)\s*;/,
   );
   const version = match ? Number(match[1]) : Number.NaN;
-  if (!Number.isSafeInteger(version) || version < 18) {
+  if (!Number.isSafeInteger(version) || version < 19) {
     throw new Error("Invalid or downgraded BACKUP_FORMAT_VERSION.");
   }
-  const strictPayloadRefusal =
-    /readProperty\s*\(\s*payload\s*,\s*"version"\s*,?\s*\)\s*!==\s*BACKUP_FORMAT_VERSION/.test(
-      payloadSource,
+  const strictHeaderRefusal = /\bversion\s*!==\s*BACKUP_FORMAT_VERSION\b/.test(
+    headerSource,
+  );
+  const strictManifestRefusal =
+    /readProperty\s*\(\s*manifest\s*,\s*"version"\s*,?\s*\)\s*!==\s*BACKUP_FORMAT_VERSION/.test(
+      manifestSource,
     );
-  const strictEnvelopeRefusal =
-    /readProperty\s*\(\s*envelope\s*,\s*"version"\s*,?\s*\)\s*!==\s*BACKUP_FORMAT_VERSION/.test(
-      formatSource,
-    );
-  const combined = `${payloadSource}\n${formatSource}`;
+  const combined = `${constantsSource}\n${headerSource}\n${manifestSource}`;
   const legacyComparison =
     /(?<![!=])<=?\s*BACKUP_FORMAT_VERSION\b|\bBACKUP_FORMAT_VERSION\s*>=?/.test(
       combined,
     );
-  if (!strictPayloadRefusal || !strictEnvelopeRefusal || legacyComparison) {
+  if (!strictHeaderRefusal || !strictManifestRefusal || legacyComparison) {
     throw new Error(
       "Local backup format must strictly refuse obsolete versions without legacy conversion.",
     );

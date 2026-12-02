@@ -4,8 +4,6 @@ import type {
   SaveFileRequest,
 } from "@tearleads/client-sdk";
 
-const TEXT_ENCODER = new TextEncoder();
-
 /**
  * The default {@link FileSaver}: build an object URL for the bytes and click a
  * hidden `<a download>` — the browser's native download. The native WebView
@@ -51,21 +49,6 @@ export function downloadBytesAsFile(
 ): Promise<void> {
   return fileSaver.saveFile({
     data: input.bytes,
-    fileName: input.fileName,
-    mimeType: input.mimeType,
-  });
-}
-
-export function downloadTextAsFile(
-  fileSaver: FileSaver,
-  input: {
-    fileName: string;
-    mimeType: string;
-    text: string;
-  },
-): Promise<void> {
-  return fileSaver.saveFile({
-    data: TEXT_ENCODER.encode(input.text),
     fileName: input.fileName,
     mimeType: input.mimeType,
   });

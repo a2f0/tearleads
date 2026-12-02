@@ -1,0 +1,272 @@
+import { describe, expect, test } from "bun:test";
+import {
+  createBlobByteSource,
+  readBlobByteSource,
+} from "../blobs/blobContracts";
+import {
+  compressBackupBytes,
+  decompressBackupBytes,
+} from "./backupCompression";
+import {
+  BACKUP_BLOB_CHUNK_SIZE_BYTES,
+  BACKUP_CHUNK_HEADER_SIZE,
+  BACKUP_FORMAT_VERSION,
+  BACKUP_HEADER_SIZE,
+  BACKUP_MANIFEST_FORMAT,
+} from "./backupConstants";
+import {
+  backupFileRequiresPassword,
+  readBackupFileHeader,
+} from "./backupFileHeader";
+import {
+  decodeBackupArchive,
+  inspectBackupManifest,
+} from "./backupStreamDecoder";
+import {
+  createBackupFileName,
+  createMemoryBackupSink,
+  encodeBackupToSink,
+} from "./backupStreamEncoder";
+import type { BackupDatabaseData } from "./backupTypes";
+
+const TEST_KDF_ITERATIONS = 1_000;
+
+function sampleDatabase(): BackupDatabaseData {
+  return {
+    indexes: [
+      {
+        name: "idx_notes_title",
+        sql: 'CREATE INDEX "idx_notes_title" ON "notes" ("title")',
+        tableName: "notes",
+      },
+    ],
+    tables: [
+      {
+        columns: ["id", "title", "body"],
+        name: "notes",
+        rows: [
+          { body: "Hello ".repeat(200), id: "n1", title: "First note" },
+          { body: null, id: "n2", title: "Empty note" },
+        ],
+        sql: 'CREATE TABLE "notes" ("id" TEXT PRIMARY KEY, "title" TEXT, "body" TEXT)',
+      },
+    ],
+  };
+}
+
+describe(".tbu binary backup format", () => {
+  test("round-trips an encrypted backup with header inspection, manifest check, and streamed blobs", async () => {
+    const blobData = new Uint8Array([1, 2, 3, 4, 250, 251, 252, 253]);
+    const memory = createMemoryBackupSink();
+    const { manifest, summary } = await encodeBackupToSink({
+      blobs: [
+        {
+          byteLength: blobData.byteLength,
+          source: createBlobByteSource(blobData),
+          storageKey: "attachments/sample.bin",
+        },
+      ],
+      createdAt: "2026-12-02T12:00:00.000Z",
+      database: sampleDatabase(),
+      kdfIterations: TEST_KDF_ITERATIONS,
+      missingBlobStorageKeys: ["attachments/missing.bin"],
+      password: "correct horse battery staple",
+      sink: memory.sink,
+      source: {
+        databaseId: "db-1",
+        signingFingerprint: "abcdef1234567890",
+        userAgent: "test-agent",
+      },
+    });
+
+    const bytes = memory.toBytes();
+    const source = createBlobByteSource(bytes);
+
+    expect(createBackupFileName(manifest)).toBe(
+      "tearleads-local-backup-abcdef123456-2026-12-02-120000000.tbu",
+    );
+    expect(await backupFileRequiresPassword(source)).toBe(true);
+
+    const header = await readBackupFileHeader(source);
+    expect(header.version).toBe(BACKUP_FORMAT_VERSION);
+    expect(header.encrypted).toBe(true);
+    expect(header.kdfIterations).toBe(TEST_KDF_ITERATIONS);
+
+    const inspected = await inspectBackupManifest({
+      password: "correct horse battery staple",
+      source,
+    });
+    expect(inspected.manifest.format).toBe(BACKUP_MANIFEST_FORMAT);
+    expect(inspected.manifest.summary).toEqual(summary);
+    expect(inspected.manifest.missingBlobStorageKeys).toEqual([
+      "attachments/missing.bin",
+    ]);
+
+    const decoded = await decodeBackupArchive({
+      password: "correct horse battery staple",
+      source,
+    });
+    expect(decoded.database).toEqual(sampleDatabase());
+    expect(decoded.blobs).toHaveLength(1);
+    const decodedBlob = decoded.blobs[0];
+    if (!decodedBlob) throw new Error("Expected decoded blob");
+    expect(decodedBlob.storageKey).toBe("attachments/sample.bin");
+    expect(decodedBlob.byteLength).toBe(blobData.byteLength);
+    expect(await readBlobByteSource(decodedBlob.openByteSource())).toEqual(
+      blobData,
+    );
+  });
+
+  test("round-trips an unencrypted backup when password is omitted", async () => {
+    const memory = createMemoryBackupSink();
+    await encodeBackupToSink({
+      blobs: [],
+      createdAt: "2026-12-02T12:00:00.000Z",
+      database: sampleDatabase(),
+      missingBlobStorageKeys: [],
+      sink: memory.sink,
+      source: { databaseId: null, signingFingerprint: null, userAgent: null },
+    });
+
+    const source = createBlobByteSource(memory.toBytes());
+    expect(await backupFileRequiresPassword(source)).toBe(false);
+
+    const decoded = await decodeBackupArchive({ source });
+    expect(decoded.header.encrypted).toBe(false);
+    expect(decoded.database).toEqual(sampleDatabase());
+  });
+
+  test("splits multi-part blobs past 5 MiB and serves range reads across part boundaries", async () => {
+    const totalSize = BACKUP_BLOB_CHUNK_SIZE_BYTES + 123_456;
+    const largeBlob = new Uint8Array(totalSize);
+    for (let index = 0; index < totalSize; index += 1) {
+      largeBlob[index] = (index * 31) & 0xff;
+    }
+
+    const memory = createMemoryBackupSink();
+    await encodeBackupToSink({
+      blobs: [
+        {
+          byteLength: largeBlob.byteLength,
+          source: createBlobByteSource(largeBlob),
+          storageKey: "attachments/large.bin",
+        },
+      ],
+      database: { indexes: [], tables: [] },
+      kdfIterations: TEST_KDF_ITERATIONS,
+      missingBlobStorageKeys: [],
+      password: "multipart-password",
+      sink: memory.sink,
+      source: { databaseId: "db-1", signingFingerprint: null, userAgent: null },
+    });
+
+    const decoded = await decodeBackupArchive({
+      password: "multipart-password",
+      source: createBlobByteSource(memory.toBytes()),
+    });
+    expect(decoded.blobs).toHaveLength(1);
+    const largeDecoded = decoded.blobs[0];
+    if (!largeDecoded) throw new Error("Expected decoded large blob");
+    const blobSource = largeDecoded.openByteSource();
+    expect(blobSource.byteLength).toBe(totalSize);
+
+    // Cross the 5 MiB boundary in one range read.
+    const crossOffset = BACKUP_BLOB_CHUNK_SIZE_BYTES - 128;
+    const crossSlice = await blobSource.read(crossOffset, 256);
+    expect(crossSlice).toEqual(
+      largeBlob.subarray(crossOffset, crossOffset + 256),
+    );
+
+    // Read full blob back and confirm byte-for-byte equality.
+    const restored = await readBlobByteSource(blobSource);
+    expect(restored).toEqual(largeBlob);
+  });
+
+  test("rejects wrong password, legacy JSON backups, unsupported versions, header tampering, truncation, and trailing bytes", async () => {
+    const legacyJson = new TextEncoder().encode(
+      JSON.stringify({
+        format: "tearleads.local-backup.payload",
+        version: 18,
+      }),
+    );
+    await expect(
+      backupFileRequiresPassword(createBlobByteSource(legacyJson)),
+    ).rejects.toThrow("Backup file format is not supported.");
+
+    const memory = createMemoryBackupSink();
+    await encodeBackupToSink({
+      blobs: [],
+      database: sampleDatabase(),
+      kdfIterations: TEST_KDF_ITERATIONS,
+      missingBlobStorageKeys: [],
+      password: "secret-password",
+      sink: memory.sink,
+      source: { databaseId: "db-1", signingFingerprint: null, userAgent: null },
+    });
+    const validBytes = memory.toBytes();
+
+    // Wrong password
+    await expect(
+      decodeBackupArchive({
+        password: "wrong-password",
+        source: createBlobByteSource(validBytes),
+      }),
+    ).rejects.toThrow("Backup password is incorrect or the file is corrupt.");
+
+    // Unsupported version (v18 and v20)
+    for (const badVersion of [18, BACKUP_FORMAT_VERSION + 1]) {
+      const bad = new Uint8Array(validBytes);
+      new DataView(bad.buffer).setUint16(12, badVersion, false);
+      await expect(
+        backupFileRequiresPassword(createBlobByteSource(bad)),
+      ).rejects.toThrow("Backup file version is not supported.");
+    }
+
+    // Header AAD tampering (flipping last bit of salt still passes header parse, fails GCM)
+    const tamperedSalt = new Uint8Array(validBytes);
+    tamperedSalt[20] = (tamperedSalt[20] ?? 0) ^ 0x01;
+    await expect(
+      decodeBackupArchive({
+        password: "secret-password",
+        source: createBlobByteSource(tamperedSalt),
+      }),
+    ).rejects.toThrow("Backup password is incorrect or the file is corrupt.");
+
+    // Truncated before END chunk
+    const firstChunkLen = new DataView(
+      validBytes.buffer,
+      validBytes.byteOffset,
+      validBytes.byteLength,
+    ).getUint32(BACKUP_HEADER_SIZE, false);
+    const truncatedAfterManifest = validBytes.subarray(
+      0,
+      BACKUP_HEADER_SIZE + BACKUP_CHUNK_HEADER_SIZE + firstChunkLen,
+    );
+    await expect(
+      decodeBackupArchive({
+        password: "secret-password",
+        source: createBlobByteSource(truncatedAfterManifest),
+      }),
+    ).rejects.toThrow("Backup file is truncated");
+
+    // Trailing garbage appended after END chunk
+    const withTrailing = new Uint8Array(validBytes.byteLength + 4);
+    withTrailing.set(validBytes, 0);
+    await expect(
+      decodeBackupArchive({
+        password: "secret-password",
+        source: createBlobByteSource(withTrailing),
+      }),
+    ).rejects.toThrow("Backup file contains unexpected trailing bytes.");
+  });
+
+  test("blocks decompression bombs exceeding maxOutputBytes", async () => {
+    const repetitive = new Uint8Array(256 * 1024);
+    const compressed = await compressBackupBytes(repetitive);
+    expect(compressed.byteLength).toBeLessThan(2048);
+
+    await expect(decompressBackupBytes(compressed, 4096)).rejects.toThrow(
+      "Decompressed backup chunk exceeds",
+    );
+  });
+});

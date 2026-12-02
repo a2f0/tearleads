@@ -7,8 +7,11 @@ import {
   migrateLocalSchema,
 } from "@tearleads/client-sdk/sqlite";
 import { createNativeTestExecSql } from "@tearleads/test-utils";
+import {
+  createBackupPayload,
+  restoreBackupPayload,
+} from "../../../test/helpers/localBackupTestHelper";
 import { unexpectedSecurityIncidents } from "../../../test/helpers/unexpectedSecurityIncidents";
-import { createBackupPayload, restoreBackupPayload } from "./localBackupData";
 
 const blobStore: BlobStore = {
   deleteBytes: async () => {},

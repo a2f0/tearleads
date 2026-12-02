@@ -1,9 +1,15 @@
 import { expect, test } from "bun:test";
-import { createMemoryBlobStore, Tearleads } from "@tearleads/client-sdk";
+import {
+  BackupRestoreConflictError,
+  createMemoryBlobStore,
+  DocumentPurgeCheckpointConflictError,
+  Tearleads,
+} from "@tearleads/client-sdk";
 import { createNativeTestExecSql } from "@tearleads/test-utils";
-import { BackupRestoreConflictError } from "./backupRestoreConflict";
-import { createBackupPayload, restoreBackupPayload } from "./localBackupData";
-import { DocumentPurgeCheckpointConflictError } from "./terminalSecurityAnchorBackupMerge";
+import {
+  createBackupPayload,
+  restoreBackupPayload,
+} from "../../../test/helpers/localBackupTestHelper";
 
 const UPDATED_AT = "2026-09-12T12:00:00.000Z";
 const HASH = "a".repeat(64);
@@ -164,16 +170,16 @@ test("a purge pin conflict keeps the blob rollback failures it was raised with",
         },
         openByteSource: (key) => blobStore.openByteSource(key),
         readBytes: (key) => blobStore.readBytes(key),
-        writeByteSource: (key, bytes) => blobStore.writeByteSource(key, bytes),
         // The conflicting pin lands after preflight, while the backup's
         // attachment bytes are being written ahead of the database.
-        writeBytes: async (key, bytes) => {
+        writeByteSource: async (key, bytes) => {
           await target.execSql(
             "INSERT INTO document_purge_checkpoints VALUES (?, ?, ?, ?, ?)",
             ["document-1", "organization-1", HASH, HASH, UPDATED_AT],
           );
-          await blobStore.writeBytes(key, bytes);
+          await blobStore.writeByteSource(key, bytes);
         },
+        writeBytes: (key, bytes) => blobStore.writeBytes(key, bytes),
       },
       execSql: target.execSql,
       payload: {
@@ -233,16 +239,16 @@ test("a rejecting incident ledger does not hide the conflict or its rollback fai
         },
         openByteSource: (key) => blobStore.openByteSource(key),
         readBytes: (key) => blobStore.readBytes(key),
-        writeByteSource: (key, bytes) => blobStore.writeByteSource(key, bytes),
         // The conflicting pin lands after preflight, while the backup's
         // attachment bytes are being written ahead of the database.
-        writeBytes: async (key, bytes) => {
+        writeByteSource: async (key, bytes) => {
           await target.execSql(
             "INSERT INTO document_purge_checkpoints VALUES (?, ?, ?, ?, ?)",
             ["document-1", "organization-1", HASH, HASH, UPDATED_AT],
           );
-          await blobStore.writeBytes(key, bytes);
+          await blobStore.writeByteSource(key, bytes);
         },
+        writeBytes: (key, bytes) => blobStore.writeBytes(key, bytes),
       },
       execSql: target.execSql,
       payload: {

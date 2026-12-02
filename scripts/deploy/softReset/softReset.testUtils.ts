@@ -122,12 +122,16 @@ export function assertLocalSchemaMigrations() {}\n`,
     "export const usersTable = {};\n",
   );
   write(
-    "packages/app/src/providers/db/localBackupPayload.ts",
-    'export const BACKUP_FORMAT_VERSION = 18;\nif (readProperty(payload, "version") !== BACKUP_FORMAT_VERSION) { throw new Error("unsupported"); }\n',
+    "packages/client-sdk/src/data/backup/backupConstants.ts",
+    "export const BACKUP_FORMAT_VERSION = 19;\n",
   );
   write(
-    "packages/app/src/providers/db/localBackupFormat.ts",
-    'if (readProperty(envelope, "version") !== BACKUP_FORMAT_VERSION) { throw new Error("unsupported"); }\n',
+    "packages/client-sdk/src/data/backup/backupFileHeader.ts",
+    'if (version !== BACKUP_FORMAT_VERSION) { throw new Error("unsupported"); }\n',
+  );
+  write(
+    "packages/client-sdk/src/data/backup/backupChunkValidation.ts",
+    'if (readProperty(manifest, "version") !== BACKUP_FORMAT_VERSION) { throw new Error("unsupported"); }\n',
   );
   const folder = "packages/api-shared/drizzle";
   const tables = [

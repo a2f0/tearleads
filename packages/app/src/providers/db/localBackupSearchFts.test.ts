@@ -20,10 +20,14 @@ import {
   exportFullHistorySnapshot,
 } from "@tearleads/loro";
 import { createTestExecSql } from "@tearleads/test-utils";
+import {
+  createBackupPayload,
+  decodeBackupPayload,
+  encodeBackupPayload,
+  restoreBackupPayload,
+} from "../../../test/helpers/localBackupTestHelper";
 import { unexpectedSecurityIncidents } from "../../../test/helpers/unexpectedSecurityIncidents";
 import { dumpDatabaseCharacteristics } from "./dumpDatabaseCharacteristics";
-import { createBackupPayload, restoreBackupPayload } from "./localBackupData";
-import { decodeBackupFile, encodeBackupFile } from "./localBackupFormat";
 
 class MemoryBlobStore implements BlobStore {
   readonly bytesByKey = new Map<string, BlobBytes>();
@@ -123,8 +127,8 @@ test("backup export skips FTS5 virtual/shadow tables and restore transparently r
     // cleanly drops virtual tables + shadow tables before replaying backup rows.
     await ensureDocumentSearchSchema(targetExecSql);
 
-    const encoded = await encodeBackupFile({ payload });
-    const decoded = await decodeBackupFile({ text: encoded });
+    const encoded = await encodeBackupPayload({ payload });
+    const decoded = await decodeBackupPayload({ bytes: encoded });
     await restoreBackupPayload({
       blobStore: targetBlobStore,
       execSql: targetExecSql,

@@ -7,7 +7,7 @@ import {
   requireBackupTimestamp,
   validateBackupTableColumns,
 } from "./backupTableValidation";
-import type { BackupSqlRow, BackupTable } from "./localBackupFormat";
+import type { BackupSqlRow, BackupTable } from "./backupTypes";
 
 export const ACCESS_MANIFEST_CHECKPOINT_TABLE_NAME =
   "access_manifest_checkpoints";

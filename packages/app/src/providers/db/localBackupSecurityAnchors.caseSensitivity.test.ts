@@ -1,26 +1,23 @@
 import { expect, test } from "bun:test";
-import type {
-  BlobByteSource,
-  BlobBytes,
-  BlobStore,
-} from "@tearleads/client-sdk";
-import {
-  createBlobByteSource,
-  readBlobByteSource,
-} from "@tearleads/client-sdk";
-import { createTestExecSql } from "@tearleads/test-utils";
-import { unexpectedSecurityIncidents } from "../../../test/helpers/unexpectedSecurityIncidents";
-import { createBackupPayload, restoreBackupPayload } from "./localBackupData";
 import {
   BACKUP_FORMAT_VERSION,
-  BACKUP_PAYLOAD_FORMAT,
-  type BackupPayload,
-} from "./localBackupFormat";
-import {
+  BACKUP_MANIFEST_FORMAT as BACKUP_PAYLOAD_FORMAT,
+  type BlobByteSource,
+  type BlobBytes,
+  type BlobStore,
+  createBlobByteSource,
   isSecurityAnchorTableName,
   mergeSecurityAnchorBackupIndexes,
   mergeSecurityAnchorBackupTables,
-} from "./securityAnchorBackupMerge";
+  readBlobByteSource,
+} from "@tearleads/client-sdk";
+import { createTestExecSql } from "@tearleads/test-utils";
+import {
+  type TestBackupPayload as BackupPayload,
+  createBackupPayload,
+  restoreBackupPayload,
+} from "../../../test/helpers/localBackupTestHelper";
+import { unexpectedSecurityIncidents } from "../../../test/helpers/unexpectedSecurityIncidents";
 
 const HASH_A = "a".repeat(64);
 const HASH_B = "b".repeat(64);

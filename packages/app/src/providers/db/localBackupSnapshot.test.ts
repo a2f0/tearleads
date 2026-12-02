@@ -5,8 +5,11 @@ import {
   runSerializedSqlMutation,
 } from "@tearleads/client-sdk/sqlite";
 import { createTestExecSql } from "@tearleads/test-utils";
+import {
+  createBackupPayload,
+  restoreBackupPayload,
+} from "../../../test/helpers/localBackupTestHelper";
 import { unexpectedSecurityIncidents } from "../../../test/helpers/unexpectedSecurityIncidents";
-import { createBackupPayload, restoreBackupPayload } from "./localBackupData";
 
 test("backup keeps related rows and blob bytes consistent during a concurrent deletion", async () => {
   const source = await createTestExecSql("backup-snapshot-source");

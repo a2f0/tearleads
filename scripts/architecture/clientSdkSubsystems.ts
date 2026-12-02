@@ -11,6 +11,7 @@ import {
   identitySessionClientSurface,
   identitySurface,
   keyingVerificationSurface,
+  localBackupSurface,
   localKeyringSurface,
   organizationClientSurface,
   organizationReadModelSurface,
@@ -189,6 +190,15 @@ export const clientSdkSubsystems: readonly Subsystem[] = [
     seam: "workflows/blobs; blobContracts",
     paths: [`${sdk}/workflows/blobs/`, `${sdk}/data/blobs/`],
     surface: blobStorageSurface,
+  },
+  {
+    name: "Local Backup",
+    package: "client-sdk",
+    responsibility:
+      "Streamed .tbu local database and attachment backup encoding/decoding, schema validation, and terminal security-anchor merge across restore.",
+    seam: "workflows/backup",
+    paths: [`${sdk}/workflows/backup/`, `${sdk}/data/backup/`],
+    surface: localBackupSurface,
   },
   {
     name: "Organization Read Models",

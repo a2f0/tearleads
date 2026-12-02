@@ -12,42 +12,64 @@ the identity you use to sign in.
 2. On the **Backup** tab, enter and confirm a backup password. If you select
    **Back up without a password**, anyone holding the file can read or change
    its contents.
-3. Select **Export Backup** and save the `.tlbackup.json` file. Check
-   **Missing files** in the summary. A nonzero count means some referenced
-   attachments had no local bytes to include.
+3. Select **Export Backup** and save the `.tbu` file. Check **Missing files**
+   in the summary. A nonzero count means some referenced attachments had no
+   local bytes to include.
 
 The exporter reads the database tables, indexes, pending attachment references,
-and downloaded attachment references in one transaction. It reads each
-distinct referenced storage key once from the local blob store. A file that
-exists only on the server contributes no bytes to the backup.
-[Snapshot implementation](../packages/app/src/providers/db/localBackupData.ts)
+and downloaded attachment references in one transaction. After committing the
+snapshot, it streams each distinct referenced storage key once from the local
+blob store in 5 MiB parts. A file that exists only on the server contributes no
+bytes to the backup.
+[Export workflow](../packages/client-sdk/src/workflows/backup/exportBackup.ts)
 
 ## Inside the file
 
-Both export options produce JSON. A passwordless file contains the payload
-directly. A password-protected file contains an encrypted copy of the same
-payload. Version 17 uses the following representation.
+Both export options produce the binary `.tbu` container (format version 19).
+Pre-v19 backups (including `.tlbackup.json`) are strictly refused without
+legacy conversion.
 
-| Field in the payload | What it contains |
-| --- | --- |
-| `format`, `version`, `createdAt` | The marker `tearleads.local-backup.payload`, the format version, and the UTC export time. |
-| `database.tables`, `database.indexes` | Table and index definitions, column names, and rows. Each row maps column names to JSON strings, numbers, or null. |
-| `blobs` | Each available attachment's storage key, original byte length, and bytes encoded as Base64 in `bytesBase64`. Base64 is reversible without a key. |
-| `missingBlobStorageKeys`, `summary` | References with missing bytes, plus counts of tables, rows, included and missing files, and included file bytes. |
-| `source` | The source database ID, signing fingerprint, and user agent, when available. |
+### File header (56 bytes, plaintext)
 
-For a password-protected export, the app encodes the password as UTF-8 and
-derives a 256-bit key with PBKDF2-HMAC-SHA-256, a fresh 16-byte salt, and
-250,000 iterations. It encrypts the UTF-8 JSON payload with AES-256-GCM using
-a fresh 12-byte IV. The outer JSON identifies itself as
-`tearleads.local-backup.encrypted` and records the version and algorithms.
-Its `kdf.salt`, `cipher.iv`, and encrypted `payload` are Base64 strings.
-The last string encodes the ciphertext followed by its authentication tag.
-The file name includes the export time and, when available, the first 12
-characters of the signing fingerprint, even for an encrypted export.
-[File encoder and decoder](../packages/app/src/providers/db/localBackupFormat.ts)
+| Offset | Size | Field | Description |
+| --- | --- | --- | --- |
+| 0 | 12 | Magic | ASCII `TEARLEADSBAK` |
+| 12 | 2 | Version | Format version (`19`), unsigned big-endian |
+| 14 | 2 | Flags | Bit `0x0001` = encrypted; all other bits must be zero |
+| 16 | 4 | KDF iterations | PBKDF2-SHA-256 iterations (`600000` by default; `0` when unencrypted) |
+| 20 | 16 | Salt | Random PBKDF2 salt (all zero when unencrypted) |
+| 36 | 12 | Base IV | Random AES-256-GCM base IV (all zero when unencrypted) |
+| 48 | 8 | Reserved | Must be all zero |
 
-![The backup password derives a 256-bit key with PBKDF2. The key encrypts the payload with AES-256-GCM, and the outer JSON records the salt and IV beside it.](diagrams/backup-file.svg)
+### Chunks
+
+Each chunk starts with a 12-byte big-endian header (`payloadLength` u32,
+`chunkType` u8, `chunkFlags` u8 where bit `0x01` marks gzip compression,
+2 reserved zero bytes, and sequential `chunkIndex` u32) followed by
+`payloadLength` bytes.
+
+| Chunk type | Compressed | What it contains |
+| --- | --- | --- |
+| `0` (`MANIFEST`) | gzip | Format marker `tearleads.local-backup.manifest`, version `19`, UTC `createdAt`, `missingBlobStorageKeys`, `source` (`databaseId`, `signingFingerprint`, `userAgent`), and `summary` counts. Always chunk `0`, allowing fast password and summary inspection. |
+| `1` (`SCHEMA`) | gzip | Table DDL, column lists, and index DDL (`CREATE TABLE` / `CREATE INDEX`). |
+| `2` (`TABLE_ROWS`) | gzip | One bounded batch (~4 MiB uncompressed) of rows for a single table. |
+| `3` (`BLOB_PART`) | raw | Length-prefixed JSON part header (`storageKey`, `byteLength`, `partByteLength`, `partIndex`, `totalParts`) followed by up to 5 MiB of raw attachment bytes. |
+| `4` (`END`) | gzip | Final chunk at exact EOF committing total `chunkCount`, `tableCount`, `rowCount`, `blobCount`, `blobBytes`, and `missingBlobCount`. |
+
+For a password-protected export, the SDK derives a 256-bit AES-GCM key from the
+UTF-8 password with PBKDF2-HMAC-SHA-256 (`600,000` iterations, 16-byte salt).
+Each chunk's 12-byte IV is `baseIv` with its last four bytes XORed with
+`chunkIndex`, and its AES-256-GCM additional authenticated data (AAD) is the
+concatenation of the 56-byte file header and the 12-byte chunk header. This
+binds the plaintext header, chunk order, chunk type, compression flag, and
+final `END` commitment against tampering, reordering, or truncation.
+Decompression enforces a 32 MiB per-chunk ceiling. The file name includes the
+export time and, when available, the first 12 characters of the signing
+fingerprint, even for an encrypted export.
+[Stream encoder](../packages/client-sdk/src/data/backup/backupStreamEncoder.ts)
+and [stream decoder](../packages/client-sdk/src/data/backup/backupStreamDecoder.ts)
+
+![The backup password derives a 256-bit key with PBKDF2. The key encrypts the payload with AES-256-GCM, and the outer header records the salt and base IV beside it.](diagrams/backup-file.svg)
 
 ## Restore a backup
 
@@ -63,16 +85,19 @@ access to synced data.
 3. When the app reports success, select **Reload App** to reopen the restored
    database and rebuild the local views.
 
-The app checks the format and version, authenticates encrypted files, and
-validates the payload and schema before writing attachments. A wrong password
-or damaged ciphertext stops the restore before it changes local data.
-The app also checks security records against evidence already on the device.
-For example, restoring an older snapshot preserves a known document purge,
-and conflicting purge checkpoints can stop the restore.
+Selecting a file reads only its 56-byte header to check format, version, and
+whether a password is required. During restore, the SDK authenticates every
+chunk through the final `END` chunk, validates the schema and security anchors,
+and checks for purge-pin conflicts before writing any attachment bytes or
+touching SQLite. A wrong password, truncated file, tampered header, or
+conflicting purge checkpoint stops the restore before it changes local data.
+Restoring an older snapshot preserves known document purges, founders, identity
+pins, grant retirements, security incidents, and monotone checkpoints.
 
-The app writes the included attachment bytes, then rebuilds and migrates the
-database inside a SQLite transaction. If that transaction fails, SQLite rolls
-it back and the app attempts to undo each attachment write. Only the bytes
-included in the file can be recovered from it.
-[Database restore](../packages/app/src/providers/db/localBackupDatabase.ts)
+The SDK streams each verified attachment into the local blob store, then
+rebuilds and migrates the database inside a SQLite transaction. If that
+transaction fails, SQLite rolls it back and the SDK attempts to undo each
+attachment write. Only the bytes included in the file can be recovered from it.
+[Database restore](../packages/client-sdk/src/workflows/backup/backupDatabase.ts),
+[restore workflow](../packages/client-sdk/src/workflows/backup/restoreBackup.ts),
 and [purge checkpoint rules](../formal/backup-restore/TerminalAnchors.md).

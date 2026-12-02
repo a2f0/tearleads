@@ -4,7 +4,7 @@ import {
   requireBackupString,
   validateBackupTableColumns,
 } from "./backupTableValidation";
-import type { BackupSqlRow, BackupTable } from "./localBackupFormat";
+import type { BackupSqlRow, BackupTable } from "./backupTypes";
 
 export const ORGANIZATION_FOUNDER_TABLE_NAME = "organization_founders";
 export const ORGANIZATION_FOUNDER_COLUMNS = [

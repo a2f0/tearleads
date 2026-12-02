@@ -1,5 +1,12 @@
 import { afterAll, afterEach, beforeAll, expect, spyOn, test } from "bun:test";
-import type { SaveFileRequest } from "@tearleads/client-sdk";
+import {
+  backupFileRequiresPassword,
+  createBlobByteSource,
+  createMemoryBackupSink,
+  decodeBackupArchive,
+  encodeBackupToSink,
+  type SaveFileRequest,
+} from "@tearleads/client-sdk";
 import {
   act,
   fireEvent,
@@ -15,11 +22,6 @@ import {
 } from "../../../test/helpers/identityManagerTestRuntime";
 import { MOCK_SERVER_RESET_TIMEOUT_MS } from "../../../test/helpers/msw/server";
 import { AppRuntimeProvider } from "../../providers/AppRuntimeProvider";
-import {
-  backupFileRequiresPassword,
-  decodeBackupFile,
-  encodeBackupFile,
-} from "../../providers/db/localBackupFormat";
 import {
   type BackupProgress,
   useLocalBackupOperations,
@@ -61,10 +63,20 @@ async function renderBackupRestore(saveGate?: Promise<void>) {
 
 type BackupRestoreView = Awaited<ReturnType<typeof renderBackupRestore>>;
 
-function chooseBackup(view: BackupRestoreView, text: string | Promise<string>) {
+function chooseBackup(
+  view: BackupRestoreView,
+  data: Uint8Array<ArrayBuffer> | Promise<Uint8Array<ArrayBuffer>>,
+) {
+  const file =
+    data instanceof Uint8Array
+      ? new File([data], "test.tbu", { type: "application/octet-stream" })
+      : {
+          arrayBuffer: async () => (await data).buffer,
+          name: "test.tbu",
+        };
   fireEvent.change(view.getByLabelText("Backup Restore File"), {
     target: {
-      files: [{ name: "test.tlbackup.json", text: async () => text }],
+      files: [file],
     },
   });
 }
@@ -86,7 +98,8 @@ async function exportBackup(view: BackupRestoreView, password?: string) {
   );
   const savedFile = view.savedFiles[0];
   if (!savedFile) throw new Error("Backup was not saved.");
-  return new TextDecoder().decode(savedFile.data);
+  expect(savedFile.fileName.endsWith(".tbu")).toBe(true);
+  return savedFile.data;
 }
 
 test("exposes Backup and Restore as separate tabs, Backup first", async () => {
@@ -160,44 +173,40 @@ test("the checkbox hides both password fields and restores them when unchecked",
   expect(view.queryByText(/Anyone with this unencrypted backup/)).toBeNull();
 });
 
-test.each(["{", '{"format":"unknown"}'])(
-  "a rejected file clears the picker for reselection: %s",
-  async (text) => {
-    const view = await renderBackupRestore();
-    fireEvent.click(view.getByRole("tab", { name: "Restore" }));
-    const input = view.getByLabelText("Backup Restore File");
-    if (!(input instanceof HTMLInputElement)) {
-      throw new Error("Backup file input was not rendered.");
-    }
-    // Browsers populate a file input's value after the native picker returns.
-    Object.defineProperty(input, "value", {
-      configurable: true,
-      writable: true,
-      value: "C:\\fakepath\\test.tlbackup.json",
-    });
-    await act(async () => chooseBackup(view, text));
-    expect(
-      view.queryByText(
-        /Backup file (must be valid JSON|format is not supported)/,
-      ),
-    ).toBeTruthy();
-    expect(view.queryByText("No backup file selected.")).toBeTruthy();
-    expect(input.value).toBe("");
-    fireEvent.click(view.getByRole("button", { name: "Restore Backup" }));
-    expect(view.queryByText("Choose a backup file.")).toBeTruthy();
-  },
-);
+test.each([
+  new Uint8Array([1, 2, 3]),
+  new TextEncoder().encode('{"format":"unknown"}'),
+])("a rejected file clears the picker for reselection", async (bytes) => {
+  const view = await renderBackupRestore();
+  fireEvent.click(view.getByRole("tab", { name: "Restore" }));
+  const input = view.getByLabelText("Backup Restore File");
+  if (!(input instanceof HTMLInputElement)) {
+    throw new Error("Backup file input was not rendered.");
+  }
+  // Browsers populate a file input's value after the native picker returns.
+  Object.defineProperty(input, "value", {
+    configurable: true,
+    writable: true,
+    value: "C:\\fakepath\\test.tbu",
+  });
+  await act(async () => chooseBackup(view, bytes));
+  expect(view.queryByText(/Backup file format is not supported/)).toBeTruthy();
+  expect(view.queryByText("No backup file selected.")).toBeTruthy();
+  expect(input.value).toBe("");
+  fireEvent.click(view.getByRole("button", { name: "Restore Backup" }));
+  expect(view.queryByText("Choose a backup file.")).toBeTruthy();
+});
 
 test("exports without a password despite stale mismatched fields and restores without prompting", async () => {
   const view = await renderBackupRestore();
   fireEvent.change(view.getByLabelText("Password"), {
     target: { value: "unused-password" },
   });
-  const text = await exportBackup(view);
-  expect(backupFileRequiresPassword(text)).toBe(false);
+  const bytes = await exportBackup(view);
+  expect(await backupFileRequiresPassword(bytes)).toBe(false);
 
   fireEvent.click(view.getByRole("tab", { name: "Restore" }));
-  await act(async () => chooseBackup(view, text));
+  await act(async () => chooseBackup(view, bytes));
   expect(view.queryByLabelText("Password")).toBeNull();
   expect(view.queryByText(/This backup is not encrypted/)).toBeTruthy();
   fireEvent.click(
@@ -217,9 +226,9 @@ test("Reload App clears the stale caches, keeps session records and reloads", as
   );
   try {
     const view = await renderBackupRestore();
-    const text = await exportBackup(view);
+    const bytes = await exportBackup(view);
     fireEvent.click(view.getByRole("tab", { name: "Restore" }));
-    await act(async () => chooseBackup(view, text));
+    await act(async () => chooseBackup(view, bytes));
     fireEvent.click(
       view.getByRole("button", { name: "Restore Unencrypted Backup" }),
     );
@@ -243,10 +252,10 @@ test("Reload App clears the stale caches, keeps session records and reloads", as
 
 test("encrypted backups still require the correct password and can be retried", async () => {
   const view = await renderBackupRestore();
-  const text = await exportBackup(view, "test-password");
-  expect(backupFileRequiresPassword(text)).toBe(true);
+  const bytes = await exportBackup(view, "test-password");
+  expect(await backupFileRequiresPassword(bytes)).toBe(true);
   fireEvent.click(view.getByRole("tab", { name: "Restore" }));
-  await act(async () => chooseBackup(view, text));
+  await act(async () => chooseBackup(view, bytes));
   expect(view.queryByText(/This backup is not encrypted/)).toBeNull();
   fireEvent.click(view.getByRole("button", { name: "Restore Backup" }));
   expect(view.queryByText("Enter the restore password.")).toBeTruthy();
@@ -289,13 +298,30 @@ test("the password option is disabled while the backup is being saved", async ()
 test("switching files clears stale restore data and ignores superseded file reads", async () => {
   const view = await renderBackupRestore();
   const plaintext = await exportBackup(view);
-  const payload = await decodeBackupFile({ text: plaintext });
-  const encrypted = await encodeBackupFile({ password: "password", payload });
+  const archive = await decodeBackupArchive({
+    source: createBlobByteSource(plaintext),
+  });
+  const memory = createMemoryBackupSink();
+  await encodeBackupToSink({
+    blobs: archive.blobs.map((blob) => ({
+      byteLength: blob.byteLength,
+      source: blob.openByteSource(),
+      storageKey: blob.storageKey,
+    })),
+    createdAt: archive.manifest.createdAt,
+    database: archive.database,
+    kdfIterations: 1_000,
+    missingBlobStorageKeys: archive.manifest.missingBlobStorageKeys,
+    password: "password",
+    sink: memory.sink,
+    source: archive.manifest.source,
+  });
+  const encrypted = memory.toBytes();
   fireEvent.click(view.getByRole("tab", { name: "Restore" }));
   await act(async () => chooseBackup(view, plaintext));
   expect(view.queryByLabelText("Password")).toBeNull();
 
-  const slowFile = createDeferred<string>();
+  const slowFile = createDeferred<Uint8Array<ArrayBuffer>>();
   chooseBackup(view, slowFile.promise);
   fireEvent.click(view.getByRole("button", { name: "Restore Backup" }));
   expect(view.queryByText("Choose a backup file.")).toBeTruthy();
@@ -337,7 +363,7 @@ test.each([undefined, "password"])(
       await result.current.backup.restoreLocalBackup({
         onProgress: ({ phase }) => restoreProgress.push(phase),
         password,
-        text: backup.text,
+        source: createBlobByteSource(backup.bytes),
       });
     });
     expect(exportProgress).toContain("preparing");

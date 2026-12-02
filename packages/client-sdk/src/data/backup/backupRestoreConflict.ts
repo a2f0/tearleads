@@ -1,9 +1,18 @@
-import type { SecurityIncidents } from "@tearleads/client-sdk";
+import type { KeyingVerificationError } from "@tearleads/crypto";
+import type { SecurityIncidentContext } from "../shared/securityIncidents";
 import { DocumentPurgeCheckpointConflictError } from "./terminalSecurityAnchorBackupMerge";
 
-export type SecurityIncidentRecordingStatus = Awaited<
-  ReturnType<SecurityIncidents["record"]>
->;
+export type SecurityIncidentRecordingStatus =
+  | "buffered"
+  | "failed"
+  | "recorded";
+
+export interface BackupSecurityIncidentRecorder {
+  record(
+    error: KeyingVerificationError,
+    context: SecurityIncidentContext,
+  ): Promise<SecurityIncidentRecordingStatus>;
+}
 
 export interface PurgeCheckpointConflict {
   readonly conflict: DocumentPurgeCheckpointConflictError;

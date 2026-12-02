@@ -1,3 +1,14 @@
+import { validateBackupSchema } from "../../data/backup/backupSchemaValidation";
+import type {
+  BackupIndex,
+  BackupSqlValue,
+  BackupTable,
+} from "../../data/backup/backupTypes";
+import {
+  isSecurityAnchorTableName,
+  mergeSecurityAnchorBackupIndexes,
+  mergeSecurityAnchorBackupTables,
+} from "../../data/backup/securityAnchorBackupMerge";
 import {
   type ExecSql,
   migrateLocalSchema,
@@ -6,18 +17,7 @@ import {
   type SqlRow,
   type SqlRowValue,
   withLocalSchemaMigrationLock,
-} from "@tearleads/client-sdk/sqlite";
-import { validateBackupSchema } from "./backupSchemaValidation";
-import type {
-  BackupIndex,
-  BackupSqlValue,
-  BackupTable,
-} from "./localBackupFormat";
-import {
-  isSecurityAnchorTableName,
-  mergeSecurityAnchorBackupIndexes,
-  mergeSecurityAnchorBackupTables,
-} from "./securityAnchorBackupMerge";
+} from "../../data/sqlite/sqlSchema";
 
 interface UserTableDefinition {
   readonly name: string;

@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import type { BackupSqlRow, BackupTable } from "./localBackupFormat";
+import type { BackupSqlRow, BackupTable } from "./backupTypes";
 import { mergeTrustedIdentityPinBackupTables } from "./trustedIdentityPinBackupMerge";
 
 const columns = [

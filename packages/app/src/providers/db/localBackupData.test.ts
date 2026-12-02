@@ -3,8 +3,10 @@ import {
   type BlobByteSource,
   type BlobBytes,
   type BlobStore,
+  createBackupFileName,
   createBlobByteSource,
   readBlobByteSource,
+  restoreBackupDatabase,
 } from "@tearleads/client-sdk";
 import {
   type ExecSql,
@@ -13,14 +15,13 @@ import {
   type SqlTableSchema,
 } from "@tearleads/client-sdk/sqlite";
 import { createTestExecSql } from "@tearleads/test-utils";
-import { unexpectedSecurityIncidents } from "../../../test/helpers/unexpectedSecurityIncidents";
-import { createBackupPayload, restoreBackupPayload } from "./localBackupData";
-import { restoreBackupDatabase } from "./localBackupDatabase";
 import {
-  createBackupFileName,
-  decodeBackupFile,
-  encodeBackupFile,
-} from "./localBackupFormat";
+  createBackupPayload,
+  decodeBackupPayload,
+  encodeBackupPayload,
+  restoreBackupPayload,
+} from "../../../test/helpers/localBackupTestHelper";
+import { unexpectedSecurityIncidents } from "../../../test/helpers/unexpectedSecurityIncidents";
 
 const TEXT_ENCODER = new TextEncoder();
 const TEXT_DECODER = new TextDecoder();
@@ -152,23 +153,21 @@ test.each(["test-password", undefined])(
         signingFingerprint: "fingerprint-source",
       });
 
-      expect(payload.version).toBe(18);
+      expect(payload.version).toBe(19);
       expect(payload.summary.rowCount).toBe(5);
       expect(payload.summary.blobCount).toBe(2);
       expect(payload.database.indexes.map((index) => index.name)).toContain(
         "documents_title_idx",
       );
-      expect(createBackupFileName(payload).endsWith(".tlbackup.json")).toBe(
-        true,
-      );
+      expect(createBackupFileName(payload).endsWith(".tbu")).toBe(true);
 
-      const encoded = await encodeBackupFile({
+      const encoded = await encodeBackupPayload({
         password,
         payload,
       });
-      const decoded = await decodeBackupFile({
+      const decoded = await decodeBackupPayload({
+        bytes: encoded,
         password,
-        text: encoded,
       });
       await target.execSql("PRAGMA foreign_keys = ON");
       await target.execSql(`
@@ -300,10 +299,10 @@ test("backup export commits its snapshot before it reads blob bytes", async () =
     return execSql(sql, bind, options);
   }) as ExecSql;
   const blobStore = new TestBlobStore();
-  const readBytes = blobStore.readBytes.bind(blobStore);
-  blobStore.readBytes = async (storageKey) => {
+  const openByteSource = blobStore.openByteSource.bind(blobStore);
+  blobStore.openByteSource = async (storageKey) => {
     events.push(`read ${storageKey}`);
-    return readBytes(storageKey);
+    return openByteSource(storageKey);
   };
 
   try {
