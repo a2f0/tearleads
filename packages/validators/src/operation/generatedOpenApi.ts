@@ -41,6 +41,66 @@ export type paths = {
         patch?: never;
         trace?: never;
     };
+    "/auth/device-state": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Commit the next user device state
+         * @description Appends one signed state to the signed-in user's device chain: genesis, which the root identity signs, or a successor that pairs a device, removes one, or rotates the user encryption key. The server verifies the state against the registered root identity and the stored chain, and that the key envelopes and sealed keyring are the ones the state signs. A state that does not extend the current head returns 409; sending the stored head again succeeds without change. One a signer may not make returns 403, and any other invalid state 400.
+         */
+        put: operations["auth.deviceState.commit"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/auth/device-state/keys": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read the caller's key envelopes
+         * @description Returns what only the signed-in user's own devices need from the head of their device chain: the key epoch wrapped to each active device and to the recovery key, and the sealed keyring of earlier key epochs. A device unwraps its own envelope and checks the result against the verified chain. A user with no chain returns 404.
+         */
+        get: operations["auth.deviceState.keys"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/auth/device-states/{userId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read a user's device chain
+         * @description Returns one page of a user's signed device states, oldest first, each with the public keys it introduces, and the chain's head. Clients never trust the answer alone: they verify every state against the user's pinned root identity and their own checkpoint. `afterVersion` resumes after a version the reader already verified; a page holds at most 64 states, so read again from the last version until it reaches the head. A user with no chain returns an empty page and a null head. Any signed-in user may call it; an unknown user returns 404.
+         */
+        get: operations["auth.deviceState.chain"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/auth/logout": {
         parameters: {
             query?: never;
@@ -2294,6 +2354,133 @@ export type components = {
             organizationPolicy: components["schemas"]["PrincipalPolicyMutationResponse"];
             /** @description The read-model delta a feed read from `readModelCursor` returns once the commit lands. Present only when that cursor was the head the commit advanced from and the caller may read the feed. */
             readModel?: components["schemas"]["OrganizationReadModelDelta"];
+        } & {
+            [key: string]: unknown;
+        };
+        /** @description The next state of the caller's device chain with the artifacts it signs. */
+        CommitUserDeviceStateRequest: {
+            /** @description The key epoch wrapped to exactly the state's active devices and the recovery key. */
+            keyEnvelopes: ({
+                /** @description The recipient device; null for the recovery envelope. */
+                deviceId: string | null;
+                /** @description Base64 ML-KEM-1024 ciphertext. */
+                kemCipherText: string;
+                /** @description SHA-256 fingerprint of the recipient's encapsulation key. */
+                recipientKeyFingerprint: string;
+                /**
+                 * @description `device` or `recovery`.
+                 * @enum {string}
+                 */
+                recipientKind: "device" | "recovery";
+                /** @description Base64 AES-256-GCM wrap of the 32-byte key epoch secret. */
+                wrappedKey: string;
+            } & {
+                [key: string]: unknown;
+            })[];
+            /** @description The signed state and the public keys it introduces. */
+            link: {
+                /** @description Base64 public keys of the devices this state adds. Keys of devices an earlier state added are not repeated. */
+                addedDeviceKeys: ({
+                    deviceId: string;
+                    encapsulationPublicKey: string;
+                    signingPublicKey: string;
+                } & {
+                    [key: string]: unknown;
+                })[];
+                /** @description One signed state of a user's device chain: which per-device keys act for the user's root identity, and the user encryption key that wraps target. */
+                state: {
+                    /** @description Every active device, ordered by device id, each with its two key fingerprints, the signing time of the state that added it, and an optional sealed label. */
+                    devices: ({
+                        addedAt: string;
+                        deviceId: string;
+                        encapsulationKeyFingerprint: string;
+                        encryptedLabel: string | null;
+                        signingKeyFingerprint: string;
+                    } & {
+                        [key: string]: unknown;
+                    })[];
+                    /** @description Hash of the key envelopes that wrap this state's key epoch. */
+                    keyEnvelopesHash: string;
+                    /** @description The user encryption key's epoch. It starts at 1 and advances by one when a device is removed or the key is rotated. */
+                    keyEpoch: number;
+                    /** @description Hash of the previous state; null only at version 1. */
+                    prevStateHash: string | null;
+                    /** @description SHA-256 fingerprint of the root identity's ML-KEM-1024 recovery key. */
+                    rootRecoveryKeyFingerprint: string;
+                    /** @description SHA-256 fingerprint of the root identity's ML-DSA-87 signing key. */
+                    rootSigningKeyFingerprint: string;
+                    /** @description Hash of the sealed keyring of earlier key epochs; null only at key epoch 1. */
+                    sealedUserKeyringHash: string | null;
+                    /** @description Base64 ML-DSA-87 signature over every other field, by the key `signerKeyFingerprint` names. */
+                    signature: string;
+                    /** @description Canonical ISO-8601 UTC signing time. */
+                    signedAt: string;
+                    /** @description The signing device; null when the root identity signed. */
+                    signerDeviceId: string | null;
+                    /** @description SHA-256 fingerprint of the signing key. */
+                    signerKeyFingerprint: string;
+                    /**
+                     * @description `root` for the root identity, which signs genesis and may sign any successor; `device` for a device the previous state holds active.
+                     * @enum {string}
+                     */
+                    signerKind: "device" | "root";
+                    /**
+                     * @description The state format and its algorithms.
+                     * @constant
+                     */
+                    suite: "tearleads.user-device-state.ml-dsa87-ml-kem1024.v1";
+                    /** @description SHA-256 fingerprint of this key epoch's ML-KEM-1024 user encryption key. */
+                    userEncryptionKeyFingerprint: string;
+                    userId: string;
+                    /** @description Position in the chain, starting at 1. */
+                    version: number;
+                } & {
+                    [key: string]: unknown;
+                };
+                /** @description Base64 ML-KEM-1024 user encryption key when this state opens a key epoch; null when it keeps the previous one. */
+                userEncryptionPublicKey: string | null;
+            } & {
+                [key: string]: unknown;
+            };
+            /** @description The sealed keyring the state signs; null at key epoch 1. */
+            sealedUserKeyring: ({
+                /** @description Base64 AES-GCM IV. */
+                iv: string;
+                /** @description The key epoch that seals the keyring; at least 2. */
+                keyEpoch: number;
+                /** @description Base64 ciphertext whose length is fixed by `keyEpoch`: an 8-byte header and 64 bytes per earlier epoch, plus the tag. */
+                sealed: string;
+                /**
+                 * @description The sealing algorithm.
+                 * @constant
+                 */
+                sealingSuite: "tearleads.user-keyring.aes-256-gcm.v1";
+                /** @description SHA-256 fingerprint of the sealing epoch's user encryption key. */
+                userEncryptionKeyFingerprint: string;
+                userId: string;
+                /**
+                 * @description Keyring format version, 1.
+                 * @constant
+                 */
+                version: 1;
+            } & {
+                [key: string]: unknown;
+            }) | null;
+        } & {
+            [key: string]: unknown;
+        };
+        /** @description The chain's head after the commit. */
+        CommitUserDeviceStateResponse: {
+            /** @description The newest state of a user's device chain. */
+            head: {
+                /** @description Hash of the head state. */
+                stateHash: string;
+                userId: string;
+                /** @description Version of the head state. */
+                version: number;
+            } & {
+                [key: string]: unknown;
+            };
         } & {
             [key: string]: unknown;
         };
@@ -5843,6 +6030,155 @@ export type components = {
         } & {
             [key: string]: unknown;
         };
+        /** @description One page of a user's device chain. Clients verify it against the user's pinned root identity before using any key in it. */
+        UserDeviceChainResponse: {
+            /** @description The chain's head; null when the user has no chain. */
+            head: ({
+                /** @description Hash of the head state. */
+                stateHash: string;
+                userId: string;
+                /** @description Version of the head state. */
+                version: number;
+            } & {
+                [key: string]: unknown;
+            }) | null;
+            /** @description States after `afterVersion`, oldest first, at most 64. Read again from the last version until it reaches `head`. */
+            links: ({
+                /** @description Base64 public keys of the devices this state adds. Keys of devices an earlier state added are not repeated. */
+                addedDeviceKeys: ({
+                    deviceId: string;
+                    encapsulationPublicKey: string;
+                    signingPublicKey: string;
+                } & {
+                    [key: string]: unknown;
+                })[];
+                /** @description One signed state of a user's device chain: which per-device keys act for the user's root identity, and the user encryption key that wraps target. */
+                state: {
+                    /** @description Every active device, ordered by device id, each with its two key fingerprints, the signing time of the state that added it, and an optional sealed label. */
+                    devices: ({
+                        addedAt: string;
+                        deviceId: string;
+                        encapsulationKeyFingerprint: string;
+                        encryptedLabel: string | null;
+                        signingKeyFingerprint: string;
+                    } & {
+                        [key: string]: unknown;
+                    })[];
+                    /** @description Hash of the key envelopes that wrap this state's key epoch. */
+                    keyEnvelopesHash: string;
+                    /** @description The user encryption key's epoch. It starts at 1 and advances by one when a device is removed or the key is rotated. */
+                    keyEpoch: number;
+                    /** @description Hash of the previous state; null only at version 1. */
+                    prevStateHash: string | null;
+                    /** @description SHA-256 fingerprint of the root identity's ML-KEM-1024 recovery key. */
+                    rootRecoveryKeyFingerprint: string;
+                    /** @description SHA-256 fingerprint of the root identity's ML-DSA-87 signing key. */
+                    rootSigningKeyFingerprint: string;
+                    /** @description Hash of the sealed keyring of earlier key epochs; null only at key epoch 1. */
+                    sealedUserKeyringHash: string | null;
+                    /** @description Base64 ML-DSA-87 signature over every other field, by the key `signerKeyFingerprint` names. */
+                    signature: string;
+                    /** @description Canonical ISO-8601 UTC signing time. */
+                    signedAt: string;
+                    /** @description The signing device; null when the root identity signed. */
+                    signerDeviceId: string | null;
+                    /** @description SHA-256 fingerprint of the signing key. */
+                    signerKeyFingerprint: string;
+                    /**
+                     * @description `root` for the root identity, which signs genesis and may sign any successor; `device` for a device the previous state holds active.
+                     * @enum {string}
+                     */
+                    signerKind: "device" | "root";
+                    /**
+                     * @description The state format and its algorithms.
+                     * @constant
+                     */
+                    suite: "tearleads.user-device-state.ml-dsa87-ml-kem1024.v1";
+                    /** @description SHA-256 fingerprint of this key epoch's ML-KEM-1024 user encryption key. */
+                    userEncryptionKeyFingerprint: string;
+                    userId: string;
+                    /** @description Position in the chain, starting at 1. */
+                    version: number;
+                } & {
+                    [key: string]: unknown;
+                };
+                /** @description Base64 ML-KEM-1024 user encryption key when this state opens a key epoch; null when it keeps the previous one. */
+                userEncryptionPublicKey: string | null;
+            } & {
+                [key: string]: unknown;
+            })[];
+        } & {
+            [key: string]: unknown;
+        };
+        /** @description The head state's key envelopes and sealed keyring, for the user's own devices. */
+        UserDeviceKeysResponse: {
+            /** @description The state these artifacts belong to. */
+            head: {
+                /** @description Hash of the head state. */
+                stateHash: string;
+                userId: string;
+                /** @description Version of the head state. */
+                version: number;
+            } & {
+                [key: string]: unknown;
+            };
+            /** @description One envelope per active device and one for recovery. */
+            keyEnvelopes: ({
+                /** @description The recipient device; null for the recovery envelope. */
+                deviceId: string | null;
+                /** @description Base64 ML-KEM-1024 ciphertext. */
+                kemCipherText: string;
+                /** @description SHA-256 fingerprint of the recipient's encapsulation key. */
+                recipientKeyFingerprint: string;
+                /**
+                 * @description `device` or `recovery`.
+                 * @enum {string}
+                 */
+                recipientKind: "device" | "recovery";
+                /** @description Base64 AES-256-GCM wrap of the 32-byte key epoch secret. */
+                wrappedKey: string;
+            } & {
+                [key: string]: unknown;
+            })[];
+            /** @description Null at key epoch 1. */
+            sealedUserKeyring: ({
+                /** @description Base64 AES-GCM IV. */
+                iv: string;
+                /** @description The key epoch that seals the keyring; at least 2. */
+                keyEpoch: number;
+                /** @description Base64 ciphertext whose length is fixed by `keyEpoch`: an 8-byte header and 64 bytes per earlier epoch, plus the tag. */
+                sealed: string;
+                /**
+                 * @description The sealing algorithm.
+                 * @constant
+                 */
+                sealingSuite: "tearleads.user-keyring.aes-256-gcm.v1";
+                /** @description SHA-256 fingerprint of the sealing epoch's user encryption key. */
+                userEncryptionKeyFingerprint: string;
+                userId: string;
+                /**
+                 * @description Keyring format version, 1.
+                 * @constant
+                 */
+                version: 1;
+            } & {
+                [key: string]: unknown;
+            }) | null;
+        } & {
+            [key: string]: unknown;
+        };
+        /** @description A refused device state commit. */
+        UserDeviceStateErrorResponse: {
+            /**
+             * @description `user_device_state_conflict` when the state does not extend the current head, `user_device_state_unauthorized` when its signer may not make it, `user_device_state_invalid` otherwise.
+             * @enum {string}
+             */
+            code: "user_device_state_conflict" | "user_device_state_invalid" | "user_device_state_unauthorized";
+            /** @description A human-readable reason. */
+            error: string;
+        } & {
+            [key: string]: unknown;
+        };
         /** @description A user's registered public keys. Clients trust them only after matching an identity link or an existing identity pin. */
         UserIdentityResponse: {
             /** @description SHA-256 fingerprint of `encapsulationPublicKey`. */
@@ -6019,6 +6355,209 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    "auth.deviceState.commit": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CommitUserDeviceStateRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CommitUserDeviceStateResponse"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UserDeviceStateErrorResponse"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SessionFailureResponse"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UserDeviceStateErrorResponse"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UserDeviceStateErrorResponse"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    "auth.deviceState.keys": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UserDeviceKeysResponse"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SessionFailureResponse"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    "auth.deviceState.chain": {
+        parameters: {
+            query?: {
+                afterVersion?: number;
+            };
+            header?: never;
+            path: {
+                userId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UserDeviceChainResponse"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SessionFailureResponse"];
                 };
             };
             /** @description Not Found */

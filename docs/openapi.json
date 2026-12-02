@@ -893,6 +893,428 @@
         "additionalProperties": {},
         "description": "Acknowledges a group policy commit with the head of every policy it advanced."
       },
+      "CommitUserDeviceStateRequest": {
+        "type": "object",
+        "properties": {
+          "keyEnvelopes": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "deviceId": {
+                  "anyOf": [
+                    {
+                      "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "description": "The recipient device; null for the recovery envelope."
+                },
+                "kemCipherText": {
+                  "maxLength": 2092,
+                  "minLength": 2092,
+                  "pattern": "^(?:[A-Za-z0-9+/]{4}){522}[A-Za-z0-9+/]{2}[AEIMQUYcgkosw048]=$",
+                  "type": "string",
+                  "description": "Base64 ML-KEM-1024 ciphertext."
+                },
+                "recipientKeyFingerprint": {
+                  "maxLength": 64,
+                  "minLength": 64,
+                  "pattern": "^[0-9a-f]+$",
+                  "type": "string",
+                  "description": "SHA-256 fingerprint of the recipient's encapsulation key."
+                },
+                "recipientKind": {
+                  "type": "string",
+                  "enum": [
+                    "device",
+                    "recovery"
+                  ],
+                  "description": "`device` or `recovery`."
+                },
+                "wrappedKey": {
+                  "maxLength": 64,
+                  "minLength": 64,
+                  "pattern": "^(?:[A-Za-z0-9+/]{4}){16}$",
+                  "type": "string",
+                  "description": "Base64 AES-256-GCM wrap of the 32-byte key epoch secret."
+                }
+              },
+              "required": [
+                "deviceId",
+                "kemCipherText",
+                "recipientKeyFingerprint",
+                "recipientKind",
+                "wrappedKey"
+              ],
+              "additionalProperties": {},
+              "description": "A key epoch's secret wrapped to one active device or to the root recovery key."
+            },
+            "maxItems": 33,
+            "description": "The key epoch wrapped to exactly the state's active devices and the recovery key."
+          },
+          "link": {
+            "type": "object",
+            "properties": {
+              "addedDeviceKeys": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "deviceId": {
+                      "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+                      "type": "string"
+                    },
+                    "encapsulationPublicKey": {
+                      "maxLength": 2092,
+                      "minLength": 2092,
+                      "pattern": "^(?:[A-Za-z0-9+/]{4}){522}[A-Za-z0-9+/]{2}[AEIMQUYcgkosw048]=$",
+                      "type": "string"
+                    },
+                    "signingPublicKey": {
+                      "maxLength": 3456,
+                      "minLength": 3456,
+                      "pattern": "^(?:[A-Za-z0-9+/]{4}){864}$",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "deviceId",
+                    "encapsulationPublicKey",
+                    "signingPublicKey"
+                  ],
+                  "additionalProperties": {}
+                },
+                "maxItems": 32,
+                "description": "Base64 public keys of the devices this state adds. Keys of devices an earlier state added are not repeated."
+              },
+              "state": {
+                "type": "object",
+                "properties": {
+                  "devices": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "addedAt": {
+                          "maxLength": 24,
+                          "type": "string"
+                        },
+                        "deviceId": {
+                          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+                          "type": "string"
+                        },
+                        "encapsulationKeyFingerprint": {
+                          "maxLength": 64,
+                          "minLength": 64,
+                          "pattern": "^[0-9a-f]+$",
+                          "type": "string"
+                        },
+                        "encryptedLabel": {
+                          "anyOf": [
+                            {
+                              "maxLength": 208,
+                              "type": "string"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
+                        "signingKeyFingerprint": {
+                          "maxLength": 64,
+                          "minLength": 64,
+                          "pattern": "^[0-9a-f]+$",
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "addedAt",
+                        "deviceId",
+                        "encapsulationKeyFingerprint",
+                        "encryptedLabel",
+                        "signingKeyFingerprint"
+                      ],
+                      "additionalProperties": {}
+                    },
+                    "maxItems": 32,
+                    "description": "Every active device, ordered by device id, each with its two key fingerprints, the signing time of the state that added it, and an optional sealed label."
+                  },
+                  "keyEnvelopesHash": {
+                    "maxLength": 64,
+                    "minLength": 64,
+                    "pattern": "^[0-9a-f]+$",
+                    "type": "string",
+                    "description": "Hash of the key envelopes that wrap this state's key epoch."
+                  },
+                  "keyEpoch": {
+                    "maximum": 4096,
+                    "minimum": 1,
+                    "type": "integer",
+                    "description": "The user encryption key's epoch. It starts at 1 and advances by one when a device is removed or the key is rotated."
+                  },
+                  "prevStateHash": {
+                    "anyOf": [
+                      {
+                        "maxLength": 64,
+                        "minLength": 64,
+                        "pattern": "^[0-9a-f]+$",
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "description": "Hash of the previous state; null only at version 1."
+                  },
+                  "rootRecoveryKeyFingerprint": {
+                    "maxLength": 64,
+                    "minLength": 64,
+                    "pattern": "^[0-9a-f]+$",
+                    "type": "string",
+                    "description": "SHA-256 fingerprint of the root identity's ML-KEM-1024 recovery key."
+                  },
+                  "rootSigningKeyFingerprint": {
+                    "maxLength": 64,
+                    "minLength": 64,
+                    "pattern": "^[0-9a-f]+$",
+                    "type": "string",
+                    "description": "SHA-256 fingerprint of the root identity's ML-DSA-87 signing key."
+                  },
+                  "sealedUserKeyringHash": {
+                    "anyOf": [
+                      {
+                        "maxLength": 64,
+                        "minLength": 64,
+                        "pattern": "^[0-9a-f]+$",
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "description": "Hash of the sealed keyring of earlier key epochs; null only at key epoch 1."
+                  },
+                  "signature": {
+                    "maxLength": 6172,
+                    "minLength": 6172,
+                    "pattern": "^(?:[A-Za-z0-9+/]{4}){1542}[A-Za-z0-9+/][AQgw]==$",
+                    "type": "string",
+                    "description": "Base64 ML-DSA-87 signature over every other field, by the key `signerKeyFingerprint` names."
+                  },
+                  "signedAt": {
+                    "maxLength": 24,
+                    "type": "string",
+                    "description": "Canonical ISO-8601 UTC signing time."
+                  },
+                  "signerDeviceId": {
+                    "anyOf": [
+                      {
+                        "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "description": "The signing device; null when the root identity signed."
+                  },
+                  "signerKeyFingerprint": {
+                    "maxLength": 64,
+                    "minLength": 64,
+                    "pattern": "^[0-9a-f]+$",
+                    "type": "string",
+                    "description": "SHA-256 fingerprint of the signing key."
+                  },
+                  "signerKind": {
+                    "type": "string",
+                    "enum": [
+                      "device",
+                      "root"
+                    ],
+                    "description": "`root` for the root identity, which signs genesis and may sign any successor; `device` for a device the previous state holds active."
+                  },
+                  "suite": {
+                    "type": "string",
+                    "const": "tearleads.user-device-state.ml-dsa87-ml-kem1024.v1",
+                    "description": "The state format and its algorithms."
+                  },
+                  "userEncryptionKeyFingerprint": {
+                    "maxLength": 64,
+                    "minLength": 64,
+                    "pattern": "^[0-9a-f]+$",
+                    "type": "string",
+                    "description": "SHA-256 fingerprint of this key epoch's ML-KEM-1024 user encryption key."
+                  },
+                  "userId": {
+                    "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+                    "type": "string"
+                  },
+                  "version": {
+                    "maximum": 9007199254740991,
+                    "minimum": 1,
+                    "type": "integer",
+                    "description": "Position in the chain, starting at 1."
+                  }
+                },
+                "required": [
+                  "devices",
+                  "keyEnvelopesHash",
+                  "keyEpoch",
+                  "prevStateHash",
+                  "rootRecoveryKeyFingerprint",
+                  "rootSigningKeyFingerprint",
+                  "sealedUserKeyringHash",
+                  "signature",
+                  "signedAt",
+                  "signerDeviceId",
+                  "signerKeyFingerprint",
+                  "signerKind",
+                  "suite",
+                  "userEncryptionKeyFingerprint",
+                  "userId",
+                  "version"
+                ],
+                "additionalProperties": {},
+                "description": "One signed state of a user's device chain: which per-device keys act for the user's root identity, and the user encryption key that wraps target."
+              },
+              "userEncryptionPublicKey": {
+                "anyOf": [
+                  {
+                    "maxLength": 2092,
+                    "minLength": 2092,
+                    "pattern": "^(?:[A-Za-z0-9+/]{4}){522}[A-Za-z0-9+/]{2}[AEIMQUYcgkosw048]=$",
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "Base64 ML-KEM-1024 user encryption key when this state opens a key epoch; null when it keeps the previous one."
+              }
+            },
+            "required": [
+              "addedDeviceKeys",
+              "state",
+              "userEncryptionPublicKey"
+            ],
+            "additionalProperties": {},
+            "description": "The signed state and the public keys it introduces."
+          },
+          "sealedUserKeyring": {
+            "anyOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "iv": {
+                    "maxLength": 16,
+                    "minLength": 16,
+                    "pattern": "^(?:[A-Za-z0-9+/]{4}){4}$",
+                    "type": "string",
+                    "description": "Base64 AES-GCM IV."
+                  },
+                  "keyEpoch": {
+                    "maximum": 4096,
+                    "minimum": 1,
+                    "type": "integer",
+                    "description": "The key epoch that seals the keyring; at least 2."
+                  },
+                  "sealed": {
+                    "maxLength": 349472,
+                    "type": "string",
+                    "description": "Base64 ciphertext whose length is fixed by `keyEpoch`: an 8-byte header and 64 bytes per earlier epoch, plus the tag."
+                  },
+                  "sealingSuite": {
+                    "type": "string",
+                    "const": "tearleads.user-keyring.aes-256-gcm.v1",
+                    "description": "The sealing algorithm."
+                  },
+                  "userEncryptionKeyFingerprint": {
+                    "maxLength": 64,
+                    "minLength": 64,
+                    "pattern": "^[0-9a-f]+$",
+                    "type": "string",
+                    "description": "SHA-256 fingerprint of the sealing epoch's user encryption key."
+                  },
+                  "userId": {
+                    "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+                    "type": "string"
+                  },
+                  "version": {
+                    "type": "number",
+                    "const": 1,
+                    "description": "Keyring format version, 1."
+                  }
+                },
+                "required": [
+                  "iv",
+                  "keyEpoch",
+                  "sealed",
+                  "sealingSuite",
+                  "userEncryptionKeyFingerprint",
+                  "userId",
+                  "version"
+                ],
+                "additionalProperties": {},
+                "description": "Every earlier key epoch's secret, sealed under the current key epoch so a newly paired device reads retained history."
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The sealed keyring the state signs; null at key epoch 1."
+          }
+        },
+        "required": [
+          "keyEnvelopes",
+          "link",
+          "sealedUserKeyring"
+        ],
+        "additionalProperties": {},
+        "description": "The next state of the caller's device chain with the artifacts it signs."
+      },
+      "CommitUserDeviceStateResponse": {
+        "type": "object",
+        "properties": {
+          "head": {
+            "type": "object",
+            "properties": {
+              "stateHash": {
+                "maxLength": 64,
+                "minLength": 64,
+                "pattern": "^[0-9a-f]+$",
+                "type": "string",
+                "description": "Hash of the head state."
+              },
+              "userId": {
+                "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+                "type": "string"
+              },
+              "version": {
+                "maximum": 9007199254740991,
+                "minimum": 1,
+                "type": "integer",
+                "description": "Version of the head state."
+              }
+            },
+            "required": [
+              "stateHash",
+              "userId",
+              "version"
+            ],
+            "additionalProperties": {},
+            "description": "The newest state of a user's device chain."
+          }
+        },
+        "required": [
+          "head"
+        ],
+        "additionalProperties": {},
+        "description": "The chain's head after the commit."
+      },
       "ContainerCreateWithMetadataDocumentRequest": {
         "type": "object",
         "properties": {
@@ -14292,6 +14714,495 @@
         "additionalProperties": {},
         "description": "Confirms a part uploaded through the API byte route."
       },
+      "UserDeviceChainResponse": {
+        "type": "object",
+        "properties": {
+          "head": {
+            "anyOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "stateHash": {
+                    "maxLength": 64,
+                    "minLength": 64,
+                    "pattern": "^[0-9a-f]+$",
+                    "type": "string",
+                    "description": "Hash of the head state."
+                  },
+                  "userId": {
+                    "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+                    "type": "string"
+                  },
+                  "version": {
+                    "maximum": 9007199254740991,
+                    "minimum": 1,
+                    "type": "integer",
+                    "description": "Version of the head state."
+                  }
+                },
+                "required": [
+                  "stateHash",
+                  "userId",
+                  "version"
+                ],
+                "additionalProperties": {},
+                "description": "The newest state of a user's device chain."
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The chain's head; null when the user has no chain."
+          },
+          "links": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "addedDeviceKeys": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "deviceId": {
+                        "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+                        "type": "string"
+                      },
+                      "encapsulationPublicKey": {
+                        "maxLength": 2092,
+                        "minLength": 2092,
+                        "pattern": "^(?:[A-Za-z0-9+/]{4}){522}[A-Za-z0-9+/]{2}[AEIMQUYcgkosw048]=$",
+                        "type": "string"
+                      },
+                      "signingPublicKey": {
+                        "maxLength": 3456,
+                        "minLength": 3456,
+                        "pattern": "^(?:[A-Za-z0-9+/]{4}){864}$",
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "deviceId",
+                      "encapsulationPublicKey",
+                      "signingPublicKey"
+                    ],
+                    "additionalProperties": {}
+                  },
+                  "maxItems": 32,
+                  "description": "Base64 public keys of the devices this state adds. Keys of devices an earlier state added are not repeated."
+                },
+                "state": {
+                  "type": "object",
+                  "properties": {
+                    "devices": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "addedAt": {
+                            "maxLength": 24,
+                            "type": "string"
+                          },
+                          "deviceId": {
+                            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+                            "type": "string"
+                          },
+                          "encapsulationKeyFingerprint": {
+                            "maxLength": 64,
+                            "minLength": 64,
+                            "pattern": "^[0-9a-f]+$",
+                            "type": "string"
+                          },
+                          "encryptedLabel": {
+                            "anyOf": [
+                              {
+                                "maxLength": 208,
+                                "type": "string"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          },
+                          "signingKeyFingerprint": {
+                            "maxLength": 64,
+                            "minLength": 64,
+                            "pattern": "^[0-9a-f]+$",
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "addedAt",
+                          "deviceId",
+                          "encapsulationKeyFingerprint",
+                          "encryptedLabel",
+                          "signingKeyFingerprint"
+                        ],
+                        "additionalProperties": {}
+                      },
+                      "maxItems": 32,
+                      "description": "Every active device, ordered by device id, each with its two key fingerprints, the signing time of the state that added it, and an optional sealed label."
+                    },
+                    "keyEnvelopesHash": {
+                      "maxLength": 64,
+                      "minLength": 64,
+                      "pattern": "^[0-9a-f]+$",
+                      "type": "string",
+                      "description": "Hash of the key envelopes that wrap this state's key epoch."
+                    },
+                    "keyEpoch": {
+                      "maximum": 4096,
+                      "minimum": 1,
+                      "type": "integer",
+                      "description": "The user encryption key's epoch. It starts at 1 and advances by one when a device is removed or the key is rotated."
+                    },
+                    "prevStateHash": {
+                      "anyOf": [
+                        {
+                          "maxLength": 64,
+                          "minLength": 64,
+                          "pattern": "^[0-9a-f]+$",
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "description": "Hash of the previous state; null only at version 1."
+                    },
+                    "rootRecoveryKeyFingerprint": {
+                      "maxLength": 64,
+                      "minLength": 64,
+                      "pattern": "^[0-9a-f]+$",
+                      "type": "string",
+                      "description": "SHA-256 fingerprint of the root identity's ML-KEM-1024 recovery key."
+                    },
+                    "rootSigningKeyFingerprint": {
+                      "maxLength": 64,
+                      "minLength": 64,
+                      "pattern": "^[0-9a-f]+$",
+                      "type": "string",
+                      "description": "SHA-256 fingerprint of the root identity's ML-DSA-87 signing key."
+                    },
+                    "sealedUserKeyringHash": {
+                      "anyOf": [
+                        {
+                          "maxLength": 64,
+                          "minLength": 64,
+                          "pattern": "^[0-9a-f]+$",
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "description": "Hash of the sealed keyring of earlier key epochs; null only at key epoch 1."
+                    },
+                    "signature": {
+                      "maxLength": 6172,
+                      "minLength": 6172,
+                      "pattern": "^(?:[A-Za-z0-9+/]{4}){1542}[A-Za-z0-9+/][AQgw]==$",
+                      "type": "string",
+                      "description": "Base64 ML-DSA-87 signature over every other field, by the key `signerKeyFingerprint` names."
+                    },
+                    "signedAt": {
+                      "maxLength": 24,
+                      "type": "string",
+                      "description": "Canonical ISO-8601 UTC signing time."
+                    },
+                    "signerDeviceId": {
+                      "anyOf": [
+                        {
+                          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "description": "The signing device; null when the root identity signed."
+                    },
+                    "signerKeyFingerprint": {
+                      "maxLength": 64,
+                      "minLength": 64,
+                      "pattern": "^[0-9a-f]+$",
+                      "type": "string",
+                      "description": "SHA-256 fingerprint of the signing key."
+                    },
+                    "signerKind": {
+                      "type": "string",
+                      "enum": [
+                        "device",
+                        "root"
+                      ],
+                      "description": "`root` for the root identity, which signs genesis and may sign any successor; `device` for a device the previous state holds active."
+                    },
+                    "suite": {
+                      "type": "string",
+                      "const": "tearleads.user-device-state.ml-dsa87-ml-kem1024.v1",
+                      "description": "The state format and its algorithms."
+                    },
+                    "userEncryptionKeyFingerprint": {
+                      "maxLength": 64,
+                      "minLength": 64,
+                      "pattern": "^[0-9a-f]+$",
+                      "type": "string",
+                      "description": "SHA-256 fingerprint of this key epoch's ML-KEM-1024 user encryption key."
+                    },
+                    "userId": {
+                      "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+                      "type": "string"
+                    },
+                    "version": {
+                      "maximum": 9007199254740991,
+                      "minimum": 1,
+                      "type": "integer",
+                      "description": "Position in the chain, starting at 1."
+                    }
+                  },
+                  "required": [
+                    "devices",
+                    "keyEnvelopesHash",
+                    "keyEpoch",
+                    "prevStateHash",
+                    "rootRecoveryKeyFingerprint",
+                    "rootSigningKeyFingerprint",
+                    "sealedUserKeyringHash",
+                    "signature",
+                    "signedAt",
+                    "signerDeviceId",
+                    "signerKeyFingerprint",
+                    "signerKind",
+                    "suite",
+                    "userEncryptionKeyFingerprint",
+                    "userId",
+                    "version"
+                  ],
+                  "additionalProperties": {},
+                  "description": "One signed state of a user's device chain: which per-device keys act for the user's root identity, and the user encryption key that wraps target."
+                },
+                "userEncryptionPublicKey": {
+                  "anyOf": [
+                    {
+                      "maxLength": 2092,
+                      "minLength": 2092,
+                      "pattern": "^(?:[A-Za-z0-9+/]{4}){522}[A-Za-z0-9+/]{2}[AEIMQUYcgkosw048]=$",
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "description": "Base64 ML-KEM-1024 user encryption key when this state opens a key epoch; null when it keeps the previous one."
+                }
+              },
+              "required": [
+                "addedDeviceKeys",
+                "state",
+                "userEncryptionPublicKey"
+              ],
+              "additionalProperties": {},
+              "description": "A signed device state with exactly the public keys it introduces."
+            },
+            "maxItems": 64,
+            "description": "States after `afterVersion`, oldest first, at most 64. Read again from the last version until it reaches `head`."
+          }
+        },
+        "required": [
+          "head",
+          "links"
+        ],
+        "additionalProperties": {},
+        "description": "One page of a user's device chain. Clients verify it against the user's pinned root identity before using any key in it."
+      },
+      "UserDeviceKeysResponse": {
+        "type": "object",
+        "properties": {
+          "head": {
+            "type": "object",
+            "properties": {
+              "stateHash": {
+                "maxLength": 64,
+                "minLength": 64,
+                "pattern": "^[0-9a-f]+$",
+                "type": "string",
+                "description": "Hash of the head state."
+              },
+              "userId": {
+                "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+                "type": "string"
+              },
+              "version": {
+                "maximum": 9007199254740991,
+                "minimum": 1,
+                "type": "integer",
+                "description": "Version of the head state."
+              }
+            },
+            "required": [
+              "stateHash",
+              "userId",
+              "version"
+            ],
+            "additionalProperties": {},
+            "description": "The state these artifacts belong to."
+          },
+          "keyEnvelopes": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "deviceId": {
+                  "anyOf": [
+                    {
+                      "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "description": "The recipient device; null for the recovery envelope."
+                },
+                "kemCipherText": {
+                  "maxLength": 2092,
+                  "minLength": 2092,
+                  "pattern": "^(?:[A-Za-z0-9+/]{4}){522}[A-Za-z0-9+/]{2}[AEIMQUYcgkosw048]=$",
+                  "type": "string",
+                  "description": "Base64 ML-KEM-1024 ciphertext."
+                },
+                "recipientKeyFingerprint": {
+                  "maxLength": 64,
+                  "minLength": 64,
+                  "pattern": "^[0-9a-f]+$",
+                  "type": "string",
+                  "description": "SHA-256 fingerprint of the recipient's encapsulation key."
+                },
+                "recipientKind": {
+                  "type": "string",
+                  "enum": [
+                    "device",
+                    "recovery"
+                  ],
+                  "description": "`device` or `recovery`."
+                },
+                "wrappedKey": {
+                  "maxLength": 64,
+                  "minLength": 64,
+                  "pattern": "^(?:[A-Za-z0-9+/]{4}){16}$",
+                  "type": "string",
+                  "description": "Base64 AES-256-GCM wrap of the 32-byte key epoch secret."
+                }
+              },
+              "required": [
+                "deviceId",
+                "kemCipherText",
+                "recipientKeyFingerprint",
+                "recipientKind",
+                "wrappedKey"
+              ],
+              "additionalProperties": {},
+              "description": "A key epoch's secret wrapped to one active device or to the root recovery key."
+            },
+            "maxItems": 33,
+            "description": "One envelope per active device and one for recovery."
+          },
+          "sealedUserKeyring": {
+            "anyOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "iv": {
+                    "maxLength": 16,
+                    "minLength": 16,
+                    "pattern": "^(?:[A-Za-z0-9+/]{4}){4}$",
+                    "type": "string",
+                    "description": "Base64 AES-GCM IV."
+                  },
+                  "keyEpoch": {
+                    "maximum": 4096,
+                    "minimum": 1,
+                    "type": "integer",
+                    "description": "The key epoch that seals the keyring; at least 2."
+                  },
+                  "sealed": {
+                    "maxLength": 349472,
+                    "type": "string",
+                    "description": "Base64 ciphertext whose length is fixed by `keyEpoch`: an 8-byte header and 64 bytes per earlier epoch, plus the tag."
+                  },
+                  "sealingSuite": {
+                    "type": "string",
+                    "const": "tearleads.user-keyring.aes-256-gcm.v1",
+                    "description": "The sealing algorithm."
+                  },
+                  "userEncryptionKeyFingerprint": {
+                    "maxLength": 64,
+                    "minLength": 64,
+                    "pattern": "^[0-9a-f]+$",
+                    "type": "string",
+                    "description": "SHA-256 fingerprint of the sealing epoch's user encryption key."
+                  },
+                  "userId": {
+                    "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+                    "type": "string"
+                  },
+                  "version": {
+                    "type": "number",
+                    "const": 1,
+                    "description": "Keyring format version, 1."
+                  }
+                },
+                "required": [
+                  "iv",
+                  "keyEpoch",
+                  "sealed",
+                  "sealingSuite",
+                  "userEncryptionKeyFingerprint",
+                  "userId",
+                  "version"
+                ],
+                "additionalProperties": {},
+                "description": "Every earlier key epoch's secret, sealed under the current key epoch so a newly paired device reads retained history."
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Null at key epoch 1."
+          }
+        },
+        "required": [
+          "head",
+          "keyEnvelopes",
+          "sealedUserKeyring"
+        ],
+        "additionalProperties": {},
+        "description": "The head state's key envelopes and sealed keyring, for the user's own devices."
+      },
+      "UserDeviceStateErrorResponse": {
+        "type": "object",
+        "properties": {
+          "code": {
+            "type": "string",
+            "enum": [
+              "user_device_state_conflict",
+              "user_device_state_invalid",
+              "user_device_state_unauthorized"
+            ],
+            "description": "`user_device_state_conflict` when the state does not extend the current head, `user_device_state_unauthorized` when its signer may not make it, `user_device_state_invalid` otherwise."
+          },
+          "error": {
+            "type": "string",
+            "description": "A human-readable reason."
+          }
+        },
+        "required": [
+          "code",
+          "error"
+        ],
+        "additionalProperties": {},
+        "description": "A refused device state commit."
+      },
       "UserIdentityResponse": {
         "type": "object",
         "properties": {
@@ -14684,6 +15595,274 @@
           }
         },
         "security": []
+      }
+    },
+    "/auth/device-state/keys": {
+      "get": {
+        "operationId": "auth.deviceState.keys",
+        "summary": "Read the caller's key envelopes",
+        "description": "Returns what only the signed-in user's own devices need from the head of their device chain: the key epoch wrapped to each active device and to the recovery key, and the sealed keyring of earlier key epochs. A device unwraps its own envelope and checks the result against the verified chain. A user with no chain returns 404.",
+        "tags": [
+          "Auth"
+        ],
+        "parameters": [],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UserDeviceKeysResponse"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SessionFailureResponse"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
+      }
+    },
+    "/auth/device-state": {
+      "put": {
+        "operationId": "auth.deviceState.commit",
+        "summary": "Commit the next user device state",
+        "description": "Appends one signed state to the signed-in user's device chain: genesis, which the root identity signs, or a successor that pairs a device, removes one, or rotates the user encryption key. The server verifies the state against the registered root identity and the stored chain, and that the key envelopes and sealed keyring are the ones the state signs. A state that does not extend the current head returns 409; sending the stored head again succeeds without change. One a signer may not make returns 403, and any other invalid state 400.",
+        "tags": [
+          "Auth"
+        ],
+        "parameters": [],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CommitUserDeviceStateRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CommitUserDeviceStateResponse"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UserDeviceStateErrorResponse"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SessionFailureResponse"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UserDeviceStateErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UserDeviceStateErrorResponse"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
+      }
+    },
+    "/auth/device-states/{userId}": {
+      "get": {
+        "operationId": "auth.deviceState.chain",
+        "summary": "Read a user's device chain",
+        "description": "Returns one page of a user's signed device states, oldest first, each with the public keys it introduces, and the chain's head. Clients never trust the answer alone: they verify every state against the user's pinned root identity and their own checkpoint. `afterVersion` resumes after a version the reader already verified; a page holds at most 64 states, so read again from the last version until it reaches the head. A user with no chain returns an empty page and a null head. Any signed-in user may call it; an unknown user returns 404.",
+        "tags": [
+          "Auth"
+        ],
+        "parameters": [
+          {
+            "explode": false,
+            "in": "path",
+            "name": "userId",
+            "required": true,
+            "schema": {
+              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+              "type": "string"
+            },
+            "style": "simple"
+          },
+          {
+            "explode": true,
+            "in": "query",
+            "name": "afterVersion",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "style": "form"
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UserDeviceChainResponse"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SessionFailureResponse"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
       }
     },
     "/auth/logout": {

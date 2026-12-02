@@ -153,6 +153,19 @@ test("revoking a device rotates the key epoch away from it", async () => {
     revoked.progress.keyEpochs[0]?.userEncryptionKeyFingerprint ?? "",
   );
 
+  // Each key epoch resolves to its own key; an epoch the chain lacks to none.
+  expect(resolveUserEncryptionKey(revoked.progress, 1)).toMatchObject({
+    keyEpoch: 1,
+    userEncryptionKeyFingerprint:
+      revoked.progress.keyEpochs[0]?.userEncryptionKeyFingerprint ?? "",
+  });
+  expect(resolveUserEncryptionKey(revoked.progress)).toMatchObject({
+    keyEpoch: 2,
+    userEncryptionKeyFingerprint: head.userEncryptionKeyFingerprint,
+  });
+  expect(resolveUserEncryptionKey(revoked.progress, 3)).toBeNull();
+  expect(resolveUserEncryptionKey(revoked.progress, 0)).toBeNull();
+
   // What the phone signed while active stays verifiable; nothing after does.
   const signer = {
     progress: revoked.progress,
@@ -334,6 +347,14 @@ test("a local checkpoint refuses a rolled-back or forked chain", async () => {
       assertUserDeviceChainExtendsCheckpoint(chain.verified, {
         ...checkpoint,
         userId: "someone",
+      }),
+    "invalid_shape",
+  );
+  expectCode(
+    () =>
+      assertUserDeviceChainExtendsCheckpoint(chain.verified, {
+        ...checkpoint,
+        version: 2 ** 53,
       }),
     "invalid_shape",
   );

@@ -161,11 +161,12 @@ async function forgeKeyring(input: {
   userId: string;
   currentSecret: Uint8Array;
   entries: readonly { names: Uint8Array; carries: Uint8Array }[];
+  header?: { formatVersion: number; entryCount: number };
 }) {
   const plaintext = new Uint8Array(8 + 64 * input.entries.length);
   const view = new DataView(plaintext.buffer);
-  view.setUint32(0, 1);
-  view.setUint32(4, input.entries.length);
+  view.setUint32(0, input.header?.formatVersion ?? 1);
+  view.setUint32(4, input.header?.entryCount ?? input.entries.length);
   for (const [index, entry] of input.entries.entries()) {
     plaintext.set(
       hexToBytes(await computeUserEncryptionKeyFingerprint(entry.names)),
@@ -210,13 +211,34 @@ test("a keyring entry must derive the key it names, once", async () => {
   const second = createUserKeyEpochSecret();
   const open = async (
     entries: readonly { names: Uint8Array; carries: Uint8Array }[],
+    header?: { formatVersion: number; entryCount: number },
   ) =>
     refusalCodeOf(
       openUserKeyring({
-        keyring: await forgeKeyring({ userId, currentSecret, entries }),
+        keyring: await forgeKeyring({
+          userId,
+          currentSecret,
+          entries,
+          ...(header ? { header } : {}),
+        }),
         currentSecret,
       }),
     );
+  const one = [{ names: first, carries: first }];
+
+  // A plaintext header that disagrees with the keyring's key epoch.
+  expect(await open(one, { formatVersion: 2, entryCount: 1 })).toBe(
+    "invalid_shape",
+  );
+  expect(await open(one, { formatVersion: 1, entryCount: 2 })).toBe(
+    "invalid_shape",
+  );
+  // A keyring holds at least one predecessor.
+  expect(
+    await refusalCodeOf(
+      sealUserKeyring({ userId, currentSecret, predecessorSecrets: [] }),
+    ),
+  ).toBe("invalid_shape");
 
   expect(
     await open([

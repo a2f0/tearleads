@@ -149,15 +149,19 @@ function assertSigner(state: UnsignedUserDeviceState): void {
     }
     return;
   }
-  // A device may sign its own removal, so it need not be in `devices`; when it
-  // is, the entry and the signer fields must name one key.
+  // A device may sign its own removal, so it need not be in `devices`. The
+  // signer's key is its entry's when it has one, and no other entry's ever.
   const entry = state.devices.find(
     (device) => device.deviceId === state.signerDeviceId,
   );
   if (
     state.signerDeviceId === null ||
     state.signerKeyFingerprint === state.rootSigningKeyFingerprint ||
-    (entry && entry.signingKeyFingerprint !== state.signerKeyFingerprint)
+    state.devices.some(
+      (device) =>
+        (device === entry) !==
+        (device.signingKeyFingerprint === state.signerKeyFingerprint),
+    )
   ) {
     throwVerification(
       "signer_mismatch",

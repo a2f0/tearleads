@@ -210,6 +210,15 @@ test("a state is refused unless every field is exactly canonical", async () => {
       "signer_mismatch",
     ],
     [
+      "a departing signer under a remaining device's key",
+      {
+        ...unsigned,
+        signerDeviceId: crypto.randomUUID(),
+        signerKeyFingerprint: second.signingKeyFingerprint,
+      },
+      "signer_mismatch",
+    ],
+    [
       "a device signer under another entry's key",
       { ...unsigned, signerKeyFingerprint: OTHER_HASH },
       "signer_mismatch",

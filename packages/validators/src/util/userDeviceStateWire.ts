@@ -6,6 +6,11 @@
  * exact-length equation has one definition for request guards to share.
  */
 
+/** The signed state's format and algorithms; a new format is a new suite. */
+export const USER_DEVICE_STATE_SUITE =
+  "tearleads.user-device-state.ml-dsa87-ml-kem1024.v1";
+export const USER_KEYRING_SEAL_SUITE = "tearleads.user-keyring.aes-256-gcm.v1";
+
 /** Devices one user may have active at once. */
 export const MAX_USER_DEVICES = 32;
 
@@ -35,3 +40,6 @@ export function sealedUserKeyringBytes(keyEpoch: number): number {
 /** A device label's UTF-8 bytes before sealing. */
 export const MAX_USER_DEVICE_LABEL_BYTES = 128;
 export const SEALED_USER_DEVICE_LABEL_OVERHEAD_BYTES = 12 + 16;
+
+/** Links one chain page may serve; a reader pages from its last version. */
+export const USER_DEVICE_CHAIN_PAGE_LIMIT = 64;

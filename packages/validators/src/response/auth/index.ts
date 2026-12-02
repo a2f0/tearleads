@@ -49,6 +49,21 @@ export {
   TwoFactorStatusResponseSchema,
 } from "./twoFactor";
 export {
+  type CommitUserDeviceStateResponse,
+  CommitUserDeviceStateResponseSchema,
+  isCommitUserDeviceStateResponse,
+  isUserDeviceChainResponse,
+  isUserDeviceKeysResponse,
+  type UserDeviceChainResponse,
+  UserDeviceChainResponseSchema,
+  type UserDeviceKeysResponse,
+  UserDeviceKeysResponseSchema,
+  type UserDeviceStateErrorCode,
+  UserDeviceStateErrorCodeSchema,
+  type UserDeviceStateErrorResponse,
+  UserDeviceStateErrorResponseSchema,
+} from "./userDeviceState";
+export {
   isUserIdentityResponse,
   type UserIdentityResponse,
   UserIdentityResponseSchema,

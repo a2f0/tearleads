@@ -297,6 +297,9 @@ export function assertUserDeviceChainExtendsCheckpoint(
   );
   const userId = readUuid(record, "userId", label);
   const version = readPositiveInteger(record, "version", label);
+  if (!Number.isSafeInteger(version)) {
+    throwVerification("invalid_shape", `${label}.version is out of range`);
+  }
   const stateHash = readHashString(record, "stateHash", label);
   if (userId !== progress.userId) {
     throwVerification(

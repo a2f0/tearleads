@@ -85,4 +85,5 @@ export type {
   OrganizationRosterStatus,
 } from "./shared";
 export { userTwoFactor, userTwoFactorRecoveryCodes } from "./twoFactor";
+export { userDeviceStates, userDevices } from "./userDeviceStates";
 export { users } from "./users";

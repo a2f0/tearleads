@@ -212,6 +212,16 @@ export async function sealUserKeyring(input: {
   readonly currentSecret: Uint8Array;
   readonly predecessorSecrets: readonly Uint8Array[];
 }): Promise<SealedUserKeyring> {
+  // Refused before any per-entry key derivation runs.
+  if (
+    input.predecessorSecrets.length < 1 ||
+    input.predecessorSecrets.length >= MAX_USER_KEY_EPOCH
+  ) {
+    throwVerification(
+      "invalid_shape",
+      `${LABEL} holds 1 to ${MAX_USER_KEY_EPOCH - 1} predecessor key epochs`,
+    );
+  }
   const metadata = {
     userId: input.userId,
     keyEpoch: input.predecessorSecrets.length + 1,

@@ -55,6 +55,7 @@ Write surfaces:
 | Turn two-factor on with an authenticator code | `POST /auth/two-factor/enable` | `TwoFactorEnableRequest` |
 | Turn two-factor off | `POST /auth/two-factor/disable` | `TwoFactorConfirmationRequest` |
 | Replace two-factor recovery codes | `POST /auth/two-factor/recovery-codes` | `TwoFactorConfirmationRequest` |
+| Commit the next [user device state](./developer/user-device-state.md#api) | `PUT /auth/device-state` | `CommitUserDeviceStateRequest` |
 | Store signed organization policy and member envelopes atomically (rejects `group`; group updates use `policy-commit`) | `PUT /principals/:principalType/:principalId/policy` | `OrganizationPrincipalPolicyRequest` |
 | Create an organization | `POST /organizations` | `CreateOrganizationRequest` |
 | Update the organization profile | `PUT /organizations/:organizationId/profile` | `UpdateOrganizationProfileRequest` |
@@ -94,6 +95,8 @@ Read surfaces:
 | List auth sessions | `GET /auth/sessions` |
 | Read two-factor authentication status | `GET /auth/two-factor` |
 | Get complete user identity | `GET /auth/user-identity/:userId` |
+| Read a user's device chain | `GET /auth/device-states/:userId` |
+| Read the caller's device key envelopes | `GET /auth/device-state/keys` |
 | List containers by parent lane | `POST /containers/parent-lanes/query` |
 | List container documents by lane | `POST /containers/documents/query` |
 | Get container writer projection | `GET /containers/:containerId/writer-projection` |

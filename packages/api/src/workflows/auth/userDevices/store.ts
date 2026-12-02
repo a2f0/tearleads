@@ -1,0 +1,313 @@
+import type {
+  DatabaseSession,
+  DatabaseTransaction,
+} from "@tearleads/api-shared/postgres";
+import {
+  userDeviceStates,
+  userDevices,
+  users,
+} from "@tearleads/api-shared/schema";
+import {
+  normalizeSignedUserDeviceState,
+  type SealedUserKeyring,
+  type UnsignedUserDeviceState,
+  type UserDeviceChainProgress,
+  type UserDeviceStateLink,
+  type UserKeyEnvelope,
+  type UserRootIdentity,
+  type VerifiedUserDeviceStateBundle,
+} from "@tearleads/crypto";
+import { base64ToBytes } from "@tearleads/encoding";
+import {
+  and,
+  asc,
+  desc,
+  eq,
+  gt,
+  isNotNull,
+  isNull,
+  lte,
+  sql,
+} from "drizzle-orm";
+import {
+  acquireTransactionLock,
+  advisoryLockKey,
+} from "../../../utils/transactionLocks";
+
+/** The registered root identity a user's device chain is verified against. */
+export async function loadUserRootIdentity(
+  executor: DatabaseSession,
+  userId: string,
+): Promise<UserRootIdentity | null> {
+  const [user] = await executor
+    .select({
+      encapsulationPublicKey: users.encapsulationPublicKey,
+      signingPublicKey: users.signingPublicKey,
+    })
+    .from(users)
+    .where(eq(users.id, userId))
+    .limit(1);
+  return user
+    ? {
+        userId,
+        rootSigningPublicKey: base64ToBytes(user.signingPublicKey),
+        rootRecoveryPublicKey: base64ToBytes(user.encapsulationPublicKey),
+      }
+    : null;
+}
+
+/** Serializes commits to one user's chain for the rest of the transaction. */
+export async function lockUserDeviceChain(
+  tx: DatabaseTransaction,
+  userId: string,
+): Promise<void> {
+  const digest = new DataView(
+    await crypto.subtle.digest(
+      "SHA-256",
+      new TextEncoder().encode(`user-device-chain:${userId}`),
+    ),
+  );
+  const keys = [digest.getInt32(0, false), digest.getInt32(4, false)] as const;
+  await acquireTransactionLock(tx, advisoryLockKey(keys), "exclusive", () =>
+    tx.execute(sql`select pg_advisory_xact_lock(${keys[0]}, ${keys[1]})`),
+  );
+}
+
+function toUnsigned(
+  state: UserDeviceStateLink["state"],
+): UnsignedUserDeviceState {
+  const { signature: _signature, ...unsigned } =
+    normalizeSignedUserDeviceState(state);
+  return unsigned;
+}
+
+/**
+ * The chain as stored, in the shape the verifier extends. Every row was
+ * verified before it was inserted, which is what lets the stored chain stand
+ * in for a verified one here.
+ */
+export async function loadUserDeviceChainProgress(
+  executor: DatabaseSession,
+  userId: string,
+): Promise<UserDeviceChainProgress | null> {
+  const states = await executor
+    .select({
+      keyEpoch: userDeviceStates.keyEpoch,
+      stateHash: userDeviceStates.stateHash,
+      userEncryptionKeyFingerprint:
+        userDeviceStates.userEncryptionKeyFingerprint,
+      userEncryptionPublicKey: userDeviceStates.userEncryptionPublicKey,
+      version: userDeviceStates.version,
+    })
+    .from(userDeviceStates)
+    .where(eq(userDeviceStates.userId, userId))
+    .orderBy(asc(userDeviceStates.version));
+  const last = states.at(-1);
+  if (!last) return null;
+  const [headRow] = await executor
+    .select({ state: userDeviceStates.state })
+    .from(userDeviceStates)
+    .where(
+      and(
+        eq(userDeviceStates.userId, userId),
+        eq(userDeviceStates.version, last.version),
+      ),
+    );
+  if (!headRow) return null;
+  const head = toUnsigned(headRow.state);
+  const devices = await executor
+    .select()
+    .from(userDevices)
+    .where(eq(userDevices.userId, userId))
+    .orderBy(asc(userDevices.addedVersion), asc(userDevices.deviceId));
+  return {
+    userId,
+    rootSigningKeyFingerprint: head.rootSigningKeyFingerprint,
+    rootRecoveryKeyFingerprint: head.rootRecoveryKeyFingerprint,
+    head,
+    stateHashes: states.map((state) => state.stateHash),
+    devices: devices.map(({ userId: _userId, ...device }) => device),
+    keyEpochs: states.flatMap((state) =>
+      state.userEncryptionPublicKey === null
+        ? []
+        : [
+            {
+              keyEpoch: state.keyEpoch,
+              userEncryptionPublicKey: state.userEncryptionPublicKey,
+              userEncryptionKeyFingerprint: state.userEncryptionKeyFingerprint,
+              openedVersion: state.version,
+            },
+          ],
+    ),
+  };
+}
+
+/**
+ * Appends a verified state: its row, the devices it adds and removes, and the
+ * envelopes and keyring, which move from the predecessor to the new head.
+ * The caller holds the chain lock and verified `link` against the stored head.
+ */
+export async function insertUserDeviceState(
+  tx: DatabaseTransaction,
+  input: {
+    readonly link: UserDeviceStateLink;
+    readonly verified: VerifiedUserDeviceStateBundle;
+  },
+): Promise<void> {
+  const { keyEnvelopes, progress, sealedUserKeyring } = input.verified;
+  const { head, userId } = progress;
+  const stateHash = progress.stateHashes.at(-1);
+  if (!stateHash) throw new Error("A verified chain has a head hash");
+  await tx
+    .update(userDeviceStates)
+    .set({ keyEnvelopes: null, sealedUserKeyring: null })
+    .where(
+      and(
+        eq(userDeviceStates.userId, userId),
+        isNotNull(userDeviceStates.keyEnvelopes),
+      ),
+    );
+  await tx.insert(userDeviceStates).values({
+    userId,
+    version: head.version,
+    stateHash,
+    prevStateHash: head.prevStateHash,
+    keyEpoch: head.keyEpoch,
+    userEncryptionKeyFingerprint: head.userEncryptionKeyFingerprint,
+    userEncryptionPublicKey: input.link.userEncryptionPublicKey,
+    state: normalizeSignedUserDeviceState(input.link.state),
+    keyEnvelopes,
+    sealedUserKeyring,
+  });
+  const added = progress.devices.filter(
+    (device) => device.addedVersion === head.version,
+  );
+  if (added.length > 0) {
+    await tx
+      .insert(userDevices)
+      .values(added.map((device) => ({ ...device, userId })));
+  }
+  const removed = progress.devices
+    .filter((device) => device.removedVersion === head.version)
+    .map((device) => device.deviceId);
+  for (const deviceId of removed) {
+    await tx
+      .update(userDevices)
+      .set({ removedVersion: head.version })
+      .where(
+        and(
+          eq(userDevices.userId, userId),
+          eq(userDevices.deviceId, deviceId),
+          isNull(userDevices.removedVersion),
+        ),
+      );
+  }
+}
+
+export interface UserDeviceChainHead {
+  readonly stateHash: string;
+  readonly userId: string;
+  readonly version: number;
+}
+
+async function loadHead(
+  executor: DatabaseSession,
+  userId: string,
+): Promise<UserDeviceChainHead | null> {
+  const [head] = await executor
+    .select({
+      stateHash: userDeviceStates.stateHash,
+      version: userDeviceStates.version,
+    })
+    .from(userDeviceStates)
+    .where(eq(userDeviceStates.userId, userId))
+    .orderBy(desc(userDeviceStates.version))
+    .limit(1);
+  return head ? { ...head, userId } : null;
+}
+
+/** One page of links after `afterVersion`, oldest first, and the head. */
+export async function loadUserDeviceChainPage(
+  executor: DatabaseSession,
+  input: {
+    readonly afterVersion: number;
+    readonly limit: number;
+    readonly userId: string;
+  },
+): Promise<{
+  readonly head: UserDeviceChainHead | null;
+  readonly links: UserDeviceStateLink[];
+}> {
+  const head = await loadHead(executor, input.userId);
+  if (!head || input.afterVersion >= head.version) return { head, links: [] };
+  const states = await executor
+    .select({
+      state: userDeviceStates.state,
+      userEncryptionPublicKey: userDeviceStates.userEncryptionPublicKey,
+      version: userDeviceStates.version,
+    })
+    .from(userDeviceStates)
+    .where(
+      and(
+        eq(userDeviceStates.userId, input.userId),
+        gt(userDeviceStates.version, input.afterVersion),
+      ),
+    )
+    .orderBy(asc(userDeviceStates.version))
+    .limit(input.limit);
+  const lastVersion = states.at(-1)?.version ?? input.afterVersion;
+  const added = await executor
+    .select({
+      addedVersion: userDevices.addedVersion,
+      deviceId: userDevices.deviceId,
+      encapsulationPublicKey: userDevices.encapsulationPublicKey,
+      signingPublicKey: userDevices.signingPublicKey,
+    })
+    .from(userDevices)
+    .where(
+      and(
+        eq(userDevices.userId, input.userId),
+        gt(userDevices.addedVersion, input.afterVersion),
+        lte(userDevices.addedVersion, lastVersion),
+      ),
+    )
+    .orderBy(asc(userDevices.deviceId));
+  return {
+    head,
+    links: states.map((row) => ({
+      state: row.state,
+      addedDeviceKeys: added
+        .filter((device) => device.addedVersion === row.version)
+        .map(({ addedVersion: _addedVersion, ...keys }) => keys),
+      userEncryptionPublicKey: row.userEncryptionPublicKey,
+    })),
+  };
+}
+
+/** The head's envelopes and keyring, or null for a user with no chain. */
+export async function loadUserDeviceKeys(
+  executor: DatabaseSession,
+  userId: string,
+): Promise<{
+  readonly head: UserDeviceChainHead;
+  readonly keyEnvelopes: UserKeyEnvelope[];
+  readonly sealedUserKeyring: SealedUserKeyring | null;
+} | null> {
+  const [row] = await executor
+    .select({
+      keyEnvelopes: userDeviceStates.keyEnvelopes,
+      sealedUserKeyring: userDeviceStates.sealedUserKeyring,
+      stateHash: userDeviceStates.stateHash,
+      version: userDeviceStates.version,
+    })
+    .from(userDeviceStates)
+    .where(eq(userDeviceStates.userId, userId))
+    .orderBy(desc(userDeviceStates.version))
+    .limit(1);
+  if (!row?.keyEnvelopes) return null;
+  return {
+    head: { stateHash: row.stateHash, userId, version: row.version },
+    keyEnvelopes: row.keyEnvelopes,
+    sealedUserKeyring: row.sealedUserKeyring,
+  };
+}

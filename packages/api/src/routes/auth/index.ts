@@ -7,6 +7,7 @@ import { createLogoutRoute, type LogoutRouteDeps } from "./logout";
 import { createRegisterRoute } from "./register";
 import { createSessionsRoute, type SessionsRouteDeps } from "./sessions";
 import { createTwoFactorRoute, type TwoFactorRouteDeps } from "./twoFactor";
+import { createUserDeviceStateRoute } from "./userDeviceState";
 import { createUserIdentityRoute } from "./userIdentity";
 import { createVerifyRoute } from "./verify";
 import { createWsTicketRoute } from "./wsTicket";
@@ -34,6 +35,7 @@ export function createAuthRouter({
 
   auth.route("/", createChallengeRoute(runtime));
   auth.route("/", createUserIdentityRoute({ requireAuth, runtime }));
+  auth.route("/", createUserDeviceStateRoute({ requireAuth, runtime }));
   auth.route("/", createRegisterRoute(runtime));
   auth.route("/", createVerifyRoute(runtime, publicOrigin));
   auth.route("/", createLogoutRoute({ destroySession, requireAuth }));

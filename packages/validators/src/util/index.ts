@@ -151,7 +151,10 @@ export {
   SEALED_USER_KEYRING_ENTRY_BYTES,
   SEALED_USER_KEYRING_HEADER_BYTES,
   sealedUserKeyringBytes,
+  USER_DEVICE_CHAIN_PAGE_LIMIT,
+  USER_DEVICE_STATE_SUITE,
   USER_KEY_EPOCH_SECRET_BYTES,
+  USER_KEYRING_SEAL_SUITE,
 } from "./userDeviceStateWire";
 export { isUuidV4String } from "./uuid";
 export { isWalLsnString, parseWalLsn } from "./walLsn";
