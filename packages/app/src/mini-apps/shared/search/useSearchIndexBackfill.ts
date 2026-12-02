@@ -4,6 +4,7 @@ import type {
 } from "@tearleads/client-sdk";
 import { useEffect, useState } from "react";
 import { useTearleadsExternalValue } from "../../../providers/sdk/useTearleadsSubscription";
+import { useDocumentIndexes } from "../../../stores/device-first/useDocumentIndex";
 import {
   INITIAL_SEARCH_BACKFILL_PROGRESS_THROTTLE_STATE,
   type SearchBackfillProgressThrottleEffect,
@@ -11,7 +12,6 @@ import {
   type SearchBackfillProgressThrottleState,
   transitionSearchBackfillProgressThrottle,
 } from "./searchBackfillThrottleMachine";
-import { useDocumentIndexes } from "./useDocumentIndex";
 
 const BACKFILL_PROGRESS_REFRESH_INTERVAL_MS = 500;
 

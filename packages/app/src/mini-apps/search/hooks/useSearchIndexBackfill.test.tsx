@@ -52,7 +52,6 @@ function setupBackfillMocks(options: {
   readonly documentIndexes: FakeDocumentIndexes;
   readonly onSearch?: (input: { query: string }) => void;
 }) {
-  const loggedErrors: Array<{ error: unknown; message: string }> = [];
   const storeSnapshot = { nodes: [ROOT_NODE], ready: true };
   const containerStore = {
     getSnapshot: () => storeSnapshot,
@@ -71,11 +70,7 @@ function setupBackfillMocks(options: {
       auth: { organizationId: "org-1" },
       infra: { dbStatus: "ready" },
       state: { domainScope, online: true },
-      util: {
-        logError: (message: string, error?: unknown) => {
-          loggedErrors.push({ error, message });
-        },
-      },
+      util: { logError: () => undefined },
     } as unknown as ReturnType<typeof TearleadsProvider.useTearleadsRuntime>),
   );
   activeSpies.push(
@@ -96,8 +91,6 @@ function setupBackfillMocks(options: {
       documents: { getDocumentAttachmentBytes: async () => null },
     } as unknown as ReturnType<typeof TearleadsProvider.useTearleads>),
   );
-
-  return { loggedErrors };
 }
 
 function installBackfillTimerMock(expectedDelayMs: number) {

@@ -4,8 +4,8 @@ import type {
   DocumentSearchSortKey,
 } from "@tearleads/client-sdk";
 
-// The query and index-backfill state every document search host runs: which
-// window of matches is on screen, and how far local indexing has got. Scope
+// The query state every document search host runs: which window of matches is
+// on screen. Indexing state comes from the SDK's document indexes, and scope
 // (which folders a host searches) belongs to the host.
 
 export const DEFAULT_SEARCH_SORT: DocumentSearchSort = {

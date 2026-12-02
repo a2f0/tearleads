@@ -13,12 +13,12 @@ import {
   useState,
 } from "react";
 import { useTearleadsRuntime } from "../../../providers/sdk/TearleadsProvider";
+import { useDocumentIndex } from "../../../stores/device-first/useDocumentIndex";
 import { useMiniAppBusActions } from "../../shared/bus/bus";
 import {
   buildSortedContainerSelectOptions,
   type ContainerSelectOption,
 } from "../../shared/containers/containerTreeModel";
-import { useDocumentIndex } from "../../shared/search/useDocumentIndex";
 import { useVisibleSearchFolders } from "../../shared/search/useVisibleSearchFolders";
 import type {
   CalendarAgendaEvent,

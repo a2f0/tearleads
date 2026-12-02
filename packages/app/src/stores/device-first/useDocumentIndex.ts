@@ -1,15 +1,15 @@
-import type {
-  DocumentIndexes,
-  DocumentIndexName,
-  DocumentIndexSnapshot,
+import {
+  type DocumentIndexes,
+  type DocumentIndexName,
+  type DocumentIndexSnapshot,
+  getOrCreateDomainSyncCoordinator,
 } from "@tearleads/client-sdk";
-import { useEffect } from "react";
+import { useEffect, useMemo } from "react";
 import {
   useTearleads,
   useTearleadsRuntime,
-} from "../../../providers/sdk/TearleadsProvider";
-import { useRuntimeScopedMemo } from "../../../providers/sdk/useRuntimeScopedMemo";
-import { useTearleadsExternalValue } from "../../../providers/sdk/useTearleadsSubscription";
+} from "../../providers/sdk/TearleadsProvider";
+import { useTearleadsExternalValue } from "../../providers/sdk/useTearleadsSubscription";
 
 /**
  * The active scope's local document indexes, retained while the caller is
@@ -18,10 +18,14 @@ import { useTearleadsExternalValue } from "../../../providers/sdk/useTearleadsSu
  */
 export function useDocumentIndexes(): DocumentIndexes {
   const tearleads = useTearleads();
-  const scopeKey = useTearleadsRuntime().state.domainScope;
-  const documentIndexes = useRuntimeScopedMemo(
+  const domainScope = useTearleadsRuntime().state.domainScope;
+  const coordinator = getOrCreateDomainSyncCoordinator(domainScope);
+  // Disposal retires the scope's device-first handle, and its indexes with
+  // it, while the scope stays mounted; reopen when it does.
+  useTearleadsExternalValue(coordinator.subscribe, coordinator.isDisposed);
+  const documentIndexes = useMemo(
     () => tearleads.deviceFirst.open().documentIndexes,
-    [scopeKey, tearleads],
+    [coordinator, tearleads],
   );
   useEffect(() => documentIndexes.retain(), [documentIndexes]);
   return documentIndexes;
