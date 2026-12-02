@@ -1218,7 +1218,7 @@
                   },
                   "keyEpoch": {
                     "maximum": 4096,
-                    "minimum": 1,
+                    "minimum": 2,
                     "type": "integer",
                     "description": "The key epoch that seals the keyring; at least 2."
                   },
@@ -15121,7 +15121,7 @@
                   },
                   "keyEpoch": {
                     "maximum": 4096,
-                    "minimum": 1,
+                    "minimum": 2,
                     "type": "integer",
                     "description": "The key epoch that seals the keyring; at least 2."
                   },

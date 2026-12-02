@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { registerJsonSchemaFragment } from "./jsonSchema";
 import {
   arraySchema,
   boundedPositiveIntegerSchema,
@@ -98,9 +99,21 @@ export const UserKeyEnvelopesSchema = arraySchema(
   MAX_USER_DEVICES + 1,
 );
 
+/** A keyring exists from key epoch 2, the first with a predecessor. */
+const sealingKeyEpochSchema = registerJsonSchemaFragment(
+  z.custom<number>(
+    (value) =>
+      typeof value === "number" &&
+      Number.isInteger(value) &&
+      value >= 2 &&
+      value <= MAX_USER_KEY_EPOCH,
+  ),
+  { maximum: MAX_USER_KEY_EPOCH, minimum: 2, type: "integer" },
+);
+
 export const SealedUserKeyringSchema = loosePlainObject({
   iv: fixedLengthBase64BytesSchema(AES_GCM_IV_BYTES),
-  keyEpoch: boundedPositiveIntegerSchema(MAX_USER_KEY_EPOCH),
+  keyEpoch: sealingKeyEpochSchema,
   sealed: boundedStringSchema(
     base64Length(sealedUserKeyringBytes(MAX_USER_KEY_EPOCH)),
   ),

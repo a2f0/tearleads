@@ -23,6 +23,7 @@ import {
   toOrganizationProvisioningError,
 } from "../organizations/provisionOrganizationError";
 import { validateOrganizationProvisioningInput } from "../organizations/provisionOrganizationValidation";
+import { lockSigningKeyClaims } from "./userDevices/store";
 
 export { OrganizationProvisioningError as RegistrationError };
 
@@ -139,7 +140,9 @@ export async function runRegistrationWorkflow(
         throw new Error(DUPLICATE_FINGERPRINT_ERROR);
       }
       // Nor may a root signing key be one some device already signs with: a
-      // signing key names one root identity or one device, never both.
+      // signing key names one root identity or one device, never both. The
+      // claim lock keeps that true against a concurrent device commit.
+      await lockSigningKeyClaims(tx, [keyMaterial.fingerprint]);
       const [existingDevice] = await tx
         .select({ deviceId: userDevices.deviceId })
         .from(userDevices)

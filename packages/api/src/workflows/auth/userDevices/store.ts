@@ -46,21 +46,41 @@ export async function loadUserRootIdentity(
     : null;
 }
 
-/** Serializes commits to one user's chain for the rest of the transaction. */
-export async function lockUserDeviceChain(
+async function advisoryXactLock(
   tx: DatabaseTransaction,
-  userId: string,
+  name: string,
 ): Promise<void> {
   const digest = new DataView(
-    await crypto.subtle.digest(
-      "SHA-256",
-      new TextEncoder().encode(`user-device-chain:${userId}`),
-    ),
+    await crypto.subtle.digest("SHA-256", new TextEncoder().encode(name)),
   );
   const keys = [digest.getInt32(0, false), digest.getInt32(4, false)] as const;
   await acquireTransactionLock(tx, advisoryLockKey(keys), "exclusive", () =>
     tx.execute(sql`select pg_advisory_xact_lock(${keys[0]}, ${keys[1]})`),
   );
+}
+
+/**
+ * Serializes every transaction that claims one of these signing keys, as a
+ * root at registration or as a device in a chain. The two claims live in
+ * different tables, so no constraint spans them; under this lock each side's
+ * read of the other table stays true until it commits. Locks are taken in
+ * sorted order, so two claimants of several keys cannot deadlock.
+ */
+export async function lockSigningKeyClaims(
+  tx: DatabaseTransaction,
+  fingerprints: readonly string[],
+): Promise<void> {
+  for (const fingerprint of [...new Set(fingerprints)].sort()) {
+    await advisoryXactLock(tx, `signing-key-claim:${fingerprint}`);
+  }
+}
+
+/** Serializes commits to one user's chain for the rest of the transaction. */
+export async function lockUserDeviceChain(
+  tx: DatabaseTransaction,
+  userId: string,
+): Promise<void> {
+  await advisoryXactLock(tx, `user-device-chain:${userId}`);
 }
 
 function toUnsigned(
@@ -182,14 +202,14 @@ export async function insertUserDeviceState(
   const removed = progress.devices
     .filter((device) => device.removedVersion === head.version)
     .map((device) => device.deviceId);
-  for (const deviceId of removed) {
+  if (removed.length > 0) {
     await tx
       .update(userDevices)
       .set({ removedVersion: head.version })
       .where(
         and(
           eq(userDevices.userId, userId),
-          eq(userDevices.deviceId, deviceId),
+          inArray(userDevices.deviceId, removed),
           isNull(userDevices.removedVersion),
         ),
       );

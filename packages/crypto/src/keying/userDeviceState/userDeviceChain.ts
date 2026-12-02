@@ -33,7 +33,7 @@ import type {
   UserRootIdentity,
 } from "./userDeviceStateTypes";
 
-interface NormalizedLink {
+export interface NormalizedUserDeviceStateLink {
   readonly state: SignedUserDeviceState;
   readonly addedDeviceKeys: readonly {
     readonly deviceId: string;
@@ -43,7 +43,10 @@ interface NormalizedLink {
   readonly userEncryptionPublicKey: unknown;
 }
 
-function normalizeLink(value: unknown): NormalizedLink {
+/** A link in canonical form: exact keys, a normalized state, keys by device. */
+export function normalizeUserDeviceStateLink(
+  value: unknown,
+): NormalizedUserDeviceStateLink {
   const record = assertExactKeys(
     value,
     ["addedDeviceKeys", "state", "userEncryptionPublicKey"],
@@ -103,7 +106,7 @@ async function assertRootIdentity(
 /** The devices a link adds, with keys proven against their signed fingerprints. */
 async function readAddedDevices(
   previous: UserDeviceChainProgress | null,
-  link: NormalizedLink,
+  link: NormalizedUserDeviceStateLink,
 ): Promise<UserDeviceChainDevice[]> {
   const added = addedUserDevices(previous, link.state);
   if (
@@ -148,7 +151,7 @@ async function readAddedDevices(
 /** The key epoch a link opens, or null when it keeps the head's. */
 async function readOpenedKeyEpoch(
   previous: UserDeviceChainProgress | null,
-  link: NormalizedLink,
+  link: NormalizedUserDeviceStateLink,
 ): Promise<UserDeviceChainKeyEpoch | null> {
   const { state, userEncryptionPublicKey } = link;
   const opens = !previous || state.keyEpoch !== previous.head.keyEpoch;
@@ -195,7 +198,7 @@ async function advance(input: {
   readonly link: unknown;
 }): Promise<UserDeviceChainProgress> {
   const { identity, progress } = input;
-  const link = normalizeLink(input.link);
+  const link = normalizeUserDeviceStateLink(input.link);
   const { state } = link;
   await assertRootIdentity(identity, state);
   if (progress) await assertRootIdentity(identity, progress);

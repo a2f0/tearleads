@@ -212,6 +212,7 @@ export {
   type UserDeviceStateAuthor,
 } from "./userDeviceState/userDeviceStateAuthoring";
 export {
+  normalizeUserDeviceStateBundle,
   recoverUserKeyEpochSecrets,
   type VerifiedUserDeviceStateBundle,
   verifyUserDeviceStateBundle,

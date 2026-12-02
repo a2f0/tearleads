@@ -339,6 +339,7 @@ export {
   normalizeDocumentAccessEventBody,
   normalizeDocumentPurgeAccessEventBody,
   normalizeSignedUserDeviceState,
+  normalizeUserDeviceStateBundle,
   openContainerKekKeyring,
   openUserDeviceLabel,
   openUserKeyring,

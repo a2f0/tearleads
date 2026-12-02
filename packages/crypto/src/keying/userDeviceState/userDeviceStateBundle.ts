@@ -4,7 +4,11 @@ import {
   throwVerification,
 } from "../core/shared";
 import type { KeyingVerificationResult } from "../core/verificationError";
-import { advanceUserDeviceChain } from "./userDeviceChain";
+import {
+  advanceUserDeviceChain,
+  type NormalizedUserDeviceStateLink,
+  normalizeUserDeviceStateLink,
+} from "./userDeviceChain";
 import type {
   SealedUserKeyring,
   UserDeviceChainProgress,
@@ -14,10 +18,12 @@ import type {
 } from "./userDeviceStateTypes";
 import {
   assertUserKeyEnvelopesMatchState,
+  normalizeUserKeyEnvelopes,
   unwrapUserKeyEpochSecret,
 } from "./userKeyEnvelopes";
 import {
   assertSealedUserKeyringMatchesState,
+  normalizeSealedUserKeyring,
   openUserKeyring,
 } from "./userKeyring";
 
@@ -101,4 +107,29 @@ export async function recoverUserKeyEpochSecrets(input: {
     );
   }
   return [...predecessors.map((entry) => entry.secret), currentSecret];
+}
+
+/**
+ * A bundle in canonical form, without verifying it: what two submissions of
+ * one bundle have in common however their arrays were ordered. A server uses
+ * it to recognize a retried commit as the head it already stored.
+ */
+export function normalizeUserDeviceStateBundle(value: unknown): {
+  readonly link: NormalizedUserDeviceStateLink;
+  readonly keyEnvelopes: UserKeyEnvelope[];
+  readonly sealedUserKeyring: SealedUserKeyring | null;
+} {
+  const bundle = assertExactKeys(
+    value,
+    ["keyEnvelopes", "link", "sealedUserKeyring"],
+    "user device state bundle",
+  );
+  return {
+    link: normalizeUserDeviceStateLink(bundle.link),
+    keyEnvelopes: normalizeUserKeyEnvelopes(bundle.keyEnvelopes),
+    sealedUserKeyring:
+      bundle.sealedUserKeyring === null
+        ? null
+        : normalizeSealedUserKeyring(bundle.sealedUserKeyring),
+  };
 }

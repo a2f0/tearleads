@@ -276,6 +276,21 @@ test("revoking a device rotates the key epoch and stops it signing", async () =>
       ?.removedVersion,
   ).toBeNull();
 
+  // A retry of this head, keyring and all, succeeds however its arrays are
+  // ordered; the same head with a stray key is not a retry.
+  const revocation = chain.bundles[2];
+  if (!revocation) throw new Error("missing revocation");
+  const retried = await commitUserDeviceState(
+    { ...revocation, keyEnvelopes: [...revocation.keyEnvelopes].reverse() },
+    alice.token,
+  );
+  expect(retried.status).toBe(200);
+  expect((await retried.json()).head.version).toBe(3);
+  expect(
+    (await commitUserDeviceState({ ...revocation, extra: 1 }, alice.token))
+      .status,
+  ).toBe(400);
+
   // The keyring is stored on the new head and recovers both key epochs.
   const keys = await (await fetchUserDeviceKeys(alice.token)).json();
   expect(keys.head.version).toBe(3);
@@ -348,6 +363,34 @@ test("revoking a device rotates the key epoch and stops it signing", async () =>
   );
   const res = await commitUserDeviceState(
     { ...next.bundle, link: { ...next.bundle.link, state: forged } },
+    alice.token,
+  );
+  expect(res.status).toBe(403);
+  expect(await res.json()).toMatchObject({
+    code: "user_device_state_unauthorized",
+  });
+});
+
+test("a successor whose signature does not verify is unauthorized", async () => {
+  const next = await chain.author({
+    add: [generateUserDeviceKeys()],
+    signer: laptop,
+  });
+  const other = await chain.author({
+    add: [generateUserDeviceKeys()],
+    signer: laptop,
+  });
+  const res = await commitUserDeviceState(
+    {
+      ...next.bundle,
+      link: {
+        ...next.bundle.link,
+        state: {
+          ...next.bundle.link.state,
+          signature: other.bundle.link.state.signature,
+        },
+      },
+    },
     alice.token,
   );
   expect(res.status).toBe(403);
