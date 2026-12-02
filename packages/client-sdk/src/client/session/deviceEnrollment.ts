@@ -410,8 +410,13 @@ export async function enrollUserDevice(
     deadline.abort();
     timedOut.resolve({ status: "unavailable", reason: "enrollment timed out" });
   }, caller.timeoutMs ?? DEVICE_ENROLLMENT_TIMEOUT_MS);
+  const work = enroll(input, caller);
+  // Work abandoned at the deadline usually ends by rejecting, with an abort
+  // or with the sign-in check its writes run. Nobody is waiting for it by
+  // then, so that rejection is observed here rather than left unhandled.
+  work.catch(() => undefined);
   try {
-    return await Promise.race([timedOut.promise, enroll(input, caller)]);
+    return await Promise.race([timedOut.promise, work]);
   } finally {
     clearTimeout(timer);
   }

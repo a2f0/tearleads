@@ -330,3 +330,31 @@ test("a server that never answers cannot hold a sign-in", async () => {
     user.close();
   }
 });
+
+test("work abandoned at the deadline cannot reject unobserved", async () => {
+  const user = await createUser();
+  const unhandled: unknown[] = [];
+  const record = (reason: unknown) => unhandled.push(reason);
+  process.on("unhandledRejection", record);
+  try {
+    const laptop = await user.install("abandoned");
+    const outcome = await enrollUserDevice({
+      ...laptop.input,
+      timeoutMs: 10,
+      api: {
+        ...user.server.api,
+        // Fails only after the deadline has passed.
+        getUserDeviceChainResult: async () => {
+          await new Promise((resolve) => setTimeout(resolve, 40));
+          throw new Error("late failure");
+        },
+      },
+    });
+    expect(outcome).toMatchObject({ status: "unavailable" });
+    await new Promise((resolve) => setTimeout(resolve, 80));
+    expect(unhandled).toEqual([]);
+  } finally {
+    process.off("unhandledRejection", record);
+    user.close();
+  }
+});
