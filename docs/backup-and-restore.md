@@ -20,7 +20,8 @@ The exporter reads the database tables, indexes, pending attachment references,
 and downloaded attachment references in one transaction. After committing the
 snapshot, it streams each distinct referenced storage key once from the local
 blob store in 5 MiB parts. A file that exists only on the server contributes no
-bytes to the backup.
+bytes to the backup. Keys that belong to one device alone are left out, and a
+restore leaves the destination device's own in place.
 [Export workflow](../packages/client-sdk/src/workflows/backup/exportBackup.ts)
 
 ## Inside the file

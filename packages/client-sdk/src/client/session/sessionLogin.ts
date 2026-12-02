@@ -116,6 +116,48 @@ function requestSignIn(
   );
 }
 
+/**
+ * Enrolls this install in the user's device chain. A renewal keeps the
+ * enrollment of the sign-in it renews. The sign-in check login held ended when
+ * the context committed, so enrollment gets one for the session it belongs to.
+ */
+async function enrollAfterSignIn(
+  dependencies: SessionDependencies,
+  session: Parameters<typeof authenticateSession>[1],
+  authentication: { readonly token: string; readonly userId: string },
+  signIn: {
+    readonly identitySnapshot: SessionDependencies["identity"]["snapshot"];
+    readonly renewal: boolean;
+  },
+): Promise<void> {
+  const { identitySnapshot, renewal } = signIn;
+  const { encapsulationKeyPair, signingKeyPair } = identitySnapshot;
+  if (renewal || !dependencies.enrollDevice) return;
+  if (!encapsulationKeyPair || !signingKeyPair) return;
+  // Committing the context notified listeners; one of them may already have
+  // signed out or replaced this sign-in, which enrollment must not outlive.
+  if (
+    !session.isAuthenticated ||
+    session.authToken !== authentication.token ||
+    dependencies.identity.snapshot !== identitySnapshot
+  ) {
+    return;
+  }
+  const signedIn = session.captureSignIn();
+  try {
+    await dependencies.enrollDevice({
+      userId: authentication.userId,
+      rootRecoveryKeyPair: encapsulationKeyPair,
+      rootSigningKeyPair: signingKeyPair,
+      isCurrent: () =>
+        signedIn() && dependencies.identity.snapshot === identitySnapshot,
+    });
+  } catch (error) {
+    // Enrollment never decides a sign-in, whatever an enroller does.
+    dependencies.logError("Device enrollment failed", error);
+  }
+}
+
 async function runAuthentication(
   dependencies: SessionDependencies,
   session: Parameters<typeof authenticateSession>[1],
@@ -219,6 +261,10 @@ async function runAuthentication(
         ),
     },
     signingFingerprint: fingerprint,
+  });
+  await enrollAfterSignIn(dependencies, session, authentication, {
+    identitySnapshot,
+    renewal,
   });
   dependencies.log("Authentication successful");
   return true;

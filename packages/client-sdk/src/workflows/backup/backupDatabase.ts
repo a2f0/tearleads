@@ -9,6 +9,7 @@ import {
   mergeSecurityAnchorBackupIndexes,
   mergeSecurityAnchorBackupTables,
 } from "../../data/backup/securityAnchorBackupMerge";
+import { DEVICE_LOCAL_TABLE_NAMES } from "../../data/sqlite/schema/userDeviceEnrollmentSchema";
 import {
   type ExecSql,
   migrateLocalSchema,
@@ -88,6 +89,16 @@ function collectFtsShadowTableNames(
   return shadows;
 }
 
+/**
+ * Tables that belong to this install alone. A backup carries data to another
+ * device, and these hold what must never leave this one, so an export skips
+ * them, and a restore neither drops the live table nor accepts one from a
+ * backup under the same name.
+ */
+function isDeviceLocalTableName(name: string): boolean {
+  return DEVICE_LOCAL_TABLE_NAMES.has(name.toLowerCase());
+}
+
 function filterRegularBackupTables(
   tables: ReadonlyArray<UserTableDefinition>,
 ): UserTableDefinition[] {
@@ -95,7 +106,8 @@ function filterRegularBackupTables(
   return tables.filter(
     (table) =>
       !isVirtualTableDefinition(table) &&
-      !shadowNames.has(table.name.toLowerCase()),
+      !shadowNames.has(table.name.toLowerCase()) &&
+      !isDeviceLocalTableName(table.name),
   );
 }
 
@@ -296,14 +308,18 @@ async function replaceDatabaseFromBackup(
     // between the side-effect-free preflight and the authoritative write.
     const restoredTables = await mergeSecurityAnchorBackupTables({
       current: currentSecurityAnchors,
-      restored: input.tables,
+      restored: input.tables.filter(
+        (table) => !isDeviceLocalTableName(table.name),
+      ),
     });
     const restoredIndexes = mergeSecurityAnchorBackupIndexes({
       current: (await listUserIndexDefinitions(execSql)).filter((index) =>
         currentLowerTableNames.has(index.tableName.toLowerCase()),
       ),
       currentTableNames,
-      restored: input.indexes,
+      restored: input.indexes.filter(
+        (index) => !isDeviceLocalTableName(index.tableName),
+      ),
     });
     // Drop virtual tables first; SQLite automatically drops their shadow tables.
     for (const table of [...virtualTables].reverse()) {

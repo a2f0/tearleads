@@ -122,7 +122,26 @@ export const authHandlers = [
       );
     },
   ),
+  // The mocked API keeps no device chains: enrollment at sign-in defers, as
+  // it does when the server is unreachable. Tests that need a chain proxy to
+  // the real API runtime with useTestApiAppHandlers().
+  http.all("http://localhost:3001/auth/device-states/:userId", () =>
+    deviceChainsUnavailable(),
+  ),
+  http.all("http://localhost:3001/auth/device-state", () =>
+    deviceChainsUnavailable(),
+  ),
+  http.all("http://localhost:3001/auth/device-state/keys", () =>
+    deviceChainsUnavailable(),
+  ),
 ];
+
+function deviceChainsUnavailable() {
+  return HttpResponse.json(
+    { error: "Device chains are not mocked" },
+    { status: 503 },
+  );
+}
 
 export function resetMockAuth(): void {
   mockAuthContext = null;

@@ -140,16 +140,23 @@ test(
           count: 1,
         },
         { method: "POST", path: /^\/documents$/u, count: 1 },
+        // Sign-in enrolls the device: one root-signed genesis (#3503).
+        { method: "PUT", path: /^\/auth\/device-state$/u, count: 1 },
       ],
       budget: {
         // Held-history recovery, read-path policy warmers, and retiring
         // pullSystemDocument (#3515) dropped bootstrap from 20 calls to 14
         // measured in every run (275.2 KB sent, 24.8 KB received); keep one
         // call of scheduling headroom for a second root-lane sync pass, which
-        // no measured run took.
-        total: 15,
-        bodyBytes: { request: 280_000, response: 26_500 },
+        // no measured run took. Enrolling the device at the first sign-in
+        // then added two calls, a chain read and the genesis commit (#3503),
+        // which measured 295.0 KB sent in all.
+        total: 17,
+        bodyBytes: { request: 300_000, response: 26_500 },
         byRequest: {
+          "GET /auth/device-states/:userId": 1,
+          "PUT /auth/device-state": 1,
+          "GET /auth/device-state/keys": 0,
           // Measured 1: policy warmer shares the read across post-auth creates.
           "GET /principals/organization/:organizationId/policy": 1,
           "GET /principals/group/:groupId/policy": 0,

@@ -9,14 +9,14 @@ revocation, pairing by public key, and per-device signers.
 
 The format, its verifier, and the authoring helper are in
 [`packages/crypto/src/keying/userDeviceState`](../../packages/crypto/src/keying/userDeviceState/).
-The API stores and serves chains (see [API](#api)), and verifies every state
-before storing it.
+The API stores and serves chains (see [API](#api)) and verifies every state
+before storing it. The client SDK enrolls each install in its user's chain
+after a sign-in (see [Enrollment](#enrollment)).
 
-Nothing consults a chain yet. No client creates one, the API still
-authenticates the seed-derived signing key, every signed artifact is still
-signed with it, and wraps still target the seed-derived encapsulation key.
-Adoption is tracked in #3503; this page describes the contract the later stages
-build on, not behavior a deployment has today.
+Nothing consults a chain yet. The API still authenticates the seed-derived
+signing key, every signed artifact is still signed with it, and wraps still
+target the seed-derived encapsulation key. Adoption is tracked in #3503; this
+page describes the contract the later stages build on.
 
 ## Two tiers of keys
 
@@ -199,6 +199,49 @@ only the head row keeps envelopes and a keyring, which move forward on each
 commit. `user_devices` projects every device a chain has held and the
 versions it was active for. A device signing key is unique across all users,
 since sign-in will look a device up by it.
+
+## Enrollment
+
+After a sign-in that is not a renewal, the SDK enrolls the install
+([`deviceEnrollment.ts`](../../packages/client-sdk/src/client/session/deviceEnrollment.ts)):
+
+- A user with no chain: the install generates device keys and a first key
+  epoch, and commits a root-signed genesis.
+- A chain that already names this install: it verifies the chain against its
+  checkpoint, checks the head's envelopes and keyring, and unwraps every key
+  epoch with its device key.
+- A chain that does not name this install: the root identity unwraps the key
+  epochs through the recovery key and signs a state that adds the install.
+- A chain that named this install and no longer does: the install overwrites
+  its device private keys and key epoch secrets in its encrypted database and
+  keeps a marker, so it is not enrolled again. Enrolling again would undo a
+  revocation.
+
+The root identity signs the first and third cases because it is in memory at
+sign-in today. A later stage of #3503 replaces the third case with pairing by
+public key, so the recovery phrase can stay off everyday devices.
+
+The device keys are stored as pending before the state that names them is
+sent. A sign-in that ends between the two, or a commit whose response is lost,
+therefore never leaves the chain naming keys nobody holds: the next sign-in
+finds the pending keys and either confirms them against the chain or sends the
+same keys again.
+
+A sign-in waits for enrollment, which costs an enrolled install two reads and
+is cut off after 15 seconds. Enrollment never decides the sign-in, though. It
+is skipped without a local database or a stable trust domain, an unreachable
+server only defers it to the
+next sign-in, and a commit lost to another install enrolling at the same
+moment is read again and retried. The chain read is bounded: each page must
+continue where the last stopped. A chain that fails verification, or is older
+than the install's checkpoint, is logged as an error and stores nothing.
+
+The install's device private keys, the key epoch secrets it has unwrapped, and
+its checkpoint live in the `user_device_enrollments` table of the SDK's
+encrypted local database. They exist nowhere else. A
+[local backup](../backup-and-restore.md) neither exports that table nor
+replaces it on restore, so a backup carried to another device never carries
+this one's keys.
 
 ## Limits
 

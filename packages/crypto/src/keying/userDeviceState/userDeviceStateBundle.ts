@@ -72,6 +72,29 @@ export function verifyUserDeviceStateBundle(input: {
 }
 
 /**
+ * Checks the envelopes and keyring served for the head of a chain that is
+ * already verified: what a user's own device does after reading its chain link
+ * by link, before it unwraps anything from them.
+ */
+export function verifyUserDeviceHeadArtifacts(input: {
+  readonly progress: UserDeviceChainProgress;
+  readonly keyEnvelopes: unknown;
+  readonly sealedUserKeyring: unknown;
+}): Promise<KeyingVerificationResult<VerifiedUserDeviceStateBundle>> {
+  return runVerifier(async () => ({
+    progress: input.progress,
+    keyEnvelopes: await assertUserKeyEnvelopesMatchState(
+      input.progress.head,
+      input.keyEnvelopes,
+    ),
+    sealedUserKeyring: await assertSealedUserKeyringMatchesState(
+      input.progress.head,
+      input.sealedUserKeyring,
+    ),
+  }));
+}
+
+/**
  * Every key epoch's secret, oldest first, for one of the user's own devices
  * (or, with a null `deviceId`, for the recovery key): the current epoch from
  * the recipient's envelope and the earlier ones from the keyring. Each is

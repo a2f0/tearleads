@@ -13,4 +13,12 @@ export type {
   TrustedUserIdentityResolver,
   TrustedUserIdentityService,
 } from "./types";
+export {
+  type HeldUserDeviceEnrollment,
+  loadUserDeviceEnrollment,
+  mayReplaceUserDeviceEnrollment,
+  saveUserDeviceEnrollment,
+  type UserDeviceEnrollment,
+  UserDeviceEnrollmentConflictError,
+} from "./userDeviceEnrollmentStore";
 export { validateUserIdentityKeys } from "./validation";

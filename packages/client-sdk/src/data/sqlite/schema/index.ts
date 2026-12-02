@@ -72,6 +72,10 @@ import {
   trustedUserIdentityPinTables,
 } from "./trustedUserIdentityPinSchema";
 import {
+  userDeviceEnrollments,
+  userDeviceEnrollmentTables,
+} from "./userDeviceEnrollmentSchema";
+import {
   verifiedAccessManifestBundles,
   verifiedManifestBundleTables,
 } from "./verifiedManifestBundleSchema";
@@ -128,6 +132,7 @@ export const clientSqlTables: ReadonlyArray<SqlTableSchema> = [
   ...keyingCheckpointTables.filter((t) => t !== principalPolicyCheckpointTable),
   ...verifiedManifestBundleTables,
   ...trustedUserIdentityPinTables,
+  ...userDeviceEnrollmentTables,
   ...securityIncidentTables,
   ...containerTables,
   ...documentContainerProjectionTables,
@@ -159,6 +164,7 @@ export const clientSQLiteSchema = {
   principalPolicyCheckpoints,
   verifiedAccessManifestBundles,
   trustedUserIdentityPins,
+  userDeviceEnrollments,
   securityIncidents,
   ...containerSQLiteSchema,
   documentContainerProjection,
