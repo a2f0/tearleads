@@ -1,7 +1,9 @@
 import { describe, expect, test } from "bun:test";
+import { execFileSync } from "node:child_process";
 import {
   API_ROUTES_MARKER,
   compareEndpoints,
+  describeCommandFailure,
   diffEndpoints,
   endpointArea,
   normalizeHonoRoutes,
@@ -158,5 +160,30 @@ describe("apiSurfaceLogic", () => {
     expect(() => parseCollectApiSurfaceArgs(["--pr", "1"])).toThrow(
       "Unknown option: --pr",
     );
+  });
+
+  test("describes a failed command by its stderr tail, or by the error when it never ran", () => {
+    let spawnFailure: unknown;
+    try {
+      execFileSync("tearleads-metrics-missing-command", [], {
+        encoding: "utf8",
+        stdio: ["ignore", "pipe", "pipe"],
+      });
+    } catch (error) {
+      spawnFailure = error;
+    }
+    expect(describeCommandFailure(spawnFailure)).toContain(
+      "tearleads-metrics-missing-command",
+    );
+    const lines = Array.from({ length: 20 }, (_, index) => `line ${index}`);
+    const failed = Object.assign(new Error("exit 1"), {
+      stderr: `${lines.join("\n")}\n`,
+    });
+    expect(describeCommandFailure(failed)).toBe(lines.slice(-15).join("\n"));
+    expect(
+      describeCommandFailure(
+        Object.assign(new Error("ETIMEDOUT"), { stderr: "" }),
+      ),
+    ).toBe("ETIMEDOUT");
   });
 });

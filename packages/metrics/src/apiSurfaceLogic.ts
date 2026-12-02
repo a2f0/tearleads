@@ -223,3 +223,19 @@ export function parseCollectApiSurfaceArgs(args: readonly string[]): {
   }
   return { full: args.includes("--full") };
 }
+
+/**
+ * The tail of a failed command's stderr, or the error itself when there is
+ * none: a command that cannot spawn leaves `stderr` null.
+ */
+export function describeCommandFailure(error: unknown): string {
+  const stderr =
+    typeof error === "object" &&
+    error !== null &&
+    "stderr" in error &&
+    typeof error.stderr === "string"
+      ? error.stderr.trim().split("\n").slice(-15).join("\n")
+      : "";
+  if (stderr) return stderr;
+  return error instanceof Error ? error.message : String(error);
+}

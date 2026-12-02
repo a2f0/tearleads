@@ -26,6 +26,7 @@ import {
   resolveApiSurfaceDays,
 } from "../src/apiSurface";
 import {
+  describeCommandFailure,
   diffEndpoints,
   normalizeHonoRoutes,
   parseCollectApiSurfaceArgs,
@@ -67,12 +68,8 @@ function runIsolated(
       timeout: timeoutMs,
     });
   } catch (error) {
-    const stderr =
-      typeof error === "object" && error !== null && "stderr" in error
-        ? String(error.stderr).trim().split("\n").slice(-15).join("\n")
-        : "";
     throw new Error(
-      `${command} ${args.join(" ")} failed in ${cwd}:\n${stderr || String(error)}`,
+      `${command} ${args.join(" ")} failed in ${cwd}:\n${describeCommandFailure(error)}`,
     );
   }
 }
