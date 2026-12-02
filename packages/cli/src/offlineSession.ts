@@ -61,42 +61,43 @@ export async function withOfflineStoreSession<T>(
   }
 
   const databaseId = crypto.randomUUID();
-  const sdk = new Tearleads({
-    apiBaseUrl: options.apiBaseUrl,
-    blobStore: opened.blobStore,
-    database: { client: opened.client, id: databaseId },
-    identityProvisioning: "manual",
-    logger: {
-      log: (message) => tracer.event(`sdk: ${message}`),
-      logError: (message, cause) => {
-        const text = message instanceof Error ? message.message : message;
-        const suffix = cause instanceof Error ? `: ${cause.message}` : "";
-        tracer.event(`sdk error: ${text}${suffix}`);
-      },
-    },
-    principalHistoryKeyProvider: opened.principalHistoryKeyProvider,
-  });
-
+  let sdk: Tearleads | undefined;
   try {
+    sdk = new Tearleads({
+      apiBaseUrl: options.apiBaseUrl,
+      blobStore: opened.blobStore,
+      database: { client: opened.client, id: databaseId },
+      identityProvisioning: "manual",
+      logger: {
+        log: (message) => tracer.event(`sdk: ${message}`),
+        logError: (message, cause) => {
+          const text = message instanceof Error ? message.message : message;
+          const suffix = cause instanceof Error ? `: ${cause.message}` : "";
+          tracer.event(`sdk error: ${text}${suffix}`);
+        },
+      },
+      principalHistoryKeyProvider: opened.principalHistoryKeyProvider,
+    });
+    const client = sdk;
     await tracer.span("derive keys from recovery key", () =>
-      sdk.identity.importSeedPhrase(options.recoveryKey),
+      client.identity.importSeedPhrase(options.recoveryKey),
     );
-    if (sdk.identity.signingFingerprint !== signingFingerprint) {
+    if (client.identity.signingFingerprint !== signingFingerprint) {
       throw new Error(
         "The local data opened for this command belongs to a different identity than the derived key.",
       );
     }
-    const execSql = sdk.database.requireExecSql("Local backup / restore");
+    const execSql = client.database.requireExecSql("Local backup / restore");
     return await work({
-      blobStore: sdk.blobs.store,
-      databaseId: sdk.database.id,
+      blobStore: client.blobs.store,
+      databaseId: client.database.id,
       execSql,
-      sdk,
+      sdk: client,
       signingFingerprint,
     });
   } finally {
     try {
-      sdk.dispose();
+      sdk?.dispose();
     } finally {
       try {
         opened.close();

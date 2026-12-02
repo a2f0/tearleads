@@ -4,7 +4,11 @@ import {
   exportLocalBackupToSink,
 } from "@tearleads/client-sdk";
 import { APP_DOCUMENT_PROJECTOR_DEFINITIONS } from "app/continuity";
-import { resolveBackupOutputPath, writeBackupToFile } from "../backupFileIo";
+import {
+  formatBackupSummaryLine,
+  resolveBackupOutputPath,
+  writeBackupToFile,
+} from "../backupFileIo";
 import type { BackupOptions, CommandInput } from "../cliContext";
 import { withOfflineStoreSession } from "../offlineSession";
 import { printable } from "../printable";
@@ -24,15 +28,6 @@ interface BackupExportRuntime {
   readonly databaseId: string | null;
   readonly execSql: Parameters<typeof exportLocalBackupToSink>[0]["execSql"];
   readonly signingFingerprint: string | null;
-}
-
-function formatByteCount(bytes: number): string {
-  if (bytes < 1024) return `${bytes} B`;
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KiB`;
-  if (bytes < 1024 * 1024 * 1024) {
-    return `${(bytes / (1024 * 1024)).toFixed(1)} MiB`;
-  }
-  return `${(bytes / (1024 * 1024 * 1024)).toFixed(2)} GiB`;
 }
 
 async function resolveBackupPassword(
@@ -78,9 +73,7 @@ function reportBackupExport(
       `Backup saved to ${result.outputPath} (${mode}, ${sourceLabel}).`,
     ),
   );
-  input.context.stdout(
-    `Tables: ${result.summary.tableCount}, rows: ${result.summary.rowCount}, files: ${result.summary.blobCount} (${formatByteCount(result.summary.blobBytes)}), missing files: ${result.summary.missingBlobCount}.`,
-  );
+  input.context.stdout(formatBackupSummaryLine(result.summary));
   if (result.summary.missingBlobCount > 0) {
     input.context.stdout(
       result.includeBlobs
@@ -93,13 +86,14 @@ function reportBackupExport(
 async function runBackupExport(input: {
   readonly command: CommandInput;
   readonly createdAt: string;
+  readonly force: boolean;
   readonly includeBlobs: boolean;
   readonly outputPath: string;
   readonly password: string | undefined;
   readonly runtime: BackupExportRuntime;
 }) {
   return input.command.tracer.span("export .tbu archive", () =>
-    writeBackupToFile(input.outputPath, (sink) =>
+    writeBackupToFile(input.outputPath, { force: input.force }, (sink) =>
       exportLocalBackupToSink({
         blobStore: input.runtime.blobStore,
         createdAt: input.createdAt,
@@ -126,13 +120,21 @@ async function executeBackup(input: {
   readonly command: CommandInput;
   readonly createdAt: string;
   readonly credential: Awaited<ReturnType<typeof requireCredential>>;
+  readonly force: boolean;
   readonly includeBlobs: boolean;
   readonly offline: boolean;
   readonly outputPath: string;
   readonly password: string | undefined;
 }) {
-  const { command, createdAt, credential, includeBlobs, outputPath, password } =
-    input;
+  const {
+    command,
+    createdAt,
+    credential,
+    force,
+    includeBlobs,
+    outputPath,
+    password,
+  } = input;
   if (input.offline) {
     const store = commandStore(command);
     if (!store) {
@@ -155,6 +157,7 @@ async function executeBackup(input: {
         runBackupExport({
           command,
           createdAt,
+          force,
           includeBlobs,
           outputPath,
           password,
@@ -175,6 +178,7 @@ async function executeBackup(input: {
       return runBackupExport({
         command,
         createdAt,
+        force,
         includeBlobs,
         outputPath,
         password,
@@ -236,6 +240,7 @@ export async function backup(input: CommandInput): Promise<void> {
     command: input,
     createdAt,
     credential,
+    force: options.force,
     includeBlobs,
     offline: options.offline,
     outputPath,

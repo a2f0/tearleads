@@ -6,14 +6,16 @@ import {
   discoverSeedDocuments,
 } from "./verifySeedDownloads";
 
-const DEFAULT_BACKUP_SYNC_TIMEOUT_MS = 60 * 60_000;
+// Leave a 10-minute buffer inside the CLI's 65-minute process deadline so a
+// near-limit sync still has time to stream the .tbu archive to disk.
+const DEFAULT_BACKUP_SYNC_TIMEOUT_MS = 55 * 60_000;
 
 export interface BackupSyncSummary {
   readonly documentCount: number;
   readonly organizationCount: number;
 }
 
-function selectTargetOrganizations(
+export function selectTargetOrganizations(
   memberships: readonly OrganizationMembership[],
   requestedOrganizationId: string | undefined,
 ): readonly OrganizationMembership[] {

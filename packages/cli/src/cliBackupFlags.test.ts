@@ -61,7 +61,11 @@ test("backup and restore validate operands and flag combinations", async () => {
     ],
     [
       ["restore", "a.tbu", "--inspect", "--org", "org-1"],
-      "--inspect cannot be combined with --org.",
+      "--org does not apply to restore.",
+    ],
+    [
+      ["restore", "a.tbu", "--org", "org-1"],
+      "--org does not apply to restore.",
     ],
   ];
   for (const [argv, message] of flagErrors) {

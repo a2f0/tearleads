@@ -172,9 +172,6 @@ function misappliedInspectFlag(values: ParsedValues): string | null {
   if (values.identity !== undefined) {
     return "--inspect cannot be combined with --identity.";
   }
-  if (values.org !== undefined) {
-    return "--inspect cannot be combined with --org.";
-  }
   return null;
 }
 
@@ -193,6 +190,9 @@ function misappliedBackupRestoreFlag(
   }
   if (values.force && commandName !== "backup" && commandName !== "restore") {
     return "--force applies to backup and restore.";
+  }
+  if (commandName === "restore" && values.org !== undefined) {
+    return "--org does not apply to restore.";
   }
   return misappliedOfflineFlag(values) ?? misappliedInspectFlag(values);
 }

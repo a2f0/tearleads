@@ -1,15 +1,36 @@
 import { randomUUID } from "node:crypto";
-import { constants } from "node:fs";
-import { type FileHandle, open, rename, rm, stat } from "node:fs/promises";
+import { constants, rmSync } from "node:fs";
+import {
+  type FileHandle,
+  link,
+  open,
+  rename,
+  rm,
+  stat,
+} from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import type {
   BackupByteSink,
   BackupByteSource,
+  BackupSummary,
   BlobBytes,
 } from "@tearleads/client-sdk";
 import { errorCode } from "./storage/errorCode";
 
 const READ_ONLY = constants.O_RDONLY | constants.O_NOFOLLOW;
+
+export function formatBackupByteCount(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KiB`;
+  if (bytes < 1024 * 1024 * 1024) {
+    return `${(bytes / (1024 * 1024)).toFixed(1)} MiB`;
+  }
+  return `${(bytes / (1024 * 1024 * 1024)).toFixed(2)} GiB`;
+}
+
+export function formatBackupSummaryLine(summary: BackupSummary): string {
+  return `Tables: ${summary.tableCount}, rows: ${summary.rowCount}, files: ${summary.blobCount} (${formatBackupByteCount(summary.blobBytes)}), missing files: ${summary.missingBlobCount}.`;
+}
 
 async function readExactly(
   file: FileHandle,
@@ -184,16 +205,52 @@ export async function resolveBackupOutputPath(input: {
   return targetPath;
 }
 
+async function commitTemporaryBackupFile(
+  temporaryPath: string,
+  outputPath: string,
+  force: boolean,
+): Promise<void> {
+  if (force) {
+    await rename(temporaryPath, outputPath);
+    return;
+  }
+  // Hard-linking atomically fails with EEXIST if another process created
+  // outputPath while the backup was syncing/exporting.
+  try {
+    await link(temporaryPath, outputPath);
+  } catch (error) {
+    if (errorCode(error) === "EEXIST") {
+      throw new Error(
+        `Backup file already exists at ${outputPath}. Pass --force to overwrite it.`,
+        { cause: error },
+      );
+    }
+    throw error;
+  }
+  await rm(temporaryPath, { force: true });
+}
+
 /**
  * Streams backup chunks directly to a private `0o600` temporary file beside
- * `outputPath`, syncs it to disk, and renames it atomically into place.
+ * `outputPath`, syncs it to disk, and commits it atomically into place.
+ * Registers a synchronous process-exit cleanup handler so an interrupt or
+ * timeout never leaves a partial temporary archive behind.
  */
 export async function writeBackupToFile<T>(
   outputPath: string,
+  options: { readonly force: boolean },
   work: (sink: BackupByteSink) => Promise<T>,
 ): Promise<T> {
   const temporaryPath = `${outputPath}.tmp.${randomUUID()}`;
   const file = await open(temporaryPath, "wx", 0o600);
+  const cleanupOnExit = () => {
+    try {
+      rmSync(temporaryPath, { force: true });
+    } catch {
+      // Best-effort cleanup on abrupt exit.
+    }
+  };
+  process.once("exit", cleanupOnExit);
   let closed = false;
   try {
     const result = await work({
@@ -205,7 +262,8 @@ export async function writeBackupToFile<T>(
     await file.sync();
     await file.close();
     closed = true;
-    await rename(temporaryPath, outputPath);
+    await commitTemporaryBackupFile(temporaryPath, outputPath, options.force);
+    process.off("exit", cleanupOnExit);
     await syncDirectoryBestEffort(dirname(outputPath));
     return result;
   } catch (error) {
@@ -213,6 +271,7 @@ export async function writeBackupToFile<T>(
       await file.close().catch(() => undefined);
     }
     await rm(temporaryPath, { force: true }).catch(() => undefined);
+    process.off("exit", cleanupOnExit);
     throw error;
   }
 }

@@ -4,22 +4,17 @@ import {
   readBackupFileHeader,
   restoreLocalBackupFromSource,
 } from "@tearleads/client-sdk";
-import { openBackupFileSource } from "../backupFileIo";
+import {
+  formatBackupByteCount,
+  formatBackupSummaryLine,
+  openBackupFileSource,
+} from "../backupFileIo";
 import type { CommandInput, LocalRestoreOptions } from "../cliContext";
 import { withOfflineStoreSession } from "../offlineSession";
 import { printable } from "../printable";
 import { apiBaseUrl, commandStore, requireCredential } from "./account";
 
-function formatByteCount(bytes: number): string {
-  if (bytes < 1024) return `${bytes} B`;
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KiB`;
-  if (bytes < 1024 * 1024 * 1024) {
-    return `${(bytes / (1024 * 1024)).toFixed(1)} MiB`;
-  }
-  return `${(bytes / (1024 * 1024 * 1024)).toFixed(2)} GiB`;
-}
-
-function formatConflictError(error: BackupRestoreConflictError): Error {
+export function formatConflictError(error: BackupRestoreConflictError): Error {
   const recordingText =
     error.recording === "recorded"
       ? "The conflict was recorded as a security incident and the local database was left unchanged."
@@ -111,7 +106,7 @@ async function inspectBackupArchive(input: {
     ),
   );
   command.context.stdout(
-    `contents      ${manifest.summary.tableCount} tables, ${manifest.summary.rowCount} rows, ${manifest.summary.blobCount} files (${formatByteCount(manifest.summary.blobBytes)}), ${manifest.summary.missingBlobCount} missing files`,
+    `contents      ${manifest.summary.tableCount} tables, ${manifest.summary.rowCount} rows, ${manifest.summary.blobCount} files (${formatBackupByteCount(manifest.summary.blobBytes)}), ${manifest.summary.missingBlobCount} missing files`,
   );
 }
 
@@ -129,8 +124,10 @@ async function applyBackupArchive(input: {
     );
   }
   const credential = await requireCredential(command);
-  const signingFingerprint =
-    credential.kind === "saved" ? credential.identity.signingFingerprint : "";
+  if (credential.kind !== "saved") {
+    throw new Error("restore requires a saved identity.");
+  }
+  const { signingFingerprint } = credential.identity;
   await confirmRestoreOverwrite({
     encrypted,
     force,
@@ -142,10 +139,7 @@ async function applyBackupArchive(input: {
   const result = await withOfflineStoreSession(
     {
       apiBaseUrl: apiBaseUrl(command),
-      expectedSigningFingerprint:
-        credential.kind === "saved"
-          ? credential.identity.signingFingerprint
-          : undefined,
+      expectedSigningFingerprint: signingFingerprint,
       recoveryKey: credential.recoveryKey,
       store,
       tracer: command.tracer,
@@ -175,9 +169,7 @@ async function applyBackupArchive(input: {
       `Restored backup ${opened.path} into ${command.target} local store.`,
     ),
   );
-  command.context.stdout(
-    `Tables: ${result.summary.tableCount}, rows: ${result.summary.rowCount}, files: ${result.summary.blobCount} (${formatByteCount(result.summary.blobBytes)}), missing files: ${result.summary.missingBlobCount}.`,
-  );
+  command.context.stdout(formatBackupSummaryLine(result.summary));
 }
 
 export async function restore(input: CommandInput): Promise<void> {
