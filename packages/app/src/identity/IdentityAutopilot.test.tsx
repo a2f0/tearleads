@@ -21,6 +21,7 @@ import {
   waitForPaneRuntimeToSettle,
   waitForPersistedPaneLocalIdentity,
 } from "../../test/helpers/paneTestUtils";
+import { PaneWindowingTestProvider } from "../../test/helpers/paneWindowingTestProvider";
 import { renderEmptyDesktop } from "../../test/helpers/renderEmptyDesktop";
 import { DESTROY_KEY_PACKAGE_CONFIRMATION_PHRASE } from "../components/shared/DestroyKeyPackageConfirmationDialog";
 import type { AppHostConfig } from "../host/AppHostConfig";
@@ -49,19 +50,21 @@ function renderAutopilotPane(options: {
   // Mirrors production composition: Layout mounts the developer-mode provider
   // above every Pane.
   return renderEmptyDesktop(
-    <DeveloperModeProvider>
-      <DualPaneProvider>
-        <PaneSideProvider side="left">
-          <PaneProvider
-            autoProvisionEnabled={options.autoProvisionEnabled}
-            hostConfig={options.hostConfig}
-          >
-            <AppTestRuntimeScopeProbe />
-            <Pane className="pane" />
-          </PaneProvider>
-        </PaneSideProvider>
-      </DualPaneProvider>
-    </DeveloperModeProvider>,
+    <PaneWindowingTestProvider>
+      <DeveloperModeProvider>
+        <DualPaneProvider>
+          <PaneSideProvider side="left">
+            <PaneProvider
+              autoProvisionEnabled={options.autoProvisionEnabled}
+              hostConfig={options.hostConfig}
+            >
+              <AppTestRuntimeScopeProbe />
+              <Pane className="pane" />
+            </PaneProvider>
+          </PaneSideProvider>
+        </DualPaneProvider>
+      </DeveloperModeProvider>
+    </PaneWindowingTestProvider>,
   );
 }
 

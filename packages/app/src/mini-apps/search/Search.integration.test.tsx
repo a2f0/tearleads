@@ -11,9 +11,9 @@ import {
   render,
   waitFor,
 } from "@testing-library/react";
+import { AppNavigationTestProvider } from "../../../test/helpers/appNavigationTestProvider";
 import { createMiniApps } from "../../../test/helpers/miniAppBusFixtures";
 import { createRealSearchSdkFixture } from "../../../test/helpers/realSearchSdkFixture";
-import { AppNavigationProvider } from "../../navigation/AppNavigationProvider";
 import { MiniAppBusProvider } from "../shared/bus/bus";
 import { Search } from "./Search";
 
@@ -45,11 +45,11 @@ function renderSearchApp() {
   const miniApps = createMiniApps(() => null);
   return render(
     <WindowStateProvider>
-      <AppNavigationProvider launcher={{ apps: miniApps }} mode="routed">
+      <AppNavigationTestProvider launcher={{ apps: miniApps }} mode="routed">
         <MiniAppBusProvider>
           <Search />
         </MiniAppBusProvider>
-      </AppNavigationProvider>
+      </AppNavigationTestProvider>
     </WindowStateProvider>,
   );
 }

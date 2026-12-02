@@ -1,4 +1,5 @@
 import { afterEach, expect, test } from "bun:test";
+import { WindowingAppProvider } from "@tearleads/windowing";
 import { act, fireEvent, waitFor, within } from "@testing-library/react";
 import { AppTestRuntimeScopeProbe } from "../../../../test/helpers/appRuntimeIdle";
 import { MOCK_SERVER_RESET_TIMEOUT_MS } from "../../../../test/helpers/msw/server";
@@ -8,11 +9,14 @@ import {
   createTestHostConfig,
   PANE_ASYNC_TEST_TIMEOUT_MS,
 } from "../../../../test/helpers/paneTestUtils";
+import { createPaneTestWindowingConfig } from "../../../../test/helpers/paneWindowingTestProvider";
 import { renderEmptyDesktop } from "../../../../test/helpers/renderEmptyDesktop";
 import { DeveloperModeProvider } from "../../../providers/developer-mode/DeveloperModeProvider";
-import { ThemeProvider } from "../../../theme/ThemeProvider";
+import {
+  APP_WALLPAPER_SETTINGS,
+  appThemeSettings,
+} from "../../../theme/displaySettings";
 import { APP_THEMES } from "../../../theme/themes";
-import { WallpaperProvider } from "../../../theme/WallpaperProvider";
 import { DualPaneProvider, PaneSideProvider } from "../dual-pane";
 import { PaneProvider } from "../runtime/PaneProvider";
 import { Pane } from "../shell/Pane";
@@ -20,22 +24,26 @@ import { Pane } from "../shell/Pane";
 afterEach(cleanupPaneTestEnvironment, MOCK_SERVER_RESET_TIMEOUT_MS);
 
 // The pane as Layout mounts it: below the app-wide theme and wallpaper.
+const THEMED_PANE_CONFIG = {
+  ...createPaneTestWindowingConfig("windowed"),
+  theme: appThemeSettings(APP_THEMES),
+  wallpaper: APP_WALLPAPER_SETTINGS,
+};
+
 function renderThemedPane() {
   return renderEmptyDesktop(
-    <ThemeProvider themes={APP_THEMES}>
-      <WallpaperProvider>
-        <DeveloperModeProvider>
-          <DualPaneProvider>
-            <PaneSideProvider side="left">
-              <PaneProvider hostConfig={createTestHostConfig()}>
-                <AppTestRuntimeScopeProbe />
-                <Pane className="pane" />
-              </PaneProvider>
-            </PaneSideProvider>
-          </DualPaneProvider>
-        </DeveloperModeProvider>
-      </WallpaperProvider>
-    </ThemeProvider>,
+    <WindowingAppProvider config={THEMED_PANE_CONFIG}>
+      <DeveloperModeProvider>
+        <DualPaneProvider>
+          <PaneSideProvider side="left">
+            <PaneProvider hostConfig={createTestHostConfig()}>
+              <AppTestRuntimeScopeProbe />
+              <Pane className="pane" />
+            </PaneProvider>
+          </PaneSideProvider>
+        </DualPaneProvider>
+      </DeveloperModeProvider>
+    </WindowingAppProvider>,
   );
 }
 

@@ -8,6 +8,7 @@ import {
   createTestHostConfig,
   PANE_LONG_ASYNC_TEST_TIMEOUT_MS,
 } from "../../test/helpers/paneTestUtils";
+import { PaneWindowingTestProvider } from "../../test/helpers/paneWindowingTestProvider";
 import { renderEmptyDesktop } from "../../test/helpers/renderEmptyDesktop";
 import { DeveloperModeProvider } from "../providers/developer-mode/DeveloperModeProvider";
 import { DualPaneProvider, PaneSideProvider } from "../shell/pane/dual-pane";
@@ -38,20 +39,22 @@ test(
     });
     try {
       const view = renderEmptyDesktop(
-        <DeveloperModeProvider>
-          <DualPaneProvider>
-            <PaneSideProvider side="left">
-              <PaneProvider
-                hostConfig={createTestHostConfig({
-                  autoProvisionIdentity: true,
-                })}
-              >
-                <AppTestRuntimeScopeProbe />
-                <ProvisioningProbe />
-              </PaneProvider>
-            </PaneSideProvider>
-          </DualPaneProvider>
-        </DeveloperModeProvider>,
+        <PaneWindowingTestProvider>
+          <DeveloperModeProvider>
+            <DualPaneProvider>
+              <PaneSideProvider side="left">
+                <PaneProvider
+                  hostConfig={createTestHostConfig({
+                    autoProvisionIdentity: true,
+                  })}
+                >
+                  <AppTestRuntimeScopeProbe />
+                  <ProvisioningProbe />
+                </PaneProvider>
+              </PaneSideProvider>
+            </DualPaneProvider>
+          </DeveloperModeProvider>
+        </PaneWindowingTestProvider>,
       );
 
       await waitFor(

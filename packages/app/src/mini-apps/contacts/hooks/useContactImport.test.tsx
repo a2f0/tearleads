@@ -19,7 +19,7 @@ import {
   useContext,
   useState,
 } from "react";
-import { AppNavigationProvider } from "../../../navigation/AppNavigationProvider";
+import { AppNavigationTestProvider } from "../../../../test/helpers/appNavigationTestProvider";
 import { MiniAppBusProvider, useMiniAppBusActions } from "../../shared/bus/bus";
 import type { MiniAppDefinition, MiniAppId } from "../../types";
 import { useImportContactMessage } from "./useContactImport";
@@ -144,7 +144,7 @@ afterEach(() => {
 test("a message arriving mid-import is processed once the import completes", async () => {
   const view = render(
     <WindowStateProvider>
-      <AppNavigationProvider
+      <AppNavigationTestProvider
         mode="windowed"
         launcher={{ apps: createMiniApps(ContactsProbe) }}
       >
@@ -152,7 +152,7 @@ test("a message arriving mid-import is processed once the import completes", asy
           <ImportButtons />
           <WindowLayer />
         </MiniAppBusProvider>
-      </AppNavigationProvider>
+      </AppNavigationTestProvider>
     </WindowStateProvider>,
   );
 
@@ -175,7 +175,7 @@ test("a message arriving mid-import is processed once the import completes", asy
 test("multiple messages queued during an import are all processed in order", async () => {
   const view = render(
     <WindowStateProvider>
-      <AppNavigationProvider
+      <AppNavigationTestProvider
         mode="windowed"
         launcher={{ apps: createMiniApps(ContactsProbe) }}
       >
@@ -183,7 +183,7 @@ test("multiple messages queued during an import are all processed in order", asy
           <ImportButtons />
           <WindowLayer />
         </MiniAppBusProvider>
-      </AppNavigationProvider>
+      </AppNavigationTestProvider>
     </WindowStateProvider>,
   );
 
@@ -211,7 +211,7 @@ test("a message waits while a manual import holds the shared submit flag", async
   const view = render(
     <ManualSubmittingHarness>
       <WindowStateProvider>
-        <AppNavigationProvider
+        <AppNavigationTestProvider
           mode="windowed"
           launcher={{ apps: createMiniApps(ContactsProbe) }}
         >
@@ -219,7 +219,7 @@ test("a message waits while a manual import holds the shared submit flag", async
             <ImportButtons />
             <WindowLayer />
           </MiniAppBusProvider>
-        </AppNavigationProvider>
+        </AppNavigationTestProvider>
       </WindowStateProvider>
     </ManualSubmittingHarness>,
   );
@@ -241,7 +241,7 @@ test("a message waits while a manual import holds the shared submit flag", async
 test("consecutive duplicate user ids both import", async () => {
   const view = render(
     <WindowStateProvider>
-      <AppNavigationProvider
+      <AppNavigationTestProvider
         mode="windowed"
         launcher={{ apps: createMiniApps(ContactsProbe) }}
       >
@@ -249,7 +249,7 @@ test("consecutive duplicate user ids both import", async () => {
           <ImportButtons />
           <WindowLayer />
         </MiniAppBusProvider>
-      </AppNavigationProvider>
+      </AppNavigationTestProvider>
     </WindowStateProvider>,
   );
 

@@ -1,8 +1,8 @@
 import { afterEach, expect, test } from "bun:test";
 import { WindowStateProvider } from "@tearleads/windowing";
 import { cleanup, fireEvent, render, waitFor } from "@testing-library/react";
+import { AppNavigationTestProvider } from "../../../../test/helpers/appNavigationTestProvider";
 import { createMiniApps } from "../../../../test/helpers/miniAppBusFixtures";
-import { AppNavigationProvider } from "../../../navigation/AppNavigationProvider";
 import { MiniAppBusProvider, useMiniAppMessage } from "../../shared/bus/bus";
 import { getActiveExplorerContainerId } from "../../shared/containers/activeExplorerContainer";
 import type { MiniAppMessage } from "../../types";
@@ -38,12 +38,12 @@ test("useExplorerSearchBridge publishes active folder id and sends set-scope bus
   const miniApps = createMiniApps(() => null);
   const view = render(
     <WindowStateProvider>
-      <AppNavigationProvider launcher={{ apps: miniApps }} mode="routed">
+      <AppNavigationTestProvider launcher={{ apps: miniApps }} mode="routed">
         <MiniAppBusProvider>
           <ExplorerProbe activeId="folder-work" />
           <SearchProbe />
         </MiniAppBusProvider>
-      </AppNavigationProvider>
+      </AppNavigationTestProvider>
     </WindowStateProvider>,
   );
 

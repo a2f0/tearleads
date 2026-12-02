@@ -1,7 +1,7 @@
 import { afterEach, expect, test } from "bun:test";
-import { ThemeSwitch } from "@tearleads/windowing";
+import { ThemeProvider, ThemeSwitch } from "@tearleads/windowing";
 import { act, cleanup, fireEvent, render } from "@testing-library/react";
-import { ThemeProvider } from "./ThemeProvider";
+import { appThemeSettings } from "./displaySettings";
 import { APP_THEMES } from "./themes";
 
 const CHOICE_KEY = "tearleads.theme.choice";
@@ -50,7 +50,7 @@ afterEach(() => {
 
 function renderToggle() {
   return render(
-    <ThemeProvider themes={APP_THEMES}>
+    <ThemeProvider {...appThemeSettings(APP_THEMES)}>
       <ThemeSwitch />
     </ThemeProvider>,
   );

@@ -23,6 +23,7 @@ import {
   createTestHostConfig,
   flattenPaneStatusText,
 } from "../../../../test/helpers/paneTestUtils";
+import { PaneWindowingTestProvider } from "../../../../test/helpers/paneWindowingTestProvider";
 import { renderEmptyDesktop } from "../../../../test/helpers/renderEmptyDesktop";
 import { waitForCondition } from "../../../../test/helpers/waitForCondition";
 import { useRegisterCurrentIdentity } from "../../../identity/useRegisterCurrentIdentity";
@@ -108,17 +109,19 @@ function renderSinglePane() {
   // Mirrors production composition: Layout mounts the developer-mode provider
   // above every Pane.
   return renderEmptyDesktop(
-    <DeveloperModeProvider>
-      <DualPaneProvider>
-        <PaneSideProvider side="left">
-          <PaneProvider hostConfig={hostConfig}>
-            <AppTestRuntimeScopeProbe />
-            <PaneAutoProvisioner />
-            <Pane className="pane pane-left" />
-          </PaneProvider>
-        </PaneSideProvider>
-      </DualPaneProvider>
-    </DeveloperModeProvider>,
+    <PaneWindowingTestProvider>
+      <DeveloperModeProvider>
+        <DualPaneProvider>
+          <PaneSideProvider side="left">
+            <PaneProvider hostConfig={hostConfig}>
+              <AppTestRuntimeScopeProbe />
+              <PaneAutoProvisioner />
+              <Pane className="pane pane-left" />
+            </PaneProvider>
+          </PaneSideProvider>
+        </DualPaneProvider>
+      </DeveloperModeProvider>
+    </PaneWindowingTestProvider>,
   );
 }
 

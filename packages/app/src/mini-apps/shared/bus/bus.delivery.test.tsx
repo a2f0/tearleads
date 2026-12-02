@@ -6,11 +6,11 @@ import {
   WindowStateProvider,
 } from "@tearleads/windowing";
 import { cleanup, fireEvent, render, waitFor } from "@testing-library/react";
+import { AppNavigationTestProvider } from "../../../../test/helpers/appNavigationTestProvider";
 import {
   createMiniApps,
   EmptyMiniApp,
 } from "../../../../test/helpers/miniAppBusFixtures";
-import { AppNavigationProvider } from "../../../navigation/AppNavigationProvider";
 import {
   MiniAppBusProvider,
   useMiniAppBusActions,
@@ -68,7 +68,7 @@ test("messages sent back to back are all delivered in send order", async () => {
 
   const view = render(
     <WindowStateProvider>
-      <AppNavigationProvider
+      <AppNavigationTestProvider
         mode="windowed"
         launcher={{ apps: createMiniApps(EmptyMiniApp, ContactsProbe) }}
       >
@@ -76,7 +76,7 @@ test("messages sent back to back are all delivered in send order", async () => {
           <ImportTwoButton />
           <WindowLayer />
         </MiniAppBusProvider>
-      </AppNavigationProvider>
+      </AppNavigationTestProvider>
     </WindowStateProvider>,
   );
 
@@ -119,7 +119,7 @@ test("each message reaches exactly one subscriber of its app", async () => {
 
   const view = render(
     <WindowStateProvider>
-      <AppNavigationProvider
+      <AppNavigationTestProvider
         mode="windowed"
         launcher={{ apps: createMiniApps(EmptyMiniApp) }}
       >
@@ -128,7 +128,7 @@ test("each message reaches exactly one subscriber of its app", async () => {
           <ContactsSubscriber name="second" />
           <SendButton />
         </MiniAppBusProvider>
-      </AppNavigationProvider>
+      </AppNavigationTestProvider>
     </WindowStateProvider>,
   );
 
@@ -193,7 +193,7 @@ test("a message opened into a window reaches that window, not another of the sam
 
   const view = render(
     <WindowStateProvider>
-      <AppNavigationProvider
+      <AppNavigationTestProvider
         mode="windowed"
         launcher={{ apps: createMiniApps(EmptyMiniApp, ContactsProbe) }}
       >
@@ -201,7 +201,7 @@ test("a message opened into a window reaches that window, not another of the sam
           <Controls />
           <WindowLayer />
         </MiniAppBusProvider>
-      </AppNavigationProvider>
+      </AppNavigationTestProvider>
     </WindowStateProvider>,
   );
 

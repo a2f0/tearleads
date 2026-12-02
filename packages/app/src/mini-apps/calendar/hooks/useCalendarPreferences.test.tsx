@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { WindowStateProvider } from "@tearleads/windowing";
 import { cleanup, fireEvent, render, waitFor } from "@testing-library/react";
-import { AppNavigationProvider } from "../../../navigation/AppNavigationProvider";
+import { AppNavigationTestProvider } from "../../../../test/helpers/appNavigationTestProvider";
 import type { MiniAppDefinition, MiniAppId } from "../../types";
 import {
   type CalendarDisplayPreferences,
@@ -99,12 +99,12 @@ describe("useCalendarPreferences", () => {
     setRoutedUrl("/app/calendar");
     const view = render(
       <WindowStateProvider>
-        <AppNavigationProvider
+        <AppNavigationTestProvider
           launcher={{ apps: TEST_MINI_APPS }}
           mode="routed"
         >
           <Harness identityScope="id-a" tick={0} />
-        </AppNavigationProvider>
+        </AppNavigationTestProvider>
       </WindowStateProvider>,
     );
     expect(view.getByTestId("view").textContent).toBe("week");
@@ -114,12 +114,12 @@ describe("useCalendarPreferences", () => {
     observed.length = 0;
     view.rerender(
       <WindowStateProvider>
-        <AppNavigationProvider
+        <AppNavigationTestProvider
           launcher={{ apps: TEST_MINI_APPS }}
           mode="routed"
         >
           <Harness identityScope="id-b" tick={1} />
-        </AppNavigationProvider>
+        </AppNavigationTestProvider>
       </WindowStateProvider>,
     );
     expect(view.getByTestId("view").textContent).toBe("agenda");
@@ -130,12 +130,12 @@ describe("useCalendarPreferences", () => {
     // preferences and overlays object reference (no render loop).
     view.rerender(
       <WindowStateProvider>
-        <AppNavigationProvider
+        <AppNavigationTestProvider
           launcher={{ apps: TEST_MINI_APPS }}
           mode="routed"
         >
           <Harness identityScope="id-b" tick={2} />
-        </AppNavigationProvider>
+        </AppNavigationTestProvider>
       </WindowStateProvider>,
     );
     expect(observed.at(-1)).toBe(afterSwitchRef);
@@ -166,12 +166,12 @@ describe("useCalendarPreferences", () => {
     setRoutedUrl("/app/calendar/calendars/cal-hidden");
     const view = render(
       <WindowStateProvider>
-        <AppNavigationProvider
+        <AppNavigationTestProvider
           launcher={{ apps: TEST_MINI_APPS }}
           mode="routed"
         >
           <Harness />
-        </AppNavigationProvider>
+        </AppNavigationTestProvider>
       </WindowStateProvider>,
     );
 

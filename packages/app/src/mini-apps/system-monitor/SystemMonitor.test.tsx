@@ -9,6 +9,7 @@ import {
   PANE_ASYNC_TEST_TIMEOUT_MS,
   renderPane,
 } from "../../../test/helpers/paneTestUtils";
+import { PaneWindowingTestProvider } from "../../../test/helpers/paneWindowingTestProvider";
 import {
   DeveloperModeProvider,
   developerModeStorageKey,
@@ -49,20 +50,22 @@ function renderRoutedPane({
 } = {}) {
   window.history.replaceState(null, "", "/");
 
-  // Layout mounts the developer-mode provider above the panes in production,
-  // so this routed harness mirrors that composition.
+  // Layout mounts the app's layout and the developer-mode provider above the
+  // panes in production, so this routed harness mirrors that composition.
   return render(
-    <DeveloperModeProvider>
-      <DualPaneProvider>
-        <PaneSideProvider side="left">
-          <PaneProvider
-            hostConfig={createTestHostConfig({ autoProvisionIdentity })}
-          >
-            <Pane className="pane" navigationMode="routed" routedVisible />
-          </PaneProvider>
-        </PaneSideProvider>
-      </DualPaneProvider>
-    </DeveloperModeProvider>,
+    <PaneWindowingTestProvider navigationMode="routed">
+      <DeveloperModeProvider>
+        <DualPaneProvider>
+          <PaneSideProvider side="left">
+            <PaneProvider
+              hostConfig={createTestHostConfig({ autoProvisionIdentity })}
+            >
+              <Pane className="pane" routedVisible />
+            </PaneProvider>
+          </PaneSideProvider>
+        </DualPaneProvider>
+      </DeveloperModeProvider>
+    </PaneWindowingTestProvider>,
   );
 }
 

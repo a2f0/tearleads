@@ -14,9 +14,9 @@ import {
   waitFor,
 } from "@testing-library/react";
 import { useState } from "react";
+import { AppNavigationTestProvider } from "../../../../test/helpers/appNavigationTestProvider";
 import { createFakeDocumentIndexes } from "../../../../test/helpers/fakeDocumentIndexes";
 import { createMiniApps } from "../../../../test/helpers/miniAppBusFixtures";
-import { AppNavigationProvider } from "../../../navigation/AppNavigationProvider";
 import * as TearleadsProvider from "../../../providers/sdk/TearleadsProvider";
 import * as UserSystemContainersProvider from "../../../providers/system-bootstrap/UserSystemContainersProvider";
 import { MiniAppBusProvider } from "../../shared/bus/bus";
@@ -167,14 +167,14 @@ describe("useSearchModel window coverage", () => {
     window.history.replaceState(null, "", "/app/search");
     const view = render(
       <WindowStateProvider>
-        <AppNavigationProvider
+        <AppNavigationTestProvider
           launcher={{ apps: createMiniApps(() => null) }}
           mode="routed"
         >
           <MiniAppBusProvider>
             <Probe />
           </MiniAppBusProvider>
-        </AppNavigationProvider>
+        </AppNavigationTestProvider>
       </WindowStateProvider>,
     );
 

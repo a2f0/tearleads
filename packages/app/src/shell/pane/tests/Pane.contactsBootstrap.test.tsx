@@ -18,6 +18,7 @@ import {
   openNotes,
   PANE_LONG_ASYNC_TEST_TIMEOUT_MS,
 } from "../../../../test/helpers/paneTestUtils";
+import { PaneWindowingTestProvider } from "../../../../test/helpers/paneWindowingTestProvider";
 import { renderEmptyDesktop } from "../../../../test/helpers/renderEmptyDesktop";
 import { CONTACTS_LABELS } from "../../../mini-apps/contacts/labels";
 import {
@@ -51,23 +52,25 @@ test(
     // Mirrors production composition: Layout mounts the developer-mode
     // provider above every Pane.
     const view = renderEmptyDesktop(
-      <DeveloperModeProvider>
-        <DualPaneProvider>
-          <PaneSideProvider side="left">
-            <PaneProvider
-              autoProvisionEnabled={false}
-              hostConfig={createTestHostConfig()}
-            >
-              <TearleadsProbe
-                onReady={(nextTearleads) => {
-                  tearleadsRef.current = nextTearleads;
-                }}
-              />
-              <Pane className="pane" />
-            </PaneProvider>
-          </PaneSideProvider>
-        </DualPaneProvider>
-      </DeveloperModeProvider>,
+      <PaneWindowingTestProvider>
+        <DeveloperModeProvider>
+          <DualPaneProvider>
+            <PaneSideProvider side="left">
+              <PaneProvider
+                autoProvisionEnabled={false}
+                hostConfig={createTestHostConfig()}
+              >
+                <TearleadsProbe
+                  onReady={(nextTearleads) => {
+                    tearleadsRef.current = nextTearleads;
+                  }}
+                />
+                <Pane className="pane" />
+              </PaneProvider>
+            </PaneSideProvider>
+          </DualPaneProvider>
+        </DeveloperModeProvider>
+      </PaneWindowingTestProvider>,
     );
 
     await waitFor(() => expect(tearleadsRef.current).not.toBeNull());
@@ -123,23 +126,25 @@ test(
     saveSystemMonitorMode(systemMonitorModeStorageKey("left"), "pinned");
     const tearleadsRef: { current: Tearleads | null } = { current: null };
     const view = renderEmptyDesktop(
-      <DeveloperModeProvider>
-        <DualPaneProvider>
-          <PaneSideProvider side="left">
-            <PaneProvider
-              autoProvisionEnabled
-              hostConfig={createTestHostConfig()}
-            >
-              <TearleadsProbe
-                onReady={(nextTearleads) => {
-                  tearleadsRef.current = nextTearleads;
-                }}
-              />
-              <Pane className="pane" />
-            </PaneProvider>
-          </PaneSideProvider>
-        </DualPaneProvider>
-      </DeveloperModeProvider>,
+      <PaneWindowingTestProvider>
+        <DeveloperModeProvider>
+          <DualPaneProvider>
+            <PaneSideProvider side="left">
+              <PaneProvider
+                autoProvisionEnabled
+                hostConfig={createTestHostConfig()}
+              >
+                <TearleadsProbe
+                  onReady={(nextTearleads) => {
+                    tearleadsRef.current = nextTearleads;
+                  }}
+                />
+                <Pane className="pane" />
+              </PaneProvider>
+            </PaneSideProvider>
+          </DualPaneProvider>
+        </DeveloperModeProvider>
+      </PaneWindowingTestProvider>,
     );
 
     await waitFor(() => expect(tearleadsRef.current).not.toBeNull());

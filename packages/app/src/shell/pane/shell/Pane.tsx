@@ -3,10 +3,10 @@ import {
   type LauncherDefinition,
   type MenuPosition,
   MiniAppWindow,
-  type NavigationMode,
   useActiveLauncherRoute,
+  useWindowingApp,
   useWindowStateData,
-  WindowStateProvider,
+  WindowingAppLauncher,
 } from "@tearleads/windowing";
 import {
   type MouseEvent,
@@ -28,10 +28,7 @@ import { useRegisterMiniAppLauncher } from "../../../mini-apps/shared/launcher/m
 import { SystemMonitorPinned } from "../../../mini-apps/system-monitor/SystemMonitorPinned";
 import { SystemMonitorProvider } from "../../../mini-apps/system-monitor/SystemMonitorProvider";
 import type { MiniAppId } from "../../../mini-apps/types";
-import {
-  AppNavigationProvider,
-  useAppNavigationActions,
-} from "../../../navigation/AppNavigationProvider";
+import { useAppNavigationActions } from "../../../navigation/AppNavigationProvider";
 import { useStartScreen } from "../../../navigation/StartScreenProvider";
 import { useCryptoSession } from "../../../providers/crypto/CryptoSessionProvider";
 import { AppFeatureFlagsProvider } from "../../../providers/feature-flags/AppFeatureFlagsProvider";
@@ -145,20 +142,19 @@ export function Pane({
   active = false,
   className,
   label,
-  navigationMode = "windowed",
   routedVisible = false,
   windowedVisible = true,
 }: {
   active?: boolean | undefined;
   className: string;
   label?: string | undefined;
-  navigationMode?: NavigationMode | undefined;
   // In routed mode only the single active pane shows the routed shell; the
   // other (always-mounted, runtime-bearing) panes render no surface.
   routedVisible?: boolean | undefined;
   // Defers the default window until the workspace or split peer is visible.
   windowedVisible?: boolean | undefined;
 }) {
+  const { mode: navigationMode } = useWindowingApp();
   // The user's start screen is the routed home and the empty desktop's window.
   const { startAppId } = useStartScreen();
   const launcher = useMemo(
@@ -176,21 +172,21 @@ export function Pane({
     ) : null;
   }
 
+  // The app's launcher opens this pane's windows as the host profile says
+  // (see AppHostProfile.windows). Only the active pane opens the app the URL
+  // names, such as an incoming identity link, and only once it is shown.
   return (
     <AppFeatureFlagsProvider>
-      <WindowStateProvider>
-        <AppNavigationProvider
-          defaultWindowEnabled={windowedVisible}
-          mode={navigationMode}
-          launcher={launcher}
-          routeWindowEnabled={active}
-        >
-          <MiniAppBusProvider>
-            <PaneMiniAppLauncherBridge active={active} launcher={launcher} />
-            {surface}
-          </MiniAppBusProvider>
-        </AppNavigationProvider>
-      </WindowStateProvider>
+      <WindowingAppLauncher
+        defaultWindowEnabled={windowedVisible}
+        definition={launcher}
+        routeWindowEnabled={windowedVisible && active}
+      >
+        <MiniAppBusProvider>
+          <PaneMiniAppLauncherBridge active={active} launcher={launcher} />
+          {surface}
+        </MiniAppBusProvider>
+      </WindowingAppLauncher>
     </AppFeatureFlagsProvider>
   );
 }

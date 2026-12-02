@@ -15,6 +15,7 @@ import {
   createSharedMemoryLocalKeyringFactory,
   createTestHostConfig,
 } from "../../../../test/helpers/paneTestUtils";
+import { PaneWindowingTestProvider } from "../../../../test/helpers/paneWindowingTestProvider";
 import { useCryptoSession } from "../../../providers/crypto/CryptoSessionProvider";
 import { DeveloperModeProvider } from "../../../providers/developer-mode/DeveloperModeProvider";
 import {
@@ -60,28 +61,25 @@ for (const [appId, contentSelector] of [
       createSharedMemoryLocalKeyringFactory(),
     );
     const view = render(
-      <DeveloperModeProvider>
-        <DualPaneProvider>
-          <PaneSideProvider side="left">
-            <PaneProvider
-              hostConfig={createTestHostConfig({
-                autoProvisionIdentity: true,
-                createLocalKeyring: keyring.createLocalKeyring,
-                localIdentityNamespace: `bootstrap-${appId}`,
-                promptAccountName: true,
-              })}
-            >
-              <SessionProbe />
-              <Pane
-                className="pane"
-                active
-                navigationMode="routed"
-                routedVisible
-              />
-            </PaneProvider>
-          </PaneSideProvider>
-        </DualPaneProvider>
-      </DeveloperModeProvider>,
+      <PaneWindowingTestProvider navigationMode="routed">
+        <DeveloperModeProvider>
+          <DualPaneProvider>
+            <PaneSideProvider side="left">
+              <PaneProvider
+                hostConfig={createTestHostConfig({
+                  autoProvisionIdentity: true,
+                  createLocalKeyring: keyring.createLocalKeyring,
+                  localIdentityNamespace: `bootstrap-${appId}`,
+                  promptAccountName: true,
+                })}
+              >
+                <SessionProbe />
+                <Pane className="pane" active routedVisible />
+              </PaneProvider>
+            </PaneSideProvider>
+          </DualPaneProvider>
+        </DeveloperModeProvider>
+      </PaneWindowingTestProvider>,
     );
     const seen = new Set<string>();
     const record = () => {
