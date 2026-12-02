@@ -20,6 +20,7 @@ import {
 import { base64ToBytes } from "@tearleads/encoding";
 import { and, asc, desc, eq, gt, inArray, isNull, lte, sql } from "drizzle-orm";
 import type { AnyPgColumn } from "drizzle-orm/pg-core";
+import { booleanExpression } from "../../../utils/postgresSql";
 import {
   acquireTransactionLock,
   advisoryLockKey,
@@ -110,7 +111,9 @@ export async function loadUserDeviceChainProgress(
   const states = await executor
     .select({
       keyEpoch: userDeviceStates.keyEpoch,
-      opensKeyEpoch: sql<boolean>`${userDeviceStates.userEncryptionPublicKey} is not null`,
+      opensKeyEpoch: booleanExpression(
+        sql`${userDeviceStates.userEncryptionPublicKey} is not null`,
+      ),
       stateHash: userDeviceStates.stateHash,
       userEncryptionKeyFingerprint:
         userDeviceStates.userEncryptionKeyFingerprint,
