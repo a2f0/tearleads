@@ -51,17 +51,19 @@ sign in as the active one unless --identity <id> (fingerprint prefix or label)
 overrides it for that command. Every command that reads or writes an account
 signs in and revokes its session before exiting.
 
-whoami, orgs, ls, seed, and the restore commands keep each identity's data in
-an encrypted local store between runs, so a later run pulls only what
-changed. --ephemeral makes one of them start from an empty database in
-memory instead and leave nothing behind, as verify-seed and any command with
---key-stdin or --api-url always do. storage shows and clears the store.
+whoami, orgs, ls, seed, backup, and the import restore commands keep each
+identity's data in an encrypted local store between runs, so a later run pulls
+only what changed; restore replaces that local store from a .tbu backup archive.
+--ephemeral makes one of them start from an empty database in memory instead
+and leave nothing behind, as verify-seed and any command with --key-stdin or
+--api-url always do. storage shows and clears the store.
 
 --key-stdin reads a one-time recovery key for commands that sign in (not
-login, logout, identities, switch, or storage), from the terminal without echo
-or from piped stdin, and keeps it out of the Keychain or keyring. It cannot be
-combined with --identity or --label. restore-keepass also reads the master
-password, so with --key-stdin it needs a terminal to ask for both.
+login, logout, identities, switch, restore, or storage), from the terminal
+without echo or from piped stdin, and keeps it out of the Keychain or keyring.
+It cannot be combined with --identity or --label. backup (without --no-password)
+and restore-keepass also read a password, so with --key-stdin they need a
+terminal to ask for both.
 
 Creating an account means agreeing to the Tearleads Privacy Policy and Terms of
 Service. register, and seed --roster for each member account it creates, print

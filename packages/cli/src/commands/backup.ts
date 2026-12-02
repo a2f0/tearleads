@@ -54,6 +54,27 @@ async function resolveBackupPassword(
   return password;
 }
 
+interface RunBackupExportInput {
+  readonly command: CommandInput;
+  readonly createdAt: string;
+  readonly force: boolean;
+  readonly includeBlobs: boolean;
+  readonly outputPath: string;
+  readonly password: string | undefined;
+  readonly runtime: BackupExportRuntime;
+}
+
+interface ExecuteBackupInput {
+  readonly command: CommandInput;
+  readonly createdAt: string;
+  readonly credential: Awaited<ReturnType<typeof requireCredential>>;
+  readonly force: boolean;
+  readonly includeBlobs: boolean;
+  readonly offline: boolean;
+  readonly outputPath: string;
+  readonly password: string | undefined;
+}
+
 function reportBackupExport(
   input: CommandInput,
   result: {
@@ -69,6 +90,16 @@ function reportBackupExport(
   const sourceLabel = result.offline
     ? "local store (offline)"
     : "synced account";
+  if (!result.encrypted) {
+    input.context.stderr(
+      "Warning: this backup archive is not encrypted (--no-password).",
+    );
+  }
+  if (result.offline && result.summary.rowCount === 0) {
+    input.context.stderr(
+      "Warning: local store had 0 rows; wrote an empty backup archive.",
+    );
+  }
   input.context.stdout(
     printable(
       `Backup saved to ${result.outputPath} (${mode}, ${sourceLabel}).`,
@@ -91,15 +122,7 @@ function reportBackupExport(
   }
 }
 
-async function runBackupExport(input: {
-  readonly command: CommandInput;
-  readonly createdAt: string;
-  readonly force: boolean;
-  readonly includeBlobs: boolean;
-  readonly outputPath: string;
-  readonly password: string | undefined;
-  readonly runtime: BackupExportRuntime;
-}) {
+async function runBackupExport(input: RunBackupExportInput) {
   return input.command.tracer.span("export .tbu archive", () =>
     writeBackupToFile(input.outputPath, { force: input.force }, (sink) =>
       exportLocalBackupToSink({
@@ -124,16 +147,7 @@ async function runBackupExport(input: {
   );
 }
 
-async function executeBackup(input: {
-  readonly command: CommandInput;
-  readonly createdAt: string;
-  readonly credential: Awaited<ReturnType<typeof requireCredential>>;
-  readonly force: boolean;
-  readonly includeBlobs: boolean;
-  readonly offline: boolean;
-  readonly outputPath: string;
-  readonly password: string | undefined;
-}) {
+async function executeBackup(input: ExecuteBackupInput) {
   const {
     command,
     createdAt,

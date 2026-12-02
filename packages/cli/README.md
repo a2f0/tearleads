@@ -357,11 +357,11 @@ Wrappers: `scripts/dev/backup.sh` and `scripts/dev/restore.sh`. See
 ## Local data
 
 `whoami`, `orgs`, `ls`, `seed`, `backup`, `restore-keepass`, and
-`restore-matrix-secrets` keep the account's data in an encrypted store on
-this machine: the SQLite database the client syncs into, and attachment
-bytes. A later run starts from it and pulls only what changed since: in the
-CLI's own tests, a second `ls` and a second `seed` each make fewer than half
-the API requests the first one did.
+`restore-matrix-secrets` keep the account's data in an encrypted store on this
+machine (which `restore` replaces from a `.tbu` archive): the SQLite database
+the client syncs into, and attachment bytes. A later run starts from it and
+pulls only what changed since: in the CLI's own tests, a second `ls` and a
+second `seed` each make fewer than half the API requests the first one did.
 
 The store also carries what makes a device continuous from one run to the
 next: the checkpoints that stop the API from rolling an organization's access

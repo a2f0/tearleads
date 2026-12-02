@@ -55,6 +55,8 @@ async function syncDocumentForBackup(input: {
     input;
   const runtime = session.sdk.documents.workflowRuntime(containerId);
   if (!includeBlobs) {
+    // workflowRuntime() allocates a fresh BlobAttachmentService per call, so
+    // replacing hydration here only affects this document's --no-blobs pull.
     runtime.blobAttachments.hydrateDocumentAttachmentBlobs = async () => [];
   }
   const store = session.sdk.documents.open(

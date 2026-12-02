@@ -245,7 +245,11 @@ async function commitTemporaryBackupFile(
     }
     throw error;
   }
-  await rm(temporaryPath, { force: true });
+  try {
+    await rm(temporaryPath, { force: true });
+  } catch {
+    // The archive is already atomically linked at outputPath.
+  }
 }
 
 /**

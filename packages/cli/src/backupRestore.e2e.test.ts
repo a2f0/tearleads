@@ -153,6 +153,7 @@ test("online backup syncs account to encrypted .tbu, inspects, restores to clear
   );
   expect(offlineExport.exitCode).toBe(0);
   expect(requests.length).toBe(requestsBeforeRestore);
+  expect(offlineExport.stderr.join("\n")).toContain("not encrypted");
   expect(offlineExport.stdout[0]).toContain(
     "unencrypted, local store (offline)",
   );
@@ -179,6 +180,7 @@ test("backup supports --ephemeral with --key-stdin --api-url and --no-password, 
     [
       "backup",
       archivePath,
+      "--ephemeral",
       "--key-stdin",
       "--api-url",
       apiBaseUrl,
