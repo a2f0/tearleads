@@ -5,7 +5,6 @@
  */
 
 import * as pageLogic from "./pageLogic";
-import { GITHUB_REPO_URL } from "./web";
 
 function embeddedPureFunctions(): string {
   return Object.values(pageLogic)
@@ -134,39 +133,19 @@ function tooltipWiring(): string {
 
 function inspectorAndDimensionWiring(): string {
   return `
-  const checkpoints = JSON.parse(document.getElementById("epochs-data").textContent);
-  const esc = s => String(s).replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;").replace(/"/g,"&quot;");
-  const renderBars = (title, items) => {
-    if (!items.length) return '<div class="hotspot-col"><h4>' + esc(title) + '</h4><p class="muted">No breakdown recorded on this checkpoint.</p></div>';
-    const maxV = Math.max(1, ...items.map(i => i.value));
-    return '<div class="hotspot-col"><h4>' + esc(title) + '</h4>' + items.map(i => {
-      const pct = Math.max(2, Math.round((i.value / maxV) * 100));
-      return '<div class="bar-row" tabindex="0" aria-label="' + esc(i.label + ": " + i.detail) + '"><div class="bar-meta"><code class="bar-name">' + esc(i.label) + '</code><span class="bar-num">' + esc(i.detail) + '</span></div><div class="bar-track"><span class="bar-fill" style="width:' + pct + '%"></span></div></div>';
-    }).join("") + "</div>";
-  };
+  const inspector = document.getElementById("cp-inspector");
+  const inspectorPanes = inspector ? [...inspector.querySelectorAll("[data-insp-cp]")] : [];
+  const checkpointKeys = inspectorPanes.map(pane => pane.dataset.inspCp);
 
   const selectCheckpoint = cpKey => {
-    const cp = checkpoints[cpKey];
-    if (!cp) return;
-    const insp = document.getElementById("cp-inspector");
-    if (!insp) return;
-    insp.dataset.activeCp = cpKey;
-    document.getElementById("insp-id").textContent = cp.shortName;
-    document.getElementById("insp-label").textContent = cp.label;
-    const prHtml = cp.pr ? '<a href="${GITHUB_REPO_URL}/pull/' + cp.pr + '">PR #' + cp.pr + "</a>" : '<span class="muted">unlinked PR</span>';
-    const revHtml = '<a href="${GITHUB_REPO_URL}/commit/' + esc(cp.revision) + '"><code>' + esc(cp.revision.slice(0, 9)) + "</code></a>";
-    const issuesHtml = cp.issues.length ? " · " + cp.issues.map(n => '<a href="${GITHUB_REPO_URL}/issues/' + n + '">#' + n + "</a>").join(", ") : "";
-    const agentHtml = cp.agentLabel ? ' · <span class="badge badge-neutral">' + esc(cp.agentLabel) + "</span>" : "";
-    document.getElementById("insp-meta").innerHTML = prHtml + " · " + revHtml + " · <span>" + esc(cp.recordedAt) + "</span>" + issuesHtml + agentHtml;
-    document.getElementById("insp-notes").textContent = cp.notes;
-    const apiItems = cp.topApiRoutes.map(r => ({ label: r.route, value: r.statements, detail: r.statements.toLocaleString("en-US") + " stmts · " + r.requests.toLocaleString("en-US") + " reqs" }));
-    const sqlItems = cp.topClientQueries.map(q => ({ label: q.sql.length > 74 ? q.sql.slice(0, 73) + "…" : q.sql, value: q.count, detail: q.count.toLocaleString("en-US") + " runs · " + q.durationMs.toFixed(1) + " ms" }));
-    document.getElementById("insp-hotspots").innerHTML = renderBars("Top API routes (SQL statements)", apiItems) + renderBars("Top client SQLite queries", sqlItems);
+    if (!inspector || !checkpointKeys.includes(cpKey)) return;
+    inspector.dataset.activeCp = cpKey;
+    for (const pane of inspectorPanes) pane.hidden = pane.dataset.inspCp !== cpKey;
     for (const chip of document.querySelectorAll(".cp-chip")) chip.classList.toggle("is-active", chip.dataset.selectCp === cpKey);
   };
 
   const activateCheckpoint = cpKey => {
-    if (!cpKey || !checkpoints[cpKey]) return;
+    if (!checkpointKeys.includes(cpKey)) return;
     selectCheckpoint(cpKey);
     history.replaceState(null, "", "#" + cpKey);
   };
@@ -261,7 +240,6 @@ function codebaseFilterAndHashWiring(): string {
     modPanel.hidden = false;
   }
 
-  const checkpointKeys = Object.keys(checkpoints);
   const openHash = () => {
     const route = resolveHashRoute(location.hash, checkpointKeys);
     if (!route) return;

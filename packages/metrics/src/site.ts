@@ -7,7 +7,7 @@ import { buildClientScript } from "./clientScript";
 import type { CodebaseLinesHistory } from "./codebaseLines";
 import { buildCodebaseClientPayload, renderCodebaseView } from "./codebaseView";
 import type { EpochLedger } from "./epochs";
-import { buildEpochClientPayload, renderEpochsView } from "./epochsView";
+import { renderEpochsView } from "./epochsView";
 import { renderStyles } from "./styles";
 import { DARK, FONT_SANS, LIGHT, themeCssVariables } from "./theme";
 import {
@@ -139,7 +139,6 @@ ${codebaseHtml}
 </footer>
 </div>
 <div class="tooltip" id="tooltip" role="tooltip" hidden></div>
-<script type="application/json" id="epochs-data">${scriptJson(buildEpochClientPayload(input.epochs))}</script>
 <script type="application/json" id="codebase-data">${scriptJson(buildCodebaseClientPayload(input.codebase))}</script>
 <script>
 ${buildClientScript()}

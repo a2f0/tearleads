@@ -4,9 +4,10 @@
  * - Headline KPI cards with sparklines
  * - GitHub-grid-inspired Step-Delta Heatmap Matrix
  * - Dimension filter pills + interactive SVG small-multiple trend grid
- * - Checkpoint Inspector with commit/PR/issue links, notes, and hotspot bars
+ * - Checkpoint Inspector (see `checkpointInspector.ts`)
  */
 
+import { renderCheckpointInspector } from "./checkpointInspector";
 import {
   DIMENSION_ORDER,
   METRIC_SPECS,
@@ -19,15 +20,7 @@ import {
   summarizeMetricSpan,
 } from "./epochs";
 import { renderMetricTrendSvg, renderSparklineSvg } from "./svgCharts";
-import {
-  escapeHtml,
-  formatAgentEffort,
-  formatIsoDate,
-  formatMetricValue,
-  formatNumber,
-  formatSignedPercent,
-  GITHUB_REPO_URL,
-} from "./web";
+import { escapeHtml, formatMetricValue, formatSignedPercent } from "./web";
 
 export interface EpochScope {
   readonly id: string;
@@ -181,81 +174,6 @@ function renderTrendGrid(scope: EpochScope): string {
   return `<div class="chart-grid">${cards.join("\n")}</div>`;
 }
 
-function renderHotspotBars(
-  title: string,
-  items: readonly {
-    readonly label: string;
-    readonly value: number;
-    readonly detail: string;
-  }[],
-): string {
-  if (items.length === 0) {
-    return `<div class="hotspot-col"><h4>${escapeHtml(title)}</h4><p class="muted">No breakdown recorded on this checkpoint.</p></div>`;
-  }
-  const maxVal = Math.max(1, ...items.map((item) => item.value));
-  const rows = items
-    .map((item) => {
-      const pct = Math.max(2, Math.round((item.value / maxVal) * 100));
-      return [
-        `<div class="bar-row" tabindex="0" aria-label="${escapeHtml(`${item.label}: ${item.detail}`)}">`,
-        `<div class="bar-meta"><code class="bar-name">${escapeHtml(item.label)}</code><span class="bar-num">${escapeHtml(item.detail)}</span></div>`,
-        `<div class="bar-track"><span class="bar-fill" style="width:${pct}%"></span></div>`,
-        `</div>`,
-      ].join("");
-    })
-    .join("");
-  return `<div class="hotspot-col"><h4>${escapeHtml(title)}</h4>${rows}</div>`;
-}
-
-function formatAgentBadge(
-  agent: string | undefined,
-  effort: string | undefined,
-): string {
-  const label = formatAgentEffort(agent, effort);
-  return label
-    ? ` · <span class="badge badge-neutral">${escapeHtml(label)}</span>`
-    : "";
-}
-
-function renderCheckpointInspector(
-  latest: EpochCheckpoint | undefined,
-): string {
-  if (!latest) return "";
-  const prLink = latest.pr
-    ? `<a href="${GITHUB_REPO_URL}/pull/${latest.pr}">PR #${latest.pr}</a>`
-    : `<span class="muted">unlinked PR</span>`;
-  const commitLink = `<a href="${GITHUB_REPO_URL}/commit/${escapeHtml(latest.revision)}"><code>${escapeHtml(latest.revision.slice(0, 9))}</code></a>`;
-  const issuesLinks = latest.issues
-    .map((num) => `<a href="${GITHUB_REPO_URL}/issues/${num}">#${num}</a>`)
-    .join(", ");
-  const agentBadge = formatAgentBadge(latest.agent, latest.effort);
-  const apiBars = renderHotspotBars(
-    "Top API routes (SQL statements)",
-    latest.topApiRoutes.map((r) => ({
-      label: r.route,
-      value: r.statements,
-      detail: `${formatNumber(r.statements)} stmts · ${formatNumber(r.requests)} reqs`,
-    })),
-  );
-  const sqlBars = renderHotspotBars(
-    "Top client SQLite queries",
-    latest.topClientQueries.map((q) => ({
-      label: q.sql.length > 74 ? `${q.sql.slice(0, 73)}…` : q.sql,
-      value: q.count,
-      detail: `${formatNumber(q.count)} runs · ${q.durationMs.toFixed(1)} ms`,
-    })),
-  );
-  return [
-    `<section class="panel inspector" id="cp-inspector" data-active-cp="${escapeHtml(latest.key)}">`,
-    `<div class="panel-head"><div><h3>Checkpoint inspector · <span id="insp-id">${escapeHtml(latest.shortName)}</span></h3>`,
-    `<p class="insp-title" id="insp-label">${escapeHtml(latest.label)}</p></div>`,
-    `<div class="insp-meta" id="insp-meta">${prLink} · ${commitLink} · <span>${escapeHtml(formatIsoDate(latest.recordedAt))}</span>${issuesLinks ? ` · ${issuesLinks}` : ""}${agentBadge}</div></div>`,
-    `<p class="insp-notes" id="insp-notes">${escapeHtml(latest.notes ?? "No notes recorded for this checkpoint.")}</p>`,
-    `<div class="hotspot-grid" id="insp-hotspots">${apiBars}${sqlBars}</div>`,
-    `</section>`,
-  ].join("\n");
-}
-
 function renderDimensionFilters(): string {
   const pills = DIMENSION_ORDER.map(
     (dim) =>
@@ -270,28 +188,6 @@ function renderDimensionFilters(): string {
     `<div class="pill-list">${pills}</div>`,
     `</fieldset>`,
   ].join("\n");
-}
-
-export function buildEpochClientPayload(ledger: EpochLedger): unknown {
-  return Object.fromEntries(
-    ledger.checkpoints.map((cp) => [
-      cp.key,
-      {
-        shortName: cp.shortName,
-        label: cp.label,
-        recordedAt: formatIsoDate(cp.recordedAt),
-        revision: cp.revision,
-        pr: cp.pr ?? null,
-        issues: cp.issues,
-        notes: cp.notes ?? "No notes recorded for this checkpoint.",
-        agent: cp.agent ?? null,
-        effort: cp.effort ?? null,
-        agentLabel: formatAgentEffort(cp.agent, cp.effort) ?? null,
-        topApiRoutes: cp.topApiRoutes,
-        topClientQueries: cp.topClientQueries,
-      },
-    ]),
-  );
 }
 
 export function renderEpochsView(ledger: EpochLedger): {
@@ -329,7 +225,7 @@ export function renderEpochsView(ledger: EpochLedger): {
     `<nav class="scope-bar" aria-label="Performance epoch scope">${nav}</nav>`,
     renderDimensionFilters(),
     panes,
-    renderCheckpointInspector(ledger.checkpoints.at(-1)),
+    renderCheckpointInspector(ledger.checkpoints),
     `</div>`,
   ].join("\n");
 
