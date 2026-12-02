@@ -7,6 +7,8 @@ export const usage = `Usage: tearleads <command> [--env production|staging|devel
        tearleads switch <identity> [--env <target>]
        tearleads logout [<identity> | --all] [--env <target>]
        tearleads seed [--roster [--accept-terms]]
+       tearleads backup [output-file] [--offline] [--no-blobs] [--no-password] [--force] [--org <id>] [--ephemeral]
+       tearleads restore <file.tbu> [--inspect] [--force]
        tearleads restore-keepass <file.kdbx> [--name <folder>] [--key-file <path>]
        tearleads restore-matrix-secrets <directory> [--name <folder>]
        tearleads storage path|status|clear [--env <target>]
@@ -28,6 +30,13 @@ Commands:
   seed       Sync the Continuity screenshot dataset to your personal organization.
   verify-seed  Check the original fixture contents and bytes from a fresh session.
   ls         List the folders of your organization, or of --org <id>.
+  backup     Sync your account (including attachments) and write a streamed
+             .tbu v19 backup archive. Pass --offline to export local data
+             without contacting the API, --no-blobs to omit attachments,
+             --no-password for an unencrypted archive, or --force to overwrite.
+  restore    Restore a .tbu v19 backup archive into the saved identity's local
+             encrypted store, or pass --inspect to view its header and summary.
+             Pass --force to replace local data without prompting.
   restore-keepass  Restore a KeePass (.kdbx) database into a new folder under
              your root: one folder per group, one passcode per entry.
   restore-matrix-secrets  Restore a matrix-secrets folder into a new folder
@@ -42,17 +51,19 @@ sign in as the active one unless --identity <id> (fingerprint prefix or label)
 overrides it for that command. Every command that reads or writes an account
 signs in and revokes its session before exiting.
 
-whoami, orgs, ls, seed, and the restore commands keep each identity's data in
-an encrypted local store between runs, so a later run pulls only what
-changed. --ephemeral makes one of them start from an empty database in
-memory instead and leave nothing behind, as verify-seed and any command with
---key-stdin or --api-url always do. storage shows and clears the store.
+whoami, orgs, ls, seed, backup, and the import restore commands keep each
+identity's data in an encrypted local store between runs, so a later run pulls
+only what changed; restore replaces that local store from a .tbu backup archive.
+--ephemeral makes one of them start from an empty database in memory instead
+and leave nothing behind, as verify-seed and any command with --key-stdin or
+--api-url always do. storage shows and clears the store.
 
 --key-stdin reads a one-time recovery key for commands that sign in (not
-login, logout, identities, switch, or storage), from the terminal without echo
-or from piped stdin, and keeps it out of the Keychain or keyring. It cannot be
-combined with --identity or --label. restore-keepass also reads the master
-password, so with --key-stdin it needs a terminal to ask for both.
+login, logout, identities, switch, restore, or storage), from the terminal
+without echo or from piped stdin, and keeps it out of the Keychain or keyring.
+It cannot be combined with --identity or --label. backup (without --no-password)
+and restore-keepass also read a password, so with --key-stdin they need a
+terminal to ask for both.
 
 Creating an account means agreeing to the Tearleads Privacy Policy and Terms of
 Service. register, and seed --roster for each member account it creates, print

@@ -9,7 +9,7 @@ import {
 } from "./codebaseLines";
 import { buildCodebaseClientPayload, renderCodebaseView } from "./codebaseView";
 import { loadEpochLedger } from "./epochs";
-import { sumSelectedSeries } from "./pageLogic";
+import { largestDaysChart, sumSelectedSeries } from "./pageLogic";
 import { renderSite } from "./site";
 import {
   PRODUCTION_ORIGIN,
@@ -120,6 +120,34 @@ describe("renderSite", () => {
       expect(summed.sourceCode[index]).toBe(day.source.code);
       expect(summed.testCode[index]).toBe(day.test.code);
     }
+  });
+
+  test("builds the largest days chart the script draws with every module chosen", async () => {
+    const codebase = await loadCodebaseLinesHistory(codebaseLinesPath);
+    const payload = buildCodebaseClientPayload(codebase);
+    const summed = sumSelectedSeries(payload.days, payload.modules);
+    const drawn = largestDaysChart(
+      payload.days.map((day) => day.date),
+      summed.sourceCode,
+      summed.testCode,
+      50,
+      120,
+    );
+    const html = renderCodebaseView(codebase);
+    expect(html).toContain(
+      '<table class="lb-chart" id="cb-largest-chart" role="grid" aria-readonly="true"',
+    );
+    expect(html).toContain('data-columns="50" data-height="120"');
+    expect(html).toContain(`<tbody>${drawn.row}</tbody>`);
+    expect(html).toContain(`<h3 id="cb-largest-heading">${drawn.heading}</h3>`);
+    expect(drawn.heading).toBe("The 50 largest days by code added");
+    expect(html.indexOf('id="cb-module-bars"')).toBeLessThan(
+      html.indexOf('id="cb-largest-chart"'),
+    );
+
+    const script = buildClientScript();
+    expect(script).toContain("function largestDaysChart(");
+    expect(script).toContain('getElementById("cb-largest-chart")');
   });
 
   test("keys each two-series chart with swatches drawn like its lines", () => {

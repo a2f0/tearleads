@@ -46,16 +46,18 @@ const context: CliContext = {
   traceByDefault: TEARLEADS_TRACE === "1",
 };
 const commandName = commandNameFromArgv(argv);
-const restoring =
-  commandName === "restore-keepass" || commandName === "restore-matrix-secrets"
+const longRunningLabel =
+  commandName === "backup" ||
+  commandName === "restore-keepass" ||
+  commandName === "restore-matrix-secrets"
     ? commandName
     : undefined;
 const exitCode =
-  restoring || commandName === "seed" || commandName === "verify-seed"
+  longRunningLabel || commandName === "seed" || commandName === "verify-seed"
     ? await runSeedCommandWithDeadline(
         (registerShutdown) => runCli(argv, { ...context, registerShutdown }),
         context.stderr,
-        restoring ? { label: restoring } : {},
+        longRunningLabel ? { label: longRunningLabel } : {},
       )
     : await runCli(argv, context);
 // SDK background work can hold timers after dispose; the command is done.

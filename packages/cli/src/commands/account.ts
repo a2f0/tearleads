@@ -83,7 +83,7 @@ type SavedSessionOptions = Pick<
  * `--api-url` origin, and `--ephemeral` all leave nothing behind, and a
  * platform with no data directory has nowhere to keep it.
  */
-function commandStore(input: CommandInput): StoreRequest | undefined {
+export function commandStore(input: CommandInput): StoreRequest | undefined {
   const { context, target } = input;
   if (
     input.ephemeral ||
