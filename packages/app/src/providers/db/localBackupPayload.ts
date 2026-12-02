@@ -1,8 +1,9 @@
 export const BACKUP_PAYLOAD_FORMAT = "tearleads.local-backup.payload";
 /**
- * Current local schema. v18 requires `contact_projection.birthday` and omits
- * the Epoch-4-retired projection tables (`birth_certificate_projection`,
- * `credit_card_projection`, `driver_license_projection`, `passport_projection`).
+ * Current local schema. v18 retires pre-reset v17 backups that could lack
+ * `contact_projection.birthday` or contain the Epoch-4-retired projection
+ * tables (`birth_certificate_projection`, `credit_card_projection`,
+ * `driver_license_projection`, `passport_projection`).
  * v17 requires identity-bundle commitments in every
  * persisted principal projection; obsolete caches and authored work require
  * an explicit reset, never an identity-pin/checkpoint migration.

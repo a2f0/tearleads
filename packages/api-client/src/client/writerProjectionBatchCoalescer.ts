@@ -249,7 +249,6 @@ export class WriterProjectionBatchCoalescer {
     slice: readonly ContainerBatchTarget[],
     result: {
       readonly kind: string;
-      readonly status?: number | null | undefined;
     },
     fallbackSingle:
       | ((

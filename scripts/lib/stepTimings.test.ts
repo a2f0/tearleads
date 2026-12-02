@@ -50,13 +50,13 @@ test("the summary aligns every value on the longest label", () => {
   const output = runSh(`
     step_timings_reset
     step_timings_run short true
-    step_timings_skip a-much-longer-label --skip-infra
+    step_timings_skip a-much-longer-label --skip-terraform
     step_timings_summary
   `);
 
   expect(output).toContain("--- [short] true ---");
   expect(output).toContain(
-    "--- [a-much-longer-label] skipped (--skip-infra) ---",
+    "--- [a-much-longer-label] skipped (--skip-terraform) ---",
   );
 
   const rows = summaryRows(output);
