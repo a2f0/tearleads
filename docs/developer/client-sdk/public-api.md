@@ -595,10 +595,11 @@ notification, reaches them at the next pass. `getSnapshot()` returns a
 `DocumentIndexesSnapshot` holding a `search` and a `calendar`
 `DocumentIndexSnapshot`: a `DocumentIndexState` (`idle`, `indexing`, `ready`, or
 `error`) and a `revision` that advances when a finished pass may have changed
-query results, so hosts re-run their queries when it moves.
-`subscribe(listener)` reports snapshot changes, and `requestRefresh()` re-runs
-both passes and advances both revisions for writes this process cannot hear
-about, such as another tab's. Retiring the scope stops it. Its passes call
+query results, so hosts re-run their queries when it moves. An index becomes
+`ready` only when a pass completes, in the same snapshot as that pass's
+revision. `subscribe(listener)` reports snapshot changes, and `requestRefresh()`
+re-runs both passes and advances both revisions for writes this process cannot
+hear about, such as another tab's. Retiring the scope stops it. Its passes call
 `ensureDocumentSearchIndex` and `ensureDocumentCalendarIndex` with `fresh:
 true`, so a pass never shares a run that began before the save that requested
 it; hosts can still call either for one pass on demand.

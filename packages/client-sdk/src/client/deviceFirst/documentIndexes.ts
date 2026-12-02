@@ -263,10 +263,14 @@ class ScopeDocumentIndexes implements DocumentIndexes {
       passId,
       type: "failed",
     });
+    // Logging is best-effort, whether the logger throws or rejects; the
+    // error state above already reports the failure.
     try {
-      this.host.logError(FAILURE_LOG_MESSAGES[name], error);
+      void Promise.resolve(
+        this.host.logError(FAILURE_LOG_MESSAGES[name], error),
+      ).catch(() => undefined);
     } catch {
-      // Logging is best-effort; the error state above already reports it.
+      // A synchronous throw is ignored the same way.
     }
   }
 

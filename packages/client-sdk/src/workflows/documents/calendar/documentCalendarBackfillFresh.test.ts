@@ -88,3 +88,53 @@ test("a fresh calendar backfill covers a document saved after a run it would hav
     close();
   }
 });
+
+test("a fresh calendar backfill stops waiting when its caller aborts, leaving the earlier run alone", async () => {
+  const { close, execSql } = await createTestExecSql(
+    "calendar-backfill-fresh-abort",
+  );
+  const documentProjectors = createDocumentProjectorRegistry(
+    CALENDAR_TEST_PROJECTORS,
+  );
+  try {
+    await ensureSearchTestSchemas(execSql);
+    await saveTestContainer({
+      execSql,
+      id: "root-1",
+      name: "Root",
+      parentId: null,
+      timestamp: UPDATED_AT,
+    });
+    await saveCalendar(execSql, "cal-a");
+    const { gated, listed, release } = holdAfterCandidateListing(execSql);
+
+    const earlier = backfillDocumentCalendarIndex(gated, {
+      documentProjectors,
+    });
+    await listed;
+    const controller = new AbortController();
+    const fresh = backfillDocumentCalendarIndex(gated, {
+      documentProjectors,
+      fresh: true,
+      signal: controller.signal,
+    });
+    controller.abort();
+    // Resolves while the earlier run is still held.
+    expect(await fresh).toEqual({
+      aborted: true,
+      indexedCount: 0,
+      indexedThisRun: 0,
+      totalCount: 0,
+    });
+
+    release();
+    expect(await earlier).toEqual({
+      aborted: false,
+      indexedCount: 1,
+      indexedThisRun: 1,
+      totalCount: 1,
+    });
+  } finally {
+    close();
+  }
+});

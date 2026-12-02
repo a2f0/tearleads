@@ -1,4 +1,7 @@
-/** What the latest pass over a local document index reported. */
+/**
+ * What the latest pass over a local document index reported. `ready` comes
+ * only from a completed pass; a running one reads as `indexing`.
+ */
 export type DocumentIndexState =
   | { readonly status: "idle" }
   | {
@@ -209,12 +212,21 @@ function transitionRequest(
   }
 }
 
+/**
+ * A running pass's progress. Only `completed` makes an index ready, together
+ * with the revision it publishes, so a pass reporting it has caught up leaves
+ * a ready index as it is and otherwise reads as still indexing.
+ */
 function progressState(
+  current: DocumentIndexState,
   event: Extract<DocumentIndexEvent, { type: "progress" }>,
 ): DocumentIndexState {
+  if (current.status === "ready" && event.indexedCount >= event.totalCount) {
+    return current;
+  }
   return {
     indexedCount: event.indexedCount,
-    status: event.indexedCount >= event.totalCount ? "ready" : "indexing",
+    status: "indexing",
     totalCount: event.totalCount,
   };
 }
@@ -240,7 +252,10 @@ function transitionPassEvent(
             effect: NO_EFFECT,
             state: {
               ...state,
-              snapshot: nextSnapshot(state.snapshot, progressState(event)),
+              snapshot: nextSnapshot(
+                state.snapshot,
+                progressState(state.snapshot.state, event),
+              ),
             },
           }
         : unchanged(state);

@@ -209,15 +209,47 @@ describe("transitionDocumentIndex", () => {
       INITIAL_DOCUMENT_INDEX_MACHINE_STATE.snapshot,
     );
 
-    const reported = run([
+    const ready = run([
       { type: "start" },
       { ...INITIAL, type: "request" },
-      { indexedCount: 2, passId: 1, totalCount: 2, type: "progress" },
+      completed(1, { indexedCount: 2, indexedThisRun: 2, totalCount: 2 }),
     ]);
     const settled = run(
-      [completed(1, { indexedCount: 2, indexedThisRun: 0, totalCount: 2 })],
-      reported.state,
+      [
+        { ...INITIAL, type: "request" },
+        { indexedCount: 2, passId: 2, totalCount: 2, type: "progress" },
+        completed(2, { indexedCount: 2, indexedThisRun: 0, totalCount: 2 }),
+      ],
+      ready.state,
     );
-    expect(settled.state.snapshot).toBe(reported.state.snapshot);
+    expect(settled.state.snapshot).toBe(ready.state.snapshot);
+  });
+
+  test("becomes ready only when a pass completes, with the revision it publishes", () => {
+    const caughtUp = run([
+      { type: "start" },
+      { ...INITIAL, type: "request" },
+      { indexedCount: 3, passId: 1, totalCount: 3, type: "progress" },
+    ]);
+    expect(caughtUp.state.snapshot).toEqual({
+      revision: 0,
+      state: { indexedCount: 3, status: "indexing", totalCount: 3 },
+    });
+
+    const ready = run(
+      [completed(1, { indexedCount: 3, indexedThisRun: 3, totalCount: 3 })],
+      caughtUp.state,
+    );
+    const behind = run(
+      [
+        { ...INITIAL, type: "request" },
+        { indexedCount: 3, passId: 2, totalCount: 4, type: "progress" },
+      ],
+      ready.state,
+    );
+    expect(behind.state.snapshot).toEqual({
+      revision: 1,
+      state: { indexedCount: 3, status: "indexing", totalCount: 4 },
+    });
   });
 });
