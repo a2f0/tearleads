@@ -40,6 +40,7 @@ test("a retained device-first scope indexes saved documents for search and calen
       },
     },
   });
+  const docs: Array<{ free(): void }> = [];
   try {
     await ensureSearchTestSchemas(execSql);
     await saveTestContainer({
@@ -49,22 +50,24 @@ test("a retained device-first scope indexes saved documents for search and calen
       parentId: null,
       timestamp: UPDATED_AT,
     });
+    const calendarDoc = await createCalendarTestDoc({
+      calendarName: "Personal",
+      color: "teal",
+      events: [
+        {
+          fields: {
+            allDay: "true",
+            startDate: "2026-08-12",
+            title: "Flight",
+          },
+          id: "e1",
+        },
+      ],
+    });
+    docs.push(calendarDoc);
     await createPersistedDocument({
       containerId: "root-1",
-      doc: await createCalendarTestDoc({
-        calendarName: "Personal",
-        color: "teal",
-        events: [
-          {
-            fields: {
-              allDay: "true",
-              startDate: "2026-08-12",
-              title: "Flight",
-            },
-            id: "e1",
-          },
-        ],
-      }),
+      doc: calendarDoc,
       documentKind: "calendar",
       execSql,
       localId: "cal-1",
@@ -95,9 +98,14 @@ test("a retained device-first scope indexes saved documents for search and calen
 
     // A later save reaches the index through the scope's persisted-document
     // notification, whichever write path made it.
+    const noteDoc = await createNoteDoc({
+      body: "Packing list",
+      title: "Trip",
+    });
+    docs.push(noteDoc);
     await createPersistedDocument({
       containerId: "root-1",
-      doc: await createNoteDoc({ body: "Packing list", title: "Trip" }),
+      doc: noteDoc,
       execSql,
       localId: "note-1",
       projectSearch: false,
@@ -136,6 +144,7 @@ test("a retained device-first scope indexes saved documents for search and calen
     expect(loggedErrors).toEqual([]);
     release();
   } finally {
+    for (const doc of docs) doc.free();
     sdk.dispose();
     close();
   }

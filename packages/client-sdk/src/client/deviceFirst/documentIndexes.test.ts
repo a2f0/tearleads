@@ -258,6 +258,28 @@ describe("createDocumentIndexes", () => {
     expect(fake.loggedErrors).toHaveLength(1);
   });
 
+  test("settles a failed pass and runs the queued one even if logging throws", async () => {
+    const fake = createFakeHost();
+    const { indexes } = createDocumentIndexes({
+      ...fake.host,
+      logError: () => {
+        throw new Error("logger unavailable");
+      },
+    });
+    indexes.retain();
+    await settle();
+    fake.emitDocumentChange();
+    const [search] = fake.passes.splice(0);
+    search?.reject(new Error("disk I/O error"));
+    await settle();
+
+    expect(indexes.getSnapshot().search.state).toEqual({
+      message: "disk I/O error",
+      status: "error",
+    });
+    expect(fake.passes.map((pass) => pass.name)).toContain("search");
+  });
+
   test("refreshes both indexes on request while retained", async () => {
     const fake = createFakeHost();
     const { indexes } = createDocumentIndexes(fake.host);

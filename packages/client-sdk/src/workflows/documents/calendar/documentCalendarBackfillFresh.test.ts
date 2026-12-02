@@ -17,24 +17,29 @@ import { backfillDocumentCalendarIndex } from "./documentCalendarBackfill";
 const UPDATED_AT = "2026-08-01T00:00:00.000Z";
 
 async function saveCalendar(execSql: ExecSql, localId: string): Promise<void> {
-  await createPersistedDocument({
-    containerId: "root-1",
-    doc: await createCalendarTestDoc({
-      calendarName: localId,
-      events: [
-        {
-          fields: { allDay: "true", startDate: "2026-08-12", title: localId },
-          id: `${localId}-event`,
-        },
-      ],
-    }),
-    documentKind: "calendar",
-    execSql,
-    localId,
-    projectSearch: false,
-    title: localId,
-    updatedAt: UPDATED_AT,
+  const doc = await createCalendarTestDoc({
+    calendarName: localId,
+    events: [
+      {
+        fields: { allDay: "true", startDate: "2026-08-12", title: localId },
+        id: `${localId}-event`,
+      },
+    ],
   });
+  try {
+    await createPersistedDocument({
+      containerId: "root-1",
+      doc,
+      documentKind: "calendar",
+      execSql,
+      localId,
+      projectSearch: false,
+      title: localId,
+      updatedAt: UPDATED_AT,
+    });
+  } finally {
+    doc.free();
+  }
 }
 
 test("a fresh calendar backfill covers a document saved after a run it would have joined began", async () => {

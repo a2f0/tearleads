@@ -257,12 +257,17 @@ class ScopeDocumentIndexes implements DocumentIndexes {
       this.dispatch(name, { passId, type: "abandoned" });
       return;
     }
-    this.host.logError(FAILURE_LOG_MESSAGES[name], error);
+    // Settle the pass first, so a logger that throws cannot leave it running.
     this.dispatch(name, {
       message: errorMessage(error),
       passId,
       type: "failed",
     });
+    try {
+      this.host.logError(FAILURE_LOG_MESSAGES[name], error);
+    } catch {
+      // Logging is best-effort; the error state above already reports it.
+    }
   }
 
   private requestAll(request: {
