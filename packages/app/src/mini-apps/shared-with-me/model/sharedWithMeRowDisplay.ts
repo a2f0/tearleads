@@ -30,8 +30,9 @@ export function rowDisplayName(row: SharedWithMeRow): string {
 }
 
 /**
- * The user's effective permission on a folder. An organization row, where
- * nothing is shared and the user is only on the roster, reads as a member.
+ * The user's effective permission on a folder. An organization row has no
+ * folder listed on this device, so it names what the user does hold there:
+ * membership, which carries the organization's metadata root.
  */
 export function rowPermissionLabel(row: SharedWithMeRow): string {
   return row.kind === "folder"
