@@ -1,8 +1,10 @@
 import {
   type BackupSummary,
+  type BlobStore,
   createBackupFileName,
   exportLocalBackupToSink,
 } from "@tearleads/client-sdk";
+import type { ExecSql } from "@tearleads/client-sdk/sqlite";
 import { APP_DOCUMENT_PROJECTOR_DEFINITIONS } from "app/continuity";
 import {
   formatBackupSummaryLine,
@@ -22,11 +24,9 @@ import {
 } from "./account";
 
 interface BackupExportRuntime {
-  readonly blobStore: Parameters<
-    typeof exportLocalBackupToSink
-  >[0]["blobStore"];
+  readonly blobStore: BlobStore;
   readonly databaseId: string | null;
-  readonly execSql: Parameters<typeof exportLocalBackupToSink>[0]["execSql"];
+  readonly execSql: ExecSql;
   readonly signingFingerprint: string | null;
 }
 

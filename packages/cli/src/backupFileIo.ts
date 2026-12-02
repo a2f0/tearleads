@@ -17,7 +17,8 @@ import type {
 } from "@tearleads/client-sdk";
 import { errorCode } from "./storage/errorCode";
 
-const READ_ONLY = constants.O_RDONLY | constants.O_NOFOLLOW;
+const READ_ONLY =
+  constants.O_RDONLY | constants.O_NOFOLLOW | (constants.O_NONBLOCK ?? 0);
 
 function callerWorkingDirectory(): string {
   const { INIT_CWD } = process.env;
@@ -233,7 +234,12 @@ async function commitTemporaryBackupFile(
         { cause: error },
       );
     }
-    if (code === "EPERM" || code === "ENOTSUP" || code === "EXDEV") {
+    if (
+      code === "EPERM" ||
+      code === "ENOTSUP" ||
+      code === "EOPNOTSUPP" ||
+      code === "ENOSYS"
+    ) {
       if (await statIfExists(outputPath)) {
         throw new Error(
           `Backup file already exists at ${outputPath}. Pass --force to overwrite it.`,

@@ -49,7 +49,9 @@ async function confirmRestoreOverwrite(input: {
   }
   if (mismatch && input.force) {
     context.stderr(
-      `Warning: restoring backup from identity ${input.backupSigningFingerprint.slice(0, 12)} into ${input.signingFingerprint.slice(0, 12)} (--force).`,
+      printable(
+        `Warning: restoring backup from identity ${input.backupSigningFingerprint.slice(0, 12)} into ${input.signingFingerprint.slice(0, 12)} (--force).`,
+      ),
     );
   }
   if (input.force) {

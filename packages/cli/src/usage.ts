@@ -7,7 +7,7 @@ export const usage = `Usage: tearleads <command> [--env production|staging|devel
        tearleads switch <identity> [--env <target>]
        tearleads logout [<identity> | --all] [--env <target>]
        tearleads seed [--roster [--accept-terms]]
-       tearleads backup [output-file] [--offline] [--no-blobs] [--no-password] [--force]
+       tearleads backup [output-file] [--offline] [--no-blobs] [--no-password] [--force] [--org <id>] [--ephemeral]
        tearleads restore <file.tbu> [--inspect] [--force]
        tearleads restore-keepass <file.kdbx> [--name <folder>] [--key-file <path>]
        tearleads restore-matrix-secrets <directory> [--name <folder>]

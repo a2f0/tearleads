@@ -50,6 +50,10 @@ describe("restore.sh", () => {
     expect(inspect.stdout.at(-1)).toBe(
       `bun [run] [tearleads] [restore] [${caller}/My Backup.tbu] [--env] [development] [--trace] [--inspect]`,
     );
+
+    const help = run("prod", "--help");
+    expect(help.code).toBe(0);
+    expect(help.stdout.join("\n")).toContain("Usage: scripts/dev/restore.sh");
   });
 
   test.each([

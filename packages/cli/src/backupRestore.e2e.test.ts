@@ -13,14 +13,17 @@ import { initializeApiDatabase, routeApp } from "@tearleads/api/test-runtime";
 import {
   BACKUP_FORMAT_VERSION,
   backupFileRequiresPassword,
+  exportLocalBackupBytes,
   inspectBackupManifest,
 } from "@tearleads/client-sdk";
 import { APP_DOCUMENT_PROJECTOR_DEFINITIONS } from "app/continuity";
 import { openBackupFileSource } from "./backupFileIo";
 import { runCli } from "./cli";
 import { testContext } from "./cli.testUtils";
+import { withOfflineStoreSession } from "./offlineSession";
 import { registerCliTestAccount } from "./registerCliAccount.testUtils";
 import { withSession } from "./session";
+import { disabledTracer } from "./trace";
 
 let apiBaseUrl = "";
 const requests: string[] = [];
@@ -238,6 +241,22 @@ test("restore refuses wrong password, legacy JSON backups, and non-TTY overwrite
   );
 
   // Wrong password on real restore fails cleanly before modifying local storage.
+  const beforeWrongRestorePath = join(outDir, "before-wrong.tbu");
+  const afterWrongRestorePath = join(outDir, "after-wrong.tbu");
+  const snapshotBefore = testContext({
+    apiBaseUrl,
+    dataDir,
+    recoveryKey: account.seedPhrase,
+  });
+  expect(await runCli(["login"], snapshotBefore.context)).toBe(0);
+  snapshotBefore.output.stdout.length = 0;
+  expect(
+    await runCli(
+      ["backup", beforeWrongRestorePath, "--offline", "--no-password"],
+      snapshotBefore.context,
+    ),
+  ).toBe(0);
+
   const wrongRestorer = testContext({
     apiBaseUrl,
     dataDir,
@@ -252,6 +271,21 @@ test("restore refuses wrong password, legacy JSON backups, and non-TTY overwrite
   expect(wrongRestorer.output.stderr[0]).toContain(
     "Backup password is incorrect",
   );
+
+  const snapshotAfter = testContext({
+    apiBaseUrl,
+    dataDir,
+    recoveryKey: account.seedPhrase,
+  });
+  expect(await runCli(["login"], snapshotAfter.context)).toBe(0);
+  snapshotAfter.output.stdout.length = 0;
+  expect(
+    await runCli(
+      ["backup", afterWrongRestorePath, "--offline", "--no-password"],
+      snapshotAfter.context,
+    ),
+  ).toBe(0);
+  expect(snapshotAfter.output.stdout[1]).toBe(snapshotBefore.output.stdout[1]);
 
   // Foreign-identity backup is refused without --force and warns when forced.
   const foreignAccount = await registerCliTestAccount(apiBaseUrl);
@@ -276,6 +310,39 @@ test("restore refuses wrong password, legacy JSON backups, and non-TTY overwrite
   expect(foreignCli.output.stderr.join("\n")).toContain(
     "Warning: restoring backup from identity",
   );
+
+  // Crafted signingFingerprint containing terminal escape bytes is escaped in
+  // the --force identity-mismatch warning on stderr.
+  const crafted = await withOfflineStoreSession(
+    {
+      apiBaseUrl,
+      recoveryKey: foreignAccount.seedPhrase,
+      store: {
+        dataDir: foreignDataDir,
+        target: "production",
+      },
+      tracer: disabledTracer,
+    },
+    (offline) =>
+      exportLocalBackupBytes({
+        blobStore: offline.blobStore,
+        databaseId: offline.databaseId,
+        execSql: offline.execSql,
+        includeBlobs: false,
+        signingFingerprint: "\u001b]0;pwn\u0007abcd",
+      }),
+  );
+  const craftedPath = join(outDir, "crafted-fingerprint.tbu");
+  writeFileSync(craftedPath, crafted.bytes);
+  foreignCli.output.stderr.length = 0;
+  expect(
+    await runCli(["restore", craftedPath, "--force"], foreignCli.context),
+  ).toBe(0);
+  const warningText = foreignCli.output.stderr.join("\n");
+  expect(warningText).toContain("Warning: restoring backup from identity");
+  expect(warningText).not.toContain("\u001b");
+  expect(warningText).not.toContain("\u0007");
+  expect(warningText).toContain("\\u{001b}]0;pwn\\u{0007}");
 
   // Non-TTY restore without --force refuses before modifying local storage.
   const nonTty = testContext({
