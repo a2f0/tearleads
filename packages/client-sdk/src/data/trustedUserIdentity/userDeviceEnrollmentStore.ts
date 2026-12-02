@@ -180,27 +180,31 @@ export async function saveUserDeviceEnrollment(
 export async function eraseRemovedUserDeviceEnrollment(
   execSql: ExecSql,
   scope: EnrollmentScope,
+  assertCurrent: () => void,
 ): Promise<void> {
   await runSerializedSqlMutation(execSql, async (locked) => {
     await ensureSqlTables(locked, userDeviceEnrollmentTables);
-    await getClientSQLitePersistenceRuntime(locked)
-      .db.update(userDeviceEnrollments)
-      .set({
-        status: "removed",
-        signingPrivateKey: "",
-        encapsulationSecretKey: "",
-        keyEpochSecrets: "[]",
-        updatedAt: new Date().toISOString(),
-      })
-      .where(
-        and(
-          eq(
-            userDeviceEnrollments.identityTrustDomain,
-            scope.identityTrustDomain,
+    await getClientSQLitePersistenceRuntime(locked).transaction(async (tx) => {
+      assertCurrent();
+      await tx
+        .update(userDeviceEnrollments)
+        .set({
+          status: "removed",
+          signingPrivateKey: "",
+          encapsulationSecretKey: "",
+          keyEpochSecrets: "[]",
+          updatedAt: new Date().toISOString(),
+        })
+        .where(
+          and(
+            eq(
+              userDeviceEnrollments.identityTrustDomain,
+              scope.identityTrustDomain,
+            ),
+            eq(userDeviceEnrollments.userId, scope.userId),
           ),
-          eq(userDeviceEnrollments.userId, scope.userId),
-        ),
-      )
-      .run();
+        )
+        .run();
+    });
   });
 }

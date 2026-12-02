@@ -15,6 +15,7 @@ import {
   verifyUserDeviceChain,
   verifyUserDeviceHeadArtifacts,
 } from "@tearleads/crypto";
+import { bytesToBase64 } from "@tearleads/encoding";
 import type { ExecSql } from "../../data/sqlite/sqlSchema";
 import {
   eraseRemovedUserDeviceEnrollment,
@@ -76,11 +77,41 @@ class Unavailable extends Error {}
 
 type Step =
   | { readonly kind: "done"; readonly outcome: DeviceEnrollmentOutcome }
-  | { readonly kind: "retry"; readonly pending: UserDeviceEnrollment };
+  | { readonly kind: "retry"; readonly stored: UserDeviceEnrollment | null };
 
 /**
- * Reads the whole chain and verifies it. Each page must continue exactly
- * where the last one stopped, so a server cannot keep a sign-in reading.
+ * Appends one served page and reports whether the chain has reached its
+ * head. A page must continue exactly where the last one stopped.
+ */
+function appendPage(
+  links: UserDeviceStateLink[],
+  page: {
+    readonly head: { readonly version: number } | null;
+    readonly links: readonly UserDeviceStateLink[];
+  },
+): boolean {
+  if (!page.head) {
+    if (links.length > 0 || page.links.length > 0) {
+      throw new Unavailable("the served device chain has links and no head");
+    }
+    return true;
+  }
+  page.links.forEach((link, index) => {
+    if (link.state.version !== links.length + index + 1) {
+      throw new Unavailable("the served device chain page is out of order");
+    }
+  });
+  links.push(...page.links);
+  if (links.length >= page.head.version) return true;
+  if (page.links.length === 0) {
+    throw new Unavailable("the served device chain does not reach its head");
+  }
+  return false;
+}
+
+/**
+ * Reads the whole chain and verifies it. The read is bounded, so a server
+ * cannot keep a sign-in reading.
  */
 async function readChain(
   input: DeviceEnrollmentInput,
@@ -88,23 +119,16 @@ async function readChain(
 ): Promise<UserDeviceChainProgress | null> {
   const links: UserDeviceStateLink[] = [];
   for (let pages = 0; ; pages += 1) {
+    if (pages > MAX_CHAIN_PAGES) {
+      throw new Unavailable("the served device chain does not reach its head");
+    }
     const page = await input.api.getUserDeviceChainResult(
       input.userId,
       links.length,
     );
     if (!page.ok) throw new Unavailable(page.message);
-    const { head } = page.data;
-    if (!head) break;
-    page.data.links.forEach((link, index) => {
-      if (link.state.version !== links.length + index + 1) {
-        throw new Unavailable("the served device chain page is out of order");
-      }
-    });
-    links.push(...page.data.links);
-    if (links.length >= head.version) break;
-    if (page.data.links.length === 0 || pages >= MAX_CHAIN_PAGES) {
-      throw new Unavailable("the served device chain does not reach its head");
-    }
+    if (!input.isCurrent()) throw new Unavailable("the sign-in ended");
+    if (appendPage(links, page.data)) break;
   }
   if (links.length === 0) return null;
   const verified = await verifyUserDeviceChain({ identity, links });
@@ -112,17 +136,17 @@ async function readChain(
   return verified.value;
 }
 
-/** The head's envelopes and keyring, checked against the verified chain. */
+/**
+ * The head's envelopes and keyring, checked against the verified chain, or
+ * null when the chain moved between the two reads and must be read again.
+ */
 async function readVerifiedHead(
   input: DeviceEnrollmentInput,
   progress: UserDeviceChainProgress,
 ) {
   const keys = await input.api.getUserDeviceKeysResult();
   if (!keys.ok) throw new Unavailable(keys.message);
-  // The chain moved between the two reads: read it again.
-  if (keys.data.head.stateHash !== progress.stateHashes.at(-1)) {
-    throw new Unavailable("the device chain changed while it was being read");
-  }
+  if (keys.data.head.stateHash !== progress.stateHashes.at(-1)) return null;
   const verified = await verifyUserDeviceHeadArtifacts({
     progress,
     keyEnvelopes: keys.data.keyEnvelopes,
@@ -141,15 +165,16 @@ interface Enrolling {
   };
 }
 
+function assertCurrent(context: Enrolling): void {
+  if (!context.input.isCurrent()) throw new Unavailable("the sign-in ended");
+}
+
 function save(context: Enrolling, enrollment: UserDeviceEnrollment) {
-  const { input } = context;
   return saveUserDeviceEnrollment(
-    input.execSql,
+    context.input.execSql,
     context.scope,
     enrollment,
-    () => {
-      if (!input.isCurrent()) throw new Unavailable("the sign-in ended");
-    },
+    () => assertCurrent(context),
   );
 }
 
@@ -160,6 +185,7 @@ async function confirm(
   progress: UserDeviceChainProgress,
 ): Promise<Step> {
   const head = await readVerifiedHead(context.input, progress);
+  if (!head) return { kind: "retry", stored };
   await save(context, {
     ...stored,
     status: "enrolled",
@@ -188,9 +214,11 @@ async function add(
   progress: UserDeviceChainProgress | null,
 ): Promise<Step> {
   const { identity, input } = context;
-  const keyEpochSecrets = progress
+  const head = progress ? await readVerifiedHead(input, progress) : null;
+  if (progress && !head) return { kind: "retry", stored };
+  const keyEpochSecrets = head
     ? await recoverUserKeyEpochSecrets({
-        verified: await readVerifiedHead(input, progress),
+        verified: head,
         deviceId: null,
         secretKey: input.rootRecoveryKeyPair.secretKey,
       })
@@ -224,7 +252,7 @@ async function add(
   if (!input.isCurrent()) return { kind: "done", outcome: SUPERSEDED };
   const result = await input.api.commitUserDeviceStateResult(authored.bundle);
   if (!result.ok) {
-    if (result.status === 409) return { kind: "retry", pending };
+    if (result.status === 409) return { kind: "retry", stored: pending };
     throw new Unavailable(result.message);
   }
   await save(context, {
@@ -259,6 +287,18 @@ async function attempt(
     (device) => device.deviceId === stored?.deviceId,
   );
   if (stored && known?.removedVersion === null && progress) {
+    // The chain's device under this id must be the one whose keys are here.
+    if (
+      known.signingPublicKey !==
+        bytesToBase64(stored.signingKeyPair.signingPublicKey) ||
+      known.encapsulationPublicKey !==
+        bytesToBase64(stored.encapsulationKeyPair.publicKey)
+    ) {
+      throw new KeyingVerificationError(
+        "signer_mismatch",
+        "The device chain names this device id under other keys",
+      );
+    }
     return confirm(context, stored, progress);
   }
   // Named once and no longer: removed. Erasing what the install held is the
@@ -267,6 +307,7 @@ async function attempt(
     await eraseRemovedUserDeviceEnrollment(
       context.input.execSql,
       context.scope,
+      () => assertCurrent(context),
     );
     return {
       kind: "done",
@@ -306,7 +347,7 @@ export async function enrollUserDevice(
       if (!input.isCurrent()) return SUPERSEDED;
       const step = await attempt(context, stored);
       if (step.kind === "done") return step.outcome;
-      stored = step.pending;
+      stored = step.stored;
     }
     return { status: "unavailable", reason: "the chain kept changing" };
   } catch (error) {

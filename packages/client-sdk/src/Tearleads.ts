@@ -222,13 +222,21 @@ export class Tearleads {
     identityTrustDomain: string | null,
   ): Promise<void> {
     const { execSql } = this.database;
-    if (!execSql || identityTrustDomain === null) return;
+    if (
+      !execSql ||
+      this.database.status !== "ready" ||
+      identityTrustDomain === null
+    ) {
+      return;
+    }
     try {
       const outcome = await enrollUserDevice({
         ...input,
         api: this.apiClient,
-        execSql,
+        // Bound to this sign-in: a statement after it ends is refused.
+        execSql: sessionLifetime(this.session).bind(execSql),
         identityTrustDomain,
+        isCurrent: () => input.isCurrent() && this.database.execSql === execSql,
       });
       if (outcome.status === "unavailable") {
         this.log(`Device enrollment deferred: ${outcome.reason}`);
