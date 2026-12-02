@@ -3,7 +3,6 @@ import {
   changeStripePlanOperation,
   createStripeCheckoutOperation,
   createStripeCheckoutSessionOperation,
-  createStripePortalOperation,
   getStripeCheckoutOptionsOperation,
   operationRoutePath,
 } from "@tearleads/validators/operation";
@@ -14,7 +13,6 @@ import type { SessionEnv } from "../../middleware/session";
 import {
   cancelStripeSubscription,
   createStripeCheckout,
-  createStripePortalUrl,
 } from "../../services/billing/stripeCheckout";
 import { getStripeCheckoutOptions } from "../../services/billing/stripeCheckoutOptions";
 import { createStripeCheckoutSession } from "../../services/billing/stripeHostedCheckout";
@@ -165,31 +163,6 @@ function registerStripeOptionsAndIntentRoutes(
   );
 }
 
-function registerStripePortalRoute(
-  route: Hono<SessionEnv>,
-  { requireAuth, runtime }: OrganizationsRouterDeps,
-  allowedOrigins: readonly string[],
-) {
-  route.on(
-    createStripePortalOperation.method,
-    operationRoutePath(createStripePortalOperation),
-    requireAuth,
-    returnUrlRequestValidator(createStripePortalOperation.body, allowedOrigins),
-    pathParamsValidator(
-      createStripePortalOperation.params,
-      "Invalid organizationId",
-    ),
-    (c) => {
-      const { organizationId } = c.req.valid("param");
-      const { returnUrl } = c.req.valid("json");
-      return respondForOrganization(c, organizationId, async (id, userId) => {
-        const url = await createStripePortalUrl(runtime, id, userId, returnUrl);
-        return c.json({ portalUrl: url });
-      });
-    },
-  );
-}
-
 function registerStripeCheckoutSessionRoute(
   route: Hono<SessionEnv>,
   { requireAuth, runtime }: OrganizationsRouterDeps,
@@ -283,7 +256,6 @@ export function createStripeCheckoutRoute(deps: OrganizationsRouterDeps) {
     deps.billingReturnOrigins ?? readBillingReturnOrigins();
 
   registerStripeOptionsAndIntentRoutes(route, deps);
-  registerStripePortalRoute(route, deps, allowedOrigins);
   registerStripeCheckoutSessionRoute(route, deps, allowedOrigins);
   registerStripeCancelRoute(route, deps);
   registerStripePlanChangeRoute(route, deps);

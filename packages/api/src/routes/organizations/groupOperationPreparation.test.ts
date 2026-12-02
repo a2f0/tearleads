@@ -8,7 +8,7 @@ import {
 } from "@tearleads/api-shared/schema";
 import { clearPrincipalPolicySignatureCaches } from "@tearleads/crypto/principal-policy-test-fixtures";
 import { createTestUser } from "@tearleads/test-utils";
-import { putPrincipalPolicyOperation } from "@tearleads/validators/operation";
+import { commitOrganizationGroupPolicyOperation } from "@tearleads/validators/operation";
 import { PrincipalPolicyBundleResponseSchema } from "@tearleads/validators/response";
 import { eq } from "drizzle-orm";
 import { seedLongPrincipalHistory } from "../../../test/helpers/longPrincipalHistory";
@@ -108,9 +108,10 @@ test.each(["creation", "deletion"] as const)(
         { method: operation === "creation" ? "POST" : "DELETE", headers, body },
       );
       if (response.status === 202) {
-        const pending = putPrincipalPolicyOperation.responses[202].parse(
-          await response.json(),
-        );
+        const pending =
+          commitOrganizationGroupPolicyOperation.responses[202].parse(
+            await response.json(),
+          );
         expect(response.headers.get("Cache-Control")).toBe("no-store");
         expect(pending.committed).toBe(false);
         expect(progress.has(pending.progressToken)).toBe(false);

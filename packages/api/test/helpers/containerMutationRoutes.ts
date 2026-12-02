@@ -5,9 +5,15 @@ import type {
   AccessManifestBundleWire,
   ContainerMutationRequest,
 } from "@tearleads/validators/request";
-import { isContainerMutationResponse } from "@tearleads/validators/response";
+import {
+  isContainerCreateWithMetadataDocumentResponse,
+  isContainerMutationResponse,
+} from "@tearleads/validators/response";
 import { routeApp } from "../../src/routeApp";
-import { buildCreateRequest } from "./containerCreateRequests";
+import {
+  buildCreateRequest,
+  buildMetadataDocumentCreateRequest,
+} from "./containerCreateRequests";
 import { requestSingleContainerParentLane as listContainersForUser } from "./containerParentLaneQuery";
 import {
   type StoredContainerMutation,
@@ -100,8 +106,9 @@ export async function createChild(input: {
   readonly parentKekState: VerifiedContainerKekState;
   readonly signer: TestUser;
 }): Promise<StoredContainerMutation> {
-  const request = await buildCreateRequest({
-    containerId: input.containerId ?? crypto.randomUUID(),
+  const containerId = input.containerId ?? crypto.randomUUID();
+  const container = await buildCreateRequest({
+    containerId,
     parent: input.parent,
     ...(input.parentContainerPath === undefined
       ? {}
@@ -109,12 +116,26 @@ export async function createChild(input: {
     parentKekState: input.parentKekState,
     signer: input.signer,
   });
+  const metadataDocument = await buildMetadataDocumentCreateRequest({
+    containerId,
+    containerRequest: container,
+    parent: input.parent,
+    ...(input.parentContainerPath === undefined
+      ? {}
+      : { parentContainerPath: input.parentContainerPath }),
+    signer: input.signer,
+  });
 
-  return expectMutationSuccess(
-    await postMutation({
-      path: "/containers",
-      request,
-      token: input.signer.token,
-    }),
-  );
+  const response = await postJson({
+    path: "/containers/with-metadata-document",
+    request: { container, metadataDocument },
+    token: input.signer.token,
+  });
+  expect(response.status).toBe(200);
+  const body = await response.json();
+  expect(isContainerCreateWithMetadataDocumentResponse(body)).toBe(true);
+  if (!isContainerCreateWithMetadataDocumentResponse(body)) {
+    throw new Error("Expected a container-with-metadata acknowledgement");
+  }
+  return withStoredContainerMutation(body.container);
 }

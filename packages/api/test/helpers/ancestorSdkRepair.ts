@@ -98,7 +98,6 @@ export async function createAncestorSdkContext(
     }
     return value;
   };
-  apiClient.createContainer = (request) => postMutation("/containers", request);
   apiClient.rekeyContainer = (id, request) =>
     postMutation(`/containers/${id}/rekey`, request);
   // Status-bearing, as the real client is: a refusal naming the descendant

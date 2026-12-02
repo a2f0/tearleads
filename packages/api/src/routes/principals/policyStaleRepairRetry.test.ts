@@ -52,10 +52,14 @@ test("a real stale create recovers signed pages and commits a rebuilt request wi
   });
   const requests: { principalId: unknown; version: unknown }[][] = [];
   const statuses: (number | null)[] = [];
-  const submit = apiClient.createContainerResult.bind(apiClient);
-  apiClient.createContainerResult = async (request, options) => {
+  const submit =
+    apiClient.createContainerWithMetadataDocumentResult.bind(apiClient);
+  apiClient.createContainerWithMetadataDocumentResult = async (
+    request,
+    options,
+  ) => {
     requests.push(
-      request.principalPolicyRefs.map(({ principalId, version }) => ({
+      request.container.principalPolicyRefs.map(({ principalId, version }) => ({
         principalId,
         version,
       })),

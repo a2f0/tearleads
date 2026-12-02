@@ -3,17 +3,7 @@ import {
   type CommitOrganizationGroupPolicyResult,
   runCommitOrganizationGroupPolicyWorkflow,
 } from "../../workflows/principals/commitOrganizationGroupPolicy";
-import {
-  type PutPrincipalPolicyInput,
-  type PutPrincipalPolicyResult,
-  runPutPrincipalPolicyWorkflow,
-} from "../../workflows/principals/putPrincipalPolicy";
 import { createIdentityBoundDatabaseWorkflowService } from "../identityBoundDatabaseWorkflowService";
-
-export const putPrincipalPolicy = createIdentityBoundDatabaseWorkflowService<
-  PutPrincipalPolicyInput,
-  PutPrincipalPolicyResult
->(runPutPrincipalPolicyWorkflow);
 
 interface CommitOrganizationGroupPolicyServiceInput {
   readonly groupId: string;

@@ -36,6 +36,7 @@ import {
   projectionRouteHistory,
   projectionRouteRequest,
 } from "./projectionRouteHistory";
+import { routeSdkCreateContainerWithMetadataDocumentResult } from "./routeSdkContainerCreate";
 import {
   createSdkRemoteDocument as createRemoteDocument,
   syncSdkRemoteDocument as syncRemoteDocument,
@@ -71,6 +72,8 @@ export function createRouteSdkClient(token: string) {
 
   return createMockApiClient({
     ...projectionRouteHistory(token),
+    createContainerWithMetadataDocumentResult: (request) =>
+      routeSdkCreateContainerWithMetadataDocumentResult(token, request),
     createDocument: async (request: DocumentCreateRequest) => {
       const value = await requireJson(
         await routeApp.request("/documents", {

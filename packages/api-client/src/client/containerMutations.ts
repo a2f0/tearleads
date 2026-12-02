@@ -1,5 +1,4 @@
 import {
-  createContainerOperation,
   createContainerWithMetadataDocumentOperation,
   deleteContainerOperation,
   moveContainerOperation,
@@ -17,13 +16,11 @@ import type {
 import type {
   ContainerCreateWithMetadataDocumentResponse,
   ContainerDeleteResponse,
-  ContainerMutationResponse,
   ContainerRotationResponse,
   ContainerShareResponse,
 } from "@tearleads/validators/response";
 import { bindPrototypeMethods } from "../requestInternals";
 import {
-  containerCreate,
   containerCreateWithMetadataDocument,
   containerDelete,
   containerMove,
@@ -78,32 +75,6 @@ export class ContainerMutationArea {
     } finally {
       this.self.clearWriterProjectionCaches();
     }
-  }
-
-  createContainer(
-    input: ContainerMutationRequest,
-    options: RequestResultOptions = {},
-  ) {
-    return this.context.send(
-      containerCreate,
-      containerCreate.path,
-      createContainerOperation,
-      input,
-      options,
-    );
-  }
-
-  async createContainerResult(
-    input: ContainerMutationRequest,
-    options: RequestResultOptions = {},
-  ): Promise<RequestResult<ContainerMutationResponse>> {
-    return this.context.sendResult(
-      containerCreate,
-      containerCreate.path,
-      createContainerOperation,
-      input,
-      options,
-    );
   }
 
   createContainerWithMetadataDocument(

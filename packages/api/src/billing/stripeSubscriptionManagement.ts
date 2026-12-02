@@ -1,12 +1,11 @@
 /**
- * Cancel and Billing Portal calls for an organization's live Stripe
- * subscription, resolved from Stripe itself.
+ * Cancel calls for an organization's live Stripe subscription, resolved from
+ * Stripe itself.
  */
 
 import { readProviderField, stripeReferenceId } from "./providerPayloadSchema";
 import { LIVE_SUBSCRIPTION_STATUSES } from "./stripeApi";
 import {
-  hostedUrlSchema,
   liveSubscriptionSearchItemSchema,
   subscriptionCancelSchema,
 } from "./stripeApiSchema";
@@ -99,30 +98,4 @@ export async function cancelSubscriptionAtPeriodEnd(
     cancelAt:
       readProviderField(subscriptionCancelSchema, body)?.cancel_at ?? null,
   };
-}
-
-/**
- * Creates a Billing Portal session for a customer; the caller supplies the
- * return URL (the billing panel's origin). Returns the hosted portal URL.
- */
-export async function createPortalSession(
-  input: { customerId: string; returnUrl: string },
-  deps: StripeApiDeps = {},
-): Promise<string | null> {
-  const { fetchImpl, secretKey } = resolveDeps(deps);
-  if (!secretKey) {
-    return null;
-  }
-  const form = new URLSearchParams();
-  form.set("customer", input.customerId);
-  form.set("return_url", input.returnUrl);
-  const body = await stripeRequest({
-    fetchImpl,
-    secretKey,
-    method: "POST",
-    path: "/v1/billing_portal/sessions",
-    operation: "portal session create",
-    form,
-  });
-  return readProviderField(hostedUrlSchema, body)?.url ?? null;
 }

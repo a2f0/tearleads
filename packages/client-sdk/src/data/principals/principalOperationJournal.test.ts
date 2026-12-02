@@ -5,7 +5,7 @@ import {
   sealPrincipalMutation,
 } from "./principalMutationJournal";
 
-test.each(["group-create", "group-delete", "organization"] as const)(
+test.each(["group-create", "group-delete"] as const)(
   "journal authenticates the complete %s operation and retains its route",
   async (kind) => {
     const fixture = await principalMutationJournalFixture();
@@ -21,13 +21,11 @@ test.each(["group-create", "group-delete", "organization"] as const)(
               organizationPolicy: request.organizationPolicy,
             },
           }
-        : kind === "group-delete"
-          ? {
-              kind,
-              groupId,
-              request: { organizationPolicy: request.organizationPolicy },
-            }
-          : { kind, groupId: null, request: request.organizationPolicy };
+        : {
+            kind,
+            groupId,
+            request: { organizationPolicy: request.organizationPolicy },
+          };
     const row = await sealPrincipalMutation({ ...fixture, mutation });
     const read = () =>
       openPrincipalMutation({

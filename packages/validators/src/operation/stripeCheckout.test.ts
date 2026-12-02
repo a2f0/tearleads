@@ -1,8 +1,5 @@
 import { expect, test } from "bun:test";
-import {
-  StripeCheckoutSessionRequestSchema,
-  StripeReturnUrlRequestSchema,
-} from "../request";
+import { StripeCheckoutSessionRequestSchema } from "../request";
 import {
   BillingErrorResponseSchema,
   StripeCancelResponseSchema,
@@ -10,7 +7,6 @@ import {
   StripeCheckoutIntentResponseSchema,
   StripeCheckoutOptionsResponseSchema,
   StripeCheckoutSessionResponseSchema,
-  StripePortalResponseSchema,
 } from "../response";
 import { stripeReturnUrlOriginRefinement } from "../stripeCheckoutRefinements";
 import { openApiDocument } from "./openApi";
@@ -19,7 +15,6 @@ import {
   cancelStripeSubscriptionOperation,
   createStripeCheckoutOperation,
   createStripeCheckoutSessionOperation,
-  createStripePortalOperation,
   getStripeCheckoutOptionsOperation,
   StripeCheckoutPathParamsSchema,
 } from "./stripeCheckout";
@@ -39,10 +34,6 @@ test("Stripe checkout operations own their wire contracts", () => {
     body: StripeCheckoutSessionRequestSchema,
     responses: { 200: StripeCheckoutSessionResponseSchema },
   });
-  expect(createStripePortalOperation).toMatchObject({
-    body: StripeReturnUrlRequestSchema,
-    responses: { 200: StripePortalResponseSchema },
-  });
   expect(cancelStripeSubscriptionOperation.responses[200]).toBe(
     StripeCancelResponseSchema,
   );
@@ -57,9 +48,6 @@ test("Stripe checkout operations document handler failures", () => {
   ]);
   expect(createStripeCheckoutSessionOperation.failureStatuses).toEqual([
     400, 401, 403, 404, 409, 500, 502, 503,
-  ]);
-  expect(createStripePortalOperation.failureStatuses).toEqual([
-    400, 401, 403, 404, 500, 502, 503,
   ]);
   expect(cancelStripeSubscriptionOperation.failureStatuses).toEqual([
     400, 401, 403, 404, 500, 502, 503,
@@ -89,17 +77,12 @@ test("Stripe checkout operations share canonical organization paths", () => {
 });
 
 test("hosted Stripe operations declare dynamic return URL validation", () => {
-  for (const operation of [
-    createStripeCheckoutSessionOperation,
-    createStripePortalOperation,
-  ]) {
-    expect(operation.runtimeRefinements).toEqual([
-      stripeReturnUrlOriginRefinement,
-    ]);
-    expect(
-      openApiDocument.paths[operation.path]?.post?.[
-        "x-tearleads-runtime-refinements"
-      ],
-    ).toEqual([stripeReturnUrlOriginRefinement]);
-  }
+  expect(createStripeCheckoutSessionOperation.runtimeRefinements).toEqual([
+    stripeReturnUrlOriginRefinement,
+  ]);
+  expect(
+    openApiDocument.paths[createStripeCheckoutSessionOperation.path]?.post?.[
+      "x-tearleads-runtime-refinements"
+    ],
+  ).toEqual([stripeReturnUrlOriginRefinement]);
 });

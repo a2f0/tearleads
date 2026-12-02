@@ -1,10 +1,10 @@
 import { beforeAll, expect, test } from "bun:test";
 import { db } from "@tearleads/api-shared/postgres";
 import { containers } from "@tearleads/api-shared/schema";
-import type { ContainerMutationRequest } from "@tearleads/validators/request";
 import { CONTAINER_MUTATION_ERROR_CODES } from "@tearleads/validators/response";
 import { MAX_CONTAINER_PATH_LENGTH } from "@tearleads/validators/util";
 import { eq, inArray } from "drizzle-orm";
+import { withMetadataDocumentForCreate } from "../../test/helpers/containerCreateRequests";
 import { createContainerDepthFixture } from "../../test/helpers/containerDepthFixture";
 import { buildChildCreateRequest } from "../../test/helpers/containerMutationArtifactKit";
 import { createChildContainer } from "../../test/helpers/keyingWriterProjectionChild";
@@ -17,7 +17,7 @@ beforeAll(async () => {
   fixture = await createContainerDepthFixture(99);
 }, 180_000);
 
-function submit(path: string, request: ContainerMutationRequest) {
+function submit(path: string, request: unknown) {
   return routeApp.request(path, {
     method: "POST",
     headers: {
@@ -78,7 +78,14 @@ test("create refuses a child beyond the readable path depth", async () => {
     parentPath: fixture.chain.slice(0, -1).map((entry) => entry.bundle),
     signer: fixture.owner,
   });
-  const response = await submit("/containers", request);
+  const response = await submit(
+    "/containers/with-metadata-document",
+    await withMetadataDocumentForCreate({
+      container: request,
+      parent: parent.bundle,
+      signer: fixture.owner,
+    }),
+  );
   await expectPathTooDeep(response);
   const containerId = Reflect.get(request.event, "objectId");
   if (typeof containerId !== "string") throw new Error("Missing container id");

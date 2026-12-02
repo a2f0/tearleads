@@ -11,17 +11,14 @@ import { eq } from "drizzle-orm";
 import {
   buildCreateRequest,
   buildMetadataDocumentCreateRequest,
+  withMetadataDocumentForCreate,
 } from "../../../test/helpers/containerCreateRequests";
 import {
   createTestContainerKekId,
   createTestContainerKekPredecessorBridge,
 } from "../../../test/helpers/containerKekMaterial";
-import { asVerifiedContainerManifest } from "../../../test/helpers/containerMutationRotations";
 import {
-  accessManifestFromResponse,
-  expectMutationSuccess,
   postJson,
-  postMutation,
   TEST_CONTACTS_SYSTEM_SLOT,
   test,
 } from "../../../test/helpers/containerMutationRoutes";
@@ -29,43 +26,53 @@ import { currentDocumentLinkRows } from "../../../test/helpers/currentDocumentLi
 import { bootstrapRoot } from "../../../test/helpers/keyingWriterProjectionKit";
 import { registerAndAuthenticate } from "../../../test/helpers/registerUser";
 
-test("POST /containers materializes the signed metadata document binding", async () => {
+test("POST /containers/with-metadata-document materializes the signed metadata document binding", async () => {
   const owner = createTestUser();
   await registerAndAuthenticate(owner);
   const root = await bootstrapRoot(owner);
-  const request = await buildCreateRequest({
+  const containerRequest = await buildCreateRequest({
     containerId: crypto.randomUUID(),
     parent: root.bundle,
     parentKekState: root.kekState,
     signer: owner,
   });
 
-  const created = await expectMutationSuccess(
-    await postMutation({
-      path: "/containers",
-      request,
-      token: owner.token,
+  const response = await postJson({
+    path: "/containers/with-metadata-document",
+    request: await withMetadataDocumentForCreate({
+      container: containerRequest,
+      parent: root.bundle,
+      signer: owner,
     }),
-  );
-  const createdManifest = accessManifestFromResponse(created);
-  const metadataDocumentId =
-    asVerifiedContainerManifest(createdManifest).state.metadataDocumentId;
+    token: owner.token,
+  });
+  expect(response.status).toBe(200);
+  const created = await response.json();
+  expect(isContainerCreateWithMetadataDocumentResponse(created)).toBe(true);
+  if (!isContainerCreateWithMetadataDocumentResponse(created)) {
+    throw new Error("expected composite container metadata response");
+  }
+  const metadataDocumentId = (
+    containerRequest.body as { readonly metadataDocumentId: string }
+  ).metadataDocumentId;
   const [binding] = await db
     .select({
       containerId: containerMetadataDocuments.containerId,
       documentId: containerMetadataDocuments.documentId,
     })
     .from(containerMetadataDocuments)
-    .where(eq(containerMetadataDocuments.containerId, created.containerId))
+    .where(
+      eq(containerMetadataDocuments.containerId, created.container.containerId),
+    )
     .limit(1);
 
   expect(binding).toEqual({
-    containerId: created.containerId,
+    containerId: created.container.containerId,
     documentId: metadataDocumentId,
   });
 });
 
-test("POST /containers rejects a predecessor bridge on its initial KEK epoch", async () => {
+test("POST /containers/with-metadata-document rejects a predecessor bridge on its initial KEK epoch", async () => {
   const owner = createTestUser();
   await registerAndAuthenticate(owner);
   const root = await bootstrapRoot(owner);
@@ -74,6 +81,11 @@ test("POST /containers rejects a predecessor bridge on its initial KEK epoch", a
     containerId,
     parent: root.bundle,
     parentKekState: root.kekState,
+    signer: owner,
+  });
+  const payload = await withMetadataDocumentForCreate({
+    container: request,
+    parent: root.bundle,
     signer: owner,
   });
   const initialKeyEpochId = String(Reflect.get(request.keyEpoch, "id"));
@@ -86,9 +98,9 @@ test("POST /containers rejects a predecessor bridge on its initial KEK epoch", a
     ),
   })) as unknown as Record<string, unknown>;
 
-  const response = await postMutation({
-    path: "/containers",
-    request,
+  const response = await postJson({
+    path: "/containers/with-metadata-document",
+    request: payload,
     token: owner.token,
   });
   expect(response.status).toBe(409);
@@ -176,7 +188,7 @@ bunTest.each([null, TEST_CONTACTS_SYSTEM_SLOT])(
   10_000,
 );
 
-test("POST /containers rejects metadata document id reuse", async () => {
+test("POST /containers/with-metadata-document rejects metadata document id reuse", async () => {
   const owner = createTestUser();
   await registerAndAuthenticate(owner);
   const root = await bootstrapRoot(owner);
@@ -194,9 +206,13 @@ test("POST /containers rejects metadata document id reuse", async () => {
     createdByFingerprint: owner.fingerprint,
   });
 
-  const response = await postMutation({
-    path: "/containers",
-    request,
+  const response = await postJson({
+    path: "/containers/with-metadata-document",
+    request: await withMetadataDocumentForCreate({
+      container: request,
+      parent: root.bundle,
+      signer: owner,
+    }),
     token: owner.token,
   });
 
@@ -206,7 +222,7 @@ test("POST /containers rejects metadata document id reuse", async () => {
   });
 });
 
-test("POST /containers rejects child creates under stale parent manifests", async () => {
+test("POST /containers/with-metadata-document rejects child creates under stale parent manifests", async () => {
   const owner = createTestUser();
   await registerAndAuthenticate(owner);
   const root = await bootstrapRoot(owner);
@@ -218,16 +234,20 @@ test("POST /containers rejects child creates under stale parent manifests", asyn
     signer: owner,
   });
 
-  const response = await postMutation({
-    path: "/containers",
-    request,
+  const response = await postJson({
+    path: "/containers/with-metadata-document",
+    request: await withMetadataDocumentForCreate({
+      container: request,
+      parent: root.bundle,
+      signer: owner,
+    }),
     token: owner.token,
   });
 
   expect(response.status).toBe(409);
 });
 
-test("POST /containers rejects signed events with missing dependency manifests", async () => {
+test("POST /containers/with-metadata-document rejects signed events with missing dependency manifests", async () => {
   const owner = createTestUser();
   await registerAndAuthenticate(owner);
   const root = await bootstrapRoot(owner);
@@ -239,9 +259,13 @@ test("POST /containers rejects signed events with missing dependency manifests",
     signer: owner,
   });
 
-  const response = await postMutation({
-    path: "/containers",
-    request,
+  const response = await postJson({
+    path: "/containers/with-metadata-document",
+    request: await withMetadataDocumentForCreate({
+      container: request,
+      parent: root.bundle,
+      signer: owner,
+    }),
     token: owner.token,
   });
 
@@ -251,7 +275,7 @@ test("POST /containers rejects signed events with missing dependency manifests",
   });
 });
 
-test("POST /containers rejects malformed KEK request records", async () => {
+test("POST /containers/with-metadata-document rejects malformed KEK request records", async () => {
   const owner = createTestUser();
   await registerAndAuthenticate(owner);
   const root = await bootstrapRoot(owner);
@@ -261,15 +285,20 @@ test("POST /containers rejects malformed KEK request records", async () => {
     parentKekState: root.kekState,
     signer: owner,
   });
+  const payload = await withMetadataDocumentForCreate({
+    container: request,
+    parent: root.bundle,
+    signer: owner,
+  });
 
   request.keyEpoch = {
     ...request.keyEpoch,
     keyEpoch: "1",
   };
 
-  const response = await postMutation({
-    path: "/containers",
-    request,
+  const response = await postJson({
+    path: "/containers/with-metadata-document",
+    request: payload,
     token: owner.token,
   });
 

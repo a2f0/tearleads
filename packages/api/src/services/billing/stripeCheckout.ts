@@ -11,7 +11,6 @@ import { promoteCustomerEmail } from "../../billing/stripeCustomerEmail";
 import { getSubscriptionBinding } from "../../billing/stripeSubscriptionBinding";
 import {
   cancelSubscriptionAtPeriodEnd,
-  createPortalSession,
   findLiveOrgSubscription,
 } from "../../billing/stripeSubscriptionManagement";
 import {
@@ -123,53 +122,11 @@ export async function createStripeCheckout(
 }
 
 /**
- * Resolves the Billing Portal URL for THE ORGANIZATION'S subscription. The
- * customer is read from the org's live Stripe subscription (found by `orgId`
- * metadata), never from the caller — a co-admin manages the org's
- * subscription, and a multi-org purchaser is never handed a portal spanning
- * other organizations. Null when unconfigured or when the org has no live
- * Stripe subscription (a RevenueCat/store subscription uses the RevenueCat
- * management URL route instead).
- */
-export async function createStripePortalUrl(
-  runtime: ApiServiceRuntime,
-  organizationId: string,
-  sessionUserId: string,
-  returnUrl: string,
-  deps: StripeCheckoutServiceDeps = {},
-): Promise<string | null> {
-  // Admin gate. The resolved id is intentionally ignored: the billing row's
-  // `providerSubscriptionId` is the RevenueCat-reported Stripe item id
-  // (`si_…`), not the `sub_…` the portal needs, so Stripe itself is the source
-  // of truth for the subscription (see findLiveOrgSubscription).
-  await runResolveOrgSubscriptionForAdminWorkflow(
-    runtime.db,
-    organizationId,
-    sessionUserId,
-  );
-  if (!isStripeCheckoutConfigured(deps.stripe ?? {})) {
-    return null;
-  }
-  const found = await findLiveOrgSubscription(
-    organizationId,
-    deps.stripe ?? {},
-  );
-  if (!found) {
-    return null;
-  }
-  return createPortalSession(
-    { customerId: found.customerId, returnUrl },
-    deps.stripe ?? {},
-  );
-}
-
-/**
  * Cancels the org's sync subscription at the end of the paid period.
  *
- * Guards mirror {@link createStripePortalUrl}: the caller must be an admin, and
- * the subscription is resolved from Stripe by the org's `orgId` metadata — so a
- * legacy or foreign subscription on a pooled customer can never be cancelled
- * for the wrong organization.
+ * The caller must be an admin, and the subscription is resolved from Stripe by
+ * the org's `orgId` metadata — so a legacy or foreign subscription on a pooled
+ * customer can never be cancelled for the wrong organization.
  *
  * Returns null when Stripe is unconfigured or no cancellable subscription
  * belongs to the org — the caller renders no cancel affordance either way.
@@ -181,8 +138,8 @@ export async function cancelStripeSubscription(
   deps: StripeCheckoutServiceDeps = {},
 ): Promise<{ cancelAt: number | null } | null> {
   // Admin gate; the resolved id is intentionally ignored (see
-  // createStripePortalUrl and findLiveOrgSubscription — Stripe is the source
-  // of truth, not the RevenueCat-reported `si_…` in the billing row).
+  // findLiveOrgSubscription — Stripe is the source of truth, not the
+  // RevenueCat-reported `si_…` in the billing row).
   await runResolveOrgSubscriptionForAdminWorkflow(
     runtime.db,
     organizationId,

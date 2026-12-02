@@ -10,7 +10,6 @@ import {
   StripeCheckoutRequestSchema,
   StripeCheckoutSessionRequestSchema,
   StripePlanChangeRequestSchema,
-  StripeReturnUrlRequestSchema,
   VerifyRequestSchema,
 } from "../request";
 import {
@@ -37,7 +36,6 @@ import {
   StripeCheckoutSessionResponseSchema,
   StripePlanChangeErrorResponseSchema,
   StripePlanChangeResponseSchema,
-  StripePortalResponseSchema,
   StripeSyncOptionResponseSchema,
   StripeWebhookResponseSchema,
   UserIdentityResponseSchema,
@@ -370,11 +368,6 @@ describeSchema(
   },
 );
 
-describeSchema(StripePortalResponseSchema, "A Stripe customer portal page.", {
-  portalUrl:
-    "Portal URL, or null when Stripe is not configured or the organization has no live Stripe subscription.",
-});
-
 describeSchema(
   StripeCancelResponseSchema,
   "The result of cancelling a Stripe subscription at period end.",
@@ -407,15 +400,6 @@ describeSchema(
 describeSchema(StripePlanChangeErrorResponseSchema, "A refused plan change.", {
   code: "Machine-readable reason: `billing_plan_change_payment_failed` when the upgrade's charge did not go through, or `billing_plan_change_unavailable` when the plan cannot be changed to now.",
 });
-
-describeSchema(
-  StripeReturnUrlRequestSchema,
-  "Where Stripe sends the browser back after a hosted flow.",
-  {
-    returnUrl:
-      "Absolute HTTP(S) URL on one of the app origins the server allows.",
-  },
-);
 
 describeSchema(
   StripeCheckoutSessionRequestSchema,

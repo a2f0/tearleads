@@ -21,11 +21,11 @@ const HELD_REQUESTS = ["POST", "parent read", "stale-path refetch"] as const;
 const STALE_PARENT_FAILURE = {
   kind: "http" as const,
   method: "POST" as const,
-  path: "/containers",
+  path: "/containers/with-metadata-document",
   statusText: "Conflict",
   code: CONTAINER_MUTATION_ERROR_CODES.stateStale,
   message:
-    "POST /containers: 409 Conflict: parentContainerPathRefs[0] manifest head is stale",
+    "POST /containers/with-metadata-document: 409 Conflict: parentContainerPathRefs[0] manifest head is stale",
   ok: false as const,
   report: () => {},
   status: 409,
@@ -45,7 +45,7 @@ for (const held of HELD_REQUESTS) {
       );
       const server = createExpiringApiServer(
         held === "POST"
-          ? { method: "POST", path: /^\/containers$/ }
+          ? { method: "POST", path: /^\/containers\/with-metadata-document$/ }
           : { method: "GET", path: /^\/containers\/[^/]+\/writer-projection$/ },
       );
       const heldRead = held === "parent read" ? 1 : 2;
@@ -55,9 +55,9 @@ for (const held of HELD_REQUESTS) {
       try {
         const created = createContainerMutationServiceFixture({
           api: createMockApiClient({
-            createContainerResult:
+            createContainerWithMetadataDocumentResult:
               held === "POST"
-                ? server.api.createContainerResult
+                ? server.api.createContainerWithMetadataDocumentResult
                 : async () => {
                     submissions += 1;
                     return STALE_PARENT_FAILURE;
@@ -88,7 +88,7 @@ for (const held of HELD_REQUESTS) {
         expect(await created).toBeNull();
         expect(server.requests).toEqual([
           held === "POST"
-            ? "POST /containers"
+            ? "POST /containers/with-metadata-document"
             : `GET /containers/${parent.projection.containerId}/writer-projection`,
         ]);
         expect(server.renewals.count).toBe(0);

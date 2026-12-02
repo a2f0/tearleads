@@ -3,11 +3,9 @@ import {
   isStripeCheckoutRequest,
   isStripeCheckoutSessionRequest,
   isStripePlanChangeRequest,
-  isStripeReturnUrlRequest,
   StripeCheckoutRequestSchema,
   StripeCheckoutSessionRequestSchema,
   StripePlanChangeRequestSchema,
-  StripeReturnUrlRequestSchema,
 } from "../request";
 import {
   BillingErrorResponseSchema,
@@ -17,7 +15,6 @@ import {
   isStripeCheckoutOptionsResponse,
   isStripeCheckoutSessionResponse,
   isStripePlanChangeResponse,
-  isStripePortalResponse,
   SessionFailureResponseSchema,
   StripeCancelResponseSchema,
   StripeCheckoutErrorResponseSchema,
@@ -26,7 +23,6 @@ import {
   StripeCheckoutSessionResponseSchema,
   StripePlanChangeErrorResponseSchema,
   StripePlanChangeResponseSchema,
-  StripePortalResponseSchema,
 } from "../response";
 import { stripeReturnUrlOriginRefinement } from "../stripeCheckoutRefinements";
 import { defineJsonOperation } from "./definition";
@@ -102,22 +98,6 @@ export const createStripeCheckoutSessionOperation = defineJsonOperation({
   runtimeRefinements: [stripeReturnUrlOriginRefinement],
 });
 
-export const createStripePortalOperation = defineJsonOperation({
-  auth: "session",
-  body: StripeReturnUrlRequestSchema,
-  failureResponses: baseFailureResponses,
-  failureStatuses: [400, 401, 403, 404, 500, 502],
-  id: "organizations.billing.stripe.portal.create",
-  summary: "Create a Stripe customer portal session",
-  description:
-    "Creates a Stripe customer portal session where an administrator updates payment details or downloads invoices, and returns its URL, or null when Stripe is not configured or the organization has no live Stripe subscription. Only organization administrators may call it, and `returnUrl` must be on an approved app origin.",
-  method: "POST",
-  params: StripeCheckoutPathParamsSchema,
-  path: "/organizations/{organizationId}/billing/stripe/portal",
-  responses: { 200: StripePortalResponseSchema },
-  runtimeRefinements: [stripeReturnUrlOriginRefinement],
-});
-
 export const cancelStripeSubscriptionOperation = defineJsonOperation({
   auth: "session",
   failureResponses: baseFailureResponses,
@@ -160,8 +140,6 @@ export const isCreateStripeCheckoutSessionOperationRequest =
   isStripeCheckoutSessionRequest;
 export const isCreateStripeCheckoutSessionOperationResponse =
   isStripeCheckoutSessionResponse;
-export const isCreateStripePortalOperationRequest = isStripeReturnUrlRequest;
-export const isCreateStripePortalOperationResponse = isStripePortalResponse;
 export const isCancelStripeSubscriptionOperationResponse =
   isStripeCancelResponse;
 export const isChangeStripePlanOperationRequest = isStripePlanChangeRequest;

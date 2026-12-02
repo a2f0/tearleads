@@ -385,17 +385,20 @@ test("options reject a non-admin organization member", async () => {
   expect(response.status).toBe(403);
 });
 
-test("the portal validates its return url", async () => {
+test("checkout-session rejects a javascript returnUrl", async () => {
   const admin = createTestUser();
   const organizationId = await registerAndAuthenticateWithOrganization(admin);
 
   const response = await routeApp.request(
-    `/organizations/${organizationId}/billing/stripe/portal`,
+    `/organizations/${organizationId}/billing/stripe/checkout-session`,
     {
       method: "POST",
       headers: { ...authHeader(admin), "Content-Type": "application/json" },
       // A javascript: URL must never round-trip into a browser redirect.
-      body: JSON.stringify({ returnUrl: "javascript:alert(1)" }),
+      body: JSON.stringify({
+        priceId: "price_sync",
+        returnUrl: "javascript:alert(1)",
+      }),
     },
   );
   expect(response.status).toBe(400);
@@ -414,33 +417,35 @@ test("wildcard CORS does not widen Stripe return origins", async () => {
     },
   );
 
-  // billing.stripe.com redirects to returnUrl verbatim; a foreign origin
-  // would turn the portal into an open redirect.
-  for (const suffix of ["portal", "checkout-session"]) {
-    const rejected = await app.request(
-      `/organizations/${organizationId}/billing/stripe/${suffix}`,
-      {
-        method: "POST",
-        headers: {
-          ...authHeader(admin),
-          "Content-Type": "application/json",
-          Origin: "https://sdk.example",
-        },
-        body: JSON.stringify({ returnUrl: "https://evil.example/phish" }),
+  // checkout.stripe.com redirects to returnUrl verbatim; a foreign origin
+  // would turn hosted checkout into an open redirect.
+  const rejected = await app.request(
+    `/organizations/${organizationId}/billing/stripe/checkout-session`,
+    {
+      method: "POST",
+      headers: {
+        ...authHeader(admin),
+        "Content-Type": "application/json",
+        Origin: "https://sdk.example",
       },
-    );
-    expect(rejected.status).toBe(400);
-    expect(await rejected.json()).toEqual({ error: "Invalid returnUrl" });
-    expect(rejected.headers.get("Access-Control-Allow-Origin")).toBe("*");
-  }
+      body: JSON.stringify({
+        priceId: "price_sync",
+        returnUrl: "https://evil.example/phish",
+      }),
+    },
+  );
+  expect(rejected.status).toBe(400);
+  expect(await rejected.json()).toEqual({ error: "Invalid returnUrl" });
+  expect(rejected.headers.get("Access-Control-Allow-Origin")).toBe("*");
 
   // An allowlisted origin carrying embedded credentials is rejected.
   const credentialed = await app.request(
-    `/organizations/${organizationId}/billing/stripe/portal`,
+    `/organizations/${organizationId}/billing/stripe/checkout-session`,
     {
       method: "POST",
       headers: { ...authHeader(admin), "Content-Type": "application/json" },
       body: JSON.stringify({
+        priceId: "price_sync",
         returnUrl: "https://user:pass@app.tearleads.example/billing",
       }),
     },
@@ -449,19 +454,20 @@ test("wildcard CORS does not widen Stripe return origins", async () => {
   expect(await credentialed.json()).toEqual({ error: "Invalid returnUrl" });
 
   // An allowlisted origin passes URL validation (and then answers a null
-  // portal, since the org has no Stripe subscription).
+  // checkout URL, since Stripe is unconfigured here).
   const allowed = await app.request(
-    `/organizations/${organizationId}/billing/stripe/portal`,
+    `/organizations/${organizationId}/billing/stripe/checkout-session`,
     {
       method: "POST",
       headers: { ...authHeader(admin), "Content-Type": "application/json" },
       body: JSON.stringify({
+        priceId: "price_sync",
         returnUrl: "https://app.tearleads.example/billing",
       }),
     },
   );
   expect(allowed.status).toBe(200);
-  expect(await allowed.json()).toEqual({ portalUrl: null });
+  expect(await allowed.json()).toEqual({ url: null });
 });
 
 test("the Stripe webhook fails closed without its signing secret", async () => {

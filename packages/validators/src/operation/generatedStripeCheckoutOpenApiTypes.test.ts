@@ -1,15 +1,11 @@
 import { test } from "bun:test";
-import type {
-  StripeCheckoutSessionRequest,
-  StripeReturnUrlRequest,
-} from "../request";
+import type { StripeCheckoutSessionRequest } from "../request";
 import type {
   ErrorResponse,
   StripeCancelResponse,
   StripeCheckoutIntentResponse,
   StripeCheckoutOptionsResponse,
   StripeCheckoutSessionResponse,
-  StripePortalResponse,
 } from "../response";
 import type { operations, paths } from "./generatedOpenApi";
 
@@ -47,7 +43,6 @@ type CheckoutOperation =
   operations["organizations.billing.stripe.checkout.create"];
 type SessionOperation =
   operations["organizations.billing.stripe.checkoutSession.create"];
-type PortalOperation = operations["organizations.billing.stripe.portal.create"];
 type CancelOperation = operations["organizations.billing.stripe.cancel"];
 
 type JsonRequest<Operation extends { requestBody: unknown }> =
@@ -104,19 +99,6 @@ test("generated OpenAPI types match Stripe checkout contracts", () => {
     IsEqual<
       NormalizeWireType<JsonResponse<SessionOperation, 200>>,
       NormalizeWireType<StripeCheckoutSessionResponse>
-    >
-  >();
-
-  assertType<
-    IsEqual<
-      NormalizeWireType<JsonRequest<PortalOperation>>,
-      NormalizeWireType<StripeReturnUrlRequest>
-    >
-  >();
-  assertType<
-    IsEqual<
-      NormalizeWireType<JsonResponse<PortalOperation, 200>>,
-      NormalizeWireType<StripePortalResponse>
     >
   >();
 

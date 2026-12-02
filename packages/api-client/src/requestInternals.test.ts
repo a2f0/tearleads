@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import {
-  createContainerOperation,
+  createContainerWithMetadataDocumentOperation,
   documentSyncOperation,
   rekeyContainerOperation,
   webSocketTicketOperation,
@@ -100,7 +100,10 @@ test("describeErrorResponse ignores codes retained by generic schemas", async ()
   );
 
   expect(
-    await describeErrorResponse(response, createContainerOperation),
+    await describeErrorResponse(
+      response,
+      createContainerWithMetadataDocumentOperation,
+    ),
   ).toEqual({
     code: null,
     detail: ": Generic failure",
@@ -216,7 +219,10 @@ test("describeErrorResponse ignores stale-policy bundles at generic statuses", a
   );
 
   expect(
-    await describeErrorResponse(response, createContainerOperation),
+    await describeErrorResponse(
+      response,
+      createContainerWithMetadataDocumentOperation,
+    ),
   ).not.toHaveProperty("stalePrincipalHeads");
 });
 

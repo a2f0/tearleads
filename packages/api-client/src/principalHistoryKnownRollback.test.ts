@@ -1,8 +1,5 @@
 import { expect } from "bun:test";
-import {
-  commitOrganizationGroupPolicyOperation,
-  putPrincipalPolicyOperation,
-} from "@tearleads/validators/operation";
+import { commitOrganizationGroupPolicyOperation } from "@tearleads/validators/operation";
 import { HttpResponse, http } from "msw";
 import {
   apiBaseUrl,
@@ -12,10 +9,8 @@ import {
 import { ApiRequestRuntime } from "./apiRequestRuntime";
 import { principalHistoryRequest } from "./principalHistoryRequest";
 
-for (const operation of [
-  putPrincipalPolicyOperation,
-  commitOrganizationGroupPolicyOperation,
-]) {
+const operation = commitOrganizationGroupPolicyOperation;
+{
   for (const scenario of [
     "rolled-back",
     "missing-marker",

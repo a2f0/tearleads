@@ -165,30 +165,6 @@ test("organization read-model route snapshots and coalesces group changes", asyn
   expect(afterCompletedReplay.lanes).toEqual({});
   expect(afterCompletedReplay.nextCursor).toBe(changed.nextCursor);
 
-  const exactPolicyReplayResponse = await routeApp.request(
-    `/principals/group/${groupId}/policy`,
-    {
-      method: "PUT",
-      headers: {
-        "Content-Type": "application/json",
-        Authorization: `Bearer ${actor.token}`,
-      },
-      body: JSON.stringify(groupRequest.initialGroupPolicy),
-    },
-  );
-  expect(exactPolicyReplayResponse.status).toBe(409);
-  const afterExactReplayResponse = await routeApp.request(
-    readModelPath(organizationId, changed.nextCursor),
-    { headers: { Authorization: `Bearer ${actor.token}` } },
-  );
-  const afterExactReplay = await afterExactReplayResponse.json();
-  invariant(
-    isOrganizationReadModelResponse(afterExactReplay) &&
-      afterExactReplay.mode === "delta",
-    "expected delta after exact policy replay",
-  );
-  expect(afterExactReplay.lanes).toEqual({});
-
   const deleteResponse = await deleteGroupRequest({
     actor,
     groupId,

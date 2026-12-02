@@ -3,14 +3,12 @@ import {
   cancelStripeSubscriptionOperation,
   createStripeCheckoutOperation,
   createStripeCheckoutSessionOperation,
-  createStripePortalOperation,
   getStripeCheckoutOptionsOperation,
 } from "@tearleads/validators/operation";
 import {
   stripeCheckoutCreate,
   stripeCheckoutOptionsGet,
   stripeCheckoutSessionCreate,
-  stripePortalCreate,
   stripeSubscriptionCancel,
 } from "./stripeCheckout";
 
@@ -25,7 +23,6 @@ test("Stripe client metadata derives from shared operations", () => {
       createStripeCheckoutSessionOperation,
       "checkout-session",
     ],
-    [stripePortalCreate, createStripePortalOperation, "portal"],
     [stripeSubscriptionCancel, cancelStripeSubscriptionOperation, "cancel"],
   ] as const;
 
@@ -46,8 +43,6 @@ test("hosted Stripe client metadata derives request bodies and guards", () => {
   );
   expect(stripeCheckoutSessionCreate.isRequest(session)).toBe(true);
   expect(stripeCheckoutSessionCreate.isRequest({ returnUrl })).toBe(false);
-  expect(stripePortalCreate.body(returnUrl)).toEqual({ returnUrl });
-  expect(stripePortalCreate.isRequest({ returnUrl })).toBe(true);
 });
 
 test("Stripe client paths preserve legacy organization id encoding", () => {

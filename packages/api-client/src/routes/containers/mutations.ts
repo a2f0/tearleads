@@ -1,9 +1,7 @@
 import {
-  createContainerOperation,
   createContainerWithMetadataDocumentOperation,
   deleteContainerOperation,
   isContainerMutationOperationRequest,
-  isContainerMutationOperationResponse,
   isContainerRotationOperationRequest,
   isContainerRotationOperationResponse,
   isCreateContainerWithMetadataDocumentOperationRequest,
@@ -27,13 +25,6 @@ export const containerRecite = {
   method: reciteContainerOperation.method,
   path: (containerId: string) =>
     operationRequestPath(reciteContainerOperation, { containerId }),
-} as const;
-
-export const containerCreate = {
-  isRequest: isContainerMutationOperationRequest,
-  isResponse: isContainerMutationOperationResponse,
-  method: createContainerOperation.method,
-  path: operationRequestPath(createContainerOperation, {}),
 } as const;
 
 export const containerCreateWithMetadataDocument = {

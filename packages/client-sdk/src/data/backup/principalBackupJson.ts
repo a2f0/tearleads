@@ -89,9 +89,6 @@ function validateJournal(value: unknown): void {
   requireShape(isPlainObject(value));
   const { kind, request } = value;
   switch (kind) {
-    case "organization":
-      requireShape(isOrganizationPrincipalPolicyRequest(request));
-      break;
     case "compound":
       requireShape(isCommitOrganizationGroupPolicyRequest(request));
       break;

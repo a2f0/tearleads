@@ -49,25 +49,6 @@ export function isStripePlanChangeRequest(
   return StripePlanChangeRequestSchema.safeParse(value).success;
 }
 
-/** Caller-selected app URL used after a hosted Stripe flow completes. */
-export const StripeReturnUrlRequestSchema =
-  registerJsonSchemaRuntimeRefinements(
-    loosePlainObject({
-      returnUrl: z.string(),
-    }),
-    [stripeReturnUrlOriginRefinement],
-  );
-
-export type StripeReturnUrlRequest = z.infer<
-  typeof StripeReturnUrlRequestSchema
->;
-
-export function isStripeReturnUrlRequest(
-  value: unknown,
-): value is StripeReturnUrlRequest {
-  return StripeReturnUrlRequestSchema.safeParse(value).success;
-}
-
 /** The hosted fallback: the chosen plan and where Stripe returns the buyer. */
 export const StripeCheckoutSessionRequestSchema =
   registerJsonSchemaRuntimeRefinements(

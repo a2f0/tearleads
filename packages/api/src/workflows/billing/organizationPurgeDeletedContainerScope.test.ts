@@ -16,7 +16,10 @@ import {
   createOrganizationRequestBody,
   submitCreateOrganization,
 } from "../../../test/helpers/api";
-import { buildMetadataDocumentCreateRequest } from "../../../test/helpers/containerCreateRequests";
+import {
+  buildMetadataDocumentCreateRequest,
+  withMetadataDocumentForCreate,
+} from "../../../test/helpers/containerCreateRequests";
 import { buildChildCreateRequest } from "../../../test/helpers/containerMutationArtifactKit";
 import { loadPrincipalPoliciesForContainerPaths } from "../../../test/helpers/containerMutationRotations";
 import { createChildContainer } from "../../../test/helpers/keyingWriterProjectionChild";
@@ -99,14 +102,23 @@ test("personal organization purge clears deleted container key material while ke
       root: replacementRoot,
       signer: owner,
     });
-    const recreateResp = await routeApp.request("/containers", {
-      method: "POST",
-      headers: {
-        Authorization: `Bearer ${owner.token}`,
-        "Content-Type": "application/json",
+    const recreateResp = await routeApp.request(
+      "/containers/with-metadata-document",
+      {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${owner.token}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify(
+          await withMetadataDocumentForCreate({
+            container: recreateBody,
+            parent: replacementRoot.bundle,
+            signer: owner,
+          }),
+        ),
       },
-      body: JSON.stringify(recreateBody),
-    });
+    );
     expect(recreateResp.status).toBe(409);
   }
 }, 60_000);

@@ -18,11 +18,10 @@ import {
 } from "../response";
 import {
   ContainerMutationPathParamsSchema,
-  createContainerOperation,
   createContainerWithMetadataDocumentOperation,
   deleteContainerOperation,
   isContainerMutationOperationRequest,
-  isContainerMutationOperationResponse,
+  isContainerRotationOperationResponse,
   isCreateContainerWithMetadataDocumentOperationRequest,
   isCreateContainerWithMetadataDocumentOperationResponse,
   isDeleteContainerOperationResponse,
@@ -43,7 +42,6 @@ import {
 
 const standardFailureStatuses = [400, 401, 402, 403, 404, 409, 500, 503];
 const mutationOperations = [
-  createContainerOperation,
   moveContainerOperation,
   rekeyContainerOperation,
   revokeContainerOperation,
@@ -110,13 +108,13 @@ test("container mutation operation guards derive from canonical schemas", () => 
   }
   expect(isContainerMutationOperationRequest(mutationRequest)).toBe(true);
   expect(
-    isContainerMutationOperationResponse(createContainerMutationResponse()),
+    isContainerRotationOperationResponse(createContainerMutationResponse()),
   ).toBe(true);
   // An acknowledgement names its commit by hash; one without the event hash
   // acknowledges nothing the client can compare.
   const { eventHash: _eventHash, ...withoutEventHash } =
     createContainerMutationResponse();
-  expect(isContainerMutationOperationResponse(withoutEventHash)).toBe(false);
+  expect(isContainerRotationOperationResponse(withoutEventHash)).toBe(false);
 
   const metadataRequest = createContainerWithMetadataDocumentRequest();
   expect(
@@ -160,7 +158,6 @@ test("OpenAPI declares the container keyring runtime-only invariant", () => {
     organizationProvisioningContainerKeyringRefinement,
   ];
   for (const operation of [
-    openApiDocument.paths["/containers"]?.post,
     openApiDocument.paths["/containers/{containerId}/move"]?.post,
     openApiDocument.paths["/containers/{containerId}/rekey"]?.post,
     openApiDocument.paths["/containers/{containerId}/revoke"]?.post,
@@ -189,9 +186,9 @@ test("OpenAPI declares the container keyring runtime-only invariant", () => {
   ]);
 
   const responseSchema =
-    openApiDocument.paths["/containers"]?.post?.responses["200"]?.content?.[
-      "application/json"
-    ]?.schema;
+    openApiDocument.paths["/containers/{containerId}/move"]?.post?.responses[
+      "200"
+    ]?.content?.["application/json"]?.schema;
   if (responseSchema === undefined) {
     throw new Error("Container mutation OpenAPI response is missing");
   }

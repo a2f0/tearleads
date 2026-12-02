@@ -1,11 +1,16 @@
 import { test } from "bun:test";
-import type { OrganizationPrincipalPolicyRequest } from "../request";
+import type { z } from "zod";
+import type { CommitOrganizationGroupPolicyRequest } from "../request";
 import type {
-  PrincipalPolicyErrorResponse,
-  PrincipalPolicyMutationResponse,
+  CommitOrganizationGroupPolicyConflictResponseSchema,
+  CommitOrganizationGroupPolicyResponse,
   PrincipalPolicyReadResponse,
 } from "../response";
 import type { operations, paths } from "./generatedOpenApi";
+
+type CommitOrganizationGroupPolicyConflictResponse = z.infer<
+  typeof CommitOrganizationGroupPolicyConflictResponseSchema
+>;
 
 type IsAssignable<Source, Target> = [Source] extends [Target] ? true : false;
 type IsEqual<Left, Right> =
@@ -38,16 +43,16 @@ type NormalizeWireType<Value> = Value extends readonly (infer Item)[]
     : Value;
 
 type GetPolicyOperation = operations["principals.policy.get"];
-type PutPolicyOperation = operations["principals.policy.update"];
+type CommitPolicyOperation = operations["organizations.groups.policy.commit"];
 type GetPolicyPathParams = GetPolicyOperation["parameters"]["path"];
 type GetPolicyResponse =
   GetPolicyOperation["responses"][200]["content"]["application/json"];
-type PutPolicyRequest =
-  PutPolicyOperation["requestBody"]["content"]["application/json"];
-type PutPolicyResponse =
-  PutPolicyOperation["responses"][200]["content"]["application/json"];
-type PutPolicyConflict =
-  PutPolicyOperation["responses"][409]["content"]["application/json"];
+type CommitPolicyRequest =
+  CommitPolicyOperation["requestBody"]["content"]["application/json"];
+type CommitPolicyResponse =
+  CommitPolicyOperation["responses"][200]["content"]["application/json"];
+type CommitPolicyConflict =
+  CommitPolicyOperation["responses"][409]["content"]["application/json"];
 
 function assertType<Condition extends true>(_condition?: Condition): void {}
 
@@ -60,8 +65,8 @@ test("generated OpenAPI types match principal policy contracts", () => {
   >();
   assertType<
     IsEqual<
-      paths["/principals/{principalType}/{principalId}/policy"]["put"],
-      PutPolicyOperation
+      paths["/organizations/{organizationId}/groups/{groupId}/policy-commit"]["put"],
+      CommitPolicyOperation
     >
   >();
   assertType<
@@ -78,22 +83,22 @@ test("generated OpenAPI types match principal policy contracts", () => {
   >();
   assertType<
     IsAssignable<
-      NormalizeWireType<PutPolicyRequest>,
-      NormalizeWireType<OrganizationPrincipalPolicyRequest>
+      NormalizeWireType<CommitPolicyRequest>,
+      NormalizeWireType<CommitOrganizationGroupPolicyRequest>
     >
   >();
   // Nested loose response records intentionally use the same one-way
   // generated-to-runtime contract as the container mutation type test.
   assertType<
     IsAssignable<
-      NormalizeWireType<PutPolicyResponse>,
-      NormalizeWireType<PrincipalPolicyMutationResponse>
+      NormalizeWireType<CommitPolicyResponse>,
+      NormalizeWireType<CommitOrganizationGroupPolicyResponse>
     >
   >();
   assertType<
     IsEqual<
-      NormalizeWireType<PutPolicyConflict>,
-      NormalizeWireType<PrincipalPolicyErrorResponse>
+      NormalizeWireType<CommitPolicyConflict>,
+      NormalizeWireType<CommitOrganizationGroupPolicyConflictResponse>
     >
   >();
 });

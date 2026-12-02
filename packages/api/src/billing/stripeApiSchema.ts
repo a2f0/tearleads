@@ -78,8 +78,6 @@ export const subscriptionCancelSchema = z.looseObject({
   cancel_at: z.number(),
 });
 
-export const hostedUrlSchema = z.looseObject({ url: providerStringSchema });
-
 export const hostedCheckoutSessionSchema = z.looseObject({
   id: providerStringSchema,
   url: providerStringSchema,

@@ -3,7 +3,6 @@ import {
   changeStripePlanOperation,
   createStripeCheckoutOperation,
   createStripeCheckoutSessionOperation,
-  createStripePortalOperation,
   getStripeCheckoutOptionsOperation,
   isCancelStripeSubscriptionOperationResponse,
   isChangeStripePlanOperationRequest,
@@ -12,8 +11,6 @@ import {
   isCreateStripeCheckoutOperationResponse,
   isCreateStripeCheckoutSessionOperationRequest,
   isCreateStripeCheckoutSessionOperationResponse,
-  isCreateStripePortalOperationRequest,
-  isCreateStripePortalOperationResponse,
   isGetStripeCheckoutOptionsOperationResponse,
   type StripeCheckoutPathParams,
 } from "@tearleads/validators/operation";
@@ -21,17 +18,10 @@ import type {
   StripeCheckoutRequest,
   StripeCheckoutSessionRequest,
   StripePlanChangeRequest,
-  StripeReturnUrlRequest,
 } from "@tearleads/validators/request";
 import { organizationBillingPath } from "./billing";
 
 type OrganizationId = StripeCheckoutPathParams["organizationId"];
-
-function returnUrlBody(
-  returnUrl: StripeReturnUrlRequest["returnUrl"],
-): StripeReturnUrlRequest {
-  return { returnUrl };
-}
 
 export const stripeCheckoutOptionsGet = {
   isResponse: isGetStripeCheckoutOptionsOperationResponse,
@@ -66,15 +56,6 @@ export const stripeCheckoutSessionCreate = {
     ),
 };
 
-export const stripePortalCreate = {
-  body: returnUrlBody,
-  isRequest: isCreateStripePortalOperationRequest,
-  isResponse: isCreateStripePortalOperationResponse,
-  method: createStripePortalOperation.method,
-  path: (organizationId: OrganizationId) =>
-    organizationBillingPath(createStripePortalOperation, organizationId),
-};
-
 export const stripeSubscriptionCancel = {
   isResponse: isCancelStripeSubscriptionOperationResponse,
   method: cancelStripeSubscriptionOperation.method,
@@ -100,5 +81,4 @@ export const organizationStripeCheckout = {
   checkoutSession: stripeCheckoutSessionCreate,
   options: stripeCheckoutOptionsGet,
   plan: stripePlanChange,
-  portal: stripePortalCreate,
 } as const;

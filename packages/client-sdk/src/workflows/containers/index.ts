@@ -7,7 +7,6 @@ export { ContainerPathTooDeepError } from "../../data/containers/shared/containe
 export type { ContainerReciteApi } from "../../data/containers/shared/reciteApi";
 export type {
   ContainerMutationAuthor,
-  CreateRemoteContainerResult,
   MaterializedContainerRekeyPlan,
 } from "../../data/containers/shared/types";
 export type {
@@ -31,7 +30,6 @@ export {
   buildMaterializedContainerCreatePlan,
   childContainerWriterProjectionFromCreatePlan,
 } from "./child/create";
-export type { RemoteContainerCreateRequest } from "./child/create/createSubmission";
 export type {
   AppliedContainerMove,
   MoveRemoteContainerRequest,

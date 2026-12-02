@@ -8,7 +8,6 @@ import {
   isCommitOrganizationGroupPolicyResponse,
   isCreateOrganizationGroupResponse,
   isDeleteOrganizationGroupResponse,
-  isPrincipalPolicyMutationResponse,
   type OrganizationReadModelDeltaResponse,
 } from "@tearleads/validators/response";
 import type { AuthoredPrincipalMutation } from "../../data/principals/principalMutationJournal";
@@ -29,8 +28,6 @@ export type JournaledPrincipalMutationMethods = Pick<
   | "createOrganizationGroupResult"
   | "deleteOrganizationGroup"
   | "deleteOrganizationGroupResult"
-  | "putPrincipalPolicy"
-  | "putPrincipalPolicyResult"
 >;
 
 /** Dispatch the authenticated operation, with no application planning callback. */
@@ -41,13 +38,6 @@ export function dispatchAuthoredPrincipalMutation(
   options: RequestResultOptions = {},
 ): Promise<RequestResult<PrincipalMutationResponse>> {
   switch (mutation.kind) {
-    case "organization":
-      return api.putPrincipalPolicyResult(
-        "organization",
-        organizationId,
-        mutation.request,
-        options,
-      );
     case "group-create":
       return api.createOrganizationGroupResult(
         organizationId,
@@ -215,18 +205,6 @@ export function createJournaledPrincipalMutations(
       isDeleteOrganizationGroupResponse,
       options,
     );
-  const put: ApiClient["putPrincipalPolicyResult"] = (
-    _type,
-    organizationId,
-    request,
-    options,
-  ) =>
-    submit(
-      organizationId,
-      { kind: "organization", groupId: null, request },
-      isPrincipalPolicyMutationResponse,
-      options,
-    );
   return {
     commitOrganizationGroupPolicyResult: commit,
     commitOrganizationGroupPolicy: async (...args) =>
@@ -235,8 +213,6 @@ export function createJournaledPrincipalMutations(
     createOrganizationGroup: async (...args) => nullable(await create(...args)),
     deleteOrganizationGroupResult: remove,
     deleteOrganizationGroup: async (...args) => nullable(await remove(...args)),
-    putPrincipalPolicyResult: put,
-    putPrincipalPolicy: async (...args) => nullable(await put(...args)),
   };
 }
 

@@ -37,7 +37,6 @@ testApiClient(
     const client = new ApiClient(apiBaseUrl);
     const mutation = createContainerMutationRequest();
 
-    expect(await client.createContainer(mutation)).not.toBeNull();
     expect(await client.shareContainer("container-1", mutation)).not.toBeNull();
     expect(
       await client.revokeContainer("container-1", mutation),
@@ -53,12 +52,6 @@ testApiClient(
         method: call.method,
       })),
     ).toEqual([
-      {
-        body: JSON.stringify(mutation),
-        contentType: "application/json",
-        input: `${apiBaseUrl}/containers`,
-        method: "POST",
-      },
       {
         body: JSON.stringify(mutation),
         contentType: "application/json",
@@ -182,25 +175,18 @@ testApiClient(
         { status: 409, statusText: "Conflict" },
       );
     server.use(
-      http.post(`${apiBaseUrl}/containers`, refusal),
       http.post(`${apiBaseUrl}/containers/with-metadata-document`, refusal),
     );
 
     const client = new ApiClient(apiBaseUrl);
-    for (const result of [
-      await client.createContainerResult(createContainerMutationRequest(), {
-        reportErrors: false,
-      }),
-      await client.createContainerWithMetadataDocumentResult(
-        createContainerCreateWithMetadataDocumentRequest(),
-        { reportErrors: false },
-      ),
-    ]) {
-      expect(result).toMatchObject({ ok: false, status: 409 });
-      if (result.ok) throw new Error("expected create failure");
-      expect(result.code).toBeUndefined();
-      expect(result.systemSlotTaken).toBe(true);
-    }
+    const result = await client.createContainerWithMetadataDocumentResult(
+      createContainerCreateWithMetadataDocumentRequest(),
+      { reportErrors: false },
+    );
+    expect(result).toMatchObject({ ok: false, status: 409 });
+    if (result.ok) throw new Error("expected create failure");
+    expect(result.code).toBeUndefined();
+    expect(result.systemSlotTaken).toBe(true);
   },
 );
 

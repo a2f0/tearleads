@@ -57,7 +57,6 @@ export {
   isStripeCheckoutOptionsResponse,
   isStripeCheckoutSessionResponse,
   isStripePlanChangeResponse,
-  isStripePortalResponse,
   type StripeCancelResponse,
   StripeCancelResponseSchema,
   type StripeCheckoutErrorResponse,
@@ -73,8 +72,6 @@ export {
   StripePlanChangeErrorResponseSchema,
   type StripePlanChangeResponse,
   StripePlanChangeResponseSchema,
-  type StripePortalResponse,
-  StripePortalResponseSchema,
   type StripeSyncOptionResponse,
   StripeSyncOptionResponseSchema,
 } from "../stripeCheckout";

@@ -3,12 +3,10 @@ import {
   getPrincipalMemberEnvelopesOperation,
   getPrincipalPolicyOperation,
   operationRoutePath,
-  putPrincipalPolicyOperation,
 } from "@tearleads/validators/operation";
 import type {
   CommitOrganizationGroupPolicyResponse,
   CurrentPrincipalMemberEnvelopesResponse,
-  PrincipalPolicyMutationResponse,
   PrincipalPolicyReadResponse,
 } from "@tearleads/validators/response";
 import { CONTAINER_MUTATION_ERROR_CODES } from "@tearleads/validators/response";
@@ -19,10 +17,7 @@ import type { PublishedRealtimeEvent } from "../../realtime/publishedRealtimeEve
 import type { RosterTwoFactorSessionStore } from "../../services/organizations/orgManager";
 import { getCurrentPrincipalPolicy } from "../../services/principals/getCurrentPrincipalPolicy";
 import { getPrincipalMemberEnvelopes } from "../../services/principals/getPrincipalMemberEnvelopes";
-import {
-  commitOrganizationGroupPolicy,
-  putPrincipalPolicy,
-} from "../../services/principals/putPrincipalPolicy";
+import { commitOrganizationGroupPolicy } from "../../services/principals/putPrincipalPolicy";
 import { PrincipalPolicyError } from "../../services/principals/shared";
 import type { ApiServiceRuntime } from "../../services/runtime";
 import { publishBestEffort } from "../../utils/publishBestEffort";
@@ -208,63 +203,8 @@ export function createPrincipalPolicyRoute({
   registerPolicyReadRoute(principalPolicyRoute, readDeps);
   registerMemberEnvelopesReadRoute(principalPolicyRoute, readDeps);
   registerProjectionPolicyHistoryRoute(principalPolicyRoute, readDeps);
-  registerPutPrincipalPolicyRoute(principalPolicyRoute, {
-    publish,
-    requireAuth,
-    runtime,
-    sessions,
-  });
 
   return principalPolicyRoute;
-}
-
-function registerPutPrincipalPolicyRoute(
-  principalPolicyRoute: Hono<SessionEnv>,
-  { publish, requireAuth, runtime, sessions }: PrincipalPolicyRouteDeps,
-): void {
-  principalPolicyRoute.on(
-    putPrincipalPolicyOperation.method,
-    operationRoutePath(putPrincipalPolicyOperation),
-    requireAuth,
-    jsonRequestValidator(putPrincipalPolicyOperation.body),
-    pathParamsValidator(
-      putPrincipalPolicyOperation.params,
-      "Invalid principal route",
-    ),
-    async (c) => {
-      const { principalId, principalType } = c.req.valid("param");
-
-      try {
-        const result = await putPrincipalPolicy(
-          runtime,
-          {
-            ...c.req.valid("json"),
-            expectedPrincipalType: principalType,
-            expectedPrincipalId: principalId,
-            requesterUserId: c.get("session").userId,
-          },
-          c.req.url,
-        );
-        await revokeUnverifiedSessionsForUsers(
-          sessions,
-          result.reactivatedTwoFactorRequiredUserIds,
-        );
-        await publishPrincipalAccessChanges(
-          publish,
-          [{ principalType, principalId }],
-          result.sharedWithYouUserIds,
-        );
-        return c.json<PrincipalPolicyMutationResponse>(result.policy);
-      } catch (error) {
-        const response = toPrincipalPolicyErrorResponse(error);
-        if (response) {
-          return response;
-        }
-
-        throw error;
-      }
-    },
-  );
 }
 
 function registerPolicyReadRoute(

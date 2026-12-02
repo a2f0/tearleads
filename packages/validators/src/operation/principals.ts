@@ -4,8 +4,6 @@ import { organizationReadModelResponseRuntimeRefinements } from "../organization
 import {
   CommitOrganizationGroupPolicyRequestSchema,
   isCommitOrganizationGroupPolicyRequest,
-  isOrganizationPrincipalPolicyRequest,
-  OrganizationPrincipalPolicyRequestSchema,
   OrganizationReadModelHeldCursorQuerySchema,
 } from "../request";
 import {
@@ -16,10 +14,8 @@ import {
   ErrorResponseSchema,
   isCommitOrganizationGroupPolicyResponse,
   isCurrentPrincipalMemberEnvelopesResponse,
-  isPrincipalPolicyMutationResponse,
   PaymentRequiredErrorResponseSchema,
   PrincipalPolicyErrorResponseSchema,
-  PrincipalPolicyMutationResponseSchema,
   type PrincipalPolicyReadResponse,
   PrincipalPolicyReadResponseSchema,
   SessionFailureResponseSchema,
@@ -114,38 +110,6 @@ export const getPrincipalMemberEnvelopesOperation = defineJsonOperation({
   },
 });
 
-export const putPrincipalPolicyOperation = defineJsonOperation({
-  auth: "session",
-  body: OrganizationPrincipalPolicyRequestSchema,
-  failureResponses: {
-    400: PrincipalPolicyErrorResponseSchema,
-    401: SessionFailureResponseSchema,
-    402: PaymentRequiredErrorResponseSchema,
-    403: PrincipalPolicyErrorResponseSchema,
-    404: PrincipalPolicyErrorResponseSchema,
-    409: PrincipalPolicyErrorResponseSchema,
-    500: ErrorResponseSchema,
-    503: PrincipalHistoryPreparationFailureResponseSchema,
-  },
-  failureStatuses: [400, 401, 402, 403, 404, 409, 500, 503],
-  id: "principals.policy.update",
-  summary: "Update a principal policy",
-  description:
-    "Commits the organization's next signed principal policy and its member envelopes atomically; group policies change through the group policy commit route instead. It requires organization administrator authority, and a stale head returns 409. A 202 asks for the identical request to be retried after preparation, and only a 503 with `committed: false` and code `principal_history_preparation_unavailable` proves nothing was written.",
-  method: "PUT",
-  params: PrincipalPolicyPathParamsSchema,
-  path: "/principals/{principalType}/{principalId}/policy",
-  responseDescriptions: preparationResponseDescriptions,
-  responses: {
-    200: PrincipalPolicyMutationResponseSchema,
-    202: PrincipalHistoryPreparationResponseSchema,
-  },
-  runtimeRefinements: [
-    organizationProvisioningContainerKeyringRefinement,
-    principalHistoryRollbackRefinement,
-  ],
-});
-
 export const commitOrganizationGroupPolicyOperation = defineJsonOperation({
   auth: "session",
   body: CommitOrganizationGroupPolicyRequestSchema,
@@ -196,7 +160,3 @@ export function isGetPrincipalMemberEnvelopesOperationResponse(
 ): value is CurrentPrincipalMemberEnvelopesResponse {
   return isCurrentPrincipalMemberEnvelopesResponse(value);
 }
-export const isPutPrincipalPolicyOperationRequest =
-  isOrganizationPrincipalPolicyRequest;
-export const isPutPrincipalPolicyOperationResponse =
-  isPrincipalPolicyMutationResponse;

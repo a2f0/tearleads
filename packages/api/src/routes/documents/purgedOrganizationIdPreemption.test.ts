@@ -6,6 +6,7 @@ import {
   createOrganizationRequestBody,
   submitCreateOrganization,
 } from "../../../test/helpers/api";
+import { withMetadataDocumentForCreate } from "../../../test/helpers/containerCreateRequests";
 import { buildChildCreateRequest } from "../../../test/helpers/containerMutationArtifactKit";
 import {
   asVerifiedContainerManifest,
@@ -167,14 +168,13 @@ test("another user's device cannot recreate a purged organization's folder", asy
     try {
       // The app names a folder's metadata document after the folder, and the
       // purge reserved that document id too; the container id refuses first.
-      await expect(
-        device.containers.createRemoteContainer({
-          ...device.mutation,
-          containerId: folderId,
-          metadataDocumentId: folderId,
-          parentContainerId: root.kekState.containerId,
-        }),
-      ).rejects.toThrow(`Container mutation failed: ${CONTAINER_RESERVED}`);
+      const created = await device.containers.createRemoteContainer({
+        ...device.mutation,
+        containerId: folderId,
+        metadataDocumentId: folderId,
+        parentContainerId: root.kekState.containerId,
+      });
+      expect(created).toBeNull();
     } finally {
       device.close();
     }
@@ -186,20 +186,27 @@ test("another user's device cannot recreate a purged organization's folder", asy
 test("another user cannot bind a purged metadata document id to a fresh folder", async () => {
   const { mallory, root } = await registerMallory();
   const squatOnPurgedMetadataId = async ({ folderId }: Preemption) => {
-    const response = await routeApp.request("/containers", {
-      method: "POST",
-      headers: {
-        Authorization: `Bearer ${mallory.token}`,
-        "Content-Type": "application/json",
+    const response = await routeApp.request(
+      "/containers/with-metadata-document",
+      {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${mallory.token}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify(
+          await withMetadataDocumentForCreate({
+            container: await buildChildCreateRequest({
+              metadataDocumentId: folderId,
+              root,
+              signer: mallory,
+            }),
+            parent: root.bundle,
+            signer: mallory,
+          }),
+        ),
       },
-      body: JSON.stringify(
-        await buildChildCreateRequest({
-          metadataDocumentId: folderId,
-          root,
-          signer: mallory,
-        }),
-      ),
-    });
+    );
     expect(response.status).toBe(409);
     expect(await response.text()).toBe(DOCUMENT_RESERVED);
   };
@@ -209,20 +216,27 @@ test("another user cannot bind a purged metadata document id to a fresh folder",
 test("another user cannot create a purged folder id with a fresh metadata document", async () => {
   const { mallory, root } = await registerMallory();
   const squatOnPurgedFolderId = async ({ folderId }: Preemption) => {
-    const response = await routeApp.request("/containers", {
-      method: "POST",
-      headers: {
-        Authorization: `Bearer ${mallory.token}`,
-        "Content-Type": "application/json",
+    const response = await routeApp.request(
+      "/containers/with-metadata-document",
+      {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${mallory.token}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify(
+          await withMetadataDocumentForCreate({
+            container: await buildChildCreateRequest({
+              containerId: folderId,
+              root,
+              signer: mallory,
+            }),
+            parent: root.bundle,
+            signer: mallory,
+          }),
+        ),
       },
-      body: JSON.stringify(
-        await buildChildCreateRequest({
-          containerId: folderId,
-          root,
-          signer: mallory,
-        }),
-      ),
-    });
+    );
     expect(response.status).toBe(409);
     expect(await response.text()).toBe(CONTAINER_RESERVED);
     expect(await storedContainerOrganization(folderId)).toBeNull();

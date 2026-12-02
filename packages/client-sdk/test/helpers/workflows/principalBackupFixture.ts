@@ -105,9 +105,9 @@ export async function identityBackupTable(
       touched_at: 0,
       creation_intent: null,
       serialized_request: JSON.stringify({
-        kind: "organization",
-        groupId: null,
-        request: backupPolicyRequest,
+        kind: "group-delete",
+        groupId: backupHead.principalId,
+        request: { organizationPolicy: backupPolicyRequest },
       }),
       serialized_artifacts: JSON.stringify({
         initialAdminGroup: {

@@ -17,7 +17,6 @@ import {
   ContainerCreateWithMetadataDocumentResponseSchema,
   ContainerDeleteResponseSchema,
   ContainerMutationFailureResponseSchema,
-  ContainerMutationResponseSchema,
   ContainerNotFoundErrorResponseSchema,
   ContainerReciteResponseSchema,
   ContainerRotationResponseSchema,
@@ -25,7 +24,6 @@ import {
   ErrorResponseSchema,
   isContainerCreateWithMetadataDocumentResponse,
   isContainerDeleteResponse,
-  isContainerMutationResponse,
   isContainerRotationResponse,
   isContainerShareResponse,
   PaymentRequiredErrorResponseSchema,
@@ -61,22 +59,6 @@ const containerMutationRuntimeRefinements = [
   organizationProvisioningContainerKeyringRefinement,
 ] as const;
 
-export const createContainerOperation = defineJsonOperation({
-  auth: "session",
-  body: ContainerMutationRequestSchema,
-  failureResponses: containerMutationFailureResponses,
-  failureStatuses: containerMutationFailureStatuses,
-  id: "containers.create",
-  summary: "Create a container",
-  description:
-    "Creates a container from a signed `container.create` event, the hash of the access manifest it derives, and the container KEK wrapped to its recipients. Requires write access to the parent container, or admin access for a system container. A retry of a create that already committed returns 409 `container_manifest_already_exists`, which lets the client adopt it; a stale parent returns 409 `container_mutation_state_stale`. A system slot the organization already holds returns an uncoded 409 with `systemSlotTaken: true`, which is final. A container or metadata document id an organization billing purge freed is reserved for that organization's owner, and another user's create of it returns an uncoded 409 the client must not adopt.",
-  method: "POST",
-  params: EmptyContainerMutationPathParamsSchema,
-  path: "/containers",
-  responses: { 200: ContainerMutationResponseSchema },
-  runtimeRefinements: containerMutationRuntimeRefinements,
-});
-
 export const createContainerWithMetadataDocumentOperation = defineJsonOperation(
   {
     auth: "session",
@@ -89,7 +71,7 @@ export const createContainerWithMetadataDocumentOperation = defineJsonOperation(
     id: "containers.withMetadataDocument.create",
     summary: "Create a container with its metadata document",
     description:
-      "Creates a container and its encrypted metadata document in one transaction, optionally seeding the document's first update. Authorization and conflicts are those of `POST /containers` and `POST /documents`; a 409 `document_manifest_already_exists` may have rolled the new container back, so clients treat it as terminal unless they verify both artifacts.",
+      "Creates a container and its encrypted metadata document in one transaction, optionally seeding the document's first update. Requires write access to the parent container, or admin access for a system container; a 409 `container_manifest_already_exists` lets the client adopt a retried create, a stale parent returns 409 `container_mutation_state_stale`, a taken system slot returns an uncoded 409 with `systemSlotTaken: true`, and a 409 `document_manifest_already_exists` may have rolled the new container back so clients treat it as terminal unless they verify both artifacts.",
     method: "POST",
     params: EmptyContainerMutationPathParamsSchema,
     path: "/containers/with-metadata-document",
@@ -209,7 +191,6 @@ export const deleteContainerOperation = defineJsonOperation({
 });
 
 export const isContainerMutationOperationRequest = isContainerMutationRequest;
-export const isContainerMutationOperationResponse = isContainerMutationResponse;
 export const isShareContainerOperationResponse = isContainerShareResponse;
 export const isContainerRotationOperationRequest = isContainerRotationRequest;
 export const isContainerRotationOperationResponse = isContainerRotationResponse;

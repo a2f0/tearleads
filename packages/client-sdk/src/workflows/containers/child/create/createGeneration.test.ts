@@ -6,6 +6,7 @@ import {
   createParentProjection,
   createParentProjectionUserKeyResolver,
 } from "../../../../../test/helpers/data/containerFixtures";
+import { createResponseFromRequest } from "../../../../../test/helpers/data/documentResponseFixtures";
 import { createContainerMutationServiceFixture } from "../../../../../test/helpers/workflows/containerMutationServiceFixture";
 import { KeyingCheckpointRepository } from "../../../../data/persistence/keyingCheckpoints/keyingCheckpointRepository";
 import type { ExecSql } from "../../../../data/sqlite/sqlSchema";
@@ -32,7 +33,7 @@ test("container create planning rolls back checkpoints after generation expiry",
   try {
     const created = await createContainerMutationServiceFixture({
       api: createMockApiClient({
-        createContainer: async () => {
+        createContainerWithMetadataDocumentResult: async () => {
           submitted = true;
           throw new Error("expired create must not submit");
         },
@@ -88,9 +89,19 @@ test("container create hides state when its generation expires after acknowledge
   try {
     const created = await createContainerMutationServiceFixture({
       api: createMockApiClient({
-        createContainer: async (request) => {
+        createContainerWithMetadataDocumentResult: async (request) => {
           submitted = true;
-          return createMutationResponseFromRequest(request);
+          return {
+            ok: true as const,
+            data: {
+              container: await createMutationResponseFromRequest(
+                request.container,
+              ),
+              metadataDocument: await createResponseFromRequest(
+                request.metadataDocument,
+              ),
+            },
+          };
         },
         getContainerWriterProjection: async () => parent.projection,
         getCurrentPrincipalPolicy: async () => null,

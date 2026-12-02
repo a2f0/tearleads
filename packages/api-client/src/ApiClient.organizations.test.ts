@@ -151,7 +151,7 @@ testApiClient(
   async () => {
     server.use(
       http.put(
-        `${apiBaseUrl}/principals/:principalType/:principalId/policy`,
+        `${apiBaseUrl}/organizations/:organizationId/groups/:groupId/policy-commit`,
         () =>
           HttpResponse.json(
             {
@@ -170,10 +170,13 @@ testApiClient(
     });
 
     await expect(
-      client.putPrincipalPolicy(
-        "organization",
+      client.commitOrganizationGroupPolicy(
         principalPolicyId,
-        createPrincipalPolicyRequest(),
+        organizationGroupId,
+        {
+          groupPolicy: createPrincipalPolicyRequest(),
+          organizationPolicy: createPrincipalPolicyRequest(),
+        },
       ),
     ).resolves.toBeNull();
 
@@ -186,7 +189,7 @@ testApiClient(
   async () => {
     server.use(
       http.put(
-        `${apiBaseUrl}/principals/:principalType/:principalId/policy`,
+        `${apiBaseUrl}/organizations/:organizationId/groups/:groupId/policy-commit`,
         () =>
           HttpResponse.json(
             {
@@ -207,10 +210,13 @@ testApiClient(
     });
 
     await expect(
-      client.putPrincipalPolicy(
-        "organization",
+      client.commitOrganizationGroupPolicy(
         principalPolicyId,
-        createPrincipalPolicyRequest(),
+        organizationGroupId,
+        {
+          groupPolicy: createPrincipalPolicyRequest(),
+          organizationPolicy: createPrincipalPolicyRequest(),
+        },
       ),
     ).resolves.toBeNull();
 
@@ -391,13 +397,6 @@ testApiClient(
         organizationGroupId,
       ),
     ).not.toBeNull();
-    expect(
-      await client.putPrincipalPolicy(
-        "organization",
-        principalPolicyId,
-        policyRequest,
-      ),
-    ).not.toBeNull();
 
     expect(
       calls.map((call) => ({
@@ -435,11 +434,6 @@ testApiClient(
         body: null,
         input: `${apiBaseUrl}/organizations/${dataUsageOrganizationId}/groups/${organizationGroupId}/members`,
         method: "GET",
-      },
-      {
-        body: JSON.stringify(policyRequest),
-        input: `${apiBaseUrl}/principals/organization/${principalPolicyId}/policy`,
-        method: "PUT",
       },
     ]);
   },

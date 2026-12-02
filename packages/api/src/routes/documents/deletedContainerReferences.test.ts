@@ -2,6 +2,7 @@ import { expect, test } from "bun:test";
 import { createTestUser } from "@tearleads/test-utils";
 import { CONTAINER_UNAVAILABLE_ERROR_CODE } from "@tearleads/validators/response";
 import { authenticate } from "../../../test/helpers/authenticate";
+import { withMetadataDocumentForCreate } from "../../../test/helpers/containerCreateRequests";
 import { buildChildCreateRequest } from "../../../test/helpers/containerMutationArtifactKit";
 import { createChildContainer } from "../../../test/helpers/keyingWriterProjectionChild";
 import {
@@ -55,14 +56,24 @@ test("document create rejects a retained manifest belonging to a deleted contain
     code: CONTAINER_UNAVAILABLE_ERROR_CODE,
     error: "targetContainerPathRefs[1] container unavailable",
   });
-  const newChild = await routeApp.request("/containers", {
-    method: "POST",
-    headers: {
-      Authorization: `Bearer ${owner.token}`,
-      "Content-Type": "application/json",
+  const newChild = await routeApp.request(
+    "/containers/with-metadata-document",
+    {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${owner.token}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify(
+        await withMetadataDocumentForCreate({
+          container: childRequest,
+          parent: child.accessManifest,
+          parentContainerPath: [root.bundle, child.accessManifest],
+          signer: owner,
+        }),
+      ),
     },
-    body: JSON.stringify(childRequest),
-  });
+  );
   expect(newChild.status).toBe(409);
   expect(await newChild.json()).toEqual({
     code: CONTAINER_UNAVAILABLE_ERROR_CODE,

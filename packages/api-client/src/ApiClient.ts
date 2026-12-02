@@ -49,8 +49,6 @@ export class ApiClient extends ApiClientAreas {
   getProjectionPolicyHistoryPages =
     this.policies.getProjectionPolicyHistoryPages;
   getCurrentPrincipalPolicy = this.policies.getCurrentPrincipalPolicy;
-  putPrincipalPolicy = this.policies.putPrincipalPolicy;
-  putPrincipalPolicyResult = this.policies.putPrincipalPolicyResult;
   commitOrganizationGroupPolicy = this.policies.commitOrganizationGroupPolicy;
   commitOrganizationGroupPolicyResult =
     this.policies.commitOrganizationGroupPolicyResult;
@@ -94,7 +92,6 @@ export class ApiClient extends ApiClientAreas {
   getStripeCheckoutOptions = this.billing.getStripeCheckoutOptions;
   createStripeCheckout = this.billing.createStripeCheckout;
   createStripeCheckoutSession = this.billing.createStripeCheckoutSession;
-  createStripePortal = this.billing.createStripePortal;
   cancelStripeSubscription = this.billing.cancelStripeSubscription;
   changeStripePlan = this.billing.changeStripePlan;
   startOrganizationTrial = this.billing.startOrganizationTrial;
@@ -123,8 +120,6 @@ export class ApiClient extends ApiClientAreas {
   liftRootIdentitySuspensionResult = this.root.liftRootIdentitySuspensionResult;
 
   // Container writes: create, share, rotate, recite, delete.
-  createContainer = this.containerWrites.createContainer;
-  createContainerResult = this.containerWrites.createContainerResult;
   createContainerWithMetadataDocument =
     this.containerWrites.createContainerWithMetadataDocument;
   createContainerWithMetadataDocumentResult =

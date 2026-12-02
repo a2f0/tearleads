@@ -87,38 +87,6 @@ export function createExplorerContainerApiHarness(
 
   return {
     apiClient: createMockApiClient({
-      createContainer: async (request: ContainerMutationRequest) => {
-        const response = await createExplorerContainerMutationResponse(request);
-        const parentProjection = projections.get(response.parentId ?? "");
-        if (!parentProjection) {
-          return null;
-        }
-
-        projections.set(response.containerId, {
-          policyEvidence: {
-            organization: null,
-            organizationPayloads: [],
-            groups: [],
-          },
-          containerId: response.containerId,
-          organizationId: response.organizationId,
-          path: [...parentProjection.path, response.accessManifest],
-          containerKeks: [
-            ...parentProjection.containerKeks,
-            response.containerKek,
-          ],
-        });
-        containerCreateCalls.push({
-          containerId: response.containerId,
-          metadataDocumentId: readRequestString(
-            request.body as Record<string, unknown>,
-            "metadataDocumentId",
-          ),
-          parentId: response.parentId ?? "",
-          wrapRecipientKinds: sortWrapRecipientKinds(request.wraps),
-        });
-        return response;
-      },
       createContainerWithMetadataDocument: async (
         request: ContainerCreateWithMetadataDocumentRequest,
       ) => {
@@ -460,7 +428,6 @@ export async function createSqlRuntime(): Promise<TestRuntime> {
     ...runtimeBase,
     apiClient: createMockApiClient({
       bindBlobAttachment: async () => null,
-      createContainer: async () => null,
       createDocument: async () => null,
       deleteContainer: async () => null,
       getContainerWriterProjection: async () => null,

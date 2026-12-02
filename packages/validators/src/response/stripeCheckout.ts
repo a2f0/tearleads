@@ -121,13 +121,6 @@ export type StripeCheckoutSessionResponse = z.infer<
   typeof StripeCheckoutSessionResponseSchema
 >;
 
-/** Stripe Billing Portal URL, or null when no Stripe subscription is managed. */
-export const StripePortalResponseSchema = loosePlainObject({
-  portalUrl: z.string().nullable(),
-});
-
-export type StripePortalResponse = z.infer<typeof StripePortalResponseSchema>;
-
 export function isStripeCancelResponse(
   value: unknown,
 ): value is StripeCancelResponse {
@@ -150,10 +143,4 @@ export function isStripeCheckoutIntentResponse(
   value: unknown,
 ): value is StripeCheckoutIntentResponse {
   return StripeCheckoutIntentResponseSchema.safeParse(value).success;
-}
-
-export function isStripePortalResponse(
-  value: unknown,
-): value is StripePortalResponse {
-  return StripePortalResponseSchema.safeParse(value).success;
 }

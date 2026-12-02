@@ -1,8 +1,15 @@
 import { expect, test } from "bun:test";
 import { db } from "@tearleads/api-shared/postgres";
 import {
+  accessEvents,
+  accessManifestDocumentLinkProjection,
+  accessManifestHeads,
+  accessManifests,
   containerMetadataDocuments,
+  documentContentKeyEpochs,
+  documentContentKeyTargets,
   documentManifestObservations,
+  documents,
 } from "@tearleads/api-shared/schema";
 import { prepareHeldProjectionCitations } from "@tearleads/crypto";
 import { createTestUser } from "@tearleads/test-utils";
@@ -13,7 +20,7 @@ import {
   isQueryContainerWriterProjectionsWireResponse,
   isQueryDocumentWriterProjectionsWireResponse,
 } from "@tearleads/validators/response";
-import { and, eq } from "drizzle-orm";
+import { and, eq, inArray } from "drizzle-orm";
 import invariant from "invariant";
 import { authenticate } from "../../../test/helpers/authenticate";
 import { createChildContainer } from "../../../test/helpers/keyingWriterProjectionChild";
@@ -27,6 +34,35 @@ import {
 import { registerUser } from "../../../test/helpers/registerUser";
 import { routeApp } from "../../routeApp";
 
+async function deleteMetadataDocumentRows(documentId: string): Promise<void> {
+  const epochs = await db
+    .select({ id: documentContentKeyEpochs.id })
+    .from(documentContentKeyEpochs)
+    .where(eq(documentContentKeyEpochs.documentId, documentId));
+  if (epochs.length > 0) {
+    await db.delete(documentContentKeyTargets).where(
+      inArray(
+        documentContentKeyTargets.documentContentKeyEpochId,
+        epochs.map((epoch) => epoch.id),
+      ),
+    );
+  }
+  await db
+    .delete(documentContentKeyEpochs)
+    .where(eq(documentContentKeyEpochs.documentId, documentId));
+  await db
+    .delete(accessManifestDocumentLinkProjection)
+    .where(eq(accessManifestDocumentLinkProjection.documentId, documentId));
+  await db
+    .delete(accessManifestHeads)
+    .where(eq(accessManifestHeads.objectId, documentId));
+  await db
+    .delete(accessManifests)
+    .where(eq(accessManifests.objectId, documentId));
+  await db.delete(accessEvents).where(eq(accessEvents.objectId, documentId));
+  await db.delete(documents).where(eq(documents.id, documentId));
+}
+
 test("POST /containers/writer-projections/query serves shared bundles, org policy evidence, metadata document, and per-item failures", async () => {
   const owner = createTestUser();
   await registerUser(owner);
@@ -35,6 +71,10 @@ test("POST /containers/writer-projections/query serves shared bundles, org polic
   const rootMetadataDocumentId = asVerifiedContainerManifest(root.bundle).state
     .metadataDocumentId;
   const child = await createChildContainer({ parent: root, signer: owner });
+  const childMetadataDocumentId = asVerifiedContainerManifest(
+    await accessManifestFromContainerResponse(child),
+  ).state.metadataDocumentId;
+  await deleteMetadataDocumentRows(childMetadataDocumentId);
 
   const stranger = createTestUser();
   await registerUser(stranger);
@@ -238,6 +278,7 @@ test("POST /containers/writer-projections/query rejects metadataDocument linked 
   await db
     .delete(containerMetadataDocuments)
     .where(eq(containerMetadataDocuments.containerId, child.containerId));
+  await deleteMetadataDocumentRows(childMetadataDocumentId);
 
   const createReq = await createDocumentRequest({
     documentId: childMetadataDocumentId,

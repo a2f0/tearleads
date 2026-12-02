@@ -10,11 +10,9 @@ import { createTestUser } from "@tearleads/test-utils";
 import {
   isCreateOrganizationGroupResponse,
   isDeleteOrganizationGroupResponse,
-  isPrincipalPolicyMutationResponse,
 } from "@tearleads/validators/response";
 import { identityBoundRouteApp as routeApp } from "../../../test/helpers/identityBoundRouteApp";
 import { createGroupRequest } from "../../../test/helpers/organizationGroup";
-import { prepareOrganizationPolicyAdvance } from "../../../test/helpers/organizationPolicyOutcome";
 import { requestPreparedPrincipalPolicy } from "../../../test/helpers/principalHistoryRequest";
 import { startPrincipalMutationJournalProcess } from "../../../test/helpers/principalMutationJournalProcess";
 import {
@@ -25,7 +23,7 @@ import { registerAndAuthenticateUsers } from "../../../test/helpers/principalPol
 import { getCurrentPrincipalState } from "../../access/read/principalStateStore";
 import { createRequestLifetimeBindings } from "../../middleware/requestLifetime";
 
-test.each(["group-create", "group-delete", "organization"] as const)(
+test.each(["group-create", "group-delete"] as const)(
   "a restarted SDK process recovers a committed %s from its disk journal",
   async (kind) => {
     const actor = createTestUser();
@@ -54,23 +52,15 @@ test.each(["group-create", "group-delete", "organization"] as const)(
     const mutation: AuthoredPrincipalMutation =
       kind === "group-create"
         ? { kind, groupId, request: creation }
-        : kind === "group-delete"
-          ? {
-              kind,
+        : {
+            kind,
+            groupId,
+            request: await buildOrganizationGroupDeletionRequest({
+              actor,
               groupId,
-              request: await buildOrganizationGroupDeletionRequest({
-                actor,
-                groupId,
-                organizationId,
-              }),
-            }
-          : {
-              kind,
-              groupId: null,
-              request: (
-                await prepareOrganizationPolicyAdvance(actor, organizationId)
-              ).body,
-            };
+              organizationId,
+            }),
+          };
     const committed = Promise.withResolvers<unknown>();
     const release = Promise.withResolvers<void>();
     let hold = true;
@@ -126,8 +116,7 @@ test.each(["group-create", "group-delete", "organization"] as const)(
       ]);
       if (
         !isCreateOrganizationGroupResponse(first) &&
-        !isDeleteOrganizationGroupResponse(first) &&
-        !isPrincipalPolicyMutationResponse(first)
+        !isDeleteOrganizationGroupResponse(first)
       )
         throw new Error("Missing committed principal outcome");
       initial.child.kill("SIGKILL");

@@ -122,13 +122,6 @@ function submitOperation(
         mutation.request,
         options,
       );
-    case "organization":
-      return api.putPrincipalPolicyResult(
-        "organization",
-        organizationId,
-        mutation.request,
-        options,
-      );
     case "compound":
       return api.commitOrganizationGroupPolicyResult(
         organizationId,

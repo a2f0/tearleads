@@ -3,7 +3,6 @@ import {
   cancelStripeSubscriptionOperation,
   createStripeCheckoutOperation,
   createStripeCheckoutSessionOperation,
-  createStripePortalOperation,
   getStripeCheckoutOptionsOperation,
   operationRoutePath,
 } from "@tearleads/validators/operation";
@@ -16,7 +15,6 @@ const operations = [
   getStripeCheckoutOptionsOperation,
   createStripeCheckoutOperation,
   createStripeCheckoutSessionOperation,
-  createStripePortalOperation,
   cancelStripeSubscriptionOperation,
 ] as const;
 const organizationId = "11111111-1111-4111-8111-111111111111";
@@ -49,7 +47,6 @@ test("Stripe checkout routes authenticate before boundary validation", async () 
     ["GET", "options"],
     ["POST", "checkout"],
     ["POST", "checkout-session"],
-    ["POST", "portal"],
     ["POST", "cancel"],
   ] as const) {
     const response = await route.request(
@@ -72,15 +69,13 @@ test("Stripe checkout routes reject invalid organization ids", async () => {
     route.request("/organizations/invalid/billing/stripe/cancel", {
       method: "POST",
     }),
-    ...["checkout-session", "portal"].map((suffix) =>
-      route.request(`/organizations/invalid/billing/stripe/${suffix}`, {
-        body: JSON.stringify({
-          priceId: "price_1",
-          returnUrl: "https://app.example/billing",
-        }),
-        method: "POST",
+    route.request("/organizations/invalid/billing/stripe/checkout-session", {
+      body: JSON.stringify({
+        priceId: "price_1",
+        returnUrl: "https://app.example/billing",
       }),
-    ),
+      method: "POST",
+    }),
   ];
 
   for (const request of requests) {
@@ -90,23 +85,21 @@ test("Stripe checkout routes reject invalid organization ids", async () => {
   }
 });
 
-test("hosted Stripe routes preserve body validation responses and order", async () => {
+test("hosted Stripe route preserves body validation responses and order", async () => {
   const route = createTestRoute((_c, next) => next());
-  for (const suffix of ["checkout-session", "portal"]) {
-    const invalid = await route.request(
-      `/organizations/${organizationId}/billing/stripe/${suffix}`,
-      { body: "{}", method: "POST" },
-    );
-    expect(invalid.status).toBe(400);
-    expect(await invalid.json()).toEqual({ error: "Invalid returnUrl" });
+  const invalid = await route.request(
+    `/organizations/${organizationId}/billing/stripe/checkout-session`,
+    { body: "{}", method: "POST" },
+  );
+  expect(invalid.status).toBe(400);
+  expect(await invalid.json()).toEqual({ error: "Invalid returnUrl" });
 
-    const malformed = await route.request(
-      `/organizations/invalid/billing/stripe/${suffix}`,
-      { body: "{", method: "POST" },
-    );
-    expect(await malformed.json()).toEqual({ error: "Invalid JSON body" });
-    expect(malformed.status).toBe(400);
-  }
+  const malformed = await route.request(
+    "/organizations/invalid/billing/stripe/checkout-session",
+    { body: "{", method: "POST" },
+  );
+  expect(await malformed.json()).toEqual({ error: "Invalid JSON body" });
+  expect(malformed.status).toBe(400);
 });
 
 test("both checkout routes require the chosen plan's Price", async () => {

@@ -86,9 +86,19 @@ test.each(["link", "unlink"] as const)(
       (await getCurrentAccessManifestHead("document", document.id, db))
         ?.manifestHash,
     ).toBe(request.expectedManifestHash);
+    const childMetadataDocumentId = (
+      child.accessManifest.state as { readonly metadataDocumentId: string }
+    ).metadataDocumentId;
+    const expectedLinked = (
+      operation === "link"
+        ? [childMetadataDocumentId, document.id]
+        : [childMetadataDocumentId]
+    ).sort();
     expect(
-      await listDocumentsCurrentlyLinkedToContainers([child.containerId], db),
-    ).toEqual(operation === "link" ? [document.id] : []);
+      (
+        await listDocumentsCurrentlyLinkedToContainers([child.containerId], db)
+      ).sort(),
+    ).toEqual(expectedLinked);
     // Preauthorization stops at the first sorted readable target. Visiting the
     // child first loads its parent in a second round trip; this is independent
     // of the four head reads removed after the lock frontier.

@@ -3,6 +3,7 @@ import { MAX_CONTAINER_KEY_EPOCH } from "@tearleads/crypto";
 import { bytesToBase64 } from "@tearleads/encoding";
 import { createTestUser } from "@tearleads/test-utils";
 import type { ContainerMutationRequest } from "@tearleads/validators/request";
+import { withMetadataDocumentForCreate } from "../../../../test/helpers/containerCreateRequests";
 import {
   createTestContainerKekKeyring,
   createTestContainerKekMaterial,
@@ -22,7 +23,7 @@ import { routeApp } from "../../../routeApp";
 
 async function postMutation(input: {
   readonly path: string;
-  readonly request: ContainerMutationRequest;
+  readonly request: unknown;
   readonly token: string;
 }): Promise<Response> {
   return routeApp.request(input.path, {
@@ -219,12 +220,17 @@ test("an initial container KEK epoch rejects rotation artifacts", async () => {
     signer: owner,
   });
   const create = await buildChildCreateRequest({ root, signer: owner });
+  const payload = await withMetadataDocumentForCreate({
+    container: create,
+    parent: root.bundle,
+    signer: owner,
+  });
   create.keyring = prospectiveRekey.request.keyring;
 
   await expectRejection(
     await postMutation({
-      path: "/containers",
-      request: create,
+      path: "/containers/with-metadata-document",
+      request: payload,
       token: owner.token,
     }),
     "Initial container KEK epoch cannot have rotation artifacts",

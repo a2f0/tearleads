@@ -138,10 +138,6 @@ export type ContainerMutationSubmitResult<T> =
   | ContainerMutationSubmitFailure;
 
 export interface ContainerCreateApi {
-  createContainerResult(
-    input: ContainerMutationRequest,
-    options?: ContainerMutationRequestOptions,
-  ): Promise<ContainerMutationSubmitResult<ContainerMutationResponse>>;
   createContainerWithMetadataDocumentResult(
     input: ContainerCreateWithMetadataDocumentRequest,
     options?: ContainerMutationRequestOptions,

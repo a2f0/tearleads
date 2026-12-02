@@ -20,8 +20,9 @@ test("a policy write with an unsafe integer version is rejected", async () => {
     signingPrivateKey: actor.signing.signingPrivateKey,
   });
 
+  const organizationId = crypto.randomUUID();
   const response = await routeApp.request(
-    `/principals/group/${principalId}/policy`,
+    `/organizations/${organizationId}/groups/${principalId}/policy-commit`,
     {
       method: "PUT",
       headers: {
@@ -29,14 +30,23 @@ test("a policy write with an unsafe integer version is rejected", async () => {
         Authorization: `Bearer ${actor.token}`,
       },
       body: JSON.stringify({
-        state: {
-          ...signed.state,
-          version: Number.MAX_SAFE_INTEGER + 1,
+        groupPolicy: {
+          state: {
+            ...signed.state,
+            version: Number.MAX_SAFE_INTEGER + 1,
+          },
+          encryptedPayload: signed.encryptedPayload,
+          projection: signed.projection,
+          memberEnvelopes: signed.memberEnvelopes,
+          grants: signed.grants,
         },
-        encryptedPayload: signed.encryptedPayload,
-        projection: signed.projection,
-        memberEnvelopes: signed.memberEnvelopes,
-        grants: signed.grants,
+        organizationPolicy: {
+          state: signed.state,
+          encryptedPayload: signed.encryptedPayload,
+          projection: signed.projection,
+          memberEnvelopes: signed.memberEnvelopes,
+          grants: signed.grants,
+        },
       }),
     },
   );

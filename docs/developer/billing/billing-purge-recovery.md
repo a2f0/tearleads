@@ -185,7 +185,7 @@ no error code:
 | Create | Refusal |
 | --- | --- |
 | `POST /documents`, including a folder's metadata document | `Document ID is reserved for its purged organization's recovery` |
-| `POST /containers` and the container-with-metadata create | `Container ID is reserved for its purged organization's recovery`, or the document message for its metadata id |
+| `POST /containers/with-metadata-document` | `Container ID is reserved for its purged organization's recovery`, or the document message for its metadata id |
 | `POST /organizations` with a reserved root container id | `Root container ID is unavailable` |
 
 The refusal carries neither `document_manifest_already_exists` nor

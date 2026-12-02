@@ -29,7 +29,6 @@ export function createMockApiClient(
     authenticate: async () => null,
     authenticateWithChallenge: async () => null,
     bindBlobAttachment: async () => null,
-    createContainer: async () => null,
     createContainerWithMetadataDocument: async () => null,
     createDocument: async () => null,
     deleteContainer: async () => null,
@@ -69,7 +68,6 @@ export function createMockApiClient(
     moveContainer: async () => null,
     createOrganizationGroup: async () => null,
     commitOrganizationGroupPolicy: async () => null,
-    putPrincipalPolicy: async () => null,
     registerUser: async () => null,
     rekeyContainer: async () => null,
     reciteContainer: async () => null,
@@ -109,22 +107,6 @@ export function createMockApiClient(
 
   // Container create retries use the RequestResult APIs so stale-policy
   // failures can carry verified repair bundles instead of being reported early.
-  if (!overrides.createContainerResult) {
-    apiClient.createContainerResult = async (input) => {
-      const data = await apiClient.createContainer(input);
-      if (data) {
-        return { data, ok: true };
-      }
-
-      const path = "/containers";
-      return mockRequestFailure({
-        message: `POST ${path}: mock createContainer returned null`,
-        method: "POST",
-        path,
-      });
-    };
-  }
-
   if (!overrides.createContainerWithMetadataDocumentResult) {
     apiClient.createContainerWithMetadataDocumentResult = async (input) => {
       const data = await apiClient.createContainerWithMetadataDocument(input);

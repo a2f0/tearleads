@@ -7,11 +7,12 @@ import {
   createParentProjection,
   createParentProjectionUserKeyResolver,
 } from "../../../../../test/helpers/data/containerFixtures";
+import { createResponseFromRequest } from "../../../../../test/helpers/data/documentResponseFixtures";
 import { createContainerMutationServiceFixture } from "../../../../../test/helpers/workflows/containerMutationServiceFixture";
 import { KeyingCheckpointRepository } from "../../../../data/persistence/keyingCheckpoints/keyingCheckpointRepository";
 
 const STALE_PARENT_FAILURE =
-  "POST /containers: 409 Conflict: parentContainerPathRefs[0] manifest head is stale";
+  "POST /containers/with-metadata-document: 409 Conflict: parentContainerPathRefs[0] manifest head is stale";
 
 test("createRemoteContainer replans once after the parent head advances", async () => {
   const parent = await createParentProjection();
@@ -26,14 +27,13 @@ test("createRemoteContainer replans once after the parent head advances", async 
   try {
     const created = await createContainerMutationServiceFixture({
       api: createMockApiClient({
-        createContainer: async () => null,
-        createContainerResult: async (request) => {
-          requests.push(request);
+        createContainerWithMetadataDocumentResult: async (request) => {
+          requests.push(request.container);
           if (requests.length === 1) {
             return {
               kind: "http",
               method: "POST",
-              path: "/containers",
+              path: "/containers/with-metadata-document",
               statusText: "Conflict",
               code: CONTAINER_MUTATION_ERROR_CODES.stateStale,
               message: STALE_PARENT_FAILURE,
@@ -45,7 +45,14 @@ test("createRemoteContainer replans once after the parent head advances", async 
             };
           }
           return {
-            data: await createMutationResponseFromRequest(request),
+            data: {
+              container: await createMutationResponseFromRequest(
+                request.container,
+              ),
+              metadataDocument: await createResponseFromRequest(
+                request.metadataDocument,
+              ),
+            },
             ok: true as const,
           };
         },
@@ -118,10 +125,17 @@ test("createRemoteContainer hides an unacknowledged committed response", async (
   try {
     const created = await createContainerMutationServiceFixture({
       api: createMockApiClient({
-        createContainer: async (request) => {
-          const response = await createMutationResponseFromRequest(request);
+        createContainerWithMetadataDocumentResult: async (request) => {
+          const data = {
+            container: await createMutationResponseFromRequest(
+              request.container,
+            ),
+            metadataDocument: await createResponseFromRequest(
+              request.metadataDocument,
+            ),
+          };
           current = false;
-          return response;
+          return { ok: true as const, data };
         },
         getContainerWriterProjection: async () => parent.projection,
         getCurrentPrincipalPolicy: async () => null,
@@ -165,13 +179,12 @@ test("createRemoteContainer does not retry or report after stale-parent refresh 
   try {
     const created = await createContainerMutationServiceFixture({
       api: createMockApiClient({
-        createContainer: async () => null,
-        createContainerResult: async () => {
+        createContainerWithMetadataDocumentResult: async () => {
           submissions += 1;
           return {
             kind: "http",
             method: "POST",
-            path: "/containers",
+            path: "/containers/with-metadata-document",
             statusText: "Conflict",
             code: CONTAINER_MUTATION_ERROR_CODES.stateStale,
             message: STALE_PARENT_FAILURE,
@@ -225,15 +238,15 @@ test("createRemoteContainer does not retry an unrelated conflict", async () => {
   try {
     const created = await createContainerMutationServiceFixture({
       api: createMockApiClient({
-        createContainer: async () => null,
-        createContainerResult: async () => {
+        createContainerWithMetadataDocumentResult: async () => {
           submissions += 1;
           return {
             kind: "http",
             method: "POST",
-            path: "/containers",
+            path: "/containers/with-metadata-document",
             statusText: "Conflict",
-            message: "POST /containers: 409 Conflict: unrelated conflict",
+            message:
+              "POST /containers/with-metadata-document: 409 Conflict: unrelated conflict",
             ok: false as const,
             report: () => {
               reported = true;

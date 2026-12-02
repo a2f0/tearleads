@@ -3,6 +3,7 @@ import { createTestUser } from "@tearleads/test-utils";
 import type { ContainerMutationRequest } from "@tearleads/validators/request";
 import { CONTAINER_MUTATION_ERROR_CODES } from "@tearleads/validators/response";
 import { authenticate } from "../../../../test/helpers/authenticate";
+import { withMetadataDocumentForCreate } from "../../../../test/helpers/containerCreateRequests";
 import { buildChildCreateRequest } from "../../../../test/helpers/containerMutationArtifactKit";
 import { bootstrapRoot } from "../../../../test/helpers/keyingWriterProjectionKit";
 import { registerUser } from "../../../../test/helpers/registerUser";
@@ -28,14 +29,25 @@ async function childCreate(
     "containerKeyEpochId",
     "keyEpochHash",
   ]);
-  const response = await routeApp.request("/containers", {
-    method: "POST",
-    headers: {
-      Authorization: `Bearer ${owner.token}`,
-      "Content-Type": "application/json",
-    },
-    body: JSON.stringify({ ...request, parentKekRef: cite(ref) }),
+  const payload = await withMetadataDocumentForCreate({
+    container: request,
+    parent: root.bundle,
+    signer: owner,
   });
+  const response = await routeApp.request(
+    "/containers/with-metadata-document",
+    {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${owner.token}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        ...payload,
+        container: { ...request, parentKekRef: cite(ref) },
+      }),
+    },
+  );
   return { body: await response.json(), status: response.status };
 }
 
