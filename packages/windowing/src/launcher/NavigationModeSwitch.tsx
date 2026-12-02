@@ -2,12 +2,8 @@ import {
   useWindowingIcons,
   type WindowingIcons,
 } from "../icons/WindowingIcons";
-import { useOptionalNavigationModeOverride } from "./NavigationModeOverrideProvider";
-import {
-  isWindowedLayoutEligible,
-  type NavigationMode,
-  readNavigationEnvironment,
-} from "./navigationMode";
+import type { NavigationMode } from "./navigationMode";
+import { useNavigationModeChooser } from "./useNavigationModeChooser";
 import "./NavigationModeSwitch.css";
 
 const OTHER_MODE = {
@@ -54,14 +50,9 @@ export function NavigationModeSwitch({
   className,
   mode,
 }: NavigationModeSwitchProps) {
-  const override = useOptionalNavigationModeOverride();
+  const choose = useNavigationModeChooser(mode, allowWindowed);
   const icons = useWindowingIcons();
-  if (
-    !override ||
-    (mode === "routed" &&
-      !allowWindowed &&
-      !isWindowedLayoutEligible(readNavigationEnvironment()))
-  ) {
+  if (!choose) {
     return null;
   }
 
@@ -75,7 +66,7 @@ export function NavigationModeSwitch({
       className={className ?? "navigation-mode-switch"}
       title={label}
       type="button"
-      onClick={() => override.setOverride(target)}
+      onClick={() => choose(target)}
     >
       <TargetIcon aria-hidden="true" focusable="false" size={20} />
     </button>

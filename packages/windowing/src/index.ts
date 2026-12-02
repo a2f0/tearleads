@@ -111,6 +111,7 @@ export {
   useMiniAppWindowRouteSegments,
 } from "./launcher/MiniAppRouteSegmentsContext";
 export { type MiniAppBoundary, MiniAppWindow } from "./launcher/MiniAppWindow";
+export { NavigationModeChoices } from "./launcher/NavigationModeChoices";
 export {
   NavigationModeOverrideProvider,
   useNavigationModeOverride,

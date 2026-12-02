@@ -168,7 +168,10 @@ first, while that choice suits the screen; then a host's `forcedMode`; then
 `preferredMode`, which defaults to `routed`. It follows the screen as it
 resizes; pass `followScreen: false` to read the screen once, at mount.
 `NavigationModeSwitch`, for a taskbar's corner, records that choice: given the
-layout showing it, it offers the other ("Switch to iPad / mobile layout"). Windowed
+layout showing it, it offers the other ("Switch to iPad / mobile layout").
+`NavigationModeChoices`, for a settings page, records the same choice from a
+"Layout" group of radio buttons (Windowed, iPad / mobile) with the layout
+showing checked, and appears wherever the switch does. Windowed
 applies only where windows suit the screen: at least 1024px wide, with a fine
 pointer, and not an iPad. Pass the mode to
 `useNavigationModeDocumentAttribute`, which stamps

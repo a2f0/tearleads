@@ -41,8 +41,10 @@ fails if the two drift.
 
 Switching shells never remounts the runtime-owning subtrees (see the comment in
 [`shell/layout/Layout.tsx`](../packages/app/src/shell/layout/Layout.tsx)). Users
-can also switch shells via the taskbar/footer control
-(`NavigationModeOverrideProvider`). The choice survives reloads; a saved
+can also switch shells via the taskbar/footer control or the Layout choice in
+Settings > General (Windowed or iPad / mobile); both record one choice with
+`NavigationModeOverrideProvider`, and neither appears in the native Capacitor
+app. The choice survives reloads; a saved
 windowed choice yields to routed mode on narrow or touch screens.
 
 ## Touch sizing keys off an attribute, not a media query
