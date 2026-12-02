@@ -1,6 +1,7 @@
 import { afterEach, expect, test } from "bun:test";
 import type { ContainerContentsStore } from "@tearleads/client-sdk";
 import { isCommitOrganizationGroupPolicyRequest } from "@tearleads/validators/request";
+import { isOrganizationReadModelResponse } from "@tearleads/validators/response";
 import {
   act,
   cleanup,
@@ -83,6 +84,52 @@ function isContainerOrDocumentRequest(url: string): boolean {
   return /^\/(?:containers|documents)(?:\/|$)/u.test(requestPath(url));
 }
 
+// The roster profile documents of the organization's members, as the
+// latest directory snapshot the peer read of it lists them.
+function readRosterProfileDocumentIds(input: {
+  organizationId: string;
+  peerAuthorization: string;
+}): string[] {
+  const readModelPath = `/organizations/${input.organizationId}/read-model`;
+  for (const request of listProxiedApiRequests().toReversed()) {
+    if (
+      request.authorization !== input.peerAuthorization ||
+      request.method !== "GET" ||
+      request.status !== 200 ||
+      requestPath(request.url) !== readModelPath
+    ) {
+      continue;
+    }
+    const readModel: unknown = JSON.parse(request.responseBody);
+    invariant(
+      isOrganizationReadModelResponse(readModel),
+      "Expected an organization read model.",
+    );
+    const directory = readModel.lanes.directory;
+    if (!directory) continue;
+    return directory.users.flatMap((user) =>
+      user.profileDocumentId ? [user.profileDocumentId] : [],
+    );
+  }
+  throw new Error("Peer did not read the founder organization's directory.");
+}
+
+// A completed pull of the document: on its own, or within a batch.
+function hasPeerPulledDocument(
+  peerAuthorization: string,
+  documentId: string,
+): boolean {
+  return listProxiedApiRequests().some(
+    (request) =>
+      request.authorization === peerAuthorization &&
+      request.method === "POST" &&
+      request.status === 200 &&
+      (requestPath(request.url) === `/documents/${documentId}/sync` ||
+        (requestPath(request.url) === "/documents/pulls/query" &&
+          (request.requestBody ?? "").includes(documentId))),
+  );
+}
+
 async function switchMountedOrgManagerToForeignOrganization(input: {
   founderOrganizationId: string;
   trees: Map<PaneSide, ContainerContentsStore>;
@@ -149,6 +196,23 @@ async function switchMountedOrgManagerToForeignOrganization(input: {
       );
     },
     "Peer did not hydrate the founder organization's provisioned Trash.",
+    POST_SHARE_SYNC_SETTLE_TIMEOUT_MS,
+  );
+  // Org Manager and background discovery each open the foreign roster's
+  // profiles after the roster loads. Under load the local database work
+  // before each first pull can outlast the quiet window below, which then
+  // lands the pulls in the mutation budget. Wait for both members' pulls.
+  const profileDocumentIds = readRosterProfileDocumentIds({
+    organizationId: input.founderOrganizationId,
+    peerAuthorization: input.peerAuthorization,
+  });
+  expect(profileDocumentIds).toHaveLength(2);
+  await waitForCondition(
+    () =>
+      profileDocumentIds.every((documentId) =>
+        hasPeerPulledDocument(input.peerAuthorization, documentId),
+      ),
+    "Peer did not pull the founder organization's roster profiles.",
     POST_SHARE_SYNC_SETTLE_TIMEOUT_MS,
   );
   let settled = false;
