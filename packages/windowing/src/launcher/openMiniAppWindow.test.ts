@@ -135,6 +135,12 @@ test("the host's placement wins over the request and the app's size", () => {
   ]);
 });
 
+test("a placement opens the window maximized", () => {
+  const { created } = open({ placement: { maximized: true } });
+  expect(created[0]?.options).toMatchObject({ maximized: true });
+  expect(open({}).created[0]?.options?.maximized).toBeUndefined();
+});
+
 test("a placement that leaves fields out keeps the request's position and the app's size", () => {
   const { created } = open({
     placement: {},

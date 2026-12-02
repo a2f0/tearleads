@@ -289,3 +289,17 @@ test("a surface that shrinks during a still drag relays the window out on releas
     observers.restore();
   }
 });
+
+test("a window opened maximized lays out when the user restores it", () => {
+  const { view, windowRoot } = renderDesktop({ maximized: true });
+  stubLayout(windowRoot, { offsetHeight: 100, offsetWidth: 200 });
+
+  expect(windowRoot.className).toBe("window window--maximized");
+  expect(committedGeometry(view).position).toBeUndefined();
+
+  fireEvent.click(view.getByRole("button", { name: "Toggle maximize" }));
+
+  expect(windowRoot.className).toBe("window");
+  expect(committedGeometry(view).position).toEqual({ x: 0, y: 0 });
+  expect(windowRoot.style.left).toBe("0px");
+});

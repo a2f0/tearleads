@@ -27,6 +27,11 @@ export interface MiniAppWindowPlacement {
    */
   fitToContent?: boolean | undefined;
   /**
+   * Open the window maximized. Restoring it lays the window out at its
+   * position and size.
+   */
+  maximized?: boolean | undefined;
+  /**
    * Where the window opens, in viewport pixels like a request's `position`.
    * Defaults to the request's position.
    */
@@ -95,6 +100,7 @@ export function openMiniAppWindow({
       initialShowSidebar: app.initialShowSidebar,
       initialShowStatusBar: app.initialShowStatusBar,
       ...(placement.fitToContent ? { fitToContent: true } : {}),
+      ...(placement.maximized ? { maximized: true } : {}),
       ...(pathSegments ? { pathSegments } : {}),
       ...(size ? { size } : {}),
     },

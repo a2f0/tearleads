@@ -12,6 +12,12 @@ const COARSE_POINTER_QUERY = "(pointer: coarse)";
 
 interface UseNavigationModeInput {
   /**
+   * Whether the mode follows the screen as it resizes and its pointer as it
+   * changes. Defaults to true. False reads the screen once, at mount, so a
+   * resize never switches the layout; the user's `override` still does.
+   */
+  followScreen?: boolean | undefined;
+  /**
    * A host's fixed layout. It wins over `preferredMode`, and yields only to
    * the user's `override`.
    */
@@ -27,11 +33,12 @@ interface UseNavigationModeInput {
 
 /**
  * The launcher's current navigation mode, following the screen as it resizes
- * and the pointer as it changes. A manual choice wins over the host mode while
- * windowed remains eligible: narrow and touch screens route even when a
- * desktop windowed choice is saved.
+ * and the pointer as it changes unless `followScreen` is false. A manual choice
+ * wins over the host mode while windowed remains eligible: narrow and touch
+ * screens route even when a desktop windowed choice is saved.
  */
 export function useNavigationMode({
+  followScreen = true,
   forcedMode,
   override,
   preferredMode,
@@ -41,6 +48,9 @@ export function useNavigationMode({
   );
 
   useEffect(() => {
+    if (!followScreen) {
+      return;
+    }
     const narrowQuery = window.matchMedia(WINDOWED_LAYOUT_NARROW_QUERY);
     const pointerQuery = window.matchMedia(COARSE_POINTER_QUERY);
     const updateEnvironment = () => setEnvironment(readNavigationEnvironment());
@@ -51,7 +61,7 @@ export function useNavigationMode({
       narrowQuery.removeEventListener("change", updateEnvironment);
       pointerQuery.removeEventListener("change", updateEnvironment);
     };
-  }, []);
+  }, [followScreen]);
 
   const availableOverride =
     override === "windowed" && !isWindowedLayoutEligible(environment)

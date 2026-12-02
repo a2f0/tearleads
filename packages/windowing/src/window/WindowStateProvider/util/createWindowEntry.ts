@@ -24,7 +24,7 @@ export function createWindowEntry(
     ...(options.position ? { position: { ...options.position } } : {}),
     ...(options.size ? { size: { ...options.size } } : {}),
     ...(options.fitToContent ? { fitToContent: true } : {}),
-    maximized: false,
+    maximized: options.maximized === true,
     minimized: false,
     zIndex,
     ...(component ? { component } : {}),
