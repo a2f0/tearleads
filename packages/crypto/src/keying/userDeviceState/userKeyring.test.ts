@@ -16,6 +16,7 @@ import {
 import {
   recoverUserKeyEpochSecrets,
   type VerifiedUserDeviceStateBundle,
+  verifyUserDeviceHeadArtifacts,
   verifyUserDeviceStateBundle,
 } from "./userDeviceStateBundle";
 import { USER_KEYRING_SEAL_SUITE } from "./userDeviceStateTypes";
@@ -325,4 +326,44 @@ test("a device recovers exactly the key epochs its chain records", async () => {
   });
   if (!forged.ok) throw forged.error;
   expect(await refusalCodeOf(recover(forged.value))).toBe("hash_mismatch");
+});
+
+test("a served head's artifacts are checked against the verified chain", async () => {
+  const { chain, previous, rotated } = await createRotatedUserDeviceChain();
+  const genesis = chain.bundles[0];
+  if (!genesis) throw new Error("missing genesis");
+  const check = (keyEnvelopes: unknown, sealedUserKeyring: unknown) =>
+    verifyUserDeviceHeadArtifacts({
+      progress: rotated.progress,
+      keyEnvelopes,
+      sealedUserKeyring,
+    });
+
+  const accepted = await check(rotated.keyEnvelopes, rotated.sealedUserKeyring);
+  if (!accepted.ok) throw accepted.error;
+  expect(
+    await recoverUserKeyEpochSecrets({
+      verified: accepted.value,
+      deviceId: null,
+      secretKey: chain.root.rootRecoveryKeyPair.secretKey,
+    }),
+  ).toEqual(chain.secrets);
+  // Envelopes of an earlier state, a missing keyring, and a keyring where the
+  // head commits to none.
+  expectVerificationError(
+    await check(genesis.keyEnvelopes, rotated.sealedUserKeyring),
+    "hash_mismatch",
+  );
+  expectVerificationError(
+    await check(rotated.keyEnvelopes, null),
+    "missing_dependency",
+  );
+  expectVerificationError(
+    await verifyUserDeviceHeadArtifacts({
+      progress: previous,
+      keyEnvelopes: genesis.keyEnvelopes,
+      sealedUserKeyring: rotated.sealedUserKeyring,
+    }),
+    "missing_dependency",
+  );
 });

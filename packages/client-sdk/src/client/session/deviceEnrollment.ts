@@ -5,10 +5,10 @@ import {
   createUserKeyEpochSecret,
   type EncapsulationKeyPair,
   generateUserDeviceKeys,
+  KeyingVerificationError,
   recoverUserKeyEpochSecrets,
   type SigningKeyPair,
   type UserDeviceChainProgress,
-  type UserDeviceStateBundle,
   type UserDeviceStateLink,
   type UserRootIdentity,
   userDeviceStateCheckpoint,
@@ -17,6 +17,7 @@ import {
 } from "@tearleads/crypto";
 import type { ExecSql } from "../../data/sqlite/sqlSchema";
 import {
+  eraseRemovedUserDeviceEnrollment,
   loadUserDeviceEnrollment,
   saveUserDeviceEnrollment,
   type UserDeviceEnrollment,
@@ -33,8 +34,13 @@ import {
  * today, and a later stage of #3503 replaces that with pairing.
  *
  * Nothing consults the chain yet, so a failed enrollment costs nothing but the
- * next login's retry. An install the chain has removed is not enrolled again:
- * that would undo a revocation.
+ * next login's retry. An install the chain has removed erases what it held and
+ * is not enrolled again: that would undo a revocation.
+ *
+ * A sign-in waits for enrollment, which a normal sign-in pays for with two
+ * reads. Later stages sign in with the device key, so enrollment has to be
+ * settled before the session is used; the read is bounded and every failure
+ * ends as an outcome the sign-in ignores.
  */
 type DeviceEnrollmentApi = Pick<
   ApiClient,
@@ -62,25 +68,43 @@ export type DeviceEnrollmentOutcome =
 
 /** Commits lost to another install are re-read and retried this many times. */
 const MAX_ATTEMPTS = 3;
+/** A chain is at most 8192 states, served 64 to a page. */
+const MAX_CHAIN_PAGES = 256;
 const SUPERSEDED = { status: "superseded" } as const;
 
 class Unavailable extends Error {}
 
+type Step =
+  | { readonly kind: "done"; readonly outcome: DeviceEnrollmentOutcome }
+  | { readonly kind: "retry"; readonly pending: UserDeviceEnrollment };
+
+/**
+ * Reads the whole chain and verifies it. Each page must continue exactly
+ * where the last one stopped, so a server cannot keep a sign-in reading.
+ */
 async function readChain(
   input: DeviceEnrollmentInput,
   identity: UserRootIdentity,
 ): Promise<UserDeviceChainProgress | null> {
   const links: UserDeviceStateLink[] = [];
-  for (;;) {
+  for (let pages = 0; ; pages += 1) {
     const page = await input.api.getUserDeviceChainResult(
       input.userId,
-      links.at(-1)?.state.version ?? 0,
+      links.length,
     );
     if (!page.ok) throw new Unavailable(page.message);
-    links.push(...page.data.links);
     const { head } = page.data;
-    if (!head || page.data.links.length === 0) break;
-    if ((links.at(-1)?.state.version ?? 0) >= head.version) break;
+    if (!head) break;
+    page.data.links.forEach((link, index) => {
+      if (link.state.version !== links.length + index + 1) {
+        throw new Unavailable("the served device chain page is out of order");
+      }
+    });
+    links.push(...page.data.links);
+    if (links.length >= head.version) break;
+    if (page.data.links.length === 0 || pages >= MAX_CHAIN_PAGES) {
+      throw new Unavailable("the served device chain does not reach its head");
+    }
   }
   if (links.length === 0) return null;
   const verified = await verifyUserDeviceChain({ identity, links });
@@ -88,7 +112,7 @@ async function readChain(
   return verified.value;
 }
 
-/** The head with its envelopes and keyring, verified as one bundle. */
+/** The head's envelopes and keyring, checked against the verified chain. */
 async function readVerifiedHead(
   input: DeviceEnrollmentInput,
   progress: UserDeviceChainProgress,
@@ -96,7 +120,9 @@ async function readVerifiedHead(
   const keys = await input.api.getUserDeviceKeysResult();
   if (!keys.ok) throw new Unavailable(keys.message);
   // The chain moved between the two reads: read it again.
-  if (keys.data.head.stateHash !== progress.stateHashes.at(-1)) return null;
+  if (keys.data.head.stateHash !== progress.stateHashes.at(-1)) {
+    throw new Unavailable("the device chain changed while it was being read");
+  }
   const verified = await verifyUserDeviceHeadArtifacts({
     progress,
     keyEnvelopes: keys.data.keyEnvelopes,
@@ -106,98 +132,148 @@ async function readVerifiedHead(
   return verified.value;
 }
 
-async function commit(
-  input: DeviceEnrollmentInput,
-  bundle: UserDeviceStateBundle,
-): Promise<"committed" | "conflict"> {
-  const result = await input.api.commitUserDeviceStateResult(bundle);
-  if (result.ok) return "committed";
-  if (result.status === 409) return "conflict";
-  throw new Unavailable(result.message);
+interface Enrolling {
+  readonly input: DeviceEnrollmentInput;
+  readonly identity: UserRootIdentity;
+  readonly scope: {
+    readonly identityTrustDomain: string;
+    readonly userId: string;
+  };
+}
+
+function save(context: Enrolling, enrollment: UserDeviceEnrollment) {
+  const { input } = context;
+  return saveUserDeviceEnrollment(
+    input.execSql,
+    context.scope,
+    enrollment,
+    () => {
+      if (!input.isCurrent()) throw new Unavailable("the sign-in ended");
+    },
+  );
+}
+
+/** The chain names this install: unwrap every key epoch with its own key. */
+async function confirm(
+  context: Enrolling,
+  stored: UserDeviceEnrollment,
+  progress: UserDeviceChainProgress,
+): Promise<Step> {
+  const head = await readVerifiedHead(context.input, progress);
+  await save(context, {
+    ...stored,
+    status: "enrolled",
+    keyEpochSecrets: await recoverUserKeyEpochSecrets({
+      verified: head,
+      deviceId: stored.deviceId,
+      secretKey: stored.encapsulationKeyPair.secretKey,
+    }),
+    checkpoint: userDeviceStateCheckpoint(progress),
+  });
+  return {
+    kind: "done",
+    outcome: { status: "enrolled", deviceId: stored.deviceId },
+  };
+}
+
+/**
+ * The chain does not name this install: the root identity adds it. The device
+ * keys are stored as pending before the state is sent, so a sign-in that ends
+ * between the two never leaves the chain naming keys nobody holds; the next
+ * sign-in finds the pending keys and either confirms or sends them again.
+ */
+async function add(
+  context: Enrolling,
+  stored: UserDeviceEnrollment | null,
+  progress: UserDeviceChainProgress | null,
+): Promise<Step> {
+  const { identity, input } = context;
+  const keyEpochSecrets = progress
+    ? await recoverUserKeyEpochSecrets({
+        verified: await readVerifiedHead(input, progress),
+        deviceId: null,
+        secretKey: input.rootRecoveryKeyPair.secretKey,
+      })
+    : (stored?.keyEpochSecrets ?? [createUserKeyEpochSecret()]);
+  const pending: UserDeviceEnrollment = {
+    ...(stored ?? generateUserDeviceKeys()),
+    status: "pending",
+    keyEpochSecrets,
+    checkpoint: progress ? userDeviceStateCheckpoint(progress) : null,
+  };
+  await save(context, pending);
+  const authored = await authorUserDeviceState({
+    identity,
+    progress,
+    addDevices: [
+      {
+        deviceId: pending.deviceId,
+        signingPublicKey: pending.signingKeyPair.signingPublicKey,
+        encapsulationPublicKey: pending.encapsulationKeyPair.publicKey,
+        label: null,
+      },
+    ],
+    removeDeviceIds: [],
+    keyEpochSecrets,
+    signer: {
+      kind: "root",
+      signingPrivateKey: input.rootSigningKeyPair.signingPrivateKey,
+    },
+    signedAt: new Date().toISOString(),
+  });
+  if (!input.isCurrent()) return { kind: "done", outcome: SUPERSEDED };
+  const result = await input.api.commitUserDeviceStateResult(authored.bundle);
+  if (!result.ok) {
+    if (result.status === 409) return { kind: "retry", pending };
+    throw new Unavailable(result.message);
+  }
+  await save(context, {
+    ...pending,
+    status: "enrolled",
+    checkpoint: userDeviceStateCheckpoint(authored.progress),
+  });
+  return {
+    kind: "done",
+    outcome: { status: "enrolled", deviceId: pending.deviceId },
+  };
 }
 
 async function attempt(
-  input: DeviceEnrollmentInput,
-  identity: UserRootIdentity,
+  context: Enrolling,
   stored: UserDeviceEnrollment | null,
-): Promise<UserDeviceEnrollment | DeviceEnrollmentOutcome | "retry"> {
-  const progress = await readChain(input, identity);
-  const rootSigner = {
-    kind: "root",
-    signingPrivateKey: input.rootSigningKeyPair.signingPrivateKey,
-  } as const;
-  const authoring = {
-    identity,
-    removeDeviceIds: [],
-    signer: rootSigner,
-    signedAt: new Date().toISOString(),
-  };
-  if (!progress) {
-    // A chain this install has a checkpoint for cannot have vanished.
-    if (stored) {
-      throw new Error("The server no longer serves this user's device chain");
-    }
-    const device = generateUserDeviceKeys();
-    const keyEpochSecrets = [createUserKeyEpochSecret()];
-    const authored = await authorUserDeviceState({
-      ...authoring,
-      progress: null,
-      addDevices: [{ ...deviceKeys(device), label: null }],
-      keyEpochSecrets,
-    });
-    if ((await commit(input, authored.bundle)) === "conflict") return "retry";
-    return {
-      ...device,
-      keyEpochSecrets,
-      checkpoint: userDeviceStateCheckpoint(authored.progress),
-    };
-  }
-  assertUserDeviceChainExtendsCheckpoint(progress, stored?.checkpoint ?? null);
-  const head = await readVerifiedHead(input, progress);
-  if (!head) return "retry";
-  if (stored) {
-    const active = progress.head.devices.some(
-      (device) => device.deviceId === stored.deviceId,
+): Promise<Step> {
+  const progress = await readChain(context.input, context.identity);
+  if (progress) {
+    assertUserDeviceChainExtendsCheckpoint(
+      progress,
+      stored?.checkpoint ?? null,
     );
-    if (!active) return { status: "removed", deviceId: stored.deviceId };
+  } else if (stored?.checkpoint) {
+    // A chain this install has verified cannot have vanished.
+    throw new KeyingVerificationError(
+      "rollback",
+      "The server no longer serves this user's device chain",
+    );
+  }
+  const known = progress?.devices.find(
+    (device) => device.deviceId === stored?.deviceId,
+  );
+  if (stored && known?.removedVersion === null && progress) {
+    return confirm(context, stored, progress);
+  }
+  // Named once and no longer: removed. Erasing what the install held is the
+  // point of a removal, and the marker keeps it from enrolling again.
+  if (stored && (known || stored.status === "enrolled")) {
+    await eraseRemovedUserDeviceEnrollment(
+      context.input.execSql,
+      context.scope,
+    );
     return {
-      ...stored,
-      keyEpochSecrets: await recoverUserKeyEpochSecrets({
-        verified: head,
-        deviceId: stored.deviceId,
-        secretKey: stored.encapsulationKeyPair.secretKey,
-      }),
-      checkpoint: userDeviceStateCheckpoint(progress),
+      kind: "done",
+      outcome: { status: "removed", deviceId: stored.deviceId },
     };
   }
-  // A new install of a user who already has a chain: the root identity reads
-  // the key epochs through its recovery key and adds this install's keys.
-  const keyEpochSecrets = await recoverUserKeyEpochSecrets({
-    verified: head,
-    deviceId: null,
-    secretKey: input.rootRecoveryKeyPair.secretKey,
-  });
-  const device = generateUserDeviceKeys();
-  const authored = await authorUserDeviceState({
-    ...authoring,
-    progress,
-    addDevices: [{ ...deviceKeys(device), label: null }],
-    keyEpochSecrets,
-  });
-  if ((await commit(input, authored.bundle)) === "conflict") return "retry";
-  return {
-    ...device,
-    keyEpochSecrets,
-    checkpoint: userDeviceStateCheckpoint(authored.progress),
-  };
-}
-
-function deviceKeys(device: ReturnType<typeof generateUserDeviceKeys>) {
-  return {
-    deviceId: device.deviceId,
-    signingPublicKey: device.signingKeyPair.signingPublicKey,
-    encapsulationPublicKey: device.encapsulationKeyPair.publicKey,
-  };
+  return add(context, stored, progress);
 }
 
 /**
@@ -212,23 +288,25 @@ export async function enrollUserDevice(
     identityTrustDomain: input.identityTrustDomain,
     userId: input.userId,
   };
-  const identity: UserRootIdentity = {
-    userId: input.userId,
-    rootSigningPublicKey: input.rootSigningKeyPair.signingPublicKey,
-    rootRecoveryPublicKey: input.rootRecoveryKeyPair.publicKey,
+  const context: Enrolling = {
+    input,
+    scope,
+    identity: {
+      userId: input.userId,
+      rootSigningPublicKey: input.rootSigningKeyPair.signingPublicKey,
+      rootRecoveryPublicKey: input.rootRecoveryKeyPair.publicKey,
+    },
   };
   try {
-    const stored = await loadUserDeviceEnrollment(input.execSql, scope);
+    let stored = await loadUserDeviceEnrollment(input.execSql, scope);
+    if (stored?.status === "removed") {
+      return { status: "removed", deviceId: stored.deviceId };
+    }
     for (let tries = 0; tries < MAX_ATTEMPTS; tries += 1) {
       if (!input.isCurrent()) return SUPERSEDED;
-      const result = await attempt(input, identity, stored);
-      if (result === "retry") continue;
-      if ("status" in result) return result;
-      if (!input.isCurrent()) return SUPERSEDED;
-      await saveUserDeviceEnrollment(input.execSql, scope, result, () => {
-        if (!input.isCurrent()) throw new Unavailable("sign-in ended");
-      });
-      return { status: "enrolled", deviceId: result.deviceId };
+      const step = await attempt(context, stored);
+      if (step.kind === "done") return step.outcome;
+      stored = step.pending;
     }
     return { status: "unavailable", reason: "the chain kept changing" };
   } catch (error) {

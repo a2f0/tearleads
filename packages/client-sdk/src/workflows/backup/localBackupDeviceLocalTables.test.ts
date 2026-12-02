@@ -21,6 +21,7 @@ async function enroll(execSql: ExecSql, deviceId: string) {
     execSql,
     scope,
     {
+      status: "enrolled",
       deviceId,
       signingKeyPair: generateSigningSeedAndKeyPair(),
       encapsulationKeyPair: generateKemSeedAndKeyPair(),
@@ -71,25 +72,42 @@ test("a restore keeps this install's device keys and takes none from a backup", 
       (await loadUserDeviceEnrollment(target.execSql, scope))?.deviceId,
     ).toBe(mine);
 
-    // A backup that names the table, as a tampered or foreign file could, is
-    // refused or ignored; either way the live enrollment is untouched.
-    const [definition] = await target.execSql(
-      "SELECT sql AS ddl FROM sqlite_master WHERE name = 'user_device_enrollments'",
-    );
-    const { ddl } = definition ?? {};
-    await restoreBackupDatabase({
-      execSql: target.execSql,
-      indexes: backup.indexes,
-      tables: [
-        ...backup.tables,
-        {
-          columns: ["device_id"],
-          name: "user_device_enrollments",
-          rows: [{ device_id: "attacker" }],
-          sql: String(ddl ?? ""),
-        },
-      ],
-    }).catch(() => undefined);
+    // A backup that names the table with a complete, valid row, as a file
+    // from another install or a tampered one could: the restore succeeds and
+    // takes nothing from it.
+    const other = await createTestExecSql("device-local-restore-other");
+    try {
+      await enroll(other.execSql, crypto.randomUUID());
+      const [definition] = await other.execSql(
+        "SELECT sql AS ddl FROM sqlite_master WHERE name = 'user_device_enrollments'",
+      );
+      const { ddl } = definition ?? {};
+      const [stored] = await other.execSql(
+        "SELECT * FROM user_device_enrollments",
+      );
+      if (!stored) throw new Error("missing enrollment row");
+      const row = Object.fromEntries(
+        Object.entries(stored).map(([column, value]) => [
+          column,
+          typeof value === "string" || typeof value === "number" ? value : null,
+        ]),
+      );
+      await restoreBackupDatabase({
+        execSql: target.execSql,
+        indexes: backup.indexes,
+        tables: [
+          ...backup.tables,
+          {
+            columns: Object.keys(row),
+            name: "user_device_enrollments",
+            rows: [row],
+            sql: String(ddl ?? ""),
+          },
+        ],
+      });
+    } finally {
+      other.close();
+    }
     expect(
       (await loadUserDeviceEnrollment(target.execSql, scope))?.deviceId,
     ).toBe(mine);

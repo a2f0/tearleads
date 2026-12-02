@@ -23,6 +23,13 @@ export const userDeviceEnrollments = sqliteTable(
   {
     identityTrustDomain: text("identity_trust_domain").notNull(),
     userId: text("user_id").notNull(),
+    /**
+     * `pending` while the state that names this device may not have reached
+     * the server, `enrolled` once the chain names it, and `removed` once the
+     * chain no longer does. A removed row stays as a marker with its secrets
+     * erased: deleting it would let the next sign-in enroll the install again.
+     */
+    status: text("status").notNull(),
     deviceId: text("device_id").notNull(),
     signingPublicKey: text("signing_public_key").notNull(),
     signingPrivateKey: text("signing_private_key").notNull(),

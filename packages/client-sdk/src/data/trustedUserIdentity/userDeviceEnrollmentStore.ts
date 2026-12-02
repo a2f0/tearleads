@@ -17,15 +17,21 @@ import {
   runSerializedSqlMutation,
 } from "../sqlite/sqlSchema";
 
+export type UserDeviceEnrollmentStatus = "enrolled" | "pending" | "removed";
+
 /** This install's device keys and what it has unwrapped with them. */
 export interface UserDeviceEnrollment {
+  readonly status: UserDeviceEnrollmentStatus;
   readonly deviceId: string;
   readonly signingKeyPair: SigningKeyPair;
   readonly encapsulationKeyPair: EncapsulationKeyPair;
   /** Every key epoch's secret, oldest first. */
   readonly keyEpochSecrets: readonly Uint8Array[];
-  /** The last state of the user's own chain this device verified. */
-  readonly checkpoint: UserDeviceStateCheckpoint;
+  /**
+   * The last state of the user's own chain this device verified, or null for
+   * a pending enrollment made before the user had a chain.
+   */
+  readonly checkpoint: UserDeviceStateCheckpoint | null;
 }
 
 interface EnrollmentScope {
@@ -63,7 +69,15 @@ export async function loadUserDeviceEnrollment(
     )
     .limit(1);
   if (!row) return null;
+  if (
+    row.status !== "enrolled" &&
+    row.status !== "pending" &&
+    row.status !== "removed"
+  ) {
+    throw new Error("Stored device enrollment is unreadable");
+  }
   return {
+    status: row.status,
     deviceId: row.deviceId,
     signingKeyPair: {
       signingPublicKey: base64ToBytes(row.signingPublicKey),
@@ -74,11 +88,14 @@ export async function loadUserDeviceEnrollment(
       secretKey: base64ToBytes(row.encapsulationSecretKey),
     },
     keyEpochSecrets: readSecrets(row.keyEpochSecrets),
-    checkpoint: {
-      userId: scope.userId,
-      version: row.chainVersion,
-      stateHash: row.chainStateHash,
-    },
+    checkpoint:
+      row.chainVersion === 0
+        ? null
+        : {
+            userId: scope.userId,
+            version: row.chainVersion,
+            stateHash: row.chainStateHash,
+          },
   };
 }
 
@@ -96,6 +113,7 @@ export async function saveUserDeviceEnrollment(
   const values = {
     identityTrustDomain: scope.identityTrustDomain,
     userId: scope.userId,
+    status: enrollment.status,
     deviceId: enrollment.deviceId,
     signingPublicKey: bytesToBase64(enrollment.signingKeyPair.signingPublicKey),
     signingPrivateKey: bytesToBase64(
@@ -110,8 +128,8 @@ export async function saveUserDeviceEnrollment(
     keyEpochSecrets: JSON.stringify(
       enrollment.keyEpochSecrets.map((secret) => bytesToBase64(secret)),
     ),
-    chainVersion: enrollment.checkpoint.version,
-    chainStateHash: enrollment.checkpoint.stateHash,
+    chainVersion: enrollment.checkpoint?.version ?? 0,
+    chainStateHash: enrollment.checkpoint?.stateHash ?? "",
     updatedAt: new Date().toISOString(),
   };
   await runSerializedSqlMutation(execSql, async (locked) => {
@@ -127,6 +145,7 @@ export async function saveUserDeviceEnrollment(
             userDeviceEnrollments.userId,
           ],
           set: {
+            status: excludedValue(userDeviceEnrollments.status),
             deviceId: excludedValue(userDeviceEnrollments.deviceId),
             signingPublicKey: excludedValue(
               userDeviceEnrollments.signingPublicKey,
@@ -150,5 +169,38 @@ export async function saveUserDeviceEnrollment(
         })
         .run();
     });
+  });
+}
+
+/**
+ * Records that the chain no longer names this install and erases what the
+ * install held: its private keys and every key epoch secret. The row stays,
+ * so a later sign-in does not mistake a removed install for a new one.
+ */
+export async function eraseRemovedUserDeviceEnrollment(
+  execSql: ExecSql,
+  scope: EnrollmentScope,
+): Promise<void> {
+  await runSerializedSqlMutation(execSql, async (locked) => {
+    await ensureSqlTables(locked, userDeviceEnrollmentTables);
+    await getClientSQLitePersistenceRuntime(locked)
+      .db.update(userDeviceEnrollments)
+      .set({
+        status: "removed",
+        signingPrivateKey: "",
+        encapsulationSecretKey: "",
+        keyEpochSecrets: "[]",
+        updatedAt: new Date().toISOString(),
+      })
+      .where(
+        and(
+          eq(
+            userDeviceEnrollments.identityTrustDomain,
+            scope.identityTrustDomain,
+          ),
+          eq(userDeviceEnrollments.userId, scope.userId),
+        ),
+      )
+      .run();
   });
 }

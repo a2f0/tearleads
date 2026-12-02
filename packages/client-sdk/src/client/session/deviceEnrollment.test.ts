@@ -1,5 +1,7 @@
 import { expect, test } from "bun:test";
 import {
+  authorUserDeviceState,
+  createUserKeyEpochSecret,
   generateKemSeedAndKeyPair,
   generateSigningSeedAndKeyPair,
   KeyingVerificationError,
@@ -100,11 +102,12 @@ async function createUser() {
   const rootSigningKeyPair = generateSigningSeedAndKeyPair();
   const rootRecoveryKeyPair = generateKemSeedAndKeyPair();
   const userId = crypto.randomUUID();
-  const server = new ChainServer({
+  const identity: UserRootIdentity = {
     userId,
     rootSigningPublicKey: rootSigningKeyPair.signingPublicKey,
     rootRecoveryPublicKey: rootRecoveryKeyPair.publicKey,
-  });
+  };
+  const server = new ChainServer(identity);
   const installs: (() => void)[] = [];
   const install = async (name: string) => {
     const { close, execSql } = await createTestExecSql(`devices-${name}`);
@@ -126,6 +129,7 @@ async function createUser() {
     };
   };
   return {
+    identity,
     server,
     install,
     close: () => {
@@ -231,20 +235,133 @@ test("an unreachable server defers enrollment without an error", async () => {
   }
 });
 
-test("a sign-in that ended stores nothing", async () => {
+test("a sign-in that ends before the commit keeps its keys for the next", async () => {
   const user = await createUser();
   try {
     const laptop = await user.install("ended");
-    let current = true;
-    user.server.beforeNextCommit = async () => {
-      current = false;
-    };
+    // The sign-in is current when enrollment starts and when the device keys
+    // are stored, and has ended by the check just before the commit.
+    let checks = 0;
     const outcome = await enrollUserDevice({
       ...laptop.input,
-      isCurrent: () => current,
+      isCurrent: () => {
+        checks += 1;
+        return checks <= 2;
+      },
     });
+    const pending = await laptop.stored();
     expect(outcome).toEqual({ status: "superseded" });
-    expect(await laptop.stored()).toBeNull();
+    expect(pending).toMatchObject({ status: "pending", checkpoint: null });
+    expect(user.server.commits).toBe(0);
+
+    // The next sign-in sends the same keys: no second device, no orphan.
+    expect(await laptop.enroll()).toEqual({
+      status: "enrolled",
+      deviceId: pending?.deviceId ?? "",
+    });
+    expect(user.server.progress?.devices.map((d) => d.deviceId)).toEqual([
+      pending?.deviceId ?? "",
+    ]);
+    expect((await laptop.stored())?.status).toBe("enrolled");
+  } finally {
+    user.close();
+  }
+});
+
+test("a commit whose response is lost is confirmed, not repeated", async () => {
+  const user = await createUser();
+  try {
+    const laptop = await user.install("lost-response");
+    const first = await enrollUserDevice({
+      ...laptop.input,
+      api: {
+        ...user.server.api,
+        commitUserDeviceStateResult: async (bundle) => {
+          await user.server.api.commitUserDeviceStateResult(bundle);
+          return failure(503);
+        },
+      },
+    });
+    expect(first).toMatchObject({ status: "unavailable" });
+    expect((await laptop.stored())?.status).toBe("pending");
+
+    expect((await laptop.enroll()).status).toBe("enrolled");
+    expect(user.server.commits).toBe(1);
+    expect(user.server.progress?.devices).toHaveLength(1);
+  } finally {
+    user.close();
+  }
+});
+
+test("an install the chain removed erases its secrets and stays removed", async () => {
+  const user = await createUser();
+  try {
+    const laptop = await user.install("removed-a");
+    const phone = await user.install("removed-b");
+    await laptop.enroll();
+    await phone.enroll();
+    const removed = await phone.stored();
+    const progress = user.server.progress;
+    if (!removed || !progress) throw new Error("missing enrollment");
+    // The root removes the phone, which opens a new key epoch.
+    const secrets = (await laptop.stored())?.keyEpochSecrets ?? [];
+    const revocation = await authorUserDeviceState({
+      identity: user.identity,
+      progress,
+      addDevices: [],
+      removeDeviceIds: [removed.deviceId],
+      keyEpochSecrets: [...secrets, createUserKeyEpochSecret()],
+      signer: {
+        kind: "root",
+        signingPrivateKey: laptop.input.rootSigningKeyPair.signingPrivateKey,
+      },
+      signedAt: new Date().toISOString(),
+    });
+    await user.server.api.commitUserDeviceStateResult(revocation.bundle);
+
+    const outcome = { status: "removed", deviceId: removed.deviceId } as const;
+    expect(await phone.enroll()).toEqual(outcome);
+    const erased = await phone.stored();
+    expect(erased).toMatchObject({ status: "removed", keyEpochSecrets: [] });
+    expect(erased?.signingKeyPair.signingPrivateKey).toHaveLength(0);
+    expect(erased?.encapsulationKeyPair.secretKey).toHaveLength(0);
+    // Signing in again does not enroll the removed install afresh.
+    const commits = user.server.commits;
+    expect(await phone.enroll()).toEqual(outcome);
+    expect(user.server.commits).toBe(commits);
+    // The laptop follows the rotation.
+    await laptop.enroll();
+    expect((await laptop.stored())?.keyEpochSecrets).toHaveLength(2);
+  } finally {
+    user.close();
+  }
+});
+
+test("a server that never reaches its head cannot hold a sign-in", async () => {
+  const user = await createUser();
+  try {
+    const laptop = await user.install("stuck");
+    await laptop.enroll();
+    const stuck = (links: "none" | "repeated") =>
+      enrollUserDevice({
+        ...laptop.input,
+        api: {
+          ...user.server.api,
+          getUserDeviceChainResult: async (userId) => {
+            const page = await user.server.api.getUserDeviceChainResult(userId);
+            if (!page.ok || !page.data.head) return page;
+            return {
+              ok: true,
+              data: {
+                head: { ...page.data.head, version: 9 },
+                links: links === "none" ? [] : page.data.links,
+              },
+            };
+          },
+        },
+      });
+    expect(await stuck("none")).toMatchObject({ status: "unavailable" });
+    expect(await stuck("repeated")).toMatchObject({ status: "unavailable" });
   } finally {
     user.close();
   }
