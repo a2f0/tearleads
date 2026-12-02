@@ -324,11 +324,7 @@ export class DocumentPullBatchCoalescer {
       },
     );
     if (!batchResult.ok) {
-      if (
-        batchResult.kind === "shape" ||
-        batchResult.status === 404 ||
-        batchResult.status === 405
-      ) {
+      if (batchResult.kind === "shape") {
         await runBoundedFallbacks(chunk);
         return;
       }

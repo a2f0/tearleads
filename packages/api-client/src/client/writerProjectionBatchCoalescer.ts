@@ -259,12 +259,7 @@ export class WriterProjectionBatchCoalescer {
     isRetired: () => boolean,
     out: Map<string, DecodedContainerWriterProjectionBatchItem>,
   ): Promise<void> {
-    if (
-      !fallbackSingle ||
-      (result.kind !== "shape" &&
-        result.status !== 404 &&
-        result.status !== 405)
-    ) {
+    if (!fallbackSingle || result.kind !== "shape") {
       return;
     }
     await runBoundedConcurrency(
@@ -343,13 +338,8 @@ export class WriterProjectionBatchCoalescer {
       scope.current,
     );
     if (!batchResult.ok) {
-      // Rolling deploys (404/405 on the batch endpoint) and single-item shape
-      // faults fall back per entry so valid siblings isolate cleanly.
-      if (
-        batchResult.kind === "shape" ||
-        batchResult.status === 404 ||
-        batchResult.status === 405
-      ) {
+      // Single-item shape faults fall back per entry so valid siblings isolate cleanly.
+      if (batchResult.kind === "shape") {
         await Promise.all(
           chunk.map(async (entry) =>
             entry.resolve(

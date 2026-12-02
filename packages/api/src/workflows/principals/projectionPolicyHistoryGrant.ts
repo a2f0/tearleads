@@ -7,31 +7,13 @@ import {
 } from "node:crypto";
 import type { ReferencedPrincipalHead } from "@tearleads/crypto";
 import { MAX_WRITER_PROJECTION_BATCH_ITEMS } from "@tearleads/validators/request";
-import { ReferencedPrincipalStateResponseSchema } from "@tearleads/validators/response";
-import { z } from "zod";
 import { readConfiguredDocumentSyncCursorHmacKey } from "../../utils/serverSecrets";
 import { principalHistoryHead } from "./principalHistoryRecords";
 import { PrincipalPolicyError } from "./shared";
 
 const GRANT_DOMAIN = "tearleads.projection-policy-history.read-grant.v2";
-const LEGACY_V1_GRANT_DOMAIN =
-  "tearleads.projection-policy-history.read-grant.v1";
 const GRANT_FORMAT_VERSION = 2;
 const processKey = randomBytes(32);
-
-const LegacyV1GrantPayloadSchema = z.object({
-  version: z.literal(1),
-  organizationId: z.string().min(1),
-  objectKind: z.literal([
-    "container",
-    "document",
-    "document-purge",
-    "organization",
-  ]),
-  objectId: z.string().min(1),
-  userId: z.string(),
-  head: ReferencedPrincipalStateResponseSchema,
-});
 
 const UUID_HEX_REGEX =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/u;
@@ -328,61 +310,6 @@ function decodeGrantPayload(
   };
 }
 
-function legacyV1Signature(payload: string): Buffer {
-  const configured = readConfiguredDocumentSyncCursorHmacKey();
-  const key =
-    configured === null
-      ? Buffer.from(processKey)
-      : Buffer.from(
-          hkdfSync(
-            "sha256",
-            configured,
-            Buffer.alloc(0),
-            LEGACY_V1_GRANT_DOMAIN,
-            32,
-          ),
-        );
-  try {
-    return createHmac("sha256", key)
-      .update(LEGACY_V1_GRANT_DOMAIN)
-      .update("\0")
-      .update(payload)
-      .digest();
-  } finally {
-    key.fill(0);
-  }
-}
-
-function readLegacyV1Grant(
-  payload: string,
-  payloadBytes: Buffer,
-  supplied: Buffer,
-  userId: string,
-): ProjectionPolicyHistoryGrant {
-  const expected = legacyV1Signature(payload);
-  if (
-    supplied.length !== expected.length ||
-    !timingSafeEqual(supplied, expected)
-  ) {
-    throw reject();
-  }
-  let value: unknown;
-  try {
-    value = JSON.parse(payloadBytes.toString("utf8"));
-  } catch {
-    throw reject();
-  }
-  const parsed = LegacyV1GrantPayloadSchema.safeParse(value);
-  if (!parsed.success || parsed.data.userId !== userId) throw reject();
-  return {
-    organizationId: parsed.data.organizationId,
-    objectKind: parsed.data.objectKind,
-    objectId: parsed.data.objectId,
-    userId,
-    head: parsed.data.head,
-  };
-}
-
 /** Issue only after authorizing the object and checking its signed policy bindings. */
 export function issueProjectionPolicyHistoryGrant(
   input: ProjectionPolicyHistoryGrant,
@@ -412,13 +339,6 @@ export function readProjectionPolicyHistoryGrant(
   const payloadBytes = Buffer.from(payload, "base64url");
   if (payloadBytes.toString("base64url") !== payload) throw reject();
   const supplied = Buffer.from(encodedSignature, "base64url");
-  // Rolling-deploy bridge (#3499): accept v1 JSON tokens (0x7b === '{') held by
-  // clients paging history across the v2 deploy; remove after one release past
-  // v2 rollout once all active API instances issue v2 grants and in-flight v1
-  // projections have aged out.
-  if (payloadBytes[0] === 0x7b) {
-    return readLegacyV1Grant(payload, payloadBytes, supplied, userId);
-  }
   const expected = signature(payloadBytes, userId);
   if (
     supplied.length !== expected.length ||

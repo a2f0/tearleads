@@ -15,8 +15,7 @@
 # API and app Workers publish before it runs.
 #
 # Pass --skip-terraform when a caller already prepared storage, the database,
-# the edge hostnames, and the website and metrics domains; --skip-infra is its alias now
-# that no server exists.
+# the edge hostnames, and the website and metrics domains.
 
 set -euo pipefail
 
@@ -27,11 +26,10 @@ SKIP_TERRAFORM=false
 
 usage() {
   cat <<USAGE
-Usage: $(basename "$0") [--skip-terraform] [--skip-infra]
+Usage: $(basename "$0") [--skip-terraform]
 
 Options:
   --skip-terraform  Skip every Terraform apply (storage, database, edge, and website domains); Workers and assets still deploy.
-  --skip-infra      Alias of --skip-terraform.
   -h, --help        Show this help and exit.
 
 Configured Sentry source maps are handled by the API and app-web deploy steps.
@@ -41,7 +39,7 @@ USAGE
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
-    --skip-terraform | --skip-infra)
+    --skip-terraform)
       SKIP_TERRAFORM=true
       shift
       ;;

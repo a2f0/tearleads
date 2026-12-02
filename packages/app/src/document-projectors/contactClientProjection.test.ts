@@ -53,9 +53,9 @@ test("contactClientProjection saves birthday and loadProjectedContacts reads it"
   }
 });
 
-test("ensureSqlTables upgrades a legacy contact_projection lacking birthday", async () => {
+test("ensureSqlTables rejects an obsolete contact_projection lacking birthday", async () => {
   const { close, execSql } = await createTestExecSql(
-    "contact-client-projection-legacy",
+    "contact-client-projection-obsolete",
   );
   try {
     await ensureLocalSchemaMigrated(execSql);
@@ -73,24 +73,12 @@ test("ensureSqlTables upgrades a legacy contact_projection lacking birthday", as
         "updated_at" text NOT NULL
       )
     `);
-    await execSql(
-      `INSERT INTO contact_projection (local_id, container_id, first_name, last_name, updated_at)
-       VALUES ('legacy-1', 'contacts-container', 'Grace', 'Hopper', '2026-11-30T00:00:00.000Z')`,
-    );
 
-    const entries = await loadProjectedContacts(execSql, "contacts-container");
-    expect(entries).toEqual([
-      {
-        canWrite: true,
-        encapsulationPublicKey: null,
-        firstName: "Grace",
-        id: "legacy-1",
-        isSelf: false,
-        lastName: "Hopper",
-        nickname: "",
-        userId: null,
-      },
-    ]);
+    await expect(
+      ensureSqlTables(execSql, contactClientProjection.tables),
+    ).rejects.toThrow(
+      "Local database schema for contact_projection is obsolete; reset the local database before continuing",
+    );
   } finally {
     close();
   }

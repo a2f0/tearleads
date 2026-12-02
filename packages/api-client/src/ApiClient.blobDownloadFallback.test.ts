@@ -10,7 +10,7 @@ import { ApiClient } from "./ApiClient";
 const blobId = "22222222-2222-4222-8222-222222222222";
 const storageUrl = "https://storage.test/object?signature=secret";
 
-for (const failure of ["network", 403, 404, 500, "old-api"] as const) {
+for (const failure of ["network", 403, 404, 500] as const) {
   testApiClient(
     `falls back to an authenticated stream after ${failure}`,
     async () => {
@@ -28,8 +28,6 @@ for (const failure of ["network", 403, 404, 500, "old-api"] as const) {
       server.use(
         http.get(`${apiBaseUrl}/blobs/${blobId}/download`, () => {
           authorizations += 1;
-          if (failure === "old-api")
-            return HttpResponse.json({ error: "Not found" }, { status: 404 });
           return HttpResponse.json({
             blobId,
             byteLength: 5,
@@ -43,7 +41,7 @@ for (const failure of ["network", 403, 404, 500, "old-api"] as const) {
         }),
         http.get("https://storage.test/object", () => {
           downloads += 1;
-          return failure === "network" || failure === "old-api"
+          return failure === "network"
             ? HttpResponse.error()
             : new HttpResponse(null, { status: failure });
         }),
@@ -68,10 +66,38 @@ for (const failure of ["network", 403, 404, 500, "old-api"] as const) {
       );
       const attempts = failure === "network" || failure === 403 ? 2 : 1;
       expect(authorizations).toBe(attempts);
-      expect(downloads).toBe(failure === "old-api" ? 0 : attempts);
+      expect(downloads).toBe(attempts);
       expect(fallbacks).toBe(1);
       expect(errors).toEqual([]);
       expect(networkErrors).toBe(0);
     },
   );
 }
+
+testApiClient(
+  "returns null without falling back to /bytes when /download returns 404",
+  async () => {
+    let authorizations = 0;
+    let fallbacks = 0;
+    const errors: string[] = [];
+    const client = new ApiClient(apiBaseUrl);
+    client.setAuthToken("session-secret");
+    client.setOnError((message) => errors.push(message));
+    server.use(
+      http.get(`${apiBaseUrl}/blobs/${blobId}/download`, () => {
+        authorizations += 1;
+        return HttpResponse.json({ error: "Not found" }, { status: 404 });
+      }),
+      http.get(`${apiBaseUrl}/blobs/${blobId}/bytes`, () => {
+        fallbacks += 1;
+        return new HttpResponse("bytes");
+      }),
+    );
+
+    const result = await client.getBlobBytes(blobId);
+    expect(result).toBeNull();
+    expect(authorizations).toBe(1);
+    expect(fallbacks).toBe(0);
+    expect(errors).toHaveLength(1);
+  },
+);

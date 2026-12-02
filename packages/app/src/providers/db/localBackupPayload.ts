@@ -1,6 +1,9 @@
 export const BACKUP_PAYLOAD_FORMAT = "tearleads.local-backup.payload";
 /**
- * Current local schema. v17 requires identity-bundle commitments in every
+ * Current local schema. v18 requires `contact_projection.birthday` and omits
+ * the Epoch-4-retired projection tables (`birth_certificate_projection`,
+ * `credit_card_projection`, `driver_license_projection`, `passport_projection`).
+ * v17 requires identity-bundle commitments in every
  * persisted principal projection; obsolete caches and authored work require
  * an explicit reset, never an identity-pin/checkpoint migration.
  * v16 adds durable ordinary creation intents
@@ -17,7 +20,7 @@ export const BACKUP_PAYLOAD_FORMAT = "tearleads.local-backup.payload";
  * verified manifest bundle cache; v9 changed the organization read-model table
  * shapes.
  */
-export const BACKUP_FORMAT_VERSION = 17;
+export const BACKUP_FORMAT_VERSION = 18;
 
 export type BackupSqlValue = string | number | null;
 export type BackupSqlRow = Record<string, BackupSqlValue>;

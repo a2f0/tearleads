@@ -171,7 +171,7 @@ export function assertLocalSchemaMigrations() {}`,
 
     f.write(
       "packages/app/src/providers/db/localBackupPayload.ts",
-      `export const BACKUP_FORMAT_VERSION = 17;
+      `export const BACKUP_FORMAT_VERSION = 18;
 if (
   readProperty(
     payload,
@@ -188,11 +188,11 @@ if (
   ) !== BACKUP_FORMAT_VERSION
 ) { throw new Error("no"); }`,
     );
-    expect(checkResetHygiene(f.repo).backupFormatVersion).toBe(17);
+    expect(checkResetHygiene(f.repo).backupFormatVersion).toBe(18);
 
     f.write(
       "packages/app/src/providers/db/localBackupPayload.ts",
-      `export const BACKUP_FORMAT_VERSION = 17;
+      `export const BACKUP_FORMAT_VERSION = 18;
 const v = readProperty(payload, "version");
 if (v < BACKUP_FORMAT_VERSION) { convertLegacy(); }
 if (readProperty(payload, "version") !== BACKUP_FORMAT_VERSION) { throw new Error("no"); }`,

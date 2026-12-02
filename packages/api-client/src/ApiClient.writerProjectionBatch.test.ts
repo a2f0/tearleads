@@ -190,7 +190,7 @@ testApiClient(
 );
 
 testApiClient(
-  "queryContainerWriterProjections falls back per target to GET when the batch route returns 404",
+  "queryContainerWriterProjections falls back per target to GET on shape failure and does not fall back on 404",
   async () => {
     const c1 = containerFixture("container-fallback-1");
     const c2 = containerFixture("container-fallback-2");
@@ -198,7 +198,7 @@ testApiClient(
 
     server.use(
       http.post(`${apiBaseUrl}/containers/writer-projections/query`, () =>
-        HttpResponse.json({ error: "Not Found" }, { status: 404 }),
+        HttpResponse.json({ malformed: true }, { status: 200 }),
       ),
       http.get(
         `${apiBaseUrl}/containers/:containerId/writer-projection`,
@@ -226,6 +226,19 @@ testApiClient(
       containerId: c2.containerId,
       projection: c2,
     });
+
+    getIds.length = 0;
+    server.use(
+      http.post(`${apiBaseUrl}/containers/writer-projections/query`, () =>
+        HttpResponse.json({ error: "Not Found" }, { status: 404 }),
+      ),
+    );
+    const notFound = await client.queryContainerWriterProjections([
+      { id: "container-404-1" },
+      { id: "container-404-2" },
+    ]);
+    expect(notFound.size).toBe(0);
+    expect(getIds).toEqual([]);
   },
 );
 
@@ -420,7 +433,7 @@ testApiClient(
 );
 
 testApiClient(
-  "coalescer falls back per entry to singular GET on rolling-deploy 404 or single-item shape failure",
+  "coalescer falls back per entry to singular GET on single-item shape failure and surfaces 404 without fallback",
   async () => {
     const c1 = containerFixture("fallback-c-1");
     const c2 = containerFixture("fallback-c-2");
@@ -456,11 +469,11 @@ testApiClient(
         reportErrors: false,
       }),
     ]);
-    expect(r1).toEqual({ data: c1, ok: true });
-    expect(r2).toEqual({ data: c2, ok: true });
-    expect(getCount).toBe(2);
+    expect(r1).toMatchObject({ ok: false, status: 404 });
+    expect(r2).toMatchObject({ ok: false, status: 404 });
+    expect(getCount).toBe(0);
 
-    // Shape failure on batch isolates via singular GET fallback too.
+    // Shape failure on batch isolates via singular GET fallback.
     const c3 = containerFixture("fallback-c-3");
     const c4 = containerFixture("fallback-c-4");
     byId.set(c3.containerId, c3);
@@ -480,6 +493,6 @@ testApiClient(
     ]);
     expect(r3).toEqual({ data: c3, ok: true });
     expect(r4).toEqual({ data: c4, ok: true });
-    expect(getCount).toBe(4);
+    expect(getCount).toBe(2);
   },
 );

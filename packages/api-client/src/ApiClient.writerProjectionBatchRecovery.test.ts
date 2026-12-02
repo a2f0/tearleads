@@ -152,7 +152,7 @@ testApiClient(
 );
 
 testApiClient(
-  "document coalescer falls back per entry to singular GET on 404, 405, or shape failures",
+  "document coalescer falls back per entry to singular GET on shape failures and surfaces 405 without fallback",
   async () => {
     const c1 = containerFixture("doc-fb-c-1");
     const d1 = documentFixture("doc-fb-1", c1);
@@ -181,6 +181,23 @@ testApiClient(
     );
 
     const client = new ApiClient(apiBaseUrl);
+    const [m1, m2] = await Promise.all([
+      client.getDocumentWriterProjectionResult(d1.documentId, {
+        reportErrors: false,
+      }),
+      client.getDocumentWriterProjectionResult(d2.documentId, {
+        reportErrors: false,
+      }),
+    ]);
+    expect(m1).toMatchObject({ ok: false, status: 405 });
+    expect(m2).toMatchObject({ ok: false, status: 405 });
+    expect(getCalls).toBe(0);
+
+    server.use(
+      http.post(`${apiBaseUrl}/documents/writer-projections/query`, () =>
+        HttpResponse.json({ malformed: true }, { status: 200 }),
+      ),
+    );
     const [r1, r2] = await Promise.all([
       client.getDocumentWriterProjectionResult(d1.documentId, {
         reportErrors: false,
@@ -219,7 +236,7 @@ testApiClient(
           await new Promise((resolve) => setTimeout(resolve, 5));
           inFlightSlices -= 1;
           if (currentSlice === 2) {
-            return HttpResponse.json({ error: "Not Found" }, { status: 404 });
+            return HttpResponse.json({ malformed: true }, { status: 200 });
           }
           const body = (await request.json()) as { containerIds: string[] };
           const first = items[0];

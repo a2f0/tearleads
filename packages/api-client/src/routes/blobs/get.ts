@@ -7,7 +7,7 @@ import type { MultipartBlobPartUploadSource } from "@tearleads/validators/util";
 import type { BinaryResponseOperationTransport } from "../../binaryResponseOperationTransport";
 import { boundedMetadata } from "../../boundedMetadataResponse";
 import type { JsonOperationTransport } from "../../operationTransport";
-import type { RequestFailure, RequestResultOptions } from "../../types";
+import type { RequestResultOptions } from "../../types";
 import { blobDownloadBody } from "./blobDownloadBody";
 import { storageFetchOptions } from "./storageFetchOptions";
 
@@ -40,20 +40,6 @@ type BlobDownloadTransport = Pick<JsonOperationTransport, "requestResult"> &
   Pick<BinaryResponseOperationTransport, "requestBinaryResponse">;
 
 type DownloadFetch = (url: string, init: RequestInit) => Promise<Response>;
-
-/** A server without download descriptors (404) still streams the blob. */
-function descriptorFailureFallback(
-  transport: BlobDownloadTransport,
-  blobId: string,
-  failure: RequestFailure,
-  options: BlobDownloadOptions,
-): Promise<BlobBytesResponse | null> | null {
-  if (failure.kind === "http" && failure.status === 404) {
-    return getBlobStream(transport, blobId, options);
-  }
-  failure.report();
-  return null;
-}
 
 function metadataOptions(
   options: BlobDownloadOptions,
@@ -116,7 +102,8 @@ async function downloadBlob(
     );
     if (downloadRetired(options)) return null;
     if (!result.ok) {
-      return descriptorFailureFallback(transport, blobId, result, options);
+      result.report();
+      return null;
     }
     const descriptor = result.data;
     if (descriptor.byteLength > limit) return null;

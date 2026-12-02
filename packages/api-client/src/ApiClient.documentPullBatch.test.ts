@@ -283,12 +283,12 @@ testApiClient(
 );
 
 testApiClient(
-  "rolling-deploy 404 on /documents/pulls/query falls back per entry to singular sync while 500 surfaces per-entry failure",
+  "shape failure on /documents/pulls/query falls back per entry to singular sync while 404 and 500 surface per-entry failure",
   async () => {
     const singleCalls: string[] = [];
     server.use(
       http.post(`${apiBaseUrl}/documents/pulls/query`, () =>
-        HttpResponse.json({ error: "Not Found" }, { status: 404 }),
+        HttpResponse.json({ malformed: true }, { status: 200 }),
       ),
       http.post(`${apiBaseUrl}/documents/:documentId/sync`, ({ params }) => {
         const docId = String(Reflect.get(params, "documentId"));
@@ -305,6 +305,32 @@ testApiClient(
     expect(a.ok).toBe(true);
     expect(b.ok).toBe(true);
     expect(singleCalls.sort()).toEqual(["doc-a", "doc-b"]);
+
+    singleCalls.length = 0;
+    server.use(
+      http.post(`${apiBaseUrl}/documents/pulls/query`, () =>
+        HttpResponse.json({ error: "Not Found" }, { status: 404 }),
+      ),
+    );
+    const [n1, n2] = await Promise.all([
+      client.syncDocumentResult("doc-404-1", createDocumentSyncRequest(), {
+        reportErrors: false,
+      }),
+      client.syncDocumentResult("doc-404-2", createDocumentSyncRequest(), {
+        reportErrors: false,
+      }),
+    ]);
+    expect(n1).toMatchObject({
+      ok: false,
+      path: "/documents/doc-404-1/sync",
+      status: 404,
+    });
+    expect(n2).toMatchObject({
+      ok: false,
+      path: "/documents/doc-404-2/sync",
+      status: 404,
+    });
+    expect(singleCalls).toEqual([]);
 
     server.use(
       http.post(`${apiBaseUrl}/documents/pulls/query`, () =>

@@ -123,7 +123,7 @@ export function assertLocalSchemaMigrations() {}\n`,
   );
   write(
     "packages/app/src/providers/db/localBackupPayload.ts",
-    'export const BACKUP_FORMAT_VERSION = 17;\nif (readProperty(payload, "version") !== BACKUP_FORMAT_VERSION) { throw new Error("unsupported"); }\n',
+    'export const BACKUP_FORMAT_VERSION = 18;\nif (readProperty(payload, "version") !== BACKUP_FORMAT_VERSION) { throw new Error("unsupported"); }\n',
   );
   write(
     "packages/app/src/providers/db/localBackupFormat.ts",
