@@ -1,3 +1,4 @@
+# #3559; remove after merge to main.
 # Greenfield API surface cleanup (unused endpoints; flag day, no compatibility
 # shim): remove POST /containers,
 # POST /organizations/{organizationId}/billing/stripe/portal, and

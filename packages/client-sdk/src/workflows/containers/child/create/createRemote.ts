@@ -1,4 +1,7 @@
-import type { ContainerWriterProjectionResponse } from "@tearleads/validators/response";
+import type {
+  ContainerCreateWithMetadataDocumentResponse,
+  ContainerWriterProjectionResponse,
+} from "@tearleads/validators/response";
 import { locallyAcknowledgedContainerMutationHead } from "../../../../data/containers/shared/mutationAcknowledgement";
 import type {
   ContainerCreateApi,
@@ -7,6 +10,7 @@ import type {
 } from "../../../../data/containers/shared/types";
 import { buildDocumentCreatePlan } from "../../../../data/documents/shared/events";
 import { wrapDocumentContentKeyForCreate } from "../../../../data/documents/shared/projection";
+import { acknowledgedDocumentCreate } from "../../../../data/documents/shared/responses";
 import { deriveDocumentContentKeyCommitment } from "../../../../data/documents/shared/sync/contentKeyCommitment";
 import { locallyAcknowledgedDocumentHead } from "../../../../data/documents/shared/sync/mutationAcknowledgement";
 import {
@@ -19,6 +23,7 @@ import { KeyingCheckpointRepository } from "../../../../data/persistence/keyingC
 import type { ExecSql } from "../../../../data/sqlite/sqlSchema";
 import { PrincipalPolicyRepairBudget } from "../../../principals/policyRepairBudget";
 import type { ContainerMutationCollaborators } from "../../containerMutationCollaborators";
+import { signedContainerMetadataDocumentId } from "../../mutationResponse";
 import { childContainerWriterProjectionFromCreatePlan } from "./createProjection";
 import {
   type ContainerCreateRepairState,
@@ -90,6 +95,50 @@ async function buildMetadataDocumentPlanForCreate(input: {
     eventId: input.metadataEventId,
     signedAt: input.signedAt,
     targetEnvelopes: metadataTargetEnvelopes,
+  });
+}
+
+async function verifyAndAcknowledgeCreateResponse(input: {
+  readonly execSql: ExecSql;
+  readonly materializedPlan: Awaited<
+    ReturnType<typeof buildMaterializedContainerCreatePlan>
+  >;
+  readonly metadataDocumentPlan: Awaited<
+    ReturnType<typeof buildMetadataDocumentPlanForCreate>
+  >;
+  readonly response: ContainerCreateWithMetadataDocumentResponse;
+  readonly stillCurrent?: (() => boolean) | undefined;
+}): Promise<boolean> {
+  const { materializedPlan, metadataDocumentPlan, response } = input;
+  if (response.container.containerId !== materializedPlan.plan.containerId) {
+    throw new Error("Container metadata create response container mismatch");
+  }
+  if (materializedPlan.plan.state.parentContainerId === null) {
+    throw new Error("A container create must commit under a parent");
+  }
+  const metadataDocumentId = signedContainerMetadataDocumentId(
+    materializedPlan.plan,
+  );
+  if (
+    metadataDocumentId !== materializedPlan.plan.metadataDocumentId ||
+    response.metadataDocument.id !== metadataDocumentPlan.documentId
+  ) {
+    throw new Error("Container metadata create response document mismatch");
+  }
+  acknowledgedDocumentCreate(metadataDocumentPlan, response.metadataDocument);
+  const containerHead = await locallyAcknowledgedContainerMutationHead({
+    plan: materializedPlan.plan,
+    response: response.container,
+  });
+  const metadataHead = await locallyAcknowledgedDocumentHead(
+    metadataDocumentPlan,
+    response.metadataDocument.bundleDigest,
+  );
+  return new KeyingCheckpointRepository(
+    input.execSql,
+  ).advanceLocallyAcknowledgedAccessManifestHeadsAtomically({
+    heads: [containerHead, metadataHead],
+    stillCurrent: input.stillCurrent,
   });
 }
 
@@ -174,18 +223,11 @@ async function createRemoteContainerWithRepairs(input: {
       submitted.report();
       return null;
     }
-    const containerHead = await locallyAcknowledgedContainerMutationHead({
-      plan: materializedPlan.plan,
-      response: submitted.data.container,
-    });
-    const metadataHead = await locallyAcknowledgedDocumentHead(
+    const acknowledged = await verifyAndAcknowledgeCreateResponse({
+      execSql: input.request.execSql,
+      materializedPlan,
       metadataDocumentPlan,
-      submitted.data.metadataDocument.bundleDigest,
-    );
-    const acknowledged = await new KeyingCheckpointRepository(
-      input.request.execSql,
-    ).advanceLocallyAcknowledgedAccessManifestHeadsAtomically({
-      heads: [containerHead, metadataHead],
+      response: submitted.data,
       stillCurrent: input.request.stillCurrent,
     });
     return {

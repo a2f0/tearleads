@@ -28,7 +28,7 @@ import {
 } from "../../../test/helpers/organizationBilling";
 import { registerAndAuthenticate } from "../../../test/helpers/registerUser";
 
-test("POST /containers is rejected with 402 when the organization cannot sync", async () => {
+test("POST /containers/with-metadata-document is rejected with 402 when the organization cannot sync", async () => {
   const owner = createTestUser();
   await registerAndAuthenticate(owner);
   const root = await bootstrapRoot(owner);
@@ -71,7 +71,7 @@ test("POST /containers is rejected with 402 when the organization cannot sync", 
   expect(containerRows).toHaveLength(0);
 });
 
-test("POST /containers rejects an active organization user without a sync seat", async () => {
+test("POST /containers/with-metadata-document rejects an active organization user without a sync seat", async () => {
   const owner = createTestUser();
   await registerAndAuthenticate(owner);
   const root = await bootstrapRoot(owner);

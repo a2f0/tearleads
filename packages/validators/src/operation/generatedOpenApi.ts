@@ -772,7 +772,7 @@ export type paths = {
         put?: never;
         /**
          * Create a container with its metadata document
-         * @description Creates a container and its encrypted metadata document in one transaction, optionally seeding the document's first update. Requires write access to the parent container, or admin access for a system container; a 409 `container_manifest_already_exists` lets the client adopt a retried create, a stale parent returns 409 `container_mutation_state_stale`, a taken system slot returns an uncoded 409 with `systemSlotTaken: true`, and a 409 `document_manifest_already_exists` may have rolled the new container back so clients treat it as terminal unless they verify both artifacts.
+         * @description Creates a container and its encrypted metadata document in one transaction, optionally seeding the document's first update. Requires write access to the parent container, or admin access for a system container; a 409 `container_manifest_already_exists` lets the client adopt a retried create, a stale parent returns 409 `container_mutation_state_stale`, a taken system slot returns an uncoded 409 with `systemSlotTaken: true`, an id reserved by a billing purge returns an uncoded 409 to any other user that the client must not adopt, and a 409 `document_manifest_already_exists` may have rolled the new container back so clients treat it as terminal unless they verify both artifacts.
          */
         post: operations["containers.withMetadataDocument.create"];
         delete?: never;

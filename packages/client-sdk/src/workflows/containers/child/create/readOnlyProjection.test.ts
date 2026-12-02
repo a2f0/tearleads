@@ -79,6 +79,7 @@ test.each(["create", "share", "rekey", "revoke", "move"] as const)(
           ? fixture.destination
           : fixture.source;
       },
+      createContainerWithMetadataDocumentResult: denySubmission,
       shareContainer: denySubmission,
       rekeyContainer: denySubmission,
       revokeContainer: denySubmission,
@@ -100,13 +101,10 @@ test.each(["create", "share", "rekey", "revoke", "move"] as const)(
       const run = () => {
         switch (operation) {
           case "create":
-            return buildMaterializedContainerCreatePlan({
-              author: fixture.reader.author,
+            return containers.createRemoteContainer({
+              ...input,
               containerId: "unauthorized-child",
-              execSql: database.execSql,
-              parentProjection: fixture.source,
-              parentSecretKey: fixture.readerKeys.secretKey,
-              resolveProjectionUserKey: fixture.resolve,
+              parentContainerId: fixture.source.containerId,
             });
           case "share":
             return containers.shareRemoteContainer({
@@ -129,9 +127,7 @@ test.each(["create", "share", "rekey", "revoke", "move"] as const)(
         }
       };
       await expect(run()).rejects.toMatchObject({ code: "unauthorized" });
-      if (operation !== "create") {
-        expect(reads).toBeGreaterThan(0);
-      }
+      expect(reads).toBeGreaterThan(0);
       expect(submissions).toBe(0);
     } finally {
       database.close();

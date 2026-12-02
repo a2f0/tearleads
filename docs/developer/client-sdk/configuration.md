@@ -218,9 +218,12 @@ binding, and ciphertext is verified as before.
 
 `ContainerMutationService` replaces the free `createRemoteContainer`,
 `shareRemoteContainer`, `moveRemoteContainer`, `rekeyRemoteContainer`, and
-`revokeRemoteContainer` exports. Construct it from one runtime snapshot's
-collaborators, then call the methods of the same names with what varies per
-call:
+`revokeRemoteContainer` exports. `createRemoteContainer` atomically creates the
+container and its encrypted metadata document via
+`POST /containers/with-metadata-document` and pins both manifest checkpoints, so
+callers must not create the metadata document a second time. Construct it from
+one runtime snapshot's collaborators, then call the methods of the same names
+with what varies per call:
 
 ```ts
 const containers = new ContainerMutationService({

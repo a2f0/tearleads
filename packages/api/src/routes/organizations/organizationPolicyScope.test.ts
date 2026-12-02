@@ -134,6 +134,21 @@ test("deleted group IDs reject policy replay and catalog reuse", async () => {
     organization.organizationId,
   );
 
+  const replayResponse = await routeApp.request(
+    `/organizations/${organization.organizationId}/groups/${groupId}/policy-commit`,
+    {
+      method: "PUT",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${owner.token}`,
+      },
+      body: JSON.stringify({
+        groupPolicy: request.initialGroupPolicy,
+        organizationPolicy: request.organizationPolicy,
+      }),
+    },
+  );
+  expect(replayResponse.status).toBe(404);
   expect(await getCurrentPrincipalState("group", groupId, db)).toEqual(
     createdState,
   );

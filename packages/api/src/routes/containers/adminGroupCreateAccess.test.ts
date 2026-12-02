@@ -346,7 +346,7 @@ async function buildChildCreateRequest(input: {
   };
 }
 
-test("POST /containers accepts owner create after Admins policy advances", async () => {
+test("POST /containers/with-metadata-document accepts owner create after Admins policy advances", async () => {
   const owner = createTestUser();
   const peer = createTestUser();
   await registerAndAuthenticate(owner);

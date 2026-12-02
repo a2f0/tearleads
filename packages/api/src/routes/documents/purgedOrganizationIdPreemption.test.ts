@@ -1,4 +1,4 @@
-import { expect, test } from "bun:test";
+import { expect, spyOn, test } from "bun:test";
 import { ApiClient } from "@tearleads/api-client";
 import { createTestUser, type TestUser } from "@tearleads/test-utils";
 import { createAncestorSdkContext } from "../../../test/helpers/ancestorSdkRepair";
@@ -165,6 +165,20 @@ test("another user's device cannot recreate a purged organization's folder", asy
   const { mallory, organizationId, root } = await registerMallory();
   const squatOnPurgedFolderId = async ({ folderId }: Preemption) => {
     const device = await createAncestorSdkContext(mallory, organizationId);
+    const captured: { readonly body: string; readonly status: number }[] = [];
+    const originalRequest = routeApp.request.bind(routeApp);
+    const spy = spyOn(routeApp, "request").mockImplementation(
+      async (input, init, ...rest) => {
+        const response = await originalRequest(input, init, ...rest);
+        if (input === "/containers/with-metadata-document") {
+          captured.push({
+            body: await response.clone().text(),
+            status: response.status,
+          });
+        }
+        return response;
+      },
+    );
     try {
       // The app names a folder's metadata document after the folder, and the
       // purge reserved that document id too; the container id refuses first.
@@ -175,7 +189,9 @@ test("another user's device cannot recreate a purged organization's folder", asy
         parentContainerId: root.kekState.containerId,
       });
       expect(created).toBeNull();
+      expect(captured).toEqual([{ body: CONTAINER_RESERVED, status: 409 }]);
     } finally {
+      spy.mockRestore();
       device.close();
     }
     expect(await storedContainerOrganization(folderId)).toBeNull();

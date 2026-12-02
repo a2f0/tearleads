@@ -42,9 +42,10 @@ reference supplies the signer's membership at commit. The group projection
 trace exercises this instance after the group removes the signer.
 
 For this instance, a committed group successor and its directly granted
-container heads advance atomically. `putPrincipalPolicy` holds the exclusive
-group-reference lock and runs `applyPrincipalContainerRematerializations` in
-the same transaction. `listRequiredContainerRematerializations` requires a
+container heads advance atomically. `putPrincipalPolicyInTransaction` holds the
+exclusive group-reference lock and runs
+`applyPrincipalContainerRematerializations` in the same transaction.
+`listRequiredContainerRematerializations` requires a
 grant refresh or rekey for every direct grant whose policy reference changes;
 `rematerializationInputs` rejects an omitted update. The HTTP regression
 [`policyContainerRematerialization.test.ts`](../../packages/api/src/routes/principals/policyContainerRematerialization.test.ts)

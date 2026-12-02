@@ -137,7 +137,7 @@ async function buildCustomMetadataContainerRequest(input: {
   };
 }
 
-test("POST /containers refuses Trash under the organization metadata root and keeps the slot free for the data root", async () => {
+test("POST /containers/with-metadata-document refuses Trash under the organization metadata root and keeps the slot free for the data root", async () => {
   const owner = createTestUser();
   const organizationId = await registerAndAuthenticateWithOrganization(owner);
   const dataRoot = await bootstrapRoot(owner);
