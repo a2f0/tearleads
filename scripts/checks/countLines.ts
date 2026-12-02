@@ -76,6 +76,12 @@ const parseTokeiOutput = (value: string): Record<string, unknown> => {
 const data = parseTokeiOutput(output);
 const formatter = new Intl.NumberFormat("en-US");
 
+const DRIZZLE_SNAPSHOT_PATTERN =
+  /(?:^|\/)drizzle(?:-[^/]+)?\/meta\/\d+_snapshot\.json$/u;
+
+const isExcludedFile = (filePath: string): boolean =>
+  DRIZZLE_SNAPSHOT_PATTERN.test(filePath.replaceAll("\\", "/"));
+
 const isTestFile = (filePath: string): boolean => {
   const normalizedPath = filePath.replaceAll("\\", "/");
   const pathSegments = normalizedPath.split("/");
@@ -233,7 +239,8 @@ const createModuleRows = (stats: FileStats[]): ModuleRow[] => {
 
 const fileStats = Object.entries(data)
   .filter(([name]) => name !== "Total")
-  .flatMap(([language, stats]) => collectLanguageFileStats(language, stats));
+  .flatMap(([language, stats]) => collectLanguageFileStats(language, stats))
+  .filter((stats) => !isExcludedFile(stats.name));
 
 const sourceRows = createRows(
   fileStats.filter((stats) => !isTestFile(stats.name)),

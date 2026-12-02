@@ -85,13 +85,16 @@ describe("collectLinesLogic", () => {
     });
   });
 
-  test("classifies squash-merged refactor and cleanup subjects by skill keyword", () => {
+  test("classifies squash-merged refactor, cleanup, and test subjects by skill keyword", () => {
     expect(
       classifyCleanupSubject("refactor(app): deslopify package (#2080)"),
     ).toEqual({ kind: "deslop", pr: 2080 });
     expect(
       classifyCleanupSubject("refactor(api): de-slop cleanup (#2042)"),
     ).toEqual({ kind: "deslop", pr: 2042 });
+    expect(
+      classifyCleanupSubject("test(api): deslop route test fixtures (#3550)"),
+    ).toEqual({ kind: "deslop", pr: 3550 });
     expect(
       classifyCleanupSubject("cleanup: remove greenfield compat shims (#588)"),
     ).toEqual({ kind: "greenfield", pr: 588 });

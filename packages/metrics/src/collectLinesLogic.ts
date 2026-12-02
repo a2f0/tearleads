@@ -45,12 +45,13 @@ export interface CleanupPassTarget {
 }
 
 /**
- * A cleanup pass is a squash-merged `refactor` or `cleanup` pull request whose
- * description names the skill that produced it: `deslop` (or `de-slop`) for
- * `deslopify-refactor`, `greenfield` for a `greenfield-reset` scrub.
+ * A cleanup pass is a squash-merged `refactor`, `cleanup`, or `test` pull
+ * request whose description names the skill that produced it: `deslop` (or
+ * `de-slop`) for `deslopify-refactor` / `deslop-campaign`, `greenfield` for a
+ * `greenfield-reset` scrub.
  */
 const CLEANUP_SUBJECT_PATTERN =
-  /^(?:refactor|cleanup)(?:\([^)]*\))?!?: (?<description>.+) \(#(?<pr>[1-9]\d*)\)$/u;
+  /^(?:refactor|cleanup|test)(?:\([^)]*\))?!?: (?<description>.+) \(#(?<pr>[1-9]\d*)\)$/u;
 
 export function classifyCleanupSubject(
   subject: string,

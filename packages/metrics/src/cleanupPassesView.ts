@@ -1,6 +1,7 @@
 /**
- * Renders the code-line change of every merged cleanup pass: each
- * `deslopify-refactor` pull request and `greenfield-reset` scrub recorded in
+ * Renders the code-line change of every merged cleanup pass: each `refactor`,
+ * `cleanup`, or `test` pull request from `deslopify-refactor`,
+ * `deslop-campaign`, or `greenfield-reset` recorded in
  * `packages/metrics/data/codebaseLines.json`.
  */
 
@@ -67,7 +68,7 @@ function netChange(
 }
 
 export function renderCleanupPasses(passes: readonly CleanupPass[]): string {
-  const head = `<div class="panel-head"><div><h3>Cleanup passes</h3><p class="muted">Code lines before and after each merged <code>deslopify-refactor</code> and <code>greenfield-reset</code> pull request, measured at its parent and its squash commit with the same rules.</p></div></div>`;
+  const head = `<div class="panel-head"><div><h3>Cleanup passes</h3><p class="muted">Code lines before and after each merged <code>deslopify-refactor</code>, <code>deslop-campaign</code>, and <code>greenfield-reset</code> pull request (<code>refactor</code>, <code>cleanup</code>, or <code>test</code>), measured at its parent and its squash commit with the same rules.</p></div></div>`;
   if (passes.length === 0) {
     return `<section class="panel" id="cb-cleanup-passes">${head}<p class="muted">No cleanup passes recorded yet.</p></section>`;
   }
