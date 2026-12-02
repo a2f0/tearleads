@@ -1,5 +1,4 @@
 import { describe, expect, test } from "bun:test";
-import { execFileSync } from "node:child_process";
 import {
   API_ROUTES_MARKER,
   compareEndpoints,
@@ -163,17 +162,13 @@ describe("apiSurfaceLogic", () => {
   });
 
   test("describes a failed command by its stderr tail, or by the error when it never ran", () => {
-    let spawnFailure: unknown;
-    try {
-      execFileSync("tearleads-metrics-missing-command", [], {
-        encoding: "utf8",
-        stdio: ["ignore", "pipe", "pipe"],
-      });
-    } catch (error) {
-      spawnFailure = error;
-    }
-    expect(describeCommandFailure(spawnFailure)).toContain(
-      "tearleads-metrics-missing-command",
+    // What execFileSync throws when the executable cannot be found.
+    const spawnFailure = Object.assign(
+      new Error('Executable not found in $PATH: "tearleads-metrics-missing"'),
+      { stderr: null },
+    );
+    expect(describeCommandFailure(spawnFailure)).toBe(
+      'Executable not found in $PATH: "tearleads-metrics-missing"',
     );
     const lines = Array.from({ length: 20 }, (_, index) => `line ${index}`);
     const failed = Object.assign(new Error("exit 1"), {
