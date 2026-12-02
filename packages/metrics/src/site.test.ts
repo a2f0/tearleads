@@ -4,7 +4,6 @@ import { fileURLToPath } from "node:url";
 import { buildClientScript } from "./clientScript";
 import {
   CODEBASE_LINES_SCHEMA_VERSION,
-  type CodebaseLinesHistory,
   loadCodebaseLinesHistory,
 } from "./codebaseLines";
 import { buildCodebaseClientPayload, renderCodebaseView } from "./codebaseView";
@@ -161,36 +160,37 @@ describe("renderSite", () => {
     }
   });
 
-  test("renders generated/data exclusion callout when present and omits it when absent", () => {
-    const baseDay = {
+  test("keys each two-series chart with swatches drawn like its lines", () => {
+    const day = {
       date: "2026-12-01",
       revision: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
       source: { files: 10, blank: 5, comment: 2, code: 1000 },
       test: { files: 5, blank: 2, comment: 1, code: 500 },
       modules: { "packages/api": [10, 1000, 5, 500] as const },
       languages: { TypeScript: [10, 1000, 5, 500] as const },
+      generated: { files: 3, blank: 0, comment: 0, code: 28_500 },
     };
-    const baseHistory: CodebaseLinesHistory = {
+    const html = renderCodebaseView({
       schemaVersion: CODEBASE_LINES_SCHEMA_VERSION,
       generatedAt: "2026-12-01T00:00:00.000Z",
-      days: [baseDay],
+      days: [day],
       cleanupPasses: [],
-    };
-    const withoutGenerated = renderCodebaseView(baseHistory);
-    expect(withoutGenerated).toContain("Drizzle snapshots excluded.");
-    expect(withoutGenerated).not.toContain("generated/data JSON");
-
-    const withGenerated = renderCodebaseView({
-      ...baseHistory,
-      days: [
-        {
-          ...baseDay,
-          generated: { files: 3, blank: 0, comment: 0, code: 28_500 },
-        },
-      ],
     });
-    expect(withGenerated).toContain(
-      "Drizzle snapshots excluded; 28,500 lines (3 files) of generated/data JSON tracked outside source.",
+    const keys = html.match(/<ul class="cb-key">.*?<\/ul>/g) ?? [];
+    expect(keys).toHaveLength(2);
+    const [linesKey, filesKey] = keys;
+    expect(linesKey).toMatch(
+      /stroke="var\(--accent\)"[^>]*\/><\/svg>Source code</,
     );
+    expect(linesKey).toMatch(
+      /stroke="var\(--chart-test\)"[^>]*stroke-dasharray="4 3"[^>]*\/><\/svg>Test code</,
+    );
+    expect(filesKey).toContain("Source files");
+    expect(filesKey).toContain("Test files");
+    expect(html).toMatch(
+      /class="cb-line-secondary" d="[^"]*" fill="none" stroke="var\(--chart-test\)" stroke-width="2" stroke-dasharray="4 3"/,
+    );
+    expect(html).not.toContain("Solid green");
+    expect(html).not.toContain("generated/data JSON");
   });
 });

@@ -5,7 +5,7 @@
 
 import { renderCleanupPasses } from "./cleanupPassesView";
 import type { CodebaseLinesHistory } from "./codebaseLines";
-import { renderCodebaseDualSvg } from "./svgCharts";
+import { renderCodebaseDualSvg, renderCodebaseSeriesKey } from "./svgCharts";
 import { escapeHtml, formatIsoDate, formatNumber } from "./web";
 
 interface ModuleRanking {
@@ -184,14 +184,21 @@ export function renderCodebaseView(history: CodebaseLinesHistory): string {
   const sourceFiles = history.days.map((day) => day.source.files);
   const testFiles = history.days.map((day) => day.test.files);
   const modules = rankModules(history);
+  const locLabels = {
+    primaryLabel: "Source code",
+    secondaryLabel: "Test code",
+  } as const;
+  const fileLabels = {
+    primaryLabel: "Source files",
+    secondaryLabel: "Test files",
+  } as const;
 
   const locChart = renderCodebaseDualSvg({
     id: "cb-chart-loc",
     dates,
     primary: sourceCode,
     secondary: testCode,
-    primaryLabel: "Source code",
-    secondaryLabel: "Test code",
+    ...locLabels,
     unit: "lines",
   });
   const ratioChart = renderCodebaseDualSvg({
@@ -206,26 +213,19 @@ export function renderCodebaseView(history: CodebaseLinesHistory): string {
     dates,
     primary: sourceFiles,
     secondary: testFiles,
-    primaryLabel: "Source files",
-    secondaryLabel: "Test files",
+    ...fileLabels,
     unit: "files",
   });
-
-  const latestGenerated = history.days.at(-1)?.generated;
-  const generatedNote =
-    latestGenerated && latestGenerated.code > 0
-      ? ` Drizzle snapshots excluded; ${formatNumber(latestGenerated.code)} lines (${formatNumber(latestGenerated.files)} files) of generated/data JSON tracked outside source.`
-      : " Drizzle snapshots excluded.";
 
   return [
     `<div class="section-codebase">`,
     renderCodebaseKpis(history),
     renderModuleFilters(modules),
-    `<section class="panel"><div class="panel-head"><div><h3>Source vs. test code over time</h3><p class="muted">Solid green = hand-authored source code lines · Dashed slate = test code lines. Toggle modules above to filter.${escapeHtml(generatedNote)}</p></div></div>${locChart}</section>`,
+    `<section class="panel"><div class="panel-head"><h3>Source vs. test code over time</h3>${renderCodebaseSeriesKey(locLabels)}</div>${locChart}</section>`,
     renderCleanupPasses(history.cleanupPasses),
     `<div class="two-col-charts">`,
     `<section class="panel"><div class="panel-head"><div><h3>Test / source ratio (%)</h3></div></div>${ratioChart}</section>`,
-    `<section class="panel"><div class="panel-head"><div><h3>Tracked files over time</h3><p class="muted">Solid green = source files · Dashed slate = test files.</p></div></div>${filesChart}</section>`,
+    `<section class="panel"><div class="panel-head"><h3>Tracked files over time</h3>${renderCodebaseSeriesKey(fileLabels)}</div>${filesChart}</section>`,
     `</div>`,
     renderModuleBreakdown(modules),
     renderLanguageBreakdown(history),

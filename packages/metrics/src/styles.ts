@@ -106,6 +106,9 @@ ${scopeRules(scopes)}
 .chart-stat strong{color:var(--ink);font-size:13px}
 .arrow{color:var(--ink-3)}
 .trend-svg,.cb-svg{width:100%;height:auto;display:block;overflow:visible}
+.cb-key{display:flex;flex-wrap:wrap;gap:4px 14px;margin:0;padding:0;list-style:none;align-self:center;font-size:12px;color:var(--ink-2)}
+.cb-key li{display:inline-flex;align-items:center;gap:6px}
+.cb-key-swatch{width:22px;height:6px;flex:none;overflow:visible}
 .svg-axis{font-family:${FONT_MONO};font-size:9.5px;fill:var(--ink-3)}
 .svg-epoch-tag{font-family:${FONT_MONO};font-size:9px;fill:var(--ink-3);font-weight:600}
 .pt{cursor:pointer;transition:r .1s ease}
