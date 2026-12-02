@@ -118,9 +118,10 @@ for (const full of [false, true]) {
     // its absent latest epoch, and the bundle targets it had inserted. The
     // full shape measured 282 while each container create loaded its parent
     // row a second time, and 280 / 150 while the two built-in groups were
-    // inserted one statement each.
+    // inserted one statement each. That left 279 / 149; registration then
+    // gained one statement, the signing-key claim lock (#3503).
     expect(counter.statements).toBeLessThanOrEqual(
-      (full ? 279 : 149) + (getDefaultApiDatabaseKind() === "postgres" ? 2 : 0),
+      (full ? 280 : 150) + (getDefaultApiDatabaseKind() === "postgres" ? 2 : 0),
     );
   });
 }
