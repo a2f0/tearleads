@@ -14,6 +14,7 @@ import {
   openExplorer,
   PANE_LONG_ASYNC_TEST_TIMEOUT_MS,
 } from "../../../../test/helpers/paneTestUtils";
+import { PaneWindowingTestProvider } from "../../../../test/helpers/paneWindowingTestProvider";
 import { renderEmptyDesktop } from "../../../../test/helpers/renderEmptyDesktop";
 import { EXPLORER_LABELS } from "../../../mini-apps/explorer/labels";
 import {
@@ -83,18 +84,20 @@ async function openContactHistory() {
   useTestApiAppHandlers();
   saveSystemMonitorMode(systemMonitorModeStorageKey("left"), "pinned");
   const view = renderEmptyDesktop(
-    <DeveloperModeProvider>
-      <DualPaneProvider>
-        <PaneSideProvider side="left">
-          <PaneProvider
-            autoProvisionEnabled
-            hostConfig={createTestHostConfig()}
-          >
-            <Pane className="pane" />
-          </PaneProvider>
-        </PaneSideProvider>
-      </DualPaneProvider>
-    </DeveloperModeProvider>,
+    <PaneWindowingTestProvider>
+      <DeveloperModeProvider>
+        <DualPaneProvider>
+          <PaneSideProvider side="left">
+            <PaneProvider
+              autoProvisionEnabled
+              hostConfig={createTestHostConfig()}
+            >
+              <Pane className="pane" />
+            </PaneProvider>
+          </PaneSideProvider>
+        </DualPaneProvider>
+      </DeveloperModeProvider>
+    </PaneWindowingTestProvider>,
   );
   await generateIdentityAndWaitForDb(view);
   await registerAndWaitForUserId(view);

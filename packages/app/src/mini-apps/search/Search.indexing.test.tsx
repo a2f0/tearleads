@@ -18,12 +18,12 @@ import {
   render,
   waitFor,
 } from "@testing-library/react";
+import { AppNavigationTestProvider } from "../../../test/helpers/appNavigationTestProvider";
 import {
   createFakeDocumentIndexes,
   type FakeDocumentIndexes,
 } from "../../../test/helpers/fakeDocumentIndexes";
 import { createMiniApps } from "../../../test/helpers/miniAppBusFixtures";
-import { AppNavigationProvider } from "../../navigation/AppNavigationProvider";
 import * as DatabaseProvider from "../../providers/db/DatabaseProvider";
 import * as TearleadsProvider from "../../providers/sdk/TearleadsProvider";
 import * as SystemBootstrapProvider from "../../providers/system-bootstrap/SystemBootstrapProvider";
@@ -168,14 +168,14 @@ function renderSearch() {
   const miniApps = createMiniApps(() => null);
   return render(
     <WindowStateProvider>
-      <AppNavigationProvider launcher={{ apps: miniApps }} mode="routed">
+      <AppNavigationTestProvider launcher={{ apps: miniApps }} mode="routed">
         <MiniAppBusProvider>
           <WindowStatusBarProvider>
             <Search />
             <StatusBarOutlet />
           </WindowStatusBarProvider>
         </MiniAppBusProvider>
-      </AppNavigationProvider>
+      </AppNavigationTestProvider>
     </WindowStateProvider>,
   );
 }

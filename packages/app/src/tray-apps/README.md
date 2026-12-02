@@ -19,8 +19,10 @@ apps with their context menus, and `DisplayProperties` lists every app with a
 switch. This folder supplies the apps:
 
 - [`registry.ts`](registry.ts) — `TRAY_APPS`, each app's component, title, and
-  icon, and the tray's order. The shell mounts it once in `Layout`, above every
-  pane, so every tray and Settings share one choice.
+  icon, and the tray's order. The shell mounts it once in `Layout`, through the
+  app's windowing config
+  ([`appWindowingConfig.ts`](../shell/layout/appWindowingConfig.ts)), above
+  every pane, so every tray and Settings share one choice.
 - [`AppSystemTray.tsx`](AppSystemTray.tsx) — the tray the windowed footer and
   routed taskbar render, with a Settings item in each app's menu.
 - One folder per tray app: [`theme/`](theme/),
@@ -71,4 +73,6 @@ block several tray apps share goes in `shared/`.
    app does not apply.
 2. Add it to `TRAY_APPS` in [`registry.ts`](registry.ts) with a title and
    icon, and place it in the order. Set `defaultEnabled: false` for an app
-   that users enable in Settings.
+   that users enable in Settings. A host profile's `trayDefaults`
+   ([`AppHostConfig.ts`](../host/AppHostConfig.ts)) starts an app on or off
+   in one deployment: the demo starts with the Layout Switch off.

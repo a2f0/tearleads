@@ -1,17 +1,7 @@
 import { TearleadsFrame } from "@tearleads/ui";
-import {
-  KeyboardShortcutsProvider,
-  NavigationModeOverrideProvider,
-  StartMenuPreferencesProvider,
-  SystemTrayProvider,
-  useNavigationMode,
-  useNavigationModeDocumentAttribute,
-  useNavigationModeOverride,
-} from "@tearleads/windowing";
+import { useWindowingApp, WindowingAppProvider } from "@tearleads/windowing";
 import { type PropsWithChildren, useMemo } from "react";
-import { APP_KEYBOARD_SHORTCUTS } from "../../components/mini-app/keyboard/appKeyboardShortcuts";
 import type { AppHostConfig } from "../../host/AppHostConfig";
-import { MINI_APP_LAUNCHER } from "../../mini-apps/registry";
 import { MiniAppLauncherProvider } from "../../mini-apps/shared/launcher/miniAppLauncher";
 import { StartScreenProvider } from "../../navigation/StartScreenProvider";
 import { AppRuntimeProvider } from "../../providers/AppRuntimeProvider";
@@ -21,10 +11,8 @@ import {
   useAppFeatureFlags,
 } from "../../providers/feature-flags/AppFeatureFlagsProvider";
 import { IconPackProvider } from "../../theme/IconPackProvider";
-import { ThemeProvider } from "../../theme/ThemeProvider";
-import { WallpaperProvider } from "../../theme/WallpaperProvider";
-import { TRAY_APPS } from "../../tray-apps/registry";
 import { AppScreensaverHost } from "./AppScreensaverHost";
+import { createAppWindowingConfig } from "./appWindowingConfig";
 import { BillingBanner } from "./BillingBanner";
 import { DemoLegalTermsGate } from "./DemoLegalTermsGate";
 import { RuntimeRestartNotice } from "./RuntimeRestartNotice";
@@ -47,13 +35,6 @@ interface LayoutProps {
 // workspace and pane reuses the one hoisted runtime, so its persisted identity
 // (and SQLite db) live under one stable namespace rather than a per-pane one.
 const SHARED_RUNTIME_LOCAL_IDENTITY_NAMESPACE = "tearleads.app";
-
-// Where the lower-right windowed/routed switch persists the user's choice.
-const NAVIGATION_MODE_STORAGE_KEY = "tearleads.navigation.mode";
-
-// Where the tray apps the user turned off persist. Like the theme, which tray
-// apps show is a display preference, so every pane's tray shares it.
-const TRAY_DISABLED_APPS_STORAGE_KEY = "tearleads.tray.disabled";
 
 // The shared policy mounts ONE runtime (identity + SQLite db) above every
 // workspace, so all workspaces are the same user on the same local database and
@@ -103,14 +84,9 @@ function WorkspaceRuntimeHost({
 }
 
 function LayoutInner({ hostConfig }: LayoutProps) {
-  // The override is driven by the footer/taskbar mode switch. It defaults to
-  // null (host/default mode) until the user flips that lower-right control.
-  const { override } = useNavigationModeOverride();
-  const navigationMode = useNavigationMode({
-    forcedMode: hostConfig.navigationMode,
-    override,
-    preferredMode: hostConfig.profile.preferredNavigationMode,
-  });
+  // The user's choice from the footer/taskbar mode switch, else the host's
+  // layout (see createAppWindowingConfig).
+  const { mode: navigationMode } = useWindowingApp();
   const split = hostConfig.profile.defaultSplit;
   const { activeWorkspace, workspaceIds } = useWorkspace();
 
@@ -119,10 +95,6 @@ function LayoutInner({ hostConfig }: LayoutProps) {
   const peerPanes = hostConfig.profile.features.panePeerUserIds;
   const routed = navigationMode === "routed";
   const demoPeerSplit = peerPanes && split && !routed;
-
-  // Expose the active layout on <html> so CSS can size interactive controls for
-  // touch whenever the routed (mobile/tablet/iPad) shell is active.
-  useNavigationModeDocumentAttribute(navigationMode);
 
   // One tree for both modes. The windowed↔routed switch only changes the frame
   // chrome and each pane's leaf surface — never the runtime-owning PaneProvider
@@ -176,38 +148,25 @@ function FeatureFlaggedWorkspaceLayout({ hostConfig }: LayoutProps) {
   );
 }
 
+// WindowingAppProvider mounts the display preferences every pane shares (theme,
+// wallpaper, start menu, tray, keyboard shortcuts) and the layout, which it
+// stamps on <html> so CSS sizes controls for touch in the routed shell.
 export function Layout({ hostConfig }: LayoutProps) {
+  const windowingConfig = useMemo(
+    () => createAppWindowingConfig(hostConfig),
+    [hostConfig],
+  );
   return (
-    <ThemeProvider themes={hostConfig.profile.themes}>
+    <WindowingAppProvider config={windowingConfig}>
       <IconPackProvider>
-        <WallpaperProvider>
-          <StartScreenProvider>
-            <StartMenuPreferencesProvider
-              definition={MINI_APP_LAUNCHER}
-              storageKey="tearleads.startMenu.visibility"
-            >
-              <SystemTrayProvider
-                definition={TRAY_APPS}
-                storageKey={TRAY_DISABLED_APPS_STORAGE_KEY}
-              >
-                <KeyboardShortcutsProvider definition={APP_KEYBOARD_SHORTCUTS}>
-                  <NavigationModeOverrideProvider
-                    storageKey={NAVIGATION_MODE_STORAGE_KEY}
-                  >
-                    <DeveloperModeProvider>
-                      <AppFeatureFlagsProvider>
-                        <FeatureFlaggedWorkspaceLayout
-                          hostConfig={hostConfig}
-                        />
-                      </AppFeatureFlagsProvider>
-                    </DeveloperModeProvider>
-                  </NavigationModeOverrideProvider>
-                </KeyboardShortcutsProvider>
-              </SystemTrayProvider>
-            </StartMenuPreferencesProvider>
-          </StartScreenProvider>
-        </WallpaperProvider>
+        <StartScreenProvider>
+          <DeveloperModeProvider>
+            <AppFeatureFlagsProvider>
+              <FeatureFlaggedWorkspaceLayout hostConfig={hostConfig} />
+            </AppFeatureFlagsProvider>
+          </DeveloperModeProvider>
+        </StartScreenProvider>
       </IconPackProvider>
-    </ThemeProvider>
+    </WindowingAppProvider>
   );
 }

@@ -12,7 +12,7 @@ import {
   render,
   waitFor,
 } from "@testing-library/react";
-import { AppNavigationProvider } from "../../../navigation/AppNavigationProvider";
+import { AppNavigationTestProvider } from "../../../../test/helpers/appNavigationTestProvider";
 import type { MiniAppDefinition, MiniAppId } from "../../types";
 import { useExplorerRoute } from "./useExplorerRoute";
 import { useExplorerSelection } from "./useExplorerSelection";
@@ -198,9 +198,12 @@ function renderExplorerRouteSelectionHarness(
   window.history.replaceState(null, "", path);
   return render(
     <WindowStateProvider>
-      <AppNavigationProvider mode={mode} launcher={{ apps: TEST_MINI_APPS }}>
+      <AppNavigationTestProvider
+        mode={mode}
+        launcher={{ apps: TEST_MINI_APPS }}
+      >
         <ExplorerRouteSelectionHarness />
-      </AppNavigationProvider>
+      </AppNavigationTestProvider>
     </WindowStateProvider>,
   );
 }

@@ -2,7 +2,7 @@ import { afterEach, expect, test } from "bun:test";
 import { WindowStateProvider } from "@tearleads/windowing";
 import { cleanup, fireEvent, render, waitFor } from "@testing-library/react";
 import { useRef } from "react";
-import { AppNavigationProvider } from "../../../navigation/AppNavigationProvider";
+import { AppNavigationTestProvider } from "../../../../test/helpers/appNavigationTestProvider";
 import type { MiniAppDefinition, MiniAppId } from "../../types";
 import { useContactsRouteState } from "./useContactsRouteState";
 
@@ -97,9 +97,12 @@ function renderContactsRouteStateHarness(path = "/app/contacts") {
   window.history.replaceState(null, "", path);
   return render(
     <WindowStateProvider>
-      <AppNavigationProvider mode="routed" launcher={{ apps: TEST_MINI_APPS }}>
+      <AppNavigationTestProvider
+        mode="routed"
+        launcher={{ apps: TEST_MINI_APPS }}
+      >
         <ContactsRouteStateHarness />
-      </AppNavigationProvider>
+      </AppNavigationTestProvider>
     </WindowStateProvider>,
   );
 }

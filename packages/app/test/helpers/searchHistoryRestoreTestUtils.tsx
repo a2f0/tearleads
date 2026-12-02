@@ -31,11 +31,11 @@ import {
   MiniAppBusProvider,
   useMiniAppBusActions,
 } from "../../src/mini-apps/shared/bus/bus";
-import { AppNavigationProvider } from "../../src/navigation/AppNavigationProvider";
 import * as DatabaseProvider from "../../src/providers/db/DatabaseProvider";
 import * as TearleadsProvider from "../../src/providers/sdk/TearleadsProvider";
 import * as SystemBootstrapProvider from "../../src/providers/system-bootstrap/SystemBootstrapProvider";
 import * as UserSystemContainersProvider from "../../src/providers/system-bootstrap/UserSystemContainersProvider";
+import { AppNavigationTestProvider } from "./appNavigationTestProvider";
 import { createMiniApps, EmptyMiniApp } from "./miniAppBusFixtures";
 
 interface HistoryRecord {
@@ -325,7 +325,7 @@ export function renderRoutedSearchShell(): RenderResult {
   };
   return render(
     <WindowStateProvider>
-      <AppNavigationProvider
+      <AppNavigationTestProvider
         launcher={{ apps, homeAppId: "explorer" }}
         mode="routed"
       >
@@ -333,7 +333,7 @@ export function renderRoutedSearchShell(): RenderResult {
           <ShellNavActions />
           <RoutedPane menuIcon={<span>M</span>} />
         </MiniAppBusProvider>
-      </AppNavigationProvider>
+      </AppNavigationTestProvider>
     </WindowStateProvider>,
   );
 }

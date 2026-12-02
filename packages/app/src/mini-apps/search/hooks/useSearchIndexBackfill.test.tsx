@@ -11,12 +11,12 @@ import {
   render,
   waitFor,
 } from "@testing-library/react";
+import { AppNavigationTestProvider } from "../../../../test/helpers/appNavigationTestProvider";
 import {
   createFakeDocumentIndexes,
   type FakeDocumentIndexes,
 } from "../../../../test/helpers/fakeDocumentIndexes";
 import { createMiniApps } from "../../../../test/helpers/miniAppBusFixtures";
-import { AppNavigationProvider } from "../../../navigation/AppNavigationProvider";
 import * as TearleadsProvider from "../../../providers/sdk/TearleadsProvider";
 import * as UserSystemContainersProvider from "../../../providers/system-bootstrap/UserSystemContainersProvider";
 import { MiniAppBusProvider } from "../../shared/bus/bus";
@@ -154,9 +154,9 @@ function renderWithProviders(ui: React.ReactElement) {
   const miniApps = createMiniApps(() => null);
   return render(
     <WindowStateProvider>
-      <AppNavigationProvider launcher={{ apps: miniApps }} mode="routed">
+      <AppNavigationTestProvider launcher={{ apps: miniApps }} mode="routed">
         <MiniAppBusProvider>{ui}</MiniAppBusProvider>
-      </AppNavigationProvider>
+      </AppNavigationTestProvider>
     </WindowStateProvider>,
   );
 }

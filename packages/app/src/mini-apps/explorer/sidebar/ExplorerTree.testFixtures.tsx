@@ -1,6 +1,9 @@
 import type { ContainerNode } from "@tearleads/client-sdk";
 import { syncedContainerDocumentObjectSyncState as syncedState } from "@tearleads/client-sdk";
-import { WindowStateProvider } from "@tearleads/windowing";
+import {
+  LauncherNavigationProvider,
+  WindowStateProvider,
+} from "@tearleads/windowing";
 import { type RenderResult, render } from "@testing-library/react";
 import {
   type MouseEvent as ReactMouseEvent,
@@ -9,7 +12,6 @@ import {
   useMemo,
   useState,
 } from "react";
-import { AppNavigationProvider } from "../../../navigation/AppNavigationProvider";
 import type { MiniAppDefinition, MiniAppId } from "../../types";
 import { useExplorerSidebarPanel } from "./ExplorerTree";
 import { buildExplorerTree } from "./explorerTreeModel";
@@ -69,12 +71,12 @@ type ExplorerSidebarHarnessParams = Parameters<
 function explorerSidebarElement(params: ExplorerSidebarHarnessParams) {
   return (
     <WindowStateProvider>
-      <AppNavigationProvider
+      <LauncherNavigationProvider
+        definition={{ apps: TEST_MINI_APPS }}
         mode="windowed"
-        launcher={{ apps: TEST_MINI_APPS }}
       >
         <ExplorerSidebarHarness {...params} />
-      </AppNavigationProvider>
+      </LauncherNavigationProvider>
     </WindowStateProvider>
   );
 }

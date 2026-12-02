@@ -25,7 +25,7 @@ const TRAY_APP_ORDER = [
   "network-control",
 ] as const;
 
-type TrayAppId = (typeof TRAY_APP_ORDER)[number];
+export type TrayAppId = (typeof TRAY_APP_ORDER)[number];
 
 // Every tray app's definition for the windowing package's system tray: the
 // component the tray renders and the title and icon Settings and the

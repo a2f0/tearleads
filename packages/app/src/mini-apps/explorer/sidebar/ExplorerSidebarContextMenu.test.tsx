@@ -10,7 +10,7 @@ import {
   useMemo,
   useState,
 } from "react";
-import { AppNavigationProvider } from "../../../navigation/AppNavigationProvider";
+import { AppNavigationTestProvider } from "../../../../test/helpers/appNavigationTestProvider";
 import type { MiniAppDefinition, MiniAppId } from "../../types";
 import { useExplorerSidebarPanel } from "./ExplorerTree";
 import { buildExplorerTree } from "./explorerTreeModel";
@@ -71,7 +71,7 @@ test("explorer sidebar opens the root context menu from blank space", async () =
   const containerIds: string[] = [];
   const view = render(
     <WindowStateProvider>
-      <AppNavigationProvider
+      <AppNavigationTestProvider
         mode="windowed"
         launcher={{ apps: TEST_MINI_APPS }}
       >
@@ -80,7 +80,7 @@ test("explorer sidebar opens the root context menu from blank space", async () =
             containerIds.push(containerId);
           }}
         />
-      </AppNavigationProvider>
+      </AppNavigationTestProvider>
     </WindowStateProvider>,
   );
 
