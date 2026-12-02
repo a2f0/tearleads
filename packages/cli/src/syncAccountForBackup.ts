@@ -13,6 +13,7 @@ const DEFAULT_BACKUP_SYNC_TIMEOUT_MS = 55 * 60_000;
 export interface BackupSyncSummary {
   readonly documentCount: number;
   readonly organizationCount: number;
+  readonly skippedPausedOrganizationIds: readonly string[];
 }
 
 export function selectTargetOrganizations(
@@ -108,6 +109,7 @@ export async function syncAccountForBackup(input: {
 }): Promise<BackupSyncSummary> {
   const { includeBlobs, organizationId, session } = input;
   const timeoutMs = input.timeoutMs ?? DEFAULT_BACKUP_SYNC_TIMEOUT_MS;
+  const deadlineMs = Date.now() + timeoutMs;
   const deadline = AbortSignal.any([
     AbortSignal.timeout(timeoutMs),
     session.signal,
@@ -129,14 +131,24 @@ export async function syncAccountForBackup(input: {
     memberships,
     organizationId,
   );
+  const skippedPausedOrganizationIds =
+    organizationId === undefined
+      ? memberships
+          .filter(
+            (membership) =>
+              membership.syncPaused && !membership.isPersonalOrganizationOwner,
+          )
+          .map((membership) => membership.organizationId)
+      : [];
   const syncedDocumentIds = new Set<string>();
 
   for (const membership of targetOrganizations) {
     deadline.throwIfAborted();
     const orgId = membership.organizationId;
+    const remainingMs = Math.max(1_000, deadlineMs - Date.now());
     const { nodes } = await loadFolderTree(session, {
       organizationId: orgId,
-      timeoutMs,
+      timeoutMs: remainingMs,
     });
     const folderIds = nodes
       .filter((node) => node.organizationId === orgId)
@@ -177,5 +189,6 @@ export async function syncAccountForBackup(input: {
   return {
     documentCount: syncedDocumentIds.size,
     organizationCount: targetOrganizations.length,
+    skippedPausedOrganizationIds,
   };
 }

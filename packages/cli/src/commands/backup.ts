@@ -61,6 +61,7 @@ function reportBackupExport(
     readonly includeBlobs: boolean;
     readonly offline: boolean;
     readonly outputPath: string;
+    readonly skippedPausedOrganizationIds: readonly string[];
     readonly summary: BackupSummary;
   },
 ): void {
@@ -74,6 +75,13 @@ function reportBackupExport(
     ),
   );
   input.context.stdout(formatBackupSummaryLine(result.summary));
+  if (result.skippedPausedOrganizationIds.length > 0) {
+    input.context.stdout(
+      printable(
+        `Skipped paused organization(s): ${result.skippedPausedOrganizationIds.join(", ")}.`,
+      ),
+    );
+  }
   if (result.summary.missingBlobCount > 0) {
     input.context.stdout(
       result.includeBlobs
@@ -162,6 +170,9 @@ async function executeBackup(input: {
           outputPath,
           password,
           runtime: offline,
+        }).then((result) => {
+          const skippedPausedOrganizationIds: readonly string[] = [];
+          return { ...result, skippedPausedOrganizationIds };
         }),
     );
   }
@@ -170,12 +181,12 @@ async function executeBackup(input: {
     command,
     credential,
     async (session) => {
-      await syncAccountForBackup({
+      const syncSummary = await syncAccountForBackup({
         includeBlobs,
         organizationId: command.organizationId,
         session,
       });
-      return runBackupExport({
+      const result = await runBackupExport({
         command,
         createdAt,
         force,
@@ -189,6 +200,10 @@ async function executeBackup(input: {
           signingFingerprint: session.sdk.identity.signingFingerprint,
         },
       });
+      return {
+        ...result,
+        skippedPausedOrganizationIds: syncSummary.skippedPausedOrganizationIds,
+      };
     },
     {
       automaticSessionRenewal: false,
@@ -252,6 +267,7 @@ export async function backup(input: CommandInput): Promise<void> {
     includeBlobs,
     offline: options.offline,
     outputPath,
+    skippedPausedOrganizationIds: exported.skippedPausedOrganizationIds,
     summary: exported.summary,
   });
 }

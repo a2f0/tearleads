@@ -120,6 +120,9 @@ test("online backup syncs account to encrypted .tbu, inspects, restores to clear
   const collision = await run("backup", archivePath);
   expect(collision.exitCode).toBe(1);
   expect(collision.stderr[0]).toContain("already exists");
+  const overwritten = await run("backup", archivePath, "--force");
+  expect(overwritten.exitCode).toBe(0);
+  expect(overwritten.stderr).toEqual([]);
 
   // Inspect without touching API or local storage.
   const requestsBeforeInspect = requests.length;

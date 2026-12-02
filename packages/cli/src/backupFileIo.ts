@@ -19,6 +19,11 @@ import { errorCode } from "./storage/errorCode";
 
 const READ_ONLY = constants.O_RDONLY | constants.O_NOFOLLOW;
 
+function callerWorkingDirectory(): string {
+  const { INIT_CWD } = process.env;
+  return INIT_CWD && INIT_CWD.length > 0 ? INIT_CWD : process.cwd();
+}
+
 export function formatBackupByteCount(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KiB`;
@@ -95,7 +100,7 @@ export interface OpenedBackupFileSource {
 export async function openBackupFileSource(
   filePath: string,
 ): Promise<OpenedBackupFileSource> {
-  const resolvedPath = resolve(filePath);
+  const resolvedPath = resolve(callerWorkingDirectory(), filePath);
   let file: FileHandle;
   try {
     file = await open(resolvedPath, READ_ONLY);
@@ -135,7 +140,8 @@ export async function openBackupFileSource(
           !Number.isSafeInteger(length) ||
           offset < 0 ||
           length < 0 ||
-          offset + length > byteLength
+          offset > byteLength ||
+          length > byteLength - offset
         ) {
           throw new Error("Backup file read range is out of bounds.");
         }
@@ -191,7 +197,7 @@ export async function resolveBackupOutputPath(input: {
   readonly force: boolean;
   readonly outputPath?: string | undefined;
 }): Promise<string> {
-  const baseDir = input.cwd ?? process.cwd();
+  const baseDir = input.cwd ?? callerWorkingDirectory();
   let targetPath = input.outputPath
     ? resolve(baseDir, input.outputPath)
     : join(baseDir, input.defaultFileName);
