@@ -5,8 +5,13 @@
 
 import { renderCleanupPasses } from "./cleanupPassesView";
 import type { CodebaseLinesHistory } from "./codebaseLines";
+import { largestDaysChart, sumSelectedSeries } from "./pageLogic";
 import { renderCodebaseDualSvg, renderCodebaseSeriesKey } from "./svgCharts";
 import { escapeHtml, formatIsoDate, formatNumber } from "./web";
+
+/** How many of the largest days the bar chart ranks, and its tallest bar's height in pixels. */
+const LARGEST_DAYS = 50;
+const LARGEST_DAYS_HEIGHT = 120;
 
 interface ModuleRanking {
   readonly name: string;
@@ -120,6 +125,34 @@ function renderModuleBreakdown(modules: readonly ModuleRanking[]): string {
   return `<section class="panel"><div class="panel-head"><div><h3>Per-module code breakdown</h3><p class="muted">Latest snapshot classified with <code>scripts/checks/countLines.ts</code> rules (green = source, slate = tests; Drizzle <code>meta/*_snapshot.json</code> excluded).</p></div></div><div id="cb-module-bars">${rows}</div></section>`;
 }
 
+/**
+ * The days that added the most code in the chosen modules, as a bar chart
+ * below the per-module breakdown, largest first. The build draws it with every
+ * module chosen, and the script redraws it with the same `largestDaysChart`
+ * whenever the module filters change.
+ */
+function renderLargestDays(
+  history: CodebaseLinesHistory,
+  modules: readonly ModuleRanking[],
+): string {
+  const series = sumSelectedSeries(
+    history.days,
+    modules.map((mod) => mod.name),
+  );
+  const chart = largestDaysChart(
+    history.days.map((day) => day.date),
+    series.sourceCode,
+    series.testCode,
+    LARGEST_DAYS,
+    LARGEST_DAYS_HEIGHT,
+  );
+  return [
+    `<section class="panel"><div class="panel-head"><div><h3 id="cb-largest-heading">${escapeHtml(chart.heading)}</h3><p class="muted">Commit days ranked by net code lines added (source + test) in the chosen modules since the previous commit day. Hover over or focus a bar for its date and lines.</p></div><p class="lb-peak" id="cb-largest-peak">${escapeHtml(chart.peak)}</p></div>`,
+    `<div class="scroll-box"><table class="lb-chart" id="cb-largest-chart" role="grid" aria-readonly="true" aria-label="${escapeHtml(chart.heading)}" data-columns="${LARGEST_DAYS}" data-height="${LARGEST_DAYS_HEIGHT}" style="height:${LARGEST_DAYS_HEIGHT}px;min-width:${LARGEST_DAYS * 11}px"><tbody>${chart.row}</tbody></table></div>`,
+    `</section>`,
+  ].join("\n");
+}
+
 function renderLanguageBreakdown(history: CodebaseLinesHistory): string {
   const latest = history.days.at(-1);
   if (!latest) return "";
@@ -228,6 +261,7 @@ export function renderCodebaseView(history: CodebaseLinesHistory): string {
     `<section class="panel"><div class="panel-head"><h3>Tracked files over time</h3>${renderCodebaseSeriesKey(fileLabels)}</div>${filesChart}</section>`,
     `</div>`,
     renderModuleBreakdown(modules),
+    renderLargestDays(history, modules),
     renderLanguageBreakdown(history),
     `</div>`,
   ].join("\n");

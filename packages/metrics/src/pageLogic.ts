@@ -179,6 +179,90 @@ export function sumSelectedSeries(
   return { sourceCode, testCode, sourceFiles, testFiles, testRatioPct };
 }
 
+/** Each day's change from the previous commit day; the first day has none to compare with, so it counts 0. */
+export function dailyChange(values: readonly number[]): number[] {
+  return values.map((value, index) =>
+    index === 0 ? 0 : value - (values[index - 1] ?? value),
+  );
+}
+
+/** The indices of up to `count` days that added code, most first and, among equals, earliest first. */
+export function largestDays(
+  change: readonly number[],
+  count: number,
+): number[] {
+  return change
+    .map((_, index) => index)
+    .filter((index) => (change[index] ?? 0) > 0)
+    .sort(
+      (left, right) =>
+        (change[right] ?? 0) - (change[left] ?? 0) || left - right,
+    )
+    .slice(0, count);
+}
+
+/** The largest days chart's heading: "The 50 largest days by code added", "The largest day by code added", or "No day added code". */
+export function largestDaysHeading(days: number): string {
+  if (days === 0) return "No day added code";
+  return days === 1
+    ? "The largest day by code added"
+    : `The ${days} largest days by code added`;
+}
+
+/**
+ * A bar's shade by its place among `bars` bars, largest first: the ramp's
+ * strongest step for the first quarter, one step weaker each quarter.
+ */
+export function barShade(place: number, bars: number): number {
+  return 4 - Math.floor((place * 4) / bars);
+}
+
+/** A line count with its sign: "+1,200", "-300", or "0". */
+export function signedCount(value: number): string {
+  return `${value > 0 ? "+" : ""}${value.toLocaleString("en-US")}`;
+}
+
+/**
+ * The days that added the most code (source plus test lines against the
+ * previous commit day) as one bar chart row, largest first. Each bar is as
+ * tall as its lines against the largest day's, at least one pixel, and bars
+ * with equal lines share the first one's shade. Columns past the last day
+ * that added code stay empty. The largest bar is the chart's Tab stop. The
+ * hover text needs no escaping, since it holds only words, digits, and signs.
+ */
+export function largestDaysChart(
+  dates: readonly string[],
+  sourceCode: readonly number[],
+  testCode: readonly number[],
+  columns: number,
+  height: number,
+): { readonly heading: string; readonly peak: string; readonly row: string } {
+  const sourceChange = dailyChange(sourceCode);
+  const testChange = dailyChange(testCode);
+  const change = sourceChange.map(
+    (value, index) => value + (testChange[index] ?? 0),
+  );
+  const top = largestDays(change, columns);
+  const counts = top.map((index) => change[index] ?? 0);
+  const labels = top.map(
+    (index) =>
+      `${formatShortIsoDate(dates[index] ?? "")}: ${signedCount(change[index] ?? 0)} lines (${signedCount(sourceChange[index] ?? 0)} source, ${signedCount(testChange[index] ?? 0)} test)`,
+  );
+  const cells = Array.from({ length: columns }, (_, column) => {
+    const index = top[column];
+    if (index === undefined) return "<td></td>";
+    const count = counts[column] ?? 0;
+    const tall = Math.max(1, Math.round((count / (counts[0] ?? 1)) * height));
+    const shade = barShade(counts.indexOf(count), counts.length);
+    return `<td class="lb-bar" data-date="${dates[index] ?? ""}" aria-label="${labels[column] ?? ""}" tabindex="${column === 0 ? "0" : "-1"}"><span class="lb-fill" data-level="${shade}" style="height:${tall}px"></span></td>`;
+  });
+  return {
+    heading: largestDaysHeading(top.length),
+    peak: labels[0] ? `Largest: ${labels[0]}` : "",
+    row: `<tr>${cells.join("")}</tr>`,
+  };
+}
+
 export function buildSvgLinePath(
   values: readonly number[],
   width: number,
