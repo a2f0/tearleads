@@ -142,5 +142,16 @@ export {
   MIN_SIGNED_AT_YEAR,
   SIGNED_AT_CONTRACT,
 } from "./signedAt";
+export {
+  MAX_USER_DEVICE_LABEL_BYTES,
+  MAX_USER_DEVICES,
+  MAX_USER_KEY_EPOCH,
+  SEALED_USER_DEVICE_LABEL_OVERHEAD_BYTES,
+  SEALED_USER_KEYRING_AEAD_OVERHEAD_BYTES,
+  SEALED_USER_KEYRING_ENTRY_BYTES,
+  SEALED_USER_KEYRING_HEADER_BYTES,
+  sealedUserKeyringBytes,
+  USER_KEY_EPOCH_SECRET_BYTES,
+} from "./userDeviceStateWire";
 export { isUuidV4String } from "./uuid";
 export { isWalLsnString, parseWalLsn } from "./walLsn";

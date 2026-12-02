@@ -191,5 +191,60 @@ export {
   largestPowerOfTwoLessThan,
 } from "./transparency/transparencyTree";
 export * from "./transparency/transparencyTypes";
+export {
+  advanceUserDeviceChain,
+  assertUserDeviceChainExtendsCheckpoint,
+  resolveUserDeviceSigner,
+  resolveUserEncryptionKey,
+  userDeviceStateCheckpoint,
+  verifyUserDeviceChain,
+} from "./userDeviceState/userDeviceChain";
+export { openUserDeviceLabel } from "./userDeviceState/userDeviceLabel";
+export {
+  computeUserDeviceStateHash,
+  normalizeSignedUserDeviceState,
+} from "./userDeviceState/userDeviceState";
+export {
+  type AuthoredUserDevice,
+  type AuthoredUserDeviceState,
+  type AuthorUserDeviceStateInput,
+  authorUserDeviceState,
+  type UserDeviceStateAuthor,
+} from "./userDeviceState/userDeviceStateAuthoring";
+export {
+  type VerifiedUserDeviceStateBundle,
+  verifyUserDeviceStateBundle,
+} from "./userDeviceState/userDeviceStateBundle";
+export {
+  activeUserDevices,
+  getUserDeviceStateTransitionMismatch,
+  type UserDeviceStateTransitionMismatch,
+} from "./userDeviceState/userDeviceStateTransition";
+export {
+  type SealedUserKeyring,
+  type SignedUserDeviceState,
+  type UnsignedUserDeviceState,
+  USER_DEVICE_STATE_SUITE,
+  USER_KEYRING_SEAL_SUITE,
+  type UserDeviceChainDevice,
+  type UserDeviceChainKeyEpoch,
+  type UserDeviceChainProgress,
+  type UserDeviceEntry,
+  type UserDevicePublicKeys,
+  type UserDeviceStateBundle,
+  type UserDeviceStateCheckpoint,
+  type UserDeviceStateLink,
+  type UserDeviceStateSignerKind,
+  type UserKeyEnvelope,
+  type UserKeyEnvelopeRecipientKind,
+  type UserKeyringEntry,
+  type UserRootIdentity,
+} from "./userDeviceState/userDeviceStateTypes";
+export { unwrapUserKeyEpochSecret } from "./userDeviceState/userKeyEnvelopes";
+export {
+  createUserKeyEpochSecret,
+  deriveUserEncryptionKeyPair,
+} from "./userDeviceState/userKeyEpoch";
+export { openUserKeyring } from "./userDeviceState/userKeyring";
 export * from "./writeHeader/writeHeader";
 export * from "./writeHeader/writeHeaderTypes";

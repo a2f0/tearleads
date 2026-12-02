@@ -1,0 +1,156 @@
+# User Device State
+
+A user's signed device state separates the identity a peer pins from the keys a
+device uses. It is the format behind
+[#3503](https://github.com/a2f0/tearleads/issues/3503): single-device
+revocation, pairing by public key, and per-device signers.
+
+## Status
+
+The format, its verifier, and the authoring helper are in
+[`packages/crypto/src/keying/userDeviceState`](../../packages/crypto/src/keying/userDeviceState/).
+Nothing stores, serves, or consults a device chain yet: the API still
+authenticates the seed-derived signing key, every signed artifact is still
+signed with it, and wraps still target the seed-derived encapsulation key.
+Adoption is tracked in #3503; this page describes the contract the later stages
+build on, not behavior a deployment has today.
+
+## Two tiers of keys
+
+The **root identity** is the pair the 24-word recovery phrase derives
+([`identitySeedPhrase.ts`](../../packages/crypto/src/identity/identitySeedPhrase.ts)):
+
+- `rootSigningKey` (ML-DSA-87) signs a chain's genesis and may sign any later
+  state. It is what identity links, pins, and `identityBundleFingerprint`
+  commit to, so adding or removing a device changes none of them.
+- `rootRecoveryKey` (ML-KEM-1024) is a wrap target only. Every state wraps the
+  current key epoch to it, so the phrase alone recovers the vault when no
+  device is left.
+
+**Device keys** are random
+([`userDeviceKeys.ts`](../../packages/crypto/src/identity/userDeviceKeys.ts)):
+a device id, an ML-DSA-87 signing pair, and an ML-KEM-1024 encapsulation pair.
+They are generated on the device, never leave it, and cannot be recovered, only
+replaced.
+
+The **user encryption key** is the one ML-KEM-1024 key that container and group
+wraps target for a user, so a wrap never fans out per device. It belongs to a
+**key epoch**. An epoch is one random 32-byte secret; HKDF-SHA-256 derives the
+encryption key pair, the key that seals the keyring of earlier epochs, and the
+device-label key from it
+([`userKeyEpoch.ts`](../../packages/crypto/src/keying/userDeviceState/userKeyEpoch.ts)).
+A device that unwraps the secret holds all three.
+
+## The signed state
+
+`UnsignedUserDeviceState` is canonical JSON under the keying encoder. Its hash
+(`tearleads.keying.user-device-state`) covers every field and not the
+signature; the signer signs the same fields under
+`tearleads.keying.user-device-state-signing`.
+
+| Field | Meaning |
+| --- | --- |
+| `suite` | `tearleads.user-device-state.ml-dsa87-ml-kem1024.v1` |
+| `userId`, `version`, `prevStateHash` | The chain position; `prevStateHash` is null exactly at version 1 |
+| `keyEpoch` | Starts at 1 and never exceeds `version` |
+| `rootSigningKeyFingerprint`, `rootRecoveryKeyFingerprint` | The root identity, constant along a chain |
+| `userEncryptionKeyFingerprint` | The epoch's user encryption key |
+| `devices` | Every active device, by id: both key fingerprints, `addedAt`, and a sealed label or null |
+| `keyEnvelopesHash` | Commits the epoch's envelopes |
+| `sealedUserKeyringHash` | Commits the keyring; null exactly at key epoch 1 |
+| `signedAt` | Canonical signing time |
+| `signerKind`, `signerDeviceId`, `signerKeyFingerprint` | `root` with a null device, or `device` with its id |
+
+Every key a state names is distinct: no two devices share a key, and no device
+holds the root's, the recovery key, or the user encryption key.
+
+A state names keys by fingerprint. Public keys travel beside it in a
+`UserDeviceStateLink`, which carries exactly what the state introduces: the
+keys of the devices it adds, and the user encryption public key when it opens a
+key epoch. A verifier refuses a link that omits one of these or repeats a key
+the chain already holds.
+
+Two more artifacts ride in a `UserDeviceStateBundle`. Only the user's own
+devices and the server need them:
+
+- **Key envelopes** wrap the epoch secret to each active device and to the
+  recovery key, one envelope each and none besides. A recipient that unwraps
+  one checks that the secret derives the key the state names; the envelope
+  itself carries no associated data.
+- The **sealed user keyring** holds every earlier epoch's secret, oldest first,
+  under AES-256-GCM keyed from the current epoch. Like the
+  [container KEK keyring](../keying-design/container-keks.md) it is fixed
+  width, so its length for a key epoch is an equality. A newly paired device
+  opens it and reads the whole retained history without any container or group
+  changing.
+
+## Transition rules
+
+[`getUserDeviceStateTransitionMismatch`](../../packages/crypto/src/keying/userDeviceState/userDeviceStateTransition.ts)
+is the one pure function that decides whether a state may follow a verified
+chain:
+
+- Genesis is version 1 and only the root identity signs it.
+- A successor extends the head by one version and names its hash, for the same
+  user and root identity.
+- The root identity may sign any successor, including one that leaves no
+  device. Otherwise the signer is a device the head holds active. A device
+  cannot sign the state that adds it.
+- A device's keys and `addedAt` never change. A device a state adds is stamped
+  with that state's `signedAt`. A removed device id or key never returns.
+- Removing a device opens a new key epoch, whoever signs. The key epoch
+  otherwise stays, or advances by one. A new epoch's key is one the chain has
+  never used.
+
+Two consequences follow from the rules as written.
+
+A device that is stolen can remove the honest devices first. The root identity
+can always sign the next state, so the recovery phrase ends that race: it
+removes the stolen device, adds a new one, and opens a new key epoch. Keeping
+the phrase off everyday devices is what makes this hold, and is a later stage
+of #3503.
+
+Rotating the user encryption key stops a removed device from unwrapping
+anything wrapped afterwards. It does not take back what the device already
+unwrapped: the personal root container and any shared group it belonged to need
+their own rotation, which #3503 also tracks.
+
+## Verifying a chain
+
+[`advanceUserDeviceChain`](../../packages/crypto/src/keying/userDeviceState/userDeviceChain.ts)
+verifies one link against the pinned root identity and the chain verified so
+far, in this order: shape, root identity, transition rules, key material, then
+the signature under the root key or the predecessor's device key.
+`verifyUserDeviceChain` folds links from genesis or from saved progress, and
+`verifyUserDeviceStateBundle` also checks the envelopes and keyring a state
+signs.
+
+The result is a `UserDeviceChainProgress`: the head, each version's state hash,
+every device the chain has held with the versions it was active for, and every
+key epoch's public key. It holds strings and numbers only, so it can be
+persisted; whoever restores one vouches for it.
+
+`assertUserDeviceChainExtendsCheckpoint` compares a verified chain with the
+`(userId, version, stateHash)` a device last accepted. An older head is
+`rollback`; a different state at the remembered version is `equivocation`.
+
+`resolveUserDeviceSigner` answers the question a signature that cites a state
+hash raises: was this device active in that state of the verified chain? A
+device removed later still resolves for the states that held it, so history it
+signed stays verifiable. It no longer resolves for later states. Refusing a
+*new* submission from a removed device is the acceptor's job, because a removed
+device can still cite an old state.
+
+## Authoring
+
+`authorUserDeviceState` builds the next state from the devices to add and
+remove and from every key epoch's secret, the last being the new state's.
+Appending a fresh secret rotates the epoch. It re-wraps the current epoch to
+every active device and the recovery key, seals the keyring, signs, and returns
+only a bundle the verifier accepts, so a refused request throws locally.
+
+## Limits
+
+[`userDeviceStateWire.ts`](../../packages/validators/src/util/userDeviceStateWire.ts)
+holds the bounds: 32 active devices, 4096 key epochs, and a 128-byte device
+label.

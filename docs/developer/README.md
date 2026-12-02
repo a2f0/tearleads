@@ -10,6 +10,8 @@ For protocol specifications and security guarantees, see the
   facades, and [subsystems](../subsystems.md).
 - [Client SDK](client-sdk.md): public API, setup, hosting, storage, seams, and
   runtime behavior for `@tearleads/client-sdk`.
+- [User device state](user-device-state.md): the signed per-user device chain
+  that separates the root identity from per-device keys.
 - [Verification](verification.md): local checks, test suites, and pinned tools.
 - [Static analysis](static-analysis.md): push gate, harness permissions,
   documentation links, source shape, and lint policies.

@@ -1,0 +1,130 @@
+import {
+  createIdentitySeedPhrase,
+  generateIdentityKeyPairsFromSeedPhrase,
+} from "../../identity/identitySeedPhrase";
+import {
+  generateUserDeviceKeys,
+  type UserDeviceKeys,
+} from "../../identity/userDeviceKeys";
+import {
+  type AuthoredUserDeviceState,
+  authorUserDeviceState,
+  type UserDeviceStateAuthor,
+} from "./userDeviceStateAuthoring";
+import type {
+  UserDeviceChainProgress,
+  UserDeviceStateBundle,
+  UserRootIdentity,
+} from "./userDeviceStateTypes";
+import { createUserKeyEpochSecret } from "./userKeyEpoch";
+
+/** A user's cold root: the pair the recovery phrase derives. */
+export function createUserRoot(userId: string = crypto.randomUUID()) {
+  const { encapsulationKeyPair, signingKeyPair } =
+    generateIdentityKeyPairsFromSeedPhrase(createIdentitySeedPhrase());
+  const identity: UserRootIdentity = {
+    userId,
+    rootSigningPublicKey: signingKeyPair.signingPublicKey,
+    rootRecoveryPublicKey: encapsulationKeyPair.publicKey,
+  };
+  return {
+    identity,
+    rootRecoveryKeyPair: encapsulationKeyPair,
+    rootSigningKeyPair: signingKeyPair,
+  };
+}
+
+export interface UserDeviceChainChange {
+  readonly add?: readonly UserDeviceKeys[];
+  readonly remove?: readonly UserDeviceKeys[];
+  /** Opens a new key epoch; a removal sets it unless given as false. */
+  readonly rotate?: boolean;
+  /** The signing device; the root identity signs when omitted. */
+  readonly signer?: UserDeviceKeys;
+}
+
+/**
+ * A user's device chain under test. `apply` authors each next state the way a
+ * device or the root would, and keeps what a real holder keeps: the verified
+ * progress, the key epoch secrets, and the bundles a server would store.
+ */
+export class UserDeviceChainFixture {
+  readonly root = createUserRoot();
+  readonly identity = this.root.identity;
+  readonly secrets: Uint8Array[] = [createUserKeyEpochSecret()];
+  readonly bundles: UserDeviceStateBundle[] = [];
+  progress: UserDeviceChainProgress | null = null;
+  #clock = Date.UTC(2026, 0, 1);
+
+  static async start(
+    ...devices: readonly UserDeviceKeys[]
+  ): Promise<UserDeviceChainFixture> {
+    const fixture = new UserDeviceChainFixture();
+    await fixture.apply({ add: devices });
+    return fixture;
+  }
+
+  get verified(): UserDeviceChainProgress {
+    if (!this.progress) throw new Error("The chain has no genesis yet");
+    return this.progress;
+  }
+
+  get links() {
+    return this.bundles.map((bundle) => bundle.link);
+  }
+
+  nextSignedAt(): string {
+    this.#clock += 1000;
+    return new Date(this.#clock).toISOString();
+  }
+
+  signerFor(device: UserDeviceKeys | undefined): UserDeviceStateAuthor {
+    return device
+      ? {
+          kind: "device",
+          deviceId: device.deviceId,
+          signingPrivateKey: device.signingKeyPair.signingPrivateKey,
+        }
+      : {
+          kind: "root",
+          signingPrivateKey: this.root.rootSigningKeyPair.signingPrivateKey,
+        };
+  }
+
+  /** Authors without recording, for states a test expects to be refused. */
+  author(
+    change: UserDeviceChainChange,
+    keyEpochSecrets: readonly Uint8Array[] = this.secrets,
+  ): Promise<AuthoredUserDeviceState> {
+    return authorUserDeviceState({
+      identity: this.identity,
+      progress: this.progress,
+      addDevices: (change.add ?? []).map((device, index) => ({
+        deviceId: device.deviceId,
+        signingPublicKey: device.signingKeyPair.signingPublicKey,
+        encapsulationPublicKey: device.encapsulationKeyPair.publicKey,
+        label: index === 0 ? `device ${device.deviceId.slice(0, 8)}` : null,
+      })),
+      removeDeviceIds: (change.remove ?? []).map((device) => device.deviceId),
+      keyEpochSecrets,
+      signer: this.signerFor(change.signer),
+      signedAt: this.nextSignedAt(),
+    });
+  }
+
+  async apply(change: UserDeviceChainChange): Promise<AuthoredUserDeviceState> {
+    const rotate = change.rotate ?? (change.remove ?? []).length > 0;
+    const secrets = rotate
+      ? [...this.secrets, createUserKeyEpochSecret()]
+      : this.secrets;
+    const authored = await this.author(change, secrets);
+    if (rotate) this.secrets.push(secrets.at(-1) ?? new Uint8Array());
+    this.progress = authored.progress;
+    this.bundles.push(authored.bundle);
+    return authored;
+  }
+}
+
+export function createUserDevices(count: number): UserDeviceKeys[] {
+  return Array.from({ length: count }, generateUserDeviceKeys);
+}

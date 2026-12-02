@@ -36,6 +36,7 @@ SSH host keys (Ed25519, and RSA/ECDSA in the Terraform stacks).
 | Wrap container KEK to a parent derived public key | `tearleads.container-kek-wrap.ml-kem-1024-aes-256-gcm-parent-kek` — [`packages/crypto/src/keying/containerKek/containerKekWrapping.ts`](../packages/crypto/src/keying/containerKek/containerKekWrapping.ts), [`packages/client-sdk/src/data/containers/shared/projection.ts`](../packages/client-sdk/src/data/containers/shared/projection.ts) |
 | Wrap container KEK to a user or managed principal | [`packages/client-sdk/src/data/containers/shared/projection.ts`](../packages/client-sdk/src/data/containers/shared/projection.ts) |
 | Wrap principal (group/org) secret keys to members | [`packages/client-sdk/src/workflows/organizations/principalPolicy/`](../packages/client-sdk/src/workflows/organizations/principalPolicy/), [`packages/client-sdk/src/workflows/organizations/groupPolicy/`](../packages/client-sdk/src/workflows/organizations/groupPolicy/) |
+| Wrap a user key epoch secret to each device and the recovery key | [`packages/crypto/src/keying/userDeviceState/userKeyEnvelopes.ts`](../packages/crypto/src/keying/userDeviceState/userKeyEnvelopes.ts) |
 | Identity key-package probe envelope | [`packages/client-sdk/src/client/identity/keyPackage.ts`](../packages/client-sdk/src/client/identity/keyPackage.ts) |
 | Identity keypair generation | [`packages/crypto/src/encapsulation/generateKeyPair.ts`](../packages/crypto/src/encapsulation/generateKeyPair.ts) |
 
@@ -56,6 +57,7 @@ commit their public keys.
 | Sign principal (group/org) policy state | [`packages/crypto/src/principalState/principalState.ts`](../packages/crypto/src/principalState/principalState.ts) |
 | Sign document/blob write headers | [`packages/crypto/src/keying/writeHeader/writeHeader.ts`](../packages/crypto/src/keying/writeHeader/writeHeader.ts) |
 | Sign access events (grant, revoke, link, bind, ...) | [`packages/crypto/src/keying/access/accessEvent.ts`](../packages/crypto/src/keying/access/accessEvent.ts) |
+| Sign [user device states](./developer/user-device-state.md) | [`packages/crypto/src/keying/userDeviceState/userDeviceState.ts`](../packages/crypto/src/keying/userDeviceState/userDeviceState.ts) |
 | Sign transparency tree heads | [`packages/crypto/src/keying/transparency/transparency.ts`](../packages/crypto/src/keying/transparency/transparency.ts) |
 | Sign auth challenges | [`packages/crypto/src/identity/challenge.ts`](../packages/crypto/src/identity/challenge.ts) |
 | Sign / verify primitives | [`packages/crypto/src/signing/sign.ts`](../packages/crypto/src/signing/sign.ts), [`packages/crypto/src/signing/verify.ts`](../packages/crypto/src/signing/verify.ts) |
@@ -68,6 +70,7 @@ commit their public keys.
 | Wrap content key to container KEK | `tearleads.{document,blob}.content-key-wrap.aes-256-gcm-container-kek` — [`packages/crypto/src/envelopes/contentKeyEnvelope.ts`](../packages/crypto/src/envelopes/contentKeyEnvelope.ts); AAD binds the suite, document or blob id, content-key epoch, container id and container key epoch id |
 | Wrap predecessor container KEK to successor KEK | `tearleads.container-kek-wrap.aes-256-gcm-predecessor-kek` — [`packages/crypto/src/keying/containerKek/containerKekPredecessor.ts`](../packages/crypto/src/keying/containerKek/containerKekPredecessor.ts); suite and version are persisted per bridge row |
 | Seal container KEK history keyring under current KEK | `tearleads.container-kek-keyring.aes-256-gcm-current-kek` — [`packages/crypto/src/keying/containerKek/containerKekKeyring.ts`](../packages/crypto/src/keying/containerKek/containerKekKeyring.ts); fixed-width plaintext (8-byte header + 64 bytes per predecessor epoch) makes the sealed length an equality in the epoch number |
+| Seal a user's earlier key epoch secrets, and device labels, under the current key epoch | `tearleads.user-keyring.aes-256-gcm.v1` — [`packages/crypto/src/keying/userDeviceState/userKeyring.ts`](../packages/crypto/src/keying/userDeviceState/userKeyring.ts), [`userDeviceLabel.ts`](../packages/crypto/src/keying/userDeviceState/userDeviceLabel.ts); the keyring's AAD binds the user, key epoch and user encryption key, a label's the user and device |
 | DEK wrapping under a KEM shared secret | [`packages/crypto/src/encapsulation/wrapDek.ts`](../packages/crypto/src/encapsulation/wrapDek.ts) |
 | Local keyring root-key wrapping (`account-root` envelope) | [`packages/client-sdk/src/client/localKeyring/aesGcmWrapping.ts`](../packages/client-sdk/src/client/localKeyring/aesGcmWrapping.ts) |
 | Local identity package at rest | [`packages/app/src/providers/identity/localIdentityPackageCrypto.ts`](../packages/app/src/providers/identity/localIdentityPackageCrypto.ts) |
@@ -93,6 +96,7 @@ derived from the organization metadata container KEK
 | KDF | Use | Location |
 | --- | --- | --- |
 | HKDF-SHA-256 | Identity signing/KEM seeds from BIP39 entropy | [`packages/crypto/src/identity/identitySeedPhrase.ts`](../packages/crypto/src/identity/identitySeedPhrase.ts) |
+| HKDF-SHA-256 | User encryption key seed, keyring seal key, and device-label key from a user key epoch secret | [`packages/crypto/src/keying/userDeviceState/userKeyEpoch.ts`](../packages/crypto/src/keying/userDeviceState/userKeyEpoch.ts) |
 | HKDF-SHA-256 | Per-purpose local keys (sqlite, blob-store, identity-persistence) from the random root | [`packages/client-sdk/src/client/localKeyring/rootKey.ts`](../packages/client-sdk/src/client/localKeyring/rootKey.ts) |
 | HKDF-SHA-256 | Per-content-record AES-GCM keys | [`packages/client-sdk/src/data/documents/shared/crypto.ts`](../packages/client-sdk/src/data/documents/shared/crypto.ts), [`packages/client-sdk/src/data/blobs/attachments/blobRecordCrypto.ts`](../packages/client-sdk/src/data/blobs/attachments/blobRecordCrypto.ts) |
 | HKDF-SHA-256 | Document [content-key commitments](./glossary/keys.md#content-key-commitment) | [`packages/client-sdk/src/data/documents/shared/sync/contentKeyCommitment.ts`](../packages/client-sdk/src/data/documents/shared/sync/contentKeyCommitment.ts) |
