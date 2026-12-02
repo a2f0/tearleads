@@ -1,9 +1,14 @@
 import { describe, expect, test } from "bun:test";
 import * as pageLogic from "./pageLogic";
 import {
+  barShade,
   buildSvgAreaPath,
   buildSvgLinePath,
   chosenSummary,
+  dailyChange,
+  largestDays,
+  largestDaysChart,
+  largestDaysHeading,
   nextTooltip,
   placeTooltip,
   resolveHashRoute,
@@ -93,6 +98,62 @@ describe("pageLogic state machine & pure helpers", () => {
     expect(area).toContain("L210.0,110.0 L10.0,110.0 Z");
   });
 
+  test("ranks the days that added the most code, largest and then earliest first", () => {
+    expect(dailyChange([10, 30, 25, 45, 65])).toEqual([0, 20, -5, 20, 20]);
+    expect(dailyChange([])).toEqual([]);
+    // The first day has no previous day, a shrinking day never ranks, and equals keep date order.
+    expect(largestDays([0, 20, -5, 20, 40], 10)).toEqual([4, 1, 3]);
+    expect(largestDays([0, 20, -5, 20, 40], 2)).toEqual([4, 1]);
+    expect(largestDays([0, -1, 0], 5)).toEqual([]);
+    expect(largestDaysHeading(50)).toBe("The 50 largest days by code added");
+    expect(largestDaysHeading(1)).toBe("The largest day by code added");
+    expect(largestDaysHeading(0)).toBe("No day added code");
+    expect([0, 1, 2, 3, 4, 5, 6, 7].map((place) => barShade(place, 8))).toEqual(
+      [4, 4, 3, 3, 2, 2, 1, 1],
+    );
+  });
+
+  test("draws the largest days as bars scaled to the largest, with empty columns after them", () => {
+    const dates = ["2026-04-01", "2026-04-02", "2026-04-03", "2026-04-04"];
+    const chart = largestDaysChart(
+      dates,
+      [100, 1100, 1000, 1400],
+      [50, 1050, 1000, 1000],
+      5,
+      120,
+    );
+    expect(chart.heading).toBe("The 2 largest days by code added");
+    expect(chart.peak).toBe(
+      "Largest: Apr 2, 2026: +2,000 lines (+1,000 source, +1,000 test)",
+    );
+    const cells = chart.row.match(/<td[^>]*>/g) ?? [];
+    expect(cells).toHaveLength(5);
+    expect(chart.row.match(/<td><\/td>/g)).toHaveLength(3);
+    expect(chart.row).toContain(
+      '<td class="lb-bar" data-date="2026-04-02" aria-label="Apr 2, 2026: +2,000 lines (+1,000 source, +1,000 test)" tabindex="0"><span class="lb-fill" data-level="4" style="height:120px">',
+    );
+    // Apr 3 shrank, so it never ranks; Apr 4 added 400 lines: 400 / 2,000 of the height, the second half's shade.
+    expect(chart.row).toContain(
+      '<td class="lb-bar" data-date="2026-04-04" aria-label="Apr 4, 2026: +400 lines (+400 source, 0 test)" tabindex="-1"><span class="lb-fill" data-level="2" style="height:24px">',
+    );
+    expect(chart.row).not.toContain("2026-04-03");
+
+    const ties = largestDaysChart(dates, [0, 10, 20, 21], [0, 0, 0, 0], 3, 100);
+    expect(ties.row.match(/data-level="\d"/g)).toEqual([
+      'data-level="4"',
+      'data-level="4"',
+      'data-level="2"',
+    ]);
+    expect(ties.row).toContain('style="height:10px"');
+
+    const empty = largestDaysChart(dates, [5, 4, 3, 2], [0, 0, 0, 0], 2, 100);
+    expect(empty).toEqual({
+      heading: "No day added code",
+      peak: "",
+      row: "<tr><td></td><td></td></tr>",
+    });
+  });
+
   test("resolves section and checkpoint hash routes and filter summaries", () => {
     expect(resolveHashRoute("#codebase", ["e4/000-baseline"])).toEqual({
       section: "codebase",
@@ -119,7 +180,7 @@ describe("pageLogic state machine & pure helpers", () => {
       .map((fn) => fn.toString())
       .join("\n");
     const factory = new Function(
-      `${source}\nreturn { nextTooltip, buildSvgAreaPath, formatShortIsoDate, resolveHashRoute };`,
+      `${source}\nreturn { nextTooltip, buildSvgAreaPath, formatShortIsoDate, resolveHashRoute, largestDaysChart };`,
     );
     const runtime = factory();
     expect(
@@ -132,5 +193,14 @@ describe("pageLogic state machine & pure helpers", () => {
     expect(runtime.resolveHashRoute("#codebase", [])).toEqual({
       section: "codebase",
     });
+    expect(
+      runtime.largestDaysChart(
+        ["2026-04-01", "2026-04-02"],
+        [0, 3],
+        [0, 0],
+        1,
+        10,
+      ).peak,
+    ).toBe("Largest: Apr 2, 2026: +3 lines (+3 source, 0 test)");
   });
 });

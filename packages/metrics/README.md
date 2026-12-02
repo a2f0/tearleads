@@ -24,6 +24,14 @@ The static engineering and performance metrics site at
 - **Cleanup passes**: the same file records the size before and after each
   [cleanup pass](#cleanup-passes).
 
+The Codebase Lines tab's module filters (every module by default) redraw its
+totals and charts for the chosen modules. Below the per-module breakdown, a bar
+chart ranks the 50 commit days that added the most code (net source and test
+lines against the previous commit day), largest first; each bar is as tall as
+its lines against the largest day's and shows its date and split on hover or
+focus. The build and the filters draw it with the same `largestDaysChart` in
+`src/pageLogic.ts`.
+
 ## Commands
 
 ```sh

@@ -16,7 +16,7 @@ function embeddedPureFunctions(): string {
 function tooltipWiring(): string {
   return `
   const tip = document.getElementById("tooltip");
-  const itemOf = el => (el instanceof Element ? el.closest(".hm-cell, .pt, .bar-row") : null);
+  const itemOf = el => (el instanceof Element ? el.closest(".hm-cell, .lb-bar, .pt, .bar-row") : null);
   let tipState = { status: "hidden" };
   let syncedCp = null;
 
@@ -43,7 +43,9 @@ function tooltipWiring(): string {
     tip.textContent = tipState.target.getAttribute("aria-label") || "";
     tip.hidden = !tip.textContent;
     if (!tip.hidden) {
-      const at = placeTooltip(tipState.target.getBoundingClientRect(), tip.getBoundingClientRect(), document.documentElement.clientWidth);
+      // A largest-days bar shows its tooltip above its fill rather than above its full-height column.
+      const anchor = tipState.target.querySelector(".lb-fill") || tipState.target;
+      const at = placeTooltip(anchor.getBoundingClientRect(), tip.getBoundingClientRect(), document.documentElement.clientWidth);
       tip.style.transform = "translate(" + (at.left + scrollX) + "px, " + (at.top + scrollY) + "px)";
     }
     setSyncedCp(tipState.target.getAttribute("data-cp"));
@@ -54,10 +56,11 @@ function tooltipWiring(): string {
     renderTip();
   };
 
-  const roveHeatmap = cell => {
+  // One cell per heatmap or largest-days chart is the Tab stop: the last one focused.
+  const roveCell = cell => {
     const table = cell.closest("table");
     if (!table) return;
-    for (const other of table.querySelectorAll('.hm-cell[tabindex="0"]')) other.tabIndex = -1;
+    for (const other of table.querySelectorAll('.hm-cell[tabindex="0"], .lb-bar[tabindex="0"]')) other.tabIndex = -1;
     cell.tabIndex = 0;
   };
 
@@ -89,7 +92,7 @@ function tooltipWiring(): string {
   document.addEventListener("focusin", event => {
     const item = itemOf(event.target);
     if (!item) return;
-    if (item.classList.contains("hm-cell")) roveHeatmap(item);
+    if (item.matches(".hm-cell, .lb-bar")) roveCell(item);
     else if (item.classList.contains("pt")) roveSvgPoint(item);
     dispatchTip({ type: "focus", target: item });
   });
@@ -112,7 +115,7 @@ function tooltipWiring(): string {
       }
       return;
     }
-    const cell = event.target instanceof Element ? event.target.closest(".hm-cell") : null;
+    const cell = event.target instanceof Element ? event.target.closest(".hm-cell, .lb-bar") : null;
     if (!cell) return;
     const to = stepGrid(event.key, cell.parentElement.rowIndex, cell.cellIndex);
     if (!to) return;
@@ -123,8 +126,8 @@ function tooltipWiring(): string {
     const rowStep = event.key === "ArrowUp" ? -1 : event.key === "ArrowDown" ? 1 : 0;
     while (rowStep !== 0 && table.rows[rowIdx] && table.rows[rowIdx].hidden) rowIdx += rowStep;
     const next = table.rows[rowIdx]?.cells[colIdx];
-    if (!next || !next.classList.contains("hm-cell") || next.closest("tr")?.hidden) return;
-    roveHeatmap(next);
+    if (!next || !next.matches(".hm-cell, .lb-bar") || next.closest("tr")?.hidden) return;
+    roveCell(next);
     next.focus();
   });
   addEventListener("scroll", renderTip, true);
@@ -183,6 +186,8 @@ function codebaseFilterAndHashWiring(): string {
   if (modPanel) {
     const cbData = JSON.parse(document.getElementById("codebase-data").textContent);
     const boxes = [...modPanel.querySelectorAll('input[name="mod"]')];
+    const dates = cbData.days.map(day => day.date);
+    const largest = document.getElementById("cb-largest-chart");
     const padX = 10, padTop = 18, padBottom = 26, innerH = 210 - padTop - padBottom;
     const updateSvg = (svgId, primary, secondary, unit) => {
       const svg = document.getElementById(svgId);
@@ -227,6 +232,16 @@ function codebaseFilterAndHashWiring(): string {
       updateSvg("cb-chart-ratio", series.testRatioPct, null, "%");
       updateSvg("cb-chart-files", series.sourceFiles, series.testFiles, "files");
       for (const row of document.querySelectorAll("[data-mod-row]")) row.hidden = !selectedSet.has(row.dataset.modRow);
+      if (largest) {
+        const chart = largestDaysChart(dates, series.sourceCode, series.testCode, Number(largest.dataset.columns), Number(largest.dataset.height));
+        largest.tBodies[0].innerHTML = chart.row;
+        largest.setAttribute("aria-label", chart.heading);
+        document.getElementById("cb-largest-heading").textContent = chart.heading;
+        document.getElementById("cb-largest-peak").textContent = chart.peak;
+        // The redraw replaced every bar, so a tooltip on one, or on a focused one it would return to, goes with it.
+        const gone = item => item !== null && !item.isConnected;
+        if (tipState.status !== "hidden" && (gone(tipState.target) || gone(focusedTarget(tipState)))) dispatchTip({ type: "dismiss" });
+      }
       document.getElementById("mod-summary").textContent = chosenSummary(boxes.map(b => b.checked), "module", "modules");
     };
     modPanel.addEventListener("change", recountModules);
