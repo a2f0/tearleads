@@ -32,15 +32,29 @@ export function formatConflictError(error: BackupRestoreConflictError): Error {
 }
 
 async function confirmRestoreOverwrite(input: {
+  readonly backupSigningFingerprint: string | null;
   readonly encrypted: boolean;
   readonly force: boolean;
   readonly input: CommandInput;
   readonly signingFingerprint: string;
 }): Promise<void> {
+  const { context, target } = input.input;
+  const mismatch =
+    input.backupSigningFingerprint !== null &&
+    input.backupSigningFingerprint !== input.signingFingerprint;
+  if (mismatch && !input.force) {
+    throw new Error(
+      `Backup belongs to identity ${input.backupSigningFingerprint.slice(0, 12)}, not ${input.signingFingerprint.slice(0, 12)}. Pass --force to restore it into this identity's local store anyway.`,
+    );
+  }
+  if (mismatch && input.force) {
+    context.stderr(
+      `Warning: restoring backup from identity ${input.backupSigningFingerprint.slice(0, 12)} into ${input.signingFingerprint.slice(0, 12)} (--force).`,
+    );
+  }
   if (input.force) {
     return;
   }
-  const { context, target } = input.input;
   if (!context.stdinIsTerminal || !context.readLine) {
     throw new Error(
       "Refusing to replace local data without terminal confirmation. Pass --force to confirm.",
@@ -49,6 +63,11 @@ async function confirmRestoreOverwrite(input: {
   context.stderr(
     `This will replace the local database for ${target} identity ${input.signingFingerprint.slice(0, 12)}.`,
   );
+  if (input.backupSigningFingerprint === null) {
+    context.stderr(
+      "Warning: this backup does not record a source identity fingerprint.",
+    );
+  }
   if (!input.encrypted) {
     context.stderr(
       "Warning: this backup is not encrypted. Anyone with the file could read or modify its contents.",
@@ -128,13 +147,17 @@ async function applyBackupArchive(input: {
     throw new Error("restore requires a saved identity.");
   }
   const { signingFingerprint } = credential.identity;
+  const password = await readRestorePassword(command, encrypted);
+  const { manifest } = await command.tracer.span("check backup manifest", () =>
+    inspectBackupManifest({ password, source: opened.source }),
+  );
   await confirmRestoreOverwrite({
+    backupSigningFingerprint: manifest.source.signingFingerprint,
     encrypted,
     force,
     input: command,
     signingFingerprint,
   });
-  const password = await readRestorePassword(command, encrypted);
 
   const result = await withOfflineStoreSession(
     {

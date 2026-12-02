@@ -356,7 +356,7 @@ Wrappers: `scripts/dev/backup.sh` and `scripts/dev/restore.sh`. See
 
 ## Local data
 
-`whoami`, `orgs`, `ls`, `seed`, `restore-keepass`, and
+`whoami`, `orgs`, `ls`, `seed`, `backup`, `restore-keepass`, and
 `restore-matrix-secrets` keep the account's data in an encrypted store on
 this machine: the SQLite database the client syncs into, and attachment
 bytes. A later run starts from it and pulls only what changed since: in the

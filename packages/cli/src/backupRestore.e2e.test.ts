@@ -232,6 +232,46 @@ test("restore refuses wrong password, legacy JSON backups, and non-TTY overwrite
     "Backup file format is not supported.",
   );
 
+  // Wrong password on real restore fails cleanly before modifying local storage.
+  const wrongRestorer = testContext({
+    apiBaseUrl,
+    dataDir,
+    password: "wrong-password",
+    recoveryKey: account.seedPhrase,
+  });
+  expect(await runCli(["login"], wrongRestorer.context)).toBe(0);
+  wrongRestorer.output.stderr.length = 0;
+  expect(
+    await runCli(["restore", archivePath, "--force"], wrongRestorer.context),
+  ).toBe(1);
+  expect(wrongRestorer.output.stderr[0]).toContain(
+    "Backup password is incorrect",
+  );
+
+  // Foreign-identity backup is refused without --force and warns when forced.
+  const foreignAccount = await registerCliTestAccount(apiBaseUrl);
+  const foreignDataDir = temporaryDirectory();
+  const foreignCli = testContext({
+    answer: "yes",
+    apiBaseUrl,
+    dataDir: foreignDataDir,
+    password: "right-password",
+    recoveryKey: foreignAccount.seedPhrase,
+  });
+  expect(await runCli(["login"], foreignCli.context)).toBe(0);
+  foreignCli.output.stderr.length = 0;
+  expect(await runCli(["restore", archivePath], foreignCli.context)).toBe(1);
+  expect(foreignCli.output.stderr[0]).toContain("Backup belongs to identity");
+  expect(foreignCli.output.stderr[0]).toContain("Pass --force");
+
+  foreignCli.output.stderr.length = 0;
+  expect(
+    await runCli(["restore", archivePath, "--force"], foreignCli.context),
+  ).toBe(0);
+  expect(foreignCli.output.stderr.join("\n")).toContain(
+    "Warning: restoring backup from identity",
+  );
+
   // Non-TTY restore without --force refuses before modifying local storage.
   const nonTty = testContext({
     apiBaseUrl,

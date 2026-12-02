@@ -215,15 +215,27 @@ async function commitTemporaryBackupFile(
     return;
   }
   // Hard-linking atomically fails with EEXIST if another process created
-  // outputPath while the backup was syncing/exporting.
+  // outputPath while the backup was syncing/exporting. Fall back to stat +
+  // rename on filesystems that do not support hard links (e.g. exFAT, SMB).
   try {
     await link(temporaryPath, outputPath);
   } catch (error) {
-    if (errorCode(error) === "EEXIST") {
+    const code = errorCode(error);
+    if (code === "EEXIST") {
       throw new Error(
         `Backup file already exists at ${outputPath}. Pass --force to overwrite it.`,
         { cause: error },
       );
+    }
+    if (code === "EPERM" || code === "ENOTSUP" || code === "EXDEV") {
+      if (await statIfExists(outputPath)) {
+        throw new Error(
+          `Backup file already exists at ${outputPath}. Pass --force to overwrite it.`,
+          { cause: error },
+        );
+      }
+      await rename(temporaryPath, outputPath);
+      return;
     }
     throw error;
   }
