@@ -7,6 +7,9 @@ This repo is available on the web at <https://tearleads.com>.
 - Web app: <https://app.tearleads.com>
 - Two-pane demo of the app: <https://demo.tearleads.com>
 - API: <https://api.tearleads.com>
+- Metrics (performance epochs and codebase growth): <https://metrics.tearleads.com>
+- Continuity (fictional characters and the seed data rendered from them):
+  <https://continuity.tearleads.com>
 
 ## Quick start
 

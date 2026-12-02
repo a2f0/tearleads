@@ -283,6 +283,22 @@ function renderCodebaseHitPoints(input: {
     .join("");
 }
 
+const PRIMARY_STROKE = 'stroke="var(--accent)" stroke-width="2"';
+const SECONDARY_STROKE =
+  'stroke="var(--chart-test)" stroke-width="2" stroke-dasharray="4 3"';
+
+function renderKeyEntry(stroke: string, label: string): string {
+  return `<li><svg class="cb-key-swatch" viewBox="0 0 22 6" aria-hidden="true"><line x1="1" y1="3" x2="21" y2="3" ${stroke} /></svg>${escapeHtml(label)}</li>`;
+}
+
+/** Mini key matching the strokes `renderCodebaseDualSvg` draws. */
+export function renderCodebaseSeriesKey(input: {
+  readonly primaryLabel: string;
+  readonly secondaryLabel: string;
+}): string {
+  return `<ul class="cb-key">${renderKeyEntry(PRIMARY_STROKE, input.primaryLabel)}${renderKeyEntry(SECONDARY_STROKE, input.secondaryLabel)}</ul>`;
+}
+
 export function renderCodebaseDualSvg(input: {
   readonly id: string;
   readonly dates: readonly string[];
@@ -353,9 +369,9 @@ export function renderCodebaseDualSvg(input: {
     `<line x1="${padLeft}" y1="${midY}" x2="${padLeft + innerW}" y2="${midY}" stroke="var(--line)" stroke-opacity="0.45" stroke-dasharray="2 3" />`,
     `<line x1="${padLeft}" y1="${botY}" x2="${padLeft + innerW}" y2="${botY}" stroke="var(--line)" />`,
     `<path class="cb-area-primary" d="${toArea(input.primary)}" fill="var(--accent)" fill-opacity="0.12" />`,
-    `<path class="cb-line-primary" d="${toLine(input.primary)}" fill="none" stroke="var(--accent)" stroke-width="2" stroke-linejoin="round" />`,
+    `<path class="cb-line-primary" d="${toLine(input.primary)}" fill="none" ${PRIMARY_STROKE} stroke-linejoin="round" />`,
     input.secondary
-      ? `<path class="cb-line-secondary" d="${toLine(input.secondary)}" fill="none" stroke="var(--chart-test)" stroke-width="2" stroke-dasharray="4 3" stroke-linejoin="round" />`
+      ? `<path class="cb-line-secondary" d="${toLine(input.secondary)}" fill="none" ${SECONDARY_STROKE} stroke-linejoin="round" />`
       : "",
     `<g class="cb-points">${hits}</g>`,
     `<text x="${padLeft}" y="${height - 6}" class="svg-axis">${escapeHtml(firstDate)}</text>`,
