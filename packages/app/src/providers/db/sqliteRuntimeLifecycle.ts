@@ -121,8 +121,6 @@ interface StartSQLiteRuntimeBootParams {
   onTransientBootFailure?: (dbName: string) => boolean;
   /** Invoked when the boot succeeds, so recovery can reset its re-spawn budget. */
   onBootSucceeded?: (dbName: string) => void;
-  /** Invoked if the target identity was cleared while a boot was in flight. */
-  onTargetCleared?: () => void;
   /** Surfaces a visible retrying state while another tab holds the database. */
   onWaitingForAnotherTab?: (waiting: boolean) => void;
   persistence: DatabasePersistenceMode;
@@ -171,24 +169,17 @@ function isCurrentSQLiteRuntimeBoot(
 }
 
 /** Handles a boot whose target changed (to another identity or `null`) while in flight. */
-function handleStaleTargetBoot(
-  params: SettleSQLiteRuntimeBootParams,
-  notifyCleared: boolean,
-): boolean {
+function handleStaleTargetBoot(params: SettleSQLiteRuntimeBootParams): boolean {
   const nextTarget = params.targetDbNameRef.current;
   if (nextTarget === params.dbName) {
     return false;
   }
   params.bootingRef.current = false;
+  params.tearleads.database.clear("idle");
   if (nextTarget !== null) {
-    params.tearleads.database.clear("idle");
     params.rebootForDbName(nextTarget);
   } else {
     params.currentDbNameRef.current = null;
-    params.tearleads.database.clear("idle");
-    if (notifyCleared) {
-      params.onTargetCleared?.();
-    }
   }
   return true;
 }
@@ -205,13 +196,13 @@ function handleSQLiteRuntimeBootFailure(
     params.runtimeRef.current = null;
     params.bootingRef.current = false;
     params.logError("Failed to reset reusable database worker", error);
-    if (!handleStaleTargetBoot(params, false)) {
+    if (!handleStaleTargetBoot(params)) {
       params.tearleads.database.clear("error");
     }
     return;
   }
 
-  if (handleStaleTargetBoot(params, true)) {
+  if (handleStaleTargetBoot(params)) {
     return;
   }
 
@@ -252,7 +243,7 @@ function settleSQLiteRuntimeBoot(params: SettleSQLiteRuntimeBootParams) {
       }
 
       params.onBootSucceeded?.(params.dbName);
-      if (handleStaleTargetBoot(params, true)) {
+      if (handleStaleTargetBoot(params)) {
         return;
       }
 

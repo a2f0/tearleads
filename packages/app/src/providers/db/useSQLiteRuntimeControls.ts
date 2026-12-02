@@ -148,10 +148,12 @@ export function useSQLiteRuntimeControls(params: {
 
   const purgeWorker = useCallback(
     async (current: () => boolean = () => true) => {
+      const hadDatabase =
+        currentDbNameRef.current !== null || targetDbNameRef.current !== null;
       await purgeCurrentRuntime(undefined, current);
-      if (current()) log("Local database wiped");
+      if (hadDatabase && current()) log("Local database wiped");
     },
-    [log, purgeCurrentRuntime],
+    [currentDbNameRef, log, purgeCurrentRuntime, targetDbNameRef],
   );
 
   const purgeIdentityDatabase = useCallback(

@@ -18,12 +18,12 @@ interface LifecycleHarness {
   boot: (dbName: string) => void;
   clearTarget: () => void;
   crashes: Error[];
+  currentDbName: () => string | null;
   dispose: () => void;
   invalidateBoot: () => void;
   logged: Array<[string | Error, unknown]>;
   readyRuntimeIds: string[];
   releaseRuntime: () => void;
-  targetClearedCount: () => number;
   tearleads: Tearleads;
 }
 
@@ -53,7 +53,6 @@ function createLifecycleHarness(params: {
   const readyRuntimeIds: string[] = [];
   const logged: Array<[string | Error, unknown]> = [];
   const crashes: Error[] = [];
-  let clearedTargets = 0;
   const unsubscribe = tearleads.database.subscribe(() => {
     const snapshot = tearleads.database.snapshot;
     if (snapshot.status === "ready" && snapshot.id) {
@@ -80,9 +79,6 @@ function createLifecycleHarness(params: {
       },
       onTransientBootFailure: params.onTransientBootFailure ?? (() => false),
       onUnreadableDatabase: params.onUnreadableDatabase ?? (() => {}),
-      onTargetCleared() {
-        clearedTargets += 1;
-      },
       persistence: params.persistence ?? "memory",
       resolveCipherKey: async () => "cipher-key",
       reuseWorker: true,
@@ -98,6 +94,7 @@ function createLifecycleHarness(params: {
       targetDbNameRef.current = null;
     },
     crashes,
+    currentDbName: () => currentDbNameRef.current,
     dispose: () => {
       unsubscribe();
       runtimeRef.current?.terminateNow();
@@ -114,7 +111,6 @@ function createLifecycleHarness(params: {
       runtimeRef.current?.terminateNow();
       runtimeRef.current = null;
     },
-    targetClearedCount: () => clearedTargets,
     tearleads,
   };
   harnesses.push(harness);
@@ -313,7 +309,7 @@ test("clearing the target mid-boot discards the obsolete database without reboot
   runtimeFactory.releaseFirstInit();
 
   await waitFor(() => {
-    expect(harness.targetClearedCount()).toBe(1);
+    expect(harness.currentDbName()).toBeNull();
   });
 
   expect(harness.tearleads.database.status).toBe("idle");

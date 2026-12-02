@@ -113,7 +113,6 @@ interface SpawnSQLiteRuntimeParams {
   onUnreadableDatabase: (dbName: string, cause: unknown) => void;
   onTransientBootFailure: (dbName: string) => boolean;
   onBootSucceeded: (dbName: string) => void;
-  onTargetCleared: () => void;
   onWaitingForAnotherTab: (waiting: boolean) => void;
   persistence: DatabasePersistenceMode;
   resolveCipherKey: ResolveSqliteCipherKey;
@@ -136,7 +135,6 @@ function useSpawnSQLiteRuntime(params: SpawnSQLiteRuntimeParams) {
     onUnreadableDatabase,
     onTransientBootFailure,
     onBootSucceeded,
-    onTargetCleared,
     onWaitingForAnotherTab,
     persistence,
     resolveCipherKey,
@@ -160,7 +158,6 @@ function useSpawnSQLiteRuntime(params: SpawnSQLiteRuntimeParams) {
         onUnreadableDatabase,
         onTransientBootFailure,
         onBootSucceeded,
-        onTargetCleared,
         onWaitingForAnotherTab,
         persistence,
         resolveCipherKey,
@@ -181,7 +178,6 @@ function useSpawnSQLiteRuntime(params: SpawnSQLiteRuntimeParams) {
       onUnreadableDatabase,
       onTransientBootFailure,
       onBootSucceeded,
-      onTargetCleared,
       onWaitingForAnotherTab,
       persistence,
       resolveCipherKey,
@@ -361,16 +357,12 @@ export function useManagedSQLiteRuntime(
     purgeCurrentRuntime,
     spawnRuntimeForDbName: spawnRuntimeRef,
   });
-  const onTargetCleared = useCallback(() => {
-    clearCurrentRuntime("idle");
-  }, [clearCurrentRuntime]);
   const spawnRuntimeForDbName = useSpawnSQLiteRuntimeForDbName({
     ...recovery,
     ...refs,
     createSQLiteRuntime,
     log,
     logError,
-    onTargetCleared,
     onWaitingForAnotherTab: setWaitingForAnotherTab,
     persistence: persistencePolicy.databasePersistence,
     resolveCipherKey,
