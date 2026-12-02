@@ -43,13 +43,7 @@ export interface DatabaseContextValue {
    * the connection while retaining the physical worker; other hosts terminate.
    */
   clearWorker: () => void;
-  /**
-   * Close the database for an identity transition while retaining a reusable
-   * physical worker when the host supports it.
-   */
-  clearWorkerForIdentitySwitch: () => void;
   ensureIdentityReady: (signingFingerprint: string) => Promise<void>;
-  killWorker: () => void;
   /**
    * Wipe the persisted database. Reusable hosts renew the connection afterward;
    * other hosts terminate the worker.
@@ -57,7 +51,6 @@ export interface DatabaseContextValue {
   purgeWorker: (current?: () => boolean) => Promise<void>;
   /** Wipe only this fingerprint's database, including when it is not open. */
   purgeIdentityDatabase: (signingFingerprint: string) => Promise<void>;
-  spawnWorker: () => void;
   /** True while boot is retrying behind another tab's restore or transaction. */
   waitingForAnotherTab?: boolean;
 }
@@ -375,7 +368,6 @@ export function useManagedSQLiteRuntime(
   const controls = useSQLiteRuntimeControls({
     ...refs,
     clearCurrentRuntime,
-    destroyCurrentRuntime,
     log,
     purgeCurrentRuntime,
     reuseWorker,

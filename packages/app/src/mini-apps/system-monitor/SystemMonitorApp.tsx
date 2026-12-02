@@ -30,7 +30,6 @@ import {
   type SystemMonitorTabId,
 } from "./routes";
 import { useSystemMonitor } from "./SystemMonitorProvider";
-import { useSystemMonitorWorkerActions } from "./useSystemMonitorWorkerActions";
 
 type SystemMonitorTab = MiniAppTabDescriptor<SystemMonitorTabId>;
 
@@ -167,7 +166,6 @@ function SystemMonitorContent() {
   });
   useSystemMonitorCopyReportAction(buildReport);
   useSystemMonitorChromeActions();
-  useSystemMonitorWorkerActions();
 
   return (
     <MiniAppRoot

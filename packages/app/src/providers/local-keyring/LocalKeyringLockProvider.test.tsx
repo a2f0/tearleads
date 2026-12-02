@@ -182,7 +182,7 @@ test("lock clears only the in-memory PIN unlock state", async () => {
   }
 });
 
-test("a no-op refresh preserves the active keyring configuration", async () => {
+test("initial mount refresh preserves the active keyring configuration when unchanged", async () => {
   const originalIndexedDB = globalThis.indexedDB;
   const hadIndexedDB = "indexedDB" in globalThis;
   const lockRef: { current: LocalKeyringLock | null } = { current: null };
@@ -211,9 +211,6 @@ test("a no-op refresh preserves the active keyring configuration", async () => {
     await waitFor(() => {
       expect(lockRef.current?.canManagePinCode).toBe(true);
       expect(lockRef.current?.status).toBe("unlocked");
-    });
-    await act(async () => {
-      await lockRef.current?.refresh();
     });
 
     expect(lockRef.current?.revision).toBe(0);

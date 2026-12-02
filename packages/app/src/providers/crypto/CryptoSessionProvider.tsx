@@ -56,9 +56,6 @@ export interface CryptoSessionContextValue {
    * used instead of registering a duplicate one on every reload.
    */
   sessionRestoreSettled: boolean;
-  setUserId: (id: string | null) => void;
-  setOrganizationId: (id: string | null) => void;
-  setContainerId: (id: string | null) => void;
   login: () => Promise<boolean>;
   loginWithChallenge: (challengeHex: string) => Promise<boolean>;
   /** Signs in with the code an identity with two-factor on was asked for. */
@@ -226,24 +223,6 @@ function useSdkBackedCryptoSessionState(
     tearleads.session.subscribe,
     () => tearleads.session.userIdAcknowledged,
   );
-  const setUserId = useCallback(
-    (value: string | null) => {
-      tearleads.session.setUserId(value);
-    },
-    [tearleads],
-  );
-  const setOrganizationId = useCallback(
-    (value: string | null) => {
-      tearleads.session.setOrganizationId(value);
-    },
-    [tearleads],
-  );
-  const setContainerId = useCallback(
-    (value: string | null) => {
-      tearleads.session.setContainerId(value);
-    },
-    [tearleads],
-  );
   const resetSession = useCallback(() => {
     tearleads.session.setContext({
       authToken: null,
@@ -266,9 +245,6 @@ function useSdkBackedCryptoSessionState(
     organizationId: snapshot.organizationId,
     rootAcknowledgments: snapshot.rootAcknowledgments,
     resetSession,
-    setContainerId,
-    setOrganizationId,
-    setUserId,
     twoFactorDeviceToken: snapshot.twoFactorDeviceToken,
     userId: snapshot.userId,
     userIdAcknowledged,
@@ -295,9 +271,6 @@ function useCryptoSessionContextValue(
       prepareForRestoreReload,
       organizationId: sessionState.organizationId,
       sessionRestoreSettled,
-      setContainerId: sessionState.setContainerId,
-      setOrganizationId: sessionState.setOrganizationId,
-      setUserId: sessionState.setUserId,
       userId: sessionState.userId,
     }),
     [
@@ -312,9 +285,6 @@ function useCryptoSessionContextValue(
       sessionState.isAuthenticated,
       sessionState.isRoot,
       sessionState.organizationId,
-      sessionState.setContainerId,
-      sessionState.setOrganizationId,
-      sessionState.setUserId,
       sessionState.userId,
     ],
   );

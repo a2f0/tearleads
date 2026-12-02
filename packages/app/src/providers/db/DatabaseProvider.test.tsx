@@ -150,7 +150,7 @@ test("a persistent boot round-trip timeout surfaces an error after the cap", asy
   }
 });
 
-test("spawnWorker waits for a killed identity worker to release SQLite", async () => {
+test("ensureIdentityReady waits for a cleared identity worker to release SQLite", async () => {
   const runtimeFactory = createRestartSensitiveSQLiteRuntimeFactory();
   const view = renderDatabaseProvider({
     createSQLiteRuntime: runtimeFactory.createSQLiteRuntime,
@@ -166,14 +166,17 @@ test("spawnWorker waits for a killed identity worker to release SQLite", async (
     });
 
     act(() => {
-      view.getControls().killWorker();
+      view.getControls().clearWorker();
     });
     await waitFor(() => {
-      expect(view.getControls().status).toBe("terminated");
+      expect(view.getControls().status).toBe("idle");
     });
 
+    let readyPromise!: Promise<void>;
     act(() => {
-      view.getControls().spawnWorker();
+      readyPromise = view
+        .getControls()
+        .ensureIdentityReady(TEST_SIGNING_FINGERPRINT);
     });
     expect(runtimeFactory.getStats()).toEqual({
       closeCount: 1,
@@ -184,7 +187,7 @@ test("spawnWorker waits for a killed identity worker to release SQLite", async (
 
     await act(async () => {
       runtimeFactory.releaseClose();
-      await view.getControls().ensureIdentityReady(TEST_SIGNING_FINGERPRINT);
+      await readyPromise;
       await Promise.resolve();
     });
     await waitFor(() => {
@@ -204,7 +207,7 @@ test("spawnWorker waits for a killed identity worker to release SQLite", async (
   }
 });
 
-test("pagehide terminates a killed worker while graceful release is pending", async () => {
+test("pagehide terminates a cleared worker while graceful release is pending", async () => {
   const runtimeFactory = createRestartSensitiveSQLiteRuntimeFactory();
   const view = renderDatabaseProvider({
     createSQLiteRuntime: runtimeFactory.createSQLiteRuntime,
@@ -220,10 +223,10 @@ test("pagehide terminates a killed worker while graceful release is pending", as
     });
 
     act(() => {
-      view.getControls().killWorker();
+      view.getControls().clearWorker();
     });
     await waitFor(() => {
-      expect(view.getControls().status).toBe("terminated");
+      expect(view.getControls().status).toBe("idle");
     });
     expect(runtimeFactory.getStats()).toEqual({
       closeCount: 1,
@@ -254,7 +257,7 @@ test("pagehide terminates a killed worker while graceful release is pending", as
   }
 });
 
-test("queued spawnWorker after kill is abandoned when provider unmounts", async () => {
+test("queued ensureIdentityReady after clear is abandoned when provider unmounts", async () => {
   const runtimeFactory = createRestartSensitiveSQLiteRuntimeFactory();
   let unmounted = false;
   const view = renderDatabaseProvider({
@@ -271,13 +274,16 @@ test("queued spawnWorker after kill is abandoned when provider unmounts", async 
     });
 
     act(() => {
-      view.getControls().killWorker();
+      view.getControls().clearWorker();
     });
     await waitFor(() => {
-      expect(view.getControls().status).toBe("terminated");
+      expect(view.getControls().status).toBe("idle");
     });
     act(() => {
-      view.getControls().spawnWorker();
+      void view
+        .getControls()
+        .ensureIdentityReady(TEST_SIGNING_FINGERPRINT)
+        .catch(() => {});
     });
 
     await act(async () => {

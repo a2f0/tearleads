@@ -82,6 +82,14 @@ reviewing this skill does not request a reset.
    - **SDK, app, and Worker rollout flags:** prune pass-through re-export shims,
      deprecated `TearleadsOptions` or root barrel exports (updating public SDK
      docs in lockstep), and one-off rollout Worker defines or env toggles.
+   - **Phantom pre-identity fallbacks and orphaned provider controls:** audit
+     app providers (`packages/app/src/providers/`) and client storage boundaries
+     for fallback database/cache names that no production path opens, runtime
+     states whose trigger UI was removed (along with recovery controls or waiter
+     branches that only handle that unreachable state), duplicate identical
+     context callbacks, and context methods/setters with zero production
+     callers (Knip misses properties on a live context object or test-only
+     methods, so verify non-test callers directly).
    - **Deploy, CLI, and release aliases:** remove retired script or flag aliases
      once callers migrate, obsolete desktop updater/manifest channel aliases,
      and one-off backfill helpers.

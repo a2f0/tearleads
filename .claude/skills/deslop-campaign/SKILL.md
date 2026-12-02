@@ -42,6 +42,15 @@ highest-yield targets:
 3. **Micro-files, shims, and dead exports (`micro-file`, `thin-wrapper`, Knip):**
    fold single-caller helpers and delete dead exports/shims without crossing
    `lint:architecture` boundaries or exceeding `sourceShapeBaseline.json` limits.
+4. **Orphaned provider controls, unreachable runtime states, and phantom
+   fallbacks:** inspect `*ContextValue` interfaces under
+   `packages/app/src/providers/` and client storage/lifecycle hooks for methods
+   with zero production callers (only tests or internal-only helpers), duplicate
+   alias callbacks, unreachable runtime states whose trigger UI was removed (and
+   recovery buttons or waiter guards that only exist for them), and pre-identity
+   or pre-org fallback database/cache paths that no production flow opens. Knip
+   misses fields on a used context object or methods exercised only by unit
+   tests, so verify production callers explicitly (`rg` excluding `*.test.*`).
 
 ## 2. Partition waves by Tearleads ownership lanes
 

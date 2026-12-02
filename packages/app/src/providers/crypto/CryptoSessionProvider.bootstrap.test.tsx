@@ -120,12 +120,9 @@ async function createBootstrapFixture({
     spyOn(DatabaseProvider, "useDatabase").mockImplementation(() => ({
       ...tearleads.database.snapshot,
       clearWorker: () => {},
-      clearWorkerForIdentitySwitch: () => {},
       ensureIdentityReady: async () => {},
-      killWorker: () => {},
       purgeWorker: async () => {},
       purgeIdentityDatabase: async () => {},
-      spawnWorker: () => {},
     })),
     spyOn(IdentityProvider, "useIdentity").mockReturnValue({
       signingFingerprint: "test-fingerprint",

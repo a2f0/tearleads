@@ -282,8 +282,10 @@ test("hides while an identity transition is in flight and revokes a revealed QR"
       ),
     },
   );
+  if (!seedPhrase) {
+    throw new Error("Expected a test seed phrase.");
+  }
   const originalFingerprint = tearleads.identity.signingFingerprint;
-  const targetPackage = await tearleads.identity.exportKeyPackage();
   const deferredExport = Promise.withResolvers<never>();
   const exportStarted = Promise.withResolvers<void>();
   const originalExport = tearleads.identity.exportKeyPackage.bind(
@@ -300,7 +302,7 @@ test("hides while an identity transition is in flight and revokes a revealed QR"
 
     let transitionPromise: Promise<void> | undefined;
     act(() => {
-      transitionPromise = identityRef.current?.restoreKeyPackage(targetPackage);
+      transitionPromise = identityRef.current?.restoreSeedPhrase(seedPhrase);
     });
     await exportStarted.promise;
 

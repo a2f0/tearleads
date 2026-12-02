@@ -35,7 +35,6 @@ import { appLocalKeyringScopes } from "./localKeyringScopes";
 
 interface LocalKeyringLockRuntime {
   readonly lockState: LockState;
-  readonly refresh: () => Promise<void>;
   readonly setLockState: Dispatch<SetStateAction<LockState>>;
   readonly setUnlockedPinCode: Dispatch<SetStateAction<string | null>>;
   readonly unlockedPinCode: string | null;
@@ -164,7 +163,6 @@ function useLocalKeyringLockRuntime(
 
   return {
     lockState,
-    refresh,
     setLockState,
     setUnlockedPinCode,
     unlockedPinCode,
@@ -208,7 +206,6 @@ export function LocalKeyringLockProvider({ children }: PropsWithChildren) {
     environment,
     lock,
     lockState: runtime.lockState,
-    refresh: runtime.refresh,
     setPinCode,
     unlock,
     verifyPinCode,

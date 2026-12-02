@@ -75,7 +75,6 @@ function useEnsureReadyForDbName(params: {
 export function useSQLiteRuntimeControls(params: {
   clearCurrentRuntime: (nextStatus: SQLiteRuntimeStatus) => void;
   currentDbNameRef: RefObject<string | null>;
-  destroyCurrentRuntime: (nextStatus: SQLiteRuntimeStatus) => void;
   log: (message: string) => void;
   purgeCurrentRuntime: (
     dbName?: string,
@@ -90,7 +89,6 @@ export function useSQLiteRuntimeControls(params: {
   const {
     clearCurrentRuntime,
     currentDbNameRef,
-    destroyCurrentRuntime,
     log,
     purgeCurrentRuntime,
     reuseWorker,
@@ -109,14 +107,6 @@ export function useSQLiteRuntimeControls(params: {
     tearleads,
   });
 
-  const spawnRuntime = useCallback(() => {
-    const dbName = targetDbNameRef.current;
-    if (!dbName) {
-      return;
-    }
-    spawnRuntimeForDbName(dbName);
-  }, [spawnRuntimeForDbName, targetDbNameRef]);
-
   const ensureIdentityReady = useCallback(
     (signingFingerprint: string) =>
       ensureReadyForDbName(
@@ -130,21 +120,6 @@ export function useSQLiteRuntimeControls(params: {
   const clearWorker = useCallback(() => {
     clearCurrentRuntime("idle");
   }, [clearCurrentRuntime]);
-
-  // Identity changes use the same safe close-and-renew path. In particular, a
-  // failed creation with no rollback target cannot leave the old DB open.
-  const clearWorkerForIdentitySwitch = useCallback(() => {
-    clearCurrentRuntime("idle");
-  }, [clearCurrentRuntime]);
-
-  const killWorker = useCallback(() => {
-    if (!runtimeRef.current) {
-      return;
-    }
-
-    destroyCurrentRuntime("terminated");
-    log("Worker killed");
-  }, [destroyCurrentRuntime, log, runtimeRef]);
 
   const purgeWorker = useCallback(
     async (current: () => boolean = () => true) => {
@@ -168,11 +143,8 @@ export function useSQLiteRuntimeControls(params: {
 
   return {
     clearWorker,
-    clearWorkerForIdentitySwitch,
     ensureIdentityReady,
-    killWorker,
     purgeIdentityDatabase,
     purgeWorker,
-    spawnWorker: spawnRuntime,
   };
 }

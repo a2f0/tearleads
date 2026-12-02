@@ -31,7 +31,6 @@ beforeEach(() => {
     generateKey: async () => false,
     persistSession: async () => false,
     switchIdentity: async () => false,
-    restoreKeyPackage: async () => undefined,
     restoreSeedPhrase,
     seedPhrase: null,
     signingKeyPair: null,
@@ -57,9 +56,6 @@ beforeEach(() => {
     isAuthenticated: false,
     isRoot: false,
     sessionRestoreSettled: true,
-    setUserId: () => undefined,
-    setOrganizationId: () => undefined,
-    setContainerId: () => undefined,
   });
   const lock = spyOn(Lock, "useLocalKeyringLock").mockImplementation(
     () =>
