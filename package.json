@@ -122,6 +122,7 @@
     "test:turbo:e2e": "bun scripts/testing/runVerifiedTurbo.ts e2e --filter=app-web",
     "test:turbo:e2e:affected": "bun scripts/testing/runVerifiedTurbo.ts e2e --affected",
     "knip": "bun run lint:knip:all",
+    "metrics:api": "bun run --cwd packages/metrics api",
     "metrics:lines": "bun run --cwd packages/metrics lines",
     "perf:seed": "bun run --cwd packages/performance seed",
     "perf:provision": "bun run --cwd packages/performance provision",

@@ -153,11 +153,12 @@ deleted as soon as the default branch contains the new contract.
   `RoutedPane`'s chrome props.
 - `packages/website`: marketing/docs site. It may share UI, but must not import
   application implementation code.
-- `packages/metrics`: static performance-epoch and codebase-growth site
-  (`metrics.tearleads.com` / `metrics-staging.tearleads.com`). Reads
-  `packages/performance/results/` and `packages/metrics/data/codebaseLines.json`
-  at build time; no inbound imports and no TypeScript imports from
-  `packages/performance`.
+- `packages/metrics`: static performance-epoch, codebase-growth, and API
+  surface site (`metrics.tearleads.com` / `metrics-staging.tearleads.com`).
+  Reads `packages/performance/results/`,
+  `packages/metrics/data/codebaseLines.json`, and
+  `packages/metrics/data/apiSurface.json` at build time; no inbound imports and
+  no TypeScript imports from `packages/performance`.
 - `packages/performance`: SDK/DB probes; no inbound imports or live CI runs.
 - `packages/cli`: the `tearleads` command line, an SDK host; no inbound
   imports.
@@ -350,4 +351,5 @@ Shipping rules on top of the shared skills:
   pass's PRs have merged, record and publish them with
   `bun run metrics:lines --pr <number> --agent "<agent>" --effort "<effort>"`
   as [cleanup passes](packages/metrics/README.md#cleanup-passes) describes;
-  `greenfield-reset` does the same for its scrub.
+  `greenfield-reset` does the same for its scrub. `metrics:lines` also records
+  the API surface, so ship every changed `packages/metrics/data/` file.

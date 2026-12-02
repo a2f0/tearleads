@@ -5,6 +5,7 @@
   "license": "UNLICENSED",
   "type": "module",
   "scripts": {
+    "api": "bun scripts/collectApiSurface.ts",
     "images": "agent-tool --repo ../.. images build metrics",
     "build": "bun scripts/buildSite.ts",
     "dev": "bun scripts/buildSite.ts --serve",

@@ -85,7 +85,8 @@ After a wave's PRs merge to `main`:
    bun run metrics:lines --pr <n1> --pr <n2> --agent "<agent>" --effort "<effort>"
    ```
 
-2. Ship `packages/metrics/data/codebaseLines.json` as
+2. Ship `packages/metrics/data/codebaseLines.json` (with `apiSurface.json`,
+   which the same command refreshes) as
    `chore(metrics): record cleanup passes` via `ship-pr`, and publish the
    metrics site per [cleanup passes](../../../packages/metrics/README.md#cleanup-passes)
    when deployment is in scope.

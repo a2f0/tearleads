@@ -9,6 +9,7 @@ import { execFileSync } from "node:child_process";
 import { mkdir, rm, writeFile } from "node:fs/promises";
 import { dirname, extname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { loadApiSurfaceHistory } from "../src/apiSurface";
 import { loadCodebaseLinesHistory } from "../src/codebaseLines";
 import { loadEpochLedger } from "../src/epochs";
 import { renderSite } from "../src/site";
@@ -20,6 +21,7 @@ const repoRoot = resolve(packageDir, "..", "..");
 const outDir = join(packageDir, "dist");
 const resultsDir = join(repoRoot, "packages", "performance", "results");
 const codebaseLinesPath = join(packageDir, "data", "codebaseLines.json");
+const apiSurfacePath = join(packageDir, "data", "apiSurface.json");
 
 const CONTENT_TYPES: Readonly<Record<string, string>> = {
   ".html": "text/html; charset=utf-8",
@@ -47,11 +49,12 @@ export async function buildSite(): Promise<{
 }> {
   const { PUBLIC_ENVIRONMENT } = process.env;
   const environment = parseDeployEnvironment(PUBLIC_ENVIRONMENT);
-  const [epochs, codebase] = await Promise.all([
+  const [epochs, codebase, apiSurface] = await Promise.all([
     loadEpochLedger(resultsDir),
     loadCodebaseLinesHistory(codebaseLinesPath),
+    loadApiSurfaceHistory(apiSurfacePath),
   ]);
-  const rendered = renderSite({ epochs, codebase, environment });
+  const rendered = renderSite({ epochs, codebase, apiSurface, environment });
 
   await rm(outDir, { recursive: true, force: true });
   await mkdir(outDir, { recursive: true });

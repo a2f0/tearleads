@@ -184,7 +184,12 @@ const baseConfig = {
       project: ["src/**/*.ts"],
     },
     "packages/metrics": {
-      entry: ["src/**/*.test.ts", "scripts/**/*.test.ts"],
+      entry: [
+        "src/**/*.test.ts",
+        "scripts/**/*.test.ts",
+        // collectApiSurface.ts runs it by path inside historic checkouts.
+        "scripts/probeApiRoutes.ts",
+      ],
       project: ["src/**/*.ts", "scripts/**/*.ts"],
     },
     "packages/performance": {
@@ -327,7 +332,12 @@ const productionConfig = {
     "packages/loro": { project: productionProject },
     "packages/matrix-secrets": { project: productionProject },
     "packages/metrics": {
-      entry: ["scripts/buildSite.ts!", "scripts/collectLines.ts!"],
+      entry: [
+        "scripts/buildSite.ts!",
+        "scripts/collectApiSurface.ts!",
+        "scripts/collectLines.ts!",
+        "scripts/probeApiRoutes.ts!",
+      ],
       project: [
         ...productionProject,
         "scripts/**/*.ts!",
