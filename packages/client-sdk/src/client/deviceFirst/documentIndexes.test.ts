@@ -97,9 +97,10 @@ describe("createDocumentIndexes", () => {
     search?.resolve(result(10, 8));
     calendar?.resolve(result(0, 0));
     await settle();
+    // The first pass advances the revision even when it indexed nothing.
     expect(indexes.getSnapshot()).toEqual({
       calendar: {
-        revision: 0,
+        revision: 1,
         state: { indexedCount: 0, status: "ready", totalCount: 0 },
       },
       search: {
@@ -291,14 +292,14 @@ describe("createDocumentIndexes", () => {
     await settle();
     for (const pass of fake.passes.splice(0)) pass.resolve(result(3, 0));
     await settle();
-    expect(indexes.getSnapshot().search.revision).toBe(0);
+    expect(indexes.getSnapshot().search.revision).toBe(1);
 
     indexes.requestRefresh();
     await settle();
     for (const pass of fake.passes.splice(0)) pass.resolve(result(3, 0));
     await settle();
-    expect(indexes.getSnapshot().search.revision).toBe(1);
-    expect(indexes.getSnapshot().calendar.revision).toBe(1);
+    expect(indexes.getSnapshot().search.revision).toBe(2);
+    expect(indexes.getSnapshot().calendar.revision).toBe(2);
   });
 
   test("dispose stops indexing and later retains do nothing", async () => {

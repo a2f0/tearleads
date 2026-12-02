@@ -92,14 +92,14 @@ const FAILURE_LOG_MESSAGES: Readonly<Record<DocumentIndexName, string>> = {
   search: "Search: failed to backfill document index.",
 };
 
-const INITIAL_PASS = { forceRefresh: false, reportProgress: true } as const;
-const REFRESH_PASS = { forceRefresh: true, reportProgress: false } as const;
 /**
- * The database became ready during a session. Saves and refresh requests made
- * while it was not were dropped, so the pass advances the revision even if it
- * indexed nothing, and hosts re-run their queries.
+ * Runs whenever the session's database becomes ready. It advances the revision
+ * even if it indexed nothing itself: a run it waited out, orphans it pruned,
+ * or saves and refresh requests dropped while the database was unavailable
+ * may all have changed what queries return.
  */
-const CATCH_UP_PASS = { forceRefresh: true, reportProgress: true } as const;
+const READY_PASS = { forceRefresh: true, reportProgress: true } as const;
+const REFRESH_PASS = { forceRefresh: true, reportProgress: false } as const;
 
 function settledEvent(
   passId: number,
@@ -301,7 +301,7 @@ class ScopeDocumentIndexes implements DocumentIndexes {
       const opened = ready && !session.databaseReady;
       session.databaseReady = ready;
       if (opened) {
-        this.requestAll(CATCH_UP_PASS);
+        this.requestAll(READY_PASS);
       }
     });
     session.stopListening = () => {
@@ -309,7 +309,7 @@ class ScopeDocumentIndexes implements DocumentIndexes {
       stopRuntime();
     };
     if (session.databaseReady) {
-      this.requestAll(INITIAL_PASS);
+      this.requestAll(READY_PASS);
     }
   }
 
