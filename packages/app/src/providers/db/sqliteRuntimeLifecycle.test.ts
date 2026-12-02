@@ -307,12 +307,27 @@ test("clearing the target mid-boot discards the obsolete database without reboot
   harness.boot(DB_A);
   harness.clearTarget();
   runtimeFactory.releaseFirstInit();
+  await new Promise((resolve) => setTimeout(resolve, 0));
 
-  await waitFor(() => {
-    expect(harness.currentDbName()).toBeNull();
-  });
-
+  expect(harness.currentDbName()).toBe(DB_A);
   expect(harness.tearleads.database.status).toBe("idle");
   expect(harness.readyRuntimeIds).toEqual([]);
   expect(runtimeFactory.getStats().initializedDbNames).toEqual([DB_A]);
+
+  // Because DB_A remained open on the retained worker, the next boot closes it
+  // before initializing DB_B.
+  harness.boot(DB_B);
+  await waitFor(() => {
+    expect(harness.tearleads.database.status).toBe("ready");
+  });
+
+  expect(harness.readyRuntimeIds).toEqual(["reusable-2"]);
+  expect(runtimeFactory.getStats()).toMatchObject({
+    closeCount: 1,
+    createCount: 1,
+    initCount: 2,
+    initializedDbNames: [DB_A, DB_B],
+    renewCount: 1,
+    terminateCount: 0,
+  });
 });

@@ -195,6 +195,7 @@ test("spawnWorker and purgeWorker are no-ops before any identity is active", asy
     });
     expect(view.getControls().status).toBe("idle");
     expect(runtimeFactory.getInitOptions()).toEqual([]);
+    expect(view.getLogMessages()).not.toContain("Local database wiped");
   } finally {
     view.unmount();
   }

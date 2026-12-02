@@ -178,8 +178,6 @@ function handleStaleTargetBoot(params: SettleSQLiteRuntimeBootParams): boolean {
   params.tearleads.database.clear("idle");
   if (nextTarget !== null) {
     params.rebootForDbName(nextTarget);
-  } else {
-    params.currentDbNameRef.current = null;
   }
   return true;
 }
@@ -194,6 +192,7 @@ function handleSQLiteRuntimeBootFailure(
 
   if (error instanceof SQLiteRuntimeResetError) {
     params.runtimeRef.current = null;
+    params.currentDbNameRef.current = null;
     params.bootingRef.current = false;
     params.logError("Failed to reset reusable database worker", error);
     if (!handleStaleTargetBoot(params)) {
