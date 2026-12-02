@@ -11,6 +11,8 @@ import { openUserDeviceLabel, sealUserDeviceLabel } from "./userDeviceLabel";
 import { signUserDeviceState } from "./userDeviceState";
 import {
   createRotatedUserDeviceChain,
+  createUserDevices,
+  createUserRoot,
   flipLastBase64Byte,
   refusalCodeOf,
 } from "./userDeviceState.testFixtures";
@@ -97,6 +99,34 @@ test("envelopes wrap the epoch to each device and the recovery key", async () =>
   expect(
     await unwrap(envelopes, null, chain.root.rootRecoveryKeyPair.secretKey),
   ).toBe("accepted");
+});
+
+test("wrapping refuses a recipient key that cannot be wrapped to", async () => {
+  const [laptop, phone] = createUserDevices(2);
+  if (!laptop || !phone) throw new Error("missing device");
+  const malformed = phone.encapsulationKeyPair.publicKey.slice();
+  malformed.fill(0xff, 0, 2);
+  const wrap = (phoneKey: Uint8Array) =>
+    refusalCodeOf(
+      wrapUserKeyEpochSecret({
+        secret: createUserKeyEpochSecret(),
+        devices: [
+          {
+            deviceId: laptop.deviceId,
+            encapsulationPublicKey: laptop.encapsulationKeyPair.publicKey,
+          },
+          { deviceId: phone.deviceId, encapsulationPublicKey: phoneKey },
+        ],
+        rootRecoveryPublicKey: createUserRoot().identity.rootRecoveryPublicKey,
+      }),
+    );
+
+  expect(await wrap(phone.encapsulationKeyPair.publicKey)).toBe("accepted");
+  expect(await wrap(malformed)).toBe("invalid_shape");
+  expect(await wrap(new Uint8Array(12))).toBe("invalid_shape");
+  expect(await wrap(laptop.encapsulationKeyPair.publicKey)).toBe(
+    "duplicate_entry",
+  );
 });
 
 test("an envelope set is refused unless it is exactly canonical", async () => {
@@ -236,6 +266,16 @@ test("a rotation re-seals device labels under the new key epoch", async () => {
   expect(await refusalCodeOf(open("not a sealed label", 2))).toBe(
     "invalid_shape",
   );
+  expect(
+    await refusalCodeOf(
+      openUserDeviceLabel({
+        secret: new Uint8Array(8),
+        userId: chain.identity.userId,
+        deviceId: laptop.deviceId,
+        encryptedLabel: labelOf(rotated.progress),
+      }),
+    ),
+  ).toBe("invalid_shape");
 
   const seal = (text: string) =>
     refusalCodeOf(

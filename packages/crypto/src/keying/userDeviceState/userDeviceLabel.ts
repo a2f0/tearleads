@@ -102,6 +102,10 @@ export async function openUserDeviceLabel(input: {
     input.encryptedLabel,
     "user device label",
   ).bytes;
+  // Derived outside the guard: a malformed secret is its own refusal, not a
+  // label that failed to open.
+  const key = deriveUserDeviceLabelKey(input.secret);
+  const aad = additionalData(input);
   try {
     return new TextDecoder("utf-8", { fatal: true }).decode(
       await decryptWithDek(
@@ -109,8 +113,8 @@ export async function openUserDeviceLabel(input: {
           iv: sealed.slice(0, AES_GCM_IV_BYTES),
           ciphertext: sealed.slice(AES_GCM_IV_BYTES),
         },
-        deriveUserDeviceLabelKey(input.secret),
-        additionalData(input),
+        key,
+        aad,
       ),
     );
   } catch {

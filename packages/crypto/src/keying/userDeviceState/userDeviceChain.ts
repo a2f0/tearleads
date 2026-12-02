@@ -289,17 +289,16 @@ export function assertUserDeviceChainExtendsCheckpoint(
   checkpoint: UserDeviceStateCheckpoint | null,
 ): void {
   if (!checkpoint) return;
+  const label = "user device state checkpoint";
   const record = assertExactKeys(
     checkpoint,
     ["stateHash", "userId", "version"],
-    "user device state checkpoint",
+    label,
   );
-  const version = readPositiveInteger(
-    record,
-    "version",
-    "user device state checkpoint",
-  );
-  if (record.userId !== progress.userId) {
+  const userId = readUuid(record, "userId", label);
+  const version = readPositiveInteger(record, "version", label);
+  const stateHash = readHashString(record, "stateHash", label);
+  if (userId !== progress.userId) {
     throwVerification(
       "object_mismatch",
       "user device state checkpoint belongs to another user",
@@ -311,10 +310,7 @@ export function assertUserDeviceChainExtendsCheckpoint(
       "user device chain is older than the local checkpoint",
     );
   }
-  if (
-    progress.stateHashes[version - 1] !==
-    readHashString(record, "stateHash", "user device state checkpoint")
-  ) {
+  if (progress.stateHashes[version - 1] !== stateHash) {
     throwVerification(
       "equivocation",
       "user device chain conflicts with the local checkpoint",

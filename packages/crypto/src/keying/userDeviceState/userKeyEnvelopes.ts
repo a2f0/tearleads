@@ -3,9 +3,13 @@ import {
   MAX_USER_DEVICES,
   USER_KEY_EPOCH_SECRET_BYTES,
 } from "@tearleads/validators/util";
-import { ML_KEM1024_CIPHERTEXT_BYTES } from "../../encapsulation/generateKeyPair";
+import {
+  isMlKem1024PublicKey,
+  ML_KEM1024_CIPHERTEXT_BYTES,
+} from "../../encapsulation/generateKeyPair";
 import { unwrapDek } from "../../encapsulation/unwrapDek";
 import { wrapDekForRecipients } from "../../encapsulation/wrapDek";
+import { toFingerprint } from "../../primitives/fingerprint";
 import { AES_GCM_TAG_BYTES } from "../../primitives/symmetric";
 import { computeKeyingDomainHash } from "../core/canonical";
 import type { KeyingCanonicalPayload } from "../core/canonicalJsonTypes";
@@ -174,6 +178,22 @@ export async function wrapUserKeyEpochSecret(input: {
     })),
     { deviceId: null, publicKey: input.rootRecoveryPublicKey },
   ];
+  const fingerprints = new Set<string>();
+  for (const recipient of recipients) {
+    if (!isMlKem1024PublicKey(recipient.publicKey)) {
+      throwVerification(
+        "invalid_shape",
+        "user key envelope recipient is not an ML-KEM-1024 public key",
+      );
+    }
+    fingerprints.add(await toFingerprint(recipient.publicKey));
+  }
+  if (fingerprints.size !== recipients.length) {
+    throwVerification(
+      "duplicate_entry",
+      "user key envelope recipients must hold different keys",
+    );
+  }
   const wrapped = await wrapDekForRecipients(
     input.secret,
     recipients.map((recipient) => recipient.publicKey),

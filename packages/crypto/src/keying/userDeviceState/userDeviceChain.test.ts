@@ -17,7 +17,10 @@ import {
 } from "./userDeviceState.testFixtures";
 import { activeUserDevices } from "./userDeviceStateTransition";
 import { unwrapUserKeyEpochSecret } from "./userKeyEnvelopes";
-import { deriveUserEncryptionKeyPair } from "./userKeyEpoch";
+import {
+  createUserKeyEpochSecret,
+  deriveUserEncryptionKeyPair,
+} from "./userKeyEpoch";
 import { openUserKeyring } from "./userKeyring";
 
 function expectCode(run: () => unknown, code: string) {
@@ -186,6 +189,30 @@ test("revoking a device rotates the key epoch away from it", async () => {
   );
 });
 
+test("a device may sign its own removal", async () => {
+  const [laptop, phone] = createUserDevices(2);
+  if (!laptop || !phone) throw new Error("missing device");
+  const chain = await UserDeviceChainFixture.start(laptop, phone);
+  const left = await chain.apply({ remove: [phone], signer: phone });
+
+  expect(left.progress.head).toMatchObject({
+    keyEpoch: 2,
+    signerKind: "device",
+    signerDeviceId: phone.deviceId,
+  });
+  expect(left.progress.head.devices.map((d) => d.deviceId)).toEqual([
+    laptop.deviceId,
+  ]);
+  // Having left, it signs nothing further.
+  await expectRejection(
+    chain.author({ rotate: true, signer: phone }, [
+      ...chain.secrets,
+      createUserKeyEpochSecret(),
+    ]),
+    "unauthorized",
+  );
+});
+
 test("the root identity overrides a stolen device that revoked the others", async () => {
   const [laptop, stolen, replacement] = createUserDevices(3);
   if (!laptop || !stolen || !replacement) throw new Error("missing device");
@@ -291,6 +318,24 @@ test("a local checkpoint refuses a rolled-back or forked chain", async () => {
   assertUserDeviceChainExtendsCheckpoint(
     chain.verified,
     userDeviceStateCheckpoint(genesis),
+  );
+  // A malformed checkpoint is refused as such, whatever version it claims.
+  expectCode(
+    () =>
+      assertUserDeviceChainExtendsCheckpoint(chain.verified, {
+        ...checkpoint,
+        version: 99,
+        stateHash: "not a hash",
+      }),
+    "hash_mismatch",
+  );
+  expectCode(
+    () =>
+      assertUserDeviceChainExtendsCheckpoint(chain.verified, {
+        ...checkpoint,
+        userId: "someone",
+      }),
+    "invalid_shape",
   );
   expectCode(
     () => assertUserDeviceChainExtendsCheckpoint(genesis, checkpoint),
