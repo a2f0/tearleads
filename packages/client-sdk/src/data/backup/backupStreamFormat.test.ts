@@ -328,6 +328,112 @@ describe(".tbu binary backup format", () => {
     ).rejects.toThrow("Backup file contains unexpected trailing bytes.");
   });
 
+  test("blocks encrypted chunk reordering, BLOB_PART/END tampering, and trailing encrypted chunks", async () => {
+    const blobA = new Uint8Array([10, 20, 30, 40]);
+    const blobB = new Uint8Array([50, 60, 70, 80]);
+    const memory = createMemoryBackupSink();
+    await encodeBackupToSink({
+      blobs: [
+        {
+          byteLength: blobA.byteLength,
+          source: createBlobByteSource(blobA),
+          storageKey: "a.bin",
+        },
+        {
+          byteLength: blobB.byteLength,
+          source: createBlobByteSource(blobB),
+          storageKey: "b.bin",
+        },
+      ],
+      database: sampleDatabase(),
+      kdfIterations: TEST_KDF_ITERATIONS,
+      missingBlobStorageKeys: [],
+      password: "reorder-password",
+      sink: memory.sink,
+      source: { databaseId: "db-1", signingFingerprint: null, userAgent: null },
+    });
+    const archive = memory.toBytes();
+
+    // Locate every chunk span [start, end) after the 56-byte file header.
+    const spans: Array<{ start: number; end: number }> = [];
+    let cursor = BACKUP_HEADER_SIZE;
+    const view = new DataView(
+      archive.buffer,
+      archive.byteOffset,
+      archive.byteLength,
+    );
+    while (cursor < archive.byteLength) {
+      const len = view.getUint32(cursor, false);
+      const end = cursor + BACKUP_CHUNK_HEADER_SIZE + len;
+      spans.push({ end, start: cursor });
+      cursor = end;
+    }
+    // Chunks: 0=MANIFEST, 1=SCHEMA, 2=TABLE_ROWS, 3=BLOB_PART(a), 4=BLOB_PART(b), 5=END
+    expect(spans).toHaveLength(6);
+
+    // Swap the two encrypted BLOB_PART chunks and rewrite their plaintext chunkIndex
+    // fields so the sequence check passes — per-chunk IV and AAD must reject it.
+    const reordered = new Uint8Array(archive.byteLength);
+    const span3 = spans[3];
+    const span4 = spans[4];
+    const span5 = spans[5];
+    if (!span3 || !span4 || !span5) throw new Error("Missing chunk spans");
+    reordered.set(archive.subarray(0, span3.start), 0);
+    const chunk4Copy = new Uint8Array(archive.subarray(span4.start, span4.end));
+    new DataView(chunk4Copy.buffer).setUint32(8, 3, false);
+    const chunk3Copy = new Uint8Array(archive.subarray(span3.start, span3.end));
+    new DataView(chunk3Copy.buffer).setUint32(8, 4, false);
+    reordered.set(chunk4Copy, span3.start);
+    reordered.set(chunk3Copy, span3.start + chunk4Copy.byteLength);
+    reordered.set(
+      archive.subarray(span5.start, span5.end),
+      span3.start + chunk4Copy.byteLength + chunk3Copy.byteLength,
+    );
+    await expect(
+      decodeBackupArchive({
+        password: "reorder-password",
+        source: createBlobByteSource(reordered),
+      }),
+    ).rejects.toThrow("Backup password is incorrect or the file is corrupt.");
+
+    // Tamper with a ciphertext byte inside an encrypted BLOB_PART chunk
+    const tamperedBlob = new Uint8Array(archive);
+    tamperedBlob[span3.start + BACKUP_CHUNK_HEADER_SIZE] =
+      (tamperedBlob[span3.start + BACKUP_CHUNK_HEADER_SIZE] ?? 0) ^ 0xff;
+    await expect(
+      decodeBackupArchive({
+        password: "reorder-password",
+        source: createBlobByteSource(tamperedBlob),
+      }),
+    ).rejects.toThrow("Backup password is incorrect or the file is corrupt.");
+
+    // Tamper with a ciphertext byte inside the encrypted END chunk
+    const tamperedEnd = new Uint8Array(archive);
+    tamperedEnd[span5.start + BACKUP_CHUNK_HEADER_SIZE] =
+      (tamperedEnd[span5.start + BACKUP_CHUNK_HEADER_SIZE] ?? 0) ^ 0xff;
+    await expect(
+      decodeBackupArchive({
+        password: "reorder-password",
+        source: createBlobByteSource(tamperedEnd),
+      }),
+    ).rejects.toThrow("Backup password is incorrect or the file is corrupt.");
+
+    // Append an extra chunk after END
+    const extraChunk = new Uint8Array(archive.subarray(span3.start, span3.end));
+    new DataView(extraChunk.buffer).setUint32(8, 6, false);
+    const withExtraChunk = new Uint8Array(
+      archive.byteLength + extraChunk.byteLength,
+    );
+    withExtraChunk.set(archive, 0);
+    withExtraChunk.set(extraChunk, archive.byteLength);
+    await expect(
+      decodeBackupArchive({
+        password: "reorder-password",
+        source: createBlobByteSource(withExtraChunk),
+      }),
+    ).rejects.toThrow("Backup file contains unexpected trailing bytes.");
+  });
+
   test("blocks decompression bombs exceeding maxOutputBytes", async () => {
     const repetitive = new Uint8Array(256 * 1024);
     const compressed = await compressBackupBytes(repetitive);

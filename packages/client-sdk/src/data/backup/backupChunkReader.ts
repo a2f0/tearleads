@@ -175,6 +175,9 @@ export function createIndexedBlobByteSource(input: {
         part.dataOffsetInPlaintext + part.partByteLength,
       ),
     );
+    if (partData.byteLength !== part.partByteLength) {
+      throw new Error("Backup blob part was truncated during read.");
+    }
     cachedPartIndex = partIndex;
     cachedPartData = partData;
     return partData;

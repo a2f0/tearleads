@@ -260,10 +260,17 @@ export async function prepareBackupEncryption(input: {
     throw new Error("Enter a backup password.");
   }
 
-  input.onProgress?.({ current: 0, phase: "encrypting", total: 1 });
   const iterations = input.kdfIterations ?? BACKUP_KDF_ITERATIONS;
   const salt = randomBackupBytes(BACKUP_SALT_BYTES);
   const baseIv = randomBackupBytes(BACKUP_IV_BYTES);
+  // Validate header fields and iteration bounds before spending PBKDF2 work.
+  const fileHeaderBytes = encodeBackupFileHeader({
+    baseIv,
+    encrypted: true,
+    kdfIterations: iterations,
+    salt,
+  });
+  input.onProgress?.({ current: 0, phase: "encrypting", total: 1 });
   const key = await deriveBackupKey({
     iterations,
     password: input.password,
@@ -271,12 +278,7 @@ export async function prepareBackupEncryption(input: {
   });
   return {
     baseIv,
-    fileHeaderBytes: encodeBackupFileHeader({
-      baseIv,
-      encrypted: true,
-      kdfIterations: iterations,
-      salt,
-    }),
+    fileHeaderBytes,
     key,
   };
 }

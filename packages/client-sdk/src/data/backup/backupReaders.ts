@@ -81,7 +81,8 @@ export function readStringArray(value: unknown, label: string): string[] {
 
 export function parseBackupJson(text: string, label = "Backup chunk"): unknown {
   try {
-    return JSON.parse(text) as unknown;
+    const parsed: unknown = JSON.parse(text);
+    return parsed;
   } catch (error) {
     throw new Error(`${label} must be valid JSON.`, { cause: error });
   }
