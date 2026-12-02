@@ -33,7 +33,6 @@ export interface LocalKeyringLockContextValue {
   readonly status: LocalKeyringLockStatus;
   clearPinCode(pinCode: string): Promise<boolean>;
   lock(): boolean;
-  refresh(): Promise<void>;
   setPinCode(pinCode: string): Promise<boolean>;
   unlock(pinCode: string): Promise<boolean>;
   verifyPinCode(pinCode: string, signal?: AbortSignal): Promise<boolean>;
@@ -442,7 +441,6 @@ export function useLocalKeyringLockContextValue(input: {
   readonly environment: LocalKeyringLockEnvironment;
   readonly lock: () => boolean;
   readonly lockState: LockState;
-  readonly refresh: () => Promise<void>;
   readonly setPinCode: (pinCode: string) => Promise<boolean>;
   readonly unlock: (pinCode: string) => Promise<boolean>;
   readonly verifyPinCode: LocalKeyringLockContextValue["verifyPinCode"];
@@ -453,7 +451,6 @@ export function useLocalKeyringLockContextValue(input: {
     environment,
     lock,
     lockState,
-    refresh,
     setPinCode,
     unlock,
     verifyPinCode,
@@ -469,7 +466,6 @@ export function useLocalKeyringLockContextValue(input: {
       isLocked: lockState.status === "locked",
       lock,
       pinCodeEnabled: lockState.pinCodeEnabled,
-      refresh,
       revision: lockState.revision,
       setPinCode,
       status: lockState.status,
@@ -482,7 +478,6 @@ export function useLocalKeyringLockContextValue(input: {
       clearPinCode,
       createLocalKeyring,
       lock,
-      refresh,
       setPinCode,
       unlock,
       verifyPinCode,

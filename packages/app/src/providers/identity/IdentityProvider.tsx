@@ -66,7 +66,6 @@ export interface IdentityContextValue {
   localIdentityRestoredFingerprint: string | null;
   /** Flushes the current SDK session to encrypted local persistence. */
   persistSession: () => Promise<boolean>;
-  restoreKeyPackage: (keyPackage: unknown) => Promise<void>;
   restoreSeedPhrase: (seedPhrase: string) => Promise<void>;
   seedPhrase: string | null;
   signingFingerprint: string | null;
@@ -191,7 +190,6 @@ function useIdentityProviderActions(input: IdentityProviderActionsInput) {
       destroyKey,
       generateKey,
       identityDestroyed,
-      restoreKeyPackage,
       restoreSeedPhrase,
       switchIdentity,
     }),
@@ -200,7 +198,6 @@ function useIdentityProviderActions(input: IdentityProviderActionsInput) {
       destroyKey,
       generateKey,
       identityDestroyed,
-      restoreKeyPackage,
       restoreSeedPhrase,
       switchIdentity,
     ],
@@ -240,7 +237,6 @@ function useIdentityContextValue(input: {
       localIdentityRestoredFingerprint,
       localIdentitySwitchingAvailable: localPersistence !== null,
       persistSession,
-      restoreKeyPackage: identityActions.restoreKeyPackage,
       restoreSeedPhrase: identityActions.restoreSeedPhrase,
       seedPhrase: snapshot.seedPhrase,
       signingFingerprint: snapshot.signingFingerprint,
@@ -303,7 +299,7 @@ export function IdentityProvider({ children }: PropsWithChildren) {
   const hostConfig = useAppHostConfig();
   const {
     purgeIdentityDatabase,
-    clearWorkerForIdentitySwitch: clearDatabaseForIdentitySwitch,
+    clearWorker: clearDatabaseForIdentitySwitch,
     ensureIdentityReady: ensureIdentityDatabaseReady,
   } = useDatabase();
   const tearleads = useTearleads();

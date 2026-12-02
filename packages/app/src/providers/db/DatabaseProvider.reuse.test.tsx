@@ -27,7 +27,7 @@ test("identity transitions close the old database and retain one worker", async 
     expect(firstClient).not.toBeNull();
 
     act(() => {
-      view.getControls().clearWorkerForIdentitySwitch();
+      view.getControls().clearWorker();
     });
     expect(view.getControls().status).toBe("idle");
     expect(view.getControls().client).toBeNull();
@@ -42,7 +42,7 @@ test("identity transitions close the old database and retain one worker", async 
     expect(runtimeFactory.getStats().initCount).toBe(2);
 
     act(() => {
-      view.getControls().clearWorkerForIdentitySwitch();
+      view.getControls().clearWorker();
     });
     await act(async () => {
       await view.getControls().ensureIdentityReady(SECOND_FINGERPRINT);
@@ -227,7 +227,7 @@ test("identity clear starts closing even when no rollback target follows", async
       await view.getControls().ensureIdentityReady(FIRST_FINGERPRINT);
     });
     act(() => {
-      view.getControls().clearWorkerForIdentitySwitch();
+      view.getControls().clearWorker();
     });
     expect(view.getControls()).toMatchObject({
       client: null,
@@ -336,7 +336,7 @@ test("a reusable worker retries a failed boot without constructing another worke
     expect(view.getControls().status).toBe("error");
 
     act(() => {
-      view.getControls().clearWorkerForIdentitySwitch();
+      view.getControls().clearWorker();
     });
     expect(view.getControls().status).toBe("idle");
 

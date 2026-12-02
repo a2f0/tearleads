@@ -180,16 +180,13 @@ test("an unacknowledged worker delete fails instead of reporting a successful wi
   }
 });
 
-test("spawnWorker and purgeWorker are no-ops before any identity is active", async () => {
+test("purgeWorker is a no-op before any identity is active", async () => {
   const runtimeFactory = createRecordingSQLiteRuntimeFactory();
   const view = renderDatabaseProvider({
     createSQLiteRuntime: runtimeFactory.createSQLiteRuntime,
   });
   try {
     await view.controlsReady.promise;
-    act(() => {
-      view.getControls().spawnWorker();
-    });
     await act(async () => {
       await view.getControls().purgeWorker();
     });
