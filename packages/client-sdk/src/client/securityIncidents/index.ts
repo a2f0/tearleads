@@ -13,6 +13,7 @@ import {
   type SecurityIncident,
   type SecurityIncidentContext,
   type SecurityIncidentObjectKind,
+  type SecurityIncidentRecordingStatus,
   type SecurityIncidentReporter,
 } from "../../data/shared/securityIncidents";
 import type { Database } from "../runtime/database";
@@ -20,14 +21,6 @@ import type { Database } from "../runtime/database";
 export type { SecurityIncident, SecurityIncidentObjectKind };
 
 export type SecurityIncidentListener = (incident: SecurityIncident) => void;
-
-/**
- * Where a reported incident ended up: `recorded` rows are durable in the local
- * ledger, `buffered` ones wait in memory for a retried write, and `failed`
- * ones were dropped, so only `recorded` justifies telling a user it was kept.
- * Hosts name it as `Awaited<ReturnType<SecurityIncidents["record"]>>`.
- */
-type SecurityIncidentRecordingStatus = "buffered" | "failed" | "recorded";
 
 const MAX_BUFFERED_SECURITY_INCIDENTS = 100;
 const MAX_EVIDENCE_HASH_COUNT = 32;

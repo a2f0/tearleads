@@ -45,8 +45,9 @@ test("audit validates the shipped API, client SQLite, and backup modules without
       "packages/api-shared/drizzle",
       "packages/client-sdk/src/data/sqlite/migrations/localSchemaMigrations.ts",
       "packages/client-sdk/src/data/sqlite/schema",
-      "packages/app/src/providers/db/localBackupPayload.ts",
-      "packages/app/src/providers/db/localBackupFormat.ts",
+      "packages/client-sdk/src/data/backup/backupConstants.ts",
+      "packages/client-sdk/src/data/backup/backupFileHeader.ts",
+      "packages/client-sdk/src/data/backup/backupChunkValidation.ts",
     ]) {
       rmSync(join(f.repo, rel), { recursive: true, force: true });
       cpSync(join(repoRoot, rel), join(f.repo, rel), { recursive: true });
@@ -54,7 +55,7 @@ test("audit validates the shipped API, client SQLite, and backup modules without
     const hygiene = checkResetHygiene(f.repo);
     expect(hygiene.schema.migrations.length).toBeGreaterThanOrEqual(20);
     expect(hygiene.localSchemaVersion).toBeGreaterThanOrEqual(19);
-    expect(hygiene.backupFormatVersion).toBeGreaterThanOrEqual(17);
+    expect(hygiene.backupFormatVersion).toBeGreaterThanOrEqual(19);
 
     const script = join(f.repo, "scripts/deploy/softReset/softReset.ts");
     for (const args of [
@@ -170,38 +171,37 @@ export function assertLocalSchemaMigrations() {}`,
     );
 
     f.write(
-      "packages/app/src/providers/db/localBackupPayload.ts",
-      `export const BACKUP_FORMAT_VERSION = 18;
-if (
-  readProperty(
-    payload,
-    "version",
-  ) !== BACKUP_FORMAT_VERSION
-) { throw new Error("no"); }`,
+      "packages/client-sdk/src/data/backup/backupConstants.ts",
+      "export const BACKUP_FORMAT_VERSION = 19;\n",
     );
     f.write(
-      "packages/app/src/providers/db/localBackupFormat.ts",
+      "packages/client-sdk/src/data/backup/backupFileHeader.ts",
+      'if (version !== BACKUP_FORMAT_VERSION) { throw new Error("no"); }\n',
+    );
+    f.write(
+      "packages/client-sdk/src/data/backup/backupChunkValidation.ts",
       `if (
   readProperty(
-    envelope,
+    manifest,
     "version",
   ) !== BACKUP_FORMAT_VERSION
 ) { throw new Error("no"); }`,
     );
-    expect(checkResetHygiene(f.repo).backupFormatVersion).toBe(18);
+    expect(checkResetHygiene(f.repo).backupFormatVersion).toBe(19);
 
     f.write(
-      "packages/app/src/providers/db/localBackupPayload.ts",
-      `export const BACKUP_FORMAT_VERSION = 18;
-const v = readProperty(payload, "version");
+      "packages/client-sdk/src/data/backup/backupChunkValidation.ts",
+      `const v = readProperty(manifest, "version");
 if (v < BACKUP_FORMAT_VERSION) { convertLegacy(); }
-if (readProperty(payload, "version") !== BACKUP_FORMAT_VERSION) { throw new Error("no"); }`,
+if (readProperty(manifest, "version") !== BACKUP_FORMAT_VERSION) { throw new Error("no"); }`,
     );
     expect(() => checkResetHygiene(f.repo)).toThrow(
       "strictly refuse obsolete versions",
     );
 
-    rmSync(join(f.repo, "packages/app/src/providers/db/localBackupPayload.ts"));
+    rmSync(
+      join(f.repo, "packages/client-sdk/src/data/backup/backupConstants.ts"),
+    );
     expect(() => checkResetHygiene(f.repo)).toThrow(
       "Missing local backup format modules",
     );

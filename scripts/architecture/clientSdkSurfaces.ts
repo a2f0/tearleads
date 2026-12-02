@@ -198,6 +198,8 @@ export const containerDataSurface = [
   `${sdk}/workflows/containers/child/mutationSubmit.ts`,
 ];
 
+export const localBackupSurface = [`${sdk}/workflows/backup/index.ts`];
+
 export const blobStorageClientSurface = [`${sdk}/client/blobs/index.ts`];
 
 export const blobStorageSurface = [

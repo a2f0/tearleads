@@ -163,10 +163,14 @@ Values follow the
   the window closes.
 - **WebAssembly heap.** Nothing measures the 2 GiB SQLite heap, which bounds a
   `"memory"` database whole.
-- **Backup size.** An export serializes the whole database and every
-  attachment into one string ([`localBackupFormat.ts`](../packages/app/src/providers/db/localBackupFormat.ts))
-  and encrypts it in one call, so the engine's maximum string length and the
-  page's memory bound it.
+- **Backup size in WebView shells.** The `.tbu` format streams attachment parts
+  in 5 MiB chunks and table rows in 4 MiB batches
+  ([`backupStreamEncoder.ts`](../packages/client-sdk/src/data/backup/backupStreamEncoder.ts)),
+  removing the single-JSON-string ceiling (each chunk and individual JSON-encoded
+  SQLite row is still bounded at 32 MiB), but app-shell exports still hand one
+  contiguous `Uint8Array` to `FileSaver`
+  ([`fileSaver.ts`](../packages/client-sdk/src/client/host/fileSaver.ts)) and
+  hold SQLite table rows in memory during schema/anchor validation.
 - **WebView process termination.** Nothing handles the operating system ending
   a WebView's content process under memory pressure.
 - **Durable Object singletons.** One `KeyValueStore` and one `RealtimeHub` serve

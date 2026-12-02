@@ -1,7 +1,9 @@
 import { expect, spyOn, test } from "bun:test";
 import {
   type BlobStore,
+  createBlobByteSource,
   createMemoryBlobStore,
+  exportLocalBackupBytes,
   Tearleads,
 } from "@tearleads/client-sdk";
 import {
@@ -14,8 +16,6 @@ import { createDeferred } from "../../../test/helpers/databaseRuntimeFactories";
 import { useGenerateKey } from "../identity/localIdentityGeneration";
 import * as TearleadsProvider from "../sdk/TearleadsProvider";
 import * as DatabaseProvider from "./DatabaseProvider";
-import { createBackupPayload } from "./localBackupData";
-import { encodeBackupFile } from "./localBackupFormat";
 import { sqliteDbNameForSigningFingerprint } from "./sqliteDbName";
 import { useLocalBackupOperations } from "./useLocalBackupOperations";
 import {
@@ -152,15 +152,15 @@ test.each([false, true])(
         ]);
       }
       await sourceBlobs.writeBytes(storageKey, avatar);
-      const payload = await createBackupPayload({
+      const exported = await exportLocalBackupBytes({
         blobStore: sourceBlobs,
         databaseId: "avatar-source",
         execSql: source.execSql,
         signingFingerprint: "source-identity",
       });
-      expect(payload.missingBlobStorageKeys).toEqual([]);
-      expect(payload.summary.blobCount).toBe(1);
-      const text = await encodeBackupFile({ payload });
+      expect(exported.manifest.missingBlobStorageKeys).toEqual([]);
+      expect(exported.summary.blobCount).toBe(1);
+      const backupSource = createBlobByteSource(exported.bytes);
       await act(async () => {
         generation = view.result.current.generateKey();
         await identityDatabaseReady.promise;
@@ -178,7 +178,7 @@ test.each([false, true])(
 
       if (!publishIdentityFirst) {
         await expect(
-          view.result.current.restoreLocalBackup({ text }),
+          view.result.current.restoreLocalBackup({ source: backupSource }),
         ).rejects.toThrow();
         expect(await initialStore.readBytes(storageKey)).toBeNull();
         expect(
@@ -191,7 +191,9 @@ test.each([false, true])(
         releaseIdentityPublication.resolve();
         expect(await generation).toBe(true);
       });
-      const summary = await view.result.current.restoreLocalBackup({ text });
+      const summary = await view.result.current.restoreLocalBackup({
+        source: backupSource,
+      });
       expect(summary.blobCount).toBe(1);
       expect(
         await target.execSql("SELECT * FROM restored_avatar_probe"),

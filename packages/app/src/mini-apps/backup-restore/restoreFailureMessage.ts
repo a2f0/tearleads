@@ -1,7 +1,7 @@
 import {
   BackupRestoreConflictError,
   type SecurityIncidentRecordingStatus,
-} from "../../providers/db/backupRestoreConflict";
+} from "@tearleads/client-sdk";
 import { unknownErrorMessage } from "../../utils/unknownErrorMessage";
 
 const RECORDING_OUTCOME: Record<SecurityIncidentRecordingStatus, string> = {

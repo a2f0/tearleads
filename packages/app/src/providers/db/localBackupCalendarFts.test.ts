@@ -1,15 +1,14 @@
 import { expect, test } from "bun:test";
 import {
-  type BlobByteSource,
-  type BlobBytes,
-  type BlobStore,
+  type BackupSecurityIncidentRecorder,
   backfillDocumentCalendarIndex,
-  createBlobByteSource,
+  createMemoryBlobStore,
   defaultContainerContentsPersistence,
   defaultDocumentsPersistence,
   ensureDocumentCalendarSchema,
+  exportLocalBackupBytes,
   initializeStoredDocumentKind,
-  readBlobByteSource,
+  restoreLocalBackupBytes,
   searchLocalCalendarItems,
   writeStoredDocumentFields,
 } from "@tearleads/client-sdk";
@@ -21,37 +20,20 @@ import {
   exportFullHistorySnapshot,
 } from "@tearleads/loro";
 import { createTestExecSql } from "@tearleads/test-utils";
-import { unexpectedSecurityIncidents } from "../../../test/helpers/unexpectedSecurityIncidents";
 import { APP_DOCUMENT_PROJECTOR_DEFINITIONS } from "../../document-types/projectors";
 import { dumpDatabaseCharacteristics } from "./dumpDatabaseCharacteristics";
-import { createBackupPayload, restoreBackupPayload } from "./localBackupData";
-import { decodeBackupFile, encodeBackupFile } from "./localBackupFormat";
 
-class MemoryBlobStore implements BlobStore {
-  readonly bytesByKey = new Map<string, BlobBytes>();
-  async deleteBytes(key: string): Promise<void> {
-    this.bytesByKey.delete(key);
-  }
-  async openByteSource(key: string): Promise<BlobByteSource | null> {
-    const bytes = this.bytesByKey.get(key);
-    return bytes ? createBlobByteSource(bytes.slice() as BlobBytes) : null;
-  }
-  async readBytes(key: string): Promise<BlobBytes | null> {
-    return this.bytesByKey.get(key) ?? null;
-  }
-  async writeByteSource(key: string, source: BlobByteSource): Promise<void> {
-    await this.writeBytes(key, await readBlobByteSource(source));
-  }
-  async writeBytes(key: string, bytes: BlobBytes): Promise<void> {
-    this.bytesByKey.set(key, bytes.slice() as BlobBytes);
-  }
-}
+const unexpectedSecurityIncidents: BackupSecurityIncidentRecorder = {
+  async record(error) {
+    throw new Error("Unexpected security incident", { cause: error });
+  },
+};
 
 test("backup export skips calendar FTS5 virtual/shadow tables and restore transparently rebuilds calendar search index", async () => {
   const source = await createTestExecSql("backup-calendar-fts-source");
   const target = await createTestExecSql("backup-calendar-fts-target");
-  const sourceBlobStore = new MemoryBlobStore();
-  const targetBlobStore = new MemoryBlobStore();
+  const sourceBlobStore = createMemoryBlobStore();
+  const targetBlobStore = createMemoryBlobStore();
 
   try {
     const sourceExecSql = source.execSql as ExecSql;
@@ -123,33 +105,33 @@ test("backup export skips calendar FTS5 virtual/shadow tables and restore transp
       doc.free();
     }
 
-    const payload = await createBackupPayload({
+    const exported = await exportLocalBackupBytes({
       blobStore: sourceBlobStore,
       databaseId: "source-calendar-db",
       execSql: sourceExecSql,
       signingFingerprint: null,
     });
 
-    const exportedNames = payload.database.tables.map((t) => t.name);
-    expect(exportedNames).toContain("document_calendar_items");
-    expect(
-      exportedNames.some((name) =>
-        name.startsWith("document_calendar_items_fts_"),
-      ),
-    ).toBe(false);
-
     // Pre-populate FTS5 virtual tables on the restore target to prove restore
     // cleanly drops virtual + shadow tables before replaying backup rows.
     await ensureDocumentCalendarSchema(targetExecSql);
 
-    const encoded = await encodeBackupFile({ payload });
-    const decoded = await decodeBackupFile({ text: encoded });
-    await restoreBackupPayload({
+    await restoreLocalBackupBytes({
       blobStore: targetBlobStore,
+      bytes: exported.bytes,
       execSql: targetExecSql,
-      payload: decoded,
       securityIncidents: unexpectedSecurityIncidents,
     });
+
+    const restoredTables = (
+      await targetExecSql("SELECT name FROM sqlite_master WHERE type = 'table'")
+    ).map(({ name }) => String(name));
+    expect(restoredTables).toContain("document_calendar_items");
+    expect(
+      restoredTables.some((name) =>
+        name.startsWith("document_calendar_items_fts_"),
+      ),
+    ).toBe(false);
 
     const wordHit = await searchLocalCalendarItems({
       execSql: targetExecSql,

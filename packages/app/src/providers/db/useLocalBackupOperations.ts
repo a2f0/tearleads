@@ -1,21 +1,18 @@
+import {
+  type BackupByteSource,
+  type BackupProgress,
+  type BackupSummary,
+  type BlobBytes,
+  backupFileRequiresPassword,
+  exportLocalBackupBytes,
+  restoreLocalBackupFromSource,
+} from "@tearleads/client-sdk";
 import { useCallback } from "react";
 import { useTearleads } from "../sdk/TearleadsProvider";
 import { useDatabase } from "./DatabaseProvider";
-import {
-  type BackupProgress,
-  createBackupPayload,
-  restoreBackupPayload,
-} from "./localBackupData";
-import {
-  type BackupSummary,
-  createBackupFileName,
-  decodeBackupFile,
-  encodeBackupFile,
-} from "./localBackupFormat";
 
-export type { BackupProgress } from "./localBackupData";
-export type { BackupSummary } from "./localBackupFormat";
-export { backupFileRequiresPassword } from "./localBackupFormat";
+export type { BackupByteSource, BackupProgress, BackupSummary };
+export { backupFileRequiresPassword };
 
 interface LocalBackupOperationInput {
   readonly onProgress?: ((progress: BackupProgress) => void) | undefined;
@@ -25,13 +22,13 @@ interface LocalBackupOperationInput {
 interface ExportLocalBackupInput extends LocalBackupOperationInput {}
 
 interface RestoreLocalBackupInput extends LocalBackupOperationInput {
-  readonly text: string;
+  readonly source: BackupByteSource;
 }
 
 interface ExportLocalBackupResult {
+  readonly bytes: BlobBytes;
   readonly fileName: string;
   readonly summary: BackupSummary;
-  readonly text: string;
 }
 
 export function useLocalBackupOperations() {
@@ -65,21 +62,19 @@ export function useLocalBackupOperations() {
       password,
     }: ExportLocalBackupInput): Promise<ExportLocalBackupResult> => {
       const runtime = await resolveRuntime();
-      const payload = await createBackupPayload({
+      const result = await exportLocalBackupBytes({
         blobStore: runtime.blobStore,
         databaseId: runtime.databaseId,
         execSql: runtime.executor,
         onProgress,
+        password,
         signingFingerprint: runtime.signingFingerprint,
       });
-      if (password !== undefined) {
-        onProgress?.({ current: 0, phase: "encrypting", total: 1 });
-      }
 
       return {
-        fileName: createBackupFileName(payload),
-        summary: payload.summary,
-        text: await encodeBackupFile({ password, payload }),
+        bytes: result.bytes,
+        fileName: result.fileName,
+        summary: result.summary,
       };
     },
     [resolveRuntime],
@@ -89,24 +84,18 @@ export function useLocalBackupOperations() {
     async ({
       onProgress,
       password,
-      text,
+      source,
     }: RestoreLocalBackupInput): Promise<BackupSummary> => {
-      onProgress?.({ current: 0, phase: "preparing", total: 1 });
-      const payload = await decodeBackupFile({
-        onDecrypt: () =>
-          onProgress?.({ current: 0, phase: "decrypting", total: 1 }),
-        password,
-        text,
-      });
       const runtime = await resolveRuntime();
-
-      return restoreBackupPayload({
+      const result = await restoreLocalBackupFromSource({
         blobStore: runtime.blobStore,
         execSql: runtime.executor,
         onProgress,
-        payload,
+        password,
         securityIncidents: tearleads.securityIncidents,
+        source,
       });
+      return result.summary;
     },
     [resolveRuntime, tearleads],
   );
