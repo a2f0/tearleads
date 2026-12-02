@@ -1,0 +1,124 @@
+import { expect, test } from "bun:test";
+import { createTestExecSql } from "@tearleads/test-utils";
+import { waitFor } from "../../../test/helpers/data/waitFor";
+import { createDocumentProjectorRegistry } from "../../data/documents/documentKinds";
+import { emitPersistedDocument } from "../../stores/documents/registry";
+import { Tearleads } from "../../Tearleads";
+import {
+  CALENDAR_TEST_PROJECTORS,
+  createCalendarTestDoc,
+} from "../../workflows/container-contents/calendar/queryCalendar.testFixtures";
+import { saveTestContainer } from "../../workflows/container-contents/documentQueries/documentQueries.testFixtures";
+import {
+  createNoteDoc,
+  createPersistedDocument,
+  ensureSearchTestSchemas,
+} from "../../workflows/container-contents/search/searchDocuments.testFixtures";
+
+const UPDATED_AT = "2026-08-01T00:00:00.000Z";
+
+test("a retained device-first scope indexes saved documents for search and calendar", async () => {
+  const databaseId = "device-first-document-indexes";
+  const { close, execSql } = await createTestExecSql(databaseId);
+  const loggedErrors: string[] = [];
+  const sdk = new Tearleads({
+    database: { execSql, id: databaseId },
+    documentProjectors: createDocumentProjectorRegistry(
+      CALENDAR_TEST_PROJECTORS,
+    ),
+    logger: {
+      log: () => undefined,
+      logError: (message) => {
+        loggedErrors.push(String(message));
+      },
+    },
+  });
+  try {
+    await ensureSearchTestSchemas(execSql);
+    await saveTestContainer({
+      execSql,
+      id: "root-1",
+      name: "Root",
+      parentId: null,
+      timestamp: UPDATED_AT,
+    });
+    await createPersistedDocument({
+      containerId: "root-1",
+      doc: await createCalendarTestDoc({
+        calendarName: "Personal",
+        color: "teal",
+        events: [
+          {
+            fields: {
+              allDay: "true",
+              startDate: "2026-08-12",
+              title: "Flight",
+            },
+            id: "e1",
+          },
+        ],
+      }),
+      documentKind: "calendar",
+      execSql,
+      localId: "cal-1",
+      projectSearch: false,
+      title: "Personal",
+      updatedAt: UPDATED_AT,
+    });
+
+    const { documentIndexes } = sdk.deviceFirst.open();
+    const release = documentIndexes.retain();
+    await waitFor(() => {
+      const { calendar, search } = documentIndexes.getSnapshot();
+      return (
+        calendar.state.status === "ready" && search.state.status === "ready"
+      );
+    }, "the initial passes did not finish");
+    expect(documentIndexes.getSnapshot().calendar.state).toEqual({
+      indexedCount: 1,
+      status: "ready",
+      totalCount: 1,
+    });
+    const items = await sdk.containerContents.queryCalendarItems({
+      rangeEnd: "2026-08-31",
+      rangeStart: "2026-08-01",
+      scope: { kind: "global" },
+    });
+    expect(items.items.map((item) => item.title)).toEqual(["Flight"]);
+
+    // A later save reaches the index through the scope's persisted-document
+    // notification, whichever write path made it.
+    await createPersistedDocument({
+      containerId: "root-1",
+      doc: await createNoteDoc({ body: "Packing list", title: "Trip" }),
+      execSql,
+      localId: "note-1",
+      projectSearch: false,
+      title: "Trip",
+      updatedAt: UPDATED_AT,
+    });
+    const searchRevision = documentIndexes.getSnapshot().search.revision;
+    emitPersistedDocument(sdk.runtime.input().state.domainScope, {
+      containerId: "root-1",
+      documentId: null,
+      documentKind: "note",
+      id: "note-1",
+      title: "Trip",
+      updatedAt: UPDATED_AT,
+    });
+    await waitFor(
+      () => documentIndexes.getSnapshot().search.revision > searchRevision,
+      "the saved document did not start a pass",
+    );
+    const found = await sdk.containerContents.searchDocuments({
+      query: "Packing",
+      scope: { kind: "global" },
+    });
+    expect(found.rows.map((row) => row.localId)).toEqual(["note-1"]);
+    expect(loggedErrors).toEqual([]);
+    release();
+  } finally {
+    sdk.dispose();
+    close();
+  }
+});

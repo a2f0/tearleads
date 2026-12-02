@@ -349,8 +349,10 @@ React imports; `bun run lint:architecture` enforces this.
 `tearleads.deviceFirst.open(options?)` returns one cached
 `DeviceFirstContainerContents` per scope: `containerStore` owns local tree
 mutations, `view` (`LocalProjectionView`) owns the subscribable read
-projection, and `reconciler` (`ReconciliationService`) owns background
-discovery. `dispose()` stops every scope's reconciler.
+projection, `reconciler` (`ReconciliationService`) owns background discovery,
+and `documentIndexes` keeps the local search and calendar indexes current
+while retained ([local document indexes](public-api.md#local-document-indexes)).
+`dispose()` stops every scope's reconciler and indexes.
 
 ## App-side consumption ([`packages/app`](../../../packages/app/))
 
