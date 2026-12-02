@@ -37,6 +37,30 @@ export interface CliContext {
   readonly traceByDefault?: boolean;
 }
 
+/** `backup [output-file]` and its options. */
+export interface BackupOptions {
+  /** `--force`: overwrite an existing output file. */
+  readonly force: boolean;
+  /** `--no-blobs`: omit attachment bytes from the backup archive. */
+  readonly noBlobs: boolean;
+  /** `--no-password`: export an unencrypted `.tbu` archive. */
+  readonly noPassword: boolean;
+  /** `--offline`: export from the local persistent store without contacting the API. */
+  readonly offline: boolean;
+  /** Destination file or directory path; defaults to the current directory. */
+  readonly outputPath?: string | undefined;
+}
+
+/** `restore <file.tbu>` and its options. */
+export interface LocalRestoreOptions {
+  /** The `.tbu` backup archive to restore or inspect. */
+  readonly file: string;
+  /** `--force`: replace local data without an interactive prompt. */
+  readonly force: boolean;
+  /** `--inspect`: print archive metadata without touching local storage. */
+  readonly inspect: boolean;
+}
+
 /** `restore-keepass <file>` and its options. */
 export interface KeepassRestoreOptions {
   /** The `.kdbx` file to restore. */
@@ -63,6 +87,7 @@ export interface CommandInput {
   readonly acceptTerms?: boolean;
   /** `--api-url`: an API to use in place of the target's. */
   readonly apiUrl?: string | undefined;
+  readonly backup?: BackupOptions | undefined;
   readonly context: CliContext;
   /** `--ephemeral`: use no local data, and leave none. */
   readonly ephemeral?: boolean;
@@ -72,6 +97,7 @@ export interface CommandInput {
   readonly keepass?: KeepassRestoreOptions | undefined;
   /** `--label`: optional local label when saving an identity. */
   readonly label?: string | undefined;
+  readonly localRestore?: LocalRestoreOptions | undefined;
   /** `logout --all`: remove every saved identity for the target. */
   readonly logoutAll?: boolean;
   readonly matrixSecrets?: MatrixSecretsRestoreOptions | undefined;

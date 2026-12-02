@@ -7,6 +7,8 @@ export const usage = `Usage: tearleads <command> [--env production|staging|devel
        tearleads switch <identity> [--env <target>]
        tearleads logout [<identity> | --all] [--env <target>]
        tearleads seed [--roster [--accept-terms]]
+       tearleads backup [output-file] [--offline] [--no-blobs] [--no-password] [--force]
+       tearleads restore <file.tbu> [--inspect] [--force]
        tearleads restore-keepass <file.kdbx> [--name <folder>] [--key-file <path>]
        tearleads restore-matrix-secrets <directory> [--name <folder>]
        tearleads storage path|status|clear [--env <target>]
@@ -28,6 +30,13 @@ Commands:
   seed       Sync the Continuity screenshot dataset to your personal organization.
   verify-seed  Check the original fixture contents and bytes from a fresh session.
   ls         List the folders of your organization, or of --org <id>.
+  backup     Sync your account (including attachments) and write a streamed
+             .tbu v19 backup archive. Pass --offline to export local data
+             without contacting the API, --no-blobs to omit attachments,
+             --no-password for an unencrypted archive, or --force to overwrite.
+  restore    Restore a .tbu v19 backup archive into the saved identity's local
+             encrypted store, or pass --inspect to view its header and summary.
+             Pass --force to replace local data without prompting.
   restore-keepass  Restore a KeePass (.kdbx) database into a new folder under
              your root: one folder per group, one passcode per entry.
   restore-matrix-secrets  Restore a matrix-secrets folder into a new folder

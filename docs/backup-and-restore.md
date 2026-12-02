@@ -102,3 +102,29 @@ attachment write. Only the bytes included in the file can be recovered from it.
 [Database restore](../packages/client-sdk/src/workflows/backup/backupDatabase.ts),
 [restore workflow](../packages/client-sdk/src/workflows/backup/restoreBackup.ts),
 and [purge checkpoint rules](../formal/backup-restore/TerminalAnchors.md).
+
+## Command-line backup and restore
+
+The `@tearleads/cli` package and [`scripts/dev/`](../scripts/dev/) launchers
+stream `.tbu` v19 archives directly to and from disk:
+
+```sh
+# Sync account (including missing attachments) and export an encrypted .tbu archive
+bun run tearleads backup ./my-account.tbu --env production
+scripts/dev/backup.sh prod ./my-account.tbu
+
+# Export from the saved local CLI store offline, or omit attachments / encryption
+bun run tearleads backup --offline --no-blobs --no-password
+
+# Inspect header and manifest summary without modifying local storage
+bun run tearleads restore ./my-account.tbu --inspect
+scripts/dev/restore.sh prod ./my-account.tbu --inspect
+
+# Restore into the saved CLI identity's encrypted local store
+bun run tearleads restore ./my-account.tbu --env production
+scripts/dev/restore.sh prod ./my-account.tbu
+```
+
+See [CLI backup and restore](../packages/cli/README.md#local-backup-and-restore)
+for all options (`--identity`, `--offline`, `--no-blobs`, `--no-password`,
+`--force`, `--inspect`, and `--ephemeral`).

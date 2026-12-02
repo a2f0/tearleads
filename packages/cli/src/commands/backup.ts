@@ -1,0 +1,252 @@
+import {
+  type BackupSummary,
+  createBackupFileName,
+  exportLocalBackupToSink,
+} from "@tearleads/client-sdk";
+import { APP_DOCUMENT_PROJECTOR_DEFINITIONS } from "app/continuity";
+import { resolveBackupOutputPath, writeBackupToFile } from "../backupFileIo";
+import type { BackupOptions, CommandInput } from "../cliContext";
+import { withOfflineStoreSession } from "../offlineSession";
+import { printable } from "../printable";
+import { deriveSigningFingerprint } from "../signingFingerprint";
+import { syncAccountForBackup } from "../syncAccountForBackup";
+import {
+  apiBaseUrl,
+  commandStore,
+  requireCredential,
+  withCredential,
+} from "./account";
+
+interface BackupExportRuntime {
+  readonly blobStore: Parameters<
+    typeof exportLocalBackupToSink
+  >[0]["blobStore"];
+  readonly databaseId: string | null;
+  readonly execSql: Parameters<typeof exportLocalBackupToSink>[0]["execSql"];
+  readonly signingFingerprint: string | null;
+}
+
+function formatByteCount(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KiB`;
+  if (bytes < 1024 * 1024 * 1024) {
+    return `${(bytes / (1024 * 1024)).toFixed(1)} MiB`;
+  }
+  return `${(bytes / (1024 * 1024 * 1024)).toFixed(2)} GiB`;
+}
+
+async function resolveBackupPassword(
+  input: CommandInput,
+  options: BackupOptions,
+): Promise<string | undefined> {
+  if (options.noPassword) {
+    return undefined;
+  }
+  const password = await input.context.readPassword("Backup password: ");
+  if (!password) {
+    throw new Error(
+      "Enter a backup password, or pass --no-password to export an unencrypted backup.",
+    );
+  }
+  if (input.context.stdinIsTerminal) {
+    const confirmation = await input.context.readPassword(
+      "Confirm backup password: ",
+    );
+    if (password !== confirmation) {
+      throw new Error("Backup passwords do not match.");
+    }
+  }
+  return password;
+}
+
+function reportBackupExport(
+  input: CommandInput,
+  result: {
+    readonly encrypted: boolean;
+    readonly includeBlobs: boolean;
+    readonly offline: boolean;
+    readonly outputPath: string;
+    readonly summary: BackupSummary;
+  },
+): void {
+  const mode = result.encrypted ? "encrypted" : "unencrypted";
+  const sourceLabel = result.offline
+    ? "local store (offline)"
+    : "synced account";
+  input.context.stdout(
+    printable(
+      `Backup saved to ${result.outputPath} (${mode}, ${sourceLabel}).`,
+    ),
+  );
+  input.context.stdout(
+    `Tables: ${result.summary.tableCount}, rows: ${result.summary.rowCount}, files: ${result.summary.blobCount} (${formatByteCount(result.summary.blobBytes)}), missing files: ${result.summary.missingBlobCount}.`,
+  );
+  if (result.summary.missingBlobCount > 0) {
+    input.context.stdout(
+      result.includeBlobs
+        ? "Some referenced attachments were not available locally and were recorded as missing."
+        : "Attachment bytes were omitted (--no-blobs).",
+    );
+  }
+}
+
+async function runBackupExport(input: {
+  readonly command: CommandInput;
+  readonly createdAt: string;
+  readonly includeBlobs: boolean;
+  readonly outputPath: string;
+  readonly password: string | undefined;
+  readonly runtime: BackupExportRuntime;
+}) {
+  return input.command.tracer.span("export .tbu archive", () =>
+    writeBackupToFile(input.outputPath, (sink) =>
+      exportLocalBackupToSink({
+        blobStore: input.runtime.blobStore,
+        createdAt: input.createdAt,
+        databaseId: input.runtime.databaseId,
+        execSql: input.runtime.execSql,
+        includeBlobs: input.includeBlobs,
+        onProgress: (progress) => {
+          if (progress.item) {
+            input.command.tracer.event(
+              `backup ${progress.phase} ${progress.current}/${progress.total}`,
+            );
+          }
+        },
+        password: input.password,
+        signingFingerprint: input.runtime.signingFingerprint,
+        sink,
+        userAgent: "tearleads-cli",
+      }),
+    ),
+  );
+}
+
+async function executeBackup(input: {
+  readonly command: CommandInput;
+  readonly createdAt: string;
+  readonly credential: Awaited<ReturnType<typeof requireCredential>>;
+  readonly includeBlobs: boolean;
+  readonly offline: boolean;
+  readonly outputPath: string;
+  readonly password: string | undefined;
+}) {
+  const { command, createdAt, credential, includeBlobs, outputPath, password } =
+    input;
+  if (input.offline) {
+    const store = commandStore(command);
+    if (!store) {
+      throw new Error(
+        "backup --offline requires a local data directory. Set TEARLEADS_DATA_DIR or omit --offline.",
+      );
+    }
+    return withOfflineStoreSession(
+      {
+        apiBaseUrl: apiBaseUrl(command),
+        expectedSigningFingerprint:
+          credential.kind === "saved"
+            ? credential.identity.signingFingerprint
+            : undefined,
+        recoveryKey: credential.recoveryKey,
+        store,
+        tracer: command.tracer,
+      },
+      (offline) =>
+        runBackupExport({
+          command,
+          createdAt,
+          includeBlobs,
+          outputPath,
+          password,
+          runtime: offline,
+        }),
+    );
+  }
+
+  return withCredential(
+    command,
+    credential,
+    async (session) => {
+      await syncAccountForBackup({
+        includeBlobs,
+        organizationId: command.organizationId,
+        session,
+      });
+      return runBackupExport({
+        command,
+        createdAt,
+        includeBlobs,
+        outputPath,
+        password,
+        runtime: {
+          blobStore: session.sdk.blobs.store,
+          databaseId: session.sdk.database.id,
+          execSql: session.sdk.database.requireExecSql("Local backup"),
+          signingFingerprint: session.sdk.identity.signingFingerprint,
+        },
+      });
+    },
+    {
+      automaticSessionRenewal: false,
+      documentProjectors: APP_DOCUMENT_PROJECTOR_DEFINITIONS,
+    },
+  );
+}
+
+export async function backup(input: CommandInput): Promise<void> {
+  const options: BackupOptions = input.backup ?? {
+    force: false,
+    noBlobs: false,
+    noPassword: false,
+    offline: false,
+  };
+  const includeBlobs = !options.noBlobs;
+
+  if (
+    input.keyFromStdin &&
+    !options.noPassword &&
+    !input.context.stdinIsTerminal
+  ) {
+    throw new Error(
+      "backup --key-stdin reads the recovery key and then the backup password, so it needs a terminal: piped stdin carries only one of them.",
+    );
+  }
+
+  const credential = await requireCredential(input);
+  const signingFingerprint =
+    credential.kind === "saved"
+      ? credential.identity.signingFingerprint
+      : await deriveSigningFingerprint(credential.recoveryKey);
+  const createdAt = new Date().toISOString();
+  const defaultFileName = createBackupFileName({
+    createdAt,
+    source: {
+      databaseId: null,
+      signingFingerprint,
+      userAgent: "tearleads-cli",
+    },
+  });
+  const outputPath = await resolveBackupOutputPath({
+    defaultFileName,
+    force: options.force,
+    outputPath: options.outputPath,
+  });
+  const password = await resolveBackupPassword(input, options);
+  const exported = await executeBackup({
+    command: input,
+    createdAt,
+    credential,
+    includeBlobs,
+    offline: options.offline,
+    outputPath,
+    password,
+  });
+
+  reportBackupExport(input, {
+    encrypted: password !== undefined,
+    includeBlobs,
+    offline: options.offline,
+    outputPath,
+    summary: exported.summary,
+  });
+}

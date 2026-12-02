@@ -15,7 +15,7 @@ below. Invoke them by path from the checkout or its parent workspace, for exampl
 | [`architecture/`](architecture/) | Architecture checks and reports, dependency rules, workspace and subsystem registries. |
 | [`checks/`](checks/) | Check entry points, static analysis helpers, baselines, and regression fixtures. |
 | [`deploy/`](deploy/) | Tier and website deployments, teardown, and their shared helpers. |
-| [`dev/`](dev/) | Local launchers, seed generation, KeePass and matrix-secrets restore, and cache maintenance. `bun run test:dev-scripts` tests the restore and Continuity seed scripts' arguments with stub commands, and is part of `check:fast`. |
+| [`dev/`](dev/) | Local launchers, local `.tbu` backup/restore wrappers (`backup.sh`, `restore.sh`), seed generation, KeePass and matrix-secrets restore, and cache maintenance. `bun run test:dev-scripts` tests the backup, restore, and Continuity seed scripts' arguments with stub commands, and is part of `check:fast`. |
 | [`git/`](git/) | Hook installation and hook sources; the pre-push hook is agent-tool's push gate, and the root `postinstall` installs them after `bun install` in a checkout with none. |
 | [`keychain/`](keychain/) | Manual macOS keychain utilities. |
 | [`lib/`](lib/) | Helpers shared across script groups, including timings, build metadata, release environment guards, and the retried CI dependency install. |
