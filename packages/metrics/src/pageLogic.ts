@@ -325,11 +325,13 @@ export function resolveHashRoute(
 ):
   | { readonly section: "epochs"; readonly checkpointKey: string | null }
   | { readonly section: "codebase" }
+  | { readonly section: "api" }
   | null {
   const clean = hash.replace(/^#/u, "");
   if (!clean) return null;
   if (clean === "epochs") return { section: "epochs", checkpointKey: null };
   if (clean === "codebase") return { section: "codebase" };
+  if (clean === "api") return { section: "api" };
   if (checkpointKeys.includes(clean)) {
     return { section: "epochs", checkpointKey: clean };
   }

@@ -3,7 +3,7 @@
   "extends": ["//"],
   "tasks": {
     "test": {
-      "description": "Tests validate the real performance epoch ledger, codebase line-count dataset, embedded page logic, and rendered HTML/SEO output.",
+      "description": "Tests validate the real performance epoch ledger, codebase line-count and API surface datasets, the API route probe, embedded page logic, and rendered HTML/SEO output.",
       "inputs": [
         "$TURBO_EXTENDS$",
         "$TURBO_ROOT$/packages/performance/results/**",

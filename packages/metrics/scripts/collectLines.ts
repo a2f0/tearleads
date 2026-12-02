@@ -9,13 +9,13 @@
  *
  * Uses one temporary detached git worktree under os.tmpdir() and checks out
  * only revisions missing from `packages/metrics/data/codebaseLines.json`
- * (or days whose latest commit on HEAD has advanced).
+ * (or days whose latest commit on HEAD has advanced), then refreshes the API
+ * surface history the same way (`collectApiSurface.ts`), so one update records
+ * every git-history metric.
  */
 
-import { execFileSync } from "node:child_process";
 import { existsSync } from "node:fs";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { mkdir, writeFile } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
@@ -33,7 +33,6 @@ import {
   findPendingTargets,
   parseCollectLinesArgs,
   selectCleanupPassTargets,
-  selectLatestCommitsByDate,
   toCompactSplitMap,
   validateTargetPrs,
 } from "../src/collectLinesLogic";
@@ -42,32 +41,18 @@ import {
   summarizeTokeiOutput,
 } from "../src/tokeiParser";
 import { formatAgentEffort } from "../src/web";
+import { collectApiSurface } from "./collectApiSurface";
+import {
+  checkoutRevision,
+  listDailyCommitTargets,
+  runCommand,
+  withScratchWorktree,
+} from "./gitHistory";
 
 const scriptDir = dirname(fileURLToPath(import.meta.url));
 const packageDir = resolve(scriptDir, "..");
 const repoRoot = resolve(packageDir, "..", "..");
 const defaultOutputPath = join(packageDir, "data", "codebaseLines.json");
-
-function runCommand(
-  command: string,
-  args: readonly string[],
-  cwd: string,
-): string {
-  return execFileSync(command, [...args], {
-    cwd,
-    encoding: "utf8",
-    maxBuffer: 25 * 1_024 * 1_024,
-  });
-}
-
-function listDailyCommitTargets(root: string): DayCommitTarget[] {
-  const raw = runCommand(
-    "git",
-    ["log", "--first-parent", "--format=%H %cs", "HEAD"],
-    root,
-  );
-  return selectLatestCommitsByDate(raw);
-}
 
 function listCleanupPassTargets(root: string): CleanupPassTarget[] {
   const raw = runCommand(
@@ -108,12 +93,7 @@ function createRevisionMeter(worktreeDir: string): RevisionMeter {
   return (revision) => {
     const cached = cache.get(revision);
     if (cached) return cached;
-    runCommand(
-      "git",
-      ["checkout", "--detach", "--force", "--quiet", revision],
-      worktreeDir,
-    );
-    runCommand("git", ["clean", "-fdq"], worktreeDir);
+    checkoutRevision(worktreeDir, revision);
     const tokeiJson = runCommand(
       "tokei",
       ["--output", "json", "--sort", "code", "--files"],
@@ -123,29 +103,6 @@ function createRevisionMeter(worktreeDir: string): RevisionMeter {
     cache.set(revision, summary);
     return summary;
   };
-}
-
-async function withScratchWorktree<T>(
-  root: string,
-  run: (measure: RevisionMeter) => T,
-): Promise<T> {
-  const tempParent = await mkdtemp(join(tmpdir(), "tearleads-metrics-lines-"));
-  const worktreeDir = join(tempParent, "checkout");
-  try {
-    runCommand(
-      "git",
-      ["worktree", "add", "--detach", "--quiet", worktreeDir, "HEAD"],
-      root,
-    );
-    return run(createRevisionMeter(worktreeDir));
-  } finally {
-    try {
-      runCommand("git", ["worktree", "remove", "--force", worktreeDir], root);
-    } catch {
-      // Fall through to rm below if worktree registration already cleared.
-    }
-    await rm(tempParent, { recursive: true, force: true });
-  }
 }
 
 function measureDays(
@@ -244,8 +201,9 @@ function printPasses(passes: readonly CleanupPass[]): void {
   }
 }
 
-async function main(): Promise<void> {
-  const options = parseCollectLinesArgs(process.argv.slice(2));
+async function collectCodebaseLines(
+  options: ReturnType<typeof parseCollectLinesArgs>,
+): Promise<void> {
   const dayTargets = listDailyCommitTargets(repoRoot);
   const passTargets = listCleanupPassTargets(repoRoot);
   validateTargetPrs(passTargets, options.prs);
@@ -268,10 +226,17 @@ async function main(): Promise<void> {
   const measured =
     pendingDays.length + pendingPasses.length === 0
       ? { days: [], passes: [] }
-      : await withScratchWorktree(repoRoot, (measure) => ({
-          days: measureDays(measure, pendingDays),
-          passes: measurePasses(measure, pendingPasses),
-        }));
+      : await withScratchWorktree(
+          repoRoot,
+          "tearleads-metrics-lines-",
+          (worktreeDir) => {
+            const measure = createRevisionMeter(worktreeDir);
+            return {
+              days: measureDays(measure, pendingDays),
+              passes: measurePasses(measure, pendingPasses),
+            };
+          },
+        );
   for (const snapshot of measured.days) {
     priorDays.set(snapshot.date, snapshot);
   }
@@ -315,4 +280,6 @@ async function main(): Promise<void> {
   );
 }
 
-await main();
+const options = parseCollectLinesArgs(process.argv.slice(2));
+await collectCodebaseLines(options);
+await collectApiSurface({ full: options.full });

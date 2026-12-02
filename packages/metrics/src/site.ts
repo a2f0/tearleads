@@ -3,6 +3,8 @@
  * metrics-staging.tearleads.com.
  */
 
+import type { ApiSurfaceHistory } from "./apiSurface";
+import { apiSurfaceTabLabel, renderApiSurfaceView } from "./apiSurfaceView";
 import { buildClientScript } from "./clientScript";
 import type { CodebaseLinesHistory } from "./codebaseLines";
 import { buildCodebaseClientPayload, renderCodebaseView } from "./codebaseView";
@@ -15,6 +17,7 @@ import {
   type DeployEnvironment,
   escapeHtml,
   formatIsoDate,
+  formatNumber,
   GITHUB_REPO_URL,
   PRODUCTION_ORIGIN,
   robotsTxt,
@@ -24,13 +27,15 @@ import {
   WEBSITE_ORIGIN,
 } from "./web";
 
-const TITLE = "Tearleads Metrics · Performance Epochs & Codebase Growth";
+const TITLE =
+  "Tearleads Metrics · Performance Epochs, Codebase Growth & API Surface";
 const DESCRIPTION =
-  "Longitudinal performance epoch scorecards, step-delta matrices, and daily codebase line counts across Tearleads.";
+  "Longitudinal performance epoch scorecards, step-delta matrices, daily codebase line counts, and API endpoint counts across Tearleads.";
 
 export interface RenderSiteInput {
   readonly epochs: EpochLedger;
   readonly codebase: CodebaseLinesHistory;
+  readonly apiSurface: ApiSurfaceHistory;
   readonly environment: DeployEnvironment;
 }
 
@@ -84,23 +89,37 @@ function renderHead(environment: DeployEnvironment, styles: string): string {
   ].join("\n");
 }
 
+/** "a", "a and b", or "a, b, and c". */
+function joinClauses(clauses: readonly string[]): string {
+  if (clauses.length <= 2) return clauses.join(" and ");
+  return `${clauses.slice(0, -1).join(", ")}, and ${clauses.at(-1)}`;
+}
+
 function renderIndexPage(input: RenderSiteInput): string {
   const epochsRendered = renderEpochsView(input.epochs);
   const codebaseHtml = renderCodebaseView(input.codebase);
   const styles = renderStyles(epochsRendered.scopes);
   const latestEpoch = input.epochs.epochs.at(-1);
   const latestDay = input.codebase.days.at(-1);
-  const subtitle = [
-    `Tracking ${input.epochs.checkpoints.length} performance checkpoints across ${input.epochs.epochs.length} epochs`,
+  const latestApiDay = input.apiSurface.days.at(-1);
+  const epochClause = [
+    `${input.epochs.checkpoints.length} performance checkpoints across ${input.epochs.epochs.length} epochs`,
     latestEpoch
       ? `(${latestEpoch.status === "final" ? "latest" : "active"}: Epoch ${latestEpoch.epoch})`
       : "",
-    latestDay
-      ? `and ${input.codebase.days.length} commit days of codebase lines through ${formatIsoDate(latestDay.date)}.`
-      : ".",
   ]
     .filter(Boolean)
     .join(" ");
+  const clauses = [
+    epochClause,
+    latestDay
+      ? `${input.codebase.days.length} commit days of codebase lines through ${formatIsoDate(latestDay.date)}`
+      : "",
+    latestApiDay
+      ? `${formatNumber(latestApiDay.endpoints)} API endpoints as of ${formatIsoDate(latestApiDay.date)}`
+      : "",
+  ].filter(Boolean);
+  const subtitle = `Tracking ${joinClauses(clauses)}.`;
 
   return `<!doctype html>
 <html lang="en">
@@ -110,6 +129,7 @@ ${renderHead(input.environment, styles)}
 <body>
 <input type="radio" class="tab-radio" name="primary-tab" id="tab-epochs" checked>
 <input type="radio" class="tab-radio" name="primary-tab" id="tab-codebase">
+<input type="radio" class="tab-radio" name="primary-tab" id="tab-api">
 ${epochsRendered.radios}
 <div class="shell">
 <header class="topbar">
@@ -129,12 +149,14 @@ ${epochsRendered.radios}
 <nav class="primary-tabs" aria-label="Metric sections">
 <label for="tab-epochs" class="primary-tab">Performance Epochs (${input.epochs.checkpoints.length})</label>
 <label for="tab-codebase" class="primary-tab">Codebase Lines (${input.codebase.days.length} days)</label>
+<label for="tab-api" class="primary-tab">${escapeHtml(apiSurfaceTabLabel(input.apiSurface))}</label>
 </nav>
 ${epochsRendered.html}
 ${codebaseHtml}
+${renderApiSurfaceView(input.apiSurface)}
 </main>
 <footer>
-<span>Built from <code>packages/performance/results/</code> and <code>packages/metrics/data/codebaseLines.json</code>.</span>
+<span>Built from <code>packages/performance/results/</code>, <code>packages/metrics/data/codebaseLines.json</code>, and <code>packages/metrics/data/apiSurface.json</code>.</span>
 <span><a href="${WEBSITE_ORIGIN}/">tearleads.com</a> · <a href="${GITHUB_REPO_URL}">github.com/a2f0/tearleads</a></span>
 </footer>
 </div>
@@ -172,10 +194,11 @@ function renderNotFoundPage(): string {
 
 export function renderSite(input: RenderSiteInput): Map<string, string> {
   const isProduction = input.environment === "production";
-  const lastMod =
-    input.epochs.latestRecordedAt > input.codebase.generatedAt
-      ? input.epochs.latestRecordedAt
-      : input.codebase.generatedAt;
+  const lastMod = [
+    input.epochs.latestRecordedAt,
+    input.codebase.generatedAt,
+    input.apiSurface.generatedAt,
+  ].reduce((latest, value) => (value > latest ? value : latest));
   const files = new Map<string, string>([
     ["index.html", renderIndexPage(input)],
     ["404.html", renderNotFoundPage()],
