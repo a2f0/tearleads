@@ -1,10 +1,8 @@
 import { afterAll, afterEach, beforeAll, expect, spyOn, test } from "bun:test";
 import {
+  BACKUP_HEADER_SIZE,
   backupFileRequiresPassword,
   createBlobByteSource,
-  createMemoryBackupSink,
-  decodeBackupArchive,
-  encodeBackupToSink,
   type SaveFileRequest,
 } from "@tearleads/client-sdk";
 import {
@@ -71,8 +69,11 @@ function chooseBackup(
     data instanceof Uint8Array
       ? new File([data], "test.tbu", { type: "application/octet-stream" })
       : {
-          arrayBuffer: async () => (await data).buffer,
           name: "test.tbu",
+          size: BACKUP_HEADER_SIZE,
+          slice: (start = 0, end = BACKUP_HEADER_SIZE) => ({
+            arrayBuffer: async () => (await data).slice(start, end).buffer,
+          }),
         };
   fireEvent.change(view.getByLabelText("Backup Restore File"), {
     target: {
@@ -82,21 +83,27 @@ function chooseBackup(
 }
 
 async function exportBackup(view: BackupRestoreView, password?: string) {
+  const previousCount = view.savedFiles.length;
+  const checkbox = view.getByRole("checkbox");
+  const isUnchecked = !(
+    checkbox instanceof HTMLInputElement && checkbox.checked
+  );
   if (password !== undefined) {
+    if (!isUnchecked) fireEvent.click(checkbox);
     fireEvent.change(view.getByLabelText("Password"), {
       target: { value: password },
     });
     fireEvent.change(view.getByLabelText("Confirm Password"), {
       target: { value: password },
     });
-  } else {
-    fireEvent.click(view.getByRole("checkbox"));
+  } else if (isUnchecked) {
+    fireEvent.click(checkbox);
   }
   fireEvent.click(view.getByRole("button", { name: "Export Backup" }));
   await waitFor(() =>
-    expect(view.queryByText(/Backup exported:/)).toBeTruthy(),
+    expect(view.savedFiles.length).toBeGreaterThan(previousCount),
   );
-  const savedFile = view.savedFiles[0];
+  const savedFile = view.savedFiles.at(-1);
   if (!savedFile) throw new Error("Backup was not saved.");
   expect(savedFile.fileName.endsWith(".tbu")).toBe(true);
   return savedFile.data;
@@ -298,25 +305,7 @@ test("the password option is disabled while the backup is being saved", async ()
 test("switching files clears stale restore data and ignores superseded file reads", async () => {
   const view = await renderBackupRestore();
   const plaintext = await exportBackup(view);
-  const archive = await decodeBackupArchive({
-    source: createBlobByteSource(plaintext),
-  });
-  const memory = createMemoryBackupSink();
-  await encodeBackupToSink({
-    blobs: archive.blobs.map((blob) => ({
-      byteLength: blob.byteLength,
-      source: blob.openByteSource(),
-      storageKey: blob.storageKey,
-    })),
-    createdAt: archive.manifest.createdAt,
-    database: archive.database,
-    kdfIterations: 1_000,
-    missingBlobStorageKeys: archive.manifest.missingBlobStorageKeys,
-    password: "password",
-    sink: memory.sink,
-    source: archive.manifest.source,
-  });
-  const encrypted = memory.toBytes();
+  const encrypted = await exportBackup(view, "password");
   fireEvent.click(view.getByRole("tab", { name: "Restore" }));
   await act(async () => chooseBackup(view, plaintext));
   expect(view.queryByLabelText("Password")).toBeNull();

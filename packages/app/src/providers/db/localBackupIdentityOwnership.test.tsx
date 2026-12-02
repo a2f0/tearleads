@@ -3,6 +3,7 @@ import {
   type BlobStore,
   createBlobByteSource,
   createMemoryBlobStore,
+  exportLocalBackupBytes,
   Tearleads,
 } from "@tearleads/client-sdk";
 import {
@@ -12,10 +13,6 @@ import {
 import { createTestExecSql } from "@tearleads/test-utils";
 import { act, renderHook } from "@testing-library/react";
 import { createDeferred } from "../../../test/helpers/databaseRuntimeFactories";
-import {
-  createBackupPayload,
-  encodeBackupPayload,
-} from "../../../test/helpers/localBackupTestHelper";
 import { useGenerateKey } from "../identity/localIdentityGeneration";
 import * as TearleadsProvider from "../sdk/TearleadsProvider";
 import * as DatabaseProvider from "./DatabaseProvider";
@@ -155,16 +152,15 @@ test.each([false, true])(
         ]);
       }
       await sourceBlobs.writeBytes(storageKey, avatar);
-      const payload = await createBackupPayload({
+      const exported = await exportLocalBackupBytes({
         blobStore: sourceBlobs,
         databaseId: "avatar-source",
         execSql: source.execSql,
         signingFingerprint: "source-identity",
       });
-      expect(payload.missingBlobStorageKeys).toEqual([]);
-      expect(payload.summary.blobCount).toBe(1);
-      const bytes = await encodeBackupPayload({ payload });
-      const backupSource = createBlobByteSource(bytes);
+      expect(exported.manifest.missingBlobStorageKeys).toEqual([]);
+      expect(exported.summary.blobCount).toBe(1);
+      const backupSource = createBlobByteSource(exported.bytes);
       await act(async () => {
         generation = view.result.current.generateKey();
         await identityDatabaseReady.promise;

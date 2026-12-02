@@ -1,17 +1,17 @@
 import { expect, spyOn, test } from "bun:test";
-import {
-  createMemoryBlobStore,
-  quoteSqlIdentifier,
-  readBackupDatabase,
-  restoreBackupDatabase,
-} from "@tearleads/client-sdk";
 import { createNativeTestExecSql } from "@tearleads/test-utils";
 import {
   createBackupPayload,
   restoreBackupPayload,
-} from "../../../test/helpers/localBackupTestHelper";
-import { identityBackupTable } from "../../../test/helpers/principalBackupFixture";
-import { unexpectedSecurityIncidents } from "../../../test/helpers/unexpectedSecurityIncidents";
+} from "../../../test/helpers/workflows/localBackupTestHelper";
+import { identityBackupTable } from "../../../test/helpers/workflows/principalBackupFixture";
+import { unexpectedSecurityIncidents } from "../../../test/helpers/workflows/unexpectedSecurityIncidents";
+import { createMemoryBlobStore } from "../../data/blobs/memoryBlobStore";
+import {
+  quoteSqlIdentifier,
+  readBackupDatabase,
+  restoreBackupDatabase,
+} from "./backupDatabase";
 
 for (const [kind, currentProjection] of [
   ["invalid JSON", "{"],

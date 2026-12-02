@@ -1,6 +1,7 @@
 import {
   BACKUP_MIME_TYPE,
   BackupRestoreConflictError,
+  createBlobByteSource,
   type FileSaver,
 } from "@tearleads/client-sdk";
 import { type ChangeEvent, useCallback, useRef, useState } from "react";
@@ -11,7 +12,6 @@ import {
   type BackupProgress,
   type BackupSummary,
   backupFileRequiresPassword,
-  createBackupFileByteSource,
   useLocalBackupOperations,
 } from "../../providers/db/useLocalBackupOperations";
 import { useFileSaver } from "../../providers/file-saver/FileSaverProvider";
@@ -257,7 +257,7 @@ function useRestoreFileSelection({
       }
 
       setSelectedRestoreFileName(file.name);
-      const source = createBackupFileByteSource(file);
+      const source = createBlobByteSource(file);
       void backupFileRequiresPassword(source)
         .then((requiresPassword) => {
           if (selectionTokenRef.current === selectionToken) {

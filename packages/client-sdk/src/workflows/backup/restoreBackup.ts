@@ -23,7 +23,6 @@ import {
   type BlobBytes,
   type BlobStore,
   createBlobByteSource,
-  readBlobByteSource,
 } from "../../data/blobs/blobContracts";
 import {
   type ExecSql,
@@ -59,10 +58,9 @@ export interface RestoreBackupDatabasePayloadInput {
   readonly blobs: ReadonlyArray<IndexedBackupBlob>;
   readonly database: BackupDatabaseData;
   readonly execSql: ExecSql;
-  readonly manifest?: BackupManifest | undefined;
+  readonly manifest: BackupManifest;
   readonly onProgress?: BackupProgressCallback | undefined;
   readonly securityIncidents: BackupSecurityIncidentRecorder;
-  readonly summary: BackupSummary;
 }
 
 interface BlobRestoreUndo {
@@ -105,14 +103,7 @@ async function writeBackupBlobs(input: {
     const previousBytes = await input.blobStore.readBytes(blob.storageKey);
     input.undo.push({ previousBytes, storageKey: blob.storageKey });
     const byteSource = blob.openByteSource();
-    if (input.blobStore.writeByteSource) {
-      await input.blobStore.writeByteSource(blob.storageKey, byteSource);
-    } else {
-      await input.blobStore.writeBytes(
-        blob.storageKey,
-        await readBlobByteSource(byteSource),
-      );
-    }
+    await input.blobStore.writeByteSource(blob.storageKey, byteSource);
   }
 }
 
@@ -135,9 +126,7 @@ async function recordConflict(
 async function restoreValidatedBackup(
   input: RestoreBackupDatabasePayloadInput,
 ): Promise<BackupSummary> {
-  if (input.manifest !== undefined) {
-    validateBackupManifest(input.manifest);
-  }
+  const manifest = validateBackupManifest(input.manifest);
   validateBackupSchema(input.database);
   return runSerializedSqlMutation(input.execSql, async (lockedExecSql) => {
     await preflightSecurityAnchorRestore({
@@ -163,7 +152,7 @@ async function restoreValidatedBackup(
         indexes: input.database.indexes,
         tables: input.database.tables,
       });
-      return input.summary;
+      return manifest.summary;
     } catch (error) {
       const rollbackErrors = await rollbackBlobWrites(
         input.blobStore,
@@ -223,7 +212,6 @@ export async function restoreLocalBackupFromSource(
     manifest: archive.manifest,
     onProgress: input.onProgress,
     securityIncidents: input.securityIncidents,
-    summary: archive.manifest.summary,
   });
 
   return { manifest: archive.manifest, summary };

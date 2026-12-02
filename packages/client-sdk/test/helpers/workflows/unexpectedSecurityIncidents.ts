@@ -1,7 +1,7 @@
-import type { SecurityIncidents } from "@tearleads/client-sdk";
+import type { BackupSecurityIncidentRecorder } from "../../../src/data/backup/backupRestoreConflict";
 
 /** Restore ledger stub for tests whose backups carry no equivocation evidence. */
-export const unexpectedSecurityIncidents: Pick<SecurityIncidents, "record"> = {
+export const unexpectedSecurityIncidents: BackupSecurityIncidentRecorder = {
   async record(error) {
     throw new Error("Unexpected security incident", { cause: error });
   },

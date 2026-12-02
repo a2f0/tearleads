@@ -1,23 +1,29 @@
+import { base64ToBytes, bytesToBase64 } from "@tearleads/encoding";
+import type {
+  BACKUP_FORMAT_VERSION,
+  BACKUP_MANIFEST_FORMAT,
+} from "../../../src/data/backup/backupConstants";
+import type { BackupSecurityIncidentRecorder } from "../../../src/data/backup/backupRestoreConflict";
+import { decodeBackupArchive } from "../../../src/data/backup/backupStreamDecoder";
 import {
-  type BACKUP_FORMAT_VERSION,
-  type BACKUP_MANIFEST_FORMAT,
-  type BackupDatabaseData,
-  type BackupProgressCallback,
-  type BackupSecurityIncidentRecorder,
-  type BackupSourceMetadata,
-  type BackupSummary,
+  createMemoryBackupSink,
+  encodeBackupToSink,
+} from "../../../src/data/backup/backupStreamEncoder";
+import type {
+  BackupDatabaseData,
+  BackupProgressCallback,
+  BackupSourceMetadata,
+  BackupSummary,
+} from "../../../src/data/backup/backupTypes";
+import {
   type BlobBytes,
   type BlobStore,
   createBlobByteSource,
-  createMemoryBackupSink,
-  decodeBackupArchive,
-  encodeBackupToSink,
-  exportLocalBackupBytes,
   readBlobByteSource,
-  restoreBackupDatabasePayload,
-} from "@tearleads/client-sdk";
-import type { ExecSql } from "@tearleads/client-sdk/sqlite";
-import { base64ToBytes, bytesToBase64 } from "@tearleads/encoding";
+} from "../../../src/data/blobs/blobContracts";
+import type { ExecSql } from "../../../src/data/sqlite/sqlSchema";
+import { exportLocalBackupBytes } from "../../../src/workflows/backup/exportBackup";
+import { restoreBackupDatabasePayload } from "../../../src/workflows/backup/restoreBackup";
 
 export interface TestBackupBlob {
   readonly byteLength: number;
@@ -169,6 +175,5 @@ export async function restoreBackupPayload(input: {
     },
     onProgress: input.onProgress,
     securityIncidents: input.securityIncidents,
-    summary: input.payload.summary,
   });
 }

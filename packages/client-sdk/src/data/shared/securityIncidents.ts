@@ -44,6 +44,16 @@ export type SecurityIncidentReporter = (
 ) => Promise<void>;
 
 /**
+ * Where a reported incident ended up: `recorded` rows are durable in the local
+ * ledger, `buffered` ones wait in memory for a retried write, and `failed`
+ * ones were dropped, so only `recorded` justifies telling a user it was kept.
+ */
+export type SecurityIncidentRecordingStatus =
+  | "buffered"
+  | "failed"
+  | "recorded";
+
+/**
  * Preserve identity and projection verification failures across workflow
  * boundaries that intentionally soften ordinary transport or availability
  * errors. These failures are terminal: retrying or falling back could continue

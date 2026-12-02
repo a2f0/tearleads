@@ -1,16 +1,5 @@
 import { expect, test } from "bun:test";
 import {
-  type AuthoredPrincipalMutation,
-  createMemoryBlobStore,
-  PrincipalMutationOutcomeUnknownError,
-  readBackupDatabase,
-  readJournaledPrincipalMutation,
-  submitJournaledPrincipalMutation,
-  Tearleads,
-  type TearleadsOptions,
-} from "@tearleads/client-sdk";
-import type { ExecSql } from "@tearleads/client-sdk/sqlite";
-import {
   generateKemSeedAndKeyPair,
   generateSigningSeedAndKeyPair,
   toFingerprint,
@@ -22,8 +11,19 @@ import {
   decodeBackupPayload,
   encodeBackupPayload,
   restoreBackupPayload,
-} from "../../../test/helpers/localBackupTestHelper";
-import { unexpectedSecurityIncidents } from "../../../test/helpers/unexpectedSecurityIncidents";
+} from "../test/helpers/workflows/localBackupTestHelper";
+import { unexpectedSecurityIncidents } from "../test/helpers/workflows/unexpectedSecurityIncidents";
+import {
+  type AuthoredPrincipalMutation,
+  createMemoryBlobStore,
+  PrincipalMutationOutcomeUnknownError,
+  readJournaledPrincipalMutation,
+  submitJournaledPrincipalMutation,
+  Tearleads,
+  type TearleadsOptions,
+} from "./index";
+import type { ExecSql } from "./sqlite";
+import { readBackupDatabase } from "./workflows/backup/backupDatabase";
 
 async function attemptProvisioning(
   input: { identity: TearleadsOptions["identity"]; userId: string },

@@ -122,12 +122,6 @@ export interface BackupBlobStreamEntry {
   readonly storageKey: string;
 }
 
-export interface BackupBlob {
-  readonly byteLength: number;
-  readonly bytes: BlobBytes;
-  readonly storageKey: string;
-}
-
 export interface BackupDatabaseData {
   readonly indexes: ReadonlyArray<BackupIndex>;
   readonly tables: ReadonlyArray<BackupTable>;

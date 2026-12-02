@@ -1,15 +1,13 @@
 import {
-  buildInitialGroupPolicyRequest,
-  type recoverPrincipalPolicyHistory,
-} from "@tearleads/client-sdk";
-import { createTestTrustedUserIdentityResolver } from "@tearleads/client-sdk/testing";
-import {
   computePrincipalStateHash,
   generateKemSeedAndKeyPair,
   generateSigningSeedAndKeyPair,
   toFingerprint,
 } from "@tearleads/crypto";
 import type { PrincipalPolicyBundleResponse } from "@tearleads/validators/response";
+import { createTestTrustedUserIdentityResolver } from "../../../src/data/trustedUserIdentity/testFixtures";
+import { buildInitialGroupPolicyRequest } from "../../../src/workflows/organizations";
+import type { recoverPrincipalPolicyHistory } from "../../../src/workflows/principals";
 
 type RecoveryInput = Parameters<typeof recoverPrincipalPolicyHistory>[0];
 type BackupPolicyProducer = {

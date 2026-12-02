@@ -1,5 +1,4 @@
 import { expect, test } from "bun:test";
-import { validateBackupSchema } from "@tearleads/client-sdk";
 import {
   backupCurrent,
   backupEntry,
@@ -7,7 +6,8 @@ import {
   backupPolicyRequest,
   backupProjection,
   identityBackupTable,
-} from "../../../test/helpers/principalBackupFixture";
+} from "../../../test/helpers/workflows/principalBackupFixture";
+import { validateBackupSchema } from "../../data/backup/backupSchemaValidation";
 
 test.each([undefined, "A".repeat(64), "a".repeat(63)])(
   "backup current projections reject obsolete identity commitment %s",

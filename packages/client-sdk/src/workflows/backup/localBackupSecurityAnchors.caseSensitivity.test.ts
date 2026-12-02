@@ -1,23 +1,27 @@
 import { expect, test } from "bun:test";
-import {
-  BACKUP_FORMAT_VERSION,
-  BACKUP_MANIFEST_FORMAT as BACKUP_PAYLOAD_FORMAT,
-  type BlobByteSource,
-  type BlobBytes,
-  type BlobStore,
-  createBlobByteSource,
-  isSecurityAnchorTableName,
-  mergeSecurityAnchorBackupIndexes,
-  mergeSecurityAnchorBackupTables,
-  readBlobByteSource,
-} from "@tearleads/client-sdk";
 import { createTestExecSql } from "@tearleads/test-utils";
 import {
   type TestBackupPayload as BackupPayload,
   createBackupPayload,
   restoreBackupPayload,
-} from "../../../test/helpers/localBackupTestHelper";
-import { unexpectedSecurityIncidents } from "../../../test/helpers/unexpectedSecurityIncidents";
+} from "../../../test/helpers/workflows/localBackupTestHelper";
+import { unexpectedSecurityIncidents } from "../../../test/helpers/workflows/unexpectedSecurityIncidents";
+import {
+  BACKUP_FORMAT_VERSION,
+  BACKUP_MANIFEST_FORMAT as BACKUP_PAYLOAD_FORMAT,
+} from "../../data/backup/backupConstants";
+import {
+  isSecurityAnchorTableName,
+  mergeSecurityAnchorBackupIndexes,
+  mergeSecurityAnchorBackupTables,
+} from "../../data/backup/securityAnchorBackupMerge";
+import {
+  type BlobByteSource,
+  type BlobBytes,
+  type BlobStore,
+  createBlobByteSource,
+  readBlobByteSource,
+} from "../../data/blobs/blobContracts";
 
 const HASH_A = "a".repeat(64);
 const HASH_B = "b".repeat(64);

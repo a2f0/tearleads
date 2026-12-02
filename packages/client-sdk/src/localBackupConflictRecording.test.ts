@@ -1,15 +1,12 @@
 import { expect, test } from "bun:test";
-import {
-  BackupRestoreConflictError,
-  createMemoryBlobStore,
-  DocumentPurgeCheckpointConflictError,
-  Tearleads,
-} from "@tearleads/client-sdk";
 import { createNativeTestExecSql } from "@tearleads/test-utils";
 import {
   createBackupPayload,
   restoreBackupPayload,
-} from "../../../test/helpers/localBackupTestHelper";
+} from "../test/helpers/workflows/localBackupTestHelper";
+import { BackupRestoreConflictError } from "./data/backup/backupRestoreConflict";
+import { DocumentPurgeCheckpointConflictError } from "./data/backup/terminalSecurityAnchorBackupMerge";
+import { createMemoryBlobStore, Tearleads } from "./index";
 
 const UPDATED_AT = "2026-09-12T12:00:00.000Z";
 const HASH = "a".repeat(64);

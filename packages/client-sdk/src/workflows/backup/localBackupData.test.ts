@@ -1,27 +1,27 @@
 import { expect, test } from "bun:test";
-import {
-  type BlobByteSource,
-  type BlobBytes,
-  type BlobStore,
-  createBackupFileName,
-  createBlobByteSource,
-  readBlobByteSource,
-  restoreBackupDatabase,
-} from "@tearleads/client-sdk";
-import {
-  type ExecSql,
-  ensureSqlTables,
-  runSerializedSqlMutation,
-  type SqlTableSchema,
-} from "@tearleads/client-sdk/sqlite";
 import { createTestExecSql } from "@tearleads/test-utils";
 import {
   createBackupPayload,
   decodeBackupPayload,
   encodeBackupPayload,
   restoreBackupPayload,
-} from "../../../test/helpers/localBackupTestHelper";
-import { unexpectedSecurityIncidents } from "../../../test/helpers/unexpectedSecurityIncidents";
+} from "../../../test/helpers/workflows/localBackupTestHelper";
+import { unexpectedSecurityIncidents } from "../../../test/helpers/workflows/unexpectedSecurityIncidents";
+import { createBackupFileName } from "../../data/backup/backupStreamEncoder";
+import {
+  type BlobByteSource,
+  type BlobBytes,
+  type BlobStore,
+  createBlobByteSource,
+  readBlobByteSource,
+} from "../../data/blobs/blobContracts";
+import {
+  type ExecSql,
+  ensureSqlTables,
+  runSerializedSqlMutation,
+  type SqlTableSchema,
+} from "../../data/sqlite/sqlSchema";
+import { restoreBackupDatabase } from "./backupDatabase";
 
 const TEXT_ENCODER = new TextEncoder();
 const TEXT_DECODER = new TextDecoder();

@@ -3,6 +3,7 @@ import {
   createBackupFileName,
   createMemoryBackupSink,
   encodeBackupToSink,
+  prepareBackupEncryption,
 } from "../../data/backup/backupStreamEncoder";
 import type {
   BackupBlobStreamEntry,
@@ -12,11 +13,7 @@ import type {
   BackupProgressCallback,
   BackupSummary,
 } from "../../data/backup/backupTypes";
-import {
-  type BlobBytes,
-  type BlobStore,
-  createBlobByteSource,
-} from "../../data/blobs/blobContracts";
+import type { BlobBytes, BlobStore } from "../../data/blobs/blobContracts";
 import {
   type ExecSql,
   runSerializedSqlMutation,
@@ -139,12 +136,7 @@ async function openBackupBlobs(input: {
   const missingBlobStorageKeys: string[] = [];
 
   for (const storageKey of input.storageKeys) {
-    const byteSource = input.blobStore.openByteSource
-      ? await input.blobStore.openByteSource(storageKey)
-      : await (async () => {
-          const bytes = await input.blobStore.readBytes(storageKey);
-          return bytes ? createBlobByteSource(bytes) : null;
-        })();
+    const byteSource = await input.blobStore.openByteSource(storageKey);
 
     if (!byteSource) {
       missingBlobStorageKeys.push(storageKey);
@@ -164,6 +156,14 @@ async function openBackupBlobs(input: {
 export async function exportLocalBackupToSink(
   input: ExportLocalBackupToSinkInput,
 ): Promise<ExportLocalBackupResult> {
+  // Derive the PBKDF2 key and validate encryption inputs before acquiring the
+  // serialized SQL mutation lock so key stretching does not block SQLite work.
+  const preparedEncryption = await prepareBackupEncryption({
+    kdfIterations: input.kdfIterations,
+    onProgress: input.onProgress,
+    password: input.password,
+  });
+
   return runSerializedSqlMutation(input.execSql, async (execSql) => {
     await execSql("BEGIN IMMEDIATE");
     let snapshot: BackupDatabaseSnapshot;
@@ -195,10 +195,9 @@ export async function exportLocalBackupToSink(
       blobs,
       createdAt: input.createdAt,
       database: snapshot.database,
-      kdfIterations: input.kdfIterations,
       missingBlobStorageKeys,
       onProgress: input.onProgress,
-      password: input.password,
+      preparedEncryption,
       sink: input.sink,
       source: {
         databaseId: input.databaseId,

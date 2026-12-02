@@ -1,25 +1,21 @@
 import { expect, test } from "bun:test";
-import {
-  createMemoryBlobStore,
-  readBackupDatabase,
-  recoverPrincipalPolicyHistory,
-} from "@tearleads/client-sdk";
-import {
-  clientSQLiteSchema,
-  defineSqlTableSchema,
-  getSQLitePersistenceRuntime,
-} from "@tearleads/client-sdk/sqlite";
 import { toFingerprint } from "@tearleads/crypto";
 import { bytesToBase64 } from "@tearleads/encoding";
 import { createNativeTestExecSql } from "@tearleads/test-utils";
-import { createBackupPolicyProducer } from "../../../test/helpers/backupPolicyProducer";
+import { createBackupPolicyProducer } from "../../../test/helpers/workflows/backupPolicyProducer";
 import {
   createBackupPayload,
   decodeBackupPayload,
   encodeBackupPayload,
   restoreBackupPayload,
-} from "../../../test/helpers/localBackupTestHelper";
-import { unexpectedSecurityIncidents } from "../../../test/helpers/unexpectedSecurityIncidents";
+} from "../../../test/helpers/workflows/localBackupTestHelper";
+import { unexpectedSecurityIncidents } from "../../../test/helpers/workflows/unexpectedSecurityIncidents";
+import { createMemoryBlobStore } from "../../data/blobs/memoryBlobStore";
+import { clientSQLiteSchema } from "../../data/sqlite/schema";
+import { getClientSQLitePersistenceRuntime as getSQLitePersistenceRuntime } from "../../data/sqlite/sqlitePersistenceRuntime";
+import { defineSqlTableSchema } from "../../data/sqlite/sqlSchema";
+import { recoverPrincipalPolicyHistory } from "../principals";
+import { readBackupDatabase } from "./backupDatabase";
 
 test("SDK-produced private history survives encrypted round-trip with live identity pins and absent lazy tables", async () => {
   const producer = await createBackupPolicyProducer();

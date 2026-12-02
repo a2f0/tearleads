@@ -1,25 +1,20 @@
 import { expect, spyOn, test } from "bun:test";
-import {
-  type BackupTable,
-  createMemoryBlobStore,
-  readBackupDatabase,
-  restoreBackupDatabase,
-} from "@tearleads/client-sdk";
-import {
-  clientSQLiteSchema,
-  defineSqlTableSchema,
-} from "@tearleads/client-sdk/sqlite";
 import { createNativeTestExecSql } from "@tearleads/test-utils";
 import {
   type TestBackupPayload as BackupPayload,
   createBackupPayload,
   restoreBackupPayload,
-} from "../../../test/helpers/localBackupTestHelper";
+} from "../../../test/helpers/workflows/localBackupTestHelper";
 import {
   backupProjection,
   identityBackupTable,
-} from "../../../test/helpers/principalBackupFixture";
-import { unexpectedSecurityIncidents } from "../../../test/helpers/unexpectedSecurityIncidents";
+} from "../../../test/helpers/workflows/principalBackupFixture";
+import { unexpectedSecurityIncidents } from "../../../test/helpers/workflows/unexpectedSecurityIncidents";
+import type { BackupTable } from "../../data/backup/backupTypes";
+import { createMemoryBlobStore } from "../../data/blobs/memoryBlobStore";
+import { clientSQLiteSchema } from "../../data/sqlite/schema";
+import { defineSqlTableSchema } from "../../data/sqlite/sqlSchema";
+import { readBackupDatabase, restoreBackupDatabase } from "./backupDatabase";
 
 async function obsoleteTable(): Promise<BackupTable> {
   const source = createNativeTestExecSql();

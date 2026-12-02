@@ -1,13 +1,11 @@
-import {
-  type BackupSqlRow,
-  type BackupTable,
-  readBackupDatabase,
-} from "@tearleads/client-sdk";
-import {
-  clientSQLiteSchema,
-  defineSqlTableSchema,
-} from "@tearleads/client-sdk/sqlite";
 import { createNativeTestExecSql } from "@tearleads/test-utils";
+import type {
+  BackupSqlRow,
+  BackupTable,
+} from "../../../src/data/backup/backupTypes";
+import { clientSQLiteSchema } from "../../../src/data/sqlite/schema";
+import { defineSqlTableSchema } from "../../../src/data/sqlite/sqlSchema";
+import { readBackupDatabase } from "../../../src/workflows/backup/backupDatabase";
 
 // Shape-only fixtures: cryptographic producer round-trips are exercised separately.
 export const backupProjection = [

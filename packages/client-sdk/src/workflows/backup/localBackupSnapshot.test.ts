@@ -1,15 +1,15 @@
 import { expect, test } from "bun:test";
-import { createMemoryBlobStore } from "@tearleads/client-sdk";
-import {
-  type ExecSql,
-  runSerializedSqlMutation,
-} from "@tearleads/client-sdk/sqlite";
 import { createTestExecSql } from "@tearleads/test-utils";
 import {
   createBackupPayload,
   restoreBackupPayload,
-} from "../../../test/helpers/localBackupTestHelper";
-import { unexpectedSecurityIncidents } from "../../../test/helpers/unexpectedSecurityIncidents";
+} from "../../../test/helpers/workflows/localBackupTestHelper";
+import { unexpectedSecurityIncidents } from "../../../test/helpers/workflows/unexpectedSecurityIncidents";
+import { createMemoryBlobStore } from "../../data/blobs/memoryBlobStore";
+import {
+  type ExecSql,
+  runSerializedSqlMutation,
+} from "../../data/sqlite/sqlSchema";
 
 test("backup keeps related rows and blob bytes consistent during a concurrent deletion", async () => {
   const source = await createTestExecSql("backup-snapshot-source");

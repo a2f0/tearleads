@@ -1,11 +1,11 @@
 import type { KeyingVerificationError } from "@tearleads/crypto";
-import type { SecurityIncidentContext } from "../shared/securityIncidents";
+import type {
+  SecurityIncidentContext,
+  SecurityIncidentRecordingStatus,
+} from "../shared/securityIncidents";
 import { DocumentPurgeCheckpointConflictError } from "./terminalSecurityAnchorBackupMerge";
 
-export type SecurityIncidentRecordingStatus =
-  | "buffered"
-  | "failed"
-  | "recorded";
+export type { SecurityIncidentRecordingStatus };
 
 export interface BackupSecurityIncidentRecorder {
   record(

@@ -1,8 +1,5 @@
 import { expect, test } from "bun:test";
-import {
-  readBackupDatabase,
-  restoreBackupDatabase,
-} from "@tearleads/client-sdk";
+import { createTestExecSql } from "@tearleads/test-utils";
 import {
   createExecSql,
   type ExecSql,
@@ -10,8 +7,8 @@ import {
   ensureSqlTables,
   isLocalSchemaMigrationLockTimeoutError,
   type SqlTableSchema,
-} from "@tearleads/client-sdk/sqlite";
-import { createTestExecSql } from "@tearleads/test-utils";
+} from "../../data/sqlite/sqlSchema";
+import { readBackupDatabase, restoreBackupDatabase } from "./backupDatabase";
 
 const notesTable: SqlTableSchema = {
   createSql: "CREATE TABLE IF NOT EXISTS notes (id TEXT PRIMARY KEY)",

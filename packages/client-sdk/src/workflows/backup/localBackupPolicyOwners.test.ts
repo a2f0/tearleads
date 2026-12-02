@@ -1,17 +1,18 @@
 import { expect, test } from "bun:test";
-import { type BlobStore, clearRemoteSyncState } from "@tearleads/client-sdk";
-import {
-  clientSQLiteSchema,
-  defineSqlTableSchema,
-  type ExecSql,
-  migrateLocalSchema,
-} from "@tearleads/client-sdk/sqlite";
 import { createNativeTestExecSql } from "@tearleads/test-utils";
 import {
   createBackupPayload,
   restoreBackupPayload,
-} from "../../../test/helpers/localBackupTestHelper";
-import { unexpectedSecurityIncidents } from "../../../test/helpers/unexpectedSecurityIncidents";
+} from "../../../test/helpers/workflows/localBackupTestHelper";
+import { unexpectedSecurityIncidents } from "../../../test/helpers/workflows/unexpectedSecurityIncidents";
+import type { BlobStore } from "../../data/blobs/blobContracts";
+import { clientSQLiteSchema } from "../../data/sqlite/schema";
+import {
+  defineSqlTableSchema,
+  type ExecSql,
+  migrateLocalSchema,
+} from "../../data/sqlite/sqlSchema";
+import { clearRemoteSyncState } from "../sync";
 
 const blobStore: BlobStore = {
   deleteBytes: async () => {},

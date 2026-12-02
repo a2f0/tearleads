@@ -1,16 +1,16 @@
 import { expect, test } from "bun:test";
-import type {
-  BlobByteSource,
-  BlobBytes,
-  BlobStore,
-} from "@tearleads/client-sdk";
-import type { ExecSql } from "@tearleads/client-sdk/sqlite";
 import { createTestExecSql } from "@tearleads/test-utils";
 import {
   createBackupPayload,
   restoreBackupPayload,
-} from "../../../test/helpers/localBackupTestHelper";
-import { unexpectedSecurityIncidents } from "../../../test/helpers/unexpectedSecurityIncidents";
+} from "../../../test/helpers/workflows/localBackupTestHelper";
+import { unexpectedSecurityIncidents } from "../../../test/helpers/workflows/unexpectedSecurityIncidents";
+import type {
+  BlobByteSource,
+  BlobBytes,
+  BlobStore,
+} from "../../data/blobs/blobContracts";
+import type { ExecSql } from "../../data/sqlite/sqlSchema";
 
 const TRUST_DOMAIN = "https://api.example.test/v1";
 const CURRENT_USER_ID = "11111111-1111-4111-8111-111111111111";

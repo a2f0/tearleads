@@ -42,6 +42,12 @@ import type {
 
 const TEXT_ENCODER = new TextEncoder();
 
+export interface PreparedBackupEncryption {
+  readonly baseIv: BlobBytes | null;
+  readonly fileHeaderBytes: BlobBytes;
+  readonly key: CryptoKey | null;
+}
+
 export interface EncodeBackupToSinkInput {
   readonly blobs: ReadonlyArray<BackupBlobStreamEntry>;
   readonly createdAt?: string | undefined;
@@ -50,6 +56,7 @@ export interface EncodeBackupToSinkInput {
   readonly missingBlobStorageKeys: ReadonlyArray<string>;
   readonly onProgress?: BackupProgressCallback | undefined;
   readonly password?: string | undefined;
+  readonly preparedEncryption?: PreparedBackupEncryption | undefined;
   readonly sink: BackupByteSink;
   readonly source: BackupSourceMetadata;
 }
@@ -62,7 +69,6 @@ export interface EncodeBackupResult {
 export interface MemoryBackupSink {
   readonly sink: BackupByteSink;
   toBytes(): BlobBytes;
-  toChunks(): readonly BlobBytes[];
 }
 
 export function createMemoryBackupSink(): MemoryBackupSink {
@@ -83,10 +89,9 @@ export function createMemoryBackupSink(): MemoryBackupSink {
         merged.set(chunk, offset);
         offset += chunk.byteLength;
       }
+      chunks.length = 0;
+      totalBytes = 0;
       return merged;
-    },
-    toChunks(): readonly BlobBytes[] {
-      return chunks;
     },
   };
 }
@@ -145,6 +150,14 @@ function* batchTableRows(table: BackupTable): Generator<BackupSqlRow[]> {
 
   for (const row of table.rows) {
     const rowBytes = TEXT_ENCODER.encode(JSON.stringify(row)).byteLength + 1;
+    if (
+      64 + table.name.length + rowBytes >
+      MAX_BACKUP_DECOMPRESSED_CHUNK_BYTES
+    ) {
+      throw new Error(
+        `Backup row in table "${table.name}" exceeds the ${MAX_BACKUP_DECOMPRESSED_CHUNK_BYTES}-byte chunk limit.`,
+      );
+    }
     if (
       batch.length > 0 &&
       estimatedBytes + rowBytes > BACKUP_TARGET_TABLE_ROWS_CHUNK_BYTES
@@ -231,15 +244,11 @@ function createChunkWriter(input: {
   };
 }
 
-async function prepareHeaderAndKey(input: {
+export async function prepareBackupEncryption(input: {
   readonly kdfIterations?: number | undefined;
   readonly onProgress?: BackupProgressCallback | undefined;
   readonly password?: string | undefined;
-}): Promise<{
-  readonly baseIv: BlobBytes | null;
-  readonly fileHeaderBytes: BlobBytes;
-  readonly key: CryptoKey | null;
-}> {
+}): Promise<PreparedBackupEncryption> {
   if (input.password === undefined) {
     return {
       baseIv: null,
@@ -359,11 +368,13 @@ export async function encodeBackupToSink(
     version: BACKUP_FORMAT_VERSION,
   };
 
-  const { baseIv, fileHeaderBytes, key } = await prepareHeaderAndKey({
-    kdfIterations: input.kdfIterations,
-    onProgress: input.onProgress,
-    password: input.password,
-  });
+  const { baseIv, fileHeaderBytes, key } =
+    input.preparedEncryption ??
+    (await prepareBackupEncryption({
+      kdfIterations: input.kdfIterations,
+      onProgress: input.onProgress,
+      password: input.password,
+    }));
 
   await input.sink.write(fileHeaderBytes);
   const writer = createChunkWriter({

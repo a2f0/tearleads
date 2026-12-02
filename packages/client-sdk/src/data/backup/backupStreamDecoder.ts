@@ -331,6 +331,60 @@ export async function inspectBackupManifest(
   return { header, manifest };
 }
 
+async function decodeArchiveChunks(input: {
+  readonly onProgress?: BackupProgressCallback | undefined;
+  readonly startOffset: number;
+  readonly state: ArchiveDecoderState;
+}): Promise<void> {
+  const { state } = input;
+  const decodePhase = state.header.encrypted ? "decrypting" : "preparing";
+  let offset = input.startOffset;
+  let chunkIndex = 2;
+  let sawEnd = false;
+
+  while (offset < state.source.byteLength) {
+    const chunkHeader = await readChunkHeaderAt(
+      state.source,
+      offset,
+      chunkIndex,
+    );
+    const payloadFileOffset = offset + BACKUP_CHUNK_HEADER_SIZE;
+    const plaintext = await decodeChunkPlaintext({
+      chunkHeader,
+      header: state.header,
+      key: state.key,
+      payloadFileOffset,
+      source: state.source,
+    });
+    offset = payloadFileOffset + chunkHeader.payloadLength;
+    chunkIndex += 1;
+    input.onProgress?.({
+      current: Math.min(
+        100,
+        Math.round((offset / state.source.byteLength) * 100),
+      ),
+      phase: decodePhase,
+      total: 100,
+    });
+
+    if (chunkHeader.chunkType === BackupChunkType.TABLE_ROWS) {
+      applyTableRowsChunk(state, plaintext);
+    } else if (chunkHeader.chunkType === BackupChunkType.BLOB_PART) {
+      applyBlobPartChunk(state, chunkHeader, payloadFileOffset, plaintext);
+    } else if (chunkHeader.chunkType === BackupChunkType.END) {
+      verifyEndChunk({ chunkCount: chunkIndex, offset, plaintext, state });
+      sawEnd = true;
+      break;
+    } else {
+      throw new Error("Backup file contains an unexpected chunk order.");
+    }
+  }
+
+  if (!sawEnd) {
+    throw new Error("Backup file is truncated (missing end chunk).");
+  }
+}
+
 export async function decodeBackupArchive(
   input: DecodeBackupArchiveInput,
 ): Promise<DecodedBackupArchive> {
@@ -374,43 +428,11 @@ export async function decodeBackupArchive(
     schema,
     source: input.source,
   });
-  let offset = schemaChunk.nextOffset;
-  let chunkIndex = 2;
-  let sawEnd = false;
-
-  while (offset < input.source.byteLength) {
-    const chunkHeader = await readChunkHeaderAt(
-      input.source,
-      offset,
-      chunkIndex,
-    );
-    const payloadFileOffset = offset + BACKUP_CHUNK_HEADER_SIZE;
-    const plaintext = await decodeChunkPlaintext({
-      chunkHeader,
-      header,
-      key,
-      payloadFileOffset,
-      source: input.source,
-    });
-    offset = payloadFileOffset + chunkHeader.payloadLength;
-    chunkIndex += 1;
-
-    if (chunkHeader.chunkType === BackupChunkType.TABLE_ROWS) {
-      applyTableRowsChunk(state, plaintext);
-    } else if (chunkHeader.chunkType === BackupChunkType.BLOB_PART) {
-      applyBlobPartChunk(state, chunkHeader, payloadFileOffset, plaintext);
-    } else if (chunkHeader.chunkType === BackupChunkType.END) {
-      verifyEndChunk({ chunkCount: chunkIndex, offset, plaintext, state });
-      sawEnd = true;
-      break;
-    } else {
-      throw new Error("Backup file contains an unexpected chunk order.");
-    }
-  }
-
-  if (!sawEnd) {
-    throw new Error("Backup file is truncated (missing end chunk).");
-  }
+  await decodeArchiveChunks({
+    onProgress: input.onProgress,
+    startOffset: schemaChunk.nextOffset,
+    state,
+  });
 
   const tables: BackupTable[] = schema.tables.map((table) => ({
     columns: table.columns,

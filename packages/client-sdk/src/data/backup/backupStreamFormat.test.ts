@@ -12,6 +12,8 @@ import {
   BACKUP_CHUNK_HEADER_SIZE,
   BACKUP_FORMAT_VERSION,
   BACKUP_HEADER_SIZE,
+  BACKUP_KDF_MAX_ITERATIONS,
+  BACKUP_KDF_MIN_ITERATIONS,
   BACKUP_MANIFEST_FORMAT,
 } from "./backupConstants";
 import {
@@ -102,10 +104,19 @@ describe(".tbu binary backup format", () => {
       "attachments/missing.bin",
     ]);
 
+    const decodeProgress: Array<{
+      current: number;
+      phase: string;
+      total: number;
+    }> = [];
     const decoded = await decodeBackupArchive({
+      onProgress: (progress) => decodeProgress.push(progress),
       password: "correct horse battery staple",
       source,
     });
+    expect(decodeProgress.length).toBeGreaterThan(0);
+    expect(decodeProgress.every((p) => p.phase === "decrypting")).toBe(true);
+    expect(decodeProgress.at(-1)?.current).toBe(100);
     expect(decoded.database).toEqual(sampleDatabase());
     expect(decoded.blobs).toHaveLength(1);
     const decodedBlob = decoded.blobs[0];
@@ -222,15 +233,72 @@ describe(".tbu binary backup format", () => {
       ).rejects.toThrow("Backup file version is not supported.");
     }
 
-    // Header AAD tampering (flipping last bit of salt still passes header parse, fails GCM)
-    const tamperedSalt = new Uint8Array(validBytes);
-    tamperedSalt[20] = (tamperedSalt[20] ?? 0) ^ 0x01;
+    // Chunk-header AAD tampering: flipping the compression flag (0x01 -> 0x00)
+    // on encrypted chunk 0 leaves salt, base IV, derived key, chunk index, and
+    // payload length unchanged so only AES-GCM AAD catches the tamper.
+    const tamperedChunkFlags = new Uint8Array(validBytes);
+    tamperedChunkFlags[BACKUP_HEADER_SIZE + 5] =
+      (tamperedChunkFlags[BACKUP_HEADER_SIZE + 5] ?? 0) ^ 0x01;
     await expect(
       decodeBackupArchive({
         password: "secret-password",
-        source: createBlobByteSource(tamperedSalt),
+        source: createBlobByteSource(tamperedChunkFlags),
       }),
     ).rejects.toThrow("Backup password is incorrect or the file is corrupt.");
+
+    // Missing or empty restore password for an encrypted archive
+    await expect(
+      decodeBackupArchive({
+        source: createBlobByteSource(validBytes),
+      }),
+    ).rejects.toThrow("Enter the restore password.");
+    await expect(
+      decodeBackupArchive({
+        password: "",
+        source: createBlobByteSource(validBytes),
+      }),
+    ).rejects.toThrow("Enter the restore password.");
+
+    // Empty export password is refused
+    await expect(
+      encodeBackupToSink({
+        blobs: [],
+        database: sampleDatabase(),
+        kdfIterations: TEST_KDF_ITERATIONS,
+        missingBlobStorageKeys: [],
+        password: "",
+        sink: createMemoryBackupSink().sink,
+        source: {
+          databaseId: "db-1",
+          signingFingerprint: null,
+          userAgent: null,
+        },
+      }),
+    ).rejects.toThrow("Enter a backup password.");
+
+    // Unknown file header flags, nonzero reserved header bytes, and out-of-range KDF iterations
+    const unknownFlags = new Uint8Array(validBytes);
+    new DataView(unknownFlags.buffer).setUint16(14, 0x0003, false);
+    await expect(
+      readBackupFileHeader(createBlobByteSource(unknownFlags)),
+    ).rejects.toThrow("Backup file flags are not supported.");
+
+    const nonzeroReserved = new Uint8Array(validBytes);
+    nonzeroReserved[48] = 1;
+    await expect(
+      readBackupFileHeader(createBlobByteSource(nonzeroReserved)),
+    ).rejects.toThrow("Backup file header reserved bytes are invalid.");
+
+    for (const badIterations of [
+      BACKUP_KDF_MIN_ITERATIONS - 1,
+      BACKUP_KDF_MAX_ITERATIONS + 1,
+    ]) {
+      const badKdf = new Uint8Array(validBytes);
+      new DataView(badKdf.buffer).setUint32(16, badIterations, false);
+      await expect(
+        readBackupFileHeader(createBlobByteSource(badKdf)),
+      ).rejects.toThrow("Backup KDF iterations count is out of safe bounds.");
+    }
 
     // Truncated before END chunk
     const firstChunkLen = new DataView(

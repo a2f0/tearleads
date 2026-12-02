@@ -63,8 +63,9 @@ Each chunk's 12-byte IV is `baseIv` with its last four bytes XORed with
 concatenation of the 56-byte file header and the 12-byte chunk header. This
 binds the plaintext header, chunk order, chunk type, compression flag, and
 final `END` commitment against tampering, reordering, or truncation.
-Decompression enforces a 32 MiB per-chunk ceiling. The file name includes the
-export time and, when available, the first 12 characters of the signing
+Decompression and encoding enforce a 32 MiB per-chunk ceiling, which also bounds
+the serialized JSON size of any single SQLite table row. The file name includes
+the export time and, when available, the first 12 characters of the signing
 fingerprint, even for an encrypted export.
 [Stream encoder](../packages/client-sdk/src/data/backup/backupStreamEncoder.ts)
 and [stream decoder](../packages/client-sdk/src/data/backup/backupStreamDecoder.ts)

@@ -1,18 +1,18 @@
 import { expect, test } from "bun:test";
+import { createTestExecSql } from "@tearleads/test-utils";
+import {
+  createBackupPayload,
+  restoreBackupPayload,
+} from "../../../test/helpers/workflows/localBackupTestHelper";
+import { unexpectedSecurityIncidents } from "../../../test/helpers/workflows/unexpectedSecurityIncidents";
 import {
   type BlobByteSource,
   type BlobBytes,
   type BlobStore,
   createBlobByteSource,
   readBlobByteSource,
-} from "@tearleads/client-sdk";
-import type { ExecSql } from "@tearleads/client-sdk/sqlite";
-import { createTestExecSql } from "@tearleads/test-utils";
-import {
-  createBackupPayload,
-  restoreBackupPayload,
-} from "../../../test/helpers/localBackupTestHelper";
-import { unexpectedSecurityIncidents } from "../../../test/helpers/unexpectedSecurityIncidents";
+} from "../../data/blobs/blobContracts";
+import type { ExecSql } from "../../data/sqlite/sqlSchema";
 
 const HASH_A = "a".repeat(64);
 const HASH_B = "b".repeat(64);
