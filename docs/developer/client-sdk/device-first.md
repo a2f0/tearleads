@@ -359,8 +359,8 @@ while retained ([local document indexes](public-api.md#local-document-indexes)).
 The app subscribes rather than orchestrating network:
 
 - [`DeviceFirstProvider.tsx`](../../../packages/app/src/stores/device-first/DeviceFirstProvider.tsx)
-  opens the shared device-first scope once and owns runtime propagation for its
-  container store and local projection.
+  opens the shared device-first scope once, owns runtime propagation for its
+  container store and local projection, and retains its `documentIndexes`.
 - [`ExplorerProvider.tsx`](../../../packages/app/src/stores/explorer/ExplorerProvider.tsx)
   consumes the shared store and view.
 - [`useExplorerViewProjectionSync.ts`](../../../packages/app/src/mini-apps/explorer/hooks/useExplorerViewProjectionSync.ts)

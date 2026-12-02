@@ -14,6 +14,7 @@ import {
 } from "../../providers/sdk/TearleadsProvider";
 import { useRuntimeScopedMemo } from "../../providers/sdk/useRuntimeScopedMemo";
 import { useDeviceFirstBinding } from "./useDeviceFirstBinding";
+import { useDocumentIndexMaintenance } from "./useDocumentIndexMaintenance";
 
 interface DeviceFirstContextValue extends DeviceFirstContainerContents {
   readonly runtime: ContainerContentsStoreRuntime;
@@ -33,6 +34,7 @@ export function DeviceFirstProvider({ children }: PropsWithChildren) {
     logLabel: "Container contents",
     runtime,
   });
+  useDocumentIndexMaintenance(deviceFirst.documentIndexes);
   const value = useMemo(
     () => ({ ...deviceFirst, runtime }),
     [deviceFirst, runtime],

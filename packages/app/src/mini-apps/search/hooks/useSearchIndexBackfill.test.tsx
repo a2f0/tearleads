@@ -1,5 +1,4 @@
 import { afterEach, describe, expect, spyOn, test } from "bun:test";
-import * as ClientSdk from "@tearleads/client-sdk";
 import {
   type ContainerNode,
   syncedContainerDocumentObjectSyncState,
@@ -12,6 +11,10 @@ import {
   render,
   waitFor,
 } from "@testing-library/react";
+import {
+  createFakeDocumentIndexes,
+  type FakeDocumentIndexes,
+} from "../../../../test/helpers/fakeDocumentIndexes";
 import { createMiniApps } from "../../../../test/helpers/miniAppBusFixtures";
 import { AppNavigationProvider } from "../../../navigation/AppNavigationProvider";
 import * as TearleadsProvider from "../../../providers/sdk/TearleadsProvider";
@@ -19,20 +22,6 @@ import * as UserSystemContainersProvider from "../../../providers/system-bootstr
 import { MiniAppBusProvider } from "../../shared/bus/bus";
 import { useSearchModel } from "./useSearchModel";
 import { useSearchScopeState } from "./useSearchScopeState";
-
-function createDeferred<T>(): {
-  readonly promise: Promise<T>;
-  readonly reject: (reason?: unknown) => void;
-  readonly resolve: (value: T) => void;
-} {
-  let resolve!: (value: T) => void;
-  let reject!: (reason?: unknown) => void;
-  const promise = new Promise<T>((res, rej) => {
-    resolve = res;
-    reject = rej;
-  });
-  return { promise, reject, resolve };
-}
 
 const ROOT_NODE: ContainerNode = {
   createdAt: "2026-01-01T00:00:00.000Z",
@@ -60,18 +49,7 @@ afterEach(() => {
 });
 
 function setupBackfillMocks(options: {
-  readonly ensureDocumentSearchIndex: (args: {
-    readonly onProgress?: (progress: {
-      indexedCount: number;
-      totalCount: number;
-    }) => void;
-    readonly signal?: AbortSignal;
-  }) => Promise<{
-    aborted: boolean;
-    indexedCount: number;
-    indexedThisRun: number;
-    totalCount: number;
-  }>;
+  readonly documentIndexes: FakeDocumentIndexes;
   readonly onSearch?: (input: { query: string }) => void;
 }) {
   const loggedErrors: Array<{ error: unknown; message: string }> = [];
@@ -104,13 +82,17 @@ function setupBackfillMocks(options: {
     spyOn(TearleadsProvider, "useTearleads").mockReturnValue({
       containerContents: {
         documentQueries: () => ({}),
-        ensureDocumentSearchIndex: options.ensureDocumentSearchIndex,
         searchDocuments: async (input: { query: string }) => {
           options.onSearch?.(input);
           return { rows: [], totalCount: 0, unhydratedDocumentCount: 0 };
         },
       },
-      deviceFirst: { open: () => ({ containerStore }) },
+      deviceFirst: {
+        open: () => ({
+          containerStore,
+          documentIndexes: options.documentIndexes,
+        }),
+      },
       documents: { getDocumentAttachmentBytes: async () => null },
     } as unknown as ReturnType<typeof TearleadsProvider.useTearleads>),
   );
@@ -186,24 +168,17 @@ function renderWithProviders(ui: React.ReactElement) {
   );
 }
 
-describe("useSearchIndexBackfill", () => {
-  test("transitions backfill state out of indexing when backfill fails after progress", async () => {
-    const backfillDeferred = createDeferred<{
-      aborted: boolean;
-      indexedCount: number;
-      indexedThisRun: number;
-      totalCount: number;
-    }>();
-    let emitProgress:
-      | ((progress: { indexedCount: number; totalCount: number }) => void)
-      | undefined;
+const INDEXING = (indexedCount: number, totalCount = 100) =>
+  ({ indexedCount, status: "indexing", totalCount }) as const;
+const READY = (count: number) =>
+  ({ indexedCount: count, status: "ready", totalCount: count }) as const;
 
-    const { loggedErrors } = setupBackfillMocks({
-      ensureDocumentSearchIndex: ({ onProgress }) => {
-        emitProgress = onProgress;
-        return backfillDeferred.promise;
-      },
+describe("useSearchIndexBackfill", () => {
+  test("shows the SDK search index's state and retains it while mounted", async () => {
+    const documentIndexes = createFakeDocumentIndexes({
+      search: { status: "idle" },
     });
+    setupBackfillMocks({ documentIndexes });
 
     function Probe() {
       const scope = useSearchScopeState();
@@ -218,63 +193,33 @@ describe("useSearchIndexBackfill", () => {
     }
 
     const view = renderWithProviders(<Probe />);
-    await waitFor(() => {
-      expect(emitProgress).toBeDefined();
-    });
+    expect(view.getByTestId("backfill").textContent).toBe("idle");
+    expect(documentIndexes.retainCount()).toBeGreaterThan(0);
 
     act(() => {
-      emitProgress?.({ indexedCount: 2, totalCount: 10 });
+      documentIndexes.publish("search", INDEXING(2, 10));
     });
     expect(view.getByTestId("backfill").textContent).toBe("indexing");
 
-    await act(async () => {
-      backfillDeferred.reject(new Error("disk I/O error"));
-      await Promise.resolve();
+    act(() => {
+      documentIndexes.publish("search", {
+        message: "disk I/O error",
+        status: "error",
+      });
     });
-    await waitFor(() => {
-      expect(view.getByTestId("backfill").textContent).toBe(
-        "error:disk I/O error",
-      );
-    });
-    expect(loggedErrors.length).toBe(1);
-  });
-
-  test("re-indexes incrementally on live persisted document updates and window focus", async () => {
-    let persistedListener: (() => void) | undefined;
-    activeSpies.push(
-      spyOn(ClientSdk, "subscribeToPersistedDocuments").mockImplementation(
-        (_scope, listener) => {
-          persistedListener = () =>
-            listener(
-              {
-                containerId: "root",
-                documentId: "doc-1",
-                documentKind: "note",
-                id: "local-1",
-                title: "Edited",
-                updatedAt: "2026-01-02T00:00:00.000Z",
-              },
-              { placementChanged: false },
-            );
-          return () => {
-            persistedListener = undefined;
-          };
-        },
-      ),
+    expect(view.getByTestId("backfill").textContent).toBe(
+      "error:disk I/O error",
     );
 
-    let ensureCalls = 0;
+    view.unmount();
+    expect(documentIndexes.retainCount()).toBe(0);
+  });
+
+  test("re-runs the search when the index revision advances, and only then", async () => {
+    const documentIndexes = createFakeDocumentIndexes();
     let searchCalls = 0;
     setupBackfillMocks({
-      ensureDocumentSearchIndex: async () => {
-        ensureCalls += 1;
-        return {
-          aborted: false,
-          indexedCount: 1,
-          indexedThisRun: ensureCalls === 2 ? 1 : 0,
-          totalCount: 1,
-        };
-      },
+      documentIndexes,
       onSearch: () => {
         searchCalls += 1;
       },
@@ -288,47 +233,37 @@ describe("useSearchIndexBackfill", () => {
 
     renderWithProviders(<Probe />);
     await waitFor(() => {
-      expect(ensureCalls).toBe(1);
       expect(searchCalls).toBe(1);
     });
 
-    await act(async () => {
-      persistedListener?.();
-      await Promise.resolve();
+    // A pass that changed nothing hosts read leaves the query alone.
+    act(() => {
+      documentIndexes.publish("search", READY(0));
+    });
+    act(() => {
+      documentIndexes.publish("search", READY(1), { advance: true });
     });
     await waitFor(() => {
-      expect(ensureCalls).toBe(2);
       expect(searchCalls).toBe(2);
     });
 
-    await act(async () => {
-      window.dispatchEvent(new Event("focus"));
-      await Promise.resolve();
+    // The calendar index moving does not re-run a document search.
+    act(() => {
+      documentIndexes.publish("calendar", READY(3), { advance: true });
     });
-    await waitFor(() => {
-      expect(ensureCalls).toBe(3);
-      expect(searchCalls).toBe(3);
-    });
+    await Promise.resolve();
+    expect(searchCalls).toBe(2);
   });
 
   test("refreshes active search queries while indexing progresses without re-running empty queries", async () => {
-    const backfillDeferred = createDeferred<{
-      aborted: boolean;
-      indexedCount: number;
-      indexedThisRun: number;
-      totalCount: number;
-    }>();
-    let emitProgress:
-      | ((progress: { indexedCount: number; totalCount: number }) => void)
-      | undefined;
+    const documentIndexes = createFakeDocumentIndexes({
+      search: { status: "idle" },
+    });
     let emptySearchCalls = 0;
     let activeSearchCalls = 0;
 
     setupBackfillMocks({
-      ensureDocumentSearchIndex: ({ onProgress }) => {
-        emitProgress = onProgress;
-        return backfillDeferred.promise;
-      },
+      documentIndexes,
       onSearch: (input) => {
         if (input.query.trim().length === 0) {
           emptySearchCalls += 1;
@@ -355,19 +290,18 @@ describe("useSearchIndexBackfill", () => {
 
     const view = renderWithProviders(<Probe />);
     await waitFor(() => {
-      expect(emitProgress).toBeDefined();
       expect(emptySearchCalls).toBe(1);
     });
 
     // Progress ticks while the query is empty must not re-run empty queries.
     act(() => {
-      emitProgress?.({ indexedCount: 0, totalCount: 100 });
+      documentIndexes.publish("search", INDEXING(0));
       nowMs = 10_050;
-      emitProgress?.({ indexedCount: 16, totalCount: 100 });
+      documentIndexes.publish("search", INDEXING(16));
     });
     expect(emptySearchCalls).toBe(1);
 
-    // Typing a query runs immediately while backfill is still in flight.
+    // Typing a query runs immediately while indexing is still in flight.
     fireEvent.change(view.getByLabelText("query"), {
       target: { value: "budget" },
     });
@@ -381,7 +315,7 @@ describe("useSearchIndexBackfill", () => {
 
     nowMs = 10_150;
     act(() => {
-      emitProgress?.({ indexedCount: 32, totalCount: 100 });
+      documentIndexes.publish("search", INDEXING(32));
     });
     expect(activeSearchCalls).toBe(1);
     expect(pendingTimers.length).toBe(1);
@@ -397,26 +331,20 @@ describe("useSearchIndexBackfill", () => {
     });
 
     // A later batch inside the next throttle window schedules a second timer,
-    // which must be cancelled cleanly when backfill finishes (no stray refresh).
+    // which must be cancelled cleanly when indexing finishes (no stray refresh).
     nowMs = 10_650;
     act(() => {
-      emitProgress?.({ indexedCount: 48, totalCount: 100 });
+      documentIndexes.publish("search", INDEXING(48));
     });
     expect(pendingTimers.length).toBe(2);
     expect(pendingTimers[1]?.delay).toBe(400);
     expect(pendingTimers[1]?.cancelled).toBe(false);
 
-    // Completing backfill cancels the pending timer and runs one final refresh.
+    // Completing the pass cancels the pending timer and runs one final refresh.
     nowMs = 10_700;
-    await act(async () => {
-      emitProgress?.({ indexedCount: 100, totalCount: 100 });
-      backfillDeferred.resolve({
-        aborted: false,
-        indexedCount: 100,
-        indexedThisRun: 100,
-        totalCount: 100,
-      });
-      await Promise.resolve();
+    act(() => {
+      documentIndexes.publish("search", INDEXING(100));
+      documentIndexes.publish("search", READY(100), { advance: true });
     });
     expect(pendingTimers[1]?.cancelled).toBe(true);
     await waitFor(() => {
@@ -426,24 +354,13 @@ describe("useSearchIndexBackfill", () => {
   });
 
   test("cancels a pending progress throttle timer on unmount without firing", async () => {
-    const backfillDeferred = createDeferred<{
-      aborted: boolean;
-      indexedCount: number;
-      indexedThisRun: number;
-      totalCount: number;
-    }>();
-    let emitProgress:
-      | ((progress: { indexedCount: number; totalCount: number }) => void)
-      | undefined;
+    const documentIndexes = createFakeDocumentIndexes({
+      search: { status: "idle" },
+    });
     let nowMs = 20_000;
     activeSpies.push(spyOn(Date, "now").mockImplementation(() => nowMs));
     const pendingTimers = installBackfillTimerMock(400);
-    setupBackfillMocks({
-      ensureDocumentSearchIndex: ({ onProgress }) => {
-        emitProgress = onProgress;
-        return backfillDeferred.promise;
-      },
-    });
+    setupBackfillMocks({ documentIndexes });
 
     function Probe() {
       const scope = useSearchScopeState();
@@ -452,15 +369,12 @@ describe("useSearchIndexBackfill", () => {
     }
 
     const view = renderWithProviders(<Probe />);
-    await waitFor(() => {
-      expect(emitProgress).toBeDefined();
-    });
     act(() => {
-      emitProgress?.({ indexedCount: 0, totalCount: 100 });
+      documentIndexes.publish("search", INDEXING(0));
       nowMs = 20_050;
-      emitProgress?.({ indexedCount: 16, totalCount: 100 });
+      documentIndexes.publish("search", INDEXING(16));
       nowMs = 20_150;
-      emitProgress?.({ indexedCount: 32, totalCount: 100 });
+      documentIndexes.publish("search", INDEXING(32));
     });
     expect(pendingTimers.length).toBe(1);
     expect(pendingTimers[0]?.cancelled).toBe(false);

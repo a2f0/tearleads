@@ -14,6 +14,7 @@ import {
   waitFor,
 } from "@testing-library/react";
 import { useState } from "react";
+import { createFakeDocumentIndexes } from "../../../../test/helpers/fakeDocumentIndexes";
 import { createMiniApps } from "../../../../test/helpers/miniAppBusFixtures";
 import { AppNavigationProvider } from "../../../navigation/AppNavigationProvider";
 import * as TearleadsProvider from "../../../providers/sdk/TearleadsProvider";
@@ -90,15 +91,14 @@ function mockSearchRuntime(
     spyOn(TearleadsProvider, "useTearleads").mockReturnValue({
       containerContents: {
         documentQueries: () => ({}),
-        ensureDocumentSearchIndex: async () => ({
-          aborted: false,
-          indexedCount: 0,
-          indexedThisRun: 0,
-          totalCount: 0,
-        }),
         searchDocuments,
       },
-      deviceFirst: { open: () => ({ containerStore }) },
+      deviceFirst: {
+        open: () => ({
+          containerStore,
+          documentIndexes: createFakeDocumentIndexes(),
+        }),
+      },
       documents: { getDocumentAttachmentBytes: async () => null },
     } as unknown as ReturnType<typeof TearleadsProvider.useTearleads>),
   );

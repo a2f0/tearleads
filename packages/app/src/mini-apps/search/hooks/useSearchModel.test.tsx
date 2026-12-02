@@ -13,6 +13,7 @@ import {
   render,
   waitFor,
 } from "@testing-library/react";
+import { createFakeDocumentIndexes } from "../../../../test/helpers/fakeDocumentIndexes";
 import { createMiniApps } from "../../../../test/helpers/miniAppBusFixtures";
 import { AppNavigationProvider } from "../../../navigation/AppNavigationProvider";
 import * as TearleadsProvider from "../../../providers/sdk/TearleadsProvider";
@@ -71,18 +72,6 @@ afterEach(() => {
 
 function setupSearchMocks(options: {
   readonly containersReady: boolean;
-  readonly ensureDocumentSearchIndex?: (args: {
-    readonly onProgress?: (progress: {
-      indexedCount: number;
-      totalCount: number;
-    }) => void;
-    readonly signal?: AbortSignal;
-  }) => Promise<{
-    aborted: boolean;
-    indexedCount: number;
-    indexedThisRun: number;
-    totalCount: number;
-  }>;
   readonly nodes: ReadonlyArray<ContainerNode>;
   readonly searchDocuments: (
     input: DocumentSearchInput,
@@ -98,6 +87,7 @@ function setupSearchMocks(options: {
     subscribe: () => () => undefined,
   };
   const domainScope = {};
+  const documentIndexes = createFakeDocumentIndexes();
 
   activeSpies.push(
     spyOn(
@@ -138,18 +128,10 @@ function setupSearchMocks(options: {
     spyOn(TearleadsProvider, "useTearleads").mockReturnValue({
       containerContents: {
         documentQueries: () => ({}),
-        ensureDocumentSearchIndex:
-          options.ensureDocumentSearchIndex ??
-          (async () => ({
-            aborted: false,
-            indexedCount: 0,
-            indexedThisRun: 0,
-            totalCount: 0,
-          })),
         searchDocuments: options.searchDocuments,
       },
       deviceFirst: {
-        open: () => ({ containerStore }),
+        open: () => ({ containerStore, documentIndexes }),
       },
       documents: {
         getDocumentAttachmentBytes: async () => null,

@@ -1,5 +1,6 @@
 import type {
   ContainerNode,
+  DocumentIndexState,
   DocumentSearchResultRow,
   DocumentSearchSort,
   DocumentSearchSortKey,
@@ -10,10 +11,7 @@ import { MiniAppStatePanel } from "../../../components/mini-app/MiniAppLayout";
 import type { AvatarUrlById } from "../../../document-types/shared/avatar/useAvatarUrls";
 import { SearchResultGrid } from "./SearchResultGrid";
 import { SearchResultTable } from "./SearchResultTable";
-import type {
-  DisplayedSearchResults,
-  SearchBackfillState,
-} from "./searchQueryMachine";
+import type { DisplayedSearchResults } from "./searchQueryMachine";
 import { SEARCH_RESULT_LABELS } from "./searchResultLabels";
 import type { SearchResultsViewport } from "./useSearchResultsViewport";
 
@@ -27,7 +25,7 @@ export const SEARCH_EMPTY_ICON = (
  */
 export function SearchResultsBody(props: {
   readonly avatarUrlByLocalId: AvatarUrlById;
-  readonly backfillState: SearchBackfillState;
+  readonly backfillState: DocumentIndexState;
   readonly contextRowLocalId: string | null;
   readonly hasQuery: boolean;
   readonly isSearching: boolean;
