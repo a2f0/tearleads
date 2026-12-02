@@ -19,6 +19,7 @@ import {
 } from "@tearleads/crypto";
 import { base64ToBytes } from "@tearleads/encoding";
 import { and, asc, desc, eq, gt, inArray, isNull, lte, sql } from "drizzle-orm";
+import type { AnyPgColumn } from "drizzle-orm/pg-core";
 import {
   acquireTransactionLock,
   advisoryLockKey,
@@ -95,6 +96,12 @@ function toUnsigned(
  * The chain as stored, in the shape the verifier extends. Every row was
  * verified before it was inserted, which is what lets the stored chain stand
  * in for a verified one here.
+ *
+ * It is a view for extending the chain, not a complete one: it carries the
+ * public keys of active devices only, and no key epoch's public key. The
+ * transition rules read fingerprints, and the one key a verifier reads from a
+ * chain is an active signer's, so a commit loads a few hundred bytes per
+ * state and per retired device however long the chain grows within its caps.
  */
 export async function loadUserDeviceChainProgress(
   executor: DatabaseSession,
@@ -103,10 +110,10 @@ export async function loadUserDeviceChainProgress(
   const states = await executor
     .select({
       keyEpoch: userDeviceStates.keyEpoch,
+      opensKeyEpoch: sql<boolean>`${userDeviceStates.userEncryptionPublicKey} is not null`,
       stateHash: userDeviceStates.stateHash,
       userEncryptionKeyFingerprint:
         userDeviceStates.userEncryptionKeyFingerprint,
-      userEncryptionPublicKey: userDeviceStates.userEncryptionPublicKey,
       version: userDeviceStates.version,
     })
     .from(userDeviceStates)
@@ -125,8 +132,19 @@ export async function loadUserDeviceChainProgress(
     );
   if (!headRow) return null;
   const head = toUnsigned(headRow.state);
+  const activeKey = (column: AnyPgColumn) =>
+    sql<string>`case when ${userDevices.removedVersion} is null then ${column} else '' end`;
   const devices = await executor
-    .select()
+    .select({
+      addedAt: userDevices.addedAt,
+      addedVersion: userDevices.addedVersion,
+      deviceId: userDevices.deviceId,
+      encapsulationKeyFingerprint: userDevices.encapsulationKeyFingerprint,
+      encapsulationPublicKey: activeKey(userDevices.encapsulationPublicKey),
+      removedVersion: userDevices.removedVersion,
+      signingKeyFingerprint: userDevices.signingKeyFingerprint,
+      signingPublicKey: activeKey(userDevices.signingPublicKey),
+    })
     .from(userDevices)
     .where(eq(userDevices.userId, userId))
     .orderBy(asc(userDevices.addedVersion), asc(userDevices.deviceId));
@@ -136,19 +154,15 @@ export async function loadUserDeviceChainProgress(
     rootRecoveryKeyFingerprint: head.rootRecoveryKeyFingerprint,
     head,
     stateHashes: states.map((state) => state.stateHash),
-    devices: devices.map(({ userId: _userId, ...device }) => device),
-    keyEpochs: states.flatMap((state) =>
-      state.userEncryptionPublicKey === null
-        ? []
-        : [
-            {
-              keyEpoch: state.keyEpoch,
-              userEncryptionPublicKey: state.userEncryptionPublicKey,
-              userEncryptionKeyFingerprint: state.userEncryptionKeyFingerprint,
-              openedVersion: state.version,
-            },
-          ],
-    ),
+    devices,
+    keyEpochs: states
+      .filter((state) => state.opensKeyEpoch)
+      .map((state) => ({
+        keyEpoch: state.keyEpoch,
+        userEncryptionPublicKey: "",
+        userEncryptionKeyFingerprint: state.userEncryptionKeyFingerprint,
+        openedVersion: state.version,
+      })),
   };
 }
 
@@ -361,4 +375,30 @@ export async function loadStoredUserDeviceHead(
       ),
     );
   return row ?? null;
+}
+
+/** Whether any of `fingerprints` is a device signing key already registered. */
+export async function someDeviceSigningKey(
+  executor: DatabaseSession,
+  fingerprints: readonly string[],
+): Promise<boolean> {
+  if (fingerprints.length === 0) return false;
+  const [row] = await executor
+    .select({ deviceId: userDevices.deviceId })
+    .from(userDevices)
+    .where(inArray(userDevices.signingKeyFingerprint, [...fingerprints]))
+    .limit(1);
+  return row !== undefined;
+}
+
+export async function userExists(
+  executor: DatabaseSession,
+  userId: string,
+): Promise<boolean> {
+  const [row] = await executor
+    .select({ id: users.id })
+    .from(users)
+    .where(eq(users.id, userId))
+    .limit(1);
+  return row !== undefined;
 }

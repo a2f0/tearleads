@@ -1,5 +1,8 @@
 import { base64ToBytes } from "@tearleads/encoding";
-import { MAX_USER_DEVICES } from "@tearleads/validators/util";
+import {
+  MAX_USER_DEVICE_STATE_VERSION,
+  MAX_USER_DEVICES,
+} from "@tearleads/validators/util";
 import { toFingerprint } from "../../primitives/fingerprint";
 import {
   assertExactKeys,
@@ -300,7 +303,7 @@ export function assertUserDeviceChainExtendsCheckpoint(
   );
   const userId = readUuid(record, "userId", label);
   const version = readPositiveInteger(record, "version", label);
-  if (!Number.isSafeInteger(version)) {
+  if (version > MAX_USER_DEVICE_STATE_VERSION) {
     throwVerification("invalid_shape", `${label}.version is out of range`);
   }
   const stateHash = readHashString(record, "stateHash", label);

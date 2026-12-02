@@ -11,6 +11,14 @@ export const USER_DEVICE_STATE_SUITE =
   "tearleads.user-device-state.ml-dsa87-ml-kem1024.v1";
 export const USER_KEYRING_SEAL_SUITE = "tearleads.user-keyring.aes-256-gcm.v1";
 
+/**
+ * States one chain may hold, and devices it may ever have held. A verifier
+ * reads a chain's whole history of hashes and device fingerprints to extend
+ * it, so both are bounded; neither is reachable by legitimate use.
+ */
+export const MAX_USER_DEVICE_STATE_VERSION = 8192;
+export const MAX_USER_LIFETIME_DEVICES = 1024;
+
 /** Devices one user may have active at once. */
 export const MAX_USER_DEVICES = 32;
 

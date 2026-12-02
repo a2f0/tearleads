@@ -24,6 +24,7 @@ import {
 } from "../../../test/helpers/api";
 import { registerAndAuthenticate } from "../../../test/helpers/registerUser";
 import { routeApp } from "../../routeApp";
+import { loadUserDeviceChainPage } from "../../workflows/auth/userDevices/store";
 
 /** A registered user's chain, authored locally and committed through the API. */
 function chainFor(user: TestUser): UserDeviceChainFixture {
@@ -433,4 +434,61 @@ test("a root signing key cannot be claimed as a device key", async () => {
     dave.kem.publicKey,
   );
   expect(registration.status).toBe(409);
+});
+
+test("the root identity recovers a chain with no device left", async () => {
+  // Alice has lost every device: the root removes the last one, and the
+  // recovery key still unwraps the key epoch from what the server stores.
+  expect((await commitNext({ remove: [laptop] })).status).toBe(200);
+  const response = await fetchUserDeviceKeys(alice.token);
+  expect(response.headers.get("Cache-Control")).toBe("private, no-store");
+  const served = await response.json();
+  expect(served.keyEnvelopes).toHaveLength(1);
+  const emptied = chain.links.at(-1);
+  if (!emptied) throw new Error("missing link");
+  const verified = await verifyUserDeviceStateBundle({
+    identity: chain.identity,
+    progress: await progressThrough(chain.links.length - 1),
+    bundle: {
+      link: emptied,
+      keyEnvelopes: served.keyEnvelopes,
+      sealedUserKeyring: served.sealedUserKeyring,
+    },
+  });
+  if (!verified.ok) throw verified.error;
+  expect(verified.value.progress.head.devices).toEqual([]);
+  expect(
+    await recoverUserKeyEpochSecrets({
+      verified: verified.value,
+      deviceId: null,
+      secretKey: alice.kem.secretKey,
+    }),
+  ).toEqual(chain.secrets);
+
+  // The root then enrolls a replacement device.
+  expect((await commitNext({ add: [generateUserDeviceKeys()] })).status).toBe(
+    200,
+  );
+});
+
+test("a chain is paged in order with each page's own device keys", async () => {
+  const pages: UserDeviceStateLink[][] = [];
+  let afterVersion = 0;
+  for (;;) {
+    const page = await loadUserDeviceChainPage(db, {
+      afterVersion,
+      limit: 2,
+      userId: alice.userId,
+    });
+    if (page.links.length === 0) break;
+    pages.push(page.links);
+    afterVersion = page.links.at(-1)?.state.version ?? afterVersion;
+  }
+  expect(pages.map((page) => page.length)).toEqual([2, 2, 1]);
+  expect(
+    await verifyUserDeviceChain({
+      identity: chain.identity,
+      links: pages.flat(),
+    }),
+  ).toEqual({ ok: true, value: chain.verified });
 });

@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import { MAX_USER_DEVICE_STATE_VERSION } from "@tearleads/validators/util";
 import { expectVerificationError } from "../core/verificationError.testFixtures";
 import { KeyingVerificationError } from "../index";
 import {
@@ -354,7 +355,7 @@ test("a local checkpoint refuses a rolled-back or forked chain", async () => {
     () =>
       assertUserDeviceChainExtendsCheckpoint(chain.verified, {
         ...checkpoint,
-        version: 2 ** 53,
+        version: MAX_USER_DEVICE_STATE_VERSION + 1,
       }),
     "invalid_shape",
   );

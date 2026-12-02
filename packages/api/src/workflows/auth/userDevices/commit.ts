@@ -11,7 +11,6 @@ import {
   verifyUserDeviceStateBundle,
 } from "@tearleads/crypto";
 import type { UserDeviceStateErrorCode } from "@tearleads/validators/response";
-import { isUniqueViolation } from "../../../utils/databaseErrors";
 import {
   insertUserDeviceState,
   loadStoredUserDeviceHead,
@@ -19,6 +18,7 @@ import {
   loadUserRootIdentity,
   lockSigningKeyClaims,
   lockUserDeviceChain,
+  someDeviceSigningKey,
   someRootSigningKey,
   type UserDeviceChainHead,
 } from "./store";
@@ -153,13 +153,17 @@ async function commitInTransaction(
   const addedKeys = next.devices
     .filter((device) => device.addedVersion === next.head.version)
     .map((device) => device.signingKeyFingerprint);
-  // A signing key names one root identity or one device, never both. The
-  // claim lock keeps this read true against a concurrent registration.
+  // A signing key names one root identity or one device of one user. The
+  // claim lock keeps both reads true against a concurrent registration or
+  // another user's commit.
   await lockSigningKeyClaims(tx, addedKeys);
-  if (await someRootSigningKey(tx, addedKeys)) {
+  if (
+    (await someRootSigningKey(tx, addedKeys)) ||
+    (await someDeviceSigningKey(tx, addedKeys))
+  ) {
     throw new UserDeviceStateRequestError(
       "user_device_state_invalid",
-      "A device may not sign with a registered root signing key",
+      "A device signing key in this state is already registered",
       400,
     );
   }
@@ -187,20 +191,5 @@ export async function runCommitUserDeviceStateWorkflow(
       403,
     );
   }
-  try {
-    return await db.transaction((tx) =>
-      commitInTransaction(tx, userId, bundle),
-    );
-  } catch (error) {
-    // The one constraint a verified state can still break: a device signing
-    // key that some device, of this user or another, already registered.
-    if (isUniqueViolation(error)) {
-      throw new UserDeviceStateRequestError(
-        "user_device_state_invalid",
-        "A device key in this state is already registered",
-        400,
-      );
-    }
-    throw error;
-  }
+  return db.transaction((tx) => commitInTransaction(tx, userId, bundle));
 }

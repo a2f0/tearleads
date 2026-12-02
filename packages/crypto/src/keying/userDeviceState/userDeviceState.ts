@@ -1,5 +1,6 @@
 import { bytesToBase64 } from "@tearleads/encoding";
 import {
+  MAX_USER_DEVICE_STATE_VERSION,
   MAX_USER_DEVICES,
   MAX_USER_KEY_EPOCH,
 } from "@tearleads/validators/util";
@@ -181,7 +182,7 @@ export function normalizeUnsignedUserDeviceState(
   const keyEpoch = readPositiveInteger(record, "keyEpoch", LABEL);
   // A key epoch opens at version 1 and advances by at most one per version.
   if (
-    !Number.isSafeInteger(version) ||
+    version > MAX_USER_DEVICE_STATE_VERSION ||
     keyEpoch > version ||
     keyEpoch > MAX_USER_KEY_EPOCH
   ) {

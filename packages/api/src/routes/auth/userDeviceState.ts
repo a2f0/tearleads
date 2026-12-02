@@ -69,7 +69,13 @@ export function createUserDeviceStateRoute({
     getUserDeviceKeysOperation.method,
     operationRoutePath(getUserDeviceKeysOperation),
     requireAuth,
-    (c) => answer(c, () => getUserDeviceKeys(runtime, c.get("session").userId)),
+    (c) => {
+      // Wrapped key material for one user: never stored by an intermediary.
+      c.header("Cache-Control", "private, no-store");
+      return answer(c, () =>
+        getUserDeviceKeys(runtime, c.get("session").userId),
+      );
+    },
   );
 
   route.on(

@@ -1154,7 +1154,7 @@
                     "type": "string"
                   },
                   "version": {
-                    "maximum": 9007199254740991,
+                    "maximum": 8192,
                     "minimum": 1,
                     "type": "integer",
                     "description": "Position in the chain, starting at 1."
@@ -1294,7 +1294,7 @@
                 "type": "string"
               },
               "version": {
-                "maximum": 9007199254740991,
+                "maximum": 8192,
                 "minimum": 1,
                 "type": "integer",
                 "description": "Version of the head state."
@@ -14734,7 +14734,7 @@
                     "type": "string"
                   },
                   "version": {
-                    "maximum": 9007199254740991,
+                    "maximum": 8192,
                     "minimum": 1,
                     "type": "integer",
                     "description": "Version of the head state."
@@ -14954,7 +14954,7 @@
                       "type": "string"
                     },
                     "version": {
-                      "maximum": 9007199254740991,
+                      "maximum": 8192,
                       "minimum": 1,
                       "type": "integer",
                       "description": "Position in the chain, starting at 1."
@@ -15033,7 +15033,7 @@
                 "type": "string"
               },
               "version": {
-                "maximum": 9007199254740991,
+                "maximum": 8192,
                 "minimum": 1,
                 "type": "integer",
                 "description": "Version of the head state."

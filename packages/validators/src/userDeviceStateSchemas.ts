@@ -17,6 +17,7 @@ import {
 } from "./util/protocol";
 import {
   MAX_USER_DEVICE_LABEL_BYTES,
+  MAX_USER_DEVICE_STATE_VERSION,
   MAX_USER_DEVICES,
   MAX_USER_KEY_EPOCH,
   SEALED_USER_DEVICE_LABEL_OVERHEAD_BYTES,
@@ -65,7 +66,7 @@ export const SignedUserDeviceStateSchema = loosePlainObject({
   suite: z.literal(USER_DEVICE_STATE_SUITE),
   userEncryptionKeyFingerprint: sha256HexStringSchema,
   userId: uuidV4StringSchema,
-  version: boundedPositiveIntegerSchema(Number.MAX_SAFE_INTEGER),
+  version: boundedPositiveIntegerSchema(MAX_USER_DEVICE_STATE_VERSION),
 });
 
 const UserDevicePublicKeysSchema = loosePlainObject({
@@ -126,7 +127,7 @@ export const SealedUserKeyringSchema = loosePlainObject({
 export const UserDeviceStateHeadSchema = loosePlainObject({
   stateHash: sha256HexStringSchema,
   userId: uuidV4StringSchema,
-  version: boundedPositiveIntegerSchema(Number.MAX_SAFE_INTEGER),
+  version: boundedPositiveIntegerSchema(MAX_USER_DEVICE_STATE_VERSION),
 });
 
 export const UserDeviceChainLinksSchema = arraySchema(

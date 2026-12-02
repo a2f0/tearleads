@@ -12,7 +12,7 @@ import {
 import {
   loadUserDeviceChainPage,
   loadUserDeviceKeys,
-  loadUserRootIdentity,
+  userExists,
 } from "../../workflows/auth/userDevices/store";
 import type { ApiServiceRuntime } from "../runtime";
 
@@ -42,7 +42,7 @@ export async function getUserDeviceChain(
     limit: USER_DEVICE_CHAIN_PAGE_LIMIT,
     userId,
   });
-  if (!page.head && !(await loadUserRootIdentity(runtime.db, userId))) {
+  if (!page.head && !(await userExists(runtime.db, userId))) {
     throw new UserDeviceStateNotFoundError("User not found");
   }
   return page;
