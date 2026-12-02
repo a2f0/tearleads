@@ -2,7 +2,7 @@ import type {
   ApiDatabase,
   DatabaseTransaction,
 } from "@tearleads/api-shared/postgres";
-import { users } from "@tearleads/api-shared/schema";
+import { userDevices, users } from "@tearleads/api-shared/schema";
 import { bytesToBase64 } from "@tearleads/encoding";
 import {
   LEGAL_TERMS_OUTDATED_ERROR_CODE,
@@ -136,6 +136,16 @@ export async function runRegistrationWorkflow(
         .where(eq(users.fingerprint, keyMaterial.fingerprint))
         .limit(1);
       if (existingUser) {
+        throw new Error(DUPLICATE_FINGERPRINT_ERROR);
+      }
+      // Nor may a root signing key be one some device already signs with: a
+      // signing key names one root identity or one device, never both.
+      const [existingDevice] = await tx
+        .select({ deviceId: userDevices.deviceId })
+        .from(userDevices)
+        .where(eq(userDevices.signingKeyFingerprint, keyMaterial.fingerprint))
+        .limit(1);
+      if (existingDevice) {
         throw new Error(DUPLICATE_FINGERPRINT_ERROR);
       }
       return provisionOrganizationInTransaction(tx, input, signer, {

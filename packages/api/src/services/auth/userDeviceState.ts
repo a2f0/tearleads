@@ -1,6 +1,7 @@
+import { isDeepStrictEqual } from "node:util";
 import {
-  computeUserDeviceStateHash,
   type KeyingVerificationCode,
+  type UserDeviceChainProgress,
   verifyUserDeviceStateBundle,
 } from "@tearleads/crypto";
 import type { CommitUserDeviceStateRequest } from "@tearleads/validators/request";
@@ -14,11 +15,13 @@ import { USER_DEVICE_CHAIN_PAGE_LIMIT } from "@tearleads/validators/util";
 import { isUniqueViolation } from "../../utils/databaseErrors";
 import {
   insertUserDeviceState,
+  loadStoredUserDeviceHead,
   loadUserDeviceChainPage,
   loadUserDeviceChainProgress,
   loadUserDeviceKeys,
   loadUserRootIdentity,
   lockUserDeviceChain,
+  someRootSigningKey,
 } from "../../workflows/auth/userDevices/store";
 import type { ApiServiceRuntime } from "../runtime";
 
@@ -111,19 +114,14 @@ function commitInTransaction(
   userId: string,
   request: CommitUserDeviceStateRequest,
 ): Promise<CommitUserDeviceStateResponse> {
-  const { state } = request.link;
   return runtime.db.transaction(async (tx) => {
     await lockUserDeviceChain(tx, userId);
     const identity = await loadUserRootIdentity(tx, userId);
     if (!identity) throw new UserDeviceStateNotFoundError("User not found");
     const progress = await loadUserDeviceChainProgress(tx, userId);
-    // The stored head sent again is a retry whose first response was lost.
-    if (
-      progress &&
-      state.version === progress.head.version &&
-      (await computeUserDeviceStateHash(state).catch(() => null)) ===
-        progress.stateHashes.at(-1)
-    ) {
+    // The stored head sent again, byte for byte, is a retry whose first
+    // response was lost. Anything else at that version is verified and fails.
+    if (progress && (await isStoredHead(tx, progress, request))) {
       return { head: headOf(progress) };
     }
     const verified = await verifyUserDeviceStateBundle({
@@ -134,12 +132,62 @@ function commitInTransaction(
     if (!verified.ok) {
       throw refusal(verified.error.code, verified.error.message);
     }
+    const added = verified.value.progress.devices.filter(
+      (device) => device.addedVersion === verified.value.progress.head.version,
+    );
+    if (
+      await someRootSigningKey(
+        tx,
+        added.map((device) => device.signingKeyFingerprint),
+      )
+    ) {
+      throw new UserDeviceStateRequestError(
+        "user_device_state_invalid",
+        "A device may not sign with a registered root signing key",
+        400,
+      );
+    }
     await insertUserDeviceState(tx, {
       link: request.link,
       verified: verified.value,
     });
     return { head: headOf(verified.value.progress) };
   });
+}
+
+async function isStoredHead(
+  tx: Parameters<typeof loadStoredUserDeviceHead>[0],
+  progress: UserDeviceChainProgress,
+  request: CommitUserDeviceStateRequest,
+): Promise<boolean> {
+  if (request.link.state.version !== progress.head.version) return false;
+  const stored = await loadStoredUserDeviceHead(
+    tx,
+    progress.userId,
+    progress.head.version,
+  );
+  const addedDeviceKeys = progress.devices
+    .filter((device) => device.addedVersion === progress.head.version)
+    .map((device) => ({
+      deviceId: device.deviceId,
+      encapsulationPublicKey: device.encapsulationPublicKey,
+      signingPublicKey: device.signingPublicKey,
+    }));
+  const byDeviceId = (
+    left: { readonly deviceId: string },
+    right: { readonly deviceId: string },
+  ) => (left.deviceId < right.deviceId ? -1 : 1);
+  return (
+    stored !== null &&
+    isDeepStrictEqual(stored.state, request.link.state) &&
+    stored.userEncryptionPublicKey === request.link.userEncryptionPublicKey &&
+    isDeepStrictEqual(
+      addedDeviceKeys.sort(byDeviceId),
+      [...request.link.addedDeviceKeys].sort(byDeviceId),
+    ) &&
+    isDeepStrictEqual(stored.keyEnvelopes, request.keyEnvelopes) &&
+    isDeepStrictEqual(stored.sealedUserKeyring, request.sealedUserKeyring)
+  );
 }
 
 function headOf(progress: {

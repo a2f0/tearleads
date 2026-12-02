@@ -56,10 +56,11 @@ export const commitUserDeviceStateOperation = defineJsonOperation({
     400: UserDeviceStateErrorResponseSchema,
     401: SessionFailureResponseSchema,
     403: UserDeviceStateErrorResponseSchema,
+    404: ErrorResponseSchema,
     409: UserDeviceStateErrorResponseSchema,
     500: ErrorResponseSchema,
   },
-  failureStatuses: [400, 401, 403, 409, 500],
+  failureStatuses: [400, 401, 403, 404, 409, 500],
   id: "auth.deviceState.commit",
   summary: "Commit the next user device state",
   description:

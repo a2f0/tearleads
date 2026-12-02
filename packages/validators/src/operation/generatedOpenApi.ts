@@ -6173,7 +6173,7 @@ export type components = {
              * @description `user_device_state_conflict` when the state does not extend the current head, `user_device_state_unauthorized` when its signer may not make it, `user_device_state_invalid` otherwise.
              * @enum {string}
              */
-            code: "user_device_state_conflict" | "user_device_state_invalid" | "user_device_state_unauthorized";
+            code?: "user_device_state_conflict" | "user_device_state_invalid" | "user_device_state_unauthorized";
             /** @description A human-readable reason. */
             error: string;
         } & {
@@ -6433,6 +6433,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["UserDeviceStateErrorResponse"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
             /** @description Conflict */

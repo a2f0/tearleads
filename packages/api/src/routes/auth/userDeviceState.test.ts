@@ -20,8 +20,10 @@ import {
   commitUserDeviceState,
   fetchUserDeviceChain,
   fetchUserDeviceKeys,
+  submitRegistration,
 } from "../../../test/helpers/api";
 import { registerAndAuthenticate } from "../../../test/helpers/registerUser";
+import { routeApp } from "../../routeApp";
 
 /** A registered user's chain, authored locally and committed through the API. */
 function chainFor(user: TestUser): UserDeviceChainFixture {
@@ -99,6 +101,20 @@ test("genesis enrolls the first device and is served to other users", async () =
     version: 1,
   };
   expect(await res.json()).toEqual({ head });
+
+  // The stored head with anything changed is not a retry.
+  const [genesisBundle] = chain.bundles;
+  if (!genesisBundle) throw new Error("missing genesis");
+  for (const tampered of [
+    { ...genesisBundle, keyEnvelopes: genesisBundle.keyEnvelopes.slice(1) },
+    {
+      ...genesisBundle,
+      link: { ...genesisBundle.link, addedDeviceKeys: [] },
+    },
+  ]) {
+    const refused = await commitUserDeviceState(tampered, alice.token);
+    expect(refused.status).toBe(409);
+  }
 
   // Sending the stored head again is a retry, not a conflict.
   const retry = await commitUserDeviceState(
@@ -201,6 +217,15 @@ test("a state that does not extend the head is a conflict", async () => {
   });
 });
 
+async function progressThrough(version: number) {
+  const verified = await verifyUserDeviceChain({
+    identity: chain.identity,
+    links: chain.links.slice(0, version),
+  });
+  if (!verified.ok) throw verified.error;
+  return verified.value;
+}
+
 async function genesisProgress() {
   const genesis = await verifyUserDeviceChain({
     identity: chain.identity,
@@ -219,9 +244,16 @@ test("artifacts the state does not sign are refused", async () => {
   expect(res.status).toBe(400);
   expect(await res.json()).toMatchObject({ code: "user_device_state_invalid" });
   // A body that is not a bundle at all never reaches the verifier.
-  expect((await commitUserDeviceState({ link: {} }, alice.token)).status).toBe(
-    400,
-  );
+  const malformed = await commitUserDeviceState({ link: {} }, alice.token);
+  expect(malformed.status).toBe(400);
+  expect(await malformed.json()).toEqual({ error: "Invalid request" });
+  for (const afterVersion of ["-1", "01", "abc"]) {
+    const res = await routeApp.request(
+      `/auth/device-states/${alice.userId}?afterVersion=${afterVersion}`,
+      { headers: { Authorization: `Bearer ${alice.token}` } },
+    );
+    expect(res.status).toBe(400);
+  }
 });
 
 test("revoking a device rotates the key epoch and stops it signing", async () => {
@@ -243,6 +275,31 @@ test("revoking a device rotates the key epoch and stops it signing", async () =>
     devices.find((device) => device.deviceId === laptop.deviceId)
       ?.removedVersion,
   ).toBeNull();
+
+  // The keyring is stored on the new head and recovers both key epochs.
+  const keys = await (await fetchUserDeviceKeys(alice.token)).json();
+  expect(keys.head.version).toBe(3);
+  expect(keys.sealedUserKeyring).not.toBeNull();
+  const rotationLink = chain.links[2];
+  if (!rotationLink) throw new Error("missing rotation link");
+  const rotation = await verifyUserDeviceStateBundle({
+    identity: chain.identity,
+    progress: await progressThrough(2),
+    bundle: {
+      link: rotationLink,
+      keyEnvelopes: keys.keyEnvelopes,
+      sealedUserKeyring: keys.sealedUserKeyring,
+    },
+  });
+  if (!rotation.ok) throw rotation.error;
+  expect(
+    await recoverUserKeyEpochSecrets({
+      verified: rotation.value,
+      deviceId: laptop.deviceId,
+      secretKey: laptop.encapsulationKeyPair.secretKey,
+    }),
+  ).toEqual(chain.secrets);
+  expect(chain.secrets).toHaveLength(2);
 
   // The served chain still resolves what the phone signed while active.
   const served = await (
@@ -312,4 +369,25 @@ test("a device signing key belongs to one device of one user", async () => {
   expect(
     await (await fetchUserDeviceChain(bob.userId, alice.token)).json(),
   ).toEqual({ head: null, links: [] });
+});
+
+test("a root signing key cannot be claimed as a device key", async () => {
+  const carolChain = chainFor(carol);
+  // Alice's root signing key is public; carol may not enroll it as a device.
+  const genesis = await carolChain.apply({
+    add: [{ ...generateUserDeviceKeys(), signingKeyPair: alice.signing }],
+  });
+  const res = await commitUserDeviceState(genesis.bundle, carol.token);
+  expect(res.status).toBe(400);
+  expect(await res.json()).toMatchObject({ code: "user_device_state_invalid" });
+
+  // Nor may a new user register a root key that a device already signs with.
+  const dave = createTestUser();
+  dave.signing = laptop.signingKeyPair;
+  const registration = await submitRegistration(
+    dave.signing.signingPublicKey,
+    dave.signing.signingPrivateKey,
+    dave.kem.publicKey,
+  );
+  expect(registration.status).toBe(409);
 });

@@ -46,9 +46,9 @@ export type UserDeviceStateErrorCode = z.infer<
   typeof UserDeviceStateErrorCodeSchema
 >;
 
-/** A refused commit, with the reason as a stable code. */
+/** A refused commit. A body refused before verification carries no code. */
 export const UserDeviceStateErrorResponseSchema = loosePlainObject({
-  code: UserDeviceStateErrorCodeSchema,
+  code: UserDeviceStateErrorCodeSchema.optional(),
   error: z.string(),
 });
 

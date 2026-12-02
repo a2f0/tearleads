@@ -18,17 +18,7 @@ import {
   type VerifiedUserDeviceStateBundle,
 } from "@tearleads/crypto";
 import { base64ToBytes } from "@tearleads/encoding";
-import {
-  and,
-  asc,
-  desc,
-  eq,
-  gt,
-  isNotNull,
-  isNull,
-  lte,
-  sql,
-} from "drizzle-orm";
+import { and, asc, desc, eq, gt, inArray, isNull, lte, sql } from "drizzle-orm";
 import {
   acquireTransactionLock,
   advisoryLockKey,
@@ -158,15 +148,17 @@ export async function insertUserDeviceState(
   const { head, userId } = progress;
   const stateHash = progress.stateHashes.at(-1);
   if (!stateHash) throw new Error("A verified chain has a head hash");
-  await tx
-    .update(userDeviceStates)
-    .set({ keyEnvelopes: null, sealedUserKeyring: null })
-    .where(
-      and(
-        eq(userDeviceStates.userId, userId),
-        isNotNull(userDeviceStates.keyEnvelopes),
-      ),
-    );
+  if (head.version > 1) {
+    await tx
+      .update(userDeviceStates)
+      .set({ keyEnvelopes: null, sealedUserKeyring: null })
+      .where(
+        and(
+          eq(userDeviceStates.userId, userId),
+          eq(userDeviceStates.version, head.version - 1),
+        ),
+      );
+  }
   await tx.insert(userDeviceStates).values({
     userId,
     version: head.version,
@@ -251,6 +243,8 @@ export async function loadUserDeviceChainPage(
       and(
         eq(userDeviceStates.userId, input.userId),
         gt(userDeviceStates.version, input.afterVersion),
+        // A commit between the two reads must not serve links past `head`.
+        lte(userDeviceStates.version, head.version),
       ),
     )
     .orderBy(asc(userDeviceStates.version))
@@ -310,4 +304,41 @@ export async function loadUserDeviceKeys(
     keyEnvelopes: row.keyEnvelopes,
     sealedUserKeyring: row.sealedUserKeyring,
   };
+}
+
+/** Whether any of `fingerprints` is a registered root signing key. */
+export async function someRootSigningKey(
+  executor: DatabaseSession,
+  fingerprints: readonly string[],
+): Promise<boolean> {
+  if (fingerprints.length === 0) return false;
+  const [row] = await executor
+    .select({ id: users.id })
+    .from(users)
+    .where(inArray(users.fingerprint, [...fingerprints]))
+    .limit(1);
+  return row !== undefined;
+}
+
+/** The head exactly as stored, for comparing with a retried commit. */
+export async function loadStoredUserDeviceHead(
+  executor: DatabaseSession,
+  userId: string,
+  version: number,
+) {
+  const [row] = await executor
+    .select({
+      keyEnvelopes: userDeviceStates.keyEnvelopes,
+      sealedUserKeyring: userDeviceStates.sealedUserKeyring,
+      state: userDeviceStates.state,
+      userEncryptionPublicKey: userDeviceStates.userEncryptionPublicKey,
+    })
+    .from(userDeviceStates)
+    .where(
+      and(
+        eq(userDeviceStates.userId, userId),
+        eq(userDeviceStates.version, version),
+      ),
+    );
+  return row ?? null;
 }
