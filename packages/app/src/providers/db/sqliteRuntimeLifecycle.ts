@@ -126,7 +126,7 @@ interface StartSQLiteRuntimeBootParams {
   persistence: DatabasePersistenceMode;
   resolveCipherKey: ResolveSqliteCipherKey;
   runtimeRef: RefObject<SQLiteRuntime | null>;
-  targetDbNameRef: RefObject<string>;
+  targetDbNameRef: RefObject<string | null>;
   tearleads: Tearleads;
   /**
    * Reuse an already-running worker for a database-name change instead of
@@ -145,22 +145,15 @@ interface StartSQLiteRuntimeBootParams {
 
 // Wires a boot promise (a fresh runtime's boot, or a reused runtime's
 // close+re-init) to the shared completion/recovery handling.
-interface SettleSQLiteRuntimeBootParams {
+interface SettleSQLiteRuntimeBootParams
+  extends Omit<
+    StartSQLiteRuntimeBootParams,
+    "createSQLiteRuntime" | "nextDbName" | "resolveCipherKey"
+  > {
   bootGeneration: number;
-  bootGenerationRef: RefObject<number>;
   bootPromise: Promise<void>;
   runtime: SQLiteRuntime;
-  runtimeRef: RefObject<SQLiteRuntime | null>;
-  bootingRef: RefObject<boolean>;
-  targetDbNameRef: RefObject<string>;
-  tearleads: Tearleads;
   dbName: string;
-  persistence: DatabasePersistenceMode;
-  log: (message: string) => void;
-  logError: LogError;
-  onUnreadableDatabase?: ((dbName: string, cause: unknown) => void) | undefined;
-  onTransientBootFailure?: ((dbName: string) => boolean) | undefined;
-  onBootSucceeded?: ((dbName: string) => void) | undefined;
   // Re-run a boot for `dbName` on the reused worker. Called after this boot
   // settles if the target changed while it was in flight (see below).
   rebootForDbName: (dbName: string) => void;
@@ -175,6 +168,20 @@ function isCurrentSQLiteRuntimeBoot(
   );
 }
 
+/** Handles a boot whose target changed (to another identity or `null`) while in flight. */
+function handleStaleTargetBoot(params: SettleSQLiteRuntimeBootParams): boolean {
+  const nextTarget = params.targetDbNameRef.current;
+  if (nextTarget === params.dbName) {
+    return false;
+  }
+  params.bootingRef.current = false;
+  params.tearleads.database.clear("idle");
+  if (nextTarget !== null) {
+    params.rebootForDbName(nextTarget);
+  }
+  return true;
+}
+
 function handleSQLiteRuntimeBootFailure(
   params: SettleSQLiteRuntimeBootParams,
   error: unknown,
@@ -185,21 +192,16 @@ function handleSQLiteRuntimeBootFailure(
 
   if (error instanceof SQLiteRuntimeResetError) {
     params.runtimeRef.current = null;
+    params.currentDbNameRef.current = null;
     params.bootingRef.current = false;
     params.logError("Failed to reset reusable database worker", error);
-    if (params.targetDbNameRef.current !== params.dbName) {
-      params.tearleads.database.clear("idle");
-      params.rebootForDbName(params.targetDbNameRef.current);
-    } else {
+    if (!handleStaleTargetBoot(params)) {
       params.tearleads.database.clear("error");
     }
     return;
   }
 
-  if (params.targetDbNameRef.current !== params.dbName) {
-    params.bootingRef.current = false;
-    params.tearleads.database.clear("idle");
-    params.rebootForDbName(params.targetDbNameRef.current);
+  if (handleStaleTargetBoot(params)) {
     return;
   }
 
@@ -233,41 +235,18 @@ function handleSQLiteRuntimeBootFailure(
 }
 
 function settleSQLiteRuntimeBoot(params: SettleSQLiteRuntimeBootParams) {
-  const {
-    bootPromise,
-    runtime,
-    runtimeRef,
-    bootingRef,
-    targetDbNameRef,
-    tearleads,
-    dbName,
-    log,
-    onBootSucceeded,
-    rebootForDbName,
-  } = params;
-
-  bootPromise
+  params.bootPromise
     .then(() => {
       if (!isCurrentSQLiteRuntimeBoot(params)) {
         return;
       }
 
-      onBootSucceeded?.(dbName);
-      if (targetDbNameRef.current !== dbName) {
-        bootingRef.current = false;
-        tearleads.database.clear("idle");
-        rebootForDbName(targetDbNameRef.current);
+      params.onBootSucceeded?.(params.dbName);
+      if (handleStaleTargetBoot(params)) {
         return;
       }
 
-      completeSQLiteRuntimeBoot({
-        runtime,
-        runtimeRef,
-        bootingRef,
-        tearleads,
-        dbName,
-        log,
-      });
+      completeSQLiteRuntimeBoot(params);
     })
     .catch((error) => handleSQLiteRuntimeBootFailure(params, error));
 }
@@ -302,9 +281,6 @@ function startFreshSQLiteRuntimeBoot(params: StartSQLiteRuntimeBootParams) {
     logError,
     nextDbName,
     onWorkerCrash,
-    onUnreadableDatabase,
-    onTransientBootFailure,
-    onBootSucceeded,
     persistence,
     resolveCipherKey,
     runtimeRef,
@@ -333,8 +309,8 @@ function startFreshSQLiteRuntimeBoot(params: StartSQLiteRuntimeBootParams) {
     const bootOptions = bootContentionOptions(params, runtime, bootGeneration);
 
     settleSQLiteRuntimeBoot({
+      ...params,
       bootGeneration,
-      bootGenerationRef,
       bootPromise: bootSQLiteRuntime(
         runtime,
         nextDbName,
@@ -343,18 +319,8 @@ function startFreshSQLiteRuntimeBoot(params: StartSQLiteRuntimeBootParams) {
         log,
         bootOptions,
       ),
-      runtime,
-      runtimeRef,
-      bootingRef,
-      targetDbNameRef,
-      tearleads,
       dbName: nextDbName,
-      persistence,
-      log,
-      logError,
-      onUnreadableDatabase,
-      onTransientBootFailure,
-      onBootSucceeded,
+      runtime,
       rebootForDbName: (next) =>
         startSQLiteRuntimeBoot({ ...params, nextDbName: next }),
     });
@@ -378,14 +344,9 @@ function bootReusableSQLiteRuntimeForDbName(
     bootingRef,
     currentDbNameRef,
     log,
-    logError,
     nextDbName,
-    onUnreadableDatabase,
-    onTransientBootFailure,
-    onBootSucceeded,
     persistence,
     resolveCipherKey,
-    runtimeRef,
     targetDbNameRef,
     tearleads,
   } = params;
@@ -423,21 +384,11 @@ function bootReusableSQLiteRuntimeForDbName(
   })();
 
   settleSQLiteRuntimeBoot({
+    ...params,
     bootGeneration,
-    bootGenerationRef,
     bootPromise,
-    runtime: existingRuntime,
-    runtimeRef,
-    bootingRef,
-    targetDbNameRef,
-    tearleads,
     dbName: nextDbName,
-    persistence,
-    log,
-    logError,
-    onUnreadableDatabase,
-    onTransientBootFailure,
-    onBootSucceeded,
+    runtime: existingRuntime,
     rebootForDbName: (next) =>
       startSQLiteRuntimeBoot({ ...params, nextDbName: next }),
   });

@@ -1,4 +1,4 @@
-import type { LocalKeyring } from "@tearleads/client-sdk";
+import type { LocalKeyring, Tearleads } from "@tearleads/client-sdk";
 import type { StoragePersistencePolicy } from "@tearleads/client-sdk/sqlite";
 import { render } from "@testing-library/react";
 import { useEffect } from "react";
@@ -11,8 +11,14 @@ import {
 } from "../../src/providers/db/DatabaseProvider";
 import { AppHostConfigProvider } from "../../src/providers/host/AppHostConfigProvider";
 import { LocalKeyringLockProvider } from "../../src/providers/local-keyring/LocalKeyringLockProvider";
-import { LogProvider } from "../../src/providers/logging/LogProvider";
-import { TearleadsProvider } from "../../src/providers/sdk/TearleadsProvider";
+import {
+  LogProvider,
+  useLogEntries,
+} from "../../src/providers/logging/LogProvider";
+import {
+  TearleadsProvider,
+  useTearleads,
+} from "../../src/providers/sdk/TearleadsProvider";
 import { SyncModeProvider } from "../../src/providers/sync-mode/SyncModeProvider";
 import { createDeferred } from "./databaseRuntimeFactories";
 import { createSharedMemoryLocalKeyringFactory } from "./sharedMemoryLocalKeyring";
@@ -29,13 +35,25 @@ class SilentWebSocket extends EventTarget {
 
 function DatabaseProbe({
   onControls,
+  onLogs,
+  onTearleads,
 }: {
   onControls: (controls: DatabaseControls) => void;
+  onLogs: (messages: readonly string[]) => void;
+  onTearleads: (tearleads: Tearleads) => void;
 }) {
   const controls = useDatabase();
+  const tearleads = useTearleads();
+  const logEntries = useLogEntries();
   useEffect(() => {
     onControls(controls);
   }, [controls, onControls]);
+  useEffect(() => {
+    onTearleads(tearleads);
+  }, [onTearleads, tearleads]);
+  useEffect(() => {
+    onLogs(logEntries.map((entry) => entry.message));
+  }, [logEntries, onLogs]);
 
   return <div>sqlite worker: {controls.status}</div>;
 }
@@ -52,11 +70,19 @@ export function renderDatabaseProvider(props: {
   const originalWebSocket = globalThis.WebSocket;
   const controlsReady = createDeferred();
   let controls: DatabaseControls | null = null;
+  let tearleads: Tearleads | null = null;
+  let logMessages: readonly string[] = [];
   const getControls = () => {
     if (!controls) {
       throw new Error("Database controls were not rendered.");
     }
     return controls;
+  };
+  const getTearleads = () => {
+    if (!tearleads) {
+      throw new Error("Tearleads instance was not rendered.");
+    }
+    return tearleads;
   };
 
   Reflect.set(globalThis, "WebSocket", SilentWebSocket);
@@ -81,6 +107,12 @@ export function renderDatabaseProvider(props: {
                     controls = nextControls;
                     controlsReady.resolve();
                   }}
+                  onLogs={(messages) => {
+                    logMessages = messages;
+                  }}
+                  onTearleads={(nextTearleads) => {
+                    tearleads = nextTearleads;
+                  }}
                 />
               </DatabaseProvider>
             </TearleadsProvider>
@@ -93,6 +125,8 @@ export function renderDatabaseProvider(props: {
   return {
     controlsReady: { promise: controlsReady.promise },
     getControls,
+    getLogMessages: () => logMessages,
+    getTearleads,
     unmount: () => {
       view.unmount();
       Reflect.set(globalThis, "WebSocket", originalWebSocket);

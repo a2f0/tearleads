@@ -3,6 +3,7 @@ import { act, cleanup } from "@testing-library/react";
 import { renderDatabaseProvider } from "../../../test/helpers/databaseProviderTestHarness";
 import {
   createDeferred,
+  createRecordingSQLiteRuntimeFactory,
   createReusableSQLiteRuntimeFactory,
 } from "../../../test/helpers/databaseRuntimeFactories";
 import { installIdentityDataTestStorage } from "../../../test/helpers/identityDataTestStorage";
@@ -175,6 +176,27 @@ test("an unacknowledged worker delete fails instead of reporting a successful wi
     });
   } finally {
     factory.releaseDelete();
+    view.unmount();
+  }
+});
+
+test("spawnWorker and purgeWorker are no-ops before any identity is active", async () => {
+  const runtimeFactory = createRecordingSQLiteRuntimeFactory();
+  const view = renderDatabaseProvider({
+    createSQLiteRuntime: runtimeFactory.createSQLiteRuntime,
+  });
+  try {
+    await view.controlsReady.promise;
+    act(() => {
+      view.getControls().spawnWorker();
+    });
+    await act(async () => {
+      await view.getControls().purgeWorker();
+    });
+    expect(view.getControls().status).toBe("idle");
+    expect(runtimeFactory.getInitOptions()).toEqual([]);
+    expect(view.getLogMessages()).not.toContain("Local database wiped");
+  } finally {
     view.unmount();
   }
 });

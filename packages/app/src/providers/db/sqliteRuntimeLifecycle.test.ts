@@ -16,7 +16,9 @@ const DB_B = "identity-b";
 
 interface LifecycleHarness {
   boot: (dbName: string) => void;
+  clearTarget: () => void;
   crashes: Error[];
+  currentDbName: () => string | null;
   dispose: () => void;
   invalidateBoot: () => void;
   logged: Array<[string | Error, unknown]>;
@@ -47,7 +49,7 @@ function createLifecycleHarness(params: {
   const bootGenerationRef = { current: 0 };
   const bootingRef = { current: false };
   const currentDbNameRef: { current: string | null } = { current: null };
-  const targetDbNameRef = { current: DB_A };
+  const targetDbNameRef: { current: string | null } = { current: DB_A };
   const readyRuntimeIds: string[] = [];
   const logged: Array<[string | Error, unknown]> = [];
   const crashes: Error[] = [];
@@ -88,7 +90,11 @@ function createLifecycleHarness(params: {
 
   const harness = {
     boot,
+    clearTarget: () => {
+      targetDbNameRef.current = null;
+    },
     crashes,
+    currentDbName: () => currentDbNameRef.current,
     dispose: () => {
       unsubscribe();
       runtimeRef.current?.terminateNow();
@@ -285,6 +291,42 @@ test("an invalidated boot cannot settle over a newer reusable connection", async
   expect(runtimeFactory.getStats()).toMatchObject({
     createCount: 1,
     initCount: 2,
+    renewCount: 1,
+    terminateCount: 0,
+  });
+});
+
+test("clearing the target mid-boot discards the obsolete database without rebooting", async () => {
+  const runtimeFactory = createReusableSQLiteRuntimeFactory({
+    deferFirstInit: true,
+  });
+  const harness = createLifecycleHarness({
+    createSQLiteRuntime: runtimeFactory.createSQLiteRuntime,
+  });
+
+  harness.boot(DB_A);
+  harness.clearTarget();
+  runtimeFactory.releaseFirstInit();
+  await new Promise((resolve) => setTimeout(resolve, 0));
+
+  expect(harness.currentDbName()).toBe(DB_A);
+  expect(harness.tearleads.database.status).toBe("idle");
+  expect(harness.readyRuntimeIds).toEqual([]);
+  expect(runtimeFactory.getStats().initializedDbNames).toEqual([DB_A]);
+
+  // Because DB_A remained open on the retained worker, the next boot closes it
+  // before initializing DB_B.
+  harness.boot(DB_B);
+  await waitFor(() => {
+    expect(harness.tearleads.database.status).toBe("ready");
+  });
+
+  expect(harness.readyRuntimeIds).toEqual(["reusable-2"]);
+  expect(runtimeFactory.getStats()).toMatchObject({
+    closeCount: 1,
+    createCount: 1,
+    initCount: 2,
+    initializedDbNames: [DB_A, DB_B],
     renewCount: 1,
     terminateCount: 0,
   });

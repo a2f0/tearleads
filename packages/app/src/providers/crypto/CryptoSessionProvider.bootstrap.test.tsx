@@ -122,7 +122,6 @@ async function createBootstrapFixture({
       clearWorker: () => {},
       clearWorkerForIdentitySwitch: () => {},
       ensureIdentityReady: async () => {},
-      ensureReady: async () => {},
       killWorker: () => {},
       purgeWorker: async () => {},
       purgeIdentityDatabase: async () => {},

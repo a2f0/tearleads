@@ -313,7 +313,7 @@ test("wipes and recreates a persisted database that is unreadable with the resol
   try {
     await view.controlsReady.promise;
     await act(async () => {
-      await view.getControls().ensureReady();
+      await view.getControls().ensureIdentityReady(TEST_SIGNING_FINGERPRINT);
     });
 
     await waitFor(() => {
@@ -351,9 +351,15 @@ test("surfaces an error when an unreadable database cannot be wiped", async () =
 
   try {
     await view.controlsReady.promise;
-    act(() => {
-      view.getControls().spawnWorker();
+    let bootError: unknown;
+    await act(async () => {
+      try {
+        await view.getControls().ensureIdentityReady(TEST_SIGNING_FINGERPRINT);
+      } catch (error: unknown) {
+        bootError = error;
+      }
     });
+    expect(bootError).toBeInstanceOf(Error);
 
     // Boot hits SQLITE_NOTADB, recovery tries to wipe, the wipe fails: the runtime
     // must settle to "error" rather than hang, and must not loop creating workers.
@@ -383,7 +389,7 @@ test("a worker crash is reported once and retires the runtime so waiters reject"
   try {
     await view.controlsReady.promise;
     await act(async () => {
-      await view.getControls().ensureReady();
+      await view.getControls().ensureIdentityReady(TEST_SIGNING_FINGERPRINT);
     });
     expect(view.getControls().status).toBe("ready");
 
@@ -402,7 +408,7 @@ test("a worker crash is reported once and retires the runtime so waiters reject"
     // The crashed runtime was retired, so a retry boots a fresh one rather than
     // reattaching the dead worker.
     await act(async () => {
-      await view.getControls().ensureReady();
+      await view.getControls().ensureIdentityReady(TEST_SIGNING_FINGERPRINT);
     });
     expect(view.getControls().status).toBe("ready");
     expect(runtimeFactory.getStats().createCount).toBe(2);
@@ -422,7 +428,7 @@ test("a connection lost with its owner tab retires the runtime to idle without a
   try {
     await view.controlsReady.promise;
     await act(async () => {
-      await view.getControls().ensureReady();
+      await view.getControls().ensureIdentityReady(TEST_SIGNING_FINGERPRINT);
     });
 
     act(() => {
@@ -435,7 +441,7 @@ test("a connection lost with its owner tab retires the runtime to idle without a
     expect(recorder.captured).toEqual([]);
 
     await act(async () => {
-      await view.getControls().ensureReady();
+      await view.getControls().ensureIdentityReady(TEST_SIGNING_FINGERPRINT);
     });
     expect(view.getControls().status).toBe("ready");
     expect(runtimeFactory.getStats().createCount).toBe(2);
@@ -455,7 +461,7 @@ test("the storage persistence policy and keyring cipher key thread into init", a
   try {
     await view.controlsReady.promise;
     await act(async () => {
-      await view.getControls().ensureReady();
+      await view.getControls().ensureIdentityReady(TEST_SIGNING_FINGERPRINT);
     });
 
     await waitFor(() => {

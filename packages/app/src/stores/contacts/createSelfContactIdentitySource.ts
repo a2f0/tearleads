@@ -14,9 +14,9 @@ export function createSelfContactIdentitySource(
   const runtime = sdk.documents.workflowRuntime(null);
   const fingerprint = runtime.crypto.signingFingerprint ?? "";
   const execSql = runtime.infra.execSql;
-  // Without signing keys (pre-identity bootstrap database, destroyed keys)
-  // there is no Me to protect. Key arrival changes the authority generation,
-  // so the caller replaces this source rather than reviving it.
+  // Without signing keys (e.g., destroyed keys) there is no Me to protect.
+  // Key arrival changes the authority generation, so the caller replaces this
+  // source rather than reviving it.
   const availability: SelfContactIdentitySource["availability"] =
     runtime.infra.dbStatus !== "ready"
       ? "unavailable"

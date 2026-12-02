@@ -278,7 +278,7 @@ function usePurgeSQLiteRuntime({
   readonly onResetWaitingForAnotherTab?: (() => void) | undefined;
   readonly refs: RuntimeRefs;
   readonly reuseWorker: boolean;
-  readonly targetDbNameRef: RefObject<string>;
+  readonly targetDbNameRef: RefObject<string | null>;
   readonly tearleads: Tearleads;
 }) {
   return useCallback(
@@ -290,7 +290,10 @@ function usePurgeSQLiteRuntime({
         requestedDbName ??
         refs.currentDbNameRef.current ??
         targetDbNameRef.current;
-      if (requestedDbName && refs.currentDbNameRef.current !== dbName) {
+      if (
+        requestedDbName &&
+        refs.currentDbNameRef.current !== requestedDbName
+      ) {
         // A named wipe must never delete another identity's live database.
         // Queue behind any release and gate new boots until removal settles.
         const pending =
@@ -298,7 +301,7 @@ function usePurgeSQLiteRuntime({
         return trackRuntimeOperation(
           refs,
           null,
-          pending.then(() => removeDatabase(dbName)),
+          pending.then(() => removeDatabase(requestedDbName)),
           "purge",
         );
       }
@@ -333,7 +336,7 @@ export function useSQLiteRuntimeActions(params: {
   readonly reuseWorker: boolean;
   readonly runtimeOperationRef: RefObject<SQLiteRuntimeOperation | null>;
   readonly runtimeRef: RefObject<SQLiteRuntime | null>;
-  readonly targetDbNameRef: RefObject<string>;
+  readonly targetDbNameRef: RefObject<string | null>;
   readonly tearleads: Tearleads;
 }) {
   const {
