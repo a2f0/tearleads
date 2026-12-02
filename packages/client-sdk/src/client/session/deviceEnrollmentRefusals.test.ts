@@ -301,3 +301,32 @@ test("a refused commit and an inconsistent page end as unavailable", async () =>
     user.close();
   }
 });
+
+test("a server that never answers cannot hold a sign-in", async () => {
+  const user = await createUser();
+  try {
+    const laptop = await user.install("hung");
+    let aborted = false;
+    const outcome = await enrollUserDevice({
+      ...laptop.input,
+      timeoutMs: 20,
+      api: {
+        ...user.server.api,
+        getUserDeviceChainResult: (_userId, _afterVersion, options) =>
+          new Promise(() => {
+            options?.signal?.addEventListener("abort", () => {
+              aborted = true;
+            });
+          }),
+      },
+    });
+    expect(outcome).toEqual({
+      status: "unavailable",
+      reason: "enrollment timed out",
+    });
+    expect(aborted).toBe(true);
+    expect(await laptop.stored()).toBeNull();
+  } finally {
+    user.close();
+  }
+});

@@ -212,9 +212,10 @@ After a sign-in that is not a renewal, the SDK enrolls the install
   epoch with its device key.
 - A chain that does not name this install: the root identity unwraps the key
   epochs through the recovery key and signs a state that adds the install.
-- A chain that named this install and no longer does: the install erases its
-  device private keys and key epoch secrets and keeps a marker, so it is not
-  enrolled again. Enrolling again would undo a revocation.
+- A chain that named this install and no longer does: the install overwrites
+  its device private keys and key epoch secrets in its encrypted database and
+  keeps a marker, so it is not enrolled again. Enrolling again would undo a
+  revocation.
 
 The root identity signs the first and third cases because it is in memory at
 sign-in today. A later stage of #3503 replaces the third case with pairing by
@@ -226,9 +227,10 @@ therefore never leaves the chain naming keys nobody holds: the next sign-in
 finds the pending keys and either confirms them against the chain or sends the
 same keys again.
 
-A sign-in waits for enrollment, which costs an enrolled install two reads.
-Enrollment never decides the sign-in, though. It is skipped without a local
-database or a stable trust domain, an unreachable server only defers it to the
+A sign-in waits for enrollment, which costs an enrolled install two reads and
+is cut off after 15 seconds. Enrollment never decides the sign-in, though. It
+is skipped without a local database or a stable trust domain, an unreachable
+server only defers it to the
 next sign-in, and a commit lost to another install enrolling at the same
 moment is read again and retried. The chain read is bounded: each page must
 continue where the last stopped. A chain that fails verification, or is older

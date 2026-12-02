@@ -60,6 +60,8 @@ export interface DeviceEnrollmentInput {
   readonly rootRecoveryKeyPair: EncapsulationKeyPair;
   /** False once the sign-in this enrollment belongs to has ended. */
   readonly isCurrent: () => boolean;
+  /** How long enrollment may hold a sign-in; defaults to 15 seconds. */
+  readonly timeoutMs?: number | undefined;
 }
 
 export type DeviceEnrollmentOutcome =
@@ -78,8 +80,22 @@ const SUPERSEDED = { status: "superseded" } as const;
  * here, so none of them is reported through the client's error hook.
  */
 const QUIET = { reportErrors: false } as const;
+/**
+ * A sign-in waits for enrollment, so enrollment has a deadline: past it the
+ * requests are aborted, nothing more is stored, and the outcome is
+ * `unavailable`, as for an unreachable server.
+ */
+const DEVICE_ENROLLMENT_TIMEOUT_MS = 15_000;
 
 class Unavailable extends Error {}
+
+/** The caller's input with the deadline applied to it. */
+interface Deadlined extends DeviceEnrollmentInput {
+  readonly request: {
+    readonly reportErrors: false;
+    readonly signal: AbortSignal;
+  };
+}
 
 type Step =
   | { readonly kind: "done"; readonly outcome: DeviceEnrollmentOutcome }
@@ -123,7 +139,7 @@ function appendPage(
  * cannot keep a sign-in reading.
  */
 async function readChain(
-  input: DeviceEnrollmentInput,
+  input: Deadlined,
   identity: UserRootIdentity,
 ): Promise<UserDeviceChainProgress | null> {
   const links: UserDeviceStateLink[] = [];
@@ -134,7 +150,7 @@ async function readChain(
     const page = await input.api.getUserDeviceChainResult(
       input.userId,
       links.length,
-      QUIET,
+      input.request,
     );
     if (!page.ok) throw new Unavailable(page.message);
     if (!input.isCurrent()) throw new Unavailable("the sign-in ended");
@@ -151,10 +167,10 @@ async function readChain(
  * null when the chain moved between the two reads and must be read again.
  */
 async function readVerifiedHead(
-  input: DeviceEnrollmentInput,
+  input: Deadlined,
   progress: UserDeviceChainProgress,
 ) {
-  const keys = await input.api.getUserDeviceKeysResult(QUIET);
+  const keys = await input.api.getUserDeviceKeysResult(input.request);
   if (!keys.ok) throw new Unavailable(keys.message);
   if (keys.data.head.stateHash !== progress.stateHashes.at(-1)) return null;
   const verified = await verifyUserDeviceHeadArtifacts({
@@ -167,7 +183,7 @@ async function readVerifiedHead(
 }
 
 interface Enrolling {
-  readonly input: DeviceEnrollmentInput;
+  readonly input: Deadlined;
   readonly identity: UserRootIdentity;
   readonly scope: {
     readonly identityTrustDomain: string;
@@ -265,7 +281,7 @@ async function add(
   if (!input.isCurrent()) return { kind: "done", outcome: SUPERSEDED };
   const result = await input.api.commitUserDeviceStateResult(
     authored.bundle,
-    QUIET,
+    input.request,
   );
   if (!result.ok) {
     if (result.status === 409) return { kind: "retry", stored: pending };
@@ -380,7 +396,30 @@ async function attemptOrReload(
  * that ended is an outcome, not an error.
  */
 export async function enrollUserDevice(
-  input: DeviceEnrollmentInput,
+  caller: DeviceEnrollmentInput,
+): Promise<DeviceEnrollmentOutcome> {
+  const deadline = new AbortController();
+  const input: Deadlined = {
+    ...caller,
+    // Past the deadline the work left running stores nothing further.
+    isCurrent: () => !deadline.signal.aborted && caller.isCurrent(),
+    request: { ...QUIET, signal: deadline.signal },
+  };
+  const timedOut = Promise.withResolvers<DeviceEnrollmentOutcome>();
+  const timer = setTimeout(() => {
+    deadline.abort();
+    timedOut.resolve({ status: "unavailable", reason: "enrollment timed out" });
+  }, caller.timeoutMs ?? DEVICE_ENROLLMENT_TIMEOUT_MS);
+  try {
+    return await Promise.race([timedOut.promise, enroll(input, caller)]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function enroll(
+  input: Deadlined,
+  caller: DeviceEnrollmentInput,
 ): Promise<DeviceEnrollmentOutcome> {
   const scope = {
     identityTrustDomain: input.identityTrustDomain,
@@ -406,7 +445,9 @@ export async function enrollUserDevice(
     }
     return { status: "unavailable", reason: "the chain kept changing" };
   } catch (error) {
-    if (!input.isCurrent()) return SUPERSEDED;
+    // A chain that failed verification is evidence, whenever it surfaces.
+    if (error instanceof KeyingVerificationError) throw error;
+    if (!caller.isCurrent()) return SUPERSEDED;
     if (error instanceof Unavailable) {
       return { status: "unavailable", reason: error.message };
     }

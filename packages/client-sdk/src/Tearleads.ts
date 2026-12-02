@@ -215,7 +215,8 @@ export class Tearleads {
   /**
    * Device enrollment never decides a sign-in: it is skipped without a local
    * database or a stable trust domain, an unreachable server is only logged,
-   * and a chain that fails verification is logged as an error.
+   * and a chain that fails verification is thrown to the session, which logs
+   * it as an error.
    */
   private async enrollDevice(
     input: Parameters<DeviceEnroller>[0],
@@ -229,22 +230,18 @@ export class Tearleads {
     ) {
       return;
     }
-    try {
-      const outcome = await enrollUserDevice({
-        ...input,
-        api: this.apiClient,
-        // Bound to this sign-in: a statement after it ends is refused.
-        execSql: sessionLifetime(this.session).bind(execSql),
-        identityTrustDomain,
-        isCurrent: () => input.isCurrent() && this.database.execSql === execSql,
-      });
-      if (outcome.status === "unavailable") {
-        this.log(`Device enrollment deferred: ${outcome.reason}`);
-      } else if (outcome.status === "removed") {
-        this.log("This device was removed from the account's device chain");
-      }
-    } catch (error) {
-      this.logError("Device enrollment failed", error);
+    const outcome = await enrollUserDevice({
+      ...input,
+      api: this.apiClient,
+      // Bound to this sign-in: a statement after it ends is refused.
+      execSql: sessionLifetime(this.session).bind(execSql),
+      identityTrustDomain,
+      isCurrent: () => input.isCurrent() && this.database.execSql === execSql,
+    });
+    if (outcome.status === "unavailable") {
+      this.log(`Device enrollment deferred: ${outcome.reason}`);
+    } else if (outcome.status === "removed") {
+      this.log("This device was removed from the account's device chain");
     }
   }
 

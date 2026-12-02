@@ -144,13 +144,18 @@ async function enrollAfterSignIn(
     return;
   }
   const signedIn = session.captureSignIn();
-  await dependencies.enrollDevice({
-    userId: authentication.userId,
-    rootRecoveryKeyPair: encapsulationKeyPair,
-    rootSigningKeyPair: signingKeyPair,
-    isCurrent: () =>
-      signedIn() && dependencies.identity.snapshot === identitySnapshot,
-  });
+  try {
+    await dependencies.enrollDevice({
+      userId: authentication.userId,
+      rootRecoveryKeyPair: encapsulationKeyPair,
+      rootSigningKeyPair: signingKeyPair,
+      isCurrent: () =>
+        signedIn() && dependencies.identity.snapshot === identitySnapshot,
+    });
+  } catch (error) {
+    // Enrollment never decides a sign-in, whatever an enroller does.
+    dependencies.logError("Device enrollment failed", error);
+  }
 }
 
 async function runAuthentication(
