@@ -12,12 +12,10 @@ import {
   WindowStateProvider,
 } from "@tearleads/windowing";
 import { cleanup, fireEvent, render, waitFor } from "@testing-library/react";
+import { AppNavigationTestProvider } from "../../../test/helpers/appNavigationTestProvider";
 import { createMiniApps } from "../../../test/helpers/miniAppBusFixtures";
 import { WithWindowToolbar } from "../../../test/helpers/windowToolbarProbe";
-import {
-  AppNavigationProvider,
-  useAppNavigationState,
-} from "../../navigation/AppNavigationProvider";
+import { useAppNavigationState } from "../../navigation/AppNavigationProvider";
 import * as DatabaseProvider from "../../providers/db/DatabaseProvider";
 import * as TearleadsProvider from "../../providers/sdk/TearleadsProvider";
 import * as SystemBootstrapProvider from "../../providers/system-bootstrap/SystemBootstrapProvider";
@@ -274,7 +272,7 @@ function renderFavoritesHarness() {
   const miniApps = createMiniApps(() => null);
   return render(
     <WindowStateProvider>
-      <AppNavigationProvider launcher={{ apps: miniApps }} mode="routed">
+      <AppNavigationTestProvider launcher={{ apps: miniApps }} mode="routed">
         <MiniAppBusProvider>
           <FavoritesStorageProvider scopeId="favorites-test">
             <WithWindowToolbar>
@@ -286,7 +284,7 @@ function renderFavoritesHarness() {
             </WithWindowToolbar>
           </FavoritesStorageProvider>
         </MiniAppBusProvider>
-      </AppNavigationProvider>
+      </AppNavigationTestProvider>
     </WindowStateProvider>,
   );
 }

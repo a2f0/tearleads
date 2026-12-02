@@ -15,6 +15,7 @@ import {
 } from "../test/helpers/appTestHostConfig";
 import { MockWorker } from "../test/helpers/mockWorker";
 import { getAllPaneStatusTexts } from "../test/helpers/paneTestUtils";
+import { PaneWindowingTestProvider } from "../test/helpers/paneWindowingTestProvider";
 import { App } from "./App";
 import { DeveloperModeProvider } from "./providers/developer-mode/DeveloperModeProvider";
 import { DualPaneProvider, PaneSideProvider } from "./shell/pane/dual-pane";
@@ -58,26 +59,24 @@ function PaneNavigationHarness({
   onDeviceFirstSnapshot: (snapshot: DeviceFirstIdentitySnapshot) => void;
   onDeviceFirstUnmount: () => void;
 }) {
-  // Mirrors production composition: Layout mounts the developer-mode provider
-  // above every Pane.
+  // Mirrors production composition: Layout mounts the app's layout and the
+  // developer-mode provider above every Pane.
   return (
-    <DeveloperModeProvider>
-      <DualPaneProvider>
-        <PaneSideProvider side="left">
-          <PaneProvider hostConfig={hostConfig}>
-            <DeviceFirstIdentityProbe
-              onSnapshot={onDeviceFirstSnapshot}
-              onUnmount={onDeviceFirstUnmount}
-            />
-            <Pane
-              className="pane"
-              navigationMode={navigationMode}
-              routedVisible
-            />
-          </PaneProvider>
-        </PaneSideProvider>
-      </DualPaneProvider>
-    </DeveloperModeProvider>
+    <PaneWindowingTestProvider navigationMode={navigationMode}>
+      <DeveloperModeProvider>
+        <DualPaneProvider>
+          <PaneSideProvider side="left">
+            <PaneProvider hostConfig={hostConfig}>
+              <DeviceFirstIdentityProbe
+                onSnapshot={onDeviceFirstSnapshot}
+                onUnmount={onDeviceFirstUnmount}
+              />
+              <Pane className="pane" routedVisible />
+            </PaneProvider>
+          </PaneSideProvider>
+        </DualPaneProvider>
+      </DeveloperModeProvider>
+    </PaneWindowingTestProvider>
   );
 }
 

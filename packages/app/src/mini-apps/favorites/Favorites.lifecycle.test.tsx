@@ -17,9 +17,9 @@ import {
   render,
   waitFor,
 } from "@testing-library/react";
+import { AppNavigationTestProvider } from "../../../test/helpers/appNavigationTestProvider";
 import { createMiniApps } from "../../../test/helpers/miniAppBusFixtures";
 import { WithWindowToolbar } from "../../../test/helpers/windowToolbarProbe";
-import { AppNavigationProvider } from "../../navigation/AppNavigationProvider";
 import * as DatabaseProvider from "../../providers/db/DatabaseProvider";
 import * as TearleadsProvider from "../../providers/sdk/TearleadsProvider";
 import * as SystemBootstrapProvider from "../../providers/system-bootstrap/SystemBootstrapProvider";
@@ -253,7 +253,7 @@ function renderHarness(options?: {
   const miniApps = createMiniApps(() => null);
   return render(
     <WindowStateProvider>
-      <AppNavigationProvider launcher={{ apps: miniApps }} mode="routed">
+      <AppNavigationTestProvider launcher={{ apps: miniApps }} mode="routed">
         <MiniAppBusProvider>
           <FavoritesStorageProvider scopeId={scopeId}>
             <WithWindowToolbar>
@@ -263,7 +263,7 @@ function renderHarness(options?: {
             </WithWindowToolbar>
           </FavoritesStorageProvider>
         </MiniAppBusProvider>
-      </AppNavigationProvider>
+      </AppNavigationTestProvider>
     </WindowStateProvider>,
   );
 }
@@ -332,7 +332,7 @@ test("clears in-flight container refresh indicator across scope switches", async
   const miniApps = createMiniApps(() => null);
   view.rerender(
     <WindowStateProvider>
-      <AppNavigationProvider launcher={{ apps: miniApps }} mode="routed">
+      <AppNavigationTestProvider launcher={{ apps: miniApps }} mode="routed">
         <MiniAppBusProvider>
           <FavoritesStorageProvider scopeId="fp-bob">
             <WithWindowToolbar>
@@ -341,7 +341,7 @@ test("clears in-flight container refresh indicator across scope switches", async
             </WithWindowToolbar>
           </FavoritesStorageProvider>
         </MiniAppBusProvider>
-      </AppNavigationProvider>
+      </AppNavigationTestProvider>
     </WindowStateProvider>,
   );
 

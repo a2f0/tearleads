@@ -24,7 +24,6 @@ interface WorkspaceProps {
 interface WorkspacePaneProps {
   active: boolean;
   label?: string | undefined;
-  navigationMode: NavigationMode;
   side: "left" | "right";
   split: boolean;
 }
@@ -51,13 +50,7 @@ function createWorkspaceHostConfig({
   });
 }
 
-function PaneSurface({
-  active,
-  label,
-  navigationMode,
-  side,
-  split,
-}: WorkspacePaneProps) {
+function PaneSurface({ active, label, side, split }: WorkspacePaneProps) {
   const isLeft = side === "left";
   const className = `pane pane-${side}${active ? "" : " pane-hidden"}${!isLeft && !split ? " pane-unsplit" : ""}`;
 
@@ -66,7 +59,6 @@ function PaneSurface({
       active={isLeft && active}
       className={className}
       label={label}
-      navigationMode={navigationMode}
       routedVisible={isLeft ? active : undefined}
       windowedVisible={active && (isLeft || split)}
     />
@@ -88,7 +80,6 @@ function IsolatedWorkspacePanes(props: WorkspacePanesProps) {
             <PaneSurface
               active={active}
               label={showPeerLabels ? selfPaneLabel(side) : undefined}
-              navigationMode={navigationMode}
               side={side}
               split={split}
             />
@@ -106,20 +97,10 @@ function IsolatedWorkspacePanes(props: WorkspacePanesProps) {
 // just an alternate view that reuses it. That keeps both workspaces on one
 // identity/db and means switching never tears the runtime down — it only flips
 // which view is visible. Per-pane view state (open windows, route) lives in Pane.
-function SharedWorkspaceView(props: {
-  active: boolean;
-  navigationMode: NavigationMode;
-}) {
-  const { active, navigationMode } = props;
-
+function SharedWorkspaceView({ active }: { active: boolean }) {
   return (
     <PaneSideProvider side="left">
-      <PaneSurface
-        active={active}
-        navigationMode={navigationMode}
-        side="left"
-        split={false}
-      />
+      <PaneSurface active={active} side="left" split={false} />
     </PaneSideProvider>
   );
 }
@@ -148,7 +129,7 @@ export function Workspace(props: WorkspaceProps) {
           split={split}
         />
       ) : (
-        <SharedWorkspaceView active={active} navigationMode={navigationMode} />
+        <SharedWorkspaceView active={active} />
       )}
     </DualPaneProvider>
   );

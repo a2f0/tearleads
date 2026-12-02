@@ -15,11 +15,11 @@ export function renderRoutedPane(
   window.history.replaceState(null, "", "/");
 
   return render(
-    <AppLayoutTestProviders>
+    <AppLayoutTestProviders navigationMode="routed">
       <DualPaneProvider>
         <PaneSideProvider side="left">
           <PaneProvider hostConfig={hostConfig}>
-            <Pane className="pane" navigationMode="routed" routedVisible />
+            <Pane className="pane" routedVisible />
           </PaneProvider>
         </PaneSideProvider>
       </DualPaneProvider>

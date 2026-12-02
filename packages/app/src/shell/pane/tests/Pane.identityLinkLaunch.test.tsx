@@ -6,6 +6,7 @@ import {
   cleanupPaneTestEnvironment,
   createTestHostConfig,
 } from "../../../../test/helpers/paneTestUtils";
+import { PaneWindowingTestProvider } from "../../../../test/helpers/paneWindowingTestProvider";
 import { DeveloperModeProvider } from "../../../providers/developer-mode/DeveloperModeProvider";
 import { DualPaneProvider, PaneSideProvider } from "../dual-pane";
 import { PaneProvider } from "../runtime/PaneProvider";
@@ -39,27 +40,24 @@ for (const [mode, native] of [
     window.history.replaceState(null, "", new URL(link).pathname);
     expect(window.location.pathname).toBe(new URL(link).pathname);
     const view = render(
-      <DeveloperModeProvider>
-        <DualPaneProvider>
-          <PaneSideProvider side="left">
-            <PaneProvider
-              hostConfig={{
-                ...createTestHostConfig({ autoProvisionIdentity: true }),
-                identityLinkWebUrl: native
-                  ? undefined
-                  : "http://localhost:3000",
-              }}
-            >
-              <Pane
-                className="pane"
-                active
-                navigationMode={mode}
-                routedVisible
-              />
-            </PaneProvider>
-          </PaneSideProvider>
-        </DualPaneProvider>
-      </DeveloperModeProvider>,
+      <PaneWindowingTestProvider navigationMode={mode}>
+        <DeveloperModeProvider>
+          <DualPaneProvider>
+            <PaneSideProvider side="left">
+              <PaneProvider
+                hostConfig={{
+                  ...createTestHostConfig({ autoProvisionIdentity: true }),
+                  identityLinkWebUrl: native
+                    ? undefined
+                    : "http://localhost:3000",
+                }}
+              >
+                <Pane className="pane" active routedVisible />
+              </PaneProvider>
+            </PaneSideProvider>
+          </DualPaneProvider>
+        </DeveloperModeProvider>
+      </PaneWindowingTestProvider>,
     );
     await view.findByRole(
       "textbox",

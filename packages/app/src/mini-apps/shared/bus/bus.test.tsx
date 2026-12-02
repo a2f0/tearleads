@@ -6,14 +6,12 @@ import {
   WindowStateProvider,
 } from "@tearleads/windowing";
 import { cleanup, fireEvent, render, waitFor } from "@testing-library/react";
+import { AppNavigationTestProvider } from "../../../../test/helpers/appNavigationTestProvider";
 import {
   createMiniApps,
   EmptyMiniApp,
 } from "../../../../test/helpers/miniAppBusFixtures";
-import {
-  AppNavigationProvider,
-  useAppNavigationState,
-} from "../../../navigation/AppNavigationProvider";
+import { useAppNavigationState } from "../../../navigation/AppNavigationProvider";
 import {
   MiniAppBusProvider,
   useMiniAppBusActions,
@@ -92,7 +90,7 @@ test("mini-app bus opens a target app and delivers route messages", async () => 
 
   const view = render(
     <WindowStateProvider>
-      <AppNavigationProvider
+      <AppNavigationTestProvider
         mode="windowed"
         launcher={{ apps: createMiniApps(OrgManagerProbe) }}
       >
@@ -100,7 +98,7 @@ test("mini-app bus opens a target app and delivers route messages", async () => 
           <OpenButtons />
           <WindowLayer />
         </MiniAppBusProvider>
-      </AppNavigationProvider>
+      </AppNavigationTestProvider>
     </WindowStateProvider>,
   );
 
@@ -168,7 +166,7 @@ test("mini-app bus opens contacts and delivers import messages", async () => {
 
   const view = render(
     <WindowStateProvider>
-      <AppNavigationProvider
+      <AppNavigationTestProvider
         mode="windowed"
         launcher={{ apps: createMiniApps(EmptyMiniApp, ContactsProbe) }}
       >
@@ -176,7 +174,7 @@ test("mini-app bus opens contacts and delivers import messages", async () => {
           <OpenButton />
           <WindowLayer />
         </MiniAppBusProvider>
-      </AppNavigationProvider>
+      </AppNavigationTestProvider>
     </WindowStateProvider>,
   );
 
@@ -251,7 +249,7 @@ test("mini-app bus routes target apps without windows in routed mode", async () 
   try {
     const view = render(
       <WindowStateProvider>
-        <AppNavigationProvider
+        <AppNavigationTestProvider
           mode="routed"
           launcher={{ apps: createMiniApps(OrgManagerProbe) }}
         >
@@ -259,7 +257,7 @@ test("mini-app bus routes target apps without windows in routed mode", async () 
             <OpenButton />
             <RoutedLayer />
           </MiniAppBusProvider>
-        </AppNavigationProvider>
+        </AppNavigationTestProvider>
       </WindowStateProvider>,
     );
 
@@ -304,7 +302,7 @@ test("mini-app bus action consumers do not re-render on window state changes", (
 
   const view = render(
     <WindowStateProvider>
-      <AppNavigationProvider
+      <AppNavigationTestProvider
         mode="windowed"
         launcher={{ apps: createMiniApps(EmptyMiniApp) }}
       >
@@ -313,7 +311,7 @@ test("mini-app bus action consumers do not re-render on window state changes", (
           <CreateWindowButton />
           <WindowCounter />
         </MiniAppBusProvider>
-      </AppNavigationProvider>
+      </AppNavigationTestProvider>
     </WindowStateProvider>,
   );
 

@@ -4,7 +4,7 @@ import { syncedContainerDocumentObjectSyncState } from "@tearleads/client-sdk";
 import { WindowStateProvider } from "@tearleads/windowing";
 import { cleanup, renderHook, waitFor } from "@testing-library/react";
 import { type ReactNode, useCallback, useMemo } from "react";
-import { AppNavigationProvider } from "../../../navigation/AppNavigationProvider";
+import { AppNavigationTestProvider } from "../../../../test/helpers/appNavigationTestProvider";
 import { getVisibleExplorerNodes } from "../../../stores/explorer/ExplorerSystemContainers";
 import {
   createExplorerOrphanedDocumentsNode,
@@ -98,9 +98,12 @@ const TEST_MINI_APPS = {
 function TestProviders({ children }: { children: ReactNode }) {
   return (
     <WindowStateProvider>
-      <AppNavigationProvider mode="routed" launcher={{ apps: TEST_MINI_APPS }}>
+      <AppNavigationTestProvider
+        mode="routed"
+        launcher={{ apps: TEST_MINI_APPS }}
+      >
         {children}
-      </AppNavigationProvider>
+      </AppNavigationTestProvider>
     </WindowStateProvider>
   );
 }

@@ -7,6 +7,7 @@ import { WindowStateProvider } from "@tearleads/windowing";
 import { act, fireEvent, waitFor, within } from "@testing-library/react";
 import invariant from "invariant";
 import { type ReactNode, useLayoutEffect, useState } from "react";
+import { AppNavigationTestProvider } from "../../../../test/helpers/appNavigationTestProvider";
 import { MOCK_SERVER_RESET_TIMEOUT_MS } from "../../../../test/helpers/msw/server";
 import {
   cleanupPaneTestEnvironment,
@@ -20,7 +21,6 @@ import { useContactsModel } from "../../../mini-apps/contacts/hooks/useContactsM
 import { CONTACTS_LABELS } from "../../../mini-apps/contacts/labels";
 import { MINI_APP_LAUNCHER } from "../../../mini-apps/registry";
 import { MiniAppBusProvider } from "../../../mini-apps/shared/bus/bus";
-import { AppNavigationProvider } from "../../../navigation/AppNavigationProvider";
 import { useTearleads } from "../../../providers/sdk/TearleadsProvider";
 import { useUserSystemContainers } from "../../../providers/system-bootstrap/UserSystemContainersProvider";
 import {
@@ -72,7 +72,7 @@ function captureContactsModel() {
   const view = renderPane({
     children: (
       <WindowStateProvider>
-        <AppNavigationProvider
+        <AppNavigationTestProvider
           defaultWindowEnabled={false}
           launcher={MINI_APP_LAUNCHER}
           mode="windowed"
@@ -82,7 +82,7 @@ function captureContactsModel() {
               <Probe />
             </ContactsProvider>
           </MiniAppBusProvider>
-        </AppNavigationProvider>
+        </AppNavigationTestProvider>
       </WindowStateProvider>
     ),
   });

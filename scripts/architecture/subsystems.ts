@@ -391,7 +391,7 @@ export const subsystems: readonly Subsystem[] = [
     name: "App Shell",
     package: "app",
     responsibility:
-      "The app's shells: layout and workspaces, the windowed pane that hosts mini-app windows and its footer taskbar, and the routed shell's chrome. Composes the runtime, navigation, the mini-apps it renders, and the system tray.",
+      "The app's shells: layout and workspaces, the windowed pane that hosts mini-app windows and its footer taskbar, and the routed shell's chrome. Composes the app's windowing config (layout, tray, windows) with the runtime, navigation, and the mini-apps it renders.",
     seam: "shell/layout/Layout; shell/pane/shell/Pane",
     paths: [`${app}/shell/`],
   },
@@ -428,8 +428,8 @@ export const subsystems: readonly Subsystem[] = [
     name: "Theming",
     package: "app",
     responsibility:
-      "Color themes and desktop wallpapers: the app's theme list for windowing's ThemeProvider (persisted selection, the `<html data-theme>` stamp), the wallpaper list for windowing's WallpaperProvider, and the Settings mini-app that picks both and switches tray apps on and off. The per-theme token blocks live in @tearleads/ui's styles.css.",
-    seam: "theme/ThemeProvider; theme/themes; theme/WallpaperProvider; mini-apps/settings",
+      "Color themes and desktop wallpapers: the app's theme list and the theme and wallpaper sections of its windowing config (persisted selection, the `<html data-theme>` stamp), and the Settings mini-app that picks both and switches tray apps on and off. The per-theme token blocks live in @tearleads/ui's styles.css.",
+    seam: "theme/displaySettings; theme/themes; mini-apps/settings",
     paths: [`${app}/theme/`, `${app}/mini-apps/settings/`],
   },
   {

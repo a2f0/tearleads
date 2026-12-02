@@ -7,6 +7,7 @@ import { WindowStateProvider } from "@tearleads/windowing";
 import { act, waitFor } from "@testing-library/react";
 import invariant from "invariant";
 import { type ReactNode, useLayoutEffect, useState } from "react";
+import { AppNavigationTestProvider } from "../../../../test/helpers/appNavigationTestProvider";
 import { MOCK_SERVER_RESET_TIMEOUT_MS } from "../../../../test/helpers/msw/server";
 import {
   cleanupPaneTestEnvironment,
@@ -18,7 +19,6 @@ import {
 import { useExplorerModel } from "../../../mini-apps/explorer/hooks/useExplorerModel";
 import { MINI_APP_LAUNCHER } from "../../../mini-apps/registry";
 import { MiniAppBusProvider } from "../../../mini-apps/shared/bus/bus";
-import { AppNavigationProvider } from "../../../navigation/AppNavigationProvider";
 import {
   useTearleads,
   useTearleadsRuntime,
@@ -59,7 +59,7 @@ function captureExplorerModel() {
   const view = renderPane({
     children: (
       <WindowStateProvider>
-        <AppNavigationProvider
+        <AppNavigationTestProvider
           defaultWindowEnabled={false}
           launcher={MINI_APP_LAUNCHER}
           mode="windowed"
@@ -71,7 +71,7 @@ function captureExplorerModel() {
               </ContactsProvider>
             </ExplorerProvider>
           </MiniAppBusProvider>
-        </AppNavigationProvider>
+        </AppNavigationTestProvider>
       </WindowStateProvider>
     ),
   });

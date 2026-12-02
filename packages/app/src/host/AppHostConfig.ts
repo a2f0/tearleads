@@ -11,7 +11,11 @@ import type {
   SQLiteRuntime,
   StoragePersistencePolicy,
 } from "@tearleads/client-sdk/sqlite";
-import type { NavigationMode, ThemeDefinition } from "@tearleads/windowing";
+import type {
+  NavigationMode,
+  ThemeDefinition,
+  WindowingAppWindows,
+} from "@tearleads/windowing";
 import { APP_THEMES, type ThemeId } from "../theme/themes";
 import type { AppBuildInfo } from "./AppBuildInfo";
 import type { AppDiagnostics } from "./AppDiagnostics";
@@ -150,6 +154,14 @@ export interface AppHostProfile {
    * block in @tearleads/ui (see theme/themes.ts).
    */
   readonly themes: readonly ThemeDefinition<ThemeId>[];
+  /**
+   * The system tray apps this deployment starts on or off, by tray app id,
+   * over each app's own default (see tray-apps/registry.ts). The user's own
+   * choice in the tray or Settings still wins.
+   */
+  readonly trayDefaults?: Readonly<Record<string, boolean>> | undefined;
+  /** How new windows open in the windowed layout, such as maximized. */
+  readonly windows?: WindowingAppWindows | undefined;
 }
 
 // Registry of named host profiles. The registry key IS the variant id, so
@@ -183,6 +195,9 @@ export const APP_HOST_PROFILES = {
     paneRuntimePolicy: "isolated",
     preferredNavigationMode: "windowed",
     themes: APP_THEMES,
+    // The demo shows its two peers side by side in windows, so its tray
+    // leaves out the switch to the routed layout until the visitor turns it on.
+    trayDefaults: { "navigation-mode": false },
   },
   // The screenshot run imports a fixed identity that the CLI already registered
   // and seeded. Suppress only the automatic registration step, so the throwaway

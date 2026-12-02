@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { WindowStateProvider } from "@tearleads/windowing";
 import { act, renderHook } from "@testing-library/react";
 import type { ReactNode } from "react";
-import { AppNavigationProvider } from "../../../navigation/AppNavigationProvider";
+import { AppNavigationTestProvider } from "../../../../test/helpers/appNavigationTestProvider";
 import type { MiniAppDefinition, MiniAppId } from "../../types";
 import { useOrgManagerRoute } from "./useOrgManagerRoute";
 
@@ -35,9 +35,12 @@ const TEST_MINI_APPS: Readonly<Record<MiniAppId, MiniAppDefinition>> = {
 function RoutedWrapper({ children }: { children: ReactNode }) {
   return (
     <WindowStateProvider>
-      <AppNavigationProvider mode="routed" launcher={{ apps: TEST_MINI_APPS }}>
+      <AppNavigationTestProvider
+        mode="routed"
+        launcher={{ apps: TEST_MINI_APPS }}
+      >
         {children}
-      </AppNavigationProvider>
+      </AppNavigationTestProvider>
     </WindowStateProvider>
   );
 }
