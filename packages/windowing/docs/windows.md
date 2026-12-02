@@ -39,6 +39,10 @@ rendered. A later call does nothing. A window that is maximized when its
 content loads, as a host might open it on a narrow screen, stays maximized,
 and a window on a hidden surface fits once the surface shows.
 
+To open a window maximized, pass `maximized: true` to `create`. It fills the
+surface until the user restores it, and then lays out at its position and
+size like any new window.
+
 ## Slots
 
 - **`ContentBoundary`** — `Window` renders a window's component inside this

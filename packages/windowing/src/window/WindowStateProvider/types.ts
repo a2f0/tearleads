@@ -64,6 +64,9 @@ export interface WindowCreateOptions {
   initialShowSidebar?: boolean | undefined;
   // Opens the window with its status bar hidden when false. Defaults to shown.
   initialShowStatusBar?: boolean | undefined;
+  // Opens the window maximized. Restoring it lays the window out at its
+  // position and size, as for any new window.
+  maximized?: boolean | undefined;
   pathSegments?: ReadonlyArray<string> | undefined;
   // Surface-relative geometry to open with, such as a restored layout. A
   // position takes precedence over create's viewport x/y.

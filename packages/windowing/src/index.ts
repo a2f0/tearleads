@@ -1,12 +1,23 @@
 import "./tokens.css";
 
-// The public windowing API: window state, window chrome and its registration
-// hooks, the menu and sidebar primitives the chrome renders with, a taskbar's
-// start menu, theme switch, and system tray, the icons the chrome draws, a
-// launcher of mini-apps that shows them in windows or in the routed (iPad /
-// phone) shell, and desktop icons that open them, with a storage adapter for
-// their layout, over a wallpaper chosen in Display Properties, plus a
-// host-supplied screensaver.
+// The public windowing API: an app's config and the providers that mount it,
+// window state, window chrome and its registration hooks, the menu and sidebar
+// primitives the chrome renders with, a taskbar's start menu, theme switch,
+// and system tray, the icons the chrome draws, a launcher of mini-apps that
+// shows them in windows or in the routed (iPad / phone) shell, and desktop
+// icons that open them, with a storage adapter for their layout, over a
+// wallpaper chosen in Display Properties, plus a host-supplied screensaver.
+export { WindowingAppLauncher } from "./app/WindowingAppLauncher";
+export {
+  useWindowingApp,
+  WindowingAppProvider,
+} from "./app/WindowingAppProvider";
+export type {
+  WindowingAppConfig,
+  WindowingAppNavigation,
+  WindowingAppTray,
+  WindowingAppWindows,
+} from "./app/windowingAppConfig";
 export {
   createRequiredContext,
   type RequiredContext,

@@ -53,8 +53,16 @@ function OpenNotes() {
 Windows are absolutely positioned and clamp to their parent element, so the
 desktop surface must be a positioned container.
 
+An application built on these pieces can describe its mini-apps, layouts,
+window behavior, and display preferences in one `WindowingAppConfig` and
+mount them with `WindowingAppProvider` (see
+[App configuration](./docs/app.md)).
+
 ## Guides
 
+- [App configuration](./docs/app.md)
+  - [Sections](./docs/app.md#sections)
+  - [Mounting an app](./docs/app.md#mounting-an-app)
 - [Windows and chrome](./docs/windows.md)
   - [Geometry and input](./docs/windows.md#geometry-and-input)
   - [Slots](./docs/windows.md#slots)

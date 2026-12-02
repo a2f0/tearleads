@@ -134,10 +134,11 @@ A new window opens at the request's `position`, or `DEFAULT_MINI_APP_POSITION`,
 at the app's `windowSize`. A host that places its apps itself passes the
 provider a `placeWindow` callback. It receives each request that opens a new
 window and returns a `MiniAppWindowPlacement`: the window's `position`, in
-viewport pixels like the request's, its `size`, and `fitToContent` to open it
-fitted (see [Geometry and input](./windows.md#geometry-and-input)). A field it
-leaves out keeps the default. Default windows, desktop icons, and every other
-`openMiniApp` call open through it:
+viewport pixels like the request's, its `size`, `fitToContent` to open it
+fitted (see [Geometry and input](./windows.md#geometry-and-input)), and
+`maximized` to open it maximized. A field it leaves out keeps the default.
+Default windows, desktop icons, and every other `openMiniApp` call open
+through it:
 
 ```tsx
 <LauncherNavigationProvider
@@ -164,7 +165,8 @@ the window hooks, and both shells show them.
 `useNavigationMode` picks the mode: the user's choice from
 `NavigationModeOverrideProvider` (which persists it under a `storageKey`)
 first, while that choice suits the screen; then a host's `forcedMode`; then
-`preferredMode`, which defaults to `routed`.
+`preferredMode`, which defaults to `routed`. It follows the screen as it
+resizes; pass `followScreen: false` to read the screen once, at mount.
 `NavigationModeSwitch`, for a taskbar's corner, records that choice: given the
 layout showing it, it offers the other ("Switch to iPad / mobile layout"). Windowed
 applies only where windows suit the screen: at least 1024px wide, with a fine
