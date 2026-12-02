@@ -1,0 +1,22 @@
+/* The layout choice: a borderless group with a row per layout. A host's
+   className replaces this styling. */
+.navigation-mode-choices {
+  display: grid;
+  gap: var(--space-sm);
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.navigation-mode-choices > legend {
+  margin-bottom: var(--space-sm);
+  padding: 0;
+  font-weight: 700;
+}
+
+.navigation-mode-choices > label {
+  display: flex;
+  align-items: center;
+  gap: var(--space-sm);
+  cursor: pointer;
+}

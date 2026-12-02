@@ -1,10 +1,15 @@
-import { useSuppressWindowToolbar } from "@tearleads/windowing";
+import {
+  NavigationModeChoices,
+  useSuppressWindowToolbar,
+} from "@tearleads/windowing";
 import { TelemetryConsentSwitch } from "../../components/shared/TelemetryConsentSwitch";
+import { useLayoutChoice } from "../../navigation/useLayoutChoice";
 import { IconPackSettings } from "./IconPackSettings";
 import { StartScreenSettings } from "./StartScreenSettings";
 
 export function GeneralSettings() {
   useSuppressWindowToolbar(true);
+  const layout = useLayoutChoice();
 
   return (
     <>
@@ -12,6 +17,9 @@ export function GeneralSettings() {
         <legend>Privacy</legend>
         <TelemetryConsentSwitch />
       </fieldset>
+      {layout && (
+        <NavigationModeChoices {...layout} className="app-settings-choices" />
+      )}
       <StartScreenSettings />
       <IconPackSettings />
     </>
