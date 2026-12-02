@@ -13,7 +13,7 @@ function useEnsureReadyForDbName(params: {
   reuseWorker: boolean;
   runtimeRef: RefObject<SQLiteRuntime | null>;
   spawnRuntimeForDbName: (nextDbName: string) => void;
-  targetDbNameRef: RefObject<string>;
+  targetDbNameRef: RefObject<string | null>;
   tearleads: Tearleads;
 }) {
   const {
@@ -44,7 +44,8 @@ function useEnsureReadyForDbName(params: {
         clearCurrentRuntime("idle");
       }
       if (
-        currentDbNameRef.current === nextDbName &&
+        (currentDbNameRef.current === nextDbName ||
+          currentDbNameRef.current === null) &&
         tearleads.database.status === "error"
       ) {
         clearCurrentRuntime("idle");
@@ -83,7 +84,7 @@ export function useSQLiteRuntimeControls(params: {
   reuseWorker: boolean;
   runtimeRef: RefObject<SQLiteRuntime | null>;
   spawnRuntimeForDbName: (nextDbName: string) => void;
-  targetDbNameRef: RefObject<string>;
+  targetDbNameRef: RefObject<string | null>;
   tearleads: Tearleads;
 }) {
   const {
@@ -109,13 +110,12 @@ export function useSQLiteRuntimeControls(params: {
   });
 
   const spawnRuntime = useCallback(() => {
-    spawnRuntimeForDbName(targetDbNameRef.current);
+    const dbName = targetDbNameRef.current;
+    if (!dbName) {
+      return;
+    }
+    spawnRuntimeForDbName(dbName);
   }, [spawnRuntimeForDbName, targetDbNameRef]);
-
-  const ensureReady = useCallback(
-    () => ensureReadyForDbName(targetDbNameRef.current),
-    [ensureReadyForDbName, targetDbNameRef],
-  );
 
   const ensureIdentityReady = useCallback(
     (signingFingerprint: string) =>
@@ -168,7 +168,6 @@ export function useSQLiteRuntimeControls(params: {
     clearWorker,
     clearWorkerForIdentitySwitch,
     ensureIdentityReady,
-    ensureReady,
     killWorker,
     purgeIdentityDatabase,
     purgeWorker,

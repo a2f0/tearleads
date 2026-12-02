@@ -16,12 +16,14 @@ const DB_B = "identity-b";
 
 interface LifecycleHarness {
   boot: (dbName: string) => void;
+  clearTarget: () => void;
   crashes: Error[];
   dispose: () => void;
   invalidateBoot: () => void;
   logged: Array<[string | Error, unknown]>;
   readyRuntimeIds: string[];
   releaseRuntime: () => void;
+  targetClearedCount: () => number;
   tearleads: Tearleads;
 }
 
@@ -47,10 +49,11 @@ function createLifecycleHarness(params: {
   const bootGenerationRef = { current: 0 };
   const bootingRef = { current: false };
   const currentDbNameRef: { current: string | null } = { current: null };
-  const targetDbNameRef = { current: DB_A };
+  const targetDbNameRef: { current: string | null } = { current: DB_A };
   const readyRuntimeIds: string[] = [];
   const logged: Array<[string | Error, unknown]> = [];
   const crashes: Error[] = [];
+  let clearedTargets = 0;
   const unsubscribe = tearleads.database.subscribe(() => {
     const snapshot = tearleads.database.snapshot;
     if (snapshot.status === "ready" && snapshot.id) {
@@ -77,6 +80,9 @@ function createLifecycleHarness(params: {
       },
       onTransientBootFailure: params.onTransientBootFailure ?? (() => false),
       onUnreadableDatabase: params.onUnreadableDatabase ?? (() => {}),
+      onTargetCleared() {
+        clearedTargets += 1;
+      },
       persistence: params.persistence ?? "memory",
       resolveCipherKey: async () => "cipher-key",
       reuseWorker: true,
@@ -88,6 +94,9 @@ function createLifecycleHarness(params: {
 
   const harness = {
     boot,
+    clearTarget: () => {
+      targetDbNameRef.current = null;
+    },
     crashes,
     dispose: () => {
       unsubscribe();
@@ -105,6 +114,7 @@ function createLifecycleHarness(params: {
       runtimeRef.current?.terminateNow();
       runtimeRef.current = null;
     },
+    targetClearedCount: () => clearedTargets,
     tearleads,
   };
   harnesses.push(harness);
@@ -288,4 +298,25 @@ test("an invalidated boot cannot settle over a newer reusable connection", async
     renewCount: 1,
     terminateCount: 0,
   });
+});
+
+test("clearing the target mid-boot discards the obsolete database without rebooting", async () => {
+  const runtimeFactory = createReusableSQLiteRuntimeFactory({
+    deferFirstInit: true,
+  });
+  const harness = createLifecycleHarness({
+    createSQLiteRuntime: runtimeFactory.createSQLiteRuntime,
+  });
+
+  harness.boot(DB_A);
+  harness.clearTarget();
+  runtimeFactory.releaseFirstInit();
+
+  await waitFor(() => {
+    expect(harness.targetClearedCount()).toBe(1);
+  });
+
+  expect(harness.tearleads.database.status).toBe("idle");
+  expect(harness.readyRuntimeIds).toEqual([]);
+  expect(runtimeFactory.getStats().initializedDbNames).toEqual([DB_A]);
 });

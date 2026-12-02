@@ -49,7 +49,6 @@ export interface DatabaseContextValue {
    */
   clearWorkerForIdentitySwitch: () => void;
   ensureIdentityReady: (signingFingerprint: string) => Promise<void>;
-  ensureReady: () => Promise<void>;
   killWorker: () => void;
   /**
    * Wipe the persisted database. Reusable hosts renew the connection afterward;
@@ -64,25 +63,29 @@ export interface DatabaseContextValue {
 }
 
 function useSQLiteRuntimeLifecycle(
-  dbName: string,
-  targetDbNameRef: RefObject<string>,
+  dbName: string | null,
+  targetDbNameRef: RefObject<string | null>,
   currentDbNameRef: RefObject<string | null>,
   runtimeRef: RefObject<SQLiteRuntime | null>,
+  clearCurrentRuntime: (nextStatus: SQLiteRuntimeStatus) => void,
   destroyCurrentRuntime: (nextStatus: SQLiteRuntimeStatus) => void,
   log: (message: string) => void,
   reuseWorker: boolean,
 ) {
   useEffect(() => {
     targetDbNameRef.current = dbName;
-    if (
-      !canReuseSQLiteRuntime(reuseWorker, runtimeRef.current) &&
-      currentDbNameRef.current &&
-      currentDbNameRef.current !== dbName
-    ) {
-      logSQLiteRuntimeReuseUnavailable(reuseWorker, runtimeRef.current, log);
-      destroyCurrentRuntime("idle");
+    if (currentDbNameRef.current && currentDbNameRef.current !== dbName) {
+      if (dbName === null) {
+        clearCurrentRuntime("idle");
+        return;
+      }
+      if (!canReuseSQLiteRuntime(reuseWorker, runtimeRef.current)) {
+        logSQLiteRuntimeReuseUnavailable(reuseWorker, runtimeRef.current, log);
+        destroyCurrentRuntime("idle");
+      }
     }
   }, [
+    clearCurrentRuntime,
     currentDbNameRef,
     dbName,
     destroyCurrentRuntime,
@@ -110,12 +113,13 @@ interface SpawnSQLiteRuntimeParams {
   onUnreadableDatabase: (dbName: string, cause: unknown) => void;
   onTransientBootFailure: (dbName: string) => boolean;
   onBootSucceeded: (dbName: string) => void;
+  onTargetCleared: () => void;
   onWaitingForAnotherTab: (waiting: boolean) => void;
   persistence: DatabasePersistenceMode;
   resolveCipherKey: ResolveSqliteCipherKey;
   reuseWorker: boolean;
   runtimeRef: RefObject<SQLiteRuntime | null>;
-  targetDbNameRef: RefObject<string>;
+  targetDbNameRef: RefObject<string | null>;
   tearleads: Tearleads;
 }
 
@@ -132,6 +136,7 @@ function useSpawnSQLiteRuntime(params: SpawnSQLiteRuntimeParams) {
     onUnreadableDatabase,
     onTransientBootFailure,
     onBootSucceeded,
+    onTargetCleared,
     onWaitingForAnotherTab,
     persistence,
     resolveCipherKey,
@@ -155,6 +160,7 @@ function useSpawnSQLiteRuntime(params: SpawnSQLiteRuntimeParams) {
         onUnreadableDatabase,
         onTransientBootFailure,
         onBootSucceeded,
+        onTargetCleared,
         onWaitingForAnotherTab,
         persistence,
         resolveCipherKey,
@@ -175,6 +181,7 @@ function useSpawnSQLiteRuntime(params: SpawnSQLiteRuntimeParams) {
       onUnreadableDatabase,
       onTransientBootFailure,
       onBootSucceeded,
+      onTargetCleared,
       onWaitingForAnotherTab,
       persistence,
       resolveCipherKey,
@@ -309,20 +316,20 @@ function useSQLiteRuntimeRecovery(params: {
   );
 }
 
-function useSQLiteRuntimeRefs(dbName: string) {
+function useSQLiteRuntimeRefs(dbName: string | null) {
   return {
     bootGenerationRef: useRef(0),
     bootingRef: useRef(false),
     currentDbNameRef: useRef<string | null>(null),
     runtimeOperationRef: useRef<SQLiteRuntimeOperation | null>(null),
     runtimeRef: useRef<SQLiteRuntime | null>(null),
-    targetDbNameRef: useRef(dbName),
+    targetDbNameRef: useRef<string | null>(dbName),
   };
 }
 
 export function useManagedSQLiteRuntime(
   createSQLiteRuntime: () => SQLiteRuntime,
-  dbName: string,
+  dbName: string | null,
   persistencePolicy: StoragePersistencePolicy,
   resolveCipherKey: ResolveSqliteCipherKey,
   log: (message: string) => void,
@@ -354,12 +361,16 @@ export function useManagedSQLiteRuntime(
     purgeCurrentRuntime,
     spawnRuntimeForDbName: spawnRuntimeRef,
   });
+  const onTargetCleared = useCallback(() => {
+    clearCurrentRuntime("idle");
+  }, [clearCurrentRuntime]);
   const spawnRuntimeForDbName = useSpawnSQLiteRuntimeForDbName({
     ...recovery,
     ...refs,
     createSQLiteRuntime,
     log,
     logError,
+    onTargetCleared,
     onWaitingForAnotherTab: setWaitingForAnotherTab,
     persistence: persistencePolicy.databasePersistence,
     resolveCipherKey,
@@ -385,6 +396,7 @@ export function useManagedSQLiteRuntime(
     refs.targetDbNameRef,
     refs.currentDbNameRef,
     refs.runtimeRef,
+    clearCurrentRuntime,
     destroyCurrentRuntime,
     log,
     reuseWorker,

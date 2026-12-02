@@ -89,7 +89,10 @@ function readinessOutcome(input: {
   if (input.status === "ready" && input.client && sameTarget) {
     return "ready";
   }
-  if (input.status === "error" && sameTarget) {
+  if (
+    input.status === "error" &&
+    (sameTarget || input.currentDbName === null)
+  ) {
     return new Error("SQLite database failed to initialize.");
   }
   return "pending";

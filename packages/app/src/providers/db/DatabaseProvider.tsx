@@ -11,10 +11,7 @@ import { useLog } from "../logging/LogProvider";
 import { useTearleads } from "../sdk/TearleadsProvider";
 import { useTearleadsStoreSnapshot } from "../sdk/useTearleadsSubscription";
 import { createSqliteCipherKeyResolver } from "./sqliteCipherKey";
-import {
-  sqliteDbNameForNamespace,
-  sqliteDbNameForSigningFingerprint,
-} from "./sqliteDbName";
+import { sqliteDbNameForSigningFingerprint } from "./sqliteDbName";
 import {
   type DatabaseContextValue,
   useManagedSQLiteRuntime,
@@ -26,7 +23,6 @@ const DatabaseContext = createContext<DatabaseContextValue | null>(null);
 export function DatabaseProvider({ children }: PropsWithChildren) {
   const {
     createSQLiteRuntime = createDefaultSQLiteRuntime,
-    localIdentityNamespace,
     reuseDatabaseWorker = false,
     storagePersistence,
   } = useAppHostConfig();
@@ -39,12 +35,9 @@ export function DatabaseProvider({ children }: PropsWithChildren) {
     () => createSqliteCipherKeyResolver(createLocalKeyring),
     [createLocalKeyring],
   );
-  const dbName = sqliteDbNameForNamespace(
-    localIdentityNamespace ?? "tearleads.app",
-  );
   const activeDbName = identity.signingFingerprint
     ? sqliteDbNameForSigningFingerprint(identity.signingFingerprint)
-    : dbName;
+    : null;
 
   const value = useManagedSQLiteRuntime(
     createSQLiteRuntime,
