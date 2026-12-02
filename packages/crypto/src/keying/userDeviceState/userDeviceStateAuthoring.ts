@@ -1,6 +1,6 @@
 import { base64ToBytes, bytesToBase64 } from "@tearleads/encoding";
 import { toFingerprint } from "../../primitives/fingerprint";
-import { throwVerification } from "../core/shared";
+import { compareCanonicalStrings, throwVerification } from "../core/shared";
 import { openUserDeviceLabel, sealUserDeviceLabel } from "./userDeviceLabel";
 import { signUserDeviceState } from "./userDeviceState";
 import {
@@ -21,7 +21,10 @@ import {
   computeUserKeyEnvelopesHash,
   wrapUserKeyEpochSecret,
 } from "./userKeyEnvelopes";
-import { deriveUserEncryptionKeyPair } from "./userKeyEpoch";
+import {
+  computeUserEncryptionKeyFingerprint,
+  deriveUserEncryptionKeyPair,
+} from "./userKeyEpoch";
 import { computeSealedUserKeyringHash, sealUserKeyring } from "./userKeyring";
 
 /** A device to add: its public keys and an optional display name. */
@@ -73,7 +76,11 @@ function requireSecret(
   return secret;
 }
 
-/** A kept device's label: reused within a key epoch, re-sealed across one. */
+/**
+ * A kept device's label: reused within a key epoch, re-sealed across one. Any
+ * active device may write any label, so one that does not open is dropped, not
+ * allowed to stop the rotation that removes whoever wrote it.
+ */
 async function carryLabel(input: {
   readonly device: UserDeviceEntry;
   readonly head: UnsignedUserDeviceState;
@@ -83,17 +90,20 @@ async function carryLabel(input: {
   if (device.encryptedLabel === null || head.keyEpoch === secrets.length) {
     return device.encryptedLabel;
   }
-  return sealUserDeviceLabel({
-    secret: requireSecret(secrets, secrets.length),
+  const label = await openUserDeviceLabel({
+    secret: requireSecret(secrets, head.keyEpoch),
     userId: head.userId,
     deviceId: device.deviceId,
-    label: await openUserDeviceLabel({
-      secret: requireSecret(secrets, head.keyEpoch),
-      userId: head.userId,
-      deviceId: device.deviceId,
-      encryptedLabel: device.encryptedLabel,
-    }),
-  });
+    encryptedLabel: device.encryptedLabel,
+  }).catch(() => null);
+  return label === null
+    ? null
+    : sealUserDeviceLabel({
+        secret: requireSecret(secrets, secrets.length),
+        userId: head.userId,
+        deviceId: device.deviceId,
+        label,
+      });
 }
 
 function keptDevices(
@@ -202,6 +212,29 @@ async function signerFields(
 }
 
 /**
+ * The secrets must be the chain's own, in order. No verifier can see inside
+ * the keyring, so a wrong or reordered predecessor sealed here would verify
+ * and then fail whichever device later opened it.
+ */
+async function assertChainSecrets(
+  progress: UserDeviceChainProgress | null,
+  secrets: readonly Uint8Array[],
+): Promise<void> {
+  for (const epoch of progress?.keyEpochs ?? []) {
+    if (
+      (await computeUserEncryptionKeyFingerprint(
+        requireSecret(secrets, epoch.keyEpoch),
+      )) !== epoch.userEncryptionKeyFingerprint
+    ) {
+      throwVerification(
+        "hash_mismatch",
+        `secret of key epoch ${epoch.keyEpoch} is not the one the chain holds`,
+      );
+    }
+  }
+}
+
+/**
  * Builds, signs, and verifies the next state of a user's device chain: genesis
  * when `progress` is null, otherwise a pairing, a revocation, a rotation, or a
  * root recovery, depending on the devices added and removed and on whether
@@ -216,6 +249,7 @@ export async function authorUserDeviceState(
   const { identity, progress } = input;
   const secrets = input.keyEpochSecrets;
   const currentSecret = requireSecret(secrets, secrets.length || 1);
+  await assertChainSecrets(progress, secrets);
   const userEncryptionPublicKey =
     deriveUserEncryptionKeyPair(currentSecret).publicKey;
   const kept = keptDevices(progress, input.removeDeviceIds);
@@ -270,11 +304,15 @@ export async function authorUserDeviceState(
   const bundle: UserDeviceStateBundle = {
     link: {
       state,
-      addedDeviceKeys: input.addDevices.map((device) => ({
-        deviceId: device.deviceId,
-        signingPublicKey: bytesToBase64(device.signingPublicKey),
-        encapsulationPublicKey: bytesToBase64(device.encapsulationPublicKey),
-      })),
+      addedDeviceKeys: input.addDevices
+        .map((device) => ({
+          deviceId: device.deviceId,
+          signingPublicKey: bytesToBase64(device.signingPublicKey),
+          encapsulationPublicKey: bytesToBase64(device.encapsulationPublicKey),
+        }))
+        .sort((left, right) =>
+          compareCanonicalStrings(left.deviceId, right.deviceId),
+        ),
       userEncryptionPublicKey:
         progress?.head.keyEpoch === secrets.length
           ? null

@@ -1,4 +1,8 @@
-import { assertExactKeys, runVerifier } from "../core/shared";
+import {
+  assertExactKeys,
+  runVerifier,
+  throwVerification,
+} from "../core/shared";
 import type { KeyingVerificationResult } from "../core/verificationError";
 import { advanceUserDeviceChain } from "./userDeviceChain";
 import type {
@@ -8,8 +12,14 @@ import type {
   UserKeyEnvelope,
   UserRootIdentity,
 } from "./userDeviceStateTypes";
-import { assertUserKeyEnvelopesMatchState } from "./userKeyEnvelopes";
-import { assertSealedUserKeyringMatchesState } from "./userKeyring";
+import {
+  assertUserKeyEnvelopesMatchState,
+  unwrapUserKeyEpochSecret,
+} from "./userKeyEnvelopes";
+import {
+  assertSealedUserKeyringMatchesState,
+  openUserKeyring,
+} from "./userKeyring";
 
 export interface VerifiedUserDeviceStateBundle {
   readonly progress: UserDeviceChainProgress;
@@ -53,4 +63,42 @@ export function verifyUserDeviceStateBundle(input: {
       ),
     };
   });
+}
+
+/**
+ * Every key epoch's secret, oldest first, for one of the user's own devices
+ * (or, with a null `deviceId`, for the recovery key): the current epoch from
+ * the recipient's envelope and the earlier ones from the keyring. Each is
+ * proven to be the secret of the epoch the verified chain records, so a
+ * keyring another device sealed wrongly is refused here.
+ */
+export async function recoverUserKeyEpochSecrets(input: {
+  readonly verified: VerifiedUserDeviceStateBundle;
+  readonly deviceId: string | null;
+  readonly secretKey: Uint8Array;
+}): Promise<Uint8Array[]> {
+  const { keyEnvelopes, progress, sealedUserKeyring } = input.verified;
+  const currentSecret = await unwrapUserKeyEpochSecret({
+    state: progress.head,
+    keyEnvelopes,
+    deviceId: input.deviceId,
+    secretKey: input.secretKey,
+  });
+  const predecessors = sealedUserKeyring
+    ? await openUserKeyring({ keyring: sealedUserKeyring, currentSecret })
+    : [];
+  if (
+    predecessors.length !== progress.keyEpochs.length - 1 ||
+    predecessors.some(
+      (entry, index) =>
+        entry.userEncryptionKeyFingerprint !==
+        progress.keyEpochs[index]?.userEncryptionKeyFingerprint,
+    )
+  ) {
+    throwVerification(
+      "hash_mismatch",
+      "sealed user keyring does not hold the chain's earlier key epochs",
+    );
+  }
+  return [...predecessors.map((entry) => entry.secret), currentSecret];
 }

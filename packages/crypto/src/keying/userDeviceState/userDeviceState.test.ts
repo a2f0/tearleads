@@ -5,6 +5,7 @@ import {
   MAX_USER_KEY_EPOCH,
 } from "@tearleads/validators/util";
 import { generateUserDeviceKeys } from "../../identity/userDeviceKeys";
+import { toFingerprint } from "../../primitives/fingerprint";
 import { expectVerificationError } from "../core/verificationError.testFixtures";
 import { KeyingVerificationError } from "../index";
 import { advanceUserDeviceChain } from "./userDeviceChain";
@@ -409,6 +410,45 @@ test("a link carries exactly the keys its state introduces", async () => {
     "invalid_shape",
   );
   expectVerificationError(await advance({ extra: true }), "invalid_shape");
+  expectVerificationError(
+    await advance({
+      addedDeviceKeys: Array.from(
+        { length: MAX_USER_DEVICES + 1 },
+        () => phoneKeys,
+      ),
+    }),
+    "invalid_shape",
+  );
+
+  // A device cannot commit an encapsulation key that encapsulation rejects:
+  // the state signs the malformed key's fingerprint, and the key is refused.
+  const malformed = other.encapsulationKeyPair.publicKey.slice();
+  malformed.fill(0xff, 0, 2);
+  const state = scene.paired.bundle.link.state;
+  const malformedFingerprint = await toFingerprint(malformed);
+  const committed = await signUserDeviceState(
+    {
+      ...toUnsignedUserDeviceState(state),
+      devices: state.devices.map((device) =>
+        device.deviceId === phoneKeys.deviceId
+          ? {
+              ...device,
+              encapsulationKeyFingerprint: malformedFingerprint,
+            }
+          : device,
+      ),
+    },
+    scene.laptop.signingKeyPair.signingPrivateKey,
+  );
+  expectVerificationError(
+    await advance({
+      state: committed,
+      addedDeviceKeys: [
+        { ...phoneKeys, encapsulationPublicKey: bytesToBase64(malformed) },
+      ],
+    }),
+    "invalid_shape",
+  );
 
   // Genesis opens key epoch 1, so it must carry that key, and the right one.
   const genesisLink = scene.chain.bundles[0]?.link;

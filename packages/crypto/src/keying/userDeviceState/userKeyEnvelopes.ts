@@ -1,5 +1,8 @@
 import { base64ToBytes, bytesToBase64 } from "@tearleads/encoding";
-import { USER_KEY_EPOCH_SECRET_BYTES } from "@tearleads/validators/util";
+import {
+  MAX_USER_DEVICES,
+  USER_KEY_EPOCH_SECRET_BYTES,
+} from "@tearleads/validators/util";
 import { ML_KEM1024_CIPHERTEXT_BYTES } from "../../encapsulation/generateKeyPair";
 import { unwrapDek } from "../../encapsulation/unwrapDek";
 import { wrapDekForRecipients } from "../../encapsulation/wrapDek";
@@ -78,8 +81,11 @@ function envelopeOrderKey(envelope: UserKeyEnvelope): string {
 }
 
 export function normalizeUserKeyEnvelopes(value: unknown): UserKeyEnvelope[] {
-  if (!Array.isArray(value)) {
-    throwVerification("invalid_shape", "user key envelopes must be an array");
+  if (!Array.isArray(value) || value.length > MAX_USER_DEVICES + 1) {
+    throwVerification(
+      "invalid_shape",
+      `user key envelopes must be an array of at most ${MAX_USER_DEVICES} device envelopes and the recovery envelope`,
+    );
   }
   const envelopes = normalizeSortedUniqueArray(
     value,

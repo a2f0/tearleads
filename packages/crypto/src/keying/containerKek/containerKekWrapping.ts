@@ -2,6 +2,7 @@ import { base64ToBytes, bytesToBase64 } from "@tearleads/encoding";
 import {
   type EncapsulationKeyPair,
   generateKemKeyPair,
+  isMlKem1024PublicKey,
   ML_KEM1024_PUBLIC_KEY_BYTES,
   ML_KEM1024_SEED_BYTES,
 } from "../../encapsulation/generateKeyPair";
@@ -123,21 +124,11 @@ export function normalizeContainerKekWrappingPublicKey(
       "Container KEK public key must be canonical ML-KEM-1024",
     );
   }
-  // FIPS 203 section 7.2: each packed 12-bit coefficient precedes the
-  // final 32-byte public seed and must be less than q = 3329.
-  for (let offset = 0; offset < bytes.length - 32; offset += 3) {
-    const first = bytes[offset] ?? 0;
-    const middle = bytes[offset + 1] ?? 0;
-    const last = bytes[offset + 2] ?? 0;
-    if (
-      (first | ((middle & 15) << 8)) >= 3329 ||
-      ((middle >> 4) | (last << 4)) >= 3329
-    ) {
-      throwVerification(
-        "invalid_shape",
-        "Container KEK public key has invalid ML-KEM coefficients",
-      );
-    }
+  if (!isMlKem1024PublicKey(bytes)) {
+    throwVerification(
+      "invalid_shape",
+      "Container KEK public key has invalid ML-KEM coefficients",
+    );
   }
   return value;
 }

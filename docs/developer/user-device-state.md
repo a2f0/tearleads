@@ -68,7 +68,9 @@ A state names keys by fingerprint. Public keys travel beside it in a
 `UserDeviceStateLink`, which carries exactly what the state introduces: the
 keys of the devices it adds, and the user encryption public key when it opens a
 key epoch. A verifier refuses a link that omits one of these or repeats a key
-the chain already holds.
+the chain already holds. It also refuses an ML-KEM key that encapsulation would
+reject, since a signed fingerprint says which key a device published, not that
+the key is usable.
 
 Two more artifacts ride in a `UserDeviceStateBundle`. Only the user's own
 devices and the server need them:
@@ -141,13 +143,25 @@ signed stays verifiable. It no longer resolves for later states. Refusing a
 *new* submission from a removed device is the acceptor's job, because a removed
 device can still cite an old state.
 
+`recoverUserKeyEpochSecrets` is how one of the user's devices, or the recovery
+key, reads a verified bundle: it unwraps the current epoch, opens the keyring,
+and proves each recovered secret is the one the chain records for its epoch. No
+verifier can see inside a keyring, so this is where a keyring that another
+device sealed wrongly is refused.
+
 ## Authoring
 
 `authorUserDeviceState` builds the next state from the devices to add and
 remove and from every key epoch's secret, the last being the new state's.
-Appending a fresh secret rotates the epoch. It re-wraps the current epoch to
-every active device and the recovery key, seals the keyring, signs, and returns
-only a bundle the verifier accepts, so a refused request throws locally.
+Appending a fresh secret rotates the epoch. It checks the secrets against the
+chain's epochs, re-wraps the current epoch to every active device and the
+recovery key, seals the keyring, signs, and returns only a bundle the verifier
+accepts, so a refused request throws locally.
+
+Labels are the one part of a device entry any active device may rewrite. A
+rotation re-seals each kept label under the new epoch; a label that does not
+open is dropped to null, so a device that defaces labels cannot stop the
+rotation that removes it.
 
 ## Limits
 

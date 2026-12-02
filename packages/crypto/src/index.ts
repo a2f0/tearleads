@@ -349,6 +349,7 @@ export {
   principalPolicyMatchesReference,
   principalPolicyTransparencyLeaf,
   readKeyingCanonicalJson,
+  recoverUserKeyEpochSecrets,
   resolveContainerPathUserAccessLevel,
   resolveContainerStatePathUserAccessLevel,
   resolveHistoricalContainerPathUserAccessLevel,

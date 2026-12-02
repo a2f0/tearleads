@@ -1,7 +1,6 @@
 import { base64ToBytes } from "@tearleads/encoding";
-import { ML_KEM1024_PUBLIC_KEY_BYTES } from "../../encapsulation/generateKeyPair";
+import { MAX_USER_DEVICES } from "@tearleads/validators/util";
 import { toFingerprint } from "../../primitives/fingerprint";
-import { ML_DSA87_PUBLIC_KEY_BYTES } from "../../signing/generateKeyPair";
 import {
   assertExactKeys,
   normalizeSortedUniqueArray,
@@ -50,10 +49,13 @@ function normalizeLink(value: unknown): NormalizedLink {
     ["addedDeviceKeys", "state", "userEncryptionPublicKey"],
     "user device state link",
   );
-  if (!Array.isArray(record.addedDeviceKeys)) {
+  if (
+    !Array.isArray(record.addedDeviceKeys) ||
+    record.addedDeviceKeys.length > MAX_USER_DEVICES
+  ) {
     throwVerification(
       "invalid_shape",
-      "user device state link.addedDeviceKeys must be an array",
+      `user device state link.addedDeviceKeys must be an array of at most ${MAX_USER_DEVICES} devices`,
     );
   }
   return {
@@ -122,14 +124,14 @@ async function readAddedDevices(
       return {
         deviceId: device.deviceId,
         signingPublicKey: await readFingerprintedKey({
-          bytes: ML_DSA87_PUBLIC_KEY_BYTES,
+          suite: "ML-DSA-87",
           fingerprint: device.signingKeyFingerprint,
           label: "user device signing public key",
           value: keys?.signingPublicKey,
         }),
         signingKeyFingerprint: device.signingKeyFingerprint,
         encapsulationPublicKey: await readFingerprintedKey({
-          bytes: ML_KEM1024_PUBLIC_KEY_BYTES,
+          suite: "ML-KEM-1024",
           fingerprint: device.encapsulationKeyFingerprint,
           label: "user device encapsulation public key",
           value: keys?.encapsulationPublicKey,
@@ -162,7 +164,7 @@ async function readOpenedKeyEpoch(
   return {
     keyEpoch: state.keyEpoch,
     userEncryptionPublicKey: await readFingerprintedKey({
-      bytes: ML_KEM1024_PUBLIC_KEY_BYTES,
+      suite: "ML-KEM-1024",
       fingerprint: state.userEncryptionKeyFingerprint,
       label: "user encryption public key",
       value: userEncryptionPublicKey,
@@ -252,6 +254,8 @@ export function verifyUserDeviceChain(input: {
 }): Promise<KeyingVerificationResult<UserDeviceChainProgress>> {
   return runVerifier(async () => {
     let progress = input.progress ?? null;
+    // With no link to verify, nothing else ties saved progress to `identity`.
+    if (progress) await assertRootIdentity(input.identity, progress);
     for (const link of input.links) {
       progress = await advance({ identity: input.identity, progress, link });
     }

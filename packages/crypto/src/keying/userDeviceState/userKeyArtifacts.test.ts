@@ -2,17 +2,17 @@ import { expect, test } from "bun:test";
 import { base64ToBytes, bytesToBase64 } from "@tearleads/encoding";
 import {
   MAX_USER_DEVICE_LABEL_BYTES,
-  sealedUserKeyringBytes,
+  MAX_USER_DEVICES,
 } from "@tearleads/validators/util";
-import { hexToBytes } from "../../primitives/hex";
-import { encryptWithDek } from "../../primitives/symmetric";
-import { serializeKeyingCanonicalJson } from "../core/canonical";
 import { expectVerificationError } from "../core/verificationError.testFixtures";
 import { KeyingVerificationError } from "../index";
+import { advanceUserDeviceChain } from "./userDeviceChain";
 import { openUserDeviceLabel, sealUserDeviceLabel } from "./userDeviceLabel";
+import { signUserDeviceState } from "./userDeviceState";
 import {
-  createUserDevices,
-  UserDeviceChainFixture,
+  createRotatedUserDeviceChain,
+  flipLastBase64Byte,
+  refusalCodeOf,
 } from "./userDeviceState.testFixtures";
 import { verifyUserDeviceStateBundle } from "./userDeviceStateBundle";
 import {
@@ -22,43 +22,11 @@ import {
   wrapUserKeyEpochSecret,
 } from "./userKeyEnvelopes";
 import {
-  computeUserEncryptionKeyFingerprint,
   createUserKeyEpochSecret,
   deriveUserDeviceLabelKey,
   deriveUserEncryptionKeyPair,
   deriveUserKeyringSealKey,
 } from "./userKeyEpoch";
-import {
-  assertSealedUserKeyringMatchesState,
-  computeSealedUserKeyringHash,
-  normalizeSealedUserKeyring,
-  openUserKeyring,
-  sealUserKeyring,
-} from "./userKeyring";
-
-async function codeOf(promise: Promise<unknown>): Promise<string> {
-  const error = await promise.then(
-    () => null,
-    (cause: unknown) => cause,
-  );
-  if (error instanceof KeyingVerificationError) return error.code;
-  return error === null ? "accepted" : "other";
-}
-
-function flipLastByte(value: string): string {
-  const bytes = base64ToBytes(value);
-  bytes[bytes.length - 1] = (bytes.at(-1) ?? 0) ^ 1;
-  return bytesToBase64(bytes);
-}
-
-async function rotatedChain() {
-  const [laptop, phone] = createUserDevices(2);
-  if (!laptop || !phone) throw new Error("missing device");
-  const chain = await UserDeviceChainFixture.start(laptop, phone);
-  const previous = chain.verified;
-  const rotated = await chain.apply({ rotate: true, signer: laptop });
-  return { chain, laptop, phone, previous, rotated };
-}
 
 test("one key epoch secret derives independent keys", () => {
   const secret = createUserKeyEpochSecret();
@@ -79,7 +47,8 @@ test("one key epoch secret derives independent keys", () => {
 });
 
 test("envelopes wrap the epoch to each device and the recovery key", async () => {
-  const { chain, laptop, phone, rotated } = await rotatedChain();
+  const { chain, laptop, phone, rotated } =
+    await createRotatedUserDeviceChain();
   const { head } = rotated.progress;
   const envelopes = rotated.keyEnvelopes;
 
@@ -96,7 +65,7 @@ test("envelopes wrap the epoch to each device and the recovery key", async () =>
     deviceId: string | null = laptop.deviceId,
     secretKey = laptop.encapsulationKeyPair.secretKey,
   ) =>
-    codeOf(
+    refusalCodeOf(
       unwrapUserKeyEpochSecret({
         state: head,
         keyEnvelopes,
@@ -112,7 +81,7 @@ test("envelopes wrap the epoch to each device and the recovery key", async () =>
     await unwrap(
       envelopes.map((envelope, index) =>
         index === 0
-          ? { ...envelope, wrappedKey: flipLastByte(envelope.wrappedKey) }
+          ? { ...envelope, wrappedKey: flipLastBase64Byte(envelope.wrappedKey) }
           : envelope,
       ),
     ),
@@ -131,7 +100,7 @@ test("envelopes wrap the epoch to each device and the recovery key", async () =>
 });
 
 test("an envelope set is refused unless it is exactly canonical", async () => {
-  const { rotated } = await rotatedChain();
+  const { rotated } = await createRotatedUserDeviceChain();
   const [first, second, recovery] = rotated.keyEnvelopes;
   if (!first || !second || !recovery) throw new Error("missing envelope");
   const refusal = (value: unknown) => {
@@ -162,10 +131,13 @@ test("an envelope set is refused unless it is exactly canonical", async () => {
     refusal([{ ...first, wrappedKey: first.kemCipherText }, recovery]),
   ).toBe("invalid_shape");
   expect(refusal([{ ...first, extra: 1 }, recovery])).toBe("invalid_shape");
+  expect(
+    refusal(Array.from({ length: MAX_USER_DEVICES + 2 }, () => recovery)),
+  ).toBe("invalid_shape");
 });
 
 test("a bundle's envelopes must cover exactly the active devices", async () => {
-  const { chain, previous, rotated } = await rotatedChain();
+  const { chain, previous, rotated } = await createRotatedUserDeviceChain();
   const verify = (change: object) =>
     verifyUserDeviceStateBundle({
       identity: chain.identity,
@@ -193,7 +165,7 @@ test("a bundle's envelopes must cover exactly the active devices", async () => {
     keyEnvelopesHash: await computeUserKeyEnvelopesHash(partial),
   };
   expect(
-    await codeOf(
+    await refusalCodeOf(
       unwrapUserKeyEpochSecret({
         state: forged,
         keyEnvelopes: partial,
@@ -216,7 +188,7 @@ test("a bundle's envelopes must cover exactly the active devices", async () => {
     rootRecoveryPublicKey: chain.identity.rootRecoveryPublicKey,
   });
   expect(
-    await codeOf(
+    await refusalCodeOf(
       unwrapUserKeyEpochSecret({
         state: {
           ...head,
@@ -230,132 +202,9 @@ test("a bundle's envelopes must cover exactly the active devices", async () => {
   ).toBe("hash_mismatch");
 });
 
-test("the keyring seals every predecessor epoch at an exact length", async () => {
-  const userId = crypto.randomUUID();
-  const secrets = Array.from({ length: 4 }, createUserKeyEpochSecret);
-  const currentSecret = secrets[3] ?? new Uint8Array();
-  const predecessorSecrets = secrets.slice(0, 3);
-  const keyring = await sealUserKeyring({
-    userId,
-    currentSecret,
-    predecessorSecrets,
-  });
-
-  expect(keyring.keyEpoch).toBe(4);
-  expect(base64ToBytes(keyring.sealed).byteLength).toBe(
-    sealedUserKeyringBytes(4),
-  );
-  const entries = await openUserKeyring({ keyring, currentSecret });
-  expect(entries.map((entry) => entry.keyEpoch)).toEqual([1, 2, 3]);
-  expect(entries.map((entry) => entry.secret)).toEqual(predecessorSecrets);
-  expect(entries[1]?.userEncryptionKeyFingerprint).toBe(
-    await computeUserEncryptionKeyFingerprint(secrets[1] ?? new Uint8Array()),
-  );
-
-  const open = (value: unknown, secret = currentSecret) =>
-    codeOf(openUserKeyring({ keyring: value, currentSecret: secret }));
-  expect(await open(keyring, secrets[0])).toBe("object_mismatch");
-  // The associated data binds the user and the key epoch.
-  expect(await open({ ...keyring, userId: crypto.randomUUID() })).toBe(
-    "hash_mismatch",
-  );
-  expect(await open({ ...keyring, sealed: flipLastByte(keyring.sealed) })).toBe(
-    "hash_mismatch",
-  );
-  // A keyring claiming another epoch has the wrong length for it.
-  expect(await open({ ...keyring, keyEpoch: 3 })).toBe("invalid_shape");
-  expect(await open({ ...keyring, keyEpoch: 1 })).toBe("invalid_shape");
-  expect(await open({ ...keyring, sealingSuite: "v2" })).toBe("invalid_domain");
-  expect(await open({ ...keyring, extra: 1 })).toBe("invalid_shape");
-  expect(await computeSealedUserKeyringHash(keyring)).not.toBe(
-    await computeSealedUserKeyringHash({
-      ...normalizeSealedUserKeyring(keyring),
-      iv: bytesToBase64(new Uint8Array(12)),
-    }),
-  );
-
-  expect(
-    await codeOf(
-      sealUserKeyring({
-        userId,
-        currentSecret,
-        predecessorSecrets: [...predecessorSecrets.slice(0, 2), currentSecret],
-      }),
-    ),
-  ).toBe("key_epoch_reuse");
-});
-
-test("a bundle's keyring is the one its state signs", async () => {
-  const { chain, previous, rotated } = await rotatedChain();
-  const keyring = rotated.sealedUserKeyring;
-  if (!keyring) throw new Error("missing keyring");
-  const resealed = await sealUserKeyring({
-    userId: chain.identity.userId,
-    currentSecret: chain.secrets[1] ?? new Uint8Array(),
-    predecessorSecrets: chain.secrets.slice(0, 1),
-  });
-
-  // Same contents, sealed again under a fresh IV: not what the state signed.
-  expectVerificationError(
-    await verifyUserDeviceStateBundle({
-      identity: chain.identity,
-      progress: previous,
-      bundle: { ...rotated.bundle, sealedUserKeyring: resealed },
-    }),
-    "hash_mismatch",
-  );
-  // A keyring the state signs, but sealed for another user or key epoch.
-  const { head } = rotated.progress;
-  for (const foreign of [
-    await sealUserKeyring({
-      userId: crypto.randomUUID(),
-      currentSecret: chain.secrets[1] ?? new Uint8Array(),
-      predecessorSecrets: chain.secrets.slice(0, 1),
-    }),
-    await sealUserKeyring({
-      userId: chain.identity.userId,
-      currentSecret: createUserKeyEpochSecret(),
-      predecessorSecrets: chain.secrets.slice(0, 1),
-    }),
-    await sealUserKeyring({
-      userId: chain.identity.userId,
-      currentSecret: chain.secrets[1] ?? new Uint8Array(),
-      predecessorSecrets: [
-        createUserKeyEpochSecret(),
-        ...chain.secrets.slice(0, 1),
-      ],
-    }),
-  ]) {
-    expect(
-      await codeOf(
-        assertSealedUserKeyringMatchesState(
-          {
-            ...head,
-            sealedUserKeyringHash: await computeSealedUserKeyringHash(foreign),
-          },
-          foreign,
-        ),
-      ),
-    ).toBe("object_mismatch");
-  }
-  expect(await codeOf(assertSealedUserKeyringMatchesState(head, keyring))).toBe(
-    "accepted",
-  );
-  // A keyring for genesis, which commits to none.
-  const genesis = chain.bundles[0];
-  if (!genesis) throw new Error("missing genesis");
-  expectVerificationError(
-    await verifyUserDeviceStateBundle({
-      identity: chain.identity,
-      progress: null,
-      bundle: { ...genesis, sealedUserKeyring: keyring },
-    }),
-    "missing_dependency",
-  );
-});
-
 test("a rotation re-seals device labels under the new key epoch", async () => {
-  const { chain, laptop, previous, rotated } = await rotatedChain();
+  const { chain, laptop, previous, rotated } =
+    await createRotatedUserDeviceChain();
   const labelOf = (progress: typeof previous) =>
     progress.head.devices.find((device) => device.deviceId === laptop.deviceId)
       ?.encryptedLabel ?? "";
@@ -376,15 +225,20 @@ test("a rotation re-seals device labels under the new key epoch", async () => {
   expect(await open(labelOf(previous), 1)).toBe(label);
   expect(await open(labelOf(rotated.progress), 2)).toBe(label);
   // The old epoch cannot read the new label, nor one device another's.
-  expect(await open(labelOf(rotated.progress), 1).catch(() => null)).toBeNull();
+  expect(await refusalCodeOf(open(labelOf(rotated.progress), 1))).toBe(
+    "hash_mismatch",
+  );
   expect(
-    await open(labelOf(rotated.progress), 2, crypto.randomUUID()).catch(
-      () => null,
+    await refusalCodeOf(
+      open(labelOf(rotated.progress), 2, crypto.randomUUID()),
     ),
-  ).toBeNull();
+  ).toBe("hash_mismatch");
+  expect(await refusalCodeOf(open("not a sealed label", 2))).toBe(
+    "invalid_shape",
+  );
 
   const seal = (text: string) =>
-    codeOf(
+    refusalCodeOf(
       sealUserDeviceLabel({
         secret: chain.secrets[0] ?? new Uint8Array(),
         userId: chain.identity.userId,
@@ -399,56 +253,47 @@ test("a rotation re-seals device labels under the new key epoch", async () => {
   expect(await seal("")).toBe("invalid_shape");
 });
 
-test("a keyring entry must derive the user encryption key it names", async () => {
-  const userId = crypto.randomUUID();
-  const currentSecret = createUserKeyEpochSecret();
-  const predecessor = createUserKeyEpochSecret();
-  const honest = await sealUserKeyring({
-    userId,
-    currentSecret,
-    predecessorSecrets: [predecessor],
+test("a label that does not open cannot block removing its writer", async () => {
+  const { chain, laptop, phone, rotated } =
+    await createRotatedUserDeviceChain();
+  const { head } = rotated.progress;
+  // The phone, compromised, overwrites the laptop's label with bytes of a
+  // valid shape that open under no key.
+  const garbage = bytesToBase64(crypto.getRandomValues(new Uint8Array(40)));
+  const defaced = await signUserDeviceState(
+    {
+      ...head,
+      version: head.version + 1,
+      prevStateHash: rotated.progress.stateHashes.at(-1) ?? null,
+      devices: head.devices.map((device) =>
+        device.deviceId === laptop.deviceId
+          ? { ...device, encryptedLabel: garbage }
+          : device,
+      ),
+      signerDeviceId: phone.deviceId,
+      signerKeyFingerprint:
+        head.devices.find((device) => device.deviceId === phone.deviceId)
+          ?.signingKeyFingerprint ?? "",
+    },
+    phone.signingKeyPair.signingPrivateKey,
+  );
+  const accepted = await advanceUserDeviceChain({
+    identity: chain.identity,
+    progress: rotated.progress,
+    link: {
+      state: defaced,
+      addedDeviceKeys: [],
+      userEncryptionPublicKey: null,
+    },
   });
-  // What a dishonest device could seal: a well-formed keyring whose one entry
-  // names the real predecessor key but carries another secret.
-  const plaintext = new Uint8Array(8 + 64);
-  const view = new DataView(plaintext.buffer);
-  view.setUint32(0, 1);
-  view.setUint32(4, 1);
-  plaintext.set(
-    hexToBytes(await computeUserEncryptionKeyFingerprint(predecessor)),
-    8,
-  );
-  plaintext.set(createUserKeyEpochSecret(), 40);
-  const forged = await encryptWithDek(
-    plaintext,
-    deriveUserKeyringSealKey(currentSecret),
-    new TextEncoder().encode(
-      serializeKeyingCanonicalJson({
-        domain: "tearleads.user-keyring.aad",
-        payload: {
-          version: 1,
-          sealingSuite: honest.sealingSuite,
-          userId,
-          keyEpoch: 2,
-          userEncryptionKeyFingerprint: honest.userEncryptionKeyFingerprint,
-        },
-      }),
-    ),
-  );
+  if (!accepted.ok) throw accepted.error;
+  chain.progress = accepted.value;
 
-  expect(
-    await codeOf(
-      openUserKeyring({
-        keyring: {
-          ...honest,
-          iv: bytesToBase64(forged.iv),
-          sealed: bytesToBase64(forged.ciphertext),
-        },
-        currentSecret,
-      }),
-    ),
-  ).toBe("hash_mismatch");
-  expect(
-    await codeOf(openUserKeyring({ keyring: honest, currentSecret })),
-  ).toBe("accepted");
+  const revoked = await chain.apply({ remove: [phone], signer: laptop });
+  expect(revoked.progress.head.devices).toEqual([
+    expect.objectContaining({
+      deviceId: laptop.deviceId,
+      encryptedLabel: null,
+    }),
+  ]);
 });

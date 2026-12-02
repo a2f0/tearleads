@@ -1,3 +1,4 @@
+import { base64ToBytes, bytesToBase64 } from "@tearleads/encoding";
 import {
   createIdentitySeedPhrase,
   generateIdentityKeyPairsFromSeedPhrase,
@@ -6,6 +7,7 @@ import {
   generateUserDeviceKeys,
   type UserDeviceKeys,
 } from "../../identity/userDeviceKeys";
+import { KeyingVerificationError } from "../core/verificationError";
 import {
   type AuthoredUserDeviceState,
   authorUserDeviceState,
@@ -54,6 +56,8 @@ export class UserDeviceChainFixture {
   readonly secrets: Uint8Array[] = [createUserKeyEpochSecret()];
   readonly bundles: UserDeviceStateBundle[] = [];
   progress: UserDeviceChainProgress | null = null;
+  /** Whether the first device each state adds gets a display name. */
+  labels = true;
   #clock = Date.UTC(2026, 0, 1);
 
   static async start(
@@ -103,7 +107,10 @@ export class UserDeviceChainFixture {
         deviceId: device.deviceId,
         signingPublicKey: device.signingKeyPair.signingPublicKey,
         encapsulationPublicKey: device.encapsulationKeyPair.publicKey,
-        label: index === 0 ? `device ${device.deviceId.slice(0, 8)}` : null,
+        label:
+          this.labels && index === 0
+            ? `device ${device.deviceId.slice(0, 8)}`
+            : null,
       })),
       removeDeviceIds: (change.remove ?? []).map((device) => device.deviceId),
       keyEpochSecrets,
@@ -127,4 +134,32 @@ export class UserDeviceChainFixture {
 
 export function createUserDevices(count: number): UserDeviceKeys[] {
   return Array.from({ length: count }, generateUserDeviceKeys);
+}
+
+/** The refusal code of a rejected promise, `accepted`, or `other`. */
+export async function refusalCodeOf(
+  promise: Promise<unknown>,
+): Promise<string> {
+  const error = await promise.then(
+    () => null,
+    (cause: unknown) => cause,
+  );
+  if (error instanceof KeyingVerificationError) return error.code;
+  return error === null ? "accepted" : "other";
+}
+
+export function flipLastBase64Byte(value: string): string {
+  const bytes = base64ToBytes(value);
+  bytes[bytes.length - 1] = (bytes.at(-1) ?? 0) ^ 1;
+  return bytesToBase64(bytes);
+}
+
+/** Two devices from genesis, then a rotation the laptop signed. */
+export async function createRotatedUserDeviceChain() {
+  const [laptop, phone] = createUserDevices(2);
+  if (!laptop || !phone) throw new Error("missing device");
+  const chain = await UserDeviceChainFixture.start(laptop, phone);
+  const previous = chain.verified;
+  const rotated = await chain.apply({ rotate: true, signer: laptop });
+  return { chain, laptop, phone, previous, rotated };
 }

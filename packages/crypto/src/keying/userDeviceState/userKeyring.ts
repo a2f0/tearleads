@@ -25,7 +25,11 @@ import {
   readPositiveInteger,
   throwVerification,
 } from "../core/shared";
-import { readFixedBase64, readUuid } from "./userDeviceStateFields";
+import {
+  readFixedBase64,
+  readSizedBase64,
+  readUuid,
+} from "./userDeviceStateFields";
 import {
   type SealedUserKeyring,
   type UnsignedUserDeviceState,
@@ -112,7 +116,7 @@ export function normalizeSealedUserKeyring(value: unknown): SealedUserKeyring {
       LABEL,
     ),
     iv: readFixedBase64(record, "iv", LABEL, AES_GCM_IV_BYTES),
-    sealed: readFixedBase64(
+    sealed: readSizedBase64(
       record,
       "sealed",
       LABEL,
@@ -276,6 +280,7 @@ export async function openUserKeyring(input: {
     );
   }
   const entries: UserKeyringEntry[] = [];
+  const seen = new Set([keyring.userEncryptionKeyFingerprint]);
   for (let index = 0; index < keyring.keyEpoch - 1; index += 1) {
     const offset =
       SEALED_USER_KEYRING_HEADER_BYTES +
@@ -293,6 +298,13 @@ export async function openUserKeyring(input: {
         `user keyring entry ${index} does not derive the key it names`,
       );
     }
+    if (seen.has(userEncryptionKeyFingerprint)) {
+      throwVerification(
+        "key_epoch_reuse",
+        `user keyring entry ${index} repeats a key epoch`,
+      );
+    }
+    seen.add(userEncryptionKeyFingerprint);
     entries.push({ keyEpoch: index + 1, userEncryptionKeyFingerprint, secret });
   }
   return entries;

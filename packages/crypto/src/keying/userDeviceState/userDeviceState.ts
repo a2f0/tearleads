@@ -1,9 +1,7 @@
-import { base64ToBytes, bytesToBase64 } from "@tearleads/encoding";
+import { bytesToBase64 } from "@tearleads/encoding";
 import {
-  MAX_USER_DEVICE_LABEL_BYTES,
   MAX_USER_DEVICES,
   MAX_USER_KEY_EPOCH,
-  SEALED_USER_DEVICE_LABEL_OVERHEAD_BYTES,
 } from "@tearleads/validators/util";
 import { toFingerprint } from "../../primitives/fingerprint";
 import { sign } from "../../signing/sign";
@@ -24,6 +22,7 @@ import {
   readString,
   throwVerification,
 } from "../core/shared";
+import { readSealedUserDeviceLabel } from "./userDeviceLabel";
 import { readUuid } from "./userDeviceStateFields";
 import {
   type SignedUserDeviceState,
@@ -54,34 +53,7 @@ const UNSIGNED_KEYS = [
 
 function readEncryptedLabel(value: unknown, label: string): string | null {
   if (value === null) return null;
-  const maxBytes =
-    SEALED_USER_DEVICE_LABEL_OVERHEAD_BYTES + MAX_USER_DEVICE_LABEL_BYTES;
-  if (typeof value !== "string" || value.length > Math.ceil(maxBytes / 3) * 4) {
-    throwVerification(
-      "invalid_shape",
-      `${label}.encryptedLabel must be null or a bounded string`,
-    );
-  }
-  let bytes: Uint8Array;
-  try {
-    bytes = base64ToBytes(value);
-  } catch {
-    throwVerification(
-      "invalid_shape",
-      `${label}.encryptedLabel must be base64`,
-    );
-  }
-  if (
-    bytesToBase64(bytes) !== value ||
-    bytes.byteLength <= SEALED_USER_DEVICE_LABEL_OVERHEAD_BYTES ||
-    bytes.byteLength > maxBytes
-  ) {
-    throwVerification(
-      "invalid_shape",
-      `${label}.encryptedLabel must be a canonical sealed label`,
-    );
-  }
-  return value;
+  return readSealedUserDeviceLabel(value, `${label}.encryptedLabel`).base64;
 }
 
 function normalizeUserDeviceEntry(value: unknown): UserDeviceEntry {

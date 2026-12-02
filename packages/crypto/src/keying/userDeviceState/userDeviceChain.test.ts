@@ -260,6 +260,22 @@ test("a chain is verified only against the root identity it belongs to", async (
     await verifyUserDeviceChain({ identity: chain.identity, links: [] }),
     "missing_dependency",
   );
+  // Saved progress is held to the identity too, with or without new links.
+  expectVerificationError(
+    await verifyUserDeviceChain({
+      identity: other,
+      progress: chain.verified,
+      links: [],
+    }),
+    "object_mismatch",
+  );
+  expect(
+    await verifyUserDeviceChain({
+      identity: chain.identity,
+      progress: chain.verified,
+      links: [],
+    }),
+  ).toEqual({ ok: true, value: chain.verified });
 });
 
 test("a local checkpoint refuses a rolled-back or forked chain", async () => {

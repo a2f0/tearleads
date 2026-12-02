@@ -1,5 +1,8 @@
 import { base64ToBytes, bytesToBase64 } from "@tearleads/encoding";
-import { MAX_USER_DEVICE_LABEL_BYTES } from "@tearleads/validators/util";
+import {
+  MAX_USER_DEVICE_LABEL_BYTES,
+  SEALED_USER_DEVICE_LABEL_OVERHEAD_BYTES,
+} from "@tearleads/validators/util";
 import {
   AES_GCM_IV_BYTES,
   decryptWithDek,
@@ -21,6 +24,39 @@ function additionalData(input: {
       payload: { version: 1, userId: input.userId, deviceId: input.deviceId },
     }),
   );
+}
+
+const MAX_SEALED_BYTES =
+  SEALED_USER_DEVICE_LABEL_OVERHEAD_BYTES + MAX_USER_DEVICE_LABEL_BYTES;
+
+/** A sealed label is canonical base64 of an IV, 1 to 128 bytes, and a tag. */
+export function readSealedUserDeviceLabel(
+  value: unknown,
+  label: string,
+): { readonly base64: string; readonly bytes: Uint8Array } {
+  if (
+    typeof value !== "string" ||
+    value.length > Math.ceil(MAX_SEALED_BYTES / 3) * 4
+  ) {
+    throwVerification("invalid_shape", `${label} must be a bounded string`);
+  }
+  let bytes: Uint8Array;
+  try {
+    bytes = base64ToBytes(value);
+  } catch {
+    throwVerification("invalid_shape", `${label} must be base64`);
+  }
+  if (
+    bytesToBase64(bytes) !== value ||
+    bytes.byteLength <= SEALED_USER_DEVICE_LABEL_OVERHEAD_BYTES ||
+    bytes.byteLength > MAX_SEALED_BYTES
+  ) {
+    throwVerification(
+      "invalid_shape",
+      `${label} must be a canonical sealed label`,
+    );
+  }
+  return { base64: value, bytes };
 }
 
 /**
@@ -62,14 +98,25 @@ export async function openUserDeviceLabel(input: {
   readonly deviceId: string;
   readonly encryptedLabel: string;
 }): Promise<string> {
-  const sealed = base64ToBytes(input.encryptedLabel);
-  const plaintext = await decryptWithDek(
-    {
-      iv: sealed.slice(0, AES_GCM_IV_BYTES),
-      ciphertext: sealed.slice(AES_GCM_IV_BYTES),
-    },
-    deriveUserDeviceLabelKey(input.secret),
-    additionalData(input),
-  );
-  return new TextDecoder("utf-8", { fatal: true }).decode(plaintext);
+  const sealed = readSealedUserDeviceLabel(
+    input.encryptedLabel,
+    "user device label",
+  ).bytes;
+  try {
+    return new TextDecoder("utf-8", { fatal: true }).decode(
+      await decryptWithDek(
+        {
+          iv: sealed.slice(0, AES_GCM_IV_BYTES),
+          ciphertext: sealed.slice(AES_GCM_IV_BYTES),
+        },
+        deriveUserDeviceLabelKey(input.secret),
+        additionalData(input),
+      ),
+    );
+  } catch {
+    throwVerification(
+      "hash_mismatch",
+      "user device label does not open for this device and key epoch",
+    );
+  }
 }
