@@ -1,5 +1,6 @@
 import { bytesToBase64 } from "@tearleads/encoding";
 import {
+  MAX_USER_DEVICE_STATE_VERSION,
   MAX_USER_DEVICES,
   MAX_USER_KEY_EPOCH,
 } from "@tearleads/validators/util";
@@ -149,15 +150,19 @@ function assertSigner(state: UnsignedUserDeviceState): void {
     }
     return;
   }
-  // A device may sign its own removal, so it need not be in `devices`; when it
-  // is, the entry and the signer fields must name one key.
+  // A device may sign its own removal, so it need not be in `devices`. The
+  // signer's key is its entry's when it has one, and no other entry's ever.
   const entry = state.devices.find(
     (device) => device.deviceId === state.signerDeviceId,
   );
   if (
     state.signerDeviceId === null ||
     state.signerKeyFingerprint === state.rootSigningKeyFingerprint ||
-    (entry && entry.signingKeyFingerprint !== state.signerKeyFingerprint)
+    state.devices.some(
+      (device) =>
+        (device === entry) !==
+        (device.signingKeyFingerprint === state.signerKeyFingerprint),
+    )
   ) {
     throwVerification(
       "signer_mismatch",
@@ -177,7 +182,7 @@ export function normalizeUnsignedUserDeviceState(
   const keyEpoch = readPositiveInteger(record, "keyEpoch", LABEL);
   // A key epoch opens at version 1 and advances by at most one per version.
   if (
-    !Number.isSafeInteger(version) ||
+    version > MAX_USER_DEVICE_STATE_VERSION ||
     keyEpoch > version ||
     keyEpoch > MAX_USER_KEY_EPOCH
   ) {

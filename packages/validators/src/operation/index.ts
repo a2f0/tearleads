@@ -383,6 +383,17 @@ export {
   regenerateTwoFactorRecoveryCodesOperation,
 } from "./twoFactor";
 export {
+  commitUserDeviceStateOperation,
+  getUserDeviceChainOperation,
+  getUserDeviceKeysOperation,
+  isCommitUserDeviceStateOperationRequest,
+  isCommitUserDeviceStateOperationResponse,
+  isGetUserDeviceChainOperationResponse,
+  isGetUserDeviceKeysOperationResponse,
+  type UserDeviceChainQuery,
+  UserDeviceChainQuerySchema,
+} from "./userDeviceState";
+export {
   type ContainerWriterProjectionPathParams,
   ContainerWriterProjectionPathParamsSchema,
   type DocumentWriterProjectionPathParams,

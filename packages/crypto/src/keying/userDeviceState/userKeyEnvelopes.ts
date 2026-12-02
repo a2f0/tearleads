@@ -15,6 +15,7 @@ import { computeKeyingDomainHash } from "../core/canonical";
 import type { KeyingCanonicalPayload } from "../core/canonicalJsonTypes";
 import {
   assertExactKeys,
+  compareCanonicalStrings,
   normalizeSortedUniqueArray,
   readHashString,
   throwVerification,
@@ -135,10 +136,14 @@ export async function assertUserKeyEnvelopesMatchState(
     );
   }
   const expected = [
-    ...state.devices.map((device) => ({
-      deviceId: device.deviceId,
-      fingerprint: device.encapsulationKeyFingerprint,
-    })),
+    ...state.devices
+      .map((device) => ({
+        deviceId: device.deviceId,
+        fingerprint: device.encapsulationKeyFingerprint,
+      }))
+      .sort((left, right) =>
+        compareCanonicalStrings(left.deviceId, right.deviceId),
+      ),
     { deviceId: null, fingerprint: state.rootRecoveryKeyFingerprint },
   ];
   if (

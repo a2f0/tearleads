@@ -20,6 +20,9 @@ import type {
 } from "./userDeviceStateTypes";
 import { createUserKeyEpochSecret } from "./userKeyEpoch";
 
+/** For tests that sign a state by hand, as a misbehaving device would. */
+export { signUserDeviceState } from "./userDeviceState";
+
 /** A user's cold root: the pair the recovery phrase derives. */
 export function createUserRoot(userId: string = crypto.randomUUID()) {
   const { encapsulationKeyPair, signingKeyPair } =
@@ -36,6 +39,8 @@ export function createUserRoot(userId: string = crypto.randomUUID()) {
   };
 }
 
+export type UserRootFixture = ReturnType<typeof createUserRoot>;
+
 export interface UserDeviceChainChange {
   readonly add?: readonly UserDeviceKeys[];
   readonly remove?: readonly UserDeviceKeys[];
@@ -51,8 +56,13 @@ export interface UserDeviceChainChange {
  * progress, the key epoch secrets, and the bundles a server would store.
  */
 export class UserDeviceChainFixture {
-  readonly root = createUserRoot();
-  readonly identity = this.root.identity;
+  readonly identity: UserRootIdentity;
+
+  /** `root` defaults to a fresh one; pass a registered user's to act as them. */
+  constructor(readonly root: UserRootFixture = createUserRoot()) {
+    this.identity = root.identity;
+  }
+
   readonly secrets: Uint8Array[] = [createUserKeyEpochSecret()];
   readonly bundles: UserDeviceStateBundle[] = [];
   progress: UserDeviceChainProgress | null = null;

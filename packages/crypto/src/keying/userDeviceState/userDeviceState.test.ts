@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 import { bytesToBase64 } from "@tearleads/encoding";
 import {
+  MAX_USER_DEVICE_STATE_VERSION,
   MAX_USER_DEVICES,
   MAX_USER_KEY_EPOCH,
 } from "@tearleads/validators/util";
@@ -84,7 +85,11 @@ test("a state is refused unless every field is exactly canonical", async () => {
       "invalid_shape",
     ],
     ["version zero", { ...unsigned, version: 0 }, "invalid_shape"],
-    ["an unsafe version", { ...unsigned, version: 2 ** 53 }, "invalid_shape"],
+    [
+      "a version past the chain cap",
+      { ...unsigned, version: MAX_USER_DEVICE_STATE_VERSION + 1 },
+      "invalid_shape",
+    ],
     [
       "a key epoch past its version",
       { ...unsigned, keyEpoch: 3, sealedUserKeyringHash: OTHER_HASH },
@@ -207,6 +212,15 @@ test("a state is refused unless every field is exactly canonical", async () => {
     [
       "a device signer under the root key",
       { ...unsigned, signerKeyFingerprint: unsigned.rootSigningKeyFingerprint },
+      "signer_mismatch",
+    ],
+    [
+      "a departing signer under a remaining device's key",
+      {
+        ...unsigned,
+        signerDeviceId: crypto.randomUUID(),
+        signerKeyFingerprint: second.signingKeyFingerprint,
+      },
       "signer_mismatch",
     ],
     [

@@ -1,3 +1,8 @@
+import {
+  USER_DEVICE_STATE_SUITE,
+  USER_KEYRING_SEAL_SUITE,
+} from "@tearleads/validators/util";
+
 /**
  * A user's signed device state (#3503): the append-only, hash-chained record of
  * which per-device keys act for an immutable root identity, and of the user
@@ -9,8 +14,7 @@
  * Device keys are random, never leave their device, and are named in the
  * signed state by fingerprint; their public keys travel beside the state.
  */
-export const USER_DEVICE_STATE_SUITE =
-  "tearleads.user-device-state.ml-dsa87-ml-kem1024.v1";
+export { USER_DEVICE_STATE_SUITE, USER_KEYRING_SEAL_SUITE };
 
 export type UserDeviceStateSignerKind = "device" | "root";
 
@@ -78,8 +82,6 @@ export interface UserKeyEnvelope {
   kemCipherText: string;
   wrappedKey: string;
 }
-
-export const USER_KEYRING_SEAL_SUITE = "tearleads.user-keyring.aes-256-gcm.v1";
 
 /** Every predecessor key epoch's secret, sealed under the current epoch. */
 export interface SealedUserKeyring {

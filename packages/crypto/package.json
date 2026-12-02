@@ -15,7 +15,8 @@
     "./document-link-set-manifest-test-fixtures": "./src/keying/documentAccess/documentLinkSetManifest.testFixtures.ts",
     "./fast-signatures-test-fixtures": "./src/signing/fastSignatures.testFixtures.ts",
     "./write-header-test-fixtures": "./src/keying/writeHeader/writeHeader.testFixtures.ts",
-    "./principal-policy-test-fixtures": "./src/keying/principalPolicy/principalPolicyTestFixtures.ts"
+    "./principal-policy-test-fixtures": "./src/keying/principalPolicy/principalPolicyTestFixtures.ts",
+    "./user-device-state-test-fixtures": "./src/keying/userDeviceState/userDeviceState.testFixtures.ts"
   },
   "scripts": {
     "test": "bun test src",

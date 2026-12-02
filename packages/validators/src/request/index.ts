@@ -2,7 +2,10 @@ export type { AccessManifestBundleWire } from "../util/accessManifestBundle";
 export {
   type ChallengeRequest,
   ChallengeRequestSchema,
+  type CommitUserDeviceStateRequest,
+  CommitUserDeviceStateRequestSchema,
   isChallengeRequest,
+  isCommitUserDeviceStateRequest,
   isTwoFactorConfirmationRequest,
   isTwoFactorEnableRequest,
   isVerifyRequest,

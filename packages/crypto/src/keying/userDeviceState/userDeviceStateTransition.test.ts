@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import { MAX_USER_LIFETIME_DEVICES } from "@tearleads/validators/util";
 import type { UserDeviceKeys } from "../../identity/userDeviceKeys";
 import { KeyingVerificationError } from "../index";
 import {
@@ -283,4 +284,33 @@ test("the key epoch advances by one, under a key never used before", async () =>
     .catch((error: unknown) => error);
   expect(reused).toBeInstanceOf(KeyingVerificationError);
   expect(reused).toHaveProperty("code", "key_epoch_reuse");
+});
+
+test("a chain holds a bounded number of devices over its lifetime", async () => {
+  const { next, previous } = await scene();
+  const [template] = previous.devices;
+  if (!template) throw new Error("missing device");
+  // A chain that has already held as many devices as it may ever hold.
+  const retired = Array.from(
+    { length: MAX_USER_LIFETIME_DEVICES - previous.devices.length },
+    (_, index) => ({
+      ...template,
+      deviceId: crypto.randomUUID(),
+      signingKeyFingerprint: index.toString(16).padStart(64, "0"),
+      encapsulationKeyFingerprint: index.toString(16).padStart(64, "1"),
+      removedVersion: 1,
+    }),
+  );
+  const full = { ...previous, devices: [...retired, ...previous.devices] };
+
+  expect(mismatch(full, next)).toBe("device_lifetime_limit");
+  // Keeping the devices it has is still allowed.
+  expect(
+    mismatch(full, {
+      ...next,
+      devices: next.devices.filter((device) =>
+        previous.head.devices.some((kept) => kept.deviceId === device.deviceId),
+      ),
+    }),
+  ).toBeNull();
 });

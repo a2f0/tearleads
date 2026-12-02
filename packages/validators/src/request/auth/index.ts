@@ -17,6 +17,11 @@ export {
   TwoFactorMethodSchema,
 } from "./twoFactor";
 export {
+  type CommitUserDeviceStateRequest,
+  CommitUserDeviceStateRequestSchema,
+  isCommitUserDeviceStateRequest,
+} from "./userDeviceState";
+export {
   isVerifyRequest,
   type VerifyRequest,
   VerifyRequestSchema,

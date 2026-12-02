@@ -10,3 +10,8 @@ export {
   submitRegistration,
 } from "./submitRegistration";
 export { submitVerify } from "./submitVerify";
+export {
+  commitUserDeviceState,
+  fetchUserDeviceChain,
+  fetchUserDeviceKeys,
+} from "./userDeviceState";

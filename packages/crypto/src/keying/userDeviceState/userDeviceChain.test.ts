@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import { MAX_USER_DEVICE_STATE_VERSION } from "@tearleads/validators/util";
 import { expectVerificationError } from "../core/verificationError.testFixtures";
 import { KeyingVerificationError } from "../index";
 import {
@@ -152,6 +153,19 @@ test("revoking a device rotates the key epoch away from it", async () => {
   expect(predecessors[0]?.userEncryptionKeyFingerprint).toBe(
     revoked.progress.keyEpochs[0]?.userEncryptionKeyFingerprint ?? "",
   );
+
+  // Each key epoch resolves to its own key; an epoch the chain lacks to none.
+  expect(resolveUserEncryptionKey(revoked.progress, 1)).toMatchObject({
+    keyEpoch: 1,
+    userEncryptionKeyFingerprint:
+      revoked.progress.keyEpochs[0]?.userEncryptionKeyFingerprint ?? "",
+  });
+  expect(resolveUserEncryptionKey(revoked.progress)).toMatchObject({
+    keyEpoch: 2,
+    userEncryptionKeyFingerprint: head.userEncryptionKeyFingerprint,
+  });
+  expect(resolveUserEncryptionKey(revoked.progress, 3)).toBeNull();
+  expect(resolveUserEncryptionKey(revoked.progress, 0)).toBeNull();
 
   // What the phone signed while active stays verifiable; nothing after does.
   const signer = {
@@ -334,6 +348,14 @@ test("a local checkpoint refuses a rolled-back or forked chain", async () => {
       assertUserDeviceChainExtendsCheckpoint(chain.verified, {
         ...checkpoint,
         userId: "someone",
+      }),
+    "invalid_shape",
+  );
+  expectCode(
+    () =>
+      assertUserDeviceChainExtendsCheckpoint(chain.verified, {
+        ...checkpoint,
+        version: MAX_USER_DEVICE_STATE_VERSION + 1,
       }),
     "invalid_shape",
   );

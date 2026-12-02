@@ -9,7 +9,10 @@ revocation, pairing by public key, and per-device signers.
 
 The format, its verifier, and the authoring helper are in
 [`packages/crypto/src/keying/userDeviceState`](../../packages/crypto/src/keying/userDeviceState/).
-Nothing stores, serves, or consults a device chain yet: the API still
+The API stores and serves chains (see [API](#api)), and verifies every state
+before storing it.
+
+Nothing consults a chain yet. No client creates one, the API still
 authenticates the seed-derived signing key, every signed artifact is still
 signed with it, and wraps still target the seed-derived encapsulation key.
 Adoption is tracked in #3503; this page describes the contract the later stages
@@ -99,7 +102,8 @@ chain:
   device. Otherwise the signer is a device the head holds active. A device
   cannot sign the state that adds it.
 - A device's keys and `addedAt` never change. A device a state adds is stamped
-  with that state's `signedAt`. A removed device id or key never returns.
+  with that state's `signedAt`. A removed device id or key never returns, and
+  a chain holds a bounded number of devices over its lifetime.
 - Removing a device opens a new key epoch, whoever signs. The key epoch
   otherwise stays, or advances by one. A new epoch's key is one the chain has
   never used.
@@ -163,8 +167,45 @@ rotation re-seals each kept label under the new epoch; a label that does not
 open is dropped to null, so a device that defaces labels cannot stop the
 rotation that removes it.
 
+## API
+
+Three routes, all behind a session
+([`routes/auth/userDeviceState.ts`](../../packages/api/src/routes/auth/userDeviceState.ts)):
+
+- `PUT /auth/device-state` appends one state to the caller's own chain. The
+  session says whose chain it is; the state's signature, verified against the
+  user's registered keys as the root identity and against the stored chain, is
+  what authorizes the change. A state that does not extend the head is 409,
+  one its signer may not make is 403, anything else invalid is 400, and the
+  stored head sent again succeeds without change, so a lost response is
+  retried safely.
+- `GET /auth/device-states/{userId}` serves any signed-in user a page of
+  links, oldest first, and the head. `afterVersion` resumes after a version the
+  reader already verified. A user with no chain has an empty page and a null
+  head.
+- `GET /auth/device-state/keys` serves the caller the head's key envelopes and
+  sealed keyring.
+
+Commits to one user's chain are serialized by a transaction-scoped advisory
+lock. A signing key names one root identity or one device of one user:
+registration and commits each take a second advisory lock per signing key
+fingerprint they claim, in sorted order, before reading the other table, since
+no constraint spans `users` and `user_devices`. A commit loads the chain as a
+view for extending it: every state hash and device fingerprint, but public
+keys of active devices only.
+
+`user_device_states` holds one row per state, with the signed state verbatim;
+only the head row keeps envelopes and a keyring, which move forward on each
+commit. `user_devices` projects every device a chain has held and the
+versions it was active for. A device signing key is unique across all users,
+since sign-in will look a device up by it.
+
 ## Limits
 
 [`userDeviceStateWire.ts`](../../packages/validators/src/util/userDeviceStateWire.ts)
-holds the bounds: 32 active devices, 4096 key epochs, and a 128-byte device
-label.
+holds the bounds: 32 active devices, 4096 key epochs, a 128-byte device label,
+and 64 states per chain page. A chain holds at most 8192 states and 1024
+devices over its lifetime, which the transition rules enforce, because a
+verifier reads a chain's whole history of hashes and fingerprints to extend
+it. A user who reaches either cap can no longer change their devices; nothing
+resets a chain yet.

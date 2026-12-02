@@ -142,6 +142,11 @@ import {
   regenerateTwoFactorRecoveryCodesOperation,
 } from "./twoFactor";
 import {
+  commitUserDeviceStateOperation,
+  getUserDeviceChainOperation,
+  getUserDeviceKeysOperation,
+} from "./userDeviceState";
+import {
   getContainerWriterProjectionOperation,
   getDocumentWriterProjectionOperation,
   queryContainerWriterProjectionsOperation,
@@ -166,6 +171,9 @@ export const protocolOperations: readonly [
   typeof enableTwoFactorOperation,
   typeof disableTwoFactorOperation,
   typeof regenerateTwoFactorRecoveryCodesOperation,
+  typeof commitUserDeviceStateOperation,
+  typeof getUserDeviceChainOperation,
+  typeof getUserDeviceKeysOperation,
   typeof getBlobBytesOperation,
   typeof getBlobDownloadOperation,
   typeof receiveRevenueCatWebhookOperation,
@@ -270,6 +278,9 @@ export const protocolOperations: readonly [
   enableTwoFactorOperation,
   disableTwoFactorOperation,
   regenerateTwoFactorRecoveryCodesOperation,
+  commitUserDeviceStateOperation,
+  getUserDeviceChainOperation,
+  getUserDeviceKeysOperation,
   getBlobBytesOperation,
   getBlobDownloadOperation,
   receiveRevenueCatWebhookOperation,

@@ -2,7 +2,7 @@ import type {
   ApiDatabase,
   DatabaseTransaction,
 } from "@tearleads/api-shared/postgres";
-import { users } from "@tearleads/api-shared/schema";
+import { userDevices, users } from "@tearleads/api-shared/schema";
 import { bytesToBase64 } from "@tearleads/encoding";
 import {
   LEGAL_TERMS_OUTDATED_ERROR_CODE,
@@ -23,6 +23,7 @@ import {
   toOrganizationProvisioningError,
 } from "../organizations/provisionOrganizationError";
 import { validateOrganizationProvisioningInput } from "../organizations/provisionOrganizationValidation";
+import { lockSigningKeyClaims } from "./userDevices/store";
 
 export { OrganizationProvisioningError as RegistrationError };
 
@@ -128,14 +129,28 @@ export async function runRegistrationWorkflow(
   await validateOrganizationProvisioningInput(input, signer);
   try {
     const provisioned = await db.transaction(async (tx) => {
+      // A signing key names one root identity or one device, never both.
+      // The claim lock keeps the device half of that true against a
+      // concurrent device commit; it must be its own statement, so the read
+      // below takes its snapshot after the lock is held.
+      await lockSigningKeyClaims(tx, [keyMaterial.fingerprint]);
       // A lost response can leave the browser retrying an already committed
-      // registration with the same root ID. Check the key before provisioning.
-      const [existingUser] = await tx
+      // registration with the same root ID. Check the key before provisioning,
+      // against other roots and against device keys in one statement.
+      const [claimed] = await tx
         .select({ id: users.id })
         .from(users)
         .where(eq(users.fingerprint, keyMaterial.fingerprint))
+        .union(
+          tx
+            .select({ id: userDevices.userId })
+            .from(userDevices)
+            .where(
+              eq(userDevices.signingKeyFingerprint, keyMaterial.fingerprint),
+            ),
+        )
         .limit(1);
-      if (existingUser) {
+      if (claimed) {
         throw new Error(DUPLICATE_FINGERPRINT_ERROR);
       }
       return provisionOrganizationInTransaction(tx, input, signer, {

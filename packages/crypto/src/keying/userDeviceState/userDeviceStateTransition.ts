@@ -1,3 +1,4 @@
+import { MAX_USER_LIFETIME_DEVICES } from "@tearleads/validators/util";
 import { throwVerification } from "../core/shared";
 import type { KeyingVerificationCode } from "../core/verificationError";
 import type {
@@ -16,7 +17,7 @@ import type {
  *   otherwise the signer is a device the head holds active. A device a state
  *   adds cannot sign that state.
  * - A device's keys never change, and a removed device id or key never
- *   returns.
+ *   returns. A chain holds a bounded number of devices over its lifetime.
  * - Removing a device opens a new key epoch under a key the chain has never
  *   used, so the removed device cannot unwrap what is wrapped afterwards. The
  *   key epoch otherwise stays, or advances by one under a new key.
@@ -25,6 +26,7 @@ export type UserDeviceStateTransitionMismatch =
   | "device_added_at_mismatch"
   | "device_identity_changed"
   | "device_key_reuse"
+  | "device_lifetime_limit"
   | "epoch_advance_without_key_change"
   | "genesis_not_root_signed"
   | "key_change_without_epoch"
@@ -45,6 +47,7 @@ const mismatchCodes: Record<
   device_added_at_mismatch: "invalid_shape",
   device_identity_changed: "hash_mismatch",
   device_key_reuse: "duplicate_entry",
+  device_lifetime_limit: "invalid_shape",
   epoch_advance_without_key_change: "key_epoch_reuse",
   genesis_not_root_signed: "unauthorized",
   key_change_without_epoch: "key_epoch_reuse",
@@ -91,6 +94,10 @@ function deviceMismatch(
   const userKeys = new Set(
     previous?.keyEpochs.map((epoch) => epoch.userEncryptionKeyFingerprint),
   );
+  const added = next.devices.filter((device) => !active.has(device.deviceId));
+  if (everHeld.length + added.length > MAX_USER_LIFETIME_DEVICES) {
+    return "device_lifetime_limit";
+  }
   for (const device of next.devices) {
     const held = active.get(device.deviceId);
     if (held) {
