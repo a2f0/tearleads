@@ -27,10 +27,15 @@ export function createDocumentIndexesHost(input: {
     },
     logError: (message, error) =>
       runtimeService.workflowInput().util.logError(message, error),
-    runPass: (name, options) =>
-      name === "search"
-        ? containerContents.ensureDocumentSearchIndex(options)
-        : containerContents.ensureDocumentCalendarIndex(options),
+    // A pass must see every save that requested it, so it never joins a
+    // backfill run another caller began earlier. `beginPass` calls this in the
+    // same microtask as `canIndex`, so the pass uses the database just checked.
+    runPass: (name, options) => {
+      const fresh = { ...options, fresh: true };
+      return name === "search"
+        ? containerContents.ensureDocumentSearchIndex(fresh)
+        : containerContents.ensureDocumentCalendarIndex(fresh);
+    },
     subscribeToDocumentChanges: (listener) => {
       const stopSaves = subscribeToPersistedDocuments(domainScope, () =>
         listener(),

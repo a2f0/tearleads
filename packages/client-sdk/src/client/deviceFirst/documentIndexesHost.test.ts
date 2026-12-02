@@ -2,6 +2,7 @@ import { expect, test } from "bun:test";
 import { createTestExecSql } from "@tearleads/test-utils";
 import { waitFor } from "../../../test/helpers/data/waitFor";
 import { createDocumentProjectorRegistry } from "../../data/documents/documentKinds";
+import { createDomainScope } from "../../data/shared/domainScope";
 import {
   emitPersistedDocument,
   emitPersistedDocumentDeletion,
@@ -17,6 +18,9 @@ import {
   createPersistedDocument,
   ensureSearchTestSchemas,
 } from "../../workflows/container-contents/search/searchDocuments.testFixtures";
+import type { ContainerContents } from "../containerContents";
+import type { InternalRuntime } from "../runtime/workflowRuntime";
+import { createDocumentIndexesHost } from "./documentIndexesHost";
 
 const UPDATED_AT = "2026-08-01T00:00:00.000Z";
 
@@ -135,4 +139,30 @@ test("a retained device-first scope indexes saved documents for search and calen
     sdk.dispose();
     close();
   }
+});
+
+test("a pass never joins a backfill run another caller began earlier", async () => {
+  const seen: Array<{ fresh?: boolean | undefined }> = [];
+  const record = async (options?: { fresh?: boolean | undefined }) => {
+    seen.push({ fresh: options?.fresh });
+    return {
+      aborted: false,
+      indexedCount: 0,
+      indexedThisRun: 0,
+      totalCount: 0,
+    };
+  };
+  const host = createDocumentIndexesHost({
+    containerContents: {
+      ensureDocumentCalendarIndex: record,
+      ensureDocumentSearchIndex: record,
+    } as unknown as ContainerContents,
+    domainScope: createDomainScope(),
+    runtimeService: {} as InternalRuntime,
+    subscribeToRuntime: () => () => undefined,
+  });
+  const { signal } = new AbortController();
+  await host.runPass("search", { signal });
+  await host.runPass("calendar", { signal });
+  expect(seen).toEqual([{ fresh: true }, { fresh: true }]);
 });

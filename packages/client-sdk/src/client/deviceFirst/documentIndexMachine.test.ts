@@ -146,6 +146,20 @@ describe("transitionDocumentIndex", () => {
     expect(ready.state.phase).toEqual({ status: "idle" });
   });
 
+  test("keeps a ready index ready when a later initial pass is abandoned before progress", () => {
+    const { state } = run([
+      { type: "start" },
+      { ...INITIAL, type: "request" },
+      completed(1, { indexedCount: 2, indexedThisRun: 2, totalCount: 2 }),
+      { ...INITIAL, type: "request" },
+      { passId: 2, type: "abandoned" },
+    ]);
+    expect(state.snapshot).toEqual({
+      revision: 1,
+      state: { indexedCount: 2, status: "ready", totalCount: 2 },
+    });
+  });
+
   test("ignores a pass from before a stop once a new one runs", () => {
     const { state } = run([
       { type: "start" },
@@ -188,6 +202,7 @@ describe("transitionDocumentIndex", () => {
     expect(state.phase).toEqual({ status: "stopped" });
     expect(state.snapshot).toEqual({ revision: 1, state: { status: "idle" } });
   });
+
   test("keeps the snapshot object when a transition changes nothing hosts read", () => {
     const stoppedIdle = run([{ type: "start" }, { type: "stop" }]);
     expect(stoppedIdle.state.snapshot).toBe(

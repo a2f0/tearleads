@@ -5,6 +5,7 @@ import {
 } from "../../../data/documents/documentKinds";
 import { sqlDocumentsPersistence } from "../../../data/persistence/documents/documentsPersistence";
 import { ensureDocumentSearchSchema } from "../../../data/persistence/documents/internal/documentSearchIndexPersistence";
+import { waitForRead } from "../../../data/shared/waitForRead";
 import {
   type ExecSql,
   resolveCanonicalExecSql,
@@ -22,6 +23,12 @@ export type { DocumentSearchBackfillProgress };
 
 export interface DocumentSearchBackfillOptions {
   readonly documentProjectors?: DocumentProjectorRegistryInput | undefined;
+  /**
+   * Do not join a run that began before this call: wait for it, then start or
+   * join a later one, so the result covers every document saved before the
+   * call. Without it, a caller joins whichever run is in progress.
+   */
+  readonly fresh?: boolean | undefined;
   readonly onProgress?:
     | ((progress: DocumentSearchBackfillProgress) => void)
     | undefined;
@@ -44,10 +51,13 @@ interface BackfillCallerEntry {
 interface ActiveBackfillRun {
   readonly callers: Set<BackfillCallerEntry>;
   readonly promise: Promise<DocumentSearchBackfillStatus>;
+  /** This run's position among the database's runs, counted from 1. */
+  readonly sequence: number;
 }
 
 interface ScopedSearchIndexer {
   activeRun: ActiveBackfillRun | null;
+  startedRuns: number;
 }
 
 const searchIndexersByDatabase = new WeakMap<ExecSql, ScopedSearchIndexer>();
@@ -58,7 +68,7 @@ function getOrCreateDocumentSearchIndexer(
   const database = resolveCanonicalExecSql(execSql);
   let indexer = searchIndexersByDatabase.get(database);
   if (!indexer) {
-    indexer = { activeRun: null };
+    indexer = { activeRun: null, startedRuns: 0 };
     searchIndexersByDatabase.set(database, indexer);
   }
   return indexer;
@@ -202,6 +212,7 @@ function joinOrStartBackfillRun(params: {
   const documentProjectors = resolveDocumentProjectorRegistry(
     params.documentProjectors ?? defaultDocumentProjectorRegistry,
   );
+  indexer.startedRuns += 1;
   const createdHandle: ActiveBackfillRun = {
     callers,
     promise: Promise.resolve().then(async () => {
@@ -218,6 +229,7 @@ function joinOrStartBackfillRun(params: {
         }
       }
     }),
+    sequence: indexer.startedRuns,
   };
   indexer.activeRun = createdHandle;
   return createdHandle;
@@ -227,7 +239,8 @@ function joinOrStartBackfillRun(params: {
  * Lazily ensure and incrementally sync the encrypted local hybrid FTS5 search
  * index for hydrated documents that have not been indexed yet or whose
  * `snapshot_end_version` changed since their last indexing pass. Single-flights
- * per database so concurrent callers share one background pass.
+ * per database so concurrent callers share one background pass; a `fresh`
+ * caller shares only a pass that began after its call.
  */
 export async function backfillDocumentSearchIndex(
   execSql: ExecSql,
@@ -239,6 +252,9 @@ export async function backfillDocumentSearchIndex(
     signal: options.signal ?? null,
   };
 
+  // Runs numbered below this began before the call, so a fresh caller skips them.
+  const firstJoinableRun = options.fresh ? indexer.startedRuns + 1 : 0;
+
   for (;;) {
     if (options.signal?.aborted) {
       return {
@@ -247,6 +263,14 @@ export async function backfillDocumentSearchIndex(
         indexedThisRun: 0,
         totalCount: 0,
       };
+    }
+    const existing = indexer.activeRun;
+    if (existing && existing.sequence < firstJoinableRun) {
+      // Waiting ends early on abort; the loop then returns aborted.
+      await waitForRead(existing.promise, options.signal).catch(
+        () => undefined,
+      );
+      continue;
     }
     const runHandle = joinOrStartBackfillRun({
       caller,

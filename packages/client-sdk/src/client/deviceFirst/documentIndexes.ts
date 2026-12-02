@@ -94,6 +94,12 @@ const FAILURE_LOG_MESSAGES: Readonly<Record<DocumentIndexName, string>> = {
 
 const INITIAL_PASS = { forceRefresh: false, reportProgress: true } as const;
 const REFRESH_PASS = { forceRefresh: true, reportProgress: false } as const;
+/**
+ * The database became ready during a session. Saves and refresh requests made
+ * while it was not were dropped, so the pass advances the revision even if it
+ * indexed nothing, and hosts re-run their queries.
+ */
+const CATCH_UP_PASS = { forceRefresh: true, reportProgress: true } as const;
 
 function settledEvent(
   passId: number,
@@ -286,7 +292,7 @@ class ScopeDocumentIndexes implements DocumentIndexes {
       const opened = ready && !session.databaseReady;
       session.databaseReady = ready;
       if (opened) {
-        this.requestAll(INITIAL_PASS);
+        this.requestAll(CATCH_UP_PASS);
       }
     });
     session.stopListening = () => {

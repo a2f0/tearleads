@@ -6,6 +6,7 @@ import {
 } from "../../../data/documents/documentKinds";
 import { sqlDocumentsPersistence } from "../../../data/persistence/documents/documentsPersistence";
 import { ensureDocumentCalendarSchema } from "../../../data/persistence/documents/internal/documentCalendarIndexPersistence";
+import { waitForRead } from "../../../data/shared/waitForRead";
 import {
   type ExecSql,
   resolveCanonicalExecSql,
@@ -24,6 +25,12 @@ export type { DocumentCalendarBackfillProgress };
 
 export interface DocumentCalendarBackfillOptions {
   readonly documentProjectors?: DocumentProjectorRegistryInput | undefined;
+  /**
+   * Do not join a run that began before this call: wait for it, then start or
+   * join a later one, so the result covers every document saved before the
+   * call. Without it, a caller joins whichever run is in progress.
+   */
+  readonly fresh?: boolean | undefined;
   readonly onProgress?:
     | ((progress: DocumentCalendarBackfillProgress) => void)
     | undefined;
@@ -47,10 +54,13 @@ interface ActiveCalendarBackfillRun {
   readonly callers: Set<CalendarBackfillCallerEntry>;
   readonly documentProjectors: DocumentProjectorRegistry;
   readonly promise: Promise<DocumentCalendarBackfillStatus>;
+  /** This run's position among the database's runs, counted from 1. */
+  readonly sequence: number;
 }
 
 interface ScopedCalendarIndexer {
   activeRun: ActiveCalendarBackfillRun | null;
+  startedRuns: number;
 }
 
 const calendarIndexersByDatabase = new WeakMap<
@@ -64,7 +74,7 @@ function getOrCreateDocumentCalendarIndexer(
   const database = resolveCanonicalExecSql(execSql);
   let indexer = calendarIndexersByDatabase.get(database);
   if (!indexer) {
-    indexer = { activeRun: null };
+    indexer = { activeRun: null, startedRuns: 0 };
     calendarIndexersByDatabase.set(database, indexer);
   }
   return indexer;
@@ -236,6 +246,7 @@ function startCalendarBackfillRun(params: {
       }
     }
   };
+  indexer.startedRuns += 1;
   const createdHandle: ActiveCalendarBackfillRun = {
     callers,
     documentProjectors,
@@ -253,43 +264,30 @@ function startCalendarBackfillRun(params: {
         }
       }
     }),
+    sequence: indexer.startedRuns,
   };
   indexer.activeRun = createdHandle;
   return createdHandle;
 }
 
-function waitForPromiseOrAbort(
-  promise: Promise<unknown>,
-  signal: AbortSignal | undefined,
-): Promise<void> {
-  const settled = promise.then(
-    () => undefined,
-    () => undefined,
+/** A run another caller may share: same projectors, begun late enough. */
+function canJoin(
+  run: ActiveCalendarBackfillRun,
+  documentProjectors: DocumentProjectorRegistry,
+  firstJoinableRun: number,
+): boolean {
+  return (
+    run.documentProjectors === documentProjectors &&
+    run.sequence >= firstJoinableRun
   );
-  if (!signal) {
-    return settled;
-  }
-  if (signal.aborted) {
-    return Promise.resolve();
-  }
-  return new Promise<void>((resolve) => {
-    const onAbort = () => {
-      signal.removeEventListener("abort", onAbort);
-      resolve();
-    };
-    signal.addEventListener("abort", onAbort, { once: true });
-    void settled.then(() => {
-      signal.removeEventListener("abort", onAbort);
-      resolve();
-    });
-  });
 }
 
 /**
  * Lazily ensure and incrementally sync the encrypted local calendar index for
  * hydrated documents whose document kind declares a calendar extractor and
  * whose `snapshot_end_version` changed since their last indexing pass.
- * Single-flights per database so concurrent callers share one background pass.
+ * Single-flights per database so concurrent callers share one background pass;
+ * a `fresh` caller shares only a pass that began after its call.
  */
 export async function backfillDocumentCalendarIndex(
   execSql: ExecSql,
@@ -304,6 +302,9 @@ export async function backfillDocumentCalendarIndex(
     signal: options.signal ?? null,
   };
 
+  // Runs numbered below this began before the call, so a fresh caller skips them.
+  const firstJoinableRun = options.fresh ? indexer.startedRuns + 1 : 0;
+
   for (;;) {
     if (options.signal?.aborted) {
       return {
@@ -314,22 +315,22 @@ export async function backfillDocumentCalendarIndex(
       };
     }
     const existing = indexer.activeRun;
-    if (existing && existing.documentProjectors !== resolvedProjectors) {
-      await waitForPromiseOrAbort(existing.promise, options.signal);
+    if (existing && !canJoin(existing, resolvedProjectors, firstJoinableRun)) {
+      // Waiting ends early on abort; the loop then returns aborted.
+      await waitForRead(existing.promise, options.signal).catch(
+        () => undefined,
+      );
       continue;
     }
-    let runHandle: ActiveCalendarBackfillRun;
-    if (existing) {
-      existing.callers.add(caller);
-      runHandle = existing;
-    } else {
-      runHandle = startCalendarBackfillRun({
+    const runHandle =
+      existing ??
+      startCalendarBackfillRun({
         caller,
         documentProjectors: resolvedProjectors,
         execSql,
         indexer,
       });
-    }
+    runHandle.callers.add(caller);
     let result: DocumentCalendarBackfillStatus;
     try {
       result = await runHandle.promise;

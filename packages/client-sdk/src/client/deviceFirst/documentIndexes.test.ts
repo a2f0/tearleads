@@ -126,6 +126,13 @@ describe("createDocumentIndexes", () => {
     expect(fake.passes.every((pass) => pass.onProgress !== undefined)).toBe(
       true,
     );
+
+    // Requests made while the database was closed were dropped, so the
+    // catch-up pass advances the revision even when it indexed nothing.
+    for (const pass of fake.passes.splice(0)) pass.resolve(result(2, 0));
+    await settle();
+    expect(indexes.getSnapshot().search.revision).toBe(1);
+    expect(indexes.getSnapshot().calendar.revision).toBe(1);
   });
 
   test("folds document changes during a pass into one follow-up that advances the revision", async () => {

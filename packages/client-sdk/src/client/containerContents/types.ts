@@ -327,7 +327,8 @@ export interface ContainerContents {
   /**
    * Ensure the encrypted local calendar projection index exists and backfill
    * any hydrated documents whose kind declares a calendar extractor.
-   * Single-flights per database so concurrent callers share one pass.
+   * Single-flights per database so concurrent callers share one pass; with
+   * `fresh`, only a pass that began after the call.
    */
   ensureDocumentCalendarIndex(
     options?: EnsureDocumentCalendarIndexOptions | undefined,
@@ -360,7 +361,8 @@ export interface ContainerContents {
   /**
    * Ensure the encrypted local hybrid FTS5 document search index exists and
    * backfill any hydrated documents created before search indexing existed.
-   * Single-flights per database so concurrent callers share one pass.
+   * Single-flights per database so concurrent callers share one pass; with
+   * `fresh`, only a pass that began after the call.
    */
   ensureDocumentSearchIndex(
     options?: EnsureDocumentSearchIndexOptions | undefined,

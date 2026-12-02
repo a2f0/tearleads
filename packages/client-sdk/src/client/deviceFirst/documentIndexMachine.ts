@@ -270,10 +270,11 @@ function transitionPassEvent(
         }),
       );
     case "abandoned":
+      // Progress it reported is now stale; a state it never touched stands.
       return settle(
         state,
         running,
-        running.pass.reportProgress
+        state.snapshot.state.status === "indexing"
           ? nextSnapshot(state.snapshot, IDLE_INDEX_STATE)
           : state.snapshot,
       );
