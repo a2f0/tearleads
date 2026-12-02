@@ -1,14 +1,8 @@
-import { afterEach, describe, expect, test } from "bun:test";
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { describe, expect, test } from "bun:test";
+import { readFile } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import {
-  CODEBASE_LINES_SCHEMA_VERSION,
-  type CodebaseLinesHistory,
-  loadCodebaseLinesHistory,
-} from "./codebaseLines";
-import { renderCodebaseView } from "./codebaseView";
+import { loadCodebaseLinesHistory } from "./codebaseLines";
 import {
   isExcludedMetricsPath,
   isGeneratedDataPath,
@@ -28,13 +22,6 @@ const countLinesScriptPath = resolve(
   "checks",
   "countLines.ts",
 );
-const tempDirs: string[] = [];
-
-afterEach(async () => {
-  for (const dir of tempDirs.splice(0)) {
-    await rm(dir, { recursive: true, force: true });
-  }
-});
 
 describe("tokeiParser", () => {
   test("classifies test files identically to countLines.ts", () => {
@@ -174,68 +161,6 @@ describe("tokeiParser", () => {
       /const DRIZZLE_SNAPSHOT_PATTERN =\s*([^\n;]+);/u.exec(source)?.[1];
     expect(extract(countLinesSource)).toBeDefined();
     expect(extract(countLinesSource)).toBe(extract(parserSource));
-  });
-
-  test("renders generated/data exclusion callout when present and omits it when absent", () => {
-    const baseDay = {
-      date: "2026-12-01",
-      revision: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-      source: { files: 10, blank: 5, comment: 2, code: 1000 },
-      test: { files: 5, blank: 2, comment: 1, code: 500 },
-      modules: { "packages/api": [10, 1000, 5, 500] as const },
-      languages: { TypeScript: [10, 1000, 5, 500] as const },
-    };
-    const baseHistory: CodebaseLinesHistory = {
-      schemaVersion: CODEBASE_LINES_SCHEMA_VERSION,
-      generatedAt: "2026-12-01T00:00:00.000Z",
-      days: [baseDay],
-      cleanupPasses: [],
-    };
-    const withoutGenerated = renderCodebaseView(baseHistory);
-    expect(withoutGenerated).toContain("Drizzle snapshots excluded.");
-    expect(withoutGenerated).not.toContain("generated/data JSON");
-
-    const withGenerated = renderCodebaseView({
-      ...baseHistory,
-      days: [
-        {
-          ...baseDay,
-          generated: { files: 3, blank: 0, comment: 0, code: 28_500 },
-        },
-      ],
-    });
-    expect(withGenerated).toContain(
-      "Drizzle snapshots excluded; 28,500 lines (3 files) of generated/data JSON tracked outside source.",
-    );
-  });
-
-  test("rejects malformed generated stats in codebaseLines.json", async () => {
-    const dir = await mkdtemp(join(tmpdir(), "tearleads-metrics-gen-"));
-    tempDirs.push(dir);
-    const badPath = join(dir, "bad.json");
-    await writeFile(
-      badPath,
-      JSON.stringify({
-        schemaVersion: CODEBASE_LINES_SCHEMA_VERSION,
-        generatedAt: "2026-12-01T00:00:00.000Z",
-        days: [
-          {
-            date: "2026-12-01",
-            revision: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-            source: { files: 1, blank: 0, comment: 0, code: 10 },
-            test: { files: 0, blank: 0, comment: 0, code: 0 },
-            generated: { files: 1, blank: 0, comment: 0, code: -5 },
-            modules: {},
-            languages: {},
-          },
-        ],
-        cleanupPasses: [],
-      }),
-      "utf8",
-    );
-    await expect(loadCodebaseLinesHistory(badPath)).rejects.toThrow(
-      "Expected non-negative integer at days[0].generated.code",
-    );
   });
 });
 

@@ -184,6 +184,8 @@ function recordFileStats(
   rootDir: string,
 ): void {
   if (isExcludedMetricsPath(file.name)) return;
+  // Intentional ordering: test files always count as tests even if a future
+  // generated-data rule matches a path under a test directory.
   const testFile = isTestFilePath(file.name);
   if (testFile) {
     acc.test = addLineStats(acc.test, file);

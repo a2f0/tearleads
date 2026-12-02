@@ -51,17 +51,22 @@ export interface CleanupPassTarget {
  * `greenfield-reset` scrub.
  */
 const CLEANUP_SUBJECT_PATTERN =
-  /^(?:refactor|cleanup|test)(?:\([^)]*\))?!?: (?<description>.+) \(#(?<pr>[1-9]\d*)\)$/u;
+  /^(?<type>refactor|cleanup|test)(?:\([^)]*\))?!?: (?<description>.+) \(#(?<pr>[1-9]\d*)\)$/u;
 
 export function classifyCleanupSubject(
   subject: string,
 ): { readonly kind: CleanupPassKind; readonly pr: number } | undefined {
-  const { description, pr: prText } =
-    CLEANUP_SUBJECT_PATTERN.exec(subject)?.groups ?? {};
+  const {
+    type,
+    description,
+    pr: prText,
+  } = CLEANUP_SUBJECT_PATTERN.exec(subject)?.groups ?? {};
   const pr = Number(prText);
-  if (!description || !Number.isSafeInteger(pr)) return undefined;
+  if (!type || !description || !Number.isSafeInteger(pr)) return undefined;
   if (/\bde-?slop/iu.test(description)) return { kind: "deslop", pr };
-  if (/\bgreenfield\b/iu.test(description)) return { kind: "greenfield", pr };
+  if (type !== "test" && /\bgreenfield\b/iu.test(description)) {
+    return { kind: "greenfield", pr };
+  }
   return undefined;
 }
 

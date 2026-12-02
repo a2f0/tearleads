@@ -9,6 +9,7 @@
         "$TURBO_ROOT$/packages/performance/results/**",
         "$TURBO_ROOT$/packages/performance/src/epoch/descriptors.ts",
         "$TURBO_ROOT$/packages/performance/src/epoch/probeDescriptors.ts",
+        "$TURBO_ROOT$/scripts/checks/countLines.ts",
         "$TURBO_ROOT$/scripts/deploy/deployStagingMetrics.sh",
         "$TURBO_ROOT$/scripts/deploy/deployProductionMetrics.sh",
         "$TURBO_ROOT$/terraform/scripts/run-metrics-stack.sh",

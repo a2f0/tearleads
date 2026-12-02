@@ -2,8 +2,12 @@ import { describe, expect, test } from "bun:test";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { buildClientScript } from "./clientScript";
-import { loadCodebaseLinesHistory } from "./codebaseLines";
-import { buildCodebaseClientPayload } from "./codebaseView";
+import {
+  CODEBASE_LINES_SCHEMA_VERSION,
+  type CodebaseLinesHistory,
+  loadCodebaseLinesHistory,
+} from "./codebaseLines";
+import { buildCodebaseClientPayload, renderCodebaseView } from "./codebaseView";
 import { loadEpochLedger } from "./epochs";
 import { buildEpochClientPayload, renderEpochsView } from "./epochsView";
 import { sumSelectedSeries } from "./pageLogic";
@@ -155,5 +159,38 @@ describe("renderSite", () => {
       expect(summed.sourceCode[index]).toBe(day.source.code);
       expect(summed.testCode[index]).toBe(day.test.code);
     }
+  });
+
+  test("renders generated/data exclusion callout when present and omits it when absent", () => {
+    const baseDay = {
+      date: "2026-12-01",
+      revision: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      source: { files: 10, blank: 5, comment: 2, code: 1000 },
+      test: { files: 5, blank: 2, comment: 1, code: 500 },
+      modules: { "packages/api": [10, 1000, 5, 500] as const },
+      languages: { TypeScript: [10, 1000, 5, 500] as const },
+    };
+    const baseHistory: CodebaseLinesHistory = {
+      schemaVersion: CODEBASE_LINES_SCHEMA_VERSION,
+      generatedAt: "2026-12-01T00:00:00.000Z",
+      days: [baseDay],
+      cleanupPasses: [],
+    };
+    const withoutGenerated = renderCodebaseView(baseHistory);
+    expect(withoutGenerated).toContain("Drizzle snapshots excluded.");
+    expect(withoutGenerated).not.toContain("generated/data JSON");
+
+    const withGenerated = renderCodebaseView({
+      ...baseHistory,
+      days: [
+        {
+          ...baseDay,
+          generated: { files: 3, blank: 0, comment: 0, code: 28_500 },
+        },
+      ],
+    });
+    expect(withGenerated).toContain(
+      "Drizzle snapshots excluded; 28,500 lines (3 files) of generated/data JSON tracked outside source.",
+    );
   });
 });

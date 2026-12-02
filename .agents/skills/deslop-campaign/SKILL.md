@@ -63,16 +63,17 @@ Tearleads' local checks:
 1. **Rebuild SDK dist before trusting downstream tests:** after editing
    `packages/client-sdk`, run `bun run --filter='@tearleads/client-sdk' build`
    (or `bun run check:package @tearleads/api`) before running API or app tests.
-2. **Pre-push validation:** run targeted workspace tests,
+2. **Pre-push validation:** run targeted workspace tests through
+   `bun run agent-tool bun test --log` or `bun run check:package <workspace>`,
    `bun tsc --build --pretty false`, `bun run lint:architecture` after import or
    file changes, `bun run lint:source-shape -- --staged` (lowering
    `sourceShapeBaseline.json` budgets whenever a baselined file shrinks), and
    `bun run lint:knip:production` after removing exports or dependencies.
 3. **Title PRs for metrics tracking:** use `refactor(<scope>): deslop <topic>`
    for production cleanup and `test(<scope>): deslop <topic>` for test-suite
-   consolidation so `bun run metrics:lines` classifies and records them in step
-   4. Complete independent [cross-agent-review](../cross-agent-review/SKILL.md)
-   and merge via [ship-pr](../ship-pr/SKILL.md).
+   consolidation so `bun run metrics:lines` records them in step 4. Complete
+   independent [cross-agent-review](../cross-agent-review/SKILL.md) and merge
+   via [ship-pr](../ship-pr/SKILL.md).
 
 ## 4. Record metrics and advance waves
 
