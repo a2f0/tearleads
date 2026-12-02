@@ -23,3 +23,24 @@ export function generateKemKeyPair(seed: Uint8Array): EncapsulationKeyPair {
 export function generateKemSeedAndKeyPair(): EncapsulationKeyPair {
   return generateKemKeyPair(randomBytes(ML_KEM1024_SEED_BYTES));
 }
+
+/**
+ * FIPS 203 section 7.2 encapsulation-key check: the right length, and every
+ * packed 12-bit coefficient before the final 32-byte public seed below
+ * q = 3329. A key that fails it makes encapsulation throw.
+ */
+export function isMlKem1024PublicKey(bytes: Uint8Array): boolean {
+  if (bytes.length !== ML_KEM1024_PUBLIC_KEY_BYTES) return false;
+  for (let offset = 0; offset < bytes.length - 32; offset += 3) {
+    const first = bytes[offset] ?? 0;
+    const middle = bytes[offset + 1] ?? 0;
+    const last = bytes[offset + 2] ?? 0;
+    if (
+      (first | ((middle & 15) << 8)) >= 3329 ||
+      ((middle >> 4) | (last << 4)) >= 3329
+    ) {
+      return false;
+    }
+  }
+  return true;
+}

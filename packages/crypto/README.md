@@ -22,7 +22,7 @@ how the pieces fit.
 | [`src/encapsulation`](src/encapsulation/) | ML-KEM key pairs, recipient encryption, and DEK wrapping |
 | [`src/signing`](src/signing/) | ML-DSA key pairs, signing, verification, and signature histories |
 | [`src/envelopes`](src/envelopes/) | Content-key envelopes, encrypted blob envelopes and content metadata, and encrypted document updates |
-| [`src/identity`](src/identity/) | Sign-in challenges, the BIP39 identity seed phrase, identity links, canonical identity trust domains, and identity bundle fingerprints |
+| [`src/identity`](src/identity/) | Sign-in challenges, the BIP39 identity seed phrase, per-device key generation, identity links, canonical identity trust domains, and identity bundle fingerprints |
 | [`src/principalState`](src/principalState/) | Signed group and organization principal state, container grants, and member envelopes |
 | [`src/organization`](src/organization/) | Encrypted group metadata and signed organization leave and replacement requests |
 | [`src/keying`](src/keying/) | The keying protocol's signed artifacts and their verifiers; [`index.ts`](src/keying/index.ts) lists its public functions |
@@ -40,6 +40,7 @@ The keying folders:
 | [`src/keying/principalPolicyCurrent`](src/keying/principalPolicyCurrent/) | The current principal policy and its mutation, successor, and predecessor-reference checks |
 | [`src/keying/principalPolicyHistory`](src/keying/principalPolicyHistory/) | The principal policy history verifier, its index, pages, progress, and reference proofs |
 | [`src/keying/transparency`](src/keying/transparency/) | Transparency leaves, Merkle trees, proofs, and signed tree heads |
+| [`src/keying/userDeviceState`](../../docs/developer/user-device-state.md) | A user's signed device chain: per-device keys under a root identity, key epoch envelopes, and the sealed user keyring |
 | [`src/keying/writeHeader`](src/keying/writeHeader/) | Signed document and blob write headers and their authorization |
 | [`src/keying/properties`](src/keying/properties/) | Property-based tests over generated keying histories |
 

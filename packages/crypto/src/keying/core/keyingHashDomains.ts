@@ -28,5 +28,9 @@ export type KeyingHashDomain =
   | "tearleads.keying.transparency-leaf"
   | "tearleads.keying.transparency-node"
   | "tearleads.keying.transparency-tree-head-signing"
+  | "tearleads.keying.user-device-state-signing"
+  | "tearleads.keying.user-device-state"
+  | "tearleads.keying.user-key-envelopes"
+  | "tearleads.keying.user-keyring"
   | "tearleads.keying.write-header-signing"
   | "tearleads.keying.write-header";

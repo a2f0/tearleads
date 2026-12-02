@@ -1,0 +1,37 @@
+/**
+ * Shared wire arithmetic for a user's signed device state (#3503).
+ *
+ * `@tearleads/crypto` consumes these constants for the canonical codec, the
+ * key-epoch envelopes, and the sealed user keyring, so each bound and each
+ * exact-length equation has one definition for request guards to share.
+ */
+
+/** Devices one user may have active at once. */
+export const MAX_USER_DEVICES = 32;
+
+/**
+ * Write-time sanity cap on a user's lifetime key rotations. Every revocation
+ * rotates once, so this is unreachable by legitimate use; it gives the keyring
+ * length equation a hard ceiling.
+ */
+export const MAX_USER_KEY_EPOCH = 4096;
+
+/** The per-epoch secret every active device and the recovery key unwrap. */
+export const USER_KEY_EPOCH_SECRET_BYTES = 32;
+
+export const SEALED_USER_KEYRING_HEADER_BYTES = 8;
+export const SEALED_USER_KEYRING_ENTRY_BYTES = 64;
+export const SEALED_USER_KEYRING_AEAD_OVERHEAD_BYTES = 16;
+
+/** The exact sealed length of a keyring holding `keyEpoch - 1` predecessors. */
+export function sealedUserKeyringBytes(keyEpoch: number): number {
+  return (
+    SEALED_USER_KEYRING_HEADER_BYTES +
+    (keyEpoch - 1) * SEALED_USER_KEYRING_ENTRY_BYTES +
+    SEALED_USER_KEYRING_AEAD_OVERHEAD_BYTES
+  );
+}
+
+/** A device label's UTF-8 bytes before sealing. */
+export const MAX_USER_DEVICE_LABEL_BYTES = 128;
+export const SEALED_USER_DEVICE_LABEL_OVERHEAD_BYTES = 12 + 16;

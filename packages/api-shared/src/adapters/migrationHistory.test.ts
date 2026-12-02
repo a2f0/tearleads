@@ -177,34 +177,38 @@ test("assertMigrationHistory accepts an applied prefix of the journal", () => {
   );
 });
 
-test("a migration that drops or disables count_document_updates is refused", async () => {
-  const droppedFolder = await copyMigrations();
-  await appendMigration(droppedFolder, "9999_drop_update_count_trigger", [
-    "DROP TRIGGER count_document_updates ON public.document_updates",
-  ]);
-  const dropped = await openDatabase();
-  await expect(dropped.migrate(droppedFolder)).rejects.toThrow(
-    "API migration left public.document_updates without the count_document_updates trigger",
-  );
-
-  const disabledFolder = await copyMigrations();
-  await appendMigration(disabledFolder, "9999_disable_update_count_trigger", [
-    "ALTER TABLE public.document_updates DISABLE TRIGGER count_document_updates",
-  ]);
-  const disabled = await openDatabase();
-  await expect(disabled.migrate(disabledFolder)).rejects.toThrow(
-    "API migration left the count_document_updates trigger disabled or replica-only on public.document_updates",
-  );
-
-  const replicaFolder = await copyMigrations();
-  await appendMigration(replicaFolder, "9999_replica_update_count_trigger", [
-    "ALTER TABLE public.document_updates ENABLE REPLICA TRIGGER count_document_updates",
-  ]);
-  const replicaOnly = await openDatabase();
-  await expect(replicaOnly.migrate(replicaFolder)).rejects.toThrow(
-    "API migration left the count_document_updates trigger disabled or replica-only on public.document_updates",
-  );
-});
+// One case per test: each applies every shipped migration to a fresh database,
+// and three in one test outran the default timeout on a slow runner.
+test.each([
+  {
+    name: "drops",
+    statement: "DROP TRIGGER count_document_updates ON public.document_updates",
+    refusal:
+      "API migration left public.document_updates without the count_document_updates trigger",
+  },
+  {
+    name: "disables",
+    statement:
+      "ALTER TABLE public.document_updates DISABLE TRIGGER count_document_updates",
+    refusal:
+      "API migration left the count_document_updates trigger disabled or replica-only on public.document_updates",
+  },
+  {
+    name: "makes replica-only",
+    statement:
+      "ALTER TABLE public.document_updates ENABLE REPLICA TRIGGER count_document_updates",
+    refusal:
+      "API migration left the count_document_updates trigger disabled or replica-only on public.document_updates",
+  },
+])(
+  "a migration that $name count_document_updates is refused",
+  async ({ refusal, statement }) => {
+    const folder = await copyMigrations();
+    await appendMigration(folder, "9999_update_count_trigger", [statement]);
+    const { migrate: run } = await openDatabase();
+    await expect(run(folder)).rejects.toThrow(refusal);
+  },
+);
 
 test("count_document_updates increments counts, advances attribution revision, and publishes discovery order", async () => {
   const folder = await copyMigrations();
