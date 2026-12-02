@@ -308,9 +308,9 @@ test("uncreated recovered metadata doc blocks non-owner lazy create and retires 
     metadataDocumentId: crypto.randomUUID(),
   });
 
-  // Set up a recovered container whose metadata document has not been created
-  // yet; its document reservation stays because purged_document_peer_owners
-  // holds Bob's pre-purge peer snapshot.
+  // Simulate a pre-existing recovered container row whose metadata document was
+  // not yet created so deleteContainer and lazy POST /documents keep covering
+  // unconsumed document reservations and peer-owner snapshots.
   const folderReq = await buildChildCreateRequest({
     containerId: folderId,
     metadataDocumentId: metadataDocId,

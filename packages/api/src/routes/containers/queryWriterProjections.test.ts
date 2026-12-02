@@ -34,6 +34,9 @@ import {
 import { registerUser } from "../../../test/helpers/registerUser";
 import { routeApp } from "../../routeApp";
 
+// Simulates a pre-existing container row whose metadata document was not yet
+// created, so queryWriterProjections keeps covering coded 404 metadata failures
+// and cross-container metadata linkage checks after removing plain POST /containers.
 async function deleteMetadataDocumentRows(documentId: string): Promise<void> {
   const epochs = await db
     .select({ id: documentContentKeyEpochs.id })
