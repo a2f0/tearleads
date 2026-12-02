@@ -19,6 +19,7 @@ export interface SplitLineStats {
 export interface ParsedTokeiSummary {
   readonly source: LineStats;
   readonly test: LineStats;
+  readonly generated: LineStats;
   readonly modules: Readonly<Record<string, SplitLineStats>>;
   readonly languages: Readonly<Record<string, SplitLineStats>>;
 }
@@ -30,6 +31,15 @@ interface FileStats extends LineStats {
 
 const TEST_DIR_SEGMENTS = new Set(["__tests__", "e2e", "test", "tests"]);
 const TEST_FILE_PATTERN = /(?:^|\.)(?:bench|spec|test)\.[^.]+$/u;
+const DRIZZLE_SNAPSHOT_PATTERN =
+  /(?:^|\/)drizzle(?:-[^/]+)?\/meta\/\d+_snapshot\.json$/u;
+const GENERATED_DATA_PATTERNS = [
+  /^docs\/openapi\.json$/u,
+  /^packages\/metrics\/data\/[^/]+\.json$/u,
+  /^packages\/performance\/results\/.+\.json$/u,
+  /^formal\/.+\.json$/u,
+  /(?:^|\/)test-timings\.json$/u,
+] as const;
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -58,12 +68,37 @@ export function isTestFilePath(filePath: string): boolean {
   );
 }
 
-export function moduleNameForFile(filePath: string, rootDir: string): string {
+function relativeRepoPath(filePath: string, rootDir: string): string {
   const normalizedPath = filePath.replaceAll("\\", "/").replace(/^\.\//u, "");
   const normalizedRoot = rootDir.replaceAll("\\", "/").replace(/\/+$/u, "");
-  const relativePath = normalizedPath.startsWith(`${normalizedRoot}/`)
+  return normalizedPath.startsWith(`${normalizedRoot}/`)
     ? normalizedPath.slice(normalizedRoot.length + 1)
     : normalizedPath;
+}
+
+/**
+ * Excludes Drizzle Kit schema snapshot JSON files (`drizzle/meta/*_snapshot.json`)
+ * because every migration duplicates the entire schema in pretty-printed JSON.
+ */
+export function isExcludedMetricsPath(filePath: string): boolean {
+  return DRIZZLE_SNAPSHOT_PATTERN.test(filePath.replaceAll("\\", "/"));
+}
+
+/**
+ * Identifies tracked generated or snapshot JSON artifacts (OpenAPI spec,
+ * recorded metrics/performance snapshots, formal vectors, test timings) so
+ * views can separate hand-authored source from generated data.
+ */
+export function isGeneratedDataPath(
+  filePath: string,
+  rootDir: string,
+): boolean {
+  const relativePath = relativeRepoPath(filePath, rootDir);
+  return GENERATED_DATA_PATTERNS.some((pattern) => pattern.test(relativePath));
+}
+
+export function moduleNameForFile(filePath: string, rootDir: string): string {
+  const relativePath = relativeRepoPath(filePath, rootDir);
   const [firstSegment, secondSegment] = relativePath.split("/");
   if (firstSegment === "packages" && secondSegment) {
     return `packages/${secondSegment}`;
@@ -134,6 +169,36 @@ function addSplit(
   );
 }
 
+interface SummaryAccumulator {
+  source: LineStats;
+  test: LineStats;
+  generated: LineStats;
+  readonly modules: Map<string, SplitLineStats>;
+  readonly languages: Map<string, SplitLineStats>;
+}
+
+function recordFileStats(
+  acc: SummaryAccumulator,
+  language: string,
+  file: FileStats,
+  rootDir: string,
+): void {
+  if (isExcludedMetricsPath(file.name)) return;
+  // Intentional ordering: test files always count as tests even if a future
+  // generated-data rule matches a path under a test directory.
+  const testFile = isTestFilePath(file.name);
+  if (testFile) {
+    acc.test = addLineStats(acc.test, file);
+  } else if (isGeneratedDataPath(file.name, rootDir)) {
+    acc.generated = addLineStats(acc.generated, file);
+    return;
+  } else {
+    acc.source = addLineStats(acc.source, file);
+  }
+  addSplit(acc.modules, moduleNameForFile(file.name, rootDir), file, testFile);
+  addSplit(acc.languages, language, file, testFile);
+}
+
 export function summarizeTokeiOutput(
   jsonText: string,
   rootDir: string,
@@ -143,29 +208,26 @@ export function summarizeTokeiOutput(
     throw new Error("Expected tokei JSON output to be an object.");
   }
 
-  let source = emptyLineStats();
-  let test = emptyLineStats();
-  const modules = new Map<string, SplitLineStats>();
-  const languages = new Map<string, SplitLineStats>();
+  const acc: SummaryAccumulator = {
+    source: emptyLineStats(),
+    test: emptyLineStats(),
+    generated: emptyLineStats(),
+    modules: new Map<string, SplitLineStats>(),
+    languages: new Map<string, SplitLineStats>(),
+  };
 
   for (const [language, entry] of Object.entries(parsed)) {
     if (language === "Total") continue;
     for (const file of collectLanguageFiles(language, entry)) {
-      const testFile = isTestFilePath(file.name);
-      if (testFile) {
-        test = addLineStats(test, file);
-      } else {
-        source = addLineStats(source, file);
-      }
-      addSplit(modules, moduleNameForFile(file.name, rootDir), file, testFile);
-      addSplit(languages, language, file, testFile);
+      recordFileStats(acc, language, file, rootDir);
     }
   }
 
   return {
-    source,
-    test,
-    modules: sortSplitRecord(modules),
-    languages: sortSplitRecord(languages),
+    source: acc.source,
+    test: acc.test,
+    generated: acc.generated,
+    modules: sortSplitRecord(acc.modules),
+    languages: sortSplitRecord(acc.languages),
   };
 }

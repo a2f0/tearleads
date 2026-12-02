@@ -13,8 +13,14 @@ The static engineering and performance metrics site at
   snapshot files.
 - **Codebase line counts**: read from `packages/metrics/data/codebaseLines.json`,
   which `bun run metrics:lines` updates incrementally from first-parent git
-  history using `tokei` and the classification rules of
-  [`scripts/checks/countLines.ts`](../../scripts/checks/countLines.ts).
+  history using `tokei`. It mirrors
+  [`scripts/checks/countLines.ts`](../../scripts/checks/countLines.ts) for
+  test/module classification and Drizzle schema snapshot exclusion
+  (`drizzle*/meta/*_snapshot.json`), and additionally tracks generated/data
+  JSON (`docs/openapi.json`, metrics/performance snapshots, formal vectors,
+  `test-timings.json`) separately in `generated` outside `source` so
+  regenerating specs or snapshots does not move hand-authored source counts or
+  cleanup-pass deltas.
 - **Cleanup passes**: the same file records the size before and after each
   [cleanup pass](#cleanup-passes).
 
@@ -24,15 +30,17 @@ The static engineering and performance metrics site at
 bun run build:metrics                     # build dist/ and brand icons
 bun run --cwd packages/metrics dev        # build and preview on :4174
 bun run metrics:lines                     # append new commit days and cleanup passes
+bun run metrics:lines --full              # recompute all commit days and cleanup passes
 bun run metrics:lines --pr <n> --agent "<agent>" --effort "<effort>"
 bun run --filter=metrics test             # validate data, logic, and SEO output
 ```
 
 ## Cleanup passes
 
-A cleanup pass is a squash-merged `refactor` or `cleanup` pull request whose
-description says `deslop` (a `deslopify-refactor` pass) or `greenfield` (a
-`greenfield-reset` scrub), such as `refactor(app): deslop calendar helpers` or
+A cleanup pass is a squash-merged `refactor`, `cleanup`, or `test` pull request
+whose description says `deslop` (a `deslopify-refactor` or `deslop-campaign`
+pass) or `greenfield` (a `greenfield-reset` scrub), such as
+`refactor(app): deslop calendar helpers`, `test(api): deslop route fixtures`, or
 `cleanup: drop greenfield backup bridges`. Other types and wording are not
 recorded, so title passes that way; a `chore` subject never counts as one.
 `bun run metrics:lines` measures each pass at its first parent and at its squash

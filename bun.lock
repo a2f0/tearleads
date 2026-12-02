@@ -5,7 +5,7 @@
     "": {
       "name": "tearleads",
       "devDependencies": {
-        "@a2f0/agent-tool": "0.1.84",
+        "@a2f0/agent-tool": "0.1.85",
         "@azure/storage-blob": "12.34.0",
         "@biomejs/biome": "2.5.15",
         "@commitlint/cli": "21.2.4",
@@ -325,7 +325,7 @@
       "name": "metrics",
       "version": "0.1.84",
       "devDependencies": {
-        "@a2f0/agent-tool": "0.1.84",
+        "@a2f0/agent-tool": "0.1.85",
         "@types/bun": "catalog:",
         "wrangler": "4.123.0",
       },
@@ -402,7 +402,7 @@
       "name": "website",
       "version": "0.1.84",
       "dependencies": {
-        "@a2f0/agent-tool": "0.1.84",
+        "@a2f0/agent-tool": "0.1.85",
         "@a2f0/ct-client": "0.1.6",
         "@astrojs/markdown-satteri": "0.4.6",
         "@astrojs/react": "7.1.2",
@@ -482,7 +482,7 @@
     },
   },
   "packages": {
-    "@a2f0/agent-tool": ["@a2f0/agent-tool@0.1.84", "", { "dependencies": { "@resvg/resvg-wasm": "2.6.2" }, "bin": { "agent-tool": "src/index.ts" } }, "sha512-tK2Mch/XwHgoJWrxliSMslRb2BjNW2CxKZzfCkkeNUKIV4VAT1Ts7MgFgHWe6C0mx9UKUW0MrHUE9FedAzIxgw=="],
+    "@a2f0/agent-tool": ["@a2f0/agent-tool@0.1.85", "", { "dependencies": { "@resvg/resvg-wasm": "2.6.2" }, "bin": { "agent-tool": "src/index.ts" } }, "sha512-O8J8DRXHNg8tjlbVK2E86xRCI5XH7YPZCZZ9T1qCBtsGmL4KCoDgMBYyg8YcMt+Az1dkKPgYKTj5Q41EK6fKUg=="],
 
     "@a2f0/continuity": ["@a2f0/continuity@github:a2f0/continuity#6794898", {}, "a2f0-continuity-6794898", "sha512-/Mp/zCGoz59Q2pJgJHo7ZncqnU2ZRDpyh1ClG6v5bHdWUvJkQ8mXRInMnvC3Y7USqGIxaXTSAEKcnZ+9QT/A6g=="],
 

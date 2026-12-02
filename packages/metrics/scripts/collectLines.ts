@@ -1,9 +1,11 @@
 #!/usr/bin/env bun
 /**
- * Incrementally collects historic daily codebase line counts using `tokei`
- * with the exact classification rules of `scripts/checks/countLines.ts`, plus
- * the size before and after every cleanup pass (a `deslopify-refactor` or
- * `greenfield-reset` pull request; see `classifyCleanupSubject`).
+ * Incrementally collects historic daily codebase line counts using `tokei`,
+ * mirroring `scripts/checks/countLines.ts` for test/module classification and
+ * Drizzle snapshot exclusion while tracking generated/data JSON separately from
+ * `source`, plus the size before and after every cleanup pass (a `refactor`,
+ * `cleanup`, or `test` PR from `deslopify-refactor`, `deslop-campaign`, or
+ * `greenfield-reset`; see `classifyCleanupSubject`).
  *
  * Uses one temporary detached git worktree under os.tmpdir() and checks out
  * only revisions missing from `packages/metrics/data/codebaseLines.json`
@@ -162,6 +164,9 @@ function measureDays(
       revision: target.revision,
       source: summary.source,
       test: summary.test,
+      ...(summary.generated.files > 0 || summary.generated.code > 0
+        ? { generated: summary.generated }
+        : {}),
       modules: toCompactSplitMap(summary.modules),
       languages: toCompactSplitMap(summary.languages),
     };

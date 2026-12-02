@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "agentToolVersion": "0.1.84",
+  "agentToolVersion": "0.1.85",
   "scope": "all",
   "claude": {
     "allow": [

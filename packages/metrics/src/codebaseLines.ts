@@ -1,7 +1,7 @@
 import { readFile } from "node:fs/promises";
 import type { LineStats } from "./tokeiParser";
 
-export const CODEBASE_LINES_SCHEMA_VERSION = 1 as const;
+export const CODEBASE_LINES_SCHEMA_VERSION = 2 as const;
 
 /** Compact per-module/per-language tuple: [sourceFiles, sourceCode, testFiles, testCode]. */
 export type SplitCounts = readonly [number, number, number, number];
@@ -11,6 +11,7 @@ export interface CodebaseDaySnapshot {
   readonly revision: string;
   readonly source: LineStats;
   readonly test: LineStats;
+  readonly generated?: LineStats;
   readonly modules: Readonly<Record<string, SplitCounts>>;
   readonly languages: Readonly<Record<string, SplitCounts>>;
 }
@@ -24,9 +25,9 @@ const CLEANUP_PASS_KINDS = ["deslop", "greenfield"] as const;
 export type CleanupPassKind = (typeof CLEANUP_PASS_KINDS)[number];
 
 /**
- * One merged cleanup pull request (a `deslopify-refactor` pass or a
- * `greenfield-reset` scrub), measured at its first parent (`before`) and at
- * its squash commit on main (`after`).
+ * One merged cleanup pull request (a `deslopify-refactor`, `deslop-campaign`,
+ * or `greenfield-reset` pass from `refactor`, `cleanup`, or `test`), measured
+ * at its first parent (`before`) and at its squash commit on main (`after`).
  */
 export interface CleanupPass {
   readonly kind: CleanupPassKind;
@@ -129,12 +130,15 @@ function parseDaySnapshot(value: unknown, index: number): CodebaseDaySnapshot {
   if (!isRecord(value)) {
     throw new Error(`Expected object at ${path}`);
   }
-  const { source, test, modules, languages } = value;
+  const { source, test, generated, modules, languages } = value;
   return {
     date: requireIsoDate(value, path),
     revision: requireString(value, "revision", path),
     source: parseLineStats(source, `${path}.source`),
     test: parseLineStats(test, `${path}.test`),
+    ...(generated !== undefined
+      ? { generated: parseLineStats(generated, `${path}.generated`) }
+      : {}),
     modules: parseSplitMap(modules, `${path}.modules`),
     languages: parseSplitMap(languages, `${path}.languages`),
   };

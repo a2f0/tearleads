@@ -85,13 +85,16 @@ describe("collectLinesLogic", () => {
     });
   });
 
-  test("classifies squash-merged refactor and cleanup subjects by skill keyword", () => {
+  test("classifies squash-merged refactor, cleanup, and test subjects by skill keyword", () => {
     expect(
       classifyCleanupSubject("refactor(app): deslopify package (#2080)"),
     ).toEqual({ kind: "deslop", pr: 2080 });
     expect(
       classifyCleanupSubject("refactor(api): de-slop cleanup (#2042)"),
     ).toEqual({ kind: "deslop", pr: 2042 });
+    expect(
+      classifyCleanupSubject("test(api): deslop route test fixtures (#3550)"),
+    ).toEqual({ kind: "deslop", pr: 3550 });
     expect(
       classifyCleanupSubject("cleanup: remove greenfield compat shims (#588)"),
     ).toEqual({ kind: "greenfield", pr: 588 });
@@ -105,6 +108,7 @@ describe("collectLinesLogic", () => {
       "refactor(app): split oversized calendar view (#3532)",
       "refactor(app): deslop calendar helpers",
       "refactor(app): greenfields of code (#3533)",
+      "test(api): cover greenfield baseline (#3551)",
     ]) {
       expect(classifyCleanupSubject(subject)).toBeUndefined();
     }
@@ -397,6 +401,32 @@ describe("loadCodebaseLinesHistory attribution", () => {
     );
     await expect(loadCodebaseLinesHistory(invalidPath)).rejects.toThrow(
       /Expected non-empty string at cleanupPasses\[0\]\.agent/u,
+    );
+
+    const invalidGeneratedPath = join(dir, "invalid-generated.json");
+    await writeFile(
+      invalidGeneratedPath,
+      JSON.stringify({
+        schemaVersion: CODEBASE_LINES_SCHEMA_VERSION,
+        generatedAt: "2026-12-01T00:00:00.000Z",
+        days: [
+          {
+            date: "2026-12-01",
+            revision: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            source: { files: 1, blank: 0, comment: 0, code: 10 },
+            test: { files: 0, blank: 0, comment: 0, code: 0 },
+            generated: { files: 1, blank: 0, comment: 0, code: -5 },
+            modules: {},
+            languages: {},
+          },
+        ],
+        cleanupPasses: [],
+      }),
+    );
+    await expect(
+      loadCodebaseLinesHistory(invalidGeneratedPath),
+    ).rejects.toThrow(
+      /Expected non-negative integer at days\[0\]\.generated\.code/u,
     );
   });
 });

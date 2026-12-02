@@ -1,8 +1,11 @@
 import { describe, expect, test } from "bun:test";
+import { readFile } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { loadCodebaseLinesHistory } from "./codebaseLines";
 import {
+  isExcludedMetricsPath,
+  isGeneratedDataPath,
   isTestFilePath,
   moduleNameForFile,
   summarizeTokeiOutput,
@@ -10,6 +13,15 @@ import {
 
 const srcDir = dirname(fileURLToPath(import.meta.url));
 const dataPath = resolve(srcDir, "..", "data", "codebaseLines.json");
+const countLinesScriptPath = resolve(
+  srcDir,
+  "..",
+  "..",
+  "..",
+  "scripts",
+  "checks",
+  "countLines.ts",
+);
 
 describe("tokeiParser", () => {
   test("classifies test files identically to countLines.ts", () => {
@@ -31,7 +43,49 @@ describe("tokeiParser", () => {
     expect(moduleNameForFile("./package.json", "/repo")).toBe("(root)");
   });
 
-  test("summarizes tokei JSON into source/test, modules, and languages", () => {
+  test("excludes Drizzle schema snapshot JSON and tracks generated data artifacts", () => {
+    expect(
+      isExcludedMetricsPath(
+        "/repo/packages/api-shared/drizzle/meta/0020_snapshot.json",
+      ),
+    ).toBe(true);
+    expect(
+      isExcludedMetricsPath(
+        "packages/api-shared/drizzle-sqlite/meta/0000_snapshot.json",
+      ),
+    ).toBe(true);
+    expect(
+      isExcludedMetricsPath("packages/api-shared/drizzle/meta/_journal.json"),
+    ).toBe(false);
+    expect(
+      isExcludedMetricsPath(
+        "packages/api-shared/drizzle/0000_greenfield_baseline.sql",
+      ),
+    ).toBe(false);
+
+    expect(isGeneratedDataPath("/repo/docs/openapi.json", "/repo")).toBe(true);
+    expect(
+      isGeneratedDataPath(
+        "/repo/packages/metrics/data/codebaseLines.json",
+        "/repo",
+      ),
+    ).toBe(true);
+    expect(
+      isGeneratedDataPath(
+        "/repo/packages/performance/results/epoch-4/snapshots/000-baseline.json",
+        "/repo",
+      ),
+    ).toBe(true);
+    expect(
+      isGeneratedDataPath(
+        "/repo/packages/client-sdk/test-timings.json",
+        "/repo",
+      ),
+    ).toBe(true);
+    expect(isGeneratedDataPath("/repo/package.json", "/repo")).toBe(false);
+  });
+
+  test("summarizes tokei JSON into source/test/generated, modules, and languages while skipping Drizzle snapshots", () => {
     const sample = JSON.stringify({
       TypeScript: {
         reports: [
@@ -42,6 +96,18 @@ describe("tokeiParser", () => {
           {
             name: "/repo/packages/api/src/index.test.ts",
             stats: { blanks: 3, comments: 2, code: 60 },
+          },
+        ],
+      },
+      JSON: {
+        reports: [
+          {
+            name: "/repo/packages/api-shared/drizzle/meta/0020_snapshot.json",
+            stats: { blanks: 0, comments: 0, code: 7400 },
+          },
+          {
+            name: "/repo/docs/openapi.json",
+            stats: { blanks: 0, comments: 0, code: 500 },
           },
         ],
       },
@@ -63,19 +129,38 @@ describe("tokeiParser", () => {
       comment: 10,
       code: 140,
     });
+    expect(summary.generated).toEqual({
+      files: 1,
+      blank: 0,
+      comment: 0,
+      code: 500,
+    });
     expect(summary.test).toEqual({
       files: 1,
       blank: 3,
       comment: 2,
       code: 60,
     });
+    expect(summary.modules["packages/api-shared"]).toBeUndefined();
     expect(summary.modules["packages/api"]?.source.code).toBe(100);
     expect(summary.modules["packages/api"]?.test.code).toBe(60);
     const { docs } = summary.modules;
-    const { TypeScript } = summary.languages;
+    const { TypeScript, JSON: jsonLang } = summary.languages;
     expect(docs?.source.code).toBe(40);
+    expect(jsonLang).toBeUndefined();
     expect(TypeScript?.source.code).toBe(100);
     expect(TypeScript?.test.code).toBe(60);
+  });
+
+  test("keeps Drizzle snapshot exclusion pattern in sync with scripts/checks/countLines.ts", async () => {
+    const [countLinesSource, parserSource] = await Promise.all([
+      readFile(countLinesScriptPath, "utf8"),
+      readFile(join(srcDir, "tokeiParser.ts"), "utf8"),
+    ]);
+    const extract = (source: string) =>
+      /const DRIZZLE_SNAPSHOT_PATTERN =\s*([^\n;]+);/u.exec(source)?.[1];
+    expect(extract(countLinesSource)).toBeDefined();
+    expect(extract(countLinesSource)).toBe(extract(parserSource));
   });
 });
 

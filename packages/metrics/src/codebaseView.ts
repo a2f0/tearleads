@@ -117,7 +117,7 @@ function renderModuleBreakdown(modules: readonly ModuleRanking[]): string {
       ].join("");
     })
     .join("\n");
-  return `<section class="panel"><div class="panel-head"><div><h3>Per-module code breakdown</h3><p class="muted">Latest snapshot classified with <code>scripts/checks/countLines.ts</code> rules (green = source, slate = tests).</p></div></div><div id="cb-module-bars">${rows}</div></section>`;
+  return `<section class="panel"><div class="panel-head"><div><h3>Per-module code breakdown</h3><p class="muted">Latest snapshot classified with <code>scripts/checks/countLines.ts</code> rules (green = source, slate = tests; Drizzle <code>meta/*_snapshot.json</code> excluded).</p></div></div><div id="cb-module-bars">${rows}</div></section>`;
 }
 
 function renderLanguageBreakdown(history: CodebaseLinesHistory): string {
@@ -211,11 +211,17 @@ export function renderCodebaseView(history: CodebaseLinesHistory): string {
     unit: "files",
   });
 
+  const latestGenerated = history.days.at(-1)?.generated;
+  const generatedNote =
+    latestGenerated && latestGenerated.code > 0
+      ? ` Drizzle snapshots excluded; ${formatNumber(latestGenerated.code)} lines (${formatNumber(latestGenerated.files)} files) of generated/data JSON tracked outside source.`
+      : " Drizzle snapshots excluded.";
+
   return [
     `<div class="section-codebase">`,
     renderCodebaseKpis(history),
     renderModuleFilters(modules),
-    `<section class="panel"><div class="panel-head"><div><h3>Source vs. test code over time</h3><p class="muted">Solid green = source code lines · Dashed slate = test code lines. Toggle modules above to filter.</p></div></div>${locChart}</section>`,
+    `<section class="panel"><div class="panel-head"><div><h3>Source vs. test code over time</h3><p class="muted">Solid green = hand-authored source code lines · Dashed slate = test code lines. Toggle modules above to filter.${escapeHtml(generatedNote)}</p></div></div>${locChart}</section>`,
     renderCleanupPasses(history.cleanupPasses),
     `<div class="two-col-charts">`,
     `<section class="panel"><div class="panel-head"><div><h3>Test / source ratio (%)</h3></div></div>${ratioChart}</section>`,
