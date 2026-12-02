@@ -485,7 +485,7 @@
     "src/providers/db/localBackupCorruption.test.ts": 11,
     "src/providers/db/localBackupIncidentWriter.test.ts": 11,
     "src/providers/sdk/useDomainSyncSnapshot.test.tsx": 11,
-    "src/theme/ThemeProvider.test.tsx": 11,
+    "src/theme/displaySettings.test.tsx": 11,
     "src/components/mini-app/item-view/MiniAppItemGrid.test.tsx": 10,
     "src/document-types/drivers-license/DriverLicense.test.tsx": 10,
     "src/mini-apps/explorer/ExplorerRoutedChrome.toolbar.test.tsx": 10,

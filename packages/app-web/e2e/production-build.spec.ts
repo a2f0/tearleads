@@ -27,12 +27,17 @@ const contentTypes: Record<string, string> = {
 async function assertDemoLayout(page: Page): Promise<void> {
   const originalViewport = page.viewportSize();
   await expect(page.locator(".layout--demo-peer-split")).toBeVisible();
+  // Both peers' trays are up, but the demo's profile leaves out the layout
+  // switch until the visitor turns it on in Settings.
   await expect(
-    page.getByRole("button", { name: "Switch to windowed layout" }),
-  ).toHaveCount(0);
-  await expect(
-    page.getByRole("button", { name: "Switch to iPad / mobile layout" }),
+    page.getByRole("button", { name: "Keyboard shortcuts" }),
   ).toHaveCount(2);
+  for (const name of [
+    "Switch to windowed layout",
+    "Switch to iPad / mobile layout",
+  ]) {
+    await expect(page.getByRole("button", { name })).toHaveCount(0);
+  }
   await page.setViewportSize({ width: 900, height: 900 });
   await expect(page.locator(".layout--routed")).toBeVisible();
   await page.setViewportSize({ width: 1440, height: 900 });
