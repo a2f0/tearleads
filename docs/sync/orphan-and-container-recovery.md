@@ -130,4 +130,6 @@ remain durably queued for the next connection.
 Remote deletion also invalidates the store's `localWriteGeneration` inside the
 serialized mutation (and [discard](./edge-cases.md#edge-cases) bumps it before
 draining the write chain); direct SDK delete and container-purge paths rely on
-the resurrect guard to retire an open store on its next write.
+the resurrect guard
+([`documentPersistGuards.ts`](../../packages/client-sdk/src/workflows/documents/documentPersistGuards.ts))
+to retire an open store on its next write.
