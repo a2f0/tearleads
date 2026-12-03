@@ -129,3 +129,38 @@ function outgoingWriterDeviceNames(request: ObservedRequest): string[] {
     return header.writerDeviceId;
   });
 }
+
+test("an enrolled install shares, edits, and revokes like any other", async () => {
+  world = await World.create();
+  const alice = await world.register("alice");
+  const bob = await world.register("bob");
+  const carol = await world.register("carol");
+  await world.addToOrganization(alice, bob);
+  await world.addToOrganization(alice, carol);
+  const root = world.root(alice);
+  // From here Alice's install signs its events and headers with its device
+  // key. Policy states it signs are still the root key's.
+  const laptop = await world.restartDevice(alice);
+  expect((await currentSession(laptop)).deviceId).not.toBeNull();
+
+  const group = await world.createGroup(alice, "Readers");
+  await world.addToGroup(alice, group, bob);
+  await world.addToGroup(alice, group, carol);
+  const folder = await world.createFolder(alice, root, "Shared");
+  const document = await world.createDocument(alice, folder, "base");
+  await world.shareWithGroup(alice, folder, group, "write");
+  await expectAccess(world, document);
+
+  await world.editDocument(alice, document, "edited by a device");
+  await expectAccess(world, document);
+  await world.editDocument(bob, document, "edited by bob");
+  await expectAccess(world, document);
+
+  // Removing a member rotates the folder's key, which the device signs.
+  await world.removeFromGroup(alice, group, carol);
+  await world.editDocument(alice, document, "after the rotation");
+  await expectAccess(world, document);
+  await world.revoke(alice, folder, group);
+  await expectAccess(world, document);
+  expectNoSecurityIncidents(world);
+}, 300_000);

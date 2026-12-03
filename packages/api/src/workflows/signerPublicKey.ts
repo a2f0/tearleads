@@ -200,6 +200,8 @@ export async function loadRequestSignerPublicKey(
     throw input.error("Forbidden", 403);
   }
   let key: Uint8Array | null = null;
+  // One read of the user's row serves every name.
+  const cache: SignerCache = requestCache ?? new Map();
   // Sequential: the statements share one connection.
   for (const deviceName of new Set(input.signers.map((s) => s.deviceName))) {
     key = await loadArtifactSignerPublicKey(
@@ -210,7 +212,7 @@ export async function loadRequestSignerPublicKey(
         fingerprint: first.fingerprint,
         userId: input.userId,
       },
-      requestCache,
+      cache,
     );
   }
   if (!key) throw input.error("Forbidden", 403);

@@ -1,3 +1,4 @@
+import { toFingerprint } from "@tearleads/crypto";
 import type { MaterializedContainerSharePlan } from "../../../data/containers/shared/types";
 import { assertProjectionVerificationCurrent } from "../../../data/keyingProjectionVerification/types";
 import { groupPolicyNameMismatch } from "../../../data/principals/principalPolicyRequest";
@@ -46,6 +47,11 @@ export async function commitCurrentShareGrant(input: {
       stillCurrent: share.stillCurrent ?? (() => true),
     },
     async (context) => {
+      // A policy state is signed with the root key, whichever key signs the
+      // share's access events, so it carries the root key's fingerprint.
+      const signingFingerprint = await toFingerprint(
+        signingKeyPair.signingPublicKey,
+      );
       await assertCurrentShareGrantName(
         input.runtime,
         share,
@@ -57,7 +63,7 @@ export async function commitCurrentShareGrant(input: {
         accessLevel: share.accessLevel,
         containerId: share.containerId,
         signerUserId: share.author.signerUserId,
-        signingFingerprint: share.author.signerKeyFingerprint,
+        signingFingerprint,
         signingKeyPair,
       });
       const prepared: {
@@ -74,7 +80,7 @@ export async function commitCurrentShareGrant(input: {
         organizationId: share.author.organizationId,
         request,
         signerUserId: share.author.signerUserId,
-        signingFingerprint: share.author.signerKeyFingerprint,
+        signingFingerprint,
         signingKeyPair,
         resolveTrustedUserIdentity: share.resolveTrustedUserIdentity,
         prepareContainerMutations: async (nextPolicy, preceding) => {
