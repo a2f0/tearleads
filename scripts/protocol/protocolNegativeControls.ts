@@ -38,6 +38,7 @@ import { SYSTEM_SLOT_FOLD_NEGATIVE_CONTROLS } from "./protocolSystemSlotFoldNega
 import { TERMINAL_ANCHOR_NEGATIVE_CONTROLS } from "./protocolTerminalAnchorNegativeControls";
 import { TOMBSTONE_NEGATIVE_CONTROLS } from "./protocolTombstoneNegativeControls";
 import { TRANSACTION_LEASE_NEGATIVE_CONTROLS } from "./protocolTransactionLeaseNegativeControls";
+import { USER_DEVICE_CHAIN_NEGATIVE_CONTROLS } from "./protocolUserDeviceChainNegativeControls";
 import { VOID_UPDATE_NEGATIVE_CONTROLS } from "./protocolVoidUpdateNegativeControls";
 
 /**
@@ -320,6 +321,7 @@ export const NEGATIVE_CONTROLS: readonly NegativeControl[] = [
   },
   ...EMPTY_FRONTIER_NEGATIVE_CONTROLS,
   ...STAGED_BASELINE_NEGATIVE_CONTROLS,
+  ...USER_DEVICE_CHAIN_NEGATIVE_CONTROLS,
 ];
 
 export type { ParsedConfig } from "./protocolNegativeControlConfig";
