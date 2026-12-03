@@ -53,13 +53,11 @@ function assertAttachmentEventSession(input: {
   readonly blobId: string;
   readonly event: AccessEvent;
   readonly expectedEventType: AccessEvent["eventType"];
-  readonly fingerprint: string;
   readonly userId: string;
 }): void {
-  if (
-    input.event.signerUserId !== input.userId ||
-    input.event.signerKeyFingerprint !== input.fingerprint
-  ) {
+  // The session must be the signer's; the key is resolved from the event's
+  // own signer fields, where the signature is verified.
+  if (input.event.signerUserId !== input.userId) {
     throw new BlobMutationError("Forbidden", 403);
   }
 
@@ -454,7 +452,6 @@ export function readBindRequestSession(input: BindBlobAttachmentInput) {
     blobId: input.blobId,
     event,
     expectedEventType: "attachment.bind",
-    fingerprint: input.fingerprint,
     userId: input.userId,
   });
   if (bindBody.blobId !== input.blobId) {
@@ -471,7 +468,6 @@ export function readDetachRequestSession(input: DetachBlobAttachmentInput) {
     blobId: input.blobId,
     event,
     expectedEventType: "attachment.detach",
-    fingerprint: input.fingerprint,
     userId: input.userId,
   });
   if (

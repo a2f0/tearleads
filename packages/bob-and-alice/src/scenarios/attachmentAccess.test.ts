@@ -280,3 +280,50 @@ test("an attachment bind racing a peer edit retries at a version covering both",
   }
   expectNoSecurityIncidents(world);
 }, 240_000);
+
+// An enrolled install signs the bind event, the blob's write header, and the
+// detach event with its device key (#3503). The API accepts them under that
+// device's citation, and a reader verifies them from the writer's device chain.
+test("an enrolled install binds and detaches an attachment under its device key", async () => {
+  world = await World.create();
+  const alice = await world.register("alice");
+  const bob = await world.register("bob");
+  await world.addToOrganization(alice, bob);
+  const root = world.root(alice);
+  const laptop = await world.restartDevice(alice);
+  const sessions = await laptop.sdk.session.listSessions();
+  expect(
+    sessions.find((session) => session.isCurrent)?.deviceId,
+  ).not.toBeNull();
+  const folder = await world.createFolder(alice, root, "Shared");
+  const document = await world.createDocument(alice, folder, "v1");
+  await world.shareWithUser(alice, folder, bob);
+  const [bobDevice] = bob.devices;
+  if (!bobDevice) throw new Error("Expected Bob's device");
+
+  const store = await readDocument(laptop, world.documentRef(document));
+  if (!store) throw laptop.failure("cannot open document");
+  const slotId = await attachAndBind(
+    laptop,
+    store,
+    document.documentId,
+    "signed.txt",
+    "bound by a device",
+  );
+  expect(
+    await readAttachmentText(bobDevice, world, document, "signed.txt"),
+  ).toBe("bound by a device");
+
+  store.removeAttachment(slotId);
+  await until(
+    async () =>
+      !(
+        await listServerAttachmentSlotIds(laptop, document.documentId)
+      ).includes(slotId),
+    "signed.txt to detach",
+  );
+  await laptop.idle();
+  const bobAfter = await readDocument(bobDevice, world.documentRef(document));
+  expect(bobAfter?.getSnapshot().attachments).toEqual([]);
+  expectNoSecurityIncidents(world);
+}, 240_000);

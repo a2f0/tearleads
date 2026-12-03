@@ -29,7 +29,10 @@ import {
   readStagedSegmentAt,
 } from "../../../documents/documentBaselineStageStore";
 import { extendsPeerOwnedByOthers } from "../../../documents/documentPeerOwners";
-import { loadSignerPublicKey } from "../../signerPublicKey";
+import {
+  loadRequestSignerPublicKey,
+  outgoingWriteHeaderSigners,
+} from "../../signerPublicKey";
 import { DocumentMutationError } from "../mutations/errors";
 import { verifyStagedSegmentWriteHeader } from "../mutations/outgoingUpdateVerification";
 import { readWriteHeader } from "../mutations/shared/records";
@@ -195,8 +198,9 @@ async function appendStagedSegment(
     contentKeyEpoch: stage.contentKeyEpoch,
     documentId: stage.documentId,
     organizationId: stage.organizationId,
-    signingPublicKey: await loadSignerPublicKey(executor, {
-      ...input,
+    signingPublicKey: await loadRequestSignerPublicKey(executor, {
+      signers: outgoingWriteHeaderSigners([input.segment]),
+      userId: input.userId,
       error: (message, status) => new DocumentMutationError(message, status),
     }),
     update: input.segment,

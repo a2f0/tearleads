@@ -18,6 +18,7 @@ import {
 } from "./sessionLoginRefusal";
 import { commitSessionRootAcknowledgment } from "./sessionRootAuthority";
 import type {
+  InstallDeviceKey,
   Session,
   SessionContext,
   SessionDependencies,
@@ -143,7 +144,8 @@ function challengeKeyUnknown(api: ApiClient): boolean {
  * the install still holds until pairing replaces this path (#3503). Only that
  * answer falls back: an unreachable server or any other refusal is the
  * sign-in's answer, as it would be for the root key. `refused` reports that
- * the server did not know the device key and the root key was used instead.
+ * the server did not know the device key and the root key was used instead,
+ * and `deviceKey` the device key that signed in, or null for the root key.
  */
 async function signInWithInstallKey(
   dependencies: SessionDependencies,
@@ -159,9 +161,12 @@ async function signInWithInstallKey(
           return null;
         });
   // A newer sign-in replaced this one while the key was read.
-  if (!root.isCurrent()) return { authentication: null, refused: false };
+  if (!root.isCurrent()) {
+    return { authentication: null, deviceKey: null, refused: false };
+  }
   const withRoot = async (refused: boolean) => ({
     authentication: await requestSignIn(dependencies.api, session, root),
+    deviceKey: null,
     refused,
   });
   if (!deviceKey) return withRoot(false);
@@ -170,9 +175,37 @@ async function signInWithInstallKey(
     ...deviceKey,
   });
   if (signedIn || !root.isCurrent() || !challengeKeyUnknown(dependencies.api)) {
-    return { authentication: signedIn, refused: false };
+    return { authentication: signedIn, deviceKey, refused: false };
   }
   return withRoot(true);
+}
+
+/**
+ * Commits a sign-in's session, and with it the key the install signs its
+ * artifacts with in that session: the device key that signed in, or none.
+ * Nothing adopts a key for a sign-in that was superseded or refused.
+ */
+function commitSignedIn(
+  dependencies: SessionDependencies,
+  session: Parameters<typeof authenticateSession>[1],
+  context: SessionContext,
+  signedIn: {
+    readonly authentication: { token: string; wsTicket: string };
+    readonly deviceKey: InstallDeviceKey | null;
+    readonly renewal: boolean;
+    readonly rootFingerprint: string;
+  },
+): void {
+  const { authentication, deviceKey, renewal } = signedIn;
+  dependencies.deviceKeys?.adopt(deviceKey, {
+    authToken: authentication.token,
+    rootFingerprint: signedIn.rootFingerprint,
+  });
+  session.commitContext(
+    context,
+    renewal ? "renewal" : "boundary",
+    authentication.wsTicket,
+  );
 }
 
 /**
@@ -261,7 +294,7 @@ async function runAuthentication(
     signIn,
     snapshotAtStart,
   });
-  const { authentication, refused } = signedIn;
+  const { authentication, deviceKey, refused } = signedIn;
   const identityCurrent = () =>
     isCurrent() && dependencies.identity.snapshot === identitySnapshot;
   if (!identityCurrent()) return false;
@@ -314,11 +347,12 @@ async function runAuthentication(
     session: {
       snapshot: session.snapshot,
       setContext: (context) =>
-        session.commitContext(
-          context,
-          renewal ? "renewal" : "boundary",
-          authentication.wsTicket,
-        ),
+        commitSignedIn(dependencies, session, context, {
+          authentication,
+          deviceKey,
+          renewal,
+          rootFingerprint: fingerprint,
+        }),
     },
     signingFingerprint: fingerprint,
   });

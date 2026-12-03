@@ -13,7 +13,10 @@ import {
   resolveMissingContainerAncestorPaths,
 } from "../../containers/containerAncestorPaths";
 import type { AppliedContainerRekey } from "../../containers/mutations";
-import { loadSignerPublicKey } from "../../signerPublicKey";
+import {
+  loadRequestSignerPublicKey,
+  requestEventSigner,
+} from "../../signerPublicKey";
 import {
   applyAttachmentContainerRekeys,
   assertAttachmentOrganizationCanSync,
@@ -120,8 +123,9 @@ async function detachBlobAttachmentTransaction(
     request: input.request,
     userId: input.userId,
   });
-  const signingPublicKey = await loadSignerPublicKey(tx, {
-    ...input,
+  const signingPublicKey = await loadRequestSignerPublicKey(tx, {
+    signers: [requestEventSigner(event)],
+    userId: input.userId,
     error: (message, status) => new BlobMutationError(message, status),
   });
   const proof = await verifyAttachmentAuthorizationProof({

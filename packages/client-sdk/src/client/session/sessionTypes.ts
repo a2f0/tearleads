@@ -28,10 +28,18 @@ export type DeviceEnroller = (input: {
  */
 export type DeviceSignInKeyLookup = (
   rootSigningFingerprint: string,
-) => Promise<{
+) => Promise<InstallDeviceKey | null>;
+
+/** This install's device signing key, and the name it signs artifacts under. */
+export interface InstallDeviceKey {
+  /**
+   * `device:<deviceId>:<stateHash>`, citing the chain state this install
+   * last verified, in which the device is active.
+   */
+  readonly deviceName: string;
   readonly fingerprint: string;
   readonly privateKey: Uint8Array;
-} | null>;
+}
 
 export interface SessionDependencies {
   identityTrustDomain: string | null;
@@ -51,6 +59,18 @@ export interface SessionDependencies {
   enrollDevice?: DeviceEnroller | undefined;
   /** This install's device sign-in key; absent in bare test harnesses. */
   deviceSignInKey?: DeviceSignInKeyLookup | undefined;
+  /**
+   * Told the key each committed sign-in used, for signing the install's
+   * artifacts in the session that sign-in opened.
+   */
+  deviceKeys?:
+    | {
+        adopt(
+          key: InstallDeviceKey | null,
+          session: { authToken: string; rootFingerprint: string },
+        ): void;
+      }
+    | undefined;
   /** Seeds what a new organization's committed bootstrap already proves. */
   primeProvisionedState?: ProvisionedStatePrimer | undefined;
   /** App-owned system containers provisioned with each new organization. */

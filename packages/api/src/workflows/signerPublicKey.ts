@@ -130,6 +130,95 @@ export async function loadSignerPublicKey(
   return base64ToBytes(user.signingPublicKey);
 }
 
+/** Who a submitted artifact says signed it, read before it is parsed. */
+export interface RequestSigner {
+  readonly deviceName: string;
+  readonly fingerprint: string;
+}
+
+function requestString(record: unknown, key: string): string {
+  const value =
+    typeof record === "object" && record !== null
+      ? Reflect.get(record, key)
+      : undefined;
+  return typeof value === "string" ? value : "";
+}
+
+/**
+ * The signer an access event names, as a request carries it. A record that
+ * names none resolves no key, so the request is refused as forbidden before
+ * its own parser reads its shape.
+ */
+export function requestEventSigner(event: unknown): RequestSigner {
+  return {
+    deviceName: requestString(event, "signerDeviceId"),
+    fingerprint: requestString(event, "signerKeyFingerprint"),
+  };
+}
+
+/** The signer a write header names, as a request carries it. */
+export function requestHeaderSigner(writeHeader: unknown): RequestSigner {
+  return {
+    deviceName: requestString(writeHeader, "writerDeviceId"),
+    fingerprint: requestString(writeHeader, "writerKeyFingerprint"),
+  };
+}
+
+/** The signers of the write headers a request's updates carry. */
+export function outgoingWriteHeaderSigners(
+  updates: readonly { readonly writeHeader: unknown }[],
+): RequestSigner[] {
+  return updates.map((update) => requestHeaderSigner(update.writeHeader));
+}
+
+/**
+ * The one public key that signed every artifact of a request made by
+ * `userId`: the user's root signing key, or the key of one of their active
+ * devices (#3503). Which key opened the session does not matter: a
+ * signature authenticates its artifact, and the session only has to be the
+ * signer's.
+ *
+ * `signers` lists every artifact the caller goes on to verify under the key
+ * returned. They must name one key. A root key signs under any name but a
+ * device's; a device must be active, and each name must be its own, citing a
+ * state it was active in. Each distinct name costs a device one statement.
+ */
+export async function loadRequestSignerPublicKey(
+  executor: DatabaseSession,
+  input: {
+    readonly error: (message: string, status: 403) => Error;
+    readonly signers: readonly RequestSigner[];
+    readonly userId: string;
+  },
+  requestCache?: SignerCache,
+): Promise<Uint8Array> {
+  const [first] = input.signers;
+  if (
+    !first ||
+    input.signers.some((signer) => signer.fingerprint !== first.fingerprint)
+  ) {
+    throw input.error("Forbidden", 403);
+  }
+  let key: Uint8Array | null = null;
+  // One read of the user's row serves every name.
+  const cache: SignerCache = requestCache ?? new Map();
+  // Sequential: the statements share one connection.
+  for (const deviceName of new Set(input.signers.map((s) => s.deviceName))) {
+    key = await loadArtifactSignerPublicKey(
+      executor,
+      {
+        artifact: { deviceName },
+        error: input.error,
+        fingerprint: first.fingerprint,
+        userId: input.userId,
+      },
+      cache,
+    );
+  }
+  if (!key) throw input.error("Forbidden", 403);
+  return key;
+}
+
 /**
  * The public key that signed `artifact` for `userId`: the user's root signing
  * key, or the signing key of one of their devices (#3503).

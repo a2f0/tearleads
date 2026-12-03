@@ -38,7 +38,10 @@ import {
   type SecurityIncidents,
 } from "./client/securityIncidents";
 import { createSession, sessionLifetime } from "./client/session";
-import { createInstallDeviceHooks } from "./client/session/installDevice";
+import {
+  createInstallDeviceHooks,
+  InstallDeviceKeyHolder,
+} from "./client/session/installDevice";
 import type { Session } from "./client/session/sessionTypes";
 import { createTwoFactor, type TwoFactor } from "./client/twoFactor";
 import {
@@ -90,6 +93,7 @@ export class Tearleads {
   readonly userIdentities: UserIdentities;
 
   private readonly apiClient: ApiClient;
+  private readonly deviceKeys = new InstallDeviceKeyHolder();
   private readonly documentProjectors: DocumentProjectorRegistry;
   private readonly disposeSecurityIncidents: () => void;
   private retirePrincipalHistoryProtection = () => {};
@@ -236,6 +240,7 @@ export class Tearleads {
         log: this.log,
         session: () => this.session,
       }),
+      deviceKeys: this.deviceKeys,
       onUserIdentityAvailable: (...args) => this.pinLocalUserIdentity(...args),
       primeProvisionedState: (input) => this.primeProvisionedState(input),
       provisionedSystemContainers: options.provisionedSystemContainers,
@@ -313,6 +318,7 @@ export class Tearleads {
       api: this.apiClient,
       blobs: this.blobs,
       database: this.database,
+      deviceKeys: this.deviceKeys,
       documentProjectors: this.documentProjectors,
       events: this.events,
       getDomainScope: () => this.domainScope,
@@ -361,7 +367,11 @@ export class Tearleads {
     });
     this.identity.subscribe(() => {
       this.syncDomainScope();
+      this.keepDeviceKeyForSession(session);
     });
+    // The device key signs only in the session it opened: sign-out, a
+    // session the host restored, and another identity each drop it.
+    session.subscribe(() => this.keepDeviceKeyForSession(session));
     sessionLifetime(session).onBoundary = () => {
       const previous = this.domainScopeValue;
       this.domainScopeKey = this.currentDomainScopeKey();
@@ -370,6 +380,13 @@ export class Tearleads {
       disposeDomainSyncCoordinator(previous);
       this.events.clear();
     };
+  }
+
+  private keepDeviceKeyForSession(session: Session): void {
+    this.deviceKeys.keepOnlyFor({
+      authToken: session.authToken,
+      rootFingerprint: this.identity.signingFingerprint,
+    });
   }
 
   private currentDomainScopeKey(): string {
@@ -408,6 +425,7 @@ export class Tearleads {
    * fresh state.
    */
   dispose(): void {
+    this.deviceKeys.keepOnlyFor({ authToken: null, rootFingerprint: null });
     const coordinator = getOrCreateDomainSyncCoordinator(this.domainScope);
     this.disposeSecurityIncidents();
     this.retirePrincipalHistoryProtection();

@@ -1,5 +1,5 @@
 import type { ApiClient } from "@tearleads/api-client";
-import { toFingerprint } from "@tearleads/crypto";
+import { deviceSignerName, toFingerprint } from "@tearleads/crypto";
 import { loadUserDeviceEnrollment } from "../../data/trustedUserIdentity";
 import type { Database } from "../runtime/database";
 import { enrollUserDevice } from "./deviceEnrollment";
@@ -7,6 +7,7 @@ import { sessionLifetime } from "./sessionLifetime";
 import type {
   DeviceEnroller,
   DeviceSignInKeyLookup,
+  InstallDeviceKey,
   Session,
 } from "./sessionTypes";
 
@@ -54,6 +55,10 @@ export function createInstallDeviceHooks(
       });
       if (enrollment?.status !== "enrolled") return null;
       return {
+        deviceName: deviceSignerName({
+          deviceId: enrollment.deviceId,
+          stateHash: enrollment.checkpoint.stateHash,
+        }),
         fingerprint: await toFingerprint(
           enrollment.signingKeyPair.signingPublicKey,
         ),
@@ -86,4 +91,48 @@ export function createInstallDeviceHooks(
       }
     },
   };
+}
+
+/** The session a device key opened: its token, under one root identity. */
+export interface DeviceKeySession {
+  readonly authToken: string | null;
+  readonly rootFingerprint: string | null;
+}
+
+/**
+ * The device key this install signs access events and write headers with.
+ *
+ * A sign-in adopts the key it signed in with as its session commits: a device
+ * key the server accepted, or none for the root key. The key is held for that
+ * session alone, and dropped once the session or the root identity is another.
+ * So an install signs with its device key only in the session that key
+ * opened, and with the root key before a sign-in found the install enrolled,
+ * after sign-out, in a session the host restored, and after the server
+ * refused the device key.
+ */
+export class InstallDeviceKeyHolder {
+  private held: { key: InstallDeviceKey; session: DeviceKeySession } | null =
+    null;
+
+  adopt(key: InstallDeviceKey | null, session: DeviceKeySession): void {
+    this.held = key ? { key, session } : null;
+  }
+
+  for(session: DeviceKeySession): InstallDeviceKey | null {
+    return this.opened(session) ? (this.held?.key ?? null) : null;
+  }
+
+  /** Forgets the key unless `session` is the one it opened. */
+  keepOnlyFor(session: DeviceKeySession): void {
+    if (!this.opened(session)) this.held = null;
+  }
+
+  private opened(session: DeviceKeySession): boolean {
+    return (
+      this.held !== null &&
+      session.authToken !== null &&
+      this.held.session.authToken === session.authToken &&
+      this.held.session.rootFingerprint === session.rootFingerprint
+    );
+  }
 }

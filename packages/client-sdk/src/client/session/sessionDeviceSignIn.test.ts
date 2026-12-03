@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 import { createMockRequestFailure } from "@tearleads/test-utils";
 import { setGeneratedIdentity } from "../../../test/helpers/data/clientTestSupport";
+import { InstallDeviceKeyHolder } from "./installDevice";
 import { createApi, createSessionHarness } from "./session.testFixtures";
 import type { DeviceEnroller } from "./sessionTypes";
 
@@ -14,6 +15,7 @@ const signedIn = {
   wsTicket: "ws-ticket",
 } as const;
 const deviceKey = {
+  deviceName: `device:11111111-1111-4111-8111-111111111111:${"c".repeat(64)}`,
   fingerprint: "d".repeat(64),
   privateKey: new Uint8Array([1, 2, 3]),
 };
@@ -30,6 +32,7 @@ async function harness(options: {
   staleVerifyStatus?: number;
   deviceKey?: typeof deviceKey | null | "throws";
   enrollDevice?: DeviceEnroller;
+  onUserIdentityAvailable?: () => Promise<void>;
 }) {
   const attempts: { fingerprint: string; privateKey: Uint8Array }[] = [];
   const errors: unknown[] = [];
@@ -68,8 +71,11 @@ async function harness(options: {
       ? null
       : createMockRequestFailure({ message: "refused", status });
   };
+  const deviceKeys = new InstallDeviceKeyHolder();
   const created = createSessionHarness({
     api,
+    deviceKeys,
+    onUserIdentityAvailable: options.onUserIdentityAvailable,
     enrollDevice: options.enrollDevice,
     deviceSignInKey: async () => {
       if (options.deviceKey === "throws") throw new Error("database busy");
@@ -81,19 +87,37 @@ async function harness(options: {
     },
   });
   await setGeneratedIdentity(created.identity);
-  return { ...created, attempts, errors };
+  return {
+    ...created,
+    attempts,
+    errors,
+    /** The key the install signs its artifacts with in this session. */
+    artifactSigner: () =>
+      deviceKeys.for({
+        authToken: created.session.authToken,
+        rootFingerprint: created.identity.signingFingerprint,
+      }),
+    deviceKeys,
+  };
 }
 
 test("an enrolled install signs in with its device key", async () => {
-  const { attempts, session } = await harness({ deviceKey });
+  const { artifactSigner, attempts, session } = await harness({ deviceKey });
   await expect(session.login()).resolves.toBe(true);
-  expect(attempts).toEqual([deviceKey]);
+  expect(attempts).toEqual([
+    { fingerprint: deviceKey.fingerprint, privateKey: deviceKey.privateKey },
+  ]);
   expect(session.isAuthenticated).toBe(true);
+  // The key that signed in signs the install's artifacts.
+  expect(artifactSigner()).toEqual(deviceKey);
 });
 
 test("an install that is not enrolled signs in with the root key", async () => {
-  const { attempts, identity, session } = await harness({ deviceKey: null });
+  const { artifactSigner, attempts, identity, session } = await harness({
+    deviceKey: null,
+  });
   await expect(session.login()).resolves.toBe(true);
+  expect(artifactSigner()).toBeNull();
   expect(attempts).toEqual([
     {
       fingerprint: identity.signingFingerprint ?? "",
@@ -104,7 +128,7 @@ test("an install that is not enrolled signs in with the root key", async () => {
 });
 
 test("a device key the server no longer knows falls back to the root key", async () => {
-  const { attempts, identity, session } = await harness({
+  const { artifactSigner, attempts, identity, session } = await harness({
     deviceKey,
     unknown: [deviceKey.fingerprint],
   });
@@ -113,6 +137,46 @@ test("a device key the server no longer knows falls back to the root key", async
     deviceKey.fingerprint,
     identity.signingFingerprint ?? "",
   ]);
+  // A key the server refused signs nothing.
+  expect(artifactSigner()).toBeNull();
+});
+
+test("a device key signs only in the session it opened", async () => {
+  const { artifactSigner, session } = await harness({ deviceKey });
+  await session.login();
+  expect(artifactSigner()).toEqual(deviceKey);
+  // Signed out, and then a session the host restored for the same user:
+  // neither was opened by the device key.
+  session.setContext({ authToken: null, isAuthenticated: false });
+  expect(artifactSigner()).toBeNull();
+  session.setContext({ authToken: "restored-token", isAuthenticated: true });
+  expect(artifactSigner()).toBeNull();
+});
+
+test("a sign-in that is refused after the server answered adopts no key", async () => {
+  const { artifactSigner, session } = await harness({
+    deviceKey,
+    onUserIdentityAvailable: async () => {
+      throw new Error("Local pin storage failed");
+    },
+  });
+  await expect(session.login()).rejects.toThrow();
+  expect(session.isAuthenticated).toBe(false);
+  expect(artifactSigner()).toBeNull();
+});
+
+test("a refused renewal stops signing with the device key", async () => {
+  const state = { unknown: [] as string[] };
+  const { artifactSigner, session } = await harness({
+    deviceKey,
+    unknown: state.unknown,
+  });
+  await session.login();
+  expect(artifactSigner()).toEqual(deviceKey);
+  // The device was removed: the renewal signs in with the root key.
+  state.unknown.push(deviceKey.fingerprint);
+  await expect(session.renewExpired()).resolves.toBe(true);
+  expect(artifactSigner()).toBeNull();
 });
 
 test("a registration challenge is answered with the root key", async () => {
@@ -195,4 +259,24 @@ test("another sign-in's leftover verify refusal does not excuse an outage", asyn
   expect(attempts.map((attempt) => attempt.fingerprint)).toEqual([
     deviceKey.fingerprint,
   ]);
+});
+
+test("a device key is forgotten once its session or identity is another", async () => {
+  const { artifactSigner, deviceKeys, identity, session } = await harness({
+    deviceKey,
+  });
+  await session.login();
+  const opened = {
+    authToken: session.authToken,
+    rootFingerprint: identity.signingFingerprint,
+  };
+  // The same session under another root identity is not the one it opened.
+  expect(deviceKeys.for({ ...opened, rootFingerprint: "e".repeat(64) })).toBe(
+    null,
+  );
+  deviceKeys.keepOnlyFor(opened);
+  expect(artifactSigner()).toEqual(deviceKey);
+  // Sign-out forgets the key itself, not only the answer.
+  deviceKeys.keepOnlyFor({ ...opened, authToken: null });
+  expect(deviceKeys.for(opened)).toBeNull();
 });

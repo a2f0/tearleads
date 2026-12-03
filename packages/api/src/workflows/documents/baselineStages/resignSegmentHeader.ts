@@ -21,7 +21,10 @@ import {
   readStagedSegmentAt,
 } from "../../../documents/documentBaselineStageStore";
 import { writeHeaderAuthorizationHash } from "../../../documents/writeHeaderAuthorizationHash";
-import { loadSignerPublicKey } from "../../signerPublicKey";
+import {
+  loadRequestSignerPublicKey,
+  requestHeaderSigner,
+} from "../../signerPublicKey";
 import { DocumentMutationError } from "../mutations/errors";
 import { verifyStagedWriteHeaderSignature } from "../mutations/outgoingUpdateVerification";
 import {
@@ -72,8 +75,9 @@ async function replaceStagedHeader(
     contentKeyEpoch: stage.contentKeyEpoch,
     documentId: stage.documentId,
     organizationId: stage.organizationId,
-    signingPublicKey: await loadSignerPublicKey(executor, {
-      ...input,
+    signingPublicKey: await loadRequestSignerPublicKey(executor, {
+      signers: [requestHeaderSigner(input.writeHeader)],
+      userId: input.userId,
       error: (message, status) => new DocumentMutationError(message, status),
     }),
     userId: input.userId,

@@ -86,15 +86,18 @@ Authentication uses challenge signing:
    `POST /auth/ws-ticket`.
 3. `GET /auth/sessions`, `DELETE /auth/sessions/:sessionId`, and
    `POST /auth/logout` manage authenticated session tokens.
-4. Authenticated mutation routes require the session user and fingerprint to
-   match the signer fields embedded in signed access events or write headers.
+4. Authenticated mutation routes require the session user to be the signer
+   embedded in signed access events or write headers, and the signing key to
+   be that user's root signing key or the key of one of their active devices.
 
-The signing key is the identity's root signing key or the signing key of a
+A sign-in key is the identity's root signing key or the signing key of a
 device its [device chain](../developer/user-device-state.md) holds active. A
 device's session is bound to that device: removing the device from the chain
-ends its sessions and its key no longer signs in. Either way the session
-records the root key's fingerprint, which is what step 4 compares, because
-signed artifacts are still made with the root key.
+ends its sessions and its key no longer signs in. The key that opened a
+session does not limit which of the user's keys may sign what the session
+submits. A device signs an access event or a write header under a device name
+that cites the chain state it signed under, `device:<deviceId>:<stateHash>`;
+the API accepts it while the device is active and was active in that state.
 
 An identity can add a second factor: a TOTP authenticator (RFC 6238, SHA-1,
 six digits, thirty-second steps, one step of drift) with ten single-use

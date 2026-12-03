@@ -19,7 +19,8 @@ import {
 import type { AppliedContainerRekey } from "../../containers/mutations";
 import {
   assertSignerFingerprintCurrent,
-  loadSignerPublicKey,
+  loadRequestSignerPublicKey,
+  outgoingWriteHeaderSigners,
 } from "../../signerPublicKey";
 import type { appendDocumentUpdates } from "./appendOutgoingUpdates";
 import { DocumentMutationError, toMutationError } from "./errors";
@@ -351,7 +352,11 @@ async function loadSyncSigningAuthority(
   if (input.request.outgoingUpdates.length > 0) {
     return {
       kind: "write",
-      signingPublicKey: await loadSignerPublicKey(tx, signerCheck),
+      signingPublicKey: await loadRequestSignerPublicKey(tx, {
+        error: signerCheck.error,
+        signers: outgoingWriteHeaderSigners(input.request.outgoingUpdates),
+        userId: input.userId,
+      }),
     };
   }
   await assertSignerFingerprintCurrent(tx, signerCheck);

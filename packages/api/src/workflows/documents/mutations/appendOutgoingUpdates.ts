@@ -13,6 +13,7 @@ import { claimDocumentPeers } from "../../../documents/documentPeerOwners";
 import { storedDocumentUpdatePayload } from "../../../documents/documentUpdatePageRows";
 import { insertDocumentUpdateSpans } from "../../../documents/documentUpdateSpans";
 import { uniqueSortedStrings } from "../../../utils/array";
+import { requestHeaderSigner } from "../../signerPublicKey";
 import {
   DocumentMutationError,
   documentDependencyUncommitted,
@@ -101,7 +102,6 @@ async function insertNewDocumentUpdates(input: {
   readonly accessEpoch: number;
   readonly documentId: string;
   readonly executor: DatabaseTransaction;
-  readonly fingerprint: string;
   readonly updates: readonly DocumentOutgoingUpdate[];
 }): Promise<ReadonlySet<string>> {
   if (input.updates.length === 0) {
@@ -120,7 +120,9 @@ async function insertNewDocumentUpdates(input: {
         id: update.id,
         documentId: input.documentId,
         accessEpoch: input.accessEpoch,
-        authorFingerprint: input.fingerprint,
+        // The key its write header was verified under: the writer's root
+        // key or one of their devices', whichever key opened the session.
+        authorFingerprint: requestHeaderSigner(update.writeHeader).fingerprint,
         encryptedData: update.encryptedData,
         byteLength: documentUpdateByteLength(update),
         partialStartVersionVector: update.partialStartVersionVector,
@@ -344,7 +346,6 @@ function stagedBaselinePromotion(input: {
     documentId: appendInput.documentId,
     executor: appendInput.executor,
     finalHeader,
-    fingerprint: appendInput.fingerprint,
     userId: appendInput.userId,
   };
 }
@@ -421,7 +422,6 @@ export async function appendDocumentUpdates(
     accessEpoch: input.accessEpoch,
     documentId: input.documentId,
     executor: input.executor,
-    fingerprint: input.fingerprint,
     updates: newUpdates,
   });
   await assertConcurrentlyCommittedUpdatesMatch({

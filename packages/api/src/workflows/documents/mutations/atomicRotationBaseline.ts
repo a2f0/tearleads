@@ -9,7 +9,10 @@ import type {
   DocumentOutgoingUpdate,
 } from "@tearleads/validators/request";
 import { DOCUMENT_MUTATION_ERROR_CODES } from "@tearleads/validators/response";
-import { loadSignerPublicKey } from "../../signerPublicKey";
+import {
+  loadRequestSignerPublicKey,
+  outgoingWriteHeaderSigners,
+} from "../../signerPublicKey";
 import { appendDocumentUpdates } from "./appendOutgoingUpdates";
 import {
   committedFrontierAfterBaselineCursor,
@@ -156,8 +159,9 @@ export async function appendAtomicRotationBaseline(input: {
     },
     signingAuthority: {
       kind: "write",
-      signingPublicKey: await loadSignerPublicKey(input.executor, {
-        ...input,
+      signingPublicKey: await loadRequestSignerPublicKey(input.executor, {
+        signers: outgoingWriteHeaderSigners(input.baseline),
+        userId: input.userId,
         error: (message, status) => new DocumentMutationError(message, status),
       }),
     },
