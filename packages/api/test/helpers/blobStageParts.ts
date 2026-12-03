@@ -23,7 +23,7 @@ export function firstPartOf(bytes: Uint8Array): MultipartBlobPartDescriptor[] {
 
 /**
  * A first-part description for a stage whose bytes the test never uploads
- * through a signed URL: a non-signing store ignores the checksum.
+ * through a signed URL, so its placeholder checksum is never checked.
  */
 export function declaredFirstPart(
   byteLength: number,

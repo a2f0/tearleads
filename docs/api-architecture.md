@@ -345,12 +345,12 @@ call `routeApp` directly instead of importing a server entry point.
 Blob staging lives in blob services. The `/blobs/stages/multipart` routes
 validate request shape and map service errors to HTTP responses, while the
 services own digest and byte-length validation, staged-row creation,
-object-store multipart state, per-part signed upload URLs, binary part upload
-for non-signing stores, and completion. The client supplies the destination
-organization from the verified document projection. Stages persist that
-organization, use `organizations/<organizationId>/blob-stages/<stageId>` keys,
-and can only be promoted into that organization. The full key is preserved in
-`blobs` and `blob_audit_objects` through physical deletion retries.
+object-store multipart state, per-part signed upload URLs, and completion. The
+client supplies the destination organization from the verified document
+projection. Stages persist that organization, use
+`organizations/<organizationId>/blob-stages/<stageId>` keys, and can only be
+promoted into that organization. The full key is preserved in `blobs` and
+`blob_audit_objects` through physical deletion retries.
 [Organization purge](./developer/billing/billing-lapse-recovery.md) also expires
 its staged uploads and waits for their object-store cleanup.
 
