@@ -9,6 +9,7 @@ export {
   appendNoteAddition,
   type ContinuityFolder,
   continuityFolders,
+  pendingFileAddition,
 } from "./continuityFolders";
 export {
   type ContinuityGroup,

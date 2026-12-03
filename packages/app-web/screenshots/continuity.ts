@@ -17,10 +17,30 @@ export interface DocumentExpectation {
   folder?: string;
 }
 
+/** What one member adds to a folder file, by roster name. */
+export interface FileAdditionExpectation {
+  author: string;
+  fields?: Readonly<Record<string, string>>;
+  rows?: ReadonlyArray<Readonly<Record<string, string>>>;
+}
+
 export interface FolderFileExpectation {
   kind: string;
   title: string;
   imageCount: number;
+  /** The owner's fields and rows, on a file members add to. */
+  fields?: Readonly<Record<string, string>>;
+  rows?: ReadonlyArray<Readonly<Record<string, string>>>;
+  /** What each member then changes, in order. */
+  additions?: readonly FileAdditionExpectation[];
+}
+
+/** A folder file the owner started and several members added to. */
+export interface SharedRecordExpectation extends FolderFileExpectation {
+  /** The folder holding it, which a group can write. */
+  folder: string;
+  fields: Readonly<Record<string, string>>;
+  additions: readonly FileAdditionExpectation[];
 }
 
 export interface FolderCalendarExpectation {
@@ -108,12 +128,39 @@ const galleryMatches = Object.entries(galleryTitles).every(([kind, titles]) => {
 });
 
 // The authorship and history captures need a folder note that members of a
-// writing group add to, the calendar capture needs a shared calendar with
-// events, the album capture needs a folder holding multiple photos, and the
-// passcode capture needs one with extra attributes.
-const sharedNote = seedExpectations.folders
-  .find(({ grants }) => grants.some(({ access }) => access === "write"))
-  ?.notes.find(({ authors }) => authors.length >= 2);
+// writing group add to, and a record, a tracker, and a to-do list that
+// several of them add fields and rows to; the calendar capture needs a shared
+// calendar with events, the album capture needs a folder holding multiple
+// photos, and the passcode capture needs one with extra attributes.
+const writableFolders = seedExpectations.folders.filter(({ grants }) =>
+  grants.some(({ access }) => access === "write"),
+);
+const sharedNote = writableFolders
+  .flatMap(({ notes }) => notes)
+  .find(({ authors }) => authors.length >= 2);
+
+function findSharedRecord(kind: string): SharedRecordExpectation | undefined {
+  for (const { name: folder, files } of writableFolders) {
+    for (const file of files ?? []) {
+      const { additions, fields } = file;
+      if (
+        file.kind === kind &&
+        fields &&
+        additions &&
+        new Set(additions.map(({ author }) => author)).size >= 2
+      ) {
+        return { ...file, additions, fields, folder };
+      }
+    }
+  }
+  return undefined;
+}
+
+const foundRecords = {
+  policy: findSharedRecord("insurance_policy"),
+  tracker: findSharedRecord("blood_pressure"),
+  todoList: findSharedRecord("todo_list"),
+};
 const foundCalendar = seedExpectations.folders
   .flatMap(({ calendars }) => calendars ?? [])
   .find(({ eventTitles }) => eventTitles.length >= 5);
@@ -123,10 +170,13 @@ const photoAlbum = seedExpectations.folders.find(
 );
 
 if (
-  seedExpectations.schemaVersion !== 6 ||
+  seedExpectations.schemaVersion !== 7 ||
   !seedExpectations.groups.some((group) => group.members.length > 0) ||
   !galleryMatches ||
   !sharedNote ||
+  !foundRecords.policy ||
+  !foundRecords.tracker ||
+  !foundRecords.todoList ||
   !foundCalendar ||
   !photoAlbum ||
   !seedExpectations.passcodes.some(
@@ -144,3 +194,14 @@ if (
 }
 
 export const sharedCalendar: FolderCalendarExpectation = foundCalendar;
+
+/** The shared record of each structure members add to: fields, then rows. */
+export const sharedRecords: {
+  policy: SharedRecordExpectation;
+  tracker: SharedRecordExpectation;
+  todoList: SharedRecordExpectation;
+} = {
+  policy: foundRecords.policy,
+  tracker: foundRecords.tracker,
+  todoList: foundRecords.todoList,
+};

@@ -8,10 +8,11 @@ import { seedIdentity } from "./continuity";
 // seeds their own: the `tearleads` CLI registers the Continuity identity, syncs
 // the pinned dataset into it, and, with `--roster`, gives each group member an
 // account on the roster and in the group, shares the dataset's folders with
-// their groups, and has members add their lines to the folders' notes, so the
-// Family note has several authors. The capture then signs a new browser
-// in as that identity, like a second device, and the app downloads what was
-// seeded.
+// their groups, and has members add their lines to the folders' notes and
+// their fields and rows to the folders' records, so the Family note, policy,
+// tracker, and to-do list each have several authors. The capture then signs a
+// new browser in as that identity, like a second device, and the app
+// downloads what was seeded.
 const CLI = fileURLToPath(new URL("../../cli/src/index.ts", import.meta.url));
 
 // The CLI's own deadline is far longer; a seed of the local API takes about a

@@ -52,8 +52,17 @@ function reportSeed(
       `Seeded ${count.roster.members} roster members in ${plural(count.roster.groups, "group")}.`,
     );
   }
-  const { folders, notes, files, calendars, grants, additions, moved, left } =
-    count.folders;
+  const {
+    folders,
+    notes,
+    files,
+    calendars,
+    grants,
+    additions,
+    edits,
+    moved,
+    left,
+  } = count.folders;
   if (folders) {
     const contents = [
       plural(notes, "note"),
@@ -64,6 +73,7 @@ function reportSeed(
       contents.push(
         plural(grants, "new group grant"),
         plural(additions, "new member line"),
+        plural(edits, "new member edit"),
       );
     }
     const summary =
@@ -76,7 +86,7 @@ function reportSeed(
   }
   if (moved) {
     input.context.stdout(
-      `Skipped member lines for ${plural(moved, "note")} moved out of the seeded folder; only that folder is shared.`,
+      `Skipped member additions for ${plural(moved, "document")} moved out of the seeded folder; only that folder is shared.`,
     );
   }
   if (left) {

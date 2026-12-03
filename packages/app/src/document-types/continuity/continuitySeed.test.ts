@@ -43,17 +43,42 @@ test("pinned Continuity yields every promised document, title, image, and tracke
   );
   const documents = continuityDocuments(spec);
   const folders = continuityFolders(spec, { referenceDate: "2026-12-01" });
+  const folderFiles = folders.flatMap((folder) => folder.files);
   const allDocuments = [
     ...documents,
     ...folders.flatMap((folder) => [
       ...folder.notes.map(({ document }) => document),
-      ...folder.files,
       ...folder.calendars,
     ]),
+    ...folderFiles.map(({ document }) => document),
   ];
   for (const document of allDocuments) {
     expect(project(document).fieldValidationIssues).toEqual([]);
   }
+  // A file stays valid once every member's fields and rows are in.
+  for (const { document, additions } of folderFiles) {
+    expect(
+      project({
+        ...document,
+        fields: Object.assign(
+          { ...document.fields },
+          ...additions.map(({ fields }) => fields ?? {}),
+        ),
+        rows: [
+          ...(document.rows ?? []),
+          ...additions.flatMap(({ rows }) => rows ?? []),
+        ],
+      }).fieldValidationIssues,
+    ).toEqual([]);
+  }
+  // The root's documents and the album's photos; the records members add to
+  // are pinned with the folders below.
+  const promisedDocuments = [
+    ...documents,
+    ...folderFiles
+      .filter(({ additions }) => additions.length === 0)
+      .map(({ document }) => document),
+  ];
 
   const contacts = documents.filter(({ kind }) => kind === "contact");
   expect(contacts.map((contact) => project(contact).title)).toContain(
@@ -89,7 +114,9 @@ test("pinned Continuity yields every promised document, title, image, and tracke
     ["passcode", expected.passcodes],
   ];
   for (const [kind, details] of promised) {
-    const ofKind = allDocuments.filter((document) => document.kind === kind);
+    const ofKind = promisedDocuments.filter(
+      (document) => document.kind === kind,
+    );
     expect(ofKind).toHaveLength(details.length);
     for (const detail of details) {
       const matches = ofKind.filter(
@@ -178,6 +205,8 @@ test("pinned Continuity folders hold notes, files, and calendars matching expect
       `${fields.firstName} ${fields.lastName}`,
     ]),
   );
+  const folder = (name: string) =>
+    spec.folders?.find((candidate) => candidate.name === name);
   expect(
     continuityFolders(spec, { referenceDate: "2026-12-01" }).map(
       ({ name, grants, notes, files, calendars }) => ({
@@ -193,11 +222,25 @@ test("pinned Continuity folders hold notes, files, and calendars matching expect
         })),
         ...(files.length
           ? {
-              files: files.map((file) => ({
-                kind: file.kind,
-                title: project(file).title,
-                imageCount: file.attachments.length,
-              })),
+              files: files.map(({ document }, index) => {
+                const source = folder(name)?.files?.[index];
+                return {
+                  kind: document.kind,
+                  title: project(document).title,
+                  imageCount: document.attachments.length,
+                  // A file members add to also promises what each one adds.
+                  ...(source?.additions
+                    ? {
+                        fields: source.fields,
+                        ...(source.rows ? { rows: source.rows } : {}),
+                        additions: source.additions.map((addition) => ({
+                          ...addition,
+                          author: authors.get(addition.author),
+                        })),
+                      }
+                    : {}),
+                };
+              }),
             }
           : {}),
         ...(calendars.length

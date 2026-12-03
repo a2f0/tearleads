@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { validateSeedSpec } from "./validateSeedSpec";
 
 const seed = {
-  schemaVersion: 6,
+  schemaVersion: 7,
   identitySeedPhrase: "validated by the SDK",
 };
 
@@ -13,6 +13,7 @@ test("seed validation rejects unsupported versions and malformed document data",
     { ...seed, schemaVersion: 3 },
     { ...seed, schemaVersion: 4 },
     { ...seed, schemaVersion: 5 },
+    { ...seed, schemaVersion: 6 },
     { ...seed, identitySeedPhrase: "" },
     { ...seed, files: {} },
     { ...seed, notes: [{ text: "" }] },
@@ -379,4 +380,73 @@ test("seed folders grant seeded groups and take additions only from writers", ()
   ]) {
     expect(() => validateSeedSpec(withFolders(folders))).toThrow();
   }
+});
+
+test("seed folder files take members' fields and rows only from writers", () => {
+  const contact = (id: string) => ({
+    id,
+    fields: { firstName: id, lastName: "Reyes" },
+  });
+  const withFiles = (files: unknown, access = "write") => ({
+    ...seed,
+    contacts: [contact("rosa"), contact("sam")],
+    groups: [{ name: "Family", members: ["rosa"] }],
+    folders: [{ name: "Family", grants: [{ group: "Family", access }], files }],
+  });
+  const policy = {
+    kind: "insurance_policy",
+    fields: { insurer: "Cedar Hollow Mutual" },
+    attachments: [],
+  };
+  const todo = {
+    kind: "todo_list",
+    fields: { listName: "Porch railing" },
+    attachments: [],
+    rows: [{ text: "Order rails", order: "1" }],
+  };
+  const sets = { author: "rosa", fields: { policyNumber: "CHM-1" } };
+  const adds = { author: "rosa", rows: [{ text: "Stain", order: "2" }] };
+  expect(() =>
+    validateSeedSpec(
+      withFiles([
+        // A member may add more than once, and both fields and rows at once.
+        {
+          ...policy,
+          additions: [sets, { ...sets, fields: { agentName: "L" } }],
+        },
+        { ...todo, additions: [adds, { ...sets, ...adds }] },
+        { ...todo, additions: [] },
+      ]),
+    ),
+  ).not.toThrow();
+  for (const files of [
+    [{ ...policy, additions: {} }],
+    [{ ...policy, additions: [{ ...sets, author: "sam" }] }],
+    [{ ...policy, additions: [{ author: "rosa" }] }],
+    [{ ...policy, additions: [{ author: "rosa", fields: {} }] }],
+    [{ ...policy, additions: [{ author: "rosa", fields: {}, rows: [] }] }],
+    [{ ...policy, additions: [{ ...sets, fields: { policyNumber: 1 } }] }],
+    // A field never returns to a value it held: the owner's, or an earlier
+    // addition's, even when another value came between.
+    [{ ...policy, additions: [{ ...sets, fields: policy.fields }] }],
+    [{ ...policy, additions: [sets, sets] }],
+    [
+      {
+        ...policy,
+        additions: [sets, { ...sets, fields: { policyNumber: "CHM-2" } }, sets],
+      },
+    ],
+    // Rows belong only to the kinds that have them, even an empty list.
+    [{ ...policy, additions: [adds] }],
+    [{ ...policy, additions: [{ ...sets, rows: [] }] }],
+    [{ ...todo, additions: [{ author: "rosa", rows: [{}] }] }],
+    [{ ...todo, additions: [{ author: "rosa", rows: [{ text: 1 }] }] }],
+    [{ ...todo, additions: [{ author: "rosa", rows: {} }] }],
+  ]) {
+    expect(() => validateSeedSpec(withFiles(files))).toThrow();
+  }
+  // A group that can only read cannot add to a file.
+  expect(() =>
+    validateSeedSpec(withFiles([{ ...policy, additions: [sets] }], "read")),
+  ).toThrow();
 });

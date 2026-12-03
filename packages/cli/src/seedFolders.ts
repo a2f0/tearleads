@@ -1,38 +1,39 @@
 import type { DocumentStore } from "@tearleads/client-sdk";
 import {
-  APP_DOCUMENT_PROJECTOR_DEFINITIONS,
   appendNoteAddition,
   type ContinuityFolder,
   captureContinuityScope,
   openReadyContainerTree,
+  pendingFileAddition,
 } from "app/continuity";
-import { loadFolderTree } from "./folderTree";
 import {
-  confirmDocumentSynced,
   type SeedRun,
   seedContinuityDocument,
   seedDocumentIds,
 } from "./seedDocument";
 import { resolveSeedFolder } from "./seedFolderTarget";
-import { type CliSession, withSession } from "./session";
-
-// A group grant reaches a member's device as the organization read model and
-// the folder's key wrap catch up, which takes a few round trips. Attempts
-// stop at one deadline, which also bounds each attempt's discovery and sync.
-const SETTLE_TIMEOUT_MS = 120_000;
-const SETTLE_DELAY_MS = 250;
-
-/** What folder grants and members' note additions need from `--roster`. */
-export interface FolderRoster {
-  readonly apiBaseUrl: string;
-  /** The recovery key of the member with this Continuity contact ID. */
-  readonly memberRecoveryKey: (contactId: string) => string;
-}
+import { editAsMember, type FolderRoster } from "./seedMemberEdits";
+import type { CliSession } from "./session";
 
 /** A written note, the folder it is in, and the lines it still lacks. */
 type SeededNote = ContinuityFolder["notes"][number] & {
   readonly containerId: string;
 };
+
+type FileAddition = ContinuityFolder["files"][number]["additions"][number];
+
+/** An addition a file still lacks, with the additions that follow it. */
+interface PendingAddition {
+  readonly addition: FileAddition;
+  readonly later: readonly FileAddition[];
+}
+
+/** A written file, the folder it is in, and the additions it still lacks. */
+interface SeededFile {
+  readonly document: ContinuityFolder["files"][number]["document"];
+  readonly containerId: string;
+  readonly additions: readonly PendingAddition[];
+}
 
 export interface SeededFolders {
   readonly folders: number;
@@ -40,35 +41,14 @@ export interface SeededFolders {
   readonly files: number;
   readonly calendars: number;
   readonly grants: number;
+  /** Lines members added to notes in this run. */
   readonly additions: number;
-  /** Notes moved out of their folder, whose missing lines were skipped. */
+  /** Additions members made to files in this run. */
+  readonly edits: number;
+  /** Notes and files moved out of their folder, whose additions were skipped. */
   readonly moved: number;
   /** Seed folders the user moved out of the root, left as they are. */
   readonly left: number;
-}
-
-/** The one deadline every attempt of a wait shares. */
-interface SettleDeadline {
-  readonly signal: AbortSignal;
-  /** Milliseconds left before the deadline. */
-  readonly remainingMs: () => number;
-}
-
-async function settle<T>(
-  step: (deadline: SettleDeadline) => Promise<T | null>,
-  failure: string,
-): Promise<T> {
-  const until = Date.now() + SETTLE_TIMEOUT_MS;
-  const deadline = {
-    signal: AbortSignal.timeout(SETTLE_TIMEOUT_MS),
-    remainingMs: () => Math.max(0, until - Date.now()),
-  };
-  while (!deadline.signal.aborted) {
-    const result = await step(deadline);
-    if (result !== null) return result;
-    await Bun.sleep(SETTLE_DELAY_MS);
-  }
-  throw new Error(failure);
 }
 
 /** Grants each group its access, unless the group already holds it. */
@@ -109,80 +89,45 @@ async function grantFolder(
   return granted;
 }
 
-/** A note to add a line to: its folder, document, and dataset key. */
-interface NoteTarget {
-  readonly folderId: string;
-  readonly documentId: string;
-  readonly key: string;
+/** Appends the member's line to the note. False when the note has it. */
+function appendLine(text: string) {
+  return async (store: DocumentStore): Promise<boolean> => {
+    const next = appendNoteAddition(store.getSnapshot().text, text);
+    if (next === null) return false;
+    await store.setText(next);
+    return true;
+  };
 }
 
-/** The note as the member's device sees it, once their grant has reached it. */
-async function openSharedNote(
-  member: CliSession,
-  organizationId: string,
-  target: NoteTarget,
-  deadline: SettleDeadline,
-): Promise<DocumentStore | null> {
-  const { sdk } = member;
-  const { folderId, documentId } = target;
-  // The shared folder joins the member's tree once their grant reaches it.
-  await loadFolderTree(member, {
-    organizationId,
-    timeoutMs: deadline.remainingMs(),
-  });
-  // Discovery returns only what is new, so the note may have arrived in an
-  // earlier attempt: drain it, then find the note on the device by its ID.
-  let batch = await sdk.containerContents.discoverContainerDocuments(folderId);
-  while (batch?.length && !deadline.signal.aborted) {
-    batch = await sdk.containerContents.discoverContainerDocuments(folderId);
-  }
-  if (deadline.signal.aborted) return null;
-  const localId = await sdk.documents.findLocalIdByDocumentId(documentId);
-  if (!localId) return null;
-  const store = sdk.containerContents
-    .documentLinks()
-    .openDocument({ containerId: folderId, localId, documentId });
-  if (
-    !(await store.ensureInitialized()) ||
-    !(await store.requestRemoteSyncAndWait(deadline.signal))
-  )
-    return null;
-  return store;
+/** What a file holds that an addition is checked against. */
+function fileContent(store: DocumentStore) {
+  const { structuredFields, rows } = store.getSnapshot();
+  return { fields: structuredFields, rows };
 }
 
 /**
- * Signs in as the member and appends their line to the note, as a person
- * would on their own device. False when the note already has it.
+ * Sets the member's fields and appends their rows. False when the file
+ * already has them all; throws when the file would not take one.
  */
-function appendAsMember(
-  run: SeedRun,
-  roster: FolderRoster,
-  target: NoteTarget,
-  addition: { author: string; text: string },
-): Promise<boolean> {
-  const { session } = run;
-  const organizationId = session.sdk.session.organizationId;
-  if (!organizationId) throw new Error("Missing the owner's organization.");
-  return withSession(
-    {
-      apiBaseUrl: roster.apiBaseUrl,
-      recoveryKey: roster.memberRecoveryKey(addition.author),
-      tracer: session.tracer,
-      documentProjectors: APP_DOCUMENT_PROJECTOR_DEFINITIONS,
-      automaticSessionRenewal: false,
-    },
-    async (member) => {
-      const store = await settle(
-        (deadline) => openSharedNote(member, organizationId, target, deadline),
-        `${addition.author} could not open ${target.key}.`,
-      );
-      const next = appendNoteAddition(store.getSnapshot().text, addition.text);
-      if (next === null) return false;
-      await store.setText(next);
-      await confirmDocumentSynced(member, store, target.documentId, target.key);
-      return true;
-    },
-  );
+function applyFileAddition(
+  file: SeededFile,
+  { addition, later }: PendingAddition,
+) {
+  return async (store: DocumentStore): Promise<boolean> => {
+    const { key, kind } = file.document;
+    if (kind === "note") throw new Error(`${key} is a note, not a file.`);
+    const pending = pendingFileAddition(fileContent(store), addition, later);
+    if (pending === null) return false;
+    if (Object.keys(pending.fields).length > 0) {
+      await store.setStructuredFields(kind, pending.fields);
+    }
+    for (const row of pending.rows) await store.addRow(row);
+    // A file that is not writable yet refuses a change without an error.
+    if (pendingFileAddition(fileContent(store), addition, later) !== null) {
+      throw new Error(`${addition.author} could not add to ${key}.`);
+    }
+    return true;
+  };
 }
 
 /**
@@ -224,11 +169,12 @@ async function addMemberLines(
       const appended = await run.session.tracer.span(
         `add ${document.key} by ${addition.author}`,
         () =>
-          appendAsMember(
+          editAsMember(
             run,
             roster,
             { folderId: containerId, documentId, key: document.key },
-            addition,
+            addition.author,
+            appendLine(addition.text),
           ),
       );
       if (appended) added += 1;
@@ -238,14 +184,74 @@ async function addMemberLines(
 }
 
 /**
- * Writes a folder's non-note documents (files or calendars) into `folderId`,
- * preserving any existing placement on reruns and counting all non-purged
- * items just as `notes` does.
+ * Writes the folder's files, each with the additions its owner does not see
+ * yet, as `seedFolderNotes` does for lines.
+ */
+async function seedFolderFiles(
+  run: SeedRun,
+  folderId: string,
+  files: ContinuityFolder["files"],
+): Promise<SeededFile[]> {
+  const written = [];
+  for (const file of files) {
+    const seeded = await seedContinuityDocument(run, file.document, folderId);
+    if (seeded === "purged") continue;
+    const content = fileContent(seeded.store);
+    written.push({
+      document: file.document,
+      // The user may have moved the file out of the folder since.
+      containerId: seeded.containerId,
+      additions: file.additions
+        .map((addition, index) => ({
+          addition,
+          later: file.additions.slice(index + 1),
+        }))
+        .filter(
+          ({ addition, later }) =>
+            pendingFileAddition(content, addition, later) !== null,
+        ),
+    });
+  }
+  return written;
+}
+
+/** Each file's missing additions, made by their members in order. */
+async function addMemberEdits(
+  run: SeedRun,
+  roster: FolderRoster,
+  files: readonly SeededFile[],
+): Promise<number> {
+  let added = 0;
+  for (const file of files) {
+    const { key } = file.document;
+    const { documentId } = await seedDocumentIds(run, key);
+    for (const pending of file.additions) {
+      const { author } = pending.addition;
+      const edited = await run.session.tracer.span(
+        `add ${key} by ${author}`,
+        () =>
+          editAsMember(
+            run,
+            roster,
+            { folderId: file.containerId, documentId, key },
+            author,
+            applyFileAddition(file, pending),
+          ),
+      );
+      if (edited) added += 1;
+    }
+  }
+  return added;
+}
+
+/**
+ * Writes a folder's calendars into `folderId`, preserving any existing
+ * placement on reruns and counting all non-purged items just as `notes` does.
  */
 async function seedFolderDocuments(
   run: SeedRun,
   folderId: string,
-  documents: readonly ContinuityFolder["files"][number][],
+  documents: ContinuityFolder["calendars"],
 ): Promise<number> {
   let written = 0;
   for (const document of documents) {
@@ -255,7 +261,7 @@ async function seedFolderDocuments(
   return written;
 }
 
-/** Seeds one dataset folder into the counts: its folder, notes, files, calendars, and lines. */
+/** Seeds one dataset folder into the counts: its folder, notes, files, calendars, and members' additions. */
 async function seedFolder(
   run: SeedRun,
   folder: ContinuityFolder,
@@ -277,27 +283,32 @@ async function seedFolder(
   // A document that exists stays where it is; a new one goes into the folder.
   const notes = await seedFolderNotes(run, folderId, folder.notes);
   count.notes += notes.length;
-  count.files += await seedFolderDocuments(run, folderId, folder.files);
+  const files = await seedFolderFiles(run, folderId, folder.files);
+  count.files += files.length;
   count.calendars += await seedFolderDocuments(run, folderId, folder.calendars);
   if (!roster) return;
   count.grants += await tracer.span(`share ${folder.name}`, () =>
     grantFolder(run.session, folderId, folder.grants),
   );
-  const inFolder = notes.filter((note) => note.containerId === folderId);
-  count.moved += notes.filter(
-    (note) => note.containerId !== folderId && note.additions.length > 0,
+  const inFolder = ({ containerId }: { readonly containerId: string }) =>
+    containerId === folderId;
+  count.moved += [...notes, ...files].filter(
+    (item) => !inFolder(item) && item.additions.length > 0,
   ).length;
-  count.additions += await addMemberLines(run, roster, inFolder);
+  count.additions += await addMemberLines(run, roster, notes.filter(inFolder));
+  count.edits += await addMemberEdits(run, roster, files.filter(inFolder));
 }
 
 /**
  * Makes each dataset folder under the root and writes its notes, files, and
  * calendars. With the roster, it also grants the folder's groups their access
- * and has each member append their lines. Idempotent: a rerun finds the folder
- * by the seed's id for it, keeps held grants, and skips lines the note already
- * has. Only the seed's own folder is shared: a note the user moved elsewhere
- * stays private to them, so its missing lines are skipped and counted. A
- * seed folder the user moved out of the root is left whole, and counted.
+ * and has each member append their lines to its notes and make their
+ * additions to its files. Idempotent: a rerun finds the folder by the seed's
+ * id for it, keeps held grants, and skips lines, fields, and rows a document
+ * already has. Only the seed's own folder is shared: a note or file the user
+ * moved elsewhere stays private to them, so its missing additions are skipped
+ * and counted. A seed folder the user moved out of the root is left whole,
+ * and counted.
  */
 export async function seedFolders(
   run: SeedRun,
@@ -311,6 +322,7 @@ export async function seedFolders(
     calendars: 0,
     grants: 0,
     additions: 0,
+    edits: 0,
     moved: 0,
     left: 0,
   };
