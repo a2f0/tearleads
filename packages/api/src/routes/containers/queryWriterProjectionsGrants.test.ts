@@ -231,6 +231,7 @@ test("document batch policy-history grants survive a deleted linked container on
   expect(brokenWire.results[0]).toEqual({
     containerId: root.kekState.containerId,
     failure: {
+      code: "container_projection_state_invalid",
       error: "Projection organization policy missing",
       status: 409,
     },

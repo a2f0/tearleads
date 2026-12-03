@@ -51,11 +51,8 @@ export function createDocumentWriterProjectionRoute({
             202,
           );
         }
-        if (error instanceof PrincipalPolicyError && error.status !== 500) {
-          return c.json(
-            { error: error.message },
-            error.status === 404 ? 409 : error.status,
-          );
+        if (error instanceof PrincipalPolicyError && error.status === 503) {
+          return c.json({ error: error.message }, 503);
         }
         throw error;
       }
