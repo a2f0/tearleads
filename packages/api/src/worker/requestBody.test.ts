@@ -159,7 +159,6 @@ test("the unauthenticated surface gets the small ceiling, every session route th
     );
   }
   for (const path of [
-    "/blobs/stages/multipart/stage-1/parts/3/bytes",
     "/documents",
     "/documents/doc-1/link",
     "/containers/with-metadata-document",

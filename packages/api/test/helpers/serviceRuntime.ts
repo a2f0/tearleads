@@ -1,10 +1,8 @@
 import { db as defaultDb } from "@tearleads/api-shared/postgres";
 import type { TestUser } from "@tearleads/test-utils";
 import type { RegistrationRequest } from "@tearleads/validators/request";
-import {
-  type BlobObjectStore,
-  createMemoryBlobObjectStore,
-} from "../../src/adapters/blobObjectStore";
+import type { BlobObjectStore } from "../../src/adapters/blobObjectStore";
+import { createSignedMemoryBlobObjectStore } from "../../src/adapters/signedMemoryBlobObjectStore";
 import type { ApiServiceRuntime } from "../../src/services/runtime";
 import { createRegistrationRequestBody } from "./api/submitRegistration";
 import { API_TEST_IDENTITY_TRUST_DOMAIN } from "./policyProjection";
@@ -19,7 +17,8 @@ export function createServiceTestRuntime(
 
   return {
     identityTrustDomain: API_TEST_IDENTITY_TRUST_DOMAIN,
-    blobObjectStore: overrides.blobObjectStore ?? createMemoryBlobObjectStore(),
+    blobObjectStore:
+      overrides.blobObjectStore ?? createSignedMemoryBlobObjectStore(),
     db,
     documentSyncCursorHmacKey: "tearleads-test-document-sync-cursor-hmac-key",
     eventPublisher: {

@@ -102,11 +102,9 @@ const server = {
   // so never expose this upload-capable development server to the network.
   hostname: resolveApiHost(API_HOST),
   port: Number(API_PORT),
-  // Bound every request body to the multipart part ceiling. With the in-memory
-  // blob store, the part route buffers its body with c.req.arrayBuffer(), so
-  // this cap keeps that read bounded: Bun rejects a larger body with a 413
-  // before the handler allocates it. Blob parts are the only bodies that
-  // approach this size; everything else is small JSON.
+  // Bound every request body on the local development server to the same
+  // ceiling as the Worker entry so oversized requests fail with 413 before a
+  // handler buffers them.
   maxRequestBodySize: MAX_UPLOAD_PART_BYTES,
   fetch(
     req: Request,

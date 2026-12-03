@@ -3,6 +3,7 @@ import { blobStages } from "@tearleads/api-shared/schema";
 import { eq } from "drizzle-orm";
 import {
   blobObjectBytes,
+  readBlobObjectBytes,
   readBlobObjectText,
   uploadBlobObject,
 } from "../../../test/helpers/blobObjectStore";
@@ -10,7 +11,9 @@ import { createBlobStageOwner } from "../../../test/helpers/blobStageOwner";
 import {
   completeStageAsBind,
   declaredFirstPart,
+  firstPartOf,
   uploadSignedStagePart,
+  uploadStagePart,
 } from "../../../test/helpers/blobStageParts";
 import { createFakeS3BlobObjectStore } from "../../../test/helpers/fakeS3BlobObjectStore";
 import { createServiceTestRuntime } from "../../../test/helpers/serviceRuntime";
@@ -21,7 +24,6 @@ import {
   getMultipartBlobStage,
   initiateMultipartBlobStage,
   MultipartBlobStageError,
-  uploadMultipartBlobPartBytes,
 } from "./multipartStage";
 
 async function createMultipartPartInput(encryptedBytes: string) {
@@ -46,14 +48,18 @@ async function uploadTextPart(
     readonly userId: string;
   },
 ) {
-  return uploadMultipartBlobPartBytes(runtime, {
-    ...(await createMultipartPartInput(input.encryptedBytes)),
+  const uploaded = await uploadStagePart(runtime, {
     bytes: blobObjectBytes(input.encryptedBytes),
     partNumber: input.partNumber,
     stageId: input.stageId,
     uploadId: input.uploadId,
     userId: input.userId,
   });
+  return {
+    part: { ...uploaded, partNumber: input.partNumber },
+    stageId: input.stageId,
+    uploadId: input.uploadId,
+  };
 }
 
 async function expectMultipartBlobStageError(
@@ -157,15 +163,24 @@ test("bind-time completion recovery fails closed when the surviving object does 
 test("multipart blob stages upload resumable parts outside Postgres", async () => {
   const runtime = createServiceTestRuntime();
   const { userId, organizationId } = await createBlobStageOwner();
-  const encryptedBytes = "multipart-encrypted-payload";
+  const firstPartByteLength = 5 * 1024 * 1024;
+  const secondPartBytes = blobObjectBytes("-encrypted-payload");
+  const encryptedBytes = new Uint8Array(
+    firstPartByteLength + secondPartBytes.byteLength,
+  );
+  encryptedBytes.set(blobObjectBytes("multipart"), 0);
+  encryptedBytes.set(secondPartBytes, firstPartByteLength);
+  const firstPartBytes = encryptedBytes.subarray(0, firstPartByteLength);
   const initiated = await initiateMultipartBlobStage(runtime, {
     organizationId,
-    ...(await createMultipartStageInput(encryptedBytes)),
+    byteLength: encryptedBytes.byteLength,
+    firstParts: firstPartOf(encryptedBytes),
+    sha256: sha256Hex(encryptedBytes),
     userId,
   });
 
-  const secondPart = await uploadTextPart(runtime, {
-    encryptedBytes: "-encrypted-payload",
+  const secondPart = await uploadStagePart(runtime, {
+    bytes: secondPartBytes,
     partNumber: 2,
     stageId: initiated.stageId,
     uploadId: initiated.uploadId,
@@ -176,10 +191,12 @@ test("multipart blob stages upload resumable parts outside Postgres", async () =
     userId,
   });
   expect(resumeStatus.completed).toBe(false);
-  expect(resumeStatus.uploadedParts).toEqual([secondPart.part]);
+  expect(resumeStatus.uploadedParts).toEqual([
+    { ...secondPart, partNumber: 2 },
+  ]);
 
-  await uploadTextPart(runtime, {
-    encryptedBytes: "multipart",
+  await uploadStagePart(runtime, {
+    bytes: firstPartBytes,
     partNumber: 1,
     stageId: initiated.stageId,
     uploadId: initiated.uploadId,
@@ -203,14 +220,14 @@ test("multipart blob stages upload resumable parts outside Postgres", async () =
     uploadId: initiated.uploadId,
   });
   expect(storedStage?.completedAt).not.toBeNull();
-  expect(
-    storedStage
-      ? await readBlobObjectText(
-          runtime.blobObjectStore,
-          storedStage.storageKey,
-        )
-      : null,
-  ).toBe(encryptedBytes);
+  const storedBytes = storedStage
+    ? await readBlobObjectBytes(runtime.blobObjectStore, storedStage.storageKey)
+    : null;
+  expect(storedBytes).not.toBeNull();
+  expect(storedBytes?.byteLength).toBe(encryptedBytes.byteLength);
+  expect(storedBytes ? sha256Hex(storedBytes) : null).toBe(
+    sha256Hex(encryptedBytes),
+  );
 });
 
 test("S3 multipart completion rejects and deletes mismatched bytes", async () => {
@@ -246,7 +263,7 @@ test("S3 multipart completion rejects and deletes mismatched bytes", async () =>
   ).resolves.toBeNull();
 });
 
-test("multipart blob stages accept parts the API carries to the memory store", async () => {
+test("multipart blob stages upload parts through signed memory URLs", async () => {
   const runtime = createServiceTestRuntime();
   const { userId, organizationId } = await createBlobStageOwner();
   const encryptedBytes = "streamed-multipart-part";
@@ -256,9 +273,8 @@ test("multipart blob stages accept parts the API carries to the memory store", a
     userId,
   });
 
-  await uploadMultipartBlobPartBytes(runtime, {
-    ...(await createMultipartPartInput(encryptedBytes)),
-    bytes: blobObjectBytes(encryptedBytes),
+  await uploadTextPart(runtime, {
+    encryptedBytes,
     partNumber: 1,
     stageId: initiated.stageId,
     uploadId: initiated.uploadId,

@@ -120,7 +120,7 @@ test("stage initiation refuses first parts the stage cannot hold before any uplo
   expect(createUploadPartUrl).not.toHaveBeenCalled();
 });
 
-test("a store that cannot sign answers every first part with the API route", async () => {
+test("stage initiation signs first parts with the signed memory store", async () => {
   const owner = await createBlobStageOwner();
   const runtime = createServiceTestRuntime();
   const bytes = new Uint8Array([1, 2, 3]);
@@ -137,7 +137,16 @@ test("a store that cannot sign answers every first part with the API route", asy
   });
   createdStages.push({ runtime, stageId: stage.stageId });
   expect(stage.partUploads).toEqual([
-    { ...firstPart, source: { kind: "api" } },
+    {
+      ...firstPart,
+      source: {
+        kind: "signed-url",
+        url: expect.stringMatching(
+          /^http:\/\/blob-storage\.local\/upload-part/u,
+        ),
+        expiresAt: expect.any(String),
+      },
+    },
   ]);
 });
 

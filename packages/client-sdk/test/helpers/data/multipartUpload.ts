@@ -58,7 +58,11 @@ export function initiatedStage(
     expiresAt: "2026-04-27T01:00:00.000Z",
     partUploads: firstParts.map((part) => ({
       ...part,
-      source: { kind: "api" as const },
+      source: {
+        expiresAt: "2026-04-27T01:00:00.000Z",
+        kind: "signed-url" as const,
+        url: `https://storage.test/stages/${stage.stageId}/parts/${part.partNumber}`,
+      },
     })),
     stageId: stage.stageId,
     uploadedParts: [],

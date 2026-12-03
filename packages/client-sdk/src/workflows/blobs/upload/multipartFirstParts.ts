@@ -68,11 +68,9 @@ async function acquireFirstPartPermits(
 
 /**
  * Where each part's bytes go. Sources the stage initiation issued are used
- * once; a store that cannot sign (`api`) needs no per-part authorization at
- * all, and a part with no source authorizes just before it is sent.
+ * once; retries and later parts authorize just before they are sent.
  */
 export interface MultipartPartSources {
-  readonly apiTransport: boolean;
   readonly issued: Map<number, MultipartBlobPartUploadSource>;
 }
 
@@ -113,19 +111,16 @@ export async function prepareFirstMultipartParts(
 }
 
 /**
- * The initiation must return exactly one source per described part, for that
- * part's number, length, and checksum, and every source of one stage must use
- * the same transport.
+ * The initiation must return exactly one signed source per described part,
+ * matching that part's number, length, and checksum.
  */
 export function readIssuedPartSources(
   descriptors: readonly MultipartBlobPartDescriptor[],
   stage: Pick<InitiateMultipartBlobStageResponse, "partUploads">,
 ): MultipartPartSources {
   const issued = new Map<number, MultipartBlobPartUploadSource>();
-  const kinds = new Set(stage.partUploads.map((upload) => upload.source.kind));
   const matches =
     stage.partUploads.length === descriptors.length &&
-    kinds.size === 1 &&
     descriptors.every((descriptor, index) => {
       const upload = stage.partUploads[index];
       return (
@@ -142,7 +137,7 @@ export function readIssuedPartSources(
   for (const upload of stage.partUploads) {
     issued.set(upload.partNumber, upload.source);
   }
-  return { apiTransport: kinds.has("api"), issued };
+  return { issued };
 }
 
 /** Use each issued source once; retries and later parts authorize anew. */
@@ -152,5 +147,5 @@ export function takePartSource(
 ): MultipartBlobPartUploadSource | undefined {
   const issued = sources.issued.get(partNumber);
   sources.issued.delete(partNumber);
-  return issued ?? (sources.apiTransport ? { kind: "api" } : undefined);
+  return issued;
 }

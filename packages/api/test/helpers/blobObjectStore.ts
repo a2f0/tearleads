@@ -1,6 +1,16 @@
 import { createHash } from "node:crypto";
 import type { BlobObjectStore } from "../../src/adapters/blobObjectStore";
+import type { SignedMemoryBlobObjectStore } from "../../src/adapters/signedMemoryBlobObjectStore";
 import { sha256Hex } from "../../src/utils/sha256";
+
+function isSignedMemoryStore(
+  store: BlobObjectStore,
+): store is SignedMemoryBlobObjectStore {
+  return (
+    "handleSignedRequest" in store &&
+    typeof store.handleSignedRequest === "function"
+  );
+}
 
 export function blobObjectBytes(
   value: string | Uint8Array,
@@ -13,6 +23,34 @@ export function blobObjectBytes(
   return copy;
 }
 
+/** Sends a part directly to a signed upload URL, dispatching in-process for the signed memory store. */
+export async function uploadSignedPart(
+  store: BlobObjectStore,
+  signedUrl: string,
+  value: string | Uint8Array,
+): Promise<{ readonly byteLength: number; readonly etag: string }> {
+  const bytes = blobObjectBytes(value);
+  const contentMd5 = createHash("md5").update(bytes).digest("base64");
+  const init: RequestInit = {
+    body: bytes,
+    headers: {
+      "Content-MD5": contentMd5,
+      "Content-Type": "application/octet-stream",
+    },
+    method: "PUT",
+  };
+  const response = isSignedMemoryStore(store)
+    ? await store.handleSignedRequest(new Request(signedUrl, init))
+    : await fetch(signedUrl, init);
+  const etag = response.headers.get("etag")?.trim();
+  if (response.status !== 200 || !etag) {
+    throw new Error(
+      `uploadSignedPart failed (HTTP ${response.status}): ${await response.text().catch(() => "")}`,
+    );
+  }
+  return { byteLength: bytes.byteLength, etag };
+}
+
 export async function uploadBlobObject(
   store: BlobObjectStore,
   key: string,
@@ -20,48 +58,17 @@ export async function uploadBlobObject(
 ): Promise<void> {
   const bytes = blobObjectBytes(value);
   const sha256 = sha256Hex(bytes);
+  const contentMd5 = createHash("md5").update(bytes).digest("base64");
   const { uploadId } = await store.createMultipartUpload({ key });
-  let etag: string;
-  if (store.createUploadPartUrl) {
-    const contentMd5 = createHash("md5").update(bytes).digest("base64");
-    const signed = await store.createUploadPartUrl({
-      byteLength: bytes.byteLength,
-      contentMd5,
-      expiresIn: 60,
-      key,
-      partNumber: 1,
-      uploadId,
-    });
-    const response = await fetch(signed.url, {
-      body: bytes,
-      headers: {
-        "Content-MD5": contentMd5,
-        "Content-Type": "application/octet-stream",
-      },
-      method: "PUT",
-    });
-    const responseEtag = response.headers.get("etag")?.trim();
-    if (response.status !== 200 || !responseEtag) {
-      throw new Error(
-        `uploadBlobObject signed upload failed (HTTP ${response.status})`,
-      );
-    }
-    etag = responseEtag;
-  } else if (store.uploadPart) {
-    const part = await store.uploadPart({
-      body: {
-        byteLength: bytes.byteLength,
-        bytes,
-        sha256,
-      },
-      key,
-      partNumber: 1,
-      uploadId,
-    });
-    etag = part.etag;
-  } else {
-    throw new Error("uploadBlobObject needs a store with part upload support");
-  }
+  const signed = await store.createUploadPartUrl({
+    byteLength: bytes.byteLength,
+    contentMd5,
+    expiresIn: 60,
+    key,
+    partNumber: 1,
+    uploadId,
+  });
+  const { etag } = await uploadSignedPart(store, signed.url, bytes);
   await store.completeMultipartUpload({
     expected: { byteLength: bytes.byteLength, sha256 },
     key,

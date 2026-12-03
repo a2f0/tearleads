@@ -2,9 +2,7 @@ import { md5 } from "@noble/hashes/legacy.js";
 import { bytesToHex } from "@tearleads/crypto";
 import {
   authorizeMultipartBlobPartUploadOperation,
-  blobWireHeaderKeys,
   operationRequestPath,
-  uploadMultipartBlobPartBytesOperation,
 } from "@tearleads/validators/operation";
 import type { UploadMultipartBlobPartResponse } from "@tearleads/validators/response";
 import {
@@ -148,26 +146,7 @@ function isUsableIssuedSource(
 ): source is MultipartBlobPartUploadSource {
   return (
     source !== undefined &&
-    (source.kind === "api" ||
-      Date.parse(source.expiresAt) - Date.now() > ISSUED_URL_MIN_REMAINING_MS)
-  );
-}
-
-// A capability path for memory/custom stores; S3/R2 never proxy parts.
-function uploadThroughApi(context: PartUploadContext, file: File) {
-  const { input } = context;
-  return context.transport.requestBinaryRequest(
-    uploadMultipartBlobPartBytesOperation,
-    {
-      params: { stageId: context.stageId, partNumber: context.partNumber },
-      body: input.encryptedBytes,
-      headers: {
-        [blobWireHeaderKeys.partByteLength]: input.byteLength.toString(),
-        [blobWireHeaderKeys.partSha256]: input.sha256,
-        [blobWireHeaderKeys.partUploadId]: input.uploadId,
-      },
-    },
-    { ...context.options, encodeBody: () => file },
+    Date.parse(source.expiresAt) - Date.now() > ISSUED_URL_MIN_REMAINING_MS
   );
 }
 
@@ -228,7 +207,6 @@ async function transferPreparedPart(
       firstAttemptSource(attempt, input.source) ??
       (await authorizePart(context));
     if (!source || !current()) return null;
-    if (source.kind === "api") return uploadThroughApi(context, file);
     const outcome = await putStoragePart(
       context,
       file,

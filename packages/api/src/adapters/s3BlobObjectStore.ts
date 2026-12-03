@@ -351,7 +351,7 @@ function createListParts({
 
 export function createS3BlobObjectStore(
   input: S3BlobObjectStoreInput,
-): BlobObjectStore {
+): Omit<BlobObjectStore, "createDownloadUrl" | "createUploadPartUrl"> {
   return {
     abortMultipartUpload: createAbortMultipartUpload(input),
     completeMultipartUpload: createCompleteMultipartUpload(input),

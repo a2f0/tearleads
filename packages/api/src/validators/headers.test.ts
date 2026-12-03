@@ -1,31 +1,30 @@
 import { expect, test } from "bun:test";
-import {
-  blobWireHeaderKeys,
-  blobWireHeaderNames,
-  MultipartBlobPartHeadersSchema,
-} from "@tearleads/validators/operation";
 import { Hono } from "hono";
+import { z } from "zod";
 import { headersValidator } from "./headers";
+
+const TestHeadersSchema = z.looseObject({
+  "x-tearleads-test-id": z.string().min(1),
+  "x-tearleads-test-size": z.string().regex(/^\d+$/u),
+});
 
 test("header validation normalizes names across HTTP runtimes", async () => {
   const app = new Hono();
-  app.put("/", headersValidator(MultipartBlobPartHeadersSchema), (c) =>
+  app.put("/", headersValidator(TestHeadersSchema), (c) =>
     c.json(c.req.valid("header")),
   );
 
   const response = await app.request("/", {
     headers: {
-      [blobWireHeaderNames.partByteLength]: "5",
-      [blobWireHeaderNames.partSha256]: "a".repeat(64),
-      [blobWireHeaderNames.partUploadId]: "upload-1",
+      "X-Tearleads-Test-Id": "test-1",
+      "X-Tearleads-Test-Size": "5",
     },
     method: "PUT",
   });
 
   expect(response.status).toBe(200);
   expect(await response.json()).toMatchObject({
-    [blobWireHeaderKeys.partByteLength]: "5",
-    [blobWireHeaderKeys.partSha256]: "a".repeat(64),
-    [blobWireHeaderKeys.partUploadId]: "upload-1",
+    "x-tearleads-test-id": "test-1",
+    "x-tearleads-test-size": "5",
   });
 });

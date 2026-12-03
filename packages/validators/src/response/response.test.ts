@@ -121,7 +121,16 @@ test("multipart blob stage responses", () => {
     byteLength: 12,
     expiresAt: new Date().toISOString(),
     sha256: "sha256-1",
-    partUploads: [{ ...part, source: { kind: "api" } }],
+    partUploads: [
+      {
+        ...part,
+        source: {
+          kind: "signed-url",
+          url: "https://storage.test/part",
+          expiresAt: new Date().toISOString(),
+        },
+      },
+    ],
     stageId: "stage-1",
     uploadId: "upload-1",
     uploadedParts: [{ byteLength: 6, etag: "etag-1", partNumber: 1 }],

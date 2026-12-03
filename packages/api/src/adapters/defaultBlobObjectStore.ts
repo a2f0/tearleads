@@ -27,7 +27,7 @@ interface BlobObjectStoreEnv {
 }
 
 type SignedBlobObjectStore = BlobObjectStore &
-  Required<Pick<BlobObjectStore, "createDownloadUrl" | "createUploadPartUrl">>;
+  Required<Pick<BlobObjectStore, "createDownloadUrl">>;
 
 const localStoreClosers = new WeakMap<BlobObjectStore, () => void>();
 
@@ -125,29 +125,12 @@ function createPrefixedBlobObjectStore(
     return store;
   }
   const createDownloadUrl = store.createDownloadUrl;
-  const createUploadPartUrl = store.createUploadPartUrl;
-  const uploadPart = store.uploadPart;
   return {
-    ...(uploadPart
-      ? {
-          uploadPart: (input: Parameters<typeof uploadPart>[0]) =>
-            uploadPart.call(store, {
-              ...input,
-              key: prefixBlobObjectKey(prefix, input.key),
-            }),
-        }
-      : {}),
-    ...(createUploadPartUrl
-      ? {
-          createUploadPartUrl: (
-            input: Parameters<typeof createUploadPartUrl>[0],
-          ) =>
-            createUploadPartUrl.call(store, {
-              ...input,
-              key: prefixBlobObjectKey(prefix, input.key),
-            }),
-        }
-      : {}),
+    createUploadPartUrl: (input) =>
+      store.createUploadPartUrl({
+        ...input,
+        key: prefixBlobObjectKey(prefix, input.key),
+      }),
     ...(createDownloadUrl
       ? {
           createDownloadUrl: (input: {
