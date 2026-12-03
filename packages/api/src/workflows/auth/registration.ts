@@ -42,10 +42,10 @@ export const LEGAL_TERMS_OUTDATED_MESSAGE =
  * tell it from a key that is already registered.
  */
 export class LegalTermsOutdatedError extends OrganizationProvisioningError {
-  readonly code = LEGAL_TERMS_OUTDATED_ERROR_CODE;
+  override readonly code = LEGAL_TERMS_OUTDATED_ERROR_CODE;
 
   constructor() {
-    super(LEGAL_TERMS_OUTDATED_MESSAGE, 409);
+    super(LEGAL_TERMS_OUTDATED_MESSAGE, 409, LEGAL_TERMS_OUTDATED_ERROR_CODE);
   }
 }
 

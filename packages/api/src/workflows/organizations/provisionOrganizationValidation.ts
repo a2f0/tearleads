@@ -69,15 +69,26 @@ function validateInitialPolicyBundle(input: {
   }
 
   const onlyMemberEnvelope = memberEnvelopes[0];
+  if (memberEnvelopes.length !== 1 || onlyMemberEnvelope?.userId !== userId) {
+    throw new OrganizationProvisioningError(
+      `${label} member envelope must wrap the registering user`,
+      400,
+    );
+  }
   if (
-    memberEnvelopes.length !== 1 ||
-    onlyMemberEnvelope?.userId !== userId ||
     (signer.requireExactUserDeviceStateHash !== false &&
       onlyMemberEnvelope.userDeviceStateHash !== signer.userDeviceStateHash) ||
     onlyMemberEnvelope.userKeyEpoch !== signer.userKeyEpoch ||
     onlyMemberEnvelope.memberKeyFingerprint !==
       signer.userEncryptionKeyFingerprint
   ) {
+    if (signer.requireExactUserDeviceStateHash === false) {
+      throw new OrganizationProvisioningError(
+        `${label} member envelope targets a stale user key epoch`,
+        409,
+        "user_key_epoch_stale",
+      );
+    }
     throw new OrganizationProvisioningError(
       `${label} member envelope must wrap the registering user`,
       400,

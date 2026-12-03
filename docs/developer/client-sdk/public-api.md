@@ -646,7 +646,7 @@ as a `UserDeviceSummary` (`deviceId`, `addedAt`, `isThisInstall`), and
 `UserSession.deviceId`. Direct-user root container plans built with `buildRootContainerCreatePlan`
 accept `recipientUserEncryptionKey` (exported from the root entry point as
 `UserEncryptionKeyTarget`) targeting the recipient's active user encryption key
-epoch instead of the legacy `recipientEncapsulationPublicKey` option.
+epoch, replacing the removed `recipientEncapsulationPublicKey` option.
 
 ## Package Contract
 

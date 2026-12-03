@@ -3,11 +3,15 @@ import {
   generateUserDeviceKeys,
   KeyingVerificationError,
 } from "@tearleads/crypto";
+import { createMockRequestFailure } from "@tearleads/test-utils";
 import {
   createUser,
   identityTrustDomain,
 } from "../../../test/helpers/client/deviceEnrollmentFixtures";
-import { saveUserDeviceEnrollment } from "../../data/trustedUserIdentity";
+import {
+  loadPendingPersonalOrgRotation,
+  saveUserDeviceEnrollment,
+} from "../../data/trustedUserIdentity";
 import { listUserDevices, removeUserDevice } from "./deviceManagement";
 
 /** A user whose laptop and phone are both enrolled. */
@@ -344,6 +348,41 @@ test("an install still waiting to enroll stays waiting when it removes a device"
     await expect(tablet.enroll()).resolves.toMatchObject({
       status: "enrolled",
     });
+  } finally {
+    user.close();
+  }
+});
+
+test("a lost response after the server commits a removal still leaves the pending personal-org rotation marker on disk", async () => {
+  const { laptop, phoneId, user } = await twoInstalls("lost-response");
+  try {
+    const scope = { identityTrustDomain, userId: laptop.input.userId };
+    const lossyApi = {
+      ...laptop.input.api,
+      commitUserDeviceStateResult: async (
+        bundle: Parameters<
+          typeof laptop.input.api.commitUserDeviceStateResult
+        >[0],
+      ) => {
+        // Server commits the removal, then the network drops before reply.
+        const committed =
+          await laptop.input.api.commitUserDeviceStateResult(bundle);
+        expect(committed.ok).toBe(true);
+        return createMockRequestFailure({
+          kind: "network",
+          message: "connection reset",
+          status: null,
+        });
+      },
+    };
+    const outcome = await removeUserDevice(
+      { ...laptop.input, api: lossyApi },
+      phoneId,
+    );
+    expect(outcome.status).toBe("unavailable");
+    expect(
+      await loadPendingPersonalOrgRotation(laptop.input.execSql, scope),
+    ).toBe(2);
   } finally {
     user.close();
   }

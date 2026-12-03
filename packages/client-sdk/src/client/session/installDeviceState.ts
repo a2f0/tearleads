@@ -141,10 +141,15 @@ export function transitionUserEncryptionKeys(
   }
   if (event.type === "mark_unenrolled") {
     if (isStaleEncryptionScope(state.scope, event.scope)) return state;
-    return state.status === "unenrolled" &&
-      sameEncryptionScope(state.scope, event.scope)
-      ? state
-      : { status: "unenrolled", scope: event.scope };
+    if (
+      sameEncryptionScope(state.scope, event.scope) &&
+      (state.status === "enrolled" ||
+        state.status === "removed" ||
+        state.status === "unenrolled")
+    ) {
+      return state;
+    }
+    return { status: "unenrolled", scope: event.scope };
   }
   return applyAdoptEnrolled(state, event.scope, event.keys);
 }

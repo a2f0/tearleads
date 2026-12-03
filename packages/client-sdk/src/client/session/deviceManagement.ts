@@ -9,7 +9,9 @@ import {
   userDeviceStateCheckpoint,
 } from "@tearleads/crypto";
 import {
+  clearPendingPersonalOrgRotation,
   loadUserDeviceEnrollment,
+  markPendingPersonalOrgRotation,
   saveUserDeviceEnrollment,
   UserDeviceEnrollmentConflictError,
 } from "../../data/trustedUserIdentity";
@@ -210,6 +212,56 @@ async function recordCommittedRemoval(
   }
 }
 
+async function commitRemovalBundle(input: {
+  readonly authored: Awaited<ReturnType<typeof authorUserDeviceState>>;
+  readonly enrollment: Deadlined;
+  readonly thisInstall: boolean;
+}): Promise<"committed" | "retry"> {
+  const { authored, enrollment, thisInstall } = input;
+  const nextKeyEpoch = authored.bundle.link.state.keyEpoch;
+  const rotationScope = {
+    identityTrustDomain: enrollment.identityTrustDomain,
+    userId: enrollment.userId,
+  };
+  if (!thisInstall) {
+    await markPendingPersonalOrgRotation(
+      enrollment.execSql,
+      rotationScope,
+      nextKeyEpoch,
+    );
+  }
+  const result = await enrollment.api.commitUserDeviceStateResult(
+    authored.bundle,
+    enrollment.request,
+  );
+  if (!result.ok) {
+    if (
+      !thisInstall &&
+      result.kind === "http" &&
+      result.status !== null &&
+      result.status >= 400 &&
+      result.status < 500
+    ) {
+      await clearPendingPersonalOrgRotation(
+        enrollment.execSql,
+        rotationScope,
+        nextKeyEpoch,
+      ).catch(() => undefined);
+    }
+    if (result.status === 409) return "retry";
+    throw new Unavailable(result.message);
+  }
+  const committed = userDeviceStateCheckpoint(authored.progress);
+  if (
+    result.data.head.userId !== committed.userId ||
+    result.data.head.version !== committed.version ||
+    result.data.head.stateHash !== committed.stateHash
+  ) {
+    throw new Unavailable("the server reported a head it was not sent");
+  }
+  return "committed";
+}
+
 /** One attempt: null when the chain moved underneath it and it must rerun. */
 async function attemptRemoval(
   input: Deadlined,
@@ -246,31 +298,23 @@ async function attemptRemoval(
     signedAt: new Date().toISOString(),
   });
   if (!input.isCurrent()) throw new Unavailable("the sign-in ended");
-  const result = await input.api.commitUserDeviceStateResult(
-    authored.bundle,
-    input.request,
-  );
-  if (!result.ok) {
-    if (result.status === 409) return null;
-    throw new Unavailable(result.message);
-  }
-  const committed = userDeviceStateCheckpoint(authored.progress);
-  if (
-    result.data.head.userId !== committed.userId ||
-    result.data.head.version !== committed.version ||
-    result.data.head.stateHash !== committed.stateHash
-  ) {
-    throw new Unavailable("the server reported a head it was not sent");
-  }
-  await recordCommittedRemoval(input, {
-    keyEpochSecrets,
-    progress: authored.progress,
-  });
-  // Decided from the committed chain, not from the record just attempted.
+  // Decided from the authored chain before submitting so a lost response,
+  // sign-in change, or post-commit local fault still leaves the pending
+  // personal-organization rotation marker durably on disk.
   const thisInstall =
     stored !== null &&
     stored.status !== "removed" &&
     standing(authored.progress, stored.deviceId) === "removed";
+  const committed = await commitRemovalBundle({
+    authored,
+    enrollment: input,
+    thisInstall,
+  });
+  if (committed === "retry") return null;
+  await recordCommittedRemoval(input, {
+    keyEpochSecrets,
+    progress: authored.progress,
+  });
   if (!thisInstall) {
     const enrolledSecrets =
       stored?.status === "enrolled" ? keyEpochSecrets : null;

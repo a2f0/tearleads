@@ -75,6 +75,8 @@ export interface CreateOrganizationInput {
   replacesOrganizationId?: string | undefined;
   /** Marks and durably replays a fresh native-subscription restore target. */
   nativeSubscriptionRestore?: boolean | undefined;
+  /** Refreshes the creator's own device chain after a 409 stale user key epoch. */
+  refreshUserEncryptionKey?: (() => Promise<void>) | undefined;
   /** Overrides the seeded self roster-profile nickname; see registration. */
   rosterProfileNickname?: string | undefined;
   signingKeyPair: SigningKeyPair;
@@ -222,18 +224,25 @@ async function buildOrganizationCandidate(
  * fresh root container id, signs with the caller's existing identity, and needs
  * no auth challenge — the user is already authenticated.
  */
-export async function createOrganization(
+async function submitOrganizationCreationOnce(
   input: CreateOrganizationInput,
-): Promise<CreateOrganizationResponse | null> {
-  input.log?.("Creating organization...");
-
+): Promise<
+  | {
+      readonly status: "received";
+      readonly artifacts: OrganizationProvisioningArtifacts;
+      readonly request: CreateOrganizationRequest;
+      readonly response: CreateOrganizationResponse;
+      readonly rootContainerId: string;
+    }
+  | { readonly status: "stale_user_key_epoch" }
+  | { readonly status: "aborted" }
+> {
   const rootContainerId = crypto.randomUUID();
   const candidateArtifacts = await buildOrganizationCandidate(
     input,
     rootContainerId,
   );
-
-  if (!candidateArtifacts) return null;
+  if (!candidateArtifacts) return { status: "aborted" };
 
   const durableAttempt = await makeOrganizationProvisioningAttemptDurable({
     artifacts: candidateArtifacts,
@@ -249,7 +258,7 @@ export async function createOrganization(
     input.log?.(
       "Organization creation aborted: identity changed before saving artifacts",
     );
-    return null;
+    return { status: "aborted" };
   }
   const {
     artifacts,
@@ -261,11 +270,47 @@ export async function createOrganization(
     input.log?.(
       "Organization creation aborted: identity changed before provisioning",
     );
-    return null;
+    return { status: "aborted" };
   }
 
-  const response = await requestOrganizationCreation(input, request);
-  if (!response) return null;
+  const outcome = await requestOrganizationCreation(input, request);
+  if (outcome.status === "stale_user_key_epoch") {
+    return { status: "stale_user_key_epoch" };
+  }
+  if (outcome.status !== "received") return { status: "aborted" };
+  return {
+    artifacts,
+    request,
+    response: outcome.response,
+    rootContainerId: durableRootContainerId,
+    status: "received",
+  };
+}
+
+export async function createOrganization(
+  input: CreateOrganizationInput,
+): Promise<CreateOrganizationResponse | null> {
+  input.log?.("Creating organization...");
+
+  let submitted = await submitOrganizationCreationOnce(input);
+  if (
+    submitted.status === "stale_user_key_epoch" &&
+    input.refreshUserEncryptionKey
+  ) {
+    await input.refreshUserEncryptionKey();
+    if (input.isIdentityCurrent && !input.isIdentityCurrent()) return null;
+    submitted = await submitOrganizationCreationOnce({
+      ...input,
+      userEncryptionKey: undefined,
+    });
+  }
+  if (submitted.status !== "received") return null;
+  const {
+    artifacts,
+    request,
+    response,
+    rootContainerId: durableRootContainerId,
+  } = submitted;
 
   if (input.isIdentityCurrent && !input.isIdentityCurrent()) {
     input.log?.(

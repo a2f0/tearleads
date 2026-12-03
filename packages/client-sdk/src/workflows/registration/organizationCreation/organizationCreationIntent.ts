@@ -57,6 +57,14 @@ export function organizationCreationIntent(
   );
 }
 
+export type OrganizationCreationRequestOutcome =
+  | {
+      readonly status: "received";
+      readonly response: CreateOrganizationResponse;
+    }
+  | { readonly status: "stale_user_key_epoch" }
+  | { readonly status: "unavailable" };
+
 /** Request once: terminal refusal releases only this attempt, never retries now. */
 export async function requestOrganizationCreation(
   input: {
@@ -65,7 +73,7 @@ export async function requestOrganizationCreation(
     isIdentityCurrent?: (() => boolean) | undefined;
   },
   request: CreateOrganizationRequest,
-) {
+): Promise<OrganizationCreationRequestOutcome> {
   // Response-only adapters cannot certify terminal refusal; fail closed on null.
   const response = input.apiClient.createOrganizationResult
     ? null
@@ -79,8 +87,10 @@ export async function requestOrganizationCreation(
     { status: "pending", request },
     { type: "result", request, result },
   );
-  if (state.status === "refused") {
-    if (input.isIdentityCurrent && !input.isIdentityCurrent()) return null;
+  if (state.status === "refused" || state.status === "stale_user_key_epoch") {
+    if (input.isIdentityCurrent && !input.isIdentityCurrent()) {
+      return { status: "unavailable" };
+    }
     await removeOrganizationProvisioningAttempt({
       canCommit: input.isIdentityCurrent,
       execSql: createExecSql(input.dbClient),
@@ -88,8 +98,13 @@ export async function requestOrganizationCreation(
       replacedOrganizationId: request.organizationId,
       userId: request.userId,
     });
+    return state.status === "stale_user_key_epoch"
+      ? { status: "stale_user_key_epoch" }
+      : { status: "unavailable" };
   }
-  return state.status === "received" ? state.response : null;
+  return state.status === "received"
+    ? { status: "received", response: state.response }
+    : { status: "unavailable" };
 }
 
 /** Release ordinary intents in the bootstrap commit; recovery owns other modes. */

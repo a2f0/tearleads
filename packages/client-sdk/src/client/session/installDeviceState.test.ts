@@ -102,3 +102,32 @@ test("ignores stale async adopt_enrolled and mark_removed events after scope swi
     }),
   ).toBe(cleared);
 });
+
+test("mark_unenrolled never demotes an already enrolled or removed scope", () => {
+  const keyA = new Uint8Array([10]);
+  const enrolled = transitionUserEncryptionKeys(
+    initialUserEncryptionKeysState(),
+    {
+      keys: [keyA],
+      scope: SCOPE_A,
+      type: "adopt_enrolled",
+    },
+  );
+  expect(
+    transitionUserEncryptionKeys(enrolled, {
+      scope: SCOPE_A,
+      type: "mark_unenrolled",
+    }),
+  ).toBe(enrolled);
+
+  const removed = transitionUserEncryptionKeys(enrolled, {
+    scope: SCOPE_A,
+    type: "mark_removed",
+  });
+  expect(
+    transitionUserEncryptionKeys(removed, {
+      scope: SCOPE_A,
+      type: "mark_unenrolled",
+    }),
+  ).toBe(removed);
+});
