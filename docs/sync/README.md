@@ -44,6 +44,9 @@ start with the [protocol specification](../protocol-specification.md),
   edits after restart or reconnect without per-document probes.
 - [Edge cases](edge-cases.md): expected failure outcomes and
   write-queue statuses.
+- [Orphan and container recovery](orphan-and-container-recovery.md): Explorer
+  Recovery, container tombstone fences, dormant metadata sweeps, and deletion
+  teardown guards.
 - [Interruption safety](interruption-safety.md): crash and
   interruption recovery across multi-request sync flows.
 - [Organization read-model sync](organization-read-model-sync.md): cursor-fed

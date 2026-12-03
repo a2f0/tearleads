@@ -86,6 +86,7 @@ terms.
   [client sync ordering](sync/client-sync-ordering.md),
   [document listing coverage](sync/document-listing-coverage.md),
   [sync edge cases](sync/edge-cases.md),
+  [orphan and container recovery](sync/orphan-and-container-recovery.md),
   [interruption safety](sync/interruption-safety.md),
   [organization read-model sync](sync/organization-read-model-sync.md), and
   [request budgets](sync/request-budgets.md).
