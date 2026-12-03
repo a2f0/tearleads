@@ -52,7 +52,7 @@
   <text x="516" y="212" class="meta">server knows no such key</text>
   <path d="M600 232 V250" class="edge" marker-end="url(#device-removal-arrow)"/>
   <rect x="504" y="252" width="192" height="62" rx="4" class="box"/>
-  <text x="516" y="276" class="name">Sign in with the root key</text>
+  <text x="516" y="276" class="name">Sign in with root key</text>
   <text x="516" y="295" class="meta">It still holds the phrase</text>
   <path d="M504 283 H458" class="edge" marker-end="url(#device-removal-arrow)"/>
   <rect x="264" y="252" width="192" height="62" rx="4" class="box"/>
