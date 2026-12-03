@@ -322,8 +322,9 @@ says, so a client relies on the API for that.
 Not yet: sessions still record the root key's fingerprint, so no
 device-signed event passes the API's check that an event's signer is the
 session's, and the SDK still signs with the root key. The SDK holds verified
-chains in memory only: it keeps no stored checkpoint of another user's chain,
-so a rollback is detected within a session and not across restarts.
+chains in memory only, for as long as its runtime lives and across the
+sign-ins it serves: it keeps no stored checkpoint of another user's chain, so
+a rollback is detected until the app restarts and not after.
 
 ## Enrollment
 
