@@ -116,9 +116,10 @@ deletion.
 Detached orphan maintenance (`deleteOrphanedDocumentSideRows`) sweeps aged crash
 residue (older than 24 hours, in batches of 32) without touching fresh
 in-progress writes or live documents; the attachment side tables are
-document-only and check across all `app_kind` values. Maintenance runs detached
-once per database connection, triggered on document store initialization and
-after delete, discard, purge, and resurrect-refusal paths.
+document-only and check across all `app_kind` values. Orphan-blob maintenance
+runs detached on document store initialization and after delete, discard, purge,
+and resurrect-refusal paths: the explicit reclaim queue drains on every trigger,
+while the aged side-row sweep runs at most once per database connection.
 
 Canonical SQL deletion queues [attachment bytes](./attachment-retention.md) in
 `document_orphan_blob_reclaims` for durable reclamation across store delete,
