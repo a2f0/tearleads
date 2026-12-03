@@ -1,8 +1,22 @@
 import type { ApiClient } from "@tearleads/api-client";
 import { deviceSignerName, toFingerprint } from "@tearleads/crypto";
+import {
+  runWithSecurityIncidentReporting,
+  type SecurityIncidentReporter,
+} from "../../data/shared/securityIncidents";
 import { loadUserDeviceEnrollment } from "../../data/trustedUserIdentity";
+import type { Identity } from "../identity";
 import type { Database } from "../runtime/database";
-import { enrollUserDevice } from "./deviceEnrollment";
+import {
+  type DeviceEnrollmentInput,
+  enrollUserDevice,
+} from "./deviceEnrollment";
+import {
+  listUserDevices,
+  type RemoveUserDeviceOutcome,
+  removeUserDevice,
+  type UserDeviceSummary,
+} from "./deviceManagement";
 import { sessionLifetime } from "./sessionLifetime";
 import type {
   DeviceEnroller,
@@ -93,6 +107,96 @@ export function createInstallDeviceHooks(
   };
 }
 
+/** The signed-in user's devices: what `tearleads.devices` offers a host. */
+export interface UserDevices {
+  /**
+   * The devices the user's chain holds active, oldest first. Rejects when
+   * nobody is signed in or the chain cannot be read or does not verify.
+   */
+  list(): Promise<UserDeviceSummary[]>;
+  /**
+   * Removes a device: the API ends its sessions and refuses its key. An
+   * unreachable server is an outcome; a chain that does not verify rejects.
+   */
+  remove(deviceId: string): Promise<RemoveUserDeviceOutcome>;
+}
+
+export function createUserDevices(
+  dependencies: Pick<
+    InstallDeviceDependencies,
+    "api" | "database" | "identityTrustDomain" | "session"
+  > & {
+    readonly identity: Pick<Identity, "snapshot">;
+    /** Records a chain that fails verification as a security incident. */
+    readonly reportSecurityIncident: SecurityIncidentReporter;
+    /**
+     * This install is no longer a device of the chain, as the session with
+     * `authToken` found out: the device key that session holds signs no more.
+     */
+    readonly onSelfRemoved: (authToken: string | null) => void;
+  },
+): UserDevices {
+  const input = (): DeviceEnrollmentInput => {
+    const { database, identity, identityTrustDomain } = dependencies;
+    const session = dependencies.session();
+    // One identity for the whole operation: a swap ends it.
+    const identitySnapshot = identity.snapshot;
+    const { encapsulationKeyPair, signingKeyPair } = identitySnapshot;
+    const { execSql } = database;
+    if (
+      !execSql ||
+      database.status !== "ready" ||
+      !identityTrustDomain ||
+      !session.isAuthenticated ||
+      !session.userId ||
+      !encapsulationKeyPair ||
+      !signingKeyPair
+    ) {
+      throw new Error("Managing devices needs a signed-in session");
+    }
+    const signedIn = session.captureSignIn();
+    return {
+      api: dependencies.api,
+      // Bound to this sign-in: a statement after it ends is refused.
+      execSql: sessionLifetime(session).bind(execSql),
+      identityTrustDomain,
+      isCurrent: () =>
+        signedIn() &&
+        database.execSql === execSql &&
+        identity.snapshot === identitySnapshot,
+      rootRecoveryKeyPair: encapsulationKeyPair,
+      rootSigningKeyPair: signingKeyPair,
+      userId: session.userId,
+    };
+  };
+  const report = <T>(operation: () => Promise<T>) => {
+    const session = dependencies.session();
+    return runWithSecurityIncidentReporting(
+      dependencies.reportSecurityIncident,
+      {
+        objectId: session.userId ?? "",
+        objectKind: "user",
+        operation: "user.devices.manage",
+        organizationId: session.organizationId,
+      },
+      operation,
+    );
+  };
+  return {
+    list: async () => report(() => listUserDevices(input())),
+    remove: async (deviceId) => {
+      // The sign-in the removal runs in, which a verified renewal keeps
+      // under a new token. A later sign-in decides its own key.
+      const signedIn = dependencies.session().captureSignIn();
+      const outcome = await report(() => removeUserDevice(input(), deviceId));
+      if (outcome.status === "removed" && outcome.thisInstall && signedIn()) {
+        dependencies.onSelfRemoved(dependencies.session().authToken);
+      }
+      return outcome;
+    },
+  };
+}
+
 /** The session a device key opened: its token, under one root identity. */
 export interface DeviceKeySession {
   readonly authToken: string | null;
@@ -113,6 +217,22 @@ export interface DeviceKeySession {
 export class InstallDeviceKeyHolder {
   private held: { key: InstallDeviceKey; session: DeviceKeySession } | null =
     null;
+  private readonly listeners = new Set<() => void>();
+
+  /**
+   * Hears a key being forgotten, so whatever cached it reads again. Adopting
+   * one needs no listener: the session commit that follows it is heard.
+   */
+  subscribe(listener: () => void): () => void {
+    this.listeners.add(listener);
+    return () => this.listeners.delete(listener);
+  }
+
+  private forget(): void {
+    if (!this.held) return;
+    this.held = null;
+    for (const listener of this.listeners) listener();
+  }
 
   adopt(key: InstallDeviceKey | null, session: DeviceKeySession): void {
     this.held = key ? { key, session } : null;
@@ -122,9 +242,14 @@ export class InstallDeviceKeyHolder {
     return this.opened(session) ? (this.held?.key ?? null) : null;
   }
 
+  /** Forgets the key the session with `authToken` opened, if it holds it. */
+  forgetSession(authToken: string | null): void {
+    if (this.held?.session.authToken === authToken) this.forget();
+  }
+
   /** Forgets the key unless `session` is the one it opened. */
   keepOnlyFor(session: DeviceKeySession): void {
-    if (!this.opened(session)) this.held = null;
+    if (!this.opened(session)) this.forget();
   }
 
   private opened(session: DeviceKeySession): boolean {
@@ -136,3 +261,5 @@ export class InstallDeviceKeyHolder {
     );
   }
 }
+
+export type { RemoveUserDeviceOutcome, UserDeviceSummary };

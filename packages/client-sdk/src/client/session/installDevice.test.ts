@@ -6,11 +6,17 @@ import {
   toFingerprint,
 } from "@tearleads/crypto";
 import { createTestExecSql } from "@tearleads/test-utils";
+import { createUser } from "../../../test/helpers/client/deviceEnrollmentFixtures";
 import {
   type HeldUserDeviceEnrollment,
   saveUserDeviceEnrollment,
 } from "../../data/trustedUserIdentity";
-import { createInstallDeviceHooks } from "./installDevice";
+import type { Identity } from "../identity";
+import {
+  createInstallDeviceHooks,
+  createUserDevices,
+  InstallDeviceKeyHolder,
+} from "./installDevice";
 import type { Session } from "./sessionTypes";
 
 const identityTrustDomain = "https://api.example.test";
@@ -118,5 +124,184 @@ test("no key without a bound user, a ready database, or a trust domain", async (
     expect(await device.key()).toBeNull();
   } finally {
     device.close();
+  }
+});
+
+test("managing devices needs a signed-in session with its identity", async () => {
+  const user = await createUser();
+  try {
+    const laptop = await user.install("guards");
+    await laptop.enroll();
+    const snapshot = {
+      encapsulationKeyPair: laptop.input.rootRecoveryKeyPair,
+      signingKeyPair: laptop.input.rootSigningKeyPair,
+    } as Identity["snapshot"];
+    const state = {
+      authenticated: true,
+      identity: snapshot,
+      authToken: "session-token",
+      reported: 0,
+      selfRemovals: [] as (string | null)[],
+      signedIn: true,
+      status: "ready" as "ready" | "idle",
+    };
+    const devices = createUserDevices({
+      api: laptop.input.api as ApiClient,
+      database: {
+        execSql: laptop.input.execSql,
+        get status() {
+          return state.status;
+        },
+      },
+      identity: {
+        get snapshot() {
+          return state.identity;
+        },
+      },
+      identityTrustDomain: laptop.input.identityTrustDomain,
+      reportSecurityIncident: async () => {
+        state.reported += 1;
+      },
+      onSelfRemoved: (authToken) => {
+        state.selfRemovals.push(authToken);
+      },
+      session: () =>
+        ({
+          authToken: state.authToken,
+          captureSignIn: () => () => state.signedIn,
+          isAuthenticated: state.authenticated,
+          userId: laptop.input.userId,
+        }) as Session,
+    });
+    const [own] = await devices.list();
+    expect(own).toMatchObject({ isThisInstall: true });
+
+    state.authenticated = false;
+    await expect(devices.list()).rejects.toThrow(
+      "Managing devices needs a signed-in session",
+    );
+    state.authenticated = true;
+    state.status = "idle";
+    await expect(devices.remove(own?.deviceId ?? "")).rejects.toThrow(
+      "Managing devices needs a signed-in session",
+    );
+    state.status = "ready";
+    state.identity = { ...snapshot, signingKeyPair: null };
+    await expect(devices.list()).rejects.toThrow(
+      "Managing devices needs a signed-in session",
+    );
+    state.identity = snapshot;
+
+    // Removing another device is not a self-removal; removing its own is,
+    // and tells the host so its device key signs no more.
+    const phone = await user.install("guards-phone");
+    await phone.enroll();
+    const phoneId = (await phone.held())?.deviceId ?? "";
+    await expect(devices.remove(phoneId)).resolves.toEqual({
+      status: "removed",
+      thisInstall: false,
+    });
+    expect(state.selfRemovals).toEqual([]);
+    // The session is renewed under a new token while the removal runs.
+    const removal = devices.remove(own?.deviceId ?? "");
+    state.authToken = "renewed-token";
+    await expect(removal).resolves.toEqual({
+      status: "removed",
+      thisInstall: true,
+    });
+    // Named by the sign-in that ran the removal, under the token it holds
+    // now.
+    expect(state.selfRemovals).toEqual(["renewed-token"]);
+
+    // A chain that fails verification is recorded as a security incident:
+    // here the server forgets the chain that recorded this removal.
+    expect(state.reported).toBe(0);
+    user.server.bundles.length = 0;
+    user.server.progress = null;
+    await expect(devices.list()).rejects.toThrow(
+      "does not record this install's removal",
+    );
+    expect(state.reported).toBe(1);
+  } finally {
+    user.close();
+  }
+});
+
+test("forgetting a session's device key leaves another session's alone", () => {
+  const holder = new InstallDeviceKeyHolder();
+  const key = {
+    deviceName: `device:11111111-1111-4111-8111-111111111111:${"c".repeat(64)}`,
+    fingerprint: "d".repeat(64),
+    privateKey: new Uint8Array([1]),
+  };
+  const session = { authToken: "newer", rootFingerprint: "a".repeat(64) };
+  holder.adopt(key, session);
+  // A removal that ran in an earlier session reports its own token.
+  holder.forgetSession("older");
+  expect(holder.for(session)).toEqual(key);
+  let heard = 0;
+  const unsubscribe = holder.subscribe(() => {
+    heard += 1;
+  });
+  holder.forgetSession("newer");
+  expect(holder.for(session)).toBeNull();
+  // Whatever cached the key is told once, and not for a key already gone.
+  holder.forgetSession("newer");
+  holder.keepOnlyFor({ authToken: null, rootFingerprint: null });
+  expect(heard).toBe(1);
+  holder.adopt(key, session);
+  holder.keepOnlyFor({ ...session, rootFingerprint: "b".repeat(64) });
+  expect(heard).toBe(2);
+  unsubscribe();
+  holder.adopt(key, session);
+  holder.forgetSession("newer");
+  expect(heard).toBe(2);
+});
+
+test("a sign-in replaced during a self-removal drops no key", async () => {
+  const user = await createUser();
+  try {
+    const laptop = await user.install("superseded");
+    await laptop.enroll();
+    const state = { dropped: 0, reported: 0, signedIn: true };
+    const devices = createUserDevices({
+      api: laptop.input.api as ApiClient,
+      database: { execSql: laptop.input.execSql, status: "ready" },
+      identity: {
+        snapshot: {
+          encapsulationKeyPair: laptop.input.rootRecoveryKeyPair,
+          signingKeyPair: laptop.input.rootSigningKeyPair,
+        } as Identity["snapshot"],
+      },
+      identityTrustDomain: laptop.input.identityTrustDomain,
+      reportSecurityIncident: async () => {
+        state.reported += 1;
+      },
+      onSelfRemoved: () => {
+        state.dropped += 1;
+      },
+      session: () =>
+        ({
+          authToken: "token",
+          captureSignIn: () => () => state.signedIn,
+          isAuthenticated: true,
+          userId: laptop.input.userId,
+        }) as Session,
+    });
+    const [own] = await devices.list();
+    // Another sign-in takes over once the removal is committed. The key it
+    // holds is its own to decide.
+    user.server.beforeNextCommit = async () => {
+      queueMicrotask(() => {
+        state.signedIn = false;
+      });
+    };
+    await expect(devices.remove(own?.deviceId ?? "")).resolves.toMatchObject({
+      status: "removed",
+      thisInstall: true,
+    });
+    expect(state.dropped).toBe(0);
+  } finally {
+    user.close();
   }
 });

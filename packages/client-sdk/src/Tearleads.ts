@@ -40,7 +40,9 @@ import {
 import { createSession, sessionLifetime } from "./client/session";
 import {
   createInstallDeviceHooks,
+  createUserDevices,
   InstallDeviceKeyHolder,
+  type UserDevices,
 } from "./client/session/installDevice";
 import type { Session } from "./client/session/sessionTypes";
 import { createTwoFactor, type TwoFactor } from "./client/twoFactor";
@@ -90,6 +92,8 @@ export class Tearleads {
   readonly syncBillingGate: SyncBillingGate;
   /** The signed-in identity's two-factor authentication. */
   readonly twoFactor: TwoFactor;
+  /** The signed-in user's devices: list them, and remove one. */
+  readonly devices: UserDevices;
   readonly userIdentities: UserIdentities;
 
   private readonly apiClient: ApiClient;
@@ -189,6 +193,15 @@ export class Tearleads {
     // stayed queued; retry them once this session passes one.
     this.twoFactor = createTwoFactor(this.apiClient, this.session, {
       onSessionVerified: () => requestAllDomainSyncLanes(this.domainScope),
+    });
+    this.devices = createUserDevices({
+      api: this.apiClient,
+      database: this.database,
+      identity: this.identity,
+      identityTrustDomain,
+      onSelfRemoved: (authToken) => this.deviceKeys.forgetSession(authToken),
+      reportSecurityIncident: security.report,
+      session: () => this.session,
     });
     this.userIdentities = createUserIdentities({
       getOrganizationId: () => this.session.organizationId,

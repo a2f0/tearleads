@@ -123,7 +123,7 @@ interface WorkflowRuntimeDependencies {
   blobs: Blobs;
   database: Database;
   /** The device key the install signs artifacts with; absent in harnesses. */
-  deviceKeys?: Pick<InstallDeviceKeyHolder, "for"> | undefined;
+  deviceKeys?: Pick<InstallDeviceKeyHolder, "for" | "subscribe"> | undefined;
   documentProjectors: DocumentProjectorRegistry;
   events: Events;
   getDomainScope: () => DomainScope;
