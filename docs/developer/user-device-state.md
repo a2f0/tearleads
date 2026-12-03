@@ -29,12 +29,14 @@ chain against the root identity they already pinned.
 ## Status
 
 The chain exists, every install enrolls in it, and an enrolled install signs
-in with its device key. **Access does not depend on the chain yet.** Every
-signed artifact is still signed with the seed-derived signing key, and wraps
-still target the seed-derived encapsulation key. Removing a device ends its
-sessions and stops its device key signing in, but an install that still holds
-the recovery phrase can sign in with the root key; taking that away arrives
-with the later stages.
+in with its device key and signs its access events and write headers with
+it. **Access does not depend on the chain yet.** Policy states, leave
+requests, and replacement authorizations are still signed with the
+seed-derived signing key, and wraps still target the seed-derived
+encapsulation key. Removing a device ends its sessions, stops its device key
+signing in, and stops the API accepting what it signs, but an install that
+still holds the recovery phrase can sign in and sign with the root key; taking
+that away arrives with the later stages.
 
 | Stage | State |
 | --- | --- |
@@ -42,7 +44,7 @@ with the later stages.
 | API stores and serves chains, verifying every state (see [API](#api)) | Shipped |
 | The SDK enrolls each install after a sign-in (see [Enrollment](#enrollment)) | Shipped |
 | Sign-in with a device key, and sessions bound to a device (see [Sign-in](#sign-in)) | Shipped |
-| Signed artifacts made with device keys and citing a state hash (see [Device signers](#device-signers)) | In progress: the signer reference, the API's key lookup, and SDK verification |
+| Signed artifacts made with device keys and citing a state hash (see [Device signers](#device-signers)) | Shipped for access events and write headers; policy states, leave requests, and replacement authorizations still use the root key |
 | Wraps that target the user encryption key | Not started |
 | Pairing by public key, device revocation, and the recovery phrase kept off devices | Not started |
 | A group member rotating a shared group's key after their own device is removed | Not started |
@@ -257,8 +259,9 @@ and a sign-in in flight during the removal is rechecked after its session is
 stored. The periodic check every session already gets for suspension also
 refuses a device session whose device the chain no longer holds, so a session
 the sweep missed ends within one activity interval. Whichever key signed in, the
-session records the user's root signing fingerprint, because signed artifacts
-are still compared with it.
+session records the user's root signing fingerprint. The key that opened a
+session does not limit what the session may submit: see
+[Device signers](#device-signers).
 
 The SDK signs in with the install's device key once its stored enrollment is
 `enrolled`
@@ -296,11 +299,18 @@ chain in which the device was active: added at or before it and not yet
 removed. So what a device signed before its removal still verifies, and
 nothing it signs afterwards is accepted.
 
-Every other lookup (`loadSignerPublicKey`) resolves the root key only, so a
-device key is refused wherever no device name is checked: write headers and
-blob attachment events, whose callers resolve the session's key before they
-read the artifact, and policy states, leave requests, and replacement
-authorizations, which carry no device name.
+A request's artifacts may be signed by the root key or by any active device
+of the session's user, whichever key opened the session. A signature
+authenticates its artifact, and the session only has to be the signer's. This
+keeps a session the app restored without signing in again working, since such
+a session cannot know which key opened it. A request that carries several
+artifacts verified under one key, such as a sync's write headers or a blob
+bind's event and header, must name one key for all of them
+(`loadRequestSignerPublicKey`). A document update's stored author is the key
+its write header was verified under.
+
+`loadSignerPublicKey` resolves the root key only. It serves policy states,
+which carry no device name.
 
 The SDK resolves a signer the same way when it verifies an access event or a
 write header
@@ -319,9 +329,14 @@ device was active in verifies even if the device was removed afterwards.
 Refusing what a removed device submits is the API's job, as the table above
 says, so a client relies on the API for that.
 
-Not yet: sessions still record the root key's fingerprint, so no
-device-signed event passes the API's check that an event's signer is the
-session's, and the SDK still signs with the root key. The SDK holds verified
+An install signs with the device key it signed in with
+([`author.ts`](../../packages/client-sdk/src/workflows/documents/author.ts)),
+under a name citing the chain state its enrollment last verified. It signs
+with the root key in a session it did not open with its device key: the first
+session after registration, a session the app restored, and after the server
+refused its device key.
+
+The SDK holds verified
 chains in memory only, for as long as its runtime lives and across the
 sign-ins it serves: it keeps no stored checkpoint of another user's chain, so
 a rollback is detected until the app restarts and not after.

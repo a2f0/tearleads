@@ -160,15 +160,21 @@ async function signInWithInstallKey(
         });
   // A newer sign-in replaced this one while the key was read.
   if (!root.isCurrent()) return { authentication: null, refused: false };
-  const withRoot = async (refused: boolean) => ({
-    authentication: await requestSignIn(dependencies.api, session, root),
-    refused,
-  });
+  // The key that signs in is the key the install signs artifacts with: a
+  // device key the server accepted, or the root key.
+  const withRoot = async (refused: boolean) => {
+    const authentication = await requestSignIn(dependencies.api, session, root);
+    if (authentication) {
+      dependencies.deviceKeys?.adopt(null, authentication.userId);
+    }
+    return { authentication, refused };
+  };
   if (!deviceKey) return withRoot(false);
   const signedIn = await requestSignIn(dependencies.api, session, {
     ...root,
     ...deviceKey,
   });
+  if (signedIn) dependencies.deviceKeys?.adopt(deviceKey, signedIn.userId);
   if (signedIn || !root.isCurrent() || !challengeKeyUnknown(dependencies.api)) {
     return { authentication: signedIn, refused: false };
   }

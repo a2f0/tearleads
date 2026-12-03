@@ -31,7 +31,10 @@ import {
 } from "../../containers/mutations";
 import type { ContainerWriterProjectionContext } from "../../containers/writerProjection/types";
 
-import { loadSignerPublicKey } from "../../signerPublicKey";
+import {
+  loadRequestSignerPublicKey,
+  outgoingWriteHeaderSigners,
+} from "../../signerPublicKey";
 import { markStoredDocumentManifest } from "../markStoredDocumentManifest";
 import { lockDocumentLifecycleInTransaction } from "./documentLifecycleLock";
 import { DocumentMutationError, toMutationError } from "./errors";
@@ -101,16 +104,17 @@ export async function commitDocumentCreateSeedInTransaction(input: {
   readonly userId: string;
 }): Promise<DocumentCreateSeedResult | null> {
   if (!input.seed) return null;
+  const request = documentCreateSeedSyncRequest(input.create, input.seed);
   return appendDocumentCreateSeed({
     documentId: input.documentId,
     executor: input.executor,
     fingerprint: input.fingerprint,
-    request: documentCreateSeedSyncRequest(input.create, input.seed),
+    request,
     createdDocumentSeed: input.createdDocumentSeed,
     lockedContainerHeads: input.lockedContainerHeads,
-    signingPublicKey: await loadSignerPublicKey(input.executor, {
+    signingPublicKey: await loadRequestSignerPublicKey(input.executor, {
+      signers: outgoingWriteHeaderSigners(request.outgoingUpdates),
       error: (message, status) => new DocumentMutationError(message, status),
-      fingerprint: input.fingerprint,
       userId: input.userId,
     }),
     syncEligibleOrganizationId: input.syncEligibleOrganizationId,

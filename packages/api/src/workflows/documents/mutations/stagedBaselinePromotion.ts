@@ -336,7 +336,7 @@ async function insertStagedUpdateRows(
       baseline_segment_index
     )
     select update_id, document_id, ${input.accessEpoch}::int,
-      ${input.fingerprint}::text, byte_length, partial_start_version_vector,
+      ${input.finalHeader.writerKeyFingerprint}::text, byte_length, partial_start_version_vector,
       partial_end_version_vector, dependency_version_vector, plaintext_hash,
       baseline_id, segment_index
     from ${documentBaselineSegments}

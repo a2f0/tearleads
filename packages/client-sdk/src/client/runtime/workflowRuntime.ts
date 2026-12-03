@@ -37,6 +37,7 @@ import { getOrCreateOrganizationSyncPauses } from "../../workflows/sync/coordina
 import type { Blobs } from "../blobs";
 import type { Identity } from "../identity";
 import { sessionLifetime } from "../session";
+import type { InstallDeviceKeyHolder } from "../session/installDevice";
 import { acknowledgedSessionRoot } from "../session/sessionRootAuthority";
 import type { Session } from "../session/sessionTypes";
 import type { Database } from "./database";
@@ -121,6 +122,8 @@ interface WorkflowRuntimeDependencies {
   api: ApiClient;
   blobs: Blobs;
   database: Database;
+  /** The device key the install signs artifacts with; absent in harnesses. */
+  deviceKeys?: Pick<InstallDeviceKeyHolder, "for"> | undefined;
   documentProjectors: DocumentProjectorRegistry;
   events: Events;
   getDomainScope: () => DomainScope;
@@ -385,6 +388,8 @@ function createRuntimeInputFactory(
 
     auth = reuseIfShallowEqual(auth, sessionAuthInput(dependencies));
     crypto = reuseIfShallowEqual(crypto, {
+      artifactSigner:
+        dependencies.deviceKeys?.for(dependencies.session.userId) ?? null,
       encapsulationKeyPair: dependencies.identity.encapsulationKeyPair,
       signingFingerprint: dependencies.identity.signingFingerprint,
       signingKeyPair: dependencies.identity.signingKeyPair,

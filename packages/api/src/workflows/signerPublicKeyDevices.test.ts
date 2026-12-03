@@ -12,8 +12,12 @@ import { verifyMutationEvent } from "./containers/mutations/shared/events";
 import { verifyDocumentEvent } from "./documents/mutations/shared/verification";
 import {
   loadArtifactSignerPublicKey,
+  loadRequestSignerPublicKey,
   loadSignerPublicKey,
   loadStoredAccessEventSigner,
+  outgoingWriteHeaderSigners,
+  type RequestSigner,
+  requestEventSigner,
 } from "./signerPublicKey";
 
 const error = (message: string) => new Error(message);
@@ -253,7 +257,7 @@ test("submitted container and document events check the signer's device name", a
   ).rejects.toThrow("Forbidden");
 });
 
-test("a submitted event signed by a device resolves under that device's session", async () => {
+test("a submitted event signed by an active device verifies in the user's session", async () => {
   const { fingerprints, hashes, laptop, phone, userId } = await history();
   const [first, , third] = hashes as [string, string, string];
   const submit = async (
@@ -271,11 +275,11 @@ test("a submitted event signed by a device resolves under that device's session"
       }),
       userId,
     });
-    // The session a device signed in with, once sessions record its key.
+    // The session records the root key, whichever key signs the event.
     return db.transaction((tx) =>
       verifyMutationEvent(tx, {
         expectedEventType: "container.grant",
-        fingerprint,
+        fingerprint: fingerprints.root,
         request,
         userId,
       } as Parameters<typeof verifyMutationEvent>[1]),
@@ -311,4 +315,84 @@ test("a stored event of a removed device resolves by its citation", async () => 
   );
   // The state that removed the phone.
   await expect(signer(hashes[2] ?? "")).rejects.toThrow("Forbidden");
+});
+
+test("a request's artifacts resolve one key, whichever key opened the session", async () => {
+  const { fingerprints, hashes, laptop, phone, tablet, user, userId } =
+    await history();
+  const [first, , third] = hashes as [string, string, string];
+  const name = (device: { deviceId: string }, stateHash: string) =>
+    deviceSignerName({ deviceId: device.deviceId, stateHash });
+  const resolve = (signers: readonly RequestSigner[]) =>
+    loadRequestSignerPublicKey(db, { error, signers, userId });
+  const laptopSigner = (stateHash: string) => ({
+    deviceName: name(laptop, stateHash),
+    fingerprint: fingerprints.laptop,
+  });
+
+  // Root-signed artifacts, under the names installs use today.
+  await expect(
+    resolve([
+      { deviceName: "laptop", fingerprint: fingerprints.root },
+      { deviceName: "phone", fingerprint: fingerprints.root },
+    ]),
+  ).resolves.toEqual(user.signing.signingPublicKey);
+  // Device-signed artifacts citing two states the device was active in.
+  await expect(
+    resolve([laptopSigner(first), laptopSigner(third)]),
+  ).resolves.toEqual(laptop.signingKeyPair.signingPublicKey);
+
+  const refused = (signers: readonly RequestSigner[]) =>
+    expect(resolve(signers)).rejects.toThrow("Forbidden");
+  // No artifact, two keys, and one bad citation among good ones.
+  await refused([]);
+  await refused([
+    laptopSigner(third),
+    { deviceName: "laptop", fingerprint: fingerprints.root },
+  ]);
+  await refused([
+    laptopSigner(third),
+    { deviceName: name(tablet, third), fingerprint: fingerprints.laptop },
+  ]);
+  await refused([
+    laptopSigner(third),
+    {
+      deviceName: name(laptop, "e".repeat(64)),
+      fingerprint: fingerprints.laptop,
+    },
+  ]);
+  // Two keys that each sign under a free name: only one of them is the
+  // key every artifact is then verified under.
+  await refused([
+    { deviceName: "laptop", fingerprint: fingerprints.root },
+    { deviceName: "phone", fingerprint: "f".repeat(64) },
+  ]);
+  // The root key under a device's name, and a removed device.
+  await refused([
+    { deviceName: name(laptop, third), fingerprint: fingerprints.root },
+  ]);
+  await refused([
+    { deviceName: name(phone, first), fingerprint: fingerprints.phone },
+  ]);
+});
+
+test("a request names its signers by its artifacts' own fields", () => {
+  expect(
+    requestEventSigner({
+      signerDeviceId: "event-device",
+      signerKeyFingerprint: "event-key",
+    }),
+  ).toEqual({ deviceName: "event-device", fingerprint: "event-key" });
+  expect(
+    outgoingWriteHeaderSigners([
+      { writeHeader: { writerDeviceId: "d", writerKeyFingerprint: "k" } },
+      // A header that names no signer resolves no key.
+      { writeHeader: { writerDeviceId: 7 } },
+      { writeHeader: null },
+    ]),
+  ).toEqual([
+    { deviceName: "d", fingerprint: "k" },
+    { deviceName: "", fingerprint: "" },
+    { deviceName: "", fingerprint: "" },
+  ]);
 });

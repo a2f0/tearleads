@@ -9,6 +9,7 @@ import { createTestTrustedUserIdentity } from "../../../test/helpers/data/truste
 import { ProjectionDependencyUnavailableError } from "../../data/shared/dependencyUnavailable";
 import { DatabaseUnavailableError } from "../../data/sqlite/availability/databaseUnavailable";
 import type { DeviceSignerResolver } from "../../data/trustedUserIdentity";
+import { resolveDocumentCreateAuthor } from "./author";
 import { createDocumentWriterPublicKeyResolver } from "./writerKeys";
 
 test("createDocumentWriterPublicKeyResolver uses a trusted signing identity", async () => {
@@ -278,4 +279,55 @@ test("root-signed headers share one lookup whatever they are named", async () =>
     ).resolves.toEqual(signingPublicKey);
   }
   expect(lookups).toBe(1);
+});
+
+const rootKey = new Uint8Array([1]);
+const authorRuntime = {
+  auth: { organizationId: "org-1", userId: "user-1" },
+  crypto: {
+    signingFingerprint: "a".repeat(64),
+    signingKeyPair: { signingPrivateKey: rootKey },
+  },
+};
+
+test("an install with no device key signs with the root key", () => {
+  expect(resolveDocumentCreateAuthor(authorRuntime)).toEqual({
+    organizationId: "org-1",
+    signerDeviceId: `signing-key:${"a".repeat(64)}`,
+    signerKeyFingerprint: "a".repeat(64),
+    signerPrivateKey: rootKey,
+    signerUserId: "user-1",
+  });
+});
+
+test("an enrolled install signs with its device key under its device name", () => {
+  const artifactSigner = {
+    deviceName: `device:11111111-1111-4111-8111-111111111111:${"c".repeat(64)}`,
+    fingerprint: "d".repeat(64),
+    privateKey: new Uint8Array([2]),
+  };
+  expect(
+    resolveDocumentCreateAuthor({
+      ...authorRuntime,
+      crypto: { ...authorRuntime.crypto, artifactSigner },
+    }),
+  ).toEqual({
+    organizationId: "org-1",
+    signerDeviceId: artifactSigner.deviceName,
+    signerKeyFingerprint: artifactSigner.fingerprint,
+    signerPrivateKey: artifactSigner.privateKey,
+    signerUserId: "user-1",
+  });
+});
+
+test("nobody signs without a session and the root identity", () => {
+  expect(
+    resolveDocumentCreateAuthor({
+      ...authorRuntime,
+      auth: { userId: "user-1" },
+    }),
+  ).toBeNull();
+  expect(
+    resolveDocumentCreateAuthor({ ...authorRuntime, crypto: {} }),
+  ).toBeNull();
 });

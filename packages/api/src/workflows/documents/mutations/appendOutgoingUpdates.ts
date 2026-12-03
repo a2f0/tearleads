@@ -13,6 +13,7 @@ import { claimDocumentPeers } from "../../../documents/documentPeerOwners";
 import { storedDocumentUpdatePayload } from "../../../documents/documentUpdatePageRows";
 import { insertDocumentUpdateSpans } from "../../../documents/documentUpdateSpans";
 import { uniqueSortedStrings } from "../../../utils/array";
+import { requestHeaderSigner } from "../../signerPublicKey";
 import {
   DocumentMutationError,
   documentDependencyUncommitted,
@@ -120,7 +121,9 @@ async function insertNewDocumentUpdates(input: {
         id: update.id,
         documentId: input.documentId,
         accessEpoch: input.accessEpoch,
-        authorFingerprint: input.fingerprint,
+        // The key its write header was verified under: the writer's root
+        // key or one of their devices', whichever key opened the session.
+        authorFingerprint: requestHeaderSigner(update.writeHeader).fingerprint,
         encryptedData: update.encryptedData,
         byteLength: documentUpdateByteLength(update),
         partialStartVersionVector: update.partialStartVersionVector,

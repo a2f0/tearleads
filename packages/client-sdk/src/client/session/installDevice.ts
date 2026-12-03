@@ -1,5 +1,5 @@
 import type { ApiClient } from "@tearleads/api-client";
-import { toFingerprint } from "@tearleads/crypto";
+import { deviceSignerName, toFingerprint } from "@tearleads/crypto";
 import { loadUserDeviceEnrollment } from "../../data/trustedUserIdentity";
 import type { Database } from "../runtime/database";
 import { enrollUserDevice } from "./deviceEnrollment";
@@ -7,6 +7,7 @@ import { sessionLifetime } from "./sessionLifetime";
 import type {
   DeviceEnroller,
   DeviceSignInKeyLookup,
+  InstallDeviceKey,
   Session,
 } from "./sessionTypes";
 
@@ -54,6 +55,10 @@ export function createInstallDeviceHooks(
       });
       if (enrollment?.status !== "enrolled") return null;
       return {
+        deviceName: deviceSignerName({
+          deviceId: enrollment.deviceId,
+          stateHash: enrollment.checkpoint.stateHash,
+        }),
         fingerprint: await toFingerprint(
           enrollment.signingKeyPair.signingPublicKey,
         ),
@@ -86,4 +91,26 @@ export function createInstallDeviceHooks(
       }
     },
   };
+}
+
+/**
+ * The device key this install signs access events and write headers with.
+ *
+ * A sign-in adopts the key it signed in with: a device key the server
+ * accepted, or none for the root key. So an install signs with its device key
+ * only in a session that key opened, and with the root key before a sign-in
+ * found the install enrolled, in a session the host restored, and after the
+ * server refused the device key. The key belongs to one user, so another
+ * user's session has none.
+ */
+export class InstallDeviceKeyHolder {
+  private held: { key: InstallDeviceKey; userId: string } | null = null;
+
+  adopt(key: InstallDeviceKey | null, userId: string): void {
+    this.held = key ? { key, userId } : null;
+  }
+
+  for(userId: string | null): InstallDeviceKey | null {
+    return this.held && this.held.userId === userId ? this.held.key : null;
+  }
 }

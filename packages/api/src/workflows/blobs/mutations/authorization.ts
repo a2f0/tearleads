@@ -56,10 +56,9 @@ function assertAttachmentEventSession(input: {
   readonly fingerprint: string;
   readonly userId: string;
 }): void {
-  if (
-    input.event.signerUserId !== input.userId ||
-    input.event.signerKeyFingerprint !== input.fingerprint
-  ) {
+  // The session must be the signer's; the key is resolved from the event's
+  // own signer fields, where the signature is verified.
+  if (input.event.signerUserId !== input.userId) {
     throw new BlobMutationError("Forbidden", 403);
   }
 

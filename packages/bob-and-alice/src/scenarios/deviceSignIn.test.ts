@@ -1,6 +1,12 @@
 import { afterEach, expect, test } from "bun:test";
 import type { Device } from "../harness/device";
-import { expectNoSecurityIncidents } from "../harness/expectations";
+import { readDocument, readText } from "../harness/documentReads";
+import {
+  expectAccess,
+  expectNoSecurityIncidents,
+} from "../harness/expectations";
+import { documentWrite, type ObservedRequest } from "../harness/transport";
+import { until } from "../harness/until";
 import { World } from "../harness/world";
 
 let world: World | null = null;
@@ -40,3 +46,86 @@ test("each install signs in with its own device key once it is enrolled", async 
 
   expectNoSecurityIncidents(world);
 }, 180_000);
+
+test("an enrolled install's edits are signed by its device and read by others", async () => {
+  world = await World.create();
+  const alice = await world.register("alice");
+  const bob = await world.register("bob");
+  await world.addToOrganization(alice, bob);
+  const folder = await world.createFolder(alice, world.root(alice), "Shared");
+  const document = await world.createDocument(alice, folder, "base");
+  await world.shareWithUser(alice, folder, bob);
+  await expectAccess(world, document);
+
+  // Alice's install enrolled after its first sign-in; restarted, it signs in
+  // with its device key and signs what it writes with that key.
+  const laptop = await world.restartDevice(alice);
+  const { deviceId } = await currentSession(laptop);
+  expect(deviceId).not.toBeNull();
+  const store = await readDocument(laptop, world.documentRef(document));
+  if (!store) throw new Error("Expected Alice's document");
+  const write = laptop.transport.hold(
+    "after-response",
+    documentWrite(document.documentId),
+  );
+  await store.setText("signed by a device");
+  const committed = await write.wait();
+  write.release();
+  expect(committed.status).toBe(200);
+  const names = outgoingWriterDeviceNames(committed);
+  expect(names.length).toBeGreaterThan(0);
+  for (const name of names) {
+    expect(name.startsWith(`device:${deviceId}:`)).toBe(true);
+  }
+  await laptop.idle();
+
+  // Bob verifies the header under Alice's device chain; a second install of
+  // Alice's, which signs with the root key, does too.
+  const [bobDevice] = bob.devices;
+  if (!bobDevice) throw new Error("bob has no device");
+  await until(
+    async () =>
+      (await readText(bobDevice, world?.documentRef(document) ?? never())) ===
+      "signed by a device",
+    "bob reads the device-signed edit",
+  );
+  const phone = await world.newDevice(alice);
+  await until(
+    async () =>
+      (await readText(phone, world?.documentRef(document) ?? never())) ===
+      "signed by a device",
+    "alice's other install reads the device-signed edit",
+  );
+  expectNoSecurityIncidents(world);
+}, 240_000);
+
+function never(): never {
+  throw new Error("the world ended");
+}
+
+function outgoingWriterDeviceNames(request: ObservedRequest): string[] {
+  const { body } = request;
+  if (
+    typeof body !== "object" ||
+    body === null ||
+    !("outgoingUpdates" in body) ||
+    !Array.isArray(body.outgoingUpdates)
+  ) {
+    throw new Error("Expected an outgoing sync request");
+  }
+  return body.outgoingUpdates.map((update: unknown) => {
+    const header =
+      typeof update === "object" && update !== null && "writeHeader" in update
+        ? update.writeHeader
+        : null;
+    if (
+      typeof header !== "object" ||
+      header === null ||
+      !("writerDeviceId" in header) ||
+      typeof header.writerDeviceId !== "string"
+    ) {
+      throw new Error("Expected a write header with a device name");
+    }
+    return header.writerDeviceId;
+  });
+}

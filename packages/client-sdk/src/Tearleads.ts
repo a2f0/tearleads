@@ -38,7 +38,10 @@ import {
   type SecurityIncidents,
 } from "./client/securityIncidents";
 import { createSession, sessionLifetime } from "./client/session";
-import { createInstallDeviceHooks } from "./client/session/installDevice";
+import {
+  createInstallDeviceHooks,
+  InstallDeviceKeyHolder,
+} from "./client/session/installDevice";
 import type { Session } from "./client/session/sessionTypes";
 import { createTwoFactor, type TwoFactor } from "./client/twoFactor";
 import {
@@ -90,6 +93,7 @@ export class Tearleads {
   readonly userIdentities: UserIdentities;
 
   private readonly apiClient: ApiClient;
+  private readonly deviceKeys = new InstallDeviceKeyHolder();
   private readonly documentProjectors: DocumentProjectorRegistry;
   private readonly disposeSecurityIncidents: () => void;
   private retirePrincipalHistoryProtection = () => {};
@@ -236,6 +240,7 @@ export class Tearleads {
         log: this.log,
         session: () => this.session,
       }),
+      deviceKeys: this.deviceKeys,
       onUserIdentityAvailable: (...args) => this.pinLocalUserIdentity(...args),
       primeProvisionedState: (input) => this.primeProvisionedState(input),
       provisionedSystemContainers: options.provisionedSystemContainers,
@@ -313,6 +318,7 @@ export class Tearleads {
       api: this.apiClient,
       blobs: this.blobs,
       database: this.database,
+      deviceKeys: this.deviceKeys,
       documentProjectors: this.documentProjectors,
       events: this.events,
       getDomainScope: () => this.domainScope,

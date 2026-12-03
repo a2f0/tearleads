@@ -86,6 +86,7 @@ test("only a confirmed enrollment yields a device sign-in key", async () => {
     };
     await device.save(enrolled);
     expect(await device.key()).toEqual({
+      deviceName: `device:${enrolled.deviceId}:${"b".repeat(64)}`,
       fingerprint: await toFingerprint(
         enrolled.signingKeyPair.signingPublicKey,
       ),

@@ -71,10 +71,9 @@ export async function verifyDocumentEvent(input: {
     documentShapeError,
   );
 
-  if (
-    event.signerUserId !== input.userId ||
-    event.signerKeyFingerprint !== input.fingerprint
-  ) {
+  // The session must be the signer's. Which of the user's keys signed is
+  // settled below, where the key is resolved and the signature verified.
+  if (event.signerUserId !== input.userId) {
     throw new DocumentMutationError("Forbidden", 403);
   }
 
@@ -96,8 +95,9 @@ export async function verifyDocumentEvent(input: {
     body: readKeyingCanonicalJson(input.body, "Document access event body"),
     event,
     signerPublicKey: await loadArtifactSignerPublicKey(input.executor, {
-      ...input,
       artifact: { deviceName: event.signerDeviceId },
+      fingerprint: event.signerKeyFingerprint,
+      userId: input.userId,
       error: (message, status) => new DocumentMutationError(message, status),
     }),
   });
