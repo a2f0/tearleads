@@ -177,3 +177,96 @@ test("recordAndRotatePersonalOrganizationAfterDeviceRemoval persists a pending m
     close();
   }
 });
+
+test("a higher-epoch removal does not join an in-flight lower-epoch rotation or lose its own rotation attempt", async () => {
+  const { close, execSql } = await createTestExecSql("serialized-org-rotation");
+  try {
+    const scope = {
+      identityTrustDomain: "https://api.example.test",
+      userId: "user-serialized",
+    };
+    const database = { execSql, id: "db-serialized", status: "ready" as const };
+    const gate = Promise.withResolvers<void>();
+    const invocations: number[] = [];
+
+    const makeGatedRuntime = (epoch: number) => {
+      const signingKeyPair = generateSigningSeedAndKeyPair();
+      const principalPolicies = new PrincipalPolicyService({
+        apiClient: {
+          getPrincipalPolicyPages: async () => {
+            throw new Error(`epoch-${epoch}-failed`);
+          },
+        } as never,
+        infra: { execSql: async () => [] } as never,
+        isOnline: () => true,
+        log: () => undefined,
+        reportSecurityIncident: () => undefined,
+        resolveTrustedUserIdentity: async () => null,
+        withPrincipalHistoryProtection: async () => {
+          invocations.push(epoch);
+          if (epoch === 2) await gate.promise;
+          throw new Error(`epoch-${epoch}-failed`);
+        },
+      } as never);
+      return {
+        identityTrustDomain: scope.identityTrustDomain,
+        workflowInput: () => ({
+          auth: {
+            authToken: "token-1",
+            defaultOrganizationId: "org-personal",
+            organizationId: "org-personal",
+            userId: scope.userId,
+          },
+          crypto: {
+            artifactSigner: {
+              kind: "root" as const,
+              signingFingerprint: "fp-1",
+              signingKeyPair,
+            },
+            encapsulationKeyPair: null,
+            signingFingerprint: "fp-1",
+            signingKeyPair,
+            userEncryptionSecretKeys: [],
+          },
+          infra: {
+            dbStatus: "ready" as const,
+            execSql,
+            identityTrustDomain: scope.identityTrustDomain,
+          },
+          principalPolicies,
+        }),
+      } as unknown as InternalRuntime;
+    };
+
+    const epoch2Run = recordAndRotatePersonalOrganizationAfterDeviceRemoval({
+      database,
+      identityTrustDomain: scope.identityTrustDomain,
+      logError: () => undefined,
+      runtime: makeGatedRuntime(2),
+      stillCurrent: () => true,
+      targetKeyEpoch: 2,
+      userId: scope.userId,
+    });
+    await new Promise((resolve) => setTimeout(resolve, 10));
+
+    // Epoch 3 starts while epoch 2 is still in flight; it must wait for epoch 2
+    // and execute its own rotation rather than sharing epoch 2's promise.
+    const epoch3Run = recordAndRotatePersonalOrganizationAfterDeviceRemoval({
+      database,
+      identityTrustDomain: scope.identityTrustDomain,
+      logError: () => undefined,
+      runtime: makeGatedRuntime(3),
+      stillCurrent: () => true,
+      targetKeyEpoch: 3,
+      userId: scope.userId,
+    });
+    gate.resolve();
+    const [res2, res3] = await Promise.all([epoch2Run, epoch3Run]);
+    expect(res2.rotated).toBe(false);
+    expect(res3.rotated).toBe(false);
+    expect(invocations).toEqual([2, 3]);
+    expect(await loadPendingPersonalOrgRotation(execSql, scope)).toBe(3);
+  } finally {
+    close();
+  }
+});

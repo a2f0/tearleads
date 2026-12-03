@@ -21,19 +21,30 @@ const inFlightPersonalOrgRotations = new Map<
   string,
   Promise<PersonalOrgRotationOutcome>
 >();
+const scopeRotationTails = new Map<string, Promise<unknown>>();
 
-function runSingleFlightPersonalOrgRotation(
-  key: string,
+function runSerializedPersonalOrgRotation(
+  scopeKey: string,
+  targetKeyEpoch: number,
   run: () => Promise<PersonalOrgRotationOutcome>,
 ): Promise<PersonalOrgRotationOutcome> {
-  const existing = inFlightPersonalOrgRotations.get(key);
+  const epochKey = `${scopeKey}:${targetKeyEpoch}`;
+  const existing = inFlightPersonalOrgRotations.get(epochKey);
   if (existing) return existing;
-  const promise = run().finally(() => {
-    if (inFlightPersonalOrgRotations.get(key) === promise) {
-      inFlightPersonalOrgRotations.delete(key);
-    }
-  });
-  inFlightPersonalOrgRotations.set(key, promise);
+  const previous = scopeRotationTails.get(scopeKey) ?? Promise.resolve();
+  const promise = previous
+    .catch(() => undefined)
+    .then(run)
+    .finally(() => {
+      if (inFlightPersonalOrgRotations.get(epochKey) === promise) {
+        inFlightPersonalOrgRotations.delete(epochKey);
+      }
+      if (scopeRotationTails.get(scopeKey) === promise) {
+        scopeRotationTails.delete(scopeKey);
+      }
+    });
+  inFlightPersonalOrgRotations.set(epochKey, promise);
+  scopeRotationTails.set(scopeKey, promise);
   return promise;
 }
 
@@ -182,15 +193,18 @@ export async function recordAndRotatePersonalOrganizationAfterDeviceRemoval(inpu
     });
   }
   const dbId = input.database.id ?? "";
-  const rotationKey = scope
+  const scopeKey = scope
     ? `${dbId}:${scope.identityTrustDomain}:${scope.userId}`
     : `${dbId}:anon:${input.userId ?? ""}`;
-  const outcome = await runSingleFlightPersonalOrgRotation(rotationKey, () =>
-    rotatePersonalOrganizationAfterDeviceRemoval({
-      logError: input.logError,
-      runtime: input.runtime,
-      stillCurrent: input.stillCurrent,
-    }),
+  const outcome = await runSerializedPersonalOrgRotation(
+    scopeKey,
+    input.targetKeyEpoch,
+    () =>
+      rotatePersonalOrganizationAfterDeviceRemoval({
+        logError: input.logError,
+        runtime: input.runtime,
+        stillCurrent: input.stillCurrent,
+      }),
   );
   if (outcome.rotated && scope && execSql) {
     await clearPendingPersonalOrgRotation(
@@ -239,13 +253,16 @@ export async function flushPendingPersonalOrgRotation(input: {
   if (pendingEpoch === null || input.currentKeyEpoch < pendingEpoch) {
     return { status: "none" };
   }
-  const rotationKey = `${input.database.id ?? ""}:${scope.identityTrustDomain}:${scope.userId}`;
-  const outcome = await runSingleFlightPersonalOrgRotation(rotationKey, () =>
-    rotatePersonalOrganizationAfterDeviceRemoval({
-      logError: input.logError,
-      runtime: input.runtime,
-      stillCurrent: input.stillCurrent,
-    }),
+  const scopeKey = `${input.database.id ?? ""}:${scope.identityTrustDomain}:${scope.userId}`;
+  const outcome = await runSerializedPersonalOrgRotation(
+    scopeKey,
+    input.currentKeyEpoch,
+    () =>
+      rotatePersonalOrganizationAfterDeviceRemoval({
+        logError: input.logError,
+        runtime: input.runtime,
+        stillCurrent: input.stillCurrent,
+      }),
   );
   if (!outcome.rotated) {
     return { status: "failed", reason: outcome.reason };
