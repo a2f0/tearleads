@@ -426,6 +426,16 @@ test("seed folder files take members' fields and rows only from writers", () => 
     [{ ...policy, additions: [{ author: "rosa", fields: {} }] }],
     [{ ...policy, additions: [{ author: "rosa", fields: {}, rows: [] }] }],
     [{ ...policy, additions: [{ ...sets, fields: { policyNumber: 1 } }] }],
+    // A field never returns to a value it held: the owner's, or an earlier
+    // addition's, even when another value came between.
+    [{ ...policy, additions: [{ ...sets, fields: policy.fields }] }],
+    [{ ...policy, additions: [sets, sets] }],
+    [
+      {
+        ...policy,
+        additions: [sets, { ...sets, fields: { policyNumber: "CHM-2" } }, sets],
+      },
+    ],
     // Rows belong only to the kinds that have them, even an empty list.
     [{ ...policy, additions: [adds] }],
     [{ ...policy, additions: [{ ...sets, rows: [] }] }],

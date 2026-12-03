@@ -115,8 +115,9 @@ function applyFileAddition(
 ) {
   return async (store: DocumentStore): Promise<boolean> => {
     const { key, kind } = file.document;
+    if (kind === "note") throw new Error(`${key} is a note, not a file.`);
     const pending = pendingFileAddition(fileContent(store), addition, later);
-    if (pending === null || kind === "note") return false;
+    if (pending === null) return false;
     if (Object.keys(pending.fields).length > 0) {
       await store.setStructuredFields(kind, pending.fields);
     }

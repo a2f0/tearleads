@@ -74,6 +74,31 @@ interface SeedFileRules {
   readonly rows: (kind: unknown) => boolean;
 }
 
+/**
+ * Whether no field returns to a value it held before, from the owner or an
+ * earlier addition. A rerun reads a field that holds a later addition's value
+ * as that addition having been made, which is only sound when each value a
+ * field takes is new.
+ */
+function freshFieldValues(
+  ownerFields: unknown,
+  additions: readonly unknown[],
+): boolean {
+  const held = new Map<string, Set<unknown>>();
+  const take = (fields: unknown) =>
+    Object.entries(record(fields) ? fields : {}).every(([key, value]) => {
+      const values = held.get(key) ?? new Set();
+      held.set(key, values);
+      return !values.has(value) && Boolean(values.add(value));
+    });
+  take(ownerFields);
+  return additions.every((addition) => {
+    if (!record(addition)) return true;
+    const { fields } = addition;
+    return take(fields);
+  });
+}
+
 // A file's additions are written by members too, so they fail early for the
 // same reason a note's do. Each one sets a field or appends a row; a member
 // may add more than once, as each addition is its own change in the history.
@@ -84,7 +109,9 @@ function validFiles(
 ) {
   return optionalArray(files, (file) => {
     if (!record(file) || !rules.file(file)) return false;
-    const { additions, kind } = file;
+    const { additions, fields: ownerFields, kind } = file;
+    if (Array.isArray(additions) && !freshFieldValues(ownerFields, additions))
+      return false;
     return optionalArray(additions, (addition) => {
       if (!record(addition)) return false;
       const { author, fields, rows } = addition;

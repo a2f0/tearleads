@@ -76,7 +76,8 @@ export interface SeedFolderNote extends SeedNote {
 
 /**
  * What a group member changes in a folder file, signed in as themselves: the
- * structured fields they set and the rows they append.
+ * structured fields they set and the rows they append. A later addition may
+ * overwrite a field, but no field returns to a value it held before.
  */
 export interface SeedFileAddition {
   /** The member's contact `id`; a group that can write must include them. */
