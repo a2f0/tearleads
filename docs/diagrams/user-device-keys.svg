@@ -27,7 +27,7 @@
   <text x="30" y="89" class="meta">24 words · the paper backup</text>
   <rect x="260" y="44" width="200" height="64" rx="4" class="box"/>
   <text x="274" y="68" class="name">Root signing key</text>
-  <text x="274" y="89" class="meta">ML-DSA-87 · signs genesis</text>
+  <text x="274" y="89" class="meta">ML-DSA-87 · may sign any state</text>
   <rect x="504" y="44" width="200" height="64" rx="4" class="box"/>
   <text x="518" y="68" class="name">Root recovery key</text>
   <text x="518" y="89" class="meta">ML-KEM-1024 · wrap target</text>

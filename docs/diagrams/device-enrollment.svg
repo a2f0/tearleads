@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="720" height="428" viewBox="0 0 720 428" font-family="ui-sans-serif, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif">
   <title>Enrolling an install in its user’s device chain at sign-in</title>
-  <desc>After a sign-in the install reads and verifies its user’s chain. With no chain, the root signs a genesis for new device keys. If the chain names the install, it unwraps every key epoch with its device key. If the chain never named it, the root adds new device keys through the recovery key. If the chain named it and no longer does, it erases its keys and stays removed. The stored enrollment moves from pending to enrolled, and from either to removed.</desc>
+  <desc>After a sign-in the install reads and verifies its user’s chain. With no chain, the root signs a genesis for this install’s device keys. If the chain names the install, it unwraps every key epoch with its device key. If the chain never named it, the root adds this install’s device keys through the recovery key. If the chain named it and no longer does, it erases its keys and stays removed. The stored enrollment moves from pending to enrolled, and from either to removed.</desc>
   <defs>
     <marker id="device-enrollment-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
       <path d="M0,0 L10,5 L0,10 z" class="arrowhead"/>
@@ -32,14 +32,14 @@
   <rect x="16" y="168" width="160" height="84" rx="4" class="box"/>
   <text x="28" y="192" class="name">No chain</text>
   <text x="28" y="213" class="meta">Root signs genesis</text>
-  <text x="28" y="230" class="meta">for new device keys</text>
+  <text x="28" y="230" class="meta">for this install’s keys</text>
   <rect x="192" y="168" width="160" height="84" rx="4" class="box"/>
   <text x="204" y="192" class="name">Names this install</text>
   <text x="204" y="213" class="meta">Unwrap key epochs</text>
   <text x="204" y="230" class="meta">with the device key</text>
   <rect x="368" y="168" width="160" height="84" rx="4" class="box"/>
   <text x="380" y="192" class="name">Never named it</text>
-  <text x="380" y="213" class="meta">Root adds new keys</text>
+  <text x="380" y="213" class="meta">Root adds its keys</text>
   <text x="380" y="230" class="meta">via the recovery key</text>
   <rect x="544" y="168" width="160" height="84" rx="4" class="box"/>
   <text x="556" y="192" class="name">No longer names it</text>

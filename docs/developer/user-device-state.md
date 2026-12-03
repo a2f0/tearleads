@@ -245,7 +245,7 @@ since sign-in will look a device up by it.
 
 ## Enrollment
 
-![After a sign-in the install reads and verifies its user's chain. With no chain, the root signs a genesis for new device keys. If the chain names the install, it unwraps every key epoch with its device key. If the chain never named it, the root adds new device keys through the recovery key. If the chain named it and no longer does, it erases its keys and stays removed. The stored enrollment moves from pending to enrolled, and from either to removed.](../diagrams/device-enrollment.svg)
+![After a sign-in the install reads and verifies its user's chain. With no chain, the root signs a genesis for this install's device keys. If the chain names the install, it unwraps every key epoch with its device key. If the chain never named it, the root adds this install's device keys through the recovery key. If the chain named it and no longer does, it erases its keys and stays removed. The stored enrollment moves from pending to enrolled, and from either to removed.](../diagrams/device-enrollment.svg)
 
 After a sign-in that is not a renewal, the SDK enrolls the install
 ([`deviceEnrollment.ts`](../../packages/client-sdk/src/client/session/deviceEnrollment.ts)):
