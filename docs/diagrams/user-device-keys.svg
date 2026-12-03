@@ -41,15 +41,15 @@
   <text x="30" y="239" class="meta">Named in the signed chain</text>
   <rect x="260" y="194" width="200" height="64" rx="4" class="box"/>
   <text x="274" y="218" class="name">Device signing key</text>
-  <text x="274" y="239" class="meta">ML-DSA-87 · signs for the user</text>
+  <text x="274" y="239" class="meta">ML-DSA-87 · device signer</text>
   <rect x="504" y="194" width="200" height="64" rx="4" class="box"/>
-  <text x="518" y="218" class="name">Device encapsulation key</text>
-  <text x="518" y="239" class="meta">ML-KEM-1024 · unwraps</text>
+  <text x="518" y="218" class="name">Device KEM key</text>
+  <text x="518" y="239" class="meta">ML-KEM-1024 · encapsulation</text>
   <rect y="300" width="720" height="170" class="band"/>
   <text x="16" y="328" class="colhead">Key epoch · one secret, replaced when a device is removed</text>
   <rect x="16" y="344" width="200" height="64" rx="4" class="box"/>
   <text x="30" y="368" class="name">User encryption key</text>
-  <text x="30" y="389" class="meta">ML-KEM-1024 · what wraps target</text>
+  <text x="30" y="389" class="meta">ML-KEM-1024 · wrap target</text>
   <rect x="260" y="344" width="200" height="64" rx="4" class="box"/>
   <text x="274" y="368" class="name">Keyring seal key</text>
   <text x="274" y="389" class="meta">AES-256-GCM · earlier epochs</text>

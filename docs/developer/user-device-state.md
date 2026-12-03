@@ -124,6 +124,9 @@ devices and the server need them:
 
 ![Three signed states in a chain. Version 1 is genesis, signed by the root identity, with one device and key epoch 1. Version 2 is a pairing signed by that device, adding a second device under the same key epoch. Version 3 removes the second device and opens key epoch 2, with a keyring sealing epoch 1. Each state names the hash of the one before it.](../diagrams/user-device-chain.svg)
 
+The diagram shows what the format allows. Today the SDK adds an install with
+a root-signed state; a device signing a pairing arrives with a later stage.
+
 Pairing changes no container or group: the new device gets one envelope for
 the current key epoch and reads earlier epochs from the keyring. Revocation
 replaces the user encryption key, so nothing wrapped to the user afterwards

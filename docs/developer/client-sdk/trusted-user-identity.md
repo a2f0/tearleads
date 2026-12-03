@@ -20,8 +20,8 @@ a signed history chain authenticates their complete identity bundle back to a
 the server's first answer.
 
 The pinned bundle is the user's root identity. Which devices act for it is a
-separate, signed [device chain](../user-device-state.md), verified against the
-pin; nothing consults that chain yet.
+separate, signed [device chain](../user-device-state.md), designed to be
+verified against the pin; nothing consults a peer's chain yet.
 
 ## Pinning
 
