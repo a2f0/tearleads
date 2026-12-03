@@ -3,7 +3,7 @@ import type { BlobObjectStore } from "../../src/adapters/blobObjectStore";
 import type { SignedMemoryBlobObjectStore } from "../../src/adapters/signedMemoryBlobObjectStore";
 import { sha256Hex } from "../../src/utils/sha256";
 
-function isSignedMemoryStore(
+export function isSignedMemoryStore(
   store: BlobObjectStore,
 ): store is SignedMemoryBlobObjectStore {
   return (

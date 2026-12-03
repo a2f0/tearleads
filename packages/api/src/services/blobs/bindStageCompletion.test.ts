@@ -10,7 +10,10 @@ import {
   stageBlob,
 } from "../../../test/helpers/blobAttachmentKit";
 import { createBlobEnvelopeFixture } from "../../../test/helpers/blobEnvelope";
-import { readBlobObjectText } from "../../../test/helpers/blobObjectStore";
+import {
+  isSignedMemoryStore,
+  readBlobObjectText,
+} from "../../../test/helpers/blobObjectStore";
 import {
   completeStageAsBind,
   firstPartOf,
@@ -49,7 +52,7 @@ async function uploadPart(input: {
   };
 }): Promise<void> {
   const store = runtime.blobObjectStore;
-  if (!("uploadPart" in store) || typeof store.uploadPart !== "function") {
+  if (!isSignedMemoryStore(store)) {
     throw new Error("Expected signed memory blob store with test uploadPart");
   }
   await store.uploadPart({
@@ -95,7 +98,7 @@ async function stageDeclaredEnvelope(input: {
   }
   return {
     bytes,
-    key: `organizations/${organizationId}/blob-stages/${stage.stageId}`,
+    key: storageKeyForBlobStage(organizationId, stage.stageId),
     stage,
     stagedBlob: { sha256, stageId: stage.stageId },
   };
