@@ -4,13 +4,22 @@ import {
   type UserDeviceStateLink,
   verifyUserDeviceChain,
 } from "@tearleads/crypto";
+import {
+  runWithSecurityIncidentReporting,
+  type SecurityIncidentReporter,
+} from "../../data/shared/securityIncidents";
 import type { TearleadsOptions } from "../../TearleadsOptions";
 import type { Blobs } from "../blobs";
 import { createIdentity, type Identity } from "../identity";
-import { flushPendingPersonalOrgRotation } from "../organizations";
-import type {
-  DeviceEncryptionKeyScope,
-  InstallDeviceKeyHolder,
+import {
+  flushPendingPersonalOrgRotation,
+  recordAndRotatePersonalOrganizationAfterDeviceRemoval,
+} from "../organizations";
+import {
+  createUserDevices,
+  type DeviceEncryptionKeyScope,
+  type InstallDeviceKeyHolder,
+  type UserDevices,
 } from "../session/installDevice";
 import type { Session } from "../session/sessionTypes";
 import type { Database } from "./database";
@@ -77,7 +86,8 @@ export async function fetchVerifiedSelfDeviceChain(input: {
     },
     links,
   });
-  return verified.ok ? verified.value : null;
+  if (!verified.ok) throw verified.error;
+  return verified.value;
 }
 
 export function createPendingRotationRetryScheduler(input: {
@@ -128,6 +138,7 @@ export function createSelfKeyRefresher(input: {
     "encapsulationKeyPair" | "signingKeyPair"
   >;
   readonly getUserDeviceChainResult: ApiClient["getUserDeviceChainResult"];
+  readonly reportSecurityIncident?: SecurityIncidentReporter | undefined;
   readonly syncChainProgress: (
     progress: UserDeviceChainProgress,
   ) => Promise<void>;
@@ -154,12 +165,28 @@ export function createSelfKeyRefresher(input: {
     ) {
       return Promise.resolve(input.deviceKeys.encryptionSecretKeysFor(scope));
     }
+    const userId = scope.userId;
     selfRefreshKey = key;
-    const run = fetchVerifiedSelfDeviceChain({
-      api: { getUserDeviceChainResult: input.getUserDeviceChainResult },
-      identity: input.getIdentity(),
-      userId: scope.userId,
-    })
+    const loadChain = () =>
+      fetchVerifiedSelfDeviceChain({
+        api: { getUserDeviceChainResult: input.getUserDeviceChainResult },
+        identity: input.getIdentity(),
+        userId,
+      });
+    const run = (
+      input.reportSecurityIncident
+        ? runWithSecurityIncidentReporting(
+            input.reportSecurityIncident,
+            {
+              objectId: userId,
+              objectKind: "user",
+              operation: "user.device_chain.refresh",
+              organizationId: null,
+            },
+            loadChain,
+          )
+        : loadChain()
+    )
       .then(async (progress) => {
         if (progress) await input.syncChainProgress(progress);
         return input.deviceKeys.encryptionSecretKeysFor(scope);
@@ -328,6 +355,62 @@ export function createDeferredEnrollmentRetryScheduler(input: {
       );
     },
   };
+}
+
+export function reportSelfDeviceChainOperation<T>(
+  reportSecurityIncident: SecurityIncidentReporter | undefined,
+  userId: string,
+  operation: () => Promise<T>,
+): Promise<T> {
+  return reportSecurityIncident
+    ? runWithSecurityIncidentReporting(
+        reportSecurityIncident,
+        {
+          objectId: userId,
+          objectKind: "user",
+          operation: "user.device_chain.refresh",
+          organizationId: null,
+        },
+        operation,
+      )
+    : operation();
+}
+
+export function createTearleadsDevicesFacade(input: {
+  readonly api: ApiClient;
+  readonly database: Database;
+  readonly deviceKeys: InstallDeviceKeyHolder;
+  readonly identity: Identity;
+  readonly identityTrustDomain: string | null;
+  readonly logError: (message: string | Error, cause?: unknown) => void;
+  readonly reportSecurityIncident: Parameters<
+    typeof createUserDevices
+  >[0]["reportSecurityIncident"];
+  readonly runtime: InternalRuntime;
+  readonly session: () => Session;
+}): UserDevices {
+  return createUserDevices({
+    api: input.api,
+    database: input.database,
+    identity: input.identity,
+    identityTrustDomain: input.identityTrustDomain,
+    onOtherDeviceRemoved: ({ execSql, stillCurrent, targetKeyEpoch, userId }) =>
+      recordAndRotatePersonalOrganizationAfterDeviceRemoval({
+        database: input.database,
+        execSql,
+        identityTrustDomain: input.identityTrustDomain,
+        logError: input.logError,
+        runtime: input.runtime,
+        stillCurrent,
+        targetKeyEpoch,
+        userId,
+      }),
+    onSelfRemoved: (authToken) => input.deviceKeys.forgetSession(authToken),
+    onUserEncryptionKeysChanged: (scope, secretKeys) =>
+      input.deviceKeys.adoptUserEncryptionKeys(secretKeys, scope),
+    reportSecurityIncident: input.reportSecurityIncident,
+    session: input.session,
+  });
 }
 
 export function createTearleadsIdentityFacade(input: {

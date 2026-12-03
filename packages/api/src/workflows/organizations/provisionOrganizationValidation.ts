@@ -82,7 +82,10 @@ function validateInitialPolicyBundle(input: {
     onlyMemberEnvelope.memberKeyFingerprint !==
       signer.userEncryptionKeyFingerprint
   ) {
-    if (signer.requireExactUserDeviceStateHash === false) {
+    if (
+      signer.requireExactUserDeviceStateHash === false &&
+      onlyMemberEnvelope.userKeyEpoch < signer.userKeyEpoch
+    ) {
       throw new OrganizationProvisioningError(
         `${label} member envelope targets a stale user key epoch`,
         409,

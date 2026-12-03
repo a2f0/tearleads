@@ -146,12 +146,15 @@ export class Tearleads {
       apiBaseUrl,
       identityTrustDomain: options.identityTrustDomain,
     });
-    const deviceSupport = this.createDeviceSupport(identityTrustDomain);
-    this.userEncryptionKeyHydrator = deviceSupport.hydrator;
-    this.disposeDeviceSupport = deviceSupport.dispose;
     const security = this.createSecurityIncidents(identityTrustDomain, options);
     this.securityIncidents = security.incidents;
     this.disposeSecurityIncidents = security.dispose;
+    const deviceSupport = this.createDeviceSupport(
+      identityTrustDomain,
+      security.report,
+    );
+    this.userEncryptionKeyHydrator = deviceSupport.hydrator;
+    this.disposeDeviceSupport = deviceSupport.dispose;
     this.network = new Network(options.online);
     this.syncBillingGate = new SyncBillingGate();
     let session: Session | null = null;
@@ -212,7 +215,10 @@ export class Tearleads {
     }
   }
 
-  private createDeviceSupport(identityTrustDomain: string | null) {
+  private createDeviceSupport(
+    identityTrustDomain: string | null,
+    reportSecurityIncident: SecurityIncidentReporter,
+  ) {
     return createTearleadsDeviceSupport({
       api: this.apiClient,
       currentScope: () => this.currentEncryptionKeyScope(this.session),
@@ -221,6 +227,7 @@ export class Tearleads {
       getIdentity: () => this.identity,
       identityTrustDomain,
       logError: this.logError,
+      reportSecurityIncident,
       session: () => this.session,
     });
   }

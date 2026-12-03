@@ -6,15 +6,15 @@ import {
   userDeviceStateCheckpoint,
   verifyUserDeviceHeadArtifacts,
 } from "@tearleads/crypto";
+import type { SecurityIncidentReporter } from "../../data/shared/securityIncidents";
 import { deriveUserEncryptionSecretKeys } from "../../data/shared/unwrapSecretKeys";
 import {
   loadUserDeviceEnrollment,
   saveUserDeviceEnrollment,
 } from "../../data/trustedUserIdentity";
 import type { Identity } from "../identity";
-import { recordAndRotatePersonalOrganizationAfterDeviceRemoval } from "../organizations";
 import {
-  createUserDevices,
+  type createUserDevices,
   type DeviceEncryptionKeyScope,
   type InstallDeviceKeyHolder,
   retryInstallEnrollment,
@@ -26,48 +26,13 @@ import {
   createDeferredEnrollmentRetryScheduler,
   createPendingRotationRetryScheduler,
   createSelfKeyRefresher,
+  createTearleadsDevicesFacade,
+  reportSelfDeviceChainOperation,
   type SelfChainApi,
   sameHydrationScope,
 } from "./deviceKeySelfRefresh";
 import type { Network } from "./network";
 import type { InternalRuntime } from "./workflowRuntime";
-
-export function createTearleadsDevicesFacade(input: {
-  readonly api: ApiClient;
-  readonly database: Database;
-  readonly deviceKeys: InstallDeviceKeyHolder;
-  readonly identity: Identity;
-  readonly identityTrustDomain: string | null;
-  readonly logError: (message: string | Error, cause?: unknown) => void;
-  readonly reportSecurityIncident: Parameters<
-    typeof createUserDevices
-  >[0]["reportSecurityIncident"];
-  readonly runtime: InternalRuntime;
-  readonly session: () => Session;
-}): UserDevices {
-  return createUserDevices({
-    api: input.api,
-    database: input.database,
-    identity: input.identity,
-    identityTrustDomain: input.identityTrustDomain,
-    onOtherDeviceRemoved: ({ execSql, stillCurrent, targetKeyEpoch, userId }) =>
-      recordAndRotatePersonalOrganizationAfterDeviceRemoval({
-        database: input.database,
-        execSql,
-        identityTrustDomain: input.identityTrustDomain,
-        logError: input.logError,
-        runtime: input.runtime,
-        stillCurrent,
-        targetKeyEpoch,
-        userId,
-      }),
-    onSelfRemoved: (authToken) => input.deviceKeys.forgetSession(authToken),
-    onUserEncryptionKeysChanged: (scope, secretKeys) =>
-      input.deviceKeys.adoptUserEncryptionKeys(secretKeys, scope),
-    reportSecurityIncident: input.reportSecurityIncident,
-    session: input.session,
-  });
-}
 
 export function createTearleadsDeviceSupport(input: {
   readonly api: ApiClient;
@@ -77,6 +42,7 @@ export function createTearleadsDeviceSupport(input: {
   readonly getIdentity: () => Identity;
   readonly identityTrustDomain: string | null;
   readonly logError: (message: string | Error, cause?: unknown) => void;
+  readonly reportSecurityIncident?: SecurityIncidentReporter | undefined;
   readonly session: () => Session;
 }) {
   let internalRuntime: InternalRuntime | null = null;
@@ -223,7 +189,7 @@ async function recoverAdvancedEpochKeys(input: {
     keyEnvelopes: keysResult.data.keyEnvelopes,
     sealedUserKeyring: keysResult.data.sealedUserKeyring,
   });
-  if (!verified.ok) return;
+  if (!verified.ok) throw verified.error;
   const keyEpochSecrets = await recoverUserKeyEpochSecrets({
     verified: verified.value,
     deviceId: enrollment.deviceId,
@@ -381,7 +347,7 @@ function createHydrateRunner(input: {
   };
 }
 
-export function createUserEncryptionKeyHydrator(input: {
+interface CreateUserEncryptionKeyHydratorInput {
   readonly api: Pick<SelfChainApi, "getUserDeviceKeysResult"> &
     Partial<Pick<SelfChainApi, "getUserDeviceChainResult">>;
   readonly currentScope: () => DeviceEncryptionKeyScope;
@@ -397,6 +363,7 @@ export function createUserEncryptionKeyHydrator(input: {
   readonly logError?:
     | ((message: string | Error, cause?: unknown) => void)
     | undefined;
+  readonly reportSecurityIncident?: SecurityIncidentReporter | undefined;
   readonly retryEnrollment?:
     | ((
         scope: DeviceEncryptionKeyScope,
@@ -408,11 +375,18 @@ export function createUserEncryptionKeyHydrator(input: {
         "enrolled" | "removed" | "unavailable" | "superseded" | undefined
       >)
     | undefined;
-}): UserEncryptionKeyHydrator {
+}
+
+function createSyncChainProgressRunner(
+  input: CreateUserEncryptionKeyHydratorInput,
+  onEnrolledKeysReady: (
+    scope: DeviceEncryptionKeyScope,
+    keyEpochCount: number,
+  ) => void,
+): (progress: UserDeviceChainProgress) => Promise<void> {
   let syncingEpochKey: string | null = null;
   let syncingEpochPromise: Promise<void> | null = null;
-  const onEnrolledKeysReady = createPendingRotationRetryScheduler(input);
-  const syncChainProgress = async (progress: UserDeviceChainProgress) => {
+  return async (progress) => {
     const identityTrustDomain = input.identityTrustDomain;
     const scope = input.currentScope();
     if (
@@ -435,13 +409,18 @@ export function createUserEncryptionKeyHydrator(input: {
       return;
     }
     syncingEpochKey = epochKey;
-    const run = recoverAdvancedEpochKeys({
-      ...input,
-      identityTrustDomain,
-      onEnrolledKeysReady,
-      progress,
-      scope,
-    })
+    const run = reportSelfDeviceChainOperation(
+      input.reportSecurityIncident,
+      scope.userId,
+      () =>
+        recoverAdvancedEpochKeys({
+          ...input,
+          identityTrustDomain,
+          onEnrolledKeysReady,
+          progress,
+          scope,
+        }),
+    )
       .catch(() => undefined)
       .finally(() => {
         if (syncingEpochKey === epochKey) {
@@ -452,6 +431,16 @@ export function createUserEncryptionKeyHydrator(input: {
     syncingEpochPromise = run;
     await run;
   };
+}
+
+export function createUserEncryptionKeyHydrator(
+  input: CreateUserEncryptionKeyHydratorInput,
+): UserEncryptionKeyHydrator {
+  const onEnrolledKeysReady = createPendingRotationRetryScheduler(input);
+  const syncChainProgress = createSyncChainProgressRunner(
+    input,
+    onEnrolledKeysReady,
+  );
   if (input.api.getUserDeviceChainResult) {
     input.deviceKeys.setUserEncryptionKeyRefresher(
       createSelfKeyRefresher({
@@ -461,6 +450,7 @@ export function createUserEncryptionKeyHydrator(input: {
         getUserDeviceChainResult: input.api.getUserDeviceChainResult.bind(
           input.api,
         ),
+        reportSecurityIncident: input.reportSecurityIncident,
         syncChainProgress,
       }),
     );
@@ -480,7 +470,10 @@ export function createUserEncryptionKeyHydrator(input: {
     retry: (scope) => runHydrate(scope, true),
   });
   return {
-    dispose: deferredRetry.dispose,
+    dispose() {
+      deferredRetry.dispose();
+      input.deviceKeys.setUserEncryptionKeyRefresher(null);
+    },
     hydrate: (scope) => {
       void runHydrate(scope, false);
     },

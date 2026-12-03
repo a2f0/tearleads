@@ -125,6 +125,7 @@ test("syncChainProgress refuses a forked chain that breaks the stored checkpoint
       stateHashes: ["f".repeat(64), "e".repeat(64)],
     };
 
+    const reported: Array<{ error: unknown; objectId: string | null }> = [];
     const hydrator = createUserEncryptionKeyHydrator({
       api: user.server.api,
       currentScope: () => scope,
@@ -135,10 +136,15 @@ test("syncChainProgress refuses a forked chain that breaks the stored checkpoint
         signingKeyPair: laptop.input.rootSigningKeyPair,
       }),
       identityTrustDomain,
+      reportSecurityIncident: async (error, context) => {
+        reported.push({ error, objectId: context.objectId });
+      },
     });
 
     await hydrator.syncChainProgress(forkedProgress);
 
+    expect(reported).toHaveLength(1);
+    expect(reported[0]?.objectId).toBe(user.identity.userId);
     expect(deviceKeys.encryptionSecretKeysFor(scope)).toHaveLength(1);
     const storedAfter = await laptop.held();
     expect(storedAfter?.status).toBe("enrolled");

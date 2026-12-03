@@ -9,7 +9,6 @@ import {
   userDeviceStateCheckpoint,
 } from "@tearleads/crypto";
 import {
-  clearPendingPersonalOrgRotation,
   loadUserDeviceEnrollment,
   markPendingPersonalOrgRotation,
   saveUserDeviceEnrollment,
@@ -235,19 +234,6 @@ async function commitRemovalBundle(input: {
     enrollment.request,
   );
   if (!result.ok) {
-    if (
-      !thisInstall &&
-      result.kind === "http" &&
-      result.status !== null &&
-      result.status >= 400 &&
-      result.status < 500
-    ) {
-      await clearPendingPersonalOrgRotation(
-        enrollment.execSql,
-        rotationScope,
-        nextKeyEpoch,
-      ).catch(() => undefined);
-    }
     if (result.status === 409) return "retry";
     throw new Unavailable(result.message);
   }
