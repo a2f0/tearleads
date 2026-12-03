@@ -1,8 +1,18 @@
 import type { ApiClient } from "@tearleads/api-client";
 import { deviceSignerName, toFingerprint } from "@tearleads/crypto";
 import { loadUserDeviceEnrollment } from "../../data/trustedUserIdentity";
+import type { Identity } from "../identity";
 import type { Database } from "../runtime/database";
-import { enrollUserDevice } from "./deviceEnrollment";
+import {
+  type DeviceEnrollmentInput,
+  enrollUserDevice,
+} from "./deviceEnrollment";
+import {
+  listUserDevices,
+  type RemoveUserDeviceOutcome,
+  removeUserDevice,
+  type UserDeviceSummary,
+} from "./deviceManagement";
 import { sessionLifetime } from "./sessionLifetime";
 import type {
   DeviceEnroller,
@@ -93,6 +103,65 @@ export function createInstallDeviceHooks(
   };
 }
 
+/** The signed-in user's devices: what `tearleads.devices` offers a host. */
+export interface UserDevices {
+  /**
+   * The devices the user's chain holds active, oldest first. Rejects when
+   * nobody is signed in or the chain cannot be read or does not verify.
+   */
+  list(): Promise<UserDeviceSummary[]>;
+  /**
+   * Removes a device: the API ends its sessions and refuses its key. An
+   * unreachable server is an outcome; a chain that does not verify rejects.
+   */
+  remove(deviceId: string): Promise<RemoveUserDeviceOutcome>;
+}
+
+export function createUserDevices(
+  dependencies: Pick<
+    InstallDeviceDependencies,
+    "api" | "database" | "identityTrustDomain" | "session"
+  > & {
+    readonly identity: Pick<
+      Identity,
+      "encapsulationKeyPair" | "signingKeyPair"
+    >;
+  },
+): UserDevices {
+  const input = (): DeviceEnrollmentInput => {
+    const { database, identity, identityTrustDomain } = dependencies;
+    const session = dependencies.session();
+    const { encapsulationKeyPair, signingKeyPair } = identity;
+    const { execSql } = database;
+    if (
+      !execSql ||
+      database.status !== "ready" ||
+      !identityTrustDomain ||
+      !session.isAuthenticated ||
+      !session.userId ||
+      !encapsulationKeyPair ||
+      !signingKeyPair
+    ) {
+      throw new Error("Managing devices needs a signed-in session");
+    }
+    const signedIn = session.captureSignIn();
+    return {
+      api: dependencies.api,
+      // Bound to this sign-in: a statement after it ends is refused.
+      execSql: sessionLifetime(session).bind(execSql),
+      identityTrustDomain,
+      isCurrent: () => signedIn() && database.execSql === execSql,
+      rootRecoveryKeyPair: encapsulationKeyPair,
+      rootSigningKeyPair: signingKeyPair,
+      userId: session.userId,
+    };
+  };
+  return {
+    list: async () => listUserDevices(input()),
+    remove: async (deviceId) => removeUserDevice(input(), deviceId),
+  };
+}
+
 /** The session a device key opened: its token, under one root identity. */
 export interface DeviceKeySession {
   readonly authToken: string | null;
@@ -136,3 +205,5 @@ export class InstallDeviceKeyHolder {
     );
   }
 }
+
+export type { RemoveUserDeviceOutcome, UserDeviceSummary };

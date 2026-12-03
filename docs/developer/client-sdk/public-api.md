@@ -634,6 +634,16 @@ refusal `TwoFactorRequestError`, the sign-in refusal `TwoFactorLoginError` with
 device a host persists with the session. See
 [two-factor sign-in](local-keyring.md) for the flow.
 
+### Devices
+
+`tearleads.devices` lists and removes the devices of the signed-in user's
+[device chain](../user-device-state.md): `list()` returns each active device
+as a `UserDeviceSummary` (`deviceId`, `addedAt`, `isThisInstall`), and
+`remove(deviceId)` returns a `RemoveUserDeviceOutcome` (`removed`,
+`not_active`, or `unavailable`). The root entry point exports those types and
+the facade's type, `UserDevices`. Sessions report the device that opened them
+as `UserSession.deviceId`.
+
 ## Package Contract
 
 The package is `private: true` and consumed across the monorepo by build output.

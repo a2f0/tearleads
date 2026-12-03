@@ -164,3 +164,55 @@ test("an enrolled install shares, edits, and revokes like any other", async () =
   await expectAccess(world, document);
   expectNoSecurityIncidents(world);
 }, 300_000);
+
+test("a removed device loses its session and its device key", async () => {
+  world = await World.create();
+  const alice = await world.register("alice");
+  const bob = await world.register("bob");
+  await world.addToOrganization(alice, bob);
+  const folder = await world.createFolder(alice, world.root(alice), "Shared");
+  const document = await world.createDocument(alice, folder, "base");
+  await world.shareWithUser(alice, folder, bob);
+
+  // Two installs of Alice's, each signed in with its own device key.
+  const laptop = await world.restartDevice(alice);
+  const phone = await world.restartDevice(alice, await world.newDevice(alice));
+  const laptopId = (await currentSession(laptop)).deviceId;
+  const phoneId = (await currentSession(phone)).deviceId;
+  if (!laptopId || !phoneId) throw new Error("expected device sessions");
+  expect(await laptop.sdk.devices.list()).toMatchObject([
+    { deviceId: laptopId, isThisInstall: true },
+    { deviceId: phoneId, isThisInstall: false },
+  ]);
+
+  await expect(laptop.sdk.devices.remove(phoneId)).resolves.toEqual({
+    status: "removed",
+  });
+  expect(await laptop.sdk.devices.list()).toMatchObject([
+    { deviceId: laptopId, isThisInstall: true },
+  ]);
+  // The API ended the phone's session with the removal. The laptop's stands.
+  const remaining = await laptop.sdk.session.listSessions();
+  expect(remaining.map((session) => session.deviceId)).not.toContain(phoneId);
+  expect((await currentSession(laptop)).deviceId).toBe(laptopId);
+
+  // The laptop keeps working under its device key, and Bob keeps reading.
+  await world.editDocument(alice, document, "after the removal", laptop);
+  const [bobDevice] = bob.devices;
+  if (!bobDevice) throw new Error("bob has no device");
+  await until(
+    async () =>
+      (await readText(bobDevice, world?.documentRef(document) ?? never())) ===
+      "after the removal",
+    "bob reads the laptop's edit",
+  );
+
+  // The phone's device key no longer signs in. It still holds the recovery
+  // phrase, so it signs in with the root key, finds its removal, and is not
+  // a device of the chain again.
+  const signedInAgain = await world.restartDevice(alice, phone);
+  expect((await currentSession(signedInAgain)).deviceId).toBeNull();
+  expect(await signedInAgain.sdk.devices.list()).toMatchObject([
+    { deviceId: laptopId, isThisInstall: false },
+  ]);
+}, 300_000);

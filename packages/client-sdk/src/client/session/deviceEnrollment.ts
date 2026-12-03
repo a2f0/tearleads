@@ -87,10 +87,10 @@ const QUIET = { reportErrors: false } as const;
  */
 const DEVICE_ENROLLMENT_TIMEOUT_MS = 15_000;
 
-class Unavailable extends Error {}
+export class Unavailable extends Error {}
 
 /** The caller's input with the deadline applied to it. */
-interface Deadlined extends DeviceEnrollmentInput {
+export interface Deadlined extends DeviceEnrollmentInput {
   readonly request: {
     readonly reportErrors: false;
     readonly signal: AbortSignal;
@@ -138,7 +138,7 @@ function appendPage(
  * Reads the whole chain and verifies it. The read is bounded, so a server
  * cannot keep a sign-in reading.
  */
-async function readChain(
+export async function readChain(
   input: Deadlined,
   identity: UserRootIdentity,
 ): Promise<UserDeviceChainProgress | null> {
@@ -166,7 +166,7 @@ async function readChain(
  * The head's envelopes and keyring, checked against the verified chain, or
  * null when the chain moved between the two reads and must be read again.
  */
-async function readVerifiedHead(
+export async function readVerifiedHead(
   input: Deadlined,
   progress: UserDeviceChainProgress,
 ) {

@@ -309,6 +309,11 @@ export type {
   SecurityIncidentObjectKind,
   SecurityIncidents,
 } from "./securityIncidents";
+export type {
+  RemoveUserDeviceOutcome,
+  UserDeviceSummary,
+  UserDevices,
+} from "./session/installDevice";
 export { PurgedOrganizationRecoveryBillingRequiredError } from "./session/sessionRecoveryErrors";
 export type {
   CreateOrganizationOptions,

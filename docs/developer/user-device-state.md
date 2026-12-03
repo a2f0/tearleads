@@ -46,7 +46,8 @@ that away arrives with the later stages.
 | Sign-in with a device key, and sessions bound to a device (see [Sign-in](#sign-in)) | Shipped |
 | Signed artifacts made with device keys and citing a state hash (see [Device signers](#device-signers)) | Shipped for access events and write headers; policy states, leave requests, and replacement authorizations still use the root key |
 | Wraps that target the user encryption key | Not started |
-| Pairing by public key, device revocation, and the recovery phrase kept off devices | Not started |
+| Listing and removing devices from the SDK (see [Managing devices](#managing-devices)) | Shipped |
+| Pairing by public key, a device management view, and the recovery phrase kept off devices | Not started |
 | A group member rotating a shared group's key after their own device is removed | Not started |
 | Protocol models and multi-device scenarios | Not started |
 
@@ -343,6 +344,29 @@ The SDK holds verified
 chains in memory only, for as long as its runtime lives and across the
 sign-ins it serves: it keeps no stored checkpoint of another user's chain, so
 a rollback is detected until the app restarts and not after.
+
+## Managing devices
+
+`tearleads.devices`
+([`deviceManagement.ts`](../../packages/client-sdk/src/client/session/deviceManagement.ts))
+reads the signed-in user's chain, verified from the root identity and checked
+against the checkpoint the install holds.
+
+- `list()` returns the active devices, oldest first, and says which one this
+  install is.
+- `remove(deviceId)` signs a successor state that drops the device and starts
+  a new key epoch, whose secret is wrapped to the remaining devices and the
+  root recovery key only. The root identity signs it, as it may any successor;
+  it is in memory on an install today. A commit that loses a race to another
+  install's is read again and retried.
+
+After the commit the remover stores the new epoch's secret and the new head,
+or, if it removed itself, forgets its keys. The API ends the removed device's
+sessions and refuses its key, for signing in and for what it signs. The
+removed install finds its removal at its next sign-in, erases what it held,
+and is not enrolled again. It still holds the recovery phrase, so it can sign
+in and sign with the root key; pairing by public key, a later stage, takes
+that away.
 
 ## Enrollment
 
