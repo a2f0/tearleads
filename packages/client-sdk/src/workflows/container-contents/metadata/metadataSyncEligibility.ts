@@ -1,11 +1,11 @@
 import {
-  isMetadataPeerRestorePullNeeded,
-  shouldDeferMetadataQueuedWrites,
-} from "./metadataPeerRebase";
-import {
   currentMetadataPullContinuation,
   hasCurrentContainerMetadataReadState,
 } from "./metadataPersistence";
+import {
+  isMetadataPullOwed,
+  shouldDeferMetadataQueuedWrites,
+} from "./metadataQueuedWriteDeferral";
 import type { ContainerMetadataState } from "./metadataTypes";
 
 export function needsContainerMetadataSyncPass(
@@ -23,7 +23,7 @@ export function needsContainerMetadataSyncPass(
     !shouldDeferMetadataQueuedWrites(metadataState);
   return (
     hasActivePendingUpdates ||
-    isMetadataPeerRestorePullNeeded(metadataState) ||
+    isMetadataPullOwed(metadataState) ||
     currentMetadataPullContinuation(metadataState) !== null ||
     Boolean(metadataState.record.pullContinuationRecoveryRequired) ||
     Boolean(options.forceReadSync) ||

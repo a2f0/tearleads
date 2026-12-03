@@ -55,6 +55,13 @@ function evictStaleProjectionForRetry(input: RemoteDocumentSyncPass): void {
   input.apiClient.evictDocumentWriterProjection?.(input.documentId);
 }
 
+/** Why a pass that got no result ended, by its submit's outcome. */
+const SUBMIT_ABANDON_REASONS = {
+  // The host pulls what the heal's history lacked, then syncs again.
+  "pull-before-heal": "heal-awaits-pull",
+  stop: "the sync submit failed terminally",
+} as const;
+
 async function submitPlannedSyncAttempt(args: {
   attempt: number;
   materializedPlan: MaterializedDocumentSyncPlan;
@@ -80,6 +87,10 @@ async function submitPlannedSyncAttempt(args: {
       onTerminalSubmitFailure: args.sync.onTerminalSubmitFailure,
       pendingUpdates: args.pendingUpdates,
       plan: args.materializedPlan.plan,
+      // Only a heal can be behind: the host answers no other request's refusal.
+      pullBeforeHeal: args.materializedPlan.healedStaleContentKeyBundle
+        ? args.sync.pullBeforeHeal
+        : undefined,
       settleBaselineCommit: (outcome) =>
         settleSyncBaselineCommit({
           apiClient: args.sync.apiClient,
@@ -305,8 +316,8 @@ async function runRemoteDocumentSyncAttempt(input: {
     abandonBlockedSync(input.sync);
     return { kind: "complete", result: null };
   }
-  if (submitted === "stop") {
-    input.sync.onSyncAbandoned?.("the sync submit failed terminally");
+  if (submitted === "stop" || submitted === "pull-before-heal") {
+    input.sync.onSyncAbandoned?.(SUBMIT_ABANDON_REASONS[submitted]);
     return { kind: "complete", result: null };
   }
   if (submitted.kind !== "completed") {

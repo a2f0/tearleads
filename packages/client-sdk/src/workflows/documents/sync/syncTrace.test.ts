@@ -50,6 +50,13 @@ test("every emitted trace line matches the clipboard-safe pattern", () => {
       documentId: DOCUMENT_ID,
       status: 409,
     });
+    // A host that pulls before it heals again answers the same refusal.
+    traceSubmitFailed(emit, {
+      action: "pull-before-heal",
+      code: "document_sync_checkpoint_coverage_conflict",
+      documentId: DOCUMENT_ID,
+      status: 409,
+    });
     traceSubmitFailed(emit, {
       action: "stop",
       code: "document_sync_baseline_group_invalid",
@@ -79,7 +86,7 @@ test("every emitted trace line matches the clipboard-safe pattern", () => {
     }
   });
 
-  expect(lines).toHaveLength(12 + ANCESTOR_REPAIR_ABANDON_REASONS.length);
+  expect(lines).toHaveLength(13 + ANCESTOR_REPAIR_ABANDON_REASONS.length);
   for (const line of lines) {
     expect(line).toMatch(DOCUMENT_SYNC_TRACE_PATTERN);
   }
@@ -91,6 +98,9 @@ test("every emitted trace line matches the clipboard-safe pattern", () => {
   );
   expect(lines).toContain(
     `document sync submit failed document=${DOCUMENT_ID} status=409 code=document_sync_baseline_group_invalid action=stop`,
+  );
+  expect(lines).toContain(
+    `document sync submit failed document=${DOCUMENT_ID} status=409 code=document_sync_checkpoint_coverage_conflict action=pull-before-heal`,
   );
 });
 

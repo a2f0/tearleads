@@ -26,10 +26,8 @@ import {
   hasContainerMetadataDocumentUpdateEvent,
   listContainerMetadataDocumentUpdateIds,
 } from "./metadataEvents";
-import {
-  containerMetadataPeerRebaser,
-  shouldDeferMetadataQueuedWrites,
-} from "./metadataPeerRebase";
+import { containerMetadataPeerRebaser } from "./metadataPeerRebase";
+import { shouldDeferMetadataQueuedWrites } from "./metadataQueuedWriteDeferral";
 import { installContainerMetadataRecord } from "./metadataStateInstallation";
 import type { ContainerMetadataState } from "./metadataTypes";
 

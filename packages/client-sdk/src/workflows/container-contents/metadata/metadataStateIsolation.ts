@@ -12,6 +12,7 @@ import {
   getDefaultContainerName,
   readContainerMetadataValue,
 } from "./containerMetadataDocument";
+import { resetMetadataQueuedWriteDeferral } from "./metadataQueuedWriteDeferral";
 import { metadataSyncSecurityContextMatches } from "./metadataSyncSettlement";
 import type { ContainerMetadataState } from "./metadataTypes";
 import {
@@ -134,6 +135,11 @@ export function installDetachedContainerMetadataState(
       ? livePullContinuation
       : (candidateRecord.pullContinuation ?? null)
     : (candidateRecord.pullContinuation ?? null);
+  // Deferral state is keyed on the live state, so the detached pass's own
+  // reset never reached it: a new identity starts over here.
+  if (liveRecord.documentId !== installedRecord.documentId) {
+    resetMetadataQueuedWriteDeferral(target);
+  }
   target.record = installedRecord;
   target.rekeyOnlyPassCount = candidate.rekeyOnlyPassCount;
 }

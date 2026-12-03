@@ -299,6 +299,12 @@ chains; sync derives successor targets and coded retries. Preserve
 `KeyingVerificationError`; missing [raw-history](../../sync/raw-document-history-recovery.md)
 epochs throw `DocumentRawHistoryUnavailableError`.
 
+A request may pass `pullBeforeHeal`. When the API refuses a stale-bundle heal
+with `document_sync_checkpoint_coverage_conflict`, the pass calls it and
+returns `null`; returning `true` promises a pull-only pass
+(`deferQueuedWrites`) and another sync: the pass records no terminal failure
+and is abandoned as `heal-awaits-pull`.
+
 A request may pass `rebaseOntoFreshPeer`, a `DocumentPeerRebaser`. When the
 API refuses the pass with `document_sync_peer_owned` or
 `document_sync_dependency_uncommitted` and names `peerFrontiers`, the pass
